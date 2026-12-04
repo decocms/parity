@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { NODE_ID, clampScale, designOf, renderCached } from "../design/open.ts";
@@ -18,6 +18,7 @@ import { type CockpitContext, cockpitApi } from "./cockpit-api.ts";
 import { HUB_COOKIE, hostOf, readBody, send, sendJson } from "./hub-util.ts";
 import { discoverPreviews, previewTracker, probePort } from "../hub/previews.ts";
 import { assetPrefixFor, proxyRequest } from "./proxy-server.ts";
+import { streamEvents } from "./event-stream.ts";
 
 /**
  * One migration the hub serves. `local` reads a `.parity/` on this machine; `remote` is another
@@ -365,47 +366,7 @@ export function localMigration(opts: LocalSource, version: string): Migration {
   }
 
   function stream(req: IncomingMessage, res: ServerResponse) {
-    const file = join(opts.dir, "events.jsonl");
-    res.writeHead(200, {
-      "content-type": "text/event-stream",
-      "cache-control": "no-store",
-      connection: "keep-alive",
-      "x-accel-buffering": "no",
-    });
-    res.write(": hello\n\n");
-    const size = () => {
-      try {
-        return statSync(file).size;
-      } catch {
-        return 0;
-      }
-    };
-    let offset = size();
-    let carry = "";
-    const poll = setInterval(() => {
-      const now = size();
-      if (now < offset) {
-        offset = 0; // truncated or rotated
-        carry = "";
-      }
-      if (now === offset) return;
-      const fd = openSync(file, "r");
-      try {
-        const buf = Buffer.alloc(Math.min(now - offset, 1 << 20));
-        const n = readSync(fd, buf, 0, buf.length, offset);
-        offset += n;
-        const lines = (carry + buf.subarray(0, n).toString("utf8")).split("\n");
-        carry = lines.pop() ?? "";
-        for (const l of lines) if (l.trim()) res.write(`data: ${l}\n\n`);
-      } finally {
-        closeSync(fd);
-      }
-    }, 1000);
-    const beat = setInterval(() => res.write(": ping\n\n"), 15000);
-    req.on("close", () => {
-      clearInterval(poll);
-      clearInterval(beat);
-    });
+    streamEvents(req, res, join(opts.dir, "events.jsonl"));
   }
 
 

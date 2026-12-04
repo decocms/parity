@@ -60,11 +60,16 @@ const median = (xs: number[]) => {
 export function parseEvents(text: string): { events: MigrationEvent[]; skipped: number } {
   const events: MigrationEvent[] = [];
   let skipped = 0;
+  let seq = 0;
   for (const line of text.split("\n")) {
     if (!line.trim()) continue;
+    // `seq` is the line's position, counted before parsing so a torn line still takes its number:
+    // the SSE stream (server/event-stream.ts) numbers lines the same way, and a client resuming
+    // from a backfill's last seq must land on the same line the stream would call seq+1.
+    seq++;
     try {
       const e = JSON.parse(line);
-      if (e && typeof e.type === "string" && Number.isFinite(Date.parse(e.ts))) events.push(e);
+      if (e && typeof e.type === "string" && Number.isFinite(Date.parse(e.ts))) events.push({ ...e, seq });
       else skipped++;
     } catch {
       skipped++;

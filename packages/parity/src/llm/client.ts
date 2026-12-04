@@ -12,6 +12,7 @@ import {
   isClaudeAgentSdkAvailable,
 } from "./providers/claude-agent-sdk.ts";
 import type { ImageInput, MessageCallParams, ToolCallParams } from "./types.ts";
+import { noteUsage, recordUsage } from "./usage.ts";
 
 export type { Feature, Provider } from "./models.ts";
 export type { ImageInput, MessageCallParams, ToolCallParams } from "./types.ts";
@@ -179,11 +180,12 @@ export async function callTool<T = Record<string, unknown>>(
   const timeoutMs = params.timeoutMs ?? defaultTimeout(params);
   await acquireLlmSlot();
   try {
-    if (provider === "anthropic") return await callAnthropicTool<T>(params, model, timeoutMs);
-    if (provider === "openrouter") return await callOpenRouterTool<T>(params, model, timeoutMs);
-    if (provider === "claude-agent-sdk")
-      return await callToolSdk<T>({ ...params, model, timeoutMs });
-    return null;
+    return await recordUsage<T>({ kind: "tool", feature: params.feature, provider, model }, async () => {
+      if (provider === "anthropic") return await callAnthropicTool<T>(params, model, timeoutMs);
+      if (provider === "openrouter") return await callOpenRouterTool<T>(params, model, timeoutMs);
+      if (provider === "claude-agent-sdk") return await callToolSdk<T>({ ...params, model, timeoutMs });
+      return null;
+    });
   } finally {
     releaseLlmSlot();
   }
@@ -227,6 +229,7 @@ async function callAnthropicTool<T>(
       },
       { signal },
     );
+    noteAnthropicUsage(response.usage);
     for (const block of response.content) {
       if (block.type === "tool_use" && block.name === params.tool.name) {
         return block.input as T;
@@ -238,6 +241,28 @@ async function callAnthropicTool<T>(
     clear();
   }
   return null;
+}
+
+interface OpenRouterUsage {
+  prompt_tokens?: number;
+  completion_tokens?: number;
+  cost?: number;
+  prompt_tokens_details?: { cached_tokens?: number };
+}
+
+function noteAnthropicUsage(u: Anthropic.Usage | undefined): void {
+  if (!u) return;
+  noteUsage({
+    input: u.input_tokens,
+    output: u.output_tokens,
+    cacheRead: u.cache_read_input_tokens,
+    cacheWrite: u.cache_creation_input_tokens,
+  });
+}
+
+function noteOpenRouterUsage(u: OpenRouterUsage | undefined): void {
+  if (!u) return;
+  noteUsage({ input: u.prompt_tokens, output: u.completion_tokens, cacheRead: u.prompt_tokens_details?.cached_tokens, costUsd: u.cost });
 }
 
 interface OpenAiContentBlock {
@@ -356,7 +381,9 @@ async function openRouterToolOnce<T>(
           content?: string | null;
         };
       }>;
+      usage?: OpenRouterUsage;
     };
+    noteOpenRouterUsage(json.usage);
     const toolCall = json.choices?.[0]?.message?.tool_calls?.[0];
     if (toolCall?.function?.name === params.tool.name) {
       const raw = toolCall.function.arguments ?? "";
@@ -457,11 +484,12 @@ export async function callMessage(params: MessageCallParams): Promise<string | n
   const timeoutMs = params.timeoutMs ?? 60_000;
   await acquireLlmSlot();
   try {
-    if (provider === "anthropic") return await callAnthropicMessage(params, model, timeoutMs);
-    if (provider === "openrouter") return await callOpenRouterMessage(params, model, timeoutMs);
-    if (provider === "claude-agent-sdk")
-      return await callMessageSdk({ ...params, model, timeoutMs });
-    return null;
+    return await recordUsage<string>({ kind: "message", feature: params.feature, provider, model }, async () => {
+      if (provider === "anthropic") return await callAnthropicMessage(params, model, timeoutMs);
+      if (provider === "openrouter") return await callOpenRouterMessage(params, model, timeoutMs);
+      if (provider === "claude-agent-sdk") return await callMessageSdk({ ...params, model, timeoutMs });
+      return null;
+    });
   } finally {
     releaseLlmSlot();
   }
@@ -484,6 +512,7 @@ async function callAnthropicMessage(
       },
       { signal },
     );
+    noteAnthropicUsage(response.usage);
     const parts: string[] = [];
     for (const block of response.content) {
       if (block.type === "text") parts.push(block.text);
@@ -527,7 +556,9 @@ async function callOpenRouterMessage(
     if (!response.ok) return null;
     const json = (await response.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
+      usage?: OpenRouterUsage;
     };
+    noteOpenRouterUsage(json.usage);
     return json.choices?.[0]?.message?.content ?? null;
   } catch {
     return null;

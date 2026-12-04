@@ -11,7 +11,7 @@
  *   GET  /api/notes?page=<p>                          → notes (optionally by page)
  *   POST /api/events   {type, ...}                    → append .parity/events.jsonl
  *   GET  /api/events                                  → backfill (all events)
- *   GET  /events                                      → SSE tail (live)
+ *   GET  /events[?since=<seq>]                        → SSE: replay past the cursor, then tail
  *
  * Events are the single source of truth: everything appends to events.jsonl and
  * a poller tails the file, so any producer — this daemon, `parity`, a hook —
@@ -20,8 +20,10 @@
  *   PARITY_DIR=<...>/.parity PORT=7788 bun server/daemon.ts
  */
 import { type IncomingMessage, type ServerResponse, createServer } from "node:http";
-import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { streamEvents } from "../../parity/src/server/event-stream.ts";
+import { parseEvents } from "../../parity/src/timeline/compute.ts";
 
 const DIR = resolve(process.env.PARITY_DIR ?? ".parity");
 const PORT = Number(process.env.PORT ?? 7788);
@@ -46,22 +48,6 @@ const readLines = (file: string): unknown[] =>
     : [];
 
 const append = (file: string, obj: unknown) => appendFileSync(file, `${JSON.stringify(obj)}\n`);
-
-// ── SSE fan-out, fed by tailing events.jsonl ────────────────────────────────
-const clients = new Set<ServerResponse>();
-let offset = existsSync(EVENTS) ? statSync(EVENTS).size : 0;
-
-setInterval(() => {
-  if (!existsSync(EVENTS)) return;
-  const size = statSync(EVENTS).size;
-  if (size < offset) offset = 0; // file truncated/rotated
-  if (size <= offset) return;
-  const chunk = readFileSync(EVENTS).subarray(offset, size).toString("utf8");
-  offset = size;
-  for (const line of chunk.split("\n").filter(Boolean)) {
-    for (const c of clients) c.write(`data: ${line}\n\n`);
-  }
-}, 400);
 
 function readBody(req: IncomingMessage): Promise<string> {
   return new Promise((res) => {
@@ -95,16 +81,8 @@ const server = createServer(async (req, res) => {
 
   // Live event stream.
   if (path === "/events" && req.method === "GET") {
-    res.writeHead(200, {
-      "content-type": "text/event-stream",
-      "cache-control": "no-store",
-      connection: "keep-alive",
-      "access-control-allow-origin": "*",
-    });
-    res.write(":ok\n\n");
-    clients.add(res);
-    req.on("close", () => clients.delete(res));
-    return;
+    // Replays from Last-Event-ID / ?since, then tails — the same stream `parity hub` serves.
+    return streamEvents(req, res, EVENTS, { "access-control-allow-origin": "*" });
   }
 
   // Can this URL be embedded in an iframe from our origin? Decides embed (best
@@ -126,8 +104,8 @@ const server = createServer(async (req, res) => {
     }
   }
 
-  // Backfill.
-  if (path === "/api/events" && req.method === "GET") return json(res, 200, readLines(EVENTS));
+  // Backfill, numbered like the stream so the client can resume it with ?since=<last seq>.
+  if (path === "/api/events" && req.method === "GET") return json(res, 200, parseEvents(existsSync(EVENTS) ? readFileSync(EVENTS, "utf8") : "").events);
 
   // Emit an event (used by hooks / `parity event` / this daemon).
   if (path === "/api/events" && req.method === "POST") {
