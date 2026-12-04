@@ -29,7 +29,8 @@ repo's rules to obey).
 
 ## Loop
 
-1. Run `build_cmd | tail -60` — read the error.
+1. Run `build_cmd` through spill — `node "${CLAUDE_PLUGIN_ROOT}/hooks/lib/spill.mjs" <<'PARITY_CMD'`,
+   the command, `PARITY_CMD` — and read the error lines it lists (full log at the path it prints).
 2. Find the file:line in the error. Read that file.
 3. Apply the minimal fix. Run the build again.
 4. After at most 3 attempts, end your reply with one prefixed line:

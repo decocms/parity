@@ -282,6 +282,10 @@ Every turn re-reads the whole conversation. Before your first large read, load
 `${CLAUDE_PLUGIN_ROOT}/skills/knowledge-map/context-budget.md` (never read state files whole; read by range;
 bound command output; final report at most 40 lines).
 
+Run builds, gates and test suites through spill (`node "${CLAUDE_PLUGIN_ROOT}/hooks/lib/spill.mjs" <<'PARITY_CMD'`,
+the command, `PARITY_CMD`): the full log goes to `.parity/spill/`, you get the exit code, every
+error line, head, tail and the path to `grep -n` (contract in `${CLAUDE_PLUGIN_ROOT}/agents/runner.md`).
+
 <!-- library-docs:begin -->
 ## Third-party library docs (Context7)
 

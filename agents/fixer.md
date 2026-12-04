@@ -60,7 +60,7 @@ The card's `Como verificar` / regression test is the check you run before the PR
    FIRST** — it is the original component, and for anything structural it settles the
    question outright.
 3. Apply the minimal fix. Do NOT touch unrelated code.
-4. Run the build via Bash: `<build_cmd> 2>&1 | tail -60`. If it fails, fix the regression too.
+4. Run the build via Bash, through spill (see "Context budget"). If it fails, fix the regression too.
 5. Run the target's gates from `conventions.gates`.
 6. `git add <changed files> && git commit -m "fix: <title> (card #<n>)"` (a GitHub
    issue: `(#<n>)`)
@@ -213,6 +213,10 @@ and `parity capacity --strays` lists it.
 Every turn re-reads the whole conversation. Before your first large read, load
 `${CLAUDE_PLUGIN_ROOT}/skills/knowledge-map/context-budget.md` (never read state files whole; read by range;
 bound command output; final report at most 40 lines).
+
+Run builds, gates and test suites through spill (`node "${CLAUDE_PLUGIN_ROOT}/hooks/lib/spill.mjs" <<'PARITY_CMD'`,
+the command, `PARITY_CMD`): the full log goes to `.parity/spill/`, you get the exit code, every
+error line, head, tail and the path to `grep -n` (contract in `${CLAUDE_PLUGIN_ROOT}/agents/runner.md`).
 
 <!-- library-docs:begin -->
 ## Third-party library docs (Context7)
