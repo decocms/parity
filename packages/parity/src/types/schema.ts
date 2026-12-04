@@ -1577,6 +1577,11 @@ export const ParityRc = z.object({
    * `PARITY_NOISE` win over this. See `src/engine/noise.ts`.
    */
   noise: z.enum(["off", "quiet", "balanced", "aggressive"]).optional(),
+  /**
+   * #803 — directory of the shared lessons store (`<home>/lessons/<source>__<target>.json`).
+   * Relative to this file; `~` expands. `PARITY_LESSONS_HOME` wins. Unset = no sharing.
+   */
+  lessonsHome: z.string().optional(),
 });
 export type ParityRc = z.infer<typeof ParityRc>;
 

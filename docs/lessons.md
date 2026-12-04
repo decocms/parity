@@ -22,6 +22,37 @@ id, sweep fingerprint, selector id, or `component:<plan name>`) that proved it. 
 - **Support is not causation.** Three runs citing a lesson are three corroborating outcomes, not a
   controlled comparison. That is why adoption below needs held-out measurement.
 
+### Shared across migrations (opt-in)
+
+What one migration learns can reach the next one of the same stack. Off unless a home is set:
+`PARITY_LESSONS_HOME`, else `.parityrc.json` `lessonsHome` (beside `.parity/`, relative to it).
+The home is meant to be a private checkout your team already uses for migration data; parity
+reads and writes it but never commits or pushes it. With no home, nothing changes and nothing is
+written outside `.parity/`.
+
+- **Layout.** `<home>/lessons/<source.kind>__<target.name>.json` (both from
+  `.parity/migration.json`), the local schema plus `origin` on each lesson (first promoter) and on
+  each evidence row (whose run proved it).
+- **Origin is a hash.** `migration.json` has no id of its own and the fields that identify it name
+  the client, so the origin is `m-` plus 10 hex of sha256(`target.repo`, else the target dir). Stable
+  across resumes, not a client name. It is a pseudonym, not anonymity, which is why the draft
+  below drops it.
+- **Promote.** `parity lesson promote` merges active lessons with live evidence. Same normalised
+  cue and action as an active shared lesson unions the evidence; otherwise it is added. Only live
+  rows travel, a retired shared lesson is never revived, and a rerun is a no-op. The orchestrator
+  runs it on entering `done`.
+- **Read.** `parity lesson list` prints local lessons, then shared ones for the same stack marked
+  `shared:<origin>`, so porter/fixer dispatches get both.
+- **Reversal crosses the share.** Every withdrawal (`accept`, `plan verify`, `plan audit`,
+  `lesson withdraw`) also withdraws this migration's rows in the shared file. Only its own rows: the
+  same ref string names a different finding in another migration. A shared lesson left with no
+  live evidence retires there.
+- **Toward public knowledge.** `parity lesson draft-knowledge --min N` prints a markdown draft of
+  active shared lessons proved in at least N migrations: cue, action and count only. Evidence and
+  origins are dropped, and URLs, emails, hostnames and `--redact` terms are replaced. There is no
+  reliable pattern for a client name, so a person reviews every line and opens the PR. It never
+  writes into `skills/`; adopting it falls under the contract below.
+
 Not built: extracting lessons from findings automatically (a cue and an action are prose, so this
 is a model call, and a lesson a model writes from its own run approves itself), and evidence on
 learned selectors. A selector's successes are counters per run, not findings anyone reverses, so

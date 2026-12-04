@@ -160,6 +160,12 @@ set it when the trigger carries no such text (an icon button).
 `noise` sets how politely parity paces its requests to a live store — see
 [Polite crawling](./cli.md#polite-crawling---noise-769). `--noise` and `PARITY_NOISE` win over it.
 
+`lessonsHome` points at a shared lessons store, e.g. a private checkout your team uses for
+migration data (relative to the `.parityrc.json` beside `.parity/`; `~` expands).
+`PARITY_LESSONS_HOME` wins over it. Unset means no sharing and nothing written outside `.parity/`.
+See `parity lesson promote` in the [CLI reference](./cli.md) and the contract in
+[`docs/lessons.md`](../../../docs/lessons.md).
+
 > **Credentials are NEVER read from `.parityrc.json`.** Set `PARITY_LOGIN_EMAIL` and `PARITY_LOGIN_PASSWORD` as environment variables (`.parityrc.json` is for non-secret config only).
 
 ## `.parityignore`
@@ -240,4 +246,5 @@ Off unless the file exists and says `"enabled": true`.
 | `PARITY_CHECKOUT_NAME` / `_DOCUMENT` / `_PHONE` | Profile fields for `parity sweep`'s checkout flow, only when the VTEX checkout asks for them |
 | `PARITY_STUDIO_URL` / `_TOKEN` / `_ORG` | deco Studio task board (`parity studio`, `parity sweep --board studio`); default is the `bunx decocms auth login` session |
 | `PARITY_NOISE` | Noise profile (`off`, `quiet`, `balanced`, `aggressive`) when `--noise` is not given; see [Polite crawling](./cli.md#polite-crawling---noise-769) |
+| `PARITY_LESSONS_HOME` | Shared lessons store directory; wins over `.parityrc.json` `lessonsHome` |
 | `GITHUB_STEP_SUMMARY` | (CI-set) When set, `parity pr --github` appends Markdown |

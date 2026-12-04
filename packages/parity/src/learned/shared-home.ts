@@ -1,0 +1,75 @@
+/**
+ * Where shared lessons live (#803), and which file of it belongs to this migration.
+ *
+ * The home is opt-in: `PARITY_LESSONS_HOME`, then `.parityrc.json` `lessonsHome` beside the
+ * `.parity/` dir. With neither, every function here returns null and nothing is ever written
+ * outside `.parity/` — a migration on a machine that never configured a home behaves exactly as
+ * before. The home is meant to be a private checkout the team already keeps migration data in;
+ * parity never commits or pushes it.
+ */
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { loadParityRc } from "../ignore/parser.ts";
+
+export function lessonsHome(dir: string): string | null {
+  const env = process.env.PARITY_LESSONS_HOME?.trim();
+  // The rc sits at the target root, one level above `.parity/`, which is where `--dir` points.
+  const root = dirname(resolve(dir));
+  const raw = env || loadParityRc(root).lessonsHome?.trim();
+  if (!raw) return null;
+  const expanded = raw.replace(/^~(?=$|\/)/, homedir());
+  return isAbsolute(expanded) ? expanded : resolve(root, expanded);
+}
+
+type MigrationState = {
+  source?: { kind?: string };
+  target?: { name?: string; repo?: string; dir?: string };
+};
+
+function readState(dir: string): MigrationState | null {
+  try {
+    return JSON.parse(readFileSync(join(dir, "migration.json"), "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+const safe = (s: string) => s.toLowerCase().replace(/[^a-z0-9-]+/g, "-");
+
+/**
+ * The migration id stamped on everything it promotes. `migration.json` has no id or slug of its
+ * own, and the fields that do identify it (`target.repo`, `source.prodUrl`) name the client, so the
+ * id is a short hash of `target.repo` (the target dir when no repo is set yet): stable across
+ * resumes, distinct per migration, and not a client name sitting in a shared file. It is a
+ * pseudonym, not anonymity — a guessable repo name can be hashed and matched — which is fine for a
+ * private home and is why `draft-knowledge` drops origins entirely.
+ */
+export function migrationOrigin(dir: string, state = readState(dir)): string {
+  const key = state?.target?.repo || state?.target?.dir || resolve(dir);
+  return `m-${createHash("sha256").update(key).digest("hex").slice(0, 10)}`;
+}
+
+/**
+ * This migration's file in the shared home: `<home>/lessons/<source.kind>__<target.name>.json`.
+ * Lessons are keyed by stack because a fix for a vtex-io → tanstack-deco port means nothing to a
+ * faststore one. Null without a home, or before discovery has recorded both kinds.
+ */
+export function sharedStore(
+  dir: string,
+): { home: string; path: string; origin: string; stack: string } | null {
+  const home = lessonsHome(dir);
+  if (!home) return null;
+  const state = readState(dir);
+  const source = state?.source?.kind;
+  const target = state?.target?.name;
+  if (!source || !target) return null;
+  const stack = `${safe(source)}__${safe(target)}`;
+  return {
+    home,
+    path: join(home, "lessons", `${stack}.json`),
+    origin: migrationOrigin(dir, state),
+    stack,
+  };
+}

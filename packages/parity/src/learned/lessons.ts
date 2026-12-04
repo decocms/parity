@@ -21,9 +21,10 @@
  * loop. `docs/lessons.md` is the contract any such loop has to meet.
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { z } from "zod";
 import { emitEvent } from "../events.ts";
+import { sharedStore } from "./shared-home.ts";
 
 /**
  * Lesson text is read back into agent prompts, and a cue can quote a finding's summary, which is
@@ -48,6 +49,8 @@ const Evidence = z.object({
   at: z.string(),
   withdrawnAt: z.string().optional(),
   withdrawnReason: z.string().optional(),
+  /** Shared store only: the migration this row was promoted from (`migrationOrigin`). */
+  origin: z.string().optional(),
 });
 export type Evidence = z.infer<typeof Evidence>;
 
@@ -59,6 +62,8 @@ const Lesson = z.object({
   status: z.enum(["active", "retired"]).default("active"),
   retiredReason: z.string().optional(),
   createdAt: z.string(),
+  /** Shared store only: the migration that first promoted it. Per-row origins say who else saw it. */
+  origin: z.string().optional(),
 });
 export type Lesson = z.infer<typeof Lesson>;
 
@@ -69,21 +74,26 @@ type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 
 export const isLive = (e: Evidence) => !e.withdrawnAt;
 
-export function readLessons(dir: string): Lesson[] {
-  if (!existsSync(file(dir))) return [];
-  return LessonsFile.parse(JSON.parse(readFileSync(file(dir), "utf8"))).lessons;
+export function readLessonsFile(path: string): Lesson[] {
+  if (!existsSync(path)) return [];
+  return LessonsFile.parse(JSON.parse(readFileSync(path, "utf8"))).lessons;
 }
+
+export const readLessons = (dir: string) => readLessonsFile(file(dir));
 
 /** Only these reach a prompt. A retired lesson is kept for review, never applied. */
 export const activeLessons = (dir: string) => readLessons(dir).filter((l) => l.status === "active");
 
-function save(dir: string, lessons: Lesson[]): void {
-  mkdirSync(dir, { recursive: true });
+export function saveLessonsFile(path: string, lessons: Lesson[]): void {
+  mkdirSync(dirname(path), { recursive: true });
   // Rename over the file so a crash mid-write cannot leave a torn JSON that loses every lesson.
-  const tmp = `${file(dir)}.tmp`;
+  // The pid keeps two migrations writing one shared file from sharing a tmp file.
+  const tmp = `${path}.${process.pid}.tmp`;
   writeFileSync(tmp, `${JSON.stringify({ lessons }, null, 2)}\n`);
-  renameSync(tmp, file(dir));
+  renameSync(tmp, path);
 }
+
+const save = (dir: string, lessons: Lesson[]) => saveLessonsFile(file(dir), lessons);
 
 /** `<run>:<ref>`. Run ids carry no colon (`newRunId`); a ref may (`component:Header`). */
 function parseEvidence(spec: string, at = new Date().toISOString()): Evidence | null {
@@ -135,25 +145,26 @@ export function retireLesson(dir: string, id: string, reason: string): Result<Le
 }
 
 /**
- * A finding was reversed (accepted as-is, or its verification failed): withdraw every live evidence
- * row that cites `ref`, in any run, and retire each lesson this leaves with none. A lesson that still
- * has other live evidence stays active — one reversal does not erase what other runs proved.
- * Returns how many rows it withdrew and the ids it retired. No lessons file is a no-op, never a write.
+ * Withdraw every live row citing `ref` in one lessons file and retire what that leaves with none.
+ * `origin` narrows it to one migration's rows: in the shared store a ref like
+ * `dom-structure:/::desktop` names a different finding in every migration, so a reversal in one
+ * must never withdraw what another proved.
  */
-export function withdrawEvidence(
-  dir: string,
+function withdrawInFile(
+  path: string,
   ref: string,
   reason: string,
+  origin?: string,
 ): { withdrawn: number; retired: string[] } {
-  if (!existsSync(file(dir))) return { withdrawn: 0, retired: [] };
-  const lessons = readLessons(dir);
+  if (!existsSync(path)) return { withdrawn: 0, retired: [] };
+  const lessons = readLessonsFile(path);
   const at = new Date().toISOString();
   const retired: string[] = [];
   let withdrawn = 0;
   for (const l of lessons) {
     let hit = false;
     for (const e of l.evidence) {
-      if (e.ref !== ref || !isLive(e)) continue;
+      if (e.ref !== ref || !isLive(e) || (origin && e.origin !== origin)) continue;
       e.withdrawnAt = at;
       e.withdrawnReason = reason;
       hit = true;
@@ -165,10 +176,34 @@ export function withdrawEvidence(
       retired.push(l.id);
     }
   }
-  if (!withdrawn) return { withdrawn, retired };
-  save(dir, lessons);
-  for (const id of retired) emitEvent(dir, "lesson-retired", { id, ref, reason });
+  if (withdrawn) saveLessonsFile(path, lessons);
   return { withdrawn, retired };
+}
+
+/**
+ * A finding was reversed (accepted as-is, or its verification failed): withdraw every live evidence
+ * row that cites `ref`, in any run, and retire each lesson this leaves with none. A lesson that still
+ * has other live evidence stays active — one reversal does not erase what other runs proved.
+ * Returns how many rows it withdrew and the ids it retired. No lessons file is a no-op, never a write.
+ *
+ * With a shared home configured (#803) the same reversal reaches this migration's promoted rows
+ * there too; those retired ids come back as `shared:l-<n>`. It lives here, not in the CLI, so every
+ * door that reverses a finding (`accept`, `plan verify`, `plan audit`) carries it to the shared
+ * store: a promoted lesson whose finding was reversed at home would otherwise keep teaching others.
+ */
+export function withdrawEvidence(
+  dir: string,
+  ref: string,
+  reason: string,
+): { withdrawn: number; retired: string[] } {
+  const local = withdrawInFile(file(dir), ref, reason);
+  const store = sharedStore(dir);
+  const shared = store
+    ? withdrawInFile(store.path, ref, reason, store.origin)
+    : { withdrawn: 0, retired: [] };
+  const retired = [...local.retired, ...shared.retired.map((id) => `shared:${id}`)];
+  for (const id of retired) emitEvent(dir, "lesson-retired", { id, ref, reason });
+  return { withdrawn: local.withdrawn + shared.withdrawn, retired };
 }
 
 /**
