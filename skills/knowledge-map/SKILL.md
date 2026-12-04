@@ -56,6 +56,7 @@ Log the miss (through `runner` if you have no shell), then go on without it:
 - `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/perf/edge-caching.md` — read when Cache-Control, staleTime, cache profiles, purge
 - `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/known-issues/references/cache.md` — read when cache known issues, contamination across users
 - `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/known-issues/references/worker-memory-kv.md` — read when worker memory limit, KV offload
+- `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/known-issues/references/dependency-pins.md` — read when a v8 site's floating packages drift from the template's pins (`tanstack-deco`)
 - `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/known-issues/references/matchers-ab-testing.md` — read when matchers, A/B tests, cache keys
 - `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/tanstack/on-demand.md` — read when cart/user call on every page load, per-user data in cached HTML
 
