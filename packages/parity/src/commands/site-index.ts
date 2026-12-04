@@ -4,6 +4,7 @@ import chalk from "chalk";
 import { resolveSitemapUrls } from "../diff/sitemap.ts";
 import { type ParsedRobots, fetchRobots, parseRobots } from "../diff/robots.ts";
 import { launchBrowser } from "../engine/browser.ts";
+import { politeFetch } from "../engine/noise.ts";
 import { classifyPath } from "../engine/sitemap-discover.ts";
 import { emitEvent } from "../events.ts";
 import { loadPlan, savePlan } from "../migrate/plan.ts";
@@ -300,7 +301,7 @@ async function crawl(opts: SiteIndexOptions, deps: SiteIndexDeps): Promise<numbe
     deps.fetchHtml ??
     (async (path: string) => {
       try {
-        const r = await fetch(new URL(path, prod), {
+        const r = await politeFetch(new URL(path, prod), {
           signal: AbortSignal.timeout(20_000),
           headers: { "User-Agent": CRAWLER_UA },
         });

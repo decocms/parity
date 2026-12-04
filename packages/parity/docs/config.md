@@ -54,7 +54,8 @@ Selector overrides and run defaults. Placed at the project root.
   "serverFnPattern": "_serverFn",
   "addToCartConfirmMs": 2000,
   "overlaySelectors": ["#NewsletterPopup", "[data-newsletter-popup]"],
-  "minicartPanel": "[data-qa-minicart]"
+  "minicartPanel": "[data-qa-minicart]",
+  "noise": "balanced"
 }
 ```
 
@@ -156,6 +157,9 @@ same flow. Without it (and without a learned one) the trigger is found by
 accessible name — filtrar, filtros, filter(s), refinar — so it is rarely needed;
 set it when the trigger carries no such text (an icon button).
 
+`noise` sets how politely parity paces its requests to a live store — see
+[Polite crawling](./cli.md#polite-crawling---noise-769). `--noise` and `PARITY_NOISE` win over it.
+
 > **Credentials are NEVER read from `.parityrc.json`.** Set `PARITY_LOGIN_EMAIL` and `PARITY_LOGIN_PASSWORD` as environment variables (`.parityrc.json` is for non-secret config only).
 
 ## `.parityignore`
@@ -215,4 +219,5 @@ ignores them and only reclassifies the unscoped (`match`-only) entries described
 | `PARITY_LOGIN_EMAIL` / `_PASSWORD` | Credentials for the `login` flow (and `parity sweep`'s account-area / checkout flows) |
 | `PARITY_CHECKOUT_NAME` / `_DOCUMENT` / `_PHONE` | Profile fields for `parity sweep`'s checkout flow, only when the VTEX checkout asks for them |
 | `PARITY_STUDIO_URL` / `_TOKEN` / `_ORG` | deco Studio task board (`parity studio`, `parity sweep --board studio`); default is the `bunx decocms auth login` session |
+| `PARITY_NOISE` | Noise profile (`off`, `quiet`, `balanced`, `aggressive`) when `--noise` is not given; see [Polite crawling](./cli.md#polite-crawling---noise-769) |
 | `GITHUB_STEP_SUMMARY` | (CI-set) When set, `parity pr --github` appends Markdown |

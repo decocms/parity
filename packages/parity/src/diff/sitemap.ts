@@ -1,4 +1,5 @@
 import * as cheerio from "cheerio";
+import { politeFetch } from "../engine/noise.ts";
 
 export interface ParsedSitemap {
   urls: string[];
@@ -25,7 +26,7 @@ export async function fetchSitemap(
     const controller = new AbortController();
     const t = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const res = await fetch(url, {
+      const res = await politeFetch(url, {
         signal: controller.signal,
         headers: {
           "User-Agent":
@@ -92,7 +93,7 @@ async function fetchDecoPages(baseUrl: string, timeoutMs = 15_000): Promise<stri
   const controller = new AbortController();
   const t = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch(url, {
+    const res = await politeFetch(url, {
       signal: controller.signal,
       headers: {
         "User-Agent":
