@@ -666,6 +666,14 @@ describe("resume keeps its pages", () => {
     writeFileSync(join(dir, "site-index.lock"), JSON.stringify({ pid: 2 ** 22 + 12345 }));
     expect(await siteIndexCommand(opts, deps)).toBe(0);
     expect(existsSync(join(dir, "site-index.lock"))).toBe(false);
+    // Release removes only our own lock: one that is someone else's by the time we finish stays.
+    const theirs = JSON.stringify({ pid: process.ppid, token: "theirs" });
+    const swap = async () => {
+      writeFileSync(join(dir, "site-index.lock"), theirs);
+      return null;
+    };
+    expect(await siteIndexCommand(opts, { ...deps, robots: swap })).toBe(0);
+    expect(readFileSync(join(dir, "site-index.lock"), "utf8")).toBe(theirs);
   });
 
   it("sameSite folds case, default port, query, hash and slashes; a real mismatch is refused, pages kept", async () => {

@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import chalk from "chalk";
 import { resolveSitemapUrls } from "../diff/sitemap.ts";
@@ -7,6 +7,7 @@ import { launchBrowser } from "../engine/browser.ts";
 import { politeFetch } from "../engine/noise.ts";
 import { classifyPath } from "../engine/sitemap-discover.ts";
 import { emitEvent } from "../events.ts";
+import { alive, claimLock, newRec, releaseLock } from "../hub/dir-lock.ts";
 import { loadPlan, savePlan } from "../migrate/plan.ts";
 import {
   type IndexedPage,
@@ -24,7 +25,6 @@ import {
   siteIndexSummary,
 } from "../migrate/site-index.ts";
 import { collectTouchedRoutes, readDom, renderPage, selectScanPages } from "./plan-audit.ts";
-import { alive } from "../hub/dir-lock.ts";
 
 /**
  * `parity site index` — a background crawl that maps components to pages while the migration runs.
@@ -142,25 +142,12 @@ const readLockPid = (dir: string): number | null => {
 /**
  * Take the per-migration lock with O_EXCL before any network I/O: the pid in site-index.json is
  * written only after robots, sitemap and the browser launch, and two near-simultaneous starts both
- * passed `isRunning` in that gap. A lock held by a dead pid (or ours) is stale and taken over.
+ * passed `isRunning` in that gap. Only a dead holder makes the lock stale, never its age: a crawl
+ * runs for hours. The takeover is dir-lock's on purpose: reading a dead pid and then unlinking the
+ * path, as this did on its own, deleted whatever lock a faster starter had created in between, and
+ * both crawled (#815).
  */
-function claimLock(dir: string): boolean {
-  const body = JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() });
-  for (let i = 0; i < 2; i++) {
-    try {
-      writeFileSync(join(dir, LOCK), body, { flag: "wx" });
-      return true;
-    } catch (e) {
-      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-      const pid = readLockPid(dir);
-      if (pid && pid !== process.pid && alive(pid)) return false;
-      try {
-        unlinkSync(join(dir, LOCK));
-      } catch {}
-    }
-  }
-  return false;
-}
+const SITE_LOCK_STALE_MS = Number.POSITIVE_INFINITY;
 
 const toPath = (u: string, base: string) => {
   try {
@@ -176,7 +163,8 @@ export async function siteIndexCommand(
   deps: SiteIndexDeps = {},
 ): Promise<number> {
   mkdirSync(opts.dir, { recursive: true });
-  if (!claimLock(opts.dir)) {
+  const rec = newRec();
+  if (!claimLock(join(opts.dir, LOCK), SITE_LOCK_STALE_MS, rec)) {
     console.error(
       chalk.red(
         `A site index crawl is already running (pid ${readLockPid(opts.dir) ?? "?"}). One per migration.`,
@@ -187,10 +175,7 @@ export async function siteIndexCommand(
   try {
     return await crawl(opts, deps);
   } finally {
-    // Only our own lock: a failed claim never reaches here.
-    try {
-      unlinkSync(join(opts.dir, LOCK));
-    } catch {}
+    releaseLock(join(opts.dir, LOCK), rec.token);
   }
 }
 
