@@ -110,7 +110,9 @@ One server, two faces:
   A component's card shows its design render when the plan says `reference.designNode`. Inside an MCP host
   (no fetch) use the `DESIGN_*` tools instead.
 - **`/lite`** — the earlier mobile-first page (the MCP App's fallback when the cockpit build is absent): run header (phase, stage, round and fix budget, score
-  and the last few scores, the latest saved run's verdict), a **RUN STOPPED / STALE**
+  and the last few scores, the latest saved run's verdict), `coverage` in the overview data (plan pages /
+  site-index routes / components covered, partial and unseen, with the latest score beside them; see
+  `parity coverage` in cli.md), a **RUN STOPPED / STALE**
   alert, agents running, live events (SSE; bookkeeping types hidden unless you tick
   "include noise"), `rounds/*.md`, the hunter's findings, the queue and QA cards,
   parked questions with an answer form, and owner tasks with their status.

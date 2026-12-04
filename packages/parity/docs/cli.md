@@ -2876,6 +2876,24 @@ listed, never dropped. The orchestrator records the result as `state.milestones`
 `measureMilestone` in `src/migrate/progress.ts` (component ruler over its pages + share of
 its flows passing on the candidate).
 
+## `parity coverage` — what the score was measured over
+
+The score says how close the candidate is on what was compared; `parity coverage [--dir .parity]
+[--output <dir>] [--json]` says what was not (#770). Derived on every call, never stored, from
+`migration-plan.json`, `site-index.json` and every `runs/*/report.json` whose prod host matches the
+plan's:
+
+- **pages** — the plan's pages. A template page counts through any of its `samples`.
+- **routes** — every path the `parity site index` crawl queued, literally (absent without an index).
+- **components** — plan components, through the pages that list them.
+
+Each entry is `covered` (one run captured it on both sides on every viewport that run measured),
+`partial` (one side, some viewports, or a side whose page never answered) or `unseen`. Sides are
+paired within a run, never across runs. The text output lists the plan pages not yet covered and the
+site-index routes never compared: the next work queue. Exit 0 when the plan pages (or, with no plan,
+the routes) are all covered, 1 otherwise, 2 when there is no inventory at all: "nothing to compare",
+never 100%. The hub overview carries the counts as `coverage`, with the latest score beside them.
+
 ## `parity intake` — the answers up front
 
 `.parity/intake.json` (in the target repo, beside `migration.json`) holds what `discovery`

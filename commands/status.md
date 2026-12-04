@@ -14,6 +14,11 @@ counts (done / pending / total) from the `status` rows in the sibling
 board (`parity studio tasks --repo <target.repo> --search "[QA]" --limit 3`).
 Route that call through `runner`.
 
+Also show **the coverage line**: `parity coverage --json --dir <target.dir>/.parity` through
+`runner`, reporting covered / partial / unseen for `pages` (and `routes`, `components` when present)
+next to the score, plus the first few unseen pages as the next work queue. A score is never shown
+without it. Exit 2 means there is no inventory: say "nothing compared", never 100%.
+
 Also show **the capacity line**: `parity capacity --json --dir <target.dir> --max
 <budget.maxParallel, default 5>` through `runner`, reporting `slots`, `limitedBy` and
 `advice` (exit 2: say which `unknown` input could not be read; exit 1 is "no headroom",

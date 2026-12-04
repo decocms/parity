@@ -193,6 +193,8 @@ describe("hub data", () => {
     expect(o.runState.status).toBe("no-events");
     // An empty queue is "nothing filed", not "zero open findings".
     expect(o.counts.findings).toBeNull();
+    // no inventory: coverage says "nothing compared", and there is no score to show beside it
+    expect(o.coverage).toMatchObject({ inconclusive: true, score: null, pages: { total: 0 } });
   });
 
   it("eventsTail hides noise unless asked, and reports how much", () => {
