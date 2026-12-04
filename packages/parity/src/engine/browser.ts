@@ -6,6 +6,7 @@ import { chromium, devices } from "playwright";
 import type { Viewport } from "../types/schema.ts";
 import { CAROUSEL_STABILIZER_INIT_SCRIPT } from "./carousel-stabilizer.ts";
 import { sinkBrowser } from "./datalayer.ts";
+import { gateNavigations } from "./noise.ts";
 
 /**
  * Disable CSS animations + transitions to eliminate flake from in-flight motion
@@ -120,7 +121,7 @@ export interface LaunchOptions {
  * `sinkBrowser`). `tests/engine/sink-choke-point.test.ts` fails on any other launch in `src/`.
  */
 export async function launchBrowser(opts: LaunchOptions = {}): Promise<Browser> {
-  return sinkBrowser(await launchRawBrowser(opts));
+  return sinkBrowser(gateNavigations(await launchRawBrowser(opts)));
 }
 
 async function launchRawBrowser(opts: LaunchOptions): Promise<Browser> {

@@ -32,6 +32,7 @@ import {
 import { a11yIssues, probeA11y } from "../engine/a11y-audit.ts";
 import { menuLinkIssues, probeMenuLinks } from "../engine/menu-audit.ts";
 import { HAMBURGER_SELECTORS } from "../engine/menu-links.ts";
+import { politeFetch } from "../engine/noise.ts";
 import { regressionIssues, runRegressionSpecs } from "../engine/regression-specs.ts";
 import { selectorsFor } from "../engine/selectors.ts";
 import { loadParityRc } from "../ignore/parser.ts";
@@ -147,7 +148,7 @@ export function splitFlowsByProfile(
  */
 async function sweepSiteProfile(url: string): Promise<SiteProfile> {
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(15_000), redirect: "follow" });
+    const res = await politeFetch(url, { redirect: "follow" }, { timeoutMs: 15_000 });
     const headers: Record<string, string> = {};
     res.headers.forEach((v, k) => {
       headers[k] = v;

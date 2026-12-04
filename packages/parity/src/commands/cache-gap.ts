@@ -12,6 +12,7 @@ import {
   verdictForSegmentation,
 } from "../diff/cache-probe.ts";
 import { resolveSitemapUrls } from "../diff/sitemap.ts";
+import { noise } from "../engine/noise.ts";
 import { classifyPath } from "../engine/sitemap-discover.ts";
 import { computeVerdict } from "../engine/verdict.ts";
 import { extractLoaderProps, type LoaderProbe } from "../extract/loader-props.ts";
@@ -100,22 +101,32 @@ export type ProbeFetch = (
  *   count comes free with reading it.
  * - `redirect: "manual"`, so a 301 is recorded as itself instead of silently
  *   measuring some other URL's cache.
+ * - paced by the noise limiter, but not through `politeFetch`: the repeat GET
+ *   is the measurement (it is what turns a MISS into a HIT), so it must never
+ *   be merged, and the clock starts after the slot so queueing is not TTFB.
  */
 const httpProbe: ProbeFetch = async (url, ua, body) => {
+  const release = await noise().acquire(url);
   const started = Date.now();
-  const res = await fetch(url, {
-    method: body === undefined ? "GET" : "POST",
-    redirect: "manual",
-    headers: {
-      "user-agent": ua,
-      "accept-encoding": "gzip",
-      accept: "text/html,application/json;q=0.9,*/*;q=0.8",
-      "x-parity-probe": "1",
-      ...(body === undefined ? {} : { "content-type": "application/json" }),
-    },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(60_000),
-  });
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: body === undefined ? "GET" : "POST",
+      redirect: "manual",
+      headers: {
+        "user-agent": ua,
+        "accept-encoding": "gzip",
+        accept: "text/html,application/json;q=0.9,*/*;q=0.8",
+        "x-parity-probe": "1",
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(60_000),
+    });
+  } finally {
+    release();
+  }
+  noise().observe(url, res.status, res.headers.get("retry-after"));
   const buf = await res.arrayBuffer();
   return {
     status: res.status,

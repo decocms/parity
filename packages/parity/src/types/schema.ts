@@ -1571,6 +1571,12 @@ export const ParityRc = z.object({
    * minicart animates in slowly or waits on a cart API before rendering.
    */
   cartRevealTimeoutMs: z.number().optional(),
+  /**
+   * #769 — how politely parity paces its requests to a live (non-local) store:
+   * `off | quiet | balanced | aggressive`. Defaults to `balanced`; `--noise` and
+   * `PARITY_NOISE` win over this. See `src/engine/noise.ts`.
+   */
+  noise: z.enum(["off", "quiet", "balanced", "aggressive"]).optional(),
 });
 export type ParityRc = z.infer<typeof ParityRc>;
 

@@ -1,4 +1,5 @@
 import { resolveSitemapUrls } from "../diff/sitemap.ts";
+import { politeFetch } from "../engine/noise.ts";
 import type { CheckResult, Issue } from "../types/schema.ts";
 import { isLocalhost } from "../util/localhost.ts";
 import type { CheckContext } from "./index.ts";
@@ -92,7 +93,7 @@ async function outcome(origin: string, path: string): Promise<Outcome> {
   const controller = new AbortController();
   const t = setTimeout(() => controller.abort(), TIMEOUT_MS);
   try {
-    const res = await fetch(new URL(path, origin), {
+    const res = await politeFetch(new URL(path, origin), {
       signal: controller.signal,
       redirect: "manual",
       headers: { "User-Agent": "Mozilla/5.0 (compatible; parity-cli/0.1)" },

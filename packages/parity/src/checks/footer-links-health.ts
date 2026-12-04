@@ -1,4 +1,5 @@
 import * as cheerio from "cheerio";
+import { politeFetch } from "../engine/noise.ts";
 import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 import { probeTimeoutMs } from "./lib/probe-timeout.ts";
@@ -173,11 +174,11 @@ async function probeLinks(urls: string[]): Promise<LinkProbeResult[]> {
     urls.map(async (url) => {
       const t = Date.now();
       try {
-        const res = await fetch(url, {
-          method: "HEAD",
-          redirect: "follow",
-          signal: AbortSignal.timeout(probeTimeoutMs(url, 8_000)),
-        });
+        const res = await politeFetch(
+          url,
+          { method: "HEAD", redirect: "follow" },
+          { timeoutMs: probeTimeoutMs(url, 8_000) },
+        );
         return { url, status: res.status, durationMs: Date.now() - t };
       } catch {
         return { url, status: 0, durationMs: Date.now() - t };

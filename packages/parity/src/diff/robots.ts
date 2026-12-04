@@ -1,3 +1,5 @@
+import { politeFetch } from "../engine/noise.ts";
+
 export interface UserAgentRules {
   allow: string[];
   disallow: string[];
@@ -18,7 +20,7 @@ export async function fetchRobots(baseUrl: string, timeoutMs = 10_000): Promise<
   const t = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const url = new URL("/robots.txt", baseUrl).toString();
-    const res = await fetch(url, {
+    const res = await politeFetch(url, {
       signal: controller.signal,
       headers: {
         "User-Agent":

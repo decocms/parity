@@ -4,7 +4,7 @@ import {
 } from "@decocms/catalog";
 import { DESCRIPTION, registerCommands } from "@decocms/vtex-cms";
 import chalk from "chalk";
-import { Command, InvalidArgumentError } from "commander";
+import { Command, InvalidArgumentError, Option } from "commander";
 import { abDetectCommand } from "./commands/ab-detect.ts";
 import { acceptAdd, acceptList, acceptRemove } from "./commands/accept.ts";
 import { auditCommand } from "./commands/audit.ts";
@@ -134,7 +134,9 @@ import { timeCommand } from "./commands/time.ts";
 import { timelineCommand } from "./commands/timeline.ts";
 import { varianceCommand } from "./commands/variance.ts";
 import { vitalsCommand } from "./commands/vitals.ts";
+import { isNoiseProfileName, NOISE_PROFILE_NAMES, setNoiseProfile } from "./engine/noise.ts";
 import { stepCollector } from "./engine/probe-steps.ts";
+import { loadParityRc } from "./ignore/parser.ts";
 import { regressionIssues, runRegressionSpecs } from "./engine/regression-specs.ts";
 import { getPackageVersion } from "./util/version.ts";
 
@@ -155,7 +157,22 @@ program
   .version(getPackageVersion())
   // Without this the root's `--version` shadows every subcommand's: `parity cms schema push
   // --version 1.2.0` printed parity's version and exited 0, publishing nothing.
-  .enablePositionalOptions();
+  .enablePositionalOptions()
+  .addOption(
+    new Option(
+      "--noise <profile>",
+      "How politely to pace requests to a live store; local hosts are never paced (#769). Precedence: this flag, PARITY_NOISE, .parityrc.json `noise`, then balanced.",
+    ).choices(NOISE_PROFILE_NAMES),
+  )
+  // Before every command's action: the limiter is process-wide, so one choice covers the plain
+  // fetches and the browser navigations of whatever command runs.
+  .hook("preAction", () => {
+    const env = process.env.PARITY_NOISE;
+    if (env !== undefined && !isNoiseProfileName(env))
+      console.error(`⚠ PARITY_NOISE=${env} is not a noise profile; ignored.`);
+    const chosen = [program.opts().noise, env, loadParityRc().noise].find(isNoiseProfileName);
+    setNoiseProfile(chosen ?? "balanced");
+  });
 
 program
   .command("run")

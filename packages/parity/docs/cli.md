@@ -228,6 +228,36 @@ red one does, at every level.
 - `warmup=OFF, vitals warm=ON, bypass-cache=OFF, fail-on=critical` (exit code is 1 whenever a
   blocking-severity issue is present — no extra flag needed)
 
+## Polite crawling (`--noise`, #769)
+
+parity runs against someone else's production store, so every request it makes there on purpose
+is paced per host: the sitemap and `robots.txt` reads, `site-index`'s page fetches, `sweep`'s
+home probe, the link checks (`nav-links-health`, `footer-links-health`, `link-target-content`,
+`url-compat-sweep`), `cache-gap`'s probes and every browser `page.goto`. Local hosts (`localhost`,
+`127.0.0.1`, the candidate's dev server) are never paced.
+
+| Profile | req/s per host | burst | in flight per host | backoff without `Retry-After` (max) |
+| --- | --- | --- | --- | --- |
+| `off` | unlimited | — | — | none |
+| `quiet` | 2 | 4 | 1 | 2s doubling (60s) |
+| `balanced` (default) | 5 | 10 | 2 | 1s doubling (30s) |
+| `aggressive` | 20 | 40 | 4 | 0.5s doubling (10s) |
+
+- A **429 or 503** pauses the whole host for its `Retry-After` (or the doubling backoff), and
+  prints one line on stderr: `[noise] 429 from shop.example: backing off 2.0s (Retry-After) [balanced]`.
+  A plain GET/HEAD is retried up to 3 times (2 on `aggressive`); a `Retry-After` longer than the
+  profile's max is not waited out — the host pauses for the max and the 429 is returned.
+- **Identical plain GETs** (same URL and headers) in one run share one request, for 30s on
+  `balanced`. Browser navigations and `cache-gap`'s repeat probe are never merged: there the
+  repeat is the measurement.
+- Each send gets a small random delay (up to 250 ms) so parallel workers do not arrive in lockstep.
+- `site-index` still spaces its pages by `--rate` and `robots.txt` `Crawl-delay`, whichever is
+  slower; the limiter only adds to that.
+
+Pick the profile with the root flag (before the command: `parity --noise quiet sweep …`), then
+`PARITY_NOISE`, then `.parityrc.json` `noise`; the default is `balanced`. `off` restores unpaced
+requests.
+
 ## Flag convention
 
 - `--X` (no `no-` prefix) → enable / opt-in (default OFF unless preset overrides)

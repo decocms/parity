@@ -1,4 +1,5 @@
 import * as cheerio from "cheerio";
+import { politeFetch } from "../engine/noise.ts";
 import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 import { extractFooterLinks } from "./footer-links-health.ts";
@@ -80,11 +81,11 @@ type Fetched = { ok: true; html: string } | { ok: false; why: string };
 
 async function fetchPage(url: string): Promise<Fetched> {
   try {
-    const res = await fetch(url, {
-      redirect: "follow",
-      headers: { accept: "text/html" },
-      signal: AbortSignal.timeout(probeTimeoutMs(url, 15_000)),
-    });
+    const res = await politeFetch(
+      url,
+      { redirect: "follow", headers: { accept: "text/html" } },
+      { timeoutMs: probeTimeoutMs(url, 15_000) },
+    );
     if (res.status >= 400) return { ok: false, why: `HTTP ${res.status}` };
     return { ok: true, html: await res.text() };
   } catch (err) {
