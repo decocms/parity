@@ -139,16 +139,53 @@ export function resetModelOverrides(): void {
 }
 
 /**
+ * `PARITY_LLM_MODEL=<feature>=<model>,…`: the per-feature override as an env var. `--llm-model`
+ * exists only on `parity run`; the env var reaches every command (section, extract, explain, the
+ * plan workers) without threading a flag through each, which is what trying one role on another
+ * tier needs. A malformed entry is said once on stderr: silently running the default would make the
+ * comparison measure the default against itself.
+ */
+let envSpec: string | undefined;
+let envParsed: Partial<Record<Feature, string>> = {};
+function envFeatureOverrides(): Partial<Record<Feature, string>> {
+  const spec = process.env.PARITY_LLM_MODEL ?? "";
+  if (spec === envSpec) return envParsed;
+  envSpec = spec;
+  const { overrides, errors } = parseFeatureOverrides(spec);
+  if (errors.length) console.error(`[llm] PARITY_LLM_MODEL: ${errors.join("; ")}`);
+  envParsed = overrides;
+  return envParsed;
+}
+
+/*
+ * Trying a faster (cheaper) model on one role — the procedure, since a tier is never changed on
+ * judgement alone (#102: a Haiku downgrade broke the purchase journey):
+ *
+ *   1. Fix the inputs: one target, the same pages/flows, one ledger per arm so they do not mix:
+ *      `PARITY_USAGE_LOG=/tmp/arm-a/llm-usage.jsonl`, then `/tmp/arm-b/llm-usage.jsonl`.
+ *   2. Baseline arm: run as usual. Candidate arm: the same command with only that role moved, e.g.
+ *      `PARITY_LLM_MODEL=step-recovery=claude-haiku-4-5 parity run …`.
+ *   3. Compare with `parity usage --dir /tmp/arm-a` vs `/tmp/arm-b` (`--json` to diff): `By model`
+ *      confirms the candidate model actually served the role; then p50/p90 latency, empty and error
+ *      rate, tokens, cost for that feature.
+ *   4. Compare the outcome, not just the call: the run's own result (journey steps reached, score,
+ *      findings) on both arms. Empty rate is the LLM-side proxy; the run outcome is the verdict.
+ *   5. Keep only if outcomes hold on every input. Then change `DEFAULT_FEATURE_TIER` in a PR that
+ *      carries both `parity usage` tables and the outcome comparison; otherwise record the result
+ *      in the comment above the tier so nobody re-runs the same experiment.
+ */
+
+/**
  * Resolve the model ID for a feature/provider pair. Precedence:
  *   1. `--llm-model-default <model>` (defaultModelOverride) — wins everything
- *   2. `--llm-model <feat>=<model>` (featureOverrides[feature])
+ *   2. `--llm-model <feat>=<model>` (featureOverrides[feature]), then `PARITY_LLM_MODEL`
  *   3. `--llm-tier-default <tier>` (defaultTierOverride) + provider map
  *   4. `--llm-premium` (PREMIUM_FEATURE_TIER overlay, reasoning-heavy → opus)
  *   5. DEFAULT_FEATURE_TIER[feature] + provider map
  */
 export function resolveModel(feature: Feature, provider: Provider): string {
   if (defaultModelOverride) return defaultModelOverride;
-  const perFeature = featureOverrides[feature];
+  const perFeature = featureOverrides[feature] ?? envFeatureOverrides()[feature];
   if (perFeature) return perFeature;
   const tier =
     defaultTierOverride ??

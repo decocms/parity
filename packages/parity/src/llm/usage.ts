@@ -171,3 +171,72 @@ export function summarizeUsage(lines: Array<Partial<UsageLine>>): UsageSummary {
     .sort((a, b) => (b.tokens ?? -1) - (a.tokens ?? -1));
   return sum;
 }
+
+export interface RoleRow {
+  key: string;
+  calls: number;
+  ok: number;
+  empty: number;
+  errors: number;
+  /** Nearest-rank latency over every call, failures included: a timeout is latency the run paid. */
+  p50Ms: number;
+  p90Ms: number;
+  input: number | null;
+  output: number | null;
+  cacheRead: number | null;
+  cacheWrite: number | null;
+  costUsd: number | null;
+  /** cacheRead / (input + cacheRead + cacheWrite); null when no call reported input-side tokens. */
+  cacheHitRatio: number | null;
+  /** Calls that reported no tokens at all (counted, never folded in as 0). */
+  unmeasured: number;
+}
+
+const nearestRank = (sorted: number[], p: number) =>
+  sorted[Math.max(0, Math.ceil(p * sorted.length) - 1)] ?? 0;
+
+function roleRows(lines: Array<Partial<UsageLine>>, keyOf: (l: Partial<UsageLine>) => string) {
+  const groups = new Map<string, Array<Partial<UsageLine>>>();
+  for (const l of lines) {
+    const k = keyOf(l) || "unknown";
+    const g = groups.get(k) ?? [];
+    g.push(l);
+    groups.set(k, g);
+  }
+  return [...groups].map(([key, ls]): RoleRow => {
+    const ms = ls.map((l) => (typeof l.ms === "number" ? l.ms : 0)).sort((a, b) => a - b);
+    const sum = (f: keyof UsageTokens) => ls.reduce<number | null>((a, l) => add(a, l[f]), null);
+    const [input, cacheRead, cacheWrite] = [sum("input"), sum("cacheRead"), sum("cacheWrite")];
+    const seen = [input, cacheRead, cacheWrite].reduce<number | null>((a, b) => add(a, b), null);
+    return {
+      key,
+      calls: ls.length,
+      ok: ls.filter((l) => l.outcome === "ok").length,
+      empty: ls.filter((l) => l.outcome === "empty").length,
+      errors: ls.filter((l) => l.outcome === "error").length,
+      p50Ms: nearestRank(ms, 0.5),
+      p90Ms: nearestRank(ms, 0.9),
+      input,
+      output: sum("output"),
+      cacheRead,
+      cacheWrite,
+      costUsd: sum("costUsd"),
+      cacheHitRatio: seen ? (cacheRead ?? 0) / seen : null,
+      unmeasured: ls.filter((l) => lineTokens(l) === null).length,
+    };
+  });
+}
+
+/**
+ * `parity usage`: the ledger by call site (feature) and by model, the numbers a tier change is held
+ * against (#800; #102 is why a tier never moves on judgement alone). Most calls first.
+ */
+export function usageByRole(lines: Array<Partial<UsageLine>>) {
+  const valid = lines.filter((l) => typeof l.ts === "string");
+  const byCalls = (a: RoleRow, b: RoleRow) => b.calls - a.calls || a.key.localeCompare(b.key);
+  return {
+    total: roleRows(valid, () => "all")[0] ?? null,
+    byFeature: roleRows(valid, (l) => l.feature ?? "").sort(byCalls),
+    byModel: roleRows(valid, (l) => l.model ?? "").sort(byCalls),
+  };
+}

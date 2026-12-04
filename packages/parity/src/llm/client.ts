@@ -221,6 +221,10 @@ async function callAnthropicTool<T>(
       {
         model,
         max_tokens: params.maxTokens ?? 2000,
+        // The breakpoint caches tools + system (render order is tools → system → messages), so
+        // both must stay byte-identical per call site: tests/llm/untrusted.test.ts holds that
+        // (#799). Below the model's minimum cacheable length the marker is silently a no-op;
+        // several call sites' prefixes are, and are deliberately not padded to reach it.
         system: [{ type: "text", text: params.systemPrompt, cache_control: { type: "ephemeral" } }],
         tools: [
           {
@@ -252,7 +256,20 @@ interface OpenRouterUsage {
   prompt_tokens?: number;
   completion_tokens?: number;
   cost?: number;
-  prompt_tokens_details?: { cached_tokens?: number };
+  prompt_tokens_details?: { cached_tokens?: number; cache_write_tokens?: number };
+}
+
+/**
+ * OpenRouter forwards Anthropic's `cache_control` only from a content part, so the system prompt
+ * goes as one marked text part: the same breakpoint the direct Anthropic path sets (#799). Not the
+ * top-level `cache_control` shortcut, which marks the LAST block (the page content) and would pay
+ * a cache write on every call for a prefix no other call shares. A slug overridden to another
+ * vendor gets the plain string, so nothing it does not understand is sent.
+ */
+function openRouterSystem(systemPrompt: string, model: string) {
+  return model.startsWith("anthropic/")
+    ? [{ type: "text", text: systemPrompt, cache_control: { type: "ephemeral" } }]
+    : systemPrompt;
 }
 
 function noteAnthropicUsage(u: Anthropic.Usage | undefined): void {
@@ -267,7 +284,16 @@ function noteAnthropicUsage(u: Anthropic.Usage | undefined): void {
 
 function noteOpenRouterUsage(u: OpenRouterUsage | undefined): void {
   if (!u) return;
-  noteUsage({ input: u.prompt_tokens, output: u.completion_tokens, cacheRead: u.prompt_tokens_details?.cached_tokens, costUsd: u.cost });
+  const cacheRead = u.prompt_tokens_details?.cached_tokens;
+  const cacheWrite = u.prompt_tokens_details?.cache_write_tokens;
+  // OpenAI-style `prompt_tokens` already includes the cached part; the ledger uses Anthropic's
+  // split (input = uncached only) so a line means the same thing whichever provider wrote it and
+  // the cache hit ratio in `parity usage` is not diluted by double-counted tokens.
+  const input =
+    typeof u.prompt_tokens === "number"
+      ? Math.max(0, u.prompt_tokens - (cacheRead ?? 0) - (cacheWrite ?? 0))
+      : undefined;
+  noteUsage({ input, output: u.completion_tokens, cacheRead, cacheWrite, costUsd: u.cost });
 }
 
 interface OpenAiContentBlock {
@@ -355,7 +381,7 @@ async function openRouterToolOnce<T>(
         model,
         max_tokens: maxTokens,
         messages: [
-          { role: "system", content: params.systemPrompt },
+          { role: "system", content: openRouterSystem(params.systemPrompt, model) },
           { role: "user", content: userContent },
         ],
         tools: [
@@ -554,7 +580,7 @@ async function callOpenRouterMessage(
         model,
         max_tokens: params.maxTokens ?? 1500,
         messages: [
-          { role: "system", content: params.systemPrompt },
+          { role: "system", content: openRouterSystem(params.systemPrompt, model) },
           { role: "user", content: withLanguage(params.userText) },
         ],
       }),

@@ -48,6 +48,7 @@
 | `parity loop state` | Is the run draining for a context restart? Reads the `loop.json` next to the nearest `.parity/migration.json` (the file the Stop hook writes); exit 0 not draining, 1 draining (dispatch nothing), 2 unreadable |
 | `parity time` | How long did the migration take, and why did it stop? Wall, active and stopped hours (stops by reason), per phase and round; work time by agent x outcome (median/p90); tokens by agent and account label. `--round n --json` feeds the `round-summary` ([below](#parity-time--how-long-and-why-it-stopped)) |
 | `parity timeline` | Where did the time and tokens go? Per phase/round, agent type, concurrency, measurement, pauses, score, token use by agent/kind/phase/tool, from `events.jsonl` and the Claude Code transcripts ([below](#parity-timeline--where-did-the-time-and-tokens-go)) |
+| `parity usage` | The CLI's own LLM calls by feature and by model: calls, empty/error rate, p50/p90 latency, tokens, cache hit ratio, cost, from `llm-usage.jsonl` ([below](#parity-usage--the-clis-llm-calls-by-role)) |
 | `parity mcp` | Expose the migration over MCP on stdio — state, board, worksheet, run verdicts ([`mcp.md`](./mcp.md)) |
 | `parity catalog` | Move a product catalog between platforms: `--from <source> --to <target>` (VTEX → Nuvemshop today), idempotent plan, resumable load, rollback, storefront assets. Same tree as the standalone `catalog` bin — reference: [`packages/catalog/README.md`](../../catalog/README.md) |
 | `parity cockpit` | Serve the migration on a local page: board, page worksheet, component deltas, run verdict ([`cockpit.md`](./cockpit.md)) |
@@ -277,7 +278,7 @@ requests.
 | `--timings` | After the run, print where the capture time went: one line per capture (navigation, load, networkidle, settle, probes, scroll with its skeleton wait, post-scroll, screenshot, box tree, HTML), the stage totals summed across captures, the concurrency reached, the slowest flow steps and the slowest checks. The data is always recorded: `report.json` `timings.phases` (one line per phase, `cand-health` split out of `checks`), `timings.captures[]` (one row per capture with its stages), `flowCaptures[].pages[].timings` and `checks[].syncMs` (a check's own synchronous time; `durationMs` of a check that does not await also contains the work of every check started after it). See [Measuring where `parity run` spends its time](#measuring-where-parity-run-spends-its-time) |
 | `--llm-timeout <seconds>` | Deprecated, no effect — `topIssues` is ranked deterministically (see `report.json`), so there is no LLM aggregation call left to time out |
 | `--llm <provider>` | Force a provider: `anthropic`, `openrouter`, `claude-code`, or `none` (offline) |
-| `--llm-model <overrides>` | Per-feature model override string (see `--help` for syntax) |
+| `--llm-model <overrides>` | Per-feature model override string (see `--help` for syntax). `PARITY_LLM_MODEL` takes the same `<feature>=<model>,…` string and reaches every command, not only `run`; the flag wins when both name a feature ([trying a model on one role](#trying-a-faster-model-on-one-role)) |
 | `--llm-tier-default <tier>` | Default model tier (`haiku`/`sonnet`/`opus`) when a feature has no explicit override |
 | `--llm-model-default <model>` | Default concrete model id, overriding the tier |
 
@@ -1286,6 +1287,48 @@ this path means "behave as before" plus an event. Idle detection reads the pane 
 
 Not reported: rework (the log has no per-commit file lists), findings closed per token, machine load
 over time. See `NEXT.md`.
+
+## `parity usage` — the CLI's LLM calls, by role
+
+`parity timeline` covers the agents; `parity usage` covers the calls the CLI itself makes
+(`llm-usage.jsonl`, above), grouped by feature (call site) and by model.
+
+```bash
+parity usage --dir <target>/.parity         # two tables: by feature, by model
+parity usage --since 6h                     # or an ISO time
+parity usage --json                         # {total, byFeature[], byModel[]}
+```
+
+Per row: calls, empty and error rate, p50/p90 latency (nearest rank, failed calls included: a
+timeout is latency the run paid), input/output/cache-read/cache-write tokens, cache hit ratio
+(`cacheRead / (input + cacheRead + cacheWrite)`), cost when the provider reports it. Tokens no call
+reported print `-` and stay `null` in JSON, and a row says how many of its calls were `not measured`.
+Exit 0 printed, 2 `nothing recorded` (missing or empty ledger, or a `--since` that leaves nothing),
+never a table of zeros.
+
+**Prompt caching.** Each call site's tool definition and system prompt are constant and carry the
+cache breakpoint (OpenRouter: on `anthropic/*` slugs, as a marked system content part); only the
+user message varies, and `tests/llm/untrusted.test.ts` fails if that stops being true. A cache hit
+needs the prefix above the model's minimum cacheable length: selector discovery, step recovery and
+explain clear it on the sonnet tier; the short prompts (PLP/PDP matching, search terms, section
+understanding, component relabeling) do not, so their hit ratio stays at 0 by design rather than
+being padded.
+
+### Trying a faster model on one role
+
+A tier is never changed on judgement alone (#102). The procedure, also written next to
+`DEFAULT_FEATURE_TIER` in `src/llm/models.ts`:
+
+1. Fix the inputs: one target, the same pages and flows, a separate ledger per arm
+   (`PARITY_USAGE_LOG=/tmp/arm-a/llm-usage.jsonl`, then `/tmp/arm-b/llm-usage.jsonl`).
+2. Run the baseline, then the same command with only that role moved:
+   `PARITY_LLM_MODEL=step-recovery=claude-haiku-4-5 parity run …`.
+3. `parity usage --dir /tmp/arm-a` and `--dir /tmp/arm-b`: the `By model` table confirms the candidate served the role;
+   compare p50/p90, empty and error rate, tokens and cost for that feature.
+4. Compare the run outcome on both arms (journey steps reached, score, findings): empty rate is the
+   LLM-side proxy, the outcome is the verdict.
+5. Keep only if outcomes hold on every input, and change the default in a PR that carries both
+   tables and the outcome comparison.
 
 ## `parity capacity` — may one more agent start?
 

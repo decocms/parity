@@ -138,6 +138,7 @@ import {
 } from "./commands/sweep.ts";
 import { timeCommand } from "./commands/time.ts";
 import { timelineCommand } from "./commands/timeline.ts";
+import { usageCommand } from "./commands/usage.ts";
 import { varianceCommand } from "./commands/variance.ts";
 import { vitalsCommand } from "./commands/vitals.ts";
 import { isNoiseProfileName, NOISE_PROFILE_NAMES, setNoiseProfile } from "./engine/noise.ts";
@@ -1264,6 +1265,21 @@ program
   .option("--json", "Emit the report as JSON", false)
   .action((opts) => {
     process.exit(timelineCommand(opts));
+  });
+
+program
+  .command("usage")
+  .description(
+    "The CLI's own LLM calls, from <dir>/llm-usage.jsonl, by feature (call site) and by model: calls, empty and error rate, p50/p90 latency, input/output/cache tokens, cache hit ratio, cost. Tokens a provider did not report print `-` (not measured, never 0). The numbers to hold a model-tier change against (see src/llm/models.ts). Exits 0, or 2 with `nothing recorded` on a missing or empty ledger.",
+  )
+  .option("--dir <dir>", "Directory holding llm-usage.jsonl (the target's .parity/)", ".parity")
+  .option(
+    "--since <iso|duration>",
+    "Only calls at or after this time (ISO timestamp, or 90m / 6h / 2d back from now)",
+  )
+  .option("--json", "Emit the report as JSON", false)
+  .action((opts) => {
+    process.exit(usageCommand(opts));
   });
 
 program

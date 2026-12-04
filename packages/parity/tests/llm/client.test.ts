@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // Mock the Anthropic SDK BEFORE importing client.ts
@@ -24,6 +26,7 @@ import {
   providerLabel,
 } from "../../src/llm/client.ts";
 import { mockFetch } from "../helpers/mock-fetch.ts";
+import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 describe("getProvider / isLlmAvailable / providerLabel", () => {
   const ORIG_ANTHROPIC = process.env.ANTHROPIC_API_KEY;
@@ -236,6 +239,40 @@ describe("callTool — OpenRouter branch", () => {
       tool: { name: "t", description: "d", inputSchema: { type: "object" } },
     });
     expect(out).toEqual({ x: 1 });
+  });
+
+  it("marks the system prompt for caching and records uncached input apart from cache (#799)", async () => {
+    const tmp = makeTmpDir();
+    process.env.PARITY_USAGE_LOG = join(tmp.path, "llm-usage.jsonl");
+    ({ restore } = mockFetch({
+      "/api/v1/chat/completions": {
+        status: 200,
+        body: JSON.stringify({
+          choices: [{ message: { tool_calls: [{ function: { name: "t", arguments: "{}" } }] } }],
+          usage: {
+            prompt_tokens: 1000,
+            completion_tokens: 10,
+            prompt_tokens_details: { cached_tokens: 900, cache_write_tokens: 0 },
+          },
+        }),
+      },
+    }));
+    try {
+      await callTool({
+        feature: "selector-discovery",
+        systemPrompt: "s",
+        userText: "u",
+        tool: { name: "t", description: "d", inputSchema: { type: "object" } },
+      });
+      const init = vi.mocked(globalThis.fetch).mock.calls[0]?.[1];
+      const body = JSON.parse(String(init?.body));
+      expect(body.messages[0].content[0]).toMatchObject({ cache_control: { type: "ephemeral" } });
+      const line = JSON.parse(readFileSync(process.env.PARITY_USAGE_LOG, "utf8"));
+      expect(line).toMatchObject({ input: 100, cacheRead: 900, cacheWrite: 0, output: 10 });
+    } finally {
+      delete process.env.PARITY_USAGE_LOG;
+      tmp.cleanup();
+    }
   });
 
   it("returns null on non-2xx OpenRouter response", async () => {

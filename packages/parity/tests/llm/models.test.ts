@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   applyModelOverrides,
   DEFAULT_FEATURE_TIER,
@@ -33,5 +33,27 @@ describe("model tiers (#256)", () => {
     applyModelOverrides({ premium: true });
     resetModelOverrides();
     expect(resolveModel("explain", "anthropic")).toBe(PROVIDER_MODELS.anthropic.sonnet);
+  });
+});
+
+describe("PARITY_LLM_MODEL per-feature override (#800)", () => {
+  afterEach(() => {
+    delete process.env.PARITY_LLM_MODEL;
+  });
+
+  it("moves only the named role; the CLI flag still wins", () => {
+    process.env.PARITY_LLM_MODEL = "step-recovery=claude-haiku-4-5";
+    expect(resolveModel("step-recovery", "anthropic")).toBe("claude-haiku-4-5");
+    expect(resolveModel("selector-discovery", "anthropic")).toBe(PROVIDER_MODELS.anthropic.sonnet);
+    applyModelOverrides({ perFeature: { "step-recovery": "claude-opus-5" } });
+    expect(resolveModel("step-recovery", "anthropic")).toBe("claude-opus-5");
+  });
+
+  it("says a malformed entry out loud instead of silently running the default", () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    process.env.PARITY_LLM_MODEL = "step-recovry=claude-haiku-4-5";
+    expect(resolveModel("step-recovery", "anthropic")).toBe(PROVIDER_MODELS.anthropic.sonnet);
+    expect(spy).toHaveBeenCalledWith(expect.stringContaining('unknown feature "step-recovry"'));
+    spy.mockRestore();
   });
 });
