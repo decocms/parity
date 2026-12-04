@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
+import { waitFor } from "../helpers/wait-for.ts";
 
 const root = resolve(__dirname, "..", "..", "..", "..");
 const script = resolve(root, "hooks", "resume-when-ready.mjs");
@@ -18,7 +19,14 @@ const screen = (n: string) => resolve(__dirname, "fixtures", "panes", `${n}.txt`
 
 // Spies: `claude` and `tmux` only log argv. The fake tmux answers capture-pane
 // with a fixture and the cursor with the one calibrated for it.
-function setup(opts: { pane?: string; screenFile?: string; events?: object[]; atMs?: number }) {
+function setup(opts: {
+  pane?: string;
+  screenFile?: string;
+  events?: object[];
+  atMs?: number;
+  /** The probe keeps failing: the resumer stays in its wait for as long as the test needs. */
+  limited?: boolean;
+}) {
   const dir = mkdtempSync(join(tmpdir(), "parity-rwr-"));
   const parity = join(dir, ".parity");
   mkdirSync(parity, { recursive: true });
@@ -28,7 +36,7 @@ function setup(opts: { pane?: string; screenFile?: string; events?: object[]; at
     chmodSync(bin, 0o755);
     return bin;
   };
-  const claude = spy("claude", "");
+  const claude = spy("claude", opts.limited ? `case "$*" in "-p ok "*) exit 1;; esac` : "");
   const tmux = spy(
     "tmux",
     `case "$1" in capture-pane) cat "${opts.screenFile ?? screen("idle-after-turn")}";; display-message) echo "2 47";; esac`,
@@ -93,8 +101,13 @@ describe("resume-when-ready never starts a copy of a live session", () => {
   });
 
   it("deleting paused.json stands the resumer down", async () => {
-    const t = setup({});
-    await new Promise((r) => setTimeout(r, 60)); // already waiting, not just starting
+    // Still limited, so it cannot resume before the delete lands however slow this side is; and
+    // deleted only once it has recorded its pid (its first act), i.e. it is waiting, not starting.
+    // A fixed 60 ms nap stood in for both, and lost to a resumer that probed and resumed first.
+    const t = setup({ limited: true });
+    await waitFor(
+      () => existsSync(t.pausedFile) && "pid" in JSON.parse(readFileSync(t.pausedFile, "utf8")),
+    );
     rmSync(t.pausedFile);
     expect(await t.exited).toBe(0);
     expect(t.log("claude")).not.toContain("--resume");
@@ -113,9 +126,8 @@ describe("resume-when-ready never starts a copy of a live session", () => {
     const t = setup({ pane: "%7", screenFile: screen("usage-dialog") });
     // Wait for two looks at the pane, not a fixed time: under a loaded test run the first probe
     // can take longer than any sleep, and two looks prove it went back to waiting, not typing.
-    const deadline = Date.now() + 15_000;
-    while ((t.log("tmux").match(/capture-pane/g) ?? []).length < 2 && Date.now() < deadline)
-      await new Promise((r) => setTimeout(r, 100));
+    // (A 15 s deadline here sat behind the 10 s test timeout and never ran out first.)
+    await waitFor(() => (t.log("tmux").match(/capture-pane/g) ?? []).length >= 2);
     t.child.kill();
     expect((t.log("tmux").match(/capture-pane/g) ?? []).length).toBeGreaterThanOrEqual(2);
     expect(t.log("tmux")).not.toContain("send-keys");

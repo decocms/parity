@@ -13,10 +13,11 @@
 // argv[2] = JSON {parityDir, cwd, via, pane, round, contextTokens, sessionBefore, parentPid}
 
 import { spawnSync } from "node:child_process";
-import { closeSync, openSync, readFileSync, unlinkSync, writeSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { paneState, parseCursor } from "./lib/pane.mjs";
+import { claimLock, releaseLock, startOf } from "./lib/queue-ops.mjs";
 import { spawnClaudeLogged } from "./lib/spawn-claude.mjs";
 import { emit } from "./lib/state.mjs";
 
@@ -40,37 +41,18 @@ const alive = (pid) => {
   }
 };
 
-// Lock: O_EXCL create; a lock whose pid is gone is stale and replaced once.
+// Lock: only a dead holder makes it stale, never its age. The takeover is queue-ops' break-file
+// rule: reading a dead pid and then unlinking the path, as this did on its own, deleted the lock a
+// faster helper had created in between, and two helpers typed into the same pane (#815).
 const lockFile = join(parityDir, "context-restart.lock");
-for (let attempt = 0; ; attempt++) {
-  try {
-    const fd = openSync(lockFile, "wx");
-    writeSync(fd, String(process.pid));
-    closeSync(fd);
-    break;
-  } catch {
-    let other = 0;
-    try {
-      other = Number(readFileSync(lockFile, "utf8"));
-    } catch {
-      /* raced with its release */
-    }
-    if (attempt > 0 || (other && alive(other))) process.exit(0);
-    try {
-      unlinkSync(lockFile);
-    } catch {
-      /* someone else did */
-    }
-  }
-}
-const release = () => {
-  try {
-    unlinkSync(lockFile);
-  } catch {
-    /* already gone */
-  }
+const rec = {
+  pid: process.pid,
+  start: Date.now(),
+  pst: startOf(process.pid),
+  token: randomBytes(8).toString("hex"),
 };
-process.on("exit", release);
+if (!claimLock(lockFile, Number.POSITIVE_INFINITY, rec)) process.exit(0);
+process.on("exit", () => releaseLock(lockFile, rec));
 
 const tmux = (...args) => spawnSync(TMUX, args, { encoding: "utf8", timeout: 10_000 });
 // The cursor is part of the screen: it is what tells an empty prompt from one
@@ -116,7 +98,9 @@ try {
     // A headless parent exits when its turn ends; start the fresh session after
     // it. An interactive parent never exits: after the grace period go anyway.
     const end = Date.now() + (Number(process.env.PARITY_RESTART_PARENT_WAIT_MS) || 30_000);
-    while (a.parentPid && alive(a.parentPid) && Date.now() < end) await sleep(1000);
+    // Never past `end`: a whole 1 s nap after a shorter grace is a wait nobody configured.
+    while (a.parentPid && alive(a.parentPid) && Date.now() < end)
+      await sleep(Math.min(1000, Math.max(end - Date.now(), 0)));
     if (!(await spawnClaudeLogged({ parityDir, cwd: a.cwd, env: process.env, prompt: PROMPT })))
       skip("spawn-failed");
   }
