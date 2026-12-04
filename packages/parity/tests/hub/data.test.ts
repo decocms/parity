@@ -182,6 +182,7 @@ describe("hub data", () => {
     expect(o.agents.length).toBe(1);
     expect(o.agents[0]?.agent).toBe("parity:fixer");
     expect(o.counts.queue).toBe(1);
+    expect(o.counts.findings).toEqual({ high: 1 });
     expect(o.runState.status).toBe("running");
   });
 
@@ -190,6 +191,8 @@ describe("hub data", () => {
     expect(o.hasState).toBe(false);
     expect(o.state).toBeNull();
     expect(o.runState.status).toBe("no-events");
+    // An empty queue is "nothing filed", not "zero open findings".
+    expect(o.counts.findings).toBeNull();
   });
 
   it("eventsTail hides noise unless asked, and reports how much", () => {

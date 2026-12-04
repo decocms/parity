@@ -15,6 +15,8 @@ const HUB_TOOLS = [
   "ANSWER_QUESTION",
   "TASK_ADD",
   "TASK_LIST",
+  "SESSIONS",
+  "LLM_USAGE",
 ];
 const STDIO_TOOLS = [
   "MIGRATION_STATE",
