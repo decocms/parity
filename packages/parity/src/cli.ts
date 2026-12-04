@@ -48,6 +48,7 @@ import { depsCommand } from "./commands/deps.ts";
 import { readinessCommand } from "./commands/readiness.ts";
 import { e2eCommand } from "./commands/e2e.ts";
 import { eventCommand } from "./commands/event.ts";
+import { knowledgeGapCommand, knowledgeGapsCommand } from "./commands/knowledge.ts";
 import {
   questionAddCommand,
   questionAnswerCommand,
@@ -1263,6 +1264,30 @@ program
       .option("--dir <dir>", "The target's .parity/", ".parity")
       .action((opts) => {
         process.exit(questionListCommand(opts));
+      }),
+  );
+
+program
+  .command("knowledge")
+  .description(
+    "The skill-gap log: `gap` records a playbook/knowledge lookup that found nothing (`<dir>/skill-gaps.jsonl`), `gaps` ranks them by frequency across one or more .parity/ dirs.",
+  )
+  .addCommand(
+    new Command("gap")
+      .argument("<topic>", "What was looked for, one line")
+      .option("--agent <name>", "Who looked (default $PARITY_AGENT)")
+      .option("--looked <path>", "The file that was read and did not cover it")
+      .option("--dir <dir>", "The target's .parity/", ".parity")
+      .action((topic, opts) => {
+        process.exit(knowledgeGapCommand(topic, opts));
+      }),
+  )
+  .addCommand(
+    new Command("gaps")
+      .argument("[dirs...]", ".parity/ dirs to aggregate (default .parity)")
+      .option("--json", "Emit JSON", false)
+      .action((dirs, opts) => {
+        process.exit(knowledgeGapsCommand(dirs, opts));
       }),
   );
 
