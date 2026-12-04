@@ -53,7 +53,9 @@ describe("coverageOf", () => {
       ["/cart", "partial"],
       ["/blog", "unseen"],
     ]);
-    expect(c.pages).toMatchObject({ covered: 2, partial: 3, unseen: 1 });
+    expect(c.pages).toMatchObject({ covered: 2, partial: 3, unseen: 1, waived: 0 });
+    // why each partial is partial: the readiness detail and the cockpit list say it
+    expect(c.pages.rows.map((r) => r.gap)).toEqual([undefined, { viewports: ["mobile"] }, { side: "prod" }, undefined, { side: "cand" }, undefined]);
     expect(c.runs).toBe(3);
     expect(c.inconclusive).toBe(false);
   });

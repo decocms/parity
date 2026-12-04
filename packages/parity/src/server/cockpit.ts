@@ -8,6 +8,7 @@ import {
   setPage,
   startReindex,
 } from "./cockpit-actions.ts";
+import { waiveCoverage } from "../migrate/coverage.ts";
 import type { CockpitContext } from "./cockpit-api.ts";
 import { detectSettings, getSettings, saveSettings } from "./cockpit-settings.ts";
 import {
@@ -52,6 +53,7 @@ export async function cockpitWriteRoute(
     (path === "/api/plan/component" ||
       path === "/api/plan/component/selector" ||
       path === "/api/plan/page" ||
+      path === "/api/coverage/waive" ||
       path === "/api/reindex");
   if (planWrite || path === "/api/settings" || path.startsWith("/api/jobs/")) {
     await actions(req, res, path, ctx);
@@ -275,6 +277,18 @@ async function actions(
           note: typeof body.note === "string" ? body.note : undefined,
           url: typeof body.url === "string" ? body.url : undefined,
           design: typeof body.design === "string" ? body.design : undefined,
+        }),
+      );
+    }
+    // The loopback cockpit is the owner at their own machine: never `delegated`.
+    if (path === "/api/coverage/waive") {
+      return json(
+        res,
+        200,
+        waiveCoverage(ctx.planDir, String(body.path ?? ""), {
+          why: String(body.reason ?? ""),
+          delegated: false,
+          by: "cockpit",
         }),
       );
     }

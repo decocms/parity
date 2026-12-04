@@ -10,6 +10,7 @@ import { summarizeUsage } from "../llm/usage.ts";
 import { timeReport } from "../commands/time.ts";
 import { capacityView, milestonesReport } from "../hub/milestones.ts";
 import { readiness } from "../hub/readiness.ts";
+import { loadCoverage } from "../migrate/coverage.ts";
 import { wakeSession } from "../task/wake.ts";
 import { SHOT_VIEWPORTS, type ShotViewport, shootPair } from "../hub/shot.ts";
 import { HUB_UI_MIME, HUB_UI_URI, hubTools } from "../hub/tools.ts";
@@ -333,6 +334,9 @@ export function localMigration(opts: LocalSource, version: string): Migration {
         return { status: 200, body: eventsBackfill(opts.dir) };
       case "/api/sessions":
         return { status: 200, body: sessionsView(readEvents(opts.dir)) };
+      // The rows the overview leaves out (it is polled): the coverage list asks for them on its own.
+      case "/api/coverage":
+        return { status: 200, body: loadCoverage(opts.dir, output) };
       case "/api/usage":
         return { status: 200, body: summarizeUsage(readJsonl(join(opts.dir, "llm-usage.jsonl"))) };
       case "/api/embeddable":

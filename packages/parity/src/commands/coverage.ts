@@ -1,8 +1,32 @@
 import { resolve } from "node:path";
 import chalk from "chalk";
-import { type CoverageCounts, loadCoverage } from "../migrate/coverage.ts";
+import { type CoverageCounts, type CoverageGap, loadCoverage, waiveCoverage } from "../migrate/coverage.ts";
 
 const LISTED = 30;
+
+const gapText = (g: CoverageGap | undefined) =>
+  g?.side ? chalk.dim(` (${g.side} only)`) : g?.viewports?.length ? chalk.dim(` (missing ${g.viewports.join(", ")})`) : "";
+
+/**
+ * `parity coverage waive <path> --reason <why>`. Who is waiving decides how it is recorded: an agent
+ * (--delegated, or PARITY_AGENT exported by a dispatched worker) is `delegated: true` and only
+ * allowed under a delegated run contract; anyone else is the owner at the terminal.
+ */
+export function waiveCommand(opts: { dir: string; path: string; reason: string; delegated?: boolean }): number {
+  const agent = process.env.PARITY_AGENT;
+  try {
+    const w = waiveCoverage(resolve(opts.dir), opts.path, {
+      why: opts.reason,
+      delegated: Boolean(opts.delegated || agent),
+      by: agent || "cli",
+    });
+    console.log(`waived ${w.page}${w.delegated ? " (delegated)" : ""}: ${w.why}`);
+    return 0;
+  } catch (err) {
+    console.error(chalk.red((err as Error).message));
+    return 1;
+  }
+}
 
 const line = (label: string, c: CoverageCounts) =>
   `${label.padEnd(11)} ${c.covered}/${c.total} covered · ${c.partial} partial · ${c.unseen} unseen`;
@@ -30,12 +54,19 @@ export function coverageCommand(opts: { dir: string; output?: string; json?: boo
   console.log(line("pages", c.pages));
   if (c.routes) console.log(line("routes", c.routes));
   if (c.components) console.log(line("components", c.components));
-  const open = c.pages.rows.filter((r) => r.state !== "covered");
+  if (c.pages.waived) console.log(`            ${c.pages.waived} waived (not covered, not blocking)`);
+  const open = c.pages.rows.filter((r) => r.state !== "covered" && !r.waived);
   if (open.length) {
     console.log(chalk.bold("\nnext: plan pages not compared on both sides"));
     for (const r of open.slice(0, LISTED))
-      console.log(`  ${r.state === "unseen" ? chalk.red("unseen ") : chalk.yellow("partial")} ${r.path}`);
+      console.log(`  ${r.state === "unseen" ? chalk.red("unseen ") : chalk.yellow("partial")} ${r.path}${gapText(r.gap)}`);
     if (open.length > LISTED) console.log(`  … and ${open.length - LISTED} more (--json for all)`);
+  }
+  const waived = c.pages.rows.filter((r) => r.waived);
+  if (waived.length) {
+    console.log(chalk.bold("\nwaived (owner decision, not covered)"));
+    for (const r of waived)
+      console.log(`  ${r.path} — ${r.waived?.why}${r.waived?.delegated ? chalk.dim(" (delegated)") : ""}`);
   }
   if (c.routes?.unseenPaths.length) {
     console.log(chalk.bold(`\nsite-index routes never compared (${c.routes.unseen})`));

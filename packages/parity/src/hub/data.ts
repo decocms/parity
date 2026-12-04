@@ -558,7 +558,7 @@ export function overview(dir: string, output = join(dir, "parity-output"), now =
   const coverage = {
     inconclusive: cov.inconclusive,
     runs: cov.runs,
-    pages: { total: cov.pages.total, covered: cov.pages.covered, partial: cov.pages.partial, unseen: cov.pages.unseen },
+    pages: { total: cov.pages.total, covered: cov.pages.covered, partial: cov.pages.partial, unseen: cov.pages.unseen, waived: cov.pages.waived },
     routes: cov.routes && { total: cov.routes.total, covered: cov.routes.covered, partial: cov.routes.partial, unseen: cov.routes.unseen },
     components: cov.components,
     // An inconclusive verdict's score is 0 and carries no meaning (Verdict.status): null, not 0.

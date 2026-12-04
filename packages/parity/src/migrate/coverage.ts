@@ -1,5 +1,7 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { emitEvent } from "../events.ts";
+import { readEvents } from "../halts.ts";
 import { listRuns } from "../storage/fs.ts";
 import { type MigrationPlan, loadPlan } from "./plan.ts";
 import { type SiteIndex, loadSiteIndex } from "./site-index.ts";
@@ -30,11 +32,32 @@ export interface CoverageCounts {
   unseen: number;
 }
 
-interface CoverageRow {
+/**
+ * What a `partial` row is missing, from the run that came closest: `side` = the only side that run
+ * captured (the other never answered or was never asked); `viewports` = viewports that run measured
+ * without both sides. An `unseen` row has no gap: it was never compared at all.
+ */
+export interface CoverageGap {
+  side?: "prod" | "cand";
+  viewports?: string[];
+}
+
+/** An owner (or delegated) decision that an uncovered page does not block go-live (#810). */
+export interface CoverageWaiver {
+  why: string;
+  delegated: boolean;
+  date?: string;
+  by?: string;
+}
+
+export interface CoverageRow {
   path: string;
   state: CoverageState;
   /** The run that gave the best state; absent when unseen. */
   run?: string;
+  gap?: CoverageGap;
+  /** Set only on a row that is NOT covered: a waiver never turns a page into a covered one. */
+  waived?: CoverageWaiver;
 }
 
 export interface Coverage {
@@ -45,8 +68,12 @@ export interface Coverage {
   inconclusive: boolean;
   /** Run reports read. */
   runs: number;
-  /** The plan's pages: the work units. A template page counts as compared through any of its samples. */
-  pages: CoverageCounts & { rows: CoverageRow[] };
+  /**
+   * The plan's pages: the work units. A template page counts as compared through any of its samples.
+   * `waived` rows are counted there and NOT in `partial` / `unseen`, so the four add up to `total`:
+   * a waived page is neither covered nor blocking, and must not be counted as either.
+   */
+  pages: CoverageCounts & { waived: number; rows: CoverageRow[] };
   /** Every path the site-index crawl queued, literally. Null = no site index. */
   routes: (CoverageCounts & { unseenPaths: string[] }) | null;
   /** Plan components, through the pages they sit on. Null = no plan. */
@@ -81,9 +108,11 @@ const hostOf = (u: string | undefined) => {
   }
 };
 
-/** Path -> best state any single run reached for it, and which run. */
-function compared(runs: CoverageRun[]): Map<string, { state: CoverageState; run: string }> {
-  const best = new Map<string, { state: CoverageState; run: string }>();
+type Hit = { state: CoverageState; run: string; gap?: CoverageGap };
+
+/** Path -> best state any single run reached for it, which run, and (partial) what it lacked. */
+function compared(runs: CoverageRun[]): Map<string, Hit> {
+  const best = new Map<string, Hit>();
   for (const run of runs) {
     // path -> viewport -> sides. status 0 is a page that never answered: not a capture.
     const seen = new Map<string, Map<string, Set<string>>>();
@@ -101,12 +130,19 @@ function compared(runs: CoverageRun[]): Map<string, { state: CoverageState; run:
     }
     for (const [path, byVp] of seen) {
       const viewports = new Set([...(run.viewports ?? []), ...byVp.keys()]);
-      const full = [...viewports].every((v) => {
+      const short = [...viewports].filter((v) => {
         const s = byVp.get(v);
-        return s?.has("prod") && s.has("cand");
+        return !(s?.has("prod") && s.has("cand"));
       });
-      const state: CoverageState = full ? "covered" : "partial";
-      if (RANK[state] > RANK[best.get(path)?.state ?? "unseen"]) best.set(path, { state, run: run.id });
+      const state: CoverageState = short.length ? "partial" : "covered";
+      if (RANK[state] <= RANK[best.get(path)?.state ?? "unseen"]) continue;
+      if (state === "covered") {
+        best.set(path, { state, run: run.id });
+        continue;
+      }
+      const sides = new Set([...byVp.values()].flatMap((s) => [...s]));
+      const only = sides.size === 1 ? ([...sides][0] as "prod" | "cand") : undefined;
+      best.set(path, { state, run: run.id, gap: only ? { side: only } : { viewports: short } });
     }
   }
   return best;
@@ -119,7 +155,12 @@ const count = (states: CoverageState[]): CoverageCounts => ({
   unseen: states.filter((s) => s === "unseen").length,
 });
 
-export function coverageOf(plan: MigrationPlan | null, index: SiteIndex | null, runs: CoverageRun[]): Coverage {
+export function coverageOf(
+  plan: MigrationPlan | null,
+  index: SiteIndex | null,
+  runs: CoverageRun[],
+  waivers: Map<string, CoverageWaiver> = new Map(),
+): Coverage {
   // runs/ is shared with other stores and single-site commands: only this store's prod counts.
   const prodHost = hostOf(plan?.url) ?? hostOf(index?.prod);
   const mine = prodHost ? runs.filter((r) => hostOf(r.prodUrl) === prodHost) : runs;
@@ -127,13 +168,18 @@ export function coverageOf(plan: MigrationPlan | null, index: SiteIndex | null, 
   const lookup = (p: string) => best.get(normPath(p));
 
   const rows: CoverageRow[] = (plan?.pages ?? []).map((pg) => {
-    let hit: { state: CoverageState; run: string } | undefined;
+    let hit: Hit | undefined;
     for (const p of [pg.path, ...(pg.samples ?? [])]) {
       const h = lookup(p);
       if (h && RANK[h.state] > RANK[hit?.state ?? "unseen"]) hit = h;
     }
-    return hit ? { path: pg.path, state: hit.state, run: hit.run } : { path: pg.path, state: "unseen" };
+    const row: CoverageRow = hit ? { path: pg.path, state: hit.state, run: hit.run } : { path: pg.path, state: "unseen" };
+    if (hit?.gap) row.gap = hit.gap;
+    const w = waivers.get(normPath(pg.path));
+    if (w && row.state !== "covered") row.waived = w;
+    return row;
   });
+  const open = rows.filter((r) => !r.waived);
 
   let routes: Coverage["routes"] = null;
   if (index) {
@@ -157,7 +203,7 @@ export function coverageOf(plan: MigrationPlan | null, index: SiteIndex | null, 
   return {
     inconclusive: rows.length === 0 && (routes?.total ?? 0) === 0,
     runs: mine.length,
-    pages: { ...count(rows.map((r) => r.state)), rows },
+    pages: { ...count(open.map((r) => r.state)), total: rows.length, waived: rows.length - open.length, rows },
     routes,
     components,
   };
@@ -174,5 +220,79 @@ export function loadCoverage(dir: string, output = join(dir, "parity-output")): 
       /* a run still being written, or a torn report: not a capture */
     }
   }
-  return coverageOf(loadPlan(dir), loadSiteIndex(dir), runs);
+  return coverageOf(loadPlan(dir), loadSiteIndex(dir), runs, coverageWaivers(dir));
+}
+
+// biome-ignore lint/suspicious/noExplicitAny: migration.json has no schema type, only the SKILL.md jsonc
+type State = Record<string, any>;
+function readState(dir: string): State | null {
+  try {
+    return JSON.parse(readFileSync(join(dir, "migration.json"), "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Waivers from BOTH `state.decisions` and the `decision` events. The event is the durable copy: the
+ * orchestrator rewrites migration.json whole once per dispatch cycle from what it holds in context,
+ * so a waiver the cockpit wrote a minute earlier can vanish from the state file, and a waiver that
+ * silently disappears turns back into a blocker nobody can explain. Later entries win.
+ */
+export function coverageWaivers(dir: string): Map<string, CoverageWaiver> {
+  const out = new Map<string, CoverageWaiver>();
+  const state = readState(dir);
+  const decisions: State[] = Array.isArray(state?.decisions) ? state.decisions : [];
+  for (const d of [...decisions, ...readEvents(dir).filter((e) => e.type === "decision")]) {
+    if (d?.surface !== "coverage" || d.decision !== "waive" || typeof d.page !== "string" || typeof d.why !== "string")
+      continue;
+    out.set(normPath(d.page), {
+      why: d.why,
+      delegated: d.delegated === true,
+      date: typeof d.date === "string" ? d.date : undefined,
+      by: typeof d.by === "string" ? d.by : undefined,
+    });
+  }
+  return out;
+}
+
+/**
+ * `parity coverage waive` and the cockpit's waive action: one plan page stops blocking go-live,
+ * with a written reason, recorded exactly like a delegated `as-is` (AGENTS.md): a `decision` event
+ * plus a `state.decisions` entry. `delegated` = an agent is waiving, which it may only do when the
+ * owner granted `autonomy.decisions: "delegated"` in the run contract. Refused here, not left to the
+ * prompt: an agent waiving its own uncovered pages is the "high score over a thin sample" this gate
+ * exists to stop.
+ */
+export function waiveCoverage(
+  dir: string,
+  page: string,
+  opts: { why: string; delegated: boolean; by: string; now?: Date },
+): CoverageWaiver & { page: string } {
+  const why = opts.why.trim();
+  if (!why) throw new Error("a reason is required to waive a page (--reason)");
+  const row = loadPlan(dir)?.pages.find((p) => normPath(p.path) === normPath(page));
+  if (!row) throw new Error(`no plan page "${page}"`);
+  const state = readState(dir);
+  if (opts.delegated && state?.autonomy?.decisions !== "delegated")
+    throw new Error(
+      'refused: an agent may waive coverage only when the run contract delegated decisions (autonomy.decisions: "delegated"); park it for the owner instead',
+    );
+  const date = (opts.now ?? new Date()).toISOString().slice(0, 10);
+  const entry = {
+    date,
+    surface: "coverage",
+    decision: "waive",
+    page: row.path,
+    why,
+    delegated: opts.delegated,
+    reversible: true,
+    by: opts.by,
+  };
+  emitEvent(dir, "decision", entry);
+  if (state) {
+    state.decisions = [...(Array.isArray(state.decisions) ? state.decisions : []), entry];
+    writeFileSync(join(dir, "migration.json"), `${JSON.stringify(state, null, 2)}\n`);
+  }
+  return { page: row.path, why, delegated: opts.delegated, date, by: opts.by };
 }

@@ -86,6 +86,14 @@ agora* and the run's state (the orchestrator itself may still be `rodando` below
   queue cards by severity, `RUN_OVERVIEW.counts.findings`; null, shown as "sem dados", when the
   queue never held a card) and *LLM (CLI)* (opens Uso de LLM) — and the daily token bars under the
   tile row. The Pages tile reads "—" without a plan instead of 0%.
+- **Coverage (#810).** A *Cobertura* KPI tile: share of plan pages covered on both sides, the
+  covered / partial / never / waived counts and the latest score beside it (the score only means
+  something over what was compared). No inventory reads "—" / "nada comparado", distinct from 0%.
+  Below the tiles (and on the phone's Overview, under the go-live checklist) *Cobertura: a próxima
+  fila* lists the uncovered pages with why (one side, missing viewports, never), each opening that
+  page's worksheet (Quadro › Páginas; deep link `#lens=pages&page=<path>`), the waived pages apart
+  with their reason, and the site-index routes never compared. Its rows come from
+  `GET /api/coverage` (the `parity coverage --json` shape); the overview keeps counts only.
 
 - **Queue card and PR state.** A queue card (`/api/card?name=<id>`) carries an additive `queue` block:
   the PR (link, state, title, +/- lines, files, CI, merge SHA), the gates (`gates[<pr>]`), the
@@ -255,10 +263,18 @@ session like `parity task add`. The Overview shows "Round N de M" (last round hi
 request as `requested` until `budget.fixRounds` reaches it, then `applied`.
 
 **Go-live readiness** (`parity readiness --dir <.parity> [--json]`, `GET /api/readiness`, MCP tool
-`READINESS`) lists ten items read from disk, each `pass | fail | unknown`: score vs `parity.target`,
+`READINESS`) lists eleven items read from disk, each `pass | fail | unknown`: score vs `parity.target`,
 open high/critical cards, login and checkout-to-Pix on the candidate, components measured identical
-(default 90% of in-use), site index complete with legacy candidates decided, qa-sweep with no open
-finding, no open perf regression, no parked question, drift report newer than the last measurement. `--milestone <id>` scopes it to one milestone (`parity milestones`): components and open cards on its pages and its flows are judged; the rest stay, labelled site-wide. The new-migration wizard's scope step shows the default "Fluxo de compra" milestone pre-filled and editable.
+(default 90% of in-use), site index complete with legacy candidates decided, **coverage**, qa-sweep
+with no open finding, no open perf regression, no parked question, drift report newer than the last
+measurement.
+**Coverage** (#810, from `parity coverage`) fails while any plan page is `partial` or `unseen`
+(compared on one side only, on some viewports only, or never); its detail lists them with the reason
+and links the first one's worksheet (`page:<path>`). A plan with no pages fails as "nada comparado",
+never passes. A page waived by the owner (`parity coverage waive`, or *Dispensar* in the cockpit)
+does not block and is counted as waived, not covered. Site-index route coverage is shown in the
+detail and blocks only when `migration.json` sets `coverage.minRoutes` (a 0..1 ratio, e.g. `0.8`);
+with the minimum set and no site index, it fails as nothing compared. `--milestone <id>` scopes it to one milestone (`parity milestones`): components and open cards on its pages and its flows are judged; the rest stay, labelled site-wide. The new-migration wizard's scope step shows the default "Fluxo de compra" milestone pre-filled and editable.
 `unknown` (never measured) is not a pass: `ready` needs every item `pass`. Exit 0 ready, 1 something
 fails, 2 nothing fails but an item could not be judged.
 

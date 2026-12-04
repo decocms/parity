@@ -5,6 +5,7 @@
  */
 import { useMemo, useState } from "react";
 import { GoLive } from "./hub-golive.tsx";
+import { CoverageSection, coverageSegments } from "./hub-coverage.tsx";
 import { MilestonesPanel, TimePanel, useMilestones } from "./hub-time.tsx";
 import { Badge } from "@ui/components/badge.tsx";
 import { SEGMENTS, libraryRows, measureComponents } from "../lib/progress.ts";
@@ -102,6 +103,22 @@ function Sparkline({ pts }: { pts: number[] }) {
   );
 }
 
+/** "nada comparado" (no inventory) is its own reading, never 0%; the score rides beside it so neither is read alone. */
+function CoverageTile({ hub }: { hub: HubOverview }) {
+  const cov = hub.coverage;
+  const p = cov?.pages;
+  const nothing = !cov || cov.inconclusive || !p?.total;
+  const blocking = p ? p.partial + p.unseen : 0;
+  return (
+    <Tile label={S.tile.coverage} tip={S.tip.coverage} onClick={() => document.getElementById("coverage-list")?.scrollIntoView({ behavior: "smooth", block: "start" })} ring={nothing || blocking ? "border-warning/50" : undefined}>
+      <Big>{nothing ? "—" : <><Num value={(p.covered / p.total) * 100} />%</>}</Big>
+      <Sub>nota <span className="font-mono text-foreground">{cov?.score ?? "—"}</span> sobre esta amostra</Sub>
+      <Sub>{nothing ? "nada comparado" : `${p.covered} cobertas · ${p.partial} parciais · ${p.unseen} nunca · ${p.waived ?? 0} dispensadas`}</Sub>
+      {!nothing && <MiniBar total={p.total} segs={coverageSegments(p)} />}
+    </Tile>
+  );
+}
+
 function Kpis({ hub, scores, measure, pagesBy, pagesTotal, nQuestions, onComponents, usage, onUsage }: {
   onComponents?: (notSeen?: boolean) => void;
   usage: UsageSummary | null;
@@ -128,7 +145,7 @@ function Kpis({ hub, scores, measure, pagesBy, pagesTotal, nQuestions, onCompone
   const findings = hub.counts.findings;
   const nFindings = findings ? Object.values(findings).reduce((a, b) => a + b, 0) : null;
   return (
-    <div className="col-span-12 grid grid-cols-5 gap-3 2xl:grid-cols-10">
+    <div className="col-span-12 grid grid-cols-4 gap-3 xl:grid-cols-6 2xl:grid-cols-11">
       <Tile label={S.tile.runState} ring={t.ring}>
         <div className="flex items-center gap-2">
           <StatusDot status={status} active={hub.agents.length > 0} size="size-3" />
@@ -164,6 +181,7 @@ function Kpis({ hub, scores, measure, pagesBy, pagesTotal, nQuestions, onCompone
         <Sub>{pagesTotal ? <>{pDone} {S.sub.done} · {pagesBy.code ?? 0} {S.sub.inCode} · {pRest} {S.sub.left}</> : S.usage.noData}</Sub>
         <MiniBar total={pagesTotal} segs={[{ n: pDone, cls: "bg-success", label: "prontas" }, { n: pagesBy.code ?? 0, cls: "bg-chart-1", label: "em código" }, { n: pRest, cls: "bg-border", label: "faltam" }]} />
       </Tile>
+      <CoverageTile hub={hub} />
       <Tile label={S.tile.waiting} onClick={() => document.getElementById("waiting-on-you")?.scrollIntoView({ behavior: "smooth", block: "center" })} ring={nQuestions ? "border-warning/50" : undefined}>
         <Big><Num value={nQuestions} /></Big>
         <Sub>{nQuestions ? S.sub.openQuestions : S.sub.nothingNeedsYou}</Sub>
@@ -507,6 +525,7 @@ export function Dashboard({ hub, plan, library, events, questions, onRefresh, on
       </div>
 
       <Kpis hub={hub} scores={scores} measure={measure} pagesBy={pagesBy} pagesTotal={pagesTotal} nQuestions={open.length} onComponents={onComponents} usage={usage} onUsage={onUsage} />
+      <div className="col-span-12 min-w-0"><CoverageSection hub={hub} onOpen={onOpen} /></div>
       <div className="col-span-12 min-w-0">
         <Section title={S.usage.daily} right={S.tile.llm}>
           <TokenBars days={usage?.days ?? []} />

@@ -721,7 +721,8 @@ single `discovery` confirmation, never defaulted to something the user did not s
   "provenance": {},               // { "<contract item>": "intake" | "chat" | "detected" | "default" } — where each answer came from, written with the field it explains
   "accounts": { "loginTest": null },  // create | env | none — from the intake; null = not stated
   "pagePairs": [],                // [{prod, cand, kind}] for cross-path pairing
-  "decisions": [],                // [{date, surface, decision, why, delegated?, reversible?}] — owner decisions that deviate from (or knowingly keep) prod behaviour; delegated: true = taken under the run contract
+  "decisions": [],                // [{date, surface, decision, why, delegated?, reversible?, page?}] — owner decisions that deviate from (or knowingly keep) prod behaviour; delegated: true = taken under the run contract. Coverage waivers ({surface: "coverage", decision: "waive", page}) are written by `parity coverage waive`, never by hand
+  "coverage": { "minRoutes": null }, // optional 0..1: share of site-index routes that must be compared before go-live (readiness `coverage`); null = routes are shown, never block. Plan pages always block until covered or waived
   // Beside this file: events.jsonl (activity feed), questions.jsonl (parked questions), loop.json
   // (the Stop hook's no-progress counter and context-restart guard — never edit), rounds/<n>.md (one short summary per round), rounds/handover.md (what a context restart resumes from).
   // components + their porting status live in <target.dir>/.parity/migration-plan.json,

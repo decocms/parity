@@ -57,6 +57,15 @@ same `status` event (`by: "cockpit"`), so the orchestrator reads the decision on
 requires a reason for `as-is`, `upgrade` and `vanished` before it lets you save — a divergence
 accepted with no reason is a gap nobody can review later.
 
+## Dispensar — waiving an uncovered page
+
+The Overview's coverage list (*Cobertura: a próxima fila*, see [hub.md](./hub.md)) gets a
+*Dispensar* button on each uncovered page when `writes` is on. It takes a reason (required) and
+posts to `POST /api/coverage/waive`, which records a `decision` event and a `state.decisions` entry
+(`surface: "coverage"`, `delegated: false`). The page then stops blocking the go-live `coverage`
+item and moves to the list's *Dispensadas* group: it is never counted as covered. On the hub the
+button does not render and the route answers 404.
+
 ## Write routes
 
 Mounted only by `parity cockpit` (`src/server/cockpit.ts`, `cockpitWriteRoute`):
@@ -66,6 +75,7 @@ Mounted only by `parity cockpit` (`src/server/cockpit.ts`, `cockpitWriteRoute`):
 | `POST /api/plan/component` `{name, status, note?, url?, design?}` | set a component's status / decision |
 | `POST /api/plan/component/selector` `{name, selector}` | pin the selector a person pointed at |
 | `POST /api/plan/page` `{path, status}` | set a page's gate status |
+| `POST /api/coverage/waive` `{path, reason}` | waive an uncovered plan page for go-live (owner, `delegated: false`, `by: "cockpit"`); same function as `parity coverage waive` |
 | `POST /api/reindex`, `GET /api/jobs/reindex` | re-run the capture, merged into the plan |
 | `GET\|POST /api/settings` | GitHub user, PR base, cut-from |
 | `/api/tasks*` | headless-claude tasks: create, retry, stop, open a PR (`confirm: true`), shots |

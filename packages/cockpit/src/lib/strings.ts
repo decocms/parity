@@ -63,6 +63,7 @@ export const S = {
     agents: "Agentes agora",
     findings: "Achados abertos",
     llm: "LLM (CLI)",
+    coverage: "Cobertura",
   },
   tip: {
     score: "Nota de paridade do último round e a diferença para o round anterior.",
@@ -72,6 +73,7 @@ export const S = {
     flows: "Jornadas de usuário (carrinho, checkout, login) testadas de ponta a ponta na candidata. Conta as que passaram.",
     openCards: "Achados e tarefas ainda abertos que tocam as páginas deste marco.",
     queue: "Fila de achados dos agentes, não são tarefas suas.",
+    coverage: "Páginas do plano comparadas nos dois lados, em todos os viewports, num mesmo run. A nota só vale sobre o que foi comparado. Dispensadas não contam como cobertas.",
   },
   sub: {
     budget: (used: number, total: number) => `orçamento: ${used} de ${total} rounds`,
@@ -169,6 +171,8 @@ export const S = {
     seeCards: "Ver cards",
     seeComponents: "Ver componentes",
     seeScan: "Ver varredura",
+    seePage: "Ver página",
+    seeCoverage: "Ver cobertura",
     answer: "Responder",
   },
   where: {

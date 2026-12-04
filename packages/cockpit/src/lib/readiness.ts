@@ -25,6 +25,8 @@ export function readinessAction(i: ReadinessItem): { label: string; link: string
   if (i.id === "site-index" && link === "components") return { label: S.ready.seeScan, link };
   if (link === "components") return { label: S.ready.seeComponents, link };
   if (link.startsWith("card:")) return { label: S.ready.seeCards, link };
+  if (link.startsWith("page:")) return { label: S.ready.seePage, link };
+  if (link === "coverage") return { label: S.ready.seeCoverage, link };
   return null; // `run:<id>` points at a report the hub does not render
 }
 

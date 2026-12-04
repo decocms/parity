@@ -39,7 +39,7 @@
 | `parity variance` | Compare two or more runs of unchanged code: is a score change attributable to the code? |
 | `parity milestones` | What ships first, resolved to plan page paths: `state.milestones`, else intake `scope.milestones`, else the default purchase journey; unmatched entries listed as `missing` ([below](#parity-milestones--what-ships-first)) |
 | `parity deps [--dir .] [--json]` | In a `tanstack-deco` target, after an install: are `@tanstack/react-router`/`react-start` at least what the installed `@decocms/tanstack` is built against (its devDependencies)? Older builds fine and 500s every page at runtime. Exit 0 aligned, 1 drift (prints the `bun add` fix), 2 cannot tell |
-| `parity readiness` | Is the migration ready to go live, from files on disk: ten items `pass\|fail\|unknown`, `unknown` never a pass; `--milestone <id>` judges only that milestone's pages and flows (site-wide items stay, marked); `--json`; exit 0 ready, 1 fails, 2 could not judge ([hub.md](hub.md#what-it-can-change)) |
+| `parity readiness` | Is the migration ready to go live, from files on disk: eleven items `pass\|fail\|unknown` (including `coverage`: every plan page compared on both sides or waived), `unknown` never a pass; `--milestone <id>` judges only that milestone's pages and flows (site-wide items stay, marked); `--json`; exit 0 ready, 1 fails, 2 could not judge ([hub.md](hub.md#what-it-can-change)) |
 | `parity drift` | How far has the SOURCE repo moved since the migration cut / last reconcile? Commits + changed files grouped by path as JSON; exit 0 none, 1 drift, 2 could not tell ([below](#parity-drift--what-did-the-source-ship-since-the-cut)) |
 | `parity gate` | Pre-commit regression gate: did this change break a page that was fine at the last accepted state? One load per page x viewport against the candidate's OWN baseline (`gate-baseline.json`); exit 0 no regression with at least one page compared, 1 regression, 2 could not judge ([below](#parity-gate--did-this-change-break-a-page-that-was-fine)) |
 | `parity probe` | Read ONE page, fast, print only what was asked (compact JSON): section heights, WHICH links / images / text differ, console and requests by pattern, an element's box and style, whether a click lands. The replacement for a throwaway browser script ([below](#parity-probe--one-question-one-page-seconds)) |
@@ -2978,6 +2978,20 @@ paired within a run, never across runs. The text output lists the plan pages not
 site-index routes never compared: the next work queue. Exit 0 when the plan pages (or, with no plan,
 the routes) are all covered, 1 otherwise, 2 when there is no inventory at all: "nothing to compare",
 never 100%. The hub overview carries the counts as `coverage`, with the latest score beside them.
+
+A `partial` row carries `gap`: `{side}` when the closest run captured one side only, `{viewports}`
+when it lacked both sides on those viewports. The go-live readiness item `coverage` is built on this
+(#810, [hub.md](hub.md)).
+
+**`parity coverage waive <path> --reason <why> [--delegated] [--dir .parity]`** — an uncovered plan
+page stops blocking go-live. Recorded like a delegated `as-is`: a `decision` event and a
+`state.decisions` entry `{date, surface: "coverage", decision: "waive", page, why, delegated,
+reversible: true, by}`. Waivers are read back from both, so an orchestrator rewriting
+`migration.json` whole does not drop one. A waived page is counted in `pages.waived` (and no longer in
+`partial`/`unseen`) and listed apart, never as covered; the command's own exit code still judges
+coverage only. `--delegated` (or a `PARITY_AGENT` in the environment) marks an agent: refused unless
+`migration.json` has `autonomy.decisions: "delegated"`, and recorded `delegated: true`. Exit 0
+waived, 1 refused (no reason, not a plan page, no grant).
 
 ## `parity intake` — the answers up front
 

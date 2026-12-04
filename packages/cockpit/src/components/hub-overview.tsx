@@ -7,6 +7,7 @@ import { Elapsed, Empty, Section, Skeleton, SplitBar, StatusDot } from "./hub-pa
 import { VerdictStrip, WhereSection } from "./hub-verdict.tsx";
 import { WaitingList } from "./hub-waiting.tsx";
 import { GoLive } from "./hub-golive.tsx";
+import { CoverageSection } from "./hub-coverage.tsx";
 import { MilestonesPanel, TimePanel, useMilestones } from "./hub-time.tsx";
 import { S } from "../lib/strings.ts";
 
@@ -109,6 +110,7 @@ export function OverviewScreen({ hub, plan, library, events, questions, onRefres
       <VerdictStrip hub={hub} questions={questions} ms={ms} onRefresh={onRefresh} />
       <WaitingList questions={questions} onAnswered={onRefresh} />
       <GoLive hub={hub} onOpen={onOpen} />
+      <CoverageSection hub={hub} onOpen={onOpen} />
       <WhereSection hub={hub} />
       <Section title={S.section.now}>
         <NowAgents agents={hub.agents} lost={hub.lostAgents} />

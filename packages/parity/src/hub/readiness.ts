@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { type CoverageRow, loadCoverage } from "../migrate/coverage.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { measureComponents, planRows } from "../migrate/progress.ts";
 import { loadSiteIndex } from "../migrate/site-index.ts";
@@ -78,6 +79,60 @@ function flowStep(r: RawRun, flow: string, step: string): { status: string; note
     if (s && s.status !== "skipped") return s;
   }
   return null;
+}
+
+const LISTED = 5;
+const gapWhy = (r: CoverageRow) =>
+  r.state === "unseen"
+    ? "nunca comparada"
+    : r.gap?.side
+      ? `só ${r.gap.side}`
+      : r.gap?.viewports?.length
+        ? `faltam viewports: ${r.gap.viewports.join(", ")}`
+        : "parcial";
+
+/**
+ * Every plan page compared on both sides, on every viewport, in one run — or waived by the owner
+ * with a reason. `fail`, not `unknown`, on an empty inventory: "nothing was compared" is the answer
+ * a go-live gate is most tempted to read as clean, and the issue's rule is that it blocks.
+ * Route coverage (site-index routes beyond the plan) is shown and blocks only when the migration
+ * set `coverage.minRoutes` (a 0..1 ratio in migration.json): a crawl queues thousands of PDPs, and
+ * requiring every one by default would make the gate unreachable rather than honest.
+ */
+// biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
+function coverageItem(dir: string, output: string, state: Record<string, any> | null, pages?: string[]): ReadinessItem {
+  const label = pages ? "Páginas do marco comparadas nos dois lados" : "Páginas do plano comparadas nos dois lados";
+  const c = loadCoverage(dir, output);
+  const rows = pages ? c.pages.rows.filter((r) => pages.includes(r.path)) : c.pages.rows;
+  if (!rows.length)
+    return { id: "coverage", label, status: "fail", detail: pages ? "nada comparado: nenhuma página do marco está no plano" : "nada comparado: o plano não tem páginas (parity plan)" };
+  const covered = rows.filter((r) => r.state === "covered").length;
+  const waived = rows.filter((r) => r.waived).length;
+  const open = rows.filter((r) => r.state !== "covered" && !r.waived);
+  const min = typeof state?.coverage?.minRoutes === "number" ? state.coverage.minRoutes : null;
+  const rt = c.routes;
+  const ratio = rt?.total ? rt.covered / rt.total : null;
+  const routeText = rt?.total
+    ? `rotas do mapa: ${rt.covered} de ${rt.total} comparadas${min !== null ? ` (mínimo ${Math.round(min * 100)}%)` : ""}`
+    : min !== null
+      ? `mínimo de rotas ${Math.round(min * 100)}% definido, mas nenhuma rota no mapa do site: nada comparado`
+      : "";
+  const routesFail = min !== null && (ratio === null || ratio < min);
+  const parts = [
+    open.length
+      ? `${open.length} de ${rows.length} página(s) sem cobertura: ${open.slice(0, LISTED).map((r) => `${r.path} (${gapWhy(r)})`).join(", ")}${open.length > LISTED ? `, e mais ${open.length - LISTED}` : ""}`
+      : `${covered} de ${rows.length} páginas cobertas nos dois lados`,
+    waived ? `${waived} dispensada(s) pelo dono` : "",
+    routeText,
+  ].filter(Boolean);
+  const first = open[0];
+  return {
+    id: "coverage",
+    label,
+    status: open.length || routesFail ? "fail" : "pass",
+    detail: parts.join(" · "),
+    link: first ? `page:${first.path}` : "coverage",
+  };
 }
 
 export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {
@@ -165,6 +220,9 @@ export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {
     const undecided = idx.legacyCandidates.filter((n) => !DECIDED.has(status.get(n) ?? ""));
     add({ id: "site-index", label: siteWide("Mapa do site completo e legados decididos"), status: undecided.length ? "fail" : "pass", detail: undecided.length ? `${undecided.length} de ${idx.legacyCandidates.length} candidatos a legado sem decisão: ${undecided.slice(0, 3).join(", ")}` : `${idx.legacyCandidates.length} candidatos a legado, todos decididos`, link: "components" });
   }
+
+  // 6b. coverage (#810): a score over a thin sample must not read as done.
+  add(coverageItem(dir, output, state, opts.pages));
 
   // 7. qa-sweep (a run with the sweep-only `adversarial` flow) and its open findings
   const sweep = full.find((x) => (x.r.flows ?? []).includes("adversarial"));
