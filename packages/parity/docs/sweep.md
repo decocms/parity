@@ -18,9 +18,11 @@ regression spec. It runs in two modes:
 | **Monthly sweep** (`/parity:sweep`) | `parity sweep` + `sweeper` on the live store | `parity sweep file` (adds the summary card and the month trend) | the board's Super Agent |
 | **Migration** (`/parity:migrate`) | the `triager`, a failed pixel gate, and a final sweep of the candidate before go-live | `parity qa file` (no summary card); the final sweep uses `parity sweep file` | the plugin's `fixer` behind its gates, or — orchestrator-only mode — the board's Super Agent |
 
-`parity qa file --issues <file.json> --url <site> [--repo owner/name] [--min-severity S] [--json] [--yes]`
+`parity qa file --issues <file.json> --url <site> [--repo owner/name] [--min-severity S] [--json] [--yes] [--dir .parity --round N --source S]`
 files any `Issue[]` (or `{issues}`) through the same core as `sweep file`: `card-review.json` next
-to the file applies, duplicates are grouped, evidence is uploaded, regression specs are embedded,
+to the file applies, duplicates are grouped (findings sharing a `rootCause` are one card across
+checks and sources), a finding with no evidence file on disk and no `verify` command (or citing
+evidence not on disk) is held as `unproven` with its reason, evidence is uploaded, regression specs are embedded,
 and a finding with an open card updates it instead of opening another. The dry run also prints a
 `warning:` per card whose summary is under 3 words, only a check id, bare jargon or over ~90 chars
 (`warnings` in `--json`); filing is never blocked. Dry run unless `--yes`;

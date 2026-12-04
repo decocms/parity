@@ -190,6 +190,23 @@ describe("autonomy Stop hook — decide()", () => {
     expect(run({ loop }).loop.noProgress).toBe(0);
   });
 
+  it("token budget: warns at 80%, stops at 100% against the limit in state now, silent when unmeasured", () => {
+    const usage = (used: number) => [{ type: "budget-usage", used }];
+    const withLimit = (tokens?: number) => autonomous({ budget: { fixRounds: 6, tokens } });
+    // under the warn mark: no note
+    expect(run({ state: withLimit(1000), events: usage(500) }).message).not.toContain("Token budget");
+    const warn = run({ state: withLimit(1000), events: usage(850) });
+    expect(warn.action).toBe("continue");
+    expect(warn.message).toContain("Token budget at 85%");
+    expect(run({ state: withLimit(1000), events: usage(1000) }).reason).toBe("token-budget");
+    // the owner raised the limit after the measurement: the stop lifts without a new one
+    expect(run({ state: withLimit(5000), events: usage(1000) }).action).toBe("continue");
+    // no budget, or no measurement, never stops a run (and never claims "under budget")
+    expect(run({ state: withLimit(undefined), events: usage(10 ** 9) }).action).toBe("continue");
+    expect(run({ state: withLimit(1000), events: [] }).action).toBe("continue");
+    expect(run({ state: withLimit(1000), events: [] }).message).not.toContain("Token budget");
+  });
+
   it("respects the fix-round budget, a usage-limit pause and a gave-up resumer", () => {
     // round N of fixRounds is the last allowed one; only N+1 is past the budget
     expect(run({ state: autonomous({ phase: "triage", round: 6 }) }).action).toBe("continue");

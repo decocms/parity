@@ -57,7 +57,7 @@ export const isProgress = (e: { type: string; ok?: unknown; signal?: unknown }):
   !(e.type === "agent-stop" && e.ok === false && NOT_WORK_SIGNALS.has(String(e.signal)));
 
 // A stop that means "waiting for the owner". `blocked` is a work blocker the loop can still route around.
-const OWNER_LOOP_STOPS = new Set(["parked-only", "fix-round-budget"]);
+const OWNER_LOOP_STOPS = new Set(["parked-only", "fix-round-budget", "token-budget"]);
 const OWNER_PARKED = new Set(["parked", "hard-stop"]);
 
 const put = (dir: string, type: string, data: Record<string, unknown>) => {

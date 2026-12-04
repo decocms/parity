@@ -42,7 +42,20 @@ diff, `phases/source-drift.md` Step 2); it is *run* (manifest, cards) when it re
    benchmark regressions). Do not fix, port or re-run anything on a finding inside the
    verification: that is the next round's `fix`.
 4. Plan catch-up, hand-over and round summary as in "Closing the round".
-5. **Exit test.** Only when pre-go-live: through `runner`, `parity readiness --dir
+   Every round, through `runner`, also run the two loop gates and put both verdicts in the round file:
+   - `parity budget --dir <target.dir>/.parity --json` (the token budget, `budget.tokens`, when
+     the contract set one). Exit 1 = spent: `[ask:hard-stop]` park "raise `budget.tokens`?"
+     with `used` and `limit` in `.parity/questions.jsonl`, emit `run-parked` (`hard-stop`) and
+     end the turn; the Stop hook stops the loop on the same record. Only the owner raises it,
+     never you, delegated or not. `warn` (80%) is a line in the round file and the cheapest
+     route per card from here. Exit 2 (no budget, or nothing measured) is said as such, never
+     as "under budget".
+   - `parity loop stagnation --dir <target.dir>/.parity --json`. Exit 1 = two rounds filed no
+     finding the board had never seen and the score did not rise: read by the exit test
+     below. Exit 2 (a round with no `findings-filed` or no score) is said as such.
+5. **Exit test.** A stagnant loop (step 4) counts as pre-go-live, as the last budgeted round
+   does, and when not ready is handled like the spent fix-round budget below, with
+   `"surface":"stagnation"` in the decision: another identical round will not change the result. Only when pre-go-live: through `runner`, `parity readiness --dir
    <target.dir>/.parity --json` (exit 0 ready, 1 not ready, 2 could not judge: not a pass).
    - Readiness passes → set `phase` to `go-live` (`phase-change` event).
    - Not ready and `round < budget.fixRounds` → the failing items and every source finding
@@ -123,7 +136,8 @@ never fixes; you dispatch it and file what it drafts, nothing more.
 3. Its `issues_path` (`.parity/qa/hunt-round-<n>.json`) is consumed like the triager's
    drafts: `card-reviewer` on the `parity qa file --issues <issues_path> --url <cand_url>
    --repo <target.repo> --min-severity low --json` dry run, then via `runner` the same
-   command with `--yes`. Ids start with `hunt:`; a reopen carries the original card's id,
+   command with `--yes --dir <target.dir>/.parity --round <n> --source hunt` (the proof gate
+   and the `findings-filed` record, as in `phases/triage-fix.md`). Ids start with `hunt:`; a reopen carries the original card's id,
    so the board updates one card. For each `reopen[]` entry, move the card back with
    `parity studio move <task> <column> --comment "<hunter evidence>"` via `runner`.
 4. `looksFixed[]` and `possibleDuplicates` go to the next `triage` as input: a

@@ -41,14 +41,15 @@ const DECLINED = new Set(["archived"]);
 const FP_MARKER = /<!--\s*parity-sweep fp=([0-9a-f]+) host=(\S+?)\s*-->/;
 
 /**
- * Identity of a finding across sweeps: host + the defect (`issueKey`, numbers blanked) + the page.
+ * Identity of a finding across sweeps: host + the defect (`defectKey`: its `rootCause`, else the
+ * `issueKey` with numbers blanked) + the page.
  * Titles carry the raw numbers ("CLS 0.31" one month, "0.28" the next) and the page, so title
  * matching opened a duplicate every time a measurement moved; and with no host in the title a card
  * of another site with the same words was taken for "our" earlier card.
  */
 export function issueFingerprint(issue: Issue, host: string): string {
   return createHash("sha1")
-    .update(`${host}|${issueKey(issue)}|${pageOf(issue)}`)
+    .update(`${host}|${defectKey(issue)}|${pageOf(issue)}`)
     .digest("hex")
     .slice(0, 12);
 }
@@ -420,6 +421,17 @@ function issueKey(issue: Issue): string {
   return `${issue.check}|${summary.toLowerCase().slice(0, 160)}`;
 }
 
+/**
+ * The dedup key across finding sources. The measurement, the hunter, the perf and benchmark
+ * passes and source-drift each name a check of their own, so one divergence seen by two of them
+ * has two `issueKey`s and became two cards. A `rootCause` is the claim "these name one defect"
+ * (the hunter's `route|area|control|symptom|viewport`, or a check's own cross-check key), so when
+ * one is set it IS the identity; without it, the text key stays the only evidence of sameness.
+ */
+function defectKey(issue: Issue): string {
+  return issue.rootCause ? `root:${issue.rootCause}` : issueKey(issue);
+}
+
 function isClosed(t: StudioTask): boolean {
   return CLOSED.has(t.status) || DECLINED.has(t.status);
 }
@@ -447,7 +459,7 @@ export function selectIssues(
   for (const i of issues
     .filter((i) => !i.inconclusive && !i.accepted && SEVERITY_RANK[i.severity] <= max)
     .sort((a, b) => SEVERITY_RANK[a.severity] - SEVERITY_RANK[b.severity])) {
-    const k = issueKey(i);
+    const k = defectKey(i);
     const g = groups.get(k);
     if (g) g.push(i);
     else groups.set(k, [i]);

@@ -15,7 +15,7 @@ import { isProgress } from "./loop.mjs";
 
 // What a stop means "waiting for the owner" rather than "finished" or "waiting
 // for an agent". `blocked` is a work blocker the loop can still route around.
-const OWNER_LOOP_STOPS = new Set(["parked-only", "fix-round-budget"]);
+const OWNER_LOOP_STOPS = new Set(["parked-only", "fix-round-budget", "token-budget"]);
 const OWNER_PARKED = new Set(["parked", "hard-stop"]);
 
 const put = (dir, type, data) => {

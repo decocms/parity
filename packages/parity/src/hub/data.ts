@@ -136,6 +136,7 @@ const STOP_REASONS: Record<string, string> = {
   stalled: "no progress in several turns",
   "no-progress": "no progress in several turns",
   "fix-round-budget": "round budget spent",
+  "token-budget": "token budget spent — only the owner raises it",
   "parked-only": "only parked questions are left — it needs you",
   "not-autonomous": "the run contract was never confirmed",
   "foreign-reentry": "stopped by a session it did not start",

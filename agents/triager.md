@@ -401,8 +401,19 @@ Write your drafts to `issues_path` as `{ "issues": [Issue, …] }` — the share
   "details": "Observado: … file:line …\nSource: <source_root>/<file>",
   "reproduction": "1. …", "expected": "<one measurable line>",
   "verify": "<paste-ready command, e.g. parity section … / bun run build>",
-  "suggestedFix": "<smallest actionable change>" }
+  "suggestedFix": "<smallest actionable change>",
+  "rootCause": "<hunter fingerprint, user-visible divergences only>" }
 ```
+
+- **Proof.** `parity qa file` holds as `unproven` (not filed, printed with the reason) a finding
+  that has neither an `evidence` file on disk nor a `verify` command, or that cites evidence not
+  on disk. Attach the diff/screenshot path the source produced, or the command that reproduces it.
+- `rootCause`: for a user-visible prod×cand divergence, its fingerprint in the hunter's
+  vocabulary (`route|area|control|symptom|viewport`, `${CLAUDE_PLUGIN_ROOT}/agents/hunter.md`
+  "Fingerprint"). The filer makes one card of every finding sharing it, across sources (your
+  survey, the hunt, perf, benchmark, drift), so give a perf or drift input that names a divergence
+  already in `known_path` that item's fingerprint. Omit it for code-only findings (build, dead
+  code, editor labels): there the text key dedups.
 
 - `<kind>` is your own finding kind (`build|runtime|visual|content|infra|performance|perf-regression|perf-optimization`). It
   lives in the `id` because `category` is the board's enum: `visual` and `performance` map
