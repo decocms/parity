@@ -100,8 +100,16 @@ export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {
   const verdict = last?.r.verdict;
   if (typeof target !== "number") {
     add({ id: "score", label: siteWide("Score na meta"), status: "unknown", detail: "parity.target não está no estado da migração" });
-  } else if (!last || verdict?.status === "inconclusive") {
-    add({ id: "score", label: siteWide("Score na meta"), status: "unknown", detail: last ? `a última medição (${last.id}) foi inconclusiva: não mediu o bastante` : "nenhuma medição de fechamento ainda", evidence: last?.path, link: last ? `run:${last.id}` : undefined });
+  } else if (!last || !verdict || verdict.status === "inconclusive") {
+    // A run that died mid-write leaves a report.json with no verdict; on a real migration the newest
+    // run is often one of those. It says the last measurement did not finish — unknown, not a crash
+    // of the whole readiness view, and not a fall-back to an older run's score.
+    const why = !last
+      ? "nenhuma medição de fechamento ainda"
+      : !verdict
+        ? `a última medição (${last.id}) não terminou: o relatório não tem veredito`
+        : `a última medição (${last.id}) foi inconclusiva: não mediu o bastante`;
+    add({ id: "score", label: siteWide("Score na meta"), status: "unknown", detail: why, evidence: last?.path, link: last ? `run:${last.id}` : undefined });
   } else {
     add({ id: "score", label: siteWide("Score na meta"), status: verdict.score >= target ? "pass" : "fail", detail: `${verdict.score} de meta ${target} (run ${last.id})`, evidence: last.path, link: `run:${last.id}` });
   }
