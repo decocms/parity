@@ -20,8 +20,12 @@ export interface Source {
   /** A read route's text body (round files). */
   text(path: string): Promise<string | null>;
   call(name: string, args: Record<string, unknown>): Promise<ToolText>;
-  /** Live events. The bridge has no stream (returns a no-op): the app polls `/api/events`. */
-  subscribe(onEvent: (e: { ts: string; type: string; [k: string]: unknown }) => void): () => void;
+  /**
+   * Live events after `since` (the last `seq` the caller holds; the stream replays anything past it,
+   * so nothing between the backfill and the stream opening is lost). The bridge has no stream
+   * (returns a no-op): the app polls `/api/events`.
+   */
+  subscribe(onEvent: (e: { ts: string; type: string; seq?: number; [k: string]: unknown }) => void, since?: number): () => void;
 }
 
 /** The app is served at `/` (one migration) or under `/m/<id>/` (several). */
@@ -59,12 +63,15 @@ export const httpSource: Source = {
       return { isError: true, text: (err as Error).message };
     }
   },
-  subscribe(onEvent) {
+  subscribe(onEvent, since) {
     if (typeof EventSource === "undefined") return () => {};
-    const es = new EventSource(`${httpBase()}/events`);
+    // EventSource resends the last `id:` as Last-Event-ID on its own reconnects; `since` covers the first open.
+    const es = new EventSource(`${httpBase()}/events${since ? `?since=${since}` : ""}`);
     es.onmessage = (m) => {
       try {
-        onEvent(JSON.parse(m.data));
+        // The line on disk carries no seq (readers number lines); the stream sends it as the SSE id.
+        const seq = Number(m.lastEventId);
+        onEvent(Number.isInteger(seq) && seq > 0 ? { ...JSON.parse(m.data), seq } : JSON.parse(m.data));
       } catch {
         /* keep-alive */
       }

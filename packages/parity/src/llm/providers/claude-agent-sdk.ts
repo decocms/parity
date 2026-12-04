@@ -22,6 +22,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { tryRepairJson } from "../client.ts";
 import type { ImageInput, MessageCallParams, ToolCallParams } from "../types.ts";
+import { noteUsage } from "../usage.ts";
 
 /**
  * Cheap synchronous check — does `~/.claude/` exist? If yes, the user has logged
@@ -61,6 +62,15 @@ interface SdkResultSuccess {
   result: string;
   structured_output?: unknown;
   is_error: boolean;
+  usage?: SdkUsage;
+  total_cost_usd?: number;
+}
+
+interface SdkUsage {
+  input_tokens?: number;
+  output_tokens?: number;
+  cache_read_input_tokens?: number;
+  cache_creation_input_tokens?: number;
 }
 
 interface SdkResultError {
@@ -155,7 +165,18 @@ async function awaitResult(
   iter: AsyncIterable<unknown>,
 ): Promise<SdkResultSuccess | SdkResultError | null> {
   for await (const msg of iter) {
-    if (isResultMessage(msg)) return msg;
+    if (isResultMessage(msg)) {
+      // Error results carry usage too: a failed call still spent the tokens.
+      const m = msg as { usage?: SdkUsage; total_cost_usd?: number };
+      noteUsage({
+        input: m.usage?.input_tokens,
+        output: m.usage?.output_tokens,
+        cacheRead: m.usage?.cache_read_input_tokens,
+        cacheWrite: m.usage?.cache_creation_input_tokens,
+        costUsd: m.total_cost_usd,
+      });
+      return msg;
+    }
   }
   return null;
 }

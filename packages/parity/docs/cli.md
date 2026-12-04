@@ -1168,6 +1168,12 @@ A migration used to be tuned from numbers read off agent completion notices one 
 During an active migration the `emit-agent-lifecycle` plugin hook records every agent's start
 and stop in `.parity/events.jsonl`, and `parity timeline` turns that log into a report.
 
+CLI-side LLM calls (`src/llm/client.ts`: triage, selector discovery, explain…) are recorded
+separately, one line per call in `.parity/llm-usage.jsonl` when `./.parity` exists (or at
+`PARITY_USAGE_LOG`): feature, provider, model, input/output/cache tokens, cost when the provider
+reports it, latency and outcome (`ok` / `empty` / `error`). Failed calls are included; tokens a
+provider did not report are `null`, never 0; no prompt or response content is stored.
+
 ```bash
 parity timeline --dir <target>/.parity                 # text report
 parity timeline --dir <target>/.parity --json          # same data

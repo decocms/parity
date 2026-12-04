@@ -11,7 +11,10 @@ One server, two faces:
 - **`/`** — the `packages/cockpit` React app (built into `dist/cockpit` by the parity build and
   shipped in the npm package). It was written for the local cockpit, so the hub answers only
   its **read** routes (`/api/context|state|plan|board|page|components|overview|events|bench*`,
-  `/api/plan/component`, the SSE at `/events`) and the compare panes' `/proxy`. Everything that
+  `/api/plan/component`, the SSE at `/events`) and the compare panes' `/proxy`. The SSE sends each
+  event with `id: <seq>` (its line number in `events.jsonl`, also on every `/api/events` row) and
+  replays from `?since=<seq>` or the `Last-Event-ID` a reconnect sends, so neither a reconnect nor
+  the gap between the backfill and the stream opening drops events. Everything that
   would run something — `/api/tasks*` (headless claude), `/api/plan/*` writes, `/api/jobs`,
   `/api/reindex`, `/api/settings`, PRs — answers 404. `--prod` / `--cand` give the panes their
   URLs (prod defaults to `migration.json` `source.prodUrl`).

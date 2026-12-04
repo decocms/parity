@@ -33,6 +33,7 @@ import {
   type Preview,
   loadQuestions,
   loadTasks,
+  lastSeq,
   subscribeEvents,
 } from "./lib/hub.ts";
 
@@ -94,23 +95,38 @@ function RunApp({ multi }: { multi: boolean }) {
 
   useEffect(() => {
     void loadContext().then((c) => c && setUrls({ prodUrl: c.prodUrl, candUrl: c.candUrl }));
-    void loadEvents().then(setEvents);
     void refresh();
     const poll = setInterval(refresh, 10_000);
     return () => clearInterval(poll);
   }, [refresh]);
 
-  // Live: append the event now (cards move at once), re-read the derived views a moment later.
+  // Backfill, then stream from its last seq: opening the stream first (or apart) loses whatever lands
+  // in between. Live events append now (cards move at once); derived views re-read a moment later.
   const debounce = useRef<number | undefined>(undefined);
-  useEffect(
-    () =>
-      subscribeEvents((e) => {
+  const seen = useRef(0);
+  useEffect(() => {
+    let stop = () => {};
+    let live = true;
+    void loadEvents().then((backfill) => {
+      if (!live) return;
+      setEvents(backfill);
+      seen.current = lastSeq(backfill);
+      stop = subscribeEvents((e) => {
+        // A replay can overlap what we hold (a reconnect racing a refresh); the seq says which.
+        if (typeof e.seq === "number") {
+          if (e.seq <= seen.current) return;
+          seen.current = e.seq;
+        }
         setEvents((prev) => [...prev.slice(-3999), e]);
         window.clearTimeout(debounce.current);
         debounce.current = window.setTimeout(refresh, 1500);
-      }),
-    [refresh],
-  );
+      }, seen.current);
+    });
+    return () => {
+      live = false;
+      stop();
+    };
+  }, [refresh]);
 
   useEffect(() => {
     const first = plan?.pages[0]?.path;
@@ -121,7 +137,13 @@ function RunApp({ multi }: { multi: boolean }) {
   const cand = previews.find((p) => p.id === candId) ?? defaultPreview(previews);
   const refreshAll = async () => {
     setSpin(true);
-    await Promise.all([refresh(), loadEvents().then(setEvents)]);
+    await Promise.all([
+      refresh(),
+      loadEvents().then((ev) => {
+        setEvents(ev);
+        seen.current = Math.max(seen.current, lastSeq(ev));
+      }),
+    ]);
     setSpin(false);
   };
   const pages = plan?.pages.map((p) => p.path) ?? [];

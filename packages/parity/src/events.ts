@@ -16,6 +16,12 @@ import { afterEmit } from "./halts.ts";
 export interface MigrationEvent {
   ts: string;
   type: string;
+  /**
+   * The event's line number in events.jsonl (1-based), set by readers, never written: the file is
+   * append-only, so the position is a stable id without any coordination between the many writers
+   * (CLI, hooks, daemon) — none of which could agree on a counter.
+   */
+  seq?: number;
   [key: string]: unknown;
 }
 

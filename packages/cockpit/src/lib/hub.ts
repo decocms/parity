@@ -22,6 +22,8 @@ export const canShots = () => source().kind === "http";
 export interface HubEvent {
   ts: string;
   type: string;
+  /** Line number in events.jsonl — the stream's resume cursor. Absent from sources that predate it. */
+  seq?: number;
   [k: string]: unknown;
 }
 
@@ -272,7 +274,10 @@ export const loadEvents = async () => (await get<HubEvent[]>("/api/events")) ?? 
 export const loadRoundText = (name: string) => source().text(`/api/rounds/${encodeURIComponent(name)}`);
 
 /** Live events: SSE over http; a no-op in a host, where the app polls instead. */
-export const subscribeEvents = (onEvent: (e: HubEvent) => void): (() => void) => source().subscribe(onEvent);
+export const subscribeEvents = (onEvent: (e: HubEvent) => void, since?: number): (() => void) => source().subscribe(onEvent, since);
+
+/** The highest `seq` in a backfill — where the live stream should resume. */
+export const lastSeq = (events: HubEvent[]): number => events.reduce((m, e) => (typeof e.seq === "number" && e.seq > m ? e.seq : m), 0);
 
 /** Call a hub tool; the parsed JSON on success, `{error}` otherwise. */
 export async function tool<T = unknown>(name: string, args: Record<string, unknown> = {}): Promise<T | { error: string }> {
