@@ -12,6 +12,7 @@ import {
   isClaudeAgentSdkAvailable,
 } from "./providers/claude-agent-sdk.ts";
 import type { ImageInput, MessageCallParams, ToolCallParams } from "./types.ts";
+import { withUntrustedRule } from "./untrusted.ts";
 import { noteUsage, recordUsage } from "./usage.ts";
 
 export type { Feature, Provider } from "./models.ts";
@@ -172,8 +173,12 @@ function releaseLlmSlot(): void {
  * or the call failed.
  */
 export async function callTool<T = Record<string, unknown>>(
-  params: ToolCallParams,
+  callerParams: ToolCallParams,
 ): Promise<T | null> {
+  // The untrusted-data rule rides on every system prompt here rather than in each caller: the
+  // callers wrap page content with `wrapUntrusted`, and the rule that tells the model what the
+  // envelope means must never depend on a caller remembering it (#771).
+  const params = { ...callerParams, systemPrompt: withUntrustedRule(callerParams.systemPrompt) };
   const provider = getProvider();
   if (!provider) return null;
   const model = resolveModel(params.feature, provider);
@@ -477,7 +482,8 @@ export function tryRepairJson(raw: string): string | null {
  * Free-form text response (no tool-use). Used by `parity explain`.
  * Shares the global concurrency cap with `callTool` (see `acquireLlmSlot`).
  */
-export async function callMessage(params: MessageCallParams): Promise<string | null> {
+export async function callMessage(callerParams: MessageCallParams): Promise<string | null> {
+  const params = { ...callerParams, systemPrompt: withUntrustedRule(callerParams.systemPrompt) };
   const provider = getProvider();
   if (!provider) return null;
   const model = resolveModel(params.feature, provider);

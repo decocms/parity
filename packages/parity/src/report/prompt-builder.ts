@@ -1,3 +1,4 @@
+import { UNTRUSTED_DATA_RULE, wrapUntrusted } from "../llm/untrusted.ts";
 import type { Issue, Run } from "../types/schema.ts";
 
 const SEVERITY_ORDER: Record<Issue["severity"], number> = {
@@ -66,9 +67,16 @@ The cand version must behave as close as possible to prod. Every divergence belo
   if (issues.length === 0) {
     sections.push("\n_No issues at or above the requested severity._\n");
   } else {
-    for (const [idx, issue] of issues.entries()) {
-      sections.push(renderIssueBlock(idx + 1, issue));
-    }
+    // Issue summaries and details quote the pages (titles, copy, console text), and this prompt is
+    // pasted into an agent with no system prompt of ours — so the rule travels inside it (#771).
+    sections.push(
+      UNTRUSTED_DATA_RULE,
+      "",
+      wrapUntrusted(
+        "issues",
+        issues.map((issue, idx) => renderIssueBlock(idx + 1, issue)).join("\n"),
+      ),
+    );
   }
 
   sections.push(`

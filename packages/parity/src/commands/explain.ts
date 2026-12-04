@@ -1,6 +1,7 @@
 import chalk from "chalk";
 import { callMessage, isLlmAvailable } from "../llm/client.ts";
 import { ISSUE_AGGREGATOR_SYSTEM_PROMPT } from "../llm/system-prompt.ts";
+import { wrapUntrusted } from "../llm/untrusted.ts";
 import { loadRun } from "../storage/fs.ts";
 
 export async function explainCommand(
@@ -33,13 +34,16 @@ export async function explainCommand(
     userText: `Faça um deep-dive técnico sobre esta issue específica de uma migração Deco. Liste causa raiz prováveis e ações concretas em ordem de probabilidade.
 
 Issue:
-${JSON.stringify(issue, null, 2)}
+${wrapUntrusted("issue", JSON.stringify(issue, null, 2))}
 
 Contexto de checks relacionados:
-${JSON.stringify(
-  checks.map((c) => ({ name: c.name, status: c.status, summary: c.summary })),
-  null,
-  2,
+${wrapUntrusted(
+  "checks",
+  JSON.stringify(
+    checks.map((c) => ({ name: c.name, status: c.status, summary: c.summary })),
+    null,
+    2,
+  ),
 )}`,
     maxTokens: 1500,
   });

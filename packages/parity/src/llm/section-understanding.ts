@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { callTool, isLlmAvailable } from "./client.ts";
+import { wrapUntrusted } from "./untrusted.ts";
 
 /**
  * "What did the LLM understand?" diagnostic for the section diff bundle.
@@ -93,7 +94,7 @@ export async function invokeUnderstandingSummary(
   const result = await callTool<{ summary?: string }>({
     feature: "section-understanding",
     systemPrompt: SYSTEM_PROMPT,
-    userText: markdown,
+    userText: wrapUntrusted("section-bundle", markdown),
     userImages: images,
     maxTokens: 600,
     tool: {

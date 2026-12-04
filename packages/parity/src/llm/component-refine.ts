@@ -2,6 +2,7 @@ import type { Page } from "playwright";
 import type { DetectedComponent } from "../types/extract.ts";
 import { callTool, isLlmAvailable } from "./client.ts";
 import { compactHtmlForSelectors } from "./html-compact.ts";
+import { wrapUntrusted } from "./untrusted.ts";
 
 /**
  * Optional LLM refinement pass for `detectComponents` (M5 `parity extract`).
@@ -85,19 +86,18 @@ export async function refineComponentsWithLlm(
   const userText = [
     "## Candidates",
     "",
-    "```json",
-    JSON.stringify(
-      candidates.map((c) => ({ selector: c.selector, role: c.role })),
-      null,
-      2,
+    wrapUntrusted(
+      "candidates-json",
+      JSON.stringify(
+        candidates.map((c) => ({ selector: c.selector, role: c.role })),
+        null,
+        2,
+      ),
     ),
-    "```",
     "",
     "## Compacted page HTML",
     "",
-    "```html",
-    compacted,
-    "```",
+    wrapUntrusted("page-html", compacted),
   ].join("\n");
 
   const result = await callTool<{ labels?: { selector: string; role: string }[] }>({

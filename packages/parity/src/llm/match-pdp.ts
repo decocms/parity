@@ -1,5 +1,6 @@
 import { extractJsonLd } from "../diff/jsonld.ts";
 import { callTool } from "./client.ts";
+import { wrapUntrusted } from "./untrusted.ts";
 
 export interface PdpFingerprint {
   name: string | null;
@@ -103,7 +104,7 @@ async function llmMatch(prod: PdpFingerprint, cand: PdpFingerprint): Promise<Mat
     feature: "pdp-matching",
     systemPrompt:
       "Você classifica se duas páginas de produto (PDPs) mostram o mesmo produto. 'same' = mesmo SKU/produto idêntico. 'similar' = variação (mesma família, cor diferente, embalagem diferente). 'different' = produtos distintos.",
-    userText: `prod: ${JSON.stringify(prod)}\ncand: ${JSON.stringify(cand)}`,
+    userText: `prod: ${wrapUntrusted("prod-pdp", JSON.stringify(prod))}\ncand: ${wrapUntrusted("cand-pdp", JSON.stringify(cand))}`,
     maxTokens: 200,
     tool: {
       name: "classify_pdp_match",
