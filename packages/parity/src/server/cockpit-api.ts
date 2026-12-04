@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   type MigrationPlan,
   disposition,
@@ -12,7 +12,7 @@ import {
 } from "../migrate/plan.ts";
 import { queueOf } from "../hub/queue-overlay.ts";
 import { planRows } from "../migrate/progress.ts";
-import { listRuns, loadRun } from "../storage/fs.ts";
+import { discoverRuns, loadRunDir } from "../storage/fs.ts";
 
 /**
  * The cockpit's read API, with no HTTP attached.
@@ -193,13 +193,16 @@ export function cockpitApi(
     }
 
     case "/api/runs":
-      return { status: 200, body: listRuns(ctx.output).slice(0, 30) };
+      // Same discovery as readiness and coverage: a `run:<id>` link they emit must resolve here.
+      return { status: 200, body: discoverRuns(ctx.planDir, ctx.output).slice(0, 30) };
 
     case "/api/run": {
-      const id = params.get("id") ?? listRuns(ctx.output)[0]?.id;
-      if (!id) return notFound("no runs found");
+      const runs = discoverRuns(ctx.planDir, ctx.output);
+      const id = params.get("id") ?? runs[0]?.id;
+      const hit = runs.find((r) => r.id === id);
+      if (!id || !hit) return notFound(id ? `run not found: ${id}` : "no runs found");
       try {
-        const run = loadRun(ctx.output, id);
+        const run = loadRunDir(dirname(hit.reportPath), id);
         return {
           status: 200,
           body: {

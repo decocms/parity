@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import chalk from "chalk";
-import { type CoverageCounts, type CoverageGap, loadCoverage, waiveCoverage } from "../migrate/coverage.ts";
+import { type CoverageCounts, type CoverageGap, loadCoverage, sourcesText, waiveCoverage } from "../migrate/coverage.ts";
 
 const LISTED = 30;
 
@@ -34,7 +34,8 @@ const line = (label: string, c: CoverageCounts) =>
 /**
  * `parity coverage` — how much of the migration surface any run compared. Exit 0 when the plan's
  * pages (or, with no plan, the site-index routes) are all covered, 1 when something is partial or
- * unseen, 2 when there is no inventory: an empty inventory is "nothing to compare", never 100%.
+ * unseen, 2 when there is no inventory or no run report was read: either is "nothing compared",
+ * never 100%, and never "every page unseen" when the runs exist somewhere this did not look.
  */
 export function coverageCommand(opts: { dir: string; output?: string; json?: boolean }): number {
   const c = loadCoverage(resolve(opts.dir), opts.output && resolve(opts.output));
@@ -42,7 +43,11 @@ export function coverageCommand(opts: { dir: string; output?: string; json?: boo
   if (c.inconclusive) {
     if (!opts.json)
       console.error(
-        chalk.yellow("nothing to compare: no plan pages and no site-index routes (run `parity plan` / `parity site index`)"),
+        chalk.yellow(
+          c.runs === 0 && (c.pages.total > 0 || (c.routes?.total ?? 0) > 0)
+            ? `nothing compared: no run report of this store's prod was read (${sourcesText(c, "under", true)})`
+            : "nothing to compare: no plan pages and no site-index routes (run `parity plan` / `parity site index`)",
+        ),
       );
     return 2;
   }
@@ -50,7 +55,7 @@ export function coverageCommand(opts: { dir: string; output?: string; json?: boo
   const code = judged && judged.covered === judged.total ? 0 : 1;
   if (opts.json) return code;
 
-  console.log(`from ${c.runs} run report(s)`);
+  console.log(`from ${c.runs} run report(s) (${sourcesText(c)})`);
   console.log(line("pages", c.pages));
   if (c.routes) console.log(line("routes", c.routes));
   if (c.components) console.log(line("components", c.components));

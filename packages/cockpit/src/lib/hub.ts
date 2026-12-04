@@ -103,7 +103,7 @@ export interface HubOverview {
   components: ComponentMeasure | null;
   siteIndex: SiteIndexSummary | null;
   /**
-   * Counts only (#770); the rows are `GET /api/coverage`. `inconclusive` = no inventory at all, which
+   * Counts only (#770); the rows are `GET /api/coverage`. `inconclusive` = no inventory at all, or no run report read, which
    * must read as "nothing compared", never as 0% or 100%. `score` is null when the verdict was.
    */
   coverage?: {

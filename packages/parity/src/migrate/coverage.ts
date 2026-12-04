@@ -1,8 +1,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { emitEvent } from "../events.ts";
 import { readEvents } from "../halts.ts";
-import { listRuns } from "../storage/fs.ts";
+import { discoverRuns } from "../storage/fs.ts";
 import { type MigrationPlan, loadPlan } from "./plan.ts";
 import { type SiteIndex, loadSiteIndex } from "./site-index.ts";
 
@@ -11,7 +11,8 @@ import { type SiteIndex, loadSiteIndex } from "./site-index.ts";
  * says how close cand is on what was compared; this says what was not, so a 98 over three pages
  * stops reading the same as a 98 over the whole site.
  *
- * Derived on every read from files already on disk (plan, site index, `runs/*\/report.json`),
+ * Derived on every read from files already on disk (plan, site index, every run report
+ * `discoverRuns` finds under `<output>/runs` and `.parity/runs`),
  * never stored: a stored ledger goes stale the moment a run lands, and a stale "covered" is the
  * exact lie this exists to prevent.
  *
@@ -62,12 +63,19 @@ export interface CoverageRow {
 
 export interface Coverage {
   /**
-   * True when there is nothing to measure against (no plan pages, no site-index routes). The
-   * counts are then all 0, which must read as "nothing compared", never as 100%.
+   * True when there is nothing to measure against (no plan pages, no site-index routes) or nothing
+   * measured (no run report of this store's prod was read). Either way it must read as "nothing
+   * compared", never as 100% and never as a list of pages "never compared" by runs nobody found.
    */
   inconclusive: boolean;
-  /** Run reports read. */
+  /** Run reports read (this store's prod host only). The sum of `sources`. */
   runs: number;
+  /**
+   * Where those reports came from, one entry per `runs/` directory searched, including the ones
+   * that held none: a count without its place reads the same whether the walk found everything
+   * or looked in the wrong directory.
+   */
+  sources: { root: string; reports: number }[];
   /**
    * The plan's pages: the work units. A template page counts as compared through any of its samples.
    * `waived` rows are counted there and NOT in `partial` / `unseen`, so the four add up to `total`:
@@ -81,11 +89,31 @@ export interface Coverage {
 }
 
 /** The subset of a report.json this reads, raw: an older CLI's report must not throw here. */
+type RawPage = { url?: string; status?: number; viewport?: string };
 export interface CoverageRun {
   id: string;
+  /** The `runs/` directory the report was found under. */
+  root?: string;
   prodUrl?: string;
+  /** Single-site reports (`sweep`, `e2e`): the one site measured, instead of prodUrl/candUrl. */
+  url?: string;
   viewports?: string[];
-  flowCaptures?: { side?: string; viewport?: string; pages?: { url?: string; status?: number }[] }[];
+  flowCaptures?: { side?: string; viewport?: string; pages?: RawPage[] }[];
+  /** Single-site reports: every page captured, the crawl's included (they are not in flowCaptures). */
+  pages?: RawPage[];
+}
+
+/**
+ * A sweep / e2e report measured ONE site: it files every capture under `cand` by convention and has
+ * `url` where a paired run has `prodUrl`. Read literally it would pair with nothing and be dropped
+ * by the host filter; read as "cand" it would pass as the candidate's half. It is that site's half,
+ * so it becomes a run against `url` whose captures are all `prod`: the host filter keeps it only
+ * when `url` IS this store's prod, and with one side it can reach `partial`, never `covered`.
+ */
+function asPaired(r: CoverageRun): CoverageRun {
+  if (r.prodUrl || !r.url) return r;
+  const caps = [...(r.flowCaptures ?? []), ...(r.pages ?? []).map((p) => ({ viewport: p.viewport, pages: [p] }))];
+  return { ...r, prodUrl: r.url, flowCaptures: caps.map((f) => ({ ...f, side: "prod" })) };
 }
 
 const RANK: Record<CoverageState, number> = { unseen: 0, partial: 1, covered: 2 };
@@ -163,7 +191,8 @@ export function coverageOf(
 ): Coverage {
   // runs/ is shared with other stores and single-site commands: only this store's prod counts.
   const prodHost = hostOf(plan?.url) ?? hostOf(index?.prod);
-  const mine = prodHost ? runs.filter((r) => hostOf(r.prodUrl) === prodHost) : runs;
+  const paired = runs.map(asPaired);
+  const mine = prodHost ? paired.filter((r) => hostOf(r.prodUrl) === prodHost) : paired;
   const best = compared(mine);
   const lookup = (p: string) => best.get(normPath(p));
 
@@ -200,9 +229,12 @@ export function coverageOf(
     components = count([...byComponent.values()]);
   }
 
+  const sources = new Map<string, number>();
+  for (const r of mine) if (r.root) sources.set(r.root, (sources.get(r.root) ?? 0) + 1);
   return {
-    inconclusive: rows.length === 0 && (routes?.total ?? 0) === 0,
+    inconclusive: (rows.length === 0 && (routes?.total ?? 0) === 0) || mine.length === 0,
     runs: mine.length,
+    sources: [...sources].map(([root, reports]) => ({ root, reports })),
     pages: { ...count(open.map((r) => r.state)), total: rows.length, waived: rows.length - open.length, rows },
     routes,
     components,
@@ -213,15 +245,32 @@ export function coverageOf(
 // ponytail: re-reads every run report per call; snapshot to .parity/coverage.json if the hub poll gets slow.
 export function loadCoverage(dir: string, output = join(dir, "parity-output")): Coverage {
   const runs: CoverageRun[] = [];
-  for (const { id, reportPath } of listRuns(output)) {
+  // No verdict is no reason to skip: a run killed before its verdict still captured what it captured.
+  for (const { id, reportPath, root } of discoverRuns(dir, output)) {
     try {
-      runs.push({ ...(JSON.parse(readFileSync(reportPath, "utf8")) as CoverageRun), id });
+      runs.push({ ...(JSON.parse(readFileSync(reportPath, "utf8")) as CoverageRun), id, root });
     } catch {
       /* a run still being written, or a torn report: not a capture */
     }
   }
-  return coverageOf(loadPlan(dir), loadSiteIndex(dir), runs, coverageWaivers(dir));
+  const c = coverageOf(loadPlan(dir), loadSiteIndex(dir), runs, coverageWaivers(dir));
+  // Every root searched, in search order, the empty ones included (see `Coverage.sources`).
+  const found = new Map(c.sources.map((s) => [s.root, s.reports]));
+  c.sources = [join(output, "runs"), join(dir, "runs")].map((root) => ({ root, reports: found.get(root) ?? 0 }));
+  return c;
 }
+
+const shown = (p: string) => {
+  const r = relative(process.cwd(), p);
+  return r && !r.startsWith("..") ? r : p;
+};
+
+/** `51 under .parity/runs, 2 under parity-output/runs` — the places a coverage count came from. */
+export const sourcesText = (c: Pick<Coverage, "sources">, under = "under", all = false) =>
+  c.sources
+    .filter((s) => all || s.reports)
+    .map((s) => `${s.reports} ${under} ${shown(s.root)}`)
+    .join(", ");
 
 // biome-ignore lint/suspicious/noExplicitAny: migration.json has no schema type, only the SKILL.md jsonc
 type State = Record<string, any>;

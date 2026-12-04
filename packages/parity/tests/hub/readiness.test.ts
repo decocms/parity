@@ -157,6 +157,25 @@ describe("readiness: coverage (#810)", () => {
     expect(item()?.detail).toContain("nada comparado");
   });
 
+  it("no run report read fails as nothing compared and names where it looked", () => {
+    plan();
+    expect(item()?.status).toBe("fail");
+    expect(item()?.detail).toMatch(/^nada comparado: nenhum relatório de run desta prod foi lido \(0 em \S*parity-output\/runs, 0 em \S*\.parity\/runs\)$/);
+  });
+
+  it("runs under .parity/runs count, and the score reads the newest run with a verdict wherever it is", () => {
+    plan();
+    run(dir, "2026-01-01T00-00-00-000Z", { timestamp: "2026-01-01T00:00:00.000Z", verdict: { status: "pass", score: 80 }, flowCaptures: PAGES.flatMap((p) => both(p)) });
+    const nested = (id: string, ts: string, over: Record<string, unknown>) =>
+      json(join(dir, "runs", "round-2", "runs", id, "report.json"), { timestamp: ts, viewports: ["desktop"], ...over });
+    nested("2026-01-02T00-00-00-000Z", "2026-01-02T00:00:00.000Z", { verdict: { status: "pass", score: 98 }, flowCaptures: [] });
+    // newer still, but a sweep: no verdict, so never "the last measurement"
+    nested("2026-01-03T00-00-00-000Z", "2026-01-03T00:00:00.000Z", { runId: "s", mode: "sweep", url: "https://prod.example", pages: [] });
+    const score = readiness(dir).items.find((i) => i.id === "score");
+    expect(score).toMatchObject({ status: "pass", link: "run:2026-01-02T00-00-00-000Z" });
+    expect(item()?.detail).toMatch(/de 3 relatório\(s\) de run \(1 em \S*parity-output\/runs, 2 em \S*\.parity\/runs\)$/);
+  });
+
   it("a partial page fails with why; all covered passes with the count it judged", () => {
     plan();
     run(dir, "r1", { flowCaptures: [...both("/"), ...both("/c/shoes"), ...both("/p/sku", ["prod"]), ...both("/about")] });
@@ -164,7 +183,9 @@ describe("readiness: coverage (#810)", () => {
     expect(item()?.detail).toContain("1 de 4 página(s) sem cobertura: /p/sku (só prod)");
     expect(item()?.link).toBe("page:/p/sku");
     run(dir, "r2", { flowCaptures: PAGES.flatMap((p) => both(p)) });
-    expect(item()).toMatchObject({ status: "pass", detail: "4 de 4 páginas cobertas nos dois lados" });
+    expect(item()?.status).toBe("pass");
+    // the count it judged, and where it read it: two reports, both under <output>/runs
+    expect(item()?.detail).toMatch(/^4 de 4 páginas cobertas nos dois lados · de 2 relatório\(s\) de run \(2 em \S*parity-output\/runs\)$/);
   });
 
   it("a waived page unblocks, is listed as waived and never counted as covered", () => {
@@ -172,7 +193,8 @@ describe("readiness: coverage (#810)", () => {
     run(dir, "r1", { flowCaptures: ["/", "/c/shoes", "/about"].flatMap((p) => both(p)) });
     expect(item()?.detail).toContain("/p/sku (nunca comparada)");
     waiveCoverage(dir, "/p/sku/", { why: "retired on prod next week", delegated: false, by: "cli" });
-    expect(item()).toMatchObject({ status: "pass", detail: "3 de 4 páginas cobertas nos dois lados · 1 dispensada(s) pelo dono" });
+    expect(item()?.status).toBe("pass");
+    expect(item()?.detail).toMatch(/^3 de 4 páginas cobertas nos dois lados · 1 dispensada\(s\) pelo dono · de 1 relatório/);
     const c = loadCoverage(dir);
     expect(c.pages).toMatchObject({ total: 4, covered: 3, partial: 0, unseen: 0, waived: 1 });
     expect(c.pages.rows.find((r) => r.path === "/p/sku")).toMatchObject({ state: "unseen", waived: { why: "retired on prod next week", delegated: false } });

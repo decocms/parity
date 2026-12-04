@@ -1,10 +1,10 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { type CoverageRow, loadCoverage } from "../migrate/coverage.ts";
+import { type CoverageRow, loadCoverage, sourcesText } from "../migrate/coverage.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { measureComponents, planRows } from "../migrate/progress.ts";
 import { loadSiteIndex } from "../migrate/site-index.ts";
-import { listRuns } from "../storage/fs.ts";
+import { discoverRuns } from "../storage/fs.ts";
 import { readEvents, readJson, readQuestions } from "./data.ts";
 import { parseQueue } from "./queue.ts";
 import { queueOf } from "./queue-overlay.ts";
@@ -53,9 +53,10 @@ const OPEN = new Set(["todo", "in_progress", "in_review", "deferred"]);
 const DECIDED = new Set(["as-is", "upgrade", "skipped", "vanished"]);
 const PERF_CHECKS = ["web-vitals", "cache-coverage", "network-summary-delta"];
 
-function recentRuns(output: string, max = 20) {
+/** The newest `max` run reports, wherever the orchestrator wrote them (`discoverRuns`), not only `<output>/runs`. */
+function recentRuns(dir: string, output: string, max = 20) {
   const out: Array<{ id: string; path: string; r: RawRun }> = [];
-  for (const { id, reportPath } of listRuns(output)) {
+  for (const { id, reportPath } of discoverRuns(dir, output)) {
     const r = readJson<RawRun>(reportPath);
     if (r) out.push({ id, path: reportPath, r });
     if (out.length >= max) break;
@@ -106,6 +107,10 @@ function coverageItem(dir: string, output: string, state: Record<string, any> | 
   const rows = pages ? c.pages.rows.filter((r) => pages.includes(r.path)) : c.pages.rows;
   if (!rows.length)
     return { id: "coverage", label, status: "fail", detail: pages ? "nada comparado: nenhuma página do marco está no plano" : "nada comparado: o plano não tem páginas (parity plan)" };
+  // Zero reports read is its own reading: "N pages never compared" would blame the pages for runs
+  // the walk did not find. Still `fail`: nothing compared never opens the gate.
+  if (!c.runs)
+    return { id: "coverage", label, status: "fail", detail: `nada comparado: nenhum relatório de run desta prod foi lido (${sourcesText(c, "em", true)})`, link: "coverage" };
   const covered = rows.filter((r) => r.state === "covered").length;
   const waived = rows.filter((r) => r.waived).length;
   const open = rows.filter((r) => r.state !== "covered" && !r.waived);
@@ -124,6 +129,7 @@ function coverageItem(dir: string, output: string, state: Record<string, any> | 
       : `${covered} de ${rows.length} páginas cobertas nos dois lados`,
     waived ? `${waived} dispensada(s) pelo dono` : "",
     routeText,
+    `de ${c.runs} relatório(s) de run (${sourcesText(c, "em")})`,
   ].filter(Boolean);
   const first = open[0];
   return {
@@ -141,7 +147,7 @@ export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {
   // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
   const state = readJson<Record<string, any>>(join(dir, "migration.json"));
   const queue = parseQueue(queueOf(dir, state));
-  const runs = recentRuns(output);
+  const runs = recentRuns(dir, output);
   const full = runs.filter((x) => !x.r.partial);
   const items: ReadinessItem[] = [];
   const add = (i: ReadinessItem) => items.push(i);
@@ -151,7 +157,9 @@ export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {
 
   // 1. score
   const target = state?.parity?.target;
-  const last = full[0];
+  // The newest run that wrote a verdict: a sweep report has none by design, a run killed mid-write
+  // has none yet, and neither is "the last measurement" of the score.
+  const last = full.find((x) => x.r.verdict);
   const verdict = last?.r.verdict;
   if (typeof target !== "number") {
     add({ id: "score", label: siteWide("Score na meta"), status: "unknown", detail: "parity.target não está no estado da migração" });

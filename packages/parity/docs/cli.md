@@ -2965,8 +2965,12 @@ its flows passing on the candidate).
 
 The score says how close the candidate is on what was compared; `parity coverage [--dir .parity]
 [--output <dir>] [--json]` says what was not (#770). Derived on every call, never stored, from
-`migration-plan.json`, `site-index.json` and every `runs/*/report.json` whose prod host matches the
-plan's:
+`migration-plan.json`, `site-index.json` and every run report whose prod host matches the plan's.
+Reports are found under `<output>/runs/<id>/report.json` and anywhere under `<dir>/runs/` (the
+orchestrator's per-round dirs: `.parity/runs/<round>/runs/<id>/`, one level deeper, or flat
+`.parity/runs/<id>/`), each run id once; the output says how many came from where. A sweep / e2e
+report measured one site, so it counts only when its `url` is the plan's prod, and only as one side
+(`partial`, never `covered`). A report killed before its verdict still counts what it captured.
 
 - **pages** — the plan's pages. A template page counts through any of its `samples`.
 - **routes** — every path the `parity site index` crawl queued, literally (absent without an index).
@@ -2976,8 +2980,8 @@ Each entry is `covered` (one run captured it on both sides on every viewport tha
 `partial` (one side, some viewports, or a side whose page never answered) or `unseen`. Sides are
 paired within a run, never across runs. The text output lists the plan pages not yet covered and the
 site-index routes never compared: the next work queue. Exit 0 when the plan pages (or, with no plan,
-the routes) are all covered, 1 otherwise, 2 when there is no inventory at all: "nothing to compare",
-never 100%. The hub overview carries the counts as `coverage`, with the latest score beside them.
+the routes) are all covered, 1 otherwise, 2 when there is no inventory at all or no report of this
+prod was read: "nothing compared", never 100%. The hub overview carries the counts as `coverage`, with the latest score beside them.
 
 A `partial` row carries `gap`: `{side}` when the closest run captured one side only, `{viewports}`
 when it lacked both sides on those viewports. The go-live readiness item `coverage` is built on this

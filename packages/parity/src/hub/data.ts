@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { loadCoverage } from "../migrate/coverage.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { measureComponents, planRows } from "../migrate/progress.ts";
@@ -12,7 +12,7 @@ import { mergedSeen, peekPr, prCtx } from "./pr-state.ts";
 import { type MigrationEvent, emitEvent } from "../events.ts";
 import { openHalts } from "../halts.ts";
 import { answerQuestion as answerQuestionLine, readQuestions } from "../questions.ts";
-import { listRuns, loadRun } from "../storage/fs.ts";
+import { discoverRuns, loadRunDir } from "../storage/fs.ts";
 import { type TaskContext, appendBudgetRequest } from "../task/inbox.ts";
 import { type Run, pairRuns, parseEvents } from "../timeline/compute.ts";
 
@@ -542,14 +542,16 @@ export function overview(dir: string, output = join(dir, "parity-output"), now =
     .slice(-6)
     .map((e) => ({ ts: e.ts, page: e.page, score: e.score, trend: e.trend, note: e.note }));
   let verdict: { runId: string; timestamp: string; status: string; score: number } | null = null;
-  try {
-    const id = listRuns(output)[0]?.id;
-    if (id) {
-      const r = loadRun(output, id);
+  // The newest run that parses with a verdict, wherever it was written: most runs of a migration
+  // live under .parity/runs, and a sweep report or a torn one is skipped, not read as "no verdict".
+  for (const { id, reportPath } of discoverRuns(dir, output).slice(0, 20)) {
+    try {
+      const r = loadRunDir(dirname(reportPath), id);
       verdict = { runId: id, timestamp: r.timestamp, ...r.verdict };
+      break;
+    } catch {
+      /* not a paired run report */
     }
-  } catch {
-    /* a run dir without a readable report is "no verdict", not an error */
   }
   // The score only means something next to what it was measured over (#770): the latest score
   // rides with the coverage counts, so no surface can show one without the other. Rows are left

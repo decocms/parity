@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { type Dirent, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { FlowCapture } from "../types/schema.ts";
 import { Run } from "../types/schema.ts";
@@ -230,6 +230,67 @@ export function listRuns(
     })
     .sort((a, b) => b.id.localeCompare(a.id));
   return entries;
+}
+
+export interface DiscoveredRun {
+  id: string;
+  timestamp: string;
+  reportPath: string;
+  /** The `runs/` directory it was found under, so a reader can say where its count came from. */
+  root: string;
+}
+
+/** A run dir's own payload: never a place another run lives, and big enough to make a walk slow. */
+const RUN_PAYLOAD = new Set(["screenshots", "har", "traces", "videos"]);
+const WALK_DEPTH = 5;
+
+/**
+ * Every run report a migration left, newest first: `<output>/runs/<id>/report.json` AND anything
+ * under `<dir>/runs/`. The orchestrator points each measurement round at its own output dir, so
+ * most of a migration's runs land at `.parity/runs/<round>/runs/<id>/report.json` (or one level
+ * deeper, or flat as `.parity/runs/<id>/report.json`), never under `<output>/runs`. A reader that
+ * looks only at `<output>/runs` sees a handful of reports and calls every other page "never
+ * compared" — or reads a stale run as "the last measurement".
+ *
+ * A directory holding `report.json` is a run, id = its name, and the walk stops there. Bounded at
+ * `WALK_DEPTH` levels below `<dir>/runs` (the deepest real layout is 4). A run id seen twice (the
+ * same run copied into two places) is kept once, the first found, `<output>` first.
+ */
+export function discoverRuns(dir: string, output = join(dir, "parity-output")): DiscoveredRun[] {
+  const out = new Map<string, DiscoveredRun>();
+  const add = (id: string, reportPath: string, root: string, known?: string) => {
+    if (out.has(id)) return;
+    let timestamp = known ?? id;
+    if (!known)
+      try {
+        const r = JSON.parse(readFileSync(reportPath, "utf8")) as { timestamp?: unknown };
+        if (typeof r.timestamp === "string") timestamp = r.timestamp;
+      } catch {
+        /* torn report: the reader decides what it is worth */
+      }
+    out.set(id, { id, timestamp, reportPath, root });
+  };
+  for (const r of listRuns(output)) if (existsSync(r.reportPath)) add(r.id, r.reportPath, join(output, "runs"), r.timestamp);
+  const root = join(dir, "runs");
+  const walk = (d: string, depth: number) => {
+    let entries: Dirent[];
+    try {
+      entries = readdirSync(d, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries) {
+      if (!e.isDirectory() || RUN_PAYLOAD.has(e.name)) continue;
+      const sub = join(d, e.name);
+      const report = join(sub, "report.json");
+      if (existsSync(report)) add(e.name, report, root);
+      else if (depth < WALK_DEPTH) walk(sub, depth + 1);
+    }
+  };
+  walk(root, 1);
+  // Report timestamps, not ids: ids are dir names and two layouts may spell the same instant differently.
+  const t = (r: DiscoveredRun) => Date.parse(r.timestamp) || 0;
+  return [...out.values()].sort((a, b) => t(b) - t(a) || b.id.localeCompare(a.id));
 }
 
 /**

@@ -79,7 +79,11 @@ export function CoverageSection({ hub, onOpen }: { hub: HubOverview; onOpen?: (l
       ) : c.inconclusive ? (
         <>
           <StatusChip tone="bad">nada comparado</StatusChip>
-          <Empty>Sem páginas no plano e sem rotas no mapa do site: não há sobre o que medir cobertura, e isso não é 0% nem 100%.</Empty>
+          <Empty>
+            {c.runs === 0 && (c.pages.total > 0 || (c.routes?.total ?? 0) > 0)
+              ? `Nenhum relatório de run desta prod foi lido (procurado em ${c.sources.map((s) => s.root).join(", ")}): isso não é 0% nem 100%.`
+              : "Sem páginas no plano e sem rotas no mapa do site: não há sobre o que medir cobertura, e isso não é 0% nem 100%."}
+          </Empty>
         </>
       ) : (
         <CoverageRows c={c} score={score ?? null} writes={writes} onOpen={onOpen} onWaived={() => setTick((t) => t + 1)} />
