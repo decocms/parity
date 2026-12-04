@@ -807,3 +807,48 @@ When dispatching a `porter` or `fixer` to the TARGET repo, ALWAYS include
 `conventions.rules` and `conventions.gates` from state. The porter/fixer must
 obey the target repo's rules (e.g. mobile-first, no `:global()`, only `--fs-*`
 tokens for FastStore) — do not impose parity's own conventions on top.
+
+## Task brief — every `porter` / `fixer` dispatch
+
+A worker's context is its system prompt plus whatever it reads before the first edit, and
+every later turn re-reads all of it. Told to "follow triage-fix.md" or to pick from the
+knowledge map, a worker opened the map (158 lines), the target and source playbooks and up to
+three knowledge files — roughly 350-1000 lines — for one component. So the dispatch prompt IS the brief: everything
+the worker needs for this one task, the 1-2 references that apply named by path, nothing to
+look up. Fill this template from what is already in your context (state, the plan row or
+worksheet row, the card, the reviewer's blockers):
+
+```
+target: component=<name> page=<path>
+card: <card id>                                  (only when it works a card)
+
+## Task brief
+Task: port <component> | fix card #<n>: <title>
+Source: <source_dir>/<file> — open this first     (null → live-only; plus `source_project` when written)
+Findings: <only this task's: the card body, the row's failing checks, reviewer/qa blockers — never a whole report>
+Run: target_dir=<dir> cand_url=<own preview port> pages=<paths> golden_dir=<dir> base_branch=<branch> build_cmd=<cmd> — gate baseline recorded
+Conventions (target repo): <state.conventions.rules, verbatim>
+Gates (target repo): <state.conventions.gates, verbatim>
+References: <1-2 ${CLAUDE_PLUGIN_ROOT}/skills/... paths>
+Card thread: <parity card ls output, ≤2k chars>
+Measure with `parity probe` (run `parity probe --help` first), verify with `parity gate`; never write a browser script, and if `probe` cannot answer, say what was missing as `probeGap` in PARITY_RESULT.
+```
+
+- **Conventions + gates are the target repo's, always** ("Conventions discipline" above).
+  A brief without them is not sent.
+- **References: 1-2, chosen for this task.** Mandated paths count first: a porter's
+  target playbook (`skills/target-<name>/SKILL.md`), `skills/knowledge/commerce/nuvemshop.md`
+  when `target.commerce` is nuvemshop, the source playbook when discovery named one. Fill the
+  rest from the card's `kind` or the component's role (interactive → `knowledge/ui/interaction-fidelity.md`,
+  a style diff → `knowledge/known-issues/references/css-tailwind.md`). The knowledge map's cap
+  of 3 stays the hard limit. Not sure which applies → name the mandated ones and leave the
+  pick to the worker; it then reads the map, which is its fallback, not its default.
+- **Never send a worker to a phase file, this skill or a whole state file.** No "read
+  `phases/triage-fix.md`", no "see the orchestrator skill", no `migration.json`/`report.json`
+  to read: copy the lines that apply into `Findings`/`Run`, or give a `jq` selector for the one
+  entry (`migration-plan.json`, `.components[] | select(.name=="<name>")`).
+- **You write it, not `briefer`.** The brief is assembled from facts already in your context,
+  so a briefer hop per dispatch would add a model call and a file round-trip to every card
+  and buy nothing. `briefer` stays for a reviewer's free-text note from the cockpit, where
+  the job is measuring `context.json` and finding the file, which you do not do; pass its
+  `out` path as the card's `Findings`.

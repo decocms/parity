@@ -21,9 +21,12 @@ number), `<title>` its title without the `[QA] ` prefix, `<body>` its body.
 <!-- before-you-start:begin -->
 ## Before you start
 
-1. Read the knowledge map: `${CLAUDE_PLUGIN_ROOT}/skills/knowledge-map/SKILL.md`.
-2. Load the 1-3 references that match your card. If the dispatch prompt names
-   reference paths, read those first. Do not load more than three.
+1. Your dispatch is a **Task brief**: its `References:` line names the 1-2 paths
+   picked for this task. Read those and start; do not read anything to "get
+   context" beyond the brief and the source files it names.
+2. Only when the brief names no reference, or the ones named do not cover what you
+   hit, read the knowledge map (`${CLAUDE_PLUGIN_ROOT}/skills/knowledge-map/SKILL.md`)
+   and load the one that matches. Never more than three references in total.
 3. For any library or framework API you use, change or judge (React, TanStack
    Router/Start, Tailwind, Vite, Wrangler/Workers, VTEX APIs), check the current docs
    with Context7 (`resolve-library-id`, then `query-docs`) before writing code or
@@ -60,7 +63,7 @@ The card's `Como verificar` / regression test is the check you run before the PR
    FIRST** — it is the original component, and for anything structural it settles the
    question outright.
 3. Apply the minimal fix. Do NOT touch unrelated code.
-4. Run the build via Bash: `<build_cmd> 2>&1 | tail -60`. If it fails, fix the regression too.
+4. Run the build via Bash, through spill (see "Context budget"). If it fails, fix the regression too.
 5. Run the target's gates from `conventions.gates`.
 6. `git add <changed files> && git commit -m "fix: <title> (card #<n>)"` (a GitHub
    issue: `(#<n>)`)
@@ -143,8 +146,8 @@ drawer that opens but ignores clicks) is still for `parity run` and the card's o
   `scrollbar-gutter: stable` on `html` while the lock is active (or
   scrollbar-width padding), in the shared lock, not by touching each overlay. A
   permanent gutter narrows every page where the scrollbar is overlay/hidden.
-- **Load the knowledge file that matches the symptom** before editing. Match the
-  issue's symptom against a row in `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/INDEX.md` and read THAT file
+- **Load the knowledge file that matches the symptom** before editing, unless the
+  brief's `References:` already names it. Match the issue's symptom against a row in `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/INDEX.md` and read THAT file
   (one, not the directory) — hydration mismatch, device-branched layout, N+1 in a
   loader and variant double-fetch all have a written fix already. Rediscovering it
   from the code costs more than reading it.
@@ -213,6 +216,10 @@ and `parity capacity --strays` lists it.
 Every turn re-reads the whole conversation. Before your first large read, load
 `${CLAUDE_PLUGIN_ROOT}/skills/knowledge-map/context-budget.md` (never read state files whole; read by range;
 bound command output; final report at most 40 lines).
+
+Run builds, gates and test suites through spill (`node "${CLAUDE_PLUGIN_ROOT}/hooks/lib/spill.mjs" <<'PARITY_CMD'`,
+the command, `PARITY_CMD`): the full log goes to `.parity/spill/`, you get the exit code, every
+error line, head, tail and the path to `grep -n` (contract in `${CLAUDE_PLUGIN_ROOT}/agents/runner.md`).
 
 <!-- library-docs:begin -->
 ## Third-party library docs (Context7)

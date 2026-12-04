@@ -73,8 +73,8 @@ already closed.
 
 1. Read the worksheet, via `runner`:
    `parity plan page <path> --dir <target.dir>/.parity --cand <cand url> --json`
-2. `build` rows → one `porter` each (same fork as `porting`, and pass
-   `source_dir` the same way). Flip each with
+2. `build` rows → one `porter` each, dispatched with a Task brief (same fork as `porting`;
+   `source_dir` and the row's failing checks go in the brief). Flip each with
    `parity plan set-status <name> done` when it lands.
 3. `validate` rows → **make sure the candidate is serving the current code
    first** (the `qa` agent cannot verify that for you outside a PR: `pull` and

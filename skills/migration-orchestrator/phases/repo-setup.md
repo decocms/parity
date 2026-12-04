@@ -109,8 +109,8 @@ or `skills/target-tanstack-deco/SKILL.md`.
 - **Commerce backend.** Its `Commerce` block assumes VTEX (`@decocms/apps-vtex`).
   `[ask:contract]` The backend the NEW store runs on is part of the contract's target
   item: set `target.commerce` from it — on a replatform it is not prod's. When it is `nuvemshop`, also load
-  `skills/knowledge/commerce/nuvemshop.md` and name it in every `porter`/`fixer`
-  dispatch; `skills/knowledge/vtex/cart.md` and the VTEX invoke references then
+  `skills/knowledge/commerce/nuvemshop.md` and put its path in every `porter`/`fixer`
+  brief's `References:`; `skills/knowledge/vtex/cart.md` and the VTEX invoke references then
   do not apply.
 - **Package manager: the lockfile decides, not the README.** The template commits
   only `bun.lock` and its CI runs `bun install --frozen-lockfile`, while its

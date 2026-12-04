@@ -27,7 +27,7 @@ You receive:
 - `target`: `{name, dir}` — the target repo and tech
 - `cand_url`, `pages`: the candidate to gate against and the page paths this component appears on (for `parity gate`, below)
 - `conventions`: the target repo's rules (CRITICAL — obey these, not parity's)
-- `target_skill_path`: path to load for target-specific rules (e.g. `${CLAUDE_PLUGIN_ROOT}/skills/target-faststore-v4/SKILL.md`)
+- `target_skill_path`: path to load for target-specific rules (in the brief's `References:`) (e.g. `${CLAUDE_PLUGIN_ROOT}/skills/target-faststore-v4/SKILL.md`)
 - `knowledge_paths` (optional): extra references to load with it — e.g.
   `${CLAUDE_PLUGIN_ROOT}/skills/knowledge/commerce/nuvemshop.md` when `target.commerce` is not VTEX.
   They override the target playbook's VTEX-only commerce examples.
@@ -37,9 +37,12 @@ You receive:
 <!-- before-you-start:begin -->
 ## Before you start
 
-1. Read the knowledge map: `${CLAUDE_PLUGIN_ROOT}/skills/knowledge-map/SKILL.md`.
-2. Load the 1-3 references that match your card. If the dispatch prompt names
-   reference paths, read those first. Do not load more than three.
+1. Your dispatch is a **Task brief**: its `References:` line names the 1-2 paths
+   picked for this task. Read those and start; do not read anything to "get
+   context" beyond the brief and the source files it names.
+2. Only when the brief names no reference, or the ones named do not cover what you
+   hit, read the knowledge map (`${CLAUDE_PLUGIN_ROOT}/skills/knowledge-map/SKILL.md`)
+   and load the one that matches. Never more than three references in total.
 3. For any library or framework API you use, change or judge (React, TanStack
    Router/Start, Tailwind, Vite, Wrangler/Workers, VTEX APIs), check the current docs
    with Context7 (`resolve-library-id`, then `query-docs`) before writing code or
@@ -281,6 +284,10 @@ opinions; the layout is in `${CLAUDE_PLUGIN_ROOT}/skills/target-tanstack-deco/SK
 Every turn re-reads the whole conversation. Before your first large read, load
 `${CLAUDE_PLUGIN_ROOT}/skills/knowledge-map/context-budget.md` (never read state files whole; read by range;
 bound command output; final report at most 40 lines).
+
+Run builds, gates and test suites through spill (`node "${CLAUDE_PLUGIN_ROOT}/hooks/lib/spill.mjs" <<'PARITY_CMD'`,
+the command, `PARITY_CMD`): the full log goes to `.parity/spill/`, you get the exit code, every
+error line, head, tail and the path to `grep -n` (contract in `${CLAUDE_PLUGIN_ROOT}/agents/runner.md`).
 
 <!-- library-docs:begin -->
 ## Third-party library docs (Context7)
