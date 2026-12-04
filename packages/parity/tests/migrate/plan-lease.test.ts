@@ -1,0 +1,122 @@
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { planSetPageStatusCommand } from "../../src/commands/plan.ts";
+import { watchStep } from "../../src/commands/watch.ts";
+import {
+  CLAIM_TTL_MS,
+  type MigrationPlan,
+  claimRow,
+  heartbeat,
+  loadPlan,
+  mergePlanDecisions,
+  releaseRow,
+  savePlan,
+} from "../../src/migrate/plan.ts";
+import { makeTmpDir } from "../helpers/tmp-dir.ts";
+
+const T0 = Date.parse("2026-12-01T12:00:00Z");
+
+const makePlan = (): MigrationPlan =>
+  ({
+    url: "https://shop.example",
+    pages: [
+      { path: "/", kind: "home", status: "done" },
+      { path: "/a", kind: "plp", status: "pending" },
+      { path: "/b", kind: "pdp", status: "code" },
+    ],
+    components: [],
+  }) as unknown as MigrationPlan;
+
+const token = (r: ReturnType<typeof claimRow>) => {
+  if (!r || r === "held") throw new Error(`expected a claim, got ${r}`);
+  return r.token;
+};
+
+describe("plan row lease", () => {
+  it("a second claim on a live row is held; on an expired row it takes over", () => {
+    const plan = makePlan();
+    const first = token(claimRow(plan, "/a", "w1", T0));
+    expect(claimRow(plan, "/a", "w2", T0 + CLAIM_TTL_MS - 1)).toBe("held");
+    const second = token(claimRow(plan, "/a", "w2", T0 + CLAIM_TTL_MS));
+    expect(second).not.toBe(first);
+    expect(plan.pages[1]?.claim?.by).toBe("w2");
+  });
+
+  it("a heartbeat keeps the row live past the original TTL", () => {
+    const plan = makePlan();
+    const t = token(claimRow(plan, "/a", "w1", T0));
+    expect(heartbeat(plan, "/a", t, T0 + 60_000)).toBe("ok");
+    expect(claimRow(plan, "/a", "w2", T0 + CLAIM_TTL_MS + 1)).toBe("held");
+  });
+
+  it("a heartbeat or release with a stale token is claim-lost and changes nothing", () => {
+    const plan = makePlan();
+    const stale = token(claimRow(plan, "/a", "w1", T0));
+    const fresh = token(claimRow(plan, "/a", "w2", T0 + CLAIM_TTL_MS));
+    expect(heartbeat(plan, "/a", stale, T0 + CLAIM_TTL_MS + 5)).toBe("claim-lost");
+    expect(releaseRow(plan, "/a", stale)).toBe("claim-lost");
+    expect(plan.pages[1]?.claim?.token).toBe(fresh);
+    expect(releaseRow(plan, "/a", fresh)).toBe("ok");
+    expect(plan.pages[1]?.claim).toBeUndefined();
+    expect(heartbeat(plan, "/a", fresh, T0)).toBe("claim-lost");
+  });
+
+  it("no path takes the next free pending page, then code, never a settled one", () => {
+    const plan = makePlan();
+    const a = claimRow(plan, undefined, "w1", T0);
+    const b = claimRow(plan, undefined, "w2", T0);
+    expect([a, b].map((r) => (r && r !== "held" ? r.page.path : r))).toEqual(["/a", "/b"]);
+    expect(claimRow(plan, undefined, "w3", T0)).toBeNull();
+  });
+
+  it("merge keeps a claim on a page the fresh capture still has, and on one it dropped", () => {
+    const prev = makePlan();
+    token(claimRow(prev, "/a", "w1", T0));
+    token(claimRow(prev, "/b", "w2", T0));
+    const fresh = {
+      ...makePlan(),
+      pages: [{ path: "/a", kind: "plp" }], // re-captured: no status, no claim
+    } as unknown as MigrationPlan;
+    const { plan } = mergePlanDecisions(fresh, prev);
+    expect(plan.pages.find((p) => p.path === "/a")?.claim?.by).toBe("w1");
+    expect(plan.pages.find((p) => p.path === "/b")?.claim?.by).toBe("w2");
+  });
+});
+
+describe("lease on the CLI write path", () => {
+  let tmp: ReturnType<typeof makeTmpDir>;
+  afterEach(() => tmp.cleanup());
+
+  it("set-page-status --token refuses a write after the claim was taken over", () => {
+    tmp = makeTmpDir();
+    const plan = makePlan();
+    const stale = token(claimRow(plan, "/a", "w1", Date.now() - CLAIM_TTL_MS));
+    token(claimRow(plan, "/a", "w2", Date.now()));
+    savePlan(tmp.path, plan);
+    expect(planSetPageStatusCommand(tmp.path, "/a", "done", { token: stale })).toBe(2);
+    expect(loadPlan(tmp.path)?.pages[1]?.status).toBe("pending");
+    // without a token the write is the orchestrator's, unfenced, as before
+    expect(planSetPageStatusCommand(tmp.path, "/a", "code")).toBe(0);
+  });
+
+  it("watch reports an expired claim and leaves a live one alone", () => {
+    tmp = makeTmpDir();
+    const dir = join(tmp.path, ".parity");
+    mkdirSync(dir);
+    writeFileSync(join(dir, "migration.json"), JSON.stringify({ phase: "fix" }));
+    const plan = makePlan();
+    token(claimRow(plan, "/a", "dead-worker", T0));
+    token(claimRow(plan, "/b", "live-worker", T0 + CLAIM_TTL_MS));
+    savePlan(dir, plan);
+    const r = watchStep(
+      { dir, target: tmp.path },
+      { live: () => null, pane: () => null, uptimeMs: () => 1e9, now: () => T0 + CLAIM_TTL_MS + 1 },
+    );
+    const claims = r.notes.filter((n) => n.startsWith("expired claim"));
+    expect(claims).toHaveLength(1);
+    expect(claims[0]).toContain("/a");
+    expect(claims[0]).toContain("dead-worker");
+    expect(readFileSync(join(dir, "migration-plan.json"), "utf8")).toContain("live-worker");
+  });
+});

@@ -18,6 +18,7 @@ import chalk from "chalk";
 import { emitEvent } from "../events.ts";
 import { launchQueueSync } from "../hub/queue-sync-launch.ts";
 import { runningAgents } from "../hub/data.ts";
+import { expiredClaims, loadPlan } from "../migrate/plan.ts";
 import { readDiskCache, syncDue } from "../hub/pr-state.ts";
 import {
   type HaltReason,
@@ -387,6 +388,17 @@ export function watchStep(opts: WatchOptions, deps: WatchDeps = realDeps): Watch
     }
   }
   settleWaitingOwner(dir); // also closes `stuck` once a progress event follows it
+
+  // A worker that died holding a page lease leaves the row claimed. Any worker's next `plan claim`
+  // takes it over; watch only says so, it never releases a lease itself (it cannot tell a dead
+  // worker from one whose heartbeat is about to land).
+  try {
+    const plan = loadPlan(dir);
+    for (const p of plan ? expiredClaims(plan, now) : [])
+      note(`expired claim on ${p.path} (by ${p.claim?.by}, last heartbeat ${p.claim?.heartbeatAt})`);
+  } catch {
+    note("could not read migration-plan.json: claims not checked");
+  }
 
   // Heartbeats only prove the session is alive. A runner parked on a command that never returns
   // (a foreground server, an unbounded wait loop) keeps them coming for hours, so "agents in

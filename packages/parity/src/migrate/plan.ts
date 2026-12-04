@@ -6,6 +6,7 @@
  * what the LIVE capture saw.
  */
 
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { MigratedComponent, MigrationBundle } from "../types/migrate.ts";
@@ -176,6 +177,20 @@ export interface PlanPage {
    * comments back has to keep working when they do.
    */
   boardItemId?: string;
+  /** A worker's lease on this page (see {@link claimRow}). Absent = nobody holds it. */
+  claim?: PageClaim;
+}
+
+/**
+ * A heartbeat-fenced lease. `token` is the fence: every write a worker makes under the lease
+ * carries it, so a worker that stalled past the TTL and had its row taken over gets
+ * `claim-lost` instead of silently overwriting the new holder's work.
+ */
+export interface PageClaim {
+  token: string;
+  by: string;
+  /** ISO time of the last claim or heartbeat. */
+  heartbeatAt: string;
 }
 
 /**
@@ -629,6 +644,9 @@ export function mergePlanDecisions(
     // The card outlives the capture. Losing this link would orphan the client's comments and
     // make the next sync create a duplicate board.
     if (prev?.boardItemId) page.boardItemId = prev.boardItemId;
+    // A live lease belongs to a worker mid-page; dropping it on a re-capture would let a second
+    // worker claim the same row.
+    if (prev?.claim) page.claim = prev.claim;
   }
 
   // Same rule for pages: a decided page the capture stopped sampling keeps its
@@ -864,6 +882,80 @@ export function addPlanComponent(
   }
   if (page && !(page.components ?? []).some((c) => key(c) === k)) page.components = [...(page.components ?? []), component.name];
   return { component, added, page };
+}
+
+/**
+ * Lease timing. A worker renews every {@link CLAIM_RENEW_MS}; a claim not renewed for
+ * {@link CLAIM_TTL_MS} is expired and any worker may take it over. Six missed beats before
+ * takeover, so one slow tool call does not hand a live worker's row to another.
+ */
+export const CLAIM_TTL_MS = 90_000;
+export const CLAIM_RENEW_MS = 15_000;
+
+export function isExpired(claim: PageClaim, now: number): boolean {
+  return now - (Date.parse(claim.heartbeatAt) || 0) >= CLAIM_TTL_MS;
+}
+
+/**
+ * Claim a page. `path` omitted = the first `pending`, then `code`, page nobody holds live (what a
+ * worker asks for). Returns the new token, `"held"` when the named page has a live claim, or null
+ * when there is no such page / nothing left to claim. Only an EXPIRED claim is taken over: that is
+ * the recovery path for a worker that died holding a row.
+ */
+export function claimRow(
+  plan: MigrationPlan,
+  path: string | undefined,
+  by: string,
+  now: number,
+): { page: PlanPage; token: string } | "held" | null {
+  const free = (p: PlanPage) => !p.claim || isExpired(p.claim, now);
+  const page =
+    path !== undefined
+      ? findPage(plan, path)
+      : (plan.pages.find((p) => (p.status ?? "pending") === "pending" && free(p)) ??
+        plan.pages.find((p) => p.status === "code" && free(p)) ??
+        null);
+  if (!page) return null;
+  if (!free(page)) return "held";
+  const token = randomUUID();
+  page.claim = { token, by, heartbeatAt: new Date(now).toISOString() };
+  return { page, token };
+}
+
+/**
+ * Renew a lease, or check one before a write. `claim-lost` = the row is no longer held under this
+ * token (taken over after expiry, or released): the worker must stop writing to it. An expired
+ * claim nobody took over yet is still renewable — the fence is the token, not the clock.
+ */
+export function heartbeat(
+  plan: MigrationPlan,
+  path: string,
+  token: string,
+  now: number,
+): "ok" | "claim-lost" | null {
+  const page = findPage(plan, path);
+  if (!page) return null;
+  if (page.claim?.token !== token) return "claim-lost";
+  page.claim.heartbeatAt = new Date(now).toISOString();
+  return "ok";
+}
+
+/** Drop a lease, only under its own token. */
+export function releaseRow(
+  plan: MigrationPlan,
+  path: string,
+  token: string,
+): "ok" | "claim-lost" | null {
+  const page = findPage(plan, path);
+  if (!page) return null;
+  if (page.claim?.token !== token) return "claim-lost";
+  page.claim = undefined;
+  return "ok";
+}
+
+/** Pages whose lease ran out: a worker died or stalled holding them. */
+export function expiredClaims(plan: MigrationPlan, now: number): PlanPage[] {
+  return plan.pages.filter((p) => p.claim && isExpired(p.claim, now));
 }
 
 /** Remember which card mirrors a page. Returns the page, or null when the path is unknown. */

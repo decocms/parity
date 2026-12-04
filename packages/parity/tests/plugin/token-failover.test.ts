@@ -205,7 +205,67 @@ describe("token-pool: the directory", () => {
   });
 });
 
+describe("token-pool: circuit breaker", () => {
+  const now = 1_000_000_000_000;
+  const MIN = 60_000;
+
+  it("steps the cooldown 1m -> 5m -> 30m, and starts over after a quiet hour", () => {
+    const dir = tokenDir();
+    expect(pool.tripAccount(dir, "primary", now)).toBe(now + MIN);
+    expect(pool.tripAccount(dir, "primary", now + 2 * MIN)).toBe(now + 7 * MIN);
+    expect(pool.tripAccount(dir, "primary", now + 8 * MIN)).toBe(now + 38 * MIN);
+    expect(pool.tripAccount(dir, "primary", now + 40 * MIN)).toBe(now + 70 * MIN); // last rung repeats
+    expect(pool.tripAccount(dir, "primary", now + 200 * MIN)).toBe(now + 201 * MIN);
+  });
+
+  it("one session's hard failure makes the next session skip that account", () => {
+    const dir = tokenDir();
+    pool.tripAccount(dir, "primary", now);
+    // a different session: nothing shared but the pool directory
+    const d = pool.decide({
+      labels: pool.listLabels(dir),
+      limits: pool.readLimits(dir),
+      current: "primary",
+      now: now + 1,
+    });
+    expect(d).toEqual({ to: "secondary", switched: true });
+  });
+
+  it("never shortens a longer usage-limit block, and keeps it across later writes", () => {
+    const dir = tokenDir();
+    pool.markLimited(dir, "primary", now + 5 * HOUR);
+    pool.tripAccount(dir, "primary", now);
+    pool.recordSwitch(dir, now);
+    const l = pool.readLimits(dir);
+    expect(Date.parse(l.limited.primary)).toBe(now + 5 * HOUR);
+    expect(l.trips.primary.n).toBe(1);
+  });
+});
+
 describe("on-limit with a token pool", () => {
+  it("a hard account failure trips the account and switches to the other one", async () => {
+    const dir = migrationDir();
+    const tokens = tokenDir();
+    fire(
+      dir,
+      { PARITY_CLAUDE_TOKEN_DIR: tokens, CLAUDE_CODE_OAUTH_TOKEN: T.primary },
+      { error: "billing_error", last_assistant_message: "Credit balance is too low" },
+    );
+    expect(await done(dir)).toBe(true);
+    expect(events(dir).find((e) => e.type === "token-switched")).toMatchObject({
+      from: "primary",
+      to: "secondary",
+    });
+    expect(pool.readLimits(tokens).trips.primary.n).toBe(1);
+  });
+
+  it("a hard account failure with no pool does not start a resumer that cannot help", () => {
+    const dir = migrationDir();
+    fire(dir, { CLAUDE_CODE_OAUTH_TOKEN: T.primary }, { error: "authentication_failed" });
+    expect(events(dir)).toEqual([]);
+    expect(existsSync(join(dir, ".parity", "paused.json"))).toBe(false);
+  });
+
   it("switches to the other label and resumes with its token in the child env only", async () => {
     const dir = migrationDir();
     const tokens = tokenDir();

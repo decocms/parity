@@ -577,6 +577,16 @@ Each `pages[]` row also carries a `status`, flipped via
   code-complete is not page-complete.
 - `done` — code AND content live. `skipped` — intentionally out of scope.
 
+A row may carry `claim: {token, by, heartbeatAt}` — a worker's lease, so parallel workers
+(`parity workers up`) never build the same page. `parity plan claim [path] --by <id>` prints a
+token; the holder renews it with `parity plan heartbeat <path> <token>` every 15 s, writes
+status with `set-page-status --token <token>`, and ends with `parity plan release`. A claim not
+renewed for 90 s is expired: `parity watch` lists it and the next `plan claim` takes it over
+(six missed beats, so one slow tool call does not hand a live worker's page away). The token is
+the fence: once a row is taken over, the old holder's heartbeat, release and token-carrying
+status writes all fail with exit 2 `claim-lost` instead of overwriting the new holder. A
+re-capture merge (`plan merge`, `parity capture` over an existing plan) keeps `claim`.
+
 `parity plan add-page <path> [--kind <kind>] [--dir <dir>]` puts a page the capture missed into the
 plan, so extending a plan does not need a re-capture that may miss it again. It **merges**: a path
 already in the plan (`/blog`, `blog`, `/blog/` and the full same-origin URL are the same row) is

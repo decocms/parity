@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// StopFailure hook — the turn died on a usage/rate limit or an API outage.
+// StopFailure hook — the turn died on a usage/rate limit or an API outage, or
+// (with a token pool only) on an account failure: no credit, bad key.
 //
 // A StopFailure hook cannot retry: Claude Code ignores its output and exit
 // code. The session just sits there until someone clicks retry, which kills an
@@ -25,10 +26,12 @@ import { activeMigration, conductorApplies, emit, writeJsonAtomic } from "./lib/
 import {
   currentLabel,
   DEFAULT_WINDOW_MS,
+  HARD_FAILURES,
   markLimited,
   parseResetMs,
   poolDir,
   poolLabels,
+  tripAccount,
 } from "./lib/token-pool.mjs";
 
 const MAX_ATTEMPTS = 12;
@@ -89,7 +92,7 @@ try {
   const kind = input.error ?? input.error_type;
   if (
     labels.length &&
-    kind === "rate_limit" &&
+    (kind === "rate_limit" || HARD_FAILURES.has(kind)) &&
     !conductorApplies(process.env, process.env.CONDUCTOR_SESSION_ID)
   ) {
     const label = currentLabel(dir, labels, process.env.CLAUDE_CODE_OAUTH_TOKEN);
@@ -98,13 +101,18 @@ try {
       const text = [input.last_assistant_message, input.error_details, input.error_message].join(
         " ",
       );
-      markLimited(dir, label, parseResetMs(text, now) ?? now + DEFAULT_WINDOW_MS);
+      if (kind === "rate_limit")
+        markLimited(dir, label, parseResetMs(text, now) ?? now + DEFAULT_WINDOW_MS);
+      else tripAccount(dir, label, now);
       tokenLabel = label;
     }
   }
 } catch {
   /* fail open: no pool behaviour, today's wait-and-probe */
 }
+// A dead key or an empty balance does not clear by waiting: with no other
+// account to move to, a resumer would only probe the same failure for 8h.
+if (HARD_FAILURES.has(input.error ?? input.error_type) && !tokenLabel) done();
 
 // The halt is opened first so its id travels in paused.json to the resumer, which
 // closes it. `resetAt` is only known when the message carries an unambiguous reset
