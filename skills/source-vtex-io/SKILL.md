@@ -49,6 +49,12 @@ as a map and the rendered page as the authority.
   matches `vtex.pages-graphql`. The page HTML's `__RUNTIME__` arrives with
   `extensions` empty. It gives the variant that is live now, not scheduled ones.
   Use the rendered DOM to verify, not as the source.
+- **App content is not in the Site Editor.** App settings (feature flags, SKU
+  lists, redirect maps, kit groups) and custom admin apps with their own editor
+  (mega menu, FAQ, badges) hold the rest: `parity cms io apps ls`, then
+  `io apps settings` / `io apps data <app>`, or all of it with `io apps pull`.
+  Read-only; only GraphQL queries run. Settings that drive behaviour become
+  config or code on the target, not CMS entries: hand them to the porter.
 - **Circular carousels clone the last slide to the front.** Rotate the captured
   array back to its natural order and drop the fallback hrefs the clones carry
   (they are not real links).
