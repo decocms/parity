@@ -8,6 +8,18 @@ Not a registered skill — no always-on cost.
 `reconcile` gate). Without it the triager cannot know what is missing and will
 only report lint-level findings.
 
+**First triage of the run: audit first.** The loop is entered from setup with only the
+porting close's measurement; the plan audit lives in `parity`, which has not run yet. So
+every `done` row porting set has no verdict, and the hub reads them "unmeasured" for the
+whole first round (a real run went into round 1 with 15 `done` rows and zero verdicts). Before
+the first `triage`, via `runner`, run the audit step of `phases/parity.md` (`### Source: hunt`,
+step 0): it records each component's verdict in the plan, and its `differs` rows reach this
+triage through the plan the triager already reads. Later rounds already have it.
+
+**Do not idle on the triager.** Cards already on the board from earlier rounds (queued, not
+deferred or parked) do not wait for this triage: dispatch `fixer`s for them under the
+admission rule below while the triager and card review run. Only the new cards wait.
+
 Spawn `triager` with `stage` (see "Stage" above), the plan path,
 `source_root: <state.source.repo>` so every finding can point at the original
 component instead of describing a visual diff, and `issues_path:
