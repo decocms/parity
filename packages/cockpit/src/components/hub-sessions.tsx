@@ -16,6 +16,11 @@ import { Empty, Skeleton, StatusChip, StatusDot } from "./hub-parts.tsx";
 
 const DOT: Record<string, string> = { running: "running", halted: "paused", lost: "stopped", finished: "idle" };
 const age = (min: number) => (min < 60 ? `${min} min` : `${Math.floor(min / 60)}h ${min % 60}m`);
+/** `claude-opus-5-5` → `Opus 5.5`; anything else as it came. */
+const modelName = (id: string) => {
+  const m = /^claude-([a-z]+)-(\d+)(?:-(\d+))?(?:-\d{8})?$/.exec(id);
+  return m ? `${(m[1] as string)[0]?.toUpperCase()}${(m[1] as string).slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ""}` : id;
+};
 const hhmm = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
 
 export function StreamPill({ status }: { status: StreamStatus | null }) {
@@ -84,6 +89,9 @@ type Entry = SessionsView["groups"][number]["entries"][number];
 
 /** The chosen session: its conversation with the composer under it, its events beside it. */
 function Detail({ e }: { e: Entry }) {
+  const chat = useChat(e);
+  const models = chat?.models ?? [];
+  const model = models.at(-1);
   const rows = activityRows(e.timeline, true);
   const hidden = Object.entries(e.hidden ?? {});
   return (
@@ -92,7 +100,15 @@ function Detail({ e }: { e: Entry }) {
         <div className="flex items-center gap-3 border-b border-border pb-3">
           <AgentAvatar agent={e.agent} />
           <div className="min-w-0">
-            <div className="font-semibold">{agentName(e.agent)} <span className="text-xs font-normal text-muted-foreground">{S.sessions.state[e.state]}</span></div>
+            <div className="flex flex-wrap items-center gap-x-2 font-semibold">
+              {agentName(e.agent)}
+              <span className="text-xs font-normal text-muted-foreground">{S.sessions.state[e.state]}</span>
+              {model && (
+                <span className="rounded-full border border-border px-2 py-0.5 font-mono text-xs font-normal text-muted-foreground" title={`${S.sessions.model}: ${models.join(" → ")}`}>
+                  {modelName(model)}{models.length > 1 ? ` · ${S.sessions.modelsUsed(models.length)}` : ""}
+                </span>
+              )}
+            </div>
             <div className="truncate text-sm text-muted-foreground">{e.task || "—"}</div>
             <div className="text-xs text-muted-foreground">
               {hhmm(e.startedAt)}{e.stoppedAt ? ` → ${hhmm(e.stoppedAt)}` : ""} · {age(e.ageMin)}
@@ -100,7 +116,7 @@ function Detail({ e }: { e: Entry }) {
             </div>
           </div>
         </div>
-        <Chat e={e} />
+        <Chat e={e} chat={chat} />
         {e.role !== "system" && <Send e={e} />}
       </div>
       <aside className="min-h-0 overflow-auto rounded-lg border border-border p-3" aria-label={S.sessions.timeline(e.timeline.length)}>
@@ -127,11 +143,9 @@ function Detail({ e }: { e: Entry }) {
   );
 }
 
-/** The conversation from the session's transcript; polled while the session runs. */
-function Chat({ e }: { e: Entry }) {
+/** The session's conversation from its transcript; polled while the session runs. */
+function useChat(e: Entry): SessionChat | null | undefined {
   const [chat, setChat] = useState<SessionChat | null | undefined>(undefined);
-  const end = useRef<HTMLDivElement>(null);
-  const stick = useRef(true);
   useEffect(() => {
     let live = true;
     const load = async () => {
@@ -143,6 +157,12 @@ function Chat({ e }: { e: Entry }) {
     const t = setInterval(load, 4000);
     return () => { live = false; clearInterval(t); };
   }, [e.key, e.state]);
+  return chat;
+}
+
+function Chat({ e, chat }: { e: Entry; chat: SessionChat | null | undefined }) {
+  const end = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
   const n = chat?.items.length ?? 0;
   // Follow new messages only while the reader is at the bottom; scrolling up to read stays put.
   useEffect(() => {
@@ -157,7 +177,11 @@ function Chat({ e }: { e: Entry }) {
     : (
       <ol className="space-y-2">
         {chat.truncated && <li className="text-center text-xs text-muted-foreground">{S.sessions.chatTruncated}</li>}
-        {chat.items.map((m, i) => <Bubble key={i} m={m} agent={e.agent} />)}
+        {chat.items.map((m, i) => {
+          // The model is named on a reply only where it changed: the header says the current one.
+          const prev = chat.items.slice(0, i).findLast((x) => x.model)?.model;
+          return <Bubble key={i} m={m} agent={e.agent} switched={!!m.model && !!prev && m.model !== prev} />;
+        })}
       </ol>
     );
   return (
@@ -174,7 +198,7 @@ function Chat({ e }: { e: Entry }) {
   );
 }
 
-function Bubble({ m, agent }: { m: ChatItem; agent: string }) {
+function Bubble({ m, agent, switched }: { m: ChatItem; agent: string; switched: boolean }) {
   const at = m.ts ? hhmm(m.ts) : "";
   if (m.kind === "tool" || m.kind === "error")
     return (
@@ -197,7 +221,10 @@ function Bubble({ m, agent }: { m: ChatItem; agent: string }) {
       {mine ? <AgentAvatar agent={agent} size="sm" /> : null}
       <div className={`max-w-[85%] rounded-xl px-3 py-2 text-sm ${mine ? "bg-muted" : "bg-brand/15"}`}>
         <div className="whitespace-pre-wrap break-words">{m.text}</div>
-        <div className="mt-1 text-right text-[10px] text-muted-foreground">{at}</div>
+        <div className="mt-1 text-right text-[10px] text-muted-foreground" title={m.model}>
+          {switched && m.model ? <span className="mr-1 font-mono text-brand">→ {modelName(m.model)}</span> : null}
+          {at}
+        </div>
       </div>
     </li>
   );
