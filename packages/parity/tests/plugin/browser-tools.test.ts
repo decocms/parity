@@ -16,7 +16,7 @@ const withBrowser = readdirSync(resolve(root, "agents"))
 
 describe("the Playwright MCP is opt-in", () => {
   it("the plugin does not start it by default", () => {
-    const servers = Object.keys(JSON.parse(read(".mcp.json")));
+    const servers = Object.keys(JSON.parse(read(".mcp.json")).mcpServers ?? {});
     expect(servers.length).toBeGreaterThan(0); // floor: the file was read
     expect(servers).not.toContain("playwright");
   });
