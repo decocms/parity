@@ -68,6 +68,7 @@ describe("cockpitSources", () => {
     const out = cockpitSources(own(), config);
     expect(out).toHaveLength(2);
     expect(out.map((s) => s.id)).toEqual(["technos", "store-b"]);
+    expect(out[1]).toMatchObject({ dir: join(tmp.path, "b", ".parity") });
     expect(out[0]).toMatchObject({ writes: true });
   });
 
