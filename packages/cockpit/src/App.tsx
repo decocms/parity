@@ -41,6 +41,7 @@ import {
   type UsageSummary,
   loadSessions,
   loadUsage,
+  base,
 } from "./lib/hub.ts";
 
 const NAV = [
@@ -242,7 +243,7 @@ function RunApp({ multi }: { multi: boolean }) {
           {legacy && (
             <div>
               <div className="px-2 pb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{S.navGroup.legacy}</div>
-              <a href={legacy} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground hover:bg-accent" title={S.nav.legacyTitle}>
+              <a href={`${base()}${legacy}`} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground hover:bg-accent" title={S.nav.legacyTitle}>
                 <ClockRewind className="size-4" />
                 <span className="flex-1 text-left">{S.nav.legacy}</span>
               </a>
@@ -270,7 +271,7 @@ function RunApp({ multi }: { multi: boolean }) {
             />
           )}
           {screen === "side" && (
-            <SideBySide runStatus={st} prodUrl={urls.prodUrl} candUrl={cand?.url ?? null} previews={previews} candId={cand?.id ?? null} onCand={setCandId} onRescan={() => void refresh()} pages={pages} page={page} onPage={(p) => { setFocus(null); setPage(p); }} focus={focus} library={library} events={events} tasks={tasks} onTaskCreated={() => { void refresh(); setScreen("tasks"); }} />
+            <SideBySide runStatus={st} prodUrl={urls.prodUrl} candUrl={cand?.url ?? null} previews={previews} candId={cand?.id ?? null} onCand={setCandId} onRescan={() => void refresh()} pages={pages} page={page} onPage={(p) => { setFocus(null); setPage(p); }} focus={focus} library={library} onTaskCreated={() => { void refresh(); setScreen("tasks"); }} />
           )}
           {screen === "tasks" && <TasksScreen tasks={tasks} hub={hub} library={library} pages={pages} onCreated={() => void refresh()} />}
           {screen === "activity" && <ActivityScreen events={events} />}

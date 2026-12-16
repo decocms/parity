@@ -53,18 +53,7 @@ export interface AnchoredNote {
   /** The same element on the other side, when one could be found. */
   counterpart: string | null;
   matchedBy: "text" | "image" | "position" | null;
-  /** Hand the note to the orchestrator instead of only saving it. */
-  run: boolean;
   context: { prod?: ElementSnapshot; cand?: ElementSnapshot };
-}
-
-/** A click turned into a task's starting point: where, on which side, in which component. */
-export interface TaskPick {
-  side: Side;
-  /** The clicked element's selector on its own side; `counterpart` is the other side's. */
-  selector: string;
-  counterpart: string | null;
-  device: Device;
   /** The plan component the click resolved to, or null (outside any component). */
   resolved: Resolved | null;
 }
@@ -352,7 +341,7 @@ function NoteCard({
   onClose,
 }: {
   pick: Pick;
-  onSubmit: (text: string, run: boolean) => void;
+  onSubmit: (text: string) => void;
   onClose: () => void;
 }) {
   const [draft, setDraft] = useState("");
@@ -399,6 +388,13 @@ function NoteCard({
           ) : (
             <span className="text-tone-warn">no counterpart found on the other side — the agent will locate it</span>
           )}
+          <div className="mt-0.5 truncate">
+            {pick.resolved ? (
+              <>component <span className="font-mono text-foreground">{pick.resolved.component}</span></>
+            ) : (
+              <span className="text-tone-warn">outside every known component</span>
+            )}
+          </div>
         </div>
         <textarea
           autoFocus
@@ -407,7 +403,7 @@ function NoteCard({
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();
-              if (draft.trim()) onSubmit(draft.trim(), false);
+              if (draft.trim()) onSubmit(draft.trim());
             }
             if (e.key === "Escape") onClose();
           }}
@@ -418,16 +414,14 @@ function NoteCard({
           <Button variant="ghost" size="xs" onClick={onClose}>
             Cancel
           </Button>
-          <Button variant="outline" size="xs" onClick={() => draft.trim() && onSubmit(draft.trim(), false)}>
-            Save note
-          </Button>
           <Button
             variant="brand"
             size="xs"
-            title="Screenshot both sides, then start the orchestrator on this element — it ends with QA"
-            onClick={() => draft.trim() && onSubmit(draft.trim(), true)}
+            disabled={!draft.trim()}
+            title="Screenshot both sides and send the task to the run's inbox — the orchestrator picks it up"
+            onClick={() => draft.trim() && onSubmit(draft.trim())}
           >
-            Fix with agents
+            Create task
           </Button>
         </div>
       </div>
@@ -456,7 +450,6 @@ function ComparePanesImpl({
   pickSide = null,
   onPickElement,
   resolve,
-  onTaskPick,
 }: {
   prodUrl: string;
   candUrl: string;
@@ -471,9 +464,8 @@ function ComparePanesImpl({
   /** While set, a click on this side picks the element instead of opening a note. */
   pickSide?: Side | null;
   onPickElement?: (side: Side, r: PairResult) => void;
-  /** With `onTaskPick`, an annotate click reports a task starting point instead of opening a note card. */
+  /** Maps a clicked element to a plan component; shown on the note card and carried on the note. */
   resolve?: (el: Element) => Resolved | null;
-  onTaskPick?: (p: TaskPick) => void;
 }) {
   const [device, setDevice] = useState<Device>(() => (window.innerWidth < 768 ? "mobile" : "desktop"));
   // Bugs live at breakpoints between the presets (a grid that wraps at 1280
@@ -532,19 +524,9 @@ function ComparePanesImpl({
         });
         return;
       }
-      if (onTaskPick) {
-        onTaskPick({
-          side: p.side,
-          selector: p.selector,
-          counterpart: p.counterpart,
-          device,
-          resolved: p.resolved ?? null,
-        });
-        return;
-      }
       setPick(p);
     },
-    [pickSide, onPickElement, onTaskPick, device],
+    [pickSide, onPickElement],
   );
 
   // Pair once both frames are loaded: the element on its side, then its
@@ -842,7 +824,7 @@ function ComparePanesImpl({
         <NoteCard
           pick={pick}
           onClose={() => setPick(null)}
-          onSubmit={(text, run) => {
+          onSubmit={(text) => {
             onNote({
               side: pick.side,
               selector: pick.selector,
@@ -850,8 +832,8 @@ function ComparePanesImpl({
               device,
               counterpart: pick.counterpart,
               matchedBy: pick.matchedBy,
-              run,
               context: pick.context,
+              resolved: pick.resolved ?? null,
             });
             setPick(null);
           }}

@@ -110,11 +110,13 @@ agora* and the run's state (the orchestrator itself may still be `rodando` below
   resolves to a plan component: the nearest `[data-section]` / `[data-manifest-key]` whose type
   the plan knows (`liveType`, or the name the manifest key spells), else the deepest ancestor a
   component selector matches; a click on the candidate that resolves to nothing tries the
-  prod counterpart; outside every component the task simply has none. The *Create task* panel
-  is prefilled (component, page, selector, side, viewport), shows what the board and inbox
-  already say about that component, and attaches one PNG of both sides taken by
-  `POST /api/shot` (headless browser, only the prod and cand hosts, saved as
-  `.parity/hub-shots/s-<id>.png` and referenced in the inbox line).
+  prod counterpart; outside every component the task simply has none. A note card opens right
+  where the click landed: the side, the selector, how the counterpart was found (highlighted on
+  the other side) and the component. Type what should change and *Create task*: the card closes
+  at once, and the task (component, page, selector, side, viewport) goes to the inbox with one PNG
+  of both sides taken by `POST /api/shot` (headless browser, only the prod and cand hosts, saved
+  as `.parity/hub-shots/s-<id>.png` and referenced in the inbox line). A failed shot still files
+  the task.
 - **Design.** A migration with `.parity/design/source.fig` gets a **Design** pane in Side by side: a frame
   picker over the file's top-level frames and the frame drawn from the file itself. It is a third pane beside
   prod and the candidate; with no production URL it stands in for prod ("The hub has no production URL or
