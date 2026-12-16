@@ -1,3 +1,7 @@
+---
+description: "Resume from the last saved .parity/migration.json"
+---
+
 # /parity:resume
 
 Continue an interrupted migration — the common case, since a full run spans many

@@ -1,5 +1,6 @@
 ---
 name: security
+description: "Third PR gate: blocks sensitive diffs that leak, forge or cache user data"
 model: sonnet
 effort: low
 tools: [Bash, Read, Grep, Glob, mcp__plugin_parity_context7__resolve-library-id, mcp__plugin_parity_context7__query-docs, Agent]

@@ -1,3 +1,7 @@
+---
+description: "Run parity (prod × cand) on demand and report the score"
+---
+
 # /parity:validate
 
 Run parity (prod × cand) on demand and report the score.

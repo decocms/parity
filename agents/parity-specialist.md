@@ -1,5 +1,6 @@
 ---
 name: parity-specialist
+description: "Picks the right parity command"
 model: sonnet
 tools: [Read, Grep, Agent]
 ---

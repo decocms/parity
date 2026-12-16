@@ -1,3 +1,7 @@
+---
+description: "Start or resume a migration for a site"
+---
+
 # /parity:migrate
 
 Start or resume a migration for a site.

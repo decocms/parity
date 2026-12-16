@@ -72,6 +72,21 @@ describe("plugin manifests", () => {
       expect(text, file).toMatch(/^---[\s\S]*?\nname:\s*\S/m);
     }
   });
+
+  // Without a description Claude Code lists every agent as "Agent from parity
+  // plugin" and every /parity:* command blank in the menu — nothing to route by
+  // outside the orchestrator. `claude plugin validate` only warns, so it is pinned here.
+  it.each(["agents", "commands"])("every %s .md declares a description in front-matter", (dir) => {
+    const files = readdirSync(resolve(root, dir)).filter((f) => f.endsWith(".md"));
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of files) {
+      const front = /^---\n([\s\S]*?)\n---/.exec(
+        readFileSync(resolve(root, dir, file), "utf8"),
+      )?.[1];
+      expect(front, `${dir}/${file} has front-matter`).toBeTruthy();
+      expect(front, `${dir}/${file}`).toMatch(/^description:\s*\S/m);
+    }
+  });
 });
 
 describe("subagent reply contract", () => {
@@ -389,7 +404,9 @@ describe("catalog is a phase with its own writer", () => {
     const router = read("skills", "migration-orchestrator", "SKILL.md");
     expect(router).toContain("phases/catalog.md");
     expect(router).toContain("`catalog-migrator`");
-    expect(read("skills", "migration-orchestrator", "phases", "catalog.md")).toContain("alongside porting");
+    expect(read("skills", "migration-orchestrator", "phases", "catalog.md")).toContain(
+      "alongside porting",
+    );
   });
 
   // A wrong grouping or spec mapping on tens of thousands of products is undone record by record.

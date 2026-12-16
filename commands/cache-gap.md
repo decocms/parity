@@ -1,3 +1,7 @@
+---
+description: "Find cache gaps on the candidate worker — key leaks, routes that never cache, loader entry size"
+---
+
 # /parity:cache-gap
 
 Find cache GAPS on the candidate worker: which decorations break the edge cache

@@ -1,5 +1,6 @@
 ---
 name: runner
+description: "The only bash executor in the migration loop"
 model: haiku
 tools: [Bash, Read, Grep, Glob]
 ---

@@ -1,5 +1,6 @@
 ---
 name: reconciler
+description: "Brings one source change into the migrated target"
 model: sonnet
 tools: [Bash, Read, Write, Edit, Grep, Glob, mcp__plugin_parity_context7__resolve-library-id, mcp__plugin_parity_context7__query-docs, Agent]
 ---

@@ -1,5 +1,6 @@
 ---
 name: sweeper
+description: "QA for a live-store sweep — confirms and extends `parity sweep` findings; `parity sweep` is its toolbox"
 model: sonnet
 tools: [Bash, Read, Grep, Glob, mcp__plugin_parity_playwright__*, mcp__playwright__*, Agent]
 ---

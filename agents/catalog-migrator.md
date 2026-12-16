@@ -1,5 +1,6 @@
 ---
 name: catalog-migrator
+description: "The only agent that writes to a target commerce catalog"
 model: sonnet
 tools: [Bash, Read, Write, Grep, Glob, Agent]
 ---
