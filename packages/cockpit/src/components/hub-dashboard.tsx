@@ -13,6 +13,7 @@ import { type ComponentMeasure, type HubEvent, type HubOverview, type LibCompone
 import { AgentAvatar, agentName } from "./agent-avatar.tsx";
 import { Elapsed, Empty, Num, Section, Skeleton, SplitBar, StatusDot, Tip, useFresh } from "./hub-parts.tsx";
 import { S } from "../lib/strings.ts";
+import { type Bucket, componentSeries } from "../lib/component-series.ts";
 import { scoreOf } from "../lib/verdict.ts";
 import { NowAgents, RoundCard, TONE } from "./hub-overview.tsx";
 import { VerdictStrip, WhereSection } from "./hub-verdict.tsx";
@@ -38,29 +39,6 @@ function roundScores(hub: HubOverview): RoundPoint[] {
     .map((s, i) => ({ label: `#${i + 1}`, score: s.score as number, golden: /golden[- ]?(\w+)/i.exec(s.trend ?? "")?.[1] }));
 }
 
-type Bucket = "done" | "accepted" | "remaining";
-const bucketOf = (status: string): Bucket =>
-  status === "done" || status === "skipped" || status === "vanished" ? "done" : status === "as-is" || status === "upgrade" ? "accepted" : "remaining";
-
-/** Component split over time. Walks the `status` events backwards from today's statuses, so the last point is exactly now. */
-function componentSeries(comps: Array<{ name: string; status: string }>, events: HubEvent[]) {
-  const cur = new Map(comps.map((c) => [c.name, c.status]));
-  const moves = events
-    .filter((e) => e.type === "status" && e.kind === "component" && typeof e.name === "string")
-    .sort((a, b) => a.ts.localeCompare(b.ts));
-  const count = () => {
-    const n = { done: 0, accepted: 0, remaining: 0 };
-    for (const s of cur.values()) n[bucketOf(s)]++;
-    return n;
-  };
-  const pts = [{ t: Date.now(), ...count() }];
-  for (let i = moves.length - 1; i >= 0; i--) {
-    const e = moves[i]!;
-    cur.set(e.name as string, typeof e.from === "string" ? e.from : "pending");
-    pts.unshift({ t: Date.parse(e.ts), ...count() });
-  }
-  return { pts, moves: moves.length, now: count() };
-}
 
 // ── tiles ───────────────────────────────────────────────────────────────────────────────────────
 
@@ -170,7 +148,7 @@ function Kpis({ hub, scores, measure, pagesBy, pagesTotal, nQuestions, onCompone
       </Tile>
       <Tile label={S.tile.components} tip={S.tip.components} onClick={() => onComponents?.()}>
         <Big>{measure.pct === null ? "—" : <><Num value={measure.pct} />%</>}</Big>
-        <Sub>{measure.segments.identical} {S.sub.identical} · {measure.segments.unmeasured} {S.sub.unmeasured} · {measure.segments.differs} {S.sub.differs} · de {measure.inUse} {S.sub.ofInUse}</Sub>
+        <Sub>{measure.segments.identical} {S.sub.identical} · {measure.segments.unmeasured} {S.sub.unmeasured}{measure.doneUnmeasured ? ` (${measure.doneUnmeasured} done)` : ""} · {measure.segments.differs} {S.sub.differs} · de {measure.inUse} {S.sub.ofInUse}</Sub>
         <MiniBar total={measure.inUse} segs={SEGMENTS.map((x) => ({ n: measure.segments[x.key], cls: x.cls, label: x.label }))} />
         {measure.notSeen > 0 && (
           <span role="link" tabIndex={0} className="text-xs text-tone-warn hover:underline" onClick={(e) => { e.stopPropagation(); onComponents?.(true); }} onKeyDown={(e) => { if (e.key === "Enter") { e.stopPropagation(); onComponents?.(true); } }}>
@@ -517,7 +495,9 @@ export function Dashboard({ hub, plan, library, events, questions, onRefresh, on
   const pagesBy = plan?.progress?.pages.byStatus ?? {};
   const pagesTotal = plan?.progress?.pages.total ?? 0;
   return (
-    <div className="grid w-full grid-cols-12 items-start gap-6 p-6 xl:gap-8 xl:p-8">
+    // overflow-wrap is inherited: one long unbroken token (a path glob in a milestone, a round's
+    // text) overflowed its card and widened the scroll area, so the whole home scrolled sideways.
+    <div className="grid w-full grid-cols-12 items-start gap-6 p-6 [overflow-wrap:anywhere] xl:gap-8 xl:p-8">
       <div className="col-span-12 min-w-0"><VerdictStrip hub={hub} questions={questions} ms={ms} onRefresh={onRefresh} /></div>
 
       <div className="col-span-7 min-w-0"><GoLive hub={hub} onOpen={onOpen} /></div>

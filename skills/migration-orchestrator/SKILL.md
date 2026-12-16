@@ -437,7 +437,11 @@ Name matching is case- and separator-insensitive (`product-shelf` == `ProductShe
 **The plan is the source of truth for progress.** The hub's bars, the board and the `status`
 events all read `migration-plan.json`, not your queue or cards; a run that closes work without
 touching the plan reads "Done 0" for its whole life. So the plan moves **when the work does**,
-via `runner`: a card for a component is merged AND `qa` approved it → `set-status <name> done`;
+via `runner`: a card for a component is merged AND `qa` approved it → `set-status <name> done`.
+`done` is a decision, not a measurement: the hub counts a `done` row as "unmeasured" until the
+plan holds a verdict, whatever numbers the note quotes. So dispatch `qa` with `plan_dir` (it
+records `plan verify` itself), and before marking a row `done` that still has no verdict, run
+`parity plan audit --cand <cand_url> --only "<name>" --dir <target.dir>/.parity` via `runner`;
 merged but only partly (deferred remainder, `differs` accepted for a follow-up) → `partial`;
 a delegated `as-is`/`upgrade` → `set-status <name> as-is|upgrade --note "<why>"` in the same
 turn as the `decision` event (the decision is recorded twice on purpose: the plan row is what

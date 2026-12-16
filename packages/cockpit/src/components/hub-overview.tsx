@@ -52,7 +52,7 @@ export function RoundCard({ s, clamp = "line-clamp-2" }: { s: RoundSummary; clam
   }
   const d = s.scoreDelta;
   return (
-    <article className="anim-in rounded-lg border border-border p-3">
+    <article className="anim-in rounded-lg border border-border p-3 [overflow-wrap:anywhere]">
       <button type="button" onClick={toggle} className="flex w-full flex-wrap items-center gap-2 text-left" aria-expanded={open}>
         <b className="text-sm">Round {s.round}</b>
         {s.score !== undefined && <span className="font-mono text-sm">{s.score}</span>}

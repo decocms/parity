@@ -44,6 +44,23 @@ describe("parity plan set-status", () => {
     expect(loadPlan(dir)?.components[0]?.status).toBe("done");
   });
 
+  it("`done` with no measured verdict says the hub will count it as unmeasured; a `pass` stays quiet", () => {
+    const log = vi.mocked(console.log);
+    savePlan(dir, planWith());
+    expect(planSetStatusCommand(dir, "ProductShelf", "done")).toBe(0);
+    const warned = log.mock.calls.map((c) => String(c[0])).filter((l) => l.includes("no measured verdict"));
+    expect(warned).toHaveLength(1);
+    expect(warned[0]).toContain("parity plan audit");
+
+    log.mockClear();
+    const verified = planWith();
+    verified.components[0]!.verified = { at: "2026-12-16T00:00:00Z", verdict: "pass", against: "prod" };
+    savePlan(dir, verified);
+    expect(planSetStatusCommand(dir, "ProductShelf", "done")).toBe(0);
+    expect(log.mock.calls.length).toBeGreaterThan(0);
+    expect(log.mock.calls.some((c) => String(c[0]).includes("verdict"))).toBe(false);
+  });
+
   it("rejects an invalid status without touching the file", () => {
     savePlan(dir, planWith());
     expect(planSetStatusCommand(dir, "ProductShelf", "porting")).toBe(1);

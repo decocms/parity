@@ -53,6 +53,19 @@ describe("progress — one computation, honest denominator", () => {
     expect(m.notSeen).toBe(31); // 30 ghosts + the pending one whose liveType was only derived from a file
   });
 
+  it("`done` with no verdict is unmeasured, and counted apart as doneUnmeasured", () => {
+    const m = measureComponents([
+      { status: "done", verdict: null, inUse: true },
+      { status: "done", verdict: "pass", inUse: true },
+      { status: "partial", verdict: null, inUse: true },
+      { status: "done", verdict: "inconclusive", inUse: true },
+    ]);
+    expect(m.inUse).toBe(4);
+    expect(m.segments.unmeasured).toBe(3);
+    expect(m.segments.identical).toBe(1);
+    expect(m.doneUnmeasured).toBe(2);
+  });
+
   it("an empty plan, or one with nothing in use, has no percentage rather than 0% or 100%", () => {
     expect(measureComponents([]).pct).toBeNull();
     expect(measureComponents([{ status: "partial", verdict: null, inUse: false }]).pct).toBeNull();

@@ -75,7 +75,9 @@ already closed.
    `parity plan page <path> --dir <target.dir>/.parity --cand <cand url> --json`
 2. `build` rows → one `porter` each, dispatched with a Task brief (same fork as `porting`;
    `source_dir` and the row's failing checks go in the brief). Flip each with
-   `parity plan set-status <name> done` when it lands.
+   `parity plan set-status <name> done` when it lands. `done` alone reads "unmeasured" on the
+   hub: the `validate` step below (or `parity plan audit --only "<name>"`) is what records the
+   verdict.
 3. `validate` rows → **make sure the candidate is serving the current code
    first** (the `qa` agent cannot verify that for you outside a PR: `pull` and
    restart the dev server via `runner` if anything landed since the last round).

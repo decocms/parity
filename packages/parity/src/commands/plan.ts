@@ -122,6 +122,16 @@ export function planSetStatusCommand(
     to: status,
   });
   console.log(`${chalk.green("✓")} ${component.name} → ${status}`);
+  // `done` is a decision; the hub's bars read the measured verdict. Without one the row counts as
+  // "unmeasured" forever, whatever numbers the note quotes — say so at the moment it is set.
+  if (status === "done" && component.verified?.verdict !== "pass") {
+    const v = component.verified?.verdict;
+    console.log(
+      chalk.yellow(
+        `  ${v ? `last measured verdict is "${v}"` : "no measured verdict"} — the hub counts it as unmeasured until one is recorded: \`parity plan audit --cand <url> --only "${component.name}"\` (or \`parity plan verify "${component.name}" pass|fail --note "<what you saw>"\`)`,
+      ),
+    );
+  }
   // An accepted divergence with no recorded reason is indistinguishable from a forgotten gap.
   if ((status === "upgrade" || status === "as-is") && !component.reference) {
     console.log(

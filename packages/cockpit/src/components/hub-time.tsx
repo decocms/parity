@@ -125,6 +125,7 @@ export function MilestoneTiles({ data }: { data: MilestonesReport | null | undef
                 <span className="ml-auto text-3xl font-semibold tabular-nums">{c?.pct === null || c?.pct === undefined ? "—" : `${c.pct}%`}</span>
               </div>
               {c && <SplitBar total={c.inUse} segments={[{ label: "idêntico", n: c.segments.identical, cls: "bg-success" }, { label: "aceito", n: c.segments.accepted + c.segments.dismissed, cls: "bg-chart-1" }, { label: "difere", n: c.segments.differs, cls: "bg-destructive" }, { label: "sem medir", n: c.segments.unmeasured, cls: "bg-warning" }, { label: "não iniciado", n: c.segments.notStarted, cls: "bg-border" }]} />}
+              {c && c.doneUnmeasured > 0 && <p className="mt-2 text-xs text-tone-warn">{mm.doneUnmeasured(c.doneUnmeasured)}</p>}
               {m.missing.length > 0 && <p className="mt-2 text-xs text-tone-warn">{mm.missing}: {m.missing.join(", ")}</p>}
             </div>
             <dl className={`grid grid-cols-3 gap-3 text-xs ${wide ? "mt-3 lg:mt-0" : "mt-3"}`}>

@@ -81,7 +81,9 @@ source is `live-only` — and the path to `source-project.json` when the plan's
 open `component.file` and translate it, and without `source_dir` it cannot, so it
 falls back to redrawing from the capture. That is the difference between a
 translation and a guess. When a porter signals done, mark it via `runner`:
-`parity plan set-status <name> done --dir <target.dir>/.parity`.
+`parity plan set-status <name> done --dir <target.dir>/.parity`, then record a measured verdict:
+`parity plan audit --cand <cand_url> --only "<name>" --dir <target.dir>/.parity`. A `done` row
+with no verdict reads "unmeasured" on the hub; a note quoting heights is not a verdict.
 
 **Check the porter's `source_file` in its reply.** A component whose plan row has a
 `file` but that came back `source_file: null` was reverse-engineered from
