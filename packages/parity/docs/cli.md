@@ -293,7 +293,7 @@ providers (`openrouter` uses its own slugs, overridable via
 
 | tier | model |
 |---|---|
-| `haiku` | `claude-haiku-4-5` |
+| `haiku` | `claude-haiku-5-5` |
 | `sonnet` | `claude-sonnet-5` |
 | `opus` | `claude-opus-5` |
 
@@ -1327,7 +1327,7 @@ A tier is never changed on judgement alone (#102). The procedure, also written n
 1. Fix the inputs: one target, the same pages and flows, a separate ledger per arm
    (`PARITY_USAGE_LOG=/tmp/arm-a/llm-usage.jsonl`, then `/tmp/arm-b/llm-usage.jsonl`).
 2. Run the baseline, then the same command with only that role moved:
-   `PARITY_LLM_MODEL=step-recovery=claude-haiku-4-5 parity run …`.
+   `PARITY_LLM_MODEL=step-recovery=claude-haiku-5-5 parity run …`.
 3. `parity usage --dir /tmp/arm-a` and `--dir /tmp/arm-b`: the `By model` table confirms the candidate served the role;
    compare p50/p90, empty and error rate, tokens and cost for that feature.
 4. Compare the run outcome on both arms (journey steps reached, score, findings): empty rate is the

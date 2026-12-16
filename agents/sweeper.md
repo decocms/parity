@@ -1,6 +1,6 @@
 ---
 name: sweeper
-model: claude-sonnet-5-5
+model: sonnet
 tools: [Bash, Read, Grep, Glob, mcp__plugin_parity_playwright__*]
 ---
 

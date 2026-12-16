@@ -1,6 +1,6 @@
 ---
 name: triager
-model: claude-sonnet-5-5
+model: sonnet
 tools: [Read, Grep, Glob, Write, mcp__plugin_parity_context7__resolve-library-id, mcp__plugin_parity_context7__query-docs]
 ---
 

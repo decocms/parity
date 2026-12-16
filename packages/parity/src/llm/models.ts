@@ -80,13 +80,23 @@ const PREMIUM_FEATURE_TIER: Partial<Record<Feature, ModelTier>> = {
 };
 
 /**
- * Provider-specific model identifiers per tier. The OpenRouter slugs follow
- * the `anthropic/<family>-<version>` convention. Update when new model
- * generations ship — these are pinned intentionally so behavior is stable.
+ * Provider-specific model identifiers per tier.
+ *
+ * `claude-agent-sdk` takes the tier aliases: Claude Code resolves `haiku` / `sonnet` / `opus` to the
+ * current generation, so that path follows each release with no edit here. It can, because it asks
+ * for structured output (providers/claude-agent-sdk.ts), which every generation accepts.
+ *
+ * `anthropic` is pinned, because the API has no "latest" alias and because a generation can break
+ * the request: client.ts forces the tool (`tool_choice: {type: "tool"}`), which Sonnet 5.5 and
+ * Opus 5.5 reject with a 400. Haiku 5.5 accepts it (it skips thinking on a forced call, which a
+ * 200-token search-terms call does not need). `bun run models:check` lists the newer models the
+ * API serves for each tier, so a bump is a decision, not a surprise.
+ *
+ * OpenRouter slugs follow `anthropic/<family>-<version>`; override with the env vars.
  */
 export const PROVIDER_MODELS: Record<Provider, Record<ModelTier, string>> = {
   anthropic: {
-    haiku: "claude-haiku-4-5",
+    haiku: "claude-haiku-5-5",
     sonnet: "claude-sonnet-5",
     opus: "claude-opus-5",
   },
@@ -96,9 +106,9 @@ export const PROVIDER_MODELS: Record<Provider, Record<ModelTier, string>> = {
     opus: process.env.PARITY_OPENROUTER_MODEL_OPUS ?? "anthropic/claude-opus-4.7",
   },
   "claude-agent-sdk": {
-    haiku: "claude-haiku-4-5",
-    sonnet: "claude-sonnet-5",
-    opus: "claude-opus-5",
+    haiku: "haiku",
+    sonnet: "sonnet",
+    opus: "opus",
   },
 };
 
@@ -164,7 +174,7 @@ function envFeatureOverrides(): Partial<Record<Feature, string>> {
  *   1. Fix the inputs: one target, the same pages/flows, one ledger per arm so they do not mix:
  *      `PARITY_USAGE_LOG=/tmp/arm-a/llm-usage.jsonl`, then `/tmp/arm-b/llm-usage.jsonl`.
  *   2. Baseline arm: run as usual. Candidate arm: the same command with only that role moved, e.g.
- *      `PARITY_LLM_MODEL=step-recovery=claude-haiku-4-5 parity run …`.
+ *      `PARITY_LLM_MODEL=step-recovery=claude-haiku-5-5 parity run …`.
  *   3. Compare with `parity usage --dir /tmp/arm-a` vs `/tmp/arm-b` (`--json` to diff): `By model`
  *      confirms the candidate model actually served the role; then p50/p90 latency, empty and error
  *      rate, tokens, cost for that feature.

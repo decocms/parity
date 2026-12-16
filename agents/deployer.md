@@ -1,6 +1,6 @@
 ---
 name: deployer
-model: claude-sonnet-5-5
+model: sonnet
 tools: [Read, Edit, Grep, mcp__plugin_parity_deco-control-plane__IDENTITY_GET, mcp__plugin_parity_deco-control-plane__FEATURES_GET, mcp__plugin_parity_deco-control-plane__REPO_APP_STATUS, mcp__plugin_parity_deco-control-plane__DEPLOY_PREFLIGHT, mcp__plugin_parity_deco-control-plane__SITE_LIST, mcp__plugin_parity_deco-control-plane__SITE_CREATE, mcp__plugin_parity_deco-control-plane__DEPLOYMENT_LIST, mcp__plugin_parity_deco-control-plane__DEPLOYMENT_GET]
 ---
 

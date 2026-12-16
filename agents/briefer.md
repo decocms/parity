@@ -1,6 +1,6 @@
 ---
 name: briefer
-model: claude-sonnet-5-5
+model: sonnet
 tools: [Read, Grep, Glob, Write]
 ---
 

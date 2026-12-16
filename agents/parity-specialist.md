@@ -1,6 +1,6 @@
 ---
 name: parity-specialist
-model: claude-sonnet-5-5
+model: sonnet
 tools: [Read, Grep]
 ---
 
