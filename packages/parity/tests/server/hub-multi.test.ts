@@ -74,6 +74,12 @@ describe("parity hub with several migrations", () => {
     expect(byId.down.reachable).toBe(false);
   });
 
+  it("answers the list inside a migration's scope too — the app there asks through it", async () => {
+    const scoped = await (await get("/m/alpha/api/migrations")).json();
+    expect(scoped.length).toBe(4); // the whole list, not alpha alone
+    expect(scoped.map((c: { id: string }) => c.id)).toEqual(["bravo", "down", "alpha", "far"]);
+  });
+
   it("scopes every route: each migration answers from its own directory, the bare path is a 404", async () => {
     expect((await (await get("/m/alpha/api/hub")).json()).state.phase).toBe("fix");
     expect((await (await get("/m/bravo/api/hub")).json()).runState.status).toBe("stopped");

@@ -604,8 +604,10 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
 
     if (path === "/mcp") return mcp(req, res);
 
-    // The list is the hub's own route, never scoped: the app asks for it from `/` and from `/m/<id>/`.
-    if (path === "/api/migrations" && req.method === "GET") return sendJson(res, 200, await cards());
+    // The list is the hub's own route, never scoped — but the app inside a migration asks through its
+    // scope (`/m/<id>/api/migrations`). Answering only the bare path 404'd there, so a migration's
+    // screens believed they were the only one and dropped every way back to the others.
+    if (/^(?:\/m\/[^/]+)?\/api\/migrations$/.test(path) && req.method === "GET") return sendJson(res, 200, await cards());
     // The wizard asks before any migration exists, and the machine is one for all of them.
     if (path === "/api/capacity" && req.method === "GET" && !only()) return sendJson(res, 200, capacityView(process.cwd()));
     if (path.startsWith("/api/intake/")) return intake(req, res, path, url);
