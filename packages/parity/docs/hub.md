@@ -73,11 +73,26 @@ One server, two faces:
 (*+300 heartbeat ocultos*). With no subagent in flight the rail says *Nenhum subagente rodando
 agora* and the run's state (the orchestrator itself may still be `rodando` below it); a log
   with no agent at all says *Nenhum agente rodou ainda* — two different screens. The right pane is
-  the chosen entry's own events (by dispatch `id`/`agentId`, plus events naming the agent inside
-  its run window), the transcript **path** the hook recorded (the subagent's own from SubagentStop
-  when present; the hub does not read transcripts), and *Enviar mensagem*: a `TASK_ADD` inbox line
-  prefixed with the agent (a card comment when the session has a component, so it reaches the agent
-  on that card), with the equivalent `parity task add` command printed under it.
+  a chat:
+  - **The conversation** comes from `GET /api/sessions/chat?key=<entry>` (`src/hub/chat.ts`), which
+    reads the session's Claude Code transcript: what the agent said, each tool call on one line
+    (a dispatch reads `→ porter: <description>`), tool errors in red, and harness text (hook context,
+    reminders) folded. It is polled every 4 s while the session runs. It reads only the last 4 MB
+    of the file and keeps the last 400 items.
+  - **Which file belongs to whom.** The orchestrator's file is the `transcript` on its latest
+    `agent-start`, because PreToolUse runs in the dispatcher. A subagent's file is the one
+    SubagentStop gave; failing that, `<session>/subagents/agent-<agentId>.jsonl`; failing that, the
+    one unclaimed file that dir gained after the dispatch. When two agents start together, nothing
+    is shown until the hook names them. A subagent never gets the dispatcher's file.
+  - **What it will read.** The path comes from `events.jsonl`, never from the request, and is read
+    only when it is a `.jsonl` under the Claude projects dir (`$CLAUDE_CONFIG_DIR/projects`).
+  - **The composer** sits under the conversation. A message is a `TASK_ADD` inbox line prefixed
+    with the agent (a card comment when the session has a component, so the orchestrator relays it
+    to the agent on that card), with the equivalent `parity task add` command printed under it.
+  - **The entry's own events** are in a column beside the conversation, newest first: matched by
+    dispatch `id`/`agentId`, plus events naming the agent inside its run window.
+  - **Inside an MCP host** the conversation is not available, because there is no tool behind the
+    route.
 - **Uso de LLM** (`GET /api/usage`, `LLM_USAGE`, `summarizeUsage` in `src/llm/usage.ts`): the CLI's
   `llm-usage.jsonl` totals (tokens, cost, calls, errors, calls that reported no tokens), a bar per
   UTC day (last 30) and a per-feature table. Only parity's own LLM calls are in that ledger; Claude

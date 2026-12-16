@@ -1,18 +1,18 @@
 /**
- * Sessions: the agents of the run, grouped by role on the left, the chosen one's own events on the
- * right. The hub folds the list (`/api/sessions`, src/hub/sessions.ts); this only draws it.
+ * Sessions: the agents of the run, grouped by role on the left; the chosen one's conversation (read
+ * from its transcript, src/hub/chat.ts) with a composer under it, and its own events beside it. The hub folds the list (`/api/sessions`, src/hub/sessions.ts); this only draws it.
  *
  * "Nothing running" (no subagent in flight, the list has history) and "nothing ever ran" (the list
  * is empty) are different screens on purpose: the first is a run between dispatches, the second a
  * run that has not started its agents, and neither may look like the other.
  */
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
-import { type SessionsView, type StreamStatus, addTask } from "../lib/hub.ts";
+import { type ChatItem, type SessionChat, type SessionsView, type StreamStatus, addTask, loadChat } from "../lib/hub.ts";
 import { S } from "../lib/strings.ts";
 import { AgentAvatar, agentName } from "./agent-avatar.tsx";
 import { activityRows } from "./hub-activity.tsx";
-import { Empty, Section, Skeleton, StatusChip, StatusDot } from "./hub-parts.tsx";
+import { Empty, Skeleton, StatusChip, StatusDot } from "./hub-parts.tsx";
 
 const DOT: Record<string, string> = { running: "running", halted: "paused", lost: "stopped", finished: "idle" };
 const age = (min: number) => (min < 60 ? `${min} min` : `${Math.floor(min / 60)}h ${min % 60}m`);
@@ -75,76 +75,170 @@ export function SessionsScreen({ data, stream, tokens, runStatus }: { data: Sess
           </>
         )}
       </aside>
-      <section className="min-h-0 overflow-auto p-4">{sel ? <Detail key={sel.key} e={sel} /> : <Empty>{data && entries.length ? S.sessions.pick : ""}</Empty>}</section>
+      <section className="min-h-0 overflow-hidden p-4">{sel ? <Detail key={sel.key} e={sel} /> : <Empty>{data && entries.length ? S.sessions.pick : ""}</Empty>}</section>
     </div>
   );
 }
 
-function Detail({ e }: { e: SessionsView["groups"][number]["entries"][number] }) {
+type Entry = SessionsView["groups"][number]["entries"][number];
+
+/** The chosen session: its conversation with the composer under it, its events beside it. */
+function Detail({ e }: { e: Entry }) {
   const rows = activityRows(e.timeline, true);
   const hidden = Object.entries(e.hidden ?? {});
   return (
-    <div className="mx-auto max-w-4xl space-y-4">
-      <div className="flex items-center gap-3">
-        <AgentAvatar agent={e.agent} />
-        <div className="min-w-0">
-          <div className="font-semibold">{agentName(e.agent)} <span className="text-xs font-normal text-muted-foreground">{S.sessions.state[e.state]}</span></div>
-          <div className="truncate text-sm text-muted-foreground">{e.task || "—"}</div>
-          <div className="text-xs text-muted-foreground">
-            {hhmm(e.startedAt)}{e.stoppedAt ? ` → ${hhmm(e.stoppedAt)}` : ""} · {age(e.ageMin)}
-            {e.component ? ` · ${e.component}` : ""}{e.page ? ` · ${e.page}` : ""}{e.round !== undefined ? ` · round ${e.round}` : ""}
+    <div className="grid h-full min-h-0 grid-cols-1 gap-4 xl:grid-cols-[1fr_22rem]">
+      <div className="flex min-h-[60vh] min-w-0 flex-col xl:min-h-0">
+        <div className="flex items-center gap-3 border-b border-border pb-3">
+          <AgentAvatar agent={e.agent} />
+          <div className="min-w-0">
+            <div className="font-semibold">{agentName(e.agent)} <span className="text-xs font-normal text-muted-foreground">{S.sessions.state[e.state]}</span></div>
+            <div className="truncate text-sm text-muted-foreground">{e.task || "—"}</div>
+            <div className="text-xs text-muted-foreground">
+              {hhmm(e.startedAt)}{e.stoppedAt ? ` → ${hhmm(e.stoppedAt)}` : ""} · {age(e.ageMin)}
+              {e.component ? ` · ${e.component}` : ""}{e.page ? ` · ${e.page}` : ""}{e.round !== undefined ? ` · round ${e.round}` : ""}
+            </div>
           </div>
         </div>
+        <Chat e={e} />
+        {e.role !== "system" && <Send e={e} />}
       </div>
-      <div className="text-xs">
-        <span className="text-muted-foreground">{S.sessions.transcript}: </span>
-        {e.transcript ? <code className="break-all font-mono">{e.transcript}</code> : <span className="text-muted-foreground">{S.sessions.noTranscript}</span>}
-      </div>
-      <Section title={S.sessions.timeline(e.timeline.length)}>
+      <aside className="min-h-0 overflow-auto rounded-lg border border-border p-3" aria-label={S.sessions.timeline(e.timeline.length)}>
+        <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{S.sessions.timeline(e.timeline.length)}</h4>
         {hidden.length > 0 && <p className="mb-2 text-xs text-muted-foreground">{hidden.map(([t, n]) => S.sessions.hidden(n, t)).join(" · ")}</p>}
         {rows.length ? (
-          <ol className="space-y-1 text-sm">
-            {rows.map((r) => (
-              <li key={r.key} className="flex gap-3">
-                <span className="w-12 shrink-0 font-mono text-xs text-muted-foreground">{hhmm(r.ts)}</span>
-                <span className="w-28 shrink-0 truncate font-mono text-xs">{r.type}</span>
-                <span className="min-w-0 flex-1 break-words">{r.what}{r.n > 1 ? ` ×${r.n}` : ""}</span>
-                {r.result && <span className={`text-xs ${r.result.ok ? "text-tone-ok" : "text-tone-bad"}`}>{r.result.text}</span>}
+          <ol className="space-y-1.5 text-xs">
+            {[...rows].reverse().map((r) => (
+              <li key={r.key}>
+                <div className="flex gap-2 text-muted-foreground">
+                  <span className="font-mono">{hhmm(r.ts)}</span>
+                  <span className="truncate font-mono">{r.type}</span>
+                  {r.result && <span className={`ml-auto ${r.result.ok ? "text-tone-ok" : "text-tone-bad"}`}>{r.result.text}</span>}
+                </div>
+                <div className="break-words">{r.what}{r.n > 1 ? ` ×${r.n}` : ""}</div>
               </li>
             ))}
           </ol>
         ) : (
           <Empty>{S.sessions.noTimeline}</Empty>
         )}
-      </Section>
-      {e.role !== "system" && <Send e={e} />}
+      </aside>
     </div>
   );
 }
 
+/** The conversation from the session's transcript; polled while the session runs. */
+function Chat({ e }: { e: Entry }) {
+  const [chat, setChat] = useState<SessionChat | null | undefined>(undefined);
+  const end = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  useEffect(() => {
+    let live = true;
+    const load = async () => {
+      const c = await loadChat(e.key);
+      if (live) setChat(c);
+    };
+    void load();
+    if (e.state !== "running") return () => { live = false; };
+    const t = setInterval(load, 4000);
+    return () => { live = false; clearInterval(t); };
+  }, [e.key, e.state]);
+  const n = chat?.items.length ?? 0;
+  // Follow new messages only while the reader is at the bottom; scrolling up to read stays put.
+  useEffect(() => {
+    if (stick.current) end.current?.scrollIntoView({ block: "end" });
+  }, [n]);
+
+  const body =
+    chat === undefined ? <p className="text-sm text-muted-foreground">{S.sessions.chatLoading}</p>
+    : chat === null ? <Empty>{S.sessions.chatReason.unavailable}</Empty>
+    : !chat.path ? <Empty>{S.sessions.chatReason[chat.reason ?? "no-transcript"] ?? S.sessions.noTranscript}</Empty>
+    : !n ? <Empty>{S.sessions.chatEmpty}</Empty>
+    : (
+      <ol className="space-y-2">
+        {chat.truncated && <li className="text-center text-xs text-muted-foreground">{S.sessions.chatTruncated}</li>}
+        {chat.items.map((m, i) => <Bubble key={i} m={m} agent={e.agent} />)}
+      </ol>
+    );
+  return (
+    <div
+      className="min-h-0 flex-1 overflow-auto py-3"
+      onScroll={(x) => {
+        const el = x.currentTarget;
+        stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+      }}
+    >
+      {body}
+      <div ref={end} />
+    </div>
+  );
+}
+
+function Bubble({ m, agent }: { m: ChatItem; agent: string }) {
+  const at = m.ts ? hhmm(m.ts) : "";
+  if (m.kind === "tool" || m.kind === "error")
+    return (
+      <li className={`ml-10 truncate font-mono text-xs ${m.kind === "error" ? "text-tone-bad" : "text-muted-foreground"}`} title={m.text}>
+        {m.text}
+      </li>
+    );
+  if (m.kind === "meta")
+    return (
+      <li className="ml-10 text-xs text-muted-foreground">
+        <details>
+          <summary className="cursor-pointer">{S.sessions.meta} · {at}</summary>
+          <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-2">{m.text}</pre>
+        </details>
+      </li>
+    );
+  const mine = m.kind === "assistant";
+  return (
+    <li className={`flex gap-2 ${mine ? "" : "flex-row-reverse"}`}>
+      {mine ? <AgentAvatar agent={agent} size="sm" /> : null}
+      <div className={`max-w-[85%] rounded-xl px-3 py-2 text-sm ${mine ? "bg-muted" : "bg-brand/15"}`}>
+        <div className="whitespace-pre-wrap break-words">{m.text}</div>
+        <div className="mt-1 text-right text-[10px] text-muted-foreground">{at}</div>
+      </div>
+    </li>
+  );
+}
+
 /** Through TASK_ADD, the hub's one task write: an inbox line the orchestrator reads every turn. */
-function Send({ e }: { e: SessionsView["groups"][number]["entries"][number] }) {
+function Send({ e }: { e: Entry }) {
   const [text, setText] = useState("");
   const [out, setOut] = useState<string | null>(null);
-  const prefix = e.role === "orchestrator" ? "" : `[${e.agent}${e.card ? ` ${e.card}` : ""}] `;
+  const toOrch = e.role === "orchestrator";
+  const prefix = toOrch ? "" : `[${e.agent}${e.card ? ` ${e.card}` : ""}] `;
   const send = async () => {
     // With a component the line is a card comment, which reaches the agent working on that card.
     const r = await addTask({ text: prefix + text, ...(e.component ? { kind: "comment" as const, component: e.component } : {}), ...(e.page ? { page: e.page } : {}) });
-    setOut("error" in r ? r.error : `${S.sessions.sent} (${r.id})`);
+    setOut("error" in r ? r.error : `${S.sessions.sent} · ${toOrch ? S.sessions.toOrchHint : S.sessions.toAgentHint}`);
     if (!("error" in r)) setText("");
   };
   const cmd = `parity task add ${JSON.stringify(prefix + (text || "…"))}${e.component ? ` --comment --component ${JSON.stringify(e.component)}` : ""}`;
   return (
-    <Section title={S.sessions.send}>
-      <p className="mb-2 text-xs text-muted-foreground">{S.sessions.sendHint}</p>
-      <textarea value={text} onChange={(x) => setText(x.target.value)} rows={3} placeholder={S.sessions.sendPlaceholder} className="w-full rounded-md border border-border bg-background p-2 text-sm" />
-      <div className="mt-2 flex items-center gap-2">
+    <div className="border-t border-border pt-3">
+      <div className="flex items-end gap-2">
+        <textarea
+          value={text}
+          onChange={(x) => setText(x.target.value)}
+          onKeyDown={(x) => {
+            if (x.key === "Enter" && !x.shiftKey && text.trim()) {
+              x.preventDefault();
+              void send();
+            }
+          }}
+          rows={2}
+          aria-label={S.sessions.send}
+          placeholder={`${S.sessions.to(toOrch ? agentName("orchestrator") : agentName(e.agent))} — ${toOrch ? S.sessions.toOrchHint : S.sessions.toAgentHint}`}
+          className="min-w-0 flex-1 resize-none rounded-lg border border-border bg-background p-2 text-sm"
+        />
         <Button size="sm" disabled={!text.trim()} onClick={() => void send()}>{S.sessions.send}</Button>
-        {out && <span className="text-xs text-muted-foreground">{out}</span>}
       </div>
-      <p className="mt-2 text-xs text-muted-foreground">
-        {S.sessions.copyCmd} <code className="break-all font-mono">{cmd}</code>
-      </p>
-    </Section>
+      <div className="mt-1 flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+        {out && <span>{out}</span>}
+        <span title={S.sessions.sendHint}>{S.sessions.copyCmd} <code className="break-all font-mono">{cmd}</code></span>
+      </div>
+    </div>
   );
 }
