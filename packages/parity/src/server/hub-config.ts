@@ -14,7 +14,7 @@ import type { LocalSource, RemoteSource } from "./hub-migration.ts";
  */
 export const DEFAULT_CONFIG = join(homedir(), ".config", "parity", "hub.json");
 
-const slug = (s: string) =>
+export const slug = (s: string) =>
   s
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")

@@ -269,7 +269,7 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
             />
           )}
           {screen === "side" && (
-            <SideBySide runStatus={st} prodUrl={urls.prodUrl} candUrl={cand?.url ?? null} previews={previews} candId={cand?.id ?? null} onCand={setCandId} onRescan={() => void refresh()} pages={pages} page={page} onPage={(p) => { setFocus(null); setPage(p); }} focus={focus} library={library} onTaskCreated={() => { void refresh(); setScreen("tasks"); }} />
+            <SideBySide runStatus={st} prodUrl={urls.prodUrl} candUrl={cand?.url ?? null} previews={previews} candId={cand?.id ?? null} onCand={setCandId} onRescan={() => void refresh()} pages={pages} page={page} onPage={(p) => { setFocus(null); setPage(p); }} focus={focus} library={library} onTaskCreated={() => void refresh()} onOpenTasks={() => setScreen("tasks")} />
           )}
           {screen === "tasks" && <TasksScreen tasks={tasks} hub={hub} library={library} pages={pages} onCreated={() => void refresh()} />}
           {screen === "activity" && <ActivityScreen events={events} />}

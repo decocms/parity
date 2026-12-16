@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import chalk from "chalk";
 import { startPrSweep } from "../server/cockpit.ts";
-import { DEFAULT_CONFIG, loadHubConfig } from "../server/hub-config.ts";
+import { DEFAULT_CONFIG, loadHubConfig, slug } from "../server/hub-config.ts";
 import type { LocalSource, RemoteSource } from "../server/hub-migration.ts";
 import { startHub } from "../server/hub.ts";
 
@@ -38,11 +38,18 @@ export function cockpitSources(
   own: LocalSource,
   config = DEFAULT_CONFIG,
 ): Array<LocalSource | RemoteSource> {
-  const others = existsSync(config)
-    ? loadHubConfig(config).filter((s) => !("dir" in s) || resolve(s.dir) !== own.dir)
-    : [];
+  let others: Array<LocalSource | RemoteSource> = [];
+  // hub.json belongs to `parity hub`; the extras it lists are a read-only convenience here. A
+  // broken or half-edited file must not take down the one migration this cockpit can write to.
+  try {
+    if (existsSync(config)) others = loadHubConfig(config).filter((s) => !("dir" in s) || resolve(s.dir) !== own.dir);
+  } catch (err) {
+    console.warn(chalk.yellow(`  ⚠ ignoring ${config}: ${(err as Error).message}`));
+  }
   if (!others.length) return [{ ...own, id: "default", writes: true }];
-  const label = basename(own.dir) === ".parity" ? basename(dirname(own.dir)) : basename(own.dir);
+  // Slugged like `parity hub --dir`: the id is a path segment (`/m/<id>/`) the hub matches
+  // undecoded, so a repo dir with a space or an accent would 404 on its own migration.
+  const label = slug(basename(own.dir) === ".parity" ? basename(dirname(own.dir)) : basename(own.dir));
   const id = others.some((s) => s.id === label) ? `${label}-local` : label;
   return [{ ...own, id, writes: true }, ...others];
 }
