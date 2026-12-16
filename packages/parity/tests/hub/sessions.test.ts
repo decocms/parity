@@ -51,7 +51,9 @@ describe("sessionsView", () => {
     ]);
     const by = (k: string) => entries.find((e) => e.key === k);
     expect(by("a")?.state).toBe("running");
-    expect(by("a")?.transcript).toBe("~/t/s1.jsonl");
+    // s1.jsonl is the dispatcher's file: it is the orchestrator's, never the porter's.
+    expect(by("a")?.transcript).toBeUndefined();
+    expect(by("orchestrator")?.transcript).toBe("~/t/s1.jsonl");
     expect(by("b")?.state).toBe("finished");
     // The subagent's own transcript wins over the dispatcher's; the status event is the fixer's.
     expect(by("b")?.transcript).toBe("~/t/sub-b.jsonl");

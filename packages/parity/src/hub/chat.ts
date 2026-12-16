@@ -1,0 +1,214 @@
+/**
+ * A session's conversation, for the Sessions screen: what the agent said, the tools it called, the
+ * messages it got — read from the Claude Code transcript JSONL the hooks pointed at.
+ *
+ * Which file is whose:
+ *  - the orchestrator is the session that dispatches, so its file is the `transcript` on the latest
+ *    `agent-start` (PreToolUse runs in the parent);
+ *  - a subagent's is `agentTranscript` on its `agent-stop` (SubagentStop), else
+ *    `<session>/subagents/agent-<agentId>.jsonl` once an `agentId` is known, else — a foreground
+ *    agent still running has none yet — the one unclaimed file that subagents dir gained after the
+ *    dispatch. Never the dispatcher's own file: that reads as the subagent saying the orchestrator's
+ *    words.
+ *
+ * The path comes from events.jsonl, never from the request, and is only read inside the Claude
+ * projects dir: a hub reachable off-machine must not become a reader of any `.jsonl` a line names.
+ */
+import {
+  closeSync,
+  existsSync,
+  openSync,
+  readSync,
+  readdirSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
+import { homedir } from "node:os";
+import { basename, dirname, join, sep } from "node:path";
+import type { MigrationEvent } from "../events.ts";
+import { pairRuns } from "../timeline/compute.ts";
+
+export interface ChatItem {
+  ts: string;
+  /** `meta` is harness text in a user turn (hook context, reminders, slash-command echoes). */
+  kind: "user" | "assistant" | "tool" | "error" | "meta";
+  text: string;
+}
+
+export interface SessionChat {
+  path: string | null;
+  /** Why there is no conversation, when there is none. */
+  reason?: string;
+  items: ChatItem[];
+  /** Only the tail of a long transcript was read. */
+  truncated: boolean;
+}
+
+const TAIL_BYTES = 4 * 1024 * 1024;
+const MAX_ITEMS = 400;
+const CLIP = 4000;
+
+const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
+const expand = (p: string) => (p.startsWith("~") ? homedir() + p.slice(1) : p);
+const clip = (s: string) => (s.length > CLIP ? `${s.slice(0, CLIP)}…` : s);
+const projectsRoot = () =>
+  join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "projects");
+
+/** The real file, only when it is a `.jsonl` under the Claude projects dir. */
+function safe(p: string | undefined): string | null {
+  if (!p) return null;
+  try {
+    const real = realpathSync(expand(p));
+    const root = realpathSync(projectsRoot());
+    return real.endsWith(".jsonl") && real.startsWith(root + sep) ? real : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Where `key`'s conversation is, or why it cannot be found. */
+export function chatPath(
+  events: MigrationEvent[],
+  key: string,
+): { path: string | null; reason?: string } {
+  const starts = events.filter((e) => e.type === "agent-start");
+  if (key === "orchestrator") {
+    const t = str([...starts].reverse().find((e) => str(e.transcript))?.transcript);
+    return t
+      ? { path: safe(t), reason: safe(t) ? undefined : "unreadable" }
+      : { path: null, reason: "no-dispatch" };
+  }
+  const run = pairRuns(events).runs.find((r) => r.key === key);
+  if (!run) return { path: null, reason: "unknown" };
+  const stop = [...events]
+    .reverse()
+    .find(
+      (e) =>
+        e.type === "agent-stop" &&
+        ((run.id && e.id === run.id) || (run.agentId && e.agentId === run.agentId)),
+    );
+  const own = safe(str(stop?.agentTranscript));
+  if (own) return { path: own };
+  const parent = safe(str(starts.find((e) => e.id === run.id)?.transcript));
+  if (!parent) return { path: null, reason: "no-transcript" };
+  const dir = join(dirname(parent), basename(parent, ".jsonl"), "subagents");
+  if (run.agentId) {
+    const p = safe(join(dir, `agent-${run.agentId}.jsonl`));
+    return p ? { path: p } : { path: null, reason: "no-transcript" };
+  }
+  // ponytail: a running foreground agent has no agentId in events yet. Take the one file the dir
+  // gained after the dispatch that no known agent claims; two concurrent dispatches stay ambiguous
+  // until PostToolUse names them. Key on the dispatch id once the hook records the agentId at start.
+  const claimed = new Set(
+    events
+      .map((e) => str(e.agentId))
+      .filter(Boolean)
+      .map((a) => `agent-${a}.jsonl`),
+  );
+  let fresh: string[] = [];
+  try {
+    fresh = readdirSync(dir).filter(
+      (f) =>
+        f.endsWith(".jsonl") &&
+        !claimed.has(f) &&
+        statSync(join(dir, f)).birthtimeMs >= run.startMs - 5000,
+    );
+  } catch {
+    /* no subagents dir yet */
+  }
+  if (fresh.length === 1) return { path: safe(join(dir, fresh[0] as string)) };
+  return { path: null, reason: fresh.length ? "ambiguous" : "starting" };
+}
+
+function tail(path: string): { text: string; truncated: boolean } {
+  const size = statSync(path).size;
+  const from = Math.max(0, size - TAIL_BYTES);
+  const buf = Buffer.alloc(size - from);
+  const fd = openSync(path, "r");
+  try {
+    readSync(fd, buf, 0, buf.length, from);
+  } finally {
+    closeSync(fd);
+  }
+  const text = buf.toString("utf8");
+  // A tail starts mid-line: drop the partial first one.
+  return from
+    ? { text: text.slice(text.indexOf("\n") + 1), truncated: true }
+    : { text, truncated: false };
+}
+
+function toolText(name: string, input: Record<string, unknown>): string {
+  if (name === "Agent" || name === "Task") {
+    const who = str(input.subagent_type) ?? "agent";
+    return `→ ${who}: ${str(input.description) ?? ""}`;
+  }
+  if (name === "SendMessage") return `→ ${str(input.to) ?? "agent"}: ${str(input.message) ?? ""}`;
+  const pick =
+    input.command ??
+    input.file_path ??
+    input.pattern ??
+    input.description ??
+    input.url ??
+    input.skill;
+  // `mcp__<server>__<tool>`: the tool is what a reader recognises.
+  return `${name.replace(/^mcp__.+?__/, "")}${pick ? ` · ${String(pick)}` : ""}`;
+}
+
+const META =
+  /^\s*<(system-reminder|command-|local-command|task-notification|user-prompt-submit-hook)/;
+
+/** Fold transcript lines into chat items. Pure, for the tests. */
+export function parseChat(jsonl: string): ChatItem[] {
+  const out: ChatItem[] = [];
+  for (const line of jsonl.split("\n")) {
+    if (!line.trim()) continue;
+    let m: { type?: string; timestamp?: string; isMeta?: boolean; message?: { content?: unknown } };
+    try {
+      m = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if ((m.type !== "user" && m.type !== "assistant") || !m.message) continue;
+    const ts = m.timestamp ?? "";
+    const content = m.message.content;
+    const blocks: Array<Record<string, unknown>> =
+      typeof content === "string"
+        ? [{ type: "text", text: content }]
+        : Array.isArray(content)
+          ? content
+          : [];
+    for (const b of blocks) {
+      if (b.type === "text" && str(b.text)) {
+        const text = b.text as string;
+        const kind =
+          m.type === "assistant" ? "assistant" : m.isMeta || META.test(text) ? "meta" : "user";
+        out.push({ ts, kind, text: clip(text) });
+      } else if (b.type === "tool_use") {
+        out.push({
+          ts,
+          kind: "tool",
+          text: clip(toolText(String(b.name), (b.input ?? {}) as Record<string, unknown>)),
+        });
+      } else if (b.type === "tool_result" && b.is_error) {
+        const c = b.content;
+        const text =
+          typeof c === "string"
+            ? c
+            : Array.isArray(c)
+              ? c.map((x) => (x?.type === "text" ? x.text : "")).join("\n")
+              : "";
+        out.push({ ts, kind: "error", text: clip(text || "tool error") });
+      }
+    }
+  }
+  return out;
+}
+
+export function sessionChat(events: MigrationEvent[], key: string): SessionChat {
+  const { path, reason } = chatPath(events, key);
+  if (!path || !existsSync(path))
+    return { path: null, reason: reason ?? "no-transcript", items: [], truncated: false };
+  const { text, truncated } = tail(path);
+  const items = parseChat(text);
+  return { path, items: items.slice(-MAX_ITEMS), truncated: truncated || items.length > MAX_ITEMS };
+}

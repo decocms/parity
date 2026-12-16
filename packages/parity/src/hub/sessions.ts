@@ -39,7 +39,11 @@ export interface SessionEntry {
   stoppedAt?: string;
   ageMin: number;
   ok?: boolean;
-  /** The transcript the hook recorded (the subagent's own when SubagentStop gave one). A path, never read here. */
+  /**
+   * The transcript the hook recorded for THIS session: a subagent's own (SubagentStop), the
+   * orchestrator's from the dispatches it made. A path, never read here (src/hub/chat.ts reads it).
+   * Never the dispatcher's file on a subagent: that showed the orchestrator's words as the agent's.
+   */
   transcript?: string;
   /** This entry's events, oldest first, capped at TIMELINE. */
   timeline: MigrationEvent[];
@@ -116,8 +120,7 @@ export function sessionsView(events: MigrationEvent[], now = Date.now()): Sessio
       stoppedAt: r.stopMs !== undefined ? iso(r.stopMs) : undefined,
       ageMin: Math.max(0, Math.round((now - r.startMs) / 60000)),
       ok: r.ok,
-      transcript:
-        str(stop?.agentTranscript) ?? str(mine.find((e) => e.type === "agent-start")?.transcript),
+      transcript: str(stop?.agentTranscript),
       timeline: mine.slice(-TIMELINE),
     });
   }
@@ -141,6 +144,11 @@ export function sessionsView(events: MigrationEvent[], now = Date.now()): Sessio
             ? "halted"
             : "finished",
       task: phase ? `phase: ${phase}` : "",
+      // PreToolUse runs in the dispatching session, so each agent-start names the orchestrator's file.
+      transcript: str(
+        [...events].reverse().find((e) => e.type === "agent-start" && str(e.transcript))
+          ?.transcript,
+      ),
       startedAt: first.ts,
       ageMin: Math.max(0, Math.round((now - startMs) / 60000)),
       timeline: own.slice(-TIMELINE),
