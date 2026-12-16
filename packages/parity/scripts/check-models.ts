@@ -28,17 +28,25 @@ if (!models.length) {
 }
 
 let behind = 0;
+let compared = 0;
+const tiers = Object.keys(PROVIDER_MODELS.anthropic).length;
 for (const [tier, pinned] of Object.entries(PROVIDER_MODELS.anthropic)) {
   const family = models
     .filter((m) => m.id.startsWith(`claude-${tier}-`))
     .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
   const newest = family[0]?.id;
   if (!newest) {
-    console.log(`${tier.padEnd(6)} ${pinned}  (the API lists no claude-${tier}-* model)`);
+    console.log(
+      `${tier.padEnd(6)} ${pinned}  (the API lists no claude-${tier}-* model — not compared)`,
+    );
     continue;
   }
+  compared++;
   const ok = newest === pinned;
   if (!ok) behind++;
   console.log(`${tier.padEnd(6)} ${pinned}${ok ? "  current" : `  → ${newest} is newer`}`);
 }
-process.exit(behind ? 1 : 0);
+console.log(`${compared}/${tiers} tiers compared`);
+// A tier the API had nothing to compare against is not "current": exit 2, like a failed listing.
+if (behind) process.exit(1);
+process.exit(compared === tiers ? 0 : 2);
