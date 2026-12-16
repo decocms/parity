@@ -296,24 +296,52 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
 }
 
 
-/** Every migration of the hub, one pick away from inside any of them; "all" is the home grid. */
+/**
+ * Every migration of the hub, one pick away from inside any of them; "all" is the home grid.
+ * Links in a disclosure, not a <select> that navigates on change: arrow keys and typeahead fire
+ * `change` on a closed select, so a keyboard user would be sent to the next migration on the first
+ * keystroke (WCAG 3.2.2). Links also open in a new tab.
+ */
 function MigrationSwitch({ list }: { list: MigrationCard[] }) {
   const current = /^\/m\/([^/]+)/.exec(location.pathname)?.[1] ?? "";
+  const here = list.find((m) => m.id === current);
+  const item = "block truncate rounded px-2 py-1 hover:bg-accent";
+  // <details> has no light dismiss: close it on Escape (focus back on the summary) and on a press
+  // outside, or it stays open over the sidebar and a click there lands on a migration link.
+  const ref = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const close = (ev: Event) => {
+      const d = ref.current;
+      if (!d?.open) return;
+      if (ev instanceof KeyboardEvent ? ev.key === "Escape" : !d.contains(ev.target as Node)) {
+        d.open = false;
+        if (ev instanceof KeyboardEvent) d.querySelector("summary")?.focus();
+      }
+    };
+    document.addEventListener("keydown", close);
+    document.addEventListener("pointerdown", close);
+    return () => {
+      document.removeEventListener("keydown", close);
+      document.removeEventListener("pointerdown", close);
+    };
+  }, []);
   return (
-    <select
-      value={current}
-      onChange={(e) => location.assign(e.target.value ? `/m/${e.target.value}/` : "/?todas")}
-      title={S.header.allTitle}
-      aria-label={S.header.allTitle}
-      className="mr-1 max-w-[40vw] rounded-md border border-border bg-background px-1.5 py-1 text-xs text-foreground"
-    >
-      <option value="">{S.header.all} ({list.length})</option>
-      {list.map((m) => (
-        <option key={m.id} value={m.id} disabled={!m.reachable}>
-          {m.name || m.id} · {S.status[m.runState?.status ?? "no-events"] ?? m.runState?.status}{m.reachable ? "" : " · fora do ar"}
-        </option>
-      ))}
-    </select>
+    <details ref={ref} className="relative mr-1 text-xs">
+      <summary title={S.header.allTitle} className="max-w-[40vw] cursor-pointer list-none truncate rounded-md border border-border bg-background px-2 py-1 text-foreground">
+        {here ? here.name || here.id : `${S.header.all} (${list.length})`} ▾
+      </summary>
+      <nav aria-label={S.header.allTitle} className="absolute left-0 z-50 mt-1 w-72 rounded-md border border-border bg-popover p-1 shadow-md">
+        <a href="/?todas" className={item}>{S.header.all} ({list.length})</a>
+        {list.map((m) => {
+          const label = `${m.name || m.id} · ${S.status[m.runState?.status ?? "no-events"] ?? m.runState?.status}`;
+          return m.reachable ? (
+            <a key={m.id} href={`/m/${m.id}/`} aria-current={m.id === current ? "page" : undefined} className={`${item} ${m.id === current ? "font-semibold" : ""}`}>{label}</a>
+          ) : (
+            <span key={m.id} className={`${item} text-muted-foreground hover:bg-transparent`}>{label} · fora do ar</span>
+          );
+        })}
+      </nav>
+    </details>
   );
 }
 

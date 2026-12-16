@@ -55,4 +55,35 @@ describe("cockpitSources", () => {
     const mine = { id: "default", dir: join(tmp.path, "Minha Loja Ação", ".parity") };
     expect(cockpitSources(mine, config).map((s) => s.id)).toEqual(["minha-loja-a-o", "store-b"]);
   });
+
+  it("a repeated id in hub.json keeps the first, so the cockpit still starts", () => {
+    const config = join(tmp.path, "hub.json");
+    writeFileSync(
+      config,
+      JSON.stringify([
+        { id: "store-b", dir: join(tmp.path, "b", ".parity") },
+        { id: "store-b", dir: join(tmp.path, "b2", ".parity") },
+      ]),
+    );
+    const out = cockpitSources(own(), config);
+    expect(out).toHaveLength(2);
+    expect(out.map((s) => s.id)).toEqual(["technos", "store-b"]);
+    expect(out[1]).toMatchObject({ dir: join(tmp.path, "b", ".parity") });
+    expect(out[0]).toMatchObject({ writes: true });
+  });
+
+  it("its own id skips every taken one: `x` and `x-local` taken → `x-local-2`", () => {
+    const config = join(tmp.path, "hub.json");
+    writeFileSync(
+      config,
+      JSON.stringify([
+        { id: "technos", dir: join(tmp.path, "e1") },
+        { id: "technos-local", dir: join(tmp.path, "e2") },
+      ]),
+    );
+    const out = cockpitSources(own(), config);
+    expect(out).toHaveLength(3);
+    expect(new Set(out.map((s) => s.id)).size).toBe(3);
+    expect(out[0]?.id).toBe("technos-local-2");
+  });
 });

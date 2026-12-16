@@ -46,11 +46,19 @@ export function cockpitSources(
   } catch (err) {
     console.warn(chalk.yellow(`  ⚠ ignoring ${config}: ${(err as Error).message}`));
   }
+  // Ids must be unique or startHub refuses to start at all: a copy-pasted entry keeps its first.
+  const seen = new Set<string>();
+  others = others.filter((s) => {
+    if (!seen.has(s.id)) return seen.add(s.id);
+    console.warn(chalk.yellow(`  ⚠ ${config}: id "${s.id}" appears twice; keeping the first`));
+    return false;
+  });
   if (!others.length) return [{ ...own, id: "default", writes: true }];
   // Slugged like `parity hub --dir`: the id is a path segment (`/m/<id>/`) the hub matches
   // undecoded, so a repo dir with a space or an accent would 404 on its own migration.
   const label = slug(basename(own.dir) === ".parity" ? basename(dirname(own.dir)) : basename(own.dir));
-  const id = others.some((s) => s.id === label) ? `${label}-local` : label;
+  let id = label;
+  for (let n = 1; seen.has(id); n++) id = n === 1 ? `${label}-local` : `${label}-local-${n}`;
   return [{ ...own, id, writes: true }, ...others];
 }
 
