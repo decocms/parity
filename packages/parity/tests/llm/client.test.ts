@@ -169,7 +169,7 @@ describe("callTool — Anthropic branch", () => {
       tool: { name: "t", description: "d", inputSchema: { type: "object" } },
     });
     const call = mockCreate.mock.calls[0]?.[0];
-    expect(call.model).toBe("claude-haiku-4-5");
+    expect(call.model).toBe("claude-haiku-5-5");
   });
 
   it("routes visual-diff feature to sonnet model by default", async () => {

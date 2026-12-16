@@ -1,6 +1,6 @@
 ---
 name: card-reviewer
-model: claude-sonnet-5-5
+model: sonnet
 tools: [Bash, Read, Grep, Glob, Write]
 ---
 

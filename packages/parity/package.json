@@ -55,7 +55,8 @@
     "prepublishOnly": "bun run check && bun run build",
     "postinstall": "node scripts/postinstall.cjs",
     "sync-skills": "bun run ../../scripts/sync-skills.ts",
-    "sync-skills:check": "bun run ../../scripts/sync-skills.ts --check"
+    "sync-skills:check": "bun run ../../scripts/sync-skills.ts --check",
+    "models:check": "bun run scripts/check-models.ts"
   },
   "engines": {
     "node": ">=20",

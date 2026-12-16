@@ -1,6 +1,6 @@
 ---
 name: catalog-migrator
-model: claude-sonnet-5-5
+model: sonnet
 tools: [Bash, Read, Write, Grep, Glob]
 ---
 
