@@ -149,9 +149,9 @@ function useChat(e: Entry): { chat: SessionChat | null | undefined; failed: bool
   const [chat, setChat] = useState<SessionChat | null | undefined>(undefined);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
+    // No reset here: Detail is keyed on the session, so switching sessions remounts with fresh
+    // state, and a reset on e.state (running → finished) would drop a loaded conversation.
     let live = true;
-    setChat(undefined);
-    setFailed(false);
     const load = async () => {
       const c = await loadChat(e.key);
       if (!live) return;
