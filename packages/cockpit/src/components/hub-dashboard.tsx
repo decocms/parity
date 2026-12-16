@@ -148,7 +148,7 @@ function Kpis({ hub, scores, measure, pagesBy, pagesTotal, nQuestions, onCompone
       </Tile>
       <Tile label={S.tile.components} tip={S.tip.components} onClick={() => onComponents?.()}>
         <Big>{measure.pct === null ? "—" : <><Num value={measure.pct} />%</>}</Big>
-        <Sub>{measure.segments.identical} {S.sub.identical} · {measure.segments.unmeasured} {S.sub.unmeasured} · {measure.segments.differs} {S.sub.differs} · de {measure.inUse} {S.sub.ofInUse}</Sub>
+        <Sub>{measure.segments.identical} {S.sub.identical} · {measure.segments.unmeasured} {S.sub.unmeasured}{measure.doneUnmeasured ? ` (${measure.doneUnmeasured} done)` : ""} · {measure.segments.differs} {S.sub.differs} · de {measure.inUse} {S.sub.ofInUse}</Sub>
         <MiniBar total={measure.inUse} segs={SEGMENTS.map((x) => ({ n: measure.segments[x.key], cls: x.cls, label: x.label }))} />
         {measure.notSeen > 0 && (
           <span role="link" tabIndex={0} className="text-xs text-tone-warn hover:underline" onClick={(e) => { e.stopPropagation(); onComponents?.(true); }} onKeyDown={(e) => { if (e.key === "Enter") { e.stopPropagation(); onComponents?.(true); } }}>

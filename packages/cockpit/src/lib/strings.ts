@@ -148,6 +148,7 @@ export const S = {
     openCards: "Cards abertos neste marco",
     estimate: "Previsão",
     missing: "sem página no plano",
+    doneUnmeasured: (n: number) => `${n === 1 ? "1 componente marcado done" : `${n} componentes marcados done`} sem veredito medido: contam como "sem medir" até rodar parity plan audit (ou plan verify).`,
   },
   verdict: {
     running: "1 · Está rodando?",

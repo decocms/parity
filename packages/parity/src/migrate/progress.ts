@@ -69,6 +69,12 @@ export interface ComponentMeasure {
   notSeen: number;
   /** Over the in-use rows: sums to `inUse`. */
   segments: Record<Segment, number>;
+  /**
+   * Of `segments.unmeasured`: rows someone set `done` with no measured verdict. `set-status done`
+   * records a decision, not a comparison; only `plan verify` / `plan audit` record one. Said apart
+   * so "done" next to "sem medir" reads as a missing step, not a contradiction.
+   */
+  doneUnmeasured: number;
   /** (identical + accepted + dismissed) / inUse. `null` when nothing is in use: no ruler, not 0%. */
   pct: number | null;
   /** Measured identical, over in-use: the strict reading of the same ruler. */
@@ -79,6 +85,7 @@ export function measureComponents(rows: ProgressRow[]): ComponentMeasure {
   const segments: Record<Segment, number> = { identical: 0, unmeasured: 0, differs: 0, accepted: 0, dismissed: 0, notStarted: 0 };
   let inUse = 0;
   let notSeen = 0;
+  let doneUnmeasured = 0;
   for (const r of rows) {
     const s = segmentOf(r);
     // A row nobody located and nobody ruled on is out of the headline; a ruled-on one stays in.
@@ -88,6 +95,7 @@ export function measureComponents(rows: ProgressRow[]): ComponentMeasure {
     }
     inUse++;
     segments[s]++;
+    if (s === "unmeasured" && r.status === "done") doneUnmeasured++;
   }
   const pct = (n: number) => (inUse ? Math.round((n / inUse) * 100) : null);
   return {
@@ -95,6 +103,7 @@ export function measureComponents(rows: ProgressRow[]): ComponentMeasure {
     inUse,
     notSeen,
     segments,
+    doneUnmeasured,
     pct: pct(segments.identical + segments.accepted + segments.dismissed),
     identicalPct: pct(segments.identical),
   };
