@@ -22,7 +22,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { tryRepairJson } from "../client.ts";
 import type { ImageInput, MessageCallParams, ToolCallParams } from "../types.ts";
-import { noteUsage } from "../usage.ts";
+import { noteModel, noteUsage } from "../usage.ts";
 
 /**
  * Cheap synchronous check — does `~/.claude/` exist? If yes, the user has logged
@@ -167,7 +167,18 @@ async function awaitResult(
   for await (const msg of iter) {
     if (isResultMessage(msg)) {
       // Error results carry usage too: a failed call still spent the tokens.
-      const m = msg as { usage?: SdkUsage; total_cost_usd?: number };
+      const m = msg as {
+        usage?: SdkUsage;
+        total_cost_usd?: number;
+        modelUsage?: Record<string, { outputTokens?: number }>;
+      };
+      // We pass an alias (`sonnet`); `modelUsage` is keyed by the concrete id that served it.
+      // The one that wrote the most output is the call's model (Claude Code may add a small
+      // side call on another one).
+      const served = Object.entries(m.modelUsage ?? {}).sort(
+        (a, b) => (b[1].outputTokens ?? 0) - (a[1].outputTokens ?? 0),
+      )[0]?.[0];
+      noteModel(served);
       noteUsage({
         input: m.usage?.input_tokens,
         output: m.usage?.output_tokens,
