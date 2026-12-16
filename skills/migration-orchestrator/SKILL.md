@@ -600,7 +600,8 @@ framework-upgrade (once) — kind framework-upgrade: right after repo-setup, INS
   transpile/porting. Fresh / VTEX IO / Wake / Figma → tanstack-deco: right after build-green,
   when the target's `frameworkMajor` < 8 (no-op once blocks ships a native v8 scaffold)
 
-ONE LOOP of rounds, until readiness passes or the round budget is spent:
+ONE LOOP of rounds, until readiness passes or the round budget is spent
+(entered with the plan audit — triage-fix.md "First triage of the run"):
   triage → fix → parity (verify) ─┐
      ▲                            │ every source's findings become cards of the NEXT triage
      └────────────────────────────┘

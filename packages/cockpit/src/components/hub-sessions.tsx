@@ -37,6 +37,8 @@ export function SessionsScreen({ data, stream, tokens, runStatus }: { data: Sess
   const entries = data?.groups.flatMap((g) => g.entries) ?? [];
   const [pick, setPick] = useState<string | null>(null);
   const sel = entries.find((e) => e.key === pick) ?? entries.find((e) => e.state === "running" && e.role !== "orchestrator") ?? entries[0];
+  const running = entries.filter((e) => e.state === "running");
+  const [open, setOpen] = useState<Set<string>>(new Set());
 
   return (
     <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[18rem_1fr]">
@@ -57,27 +59,31 @@ export function SessionsScreen({ data, stream, tokens, runStatus }: { data: Sess
                 <div className="text-xs text-muted-foreground">{S.sessions.nothingRunningSub(S.status[runStatus] ?? runStatus)}</div>
               </div>
             )}
-            {data.groups.map((g) => (
-              <div key={g.role} className="mb-3">
-                <h4 className="mb-1 px-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{S.sessions.role[g.role] ?? g.role} · {g.entries.length}</h4>
-                {g.entries.map((e) => (
-                  <button
-                    key={e.key}
-                    type="button"
-                    onClick={() => setPick(e.key)}
-                    aria-current={sel?.key === e.key ? "true" : undefined}
-                    className="flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left hover:bg-accent aria-[current=true]:bg-accent"
-                  >
-                    <span className="mt-1.5"><StatusDot status={DOT[e.state] ?? "idle"} size="size-2" /></span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm">{agentName(e.agent)}</span>
-                      <span className="block truncate text-xs text-muted-foreground">{e.task || "—"}</span>
-                      <span className="block text-xs text-muted-foreground">{S.sessions.state[e.state]} · {age(e.ageMin)}</span>
-                    </span>
-                  </button>
-                ))}
+            {/* Who is working right now, every role together, before the history: with dozens of
+                finished runners per role the live ones were a scroll away. */}
+            {data.running > 0 && (
+              <div className="mb-3">
+                <h4 className="mb-1 px-1 text-xs font-semibold uppercase tracking-wide text-tone-ok">{S.sessions.runningNow} · {running.length}</h4>
+                {running.map((e) => <Row key={e.key} e={e} sel={sel} onPick={setPick} role />)}
               </div>
-            ))}
+            )}
+            {data.groups.map((g) => {
+              const done = g.entries.filter((e) => e.state !== "running");
+              if (!done.length) return null;
+              const all = open.has(g.role);
+              const shown = all ? done : done.slice(0, FOLD);
+              return (
+                <div key={g.role} className="mb-3">
+                  <h4 className="mb-1 px-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{S.sessions.role[g.role] ?? g.role} · {done.length}</h4>
+                  {shown.map((e) => <Row key={e.key} e={e} sel={sel} onPick={setPick} />)}
+                  {done.length > FOLD && (
+                    <button type="button" onClick={() => setOpen((o) => { const n = new Set(o); if (all) n.delete(g.role); else n.add(g.role); return n; })} className="px-2 py-1 text-xs text-muted-foreground hover:text-foreground">
+                      {all ? S.sessions.showLess : S.sessions.showMore(done.length - FOLD)}
+                    </button>
+                  )}
+                </div>
+              );
+            })}
           </>
         )}
       </aside>
@@ -87,6 +93,27 @@ export function SessionsScreen({ data, stream, tokens, runStatus }: { data: Sess
 }
 
 type Entry = SessionsView["groups"][number]["entries"][number];
+
+/** Finished sessions shown per role before "show more": the latest few say what the role did. */
+const FOLD = 3;
+
+function Row({ e, sel, onPick, role }: { e: Entry; sel: Entry | undefined; onPick: (k: string) => void; role?: boolean }) {
+  return (
+    <button
+      type="button"
+      onClick={() => onPick(e.key)}
+      aria-current={sel?.key === e.key ? "true" : undefined}
+      className="flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left hover:bg-accent aria-[current=true]:bg-accent"
+    >
+      <span className="mt-1.5"><StatusDot status={DOT[e.state] ?? "idle"} size="size-2" /></span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm">{agentName(e.agent)}{role ? <span className="text-xs text-muted-foreground"> · {S.sessions.role[e.role] ?? e.role}</span> : null}</span>
+        <span className="block truncate text-xs text-muted-foreground">{e.task || "—"}</span>
+        <span className="block text-xs text-muted-foreground">{S.sessions.state[e.state]} · {age(e.ageMin)}</span>
+      </span>
+    </button>
+  );
+}
 
 /** The chosen session: its conversation with the composer under it, its events beside it. */
 function Detail({ e }: { e: Entry }) {
