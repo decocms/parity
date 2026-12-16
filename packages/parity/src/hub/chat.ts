@@ -29,6 +29,10 @@ import type { MigrationEvent } from "../events.ts";
 import { pairRuns } from "../timeline/compute.ts";
 
 export interface ChatItem {
+  /** Stable across polls (the transcript line's `uuid` + the block's place in it): the server sends a
+   *  sliding window of the last items, so an index shifts on every poll and cannot be a key. A line
+   *  with no `uuid` (Claude Code writes one on every turn) falls back to its timestamp + line number. */
+  id: string;
   ts: string;
   /** `meta` is harness text in a user turn (hook context, reminders, slash-command echoes). */
   kind: "user" | "assistant" | "tool" | "error" | "meta";
@@ -100,6 +104,14 @@ export function chatPath(
     const p = safe(join(dir, `agent-${run.agentId}.jsonl`));
     return p ? { path: p } : { path: null, reason: "no-transcript" };
   }
+  // A run that ended with no agentId never became an agent (denied, failed, orphaned): whatever the
+  // dir gained since belongs to a later dispatch, and showing it here is one agent speaking as another.
+  if (run.stopMs !== undefined) return { path: null, reason: "no-transcript" };
+  // Files born after the next dispatch from the same session may be that dispatch's, not this one's.
+  const next = starts
+    .map((e) => ({ ms: Date.parse(e.ts), t: str(e.transcript), id: e.id }))
+    .filter((e) => e.id !== run.id && e.t && safe(e.t) === parent && e.ms > run.startMs)
+    .reduce((m, e) => Math.min(m, e.ms), Number.POSITIVE_INFINITY);
   // ponytail: a running foreground agent has no agentId in events yet. Take the one file the dir
   // gained after the dispatch that no known agent claims; two concurrent dispatches stay ambiguous
   // until PostToolUse names them. Key on the dispatch id once the hook records the agentId at start.
@@ -115,7 +127,8 @@ export function chatPath(
       (f) =>
         f.endsWith(".jsonl") &&
         !claimed.has(f) &&
-        statSync(join(dir, f)).birthtimeMs >= run.startMs - 5000,
+        statSync(join(dir, f)).birthtimeMs >= run.startMs - 5000 &&
+        statSync(join(dir, f)).birthtimeMs < next,
     );
   } catch {
     /* no subagents dir yet */
@@ -164,11 +177,12 @@ const META =
 /** Fold transcript lines into chat items. Pure, for the tests. */
 export function parseChat(jsonl: string): ChatItem[] {
   const out: ChatItem[] = [];
-  for (const line of jsonl.split("\n")) {
+  for (const [lineNo, line] of jsonl.split("\n").entries()) {
     if (!line.trim()) continue;
     let m: {
       type?: string;
       timestamp?: string;
+      uuid?: string;
       isMeta?: boolean;
       message?: { content?: unknown; model?: string };
     };
@@ -179,6 +193,7 @@ export function parseChat(jsonl: string): ChatItem[] {
     }
     if ((m.type !== "user" && m.type !== "assistant") || !m.message) continue;
     const ts = m.timestamp ?? "";
+    const first = out.length;
     // `<synthetic>` marks harness-made assistant turns (an interrupted or errored call), not a model.
     const model =
       m.type === "assistant" && str(m.message.model) !== "<synthetic>"
@@ -197,6 +212,7 @@ export function parseChat(jsonl: string): ChatItem[] {
         const kind =
           m.type === "assistant" ? "assistant" : m.isMeta || META.test(text) ? "meta" : "user";
         out.push({
+          id: "",
           ts,
           kind,
           text: clip(text),
@@ -204,6 +220,7 @@ export function parseChat(jsonl: string): ChatItem[] {
         });
       } else if (b.type === "tool_use") {
         out.push({
+          id: "",
           ts,
           kind: "tool",
           text: clip(toolText(String(b.name), (b.input ?? {}) as Record<string, unknown>)),
@@ -216,9 +233,11 @@ export function parseChat(jsonl: string): ChatItem[] {
             : Array.isArray(c)
               ? c.map((x) => (x?.type === "text" ? x.text : "")).join("\n")
               : "";
-        out.push({ ts, kind: "error", text: clip(text || "tool error") });
+        out.push({ id: "", ts, kind: "error", text: clip(text || "tool error") });
       }
     }
+    for (let i = first; i < out.length; i++)
+      (out[i] as ChatItem).id = `${m.uuid ?? `${ts}#${lineNo}`}:${i - first}`;
   }
   return out;
 }

@@ -30,9 +30,13 @@ export interface UsageLine extends UsageTokens {
   ms: number;
   outcome: "ok" | "empty" | "error";
   error?: string;
+  /** What parity asked for, when the provider served a different id: an alias (`sonnet`) on the
+   *  Agent SDK resolves to whatever generation Claude Code is on, and `model` is that concrete id,
+   *  so `By model` keeps generations apart. Absent when they are the same. */
+  requestedModel?: string;
 }
 
-const scope = new AsyncLocalStorage<UsageTokens>();
+const scope = new AsyncLocalStorage<UsageTokens & { served?: string }>();
 
 const empty = (): UsageTokens => ({
   input: null,
@@ -55,6 +59,12 @@ export function noteUsage(u: Partial<Record<keyof UsageTokens, number | null | u
   t.costUsd = add(t.costUsd, u.costUsd);
 }
 
+/** Called by a provider with the concrete model that served the call, when it can tell. */
+export function noteModel(id: string | undefined): void {
+  const t = scope.getStore();
+  if (t && id) t.served = id;
+}
+
 /**
  * Where the ledger goes: `PARITY_USAGE_LOG`, else `./.parity/llm-usage.jsonl` when `./.parity`
  * exists (a migration's target repo). Elsewhere nothing is written — a one-off `parity run` in some
@@ -70,7 +80,7 @@ export async function recordUsage<T>(
   meta: Pick<UsageLine, "kind" | "feature" | "provider" | "model">,
   fn: () => Promise<T | null>,
 ): Promise<T | null> {
-  const tokens = empty();
+  const tokens: UsageTokens & { served?: string } = empty();
   const start = Date.now();
   let outcome: UsageLine["outcome"] = "error";
   let error: string | undefined;
@@ -84,10 +94,12 @@ export async function recordUsage<T>(
   } finally {
     const file = usageLogPath();
     if (file) {
+      const { served, ...counts } = tokens;
       const line: UsageLine = {
         ts: new Date().toISOString(),
         ...meta,
-        ...tokens,
+        ...(served && served !== meta.model ? { model: served, requestedModel: meta.model } : {}),
+        ...counts,
         ms: Date.now() - start,
         outcome,
         ...(error ? { error } : {}),

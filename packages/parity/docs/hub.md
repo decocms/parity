@@ -81,9 +81,13 @@ agora* and the run's state (the orchestrator itself may still be `rodando` below
     of the file and keeps the last 400 items.
   - **Which file belongs to whom.** The orchestrator's file is the `transcript` on its latest
     `agent-start`, because PreToolUse runs in the dispatcher. A subagent's file is the one
-    SubagentStop gave; failing that, `<session>/subagents/agent-<agentId>.jsonl`; failing that, the
-    one unclaimed file that dir gained after the dispatch. When two agents start together, nothing
-    is shown until the hook names them. A subagent never gets the dispatcher's file.
+    SubagentStop gave; failing that, `<session>/subagents/agent-<agentId>.jsonl`; failing that, and
+    only while it is still running, the one unclaimed file that dir gained after the dispatch and
+    before the session's next one. When two agents start together, nothing is shown until the hook
+    names them. A dispatch that ended without becoming an agent (denied, failed) shows none. A
+    subagent never gets the dispatcher's or another agent's file.
+  - **Polling.** A failed refresh keeps the conversation on screen and says so; it is not replaced
+    by an empty state.
   - **What it will read.** The path comes from `events.jsonl`, never from the request, and is read
     only when it is a `.jsonl` under the Claude projects dir (`$CLAUDE_CONFIG_DIR/projects`).
   - **The composer** sits under the conversation. A message is a `TASK_ADD` inbox line prefixed

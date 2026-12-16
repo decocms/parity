@@ -9,6 +9,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
 import { type ChatItem, type SessionChat, type SessionsView, type StreamStatus, addTask, loadChat } from "../lib/hub.ts";
+import { source } from "../lib/api.ts";
 import { S } from "../lib/strings.ts";
 import { AgentAvatar, agentName } from "./agent-avatar.tsx";
 import { activityRows } from "./hub-activity.tsx";
@@ -89,7 +90,7 @@ type Entry = SessionsView["groups"][number]["entries"][number];
 
 /** The chosen session: its conversation with the composer under it, its events beside it. */
 function Detail({ e }: { e: Entry }) {
-  const chat = useChat(e);
+  const { chat, failed } = useChat(e);
   const models = chat?.models ?? [];
   const model = models.at(-1);
   const rows = activityRows(e.timeline, true);
@@ -116,7 +117,7 @@ function Detail({ e }: { e: Entry }) {
             </div>
           </div>
         </div>
-        <Chat e={e} chat={chat} />
+        <Chat e={e} chat={chat} failed={failed} />
         {e.role !== "system" && <Send e={e} />}
       </div>
       <aside className="min-h-0 overflow-auto rounded-lg border border-border p-3" aria-label={S.sessions.timeline(e.timeline.length)}>
@@ -144,43 +145,54 @@ function Detail({ e }: { e: Entry }) {
 }
 
 /** The session's conversation from its transcript; polled while the session runs. */
-function useChat(e: Entry): SessionChat | null | undefined {
+function useChat(e: Entry): { chat: SessionChat | null | undefined; failed: boolean } {
   const [chat, setChat] = useState<SessionChat | null | undefined>(undefined);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     let live = true;
+    setChat(undefined);
+    setFailed(false);
     const load = async () => {
       const c = await loadChat(e.key);
-      if (live) setChat(c);
+      if (!live) return;
+      // null is any failed request (HTTP, network, timeout). One bad poll must not wipe the
+      // conversation already on screen: keep it and say the refresh failed.
+      setFailed(c === null);
+      setChat((prev) => c ?? prev ?? null);
     };
     void load();
     if (e.state !== "running") return () => { live = false; };
     const t = setInterval(load, 4000);
     return () => { live = false; clearInterval(t); };
   }, [e.key, e.state]);
-  return chat;
+  return { chat, failed };
 }
 
-function Chat({ e, chat }: { e: Entry; chat: SessionChat | null | undefined }) {
+function Chat({ e, chat, failed }: { e: Entry; chat: SessionChat | null | undefined; failed: boolean }) {
   const end = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const n = chat?.items.length ?? 0;
+  // Keyed on the last item, not the count: the server caps the window at 400, so on a long
+  // transcript the count stops changing while new messages keep arriving.
+  const last = chat?.items.at(-1)?.id;
   // Follow new messages only while the reader is at the bottom; scrolling up to read stays put.
   useEffect(() => {
     if (stick.current) end.current?.scrollIntoView({ block: "end" });
-  }, [n]);
+  }, [last]);
 
   const body =
     chat === undefined ? <p className="text-sm text-muted-foreground">{S.sessions.chatLoading}</p>
-    : chat === null ? <Empty>{S.sessions.chatReason.unavailable}</Empty>
+    : chat === null ? <Empty>{source().kind === "http" ? S.sessions.chatFailed : S.sessions.chatReason.unavailable}</Empty>
     : !chat.path ? <Empty>{S.sessions.chatReason[chat.reason ?? "no-transcript"] ?? S.sessions.noTranscript}</Empty>
     : !n ? <Empty>{S.sessions.chatEmpty}</Empty>
     : (
       <ol className="space-y-2">
+        {failed && <li className="text-center text-xs text-tone-bad">{S.sessions.chatStale}</li>}
         {chat.truncated && <li className="text-center text-xs text-muted-foreground">{S.sessions.chatTruncated}</li>}
         {chat.items.map((m, i) => {
           // The model is named on a reply only where it changed: the header says the current one.
           const prev = chat.items.slice(0, i).findLast((x) => x.model)?.model;
-          return <Bubble key={i} m={m} agent={e.agent} switched={!!m.model && !!prev && m.model !== prev} />;
+          return <Bubble key={m.id} m={m} agent={e.agent} switched={!!m.model && !!prev && m.model !== prev} />;
         })}
       </ol>
     );

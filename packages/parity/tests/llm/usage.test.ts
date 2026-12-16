@@ -1,7 +1,14 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { type UsageLine, noteUsage, recordUsage, summarizeUsage, usageLogPath } from "../../src/llm/usage.ts";
+import {
+  type UsageLine,
+  noteModel,
+  noteUsage,
+  recordUsage,
+  summarizeUsage,
+  usageLogPath,
+} from "../../src/llm/usage.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 const meta = { kind: "tool" as const, feature: "triage", provider: "anthropic", model: "m" };
@@ -54,6 +61,20 @@ describe("llm usage ledger", () => {
     });
   });
 
+  it("keeps `model` as asked, with no requestedModel, when the served model is the same or unknown", async () => {
+    await recordUsage(meta, async () => "x");
+    await recordUsage(meta, async () => {
+      noteModel("m");
+      return "x";
+    });
+    const out = lines();
+    expect(out).toHaveLength(2);
+    for (const l of out) {
+      expect(l.model).toBe("m");
+      expect(l).not.toHaveProperty("requestedModel");
+    }
+  });
+
   it("records failures, and tokens nobody reported as null, not 0", async () => {
     await recordUsage(meta, async () => null);
     await expect(recordUsage(meta, async () => Promise.reject(new Error("boom")))).rejects.toThrow(
@@ -93,7 +114,14 @@ describe("summarizeUsage", () => {
 
   it("calls that reported no tokens are counted, not folded in as 0", () => {
     const s = summarizeUsage([
-      { ts: "2026-12-01T10:00:00Z", feature: "triage", input: null, output: null, costUsd: null, outcome: "error" },
+      {
+        ts: "2026-12-01T10:00:00Z",
+        feature: "triage",
+        input: null,
+        output: null,
+        costUsd: null,
+        outcome: "error",
+      },
     ]);
     expect(s.calls).toBe(1);
     expect(s.unmeasured).toBe(1);
@@ -103,7 +131,14 @@ describe("summarizeUsage", () => {
 
   it("sums by UTC day and by feature, biggest spender first", () => {
     const s = summarizeUsage([
-      { ts: "2026-12-01T10:00:00Z", feature: "triage", input: 100, output: 10, cacheRead: 5, costUsd: 0.5 },
+      {
+        ts: "2026-12-01T10:00:00Z",
+        feature: "triage",
+        input: 100,
+        output: 10,
+        cacheRead: 5,
+        costUsd: 0.5,
+      },
       { ts: "2026-12-02T23:59:00Z", feature: "card", input: 1000, output: 50 },
       { ts: "2026-12-02T01:00:00Z", feature: "triage", input: 1, output: 1, costUsd: null },
     ]);

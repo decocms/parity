@@ -15,7 +15,7 @@ const join = (origin: string, path: string) => {
   }
 };
 
-export function SideBySide({ prodUrl, candUrl, previews, candId, onCand, onRescan, pages, page, onPage, focus, library, onTaskCreated, runStatus }: {
+export function SideBySide({ prodUrl, candUrl, previews, candId, onCand, onRescan, pages, page, onPage, focus, library, onTaskCreated, onOpenTasks, runStatus }: {
   /** The run's state, to say WHY there is no preview (a stopped run starts none). */
   runStatus?: string;
   /** Scroll both panes to this selector (from a card's "Open in side by side"). */
@@ -30,9 +30,15 @@ export function SideBySide({ prodUrl, candUrl, previews, candId, onCand, onResca
   page: string;
   onPage: (p: string) => void;
   library: LibComponent[];
+  /** A task landed: refresh the data. It must not change screen — see onNote. */
   onTaskCreated: () => void;
+  onOpenTasks: () => void;
 }) {
-  const [sending, setSending] = useState<{ state: "sending" } | { state: "failed"; error: string } | null>(null);
+  // Per-submit status, counted rather than overwritten: with two notes in flight, the second
+  // one's success must not wipe the first one's failure.
+  const [inflight, setInflight] = useState(0);
+  const [created, setCreated] = useState(0);
+  const [failed, setFailed] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
   const design = useDesignPages();
   const hasDesign = (design?.length ?? 0) > 0;
@@ -49,9 +55,15 @@ export function SideBySide({ prodUrl, candUrl, previews, candId, onCand, onResca
 
   // The note card closes on submit; the screenshot is taken after, so the click
   // never waits on it. A failed shot still files the task — the agent re-captures.
+  // That invites annotating the next element meanwhile, so a landed task only refreshes
+  // and says so in the toolbar: switching to Tasks here would unmount an open card and
+  // throw its draft away.
   const onNote = useCallback(
     async (n: AnchoredNote) => {
-      setSending({ state: "sending" });
+      // The page the element was clicked on, read before the first await: the picker stays
+      // live during the seconds-long screenshot, and the selector belongs to this page.
+      const page = pageRef.current;
+      setInflight((k) => k + 1);
       const shot = await takeShot({
         prod: { url: prodAt, selector: n.side === "prod" ? n.selector : (n.counterpart ?? undefined) },
         cand: { url: candAt, selector: n.side === "cand" ? n.selector : (n.counterpart ?? undefined) },
@@ -60,14 +72,15 @@ export function SideBySide({ prodUrl, candUrl, previews, candId, onCand, onResca
       const r = await addTask({
         text: n.text,
         component: n.resolved?.component,
-        page: pageRef.current,
+        page,
         selector: n.selector,
         side: n.side,
         viewport: n.device,
         screenshot: "error" in shot ? undefined : shot.screenshot,
       });
-      if ("error" in r) return setSending({ state: "failed", error: r.error });
-      setSending(null);
+      setInflight((k) => k - 1);
+      if ("error" in r) return setFailed(r.error);
+      setCreated((k) => k + 1);
       onTaskCreatedRef.current();
     },
     [prodAt, candAt],
@@ -107,9 +120,12 @@ export function SideBySide({ prodUrl, candUrl, previews, candId, onCand, onResca
           </select>
         </label>
         <button type="button" onClick={() => { onRescan(); setNonce((n) => n + 1); }} className="rounded-md border border-border px-2 py-1 text-xs hover:bg-accent" title="Recarrega os dois painéis">↻ Recarregar</button>
-        {sending?.state === "sending" && <span className="ml-auto text-xs text-muted-foreground">Criando task…</span>}
-        {sending?.state === "failed" && <span className="ml-auto text-xs text-tone-bad">Task não criada: {sending.error}</span>}
-        {!sending && <span className="ml-auto hidden text-xs text-muted-foreground sm:block">Toque em Annotate e clique em um elemento</span>}
+        <span className="ml-auto flex items-center gap-3 text-xs">
+          {inflight > 0 && <span className="text-muted-foreground">Criando {inflight > 1 ? `${inflight} tasks` : "task"}…</span>}
+          {failed && <button type="button" onClick={() => setFailed(null)} className="text-tone-bad" title="Fechar">Task não criada: {failed} ✕</button>}
+          {created > 0 && <button type="button" onClick={onOpenTasks} className="text-tone-ok underline-offset-2 hover:underline">{created > 1 ? `${created} tasks criadas` : "Task criada"} · ver em Tasks →</button>}
+          {!inflight && !failed && !created && <span className="hidden text-muted-foreground sm:block">Toque em Annotate e clique em um elemento</span>}
+        </span>
       </div>
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         <div className="flex min-h-[55%] min-w-0 flex-1 flex-col md:min-h-0">

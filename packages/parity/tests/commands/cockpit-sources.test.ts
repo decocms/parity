@@ -40,4 +40,19 @@ describe("cockpitSources", () => {
     writeFileSync(config, JSON.stringify([{ id: "technos", dir: join(tmp.path, "elsewhere") }]));
     expect(cockpitSources(own(), config).map((s) => s.id)).toEqual(["technos-local", "technos"]);
   });
+
+  it("a malformed hub.json is ignored: its own migration still starts, alone, with writes", () => {
+    const config = join(tmp.path, "hub.json");
+    writeFileSync(config, "{ not json");
+    const out = cockpitSources(own(), config);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatchObject({ id: "default", writes: true });
+  });
+
+  it("slugs its own id, so a repo dir with a space or an accent is still reachable at /m/<id>/", () => {
+    const config = join(tmp.path, "hub.json");
+    writeFileSync(config, JSON.stringify([{ id: "store-b", dir: join(tmp.path, "b", ".parity") }]));
+    const mine = { id: "default", dir: join(tmp.path, "Minha Loja Ação", ".parity") };
+    expect(cockpitSources(mine, config).map((s) => s.id)).toEqual(["minha-loja-a-o", "store-b"]);
+  });
 });

@@ -287,15 +287,19 @@ requests.
 | `--llm-tier-default <tier>` | Default model tier (`haiku`/`sonnet`/`opus`) when a feature has no explicit override |
 | `--llm-model-default <model>` | Default concrete model id, overriding the tier |
 
-Tiers resolve to these concrete models on the `anthropic` and `claude-agent-sdk`
-providers (`openrouter` uses its own slugs, overridable via
+Tiers resolve per provider (`openrouter` uses its own slugs, overridable via
 `PARITY_OPENROUTER_MODEL*` env vars):
 
-| tier | model |
-|---|---|
-| `haiku` | `claude-haiku-5-5` |
-| `sonnet` | `claude-sonnet-5` |
-| `opus` | `claude-opus-5` |
+| tier | `anthropic` (pinned) | `claude-agent-sdk` (alias) |
+|---|---|---|
+| `haiku` | `claude-haiku-5-5` | `haiku` |
+| `sonnet` | `claude-sonnet-5` | `sonnet` |
+| `opus` | `claude-opus-5` | `opus` |
+
+The `anthropic` ids are pinned (`bun run models:check` says when one is behind).
+The Agent SDK aliases are resolved by Claude Code to its current generation; the
+usage ledger records the concrete id that served the call as `model`, with the
+alias in `requestedModel`.
 
 | `--llm-premium` | Bump the reasoning-heavy features (`explain`/`visual-diff`) to opus. Defaults are sonnet-first for cost/latency (opus blew the 60s timeout on most runs); opt into opus for hard fixes (#256) |
 | `--refresh-selectors` | Bypass the selector-discovery cache and re-run LLM discovery |
