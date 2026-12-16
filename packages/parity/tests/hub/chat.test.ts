@@ -26,6 +26,7 @@ describe("parseChat", () => {
           type: "assistant",
           timestamp: "t2",
           message: {
+            model: "claude-sonnet-5-5",
             content: [
               { type: "thinking", thinking: "" },
               { type: "text", text: "On it." },
@@ -66,6 +67,7 @@ describe("parseChat", () => {
         "not json",
       ].join("\n"),
     );
+    expect(items.find((i) => i.kind === "assistant")?.model).toBe("claude-sonnet-5-5");
     expect(items.map((i) => [i.kind, i.text])).toEqual([
       ["user", "port the Header"],
       ["meta", "<system-reminder>hook</system-reminder>"],
@@ -89,7 +91,23 @@ describe("sessionChat", () => {
     mkdirSync(join(proj, "s1", "subagents"), { recursive: true });
     writeFileSync(
       join(proj, "s1.jsonl"),
-      line({ type: "assistant", timestamp: "t", message: { content: "orchestrator here" } }),
+      [
+        line({
+          type: "assistant",
+          timestamp: "t",
+          message: { model: "claude-opus-5-5", content: "earlier" },
+        }),
+        line({
+          type: "assistant",
+          timestamp: "t",
+          message: { model: "<synthetic>", content: "interrupted" },
+        }),
+        line({
+          type: "assistant",
+          timestamp: "t",
+          message: { model: "claude-sonnet-5-5", content: "orchestrator here" },
+        }),
+      ].join("\n"),
     );
     writeFileSync(
       join(proj, "s1", "subagents", "agent-x.jsonl"),
@@ -116,8 +134,10 @@ describe("sessionChat", () => {
       ev(new Date().toISOString(), "agent-backgrounded", { id: "a", agentId: "x" }),
     ];
     const orch = sessionChat(events, "orchestrator");
-    expect(orch.items.length).toBe(1);
-    expect(orch.items[0]?.text).toBe("orchestrator here");
+    expect(orch.items.length).toBe(3);
+    expect(orch.items.at(-1)?.text).toBe("orchestrator here");
+    // In order of first use, the current one last; the harness's `<synthetic>` is not a model.
+    expect(orch.models).toEqual(["claude-opus-5-5", "claude-sonnet-5-5"]);
     const porter = sessionChat(events, "a");
     expect(porter.items.length).toBe(1);
     expect(porter.items[0]?.text).toBe("porter here");

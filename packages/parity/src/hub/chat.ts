@@ -33,6 +33,8 @@ export interface ChatItem {
   /** `meta` is harness text in a user turn (hook context, reminders, slash-command echoes). */
   kind: "user" | "assistant" | "tool" | "error" | "meta";
   text: string;
+  /** Assistant items: the model that wrote it, as the transcript records it (`message.model`). */
+  model?: string;
 }
 
 export interface SessionChat {
@@ -42,6 +44,8 @@ export interface SessionChat {
   items: ChatItem[];
   /** Only the tail of a long transcript was read. */
   truncated: boolean;
+  /** Every model that answered in what was read, in order of first use; the last is the current one. */
+  models: string[];
 }
 
 const TAIL_BYTES = 4 * 1024 * 1024;
@@ -162,7 +166,12 @@ export function parseChat(jsonl: string): ChatItem[] {
   const out: ChatItem[] = [];
   for (const line of jsonl.split("\n")) {
     if (!line.trim()) continue;
-    let m: { type?: string; timestamp?: string; isMeta?: boolean; message?: { content?: unknown } };
+    let m: {
+      type?: string;
+      timestamp?: string;
+      isMeta?: boolean;
+      message?: { content?: unknown; model?: string };
+    };
     try {
       m = JSON.parse(line);
     } catch {
@@ -170,6 +179,11 @@ export function parseChat(jsonl: string): ChatItem[] {
     }
     if ((m.type !== "user" && m.type !== "assistant") || !m.message) continue;
     const ts = m.timestamp ?? "";
+    // `<synthetic>` marks harness-made assistant turns (an interrupted or errored call), not a model.
+    const model =
+      m.type === "assistant" && str(m.message.model) !== "<synthetic>"
+        ? str(m.message.model)
+        : undefined;
     const content = m.message.content;
     const blocks: Array<Record<string, unknown>> =
       typeof content === "string"
@@ -182,7 +196,12 @@ export function parseChat(jsonl: string): ChatItem[] {
         const text = b.text as string;
         const kind =
           m.type === "assistant" ? "assistant" : m.isMeta || META.test(text) ? "meta" : "user";
-        out.push({ ts, kind, text: clip(text) });
+        out.push({
+          ts,
+          kind,
+          text: clip(text),
+          ...(kind === "assistant" && model ? { model } : {}),
+        });
       } else if (b.type === "tool_use") {
         out.push({
           ts,
@@ -207,8 +226,20 @@ export function parseChat(jsonl: string): ChatItem[] {
 export function sessionChat(events: MigrationEvent[], key: string): SessionChat {
   const { path, reason } = chatPath(events, key);
   if (!path || !existsSync(path))
-    return { path: null, reason: reason ?? "no-transcript", items: [], truncated: false };
+    return {
+      path: null,
+      reason: reason ?? "no-transcript",
+      items: [],
+      truncated: false,
+      models: [],
+    };
   const { text, truncated } = tail(path);
   const items = parseChat(text);
-  return { path, items: items.slice(-MAX_ITEMS), truncated: truncated || items.length > MAX_ITEMS };
+  const models = [...new Set(items.map((i) => i.model).filter((x): x is string => !!x))];
+  return {
+    path,
+    items: items.slice(-MAX_ITEMS),
+    truncated: truncated || items.length > MAX_ITEMS,
+    models,
+  };
 }

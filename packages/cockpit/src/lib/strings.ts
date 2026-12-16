@@ -42,6 +42,8 @@ export const S = {
       unavailable: "A conversa só aparece no hub pelo navegador.",
     } as Record<string, string>,
     meta: "contexto do harness",
+    model: "Modelo",
+    modelsUsed: (n: number) => `${n} modelos`,
     to: (who: string) => `Para ${who}`,
     toAgentHint: "O orquestrador repassa para o agente no próximo turno.",
     toOrchHint: "O orquestrador lê no próximo turno.",
