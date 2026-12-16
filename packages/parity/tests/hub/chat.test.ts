@@ -13,6 +13,32 @@ const ev = (ts: string, type: string, extra: Record<string, unknown> = {}): Migr
 });
 
 describe("parseChat", () => {
+  it("ids are the line's uuid + block place, unique, and survive the window sliding", () => {
+    const l1 = line({
+      type: "assistant",
+      uuid: "u1",
+      timestamp: "t",
+      message: {
+        content: [
+          { type: "text", text: "a" },
+          { type: "tool_use", name: "Bash", input: { command: "x" } },
+        ],
+      },
+    });
+    const l2 = line({ type: "assistant", uuid: "u2", timestamp: "t", message: { content: "b" } });
+    const both = parseChat([l1, l2].join("\n"));
+    expect(both.map((i) => i.id)).toEqual(["u1:0", "u1:1", "u2:0"]);
+    expect(parseChat(l2)[0]?.id).toBe("u2:0");
+    const noUuid = parseChat(
+      [
+        line({ type: "user", timestamp: "t", message: { content: "x" } }),
+        line({ type: "user", timestamp: "t", message: { content: "y" } }),
+      ].join("\n"),
+    );
+    expect(noUuid).toHaveLength(2);
+    expect(new Set(noUuid.map((i) => i.id)).size).toBe(2);
+  });
+
   it("keeps what was said, summarizes tools, flags harness text and errors, drops the rest", () => {
     const items = parseChat(
       [
@@ -148,6 +174,36 @@ describe("sessionChat", () => {
     const r = sessionChat([start()], "a");
     expect(r.path).toBeNull();
     expect(r.reason).toBe("ambiguous");
+  });
+
+  it("a dispatch that never became an agent does not take a later agent's file", () => {
+    const later = new Date(Date.now() - 30000).toISOString();
+    const events = [
+      start(),
+      ev(new Date(Date.now() - 59000).toISOString(), "agent-stop", { id: "a", signal: "denied" }),
+      ev(later, "agent-start", { agent: "fixer", id: "b", transcript: join(proj, "s1.jsonl") }),
+    ];
+    const denied = sessionChat(events, "a");
+    expect(denied.path).toBeNull();
+    expect(denied.reason).toBe("no-transcript");
+    // The one fresh file (agent-x, born after b's dispatch) is still b's.
+    const running = sessionChat(events, "b");
+    expect(running.items.length).toBe(1);
+    expect(running.items[0]?.text).toBe("porter here");
+  });
+
+  it("a running agent does not take a file born after the next dispatch from the same session", () => {
+    const events = [
+      start(),
+      ev(new Date(Date.now() - 30000).toISOString(), "agent-start", {
+        agent: "fixer",
+        id: "b",
+        transcript: join(proj, "s1.jsonl"),
+      }),
+    ];
+    const r = sessionChat(events, "a");
+    expect(r.path).toBeNull();
+    expect(r.reason).toBe("starting");
   });
 
   it("refuses a transcript outside the Claude projects dir, whatever events.jsonl says", () => {

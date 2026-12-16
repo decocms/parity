@@ -32,6 +32,8 @@ export const S = {
     chatLoading: "Lendo a transcrição…",
     chatEmpty: "A transcrição ainda não tem mensagens.",
     chatTruncated: "Mostrando só o final de uma transcrição longa.",
+    chatFailed: "Não foi possível ler a conversa (o hub não respondeu a esta rota).",
+    chatStale: "A última atualização falhou; mostrando a conversa lida antes.",
     chatReason: {
       "no-dispatch": "O orquestrador ainda não despachou nenhum agente, e é o despacho que diz qual é o arquivo da sessão dele.",
       "no-transcript": "O hook não registrou a transcrição desta sessão.",
