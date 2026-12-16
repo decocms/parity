@@ -67,7 +67,7 @@ function useDesktop() {
   return m;
 }
 
-function RunApp({ multi }: { multi: boolean }) {
+function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
   const desktop = useDesktop();
   const [dark, setDark] = useState(true);
   const [screen, setScreen] = useState<Screen>("overview");
@@ -189,9 +189,7 @@ function RunApp({ multi }: { multi: boolean }) {
       <div className="flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground">
         <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border px-3 sm:px-4">
           <div className="flex items-center gap-2">
-            {multi && (
-              <a href="/?todas" className="mr-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground" title={S.header.allTitle}>{S.header.all}</a>
-            )}
+            {migrations && <MigrationSwitch list={migrations} />}
             <div className="size-5 rounded-md bg-brand" />
             <span className="font-semibold tracking-tight">parity</span>
             <StatusChip tone={RUN_TONE[st ?? "no-events"] ?? "neutral"} dot={<StatusDot status={st ?? "no-events"} active={(hub?.agents.length ?? 0) > 0} size="size-1.5" />}>
@@ -298,6 +296,27 @@ function RunApp({ multi }: { multi: boolean }) {
 }
 
 
+/** Every migration of the hub, one pick away from inside any of them; "all" is the home grid. */
+function MigrationSwitch({ list }: { list: MigrationCard[] }) {
+  const current = /^\/m\/([^/]+)/.exec(location.pathname)?.[1] ?? "";
+  return (
+    <select
+      value={current}
+      onChange={(e) => location.assign(e.target.value ? `/m/${e.target.value}/` : "/?todas")}
+      title={S.header.allTitle}
+      aria-label={S.header.allTitle}
+      className="mr-1 max-w-[40vw] rounded-md border border-border bg-background px-1.5 py-1 text-xs text-foreground"
+    >
+      <option value="">{S.header.all} ({list.length})</option>
+      {list.map((m) => (
+        <option key={m.id} value={m.id} disabled={!m.reachable}>
+          {m.name || m.id} · {S.status[m.runState?.status ?? "no-events"] ?? m.runState?.status}{m.reachable ? "" : " · fora do ar"}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 /**
  * `/` with several migrations is the home grid; `/m/<id>/` (and `/` with a single migration) is
  * that migration's screens. Decided once, from the hub's own list, so the run screens never fetch
@@ -317,7 +336,7 @@ function Routed() {
   }, [root]);
   if (list === "loading" || root) return null;
   if (multi && !scoped) return <HomeScreen initial={list} />;
-  return <RunApp multi={multi && scoped} />;
+  return <RunApp migrations={multi && scoped ? list : null} />;
 }
 
 export function App() {

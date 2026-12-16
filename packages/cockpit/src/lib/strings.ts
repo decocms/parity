@@ -43,7 +43,7 @@ export const S = {
     byFeature: "Por funcionalidade",
     scope: "Só as chamadas de LLM da CLI parity (llm-usage.jsonl). Os tokens dos agentes do Claude Code não passam por aqui.",
   },
-  header: { all: "← todas", allTitle: "Todas as migrações", newRun: "+ Nova migração", theme: "Alternar tema", refresh: "Atualizar tudo agora" },
+  header: { all: "Todas as migrações", allTitle: "Todas as migrações", newRun: "+ Nova migração", theme: "Alternar tema", refresh: "Atualizar tudo agora" },
   lens: { work: "Trabalho", components: "Componentes", pages: "Páginas", aria: "visões do quadro" },
   status: {
     running: "Rodando",
