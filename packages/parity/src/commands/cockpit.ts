@@ -1,6 +1,9 @@
-import { resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { basename, dirname, resolve } from "node:path";
 import chalk from "chalk";
 import { startPrSweep } from "../server/cockpit.ts";
+import { DEFAULT_CONFIG, loadHubConfig } from "../server/hub-config.ts";
+import type { LocalSource, RemoteSource } from "../server/hub-migration.ts";
 import { startHub } from "../server/hub.ts";
 
 /**
@@ -25,19 +28,46 @@ export interface CockpitOptions {
   open?: boolean;
 }
 
+/**
+ * This cockpit's migration, with writes, plus the other migrations `parity hub` lists from
+ * `config` (`~/.config/parity/hub.json`), read-only: writes only ever reach the plan the cockpit
+ * was started on. Alone, its own is THE migration (`default`, served unscoped); among others it
+ * takes its repo's name, or `<name>-local` when an entry already has that id.
+ */
+export function cockpitSources(
+  own: LocalSource,
+  config = DEFAULT_CONFIG,
+): Array<LocalSource | RemoteSource> {
+  const others = existsSync(config)
+    ? loadHubConfig(config).filter((s) => !("dir" in s) || resolve(s.dir) !== own.dir)
+    : [];
+  if (!others.length) return [{ ...own, id: "default", writes: true }];
+  const label = basename(own.dir) === ".parity" ? basename(dirname(own.dir)) : basename(own.dir);
+  const id = others.some((s) => s.id === label) ? `${label}-local` : label;
+  return [{ ...own, id, writes: true }, ...others];
+}
+
 export async function cockpitCommand(opts: CockpitOptions): Promise<number> {
   const planDir = resolve(opts.dir);
   const output = resolve(opts.output);
   const benchDir = resolve(opts.benchDir);
 
   let handle: Awaited<ReturnType<typeof startHub>>;
+  let sources: Array<LocalSource | RemoteSource>;
   try {
+    sources = cockpitSources({
+      id: "default",
+      dir: planDir,
+      output,
+      benchDir,
+      prodUrl: opts.prodUrl,
+      candUrl: opts.candUrl,
+    });
     handle = await startHub({
       host: opts.host ?? "127.0.0.1",
       port: opts.port ? Number.parseInt(opts.port, 10) : undefined,
-      migrations: [
-        { id: "default", dir: planDir, output, benchDir, prodUrl: opts.prodUrl, candUrl: opts.candUrl, writes: true },
-      ],
+      migrations: sources,
+      configPath: DEFAULT_CONFIG,
     });
   } catch (err) {
     console.error(chalk.red(`  ✖ could not start the cockpit: ${(err as Error).message}`));
@@ -52,7 +82,9 @@ export async function cockpitCommand(opts: CockpitOptions): Promise<number> {
   console.log(chalk.dim(`  plan   ${planDir}`));
   console.log(chalk.dim(`  runs   ${output}`));
   console.log(chalk.dim(`  bench  ${benchDir}`));
-  console.log(chalk.dim(`  legacy ${url}legacy`));
+  const extra = sources.length - 1;
+  if (extra) console.log(chalk.dim(`  +${extra} read-only from ${DEFAULT_CONFIG}`));
+  console.log(chalk.dim(`  legacy ${url}${extra ? `m/${sources[0]?.id}/` : ""}legacy`));
   console.log(chalk.dim("  Ctrl+C to stop.\n"));
 
   if (opts.open !== false) {

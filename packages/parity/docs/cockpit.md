@@ -23,6 +23,10 @@ The app never infers which one it is talking to: it renders a write control only
 `/api/context` says `writes: true`. Inside an MCP host (`ui://parity/hub`) the context comes from
 `HUB_CONTEXT`, which never says it, so the MCP App stays read-only too.
 
+When `~/.config/parity/hub.json` exists (the file `parity hub` reads), its migrations are listed
+beside this one, **read-only**: writes only ever reach the plan the cockpit was started on, and
+that one is then served under `/m/<repo-name>/` instead of unscoped.
+
 `--prod` defaults to `migration.json` `source.prodUrl`. `--bench-dir` (default
 `./parity-output/bench`) is where the card detail reads `bench-*.json`.
 
@@ -43,8 +47,8 @@ React app's sidebar:
 
 The pre-React page is kept, unchanged, at **`/legacy`** (sidebar › *Legado* › *Cockpit antigo*).
 It still has the things the app does not draw: the Shell and No-page strips, the convergence
-numbers above the lanes, and the per-check table of the latest run. It calls unscoped `/api/*`,
-which is right only because the cockpit serves one migration; that is why the hub does not serve it.
+numbers above the lanes, and the per-check table of the latest run. It calls `/api/*` under its own
+scope (`/m/<id>/legacy` → `/m/<id>/api/*`); the hub does not serve it.
 
 ## Decisão — the one write the app draws
 

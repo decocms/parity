@@ -165,8 +165,11 @@ const el = (t, props = {}, kids = []) => {
 // their content, not ours.
 const txt = (v) => document.createTextNode(String(v ?? ""));
 
+// Served at \`/legacy\` or \`/m/<id>/legacy\` (a cockpit listing several migrations):
+// the API lives under the same scope.
+const SCOPE = location.pathname.replace(/\/legacy\/?$/, "");
 const api = async (path) => {
-  const r = await fetch(path);
+  const r = await fetch(SCOPE + path);
   const body = await r.json().catch(() => ({ error: "unreadable response" }));
   return { ok: r.ok, body };
 };
