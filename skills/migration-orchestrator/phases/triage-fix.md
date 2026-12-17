@@ -392,6 +392,13 @@ round, each admitted as above; get their numbers by matching the titles `parity 
    silent limit once (19 worktrees of ~540 MB left 4.7 GB free), and a merged PR's
    worktree is dead weight. Never add `--force`: git refuses a worktree with uncommitted
    changes, so keep it, name it in the round summary and leave it to the user.
+   This applies to EVERY merge you run, not only a fixer's: a porter's PR (`port/…`), a
+   drift or hunt card and a merge a `runner` did for you all leave a worktree behind. A live
+   run kept 15 worktrees (~1 GB of `node_modules` each, a `next start` in most) because this
+   step only ran on the fixer path. After each merge or close, find the worktree by branch
+   (`git -C <target.dir> worktree list`) and remove it. Detached `rN-main` previews of a
+   finished round go the same way once the next round's preview is up. As a net,
+   `parity capacity --reap` stops the servers of any worktree whose PR merged and of `rN-main` previews once a newer round's is serving.
 6. **Close the card on evidence**, via `runner`:
    `parity studio move <card> done --comment "<pr url> — route: <kind>, review: <…>, qa: <…>, security: <…>" --yes`.
    The gate results go on the card because the client reads the board, not the PR.

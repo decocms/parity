@@ -405,3 +405,136 @@ describe("reap: servers whose worktree was removed", () => {
     });
   });
 });
+
+import { mergedListeners } from "../../src/commands/capacity-strays.ts";
+describe("reap: servers of a worktree whose PR already merged", () => {
+  const root = "/t/.parity/worktrees";
+  const branches: Record<string, string | null> = {
+    [`${root}/r8-shelf`]: "fix/r8-shelf-pix", // PR merged
+    [`${root}/r7-cep`]: "fix/r7-header-cep", // PR open
+    [`${root}/r9-main`]: "HEAD", // detached round preview
+    [`${root}/r10-wip`]: "fix/r10-wip", // no PR yet
+    [`${root}/reused`]: "fix/reused", // merged once, new PR open on the same name
+    [`${root}/closed`]: "fix/closed", // closed, never merged
+    [`${root}/dflt`]: "main",
+  };
+  const prs = [
+    { headRefName: "fix/r8-shelf-pix", state: "MERGED" },
+    { headRefName: "fix/r7-header-cep", state: "OPEN" },
+    { headRefName: "fix/reused", state: "MERGED" },
+    { headRefName: "fix/reused", state: "OPEN" },
+    { headRefName: "fix/closed", state: "CLOSED" },
+    { headRefName: "main", state: "MERGED" },
+  ];
+  const l = (name: string, pid: number, sub = "") => ({
+    pid,
+    port: 3000 + pid,
+    cwd: `${root}/${name}${sub}`,
+  });
+  const pick = (ls: { pid: number; port: number; cwd: string | null }[], p = prs, b = branches) =>
+    mergedListeners(ls, root, (wt) => b[wt] ?? null, p).map((x) => x.pid);
+
+  it("reaps only the merged one — not the open PR, the main preview, a card in progress, a reused name or a closed PR", () => {
+    const all = [
+      l("r8-shelf", 1),
+      l("r7-cep", 2),
+      l("r9-main", 3),
+      l("r10-wip", 4),
+      l("reused", 5),
+      l("closed", 6),
+      l("dflt", 7),
+    ];
+    expect(pick(all)).toEqual([1]);
+  });
+  it("matches a server started from a subdirectory of the merged worktree", () => {
+    expect(pick([l("r8-shelf", 1, "/packages/web")])).toEqual([1]);
+  });
+  it("never touches the main checkout or listeners outside the worktrees root", () => {
+    expect(
+      pick([
+        { pid: 9, port: 3300, cwd: "/t" },
+        { pid: 10, port: 1, cwd: null },
+        { pid: 11, port: 2, cwd: "/elsewhere/r8-shelf" },
+      ]),
+    ).toEqual([]);
+  });
+  it("an empty PR list or an unreadable branch reaps nothing (unknown is never merged)", () => {
+    expect(pick([l("r8-shelf", 1)], [])).toEqual([]);
+    expect(pick([l("r8-shelf", 1)], prs, {})).toEqual([]);
+  });
+  it("reapOrphans wires it up: kills the merged worktree's server once, keeps the rest; gh failing reaps nothing", () => {
+    const killed: number[] = [];
+    const lsofListen =
+      "p1\ncnext-server\nn*:3001\np2\ncnext-server\nn*:3002\np3\ncnext-server\nn*:3003\n";
+    const lsofCwd = `p1\nn${root}/r8-shelf\np2\nn${root}/r7-cep\np3\nn${root}/r9-main\n`;
+    const mk = (gh: string | null) => (c: string, a: string[]) =>
+      c === "lsof"
+        ? a.includes("cwd")
+          ? lsofCwd
+          : lsofListen
+        : c === "gh"
+          ? gh
+          : c === "git"
+            ? `${branches[a[1] ?? ""] ?? ""}\n`
+            : null;
+    const exists = () => true;
+    const r = reapOrphans(mk(JSON.stringify(prs)), {
+      dir: "/t",
+      kill: (p) => killed.push(p),
+      exists,
+    });
+    expect(killed).toEqual([1]);
+    expect(r.reaped.map((x) => x.port)).toEqual([3001]);
+    killed.length = 0;
+    expect(
+      reapOrphans(mk(null), { dir: "/t", kill: (p) => killed.push(p), exists }).reaped,
+    ).toEqual([]);
+    expect(
+      reapOrphans(mk("not json"), { dir: "/t", kill: (p) => killed.push(p), exists }).reaped,
+    ).toEqual([]);
+    expect(killed).toEqual([]);
+  });
+});
+
+import { staleRoundPreviews } from "../../src/commands/capacity-strays.ts";
+describe("reap: previews of finished rounds (rN-main)", () => {
+  const root = "/t/.parity/worktrees";
+  const l = (name: string, pid: number) => ({ pid, port: 3000 + pid, cwd: `${root}/${name}` });
+  const detached = (wt: string) => (wt.endsWith("-main") || wt.endsWith("/v8") ? "HEAD" : "fix/x");
+  const stale = (ls: ReturnType<typeof l>[], b: (wt: string) => string | null = detached) =>
+    staleRoundPreviews(ls, root, b).map((x) => x.pid);
+
+  it("stops older round previews only while a newer one is serving; the newest is never touched", () => {
+    expect(stale([l("r4-main", 1), l("r9-main", 2), l("r11-main", 3)])).toEqual([1, 2]); // 11 > 9 > 4, numeric not lexical
+  });
+  it("a lone preview is kept", () => {
+    expect(stale([l("r9-main", 1)])).toEqual([]);
+  });
+  it("keeps the old preview when the newer round's worktree is not listening yet", () => {
+    // r11-main exists on disk but has no listener: it is absent from the listener list.
+    expect(stale([l("r9-main", 1), l("r4-main", 2)])).toEqual([2]); // only r4 is older than the newest SERVING one (r9)
+    expect(stale([l("r9-main", 1)])).toEqual([]);
+  });
+  it("ignores detached worktrees that are not round previews, and round-named worktrees on a branch", () => {
+    const b = (wt: string) => (wt.endsWith("r3-main") ? "fix/r3-main" : "HEAD");
+    expect(stale([l("v8", 1), l("r9-main", 2), l("scaffold", 3)], b)).toEqual([]);
+    // r3-main carries a branch (a card in progress named like a round): not a preview.
+    expect(stale([l("r3-main", 1), l("r9-main", 2)], b)).toEqual([]);
+  });
+  it("an unreadable branch never kills", () => {
+    expect(stale([l("r4-main", 1), l("r9-main", 2)], () => null)).toEqual([]);
+  });
+  it("reapOrphans wires it up end to end", () => {
+    const killed: number[] = [];
+    const run = (c: string, a: string[]) => {
+      if (c === "lsof")
+        return a.includes("cwd")
+          ? `p1\nn${root}/r4-main\np2\nn${root}/r9-main\n`
+          : "p1\ncnext-server\nn*:3001\np2\ncnext-server\nn*:3002\n";
+      return c === "git" ? "HEAD\n" : null; // gh unavailable: the merged path must not matter
+    };
+    const r = reapOrphans(run, { dir: "/t", kill: (p) => killed.push(p), exists: () => true });
+    expect(killed).toEqual([1]);
+    expect(r.reaped.map((x) => x.port)).toEqual([3001]);
+  });
+});

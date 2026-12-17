@@ -14,6 +14,7 @@ import { benchmarkCommand } from "./commands/benchmark.ts";
 import { budgetCommand } from "./commands/budget.ts";
 import { cacheGapCommand } from "./commands/cache-gap.ts";
 import { cacheCommand } from "./commands/cache.ts";
+import { browserServeCommand } from "./commands/browser.ts";
 import { capacityCommand } from "./commands/capacity.ts";
 import { checkCommand } from "./commands/check.ts";
 import { cockpitCommand } from "./commands/cockpit.ts";
@@ -2839,6 +2840,19 @@ program
   });
 
 program
+  .command("browser")
+  .description(
+    "Share one headless Chromium between parity commands. `parity browser serve` starts it and prints `export PARITY_BROWSER_WS=ws://…`; any command run with that variable connects (own isolated context) instead of launching a browser, and falls back to launching its own when the endpoint is unreachable. Commands that need launch-only options (--headed, slow-mo, classic scrollbars) always launch their own.",
+  )
+  .addCommand(
+    new Command("serve")
+      .description("Start the shared browser and block until SIGINT/SIGTERM")
+      .action(async () => {
+        process.exit(await browserServeCommand());
+      }),
+  );
+
+program
   .command("capacity")
   .description(
     "May one more heavy agent (dev server + headless Chromium + a gate run) start on this machine now, and how many more? Measures cores, 1-minute load, available memory, swap and free disk, then slots = min(--max, memory, cpu, swap, disk) floored at 0; swap caps only while available memory could not fit --max agents (used swap is sticky). The load already includes running agents, so --running is echoed, never subtracted: re-run before each start. Read-only. Exits 0 admit, 1 no headroom, 2 could not measure enough to decide (an unreadable input caps at 1, never counts as headroom).",
@@ -2856,7 +2870,7 @@ program
   )
   .option(
     "--reap",
-    "Instead of measuring: SIGTERM every server listening from a worktree under <dir>/.parity/worktrees that no longer exists (left up by an agent, its worktree removed after the merge). The one non-read-only mode; the agent-stop hook runs it",
+    "Instead of measuring: SIGTERM every server listening from a worktree under <dir>/.parity/worktrees that (a) no longer exists (left up by an agent, its worktree removed after the merge) or (b) still exists but whose branch's PR has merged with none open (one `gh pr list`; an unreadable list, a detached or default-branch worktree and a closed-unmerged PR are never reaped) or (c) is a detached `rN-main` round preview while a newer round's `rM-main` is itself serving (the newest is never touched). The one non-read-only mode; the agent-stop hook runs it",
     false,
   )
   .option("--max <n>", "Ceiling on parallel agents (default 5)")

@@ -20,6 +20,34 @@ Via `runner`, before `build-green`, read `<target.dir>/wrangler.jsonc` (top-leve
 and `vars.DECO_SITE_NAME`) and the `--site` flag in the `generate` script. All three must
 equal the site slug (`target.site`, else the live host's slug). A mismatch: fix the three
 values (builder) and say so; do not ship the folder name.
+
+**Post-`deco-migrate` checklist.** The scaffold has known gaps (tracked upstream in
+`decocms/blocks`). Via `runner`,
+before `build-green`, check each and fix with `builder`. Every fix is **idempotent** (a
+second run changes nothing) and is **recorded**, never silent: one
+`parity event decision --data '{"surface":"scaffold","decision":"<id>","why":"<what changed>"}'`
+per fix, and a line in the next status message.
+
+1. **`public/_headers`.** Workers static assets serve hashed `/assets/*` before the
+   worker runs, so the worker's immutable-cache logic never applies to them. If the
+   file is missing, create it with `/assets/*` → `Cache-Control: public, max-age=31536000, immutable`.
+   If it exists, leave it; only append the `/assets/*` rule when no rule covers that path.
+   Decision id: `headers-immutable`.
+2. **Theme block.** The migrator skips block types it does not resolve, so a theme saved
+   under the block name `Deco` (`.deco/blocks/Deco.json`) renders with the browser's
+   default font. Rename it to `Theme` **only if `.deco/blocks/Theme.json` does not
+   exist**; if it does, never overwrite it, park the conflict (`[ask:judgement]`, keep
+   the existing `Theme.json`, log why). Likewise flatten the font loader value
+   (`website/loaders/fonts/googleFonts.ts` → `{ "family": …, "styleSheet": … }`) only
+   when it is not already in that shape. Re-run `bun run generate` after. Decision
+   ids: `theme-block-renamed`, `font-flattened`, or `theme-block-conflict`.
+3. **CI cost.** The scaffolded `perf`, `playwright` and `react-doctor` workflows run on
+   every PR. They stay inert while Actions is disabled (`workflows` phase); when Actions
+   is re-enabled at go-live, make them opt-in (label) or `main`-only in the same step
+   (`phases/parity.md`, "Go-live"). Decision id: `ci-opt-in`.
+4. **Dev server and renamed blocks.** `@decocms/start` dev does not pick up a block
+   renamed under `.deco/blocks`; restart the dev server after step 2 before measuring.
+
 After: advance to `build-green`.
 
 ### porting (vtex-io / wake / live-only)

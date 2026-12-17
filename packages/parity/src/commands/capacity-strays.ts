@@ -138,9 +138,76 @@ export function orphanListeners(
   });
 }
 
+/** The linked worktree a listener's cwd sits in (`<root>/<name>`), or null when it is not under `root`. */
+function worktreeOf(cwd: string | null, root: string): string | null {
+  if (!cwd || cwd === root || !inside(cwd, root)) return null;
+  return join(root, cwd.slice(root.length + 1).split("/")[0] ?? "");
+}
+
+export interface PrHead {
+  headRefName: string;
+  state: string;
+}
+
+/**
+ * Pure. Listeners serving a worktree whose branch's PR has MERGED and has no PR still open: the
+ * fix is in the target, so the dev server only holds memory (a live run kept eight `next start`
+ * up, several for PRs merged hours earlier, because the worktree-removal step is skipped when the
+ * merge goes through a runner or a porter's PR).
+ *
+ * False positives are what this guards against, so the rule is narrow: the branch must be a named
+ * one (a detached `rN-main` preview has none, and is never matched), never the default branch (the
+ * main checkout's own server), and every PR ever opened from that name must be settled — a branch
+ * name reused for a new open PR keeps its server. `closed` without a merge is NOT enough: the
+ * owner may reopen it. An unreadable branch or PR list is "unknown", never "merged".
+ */
+export function mergedListeners(
+  listeners: Listener[],
+  worktreesRoot: string,
+  branchOf: (worktree: string) => string | null,
+  prs: PrHead[],
+): Listener[] {
+  const byBranch = new Map<string, PrHead[]>();
+  for (const p of prs) byBranch.set(p.headRefName, [...(byBranch.get(p.headRefName) ?? []), p]);
+  return listeners.filter((l) => {
+    const wt = worktreeOf(l.cwd?.replace(/ \(deleted\)$/, "") ?? null, worktreesRoot);
+    if (!wt) return false;
+    const branch = branchOf(wt);
+    if (!branch || branch === "HEAD" || branch === "main" || branch === "master") return false;
+    const heads = byBranch.get(branch) ?? [];
+    const st = heads.map((h) => h.state.toUpperCase());
+    return st.includes("MERGED") && !st.includes("OPEN");
+  });
+}
+
+const ROUND_MAIN = /^r(\d+)-main$/;
+
+/**
+ * Pure. The detached per-round preview of `main` (`rN-main`) keeps serving after its round ends,
+ * and nothing removes it: a live run held four old ones, each a `next start`. A preview is stale
+ * only when a NEWER round's (`rM-main`, M > N) is itself listening, so the one the next
+ * measurement needs is always up. The newest is never touched; a newer worktree that exists but
+ * does not serve yet, a lone preview and any detached worktree not named `rN-main` are kept. A
+ * branch that cannot be read, or one that is not detached, is not a preview: unknown never kills.
+ */
+export function staleRoundPreviews(
+  listeners: Listener[],
+  worktreesRoot: string,
+  branchOf: (worktree: string) => string | null,
+): Listener[] {
+  const round = (l: Listener) => {
+    const wt = worktreeOf(l.cwd?.replace(/ \(deleted\)$/, "") ?? null, worktreesRoot);
+    const m = wt ? ROUND_MAIN.exec(wt.slice(worktreesRoot.length + 1)) : null;
+    return wt && m && branchOf(wt) === "HEAD" ? Number(m[1]) : null;
+  };
+  const rounds = listeners.map((l) => ({ l, n: round(l) }));
+  const newest = Math.max(-1, ...rounds.map((r) => r.n ?? -1));
+  return rounds.filter((r) => r.n !== null && r.n < newest).map((r) => r.l);
+}
+
 /** `parity capacity --reap`: SIGTERM every orphan listener of `<dir>/.parity/worktrees`. */
 export function reapOrphans(
-  run: (cmd: string, args: string[]) => string | null,
+  run: (cmd: string, args: string[], cwd?: string) => string | null,
   o: { dir: string; kill?: (pid: number) => void; exists?: (p: string) => boolean },
 ): { status: "ok" | "unknown"; reason?: string; reaped: Listener[] } {
   const listen = run("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn"]);
@@ -154,11 +221,50 @@ export function reapOrphans(
     join(o.dir, ".parity", "worktrees"),
     o.exists,
   );
+  // Servers of a worktree that still exists but whose PR merged. One `gh` call (settled PRs are
+  // permanent facts), and only when some listener could qualify; any failure reaps nothing extra.
+  const root = join(o.dir, ".parity", "worktrees");
+  const all = parseListeners(listen, cwdOut);
+  const orphanPids = new Set(orphans.map((l) => l.pid));
+  const live = all.filter((l) => !orphanPids.has(l.pid) && worktreeOf(l.cwd, root));
+  const branches = new Map<string, string | null>();
+  const branchOf = (wt: string) => {
+    if (!branches.has(wt)) {
+      const b = run("git", ["-C", wt, "rev-parse", "--abbrev-ref", "HEAD"])?.trim();
+      branches.set(wt, b || null);
+    }
+    return branches.get(wt) ?? null;
+  };
+  let merged: Listener[] = [];
+  if (live.length) {
+    const raw = run(
+      "gh",
+      ["pr", "list", "--state", "all", "--limit", "200", "--json", "headRefName,state"],
+      o.dir,
+    );
+    let prs: PrHead[] | null = null;
+    try {
+      const j = raw ? JSON.parse(raw) : null;
+      if (Array.isArray(j)) prs = j;
+    } catch {
+      /* unreadable: no merged reaping */
+    }
+    if (prs?.length) {
+      merged = mergedListeners(live, root, branchOf, prs);
+    }
+  }
+  const done = new Set([...orphanPids, ...merged.map((l) => l.pid)]);
+  const stale = staleRoundPreviews(
+    live.filter((l) => !done.has(l.pid)),
+    root,
+    branchOf,
+  );
+  const toKill = [...orphans, ...merged, ...stale];
   const reaped: Listener[] = [];
-  for (const pid of new Set(orphans.map((l) => l.pid))) {
+  for (const pid of new Set(toKill.map((l) => l.pid))) {
     try {
       kill(pid);
-      reaped.push(...orphans.filter((l) => l.pid === pid));
+      reaped.push(...toKill.filter((l) => l.pid === pid));
     } catch {
       /* exited meanwhile, or not ours to signal */
     }

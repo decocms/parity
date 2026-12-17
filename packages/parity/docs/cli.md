@@ -1345,6 +1345,28 @@ A tier is never changed on judgement alone (#102). The procedure, also written n
 5. Keep only if outcomes hold on every input, and change the default in a PR that carries both
    tables and the outcome comparison.
 
+## `parity browser serve` — one Chromium for every command
+
+Every `parity` command that renders a page launches its own headless Chromium (~30 of them, one
+launch per invocation). With several agents running, that is a browser root, a cold start and idle
+helper processes per command — on a CPU- and swap-bound box it is part of why only ~2 agents fit.
+
+```
+parity browser serve        # prints: export PARITY_BROWSER_WS=ws://localhost:<port>/<token>
+export PARITY_BROWSER_WS=…  # in the shell/agents that should share it
+```
+
+With the variable set, `launchBrowser` connects instead of launching. Each command still gets its
+own isolated context (cookies, storage and cache are not shared) and closing its `Browser`
+disconnects only that client. Safety valves: an unreachable endpoint logs one warning and the
+command launches its own browser; `--headed`, slow-mo and classic scrollbars (`parity overlay`)
+cannot be honoured by a running server and always launch their own. The endpoint binds to
+loopback with an unguessable path; whoever starts the server stops it (SIGINT/SIGTERM).
+
+Measured locally (macOS, 4 concurrent commands each opening one page): private browsers — 4 browser
+roots, 16 Chromium processes, ~1.0 GB RSS, ~0.3–0.6 s to first page; shared — 1 root, 7 processes,
+~0.5 GB, ~0.1 s. Active renderers still cost per page; the saving is roots and idle helpers.
+
 ## `parity capacity` — may one more agent start?
 
 The orchestrator used to dispatch "up to 5" agents whatever the machine was doing.
@@ -1392,6 +1414,20 @@ Nothing can be using such a server, so no owner check is needed. The agent-stop 
 every agent and logs `stale-process {pid, port, cwd, command?, reaped: true}` per server stopped.
 Exit 0, or 2 when `lsof` could not be read. A live run had eleven of these, never logged, before it
 existed.
+
+It also stops the servers of a worktree that still exists when its branch's PR has **merged** and
+none is open (one `gh pr list --state all`): the fix is in the target, so the server only holds
+memory. Deliberately narrow, because a wrongly killed preview costs a measurement: a detached
+worktree (the `rN-main` previews), the default branch (the main checkout's server), a branch with
+no PR yet, a branch name reused for a new open PR and a PR that was only *closed* are never
+reaped, and a `gh` failure or unreadable branch reaps nothing — unknown is never "merged".
+
+Third rule: a detached `rN-main` round preview is stopped once a **newer** round's `rM-main`
+(M > N, compared as numbers) has its own listener. Only a serving newer preview counts — a newer
+worktree that exists but is not listening yet keeps the old one up — so the preview the next
+measurement needs is never the one reaped. The newest preview, a lone preview, detached worktrees
+not named `rN-main` and a `rN-main` that carries a branch are kept; an unreadable branch kills
+nothing.
 
 `--running` is **echoed back and never subtracted**: the 1-minute load and the available
 memory already include the agents that are running, so subtracting them would count them
