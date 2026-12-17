@@ -23,6 +23,8 @@ export interface HubCommandOptions {
   trustAccess?: boolean;
   accessTeam?: string;
   accessAud?: string;
+  notifyUrl?: string;
+  publicUrl?: string;
 }
 
 export async function hubCommand(opts: HubCommandOptions): Promise<number> {
@@ -61,6 +63,8 @@ export async function hubCommand(opts: HubCommandOptions): Promise<number> {
       adminToken: opts.adminToken ?? process.env.PARITY_HUB_ADMIN_TOKEN,
       launchRoot: opts.launchRoot,
       configPath: opts.config ?? DEFAULT_CONFIG,
+      notifyUrl: opts.notifyUrl ?? process.env.PARITY_HUB_NOTIFY_URL,
+      publicUrl: opts.publicUrl ?? process.env.PARITY_HUB_PUBLIC_URL,
     });
   } catch (err) {
     console.error(chalk.red(`  ✖ could not start the hub: ${(err as Error).message}`));

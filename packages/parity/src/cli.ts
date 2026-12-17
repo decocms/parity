@@ -2687,9 +2687,13 @@ program
   .option("--launch-root <dir>", "Where launched migrations are created (default ~/migrations)")
   .option("--prod <url>", "Production URL for the side-by-side panes (default: migration.json source.prodUrl)")
   .option("--cand <url>", "Candidate URL for the side-by-side panes. The panes proxy only the prod and candidate hosts.")
+  .option("--notify-url <url>", "Incoming webhook (Slack, Google Chat, Discord…) told about each new parked question and each run that stops, so the owner hears without opening the hub (or PARITY_HUB_NOTIFY_URL)")
+  .option("--public-url <url>", "The hub's public address, linked from each notification (or PARITY_HUB_PUBLIC_URL)")
   .action(async (opts) => {
     process.exit(
       await hubCommand({
+        notifyUrl: opts.notifyUrl,
+        publicUrl: opts.publicUrl,
         dir: opts.dir,
         config: opts.config,
         output: opts.output,

@@ -201,6 +201,19 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
     sessions: sessions?.running ?? 0,
     overview: questions.filter((q) => q.status === "open").length,
   };
+  // The owner has to KNOW the run needs them: a badge on one nav item went unnoticed for rounds.
+  // A bar on every screen, the count in the tab title, and a browser notification on a new one.
+  const openQ = badges.overview ?? 0;
+  const prevOpen = useRef<number | null>(null);
+  const [notif, setNotif] = useState(() => (typeof Notification === "undefined" ? "unsupported" : Notification.permission));
+  useEffect(() => {
+    document.title = openQ ? `(${openQ}) parity` : "parity";
+    const before = prevOpen.current;
+    prevOpen.current = openQ;
+    if (before !== null && openQ > before && notif === "granted") {
+      new Notification(S.attention.notifyTitle, { body: S.attention.bar(openQ), tag: "parity-questions" });
+    }
+  }, [openQ, notif]);
   const openPage = (p: string) => {
     setPage(p);
     setScreen("side");
@@ -248,6 +261,18 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
             </Button>
           </div>
         </header>
+        {openQ > 0 && (
+          <div role="alert" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-tone-warn/40 bg-tone-warn/15 px-3 py-2 text-sm sm:px-4">
+            <span className="font-medium">{S.attention.bar(openQ)}</span>
+            <span className="text-muted-foreground">{S.attention.why}</span>
+            <span className="ml-auto flex items-center gap-2">
+              {notif === "default" && (
+                <Button variant="ghost" size="sm" onClick={() => void Notification.requestPermission().then(setNotif)}>{S.attention.enable}</Button>
+              )}
+              <Button size="sm" onClick={() => setScreen("overview")}>{S.attention.answer}</Button>
+            </span>
+          </div>
+        )}
 
         <div className="flex min-h-0 flex-1">
         {/* md+: the screens as a sidebar in two groups, each with its live count. */}

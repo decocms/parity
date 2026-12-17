@@ -30,6 +30,8 @@ import {
 } from "./hub-migration.ts";
 import { capacityView } from "../hub/milestones.ts";
 import { type ChatMigration, generalChat } from "../hub/general-chat.ts";
+import { startNotifier } from "../hub/notify.ts";
+import { readQuestions } from "../questions.ts";
 import { intakeApi } from "./intake-routes.ts";
 import { HUB_COOKIE, readBody, send, sendJson } from "./hub-util.ts";
 import type { ServerHandle } from "./proxy-server.ts";
@@ -99,6 +101,12 @@ export interface HubOptions {
   directories?: SiteDirectory[];
   /** Where the general chat keeps its session (default ~/.config/parity/chat). */
   chatDir?: string;
+  /** Incoming-webhook URL told about each new open question and each stop (src/hub/notify.ts). */
+  notifyUrl?: string;
+  /** The hub's public address, for the link in a notification (e.g. https://hub.example.com). */
+  publicUrl?: string;
+  /** Where sent notifications are remembered (default ~/.config/parity/notified.json). */
+  notifyFile?: string;
   /** Directory holding the built cockpit app (default: next to the bundle; "" = none, serve /lite at /). */
   uiDir?: string;
 }
@@ -717,12 +725,39 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     server.listen(opts.port ?? 4400, host, () => ready());
   });
   const addr = server.address() as AddressInfo;
+  // ponytail: polls the migrations the hub started with; a launched one is watched after a restart.
+  const stopNotify = opts.notifyUrl
+    ? startNotifier({
+        url: opts.notifyUrl,
+        file: opts.notifyFile ?? join(homedir(), ".config", "parity", "notified.json"),
+        link: (id) =>
+          opts.publicUrl ? `${opts.publicUrl.replace(/\/$/, "")}${list.length === 1 ? "/" : `/m/${id}/`}` : null,
+        poll: async () =>
+          Promise.all(
+            sources
+              .filter((s): s is LocalSource => !isRemote(s))
+              .map(async (s) => {
+                const m = byId.get(s.id);
+                const sum = m ? await m.summary().catch(() => null) : null;
+                return {
+                  id: s.id,
+                  name: m?.name ?? s.id,
+                  questions: readQuestions(s.dir)
+                    .filter((q) => q.status === "open")
+                    .map((q) => ({ id: q.id, question: q.question, kind: q.kind, blocks: q.blocks })),
+                  runState: (sum?.runState ?? null) as { status?: string; reason?: string } | null,
+                };
+              }),
+          ),
+      })
+    : () => {};
   return {
     port: addr.port,
     url: `http://${host.includes(":") ? `[${host}]` : host}:${addr.port}`,
     token,
     close: () =>
       new Promise<void>((done) => {
+        stopNotify();
         server.closeAllConnections();
         server.close(() => done());
       }),

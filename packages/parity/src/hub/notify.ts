@@ -1,0 +1,119 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
+
+/**
+ * Tells the owner, outside the hub, that a run needs them. A parked question blocks the work it
+ * names until someone answers it, and the owner only learned of one by opening the hub: a live run
+ * carried open questions for rounds with nobody aware. The hub polls its local migrations and
+ * posts each NEW open question, and each transition into `stopped`, to one webhook.
+ *
+ * The body carries `text` (Slack, Google Chat, Mattermost) and `content` (Discord), so a plain
+ * incoming-webhook URL works on any of them. What was sent is remembered in a file, so a hub
+ * restart does not resend every open question.
+ */
+
+export interface Watched {
+  id: string;
+  name: string;
+  /** Open questions only. */
+  questions: Array<{ id: string; question?: string; kind?: string; blocks?: string }>;
+  runState: { status?: string; reason?: string } | null;
+}
+
+export interface Sent {
+  /** `<migration>:<question id>` already announced. */
+  questions: string[];
+  /** Last run status seen per migration, to announce a transition once. */
+  status: Record<string, string>;
+}
+
+/** Pure: what to announce now, and what to remember. The first poll of a migration only records its run status. */
+export function alertsFor(
+  now: Watched[],
+  sent: Sent,
+  link: (id: string) => string | null,
+): { messages: string[]; next: Sent } {
+  const messages: string[] = [];
+  const known = new Set(sent.questions);
+  const next: Sent = { questions: [...sent.questions], status: { ...sent.status } };
+  for (const m of now) {
+    const url = link(m.id);
+    const fresh = m.questions.filter((q) => !known.has(`${m.id}:${q.id}`));
+    if (fresh.length) {
+      const lines = fresh.map((q) => {
+        const text = (q.question ?? q.id).replace(/\s+/g, " ").slice(0, 280);
+        return `• ${q.kind === "hard-stop" ? "[bloqueia] " : ""}${text}${q.blocks ? ` (trava: ${q.blocks.slice(0, 120)})` : ""}`;
+      });
+      messages.push(
+        `parity · ${m.name}: ${fresh.length === 1 ? "1 pergunta precisa" : `${fresh.length} perguntas precisam`} de você\n${lines.join("\n")}${url ? `\nResponder: ${url}` : ""}`,
+      );
+      next.questions.push(...fresh.map((q) => `${m.id}:${q.id}`));
+    }
+    const status = m.runState?.status;
+    if (!status) continue;
+    const before = sent.status[m.id];
+    if (status === "stopped" && before !== undefined && before !== "stopped") {
+      messages.push(
+        `parity · ${m.name}: a migração parou${m.runState?.reason ? ` (${m.runState.reason})` : ""}${url ? `\n${url}` : ""}`,
+      );
+    }
+    next.status[m.id] = status;
+  }
+  // Answered questions drop out, so the remembered list stays the size of what is open.
+  const open = new Set(now.flatMap((m) => m.questions.map((q) => `${m.id}:${q.id}`)));
+  next.questions = next.questions.filter((k) => open.has(k));
+  return { messages, next };
+}
+
+export function readSent(file: string): Sent {
+  try {
+    const s = JSON.parse(readFileSync(file, "utf8"));
+    return { questions: Array.isArray(s.questions) ? s.questions : [], status: s.status ?? {} };
+  } catch {
+    return { questions: [], status: {} };
+  }
+}
+
+/** Polls every `everyMs`; a failed post is retried next poll (nothing is marked sent until it lands). */
+export function startNotifier(o: {
+  url: string;
+  file: string;
+  poll: () => Promise<Watched[]>;
+  link: (id: string) => string | null;
+  everyMs?: number;
+  post?: (url: string, body: string) => Promise<boolean>;
+}): () => void {
+  const post =
+    o.post ??
+    (async (url: string, body: string) => {
+      const r = await fetch(url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+        signal: AbortSignal.timeout(10_000),
+      });
+      return r.ok;
+    });
+  let busy = false;
+  const tick = async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      const sent = readSent(o.file);
+      const { messages, next } = alertsFor(await o.poll(), sent, o.link);
+      for (const text of messages) {
+        if (!(await post(o.url, JSON.stringify({ text, content: text.slice(0, 2000) })))) return;
+      }
+      if (!existsSync(dirname(o.file))) mkdirSync(dirname(o.file), { recursive: true });
+      writeFileSync(o.file, JSON.stringify(next));
+    } catch (e) {
+      console.error(`notify: ${(e as Error).message}`);
+    } finally {
+      busy = false;
+    }
+  };
+  void tick();
+  const t = setInterval(() => void tick(), o.everyMs ?? 60_000);
+  t.unref?.();
+  return () => clearInterval(t);
+}

@@ -308,6 +308,13 @@ export const S = {
   },
   archived: "arquivada",
   loading: "Carregando…",
+  attention: {
+    bar: (n: number) => (n === 1 ? "1 pergunta esperando você" : `${n} perguntas esperando você`),
+    why: "o trabalho que elas travam fica parado até você responder.",
+    answer: "Responder",
+    enable: "Avisar no navegador",
+    notifyTitle: "parity precisa de você",
+  },
   chat: {
     title: "Chat",
     link: "Chat",
