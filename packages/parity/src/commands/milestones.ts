@@ -6,6 +6,7 @@ import { defaultOutput } from "../hub/data.ts";
 import { type Attainment, type Milestone, DEFAULT_MILESTONE, type ResolvedMilestone, attainment, resolveMilestone, validTarget } from "../migrate/milestones.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { pageScoresOfRecord, togetherOfRecord } from "../migrate/page-score.ts";
+import { readIntake } from "../qa/mode.ts";
 
 const readJson = (f: string): unknown => {
   try {
@@ -38,9 +39,13 @@ export function loadMilestones(dir: string, output = defaultOutput(dir)): { sour
       ? (["intake", fromIntake] as const)
       : (["default", [DEFAULT_MILESTONE]] as const);
   const plan = loadPlan(dir);
+  // Standalone QA has no plan: the intake's own pages stand in, so a milestone that names paths
+  // resolves. Their kinds are unknown, so a milestone naming a KIND still reports it as `missing`.
+  const intake = !plan && !state ? readIntake(dir) : null;
+  const standIn = intake?.qa ? { pages: (intake.scope?.pages ?? []).map((path) => ({ path, kind: "unknown" })) } : null;
   // No plan yet: nothing resolves, and everything is `missing` rather than silently empty.
   const milestones = list.map((m): MilestoneWithTarget => {
-    const r = resolveMilestone(plan ?? { pages: [] }, m);
+    const r = resolveMilestone(plan ?? standIn ?? { pages: [] }, m);
     if (m.target === undefined) return r;
     if (!validTarget(m.target)) return { ...r, targetInvalid: true };
     // Page scores are read from the runs, not stored: a stored one goes stale the moment a run lands.

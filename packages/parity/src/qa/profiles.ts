@@ -1,0 +1,277 @@
+/**
+ * QA profiles: which checks, flows and readiness items apply to each kind of migration, as data.
+ *
+ * The one table behind `parity qa init`, `parity qa profiles [--md]` and the standalone readiness
+ * (`qa/readiness.ts`). `docs/qa-profiles.md` is GENERATED from it (`parity qa profiles --md`, and a
+ * test fails when the file drifts), so there is no second list to keep in step.
+ *
+ * Two rules the table exists to enforce:
+ *  - An item that does not apply is EXCLUDED with a reason, never a pass. A migration kind that has
+ *    no checkout to compare must not get a green "checkout" for not having run it.
+ *  - Nothing here is inferred about a site: the profile is the owner's answer (`qa init --kind`),
+ *    the same rule the intake schema states for `kind`.
+ *
+ * Kept free of imports from the rest of parity (types only) so the whole `src/qa/` folder can be
+ * lifted into a package of its own: the profile names map 1:1 to the intake `kind` values, so the
+ * only coupling is the readiness reader, which consumes `report.json` files and nothing else.
+ */
+import type { ModuleName } from "../checks/modules.ts";
+
+export const QA_PROFILE_IDS = [
+  "fresh-to-tanstack",
+  "io-to-faststore",
+  "platform-change",
+  "new-site",
+  "cms-upgrade",
+] as const;
+export type QaProfileId = (typeof QA_PROFILE_IDS)[number];
+
+/** The intake `kind` each profile is (intake/schema.ts); the two vocabularies are one-to-one. */
+type IntakeKind =
+  | "framework"
+  | "storefront-replatform"
+  | "commerce-backend-swap"
+  | "new-site"
+  | "framework-upgrade";
+
+/** Every readiness item id, in display order. */
+export const ITEM_IDS = [
+  "score",
+  "cards",
+  "login",
+  "checkout",
+  "purchase-journey",
+  "coverage",
+  "qa-sweep",
+  "perf",
+  "components",
+  "site-index",
+  "questions",
+  "route-unenforced",
+  "drift",
+] as const;
+export type ItemId = (typeof ITEM_IDS)[number];
+
+/**
+ * How a profile treats one readiness item.
+ * - `"on"`: judged as usual.
+ * - `{ on }`: judged, and the caveat is printed next to the verdict.
+ * - `{ off }`: excluded, with the reason. Never a pass.
+ * - `{ unknown }`: judged by nobody yet; the item is `unknown` with the reason, whatever the runs say.
+ * - `{ optional }`: judged when the artifact it reads exists (a plan, a site index), else excluded.
+ */
+export type ItemRule =
+  | "on"
+  | { on: string }
+  | { off: string }
+  | { unknown: string }
+  | { optional: string };
+
+export interface QaProfile {
+  id: QaProfileId;
+  intakeKind: IntakeKind;
+  title: string;
+  /** False: there is no legacy site to pair with (`--url` is not needed, `--cand` is the site). */
+  needsProd: boolean;
+  run: {
+    /** `run` = prod x cand; `e2e` = one site, absolute criteria. */
+    base: "run" | "e2e";
+    /** Modules to run; absent = every module. */
+    only?: ModuleName[];
+    /** Individual checks to leave out of the modules above. */
+    skipChecks?: string[];
+    /** Flows to restrict the run to; absent = the modules' own. */
+    flows?: string[];
+  };
+  /** Whether `parity sweep` (adversarial probes, account, checkout to Pix) belongs to this kind. */
+  sweep: boolean;
+  readiness: Record<ItemId, ItemRule>;
+  notes: string[];
+}
+
+const NO_ORCHESTRATOR = "só existe no orquestrador de migração";
+const NO_PLAN = "sem plano de migração (liga se o arquivo existir)";
+const NO_DRIFT = "drift standalone ainda não existe";
+
+/** Items every profile treats the same way: they read orchestrator-only files. */
+const ORCHESTRATOR_ONLY = {
+  components: { optional: NO_PLAN },
+  "site-index": { optional: NO_PLAN },
+  questions: { off: NO_ORCHESTRATOR },
+  "route-unenforced": { off: NO_ORCHESTRATOR },
+  drift: { off: NO_DRIFT },
+} satisfies Partial<Record<ItemId, ItemRule>>;
+
+const ALL_MODULES: ModuleName[] = ["e2e", "seo", "visual", "vitals", "cache", "console", "html", "network"];
+
+export const PROFILES: readonly QaProfile[] = [
+  {
+    id: "fresh-to-tanstack",
+    intakeKind: "framework",
+    title: "deco Fresh to deco TanStack",
+    needsProd: true,
+    run: { base: "run" },
+    sweep: true,
+    readiness: {
+      score: "on",
+      cards: "on",
+      login: "on",
+      checkout: "on",
+      "purchase-journey": "on",
+      coverage: "on",
+      "qa-sweep": "on",
+      perf: "on",
+      ...ORCHESTRATOR_ONLY,
+    },
+    notes: ["Pin the A/B bucket (`--prod-cookie`) only when the experiment runs on the same domain."],
+  },
+  {
+    id: "io-to-faststore",
+    intakeKind: "storefront-replatform",
+    title: "VTEX IO (or another hosted storefront) to FastStore",
+    needsProd: true,
+    run: { base: "run" },
+    sweep: true,
+    readiness: {
+      score: "on",
+      cards: "on",
+      login: "on",
+      checkout: { on: "só no host real: o preview não alcança o checkout" },
+      "purchase-journey": "on",
+      coverage: "on",
+      "qa-sweep": "on",
+      perf: "on",
+      ...ORCHESTRATOR_ONLY,
+    },
+    notes: [],
+  },
+  {
+    id: "platform-change",
+    intakeKind: "commerce-backend-swap",
+    title: "Commerce backend swap",
+    needsProd: true,
+    run: { base: "run", only: ALL_MODULES.filter((m) => m !== "visual") },
+    sweep: true,
+    readiness: {
+      score: "on",
+      cards: "on",
+      login: "on",
+      checkout: { unknown: "fora do checkout-ui da VTEX o checkout é inconclusivo: só um atestado humano o resolve" },
+      "purchase-journey": "on",
+      coverage: "on",
+      "qa-sweep": { on: "checkout é inconclusivo fora do checkout-ui da VTEX" },
+      perf: "on",
+      ...ORCHESTRATOR_ONLY,
+    },
+    notes: [
+      "Visual diff is off: the catalog differs between the two backends, so pixels would compare products, not the migration.",
+      "SEO is required: URLs change with the backend.",
+    ],
+  },
+  {
+    id: "new-site",
+    intakeKind: "new-site",
+    title: "New site (no legacy site to pair with)",
+    needsProd: false,
+    run: {
+      base: "e2e",
+      only: ALL_MODULES.filter((m) => m !== "visual"),
+      skipChecks: ["datalayer-diff"],
+    },
+    sweep: true,
+    readiness: {
+      score: { off: "sem site de produção para parear: não há nota de paridade" },
+      cards: "on",
+      login: "on",
+      checkout: "on",
+      "purchase-journey": "on",
+      coverage: { off: "sem site de produção: não há o que parear" },
+      "qa-sweep": "on",
+      perf: { on: "critério absoluto: não há produção para comparar" },
+      ...ORCHESTRATOR_ONLY,
+    },
+    notes: ["Checks judge the site on absolute criteria (one side only), as `parity e2e` does."],
+  },
+  {
+    id: "cms-upgrade",
+    intakeKind: "framework-upgrade",
+    title: "deco TanStack major upgrade in place (v7 to v8)",
+    needsProd: true,
+    run: { base: "run", flows: ["homepage", "plp", "pdp"] },
+    sweep: false,
+    readiness: {
+      score: "on",
+      cards: "on",
+      login: { off: "perfil cms-upgrade: só homepage, plp e pdp são comparadas" },
+      checkout: { off: "perfil cms-upgrade: só homepage, plp e pdp são comparadas" },
+      "purchase-journey": { off: "perfil cms-upgrade: só homepage, plp e pdp são comparadas" },
+      coverage: "on",
+      "qa-sweep": { off: "perfil cms-upgrade: o sweep não faz parte do upgrade" },
+      perf: "on",
+      ...ORCHESTRATOR_ONLY,
+    },
+    notes: ["`datalayer-diff` stays on: it is where an upgrade most often breaks tracking."],
+  },
+];
+
+export function qaProfile(id: string): QaProfile | undefined {
+  return PROFILES.find((p) => p.id === id);
+}
+
+/**
+ * Resolve what the owner typed for `--kind`: a profile id, or the intake `kind` it maps to. Both
+ * are the owner's answer; nothing is guessed from the site.
+ */
+export function resolveProfile(input: string): QaProfile | undefined {
+  return qaProfile(input) ?? PROFILES.find((p) => p.intakeKind === input);
+}
+
+/** What `qa/readiness.ts` does with the content-site axis (a separate axis from the profile). */
+export const STORE_ONLY_ITEMS: readonly ItemId[] = ["login", "checkout", "purchase-journey"];
+
+const ruleText = (r: ItemRule): string => {
+  if (r === "on") return "on";
+  if ("on" in r) return `on (${r.on})`;
+  if ("off" in r) return `off: ${r.off}`;
+  if ("unknown" in r) return `unknown: ${r.unknown}`;
+  return `if present: ${r.optional}`;
+};
+
+/** The doc: `docs/qa-profiles.md` is this output, byte for byte. */
+export function profilesMarkdown(): string {
+  const out: string[] = [
+    "# QA profiles",
+    "",
+    "<!-- Generated by `parity qa profiles --md` from src/qa/profiles.ts. Do not edit by hand: a test fails when this file drifts. -->",
+    "",
+    "A profile says which checks, flows and readiness items apply to a kind of migration. It is the owner's",
+    "answer (`parity qa init --kind <id>`), never guessed from the site. An item a profile turns off is listed",
+    "under `excluded` in `parity readiness` with its reason; it is never counted as a pass. Reasons are written in",
+    "the language readiness prints (pt-BR), since that is where the owner reads them.",
+    "",
+    "| Profile | Intake kind | Needs prod | Base command | Modules | Sweep |",
+    "| --- | --- | --- | --- | --- | --- |",
+  ];
+  for (const p of PROFILES) {
+    const modules = p.run.only ? p.run.only.join(", ") : "all";
+    const skip = p.run.skipChecks?.length ? `, minus ${p.run.skipChecks.join(", ")}` : "";
+    const flows = p.run.flows ? `; flows ${p.run.flows.join(", ")}` : "";
+    out.push(
+      `| \`${p.id}\` | \`${p.intakeKind}\` | ${p.needsProd ? "yes" : "no"} | \`${p.run.base}\` | ${modules}${skip}${flows} | ${p.sweep ? "yes" : "no"} |`,
+    );
+  }
+  out.push("", "## Readiness items", "", `| Item | ${PROFILES.map((p) => `\`${p.id}\``).join(" | ")} |`, `| --- | ${PROFILES.map(() => "---").join(" | ")} |`);
+  for (const id of ITEM_IDS) out.push(`| \`${id}\` | ${PROFILES.map((p) => ruleText(p.readiness[id])).join(" | ")} |`);
+  out.push(
+    "",
+    "## Content sites",
+    "",
+    `Store versus content is a separate axis (\`--site commerce|content\`, recorded in \`intake.json\` with its evidence). On a content site ${STORE_ONLY_ITEMS.map((i) => `\`${i}\``).join(", ")} are excluded with the reason \`site de conteúdo: <evidence>\`, whatever the profile says.`,
+    "",
+  );
+  for (const p of PROFILES) {
+    if (!p.notes.length) continue;
+    out.push(`## \`${p.id}\` notes`, "", ...p.notes.map((n) => `- ${n}`), "");
+  }
+  return `${out.join("\n").trimEnd()}\n`;
+}

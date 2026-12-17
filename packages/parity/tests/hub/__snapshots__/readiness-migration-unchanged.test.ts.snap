@@ -1,0 +1,258 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`readiness: a migration is judged exactly as before > a busy migration (cards, sweep, perf, questions, plan, index, drift) 1`] = `
+{
+  "checkedAt": "2026-01-05T00:00:00.000Z",
+  "items": [
+    {
+      "detail": "98 de meta 97 (run 2026-01-03T00:00:00Z, não é uma medição de fechamento declarada)",
+      "evidence": ".parity/parity-output/runs/2026-01-03T00:00:00Z/report.json",
+      "id": "score",
+      "label": "Score na meta",
+      "link": "run:2026-01-03T00:00:00Z",
+      "status": "pass",
+    },
+    {
+      "detail": "1 aberto(s): cart broken",
+      "id": "cards",
+      "label": "Nenhum card alto/crítico aberto",
+      "link": "card:c1",
+      "status": "fail",
+    },
+    {
+      "detail": "verify-account-area ok na candidata (run 2026-01-02T00:00:00Z)",
+      "evidence": ".parity/parity-output/runs/2026-01-02T00:00:00Z/report.json",
+      "id": "login",
+      "label": "Login funciona na candidata",
+      "link": "run:2026-01-02T00:00:00Z",
+      "status": "pass",
+    },
+    {
+      "detail": "select-payment ok na candidata (run 2026-01-02T00:00:00Z)",
+      "evidence": ".parity/parity-output/runs/2026-01-02T00:00:00Z/report.json",
+      "id": "checkout",
+      "label": "Checkout até o Pix funciona",
+      "link": "run:2026-01-02T00:00:00Z",
+      "status": "pass",
+    },
+    {
+      "detail": "1 de 1 em uso medidos idênticos (100%)",
+      "id": "components",
+      "label": "Componentes em uso idênticos (≥ 90%)",
+      "link": "components",
+      "status": "pass",
+    },
+    {
+      "detail": "1 de 1 candidatos a legado sem decisão: Old",
+      "id": "site-index",
+      "label": "Mapa do site completo e legados decididos",
+      "link": "components",
+      "status": "fail",
+    },
+    {
+      "detail": "1 de 2 página(s) sem cobertura: /about (nunca comparada) · rotas do mapa: 1 de 2 comparadas · de 2 relatório(s) de run (2 em <tmp>/.parity/parity-output/runs)",
+      "id": "coverage",
+      "label": "Páginas do plano comparadas nos dois lados",
+      "link": "page:/about",
+      "status": "fail",
+    },
+    {
+      "detail": "1 achado(s) do sweep abertos: sweep: footer link",
+      "evidence": ".parity/parity-output/runs/2026-01-03T00:00:00Z/report.json",
+      "id": "qa-sweep",
+      "label": "qa-sweep rodou sem achado aberto",
+      "link": "card:c2",
+      "status": "fail",
+    },
+    {
+      "detail": "0 achado(s) no relatório, 1 card(s) perf abertos",
+      "evidence": ".parity/parity-output/runs/2026-01-03T00:00:00Z/report.json",
+      "id": "perf",
+      "label": "Sem regressão de performance aberta",
+      "link": "card:c3",
+      "status": "fail",
+    },
+    {
+      "detail": "1 pergunta(s) esperando você",
+      "id": "questions",
+      "label": "Nenhuma pergunta parada",
+      "link": "questions",
+      "status": "fail",
+    },
+    {
+      "detail": "relatório source-drift-abc1234.md é posterior à última medição",
+      "evidence": ".parity/source-drift-abc1234.md",
+      "id": "drift",
+      "label": "Drift da origem reconciliado",
+      "status": "pass",
+    },
+  ],
+  "ready": false,
+}
+`;
+
+exports[`readiness: a migration is judged exactly as before > a milestone-scoped reading 1`] = `
+{
+  "checkedAt": "2026-01-05T00:00:00.000Z",
+  "items": [
+    {
+      "detail": "98 de meta 97 (run 2026-01-02T00:00:00Z, não é uma medição de fechamento declarada)",
+      "evidence": ".parity/parity-output/runs/2026-01-02T00:00:00Z/report.json",
+      "id": "score",
+      "label": "Score na meta (site-wide)",
+      "link": "run:2026-01-02T00:00:00Z",
+      "status": "pass",
+    },
+    {
+      "detail": "1 aberto(s): t",
+      "id": "cards",
+      "label": "Nenhum card alto/crítico aberto nas páginas do marco",
+      "link": "card:c1",
+      "status": "fail",
+    },
+    {
+      "detail": "select-payment ok na candidata (run 2026-01-02T00:00:00Z)",
+      "evidence": ".parity/parity-output/runs/2026-01-02T00:00:00Z/report.json",
+      "id": "checkout",
+      "label": "Checkout até o Pix funciona",
+      "link": "run:2026-01-02T00:00:00Z",
+      "status": "pass",
+    },
+    {
+      "detail": "1 passos ok (run 2026-01-02T00:00:00Z)",
+      "evidence": ".parity/parity-output/runs/2026-01-02T00:00:00Z/report.json",
+      "id": "purchase-journey",
+      "label": "Jornada de compra funciona na candidata",
+      "link": "run:2026-01-02T00:00:00Z",
+      "status": "pass",
+    },
+    {
+      "detail": "nenhum componente em uso: sem régua",
+      "id": "components",
+      "label": "Componentes em uso idênticos (≥ 90%)",
+      "link": "components",
+      "status": "unknown",
+    },
+    {
+      "detail": "o crawl do site nunca rodou (parity site-index)",
+      "id": "site-index",
+      "label": "Mapa do site completo e legados decididos (site-wide)",
+      "link": "components",
+      "status": "unknown",
+    },
+    {
+      "detail": "1 de 2 página(s) sem cobertura: /cart (nunca comparada) · de 1 relatório(s) de run (1 em <tmp>/.parity/parity-output/runs)",
+      "id": "coverage",
+      "label": "Páginas do marco comparadas nos dois lados",
+      "link": "page:/cart",
+      "status": "fail",
+    },
+    {
+      "detail": "nenhum sweep rodou ainda",
+      "id": "qa-sweep",
+      "label": "qa-sweep rodou sem achado aberto (site-wide)",
+      "status": "unknown",
+    },
+    {
+      "detail": "1 checks de perf julgados (run 2026-01-02T00:00:00Z), 0 regressões",
+      "evidence": ".parity/parity-output/runs/2026-01-02T00:00:00Z/report.json",
+      "id": "perf",
+      "label": "Sem regressão de performance aberta (site-wide)",
+      "link": "run:2026-01-02T00:00:00Z",
+      "status": "pass",
+    },
+    {
+      "detail": "0 perguntas abertas",
+      "id": "questions",
+      "label": "Nenhuma pergunta parada (site-wide)",
+      "link": "questions",
+      "status": "pass",
+    },
+    {
+      "detail": "parity drift nunca foi reportado (sem source-drift-*.md)",
+      "id": "drift",
+      "label": "Drift da origem reconciliado (site-wide)",
+      "status": "unknown",
+    },
+  ],
+  "ready": false,
+}
+`;
+
+exports[`readiness: a migration is judged exactly as before > an empty migration 1`] = `
+{
+  "checkedAt": "2026-01-05T00:00:00.000Z",
+  "items": [
+    {
+      "detail": "nenhuma medição de fechamento ainda (nem run completo contra a prod do plano)",
+      "id": "score",
+      "label": "Score na meta",
+      "status": "unknown",
+    },
+    {
+      "detail": "0 abertos de 0 cards",
+      "id": "cards",
+      "label": "Nenhum card alto/crítico aberto",
+      "status": "pass",
+    },
+    {
+      "detail": "o teste de login nunca rodou (rode parity run com o fluxo login e credenciais)",
+      "id": "login",
+      "label": "Login funciona na candidata",
+      "status": "unknown",
+    },
+    {
+      "detail": "o teste de checkout nunca rodou (parity sweep, fluxo checkout)",
+      "id": "checkout",
+      "label": "Checkout até o Pix funciona",
+      "status": "unknown",
+    },
+    {
+      "detail": "sem plano de migração",
+      "id": "components",
+      "label": "Componentes em uso idênticos (≥ 90%)",
+      "link": "components",
+      "status": "unknown",
+    },
+    {
+      "detail": "o crawl do site nunca rodou (parity site-index)",
+      "id": "site-index",
+      "label": "Mapa do site completo e legados decididos",
+      "link": "components",
+      "status": "unknown",
+    },
+    {
+      "detail": "nada comparado: o plano não tem páginas (parity plan)",
+      "id": "coverage",
+      "label": "Páginas do plano comparadas nos dois lados",
+      "status": "fail",
+    },
+    {
+      "detail": "nenhum sweep rodou ainda",
+      "id": "qa-sweep",
+      "label": "qa-sweep rodou sem achado aberto",
+      "status": "unknown",
+    },
+    {
+      "detail": "performance não foi julgada (candidata local, ou nenhuma medição)",
+      "id": "perf",
+      "label": "Sem regressão de performance aberta",
+      "status": "unknown",
+    },
+    {
+      "detail": "0 perguntas abertas",
+      "id": "questions",
+      "label": "Nenhuma pergunta parada",
+      "link": "questions",
+      "status": "pass",
+    },
+    {
+      "detail": "parity drift nunca foi reportado (sem source-drift-*.md)",
+      "id": "drift",
+      "label": "Drift da origem reconciliado",
+      "status": "unknown",
+    },
+  ],
+  "ready": false,
+}
+`;

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { listTargets } from "../migrate/targets/index.ts";
+import { QA_PROFILE_IDS, qaProfile } from "../qa/profiles.ts";
 
 /**
  * `.parity/intake.json` — everything `discovery` would otherwise ask in chat,
@@ -233,12 +234,40 @@ const IntakeSchema = z.object({
         .describe("create: sign up QA accounts; env: credentials in env; none: skip login flows."),
     })
     .optional(),
+  qa: z
+    .object({
+      profile: z.enum(QA_PROFILE_IDS).describe("QA profile (src/qa/profiles.ts): the owner's answer, never inferred."),
+      candUrl: z.url().optional().describe("The candidate under test. Required when the profile has no prod to pair with."),
+      target: z
+        .number()
+        .min(0)
+        .max(100)
+        .optional()
+        .describe("Score the candidate must reach. No default: absent, the readiness score item is `unknown`."),
+      site: z
+        .object({
+          kind: z.enum(["commerce", "content"]).describe("Store versus content site; content drops the store-only items."),
+          evidence: z.string().optional().describe("What said so (a detector reading, or the owner)."),
+        })
+        .optional(),
+      createdAt: z.iso.datetime({ offset: true }),
+    })
+    .optional()
+    .describe(
+      "Standalone QA (`parity qa init`): QA of a site with no migration.json. Its presence (and no migration.json next to it) is what puts `parity readiness` in standalone mode; the migration orchestrator ignores it.",
+    ),
   notes: z.string().optional(),
 })
-  .refine((i) => i.site.prodUrl !== undefined || i.source?.design !== undefined, {
-    path: ["site", "prodUrl"],
-    message: "required unless source.design is set",
-  })
+  .refine(
+    (i) =>
+      i.site.prodUrl !== undefined ||
+      i.source?.design !== undefined ||
+      (i.qa !== undefined && qaProfile(i.qa.profile)?.needsProd === false),
+    {
+      path: ["site", "prodUrl"],
+      message: "required unless source.design is set (or a QA profile with no prod, such as new-site)",
+    },
+  )
   .refine((i) => !(i.source?.codeAccess === "none" && (i.source.repo || i.source.dir)), {
   path: ["source", "repo"],
   message: "source.repo only when there is code (codeAccess is none)",
