@@ -4,9 +4,10 @@ import { join, sep } from "node:path";
 /**
  * The candidate previews running on the machine the hub reads from. Previews move ports every
  * round (main-ref on one, each PR's worktree on another) and `migration.json` only remembers the
- * first, so the hub finds them itself: a listening 127.0.0.1:43xx socket whose process runs
- * inside `<target>/.parity/worktrees/<name>`. That needs Linux `/proc`; anywhere else the list
- * holds only what the state file and `--cand` say, silently.
+ * first, so the hub finds them itself: a listening loopback/any socket whose process runs
+ * inside `<target>/.parity/worktrees/<name>`. The cwd is the filter, not the port: a 43xx range
+ * once hid every preview of a Next target, whose dev servers take 31xx. That needs Linux
+ * `/proc`; anywhere else the list holds only what the state file and `--cand` say, silently.
  */
 export interface Preview {
   /** `main`, `pr-49`, `cand` — stable for one preview across ports. */
@@ -25,9 +26,7 @@ export interface Listener {
   cwd: string;
 }
 
-const PORT_RANGE = [4300, 4399] as const;
-
-/** Listening sockets on loopback/any in the preview range, with their process's cwd. */
+/** Listening sockets on loopback/any (unprivileged ports), with their process's cwd. */
 export function procListeners(proc = "/proc"): Listener[] {
   if (!existsSync(join(proc, "net", "tcp"))) return [];
   const inodes = new Map<string, number>();
@@ -47,7 +46,7 @@ export function procListeners(proc = "/proc"): Listener[] {
         addr === "0100007F" ||
         /^0+$/.test(addr ?? "") ||
         addr === "00000000000000000000000001000000";
-      if (local && port >= PORT_RANGE[0] && port <= PORT_RANGE[1] && f[9]) inodes.set(f[9], port);
+      if (local && port >= 1024 && f[9]) inodes.set(f[9], port);
     }
   }
   if (!inodes.size) return [];
@@ -58,7 +57,10 @@ export function procListeners(proc = "/proc"): Listener[] {
       for (const fd of readdirSync(fds)) {
         const m = /^socket:\[(\d+)\]$/.exec(readlinkSync(join(fds, fd)));
         const port = m && inodes.get(m[1] as string);
-        if (port) out.push({ port, cwd: readlinkSync(join(proc, pid, "cwd")) });
+        if (!port) continue;
+        const cwd = readlinkSync(join(proc, pid, "cwd"));
+        // A server whose worktree was removed still listens, serving a tree that no longer exists.
+        if (!cwd.endsWith(" (deleted)")) out.push({ port, cwd });
       }
     } catch {
       /* another user's process, or one that exited: not ours to list */
@@ -86,6 +88,8 @@ function prOf(state: State, name: string): { pr?: number; branch?: string } {
   return {};
 }
 
+const MAIN = /^(r\d+-)?main(-ref)?$/;
+
 export function discoverPreviews(opts: {
   planDir: string;
   state: State;
@@ -104,11 +108,12 @@ export function discoverPreviews(opts: {
     const url = `http://127.0.0.1:${l.port}`;
     if (seen.has(url)) continue;
     seen.add(url);
-    const main = /^main(-ref)?$/.test(rel);
+    // `main`, `main-ref`, or one per round (`r9-main`): each round rebuilds main on a new port.
+    const main = MAIN.test(rel);
     const { pr, branch } = main ? {} : prOf(opts.state, rel);
     out.push({
-      id: main ? "main" : pr ? `pr-${pr}` : rel,
-      label: main ? "main" : pr ? `PR #${pr} · ${rel}` : rel,
+      id: main ? rel : pr ? `pr-${pr}` : rel,
+      label: main ? rel.replace(/^(?:(r\d+)-)?main(-ref)?$/, (_, r) => (r ? `main · ${r}` : "main")) : pr ? `PR #${pr} · ${rel}` : rel,
       url,
       worktree: rel,
       branch,
@@ -116,6 +121,11 @@ export function discoverPreviews(opts: {
       up: true,
     });
   }
+  // The newest round's main is *the* main (the cockpit opens it first); older ones keep their name.
+  const round = (id: string) => Number(/^r(\d+)-main/.exec(id)?.[1] ?? Number.MAX_SAFE_INTEGER);
+  const mains = out.filter((p) => MAIN.test(p.worktree ?? ""));
+  const newest = mains.sort((a, b) => round(b.id) - round(a.id))[0];
+  if (newest) newest.id = "main";
   out.sort((a, b) => (a.id === "main" ? -1 : b.id === "main" ? 1 : (b.pr ?? 0) - (a.pr ?? 0)));
   // What the state file or --cand says is a candidate too, unless a discovered one is already it.
   const fixed =
