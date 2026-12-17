@@ -22,7 +22,7 @@ import { componentDetail, componentShot, migrationOverview } from "./cockpit-act
 import { type CockpitContext, cockpitApi } from "./cockpit-api.ts";
 import { cockpitWriteRoute } from "./cockpit.ts";
 import { COCKPIT_HTML } from "./cockpit-html.ts";
-import { HUB_COOKIE, hostOf, readBody, send, sendJson } from "./hub-util.ts";
+import { HUB_COOKIE, fileSignature, hostOf, memoizeBySignature, readBody, send, sendJson } from "./hub-util.ts";
 import { discoverPreviews, previewTracker, probePort } from "../hub/previews.ts";
 import { assetPrefixFor, proxyRequest } from "./proxy-server.ts";
 import { streamEvents } from "./event-stream.ts";
@@ -50,18 +50,24 @@ export interface LocalSource {
    * refuses it on anything but loopback.
    */
   writes?: boolean;
+  /** Kept in the config but off the home list (and never read): see `Archived` in docs/hub.md. */
+  archived?: boolean;
 }
 export interface RemoteSource {
   id: string;
   name?: string;
   url: string;
   token?: string;
+  archived?: boolean;
 }
 const SUPPORTED_PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 // The pre-React cockpit page: inline script and style, and the side-by-side iframes through `/proxy`.
 // It calls unscoped `/api/*`, which is right only because `parity cockpit` serves one migration.
 const LEGACY_CSP =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
+
+/** How long a migration's home-list overview may be reused when none of its files changed. */
+const SUMMARY_TTL_MS = 15_000;
 
 export const isRemote = (s: LocalSource | RemoteSource): s is RemoteSource => "url" in s;
 
@@ -404,6 +410,13 @@ export function localMigration(opts: LocalSource, version: string): Migration {
     }
   }
 
+  // The home list's read; the migration's own screen (`/api/hub`) is never served from it.
+  const overviewOnce = memoizeBySignature(
+    () => fileSignature(opts.dir, ["events.jsonl", "migration.json", "queue-sync.json", "inbox.jsonl", "migration-plan.json", "site-index.json"]),
+    () => hubOverview(opts.dir, output),
+    SUMMARY_TTL_MS,
+  );
+
   function stream(req: IncomingMessage, res: ServerResponse) {
     streamEvents(req, res, join(opts.dir, "events.jsonl"));
   }
@@ -414,7 +427,7 @@ export function localMigration(opts: LocalSource, version: string): Migration {
     name: opts.name ?? opts.id,
     kind: "local",
     route,
-    summary: async () => ({ ...hubOverview(opts.dir, output), site: hostOf(prodUrl) }),
+    summary: async () => ({ ...overviewOnce(), site: hostOf(prodUrl) }),
     callTool: async (name, args) => {
       if (name === "CARDS") await warmQueuePrs(opts.dir);
       const r = await dispatch(

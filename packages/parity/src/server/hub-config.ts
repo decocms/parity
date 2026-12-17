@@ -34,7 +34,8 @@ export function loadHubConfig(file: string): Array<LocalSource | RemoteSource> {
     const str = (k: string) => (typeof o[k] === "string" && o[k] ? (o[k] as string) : undefined);
     const id = str("id");
     if (!id) throw new Error(`${file}: entry ${i} has no "id"`);
-    if (str("url")) return { id, name: str("name"), url: str("url") as string, token: str("token") };
+    const archived = o.archived === true ? { archived: true } : {};
+    if (str("url")) return { id, name: str("name"), url: str("url") as string, token: str("token"), ...archived };
     if (!str("dir")) throw new Error(`${file}: "${id}" needs a "dir" (local) or a "url" (remote hub)`);
     return {
       id,
@@ -43,6 +44,7 @@ export function loadHubConfig(file: string): Array<LocalSource | RemoteSource> {
       output: str("output"),
       prodUrl: str("prodUrl"),
       candUrl: str("candUrl"),
+      ...archived,
     };
   });
 }

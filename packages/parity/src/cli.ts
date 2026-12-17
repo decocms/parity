@@ -2689,11 +2689,13 @@ program
   .option("--cand <url>", "Candidate URL for the side-by-side panes. The panes proxy only the prod and candidate hosts.")
   .option("--notify-url <url>", "Incoming webhook (Slack, Google Chat, Discord…) told about each new parked question and each run that stops, so the owner hears without opening the hub (or PARITY_HUB_NOTIFY_URL)")
   .option("--public-url <url>", "The hub's public address, linked from each notification (or PARITY_HUB_PUBLIC_URL)")
+  .option("--include-archived", "List the migrations marked \"archived\": true in the config too (default: counted on the home, not listed, never read)")
   .action(async (opts) => {
     process.exit(
       await hubCommand({
         notifyUrl: opts.notifyUrl,
         publicUrl: opts.publicUrl,
+        includeArchived: opts.includeArchived,
         dir: opts.dir,
         config: opts.config,
         output: opts.output,

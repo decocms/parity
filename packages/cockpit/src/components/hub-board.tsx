@@ -7,6 +7,7 @@ import { CardDetailPanel } from "./studio-card-detail.tsx";
 import { StudioBoard } from "./studio-board.tsx";
 import { ComponentsScreen } from "./hub-components.tsx";
 import { PagesScreen } from "./hub-pages.tsx";
+import { agentOptions } from "../lib/personas.ts";
 import { S } from "../lib/strings.ts";
 import { oneOf } from "../lib/url-state.ts";
 import { useUrlState } from "../lib/use-url-state.ts";
@@ -60,7 +61,7 @@ export function BoardScreen({ hub, plan, library, events, tasks, pages, urls, on
     () => buildCards({ library, verified: new Map((plan?.components ?? []).map((c) => [c.name, c.verified])), tasks, hunter: queue ?? [], events }),
     [library, plan, tasks, queue, events],
   );
-  const agents = useMemo(() => [...new Set([...foldActive(events).values()].flat())].sort(), [events]);
+  const agents = useMemo(() => agentOptions([...foldActive(events).values()].flat()), [events]);
   return (
     <div className="flex flex-col md:min-h-0 md:flex-1">
       <div className="flex gap-0.5 border-b border-border p-2" role="tablist" aria-label={S.lens.aria}>

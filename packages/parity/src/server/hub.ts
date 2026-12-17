@@ -109,6 +109,8 @@ export interface HubOptions {
   notifyFile?: string;
   /** Directory holding the built cockpit app (default: next to the bundle; "" = none, serve /lite at /). */
   uiDir?: string;
+  /** Serve the config's `archived` migrations on the home list too (default: they are counted, not listed). */
+  includeArchived?: boolean;
 }
 
 const STATIC_MIME: Record<string, string> = {
@@ -210,8 +212,19 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       : []);
   if (!sources.length) throw new Error("no migration to serve: pass a directory or --config");
   if (new Set(sources.map((s) => s.id)).size !== sources.length) throw new Error("migration ids must be unique");
-  const list = sources.map((s) => toMigration(s, version));
-  const byId = new Map(list.map((m) => [m.id, m]));
+  // An archived migration is kept out of the home list and never read, but stays addressable at
+  // `/m/<id>` and one click away (`?archived=1`): archiving hides, it does not delete. One whose
+  // directory is gone is dropped rather than refusing to start: that is what archiving is for.
+  const isArchived = (s: LocalSource | RemoteSource) => s.archived === true && !opts.includeArchived;
+  const list = sources.filter((s) => !isArchived(s)).map((s) => toMigration(s, version));
+  const archivedList = sources.filter(isArchived).flatMap((s) => {
+    try {
+      return [toMigration(s, version)];
+    } catch {
+      return [];
+    }
+  });
+  const byId = new Map([...list, ...archivedList].map((m) => [m.id, m]));
   // Mutable: a launched migration joins the hub without a restart.
   const only = () => (list.length === 1 ? (list[0] as Migration) : null);
   // The general chat's picture of this hub: the local migrations, a launched one included.
@@ -264,15 +277,16 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   };
 
   /** One card per migration, urgent first. Unreachable remotes are cards too, not holes. */
-  async function cards() {
+  async function cards(withArchived = false) {
     const out = await Promise.all(
-      list.map(async (m) => {
+      (withArchived ? [...list, ...archivedList] : list).map(async (m) => {
         const s = await m.summary();
         const st = (s?.state ?? null) as { phase?: string; round?: number; budget?: unknown } | null;
         return {
           id: m.id,
           name: m.name,
           kind: m.kind,
+          ...(archivedList.includes(m) ? { archived: true } : {}),
           reachable: s !== null,
           site: (s?.site as string | null) ?? null,
           state: st,
@@ -624,7 +638,9 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     // The list is the hub's own route, never scoped — but the app inside a migration asks through its
     // scope (`/m/<id>/api/migrations`). Answering only the bare path 404'd there, so a migration's
     // screens believed they were the only one and dropped every way back to the others.
-    if (/^(?:\/m\/[^/]+)?\/api\/migrations$/.test(path) && req.method === "GET") return sendJson(res, 200, await cards());
+    if (/^(?:\/m\/[^/]+)?\/api\/migrations$/.test(path) && req.method === "GET") return sendJson(res, 200, await cards(url.searchParams.get("archived") === "1"));
+    // How many are kept off the list, so the home can say they did not vanish.
+    if (/^(?:\/m\/[^/]+)?\/api\/migrations\/archived$/.test(path) && req.method === "GET") return sendJson(res, 200, { count: archivedList.length });
     // The wizard asks before any migration exists, and the machine is one for all of them.
     if (path === "/api/capacity" && req.method === "GET" && !only()) return sendJson(res, 200, capacityView(process.cwd()));
     if (path.startsWith("/api/intake/")) return intake(req, res, path, url);

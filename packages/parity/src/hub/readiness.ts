@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { type CoverageRow, loadCoverage, sourcesText } from "../migrate/coverage.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { measureComponents, planRows } from "../migrate/progress.ts";
@@ -288,7 +288,17 @@ export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {
   else if (!newest) add(drift("unknown", "parity drift nunca foi reportado (sem source-drift-*.md)"));
   else add(drift(newest.t >= lastRunAt ? "pass" : "fail", newest.t >= lastRunAt ? `relatório ${newest.f} é posterior à última medição` : `${newest.f} é anterior à última medição: rever o drift`));
 
-  return { ready: items.every((i) => i.status === "pass"), checkedAt: (opts.now ?? new Date()).toISOString(), items };
+  // Evidence is for a reader on another machine (the hub is remote): paths are shown from the target
+  // repo's root, never as this host's absolute ones. One that escapes the repo keeps only its file name.
+  const root = dirname(resolve(dir));
+  const shown = (p: string) => {
+    if (!isAbsolute(p)) return p;
+    const rel = relative(root, p);
+    return rel.startsWith("..") || isAbsolute(rel) ? basename(p) : rel;
+  };
+  const shownItems = items.map((i) => (i.evidence ? { ...i, evidence: shown(i.evidence) } : i));
+
+  return { ready: shownItems.every((i) => i.status === "pass"), checkedAt: (opts.now ?? new Date()).toISOString(), items: shownItems };
 }
 
 /** 0 ready, 1 something fails, 2 nothing fails but some item could not be judged. */

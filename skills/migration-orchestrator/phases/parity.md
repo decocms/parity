@@ -326,6 +326,9 @@ Load `skills/migration-orchestrator/phases/source-drift.md` only when this round
   (`commits`, `gated`, `ungated`, `noBaselineRuns`): copy it into the event and put one line in
   `.parity/rounds/<n>.md` ("gated commits N of M"). `ungated > 0` or `noBaselineRuns > 0` is never
   left out of that line: it means commits went in, or gates ran, with no recorded baseline.
+  `runId` is the run that produced `score`; leave it out only when you do not know it: `parity event`
+  then stamps the newest full paired run, and says so when there is none. A summary with a score and
+  no run is what left the hub showing an earlier round's number.
   **Mandatory**: the Stop hook blocks once at the round boundary if no `round-summary`
   event exists for the round just closed, and logs `round-summary-missing` if it still
   does not. A field you cannot know is omitted, never invented (no hunt run: no `hunt`). Keep it short;

@@ -25,6 +25,7 @@ export interface HubCommandOptions {
   accessAud?: string;
   notifyUrl?: string;
   publicUrl?: string;
+  includeArchived?: boolean;
 }
 
 export async function hubCommand(opts: HubCommandOptions): Promise<number> {
@@ -65,6 +66,7 @@ export async function hubCommand(opts: HubCommandOptions): Promise<number> {
       configPath: opts.config ?? DEFAULT_CONFIG,
       notifyUrl: opts.notifyUrl ?? process.env.PARITY_HUB_NOTIFY_URL,
       publicUrl: opts.publicUrl ?? process.env.PARITY_HUB_PUBLIC_URL,
+      includeArchived: opts.includeArchived,
     });
   } catch (err) {
     console.error(chalk.red(`  ✖ could not start the hub: ${(err as Error).message}`));

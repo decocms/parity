@@ -100,7 +100,7 @@ export interface HubOverview {
   /** Starts whose session ended: counted, never listed as running. */
   lostAgents: number;
   /** `findings`: open queue cards by severity; null when no card was ever filed (not "zero"). */
-  counts: { queue: number; findings?: Record<string, number> | null; openQuestions: number; tasks: Record<string, number> };
+  counts: { queue: number; findings?: Record<string, number> | null; deferred?: number; openQuestions: number; tasks: Record<string, number> };
   phases: PhaseStep[];
   round: { steps: RoundStep[]; current: string } | null;
   stepSince: string | null;
@@ -434,13 +434,18 @@ export function ago(iso: string | null | undefined, now = Date.now()): string {
 
 /** One card of the home grid (`GET /api/migrations`, never scoped). */
 export type ScoreOfRecord =
-  | { measured: true; score: number | null; status?: string; runId: string; path: string; declared: boolean; caveat?: string }
-  | { measured: false; reason: string };
+  | { measured: true; score: number | null; status?: string; runId: string; path: string; declared: boolean; caveat?: string; reported?: ReportedScore }
+  | { measured: false; reason: string; reported?: ReportedScore };
+
+/** A round-summary's own score when it named no run: the orchestrator's word, shown beside the measured one. */
+export interface ReportedScore { round?: number; score: number; adjusted?: number }
 
 export interface MigrationCard {
   id: string;
   name: string;
   kind: "local" | "remote";
+  /** Set by the server on a migration the config archived, only when the list was asked for them. */
+  archived?: boolean;
   reachable: boolean;
   site: string | null;
   state: { phase?: string; round?: number; budget?: { fixRounds?: number; used?: number } } | null;
@@ -452,7 +457,9 @@ export interface MigrationCard {
   agents: number;
 }
 
-export const loadMigrations = () => get<MigrationCard[]>("/api/migrations");
+export const loadMigrations = (withArchived = false) => get<MigrationCard[]>(withArchived ? "/api/migrations?archived=1" : "/api/migrations");
+/** How many migrations the config keeps off the list; null from a hub that predates archiving. */
+export const loadArchivedCount = async () => (await get<{ count: number }>("/api/migrations/archived"))?.count ?? null;
 
 /** Owner tasks the run has not finished with: what "waiting on the owner's side" means on a card. */
 export const pendingTasks = (tasks: Record<string, number> | undefined): number =>

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Badge } from "@ui/components/badge.tsx";
 import { type HubEvent, tool } from "../lib/hub.ts";
+import { agentKey, agentOptions } from "../lib/personas.ts";
 import { flag, pickFrom, text } from "../lib/url-state.ts";
 import { useUrlState } from "../lib/use-url-state.ts";
 import { AgentAvatar, agentName as personaName } from "./agent-avatar.tsx";
@@ -134,12 +135,13 @@ export function ActivityScreen({ events }: { events: HubEvent[] }) {
   const [limit, setLimit] = useState(60);
   const all = useMemo(() => activityRows(events, noise), [events, noise]);
   const types = useMemo(() => [...new Set(all.map((r) => r.type))].sort(), [all]);
-  const agents = useMemo(() => [...new Set(all.map((r) => r.agent).filter(Boolean))].sort() as string[], [all]);
+  const agentOpts = useMemo(() => agentOptions(all.map((r) => r.agent).filter((a): a is string => !!a)), [all]);
+  const agents = useMemo(() => agentOpts.map((o) => o.value), [agentOpts]);
   const type = pickFrom(typeRaw, types);
   const agent = pickFrom(agentRaw, agents);
   const rows = useMemo(() => {
     const n = q.trim().toLowerCase();
-    return all.filter((r) => (!type || r.type === type) && (!agent || r.agent === agent) && (!n || `${r.what} ${r.component ?? ""} ${r.page ?? ""}`.toLowerCase().includes(n)));
+    return all.filter((r) => (!type || r.type === type) && (!agent || (r.agent ? agentKey(r.agent) : "") === agent) && (!n || `${r.what} ${r.component ?? ""} ${r.page ?? ""}`.toLowerCase().includes(n)));
   }, [all, type, agent, q]);
   const shown = rows.slice(0, limit);
   const fresh = useFresh(shown.map((r) => r.key));
@@ -157,7 +159,7 @@ export function ActivityScreen({ events }: { events: HubEvent[] }) {
             </select>
             <select value={agent} onChange={(e) => setAgent(e.target.value)} aria-label="Agente" className={ctl}>
               <option value="">Qualquer agente</option>
-              {agents.map((a) => <option key={a} value={a}>{a}</option>)}
+              {agentOpts.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
             <label className="flex items-center gap-1.5"><input type="checkbox" checked={noise} onChange={(e) => setNoise(e.target.checked)} /> incluir ruído</label>
           </div>

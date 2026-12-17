@@ -2,7 +2,7 @@
  * The three answers at the top of the Overview, as data: is it running, what blocks me, when does it
  * end. Pure on purpose (no React): the mapping is what the owner reads first, so it is what a test pins.
  */
-import type { HubOverview, MilestonesReport, MilestoneView } from "./hub.ts";
+import type { HubOverview, MilestonesReport, MilestoneView, ReportedScore } from "./hub.ts";
 import { REASON_LABEL, estimateText, fmtDur } from "./time.ts";
 import { RUN_TONE, S, type Tone } from "./strings.ts";
 
@@ -18,7 +18,7 @@ export interface Verdict {
   blockTitle: string;
   blockSub: string;
   eta: { kind: "loading" | "range" | "done" | "none"; text: string; qualifier: string; milestone?: string; batches?: string };
-  score: { value: number; delta: number | null; runId?: string; declared?: boolean } | null;
+  score: { value: number; delta: number | null; runId?: string; declared?: boolean; reported?: ReportedScore } | null;
 }
 
 type Input = Pick<HubOverview, "runState" | "state" | "round" | "stepSince" | "scores"> & Partial<Pick<HubOverview, "scoreOfRecord">>;
@@ -84,7 +84,7 @@ export function buildVerdict(hub: Input, openQuestions: number, ms: MilestonesRe
  */
 export function scoreOf(hub: Pick<Input, "scoreOfRecord">, scores: number[]): Verdict["score"] {
   const sr = hub.scoreOfRecord;
-  if (sr) return sr.measured && sr.score !== null ? { value: sr.score, delta: null, runId: sr.runId, declared: sr.declared } : null;
+  if (sr) return sr.measured && sr.score !== null ? { value: sr.score, delta: null, runId: sr.runId, declared: sr.declared, ...(sr.reported ? { reported: sr.reported } : {}) } : null;
   const last = scores.at(-1);
   return last === undefined ? null : { value: last, delta: scores.length > 1 ? last - scores.at(-2)! : null };
 }

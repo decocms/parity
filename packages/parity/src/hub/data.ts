@@ -601,6 +601,9 @@ export function overview(dir: string, output = defaultOutput(dir), now = Date.no
       findings[k] = (findings[k] ?? 0) + 1;
     }
   }
+  // Counts are of QUEUE CARDS, not of the round report's issues (`verdict.high/medium`): the two are
+  // different units. `deferred` cards are inside `findings` (still open work); this says how many.
+  const deferred = queue.filter((c) => c.status === "deferred").length;
   return {
     hasState: state !== null,
     state: state && {
@@ -624,6 +627,7 @@ export function overview(dir: string, output = defaultOutput(dir), now = Date.no
     counts: {
       queue: queue.length,
       findings,
+      deferred,
       openQuestions: openQuestions(dir).length,
       tasks: byStatus,
     },
