@@ -306,6 +306,17 @@ export const S = {
     noSources: "O hub não tem URL de produção nem arquivo de design para comparar.",
   },
   archived: "arquivada",
+  chat: {
+    title: "Chat",
+    link: "Chat",
+    subtitle: "uma sessão do Claude nesta máquina, fora de qualquer migração",
+    empty: "Pergunte como as migrações estão, peça um setup, crie tarefas ou mande recado para o orquestrador de uma migração.",
+    placeholder: "Mensagem para o assistente do hub…",
+    admin: "token de admin",
+    thinking: "respondendo…",
+    failed: "Não foi possível ler o chat (o hub não respondeu).",
+    off: "O chat está desligado: suba o hub com --admin-token (ou PARITY_HUB_ADMIN_TOKEN).",
+  },
   home: {
     migrations: (n: number) => `${n} migrações`,
     newRun: "+ Nova migração",

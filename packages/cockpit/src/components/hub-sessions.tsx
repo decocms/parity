@@ -249,7 +249,7 @@ function Chat({ e, chat, failed }: { e: Entry; chat: SessionChat | null | undefi
  * and one row each buried the few lines of text that say what is going on.
  */
 type Turn = { kind: "tools"; items: ChatItem[] } | { kind: "said"; item: ChatItem; switched: boolean };
-function turns(items: ChatItem[]): Turn[] {
+export function turns(items: ChatItem[]): Turn[] {
   const out: Turn[] = [];
   let model: string | undefined;
   for (const m of items) {
@@ -266,7 +266,7 @@ function turns(items: ChatItem[]): Turn[] {
   return out;
 }
 
-function Tools({ items, live }: { items: ChatItem[]; live: boolean }) {
+export function Tools({ items, live }: { items: ChatItem[]; live: boolean }) {
   const errors = items.filter((m) => m.kind === "error").length;
   const calls = items.filter((m) => m.kind === "tool").length;
   // The last group of a running session stays open: it is what the agent is doing right now.
@@ -298,7 +298,7 @@ function Tools({ items, live }: { items: ChatItem[]; live: boolean }) {
   );
 }
 
-function Said({ m, switched }: { m: ChatItem; switched: boolean }) {
+export function Said({ m, switched }: { m: ChatItem; switched: boolean }) {
   const at = m.ts ? hhmm(m.ts) : "";
   // What was asked sits in a block; what the agent says is plain prose, full width.
   if (m.owner)
