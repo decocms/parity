@@ -380,7 +380,9 @@ against another host) it falls back to the newest full paired run against the pl
 medição de fechamento declarada"). A `round-summary` that carries a `score` but no `runId` and is
 newer than the declared run makes that run stale: the newest full run stands, the summary's own
 numbers ride beside it as `reported {round, score, adjusted?}`, never in its place. `parity event
-round-summary` stamps such a summary with the newest full paired run when it is written. Never a run whose prod host differs from the plan's (a reference
+round-summary` stamps such a summary with the newest full paired run when it is written, marked
+`runIdInferred: true`: a stamped id is a guess, so it is read like a summary with no run id, never as a
+declaration. Never a run whose prod host differs from the plan's (a reference
 comparison against the old site), a `partial` report, or a `--pages` subset smaller than the plan;
 none left is "not measured", never the score of such a run. A chosen run with no verdict or an
 inconclusive one is that measurement and reads `unknown`, not an older run's number. The `score`
