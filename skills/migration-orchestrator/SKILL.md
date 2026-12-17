@@ -204,6 +204,7 @@ never into a second one.
 | Source and target | repo or `live-only` (the user's own words), target kind/commerce, repo owner/name and visibility | `source.*`, `target.*` |
 | Deploy timing | `tanstack-deco` only: is the repo born with deploy (`start`, default: the control-plane site is created in `workflows`, pushes deploy, PRs get previews) or hosted only at go-live (`end`). Either answer names and authorises `create-site:<slug>`, so the deployer never parks it | `target.hosting`, `autonomy.authorized` |
 | Scope | stage, page order, merge vs stack, who fixes (`qa.fixMode`) | `stage`, `budget.stackPrs`, `qa.fixMode` |
+| Routes | the fixed list of production paths the migration owns, when it covers only part of a domain (a blog under one path of a store). Default: none (no file) | `.parity/routes.json` via `parity routes set --by discovery` — a file of its own, never `migration.json` |
 | Done means | `parity.target`, no `benchmark` regression, `qa-sweep` run, `source-drift` reconciled (all sources of the pre-go-live verification; `parity readiness` passes) | `autonomy.contract.doneWhen`, `parity.target` |
 | Budgets | fix rounds, tokens (`budget.tokens`, optional: the run total `parity budget` measures; 80% warns, 100% stops the loop and parks), parallelism, PR size. Only the owner raises them: you never raise `budget.fixRounds` or `budget.tokens` yourself, delegated or not. An inbox item `{kind:"budget", fixRounds:N}` is applied through runner (`budget-change` event, `task-status` done); N at or below the rounds already used is refused with a note | `budget.*` |
 | Measured at | which URL is the candidate (dev server, PR preview, production) and which is prod | `autonomy.contract.measuredAt`, `source.prodUrl` |
@@ -823,6 +824,16 @@ When dispatching a `porter` or `fixer` to the TARGET repo, ALWAYS include
 `conventions.rules` and `conventions.gates` from state. The porter/fixer must
 obey the target repo's rules (e.g. mobile-first, no `:global()`, only `--fs-*`
 tokens for FastStore) — do not impose parity's own conventions on top.
+
+## Routes discipline
+
+If `<target.dir>/.parity/routes.json` exists, the migration has a fixed route list and every
+dispatch that can visit a URL (`hunter`, `sweeper`, `qa`, `fixer`, `porter`, `scout`,
+`perf-optimizer`, `security`, `card-reviewer`) carries `routes_file: <target.dir>/.parity/routes.json`
+next to `source_dir`. The agents' own files say what that means; you only pass the path. Never
+write the file yourself and never widen it to make a finding fit: a route outside it is not part
+of the migration, so a finding there is dropped, not parked. An invalid file stops the run
+(`parity routes show` prints why): `[ask:hard-stop]`.
 
 ## Task brief — every `porter` / `fixer` dispatch
 

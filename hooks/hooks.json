@@ -38,6 +38,15 @@
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/emit-agent-lifecycle.mjs\""
           }
         ]
+      },
+      {
+        "matcher": "mcp__(plugin_parity_)?playwright__browser_(navigate|tabs|run_code_unsafe|evaluate)",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/routes-scope-guard.mjs\""
+          }
+        ]
       }
     ],
     "PostToolUse": [

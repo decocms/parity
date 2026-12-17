@@ -52,6 +52,15 @@ parity intake gaps .parity/intake.json
 | `done-when`, `measured-at`, `out-of-bounds` | `autonomy.doneWhen`, `.measuredAt`, `.outOfBounds` | `autonomy.contract.*` |
 | `hunt-minutes`, `context-restart` | `autonomy.huntMinutes`, `autonomy.contextRestart` | `autonomy.contract.huntMinutes`, `autonomy.contextRestart` |
 
+**Route scope.** When the migrated scope is only some routes of a domain (a blog or landing
+pages under one path while the rest is another stack's store), write the list ONCE, here, from the
+source's routes and the intake, as production paths: `parity routes set --allow /x,/x/** --by
+discovery --dir <target.dir>/.parity`. Show it on the contract's Scope line for the owner to
+correct. The whole domain being the scope means no file at all: never write `allow: ["/**"]` to
+mean "everything". After the contract this file is the owner's: neither you nor any agent edits
+it (`parity routes` is the only writer), and every dispatch passes its path (`SKILL.md`, "Routes
+discipline"). Capture, `run`, the checks, the crawls and the playwright hook all follow it.
+
 **Site profile.** Write `siteProfile` once, from what the migrated SCOPE is, not from the host it
 is served on. A blog, institutional pages or landing pages with no cart, checkout or product page
 of their own are `content`, even under a store's domain with the store's header and footer.
@@ -319,6 +328,7 @@ procedure.
    > - Target repo: `<owner>/<slug>` private, created from `<template>` (authorised: `create-repo:<owner>/<slug>`)
    > - Deploy: the repo is born with deploy — I create the site `<slug>` on the deco control plane (org `<org>`) during `workflows`, so every push to `main` deploys and each PR gets a preview (authorised: `create-site:<slug>`). Or `end`: I create it only at go-live and measure on the dev server until then.
    > - Scope: stage `pages`, starting at `/`; fixes merge into `main` after review + QA + security; fixer: `plugin`
+   > - Routes: `<allow list>` (production paths; nothing else is visited, crawled or judged) — or `whole site` when there is no file
    > - Done = parity ≥ `<target>`, no benchmark regression, `qa-sweep` run, `source-drift` reconciled (the sources of the pre-go-live verification), readiness passing. I never run a deploy (a merge to `main` triggers the control plane's own build, as before).
    > - Budgets: `<fixRounds>` fix rounds, `<tokens or "no">` token ceiling, `<maxParallel>` agents at once, PRs ≤ `<files>` files / `<lines>` lines
    > - Measured at: candidate `<dev server | PR preview>`, prod `<prodUrl>`
