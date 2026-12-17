@@ -58,7 +58,8 @@ describe("crawl normalization", () => {
 
 describe("parity routes", () => {
   const quiet = () => {
-    const o = console.log, e = console.error;
+    const o = console.log;
+    const e = console.error;
     console.log = () => {};
     console.error = () => {};
     return () => {
