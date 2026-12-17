@@ -1,12 +1,13 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { loadMilestones } from "../commands/milestones.ts";
-import { type CapacityReport, decideCapacity, measure, paramsFromFlags } from "../commands/capacity.ts";
+import { type CapacityParams, type CapacityReport, decideCapacity, measure, paramsFromFlags } from "../commands/capacity.ts";
 import { type MilestoneMeasure, measureMilestone } from "../migrate/progress.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { parseEvents } from "../timeline/compute.ts";
 import { computeTime } from "../timeline/time.ts";
 import { type Estimate, estimateMilestone } from "./estimate.ts";
+import { memoizeBySignature } from "../server/hub-util.ts";
 import { readJson } from "./data.ts";
 import { parseQueue } from "./queue.ts";
 import { queueOf } from "./queue-overlay.ts";
@@ -15,10 +16,14 @@ import { readiness } from "./readiness.ts";
 const OPEN = new Set(["todo", "in_progress", "in_review", "deferred"]);
 
 /** What this machine can run at once, with the state's `budget.maxParallel` as the ceiling (`--max`). */
-export function machineCapacity(dir: string, maxParallel?: number): CapacityReport {
+export function capacityParams(maxParallel?: number): CapacityParams {
   const p = paramsFromFlags(maxParallel ? { max: String(maxParallel) } : {});
   if ("error" in p) throw new Error(p.error);
-  return decideCapacity(measure(resolve(dir)), p);
+  return p;
+}
+
+export function machineCapacity(dir: string, maxParallel?: number): CapacityReport {
+  return decideCapacity(measure(resolve(dir)), capacityParams(maxParallel));
 }
 
 /**
@@ -79,10 +84,44 @@ export function milestonesReport(dir: string, o: { output?: string; capacity?: C
   };
 }
 
-/** The slice of the capacity report the screens show; the raw inputs stay on the CLI. */
-export function capacityView(dir: string) {
+/** How long a machine reading is reused: `measure()` shells out (`vm_stat`, `sysctl`) and every open screen polls. */
+const CAPACITY_TTL_MS = 10_000;
+const views = new Map<string, () => ReturnType<typeof readCapacityView>>();
+
+/**
+ * The slice of the capacity report the screens show. `inputs`, `terms` and `params` are what the
+ * header's machine chips judge by: the SAME numbers `decideCapacity` used, so the screen can never
+ * disagree with `parity capacity` about what counts as "short" (an unreadable input is `null`, never 0).
+ */
+function readCapacityView(dir: string) {
   // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
   const state = readJson<Record<string, any>>(join(resolve(dir), "migration.json"));
-  const c = machineCapacity(dir, state?.budget?.maxParallel);
-  return { slots: c.slots, limitedBy: c.limitedBy, unknown: c.unknown, advice: c.advice };
+  const params = capacityParams(state?.budget?.maxParallel);
+  const c = decideCapacity(measure(resolve(dir)), params);
+  return {
+    slots: c.slots,
+    limitedBy: c.limitedBy,
+    unknown: c.unknown,
+    advice: c.advice,
+    inputs: c.inputs,
+    terms: c.terms,
+    params: {
+      reserveGB: params.reserveGB,
+      perAgentGB: params.perAgentGB,
+      reserveDiskGB: params.reserveDiskGB,
+      perAgentDiskGB: params.perAgentDiskGB,
+      swapThreshold: params.swapThreshold,
+      maxParallel: params.maxParallel,
+    },
+  };
+}
+
+export function capacityView(dir: string) {
+  const key = resolve(dir);
+  let get = views.get(key);
+  if (!get) {
+    get = memoizeBySignature(() => "", () => readCapacityView(key), CAPACITY_TTL_MS);
+    views.set(key, get);
+  }
+  return get();
 }

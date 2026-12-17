@@ -189,6 +189,18 @@ parity hub --config ~/.config/parity/hub.json --token $T     # also the default 
 ]
 ```
 
+**Machine health.** Every screen's header shows the machine the run is on: RAM available, swap used / total,
+CPU (1-minute load / cores), free disk, and "cabem N · limitado por X" (the `slots` / `limitedBy` of
+`parity capacity`, the number that explains why a run does not parallelise). They are drawn from
+`GET /api/capacity`, which now also carries `inputs` (the six measures, `null` = unreadable), `terms` and
+`params` (the same thresholds `decideCapacity` used), polled every 15 s and measured at most every 10 s.
+Alerts (`tone-warn` / `tone-bad`, the tooltip says why and what to do): swap only when above the threshold
+AND RAM is short (high swap with RAM to spare is neutral: stale pages); disk below the reserve plus one
+agent (clean worktrees and `parity-output`); load above the cores (bad from twice); RAM below the reserve
+plus one agent. An unreadable measure is `?` in the warning colour, never ok. Home, wizard and chat show
+the hub host's machine; inside a migration, that migration's (a remote one answers with its own, an older
+hub with nothing).
+
 **Archiving.** An old migration (stopped for weeks, owner answered or abandoned) can stay in the file
 with `"archived": true`. The hub then neither lists it nor reads its `.parity/` (the home list reads
 every listed migration on each poll), but counts it: the home says "N migrações arquivadas fora da lista"

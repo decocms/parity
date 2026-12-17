@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Activity, BarChart01, ClockRewind, Columns03, Grid01, MessageChatCircle, Moon01, RefreshCcw01, SwitchHorizontal01, Sun, Users01, Zap } from "@untitledui/icons";
 import { ChatDrawer } from "./components/chat-drawer.tsx";
+import { MachineChips } from "./components/hub-machine.tsx";
 import { Button } from "@ui/components/button.tsx";
 import { TooltipProvider } from "@ui/components/tooltip.tsx";
 import { ActivityScreen } from "./components/hub-activity.tsx";
@@ -243,6 +244,7 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
             </StatusChip>
           </div>
           <div className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
+            <MachineChips />
             <div className="relative">
               <button type="button" onClick={() => setSiteOpen(!siteOpen)} aria-expanded={siteOpen} className="whitespace-nowrap rounded-md px-1.5 py-1 hover:bg-accent hover:text-foreground">Ver site ▾</button>
               {siteOpen && (

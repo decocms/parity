@@ -323,6 +323,19 @@ export interface Capacity {
   limitedBy: "memory" | "cpu" | "swap" | "disk" | "max" | "unknown";
   unknown: string[];
   advice?: string;
+  /** What `parity capacity` measured (`null` = unreadable). Absent from a hub that predates the machine chips. */
+  inputs?: MachineInputs;
+  /** The per-resource terms `decideCapacity` judged by; `swapCap` is null unless swap is high AND RAM short. */
+  terms?: { memSlots: number; cpuSlots: number; swapCap: number | null; diskSlots: number };
+  params?: { reserveGB: number; perAgentGB: number; reserveDiskGB: number; perAgentDiskGB: number; swapThreshold: number; maxParallel: number };
+}
+export interface MachineInputs {
+  cores: number | null;
+  load1: number | null;
+  availableGB: number | null;
+  swapUsedGB: number | null;
+  swapTotalGB: number | null;
+  freeDiskGB: number | null;
 }
 export interface MilestonesReport {
   source: string;
