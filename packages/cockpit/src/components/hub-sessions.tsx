@@ -10,6 +10,8 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
 import { type ChatItem, type SessionChat, type SessionsView, type StreamStatus, addTask, loadChat } from "../lib/hub.ts";
 import { source } from "../lib/api.ts";
+import { text } from "../lib/url-state.ts";
+import { useUrlState } from "../lib/use-url-state.ts";
 import { Md } from "../lib/md.tsx";
 import { S } from "../lib/strings.ts";
 import { AgentAvatar, agentName } from "./agent-avatar.tsx";
@@ -36,7 +38,9 @@ export function StreamPill({ status }: { status: StreamStatus | null }) {
 
 export function SessionsScreen({ data, stream, runStatus }: { data: SessionsView | null; stream: StreamStatus | null; runStatus: string }) {
   const entries = data?.groups.flatMap((g) => g.entries) ?? [];
-  const [pick, setPick] = useState<string | null>(null);
+  // The picked session is `?session=<key>`: a link can point at one agent's conversation. A key the
+  // list no longer has falls through to the default below.
+  const [pick, setPick] = useUrlState("session", text);
   const sel = entries.find((e) => e.key === pick) ?? entries.find((e) => e.state === "running" && e.role !== "orchestrator") ?? entries[0];
   const running = entries.filter((e) => e.state === "running");
   const [open, setOpen] = useState<Set<string>>(new Set());

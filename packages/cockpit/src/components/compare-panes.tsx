@@ -23,6 +23,8 @@ import {
   signatureOf,
 } from "../../../parity/src/engine/pair.ts";
 import { base } from "../lib/hub.ts";
+import { intIn, oneOf } from "../lib/url-state.ts";
+import { useStoredState, useUrlState } from "../lib/use-url-state.ts";
 import type { Resolved } from "../lib/resolve.ts";
 
 /** Logical device frames — fixed pixel sizes scaled to fit, à la Studio's preview.
@@ -36,6 +38,9 @@ const DEVICES = {
   desktop: { w: 1440, h: 900, label: "Desktop", Icon: Monitor04 },
 } as const;
 type Device = keyof typeof DEVICES;
+const DEVICE_IDS = Object.keys(DEVICES) as Device[];
+/** The width input's own bounds, so a hand-edited `?w=` cannot ask for a 0 or 99999 px frame. */
+const WIDTH = intIn(320, 2560);
 type Side = "prod" | "cand";
 
 /** One side of the click, measured in the live pane: the engine's snapshot
@@ -467,15 +472,22 @@ function ComparePanesImpl({
   /** Maps a clicked element to a plan component; shown on the note card and carried on the note. */
   resolve?: (el: Element) => Resolved | null;
 }) {
-  const [device, setDevice] = useState<Device>(() => (window.innerWidth < 768 ? "mobile" : "desktop"));
+  // The view choices live in the URL, not in this component: the side by side keys this component
+  // by URL, so a page change remounts it, and `useState` here reset the viewport on every page pick.
+  const narrow = window.innerWidth < 768;
+  const [device, setDevice] = useUrlState("vp", oneOf(DEVICE_IDS, narrow ? "mobile" : "desktop"));
   // Bugs live at breakpoints between the presets (a grid that wraps at 1280
   // and not at 1440). The note records the real width; `parity section --task`
   // replays it exactly.
-  const [width, setWidth] = useState<number | null>(null);
+  const [width, setWidth] = useUrlState("w", WIDTH);
   // A phone shows one side at a time (switch with the prod/cand control); two 195px panes tell nothing.
-  const [compare, setCompare] = useState(() => window.innerWidth >= 768);
-  const [single, setSingle] = useState<Side>("cand");
-  const [synced, setSynced] = useState(true);
+  const [mode, setMode] = useUrlState("mode", oneOf(["compare", "single"] as const, narrow ? "single" : "compare"));
+  const compare = mode === "compare";
+  const setCompare = (on: boolean) => setMode(on ? "compare" : "single");
+  const [single, setSingle] = useUrlState("side", oneOf(["cand", "prod"] as const, "cand"));
+  // How someone likes to read two panes, not part of what a link shows.
+  const [syncPref, setSyncPref] = useStoredState("parity.syncedScroll", oneOf(["on", "off"] as const, "on"));
+  const synced = syncPref === "on";
   const [annotate, setAnnotate] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const [pick, setPick] = useState<Pick | null>(null);
@@ -711,7 +723,7 @@ function ComparePanesImpl({
         </div>}
 
         {hasProd && !compare && (
-          <Button variant="ghost" size="xs" onClick={() => setSingle((s) => (s === "cand" ? "prod" : "cand"))}>
+          <Button variant="ghost" size="xs" onClick={() => setSingle(single === "cand" ? "prod" : "cand")}>
             <SwitchHorizontal01 className="size-3.5" />
             <span className="flex items-center gap-1.5">
               <span className={`size-2 rounded-full ${single === "prod" ? "bg-chart-1" : "bg-chart-2"}`} />
@@ -722,7 +734,7 @@ function ComparePanesImpl({
 
         {/* device */}
         <div className="flex items-center gap-0.5 rounded-lg bg-muted p-[3px]">
-          {(Object.keys(DEVICES) as Device[]).map((d) => {
+          {DEVICE_IDS.map((d) => {
             const { Icon, label } = DEVICES[d];
             return (
               <button
@@ -762,7 +774,7 @@ function ComparePanesImpl({
               size="xs"
               aria-pressed={synced}
               title={synced ? "Scrolling one pane scrolls the other — click to unlink" : "Panes scroll independently — click to link"}
-              onClick={() => setSynced((s) => !s)}
+              onClick={() => setSyncPref(synced ? "off" : "on")}
             >
               <Columns03 className="size-3.5" /> {synced ? "Synced scroll · on" : "Synced scroll · off"}
             </Button>

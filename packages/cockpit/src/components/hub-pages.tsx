@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
+import { text } from "../lib/url-state.ts";
+import { useUrlState } from "../lib/use-url-state.ts";
 import { Badge } from "@ui/components/badge.tsx";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui/components/tooltip.tsx";
 import type { HubEvent, HubOverview, LibComponent, PlanOverview } from "../lib/hub.ts";
@@ -13,19 +15,10 @@ const RULERS = "Página: o gate da página inteira passou (status da página). C
 
 const gate = (status: string) => (status === "done" ? "gate ok" : status === "skipped" ? "dispensada" : status === "code" ? "código pronto, sem gate" : "sem gate");
 
-/** `#lens=pages&page=<path>` opens a worksheet directly: the coverage list and the go-live item link here. */
-const fromHash = () => {
-  const m = /[#&]page=([^&]+)/.exec(location.hash);
-  return m ? decodeURIComponent(m[1] as string) : null;
-};
-
 export function PagesScreen({ plan, library, events, hub, onOpen }: { plan: PlanOverview | null; library: LibComponent[]; events: HubEvent[]; hub?: HubOverview | null; onOpen: (path: string) => void }) {
-  const [open, setOpen] = useState<string | null>(fromHash);
-  useEffect(() => {
-    const on = () => setOpen(fromHash());
-    window.addEventListener("hashchange", on);
-    return () => window.removeEventListener("hashchange", on);
-  }, []);
+  // `?lens=pages&sheet=<path>` opens a worksheet directly: the coverage list and the go-live item
+  // link here, and a reload stays on it. A path the plan no longer has shows the list.
+  const [open, setOpen] = useUrlState("sheet", text);
   const rows = useMemo(() => {
     const all = libraryRows(library, events);
     return (plan?.pages ?? []).map((p) => {
@@ -35,7 +28,7 @@ export function PagesScreen({ plan, library, events, hub, onOpen }: { plan: Plan
   }, [plan, library, events]);
   if (!rows.length) return <Empty>O plano ainda não tem páginas.</Empty>;
   const sel = open ? rows.find((r) => r.path === open) : null;
-  if (sel) return <PageDetail page={sel} plan={plan} library={library} events={events} hub={hub ?? null} onBack={() => { if (fromHash()) history.replaceState(null, "", "#lens=pages"); setOpen(null); }} onSide={() => onOpen(sel.path)} />;
+  if (sel) return <PageDetail page={sel} plan={plan} library={library} events={events} hub={hub ?? null} onBack={() => setOpen("")} onSide={() => onOpen(sel.path)} />;
   return (
     <ul className="mx-auto w-full max-w-4xl space-y-2 p-3 sm:p-4">
       {rows.map((r) => (

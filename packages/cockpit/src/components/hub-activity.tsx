@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
 import { Badge } from "@ui/components/badge.tsx";
 import { type HubEvent, tool } from "../lib/hub.ts";
+import { flag, pickFrom, text } from "../lib/url-state.ts";
+import { useUrlState } from "../lib/use-url-state.ts";
 import { AgentAvatar, agentName as personaName } from "./agent-avatar.tsx";
 import { Empty, Section, useFresh } from "./hub-parts.tsx";
 
@@ -125,14 +127,16 @@ function HunterPanel() {
 }
 
 export function ActivityScreen({ events }: { events: HubEvent[] }) {
-  const [noise, setNoise] = useState(false);
-  const [type, setType] = useState("");
-  const [agent, setAgent] = useState("");
-  const [q, setQ] = useState("");
+  const [noise, setNoise] = useUrlState("act.noise", flag);
+  const [typeRaw, setType] = useUrlState("act.type", text);
+  const [agentRaw, setAgent] = useUrlState("act.agent", text);
+  const [q, setQ] = useUrlState("act.q", text);
   const [limit, setLimit] = useState(60);
   const all = useMemo(() => activityRows(events, noise), [events, noise]);
   const types = useMemo(() => [...new Set(all.map((r) => r.type))].sort(), [all]);
-  const agents = useMemo(() => [...new Set(all.map((r) => r.agent).filter(Boolean))].sort(), [all]);
+  const agents = useMemo(() => [...new Set(all.map((r) => r.agent).filter(Boolean))].sort() as string[], [all]);
+  const type = pickFrom(typeRaw, types);
+  const agent = pickFrom(agentRaw, agents);
   const rows = useMemo(() => {
     const n = q.trim().toLowerCase();
     return all.filter((r) => (!type || r.type === type) && (!agent || r.agent === agent) && (!n || `${r.what} ${r.component ?? ""} ${r.page ?? ""}`.toLowerCase().includes(n)));

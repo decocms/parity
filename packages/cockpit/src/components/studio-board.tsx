@@ -34,11 +34,12 @@ import {
   type Lane,
   applyFilters,
   badgeRepeatsStatus,
-  emptyFilters,
   groupByLane,
   PR_SHORT,
   prBadge,
 } from "../lib/studio-board.ts";
+import { flag, oneOf, pickFrom, setOf, text } from "../lib/url-state.ts";
+import { useUrlState } from "../lib/use-url-state.ts";
 import { AgentAvatar } from "./agent-avatar.tsx";
 import { Skeleton, StatusChip, hscroll } from "./hub-parts.tsx";
 import { S, statusTone, statusWord } from "../lib/strings.ts";
@@ -187,8 +188,18 @@ function ListView({ by, onOpen }: { by: Record<Lane, BoardCard[]>; onOpen?: (c: 
 const TYPE_CHIPS: CardType[] = ["component", "task", "hunter"];
 
 export function StudioBoard({ cards, pages, agents, onOpen, loading }: { cards: BoardCard[]; pages: string[]; agents: string[]; onOpen?: (c: BoardCard) => void; loading?: boolean }) {
-  const [f, setF] = useState<Filters>(emptyFilters);
-  const [view, setView] = useState<"board" | "list">("board");
+  // Filters and view are in the URL (`board.*`), prefixed: other screens filter by agent too, and a
+  // screen's keys stay in the URL after leaving it.
+  const [search, setSearch] = useUrlState("board.q", text);
+  const [types, setTypes] = useUrlState("board.kind", setOf(TYPE_CHIPS));
+  const [pageRaw, setPage] = useUrlState("board.page", text);
+  const [agentRaw, setAgent] = useUrlState("board.agent", text);
+  const [showHidden, setShowHidden] = useUrlState("board.hidden", flag);
+  const f: Filters = useMemo(
+    () => ({ search, types, page: pickFrom(pageRaw, pages), agent: pickFrom(agentRaw, agents), showHidden }),
+    [search, types, pageRaw, pages, agentRaw, agents, showHidden],
+  );
+  const [view, setView] = useUrlState("board.view", oneOf(["board", "list"] as const, "board"));
   const [lane, setLane] = useState<Lane>("todo");
   const by = useMemo(() => groupByLane(applyFilters(cards, f)), [cards, f]);
   // FLIP: a card that changed lane slides from where it was and flashes once. Cards are remounted
@@ -217,12 +228,11 @@ export function StudioBoard({ cards, pages, agents, onOpen, loading }: { cards: 
     prev.current = now;
   });
   const hiddenCount = cards.filter((c) => c.hidden).length;
-  const toggleType = (t: CardType) =>
-    setF((p) => {
-      const types = new Set(p.types);
-      if (!types.delete(t)) types.add(t);
-      return { ...p, types };
-    });
+  const toggleType = (t: CardType) => {
+    const next = new Set(types);
+    if (!next.delete(t)) next.add(t);
+    setTypes(next);
+  };
   // While the queue is still being read an empty board is "not here yet", not "nothing": skeleton lanes, never a result.
   if (!cards.length && loading)
     return (
@@ -244,7 +254,7 @@ export function StudioBoard({ cards, pages, agents, onOpen, loading }: { cards: 
           <SearchMd className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
           <input
             value={f.search}
-            onChange={(e) => setF({ ...f, search: e.target.value })}
+            onChange={(e) => setSearch(e.target.value)}
             placeholder={S.board.search}
             aria-label={S.board.searchAria}
             className="h-8 w-full rounded-lg border border-input max-md:h-11 bg-background pr-2 pl-8 text-sm outline-none focus:ring-2 focus:ring-ring/20"
@@ -257,19 +267,19 @@ export function StudioBoard({ cards, pages, agents, onOpen, loading }: { cards: 
             </button>
           ))}
         </div>
-        <select value={f.page} onChange={(e) => setF({ ...f, page: e.target.value })} aria-label={S.board.page} className="h-8 max-md:h-11 max-w-[40vw] rounded-lg border border-input bg-background px-2 font-mono text-xs">
+        <select value={f.page} onChange={(e) => setPage(e.target.value)} aria-label={S.board.page} className="h-8 max-md:h-11 max-w-[40vw] rounded-lg border border-input bg-background px-2 font-mono text-xs">
           <option value="">{S.board.allPages}</option>
           {pages.map((p) => <option key={p} value={p}>{p}</option>)}
         </select>
         {agents.length > 0 && (
-          <select value={f.agent} onChange={(e) => setF({ ...f, agent: e.target.value })} aria-label={S.board.agent} className="h-8 max-md:h-11 rounded-lg border border-input bg-background px-2 text-xs">
+          <select value={f.agent} onChange={(e) => setAgent(e.target.value)} aria-label={S.board.agent} className="h-8 max-md:h-11 rounded-lg border border-input bg-background px-2 text-xs">
             <option value="">{S.board.anyAgent}</option>
             {agents.map((a) => <option key={a} value={a}>{a}</option>)}
           </select>
         )}
         {hiddenCount > 0 && (
           <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <input type="checkbox" checked={f.showHidden} onChange={(e) => setF({ ...f, showHidden: e.target.checked })} />
+            <input type="checkbox" checked={f.showHidden} onChange={(e) => setShowHidden(e.target.checked)} />
             {S.board.skipped(hiddenCount)}
           </label>
         )}
