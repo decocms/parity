@@ -18,7 +18,10 @@ export const ROLES = [
   "orchestrator",
   "porter",
   "fixer",
+  "reviewer",
+  "qa",
   "triager",
+  "hunter",
   "runner",
   "other",
   "system",
@@ -83,8 +86,18 @@ const SYSTEM = new Set([
 
 const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
 const iso = (ms: number) => new Date(ms).toISOString();
+// Agents that do one role's job under another name. Without these, reviewer, security, hunter
+// and QA all landed in "Outros", which on a real run was 54 sessions in one undivided pile.
+const ALIAS: Record<string, Role> = {
+  security: "reviewer",
+  "card-reviewer": "reviewer",
+  sweeper: "qa",
+  scout: "hunter",
+  "parity-specialist": "hunter",
+};
 const roleOf = (agent: string): Role => {
   const k = agent.split(":").pop() ?? agent;
+  if (ALIAS[k]) return ALIAS[k];
   return (ROLES as readonly string[]).includes(k) && k !== "system" ? (k as Role) : "other";
 };
 

@@ -36,7 +36,7 @@ export interface UsageLine extends UsageTokens {
   requestedModel?: string;
 }
 
-const scope = new AsyncLocalStorage<UsageTokens & { served?: string }>();
+const scope = new AsyncLocalStorage<UsageTokens & { served?: string; failure?: string }>();
 
 const empty = (): UsageTokens => ({
   input: null,
@@ -57,6 +57,17 @@ export function noteUsage(u: Partial<Record<keyof UsageTokens, number | null | u
   t.cacheRead = add(t.cacheRead, u.cacheRead);
   t.cacheWrite = add(t.cacheWrite, u.cacheWrite);
   t.costUsd = add(t.costUsd, u.costUsd);
+}
+
+/**
+ * Called by a provider that gives up and returns null for a reason that is not "the model had
+ * nothing to say": the call is then an `error` with that reason, not `empty`. A run where every
+ * selector-discovery call answered "Not logged in" logged 72 `empty` lines with 0 tokens, which
+ * read as a quiet model, not as LLM features that never ran.
+ */
+export function noteFailure(reason: string): void {
+  const t = scope.getStore();
+  if (t && !t.failure) t.failure = reason.slice(0, 200);
 }
 
 /** Called by a provider with the concrete model that served the call, when it can tell. */
@@ -80,13 +91,14 @@ export async function recordUsage<T>(
   meta: Pick<UsageLine, "kind" | "feature" | "provider" | "model">,
   fn: () => Promise<T | null>,
 ): Promise<T | null> {
-  const tokens: UsageTokens & { served?: string } = empty();
+  const tokens: UsageTokens & { served?: string; failure?: string } = empty();
   const start = Date.now();
   let outcome: UsageLine["outcome"] = "error";
   let error: string | undefined;
   try {
     const out = await scope.run(tokens, fn);
-    outcome = out == null ? "empty" : "ok";
+    outcome = out != null ? "ok" : tokens.failure ? "error" : "empty";
+    if (out == null && tokens.failure) error = tokens.failure;
     return out;
   } catch (e) {
     error = (e as Error).message?.slice(0, 200);
@@ -94,7 +106,7 @@ export async function recordUsage<T>(
   } finally {
     const file = usageLogPath();
     if (file) {
-      const { served, ...counts } = tokens;
+      const { served, failure: _failure, ...counts } = tokens;
       const line: UsageLine = {
         ts: new Date().toISOString(),
         ...meta,
@@ -121,6 +133,12 @@ export interface UsageBucket {
 }
 export interface UsageSummary extends UsageBucket {
   errors: number;
+  /** Calls that came back with nothing (`empty`) and calls that answered (`ok`). A ledger of 72
+   *  calls, 0 errors and 0 tokens was every call empty: only these two say it. */
+  empty: number;
+  ok: number;
+  /** The newest error's reason, so the screen can say why without reading the file. */
+  lastError?: string;
   /** Calls that reported no tokens at all: counted, never folded in as 0. */
   unmeasured: number;
   input: number | null;
@@ -155,6 +173,8 @@ export function summarizeUsage(lines: Array<Partial<UsageLine>>): UsageSummary {
   const sum: UsageSummary = {
     ...bucket(),
     errors: 0,
+    empty: 0,
+    ok: 0,
     unmeasured: 0,
     input: null,
     output: null,
@@ -168,7 +188,12 @@ export function summarizeUsage(lines: Array<Partial<UsageLine>>): UsageSummary {
   for (const l of lines) {
     if (typeof l.ts !== "string") continue;
     fold(sum, l);
-    if (l.outcome === "error") sum.errors++;
+    if (l.outcome === "error") {
+      sum.errors++;
+      if (l.error) sum.lastError = l.error;
+    }
+    if (l.outcome === "empty") sum.empty++;
+    if (l.outcome === "ok") sum.ok++;
     if (lineTokens(l) === null) sum.unmeasured++;
     sum.input = add(sum.input, l.input);
     sum.output = add(sum.output, l.output);

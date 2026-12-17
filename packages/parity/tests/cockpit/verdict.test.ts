@@ -41,7 +41,7 @@ describe("verdict strip data", () => {
   });
   it("answers 3: a range is two numbers and says it starts after the owner unblocks", () => {
     const v = buildVerdict(hub(), 5, ms({ status: "range", lowMs: 53 * 60000, highMs: 88 * 60000, slots: 4, batches: 5, timedRuns: 3, pooled: [] }), NOW);
-    expect(v.eta).toMatchObject({ kind: "range", text: "53min a 1h28", milestone: "Fluxo de compra", batches: "5 lotes em 4 vagas" });
+    expect(v.eta).toMatchObject({ kind: "range", text: "53min a 1h28", milestone: "Fluxo de compra", batches: "5 lotes de trabalho, 4 agentes em paralelo" });
     expect(v.eta.qualifier).toContain("depois que você destravar");
     expect(v.score).toEqual({ value: 94, delta: 1 });
   });

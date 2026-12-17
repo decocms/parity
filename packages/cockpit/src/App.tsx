@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Activity, BarChart01, ClockRewind, Columns03, Grid01, Moon01, RefreshCcw01, SwitchHorizontal01, Sun, Users01, Zap } from "@untitledui/icons";
+import { Activity, BarChart01, ClockRewind, Columns03, Grid01, MessageChatCircle, Moon01, RefreshCcw01, SwitchHorizontal01, Sun, Users01, Zap } from "@untitledui/icons";
+import { ChatDrawer } from "./components/chat-drawer.tsx";
 import { Button } from "@ui/components/button.tsx";
 import { TooltipProvider } from "@ui/components/tooltip.tsx";
 import { ActivityScreen } from "./components/hub-activity.tsx";
@@ -56,6 +57,13 @@ const NAV = [
 ] as const;
 type Screen = (typeof NAV)[number]["id"];
 
+// The screen lives in the URL (`?v=board`): a reload kept you on the overview, Back left the app,
+// and no screen could be linked or shared. The hash stays the screens' own (card=, lens=).
+const screenFromUrl = (): Screen => {
+  const v = new URLSearchParams(location.search).get("v");
+  return (NAV.some((n) => n.id === v) ? v : "overview") as Screen;
+};
+
 /** >= 1024 px is the dashboard; below it the phone's column stays as it was. */
 function useDesktop() {
   const [m, setM] = useState(() => matchMedia("(min-width: 1024px)").matches);
@@ -71,7 +79,20 @@ function useDesktop() {
 function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
   const desktop = useDesktop();
   const [dark, setDark] = useState(true);
-  const [screen, setScreen] = useState<Screen>("overview");
+  const [screen, setScreenState] = useState<Screen>(screenFromUrl);
+  const [chatOpen, setChatOpen] = useState(() => new URLSearchParams(location.search).has("chat"));
+  const setScreen = useCallback((s: Screen) => {
+    setScreenState(s);
+    const u = new URL(location.href);
+    if (s === "overview") u.searchParams.delete("v");
+    else u.searchParams.set("v", s);
+    if (u.href !== location.href) history.pushState(null, "", u);
+  }, []);
+  useEffect(() => {
+    const on = () => setScreenState(screenFromUrl());
+    addEventListener("popstate", on);
+    return () => removeEventListener("popstate", on);
+  }, []);
   const [hub, setHub] = useState<HubOverview | null>(null);
   const [plan, setPlan] = useState<PlanOverview | null>(null);
   const [library, setLibrary] = useState<LibComponent[]>([]);
@@ -216,7 +237,10 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
             <Button variant="ghost" size="icon-sm" onClick={() => void refreshAll()} title={S.header.refresh} aria-label={S.header.refresh}>
               <RefreshCcw01 className={`size-4 ${spin ? "animate-spin" : ""}`} />
             </Button>
-            <a href="/chat" className="whitespace-nowrap rounded-md px-1.5 py-1 hover:bg-accent hover:text-foreground">{S.chat.link}</a>
+            <Button variant="outline" size="sm" onClick={() => setChatOpen((o) => !o)} aria-expanded={chatOpen} className="gap-1.5">
+              <MessageChatCircle className="size-4" />
+              {S.chat.link}
+            </Button>
             <a href="/new" className="whitespace-nowrap rounded-md px-1.5 py-1 hover:bg-accent hover:text-foreground"><span className="sm:hidden">+ Nova</span><span className="hidden sm:inline">{S.header.newRun}</span></a>
             {plan?.source.prodUrl && <span className="hidden font-mono sm:inline">{new URL(plan.source.prodUrl).host}</span>}
             <Button variant="ghost" size="icon-sm" onClick={toggleTheme} title={S.header.theme} aria-label={S.header.theme}>
@@ -228,6 +252,14 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
         <div className="flex min-h-0 flex-1">
         {/* md+: the screens as a sidebar in two groups, each with its live count. */}
         <nav className="hidden w-48 shrink-0 flex-col gap-4 overflow-auto border-r border-border p-2 md:flex" aria-label="screens">
+          {/* The way to talk to the run, first: it was a small header link nobody found. */}
+          <button type="button" onClick={() => setChatOpen(true)} className="flex w-full items-center gap-2 rounded-lg border border-border bg-card px-2 py-2 text-left text-sm hover:bg-accent">
+            <MessageChatCircle className="size-4 text-brand" />
+            <span className="min-w-0 flex-1">
+              <span className="block font-medium">{S.chat.navTitle}</span>
+              <span className="block truncate text-xs text-muted-foreground">{S.chat.navHint}</span>
+            </span>
+          </button>
           {(["migration", "system"] as const).map((g) => (
             <div key={g}>
               <div className="px-2 pb-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{S.navGroup[g]}</div>
@@ -275,7 +307,7 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
           )}
           {screen === "tasks" && <TasksScreen tasks={tasks} hub={hub} library={library} pages={pages} onCreated={() => void refresh()} />}
           {screen === "activity" && <ActivityScreen events={events} />}
-          {screen === "sessions" && <SessionsScreen data={sessions} stream={stream} tokens={usage?.tokens ?? null} runStatus={st ?? "no-events"} />}
+          {screen === "sessions" && <SessionsScreen data={sessions} stream={stream} runStatus={st ?? "no-events"} />}
           {screen === "usage" && <UsageScreen usage={usage} />}
         </main>
         </div>
@@ -293,6 +325,7 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
           ))}
         </nav>
       </div>
+      <ChatDrawer open={chatOpen} onClose={() => setChatOpen(false)} sessions={sessions} />
     </TooltipProvider>
   );
 }
@@ -364,7 +397,8 @@ function Routed() {
   useEffect(() => {
     if (root) location.replace(`/m/${root.id}/`);
   }, [root]);
-  if (list === "loading" || root) return null;
+  // A blank page for the seconds the list takes read as a broken hub.
+  if (list === "loading" || root) return <p className="p-6 text-sm text-muted-foreground">{S.loading}</p>;
   if (multi && !scoped) return <HomeScreen initial={list} />;
   return <RunApp migrations={multi && scoped ? list : null} />;
 }

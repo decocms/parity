@@ -38,8 +38,22 @@ async function post(text: string, admin: string): Promise<string | null> {
 // The admin token lives for the tab only: it lets whoever holds it run an agent on the hub's machine.
 const KEY = "parity-admin";
 
-/** `/chat`: the hub's own conversation, about every migration and none in particular. */
+/** `/chat`: the hub's own conversation as a page. The same pane opens as a drawer on every screen. */
 export function GeneralChat() {
+  return (
+    <div className="flex h-dvh flex-col bg-background text-foreground">
+      <header className="flex items-center gap-3 border-b border-border px-4 py-2 text-sm">
+        <a href="/?todas" className="text-muted-foreground hover:text-foreground">← {S.header.all}</a>
+        <span className="font-semibold">{S.chat.title}</span>
+        <span className="text-xs text-muted-foreground">{S.chat.subtitle}</span>
+      </header>
+      <GeneralChatPane />
+    </div>
+  );
+}
+
+/** The hub's own conversation, about every migration and none in particular. */
+export function GeneralChatPane() {
   const [view, setView] = useState<View | null | undefined>(undefined);
   const [text, setText] = useState("");
   const [admin, setAdmin] = useState(() => sessionStorage.getItem(KEY) ?? "");
@@ -78,12 +92,7 @@ export function GeneralChat() {
 
   const items = view?.items ?? [];
   return (
-    <div className="flex h-dvh flex-col bg-background text-foreground">
-      <header className="flex items-center gap-3 border-b border-border px-4 py-2 text-sm">
-        <a href="/?todas" className="text-muted-foreground hover:text-foreground">← {S.header.all}</a>
-        <span className="font-semibold">{S.chat.title}</span>
-        <span className="text-xs text-muted-foreground">{S.chat.subtitle}</span>
-      </header>
+    <div className="flex min-h-0 flex-1 flex-col">
       <div className="min-h-0 flex-1 overflow-auto px-4 py-4">
         {view === undefined ? (
           <p className="text-sm text-muted-foreground">{S.sessions.chatLoading}</p>

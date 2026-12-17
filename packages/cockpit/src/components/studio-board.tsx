@@ -36,6 +36,7 @@ import {
   badgeRepeatsStatus,
   emptyFilters,
   groupByLane,
+  PR_SHORT,
   prBadge,
 } from "../lib/studio-board.ts";
 import { AgentAvatar } from "./agent-avatar.tsx";
@@ -94,7 +95,7 @@ function BadgeView({ c }: { c: BoardCard }) {
       onClick={p.url ? (e) => { e.stopPropagation(); window.open(p.url, "_blank", "noopener"); } : undefined}
       className={p.url ? "cursor-pointer hover:underline" : undefined}
     >
-      <StatusChip tone="neutral" toneClass={p.cls} title={p.title}>PR{c.badgeText ? ` ${c.badgeText}` : ""}</StatusChip>
+      <StatusChip tone="neutral" toneClass={p.cls} title={p.title}>PR{c.badgeText ? ` ${c.badgeText}` : ""}{PR_SHORT[c.prState ?? "unknown"] ? ` · ${PR_SHORT[c.prState ?? "unknown"]}` : ""}</StatusChip>
     </span>
   );
 }
