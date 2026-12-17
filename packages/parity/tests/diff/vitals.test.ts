@@ -78,3 +78,34 @@ describe("diffVitals", () => {
     expect(d.ttfb.passed).toBe(false);
   });
 });
+
+describe("diffVitals ttfbCached (#190)", () => {
+  const v = (ttfb: number, ttfbCached?: boolean) => ({
+    lcp: 1000,
+    cls: 0,
+    fcp: 800,
+    ttfb,
+    inp: null,
+    ...(ttfbCached ? { ttfbCached } : {}),
+  });
+
+  it("a cache-served prod TTFB does not flag a healthy cand (false positive)", () => {
+    const d = diffVitals(v(1, true), v(900));
+    expect(d.ttfb.passed).toBe(true);
+    expect(d.ttfb.inconclusive).toBe(true);
+    expect(d.ttfb.reason).toMatch(/prod/);
+    expect(d.anyFailed).toBe(false);
+  });
+
+  it("a cache-served cand TTFB is said to be not compared, not silently a pass", () => {
+    const d = diffVitals(v(150), v(1, true));
+    expect(d.ttfb.inconclusive).toBe(true);
+    expect(d.ttfb.reason).toMatch(/cand/);
+  });
+
+  it("uncached TTFBs are still judged: a real regression still fails", () => {
+    const d = diffVitals(v(150), v(3000));
+    expect(d.ttfb.inconclusive).toBeUndefined();
+    expect(d.ttfb.passed).toBe(false);
+  });
+});

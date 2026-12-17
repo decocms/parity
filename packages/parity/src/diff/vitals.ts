@@ -76,6 +76,11 @@ export interface VitalDelta {
   deltaPct: number | null;
   passed: boolean;
   reason?: string;
+  /**
+   * The metric could not be judged (additive). `passed: true` here means "nothing to report", not
+   * "compared and fine" — consumers that count judged units must not count it.
+   */
+  inconclusive?: boolean;
 }
 
 export interface VitalsDiff {
@@ -103,7 +108,21 @@ export function diffVitals(
     compareRatio(prod[k], cand[k], thresholds[k], thresholds.minDeltaMs[k], thresholds.good[k], k);
   const lcp = ratio("lcp");
   const fcp = ratio("fcp");
-  const ttfb = ratio("ttfb");
+  // A cache-served document reads ~1ms (#498 labels it `ttfbCached`): on either side it is not a
+  // server time, so prod-cached would flag a healthy cand and cand-cached would hide a slow one.
+  // Not comparable is said out loud, never a pass.
+  const ttfb: VitalDelta =
+    prod.ttfbCached || cand.ttfbCached
+      ? {
+          prod: prod.ttfb,
+          cand: cand.ttfb,
+          delta: null,
+          deltaPct: null,
+          passed: true,
+          inconclusive: true,
+          reason: `ttfb: served from the browser cache on ${prod.ttfbCached && cand.ttfbCached ? "both sides" : prod.ttfbCached ? "prod" : "cand"}; not a server time, not compared`,
+        }
+      : ratio("ttfb");
   const inp = ratio("inp");
   const cls = compareAbsolute(
     prod.cls,
