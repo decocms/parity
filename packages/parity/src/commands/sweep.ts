@@ -19,7 +19,7 @@
  */
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import chalk from "chalk";
 import { z } from "zod";
 import { STUDIO_LOGIN_HINT, studioConfigFromEnv } from "../board/studio.ts";
@@ -30,13 +30,14 @@ import {
   hostOf,
 } from "../board/sweep-cards.ts";
 import { a11yIssues, probeA11y } from "../engine/a11y-audit.ts";
+import { STORE_PROBES } from "../engine/flows/adversarial.ts";
 import { menuLinkIssues, probeMenuLinks } from "../engine/menu-audit.ts";
 import { HAMBURGER_SELECTORS } from "../engine/menu-links.ts";
 import { politeFetch } from "../engine/noise.ts";
 import { regressionIssues, runRegressionSpecs } from "../engine/regression-specs.ts";
 import { selectorsFor } from "../engine/selectors.ts";
 import { loadParityRc } from "../ignore/parser.ts";
-import { type SiteProfile, detectSiteProfile } from "../learned/platform.ts";
+import { type SiteProfile, detectSiteProfile, recordedProfile } from "../learned/platform.ts";
 import { getRunPaths, listRuns } from "../storage/fs.ts";
 import { type FlowName, Issue } from "../types/schema.ts";
 import { e2eCommand } from "./e2e.ts";
@@ -134,11 +135,16 @@ export function splitFlowsByProfile(
   if (profile !== "content") return { run: flows, skipped: [] };
   const run: string[] = [];
   const skipped: SkippedFlow[] = [];
+  const reason = `site profile is content (${evidence}); no store to exercise`;
   for (const f of flows) {
-    if (STORE_FLOWS.has(f as FlowName))
-      skipped.push({ flow: f, reason: `site profile is content (${evidence}); no store to exercise` });
+    if (STORE_FLOWS.has(f as FlowName)) skipped.push({ flow: f, reason });
     else run.push(f);
   }
+  // The adversarial flow stays (search, newsletter and the malformed path apply anywhere) but its
+  // cart/PLP/PDP/checkout probes are dropped inside it: list them, a probe that did not run must
+  // read as skipped.
+  if (run.includes("adversarial"))
+    for (const p of STORE_PROBES) skipped.push({ flow: `adversarial/${p}`, reason });
   return { run, skipped };
 }
 
@@ -167,10 +173,16 @@ export async function sweepCommand(opts: SweepCommandOptions): Promise<number> {
   // what the site can exercise.
   let skippedFlows: SkippedFlow[] = [];
   let flows = opts.flows?.trim() ?? "";
+  let profile: SiteProfile | undefined;
   if (!flows) {
+    // A recorded decision beats detection (same order as `run`): detection reads the page shell, and
+    // a content site inside a store's header/footer reads as commerce.
+    const recorded = recordedProfile(resolve(".parity"));
+    profile = recorded ?? (await sweepSiteProfile(opts.url));
     const split = splitFlowsByProfile(
       selectSweepFlows(rc, process.env, { skipAdversarial: opts.skipAdversarial }),
-      await sweepSiteProfile(opts.url),
+      profile,
+      recorded ? "recorded in .parity/migration.json siteProfile" : undefined,
     );
     flows = split.run.join(",");
     skippedFlows = split.skipped;
@@ -181,6 +193,7 @@ export async function sweepCommand(opts: SweepCommandOptions): Promise<number> {
     null;
   const code = await e2eCommand({
     url: opts.url,
+    profile,
     flows,
     viewports: opts.viewports,
     cep: opts.cep ?? rc.cep,
@@ -425,7 +438,12 @@ async function addProbeFindings(
  * (Antithesis calls these "sometimes" properties: they fail when never true). Pure, exported for
  * the test.
  */
-export function missedFloors(report: Pick<RawSweepReport, "flowCaptures" | "allIssues">): string[] {
+export function missedFloors(
+  report: Pick<RawSweepReport, "flowCaptures" | "allIssues" | "flowsSkipped">,
+): string[] {
+  // A flow the site profile skipped is "skipped" (said on the run), not a milestone missed: the
+  // floors below would otherwise list cart/checkout on every content-site sweep.
+  const skipped = new Set((report.flowsSkipped ?? []).map((f) => f.flow));
   const caps = report.flowCaptures ?? [];
   const ok = (flow: string, step: string) =>
     caps.some(
@@ -435,18 +453,20 @@ export function missedFloors(report: Pick<RawSweepReport, "flowCaptures" | "allI
   const searchEmpty = (report.allIssues ?? []).some(
     (i) => i.check === "search-results" && !i.inconclusive,
   );
-  const floors: [string, boolean][] = [
+  // [name, reached, owning flow]: the order is the board's reading order.
+  const floors: [string, boolean, string][] = [
     [
       "adicionar ao carrinho",
       ok("purchase-journey", "add-to-cart") || ok("cart-interactions", "seed-cart"),
+      "purchase-journey",
     ],
-    ["escolher uma variante", ok("purchase-journey", "select-variant")],
-    ["busca com resultado", ok("search", "submit-results") && !searchEmpty],
-    ["chegar ao checkout", ok("purchase-journey", "go-checkout")],
+    ["escolher uma variante", ok("purchase-journey", "select-variant"), "purchase-journey"],
+    ["busca com resultado", ok("search", "submit-results") && !searchEmpty, "search"],
+    ["chegar ao checkout", ok("purchase-journey", "go-checkout"), "purchase-journey"],
   ];
-  if (ran("checkout")) floors.push(["selecionar Pix", ok("checkout", "select-payment")]);
-  if (ran("account-area")) floors.push(["área logada", ok("account-area", "verify-session")]);
-  return floors.filter(([, reached]) => !reached).map(([name]) => name);
+  if (ran("checkout")) floors.push(["selecionar Pix", ok("checkout", "select-payment"), "checkout"]);
+  if (ran("account-area")) floors.push(["área logada", ok("account-area", "verify-session"), "account-area"]);
+  return floors.filter(([, reached, flow]) => !reached && !skipped.has(flow)).map(([name]) => name);
 }
 
 /** `flow/probe` names the sweep check reported as not verified. */

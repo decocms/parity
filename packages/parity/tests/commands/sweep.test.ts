@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { STORE_PROBES, probeNames } from "../../src/engine/flows/adversarial.ts";
 import {
   annotateTrend,
   applyCardReview,
@@ -44,6 +45,15 @@ describe("selectSweepFlows", () => {
   });
 });
 
+describe("STORE_PROBES", () => {
+  it("every name exists in PROBES (a renamed probe would silently stop being filtered)", () => {
+    const names = probeNames();
+    expect(names.length).toBeGreaterThan(10); // floor: the probe list was actually read
+    expect(STORE_PROBES.size).toBeGreaterThan(5);
+    for (const p of STORE_PROBES) expect(names, `unknown store probe ${p}`).toContain(p);
+  });
+});
+
 describe("splitFlowsByProfile", () => {
   const all = selectSweepFlows({ checkout: { enabled: true } }, {});
 
@@ -55,7 +65,19 @@ describe("splitFlowsByProfile", () => {
       expect(skipped.find((s) => s.flow === f)?.reason).toMatch(/content/);
     }
     expect(run).toEqual(expect.arrayContaining(["homepage", "spa-navigation", "adversarial"]));
-    expect(run.length + skipped.length).toBe(all.length); // nothing vanishes unaccounted
+    // nothing vanishes unaccounted (adversarial/<probe> entries are probes inside a flow that ran)
+    expect(run.length + skipped.filter((s) => !s.flow.includes("/")).length).toBe(all.length);
+  });
+
+  it("content site: the adversarial flow stays but its store probes are listed as skipped", () => {
+    expect(STORE_PROBES.size).toBeGreaterThan(5); // floor: the set is not empty
+    const { skipped } = splitFlowsByProfile(all, "content", "recorded");
+    for (const p of STORE_PROBES) {
+      expect(skipped.find((s) => s.flow === `adversarial/${p}`)?.reason).toMatch(/recorded/);
+    }
+    // the probes that apply anywhere are NOT listed
+    for (const p of ["path-null-byte", "newsletter-invalid-email", "search-xss"])
+      expect(skipped.some((s) => s.flow === `adversarial/${p}`)).toBe(false);
   });
 
   it("FALSE POSITIVE: a store keeps every flow and reports no skip", () => {
@@ -189,6 +211,20 @@ describe("buildScheduleJob", () => {
     ]);
     expect(target.secretRefs).toEqual(["parity-sweep-shop-example"]);
     expect(JSON.stringify(job)).not.toMatch(/PASSWORD=|TOKEN=/);
+  });
+});
+
+describe("missedFloors on a content site", () => {
+  it("floors of skipped store flows are not listed as missed (they were not attempted on purpose)", () => {
+    const { skipped } = splitFlowsByProfile(selectSweepFlows({}, {}), "content");
+    expect(skipped.length).toBeGreaterThan(0);
+    expect(missedFloors({ flowCaptures: [], allIssues: [], flowsSkipped: skipped })).toEqual([]);
+  });
+
+  it("FALSE NEGATIVE guard: a store whose cart never filled still lists its floors", () => {
+    expect(missedFloors({ flowCaptures: [], allIssues: [], flowsSkipped: [] })).toContain(
+      "adicionar ao carrinho",
+    );
   });
 });
 
