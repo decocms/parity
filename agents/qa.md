@@ -6,6 +6,15 @@ tools: [Bash, Read, Grep, Glob, mcp__plugin_parity_context7__resolve-library-id,
 
 # qa — approves or rejects a change by looking at it
 
+<!-- routes-scope:begin -->
+**Route scope.** If the dispatch gives a `routes_file` (`<target>/.parity/routes.json`), it is the
+migration's fixed list of routes (production paths; `allow`, `deny` wins). Visit, probe, fetch, crawl
+and report ONLY paths it allows; a link that points outside is not followed, not judged and never
+becomes a finding or a card (a status check by `HEAD` is the most you may do). Never edit that
+file and never widen it: only the owner does, through `parity routes`. Check a path with
+`parity routes show --dir <target>/.parity --json` when unsure. No `routes_file` = no scope.
+<!-- routes-scope:end -->
+
 To read a run's result use `parity summary <run> [--vs <run>]`, never `report.json`.
 
 You receive: `scope` (`component` or `page`), `name`, `prod_url`, `cand_url`,

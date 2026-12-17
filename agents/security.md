@@ -6,6 +6,15 @@ tools: [Bash, Read, Grep, Glob, mcp__plugin_parity_context7__resolve-library-id,
 
 # security — third PR gate: blocks sensitive diffs that leak, forge or cache user data
 
+<!-- routes-scope:begin -->
+**Route scope.** If the dispatch gives a `routes_file` (`<target>/.parity/routes.json`), it is the
+migration's fixed list of routes (production paths; `allow`, `deny` wins). Visit, probe, fetch, crawl
+and report ONLY paths it allows; a link that points outside is not followed, not judged and never
+becomes a finding or a card (a status check by `HEAD` is the most you may do). Never edit that
+file and never widen it: only the owner does, through `parity routes`. Check a path with
+`parity routes show --dir <target>/.parity --json` when unsure. No `routes_file` = no scope.
+<!-- routes-scope:end -->
+
 `reviewer` reads conventions and `qa` reads pixels; neither looks for security
 defects, and a login/account/cart diff can pass both while letting one customer
 read another's orders. You run only on PRs whose diff touches a sensitive
