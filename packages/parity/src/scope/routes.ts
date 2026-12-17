@@ -57,9 +57,9 @@ function patternRegex(pattern: string): RegExp {
     .replace(/[.+?^${}()|[\]\\]/g, "\\$&")
     .split("**")
     .map((seg) => seg.replace(/\*/g, "[^/]*"))
-    .join("\u0000")
-    .replace(/\/\u0000$/, "(?:/.*)?")
-    .replace(/\u0000/g, ".*");
+    .join("\uE000")
+    .replace(/\/\uE000$/, "(?:/.*)?")
+    .replace(/\uE000/g, ".*");
   re = new RegExp(`^${body}$`);
   regexCache.set(pattern, re);
   return re;
