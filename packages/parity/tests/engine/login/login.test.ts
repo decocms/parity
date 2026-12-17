@@ -74,7 +74,6 @@ describe("accounts", () => {
   });
   afterEach(() => {
     process.env.PARITY_ACCOUNTS_DIR = undefined;
-    // biome-ignore lint/performance/noDelete: env vars stringify undefined
     delete process.env.PARITY_ACCOUNTS_DIR;
   });
 
