@@ -111,7 +111,7 @@ describe("Studio board adapter", () => {
     it("type, search, agent and page narrow it; a shared component survives a page filter", () => {
       expect(applyFilters(cards, { ...emptyFilters(), types: new Set(["hunter"]) }).every((c) => c.kind === "hunter")).toBe(true);
       expect(applyFilters(cards, { ...emptyFilters(), search: "LOGIN" }).map((c) => c.kind)).toEqual(["hunter"]);
-      expect(applyFilters(cards, { ...emptyFilters(), agent: "parity:fixer" }).map((c) => c.id)).toEqual(["t:3"]);
+      expect(applyFilters(cards, { ...emptyFilters(), agent: "fixer" }).map((c) => c.id)).toEqual(["t:3"]); // the filter value is the agent key: `parity:fixer` and `fixer` are one
       const onX = applyFilters(cards, { ...emptyFilters(), page: "/x" }).map((c) => c.id);
       expect(onX).toContain("c:G"); // global: on every page
       expect(onX).not.toContain("c:A"); // only on "/"

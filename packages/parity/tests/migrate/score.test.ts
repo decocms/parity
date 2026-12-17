@@ -81,6 +81,34 @@ describe("scoreOfRecord (#816): one score, every surface", () => {
     expect(cockpit).toMatchObject({ value: 70, runId: "11", declared: false });
   });
 
+  it("a later round-summary with a score and no runId makes the declared run stale: the newest full run stands, the report rides beside it", () => {
+    // The shape a live pilot emitted: round 3 declared run 10, rounds 4 and 5 closed with no runId.
+    events(
+      { type: "round-summary", round: 3, score: 91, runId: "10" },
+      { type: "round-summary", round: 4, score: 93, adjusted: 96 },
+    );
+    const sor = scoreOfRecord(dir);
+    expect(sor).toMatchObject({ measured: true, runId: "11", declared: false, reported: { round: 4, score: 93, adjusted: 96 } });
+    expect(sor.measured && sor.caveat).toContain("round 4 closed without a run id");
+    expect(overview(dir).scoreOfRecord).toEqual(sor);
+  });
+
+  it("the declared run stays declared when it is also the newest full run, and a runId-less summary BEFORE it changes nothing", () => {
+    events({ type: "round-summary", round: 2, score: 60 }, { type: "round-summary", round: 3, score: 70, runId: "11" });
+    const sor = scoreOfRecord(dir);
+    expect(sor).toMatchObject({ runId: "11", declared: true });
+    expect(sor.measured && sor.reported).toBeUndefined();
+  });
+
+  it("readiness evidence is shown from the repo root, never as this host's absolute path", () => {
+    events({ type: "source-run", round: 3, source: "measure", runId: "10" });
+    const withEvidence = readiness(dir).items.filter((i) => i.evidence);
+    // Floor: the score item carries the run's report.json, so an empty list would pass vacuously.
+    expect(withEvidence.length).toBeGreaterThan(0);
+    for (const i of withEvidence) expect(i.evidence).not.toMatch(/^\/|^[A-Za-z]:\\/);
+    expect(withEvidence.find((i) => i.id === "score")?.evidence).toBe(".parity/runs/r3-prod/runs/10/report.json");
+  });
+
   it("a declared run that measured another host is not taken; the fallback says why", () => {
     events({ type: "round-summary", round: 3, runId: "13" });
     const sor = scoreOfRecord(dir);

@@ -2,12 +2,12 @@
 import type { MigrationCard } from "./hub.ts";
 
 /**
- * Archived = put away by its owner: a dot-prefixed name or id (the directory convention for
+ * Archived = put away by its owner (`archived: true` in the hub config, which the server sets), a dot-prefixed name or id (the directory convention for
  * "hidden"), or an `-archived` / `-frozen` suffix on the name. A migration that merely stopped
  * is NOT archived: it may be waiting on its owner.
  */
-export const isArchived = (m: Pick<MigrationCard, "id" | "name">): boolean =>
-  [m.id, m.name].some((x) => x.startsWith(".") || /[-_ ](archived|frozen|arquivad[ao])$/i.test(x));
+export const isArchived = (m: Pick<MigrationCard, "id" | "name"> & { archived?: boolean }): boolean =>
+  m.archived === true || [m.id, m.name].some((x) => x.startsWith(".") || /[-_ ](archived|frozen|arquivad[ao])$/i.test(x));
 
 const live = (m: MigrationCard) => m.runState?.status === "running" || m.agents > 0;
 

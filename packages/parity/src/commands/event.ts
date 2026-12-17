@@ -1,6 +1,8 @@
 import { resolve } from "node:path";
 import chalk from "chalk";
 import { emitEvent } from "../events.ts";
+import { defaultOutput } from "../hub/data.ts";
+import { scoreOfRecord } from "../migrate/score.ts";
 
 /**
  * `parity event <type> [--data <json>] [--dir <.parity>]` — the sanctioned way
@@ -33,6 +35,15 @@ export function eventCommand(type: string, opts: EventOptions): number {
     }
   }
   const dir = resolve(opts.dir);
+  // A round-summary that reports a score without the run it came from cannot be told apart from a
+  // diagnostic number: the hub then kept showing an earlier round's run as the score of record
+  // while three later rounds closed. Stamp it with the newest full paired run; when there is none,
+  // say so and write it anyway (the Stop hook insists on the event, and a missing run is no reason to lose it).
+  if (type === "round-summary" && typeof data.score === "number" && !(typeof data.runId === "string" && data.runId)) {
+    const r = scoreOfRecord(dir, defaultOutput(dir), { ignoreDeclared: true });
+    if (r.measured) data = { ...data, runId: r.runId };
+    else console.error(chalk.yellow("round-summary carries a score but no runId, and no full paired run was found to stamp it with"));
+  }
   emitEvent(dir, type, data);
   console.log(`${chalk.green("✓")} ${type} → ${dir}/events.jsonl`);
   return 0;

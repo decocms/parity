@@ -31,7 +31,6 @@ export function VerdictStrip({ hub, questions, ms, onRefresh }: { hub: HubOvervi
   const total = run.total;
   const used = hub.state?.budget?.used ?? run.round ?? 0;
   const hasBudget = v.blockers.some((b) => b.kind === "budget");
-  const lastRound = typeof total === "number" && used >= total - 1;
   const req = hub.budgetRequest;
   const reqNote = req && (req.status === "applied" ? `pedido de ${req.fixRounds} rounds aplicado` : `pedido de ${req.fixRounds} rounds enviado, esperando o run aplicar`);
   const ring = run.tone === "bad" || run.tone === "warn" ? "border-warning/50" : "border-border";
@@ -59,8 +58,8 @@ export function VerdictStrip({ hub, questions, ms, onRefresh }: { hub: HubOvervi
         {(open > 0 || typeof total === "number") && (
           <div className="mt-3 flex flex-wrap gap-2">
             {open > 0 && <Button variant="brand" data-tap onClick={() => document.getElementById("waiting-on-you")?.scrollIntoView({ behavior: "smooth", block: "center" })}>{S.verdict.answer}</Button>}
-            {/* Always reachable: the owner decides to extend before the budget runs out, not after. Loud on the last round. */}
-            {typeof total === "number" && <Button variant={(hasBudget || lastRound) && open === 0 ? "brand" : "outline"} data-tap onClick={() => setDialog(true)}>{S.verdict.raiseBudget}</Button>}
+            {/* Always reachable: the owner decides to extend before the budget runs out, not after. Loud only once the budget is spent: the last round still running is not a reason to ask for more. */}
+            {typeof total === "number" && <Button variant={hasBudget && open === 0 ? "brand" : "outline"} data-tap onClick={() => setDialog(true)}>{S.verdict.raiseBudget}</Button>}
           </div>
         )}
       </Cell>
@@ -73,6 +72,7 @@ export function VerdictStrip({ hub, questions, ms, onRefresh }: { hub: HubOvervi
             {S.verdict.score} <b className="font-mono text-foreground">{v.score.value}</b>
             {v.score.delta !== null && <> ({S.verdict.scoreDelta(v.score.delta)})</>}
             {v.score.runId && <span className="ml-1 font-mono text-xs">{S.verdict.scoreRun(v.score.runId, v.score.declared === true)}</span>}
+            {v.score.reported && <span className="block text-xs">{S.verdict.scoreReported(v.score.reported)}</span>}
           </p>
         )}
       </Cell>

@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { eventCommand } from "../../src/commands/event.ts";
@@ -24,5 +24,33 @@ describe("parity event round-summary", () => {
     expect(ts).toBeTruthy();
     expect(type).toBe("round-summary");
     expect(rest).toEqual(data);
+  });
+
+  const paired = (id: string, score: number) => {
+    const d = join(tmp.path, "parity-output", "runs", id);
+    mkdirSync(d, { recursive: true });
+    writeFileSync(join(d, "report.json"), JSON.stringify({ timestamp: "2026-11-01T00:00:00.000Z", prodUrl: "https://prod.example.com", candUrl: "https://cand.example.com", verdict: { status: "warn", score } }));
+  };
+  const written = () => readFileSync(join(tmp.path, ".parity", "events.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+
+  it("stamps a scored summary that names no run with the newest full paired run", () => {
+    const dir = join(tmp.path, ".parity");
+    mkdirSync(dir, { recursive: true });
+    paired("2026-11-01T00-00-00-000Z", 89);
+    expect(eventCommand("round-summary", { dir, data: JSON.stringify({ round: 7, score: 89 }) })).toBe(0);
+    const [e, ...more] = written();
+    expect(more).toHaveLength(0);
+    expect(e).toMatchObject({ round: 7, score: 89, runId: "2026-11-01T00-00-00-000Z" });
+  });
+
+  it("keeps a runId the caller named, and writes the summary unstamped when no run exists (never invents one)", () => {
+    const dir = join(tmp.path, ".parity");
+    mkdirSync(dir, { recursive: true });
+    expect(eventCommand("round-summary", { dir, data: JSON.stringify({ round: 1, score: 50 }) })).toBe(0);
+    paired("2026-11-01T00-00-00-000Z", 89);
+    expect(eventCommand("round-summary", { dir, data: JSON.stringify({ round: 2, score: 60, runId: "named" }) })).toBe(0);
+    const [a, b] = written();
+    expect(a.runId).toBeUndefined();
+    expect(b.runId).toBe("named");
   });
 });

@@ -189,6 +189,14 @@ parity hub --config ~/.config/parity/hub.json --token $T     # also the default 
 ]
 ```
 
+**Archiving.** An old migration (stopped for weeks, owner answered or abandoned) can stay in the file
+with `"archived": true`. The hub then neither lists it nor reads its `.parity/` (the home list reads
+every listed migration on each poll), but counts it: the home says "N migrações arquivadas fora da lista"
+with a link that adds `?archived=1`, and `parity hub --include-archived` lists them as ordinary
+migrations. `/m/<id>` keeps working, so a bookmark does not break. An archived entry whose directory
+is gone is dropped, not an error. The list's per-migration overview is also reused for 15 s while none
+of its state files changed.
+
 `/` becomes a grid of migration cards, urgent first (stopped, then waiting on the owner, then
 unreachable, paused, waiting, running): site, a mini phase stepper, phase and round, fix
 budget, score and trend, run state with the reason, last event age, open questions, open owner
@@ -357,7 +365,10 @@ round's closing measurement: the newest `source-run {source: "measure", runId}` 
 `round-summary {runId}` event. With nothing declared (or the declared run unreadable, or measured
 against another host) it falls back to the newest full paired run against the plan's prod, marked
 `declared: false` with the caveat "not a declared closing measurement" (readiness: "não é uma
-medição de fechamento declarada"). Never a run whose prod host differs from the plan's (a reference
+medição de fechamento declarada"). A `round-summary` that carries a `score` but no `runId` and is
+newer than the declared run makes that run stale: the newest full run stands, the summary's own
+numbers ride beside it as `reported {round, score, adjusted?}`, never in its place. `parity event
+round-summary` stamps such a summary with the newest full paired run when it is written. Never a run whose prod host differs from the plan's (a reference
 comparison against the old site), a `partial` report, or a `--pages` subset smaller than the plan;
 none left is "not measured", never the score of such a run. A chosen run with no verdict or an
 inconclusive one is that measurement and reads `unknown`, not an older run's number. The `score`

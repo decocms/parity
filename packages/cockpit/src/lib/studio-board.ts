@@ -11,6 +11,7 @@
 import type { HubEvent } from "./fold.ts";
 import { foldActive, foldStatuses } from "./fold.ts";
 import type { LibComponent, OwnerTask, PrState } from "./hub.ts";
+import { agentKey } from "./personas.ts";
 import { S } from "./strings.ts";
 
 export const LANES = ["triage", "todo", "in_progress", "in_review", "done"] as const;
@@ -236,7 +237,7 @@ export function applyFilters(cards: BoardCard[], f: Filters): BoardCard[] {
     if (f.types.size && !f.types.has(c.kind)) return false;
     // A shared component belongs to every page; a card with no page is not filtered out by one.
     if (f.page && c.pages.length && !c.pages.includes(f.page) && !c.tags.includes("global")) return false;
-    if (f.agent && !c.agents.includes(f.agent)) return false;
+    if (f.agent && !c.agents.some((a) => agentKey(a) === f.agent)) return false;
     if (q && !`${c.title} ${c.tags.join(" ")}`.toLowerCase().includes(q)) return false;
     return true;
   });

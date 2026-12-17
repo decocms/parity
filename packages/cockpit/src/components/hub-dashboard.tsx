@@ -141,6 +141,7 @@ function Kpis({ hub, scores, measure, pagesBy, pagesTotal, nQuestions, onCompone
           {rec?.delta != null && <span className={`font-mono text-xs ${rec.delta >= 0 ? "text-tone-ok" : "text-tone-bad"}`}>{rec.delta >= 0 ? "+" : ""}{rec.delta}</span>}
         </div>
         {rec?.runId && <Sub>{S.verdict.scoreRun(rec.runId, rec.declared === true)}</Sub>}
+        {rec?.reported && <Sub>{S.verdict.scoreReported(rec.reported)}</Sub>}
         <Sparkline pts={scores.map((p) => p.score)} />
       </Tile>
       <Tile label={S.tile.round} tip={S.tip.round}>
@@ -175,7 +176,7 @@ function Kpis({ hub, scores, measure, pagesBy, pagesTotal, nQuestions, onCompone
       </Tile>
       <Tile label={S.tile.findings} tip={S.tip.queue}>
         <Big>{nFindings === null ? "—" : <Num value={nFindings} />}</Big>
-        <Sub>{findings ? Object.entries(findings).filter(([, n]) => n > 0).map(([k, n]) => `${n} ${k}`).join(" · ") || S.sub.noneOpen : S.usage.noData}</Sub>
+        <Sub>{findings ? Object.entries(findings).filter(([, n]) => n > 0).map(([k, n]) => `${n} ${k}`).join(" · ") || S.sub.noneOpen : S.usage.noData}{hub.counts.deferred ? ` · ${hub.counts.deferred} adiadas` : ""}</Sub>
       </Tile>
       <Tile label={S.tile.llm} tip={S.usage.scope} onClick={onUsage}>
         <Big>{usage?.tokens == null ? "—" : fmtTokens(usage.tokens)}</Big>

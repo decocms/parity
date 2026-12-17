@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Badge } from "@ui/components/badge.tsx";
-import { type MigrationCard, ago, loadMigrations, pendingTasks } from "../lib/hub.ts";
+import { type MigrationCard, ago, loadArchivedCount, loadMigrations, pendingTasks } from "../lib/hub.ts";
 import { Empty, StatusChip, StatusDot } from "./hub-parts.tsx";
 import { RUN_TONE, S } from "../lib/strings.ts";
 import { isArchived } from "../lib/migrations.ts";
@@ -84,12 +84,28 @@ function Card({ m, onPick }: { m: MigrationCard; onPick?: (id: string) => void }
 /** Home when the hub serves several migrations: urgent first (the server sorts), one tap into the run. */
 export function HomeScreen({ initial, onPick }: { initial: MigrationCard[]; onPick?: (id: string) => void }) {
   const [list, setList] = useState(initial);
+  // Archived runs are off the list, not gone: say how many, and one click lists them (and `?archived=1` keeps it).
+  const [withArchived, setWithArchived] = useState(() => new URLSearchParams(location.search).get("archived") === "1");
+  const [nArchived, setNArchived] = useState<number | null>(null);
+  const toggleArchived = () => {
+    const next = !withArchived;
+    const u = new URL(location.href);
+    if (next) u.searchParams.set("archived", "1");
+    else u.searchParams.delete("archived");
+    history.replaceState(null, "", u);
+    setWithArchived(next);
+  };
   // Archived runs sink to the end; the server's urgent-first order holds inside each half.
   const sorted = [...list].sort((a, b) => Number(isArchived(a)) - Number(isArchived(b)));
   useEffect(() => {
-    const t = setInterval(() => void loadMigrations().then((l) => l && setList(l)), 10_000);
+    const load = () => {
+      void loadMigrations(withArchived).then((l) => l && setList(l));
+      void loadArchivedCount().then(setNArchived);
+    };
+    load();
+    const t = setInterval(load, 10_000);
     return () => clearInterval(t);
-  }, []);
+  }, [withArchived]);
   return (
     <div className="min-h-dvh bg-background text-foreground">
       <header className="flex h-12 items-center gap-2 border-b border-border px-3 sm:px-4">
@@ -100,6 +116,12 @@ export function HomeScreen({ initial, onPick }: { initial: MigrationCard[]; onPi
         <a href="/new" className="rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground">{S.home.newRun}</a>
       </header>
       <div className="mx-auto w-full max-w-6xl p-3 sm:p-4">
+      {(nArchived ?? 0) > 0 && (
+        <p className="mb-3 text-xs text-muted-foreground">
+          {(withArchived ? S.home.archivedShown : S.home.archivedHidden)(nArchived as number)}{" "}
+          <button type="button" className="underline hover:text-foreground" onClick={toggleArchived}>{withArchived ? S.home.hideArchived : S.home.showArchived}</button>
+        </p>
+      )}
       {list.length ? (
         <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{sorted.map((m) => <div key={m.id} className="anim-in"><Card m={m} onPick={onPick} /></div>)}</div>
       ) : (

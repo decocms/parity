@@ -187,7 +187,7 @@ function ListView({ by, onOpen }: { by: Record<Lane, BoardCard[]>; onOpen?: (c: 
 
 const TYPE_CHIPS: CardType[] = ["component", "task", "hunter"];
 
-export function StudioBoard({ cards, pages, agents, onOpen, loading }: { cards: BoardCard[]; pages: string[]; agents: string[]; onOpen?: (c: BoardCard) => void; loading?: boolean }) {
+export function StudioBoard({ cards, pages, agents, onOpen, loading }: { cards: BoardCard[]; pages: string[]; agents: Array<{ value: string; label: string }>; onOpen?: (c: BoardCard) => void; loading?: boolean }) {
   // Filters and view are in the URL (`board.*`), prefixed: other screens filter by agent too, and a
   // screen's keys stay in the URL after leaving it.
   const [search, setSearch] = useUrlState("board.q", text);
@@ -196,7 +196,7 @@ export function StudioBoard({ cards, pages, agents, onOpen, loading }: { cards: 
   const [agentRaw, setAgent] = useUrlState("board.agent", text);
   const [showHidden, setShowHidden] = useUrlState("board.hidden", flag);
   const f: Filters = useMemo(
-    () => ({ search, types, page: pickFrom(pageRaw, pages), agent: pickFrom(agentRaw, agents), showHidden }),
+    () => ({ search, types, page: pickFrom(pageRaw, pages), agent: pickFrom(agentRaw, agents.map((a) => a.value)), showHidden }),
     [search, types, pageRaw, pages, agentRaw, agents, showHidden],
   );
   const [view, setView] = useUrlState("board.view", oneOf(["board", "list"] as const, "board"));
@@ -274,7 +274,7 @@ export function StudioBoard({ cards, pages, agents, onOpen, loading }: { cards: 
         {agents.length > 0 && (
           <select value={f.agent} onChange={(e) => setAgent(e.target.value)} aria-label={S.board.agent} className="h-8 max-md:h-11 rounded-lg border border-input bg-background px-2 text-xs">
             <option value="">{S.board.anyAgent}</option>
-            {agents.map((a) => <option key={a} value={a}>{a}</option>)}
+            {agents.map((a) => <option key={a.value} value={a.value}>{a.label}</option>)}
           </select>
         )}
         {hiddenCount > 0 && (

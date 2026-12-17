@@ -35,23 +35,49 @@ export type ScoreOfRecord =
       path: string;
       declared: boolean;
       caveat?: string;
+      reported?: ReportedScore;
     }
-  | { measured: false; reason: string };
+  | { measured: false; reason: string; reported?: ReportedScore };
+
+/**
+ * What a `round-summary` said about its own round when it carried no `runId`: the orchestrator's
+ * words, not a measurement the hub can verify. Shown beside the measured score, never in place of it.
+ */
+export interface ReportedScore {
+  round?: number;
+  score: number;
+  adjusted?: number;
+}
 
 // biome-ignore lint/suspicious/noExplicitAny: report.json is read raw so an older CLI's report never throws here
 type RawRun = Record<string, any>;
 
 const UNDECLARED = "not a declared closing measurement";
 
-/** The run id of the newest closing-measurement declaration, or null. */
-function declaredRunId(dir: string): string | null {
+/**
+ * The run id of the newest closing-measurement declaration, or null. `reported` is set when a
+ * round closed AFTER it with a score but no run id (older plugins, and a live pilot, emitted
+ * round-summary that way): the declared run is then a past round's, and must not stand as "the
+ * score" while the log says a later round closed.
+ */
+function declaration(dir: string): { id: string | null; reported?: ReportedScore } {
   const events = readEvents(dir);
+  let reported: ReportedScore | undefined;
   for (let i = events.length - 1; i >= 0; i--) {
     const e = events[i];
-    if (!e || typeof e.runId !== "string" || !e.runId) continue;
-    if (e.type === "round-summary" || (e.type === "source-run" && e.source === "measure")) return e.runId;
+    if (!e) continue;
+    const isSummary = e.type === "round-summary";
+    if (!isSummary && !(e.type === "source-run" && e.source === "measure")) continue;
+    if (typeof e.runId === "string" && e.runId) return { id: e.runId, reported };
+    if (isSummary && !reported && typeof e.score === "number") {
+      reported = {
+        score: e.score,
+        ...(typeof e.round === "number" ? { round: e.round } : {}),
+        ...(typeof e.adjusted === "number" ? { adjusted: e.adjusted } : {}),
+      };
+    }
   }
-  return null;
+  return { id: null, reported };
 }
 
 /**
@@ -65,7 +91,12 @@ function scoped(r: RawRun, plan: MigrationPlan | null): boolean {
   return !plan || paths.size < plan.pages.length;
 }
 
-export function scoreOfRecord(dir: string, output = join(dir, "parity-output")): ScoreOfRecord {
+export function scoreOfRecord(
+  dir: string,
+  output = join(dir, "parity-output"),
+  /** `ignoreDeclared`: the newest full paired run, whatever the log declared (stamping a new summary with it). */
+  opts: { ignoreDeclared?: boolean } = {},
+): ScoreOfRecord {
   const plan = loadPlan(dir);
   const prodHost = hostOf(plan?.url) ?? hostOf(loadSiteIndex(dir)?.prod);
   // No known prod (no plan url, no site index): nothing to tell a reference run from a real one,
@@ -86,11 +117,15 @@ export function scoreOfRecord(dir: string, output = join(dir, "parity-output")):
 
   const runs = discoverRuns(dir, output);
   let caveat = UNDECLARED;
-  const id = declaredRunId(dir);
-  if (id) {
+  const { id, reported }: { id: string | null; reported?: ReportedScore } = opts.ignoreDeclared ? { id: null } : declaration(dir);
+  const withReported = <T extends ScoreOfRecord>(r: T): T => (reported ? { ...r, reported } : r);
+  if (reported) caveat = `${UNDECLARED}: round ${reported.round ?? "?"} closed without a run id`;
+  // A later round closed with no run id: the declared run is an earlier round's, so it is a candidate
+  // only after the newest full run has been looked at (it wins when it is the same run).
+  if (id && !reported) {
     const found = runs.find((r) => r.id === id);
     const r = found && read(found.reportPath);
-    if (found && r && onProd(r)) return reading(id, found.reportPath, r, true);
+    if (found && r && onProd(r)) return withReported(reading(id, found.reportPath, r, true));
     caveat = !r
       ? `${UNDECLARED}: the declared closing run ${id} has no readable report`
       : `${UNDECLARED}: the declared closing run ${id} measured ${hostOf(r.prodUrl) ?? "no prod"}, not ${prodHost}`;
@@ -99,10 +134,10 @@ export function scoreOfRecord(dir: string, output = join(dir, "parity-output")):
     const r = read(reportPath);
     // Paired = it has a verdict or a candidate: a sweep / e2e report measured one site, no score.
     if (!r || r.partial || !(r.verdict || r.candUrl) || !onProd(r) || scoped(r, plan)) continue;
-    return reading(rid, reportPath, r, false, caveat);
+    return withReported(reading(rid, reportPath, r, rid === id, rid === id ? undefined : caveat));
   }
-  return {
+  return withReported({
     measured: false,
     reason: `no declared closing measurement and no full paired run${prodHost ? ` against ${prodHost}` : ""}`,
-  };
+  });
 }

@@ -41,6 +41,16 @@ export const agentKey = (agent: string) => {
   return k === "orquestrador" ? "orchestrator" : k;
 };
 
+/** Filter options for a list of raw agent names: one per agent (`parity:fixer`, `fixer` and the log's "orquestrador" fold), labelled with the persona. */
+export function agentOptions(agents: Iterable<string>): Array<{ value: string; label: string }> {
+  const byKey = new Map<string, string>();
+  for (const a of agents) {
+    const k = agentKey(a);
+    if (k) byKey.set(k, PERSONAS[k] ? `${PERSONAS[k].name} · ${k}` : k);
+  }
+  return [...byKey].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label));
+}
+
 export const personaOf = (agent: string): Persona | undefined => PERSONAS[agentKey(agent)];
 
 /** Hover text: "Fátima Fix · fixer — corrige os cards", with what it is doing now when known. */
