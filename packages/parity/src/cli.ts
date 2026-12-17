@@ -57,6 +57,7 @@ import {
   questionAnswerCommand,
   questionListCommand,
 } from "./commands/question.ts";
+import { feedbackFileCommand, feedbackListCommand, feedbackRecordCommand } from "./commands/feedback.ts";
 import { loopStagnationCommand, loopStateCommand } from "./commands/loop.ts";
 import { watchCommand } from "./commands/watch.ts";
 import {
@@ -1351,6 +1352,41 @@ program
       .option("--dir <dir>", "The target's .parity/", ".parity")
       .action((opts) => {
         process.exit(questionListCommand(opts));
+      }),
+  );
+
+program
+  .command("feedback")
+  .description(
+    "What agents report about parity itself (`.parity/feedback.jsonl`, issue #606). `record` writes one line locally (offline; evidence required: a command and its timing, a finding id or a recording path), `list` shows them, `file` drafts issues at the end of a round: grouped by cause fingerprint, hostnames/urls/paths/ids replaced, blocked on a secret-shaped string, capped. Without `--repo` it only writes feedback-drafts.md; with `--repo` it files (an existing issue gets a comment instead) and `--dry-run` prints only. Defects that belong to another repository are never filed here.",
+  )
+  .addCommand(
+    new Command("record")
+      .requiredOption("--trigger <trigger>", "false-positive | missed-defect | nondeterminism | not-compared | missing-command | slow-command | broken-command | wrong-instruction | transform-defect | framework-defect | missing-knowledge | waited-for-human | spend-without-output | repeated-decision | rework")
+      .requiredOption("--reason <text>", "One line: what happened")
+      .requiredOption("--evidence <text>", "The proof: command + timing, finding id, recording path")
+      .option("--agent <name>", "Agent type (default: $PARITY_AGENT)")
+      .option("--dir <dir>", "The target's .parity/", ".parity")
+      .action((opts) => {
+        process.exit(feedbackRecordCommand(opts));
+      }),
+  )
+  .addCommand(
+    new Command("list")
+      .option("--json", "Emit JSON", false)
+      .option("--dir <dir>", "The target's .parity/", ".parity")
+      .action((opts) => {
+        process.exit(feedbackListCommand(opts));
+      }),
+  )
+  .addCommand(
+    new Command("file")
+      .option("--repo <owner/name>", "File into this repository (needs an authenticated `gh`)")
+      .option("--dry-run", "Print what would be filed; write nothing", false)
+      .option("--cap <n>", "Most issues filed per run", "5")
+      .option("--dir <dir>", "The target's .parity/", ".parity")
+      .action((opts) => {
+        process.exit(feedbackFileCommand(opts));
       }),
   );
 
