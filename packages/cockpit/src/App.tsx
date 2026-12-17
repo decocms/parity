@@ -6,6 +6,7 @@ import { ActivityScreen } from "./components/hub-activity.tsx";
 import { BoardScreen } from "./components/hub-board.tsx";
 import { HomeScreen } from "./components/hub-home.tsx";
 import { Wizard } from "./components/hub-wizard.tsx";
+import { GeneralChat } from "./components/hub-general-chat.tsx";
 import { Dashboard, UsageScreen } from "./components/hub-dashboard.tsx";
 import { SessionsScreen } from "./components/hub-sessions.tsx";
 import { OverviewScreen } from "./components/hub-overview.tsx";
@@ -215,6 +216,7 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
             <Button variant="ghost" size="icon-sm" onClick={() => void refreshAll()} title={S.header.refresh} aria-label={S.header.refresh}>
               <RefreshCcw01 className={`size-4 ${spin ? "animate-spin" : ""}`} />
             </Button>
+            <a href="/chat" className="whitespace-nowrap rounded-md px-1.5 py-1 hover:bg-accent hover:text-foreground">{S.chat.link}</a>
             <a href="/new" className="whitespace-nowrap rounded-md px-1.5 py-1 hover:bg-accent hover:text-foreground"><span className="sm:hidden">+ Nova</span><span className="hidden sm:inline">{S.header.newRun}</span></a>
             {plan?.source.prodUrl && <span className="hidden font-mono sm:inline">{new URL(plan.source.prodUrl).host}</span>}
             <Button variant="ghost" size="icon-sm" onClick={toggleTheme} title={S.header.theme} aria-label={S.header.theme}>
@@ -368,5 +370,6 @@ function Routed() {
 }
 
 export function App() {
+  if (location.pathname === "/chat") return <GeneralChat />;
   return location.pathname === "/new" ? <Wizard /> : <Routed />;
 }

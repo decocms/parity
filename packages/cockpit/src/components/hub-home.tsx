@@ -96,7 +96,8 @@ export function HomeScreen({ initial, onPick }: { initial: MigrationCard[]; onPi
         <div className="size-5 rounded-md bg-brand" />
         <span className="font-semibold tracking-tight">parity</span>
         <span className="ml-2 text-xs text-muted-foreground">{S.home.migrations(list.length)}</span>
-        <a href="/new" className="ml-auto rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground">{S.home.newRun}</a>
+        <a href="/chat" className="ml-auto rounded-lg border border-border px-3 py-1.5 text-xs font-semibold">{S.chat.link}</a>
+        <a href="/new" className="rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground">{S.home.newRun}</a>
       </header>
       <div className="mx-auto w-full max-w-6xl p-3 sm:p-4">
       {list.length ? (

@@ -259,6 +259,26 @@ tool `SITE_FLEET_LIST`); otherwise the wizard says it is off. **Web** is a guess
 hostname is normalised; a brand name probes `www.<brand>.com.br` and `www.<brand>.com` and offers
 the hosts that answer with the page title, labelled as a guess.
 
+## General chat (`/chat`)
+
+The hub's own conversation, which belongs to no migration. It is linked as **Chat** in the header and on the home grid. Use it for what you would otherwise open a terminal on the hub machine for:
+
+- how all the migrations are going;
+- a setup step;
+- a task for one migration;
+- a message for a running orchestrator (it runs `parity task add --dir <dir> --to orchestrator`).
+
+How it works:
+
+- **One Claude Code session for the hub.** Each message is one `claude -p` turn on that session (`--session-id` the first time, `--resume` after), so context carries across messages and hub restarts.
+- **What it is told.** Every turn appends the hub's local migrations (name, id, `.parity` dir) and how to read their state to the system prompt.
+- **Where it runs.** It runs in `$HOME` with the plugin loaded, at `PARITY_CHAT_MODEL` (default `PARITY_ORCHESTRATOR_MODEL`, then Opus).
+- **Where it is stored.** Your message and the turn's stream-json go to `~/.config/parity/chat/stream.jsonl` (`chatDir` in the hub options), in order. The screen renders that file the way Sessões renders a transcript.
+
+**Sending needs the admin token.** The session runs with bypassed permissions on the hub's machine, so it is a shell. Without `--admin-token`, the chat is read-only and says how to turn it on. Reading needs only the hub token.
+
+One turn runs at a time: a message sent while it is answering gets 409.
+
 ## Time, milestones and machine capacity
 
 The Overview carries two panels and one sentence (all read-only, all also MCP tools so the MCP App shows them):

@@ -29,6 +29,7 @@ import {
   remoteMigration,
 } from "./hub-migration.ts";
 import { capacityView } from "../hub/milestones.ts";
+import { type ChatMigration, generalChat } from "../hub/general-chat.ts";
 import { intakeApi } from "./intake-routes.ts";
 import { HUB_COOKIE, readBody, send, sendJson } from "./hub-util.ts";
 import type { ServerHandle } from "./proxy-server.ts";
@@ -96,6 +97,8 @@ export interface HubOptions {
   /** Test seams: the launcher and the site directories. */
   launcher?: (o: LaunchOptions) => Promise<LaunchResult>;
   directories?: SiteDirectory[];
+  /** Where the general chat keeps its session (default ~/.config/parity/chat). */
+  chatDir?: string;
   /** Directory holding the built cockpit app (default: next to the bundle; "" = none, serve /lite at /). */
   uiDir?: string;
 }
@@ -203,6 +206,11 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   const byId = new Map(list.map((m) => [m.id, m]));
   // Mutable: a launched migration joins the hub without a restart.
   const only = () => (list.length === 1 ? (list[0] as Migration) : null);
+  // The general chat's picture of this hub: the local migrations, a launched one included.
+  const chatMigrations: ChatMigration[] = sources.flatMap((s) =>
+    "dir" in s ? [{ id: s.id, name: s.name ?? s.id, dir: resolve(s.dir) }] : [],
+  );
+  const chat = generalChat(opts.chatDir ?? join(homedir(), ".config", "parity", "chat"));
   const uiDir = opts.uiDir ?? defaultUiDir();
 
   const serveApp = (res: ServerResponse, path: string): boolean => {
@@ -528,6 +536,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
           const m = toMigration(src, version);
           list.push(m);
           byId.set(id, m);
+          chatMigrations.push({ id, name: src.name ?? id, dir });
           if (opts.configPath) {
             let entries: unknown[] = [];
             try {
@@ -611,6 +620,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     // The wizard asks before any migration exists, and the machine is one for all of them.
     if (path === "/api/capacity" && req.method === "GET" && !only()) return sendJson(res, 200, capacityView(process.cwd()));
     if (path.startsWith("/api/intake/")) return intake(req, res, path, url);
+    if (path === "/api/chat") return generalChatRoute(req, res);
 
     // A proxied page that builds a root-relative URL at run time (`import("/_frsh/js/…")`, a `<use href>`
     // set by a client runtime) lands on the hub's root, where nothing can tell it from the hub's own
@@ -648,10 +658,28 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       return send(res, 200, HUB_HTML, "text/html", { "content-security-policy": PAGE_CSP });
     }
     // `/new` is a screen of the app, not a file.
-    if ((req.method === "GET" || req.method === "HEAD") && serveApp(res, !scope && rest === "/new" ? "/" : rest)) return;
+    if ((req.method === "GET" || req.method === "HEAD") && serveApp(res, !scope && (rest === "/new" || rest === "/chat") ? "/" : rest)) return;
     if (!mig) return sendJson(res, 404, { error: "not found" });
     return mig.route(req, res, rest, url, scope, isAdmin(req));
   };
+
+  /** The general chat (src/hub/general-chat.ts). Reading is the hub token's; sending runs an agent
+   *  with bypassed permissions on this machine, so it is the admin token's, like launching. */
+  async function generalChatRoute(req: IncomingMessage, res: ServerResponse) {
+    if (req.method === "GET") return sendJson(res, 200, { ...chat.view(), canSend: Boolean(adminToken) });
+    if (req.method !== "POST") return sendJson(res, 405, { error: "GET or POST" }, { allow: "GET, POST" });
+    if (!adminToken) return sendJson(res, 403, { error: "the chat is off: start the hub with --admin-token (or PARITY_HUB_ADMIN_TOKEN)" });
+    if (!isAdmin(req)) return sendJson(res, 403, { error: "the admin token is required to chat (x-parity-admin)" });
+    if (!/^application\/json/i.test(req.headers["content-type"] ?? "")) return sendJson(res, 415, { error: "content-type must be application/json" });
+    let text = "";
+    try {
+      text = String(JSON.parse((await readBody(req)) || "{}").text ?? "");
+    } catch {
+      return sendJson(res, 400, { error: "invalid JSON" });
+    }
+    const r = chat.send(text, chatMigrations);
+    return r.ok ? sendJson(res, 200, { ok: true }) : sendJson(res, r.status, { error: r.error });
+  }
 
   async function mcp(req: IncomingMessage, res: ServerResponse) {
     // Stateless Streamable HTTP: JSON responses, no session id, no server-
