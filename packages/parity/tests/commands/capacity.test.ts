@@ -15,10 +15,10 @@ import {
   capacityExitCode,
   decideCapacity,
   measure,
-  paramsFromFlags,
   parseMeminfo,
   parseSwapUsage,
   parseVmStat,
+  paramsFromFlags,
 } from "../../src/commands/capacity.ts";
 
 const GB = 2 ** 30;
@@ -305,21 +305,8 @@ describe("registration", () => {
 
 describe("stray listeners", () => {
   // lsof -F shapes, as printed on macOS and Linux.
-  const LISTEN = [
-    "p100",
-    "cnode",
-    "n*:3000",
-    "p200",
-    "cnext-server",
-    "n[::1]:5173",
-    "n127.0.0.1:5174",
-    "p300",
-    "cpostgres",
-    "n*:5432",
-  ].join("\n");
-  const CWD = ["p100", "n/repo/wt/fix-a/app", "p200", "n/repo/wt/fix-b", "p300", "n/var/db"].join(
-    "\n",
-  );
+  const LISTEN = ["p100", "cnode", "n*:3000", "p200", "cnext-server", "n[::1]:5173", "n127.0.0.1:5174", "p300", "cpostgres", "n*:5432"].join("\n");
+  const CWD = ["p100", "n/repo/wt/fix-a/app", "p200", "n/repo/wt/fix-b", "p300", "n/var/db"].join("\n");
   const run = (live: boolean) => (cmd: string, args: string[]) =>
     cmd === "git"
       ? "worktree /repo\n\nworktree /repo/wt/fix-a\n\nworktree /repo/wt/fix-b\n"
@@ -345,9 +332,7 @@ describe("stray listeners", () => {
   });
 
   it("a sibling directory with a shared prefix is not inside the worktree", () => {
-    expect(
-      findStrays([{ pid: 1, port: 1, cwd: "/repo/wt/fix-a2" }], ["/repo/wt/fix-a"], 0),
-    ).toEqual([]);
+    expect(findStrays([{ pid: 1, port: 1, cwd: "/repo/wt/fix-a2" }], ["/repo/wt/fix-a"], 0)).toEqual([]);
   });
 
   it("with live agents the owner is unknown, not stray; with none it is stray", () => {
@@ -356,9 +341,7 @@ describe("stray listeners", () => {
   });
 
   it("unreadable lsof is unknown, never an empty pass", () => {
-    const r = strayReport((cmd) => (cmd === "git" ? "worktree /a\n\nworktree /a/w\n" : null), {
-      dir: "/a",
-    });
+    const r = strayReport((cmd) => (cmd === "git" ? "worktree /a\n\nworktree /a/w\n" : null), { dir: "/a" });
     expect(r.status).toBe("unknown");
     expect(r.listeners).toEqual([]);
   });
@@ -380,12 +363,8 @@ describe("stray listeners", () => {
   it("liveAgentsFromLog ignores a stop-less start older than the window (a killed session)", () => {
     const d = mkdtempSync(join(tmpdir(), "strays-"));
     const now = Date.parse("2026-03-01T12:00:00Z");
-    const line = (iso: string, id: string) =>
-      JSON.stringify({ ts: iso, type: "agent-start", agent: "fixer", id });
-    writeFileSync(
-      join(d, "events.jsonl"),
-      `${line("2026-03-01T11:30:00Z", "a")}\n${line("2026-03-01T06:00:00Z", "b")}\n`,
-    );
+    const line = (iso: string, id: string) => JSON.stringify({ ts: iso, type: "agent-start", agent: "fixer", id });
+    writeFileSync(join(d, "events.jsonl"), `${line("2026-03-01T11:30:00Z", "a")}\n${line("2026-03-01T06:00:00Z", "b")}\n`);
     expect(liveAgentsFromLog(d, now)).toBe(1);
     expect(liveAgentsFromLog(join(d, "missing"), now)).toBeNull();
   });
@@ -452,7 +431,7 @@ describe("reap: servers of a worktree whose PR already merged", () => {
     port: 3000 + pid,
     cwd: `${root}/${name}${sub}`,
   });
-  const pick = (ls: ReturnType<typeof l>[], p = prs, b = branches) =>
+  const pick = (ls: { pid: number; port: number; cwd: string | null }[], p = prs, b = branches) =>
     mergedListeners(ls, root, (wt) => b[wt] ?? null, p).map((x) => x.pid);
 
   it("reaps only the merged one — not the open PR, the main preview, a card in progress, a reused name or a closed PR", () => {

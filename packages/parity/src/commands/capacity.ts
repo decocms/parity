@@ -114,7 +114,8 @@ export function decideCapacity(
     // Swap used is sticky: Linux leaves cold pages there long after RAM frees up, so on its own
     // it capped a 12-core box with 12 GB available at 2 agents for a whole run. Swap only means
     // pressure while available memory could not already fit every agent the ceiling allows.
-    (inputs.availableGB === null || inputs.availableGB < p.reserveGB + p.maxParallel * p.perAgentGB)
+    (inputs.availableGB === null ||
+      inputs.availableGB < p.reserveGB + p.maxParallel * p.perAgentGB)
   ) {
     swapCap = p.swapCap;
   }
