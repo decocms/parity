@@ -1,5 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { resolve } from "node:path";
+import { inScope, scopeOrExit } from "../scope/routes.ts";
 import chalk from "chalk";
 import { discoverPlpFromHome } from "../checks/plp-pagination.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
@@ -38,6 +39,8 @@ import { parseViewport } from "./section.ts";
  * shared helper (it's a once-per-page-load concern, not once-per-selector).
  */
 export interface ExtractOptions {
+  /** routes.json (or its directory); default ./.parity/routes.json when present. */
+  routes?: string;
   url: string;
   pages?: string;
   components?: string;
@@ -95,9 +98,20 @@ export async function extractCommand(opts: ExtractOptions): Promise<number> {
   const runDir = resolve(opts.outDir, host, runDirTimestamp);
   mkdirSync(runDir, { recursive: true });
 
+  const routesScope = scopeOrExit({ routes: opts.routes });
   let pageTokens: string[];
   try {
-    pageTokens = parsePageList(opts.pages, { tokens: PLP_PDP_AUTO_TOKENS, fallback: ["/"] });
+    pageTokens = parsePageList(opts.pages, { tokens: PLP_PDP_AUTO_TOKENS, fallback: routesScope ? routesScope.allow.filter((a) => !a.includes("*")) : ["/"] });
+    if (routesScope) {
+      // `category-auto`/`pdp-auto` walk the storefront's own links; explicit paths are gated.
+      const out = pageTokens.filter((t) => t === "category-auto" || t === "pdp-auto" || !inScope(t, routesScope));
+      if (out.length) console.log(chalk.dim(`  routes scope: ${out.join(", ")} dropped`));
+      pageTokens = pageTokens.filter((t) => !out.includes(t));
+      if (pageTokens.length === 0) {
+        console.error(chalk.red("  ✖ every page is outside routes.json: nothing to extract (this is not a pass)"));
+        return 2;
+      }
+    }
   } catch (err) {
     console.error(chalk.red((err as Error).message));
     return 2;

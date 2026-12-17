@@ -7,6 +7,7 @@ import {
   hitRate,
 } from "../diff/cache-probe.ts";
 import { resolveSitemapUrls } from "../diff/sitemap.ts";
+import { filterInScope, scopeOrExit } from "../scope/routes.ts";
 import { userAgentFor } from "../engine/browser.ts";
 import { percentile } from "../engine/collect.ts";
 import { classifyPath } from "../engine/sitemap-discover.ts";
@@ -274,6 +275,8 @@ const round = (n: number) => Math.round(n * 100) / 100;
 export interface LoadtestOptions {
   url: string;
   pathsFrom?: string;
+  /** routes.json (or its directory); default ./.parity/routes.json when present. */
+  routes?: string;
   paths?: string;
   limit?: number;
   rps: number;
@@ -288,6 +291,7 @@ export async function loadtestCommand(opts: LoadtestOptions): Promise<number> {
     console.error(chalk.red(`parity loadtest: ${msg}`));
     return 2;
   };
+  const scope = scopeOrExit({ routes: opts.routes });
   if (!Number.isFinite(opts.rps) || opts.rps <= 0 || opts.rps > MAX_RPS)
     return refuse(
       `--rps must be in (0, ${MAX_RPS}] (got ${opts.rps}) — the cap keeps a typo from becoming an attack on someone's store`,
@@ -315,9 +319,14 @@ export async function loadtestCommand(opts: LoadtestOptions): Promise<number> {
     if (opts.pathsFrom && opts.pathsFrom !== "sitemap")
       return refuse(`--paths-from only supports "sitemap" (got "${opts.pathsFrom}")`);
     // Auth pages BYPASS the cache by design; loading them only pollutes the rate.
-    paths = (await resolveSitemapUrls(opts.url))
+    paths = (await resolveSitemapUrls(opts.url, undefined, { scope }))
       .map(toPath)
       .filter((p) => p && classifyPath(p) !== "auth");
+  }
+  if (scope) {
+    const r = filterInScope(paths, scope, (p) => p);
+    if (r.dropped.length) console.error(chalk.dim(`  routes scope: ${r.dropped.length} path(s) outside routes.json skipped`));
+    paths = r.kept;
   }
   paths = [...new Set(paths)].slice(0, opts.limit && opts.limit > 0 ? opts.limit : undefined);
   // Nothing to request is not a quiet pass: a run over zero paths would print

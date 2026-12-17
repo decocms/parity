@@ -60,7 +60,6 @@ describe("resolveAccount rate-safety", () => {
   beforeEach(() => {
     process.env.PARITY_ACCOUNTS_DIR = mkdtempSync(join(tmpdir(), "parity-rs-"));
     process.env.PARITY_LOGIN_EMAIL = undefined;
-    // biome-ignore lint/performance/noDelete: env vars stringify undefined
     delete process.env.PARITY_LOGIN_EMAIL;
   });
   // A page that fails the test if anything is typed into or clicked on it.

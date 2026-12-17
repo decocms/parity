@@ -1,3 +1,4 @@
+import { type RoutesScope, inScope } from "../scope/routes.ts";
 /**
  * Route discovery for `parity capture` when the sitemap is no help, and the
  * page-kind decision.
@@ -169,6 +170,7 @@ export async function discoverRoutesFromLinks(
   homeHtml: string,
   robots: ParsedRobots | null,
   limits: { maxPages: number; maxFetches: number; maxDepth: number } = LINK_DISCOVERY,
+  scope?: RoutesScope | null,
 ): Promise<{
   representatives: { path: string; url: string; template: string }[];
   discovery: NonNullable<PlanDiscovery["links"]>;
@@ -178,6 +180,9 @@ export async function discoverRoutesFromLinks(
   const take = (links: LinkRef[]) => {
     for (const l of links) {
       if (all.has(l.path) || disallowed.has(l.path)) continue;
+      // Out of the allow-list: not a candidate page and, since level 2 fetches templates' first
+      // examples, never a fetch either.
+      if (scope && !inScope(l.path, scope)) continue;
       if (isDisallowedByRobots(l.path, robots)) disallowed.add(l.path);
       else all.set(l.path, l);
     }

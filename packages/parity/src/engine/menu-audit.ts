@@ -178,9 +178,11 @@ export function isNotFoundText(content: string): boolean {
 }
 
 /** Open the menu on desktop and mobile, collect its links, open each one. */
+import { type RoutesScope, filterInScope } from "../scope/routes.ts";
+
 export async function probeMenuLinks(
   url: string,
-  opts: { screenshotsDir?: string } = {},
+  opts: { screenshotsDir?: string; routes?: RoutesScope | null } = {},
 ): Promise<MenuLinkVisit[]> {
   const origin = new URL(url).origin;
   const browser = await launchBrowser({ headless: true });
@@ -205,7 +207,8 @@ export async function probeMenuLinks(
             )),
           ];
         }
-        for (const l of found) {
+        // The menu lists the whole storefront; only the allow-list's links are ever navigated.
+        for (const l of filterInScope(found, opts.routes, (x) => x.href).kept) {
           const key = l.href.replace(/\/+$/, "");
           if (!links.has(key)) links.set(key, { ...l, menu });
         }

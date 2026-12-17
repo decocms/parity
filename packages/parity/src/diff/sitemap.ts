@@ -1,3 +1,4 @@
+import { type RoutesScope, filterInScope } from "../scope/routes.ts";
 import * as cheerio from "cheerio";
 import { politeFetch } from "../engine/noise.ts";
 
@@ -147,6 +148,17 @@ export function parseDecoPages(data: unknown, baseUrl: string): string[] {
  * deco fallback silently paper over it.
  */
 export async function resolveSitemapUrls(
+  baseUrl: string,
+  hintUrl?: string,
+  opts?: { decoFallback?: boolean; scope?: RoutesScope | null },
+): Promise<string[]> {
+  // A sitemap lists the whole domain, which may be another stack's storefront: the route scope
+  // filters it here, at the one choke point every sitemap consumer goes through.
+  const urls = await resolveSitemapUrlsUnscoped(baseUrl, hintUrl, opts);
+  return filterInScope(urls, opts?.scope, (u) => u).kept;
+}
+
+async function resolveSitemapUrlsUnscoped(
   baseUrl: string,
   hintUrl?: string,
   opts?: { decoFallback?: boolean },

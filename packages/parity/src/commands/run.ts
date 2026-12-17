@@ -19,6 +19,7 @@ import { loadPlan } from "../migrate/plan.ts";
 import type { ExpectedDivergence } from "../types/schema.ts";
 import { computeScoreBand, formatScoreBand, scoreBandCaveat } from "../diff/score-band.ts";
 import { MODULES, type ModuleName, resolveSelection } from "../checks/modules.ts";
+import { filterInScope, inScope, scopeOrExit } from "../scope/routes.ts";
 import { resolveSitemapUrls } from "../diff/sitemap.ts";
 import { launchBrowser, newContext, stopTracing, userAgentFor } from "../engine/browser.ts";
 import { capturePage, installVitalsCollector, newVitalsContext } from "../engine/collect.ts";
@@ -193,6 +194,8 @@ export interface RunOptions {
   pagesFile?: string;
   /** Dir with `migration-plan.json`; falls back to `./.parity`. Its decided components accept matching findings. */
   planDir?: string;
+  /** `routes.json` (or the directory holding it); default `<planDir|.parity>/routes.json`. */
+  routes?: string;
   /** Named bundle of defaults. Individual flags still override the preset. */
   preset?: "smoke" | "full" | "ci";
   /**
@@ -707,6 +710,15 @@ async function runCommandInner(
     }
   }
 
+  // --- Route scope (`.parity/routes.json`, opt-in) --------------------------------------------
+  // Loaded before anything touches the sites. An invalid file stops the run: reading it as
+  // "no scope" would crawl the whole domain, reading it as "nothing allowed" would report an
+  // empty run as clean — both are the answer someone was hoping for.
+  const routesScope = scopeOrExit({ routes: opts.routes, dir: opts.planDir });
+  if (routesScope) {
+    console.log(chalk.dim(`  routes scope: allow ${routesScope.allow.join(", ")}${routesScope.deny.length ? ` · deny ${routesScope.deny.join(", ")}` : ""}`));
+  }
+
   // --- Site profile (commerce vs content) — scopes modules/flows/CEP (#254/#255) ---
   // Resolve BEFORE selection so a content site auto-drops the commerce e2e
   // journey/PLP/PDP/CEP instead of running them empty. Explicit --profile wins;
@@ -800,6 +812,21 @@ async function runCommandInner(
       console.log(
         chalk.dim(
           `  profile: content → flows scoped to ${flows.join(",")} (dropped plp/pdp; was: ${before}); CEP skipped`,
+        ),
+      );
+    }
+  }
+
+  // A route scope: flows find their own pages by clicking from the home (nav, categories, PDP
+  // links), which a URL filter cannot bound. Only the home flow can be pinned, and only when
+  // the home itself is in scope; every other flow is dropped, loudly.
+  if (routesScope && !flowsSkipped) {
+    const before = flows.join(",");
+    flows = inScope("/", routesScope) ? flows.filter((f) => f === "homepage") : [];
+    if (before !== flows.join(",")) {
+      console.log(
+        chalk.dim(
+          `  routes scope: flows ${flows.join(",") || "none"} (dropped ${before}: they discover pages by clicking and cannot be bounded to the allow-list)`,
         ),
       );
     }
@@ -1441,7 +1468,7 @@ async function runCommandInner(
       // advances and the next phase silently absorbs the vitals time.
       // Review feedback on PR #60.
       try {
-        const allUrls = goldenRec ? [] : await resolveSitemapUrls(opts.prod);
+        const allUrls = goldenRec ? [] : await resolveSitemapUrls(opts.prod, undefined, { scope: routesScope });
         const visitedPaths = new Set<string>();
         for (const p of allPageCaptures) {
           try {
@@ -1596,7 +1623,17 @@ async function runCommandInner(
     }
 
     // Visual diff capture pass: home + sampled PLPs/PDPs from sitemap, with full-page screenshots
-    const explicitPaths = resolveExplicitPages(opts.pagesFile, opts.pages);
+    const requestedPaths = resolveExplicitPages(opts.pagesFile, opts.pages);
+    // A pair is in scope by its PROD path; the cand side follows the pair.
+    const scopedPaths = requestedPaths && routesScope ? filterInScope(requestedPaths, routesScope, (p) => p.prod) : null;
+    if (scopedPaths?.dropped.length) {
+      console.log(chalk.yellow(`  routes scope: ${scopedPaths.dropped.length} requested page(s) outside the allow-list not captured: ${scopedPaths.dropped.map((p) => p.prod).join(", ")}`));
+    }
+    if (requestedPaths && scopedPaths && scopedPaths.kept.length === 0) {
+      console.error(chalk.red("\n  ✖ every page given to --pages/--pages-file is outside routes.json: nothing to compare (this is not a pass)\n"));
+      process.exit(2);
+    }
+    const explicitPaths = scopedPaths ? scopedPaths.kept : requestedPaths;
     const visualPagesLimit = resolveVisualPagesLimit(opts, explicitPaths?.length ?? null);
     // Heatmap probes of each visual-pass capture, for the visual check.
     const visualProbes = new Map<string, CaptureResult>();
@@ -1614,9 +1651,14 @@ async function runCommandInner(
           explicitPaths ??
           (goldenPlan
             ? goldenPlan.visualPaths
-            : (await discoverPagesFromSitemap(opts.prod, { sampleSize: visualPagesLimit })).all.map(
+            : (await discoverPagesFromSitemap(opts.prod, { sampleSize: visualPagesLimit, scope: routesScope })).all.map(
                 (p) => ({ prod: p.path, cand: p.path }),
               ));
+        if (routesScope && visualPaths.length === 0) {
+          visualSpinner.fail("routes scope removed every candidate page");
+          console.error(chalk.red("\n  ✖ no page of the sitemap is inside routes.json: nothing to compare (this is not a pass). Pass --pages or widen the allow-list.\n"));
+          process.exit(2);
+        }
         // Always (re-)capture visual-diff pages with the visual-diff capture
         // settings (4s settleMs, 45s timeoutMs, scrollToLoad: true), even when
         // the same path was already captured by a flow (homepage, purchase-

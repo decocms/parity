@@ -1,5 +1,6 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { filterInScope, scopeOrExit } from "../scope/routes.ts";
 import chalk from "chalk";
 import { resolveSitemapUrls } from "../diff/sitemap.ts";
 import { type ParsedRobots, fetchRobots, parseRobots } from "../diff/robots.ts";
@@ -225,18 +226,23 @@ async function crawl(opts: SiteIndexOptions, deps: SiteIndexDeps): Promise<numbe
     robots = null;
   }
 
+  const routesScope = scopeOrExit({ dir: opts.dir });
   const scanList = async () => {
     const sitemap = await (deps.sitemapPaths
       ? deps.sitemapPaths()
-      : resolveSitemapUrls(prod).then((us) => us.flatMap((u) => toPath(u, prod) ?? []))
+      : resolveSitemapUrls(prod, undefined, { scope: routesScope }).then((us) => us.flatMap((u) => toPath(u, prod) ?? []))
     ).catch(() => [] as string[]);
     const touched = collectTouchedRoutes(opts.dir);
     // Routes the run touched first (campaign landings live there and in no sitemap), then the
     // sitemap interleaved by page kind so a crawl stopped early still has seen every kind.
-    return selectScanPages(
-      { events: touched.events, sweeps: touched.sweeps, cards: touched.cards, sitemap },
-      Number.POSITIVE_INFINITY,
-    ).paths;
+    return filterInScope(
+      selectScanPages(
+        { events: touched.events, sweeps: touched.sweeps, cards: touched.cards, sitemap },
+        Number.POSITIVE_INFINITY,
+      ).paths,
+      routesScope,
+      (p) => p,
+    ).kept;
   };
   if (index) {
     // A resume: the sitemap moves a little between runs. Append what is new, never touch `pages`

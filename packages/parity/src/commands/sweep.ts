@@ -20,6 +20,7 @@
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { type RoutesScope, scopeOrExit } from "../scope/routes.ts";
 import chalk from "chalk";
 import { z } from "zod";
 import { STUDIO_LOGIN_HINT, studioConfigFromEnv } from "../board/studio.ts";
@@ -44,6 +45,8 @@ import { e2eCommand } from "./e2e.ts";
 import { overlayIssues, probeOverlays } from "./overlay.ts";
 
 export interface SweepCommandOptions {
+  /** routes.json (or its directory); default ./.parity/routes.json when present. */
+  routes?: string;
   url: string;
   viewports: string;
   cep?: string;
@@ -191,7 +194,9 @@ export async function sweepCommand(opts: SweepCommandOptions): Promise<number> {
 
   let completed: { runId: string; runDir: string; reportJson: string; reportHtml: string } | null =
     null;
+  const sweepScope = scopeOrExit({ routes: opts.routes });
   const code = await e2eCommand({
+    routes: opts.routes,
     url: opts.url,
     profile,
     flows,
@@ -241,6 +246,7 @@ export async function sweepCommand(opts: SweepCommandOptions): Promise<number> {
     opts.json,
     opts.specs,
     skippedFlows.length === 0,
+    sweepScope,
   );
   const trend = annotateTrend(opts.output, done.runId);
   if (!opts.json) {
@@ -390,13 +396,14 @@ async function addProbeFindings(
   json?: boolean,
   specsRepo?: string,
   store = true,
+  routes?: RoutesScope | null,
 ): Promise<void> {
   const probes = await probeOverlays(url, [
     { label: "minicart", selectors: selectorsFor("minicartTrigger", { rc }) },
     { label: "busca", selectors: selectorsFor("searchTrigger", { rc }) },
     { label: "menu", selectors: HAMBURGER_SELECTORS },
   ]).catch(() => []);
-  const menu = await probeMenuLinks(url, { screenshotsDir: join(runDir, "screenshots") }).catch(
+  const menu = await probeMenuLinks(url, { screenshotsDir: join(runDir, "screenshots"), routes }).catch(
     () => [],
   );
   // The evidence the sweeper judges "is this the right page for its label" from.

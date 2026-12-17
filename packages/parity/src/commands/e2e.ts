@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { inScope, scopeOrExit } from "../scope/routes.ts";
 import chalk from "chalk";
 import ora from "ora";
 import { renameSync } from "node:fs";
@@ -29,6 +30,8 @@ import type {
 } from "../types/schema.ts";
 
 export interface E2eCommandOptions {
+  /** routes.json (or its directory); default ./.parity/routes.json when present. */
+  routes?: string;
   url: string;
   /** Site profile decided by the caller (e.g. `sweep`); beats `.parityrc.json` `profile`. */
   profile?: "commerce" | "content";
@@ -144,8 +147,22 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
     console.error(chalk.red(`--url inválido: ${opts.url}`));
     return 2;
   }
-  const flows = parseFlows(opts.flows);
-  if (flows.length === 0) {
+  const routesScope = scopeOrExit({ routes: opts.routes });
+  let flows = parseFlows(opts.flows);
+  if (routesScope) {
+    // Flows click through nav/category/PDP links, which a URL filter cannot bound; only the home
+    // flow can be pinned, and only when the home is in scope.
+    const kept = inScope("/", routesScope) ? flows.filter((f) => f === "homepage") : [];
+    if (kept.length !== flows.length) {
+      console.log(chalk.dim(`  routes scope: flows ${kept.join(",") || "none"} (dropped ${flows.filter((f) => f !== "homepage").join(",")}: they discover pages by clicking and cannot be bounded to the allow-list)`));
+    }
+    flows = kept;
+    if (flows.length === 0 && !opts.sweep) {
+      console.error(chalk.red("routes scope left no flow to run and no sweep: nothing to do (this is not a pass)"));
+      return 2;
+    }
+  }
+  if (flows.length === 0 && !routesScope) {
     console.error(chalk.red(`--flows inválido: ${opts.flows}`));
     return 2;
   }
@@ -356,6 +373,7 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
           ctx,
           {
             ...opts.sweep.crawl,
+            scope: routesScope,
             baseUrl: opts.url,
             side: "cand",
             viewport: primaryViewport,

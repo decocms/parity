@@ -1,5 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { inScope, scopeOrExit } from "../scope/routes.ts";
 import chalk from "chalk";
 import ora from "ora";
 import {
@@ -24,6 +25,8 @@ import { createRunDir, newRunId } from "../storage/fs.ts";
 import type { Side, Viewport } from "../types/schema.ts";
 
 export interface BenchmarkOptions {
+  /** routes.json (or its directory); default ./.parity/routes.json when present. */
+  routes?: string;
   prod: string;
   cand: string;
   viewports: string;
@@ -119,13 +122,27 @@ export async function benchmarkCommand(opts: BenchmarkOptions): Promise<number> 
   // A recorded decision beats detection (same order as `run`): a content site inside a store's
   // header/footer reads as commerce from the page shell.
   const recorded = recordedProfile(resolve(".parity"));
-  const pinnedPages = opts.pages
+  const routesScope = scopeOrExit({ routes: opts.routes });
+  let pinnedPages = opts.pages
     ?.split(",")
     .map((p) => p.trim())
     .filter(Boolean);
+  if (routesScope) {
+    // The commerce journey finds its PLP/PDP by clicking category links, which an allow-list cannot
+    // bound: a scoped benchmark measures only pinned in-scope pages (the allow-list's literal entries
+    // when none are given) on the content journey.
+    const asked = pinnedPages?.length ? pinnedPages : routesScope.allow.filter((a) => !a.includes("*"));
+    pinnedPages = asked.filter((p) => inScope(p.split("->")[0] ?? p, routesScope));
+    if (pinnedPages.length === 0) {
+      console.error(chalk.red("  ✖ no page to benchmark inside routes.json (this is not a pass)"));
+      return 2;
+    }
+  }
   const journey: "commerce" | "content" =
-    opts.journey === "content" || opts.journey === "commerce"
-      ? opts.journey
+    routesScope
+      ? "content"
+      : opts.journey === "content" || opts.journey === "commerce"
+        ? opts.journey
       : pinnedPages?.length ||
           (recorded ?? detectSiteProfile({ url: opts.prod, html: prodHomeHtml })) === "content"
         ? "content"

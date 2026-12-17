@@ -1,4 +1,5 @@
 import { resolveSitemapUrls } from "../diff/sitemap.ts";
+import { type RoutesScope, inScope } from "../scope/routes.ts";
 
 export type PageKind = "home" | "plp" | "pdp" | "search" | "auth" | "other";
 
@@ -71,6 +72,8 @@ export interface DiscoverOptions {
   caps?: { home?: number; plp?: number; pdp?: number };
   /** Hint URL for sitemap.xml location. */
   sitemapHint?: string;
+  /** Route allow-list; sitemap URLs and the home slot outside it are never sampled. */
+  scope?: RoutesScope | null;
 }
 
 /**
@@ -89,7 +92,8 @@ export async function discoverPagesFromSitemap(
     pdp: opts.caps?.pdp ?? Math.max(1, total - 1 - Math.max(1, Math.floor((total - 1) / 2))),
   };
 
-  const urls = await resolveSitemapUrls(prodUrl, opts.sitemapHint);
+  const homeIn = !opts.scope || inScope("/", opts.scope);
+  const urls = await resolveSitemapUrls(prodUrl, opts.sitemapHint, { scope: opts.scope });
 
   const plps: string[] = [];
   const pdps: string[] = [];
@@ -121,14 +125,15 @@ export async function discoverPagesFromSitemap(
     plps: selPlps,
     pdps: selPdps,
     all: [
-      { path: "/", kind: "home" },
+      // Home is part of the sample only when the scope lets it in: a blog under /x has no `/`.
+      ...(homeIn ? [{ path: "/", kind: "home" as const }] : []),
       ...selPlps.map((p) => ({ path: p, kind: "plp" as const })),
       ...selPdps.map((p) => ({ path: p, kind: "pdp" as const })),
     ],
   };
 
   // Fill remaining slots with "other" pages if we couldn't find enough plp/pdp
-  const filled = 1 + selPlps.length + selPdps.length;
+  const filled = (homeIn ? 1 : 0) + selPlps.length + selPdps.length;
   if (filled < total) {
     const slots = total - filled;
     for (const p of others.slice(0, slots)) {

@@ -7,6 +7,7 @@ import type { Browser, Page } from "playwright";
 import { cacheCoverage } from "../checks/cache-coverage.ts";
 import type { CheckContext } from "../checks/index.ts";
 import { pairCaptures } from "../checks/lib/pairing.ts";
+import { type RoutesScope, scopeOrExit, scopePathsOrExit } from "../scope/routes.ts";
 import { resolveSitemapUrls } from "../diff/sitemap.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
 import { capturePage } from "../engine/collect.ts";
@@ -28,6 +29,8 @@ import type {
 } from "../types/schema.ts";
 
 export interface CacheOptions {
+  /** routes.json (or its directory); default ./.parity/routes.json when present. */
+  routes?: string;
   prod: string;
   cand: string;
   urls?: string;
@@ -68,7 +71,8 @@ export async function cacheCommand(opts: CacheOptions): Promise<number> {
   console.log(chalk.dim(`  cand: ${opts.cand}${candOnly ? " (cand-only)" : ""}`));
 
   const discoverSpinner = ora("Descobrindo páginas (sitemap)…").start();
-  const pagePaths = await discoverPagePaths(opts.prod, opts, limit);
+  const routesScope = scopeOrExit({ routes: opts.routes });
+  const pagePaths = scopePathsOrExit(await discoverPagePaths(opts.prod, opts, limit, routesScope), routesScope, "page(s)");
   if (pagePaths.length === 0) {
     discoverSpinner.fail("Nenhuma página descoberta");
     return 2;
@@ -246,6 +250,7 @@ async function discoverPagePaths(
   prodUrl: string,
   opts: CacheOptions,
   limit: number,
+  scope: RoutesScope | null,
 ): Promise<string[]> {
   if (opts.urls) {
     if (
@@ -268,7 +273,7 @@ async function discoverPagePaths(
       .filter(Boolean)
       .map((s) => (s.startsWith("/") || s.startsWith("http") ? s : `/${s}`));
   }
-  const all = await resolveSitemapUrls(prodUrl);
+  const all = await resolveSitemapUrls(prodUrl, undefined, { scope });
   if (all.length === 0) return ["/"];
   const seen = new Set<string>(["/"]);
   const out: string[] = ["/"];
