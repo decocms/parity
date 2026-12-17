@@ -5,7 +5,9 @@ import {
   type HeatmapViewportResult,
   judgePair,
 } from "../../src/commands/heatmap.ts";
+import * as cheerio from "cheerio";
 import {
+  candSectionSelector,
   type DesignCompare,
   auditDesignNodes,
   designCompareWith,
@@ -138,11 +140,26 @@ describe("selection", () => {
   });
 
   it("locates by the stable section marker on both sides", () => {
-    expect(locate(comp("hero"))).toEqual({
-      prod: '[data-manifest-key="site/sections/hero.tsx"]',
-      cand: '[data-manifest-key="site/sections/hero.tsx"]',
-    });
+    const loc = locate(comp("hero"));
+    expect(loc?.prod).toBe('[data-manifest-key="site/sections/hero.tsx"]');
+    expect(loc?.cand).toContain('[data-manifest-key="site/sections/hero.tsx"]');
+    expect(loc?.cand).toContain('[data-section="hero"]');
     expect(locate(comp("g", { liveType: undefined, selector: null }))).toBeNull();
+  });
+
+  it("finds the cand section by either marker, exactly once (Next target, Deco target, both nested)", () => {
+    const sel = candSectionSelector("site/sections/Blog/ArticleShelf.tsx");
+    const count = (html: string) => cheerio.load(html)(sel).length;
+    const cases = [
+      '<div data-section="Blog/ArticleShelf"><p>x</p></div>', // Next target: data-section only
+      '<section data-manifest-key="site/sections/Blog/ArticleShelf.tsx"><div>x</div></section>',
+      '<section data-manifest-key="site/sections/Blog/ArticleShelf.tsx"><div data-section="Blog/ArticleShelf">x</div></section>',
+      '<div data-section="Blog/ArticleShelf"><section data-manifest-key="site/sections/Blog/ArticleShelf.tsx">x</section></div>',
+      '<section data-manifest-key="site/sections/Blog/ArticleShelf.tsx" data-section="Blog/ArticleShelf">x</section>',
+    ];
+    expect(cases).toHaveLength(5);
+    for (const html of cases) expect(count(html)).toBe(1);
+    expect(count('<div data-section="Blog/Other">x</div>')).toBe(0);
   });
 
   it("the fixture exercises something (floor)", () => {
