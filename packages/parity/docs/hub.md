@@ -286,6 +286,25 @@ How it works:
 
 One turn runs at a time: a message sent while it is answering gets 409.
 
+## When the run needs you
+
+A parked question stops the work it names until someone answers it, and on a live run they sat
+for rounds with nobody aware. So the hub tells you in two places:
+
+- **In the hub.** Every screen shows a bar ("2 perguntas esperando você", with a **Responder**
+  button) and the tab title carries the count, `(2) parity`. **Avisar no navegador** turns on a
+  browser notification for each new one.
+- **Outside it.** `--notify-url <webhook>` (or `PARITY_HUB_NOTIFY_URL`) posts each NEW open
+  question, and each run that goes `stopped`, to an incoming webhook. The body has `text`
+  (Slack, Google Chat, Mattermost) and `content` (Discord). `--public-url` (or
+  `PARITY_HUB_PUBLIC_URL`) adds a link to the migration. What was sent is kept in
+  `~/.config/parity/notified.json`, so a restart does not resend. A post that fails is retried
+  on the next minute's poll.
+
+```bash
+parity hub --dir inspira=~/migrations/inspira/target/.parity --notify-url "$SLACK_WEBHOOK" --public-url https://hub.example.com
+```
+
 ## Time, milestones and machine capacity
 
 The Overview carries two panels and one sentence (all read-only, all also MCP tools so the MCP App shows them):
