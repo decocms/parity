@@ -22,7 +22,7 @@ the whole directory. Each entry: path | when to load.
 | Path | When to load |
 |---|---|
 | `skills/knowledge/vtex/apps-porting.md` | Mapping VTEX IO blocks to components |
-| `skills/knowledge/vtex/fetch-cache.md` | SWR in-memory cache for VTEX API calls |
+| `skills/knowledge/vtex/fetch-cache.md` | Porting or editing the VTEX client (`vtexCachedFetch`, `intelligentSearch`, `fetchWithCache`): SWR in-memory cache for VTEX API calls, stale responses, and the cache key — load before wiring the request context or forwarding `vtex_segment` (region, sales channel, price tables), or when one shopper could see another's prices/availability |
 | `skills/knowledge/vtex/invoke.md` | Server functions, createServerFn, CORS, invoke.gen.ts |
 | `skills/knowledge/vtex/cart.md` | useCart, orderForm, CartSidebar, expectedOrderFormSections (the on-demand pattern itself: `tanstack/on-demand.md`) |
 
@@ -49,13 +49,13 @@ the whole directory. Each entry: path | when to load.
 |---|---|
 | `skills/knowledge/ui/interaction-fidelity.md` | Porting or reviewing an interactive component — hover/focus/disabled states, transition timing, carousel behaviour, drawer/modal open-close, body scroll lock, focus trap, mobile gestures, sticky header, toasts. Also when feedback says "the hover is different", "it feels different on mobile", "the menu closes weird" |
 | `skills/knowledge/design/pixel-perfect.md` | A candidate must equal a Figma frame or node: reading the values Figma draws (variables, baked sizes, per-side borders), fonts that differ from production, Figma and Chrome rounding rules, baking images to the pixel grid, using the approve judge round by round |
-| `skills/knowledge/ui/preflight-ua-defaults.md` | Source does not reset UA styles (FastStore v4, hand-written themes) and the target uses Tailwind preflight — button labels 0.5px off, tap highlight differs, iOS input zooms on focus, hover sticks/does not stick after a tap |
+| `skills/knowledge/ui/preflight-ua-defaults.md` | Source does not reset UA styles (FastStore v4, hand-written themes) and the target uses Tailwind preflight — button labels 0.5px off, tap highlight differs, iOS input zooms on focus, hover sticks/does not stick after a tap. Also after a Tailwind v4 upgrade when a utility on a component (overlay, modal/dialog backdrop, background, opacity, padding) is ignored or shows a different look than prod: unlayered legacy CSS beats `@layer` utilities |
 
 ## CMS
 
 | Path | When to load |
 |---|---|
-| `skills/knowledge/cms/props.md` | Writing or grading a section's `Props` — annotations, widgets/`@format`, `@titleBy`, and the prop shapes that break the editor's form. The ruler behind `triager` checks 11–12 |
+| `skills/knowledge/cms/props.md` | Writing or grading a section's `Props` — annotations, widgets/`@format`, `@titleBy`, and the prop shapes that break the editor's form. The ruler behind `triager` checks 11–12. Also when items saved in the CMS do not show up (a menu child, a banner, a list entry missing on the page) while the editor shows the toggle on: `@default` in the props schema vs a saved value with the key absent (`display`/`visible`/`enabled` read as `undefined`) |
 
 ## Security
 
@@ -77,6 +77,12 @@ the whole directory. Each entry: path | when to load.
 | Path | When to load |
 |---|---|
 | `skills/knowledge/analytics/gtm-porting.md` | Carrying a tag container, pixels or a cookie banner across a migration; a third-party-scripts or analytics-beacon gap; tracking volume dropping after cutover |
+
+## Deco v8
+
+| Path | When to load |
+|---|---|
+| `skills/knowledge/deco-v8/references/content.md` | Wiring `createCMS` / `matchRoute` / `src/cms.ts`: a URL serving a different page than production, two pages with the same path (duplicate or shadowed page paths), a stale page winning a route, a sitemap listing a path twice; `deco check` rejections, redirects, editing or publishing content |
 
 ## Parity
 
