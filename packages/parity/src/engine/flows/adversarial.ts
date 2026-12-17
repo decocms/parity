@@ -618,10 +618,33 @@ const PROBES: Probe[] = [
   cepInvalid,
 ];
 
+/**
+ * Probes that need a catalogue, a cart or a checkout to mean anything. On a content site they can
+ * only come back "not applicable", and a sweep turned those into cards (a third of one sweep's).
+ * Search, newsletter and the malformed-path probe stay: they apply to any site. Exported so the
+ * sweep can list what it left out instead of letting a probe that never ran read as a pass.
+ */
+export const STORE_PROBES: ReadonlySet<string> = new Set([
+  "seed-cart",
+  "plp-page-overflow",
+  "plp-page-negative",
+  "plp-page-nan",
+  "pdp-sku-invalid",
+  "pdp-nonexistent",
+  "checkout-direct",
+  "cart-qty-zero",
+  "cart-qty-negative",
+  "cart-qty-huge",
+  "double-click-add-to-cart",
+  "cart-survives-back-forward",
+  "cep-invalid",
+]);
+
 export async function flowAdversarial(ctx: FlowContext): Promise<FlowResult> {
   const pages: PageCapture[] = [];
   const steps: StepCapture[] = [];
-  const total = PROBES.length + 1;
+  const probes = ctx.rc.profile === "content" ? PROBES.filter((p) => !STORE_PROBES.has(p.name)) : PROBES;
+  const total = probes.length + 1;
   const page = await ctx.ctx.newPage();
   const errors = attachPageErrorCollector(page);
   const targets: SweepTargets = {
@@ -673,7 +696,7 @@ export async function flowAdversarial(ctx: FlowContext): Promise<FlowResult> {
       targets.pdpUrl = (await findProductUrl(page, ctx).catch(() => null))?.url ?? null;
     }
 
-    for (const [i, probe] of PROBES.entries()) {
+    for (const [i, probe] of probes.entries()) {
       const index = i + 2;
       ctx.onStep?.({ phase: "start", name: probe.name, index, total });
       const startedAt = Date.now();

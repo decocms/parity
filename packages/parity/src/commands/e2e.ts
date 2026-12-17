@@ -30,6 +30,8 @@ import type {
 
 export interface E2eCommandOptions {
   url: string;
+  /** Site profile decided by the caller (e.g. `sweep`); beats `.parityrc.json` `profile`. */
+  profile?: "commerce" | "content";
   flows: string;
   viewports: string;
   cep: string;
@@ -150,6 +152,7 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
 
   const rc = loadParityRc();
   rc.cep = opts.cep || rc.cep;
+  if (opts.profile) rc.profile = opts.profile;
   // --add-to-cart-timeout overrides .parityrc.json addToCartConfirmMs (#143).
   if (typeof opts.addToCartTimeout === "number" && Number.isFinite(opts.addToCartTimeout)) {
     rc.addToCartConfirmMs = opts.addToCartTimeout;

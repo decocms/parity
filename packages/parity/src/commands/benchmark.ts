@@ -1,5 +1,5 @@
 import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import chalk from "chalk";
 import ora from "ora";
 import {
@@ -15,7 +15,7 @@ import {
 } from "../engine/benchmark.ts";
 import { launchBrowser, userAgentFor } from "../engine/browser.ts";
 import { loadParityRc } from "../ignore/parser.ts";
-import { type Platform, detectPlatform, detectSiteProfile } from "../learned/platform.ts";
+import { type Platform, detectPlatform, detectSiteProfile, recordedProfile } from "../learned/platform.ts";
 import { loadLearned } from "../learned/repo.ts";
 import { isLlmAvailable, providerLabel } from "../llm/client.ts";
 import { discoverSelectorsFromUrl, mergeDiscoveredSelectors } from "../llm/discover-selectors.ts";
@@ -116,6 +116,9 @@ export async function benchmarkCommand(opts: BenchmarkOptions): Promise<number> 
   // Journey shape: explicit --journey wins; else auto from the site profile
   // (content site → content journey; storefront → commerce). #251, #409:
   // checks the commerce backend signal too, not just the frontend platform.
+  // A recorded decision beats detection (same order as `run`): a content site inside a store's
+  // header/footer reads as commerce from the page shell.
+  const recorded = recordedProfile(resolve(".parity"));
   const pinnedPages = opts.pages
     ?.split(",")
     .map((p) => p.trim())
@@ -124,10 +127,16 @@ export async function benchmarkCommand(opts: BenchmarkOptions): Promise<number> 
     opts.journey === "content" || opts.journey === "commerce"
       ? opts.journey
       : pinnedPages?.length ||
-          detectSiteProfile({ url: opts.prod, html: prodHomeHtml }) === "content"
+          (recorded ?? detectSiteProfile({ url: opts.prod, html: prodHomeHtml })) === "content"
         ? "content"
         : "commerce";
-  const journeyWhy = opts.journey ? "" : pinnedPages?.length ? " (--pages)" : " (auto)";
+  const journeyWhy = opts.journey
+    ? ""
+    : pinnedPages?.length
+      ? " (--pages)"
+      : recorded
+        ? " (recorded)"
+        : " (auto)";
   console.log(chalk.dim(`  journey: ${journey}${journeyWhy}`));
 
   const spinner = ora("Lançando browser…").start();
