@@ -12,6 +12,7 @@ import { hashSelector } from "../commands/section.ts";
 import { snapshotDom } from "../diff/dom.ts";
 import { matchExpectedDivergence, partitionExpectedSections } from "../diff/expected-divergence.ts";
 import { analyzeHeatmapRegions } from "../diff/heatmap-regions.ts";
+import { catalogsDiverge } from "../diff/page-inventory.ts";
 import { type HotspotFinding, isSubpixelGeometry } from "../diff/hotspot-findings.ts";
 import type {
   CheckResult,
@@ -65,6 +66,14 @@ import { TOLERANCES } from "./tolerances.ts";
  */
 const HIGH_REGION_PIXELS = TOLERANCES.visual.highRegionPixels.value;
 const MEDIUM_REGION_PIXELS = TOLERANCES.visual.mediumRegionPixels.value;
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url).host;
+  } catch {
+    return "";
+  }
+}
 
 export function findingSeverity(f: Pick<HotspotFinding, "type" | "hotspot">): Severity {
   if (f.type === "horizontal-overflow") return "high";
@@ -368,6 +377,18 @@ export async function visualRegressionKeyframes(ctx: CheckContext): Promise<Chec
     const sectionsOnlyInProd = prodSections.filter((s) => !candSections.includes(s));
     const sectionsOnlyInCand = candSections.filter((s) => !prodSections.includes(s));
 
+    // Two listings of different catalogs: the pixel diff is about different products, not layout
+    // (#482). Home is excluded — its shelves differ too, but a home is mostly layout, and masking
+    // the whole page behind "different catalogs" would hide real defects there. PLP only: a PDP
+    // pair on different products already carries the `paths-differ` caveat.
+    const catalog =
+      r.verdict === "differs" && pair.key.split("::")[0] !== "/" && pair.prod.html && pair.cand.html
+        ? catalogsDiverge(pair.prod.html, pair.cand.html, [
+            hostOf(pair.prod.url),
+            hostOf(pair.cand.url),
+          ])
+        : null;
+
     const noise = r.findings.filter(isImperceptible);
     const merged = mergeSameClaim(r.findings.filter((f) => !isImperceptible(f)));
     const tracks = carouselTrackShift(merged);
@@ -400,8 +421,12 @@ export async function visualRegressionKeyframes(ctx: CheckContext): Promise<Chec
       noise.length > 0 &&
       r.heatmapPath != null &&
       everyRegionImperceptible(r.heatmapPath, prod, cand, diffDir, prefix, pair.viewport);
-    const verdict = allNoise ? "pass" : VERDICT[r.verdict];
-    const reason = allNoise
+    // Not a pass and not a defect: the page was NOT compared, so it is `failed` (= could not tell)
+    // like every other unread pair, and counts as inconclusive, never as clean.
+    const verdict = catalog ? "failed" : allNoise ? "pass" : VERDICT[r.verdict];
+    const reason = catalog
+      ? `catalogs differ (${catalog.shared} product(s) in common of ${catalog.prodCards} prod / ${catalog.candCards} cand cards): the pixel diff is about different products, not layout — use \`parity inventory --kind plp\` for structure`
+      : allNoise
       ? `${r.diffPixels} differing px, all imperceptible: sub-pixel offsets or regions under ${MIN_REGION_PIXELS}px`
       : appendsOnScroll
         ? `${r.reason ?? "heights differ"} — ${UNBOUNDED_NOTE}`
@@ -431,7 +456,7 @@ export async function visualRegressionKeyframes(ctx: CheckContext): Promise<Chec
       ...(r.noiseFloorPixels != null ? { noiseFloorPixels: r.noiseFloorPixels } : {}),
       ...(r.maskedCoverage != null ? { maskedCoverage: r.maskedCoverage } : {}),
       ...(reason ? { reason } : {}),
-      ...(notComparedKind ? { notComparedKind } : {}),
+      ...(catalog ? { notComparedKind: "other" as const } : notComparedKind ? { notComparedKind } : {}),
     });
 
     const evidence: Issue["evidence"] = [
@@ -486,12 +511,27 @@ export async function visualRegressionKeyframes(ctx: CheckContext): Promise<Chec
       });
     }
 
+    if (catalog) {
+      issues.push({
+        id: `visual:catalog-differs:${pair.key}`,
+        severity: "low",
+        category: "visual",
+        page: pair.key,
+        check: "visual-regression-keyframes",
+        inconclusive: true,
+        summary: `Visual not compared on ${pair.key}: the two sides list different products`,
+        details: `${reason}.\n\nOnly ${catalog.shared} product(s) are common to both grids, so ${r.pctDiff ?? 0}% of pixels differ because of products, images and text. That is not a layout verdict either way. Compare the structure instead: \`parity inventory --kind plp\` (cards, facets, sort, pagination) and \`parity section --box-tree\` (spacing, grid, type).`,
+        evidence,
+      });
+    }
+
     // The `:${i}` in the id is positional, so it is only a stable key if the order is. It is: hotspots
     // come from a row-major scan sorted by area with a stable sort (diff/heatmap-regions.ts), nodes
     // under each rank by (has deltas, area) and tie on DOM order (diff/hotspot-findings.ts), and
     // this loop is sequential. Identical input therefore yields identical ids; changing the id
     // format would break `.parityignore` accept rules and baselines keyed by it.
-    for (const [i, f] of findings.entries()) {
+    // A catalog-differs page files the single note above, not its regions (they are products).
+    for (const [i, f] of catalog ? [] : findings.entries()) {
       const accepted = matchExpectedDivergence([f.summary, f.type], expectedDivergences);
       issues.push({
         id: `visual:heatmap:${pair.key}:${i}`,
