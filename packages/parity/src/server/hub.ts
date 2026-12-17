@@ -743,7 +743,9 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     } catch {
       return sendJson(res, 400, { error: "the body must be JSON: {set: {key: value}, clear: [key]}" });
     }
-    const r = settings.apply(body ?? {}, { tokenRequired: !isLoopback(host) });
+    // Same invariant as startup: a hub off loopback, or one trusting Access, never runs without a token
+    // (Access alone would leave authed() open to everyone and /mcp without its bearer).
+    const r = settings.apply(body ?? {}, { tokenRequired: !isLoopback(host) || Boolean(opts.access), tokenRequiredBy: opts.access ? "access" : "network" });
     if (!r.ok) return sendJson(res, r.status, { error: r.error });
     // Live: the checks above and below read these, so the change holds from the next request on.
     token = settings.get("token");

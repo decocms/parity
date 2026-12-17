@@ -90,7 +90,7 @@ export interface Settings {
   source(key: SettingKey): SettingSource | null;
   view(): SettingView[];
   /** Validate the whole patch, then apply it all or none. */
-  apply(patch: { set?: Partial<Record<SettingKey, unknown>>; clear?: unknown }, rules?: { tokenRequired?: boolean }): SettingsResult;
+  apply(patch: { set?: Partial<Record<SettingKey, unknown>>; clear?: unknown }, rules?: { tokenRequired?: boolean; tokenRequiredBy?: "network" | "access" }): SettingsResult;
 }
 
 export function createSettings(o: { file?: string; given?: Given }): Settings {
@@ -145,7 +145,14 @@ export function createSettings(o: { file?: string; given?: Given }): Settings {
         return { ok: false, status: 400, error: "o token do admin precisa ser diferente do token do hub, ou não protege nada" };
       }
       if (rules.tokenRequired && !after("token")) {
-        return { ok: false, status: 400, error: "este hub escuta fora do loopback: não pode ficar sem token" };
+        return {
+          ok: false,
+          status: 400,
+          error:
+            rules.tokenRequiredBy === "access"
+              ? "este hub confia no Access (--trust-access): o /mcp continua exigindo o bearer, então não pode ficar sem token"
+              : "este hub escuta fora do loopback: não pode ficar sem token",
+        };
       }
       try {
         writeSettingsFile(o.file, next);

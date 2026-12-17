@@ -72,7 +72,11 @@ function Row({ meta, view, admin, canWrite, onChanged, onAdmin }: {
             className={`${INPUT} max-w-md flex-1`}
           />
           <Button size="sm" onClick={save} disabled={!canWrite || busy}>{view.set ? "Substituir" : "Salvar"}</Button>
-          {view.set && <Button size="sm" variant="outline" onClick={() => void run({ clear: [meta.key] }, "Removido.")} disabled={!canWrite || busy}>Remover</Button>}
+          {view.set && <Button size="sm" variant="outline" onClick={() => {
+            // Removing the admin token turns this page read-only; only editing the file brings it back.
+            if (meta.key === "adminToken" && !window.confirm("Isso desliga as edições por esta página (só editando o arquivo de configurações elas voltam). Remover mesmo?")) return;
+            void run({ clear: [meta.key] }, "Removido.");
+          }} disabled={!canWrite || busy}>Remover</Button>}
           {meta.key === "notifyUrl" && view.set && <Button size="sm" variant="outline" onClick={() => void test()} disabled={!canWrite || busy}>Testar</Button>}
         </div>
       )}

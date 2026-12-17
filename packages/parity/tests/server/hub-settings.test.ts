@@ -303,6 +303,17 @@ describe("the settings API", () => {
     expect((await call("GET", "/api/hub-settings", { token: NEW_TOKEN })).status).toBe(200);
   });
 
+  it("a loopback hub that trusts Access cannot clear its token from the page (startup refuses that state too)", async () => {
+    mkdirSync(join(tmp.path, "cfg"), { recursive: true });
+    writeFileSync(file, JSON.stringify({ token: TOKEN, adminToken: ADMIN }));
+    await start({ token: undefined, adminToken: undefined, access: { team: "t", aud: "a", jwks: async () => ({ keys: [] }) } });
+    const r = await call("PUT", "/api/hub-settings", { token: TOKEN, admin: ADMIN, body: { clear: ["token"] } });
+    expect(r.status).toBe(400);
+    expect(r.text).toContain("--trust-access");
+    expect(JSON.parse(readFileSync(file, "utf8")).token).toBe(TOKEN); // the file still has it
+    expect((await call("GET", "/api/hub-settings", { token: TOKEN })).status).toBe(200); // and the hub still wants it
+  });
+
   it("rotating the admin token takes effect at once; the old one stops working", async () => {
     await startWithFileTokens();
     const r = await call("PUT", "/api/hub-settings", { token: TOKEN, admin: ADMIN, body: { set: { adminToken: NEW_ADMIN } } });
