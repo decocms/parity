@@ -42,6 +42,15 @@
     ],
     "PostToolUse": [
       {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/deliver-messages.mjs\""
+          }
+        ]
+      },
+      {
         "matcher": "Read|mcp__plugin_parity_context7__.*",
         "hooks": [
           {

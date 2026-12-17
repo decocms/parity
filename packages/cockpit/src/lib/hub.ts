@@ -399,7 +399,7 @@ export interface TaskInput {
   viewport?: string;
   screenshot?: string;
 }
-export const addTask = (t: TaskInput) => tool<{ ok: boolean; id: string }>("TASK_ADD", { ...t });
+export const addTask = (t: TaskInput) => tool<{ ok: boolean; id: string; wake?: string }>("TASK_ADD", { ...t });
 
 export async function takeShot(body: {
   prod: { url: string; selector?: string };

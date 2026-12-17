@@ -10,7 +10,7 @@
 // kept apart on purpose (the published CLI cannot import the plugin's hooks);
 // tests/plugin/inbox.test.ts feeds both the same file.
 
-import { readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export function parseInbox(text) {
@@ -51,3 +51,19 @@ export const undelivered = (items, cursor) => {
 };
 
 export const writeCursor = (parityDir, id) => writeFileSync(join(parityDir, "inbox.cursor"), `${id}\n`);
+
+// Chat messages (`kind: "message"`) can go out mid-turn (deliver-messages.mjs,
+// PostToolUse) — before the Stop hook's cursor reaches them. Their ids land
+// here so the Stop hook does not hand the same message over a second time.
+export function readChatDelivered(parityDir) {
+  try {
+    return new Set(readFileSync(join(parityDir, "inbox.chat-delivered"), "utf8").split("\n").filter(Boolean));
+  } catch {
+    return new Set();
+  }
+}
+
+export const markChatDelivered = (parityDir, ids) =>
+  appendFileSync(join(parityDir, "inbox.chat-delivered"), ids.map((id) => `${id}\n`).join(""));
+
+export const isChat = (i) => i.kind === "message" && typeof i.to === "string" && !!i.to;

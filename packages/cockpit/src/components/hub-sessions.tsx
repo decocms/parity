@@ -117,7 +117,7 @@ function Row({ e, sel, onPick, role }: { e: Entry; sel: Entry | undefined; onPic
 
 /** The chosen session: its conversation with the composer under it, its events beside it. */
 function Detail({ e }: { e: Entry }) {
-  const { chat, failed } = useChat(e);
+  const { chat, failed, reload } = useChat(e);
   const models = chat?.models ?? [];
   const model = models.at(-1);
   const rows = activityRows(e.timeline, true);
@@ -145,7 +145,7 @@ function Detail({ e }: { e: Entry }) {
           </div>
         </div>
         <Chat e={e} chat={chat} failed={failed} />
-        {e.role !== "system" && <Send e={e} model={model} />}
+        {e.role !== "system" && <Send e={e} model={model} onSent={reload} />}
       </div>
       <aside className="min-h-0 overflow-auto rounded-lg border border-border p-3" aria-label={S.sessions.timeline(e.timeline.length)}>
         <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{S.sessions.timeline(e.timeline.length)}</h4>
@@ -172,9 +172,13 @@ function Detail({ e }: { e: Entry }) {
 }
 
 /** The session's conversation from its transcript; polled while the session runs. */
-function useChat(e: Entry): { chat: SessionChat | null | undefined; failed: boolean } {
+function useChat(e: Entry): { chat: SessionChat | null | undefined; failed: boolean; reload: () => void } {
   const [chat, setChat] = useState<SessionChat | null | undefined>(undefined);
   const [failed, setFailed] = useState(false);
+  const [tick, setTick] = useState(0);
+  // A message waiting for the session keeps the poll on even when the session looks idle: the
+  // reply (and the "delivered" mark) is what the owner is watching for.
+  const waiting = !!chat?.items.some((i) => i.owner && !i.owner.delivered);
   useEffect(() => {
     // No reset here: Detail is keyed on the session, so switching sessions remounts with fresh
     // state, and a reset on e.state (running → finished) would drop a loaded conversation.
@@ -188,11 +192,11 @@ function useChat(e: Entry): { chat: SessionChat | null | undefined; failed: bool
       setChat((prev) => c ?? prev ?? null);
     };
     void load();
-    if (e.state !== "running") return () => { live = false; };
+    if (e.state !== "running" && !waiting && !tick) return () => { live = false; };
     const t = setInterval(load, 4000);
     return () => { live = false; clearInterval(t); };
-  }, [e.key, e.state]);
-  return { chat, failed };
+  }, [e.key, e.state, waiting, tick]);
+  return { chat, failed, reload: () => setTick((n) => n + 1) };
 }
 
 function Chat({ e, chat, failed }: { e: Entry; chat: SessionChat | null | undefined; failed: boolean }) {
@@ -210,7 +214,7 @@ function Chat({ e, chat, failed }: { e: Entry; chat: SessionChat | null | undefi
   const body =
     chat === undefined ? <p className="text-sm text-muted-foreground">{S.sessions.chatLoading}</p>
     : chat === null ? <Empty>{source().kind === "http" ? S.sessions.chatFailed : S.sessions.chatReason.unavailable}</Empty>
-    : !chat.path ? <Empty>{S.sessions.chatReason[chat.reason ?? "no-transcript"] ?? S.sessions.noTranscript}</Empty>
+    : !chat.path && !n ? <Empty>{S.sessions.chatReason[chat.reason ?? "no-transcript"] ?? S.sessions.noTranscript}</Empty>
     : !n ? <Empty>{S.sessions.chatEmpty}</Empty>
     : (
       <ol className="mx-auto max-w-3xl space-y-4">
@@ -297,6 +301,15 @@ function Tools({ items, live }: { items: ChatItem[]; live: boolean }) {
 function Said({ m, switched }: { m: ChatItem; switched: boolean }) {
   const at = m.ts ? hhmm(m.ts) : "";
   // What was asked sits in a block; what the agent says is plain prose, full width.
+  if (m.owner)
+    return (
+      <li className="ml-auto w-fit max-w-[85%] rounded-xl bg-muted px-4 py-3 text-sm">
+        <div className="whitespace-pre-wrap break-words">{m.text}</div>
+        <div className="mt-1 text-right text-[10px] text-muted-foreground">
+          {S.sessions.you} · {at} · {m.owner.delivered ? S.sessions.delivered : S.sessions.waiting}
+        </div>
+      </li>
+    );
   if (m.kind !== "assistant")
     return (
       <li className="rounded-xl bg-muted px-4 py-3 text-sm">
@@ -315,7 +328,7 @@ function Said({ m, switched }: { m: ChatItem; switched: boolean }) {
 }
 
 /** Through TASK_ADD, the hub's one task write: an inbox line the orchestrator reads every turn. */
-function Send({ e, model }: { e: Entry; model?: string }) {
+function Send({ e, model, onSent }: { e: Entry; model?: string; onSent: () => void }) {
   const [text, setText] = useState("");
   const [out, setOut] = useState<string | null>(null);
   const toOrch = e.role === "orchestrator";
@@ -323,8 +336,12 @@ function Send({ e, model }: { e: Entry; model?: string }) {
     // A chat line to THIS session: the orchestrator relays it verbatim (SendMessage), never makes
     // a card of it. It used to be an inbox task, so every message became work on the board.
     const r = await addTask({ text, kind: "message", to: toOrch ? "orchestrator" : e.key, ...(e.page ? { page: e.page } : {}) });
-    setOut("error" in r ? r.error : `${S.sessions.sent} · ${toOrch ? S.sessions.toOrchHint : S.sessions.toAgentHint}`);
-    if (!("error" in r)) setText("");
+    if ("error" in r) return setOut(r.error);
+    // The message itself shows in the conversation (with its delivered mark); only a session that
+    // could not be woken needs saying here.
+    setOut(r.wake === "not-idle:dialog" || r.wake === "send-failed" ? S.sessions.notWoken : null);
+    setText("");
+    onSent();
   };
   const cmd = `parity task add ${JSON.stringify(text || "…")} --to ${toOrch ? "orchestrator" : e.key}`;
   return (
