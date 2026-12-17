@@ -114,3 +114,49 @@ describe("webVitalsMobile", () => {
     expect(r.issues).toEqual([]);
   });
 });
+
+describe("webVitalsMobile with a cache-served TTFB (#190)", () => {
+  const pair = (path: string, prodVitals: WebVitals, candVitals: WebVitals) => ({
+    prod: makePageCapture({ url: `https://x.com${path}`, viewport: "mobile", side: "prod", vitals: prodVitals }),
+    cand: makePageCapture({ url: `https://x.com${path}`, viewport: "mobile", side: "cand", vitals: candVitals }),
+  });
+  const run = (pairs: ReturnType<typeof pair>[]) =>
+    webVitalsMobile(
+      makeContext({ prodPages: pairs.map((p) => p.prod), candPages: pairs.map((p) => p.cand) }),
+    );
+
+  it("one of two pairs cached: counted in the summary, noted as inconclusive, no fail", () => {
+    const pairs = [
+      pair("/", { ...goodVitals, ttfb: 1, ttfbCached: true }, { ...goodVitals, ttfb: 900 }),
+      pair("/a", goodVitals, goodVitals),
+    ];
+    expect(pairs.length).toBe(2); // floor: both pairs were built
+    const r = run(pairs);
+    expect(r.status).toBe("pass"); // the judged metrics are fine
+    expect(r.summary).toMatch(/TTFB não comparado em 1 página/);
+    const note = r.issues.filter((i) => i.id.startsWith("vitals-ttfb:"));
+    expect(note).toHaveLength(1);
+    expect(note[0]).toMatchObject({ severity: "low", inconclusive: true, page: "https://x.com/" });
+    expect(r.issues.some((i) => !i.inconclusive)).toBe(false);
+    expect(r.compared).toBe(2); // the pair's other metrics were judged
+  });
+
+  it("every pair cached: the summary says TTFB was never compared", () => {
+    const r = run([pair("/", { ...goodVitals, ttfbCached: true }, goodVitals)]);
+    expect(r.summary).toMatch(/TTFB nunca comparado/);
+    expect(r.status).toBe("pass");
+  });
+
+  it("a cached TTFB does not hide a regression in another metric", () => {
+    const r = run([pair("/", { ...goodVitals, ttfbCached: true }, { ...goodVitals, lcp: 5000 })]);
+    expect(r.status).toBe("fail");
+    expect(r.issues.some((i) => !i.inconclusive && /LCP/.test(i.summary))).toBe(true);
+  });
+
+  it("FALSE POSITIVE guard: no cached TTFB, no note and no TTFB wording", () => {
+    const r = run([pair("/", goodVitals, goodVitals)]);
+    expect(r.issues).toEqual([]);
+    expect(r.summary).not.toMatch(/TTFB/);
+  });
+});
+
