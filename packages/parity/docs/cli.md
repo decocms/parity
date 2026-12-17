@@ -2955,6 +2955,12 @@ and scored a healthy page 7 (#483).
 - **PLP also reads**: h1, breadcrumb, images above the first card (the campaign banner), SEO text,
   facet groups (name, option count), sort options, pagination mode (`pager`, `load-more`,
   `none-detected`; infinite scroll looks like the last).
+- **`run`'s visual module defers to it on a different catalog (#482)**: a listing pair (any path
+  except `/`) that shares under 10% of its product keys, with at least 4 cards a side, is not
+  pixel-judged: the page is `failed` (could not tell, never a pass) and one low inconclusive
+  `visual:catalog-differs:<page>` issue points here and at `parity section --box-tree`. Fewer than 4
+  cards, or a mostly shared catalog, still compares. Product pages on different products are
+  covered by the `paths-differ` caveat, not by this rule.
 - **PDP reads**: h1, gallery images, price, installments, variant selectors (selects, radio groups,
   swatch groups), buy CTAs, shipping simulation, rating.
 - **Only judged when the read can support it**: a card-count gap is `inconclusive` unless both

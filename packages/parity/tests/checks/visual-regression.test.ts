@@ -774,3 +774,77 @@ describe("page height differs (same width)", () => {
     expect(heightDiffSeverity(a, b)).toBe(sev);
   });
 });
+
+describe("different catalogs on a listing (#482)", () => {
+  let dir: { path: string; cleanup: () => void };
+  beforeEach(() => {
+    dir = makeTmpDir();
+  });
+  afterEach(() => dir.cleanup());
+
+  const plp = (slugs: string[]) =>
+    `<html><body><main><div class="grid">${slugs
+      .map(
+        (s) =>
+          `<div class="card"><a href="/${s}/p"><img src="/${s}.jpg"></a><a href="/${s}/p">${s} R$ 10</a></div>`,
+      )
+      .join("")}</div></main></body></html>`;
+  const prodSlugs = ["a1", "a2", "a3", "a4", "a5", "a6"];
+
+  /** A shifted button: the page genuinely differs in pixels, so `differs` is what the engine says. */
+  async function runPlp(path: string, prodHtml: string, candHtml: string) {
+    const button = { x: 100, w: 200, h: 40, rgb: [20, 20, 200] as [number, number, number] };
+    const p = makePng(join(dir.path, "p.png"), [{ ...button, y: 572 }]);
+    const pr = makePng(join(dir.path, "p-repeat.png"), [{ ...button, y: 572 }]);
+    const c = makePng(join(dir.path, "c.png"), [{ ...button, y: 590 }]);
+    const mk = (side: "prod" | "cand", shot: string, html: string) =>
+      makePageCapture({ url: `https://x.com${path}`, side, screenshotPath: shot, html });
+    return visualRegressionKeyframes(
+      makeContext({
+        outDir: dir.path,
+        prodPages: [mk("prod", p, prodHtml)],
+        candPages: [mk("cand", c, candHtml)],
+        visualProbes: new Map([
+          [p, probe(p, { repeat: pr })],
+          [c, probe(c)],
+        ]),
+      }),
+    );
+  }
+
+  it("a listing of different products is inconclusive, not filed as layout defects", async () => {
+    const r = await runPlp("/c/shirts", plp(prodSlugs), plp(["b1", "b2", "b3", "b4", "b5", "b6"]));
+    const vd = r.data?.visualDiff as { results: { verdict: string; reason?: string }[] };
+    expect(vd.results).toHaveLength(1); // floor: the pair was judged
+    expect(vd.results[0]?.verdict).toBe("failed"); // could not tell — never "pass"
+    expect(vd.results[0]?.reason).toMatch(/parity inventory/);
+    expect(r.issues.some((i) => i.id.startsWith("visual:heatmap:"))).toBe(false);
+    const note = r.issues.find((i) => i.id.startsWith("visual:catalog-differs:"));
+    expect(note).toMatchObject({ severity: "low", inconclusive: true });
+    expect(r.issues.some((i) => !i.inconclusive)).toBe(false);
+    expect(r.status).not.toBe("pass");
+  });
+
+  it("FALSE POSITIVE guard: the same catalog still gets its layout finding", async () => {
+    const r = await runPlp("/c/shirts", plp(prodSlugs), plp(prodSlugs));
+    expect(r.issues.some((i) => i.id.startsWith("visual:heatmap:") && !i.inconclusive)).toBe(true);
+    expect(r.issues.some((i) => i.id.startsWith("visual:catalog-differs:"))).toBe(false);
+  });
+
+  it("a mostly shared catalog (a few sold-out products) is still compared", async () => {
+    const r = await runPlp("/c/shirts", plp(prodSlugs), plp(["a1", "a2", "a3", "a4", "a5", "z9"]));
+    expect(r.issues.some((i) => i.id.startsWith("visual:catalog-differs:"))).toBe(false);
+  });
+
+  it("the home is never masked by this rule, even with different shelves", async () => {
+    const r = await runPlp("/", plp(prodSlugs), plp(["b1", "b2", "b3", "b4", "b5", "b6"]));
+    expect(r.issues.some((i) => i.id.startsWith("visual:catalog-differs:"))).toBe(false);
+    expect(r.issues.some((i) => i.id.startsWith("visual:heatmap:"))).toBe(true);
+  });
+
+  it("not a grid we can read (under 4 cards a side): no claim, the diff stands", async () => {
+    const r = await runPlp("/c/shirts", plp(["a1", "a2"]), plp(["b1", "b2"]));
+    expect(r.issues.some((i) => i.id.startsWith("visual:catalog-differs:"))).toBe(false);
+  });
+});
+

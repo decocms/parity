@@ -456,6 +456,43 @@ export function readInventory(
   return kind === "plp" ? readPlp($, ownHosts) : readPdp($);
 }
 
+/** Fewer cards than this on a side is not a grid we can say anything about (a shelf, a stub). */
+const MIN_CATALOG_CARDS = 4;
+/** Share of the smaller grid's products that must appear on the other side to call it the same catalog. */
+const MIN_CATALOG_OVERLAP = 0.1;
+
+/**
+ * Do these two listing pages show different products? Read from the cards' identity (product id /
+ * sku, else the product path), which is exactly what the structural diff refuses to judge. A pixel
+ * diff of two different catalogs is dominated by different images and text (#482), so the visual
+ * module uses this to say "not comparable" instead of filing the noise as layout regressions.
+ *
+ * Conservative on purpose — a false "diverges" hides a real layout defect behind "inconclusive":
+ *  - `null` when either side has fewer than MIN_CATALOG_CARDS cards: not a grid we can read, no claim;
+ *  - needs under 10% of the smaller grid's products in common, so a site that merely re-slugged a
+ *    few products, or two syncs a day apart, still compares.
+ * A catalog whose product URLs were all rewritten reads as diverging; the note says why and points
+ * at `parity inventory`, which keys on the same identity, so the reader can check.
+ */
+export function catalogsDiverge(
+  prodHtml: string,
+  candHtml: string,
+  ownHosts: string[] = [],
+): { prodCards: number; candCards: number; shared: number } | null {
+  const cards = (html: string) => {
+    const inv = readInventory(html, "plp", ownHosts);
+    return inv.kind === "plp" ? inv.cards.map((c) => c.key) : [];
+  };
+  const prod = cards(prodHtml);
+  const cand = cards(candHtml);
+  if (prod.length < MIN_CATALOG_CARDS || cand.length < MIN_CATALOG_CARDS) return null;
+  const candSet = new Set(cand);
+  const shared = new Set(prod.filter((k) => candSet.has(k))).size;
+  const smaller = Math.min(new Set(prod).size, candSet.size);
+  if (shared / smaller >= MIN_CATALOG_OVERLAP) return null;
+  return { prodCards: prod.length, candCards: cand.length, shared };
+}
+
 /**
  * The page answered but is not the page: a non-2xx, or a soft 404 (the not-found template served
  * with 200, or noindexed). Reading its anatomy would report "no cards" as a regression on a page
