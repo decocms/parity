@@ -398,7 +398,7 @@ round, each admitted as above; get their numbers by matching the titles `parity 
    step only ran on the fixer path. After each merge or close, find the worktree by branch
    (`git -C <target.dir> worktree list`) and remove it. Detached `rN-main` previews of a
    finished round go the same way once the next round's preview is up. As a net,
-   `parity capacity --reap` stops the servers of any worktree whose PR merged.
+   `parity capacity --reap` stops the servers of any worktree whose PR merged and of `rN-main` previews once a newer round's is serving.
 6. **Close the card on evidence**, via `runner`:
    `parity studio move <card> done --comment "<pr url> — route: <kind>, review: <…>, qa: <…>, security: <…>" --yes`.
    The gate results go on the card because the client reads the board, not the PR.

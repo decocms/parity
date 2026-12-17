@@ -2870,7 +2870,7 @@ program
   )
   .option(
     "--reap",
-    "Instead of measuring: SIGTERM every server listening from a worktree under <dir>/.parity/worktrees that (a) no longer exists (left up by an agent, its worktree removed after the merge) or (b) still exists but whose branch's PR has merged with none open (one `gh pr list`; an unreadable list, a detached or default-branch worktree and a closed-unmerged PR are never reaped). The one non-read-only mode; the agent-stop hook runs it",
+    "Instead of measuring: SIGTERM every server listening from a worktree under <dir>/.parity/worktrees that (a) no longer exists (left up by an agent, its worktree removed after the merge) or (b) still exists but whose branch's PR has merged with none open (one `gh pr list`; an unreadable list, a detached or default-branch worktree and a closed-unmerged PR are never reaped) or (c) is a detached `rN-main` round preview while a newer round's `rM-main` is itself serving (the newest is never touched). The one non-read-only mode; the agent-stop hook runs it",
     false,
   )
   .option("--max <n>", "Ceiling on parallel agents (default 5)")

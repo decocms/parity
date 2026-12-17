@@ -1422,6 +1422,13 @@ worktree (the `rN-main` previews), the default branch (the main checkout's serve
 no PR yet, a branch name reused for a new open PR and a PR that was only *closed* are never
 reaped, and a `gh` failure or unreadable branch reaps nothing — unknown is never "merged".
 
+Third rule: a detached `rN-main` round preview is stopped once a **newer** round's `rM-main`
+(M > N, compared as numbers) has its own listener. Only a serving newer preview counts — a newer
+worktree that exists but is not listening yet keeps the old one up — so the preview the next
+measurement needs is never the one reaped. The newest preview, a lone preview, detached worktrees
+not named `rN-main` and a `rN-main` that carries a branch are kept; an unreadable branch kills
+nothing.
+
 `--running` is **echoed back and never subtracted**: the 1-minute load and the available
 memory already include the agents that are running, so subtracting them would count them
 twice. `slots` means "how many more may start now"; re-measure before each start.
