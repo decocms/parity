@@ -87,6 +87,13 @@ export function filterInScope<T>(items: T[], scope: RoutesScope | null | undefin
   return { kept, dropped };
 }
 
+/**
+ * The list only fences areas off (`allow` has `/**`, `deny` carves holes). Click-driven flows can
+ * then keep running: where they wander is bounded by the final-URL guard (`withRouteScope`), not
+ * by dropping them. With a narrower list they cannot be bounded and only the home flow stays.
+ */
+export const allowsEverything = (scope: RoutesScope) => scope.allow.some((a) => normalizeScopePath(a) === "/**" || a === "/**");
+
 /** Read-only resolution. `none` only when the file does not exist. */
 export function resolveRoutesScope(dir: string): RoutesResolution {
   const file = join(dir, ROUTES_FILE);

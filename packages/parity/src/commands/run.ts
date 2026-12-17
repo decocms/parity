@@ -19,7 +19,7 @@ import { loadPlan } from "../migrate/plan.ts";
 import type { ExpectedDivergence } from "../types/schema.ts";
 import { computeScoreBand, formatScoreBand, scoreBandCaveat } from "../diff/score-band.ts";
 import { MODULES, type ModuleName, resolveSelection } from "../checks/modules.ts";
-import { filterInScope, inScope, scopeOrExit } from "../scope/routes.ts";
+import { allowsEverything, filterInScope, inScope, scopeOrExit } from "../scope/routes.ts";
 import { resolveSitemapUrls } from "../diff/sitemap.ts";
 import { launchBrowser, newContext, stopTracing, userAgentFor } from "../engine/browser.ts";
 import { capturePage, installVitalsCollector, newVitalsContext } from "../engine/collect.ts";
@@ -822,7 +822,11 @@ async function runCommandInner(
   // the home itself is in scope; every other flow is dropped, loudly.
   if (routesScope && !flowsSkipped) {
     const before = flows.join(",");
-    flows = inScope("/", routesScope) ? flows.filter((f) => f === "homepage") : [];
+    flows = allowsEverything(routesScope)
+      ? flows
+      : inScope("/", routesScope)
+        ? flows.filter((f) => f === "homepage")
+        : [];
     if (before !== flows.join(",")) {
       console.log(
         chalk.dim(
@@ -1851,6 +1855,7 @@ async function runCommandInner(
       visualProbes: visualPagesLimit > 0 ? visualProbes : undefined,
       viewports,
       candIsProduction: opts.candIsProduction,
+      scope: routesScope,
     };
     // Did the local candidate degrade during the passes? One sequential re-request of every primed
     // URL, then mark the captures that carry their own evidence. Before the recording is saved, so

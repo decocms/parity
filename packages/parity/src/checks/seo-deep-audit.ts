@@ -1,3 +1,4 @@
+import { type RoutesScope, inScope } from "../scope/routes.ts";
 import { snapshotDom } from "../diff/dom.ts";
 import {
   diffBreadcrumbSchema,
@@ -49,6 +50,7 @@ function labelForPageKey(key: string): string {
 interface SeoState {
   prodBaseUrl: string;
   candBaseUrl: string;
+  scope?: RoutesScope | null;
 }
 
 export async function seoDeepAudit(ctx: CheckContext): Promise<CheckResult> {
@@ -63,6 +65,7 @@ export async function seoDeepAudit(ctx: CheckContext): Promise<CheckResult> {
   const state: SeoState = {
     prodBaseUrl: originOf(sample.prod.url),
     candBaseUrl: originOf(sample.cand.url),
+    scope: ctx.scope,
   };
 
   const staging = isCandOnStagingHost(ctx.prodPages, ctx.candPages, ctx.candIsProduction);
@@ -506,14 +509,17 @@ async function checkSitemap(state: SeoState, candPages: PageCapture[]): Promise<
   // fallback on, a site that serves no sitemap.xml would look like it has one
   // (deco pages loader), masking the SEO gap this check exists to catch.
   const [prodUrls, candUrls] = await Promise.all([
-    resolveSitemapUrls(state.prodBaseUrl, undefined, { decoFallback: false }),
-    resolveSitemapUrls(state.candBaseUrl, undefined, { decoFallback: false }),
+    resolveSitemapUrls(state.prodBaseUrl, undefined, { decoFallback: false, scope: state.scope }),
+    resolveSitemapUrls(state.candBaseUrl, undefined, { decoFallback: false, scope: state.scope }),
   ]);
 
   // Absolute insight: neither side serves a sitemap.xml at all. Not a parity
   // regression (both lack it), but a real SEO gap — crawlers fall back to link
   // discovery, and the migration is the moment to publish one. Worth surfacing
   // even though prod is "reference".
+  // Under a scope an empty list can mean "the sitemap lists only other routes", not "no sitemap":
+  // nothing was compared, which is not a finding.
+  if (state.scope && prodUrls.length === 0 && candUrls.length === 0) return out;
   if (prodUrls.length === 0 && candUrls.length === 0) {
     out.push({
       id: "seo:sitemap-absent",
@@ -595,6 +601,7 @@ async function checkSitemap(state: SeoState, candPages: PageCapture[]): Promise<
  * for unknown routes, which would otherwise read as a false positive.
  */
 async function checkLlmsTxt(state: SeoState): Promise<Issue[]> {
+  if (state.scope && !inScope("/llms.txt", state.scope)) return [];
   const [prod, cand] = await Promise.all([
     hasLlmsTxt(state.prodBaseUrl),
     hasLlmsTxt(state.candBaseUrl),
@@ -641,6 +648,14 @@ async function hasLlmsTxt(baseUrl: string, timeoutMs = 10_000): Promise<boolean>
 async function checkRobotsTxtStructured(
   state: SeoState,
 ): Promise<{ issues: Issue[]; robotsTxt: SeoRobotsTxt }> {
+  // robots.txt and llms.txt are the DOMAIN's files; when the migration owns only some routes they
+  // belong to whatever serves the rest, and judging them is judging a route outside routes.json.
+  if (state.scope && !inScope("/robots.txt", state.scope)) {
+    return {
+      issues: [],
+      robotsTxt: { prodPresent: false, candPresent: false, prodSitemaps: [], candSitemaps: [], uaDiffCount: 0, notCompared: true },
+    };
+  }
   const issues = await checkRobotsTxt(state);
   const [prodTxt, candTxt] = await Promise.all([
     fetchRobots(state.prodBaseUrl),
@@ -668,8 +683,8 @@ async function checkSitemapStructured(
 ): Promise<{ issues: Issue[]; sitemap: SeoSitemap }> {
   const issues = await checkSitemap(state, candPages);
   const [prodUrls, candUrls] = await Promise.all([
-    resolveSitemapUrls(state.prodBaseUrl, undefined, { decoFallback: false }),
-    resolveSitemapUrls(state.candBaseUrl, undefined, { decoFallback: false }),
+    resolveSitemapUrls(state.prodBaseUrl, undefined, { decoFallback: false, scope: state.scope }),
+    resolveSitemapUrls(state.candBaseUrl, undefined, { decoFallback: false, scope: state.scope }),
   ]);
   const diff = diffSitemap(prodUrls, candUrls);
   return {

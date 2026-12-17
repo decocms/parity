@@ -30,6 +30,8 @@ import { httpStatusParity } from "./http-status.ts";
 import { imageLoadingHealth as imageLoadingHealthRaw } from "./image-health.ts";
 import { lazySectionPresence as lazySectionPresenceRaw } from "./lazy-sections.ts";
 import { withHealthyCand } from "./lib/cand-degraded.ts";
+import { withRouteScope } from "./lib/route-scope.ts";
+import type { RoutesScope } from "../scope/routes.ts";
 import { withCapturedPairs } from "./lib/captured.ts";
 import { withHtmlSnapshot } from "./lib/html-snapshot.ts";
 import { withSameVariant } from "./lib/variant-guard.ts";
@@ -136,6 +138,11 @@ export interface CheckContext {
    * `lib/staging.ts`) is off and noindex on cand is critical again.
    */
   candIsProduction?: boolean;
+  /**
+   * The migration's route allow-list (`.parity/routes.json`). Undefined = unscoped. Checks that
+   * follow links or the sitemap narrow their URL set with it; `withRouteScope` bounds the captures.
+   */
+  scope?: RoutesScope | null;
 }
 
 export type Check = (ctx: CheckContext) => Promise<CheckResult> | CheckResult;
@@ -336,7 +343,7 @@ export function getCheckByName(name: string): Check | undefined {
  */
 export async function runCheckTimed(check: Check, ctx: CheckContext): Promise<CheckResult> {
   const t0 = performance.now();
-  const pending = withHealthyCand(check)(ctx);
+  const pending = withRouteScope(withHealthyCand(check))(ctx);
   const syncMs = Math.round(performance.now() - t0);
   const r = await pending;
   // A counting check that was handed no units (no mobile pair under --vitals-pages 0, no listing

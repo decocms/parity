@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { inScope, scopeOrExit } from "../scope/routes.ts";
+import { allowsEverything, inScope, scopeOrExit } from "../scope/routes.ts";
 import chalk from "chalk";
 import ora from "ora";
 import { renameSync } from "node:fs";
@@ -152,7 +152,11 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
   if (routesScope) {
     // Flows click through nav/category/PDP links, which a URL filter cannot bound; only the home
     // flow can be pinned, and only when the home is in scope.
-    const kept = inScope("/", routesScope) ? flows.filter((f) => f === "homepage") : [];
+    const kept = allowsEverything(routesScope)
+      ? flows
+      : inScope("/", routesScope)
+        ? flows.filter((f) => f === "homepage")
+        : [];
     if (kept.length !== flows.length) {
       console.log(chalk.dim(`  routes scope: flows ${kept.join(",") || "none"} (dropped ${flows.filter((f) => f !== "homepage").join(",")}: they discover pages by clicking and cannot be bounded to the allow-list)`));
     }
