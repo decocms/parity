@@ -30,6 +30,8 @@ export const S = {
     copyCmd: "Ou pela linha de comando:",
     chat: "Conversa",
     runningNow: "Rodando agora",
+    tools: (n: number) => (n === 1 ? "1 ferramenta" : `${n} ferramentas`),
+    toolErrors: (n: number) => (n === 1 ? "1 erro" : `${n} erros`),
     showMore: (n: number) => `mostrar mais ${n}`,
     showLess: "mostrar menos",
     chatLoading: "Lendo a transcrição…",

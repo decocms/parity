@@ -97,6 +97,28 @@ describe("Stop hook — owner inbox delivery", () => {
     expect(reason).toContain('[t-002] "plain".'); // no context braces on an old-shape line
   });
 
+  it("a hub chat message is relayed to its agent with SendMessage, never handed over as a task", () => {
+    const { dir, pd } = setup(autonomous());
+    writeFileSync(
+      join(pd, "events.jsonl"),
+      [
+        { ts: "x", type: "agent-start", agent: "parity:fixer", id: "d-1", description: "Home shelf fix" },
+        { ts: "x", type: "agent-backgrounded", id: "d-1", agentId: "ag7" },
+      ]
+        .map((e) => JSON.stringify(e))
+        .join("\n") + "\n",
+    );
+    appendFileSync(join(pd, "inbox.jsonl"), `${JSON.stringify({ id: "t-001", ts: "x", text: "use the prod icon", from: "owner", via: "web", kind: "message", to: "d-1" })}\n`);
+    appendFileSync(join(pd, "inbox.jsonl"), `${JSON.stringify({ id: "t-002", ts: "x", text: "status?", from: "owner", via: "web", kind: "message", to: "orchestrator" })}\n`);
+    const reason = JSON.parse(fire(dir)).reason as string;
+    expect(reason).toContain("owner MESSAGE [t-001]");
+    expect(reason).toContain("SendMessage");
+    expect(reason).toContain("agent id ag7");
+    expect(reason).toContain('"use the prod icon"');
+    expect(reason).toContain("owner MESSAGE [t-002] to you");
+    expect(reason).not.toContain("owner task(s)");
+  });
+
   it("beats a background-work stop (a new task is new work) and keeps the loop judging on progress", () => {
     const { dir, pd } = setup(autonomous());
     const bg = { background_tasks: [{ id: "a1", type: "subagent", status: "running" }] };

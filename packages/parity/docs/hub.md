@@ -90,9 +90,15 @@ agora* and the run's state (the orchestrator itself may still be `rodando` below
     by an empty state.
   - **What it will read.** The path comes from `events.jsonl`, never from the request, and is read
     only when it is a `.jsonl` under the Claude projects dir (`$CLAUDE_CONFIG_DIR/projects`).
-  - **The composer** sits under the conversation. A message is a `TASK_ADD` inbox line prefixed
-    with the agent (a card comment when the session has a component, so the orchestrator relays it
-    to the agent on that card), with the equivalent `parity task add` command printed under it.
+  - **The layout** follows Conductor: what was said is prose (the owner's lines in a block), and
+    each run of tool calls between two messages folds into one "N ferramentas" line, open only
+    for the last group of a running session. "Rodando agora" lists every running session above
+    the history, and each role's finished sessions fold to the latest 3.
+  - **The composer** sits under the conversation. A message is an inbox line of `kind: "message"`
+    with `to` = this session's dispatch id (or `orchestrator`). The Stop hook hands it to the
+    orchestrator as a MESSAGE to relay verbatim with SendMessage (it resumes a finished agent),
+    never as a task: it does not become a card and is not listed in Tarefas. The equivalent
+    `parity task add "<text>" --to <id>` is printed under it.
   - **The entry's own events** are in a column beside the conversation, newest first: matched by
     dispatch `id`/`agentId`, plus events naming the agent inside its run window.
   - **Inside an MCP host** the conversation is not available, because there is no tool behind the

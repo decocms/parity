@@ -145,7 +145,7 @@ function Detail({ e }: { e: Entry }) {
           </div>
         </div>
         <Chat e={e} chat={chat} failed={failed} />
-        {e.role !== "system" && <Send e={e} />}
+        {e.role !== "system" && <Send e={e} model={model} />}
       </div>
       <aside className="min-h-0 overflow-auto rounded-lg border border-border p-3" aria-label={S.sessions.timeline(e.timeline.length)}>
         <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{S.sessions.timeline(e.timeline.length)}</h4>
@@ -213,14 +213,16 @@ function Chat({ e, chat, failed }: { e: Entry; chat: SessionChat | null | undefi
     : !chat.path ? <Empty>{S.sessions.chatReason[chat.reason ?? "no-transcript"] ?? S.sessions.noTranscript}</Empty>
     : !n ? <Empty>{S.sessions.chatEmpty}</Empty>
     : (
-      <ol className="space-y-2">
+      <ol className="mx-auto max-w-3xl space-y-4">
         {failed && <li className="text-center text-xs text-tone-bad">{S.sessions.chatStale}</li>}
         {chat.truncated && <li className="text-center text-xs text-muted-foreground">{S.sessions.chatTruncated}</li>}
-        {chat.items.map((m, i) => {
-          // The model is named on a reply only where it changed: the header says the current one.
-          const prev = chat.items.slice(0, i).findLast((x) => x.model)?.model;
-          return <Bubble key={m.id} m={m} agent={e.agent} switched={!!m.model && !!prev && m.model !== prev} />;
-        })}
+        {turns(chat.items).map((t, i, all) =>
+          t.kind === "tools" ? (
+            <Tools key={t.items[0]?.id} items={t.items} live={e.state === "running" && i === all.length - 1} />
+          ) : (
+            <Said key={t.item.id} m={t.item} switched={t.switched} />
+          ),
+        )}
       </ol>
     );
   return (
@@ -237,54 +239,97 @@ function Chat({ e, chat, failed }: { e: Entry; chat: SessionChat | null | undefi
   );
 }
 
-function Bubble({ m, agent, switched }: { m: ChatItem; agent: string; switched: boolean }) {
-  const at = m.ts ? hhmm(m.ts) : "";
-  if (m.kind === "tool" || m.kind === "error")
-    return (
-      <li className={`ml-10 truncate font-mono text-xs ${m.kind === "error" ? "text-tone-bad" : "text-muted-foreground"}`} title={m.text}>
-        {m.text}
-      </li>
-    );
-  if (m.kind === "meta")
-    return (
-      <li className="ml-10 text-xs text-muted-foreground">
-        <details>
-          <summary className="cursor-pointer">{S.sessions.meta} · {at}</summary>
-          <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-2">{m.text}</pre>
-        </details>
-      </li>
-    );
-  const mine = m.kind === "assistant";
+/**
+ * The transcript as turns, the way Conductor shows a session: what was said is prose, and every run
+ * of tool calls between two messages folds into one "N tools" line. A session is mostly tool calls,
+ * and one row each buried the few lines of text that say what is going on.
+ */
+type Turn = { kind: "tools"; items: ChatItem[] } | { kind: "said"; item: ChatItem; switched: boolean };
+function turns(items: ChatItem[]): Turn[] {
+  const out: Turn[] = [];
+  let model: string | undefined;
+  for (const m of items) {
+    if (m.kind === "tool" || m.kind === "error" || m.kind === "meta") {
+      const last = out.at(-1);
+      if (last?.kind === "tools") last.items.push(m);
+      else out.push({ kind: "tools", items: [m] });
+      continue;
+    }
+    // The model is named on a reply only where it changed: the header says the current one.
+    out.push({ kind: "said", item: m, switched: !!m.model && !!model && m.model !== model });
+    if (m.model) model = m.model;
+  }
+  return out;
+}
+
+function Tools({ items, live }: { items: ChatItem[]; live: boolean }) {
+  const errors = items.filter((m) => m.kind === "error").length;
+  const calls = items.filter((m) => m.kind === "tool").length;
+  // The last group of a running session stays open: it is what the agent is doing right now.
   return (
-    <li className={`flex gap-2 ${mine ? "" : "flex-row-reverse"}`}>
-      {mine ? <AgentAvatar agent={agent} size="sm" /> : null}
-      <div className={`max-w-[85%] rounded-xl px-3 py-2 text-sm ${mine ? "bg-muted" : "bg-brand/15"}`}>
+    <li>
+      <details open={live || undefined} className="group">
+        <summary className="flex cursor-pointer list-none items-center gap-2 text-sm text-muted-foreground hover:text-foreground">
+          <span aria-hidden className="shrink-0 transition-transform group-open:rotate-90">›</span>
+          <span className="shrink-0 whitespace-nowrap">{S.sessions.tools(calls)}</span>
+          {errors > 0 && <span className="shrink-0 whitespace-nowrap text-tone-bad">· {S.sessions.toolErrors(errors)}</span>}
+          {!live && <span className="truncate font-mono text-xs">{items.findLast((m) => m.kind === "tool")?.text}</span>}
+        </summary>
+        <ul className="mt-2 space-y-1 border-l border-border pl-4">
+          {items.map((m) =>
+            m.kind === "meta" ? (
+              <li key={m.id} className="text-xs text-muted-foreground">
+                <details>
+                  <summary className="cursor-pointer">{S.sessions.meta} · {m.ts ? hhmm(m.ts) : ""}</summary>
+                  <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-2">{m.text}</pre>
+                </details>
+              </li>
+            ) : (
+              <li key={m.id} className={`truncate font-mono text-xs ${m.kind === "error" ? "text-tone-bad" : "text-muted-foreground"}`} title={m.text}>{m.text}</li>
+            ),
+          )}
+        </ul>
+      </details>
+    </li>
+  );
+}
+
+function Said({ m, switched }: { m: ChatItem; switched: boolean }) {
+  const at = m.ts ? hhmm(m.ts) : "";
+  // What was asked sits in a block; what the agent says is plain prose, full width.
+  if (m.kind !== "assistant")
+    return (
+      <li className="rounded-xl bg-muted px-4 py-3 text-sm">
         <div className="whitespace-pre-wrap break-words">{m.text}</div>
-        <div className="mt-1 text-right text-[10px] text-muted-foreground" title={m.model}>
-          {switched && m.model ? <span className="mr-1 font-mono text-brand">→ {modelName(m.model)}</span> : null}
-          {at}
-        </div>
+      </li>
+    );
+  return (
+    <li className="text-sm leading-relaxed">
+      <div className="whitespace-pre-wrap break-words">{m.text}</div>
+      <div className="mt-1 text-[10px] text-muted-foreground" title={m.model}>
+        {switched && m.model ? <span className="mr-1 font-mono text-brand">→ {modelName(m.model)}</span> : null}
+        {at}
       </div>
     </li>
   );
 }
 
 /** Through TASK_ADD, the hub's one task write: an inbox line the orchestrator reads every turn. */
-function Send({ e }: { e: Entry }) {
+function Send({ e, model }: { e: Entry; model?: string }) {
   const [text, setText] = useState("");
   const [out, setOut] = useState<string | null>(null);
   const toOrch = e.role === "orchestrator";
-  const prefix = toOrch ? "" : `[${e.agent}${e.card ? ` ${e.card}` : ""}] `;
   const send = async () => {
-    // With a component the line is a card comment, which reaches the agent working on that card.
-    const r = await addTask({ text: prefix + text, ...(e.component ? { kind: "comment" as const, component: e.component } : {}), ...(e.page ? { page: e.page } : {}) });
+    // A chat line to THIS session: the orchestrator relays it verbatim (SendMessage), never makes
+    // a card of it. It used to be an inbox task, so every message became work on the board.
+    const r = await addTask({ text, kind: "message", to: toOrch ? "orchestrator" : e.key, ...(e.page ? { page: e.page } : {}) });
     setOut("error" in r ? r.error : `${S.sessions.sent} · ${toOrch ? S.sessions.toOrchHint : S.sessions.toAgentHint}`);
     if (!("error" in r)) setText("");
   };
-  const cmd = `parity task add ${JSON.stringify(prefix + (text || "…"))}${e.component ? ` --comment --component ${JSON.stringify(e.component)}` : ""}`;
+  const cmd = `parity task add ${JSON.stringify(text || "…")} --to ${toOrch ? "orchestrator" : e.key}`;
   return (
-    <div className="border-t border-border pt-3">
-      <div className="flex items-end gap-2">
+    <div className="mx-auto w-full max-w-3xl pt-3">
+      <div className="rounded-2xl border border-border bg-card p-3 focus-within:border-foreground/30">
         <textarea
           value={text}
           onChange={(x) => setText(x.target.value)}
@@ -297,14 +342,15 @@ function Send({ e }: { e: Entry }) {
           rows={2}
           aria-label={S.sessions.send}
           placeholder={`${S.sessions.to(toOrch ? agentName("orchestrator") : agentName(e.agent))} — ${toOrch ? S.sessions.toOrchHint : S.sessions.toAgentHint}`}
-          className="min-w-0 flex-1 resize-none rounded-lg border border-border bg-background p-2 text-sm"
+          className="w-full resize-none bg-transparent text-sm outline-none placeholder:text-muted-foreground"
         />
-        <Button size="sm" disabled={!text.trim()} onClick={() => void send()}>{S.sessions.send}</Button>
+        <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
+          {model && <span className="font-mono">{modelName(model)}</span>}
+          {out && <span className="truncate">{out}</span>}
+          <Button size="icon" className="ml-auto size-8 rounded-lg" disabled={!text.trim()} onClick={() => void send()} aria-label={S.sessions.send} title={S.sessions.send}>↑</Button>
+        </div>
       </div>
-      <div className="mt-1 flex flex-wrap gap-x-3 text-xs text-muted-foreground">
-        {out && <span>{out}</span>}
-        <span title={S.sessions.sendHint}>{S.sessions.copyCmd} <code className="break-all font-mono">{cmd}</code></span>
-      </div>
+      <div className="mt-1 text-xs text-muted-foreground" title={S.sessions.sendHint}>{S.sessions.copyCmd} <code className="break-all font-mono">{cmd}</code></div>
     </div>
   );
 }

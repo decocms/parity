@@ -19,7 +19,7 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { commentMessage } from "./lib/cards.mjs";
+import { chatMessage, commentMessage } from "./lib/cards.mjs";
 import { lastContextTokens } from "./lib/context.mjs";
 import { readCursor, readInbox, undelivered, writeCursor } from "./lib/inbox.mjs";
 import { settleWaitingOwner } from "./lib/halts.mjs";
@@ -61,15 +61,18 @@ const budgetMessage = (i, state, parityDir) => {
 };
 
 const isComment = (i) => i.kind === "comment" && typeof i.component === "string" && i.component;
+const isChat = (i) => i.kind === "message" && typeof i.to === "string" && i.to;
 
 const inboxMessage = (all, parityDir, events, sessionId, state = {}) => {
   const budgets = all.filter(isBudget).map((i) => budgetMessage(i, state, parityDir));
-  const items = all.filter((i) => !isComment(i) && !isBudget(i));
+  const items = all.filter((i) => !isComment(i) && !isBudget(i) && !isChat(i));
   const comments = all.filter(isComment).map((i) => commentMessage(i, events, sessionId, parityDir));
-  if (!items.length) return [...budgets, ...comments].join("\n");
+  const chats = all.filter(isChat).map((i) => chatMessage(i, events));
+  if (!items.length) return [...budgets, ...comments, ...chats].join("\n");
   return [
     ...budgets,
     ...comments,
+    ...chats,
     `owner task(s) from the inbox (${items.length}): ${items.map((i) => `[${i.id}] ${JSON.stringify(i.text)}${itemContext(i)}`).join("; ")}.`,
     "Add each to the queue as an OWNER card (high priority, phases/triage-fix.md), decide the round it goes in (this one, or later with a written reason and a target round or condition),",
     `and record it through runner: \`parity event task-status --dir ${parityDir} --data '{"task":"<id>","status":"queued|deferred|in-progress|done|dropped","round":<n>,"reason":"<why>"}'\`.`,

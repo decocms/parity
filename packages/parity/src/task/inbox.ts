@@ -14,8 +14,11 @@ export interface InboxItem {
   text: string;
   from: string;
   via: string;
-  /** "comment" = a note on a card for the agent working on it; absent = a task. */
-  kind?: "comment" | "budget";
+  /** "comment" = a note on a card for the agent working on it; "message" = a chat line to one
+   *  session (`to`), relayed as is, never a card; absent = a task. */
+  kind?: "comment" | "budget" | "message";
+  /** `kind: "message"`: the session it is for — a dispatch id from events.jsonl, or `orchestrator`. */
+  to?: string;
   /** `kind: "budget"`: the new TOTAL of fix rounds the owner asks for. Written only by the hub's admin-gated route. */
   fixRounds?: number;
   reason?: string;
@@ -30,7 +33,7 @@ export interface InboxItem {
 }
 
 export type TaskContext = Partial<
-  Pick<InboxItem, "kind" | "component" | "page" | "selector" | "side" | "viewport" | "screenshot">
+  Pick<InboxItem, "kind" | "to" | "component" | "page" | "selector" | "side" | "viewport" | "screenshot">
 >;
 
 export interface TaskStatus {
