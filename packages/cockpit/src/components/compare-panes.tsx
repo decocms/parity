@@ -10,6 +10,7 @@ import {
   Square,
   SwitchHorizontal01,
   Tablet01,
+  Thermometer01,
   XClose,
 } from "@untitledui/icons";
 import { Badge } from "@ui/components/badge.tsx";
@@ -142,6 +143,8 @@ interface PaneProps {
   /** Maps a clicked element to a plan component (cand clicks also try the prod counterpart). */
   resolve?: (el: Element) => Resolved | null;
   onEnter: (side: Side) => void;
+  /** The visual-diff PNG to lay over this frame (0..1 opacity), or null. */
+  heatmap?: { src: string; opacity: number; onState: (s: "ok" | "missing") => void } | null;
 }
 
 /** Scroll a proxied (same-origin) frame to a component's selector and flash it. */
@@ -162,10 +165,12 @@ function focusIn(frame: HTMLIFrameElement | null, selector: string | null) {
   }
 }
 
-function Pane({ side, url, device, width, annotate, sublabel, frameRef, otherRef, otherUrl, focus, onScroll, onPick, resolve, onEnter }: PaneProps) {
+function Pane({ side, url, device, width, annotate, sublabel, frameRef, otherRef, otherUrl, focus, onScroll, onPick, resolve, onEnter, heatmap }: PaneProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
   const [frameH, setFrameH] = useState(0); // logical iframe height (fills the pane)
+  // The heatmap is a full-page image over a frame that scrolls inside itself: it follows the frame's scrollY.
+  const [scrollY, setScrollY] = useState(0);
   const { h, label } = DEVICES[device];
   const w = width ?? DEVICES[device].w;
 
@@ -216,9 +221,15 @@ function Pane({ side, url, device, width, annotate, sublabel, frameRef, otherRef
       }
       // Through the ref: this listener outlives every re-render until the next
       // load, so a captured `onScroll` would keep the `synced` value of load time.
-      win?.addEventListener("scroll", () => onScrollRef.current(side, win.scrollY, win.scrollX), {
-        passive: true,
-      });
+      win?.addEventListener(
+        "scroll",
+        () => {
+          onScrollRef.current(side, win.scrollY, win.scrollX);
+          setScrollY(win.scrollY);
+        },
+        { passive: true },
+      );
+      setScrollY(0);
       focusIn(frame, focusRef.current);
     } catch {
       /* cross-origin embed — native render, no scripting */
@@ -315,7 +326,7 @@ function Pane({ side, url, device, width, annotate, sublabel, frameRef, otherRef
             )}
             <span className="ml-auto text-xs uppercase tracking-wide text-muted-foreground">{side}</span>
           </div>
-          <div style={{ width: w * scale, height: (frameH || h) * scale }} className="overflow-hidden">
+          <div style={{ width: w * scale, height: (frameH || h) * scale }} className="relative overflow-hidden">
             <iframe
               ref={frameRef}
               src={frameSrc(url, device)}
@@ -332,6 +343,22 @@ function Pane({ side, url, device, width, annotate, sublabel, frameRef, otherRef
                 background: "#fff",
               }}
             />
+            {heatmap && (
+              // Width is the frame's own, so the capture (taken at the device width) lines up with the
+              // page; the offset is the frame's scroll. It must never take a click: annotate is under it.
+              <img
+                key={heatmap.src}
+                src={heatmap.src}
+                alt=""
+                aria-hidden="true"
+                data-testid="heatmap-overlay"
+                onLoad={() => heatmap.onState("ok")}
+                onError={() => heatmap.onState("missing")}
+                draggable={false}
+                className="pointer-events-none absolute left-0 select-none"
+                style={{ width: w * scale, top: -scrollY * scale, opacity: heatmap.opacity, mixBlendMode: "multiply" }}
+              />
+            )}
           </div>
         </div>
       }
@@ -448,6 +475,7 @@ function ComparePanesImpl({
   prodUrl,
   candUrl,
   candLabel,
+  page,
   focusSelector = null,
   onNote,
   pairFrom = null,
@@ -459,6 +487,8 @@ function ComparePanesImpl({
   prodUrl: string;
   candUrl: string;
   candLabel?: string;
+  /** The page path both panes show: what the heatmap is looked up by (with the device). */
+  page?: string;
   focusSelector?: string | null;
   onNote: (n: AnchoredNote) => void;
   /** Find this element on its side, its counterpart on the other, and show both.
@@ -489,6 +519,15 @@ function ComparePanesImpl({
   const [syncPref, setSyncPref] = useStoredState("parity.syncedScroll", oneOf(["on", "off"] as const, "on"));
   const synced = syncPref === "on";
   const [annotate, setAnnotate] = useState(false);
+  // Off by default and not in the URL: it is a look at the last measurement, not part of what a link shows.
+  const [heat, setHeat] = useState(false);
+  const [heatOpacity, setHeatOpacity] = useState(0.6);
+  const [heatState, setHeatState] = useState<"loading" | "ok" | "missing">("loading");
+  const heatSrc = page ? `${base()}/api/heatmap?page=${encodeURIComponent(page)}&viewport=${device}` : null;
+  // A new page or device is a new image: forget what the last one said.
+  useEffect(() => {
+    setHeatState("loading");
+  }, [heatSrc]);
   const [expanded, setExpanded] = useState(false);
   const [pick, setPick] = useState<Pick | null>(null);
 
@@ -779,6 +818,36 @@ function ComparePanesImpl({
               <Columns03 className="size-3.5" /> {synced ? "Synced scroll · on" : "Synced scroll · off"}
             </Button>
           )}
+          {heatSrc && (
+            <div className="flex items-center gap-1.5">
+              {heat && heatState === "missing" && (
+                <span className="text-xs text-muted-foreground" role="status">
+                  No heatmap for this page · {device}
+                </span>
+              )}
+              {heat && heatState !== "missing" && (
+                <input
+                  type="range"
+                  min={10}
+                  max={100}
+                  step={5}
+                  value={Math.round(heatOpacity * 100)}
+                  onChange={(e) => setHeatOpacity(Number(e.target.value) / 100)}
+                  aria-label="Heatmap opacity"
+                  className="h-1 w-20 accent-[#A595FF]"
+                />
+              )}
+              <Button
+                variant={heat ? "special" : "ghost"}
+                size="xs"
+                aria-pressed={heat}
+                title="Overlay the last measured visual diff (parity run / heatmap) on the candidate"
+                onClick={() => setHeat((v) => !v)}
+              >
+                <Thermometer01 className="size-3.5" /> Heatmap
+              </Button>
+            </div>
+          )}
           <Button variant={annotate ? "special" : "ghost"} size="xs" onClick={() => setAnnotate((a) => !a)}>
             <Cursor04 className="size-3.5" /> {annotate ? "Click an element…" : "Annotate"}
           </Button>
@@ -818,6 +887,7 @@ function ComparePanesImpl({
             width={width}
             annotate={annotate || pickSide === "cand"}
             sublabel={candLabel}
+            heatmap={heat && heatSrc ? { src: heatSrc, opacity: heatOpacity, onState: setHeatState } : null}
             frameRef={candRef}
             otherRef={prodRef}
             otherUrl={prodUrl}
