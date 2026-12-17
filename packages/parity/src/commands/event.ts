@@ -41,7 +41,8 @@ export function eventCommand(type: string, opts: EventOptions): number {
   // say so and write it anyway (the Stop hook insists on the event, and a missing run is no reason to lose it).
   if (type === "round-summary" && typeof data.score === "number" && !(typeof data.runId === "string" && data.runId)) {
     const r = scoreOfRecord(dir, defaultOutput(dir), { ignoreDeclared: true });
-    // `runIdInferred`: the id is a guess (the newest full run), not the run the orchestrator closed the round on, so readers must not take it as a declaration.
+    // `runIdInferred`: the id is a guess (the newest full run), not the run the orchestrator
+    // closed the round on, so readers must not take it as a declaration.
     if (r.measured) data = { ...data, runId: r.runId, runIdInferred: true };
     else console.error(chalk.yellow("round-summary carries a score but no runId, and no full paired run was found to stamp it with"));
   }

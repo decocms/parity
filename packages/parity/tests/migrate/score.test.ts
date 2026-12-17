@@ -101,6 +101,8 @@ describe("scoreOfRecord (#816): one score, every surface", () => {
     );
     const sor = scoreOfRecord(dir);
     expect(sor).toMatchObject({ measured: true, runId: "11", declared: false, reported: { round: 4, score: 93 } });
+    // The summary said 93, the run it was stamped with measured 70: both stay visible, the run as the measurement.
+    expect(sor.measured && sor.score).toBe(70);
     expect(sor.measured && sor.caveat).toContain("round 4 closed without a run id");
   });
 
