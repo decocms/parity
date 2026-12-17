@@ -1359,7 +1359,7 @@ parity capacity --json --max 3 --running 2           # the state's budget.maxPar
 | --- | --- | --- |
 | `memSlots` | `floor((availableGB - reserveGB) / perAgentGB)` | 1.5 GB per agent, 2 GB reserve |
 | `cpuSlots` | `floor((cores - load1 - reserveCores) / perAgentCores)` | 2 cores per agent, 0 reserve |
-| `swapCap` | `swapCap` when swap used / total is above the threshold, else no cap (`null`) | above 0.75 -> 2 |
+| `swapCap` | `swapCap` when swap used / total is above the threshold **and** available memory is below `reserveGB + max × perAgentGB`, else no cap (`null`). Used swap is sticky (cold pages stay there after RAM frees up), so on its own it held a 12-core box with 12 GB free at 2 agents | above 0.75 -> 2 |
 | `diskSlots` | `floor((freeDiskGB - reserveDiskGB) / perAgentDiskGB)` | 1 GB per agent, 3 GB reserve |
 | `max` | `--max` | 5 |
 
@@ -1378,6 +1378,14 @@ so nothing can own it; `null` = agents are live and the owner cannot be told apa
 `SubagentStop` hook (`emit-agent-lifecycle.mjs`) runs it on the stopped agent's linked worktree and logs
 `stale-process {agent, agentId, pid, port, cwd, command?}` per listener, the check behind the agents'
 "Leave nothing running" rule.
+
+**Reaping orphans.** `--reap` replaces the measurement: it sends SIGTERM to every server listening
+from a worktree under `<dir>/.parity/worktrees` that no longer exists (an agent left it up and the
+orchestrator removed the worktree after the merge; Linux shows the cwd as `<path> (deleted)`).
+Nothing can be using such a server, so no owner check is needed. The agent-stop hook runs it after
+every agent and logs `stale-process {pid, port, cwd, command?, reaped: true}` per server stopped.
+Exit 0, or 2 when `lsof` could not be read. A live run had eleven of these, never logged, before it
+existed.
 
 `--running` is **echoed back and never subtracted**: the 1-minute load and the available
 memory already include the agents that are running, so subtracting them would count them

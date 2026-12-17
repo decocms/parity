@@ -2837,7 +2837,7 @@ program
 program
   .command("capacity")
   .description(
-    "May one more heavy agent (dev server + headless Chromium + a gate run) start on this machine now, and how many more? Measures cores, 1-minute load, available memory, swap and free disk, then slots = min(--max, memory, cpu, swap, disk) floored at 0. The load already includes running agents, so --running is echoed, never subtracted: re-run before each start. Read-only. Exits 0 admit, 1 no headroom, 2 could not measure enough to decide (an unreadable input caps at 1, never counts as headroom).",
+    "May one more heavy agent (dev server + headless Chromium + a gate run) start on this machine now, and how many more? Measures cores, 1-minute load, available memory, swap and free disk, then slots = min(--max, memory, cpu, swap, disk) floored at 0; swap caps only while available memory could not fit --max agents (used swap is sticky). The load already includes running agents, so --running is echoed, never subtracted: re-run before each start. Read-only. Exits 0 admit, 1 no headroom, 2 could not measure enough to decide (an unreadable input caps at 1, never counts as headroom).",
   )
   .option("--dir <path>", "Directory whose volume's free disk is measured", ".")
   .option("--running <n>", "Agents the caller already has running (echoed back; not subtracted)")
@@ -2849,6 +2849,11 @@ program
   .option(
     "--under <path>",
     "Like --strays but only under this directory, and every listener there is stray (the check at an agent's stop)",
+  )
+  .option(
+    "--reap",
+    "Instead of measuring: SIGTERM every server listening from a worktree under <dir>/.parity/worktrees that no longer exists (left up by an agent, its worktree removed after the merge). The one non-read-only mode; the agent-stop hook runs it",
+    false,
   )
   .option("--max <n>", "Ceiling on parallel agents (default 5)")
   .option("--per-agent-gb <n>", "Memory one agent needs, GB (default 1.5)")

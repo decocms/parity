@@ -120,3 +120,48 @@ export function strayReport(
     listeners: findStrays(parseListeners(listen, cwdOut), roots, live),
   };
 }
+
+/**
+ * Pure. Listeners serving a worktree under `worktreesRoot` that no longer exists. The orchestrator
+ * removes a fixer's worktree after the merge; a dev server the fixer left up keeps listening with
+ * its cwd on the deleted directory (Linux shows `<path> (deleted)`), holding memory nobody owns.
+ * A live run had eleven of these. Nothing can be using them: the tree they serve is gone.
+ */
+export function orphanListeners(
+  listeners: Listener[],
+  worktreesRoot: string,
+  exists: (p: string) => boolean = existsSync,
+): Listener[] {
+  return listeners.filter((l) => {
+    const cwd = l.cwd?.replace(/ \(deleted\)$/, "");
+    return !!cwd && cwd !== worktreesRoot && inside(cwd, worktreesRoot) && !exists(cwd);
+  });
+}
+
+/** `parity capacity --reap`: SIGTERM every orphan listener of `<dir>/.parity/worktrees`. */
+export function reapOrphans(
+  run: (cmd: string, args: string[]) => string | null,
+  o: { dir: string; kill?: (pid: number) => void; exists?: (p: string) => boolean },
+): { status: "ok" | "unknown"; reason?: string; reaped: Listener[] } {
+  const listen = run("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn"]);
+  if (listen === null) return { status: "unknown", reason: "lsof not available", reaped: [] };
+  const pids = [...new Set(parseLsof(listen).map((r) => r.pid))];
+  const cwdOut = pids.length ? run("lsof", ["-a", "-d", "cwd", "-p", pids.join(","), "-Fpn"]) : "";
+  if (cwdOut === null) return { status: "unknown", reason: "lsof could not read cwds", reaped: [] };
+  const kill = o.kill ?? ((pid: number) => process.kill(pid, "SIGTERM"));
+  const orphans = orphanListeners(
+    parseListeners(listen, cwdOut),
+    join(o.dir, ".parity", "worktrees"),
+    o.exists,
+  );
+  const reaped: Listener[] = [];
+  for (const pid of new Set(orphans.map((l) => l.pid))) {
+    try {
+      kill(pid);
+      reaped.push(...orphans.filter((l) => l.pid === pid));
+    } catch {
+      /* exited meanwhile, or not ours to signal */
+    }
+  }
+  return { status: "ok", reaped };
+}

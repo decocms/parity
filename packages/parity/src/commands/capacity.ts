@@ -3,7 +3,7 @@ import { readFileSync, statfsSync } from "node:fs";
 import os from "node:os";
 import { resolve } from "node:path";
 import chalk from "chalk";
-import { type StrayReport, strayReport } from "./capacity-strays.ts";
+import { type StrayReport, reapOrphans, strayReport } from "./capacity-strays.ts";
 import { CAPACITY_DEFAULTS as D } from "./capacity-tolerances.ts";
 
 /**
@@ -108,7 +108,15 @@ export function decideCapacity(
   if (inputs.swapUsedGB === null || inputs.swapTotalGB === null) {
     unknown.push(...(["swapUsedGB", "swapTotalGB"] as const).filter((n) => inputs[n] === null));
     swapCap = cap;
-  } else if (inputs.swapTotalGB > 0 && inputs.swapUsedGB / inputs.swapTotalGB > p.swapThreshold) {
+  } else if (
+    inputs.swapTotalGB > 0 &&
+    inputs.swapUsedGB / inputs.swapTotalGB > p.swapThreshold &&
+    // Swap used is sticky: Linux leaves cold pages there long after RAM frees up, so on its own
+    // it capped a 12-core box with 12 GB available at 2 agents for a whole run. Swap only means
+    // pressure while available memory could not already fit every agent the ceiling allows.
+    (inputs.availableGB === null ||
+      inputs.availableGB < p.reserveGB + p.maxParallel * p.perAgentGB)
+  ) {
     swapCap = p.swapCap;
   }
 
@@ -328,6 +336,7 @@ export interface CapacityFlags {
   running?: string;
   strays?: boolean;
   under?: string;
+  reap?: boolean;
   max?: string;
   perAgentGb?: string;
   reserveGb?: string;
@@ -380,6 +389,16 @@ export function capacityCommand(flags: CapacityFlags, probe: Probe = realProbe):
     running = n;
   }
   if ("error" in params) return fail(flags, params.error);
+  if (flags.reap) {
+    const out = reapOrphans(probe.run, { dir: resolve(flags.dir ?? ".") });
+    if (flags.json) console.log(JSON.stringify(out));
+    else if (out.status === "unknown") console.log(chalk.yellow(`  reap  unknown: ${out.reason}`));
+    else if (!out.reaped.length) console.log("  reap  no orphan servers");
+    else
+      for (const l of out.reaped)
+        console.log(`  reap  stopped pid ${l.pid} port ${l.port} ${l.command ?? ""} in ${l.cwd}`);
+    return out.status === "ok" ? 0 : 2;
+  }
   const r = decideCapacity(measure(resolve(flags.dir ?? "."), probe), params, running);
   const code = capacityExitCode(r);
   if (flags.strays || flags.under)

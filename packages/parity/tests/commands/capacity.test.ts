@@ -50,7 +50,8 @@ describe("decideCapacity: each term binds in turn", () => {
     expect(decideCapacity(inputs({ load1: 5 }))).toMatchObject({ slots: 3, limitedBy: "cpu" });
   });
   it("swap", () => {
-    expect(decideCapacity(inputs({ swapUsedGB: 3.2 }))).toMatchObject({
+    // (8 - 2) / 1.5 = 4 by memory; swap above threshold with too little RAM for 5 caps at 2
+    expect(decideCapacity(inputs({ availableGB: 8, swapUsedGB: 3.2 }))).toMatchObject({
       slots: 2,
       limitedBy: "swap",
     });
@@ -88,6 +89,13 @@ describe("decideCapacity: measured situations", () => {
     expect(r).toMatchObject({ slots: 0, admit: false, limitedBy: "cpu" });
     expect(r.terms.cpuSlots).toBe(-1);
     expect(capacityExitCode(r)).toBe(1);
+  });
+  it("stale swap with ample RAM is not pressure (sandbox: 12 cores, 12 GB available, swap 72%)", () => {
+    const r = decideCapacity(
+      inputs({ cores: 12, load1: 1, availableGB: 12, swapUsedGB: 2.9, swapTotalGB: 4 }),
+    );
+    expect(r.terms.swapCap).toBeNull();
+    expect(r.slots).toBe(5);
   });
   it("healthy machine admits at least one", () => {
     const r = decideCapacity(
@@ -359,5 +367,41 @@ describe("stray listeners", () => {
     writeFileSync(join(d, "events.jsonl"), `${line("2026-03-01T11:30:00Z", "a")}\n${line("2026-03-01T06:00:00Z", "b")}\n`);
     expect(liveAgentsFromLog(d, now)).toBe(1);
     expect(liveAgentsFromLog(join(d, "missing"), now)).toBeNull();
+  });
+});
+
+import { orphanListeners, reapOrphans } from "../../src/commands/capacity-strays.ts";
+describe("reap: servers whose worktree was removed", () => {
+  const root = "/t/.parity/worktrees";
+  const gone = new Set([`${root}/r9-hero`, `${root}/r9-qa`]);
+  const exists = (p: string) => !gone.has(p);
+  it("only a listener inside a removed worktree is an orphan", () => {
+    const o = orphanListeners(
+      [
+        { pid: 1, port: 3171, cwd: `${root}/r9-hero (deleted)` },
+        { pid: 2, port: 3176, cwd: `${root}/r9-qa` },
+        { pid: 3, port: 3168, cwd: `${root}/r9-main` }, // live worktree
+        { pid: 4, port: 3300, cwd: "/t" }, // main checkout: the orchestrator's server
+        { pid: 5, port: 8931, cwd: null },
+      ],
+      root,
+      exists,
+    );
+    expect(o).toHaveLength(2);
+    expect(o.map((l) => l.pid)).toEqual([1, 2]);
+  });
+  it("signals each orphan pid once and reports it; lsof missing is unknown, not 'none'", () => {
+    const killed: number[] = [];
+    const run = (_c: string, a: string[]) =>
+      a.includes("cwd")
+        ? `p1\nn${root}/r9-hero (deleted)\np3\nn${root}/r9-main\n`
+        : "p1\ncnext-server\nn*:3171\nn[::]:3171\np3\ncnext-server\nn*:3168\n";
+    const r = reapOrphans(run, { dir: "/t", kill: (p) => killed.push(p), exists });
+    expect(killed).toEqual([1]);
+    expect(r.reaped.map((l) => l.port)).toEqual([3171]);
+    expect(reapOrphans(() => null, { dir: "/t", kill: () => {} })).toMatchObject({
+      status: "unknown",
+      reaped: [],
+    });
   });
 });
