@@ -12,6 +12,7 @@ import { timeReport } from "../commands/time.ts";
 import { capacityView, milestonesReport } from "../hub/milestones.ts";
 import { readiness } from "../hub/readiness.ts";
 import { loadCoverage } from "../migrate/coverage.ts";
+import { readTasks } from "../task/inbox.ts";
 import { wakeSession } from "../task/wake.ts";
 import { SHOT_VIEWPORTS, type ShotViewport, shootPair } from "../hub/shot.ts";
 import { HUB_UI_MIME, HUB_UI_URI, hubTools } from "../hub/tools.ts";
@@ -336,7 +337,7 @@ export function localMigration(opts: LocalSource, version: string): Migration {
       case "/api/sessions":
         return { status: 200, body: sessionsView(readEvents(opts.dir)) };
       case "/api/sessions/chat":
-        return { status: 200, body: sessionChat(readEvents(opts.dir), params.get("key") ?? "") };
+        return { status: 200, body: sessionChat(readEvents(opts.dir), params.get("key") ?? "", readTasks(opts.dir).tasks) };
       // The rows the overview leaves out (it is polled): the coverage list asks for them on its own.
       case "/api/coverage":
         return { status: 200, body: loadCoverage(opts.dir, output) };

@@ -33,7 +33,10 @@ export function agentOn(events, component, sessionId) {
 export function chatMessage(item, events) {
   const text = JSON.stringify(item.text);
   if (item.to === "orchestrator")
-    return `owner MESSAGE [${item.id}] to you, from the hub chat: ${text}. Answer or act on it in your next step; it is a message, not an inbox task — no card unless it asks for new work.`;
+    // The owner is talking to the orchestrator the way they would in its own chat
+    // window: the reply is the assistant text the hub chat renders, so it has to
+    // be prose addressed to them, and a request in it is done, not acknowledged.
+    return `owner MESSAGE [${item.id}] to you, from the hub chat: ${text}. The owner is talking to you as in this chat window; your next assistant text is your reply and it is what they read in the hub — answer in their language, plainly, before going back to work. Act on what it asks: new work → an OWNER card + \`task-status\` (phases/triage-fix.md); a setup step or a command → runner; redirect, correct or stop an agent → SendMessage to it (or TaskStop); start more agents → dispatch them; "how is it going" → answer from the plan, the cards, the running agents and the round, with numbers. Then continue the run where you were. It is a message, not an inbox task: no card unless it asks for new work.`;
   const start = events.find((e) => e.type === "agent-start" && e.id === item.to);
   const agentId = events.find((e) => e.type === "agent-backgrounded" && e.id === item.to && e.agentId)?.agentId;
   const stopped = events.some((e) => isStop(e) && (e.id === item.to || (agentId && e.agentId === agentId)));

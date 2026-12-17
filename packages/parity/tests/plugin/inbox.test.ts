@@ -131,6 +131,34 @@ describe("Stop hook — owner inbox delivery", () => {
     expect(reason).not.toContain("owner task(s)");
   });
 
+  it("hands a chat message over MID-TURN on the main thread, once, and the Stop hook does not repeat it", () => {
+    const { dir, pd } = setup(autonomous());
+    const mid = resolve(root, "hooks", "deliver-messages.mjs");
+    const post = (payload: object = {}) =>
+      execFileSync("node", [mid], {
+        input: JSON.stringify({ hook_event_name: "PostToolUse", tool_name: "Read", cwd: dir, ...payload }),
+        cwd: dir,
+      }).toString();
+    const msg = (id: string, text: string) =>
+      appendFileSync(
+        join(pd, "inbox.jsonl"),
+        `${JSON.stringify({ id, ts: "x", text, from: "owner", via: "web", kind: "message", to: "orchestrator" })}\n`,
+      );
+    msg("t-001", "how is the PDP going?");
+    task(pd, "t-002", "add a card for the footer");
+    // A subagent's tool call never carries it: the orchestrator is the one who answers.
+    expect(post({ agent_type: "parity:runner" })).toBe("");
+    const ctx = JSON.parse(post()).hookSpecificOutput;
+    expect(ctx.hookEventName).toBe("PostToolUse");
+    expect(ctx.additionalContext).toContain("owner MESSAGE [t-001] to you");
+    expect(ctx.additionalContext).toContain("how is the PDP going?");
+    expect(ctx.additionalContext).not.toContain("t-002"); // a task waits for the Stop hook's bookkeeping
+    expect(post()).toBe(""); // once
+    const reason = JSON.parse(fire(dir)).reason as string;
+    expect(reason).toContain("[t-002]");
+    expect(reason).not.toContain("[t-001]");
+  });
+
   it("beats a background-work stop (a new task is new work) and keeps the loop judging on progress", () => {
     const { dir, pd } = setup(autonomous());
     const bg = { background_tasks: [{ id: "a1", type: "subagent", status: "running" }] };

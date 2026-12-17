@@ -21,7 +21,7 @@ import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { chatMessage, commentMessage } from "./lib/cards.mjs";
 import { lastContextTokens } from "./lib/context.mjs";
-import { readCursor, readInbox, undelivered, writeCursor } from "./lib/inbox.mjs";
+import { isChat, readChatDelivered, readCursor, readInbox, undelivered, writeCursor } from "./lib/inbox.mjs";
 import { settleWaitingOwner } from "./lib/halts.mjs";
 import { decide } from "./lib/loop.mjs";
 import { findOrphans } from "./lib/orphans.mjs";
@@ -61,7 +61,6 @@ const budgetMessage = (i, state, parityDir) => {
 };
 
 const isComment = (i) => i.kind === "comment" && typeof i.component === "string" && i.component;
-const isChat = (i) => i.kind === "message" && typeof i.to === "string" && i.to;
 
 const inboxMessage = (all, parityDir, events, sessionId, state = {}) => {
   const budgets = all.filter(isBudget).map((i) => budgetMessage(i, state, parityDir));
@@ -290,7 +289,10 @@ try {
   // re-delivers (a duplicate `received`), never loses a task. A cursor that
   // cannot be written means no delivery, or the same block would repeat forever.
   try {
-    const items = undelivered(readInbox(parityDir).items, readCursor(parityDir));
+    // A chat message already handed over mid-turn (deliver-messages.mjs) only moves the cursor.
+    const sent = readChatDelivered(parityDir);
+    const pending = undelivered(readInbox(parityDir).items, readCursor(parityDir));
+    const items = pending.filter((i) => !(isChat(i) && sent.has(i.id)));
     // A budget request is the one thing that lifts the fix-round-budget stop.
     const over =
       result.action === "stop" &&

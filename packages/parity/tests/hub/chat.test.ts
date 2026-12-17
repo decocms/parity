@@ -169,6 +169,27 @@ describe("sessionChat", () => {
     expect(porter.items[0]?.text).toBe("porter here");
   });
 
+  it("the owner's hub messages to this session sit in the conversation by time, marked delivered or not", () => {
+    const events = [start(), ev("x", "chat-delivered", { message: "m1", to: "orchestrator" })];
+    const inbox = [
+      { id: "m1", ts: "s", text: "how is it going?", from: "owner", via: "web", kind: "message" as const, to: "orchestrator" },
+      { id: "m2", ts: "u", text: "start two more fixers", from: "owner", via: "web", kind: "message" as const, to: "orchestrator" },
+      { id: "m3", ts: "u", text: "for the porter", from: "owner", via: "web", kind: "message" as const, to: "a" },
+      { id: "t1", ts: "u", text: "a task, not a chat line", from: "owner", via: "web" },
+    ];
+    const orch = sessionChat(events, "orchestrator", inbox);
+    const mine = orch.items.filter((i) => i.owner);
+    expect(mine.map((i) => [i.text, i.owner?.delivered])).toEqual([
+      ["how is it going?", true],
+      ["start two more fixers", false],
+    ]);
+    // Merged by ts around the transcript's lines ("t"), not appended at the end.
+    expect(orch.items[0]?.id).toBe("owner:m1");
+    expect(orch.items.at(-1)?.id).toBe("owner:m2");
+    // A session with no transcript yet still shows what the owner sent it.
+    expect(sessionChat([], "orchestrator", inbox).items.map((i) => i.id)).toEqual(["owner:m1", "owner:m2"]);
+  });
+
   it("a running foreground agent with two fresh unclaimed files is ambiguous, not guessed", () => {
     writeFileSync(join(proj, "s1", "subagents", "agent-y.jsonl"), "");
     const r = sessionChat([start()], "a");

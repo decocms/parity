@@ -232,7 +232,10 @@ export function hubTools(ctx: ToolContext, via: "web" | "mcp"): ToolDef[] {
           kind: str(a, "kind") === "comment" ? "comment" : str(a, "kind") === "message" ? "message" : undefined,
           to: str(a, "kind") === "message" ? str(a, "to") : undefined,
         });
-        return r.ok ? json({ ok: true, id: r.id, status: "sent" }) : fail(r.error);
+        if (!r.ok) return fail(r.error);
+        // A chat line is a conversation: an idle session would only read it at its next turn,
+        // which may be never. A task waits for the loop (it was always delivered at a Stop).
+        return json({ ok: true, id: r.id, status: "sent", ...(str(a, "kind") === "message" ? { wake: wakeSession(dir) } : {}) });
       },
     },
     {

@@ -95,10 +95,17 @@ agora* and the run's state (the orchestrator itself may still be `rodando` below
     for the last group of a running session. "Rodando agora" lists every running session above
     the history, and each role's finished sessions fold to the latest 3.
   - **The composer** sits under the conversation. A message is an inbox line of `kind: "message"`
-    with `to` = this session's dispatch id (or `orchestrator`). The Stop hook hands it to the
-    orchestrator as a MESSAGE to relay verbatim with SendMessage (it resumes a finished agent),
-    never as a task: it does not become a card and is not listed in Tarefas. The equivalent
-    `parity task add "<text>" --to <id>` is printed under it.
+    with `to` = this session's dispatch id (or `orchestrator`). It goes out mid-turn: the
+    `deliver-messages` PostToolUse hook hands it to the orchestrator on its next tool call (main
+    thread only; the Stop hook delivers whatever is left, never twice). The hub types
+    `/parity:resume` into an idle tmux session so it reads the message instead of waiting for
+    a next turn. To the orchestrator it is a conversation: it answers in prose (the reply shows
+    here) and acts on it — a new task becomes an owner card, a setup step goes to runner, an
+    agent is redirected with SendMessage, and a progress question gets an answer with numbers.
+    To a subagent it is relayed verbatim with SendMessage, which resumes a finished agent. It
+    never becomes a card and is not listed in Tarefas. Your messages appear in the conversation
+    in time order, marked "aguardando a sessão" until they are delivered and "entregue" after.
+    The equivalent `parity task add "<text>" --to <id>` is printed under it.
   - **The entry's own events** are in a column beside the conversation, newest first: matched by
     dispatch `id`/`agentId`, plus events naming the agent inside its run window.
   - **Inside an MCP host** the conversation is not available, because there is no tool behind the

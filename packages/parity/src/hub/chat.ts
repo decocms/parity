@@ -26,6 +26,7 @@ import {
 import { homedir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import type { MigrationEvent } from "../events.ts";
+import type { InboxItem } from "../task/inbox.ts";
 import { pairRuns } from "../timeline/compute.ts";
 
 export interface ChatItem {
@@ -39,6 +40,9 @@ export interface ChatItem {
   text: string;
   /** Assistant items: the model that wrote it, as the transcript records it (`message.model`). */
   model?: string;
+  /** A message the owner sent from the hub chat (inbox.jsonl), not a transcript line: a mid-turn
+   *  hand-over only reaches the transcript as harness context, which reads as `meta`. */
+  owner?: { delivered: boolean };
 }
 
 export interface SessionChat {
@@ -242,18 +246,33 @@ export function parseChat(jsonl: string): ChatItem[] {
   return out;
 }
 
-export function sessionChat(events: MigrationEvent[], key: string): SessionChat {
+/** The owner's hub-chat messages to `key`, as chat items. Delivered = the session was handed it
+ *  (mid-turn `chat-delivered`, or the Stop hook's `received`); until then the hub says "sent". */
+function ownerItems(events: MigrationEvent[], inbox: InboxItem[], key: string): ChatItem[] {
+  const got = new Set(
+    events
+      .map((e) => (e.type === "chat-delivered" ? e.message : e.type === "task-status" && e.status === "received" ? e.task : undefined))
+      .filter((x): x is string => typeof x === "string"),
+  );
+  return inbox
+    .filter((i) => i.kind === "message" && i.to === key)
+    .map((i) => ({ id: `owner:${i.id}`, ts: i.ts, kind: "user", text: clip(i.text), owner: { delivered: got.has(i.id) } }));
+}
+
+export function sessionChat(events: MigrationEvent[], key: string, inbox: InboxItem[] = []): SessionChat {
   const { path, reason } = chatPath(events, key);
+  const mine = ownerItems(events, inbox, key);
   if (!path || !existsSync(path))
     return {
       path: null,
       reason: reason ?? "no-transcript",
-      items: [],
+      items: mine.slice(-MAX_ITEMS),
       truncated: false,
       models: [],
     };
   const { text, truncated } = tail(path);
-  const items = parseChat(text);
+  // Stable sort: a transcript line and a message with the same ts keep the transcript first.
+  const items = [...parseChat(text), ...mine].sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
   const models = [...new Set(items.map((i) => i.model).filter((x): x is string => !!x))];
   return {
     path,
