@@ -54,3 +54,27 @@ files are gitignored, and say so in the gate list: on a fresh clone,
 `repo-setup` writes `conventions.packageManager` (`"bun"|"pnpm"|"yarn"|"npm"`)
 to state right after the scaffold; a resume reads it. Build and dev commands
 dispatched to `runner`, `builder`, `porter`, `fixer` use that tool's form.
+
+## 6. Disk: every worktree installs, the package manager shares
+
+Each agent worktree runs its own frozen install (section 2): that keeps the lockfile the source of
+truth and lets a worktree change its own dependencies without touching anyone else's. Do not share
+`node_modules` by hand (symlink, `cp -al`, a copy of the main checkout's): a seeded tree can drift
+from the lockfile with nothing to notice it, and the install is what guarantees determinism.
+What can be shared is the package manager's own cache, and that depends on the tool:
+
+| Tool | Per-worktree cost |
+| --- | --- |
+| bun | Hardlinks from the global cache (`~/.bun/install/cache`) by default on Linux and Windows, clones on macOS: N worktrees cost about one copy plus the files that differ. Needs the cache and the worktrees on the **same filesystem**, or bun falls back to copying. Do not pass `--backend=symlink`. |
+| pnpm | Hardlinks from its content-addressed store, same filesystem caveat. |
+| yarn 1, npm | A full copy per worktree. A measured yarn 1 target held ~1 GB of `node_modules` per worktree (15 worktrees ≈ 15 GB, link count 1). The cost is real; the only lever is fewer, shorter-lived worktrees. |
+
+- **Fewer worktrees is the lever for yarn 1 / npm.** Remove a worktree after its PR merges or closes
+  (`phases/triage-fix.md`, step 5); `parity capacity` already counts ~1 GB of disk per agent, so it
+  admits fewer agents when the disk is tight.
+- **Never edit a file under `node_modules`** on a hardlinking tool: the inode is shared with the
+  cache and every other worktree. Patch through the tool (`bun patch`, `patch-package`).
+- **Check what you got:** `stat -c %h node_modules/<pkg>/package.json` (Linux) prints a link count
+  above 1 when files are shared; 1 means the install copied.
+- A target carrying both `bun.lock` and `yarn.lock` is a "two lockfiles" stop (section 1), not a
+  place to pick the cheaper tool: which one CI uses decides.

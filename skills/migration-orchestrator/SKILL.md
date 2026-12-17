@@ -75,6 +75,7 @@ git or long commands.
   (`$!`, a pidfile), never `pkill`/`killall`/`kill $(lsof ...)`. `runner` stays
   command-only: it edits nothing and creates no repo. `reviewer` fails a diff
   that adds a symlink or a `node_modules` path.
+  The install cache is the package manager's to share, not yours (`package-manager.md` §6).
 
 The `PreToolUse` hook denies the first two and the kill-by-name rule on any thread during an active
 migration, subagents included; the rest is on you.
