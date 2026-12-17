@@ -76,7 +76,7 @@ function webVitals(ctx: CheckContext, viewport: Viewport): CheckResult {
     ttfbNotCompared === 0
       ? ""
       : ttfbNotCompared === mobilePairs.length
-        ? ` · TTFB nunca comparado (cache do navegador em todas as páginas)`
+        ? " · TTFB nunca comparado (cache do navegador em todas as páginas)"
         : ` · TTFB não comparado em ${ttfbNotCompared} página(s) (cache do navegador)`;
   return {
     name: `web-vitals-${viewport}`,

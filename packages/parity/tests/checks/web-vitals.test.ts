@@ -136,7 +136,7 @@ describe("webVitalsMobile with a cache-served TTFB (#190)", () => {
     expect(r.summary).toMatch(/TTFB não comparado em 1 página/);
     const note = r.issues.filter((i) => i.id.startsWith("vitals-ttfb:"));
     expect(note).toHaveLength(1);
-    expect(note[0]).toMatchObject({ severity: "low", inconclusive: true, page: "https://x.com/" });
+    expect(note[0]).toMatchObject({ severity: "low", inconclusive: true, page: "/::mobile" });
     expect(r.issues.some((i) => !i.inconclusive)).toBe(false);
     expect(r.compared).toBe(2); // the pair's other metrics were judged
   });
