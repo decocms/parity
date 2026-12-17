@@ -180,6 +180,31 @@ export function mergedListeners(
   });
 }
 
+const ROUND_MAIN = /^r(\d+)-main$/;
+
+/**
+ * Pure. The detached per-round preview of `main` (`rN-main`) keeps serving after its round ends,
+ * and nothing removes it: a live run held four old ones, each a `next start`. A preview is stale
+ * only when a NEWER round's (`rM-main`, M > N) is itself listening, so the one the next
+ * measurement needs is always up. The newest is never touched; a newer worktree that exists but
+ * does not serve yet, a lone preview and any detached worktree not named `rN-main` are kept. A
+ * branch that cannot be read, or one that is not detached, is not a preview: unknown never kills.
+ */
+export function staleRoundPreviews(
+  listeners: Listener[],
+  worktreesRoot: string,
+  branchOf: (worktree: string) => string | null,
+): Listener[] {
+  const round = (l: Listener) => {
+    const wt = worktreeOf(l.cwd?.replace(/ \(deleted\)$/, "") ?? null, worktreesRoot);
+    const m = wt ? ROUND_MAIN.exec(wt.slice(worktreesRoot.length + 1)) : null;
+    return wt && m && branchOf(wt) === "HEAD" ? Number(m[1]) : null;
+  };
+  const rounds = listeners.map((l) => ({ l, n: round(l) }));
+  const newest = Math.max(-1, ...rounds.map((r) => r.n ?? -1));
+  return rounds.filter((r) => r.n !== null && r.n < newest).map((r) => r.l);
+}
+
 /** `parity capacity --reap`: SIGTERM every orphan listener of `<dir>/.parity/worktrees`. */
 export function reapOrphans(
   run: (cmd: string, args: string[], cwd?: string) => string | null,
@@ -202,6 +227,14 @@ export function reapOrphans(
   const all = parseListeners(listen, cwdOut);
   const orphanPids = new Set(orphans.map((l) => l.pid));
   const live = all.filter((l) => !orphanPids.has(l.pid) && worktreeOf(l.cwd, root));
+  const branches = new Map<string, string | null>();
+  const branchOf = (wt: string) => {
+    if (!branches.has(wt)) {
+      const b = run("git", ["-C", wt, "rev-parse", "--abbrev-ref", "HEAD"])?.trim();
+      branches.set(wt, b || null);
+    }
+    return branches.get(wt) ?? null;
+  };
   let merged: Listener[] = [];
   if (live.length) {
     const raw = run(
@@ -217,18 +250,16 @@ export function reapOrphans(
       /* unreadable: no merged reaping */
     }
     if (prs?.length) {
-      const branches = new Map<string, string | null>();
-      const branchOf = (wt: string) => {
-        if (!branches.has(wt)) {
-          const b = run("git", ["-C", wt, "rev-parse", "--abbrev-ref", "HEAD"])?.trim();
-          branches.set(wt, b || null);
-        }
-        return branches.get(wt) ?? null;
-      };
       merged = mergedListeners(live, root, branchOf, prs);
     }
   }
-  const toKill = [...orphans, ...merged];
+  const done = new Set([...orphanPids, ...merged.map((l) => l.pid)]);
+  const stale = staleRoundPreviews(
+    live.filter((l) => !done.has(l.pid)),
+    root,
+    branchOf,
+  );
+  const toKill = [...orphans, ...merged, ...stale];
   const reaped: Listener[] = [];
   for (const pid of new Set(toKill.map((l) => l.pid))) {
     try {

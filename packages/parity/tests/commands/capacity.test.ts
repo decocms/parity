@@ -495,3 +495,46 @@ describe("reap: servers of a worktree whose PR already merged", () => {
     expect(killed).toEqual([]);
   });
 });
+
+import { staleRoundPreviews } from "../../src/commands/capacity-strays.ts";
+describe("reap: previews of finished rounds (rN-main)", () => {
+  const root = "/t/.parity/worktrees";
+  const l = (name: string, pid: number) => ({ pid, port: 3000 + pid, cwd: `${root}/${name}` });
+  const detached = (wt: string) => (wt.endsWith("-main") || wt.endsWith("/v8") ? "HEAD" : "fix/x");
+  const stale = (ls: ReturnType<typeof l>[], b: (wt: string) => string | null = detached) =>
+    staleRoundPreviews(ls, root, b).map((x) => x.pid);
+
+  it("stops older round previews only while a newer one is serving; the newest is never touched", () => {
+    expect(stale([l("r4-main", 1), l("r9-main", 2), l("r11-main", 3)])).toEqual([1, 2]); // 11 > 9 > 4, numeric not lexical
+  });
+  it("a lone preview is kept", () => {
+    expect(stale([l("r9-main", 1)])).toEqual([]);
+  });
+  it("keeps the old preview when the newer round's worktree is not listening yet", () => {
+    // r11-main exists on disk but has no listener: it is absent from the listener list.
+    expect(stale([l("r9-main", 1), l("r4-main", 2)])).toEqual([2]); // only r4 is older than the newest SERVING one (r9)
+    expect(stale([l("r9-main", 1)])).toEqual([]);
+  });
+  it("ignores detached worktrees that are not round previews, and round-named worktrees on a branch", () => {
+    const b = (wt: string) => (wt.endsWith("r3-main") ? "fix/r3-main" : "HEAD");
+    expect(stale([l("v8", 1), l("r9-main", 2), l("scaffold", 3)], b)).toEqual([]);
+    // r3-main carries a branch (a card in progress named like a round): not a preview.
+    expect(stale([l("r3-main", 1), l("r9-main", 2)], b)).toEqual([]);
+  });
+  it("an unreadable branch never kills", () => {
+    expect(stale([l("r4-main", 1), l("r9-main", 2)], () => null)).toEqual([]);
+  });
+  it("reapOrphans wires it up end to end", () => {
+    const killed: number[] = [];
+    const run = (c: string, a: string[]) => {
+      if (c === "lsof")
+        return a.includes("cwd")
+          ? `p1\nn${root}/r4-main\np2\nn${root}/r9-main\n`
+          : "p1\ncnext-server\nn*:3001\np2\ncnext-server\nn*:3002\n";
+      return c === "git" ? "HEAD\n" : null; // gh unavailable: the merged path must not matter
+    };
+    const r = reapOrphans(run, { dir: "/t", kill: (p) => killed.push(p), exists: () => true });
+    expect(killed).toEqual([1]);
+    expect(r.reaped.map((x) => x.port)).toEqual([3001]);
+  });
+});
