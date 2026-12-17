@@ -385,7 +385,8 @@ export function listTasks(dir: string, events = readEvents(dir)): Task[] {
     if (e.type === "task-status" && typeof e.task === "string") status.set(e.task, e);
   }
   return readJsonl<{ id: string; ts: string; text: string; via?: string } & TaskContext>(join(dir, "inbox.jsonl"))
-    .filter((t) => typeof t.id === "string" && typeof t.text === "string")
+    // A chat message to a session is not a task: it is relayed, never queued as a card.
+    .filter((t) => typeof t.id === "string" && typeof t.text === "string" && t.kind !== "message")
     .map((t) => {
       const s = status.get(t.id);
       return {

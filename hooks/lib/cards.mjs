@@ -28,6 +28,20 @@ export function agentOn(events, component, sessionId) {
   return null;
 }
 
+// A chat line the owner wrote to one session in the hub (`kind: "message"`, `to` = the dispatch id
+// or "orchestrator"). It is conversation, not work: relayed as is, never turned into a card.
+export function chatMessage(item, events) {
+  const text = JSON.stringify(item.text);
+  if (item.to === "orchestrator")
+    return `owner MESSAGE [${item.id}] to you, from the hub chat: ${text}. Answer or act on it in your next step; it is a message, not an inbox task — no card unless it asks for new work.`;
+  const start = events.find((e) => e.type === "agent-start" && e.id === item.to);
+  const agentId = events.find((e) => e.type === "agent-backgrounded" && e.id === item.to && e.agentId)?.agentId;
+  const stopped = events.some((e) => isStop(e) && (e.id === item.to || (agentId && e.agentId === agentId)));
+  const who = start ? `${start.agent}${start.description ? ` ("${start.description}")` : ""}` : "an agent";
+  const target = agentId ? `agent id ${agentId} (dispatch ${item.to})` : `dispatch ${item.to}`;
+  return `owner MESSAGE [${item.id}] for ${who}, ${target}, from the hub chat: ${text}. Relay it verbatim with SendMessage to that agent now${stopped ? " (it has finished; SendMessage resumes it with its context)" : ""}. It is a message, not an inbox task: do not make a card of it.`;
+}
+
 export function commentMessage(item, events, sessionId, parityDir) {
   const text = JSON.stringify(item.text);
   const page = item.page ? `, "page":${JSON.stringify(item.page)}` : "";

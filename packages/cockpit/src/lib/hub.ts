@@ -389,7 +389,9 @@ export const loadQuestions = async () => {
 
 export interface TaskInput {
   text: string;
-  kind?: "comment";
+  kind?: "comment" | "message";
+  /** `kind: "message"`: the session key, or `orchestrator`. */
+  to?: string;
   component?: string;
   page?: string;
   selector?: string;

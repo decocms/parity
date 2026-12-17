@@ -34,7 +34,9 @@ export function taskAddCommand(text: string, opts: TaskOptions): number {
   }
   const { component, page, selector, side, viewport, screenshot } = opts;
   const item = appendTask(dir, text.trim(), opts.via ?? "cli", {
-    kind: opts.comment ? "comment" : undefined,
+    // --to: a chat line for one session, relayed as is — not a task, not a card.
+    kind: opts.to ? "message" : opts.comment ? "comment" : undefined,
+    to: opts.to,
     component,
     page,
     selector,

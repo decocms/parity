@@ -1583,6 +1583,7 @@ program
       .option("--viewport <vp>", "desktop | mobile (or WxH)")
       .option("--screenshot <path>", "Path to a screenshot of the spot")
       .option("--comment", "A comment on a card (needs --component): relayed to the agent working on it", false)
+      .option("--to <session>", "A message for one session, not a task: a dispatch id from events.jsonl, or `orchestrator`. Relayed verbatim with SendMessage; never becomes a card")
       .option("--no-wake", "Do not type into the session's tmux pane to wake an idle session")
       .action((text, opts) => {
         process.exit(taskAddCommand(text, opts));
