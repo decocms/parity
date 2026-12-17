@@ -31,6 +31,17 @@ import { TOLERANCES } from "./tolerances.ts";
 export async function plpPagination(ctx: CheckContext): Promise<CheckResult> {
   const start = Date.now();
   const issues: Issue[] = [];
+  if (ctx.rc.profile === "content") {
+    // A content site has no listing to paginate; a URL shaped like one (/inspira on a blog) is not.
+    return {
+      name: "plp-pagination",
+      status: "skipped",
+      severity: "medium",
+      durationMs: 0,
+      summary: "content site (profile: content): no product listing to paginate",
+      issues: [],
+    };
+  }
 
   const prodStep = pickPlpStepData(ctx.prodFlows);
   const candStep = pickPlpStepData(ctx.candFlows);

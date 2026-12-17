@@ -52,6 +52,15 @@ parity intake gaps .parity/intake.json
 | `done-when`, `measured-at`, `out-of-bounds` | `autonomy.doneWhen`, `.measuredAt`, `.outOfBounds` | `autonomy.contract.*` |
 | `hunt-minutes`, `context-restart` | `autonomy.huntMinutes`, `autonomy.contextRestart` | `autonomy.contract.huntMinutes`, `autonomy.contextRestart` |
 
+**Site profile.** Write `siteProfile` once, from what the migrated SCOPE is, not from the host it
+is served on. A blog, institutional pages or landing pages with no cart, checkout or product page
+of their own are `content`, even under a store's domain with the store's header and footer.
+Anything that sells is `commerce`. Base it on the source (sections, routes, loaders) and the
+intake, and show it on the contract line for the owner to correct. `parity run` and the plan
+capture read it instead of guessing from the page shell. On a blog under a VTEX store the guess
+said `commerce`, and the run measured the purchase journey, PLP pagination and PDP for ten rounds.
+On `content`, use no `purchase` milestone: the content pages are the milestone.
+
 Fields with no question behind them today are seeded the same way: `source.stack` and
 `site.brand`/`site.client` are hints for the report; `scope.milestones` (absent: the default purchase-journey milestone, shown pre-filled in the contract and listed by `parity intake gaps` as `milestones`; at the plan, `state.milestones` and `activeMilestone` are seeded from `parity milestones`, see `phases/pages.md`); `scope.pages` is the page order
 (first entry = `currentPage`); `scope.cmsContent: false` skips the `content` phase and

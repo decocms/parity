@@ -496,3 +496,18 @@ describe("plpPagination: a requested PLP that already carries ?page=N", () => {
     expect(r.issues.some((i) => i.id === "plp-pagination:cand:page2-identical")).toBe(true);
   });
 });
+
+describe("plpPagination on a content site", () => {
+  it("never probes: a URL shaped like a listing on a blog is not one", async () => {
+    const f = vi.fn(async () => new Response('<a href="/a/p">x</a>'));
+    vi.stubGlobal("fetch", f);
+    const page = (side: "prod" | "cand") =>
+      makePageCapture({ url: `https://${side}.example.com/inspira`, pairKey: "/inspira", side });
+    const ctx = makeContext({ prodPages: [page("prod")], candPages: [page("cand")] });
+    ctx.rc.profile = "content";
+    const r = await plpPagination(ctx);
+    expect(r.status).toBe("skipped");
+    expect(f).not.toHaveBeenCalled();
+    vi.unstubAllGlobals();
+  });
+});

@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import * as cheerio from "cheerio";
 import { classifyLiveStack } from "../migrate/sources/classify.ts";
 
@@ -164,4 +166,20 @@ function detectFromHtml(html: string): Platform {
     /* ignore */
   }
   return "custom";
+}
+
+/**
+ * The profile a migration recorded (`migration.json` `siteProfile`), or null. A decision beats
+ * detection: detection reads the page shell, and a blog served inside a store's header and footer
+ * (with a product shelf's JSON-LD) read as `commerce`, so a blog migration was measured with the
+ * purchase journey, PLP and PDP checks for ten rounds.
+ */
+export function recordedProfile(parityDir: string): SiteProfile | null {
+  try {
+    const st = JSON.parse(readFileSync(join(parityDir, "migration.json"), "utf8"));
+    const p = st?.siteProfile;
+    return p === "content" || p === "commerce" ? p : null;
+  } catch {
+    return null;
+  }
 }

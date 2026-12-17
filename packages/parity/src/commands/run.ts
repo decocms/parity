@@ -36,6 +36,7 @@ import {
   type SiteProfile,
   detectPlatform,
   detectSiteProfile,
+  recordedProfile,
 } from "../learned/platform.ts";
 import { promoteStepsFromFlow } from "../learned/promote.ts";
 import { type LearnedSelectors, loadLearned, saveLearned } from "../learned/repo.ts";
@@ -713,8 +714,12 @@ async function runCommandInner(
   // A failed fetch defaults to `commerce` — the safe, unchanged behavior.
   let earlyProdHtml: string | null = null;
   let profile: SiteProfile;
+  const recorded = recordedProfile(resolve(opts.planDir ?? ".parity"));
   if (opts.profile === "commerce" || opts.profile === "content") {
     profile = opts.profile;
+  } else if (recorded) {
+    profile = recorded;
+    console.log(chalk.dim(`  profile: ${recorded} (recorded in .parity/migration.json siteProfile)`));
   } else if (goldenRec) {
     // Prod is not touched: the recording's resolved rc already carries the detected profile.
     profile = goldenRec.ctx.rc.profile ?? "commerce";
