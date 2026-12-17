@@ -165,7 +165,7 @@ agora* and the run's state (the orchestrator itself may still be `rodando` below
   `parity coverage` in cli.md), a **RUN STOPPED / STALE**
   alert, agents running, live events (SSE; bookkeeping types hidden unless you tick
   "include noise"), `rounds/*.md`, the hunter's findings, the queue and QA cards,
-  parked questions with an answer form, and owner tasks with their status.
+  parked questions with an answer form (one of the options, or your own text), and owner tasks with their status.
 - **`/mcp`** — Streamable HTTP MCP endpoint. Every `parity mcp` tool, plus `RUN_OVERVIEW`,
   `EVENTS_TAIL`, `ROUNDS`, `HUNT`, `CARDS`, `QUESTIONS`, `ANSWER_QUESTION`, `TASK_ADD`,
   `TASK_LIST`, and the cockpit's reads `PLAN_OVERVIEW`, `COMPONENTS`, `COMPONENT_CARD`,
