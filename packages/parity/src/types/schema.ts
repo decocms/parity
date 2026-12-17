@@ -918,6 +918,8 @@ export const SeoRobotsTxt = z.object({
   prodSitemaps: z.array(z.string()),
   candSitemaps: z.array(z.string()),
   uaDiffCount: z.number(),
+  /** Additive: robots.txt sits outside routes.json, so it was not compared (not "absent"). */
+  notCompared: z.boolean().optional(),
   raw: z
     .object({
       prod: z.string().nullable(),

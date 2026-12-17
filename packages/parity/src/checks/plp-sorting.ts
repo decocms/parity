@@ -48,8 +48,8 @@ export async function plpSorting(ctx: CheckContext): Promise<CheckResult> {
   const start = Date.now();
   const issues: Issue[] = [];
 
-  const prodPlp = await resolvePlpUrl(ctx.prodFlows, ctx.prodPages);
-  const candPlp = await resolvePlpUrl(ctx.candFlows, ctx.candPages);
+  const prodPlp = await resolvePlpUrl(ctx.prodFlows, ctx.prodPages, ctx.scope);
+  const candPlp = await resolvePlpUrl(ctx.candFlows, ctx.candPages, ctx.scope);
 
   if (!prodPlp && !candPlp) {
     return {

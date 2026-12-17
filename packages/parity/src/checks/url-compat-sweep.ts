@@ -34,9 +34,9 @@ export async function urlCompatSweep(ctx: CheckContext): Promise<CheckResult> {
   const prodOrigin = new URL(prodSeed).origin;
   const candOrigin = new URL(candSeed).origin;
 
-  const sitemap = await resolveSitemapUrls(prodOrigin, undefined, { decoFallback: false });
+  const sitemap = await resolveSitemapUrls(prodOrigin, undefined, { decoFallback: false, scope: ctx.scope });
   const paths = samplePaths(sitemap);
-  if (paths.length === 0) return skip(start, "sitemap de prod vazio ou ausente — nada a varrer");
+  if (paths.length === 0) return skip(start, ctx.scope ? "nothing compared: no sitemap URL of prod is inside routes.json" : "sitemap de prod vazio ou ausente — nada a varrer");
 
   const lenient = isLocalhost(candOrigin);
   const issues: Issue[] = [];

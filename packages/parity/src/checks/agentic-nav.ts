@@ -1,3 +1,4 @@
+import { inScope } from "../scope/routes.ts";
 import type { AgentA11yAudit, CheckResult, Issue } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 
@@ -76,7 +77,8 @@ export async function agenticNav(ctx: CheckContext): Promise<CheckResult> {
 
   // Pillar 2 — llms.txt quality on cand.
   const candOrigin = originOf(ctx.candPages);
-  const llms = candOrigin ? await fetchLlmsTxtQuality(candOrigin) : null;
+  // /llms.txt is the domain's file; outside routes.json it is not this migration's to judge.
+  const llms = candOrigin && !(ctx.scope && !inScope("/llms.txt", ctx.scope)) ? await fetchLlmsTxtQuality(candOrigin) : null;
   const llmsOk = !!llms?.wellFormed;
   pillars.push({
     key: "llms-txt",

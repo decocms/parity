@@ -30,9 +30,11 @@ export function makeContext(
     viewports?: Viewport[];
     outDir?: string;
     visualProbes?: CheckContext["visualProbes"];
+    scope?: CheckContext["scope"];
   } = {},
 ): CheckContext {
   return {
+    scope: over.scope,
     prodPages: over.prodPages ?? [],
     candPages: over.candPages ?? [],
     prodFlows: over.prodFlows ?? [],

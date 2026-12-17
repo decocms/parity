@@ -1,3 +1,4 @@
+import { type RoutesScope, inScope } from "../scope/routes.ts";
 import { classifyPath } from "../engine/sitemap-discover.ts";
 import type { CheckResult, FlowCapture, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
@@ -76,8 +77,8 @@ export async function plpPagination(ctx: CheckContext): Promise<CheckResult> {
     }
   }
 
-  const prodPlp = await resolvePlpUrl(ctx.prodFlows, ctx.prodPages);
-  const candPlp = await resolvePlpUrl(ctx.candFlows, ctx.candPages);
+  const prodPlp = await resolvePlpUrl(ctx.prodFlows, ctx.prodPages, ctx.scope);
+  const candPlp = await resolvePlpUrl(ctx.candFlows, ctx.candPages, ctx.scope);
 
   if (!prodPlp && !candPlp) {
     // Even with no URL to fetch against, the interactive flow may have
@@ -455,12 +456,25 @@ export function looksLikePlpUrl(url: string): boolean {
 export async function resolvePlpUrl(
   flows: CheckContext["prodFlows"],
   pages: CheckContext["prodPages"],
+  scope?: RoutesScope | null,
+): Promise<string | null> {
+  // A PLP outside routes.json is not this migration's: null reads as "no PLP" (skipped), and the
+  // home is not even fetched to look for one when the home itself is out.
+  const url = await resolvePlpUrlUnscoped(flows, pages, scope);
+  return url && scope && !inScope(new URL(url, pages[0]?.url).pathname, scope) ? null : url;
+}
+
+async function resolvePlpUrlUnscoped(
+  flows: CheckContext["prodFlows"],
+  pages: CheckContext["prodPages"],
+  scope?: RoutesScope | null,
 ): Promise<string | null> {
   const fromFlow = pickPlpUrl(flows);
   if (fromFlow) return fromFlow;
   const paired = pages.find((p) => p.pairKey && looksLikePlpUrl(p.finalUrl || p.url));
   if (paired) return paired.finalUrl || paired.url;
   if (pages.length === 0) return null;
+  if (scope && !inScope(new URL(pages[0]!.url).pathname, scope)) return null;
   const discovered = await discoverPlpFromHome(pages[0]!.url);
   return discovered && looksLikePlpUrl(discovered) ? discovered : null;
 }
