@@ -102,14 +102,26 @@ describe("Stop hook — owner inbox delivery", () => {
     writeFileSync(
       join(pd, "events.jsonl"),
       [
-        { ts: "x", type: "agent-start", agent: "parity:fixer", id: "d-1", description: "Home shelf fix" },
+        {
+          ts: "x",
+          type: "agent-start",
+          agent: "parity:fixer",
+          id: "d-1",
+          description: "Home shelf fix",
+        },
         { ts: "x", type: "agent-backgrounded", id: "d-1", agentId: "ag7" },
       ]
-        .map((e) => JSON.stringify(e))
-        .join("\n") + "\n",
+        .map((e) => `${JSON.stringify(e)}\n`)
+        .join(""),
     );
-    appendFileSync(join(pd, "inbox.jsonl"), `${JSON.stringify({ id: "t-001", ts: "x", text: "use the prod icon", from: "owner", via: "web", kind: "message", to: "d-1" })}\n`);
-    appendFileSync(join(pd, "inbox.jsonl"), `${JSON.stringify({ id: "t-002", ts: "x", text: "status?", from: "owner", via: "web", kind: "message", to: "orchestrator" })}\n`);
+    appendFileSync(
+      join(pd, "inbox.jsonl"),
+      `${JSON.stringify({ id: "t-001", ts: "x", text: "use the prod icon", from: "owner", via: "web", kind: "message", to: "d-1" })}\n`,
+    );
+    appendFileSync(
+      join(pd, "inbox.jsonl"),
+      `${JSON.stringify({ id: "t-002", ts: "x", text: "status?", from: "owner", via: "web", kind: "message", to: "orchestrator" })}\n`,
+    );
     const reason = JSON.parse(fire(dir)).reason as string;
     expect(reason).toContain("owner MESSAGE [t-001]");
     expect(reason).toContain("SendMessage");
@@ -215,4 +227,3 @@ describe("Stop hook — owner budget requests", () => {
     expect(reason).not.toContain("Apply it");
   });
 });
-
