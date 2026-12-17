@@ -27,6 +27,8 @@ export interface Form {
   prMode: "" | "merge" | "stack";
   fixRounds: string;
   maxParallel: string;
+  /** Turbo mode (`budget.turbo`): maxParallel is a target, not a ceiling. Off = the default behaviour. */
+  turbo: boolean;
   mode: "" | "autonomous" | "supervised";
   /** Let the run settle as-is / upgrade itself (recorded, reversible). Off = the owner decides. */
   delegate: boolean;
@@ -51,11 +53,12 @@ export interface Form {
 }
 
 /** What the page recommends; the wizard prefills these and marks them. */
-export const RECOMMENDED: Pick<Form, "stage" | "prMode" | "fixRounds" | "maxParallel" | "mode" | "delegate" | "allowCreateRepo" | "huntMinutes"> = {
+export const RECOMMENDED: Pick<Form, "stage" | "prMode" | "fixRounds" | "maxParallel" | "turbo" | "mode" | "delegate" | "allowCreateRepo" | "huntMinutes"> = {
   stage: "pages",
   prMode: "merge",
   fixRounds: "10",
   maxParallel: "3",
+  turbo: false,
   mode: "autonomous",
   delegate: false,
   allowCreateRepo: true,
@@ -137,7 +140,7 @@ export function buildIntake(f: Form, slug: string): Record<string, unknown> {
       stage: f.stage || undefined,
       prMode: f.prMode || undefined,
     }),
-    budget: prune({ fixRounds: int(f.fixRounds), maxParallel: int(f.maxParallel) }),
+    budget: prune({ fixRounds: int(f.fixRounds), maxParallel: int(f.maxParallel), turbo: f.turbo || undefined }),
     autonomy: prune({
       mode: f.mode || undefined,
       decisions: f.mode ? (f.delegate ? ("delegated" as const) : ("owner" as const)) : undefined,
@@ -204,7 +207,7 @@ export function contractWords(f: Form, target?: { label: string; platformLogin: 
   const scope = ["the code", f.cmsContent ? "the CMS content" : "", f.catalog ? "the product catalog" : ""].filter(Boolean);
   out.push(`Scope: ${scope.join(", ")}${f.pages.trim() ? `; priority pages ${f.pages.split(/[\n,]+/).map((p) => p.trim()).filter(Boolean).join(", ")}` : ""}${f.stage ? `; starting at the ${f.stage} stage` : ""}${f.prMode === "stack" ? "; fixes stack into one combined preview" : f.prMode === "merge" ? "; reviewed fixes are merged as they pass" : ""}.`);
   if (f.milestonePages.trim()) out.push(`Ships first: ${f.milestonePages.split(/[\n,]+/).map((p) => p.trim()).filter(Boolean).join(", ")}${f.milestoneFlows.trim() ? ` (flows ${f.milestoneFlows.split(/[\n,]+/).map((p) => p.trim()).filter(Boolean).join(", ")})` : ""}; closed before the rest of the site.`);
-  out.push(`Budget: up to ${f.fixRounds.trim() || "the default number of"} fix rounds, ${f.maxParallel.trim() || "the default number of"} agents in parallel${f.huntMinutes.trim() && f.huntMinutes.trim() !== "0" ? `, ${f.huntMinutes.trim()} minutes of bug hunting per round` : ""}.`);
+  out.push(`Budget: up to ${f.fixRounds.trim() || "the default number of"} fix rounds, ${f.maxParallel.trim() || "the default number of"} agents in parallel${f.turbo ? " (turbo: refilled as agents finish, still admitted by the machine's capacity)" : ""}${f.huntMinutes.trim() && f.huntMinutes.trim() !== "0" ? `, ${f.huntMinutes.trim()} minutes of bug hunting per round` : ""}.`);
   out.push(
     f.mode === "supervised"
       ? "It asks you at each decision point."

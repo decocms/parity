@@ -21,6 +21,14 @@ describe("wizard form -> intake", () => {
     expect(i.scope).toEqual({ code: true });
     expect(parseIntake(i).errors).toEqual([]);
   });
+  it("turbo is absent unless chosen, and the schema accepts it when it is", () => {
+    expect(buildIntake(filled(), "shop").budget).toEqual({ fixRounds: 10, maxParallel: 3 });
+    const r = parseIntake(buildIntake(filled({ turbo: true }), "shop"));
+    expect(r.errors).toEqual([]);
+    expect(r.intake?.budget?.turbo).toBe(true);
+    expect(contractWords(filled({ turbo: true })).join(" ")).toContain("turbo");
+    expect(contractWords(filled()).join(" ")).not.toContain("turbo");
+  });
   it("the wizard pre-fills the purchase-journey milestone and writes it; the schema accepts it", () => {
     const r = parseIntake(buildIntake(filled(), "shop"));
     expect(r.errors).toEqual([]);

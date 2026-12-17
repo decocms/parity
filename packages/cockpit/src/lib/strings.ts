@@ -153,6 +153,10 @@ export const S = {
     missing: "sem página no plano",
     doneUnmeasured: (n: number) => `${n === 1 ? "1 componente marcado done" : `${n} componentes marcados done`} sem veredito medido: contam como "sem medir" até rodar parity plan audit (ou plan verify).`,
   },
+  turbo: {
+    label: "Modo turbo",
+    hint: "Mais rápido, mais carga na máquina: o número de agentes em paralelo vira meta e uma vaga é reocupada assim que um agente termina. O controle de capacidade continua protegendo (carga, memória, swap) e os bloqueios e gates não mudam.",
+  },
   verdict: {
     running: "1 · Está rodando?",
     blocks: "2 · O que me bloqueia?",

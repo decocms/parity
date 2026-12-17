@@ -170,6 +170,12 @@ const IntakeSchema = z.object({
     .object({
       fixRounds: z.number().int().positive().optional(),
       maxParallel: z.number().int().positive().optional(),
+      turbo: z
+        .boolean()
+        .optional()
+        .describe(
+          "Turbo mode (default false): maxParallel is a target, refilled as agents finish. `parity capacity` still admits every start.",
+        ),
       maxPrFiles: z.number().int().positive().nullable().optional(),
       maxPrLines: z.number().int().positive().nullable().optional(),
     })

@@ -141,6 +141,7 @@ import {
 } from "./commands/sweep.ts";
 import { timeCommand } from "./commands/time.ts";
 import { timelineCommand } from "./commands/timeline.ts";
+import { turboCommand } from "./commands/turbo.ts";
 import { usageCommand } from "./commands/usage.ts";
 import { varianceCommand } from "./commands/variance.ts";
 import { vitalsCommand } from "./commands/vitals.ts";
@@ -1485,6 +1486,18 @@ program
   .option("--json", "Emit one-line JSON", false)
   .action((opts) => {
     process.exit(budgetCommand(opts));
+  });
+
+program
+  .command("turbo")
+  .description(
+    "Turbo mode (`budget.turbo` in migration.json, default off): the orchestrator treats `budget.maxParallel` as a TARGET and refills a slot the moment an agent finishes, instead of a ceiling it rarely reaches. `parity capacity` still admits every start, and hard stops, gates, the security gate and drainForRestart still apply. `on`/`off` write the flag (and record a `turbo` event that wins over a later whole-file rewrite); `status` reads it. Exits 0 ok, 1 bad action or no migration.json.",
+  )
+  .argument("<action>", "on | off | status")
+  .option("--dir <dir>", "The target's .parity/ directory", ".parity")
+  .option("--json", "Emit one-line JSON", false)
+  .action((action, opts) => {
+    process.exit(turboCommand(action, opts));
   });
 
 program

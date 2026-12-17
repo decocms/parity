@@ -335,6 +335,10 @@ export const loadMilestones = () => get<MilestonesReport>("/api/milestones");
 /** This machine: how many agents it can run at once. Unscoped in the wizard, scoped in a migration. */
 export const loadCapacity = () => get<Capacity>("/api/capacity");
 
+/** Turbo mode of this migration (`budget.turbo`); `source` says whether an event or the state file decided it. */
+export const loadTurbo = () => get<{ turbo: boolean; source: string }>("/api/turbo");
+export const setTurbo = (on: boolean) => tool<{ turbo: boolean }>("TURBO_SET", { on });
+
 export const loadReadiness = () => get<Readiness>("/api/readiness");
 
 /** Owner-only: the admin token (the one that launches) rides in a header a cross-site page cannot send. */

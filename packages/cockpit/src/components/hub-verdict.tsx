@@ -3,9 +3,9 @@
  * else on the page. "Está rodando?", "O que me bloqueia?", "Quando termina?". The tiles below it are
  * the detail behind these answers, not a second copy of them.
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
-import type { HubOverview, MilestonesReport, Question } from "../lib/hub.ts";
+import { type HubOverview, type MilestonesReport, type Question, loadTurbo, setTurbo } from "../lib/hub.ts";
 import { S } from "../lib/strings.ts";
 import { buildVerdict } from "../lib/verdict.ts";
 import { BudgetDialog } from "./hub-golive.tsx";
@@ -21,6 +21,32 @@ const Cell = ({ n, title, children, className = "" }: { n: string; title: string
   </div>
 );
 const Head = ({ children }: { children: React.ReactNode }) => <div className="mt-1.5 text-2xl font-semibold leading-tight tracking-tight sm:text-3xl">{children}</div>;
+
+/** Turbo mode: a target of parallel agents instead of a ceiling. The capacity check still admits every start. */
+function TurboToggle() {
+  const [on, setOn] = useState<boolean | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    loadTurbo().then((t) => setOn(t ? t.turbo : null));
+  }, []);
+  if (on === null) return null;
+  const flip = async (next: boolean) => {
+    setErr(null);
+    const r = await setTurbo(next);
+    if ("error" in r) setErr(r.error);
+    else setOn(r.turbo);
+  };
+  return (
+    <label className="mt-3 flex items-start gap-2 text-sm">
+      <input type="checkbox" className="mt-1" checked={on} onChange={(e) => flip(e.target.checked)} aria-label={S.turbo.label} />
+      <span>
+        {S.turbo.label}
+        <span className="block text-xs text-muted-foreground">{S.turbo.hint}</span>
+        {err && <span className="block text-xs text-tone-warn">{err}</span>}
+      </span>
+    </label>
+  );
+}
 
 /** `ms`: the screen's one milestones poll (`useMilestones`), shared with the milestones panel; `undefined` while reading. */
 export function VerdictStrip({ hub, questions, ms, onRefresh }: { hub: HubOverview; questions: Question[]; ms: MilestonesReport | null | undefined; onRefresh: () => void }) {
@@ -50,6 +76,7 @@ export function VerdictStrip({ hub, questions, ms, onRefresh }: { hub: HubOvervi
           {run.phase && <>{S.verdict.phaseRound} <b className="text-foreground">{run.phase}</b></>}
           {typeof run.round === "number" && <>, <b className="text-foreground">{S.verdict.roundOf(run.round, total)}</b></>}.
         </p>
+        <TurboToggle />
       </Cell>
 
       <Cell n={S.verdict.blocks} title={S.verdict.blocks}>

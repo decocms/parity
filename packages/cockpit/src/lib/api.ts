@@ -114,6 +114,8 @@ export function routeToTool(path: string): { name: string; args: Record<string, 
       return { name: "MILESTONES", args: {} };
     case "/api/capacity":
       return { name: "CAPACITY", args: {} };
+    case "/api/turbo":
+      return { name: "TURBO", args: {} };
     case "/api/context":
       return { name: "HUB_CONTEXT", args: {} };
     case "/api/card":

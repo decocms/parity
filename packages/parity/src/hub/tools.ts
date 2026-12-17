@@ -4,6 +4,7 @@ import { type ToolDef, fail, json } from "../mcp/rpc.ts";
 import { type ToolContext, createTools } from "../mcp/tools.ts";
 import { migrationOverview } from "../server/cockpit-actions.ts";
 import { cockpitApi } from "../server/cockpit-api.ts";
+import { readTurbo, setTurbo } from "../migrate/turbo.ts";
 import { wakeSession } from "../task/wake.ts";
 import { componentCard } from "./card.ts";
 import { capacityView, milestonesReport } from "./milestones.ts";
@@ -42,9 +43,9 @@ const str = (a: Record<string, unknown>, k: string) =>
   typeof a[k] === "string" ? (a[k] as string) : "";
 
 /**
- * The hub's own tools plus the stdio set, unchanged. Only two of them write —
- * `ANSWER_QUESTION` and `TASK_ADD` — and each appends one line to a file the
- * loop already reads. The plan-mutating tools stay behind `allowWrites`, which
+ * The hub's own tools plus the stdio set, unchanged. Three of them write —
+ * `ANSWER_QUESTION` and `TASK_ADD`, each appending one line to a file the
+ * loop already reads, and `TURBO_SET`, which flips `budget.turbo`. The plan-mutating tools stay behind `allowWrites`, which
  * the hub never turns on.
  */
 export function hubTools(ctx: ToolContext, via: "web" | "mcp"): ToolDef[] {
@@ -105,6 +106,31 @@ export function hubTools(ctx: ToolContext, via: "web" | "mcp"): ToolDef[] {
       inputSchema: NONE,
       handler: () => {
         return json(capacityView(dir));
+      },
+    },
+    {
+      name: "TURBO",
+      description: "Turbo mode (`budget.turbo`): is `budget.maxParallel` a target the orchestrator refills as agents finish? Default off.",
+      inputSchema: NONE,
+      handler: () => json(readTurbo(dir)),
+    },
+    {
+      name: "TURBO_SET",
+      description:
+        "Turn turbo mode on or off. Writes `budget.turbo` in migration.json and records a `turbo` event; the orchestrator reads it at its next dispatch cycle. `parity capacity` still admits every agent start.",
+      inputSchema: {
+        type: "object",
+        properties: { on: { type: "boolean" } },
+        required: ["on"],
+        additionalProperties: false,
+      },
+      handler: (a) => {
+        if (typeof a.on !== "boolean") return fail("on must be true or false");
+        try {
+          return json(setTurbo(dir, a.on, via));
+        } catch (err) {
+          return fail((err as Error).message);
+        }
       },
     },
     {
