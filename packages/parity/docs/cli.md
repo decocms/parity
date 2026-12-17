@@ -1345,6 +1345,28 @@ A tier is never changed on judgement alone (#102). The procedure, also written n
 5. Keep only if outcomes hold on every input, and change the default in a PR that carries both
    tables and the outcome comparison.
 
+## `parity browser serve` — one Chromium for every command
+
+Every `parity` command that renders a page launches its own headless Chromium (~30 of them, one
+launch per invocation). With several agents running, that is a browser root, a cold start and idle
+helper processes per command — on a CPU- and swap-bound box it is part of why only ~2 agents fit.
+
+```
+parity browser serve        # prints: export PARITY_BROWSER_WS=ws://localhost:<port>/<token>
+export PARITY_BROWSER_WS=…  # in the shell/agents that should share it
+```
+
+With the variable set, `launchBrowser` connects instead of launching. Each command still gets its
+own isolated context (cookies, storage and cache are not shared) and closing its `Browser`
+disconnects only that client. Safety valves: an unreachable endpoint logs one warning and the
+command launches its own browser; `--headed`, slow-mo and classic scrollbars (`parity overlay`)
+cannot be honoured by a running server and always launch their own. The endpoint binds to
+loopback with an unguessable path; whoever starts the server stops it (SIGINT/SIGTERM).
+
+Measured locally (macOS, 4 concurrent commands each opening one page): private browsers — 4 browser
+roots, 16 Chromium processes, ~1.0 GB RSS, ~0.3–0.6 s to first page; shared — 1 root, 7 processes,
+~0.5 GB, ~0.1 s. Active renderers still cost per page; the saving is roots and idle helpers.
+
 ## `parity capacity` — may one more agent start?
 
 The orchestrator used to dispatch "up to 5" agents whatever the machine was doing.
