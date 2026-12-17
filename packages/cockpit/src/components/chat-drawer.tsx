@@ -1,6 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import type { SessionsView } from "../lib/hub.ts";
 import { S } from "../lib/strings.ts";
+import { oneOf } from "../lib/url-state.ts";
+import { useUrlState } from "../lib/use-url-state.ts";
 import { GeneralChatPane } from "./hub-general-chat.tsx";
 import { ChatPane } from "./hub-sessions.tsx";
 
@@ -13,7 +15,7 @@ type Tab = "orchestrator" | "hub";
  */
 export function ChatDrawer({ open, onClose, sessions }: { open: boolean; onClose: () => void; sessions: SessionsView | null }) {
   const orch = sessions?.groups.flatMap((g) => g.entries).find((e) => e.role === "orchestrator");
-  const [tab, setTab] = useState<Tab>("orchestrator");
+  const [tab, setTab] = useUrlState("chat.tab", oneOf(["orchestrator", "hub"] as const, "orchestrator"));
   const shown: Tab = tab === "orchestrator" && !orch ? "hub" : tab;
   useEffect(() => {
     if (!open) return;

@@ -389,7 +389,8 @@ export function CardDetailPanel({ name, status, prodUrl, candUrl, onClose, onSid
     const t = setInterval(reload, 15_000);
     return () => clearInterval(t);
   }, [name]);
-  const link = `${location.origin}${location.pathname}#card=${encodeURIComponent(name)}`;
+  // `?v=board`: the card drawer only exists on the board, and without it the link opened the overview.
+  const link = `${location.origin}${location.pathname}?v=board#card=${encodeURIComponent(name)}`;
   const ref = useRef<HTMLElement | null>(null);
   // A modal drawer: focus moves in, Escape and a tap on the scrim close it.
   // `onClose` is a new closure every render: held in a ref so the effect (and the focus move) runs once per open.

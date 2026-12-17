@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { type DesignPageInfo, designFrameUrl, loadDesignPages } from "../lib/hub.ts";
+import { text } from "../lib/url-state.ts";
+import { useUrlState } from "../lib/use-url-state.ts";
 
 /** One design node as the hub renders it. A failed load says so: a blank box reads as "empty design". */
 export function DesignImage({ node, scale = 1, alt, className }: { node: string; scale?: number; alt: string; className?: string }) {
@@ -27,10 +29,9 @@ export function useDesignPages(): DesignPageInfo[] | null {
 /** A frame picker over the design's top-level frames, and the picked frame drawn at 1x. */
 export function DesignPane({ pages, initial }: { pages: DesignPageInfo[]; initial?: string | null }) {
   const frames = pages.flatMap((p) => p.frames);
-  const [node, setNode] = useState(initial ?? frames[0]?.id ?? "");
-  useEffect(() => {
-    if (initial) setNode(initial);
-  }, [initial]);
+  // The picked frame is in the URL with the rest of the side by side; one the design lost falls back.
+  const [picked, setNode] = useUrlState("frame", text);
+  const node = frames.some((f) => f.id === picked) ? picked : (initial ?? frames[0]?.id ?? "");
   const frame = frames.find((f) => f.id === node);
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card" aria-label="Design">

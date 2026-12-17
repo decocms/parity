@@ -22,5 +22,3 @@ export function libraryRows(library: LibComponent[], events: HubEvent[]): Array<
 
 /** What the headline reads beside the percentage. */
 export const headline = (m: { pct: number | null }) => (m.pct === null ? "—" : `${m.pct}%`);
-
-export const NOT_SEEN_HASH = "#lens=components&seen=no";

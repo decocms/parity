@@ -4,6 +4,8 @@
  * beside the round summaries, then the activity table. The phone keeps `OverviewScreen`.
  */
 import { useMemo, useState } from "react";
+import { flag, pickFrom, text } from "../lib/url-state.ts";
+import { useUrlState } from "../lib/use-url-state.ts";
 import { GoLive } from "./hub-golive.tsx";
 import { CoverageSection, coverageSegments } from "./hub-coverage.tsx";
 import { MilestonesPanel, TimePanel, useMilestones } from "./hub-time.tsx";
@@ -396,14 +398,17 @@ function what(e: HubEvent): string {
 }
 
 function ActivityTable({ events }: { events: HubEvent[] }) {
-  const [type, setType] = useState("");
-  const [agent, setAgent] = useState("");
-  const [q, setQ] = useState("");
-  const [runs, setRuns] = useState(false);
+  // `feed.*`, not `act.*`: the Activity screen filters the same events with its own controls.
+  const [typeRaw, setType] = useUrlState("feed.type", text);
+  const [agentRaw, setAgent] = useUrlState("feed.agent", text);
+  const [q, setQ] = useUrlState("feed.q", text);
+  const [runs, setRuns] = useUrlState("feed.runs", flag);
   const [limit, setLimit] = useState(25);
   const base = useMemo(() => events.filter((e) => !NOISE.has(e.type) && (runs || !RUNS.has(e.type))), [events, runs]);
   const types = useMemo(() => [...new Set(base.map((e) => e.type))].sort(), [base]);
   const agents = useMemo(() => [...new Set(base.map((e) => str(e.agent ?? e.by)).filter(Boolean))].sort(), [base]);
+  const type = pickFrom(typeRaw, types);
+  const agent = pickFrom(agentRaw, agents);
   const rows = useMemo(() => {
     const needle = q.trim().toLowerCase();
     return base

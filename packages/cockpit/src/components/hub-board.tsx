@@ -8,6 +8,8 @@ import { StudioBoard } from "./studio-board.tsx";
 import { ComponentsScreen } from "./hub-components.tsx";
 import { PagesScreen } from "./hub-pages.tsx";
 import { S } from "../lib/strings.ts";
+import { oneOf } from "../lib/url-state.ts";
+import { useUrlState } from "../lib/use-url-state.ts";
 
 /** One tab, two lenses on the same plan: components by status, or pages by how much of each is settled. */
 export function BoardScreen({ hub, plan, library, events, tasks, pages, urls, onOpenPage, onSide, onChanged }: {
@@ -22,9 +24,8 @@ export function BoardScreen({ hub, plan, library, events, tasks, pages, urls, on
   pages: string[];
   onOpenPage: (path: string) => void;
 }) {
-  type Lens = "work" | "components" | "pages";
-  const lensFromHash = (): Lens => (/^#lens=(components|pages)(&|$)/.exec(location.hash)?.[1] as Lens | undefined) ?? "work";
-  const [lens, setLens] = useState<Lens>(lensFromHash);
+  // The lens is `?lens=`: a tab click used to live only in state, so a reload fell back to "work".
+  const [lens, setLens] = useUrlState("lens", oneOf(["work", "components", "pages"] as const, "work"));
   // The open card is in the URL (`#card=<name>`): a deep link, and the back button closes it.
   const fromHash = () => {
     const m = /^#card=(.+)$/.exec(location.hash);
@@ -32,10 +33,7 @@ export function BoardScreen({ hub, plan, library, events, tasks, pages, urls, on
   };
   const [open, setOpen] = useState<string | null>(fromHash);
   useEffect(() => {
-    const on = () => {
-      setOpen(fromHash());
-      if (/^#lens=/.test(location.hash)) setLens(lensFromHash());
-    };
+    const on = () => setOpen(fromHash());
     window.addEventListener("hashchange", on);
     return () => window.removeEventListener("hashchange", on);
   }, []);

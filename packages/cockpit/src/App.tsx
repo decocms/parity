@@ -15,6 +15,8 @@ import { StatusChip, StatusDot } from "./components/hub-parts.tsx";
 import { RUN_TONE, S } from "./lib/strings.ts";
 import { pickRootMigration } from "./lib/migrations.ts";
 import { SideBySide } from "./components/hub-side.tsx";
+import { flag, oneOf, readParam, text, withParam } from "./lib/url-state.ts";
+import { readStored, useStoredState, useUrlState } from "./lib/use-url-state.ts";
 import { TasksScreen } from "./components/hub-tasks.tsx";
 import {
   type HubEvent,
@@ -58,11 +60,15 @@ const NAV = [
 type Screen = (typeof NAV)[number]["id"];
 
 // The screen lives in the URL (`?v=board`): a reload kept you on the overview, Back left the app,
-// and no screen could be linked or shared. The hash stays the screens' own (card=, lens=).
-const screenFromUrl = (): Screen => {
-  const v = new URLSearchParams(location.search).get("v");
-  return (NAV.some((n) => n.id === v) ? v : "overview") as Screen;
-};
+// and no screen could be linked or shared. What each screen shows lives beside it (`?page=`, `?vp=`,
+// `?lens=`… — lib/url-state.ts); the hash is only the board's open card, where Back closes it.
+const SCREEN = oneOf(NAV.map((n) => n.id) as Screen[], "overview");
+const screenFromUrl = (): Screen => readParam(location.search, "v", SCREEN);
+
+// A personal preference, not part of a link. Applied before the first paint: index.html ships dark.
+const THEME_KEY = "parity.theme";
+const THEME = oneOf(["dark", "light"] as const, "dark");
+document.documentElement.classList.toggle("dark", THEME.parse(readStored(THEME_KEY)) === "dark");
 
 /** >= 1024 px is the dashboard; below it the phone's column stays as it was. */
 function useDesktop() {
@@ -78,14 +84,18 @@ function useDesktop() {
 
 function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
   const desktop = useDesktop();
-  const [dark, setDark] = useState(true);
+  const [theme, setTheme] = useStoredState(THEME_KEY, THEME);
+  const dark = theme === "dark";
   const [screen, setScreenState] = useState<Screen>(screenFromUrl);
-  const [chatOpen, setChatOpen] = useState(() => new URLSearchParams(location.search).has("chat"));
-  const setScreen = useCallback((s: Screen) => {
+  const [chatOpen, setChatOpen] = useUrlState("chat", flag);
+  // A screen change is the one Back step. `params` land in the same entry, so a link into a lens
+  // (`lens=pages&sheet=/x`) is one push; `hash`, when given, replaces the board's open card.
+  const setScreen = useCallback((s: Screen, params: Record<string, string | null> = {}, hash?: string) => {
     setScreenState(s);
-    const u = new URL(location.href);
-    if (s === "overview") u.searchParams.delete("v");
-    else u.searchParams.set("v", s);
+    let href = withParam(location.href, "v", s === "overview" ? null : s);
+    for (const [k, v] of Object.entries(params)) href = withParam(href, k, v);
+    const u = new URL(href);
+    if (hash !== undefined) u.hash = hash;
     if (u.href !== location.href) history.pushState(null, "", u);
   }, []);
   useEffect(() => {
@@ -100,10 +110,13 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
   const [tasks, setTasks] = useState<OwnerTask[]>([]);
   const [questions, setQuestions] = useState<Question[]>([]);
   const [urls, setUrls] = useState<{ prodUrl: string | null; candUrl: string | null }>({ prodUrl: null, candUrl: null });
-  const [page, setPage] = useState("/");
+  // The side by side's page and candidate are in the URL: a reload or a pasted link opens on the
+  // same comparison. A page the plan no longer has, or a stopped candidate, falls back below.
+  const [urlPage, setPage] = useUrlState("page", text);
+  const page = urlPage || "/";
   const [focus, setFocus] = useState<string | null>(null);
   const [previews, setPreviews] = useState<Preview[]>([]);
-  const [candId, setCandId] = useState<string | null>(null);
+  const [candId, setCandId] = useUrlState("cand", text);
   const [siteOpen, setSiteOpen] = useState(false);
   const [spin, setSpin] = useState(false);
   const [sessions, setSessions] = useState<SessionsView | null>(null);
@@ -113,13 +126,11 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
   const [legacy, setLegacy] = useState<string | null>(null);
 
   const openLink = (link: string) => {
-    if (link.startsWith("card:")) location.hash = `card=${encodeURIComponent(link.slice(5))}`;
-    else if (link === "components") location.hash = "lens=components";
-    else if (link.startsWith("page:")) location.hash = `lens=pages&page=${encodeURIComponent(link.slice(5))}`;
-    else if (link === "questions") return void document.getElementById("waiting-on-you")?.scrollIntoView();
-    else if (link === "coverage") return void document.getElementById("coverage-list")?.scrollIntoView();
-    else return;
-    setScreen("board");
+    if (link.startsWith("card:")) setScreen("board", { lens: null }, `card=${encodeURIComponent(link.slice(5))}`);
+    else if (link === "components") setScreen("board", { lens: "components", "comp.seen": null }, "");
+    else if (link.startsWith("page:")) setScreen("board", { lens: "pages", sheet: link.slice(5) }, "");
+    else if (link === "questions") document.getElementById("waiting-on-you")?.scrollIntoView();
+    else if (link === "coverage") document.getElementById("coverage-list")?.scrollIntoView();
   };
   const refresh = useCallback(async () => {
     const [h, p, lib, t, q, pv, ss, u] = await Promise.all([loadHub(), loadPlanOverview(), loadComponents(), loadTasks(), loadQuestions(), loadPreviews(), loadSessions(), loadUsage()]);
@@ -174,8 +185,8 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
 
   useEffect(() => {
     const first = plan?.pages[0]?.path;
-    if (first) setPage((cur) => (plan?.pages.some((p) => p.path === cur) ? cur : first));
-  }, [plan]);
+    if (first && !plan.pages.some((p) => p.path === page)) setPage(first);
+  }, [plan, page, setPage]);
 
   // The chosen preview, while it exists; else the default. `--cand` shows up in the list as a candidate.
   const cand = previews.find((p) => p.id === candId) ?? defaultPreview(previews);
@@ -193,7 +204,7 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
   const pages = plan?.pages.map((p) => p.path) ?? [];
   const st = hub?.runState.status;
   const toggleTheme = () => {
-    setDark(!dark);
+    setTheme(dark ? "light" : "dark");
     document.documentElement.classList.toggle("dark", !dark);
   };
   // Live counts on the nav: subagents in flight (Sessions) and questions waiting on the owner (Overview).
@@ -250,7 +261,7 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
             <Button variant="ghost" size="icon-sm" onClick={() => void refreshAll()} title={S.header.refresh} aria-label={S.header.refresh}>
               <RefreshCcw01 className={`size-4 ${spin ? "animate-spin" : ""}`} />
             </Button>
-            <Button variant="outline" size="sm" onClick={() => setChatOpen((o) => !o)} aria-expanded={chatOpen} className="gap-1.5">
+            <Button variant="outline" size="sm" onClick={() => setChatOpen(!chatOpen)} aria-expanded={chatOpen} className="gap-1.5">
               <MessageChatCircle className="size-4" />
               {S.chat.link}
             </Button>
@@ -308,7 +319,7 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
           )}
         </nav>
         <main className="flex min-h-0 flex-1 flex-col overflow-auto">
-          {screen === "overview" && desktop && <Dashboard usage={usage} onUsage={() => setScreen("usage")} hub={hub} plan={plan} library={library} events={events} questions={questions} onRefresh={refresh} onOpen={openLink} onComponents={(notSeen) => { location.hash = notSeen ? "lens=components&seen=no" : "lens=components"; setScreen("board"); }} />}
+          {screen === "overview" && desktop && <Dashboard usage={usage} onUsage={() => setScreen("usage")} hub={hub} plan={plan} library={library} events={events} questions={questions} onRefresh={refresh} onOpen={openLink} onComponents={(notSeen) => setScreen("board", { lens: "components", "comp.seen": notSeen ? "no" : null }, "")} />}
           {screen === "overview" && !desktop && <OverviewScreen hub={hub} plan={plan} library={library} events={events} questions={questions} onRefresh={refresh} onOpen={openLink} />}
           {screen === "board" && (
             <BoardScreen
