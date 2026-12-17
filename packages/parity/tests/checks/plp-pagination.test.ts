@@ -176,7 +176,9 @@ describe("plpPagination — fetch-based fallback (no step data)", () => {
         if (new URL(url).hostname === "prod.example.com")
           return new Response('<div id="root"></div>', { status: 200 });
         const page = new URL(url).searchParams.get("page") ?? "1";
-        return new Response(`<a href="/p-${page}/p">x</a>`, { status: 200 });
+        return new Response(`<a href="/p-${page}/p">x</a><a href="/q-${page}/p">x</a>`, {
+          status: 200,
+        });
       }),
     );
     const r = await plpPagination(
@@ -193,24 +195,60 @@ describe("plpPagination — fetch-based fallback (no step data)", () => {
     expect(r.issues.some((x) => x.id.startsWith("plp-pagination:cand:"))).toBe(false);
   });
 
-  it("flags critical when page=2 shows the same products as page=1 (?page=N ignored)", async () => {
+  it("flags critical when cand ignores ?page=N and prod paginates", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => {
-        const html = `<a href="/produto-a/p">x</a><a href="/produto-b/p">x</a>`;
-        return new Response(html, { status: 200 });
+      vi.fn(async (url: string) => {
+        const u = new URL(url);
+        const n = u.hostname === "prod.example.com" ? (u.searchParams.get("page") ?? "1") : "1";
+        return new Response(`<a href="/a-${n}/p">x</a><a href="/b-${n}/p">x</a>`, { status: 200 });
       }),
     );
     const r = await plpPagination(
       makeContext({
-        prodFlows: [pjFlow("prod", PLP_URL)],
-        candFlows: [pjFlow("cand", PLP_URL)],
+        prodFlows: [pjFlow("prod", "https://prod.example.com/categoria")],
+        candFlows: [pjFlow("cand", "https://cand.example.com/categoria")],
       }),
     );
     expect(r.status).toBe("fail");
     expect(
-      r.issues.some((i) => i.severity === "critical" && i.id.includes("page2-identical")),
+      r.issues.some((i) => i.severity === "critical" && i.id === "plp-pagination:cand:page2-identical"),
     ).toBe(true);
+  });
+
+  it("both sides ignoring ?page=N is the site's behaviour: inconclusive, never a critical", async () => {
+    // Was 4 of 8 criticals on a real run, every round, filed against a cand that matched prod.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(`<a href="/a/p">x</a><a href="/b/p">x</a>`, { status: 200 })),
+    );
+    const r = await plpPagination(
+      makeContext({
+        prodFlows: [pjFlow("prod", "https://prod.example.com/categoria")],
+        candFlows: [pjFlow("cand", "https://cand.example.com/categoria")],
+      }),
+    );
+    const identical = r.issues.filter((i) => i.id.includes("identical"));
+    expect(identical.length).toBeGreaterThan(0);
+    expect(identical.every((i) => i.inconclusive && i.severity === "low")).toBe(true);
+    expect(r.status).toBe("skipped");
+    expect(r.summary).not.toContain("working on both sides");
+  });
+
+  it("one product link on page 1 is a shelf on a content page, not a listing", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(`<a href="/ar-condicionado/p">x</a>`, { status: 200 })),
+    );
+    const r = await plpPagination(
+      makeContext({
+        prodFlows: [pjFlow("prod", "https://prod.example.com/inspira")],
+        candFlows: [pjFlow("cand", "https://cand.example.com/inspira")],
+      }),
+    );
+    expect(r.status).toBe("skipped");
+    expect(r.issues.filter((i) => !i.inconclusive)).toEqual([]);
+    expect(r.summary).toContain("a shelf, not a paginated listing");
   });
 
   it("files the finding under the path::viewport page key, with the probed URL in details", async () => {
@@ -378,7 +416,9 @@ describe("plpPagination — only ever probes a PLP (#478)", () => {
     );
     expect(probedPageUrls().length).toBeGreaterThan(0);
     expect(probedPageUrls().every((u) => u.startsWith("https://example.com/feminino?"))).toBe(true);
-    expect(r.status).toBe("fail"); // the fixture genuinely repeats — on a real PLP that IS the bug
+    // The fixture repeats on BOTH sides: judged and reported, but as the site's behaviour, not a pass.
+    expect(r.status).toBe("skipped");
+    expect(r.issues.some((i) => i.id.endsWith("page2-identical"))).toBe(true);
   });
 });
 
@@ -428,8 +468,10 @@ describe("plpPagination: a requested PLP that already carries ?page=N", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
-  const plpPage = (side: "prod" | "cand") =>
-    makePageCapture({ url: URL2, finalUrl: URL2, pairKey: "/categoria?page=2", side });
+  const plpPage = (side: "prod" | "cand") => {
+    const url = URL2.replace("://", `://${side}.`);
+    return makePageCapture({ url, finalUrl: url, pairKey: "/categoria?page=2", side });
+  };
 
   it("does not report page 2 identical to page 1", async () => {
     const r = await plpPagination(
@@ -439,10 +481,14 @@ describe("plpPagination: a requested PLP that already carries ?page=N", () => {
     expect(r.status).toBe("pass");
   });
 
-  it("still reports it when the site really ignores ?page=N", async () => {
+  it("still reports it when the cand really ignores ?page=N", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => new Response('<a href="/a/p">x</a><a href="/b/p">x</a>')),
+      vi.fn(async (url: string) => {
+        const u = new URL(url);
+        const n = u.hostname.startsWith("prod") ? (u.searchParams.get("page") ?? "1") : "1";
+        return new Response(`<a href="/a-${n}/p">x</a><a href="/b-${n}/p">x</a>`);
+      }),
     );
     const r = await plpPagination(
       makeContext({ prodPages: [plpPage("prod")], candPages: [plpPage("cand")] }),

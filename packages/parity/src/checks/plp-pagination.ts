@@ -130,6 +130,13 @@ export async function plpPagination(ctx: CheckContext): Promise<CheckResult> {
         page1.status === 200
           ? "no product links in the fetched HTML (listing is client-rendered)"
           : `listing answered HTTP ${page1.status}`;
+    } else if (page1.productPaths.length < MIN_LISTING_PRODUCTS) {
+      // A content page with a shelf is not a paginated listing: one product on /inspira (a blog
+      // home) was "page=2 shows the same 1 products", filed critical on both sides every round.
+      unjudged[side] =
+        `only ${page1.productPaths.length} product link(s) on page 1: a shelf, not a paginated listing`;
+      data[`${side}_page_counts`] = { page1: { status: page1.status, products: page1.productPaths.length } };
+      continue;
     }
     data[`${side}_page_counts`] = {
       page1: { status: page1.status, products: page1.productPaths.length },
@@ -208,6 +215,20 @@ export async function plpPagination(ctx: CheckContext): Promise<CheckResult> {
     }
   }
 
+  // Prod ignoring ?page=N the same way is the site's behaviour, not a migration regression: the
+  // cand finding is kept for the record but cannot fail the run (it did, as 4 of 8 criticals).
+  for (const kind of ["page2-identical", "page3-identical"]) {
+    const prod = issues.find((i) => i.id === `plp-pagination:prod:${kind}`);
+    const cand = issues.find((i) => i.id === `plp-pagination:cand:${kind}`);
+    if (prod && cand) {
+      for (const i of [prod, cand]) {
+        i.inconclusive = true;
+        i.severity = "low";
+        i.summary += " — prod does the same";
+      }
+    }
+  }
+
   // A side with no links is judged only if it still raised a finding (its page=N was a non-200).
   for (const side of ["prod", "cand"] as const) {
     const why = unjudged[side];
@@ -225,7 +246,10 @@ export async function plpPagination(ctx: CheckContext): Promise<CheckResult> {
     });
   }
   const live = issues.filter((i) => !i.inconclusive);
-  const notJudged = issues.filter((i) => i.id.endsWith(":unjudged"));
+  // "prod does the same" compared nothing that could pass: neither side paginates by ?page=N.
+  const notJudged = issues.filter(
+    (i) => i.id.endsWith(":unjudged") || (i.inconclusive && i.id.endsWith("-identical")),
+  );
   const status: CheckResult["status"] =
     live.length > 0 ? "fail" : notJudged.length > 0 ? "skipped" : "pass";
 
@@ -249,6 +273,9 @@ interface PlpFetchResult {
   status: number;
   productPaths: string[];
 }
+
+/** One product link on page 1 is a content page linking a product, not a listing to paginate. */
+const MIN_LISTING_PRODUCTS = 2;
 
 /** The probe fetches with a mobile user agent, so its page key is the mobile viewport's. */
 const PROBE_VIEWPORT = "mobile";
