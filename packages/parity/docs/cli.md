@@ -681,7 +681,13 @@ parity run --prod https://blog.example.com --cand https://cand.example.com --pro
   for any recognized storefront platform (VTEX, Shopify, Wake, Nuvemshop, …).
 - **`content`** — drops the `e2e` module, scopes flows to the **homepage** (never
   plp/pdp), and skips CEP. Every scope decision is printed, never silent.
-- **Auto-detection** — when `--profile` is omitted, the profile is derived from
+- **`content` also skips `plp-pagination`**: on a content site, a URL shaped like a listing is
+  not a listing.
+- **Recorded by the migration** — when `--profile` is omitted and `.parity/migration.json` (or
+  `--plan-dir`'s) has `siteProfile: "content" | "commerce"`, that decision is used and detection
+  is skipped. `parity migrate`'s plan capture reads it too, so page kinds follow it. Detection
+  reads the page shell, and a blog served inside a store's header and footer reads as `commerce`.
+- **Auto-detection** — when `--profile` is omitted and nothing is recorded, the profile is derived from
   the prod home page's HTML and platform. The commerce **backend** is checked
   first (the same live-stack classifier `capture` uses): a deco/custom
   frontend that shows a real commerce marker (e.g. `vtexassets`) is `commerce`

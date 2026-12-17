@@ -721,6 +721,7 @@ single `discovery` confirmation, never defaulted to something the user did not s
   "catalog": { "runs": [], "job": null, "verified": false },
   "autonomy": { "mode": "supervised", "confirmedAt": null, "confirmedBy": null, "decisions": "owner", "onDoubt": "conservative", "hardStops": [], "authorized": [], "contract": {} },  // see "Run contract"; absent or unconfirmed = supervised. Written ONLY from the user's reply to the contract message
   "framework": null,              // { from, to, scriptRef } — set by `framework-upgrade`: the majors and the blocks tag@sha the script was taken from; scriptRef is written before the script runs and never re-resolved on a resume
+  "siteProfile": null,            // commerce | content — what the migrated SCOPE is, decided in discovery; `parity run` and the plan capture read it instead of detecting from the page shell (phases/discovery.md)
   "kind": null,                   // framework | framework-upgrade | storefront-replatform | commerce-backend-swap | new-site — from the intake or the fingerprint (phases/discovery.md)
   "intake": null,                 // { path, confirmedBy } when `.parity/intake.json` seeded discovery (see phases/discovery.md "Read the intake first"); null = chat only
   "provenance": {},               // { "<contract item>": "intake" | "chat" | "detected" | "default" } — where each answer came from, written with the field it explains

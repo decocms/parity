@@ -12,7 +12,7 @@ import { type PageKind, classifyPath } from "../engine/sitemap-discover.ts";
 import { detectComponents } from "../extract/detect-components.ts";
 import { extractComponent } from "../extract/extract-component.ts";
 import { componentDirName } from "../extract/naming.ts";
-import { type Platform, type SiteProfile, detectPlatform } from "../learned/platform.ts";
+import { type Platform, type SiteProfile, detectPlatform, recordedProfile } from "../learned/platform.ts";
 import {
   type FetchBytesOrReason,
   browserFetchBytes,
@@ -411,7 +411,10 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
         await page.goto(opts.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
         await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
         const homeHtml = await page.content().catch(() => "");
-        ({ profile, evidence: profileEvidence } = siteProfileWithEvidence(opts.url, homeHtml));
+        const recorded = recordedProfile(resolve(".parity"));
+        ({ profile, evidence: profileEvidence } = recorded
+          ? { profile: recorded, evidence: `recorded in .parity/migration.json siteProfile (${recorded})` }
+          : siteProfileWithEvidence(opts.url, homeHtml));
         ({ pages: resolvedPages, auto: autoPages } = await resolvePages(
           page,
           opts.url,
