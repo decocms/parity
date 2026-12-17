@@ -254,6 +254,8 @@ mode. These are `/parity:sweep`'s steps, so there is nothing else to load; pass
 2. `sweeper` with `url`/`cand_url`, `run_dir`, `prod_url`, `plan_path`, `target_repo`
    (its "Migration mode"): a defect prod has too is filed `low` as pre-existing or
    left out, never as a migration regression; decided plan rows are never filed.
+   A `sweeper` that answers `blocked` for absent browser tools ran no exploration: record the
+   round's sweep as incomplete in the round summary; it is not evidence of a clean source.
 3. `card-reviewer` on `parity sweep file --run <runId> --board studio --repo <target.repo> --json`,
    then via `runner` the same command with `--yes`.
 4. The cards it filed enter the next round's triage like any other finding (`state.qa.fixMode`

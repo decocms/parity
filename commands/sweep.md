@@ -45,6 +45,7 @@ Do NOT pass `--board` here: the agent pass comes first. Read `runId` from the JS
 Dispatch `sweeper` via the Task tool with `subagent_type: "sweeper"`, passing `url`,
 `run_dir: parity-output/runs/<runId>`, and any `focus` the user gave. It writes
 `sweeper-issues.json` next to the report and answers with `PARITY_RESULT`.
+If its `PARITY_RESULT` has `blocked` (browser tools absent) or `unattempted` entries, the sweep is NOT complete: say so in your summary, with what was left unchecked, and never call it clean.
 
 ## Card review (unless `--no-agent`)
 

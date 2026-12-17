@@ -249,6 +249,31 @@ present) and passes on the fix's PR preview. A first version of it skipped every
 "product still offered?" guard ran before hydration — and the run correctly came out
 `inconclusive` ("no test ran") instead of green.
 
+## Browser tools for the sweeper (opt-in)
+
+`sweeper` drives a real browser through the Playwright MCP. The plugin used to start one per Claude
+session (`npx @playwright/mcp`, three processes each) although only `sweeper` uses it; it no longer
+does, so no other session pays for it. Turn it on where you run sweeps:
+
+```
+# one server per session (simple; each session pays ~0.3 GB idle, one browser per session)
+claude mcp add playwright -- npx -y @playwright/mcp@latest --headless --isolated
+
+# or ONE server per host that every session shares
+npx -y @playwright/mcp@latest --headless --isolated --port 8931     # keep it running
+claude mcp add --transport http playwright http://localhost:8931/mcp
+```
+
+`--port` with `--isolated` keeps one browser and gives every connected client its own in-memory
+context, so cookies and storage are not shared between sessions. Measured with four sessions each
+opening a page: four stdio servers 3.0 GB / 36 processes, one shared server 1.6 GB / 15 processes
+(idle 1.1 GB vs 0.4 GB). The port is a loopback capability with no auth: any local process can
+connect, and a crash drops every client until you restart it. Stop it by its PID.
+
+Without it `sweeper` says so and returns `blocked`: it confirms what `parity probe` can read,
+reports the rest as `unattempted` and explores nothing. A sweep in that state is **not** a clean
+sweep, and `/parity:sweep` and the migration `parity` phase report it as incomplete.
+
 ## `parity stress` — the sweeper's tool for "what if I click it ten times?"
 
 ```

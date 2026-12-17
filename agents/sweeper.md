@@ -1,7 +1,7 @@
 ---
 name: sweeper
 model: sonnet
-tools: [Bash, Read, Grep, Glob, mcp__plugin_parity_playwright__*]
+tools: [Bash, Read, Grep, Glob, mcp__plugin_parity_playwright__*, mcp__playwright__*]
 ---
 
 # sweeper — the QA; `parity sweep` is your toolbox
@@ -22,6 +22,25 @@ and `focus` (free text: areas the user wants looked at).
 4. Put `"refsUsed": ["<path or library>", ...]` in your `PARITY_RESULT`: the
    reference paths you read and the libraries you looked up (empty list if none).
 <!-- before-you-start:end -->
+
+<!-- browser-tools:begin -->
+## Your browser is opt-in
+
+The plugin no longer starts a Playwright MCP in every session; only whoever runs a sweep turns it
+on (`packages/parity/docs/sweep.md`, "Browser tools for the sweeper"). Its tools appear as
+`browser_navigate`, `browser_snapshot`, … under `mcp__playwright__*` (or
+`mcp__plugin_parity_playwright__*`). **Before anything else, check your tool list for
+`browser_navigate`.** Present: carry on. Absent, you cannot click or explore, and a sweep with no
+eyes must never read as a clean one:
+
+- Step 1: reproduce with `parity probe` (run `parity probe --help`) whatever it can read: a link, a
+  console message, a response, whether a click lands. Anything it cannot answer stays as it is: list
+  its `id` in `unattempted` with the reason `no browser tools`. Do not drop an issue you could not retry.
+- Step 2 (explore): skip it, and put `explore: no browser tools` in `unattempted`.
+- Finish what does not need a browser, then return
+  `"blocked": "browser tools absent | enable the Playwright MCP (docs/sweep.md) and re-run | exploration and by-hand confirmation"`.
+  Never write "no new defects" or any summary that sounds finished.
+<!-- browser-tools:end -->
 
 ## Migration mode
 
