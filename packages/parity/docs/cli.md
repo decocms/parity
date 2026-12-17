@@ -1393,6 +1393,13 @@ every agent and logs `stale-process {pid, port, cwd, command?, reaped: true}` pe
 Exit 0, or 2 when `lsof` could not be read. A live run had eleven of these, never logged, before it
 existed.
 
+It also stops the servers of a worktree that still exists when its branch's PR has **merged** and
+none is open (one `gh pr list --state all`): the fix is in the target, so the server only holds
+memory. Deliberately narrow, because a wrongly killed preview costs a measurement: a detached
+worktree (the `rN-main` previews), the default branch (the main checkout's server), a branch with
+no PR yet, a branch name reused for a new open PR and a PR that was only *closed* are never
+reaped, and a `gh` failure or unreadable branch reaps nothing — unknown is never "merged".
+
 `--running` is **echoed back and never subtracted**: the 1-minute load and the available
 memory already include the agents that are running, so subtracting them would count them
 twice. `slots` means "how many more may start now"; re-measure before each start.

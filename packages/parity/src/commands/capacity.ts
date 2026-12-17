@@ -114,8 +114,7 @@ export function decideCapacity(
     // Swap used is sticky: Linux leaves cold pages there long after RAM frees up, so on its own
     // it capped a 12-core box with 12 GB available at 2 agents for a whole run. Swap only means
     // pressure while available memory could not already fit every agent the ceiling allows.
-    (inputs.availableGB === null ||
-      inputs.availableGB < p.reserveGB + p.maxParallel * p.perAgentGB)
+    (inputs.availableGB === null || inputs.availableGB < p.reserveGB + p.maxParallel * p.perAgentGB)
   ) {
     swapCap = p.swapCap;
   }
@@ -241,7 +240,7 @@ export function parseMeminfo(
 export interface Probe {
   platform: NodeJS.Platform;
   readFile(path: string): string | null;
-  run(cmd: string, args: string[]): string | null;
+  run(cmd: string, args: string[], cwd?: string): string | null;
   freeDiskBytes(dir: string): number | null;
   cores(): number;
   loadavg(): number[];
@@ -257,9 +256,10 @@ const realProbe: Probe = {
       return null;
     }
   },
-  run: (cmd, args) => {
+  run: (cmd, args, cwd) => {
     try {
       return execFileSync(cmd, args, {
+        cwd,
         encoding: "utf8",
         timeout: 5000,
         stdio: ["ignore", "pipe", "ignore"],

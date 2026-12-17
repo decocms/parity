@@ -15,10 +15,38 @@ import { budgetCommand } from "./commands/budget.ts";
 import { cacheGapCommand } from "./commands/cache-gap.ts";
 import { cacheCommand } from "./commands/cache.ts";
 import { capacityCommand } from "./commands/capacity.ts";
+import { cardLogCommand, cardLsCommand } from "./commands/card.ts";
 import { checkCommand } from "./commands/check.ts";
 import { cockpitCommand } from "./commands/cockpit.ts";
+import { compareCommand } from "./commands/compare.ts";
+import { consoleCommand } from "./commands/console.ts";
+import { contentFreshnessCommand } from "./commands/content-freshness.ts";
+import { coverageCommand, waiveCommand } from "./commands/coverage.ts";
+import { cssModulesCommand } from "./commands/css-modules.ts";
+import { cssTraceCommand } from "./commands/css-trace.ts";
+import { depsCommand } from "./commands/deps.ts";
+import {
+  designAssetsCommand,
+  designChangesCommand,
+  designDiffCommand,
+  designImportCommand,
+  designInspectCommand,
+  designPagesCommand,
+  designPlanCommand,
+  designRenderCommand,
+  designSearchCommand,
+  designTokensCommand,
+} from "./commands/design.ts";
+import { driftCommand } from "./commands/drift.ts";
+import { e2eCommand } from "./commands/e2e.ts";
+import { eventCommand } from "./commands/event.ts";
+import { explainCommand } from "./commands/explain.ts";
+import { extractCommand } from "./commands/extract.ts";
+import { fixCommand } from "./commands/fix.ts";
+import { gateCommand } from "./commands/gate.ts";
+import { DEFAULT_VIEWPORTS, heatmapCommand } from "./commands/heatmap.ts";
+import { htmlCommand } from "./commands/html.ts";
 import { hubCommand } from "./commands/hub.ts";
-import { migrateNewCommand } from "./commands/migrate-new.ts";
 import {
   intakeDetectCommand,
   intakeGapsCommand,
@@ -26,58 +54,10 @@ import {
   intakeTargetsCommand,
   intakeValidateCommand,
 } from "./commands/intake.ts";
-import { compareCommand } from "./commands/compare.ts";
-import { consoleCommand } from "./commands/console.ts";
-import { contentFreshnessCommand } from "./commands/content-freshness.ts";
-import { cssModulesCommand } from "./commands/css-modules.ts";
-import { cssTraceCommand } from "./commands/css-trace.ts";
-import {
-  designAssetsCommand,
-  designDiffCommand,
-  designPlanCommand,
-  designChangesCommand,
-  designImportCommand,
-  designInspectCommand,
-  designPagesCommand,
-  designRenderCommand,
-  designSearchCommand,
-  designTokensCommand,
-} from "./commands/design.ts";
-import { driftCommand } from "./commands/drift.ts";
-import { milestonesCommand } from "./commands/milestones.ts";
-import { depsCommand } from "./commands/deps.ts";
-import { readinessCommand } from "./commands/readiness.ts";
-import { coverageCommand, waiveCommand } from "./commands/coverage.ts";
-import { e2eCommand } from "./commands/e2e.ts";
-import { eventCommand } from "./commands/event.ts";
-import { knowledgeGapCommand, knowledgeGapsCommand } from "./commands/knowledge.ts";
-import {
-  questionAddCommand,
-  questionAnswerCommand,
-  questionListCommand,
-} from "./commands/question.ts";
-import { loopStagnationCommand, loopStateCommand } from "./commands/loop.ts";
-import { watchCommand } from "./commands/watch.ts";
-import {
-  workersDownCommand,
-  workersStatusCommand,
-  workersUpCommand,
-} from "./commands/workers.ts";
-import { cardLogCommand, cardLsCommand } from "./commands/card.ts";
-import { routeCheckCommand } from "./commands/route.ts";
-import { queueShowCommand, queueSyncCommand } from "./commands/queue.ts";
-import { taskAddCommand, taskLsCommand } from "./commands/task.ts";
-import { explainCommand } from "./commands/explain.ts";
-import { summaryCommand } from "./commands/summary.ts";
-import { extractCommand } from "./commands/extract.ts";
-import { fixCommand } from "./commands/fix.ts";
-import { gateCommand } from "./commands/gate.ts";
-import { DEFAULT_VIEWPORTS, heatmapCommand } from "./commands/heatmap.ts";
-import { planAuditCommand, splitNames } from "./commands/plan-audit.ts";
-import { siteIndexCommand, siteIndexRemerge, siteIndexStatus, siteIndexStop } from "./commands/site-index.ts";
-import { htmlCommand } from "./commands/html.ts";
+import { inventoryCommand } from "./commands/inventory.ts";
 import { iosCommand } from "./commands/ios.ts";
 import { journeyCommand } from "./commands/journey.ts";
+import { knowledgeGapCommand, knowledgeGapsCommand } from "./commands/knowledge.ts";
 import { learnedStats, learnedValidate } from "./commands/learned.ts";
 import {
   lessonAddCommand,
@@ -90,11 +70,17 @@ import {
 import { listCommand, listModulesCommand } from "./commands/list.ts";
 import { MAX_DURATION_SEC, MAX_RPS, loadtestCommand } from "./commands/loadtest.ts";
 import { locateCommand } from "./commands/locate.ts";
+import { loopStagnationCommand, loopStateCommand } from "./commands/loop.ts";
 import { mcpCommand } from "./commands/mcp.ts";
+import { migrateNewCommand } from "./commands/migrate-new.ts";
 import { migrateCommand } from "./commands/migrate.ts";
+import { milestonesCommand } from "./commands/milestones.ts";
 import { overlayCommand } from "./commands/overlay.ts";
 import { pairCommand, sectionArgsFromTask } from "./commands/pair.ts";
+import { planAuditCommand, splitNames } from "./commands/plan-audit.ts";
 import {
+  planAddComponentCommand,
+  planAddPageCommand,
   planBoardCommand,
   planClaimCommand,
   planLeaseCommand,
@@ -102,8 +88,6 @@ import {
   planNotesCommand,
   planPageCommand,
   planReconcileCommand,
-  planAddComponentCommand,
-  planAddPageCommand,
   planSetPageStatusCommand,
   planSetProvenanceCommand,
   planSetReferenceCommand,
@@ -113,16 +97,29 @@ import {
   planVerifyCommand,
 } from "./commands/plan.ts";
 import { prCommand } from "./commands/pr.ts";
-import { inventoryCommand } from "./commands/inventory.ts";
 import { probeCommand } from "./commands/probe.ts";
 import { promptCommand } from "./commands/prompt.ts";
 import { qaFileCommand } from "./commands/qa.ts";
+import {
+  questionAddCommand,
+  questionAnswerCommand,
+  questionListCommand,
+} from "./commands/question.ts";
+import { queueShowCommand, queueSyncCommand } from "./commands/queue.ts";
+import { readinessCommand } from "./commands/readiness.ts";
 import { replayCommand } from "./commands/replay.ts";
 import { reportCommand } from "./commands/report.ts";
 import { rerenderCommand } from "./commands/rerender.ts";
+import { routeCheckCommand } from "./commands/route.ts";
 import { runCommand } from "./commands/run.ts";
 import { sectionCommand } from "./commands/section.ts";
 import { serveCommand } from "./commands/serve.ts";
+import {
+  siteIndexCommand,
+  siteIndexRemerge,
+  siteIndexStatus,
+  siteIndexStop,
+} from "./commands/site-index.ts";
 import { statesCommand } from "./commands/states.ts";
 import { stressCommand } from "./commands/stress.ts";
 import {
@@ -132,6 +129,7 @@ import {
   studioTakeCommand,
   studioTasksCommand,
 } from "./commands/studio.ts";
+import { summaryCommand } from "./commands/summary.ts";
 import {
   DEFAULT_SWEEP_CRON,
   DEFAULT_SWEEP_IMAGE,
@@ -139,15 +137,18 @@ import {
   sweepFileCommand,
   sweepScheduleCommand,
 } from "./commands/sweep.ts";
+import { taskAddCommand, taskLsCommand } from "./commands/task.ts";
 import { timeCommand } from "./commands/time.ts";
 import { timelineCommand } from "./commands/timeline.ts";
 import { usageCommand } from "./commands/usage.ts";
 import { varianceCommand } from "./commands/variance.ts";
 import { vitalsCommand } from "./commands/vitals.ts";
-import { isNoiseProfileName, NOISE_PROFILE_NAMES, setNoiseProfile } from "./engine/noise.ts";
+import { watchCommand } from "./commands/watch.ts";
+import { workersDownCommand, workersStatusCommand, workersUpCommand } from "./commands/workers.ts";
+import { NOISE_PROFILE_NAMES, isNoiseProfileName, setNoiseProfile } from "./engine/noise.ts";
 import { stepCollector } from "./engine/probe-steps.ts";
-import { loadParityRc } from "./ignore/parser.ts";
 import { regressionIssues, runRegressionSpecs } from "./engine/regression-specs.ts";
+import { loadParityRc } from "./ignore/parser.ts";
 import { getPackageVersion } from "./util/version.ts";
 
 const program = new Command();
@@ -743,7 +744,9 @@ program
       .option("--dry-run", "Print the changes without writing", false)
       .option("--json", "Machine-readable output", false)
       .action(async (opts) => {
-        process.exit(await queueSyncCommand({ dir: opts.dir, dryRun: opts.dryRun, json: opts.json }));
+        process.exit(
+          await queueSyncCommand({ dir: opts.dir, dryRun: opts.dryRun, json: opts.json }),
+        );
       }),
   );
 
@@ -791,8 +794,14 @@ program
       .option("--apply", "Write the moves (fires status events); default only prints them", false)
       .option("--dry-run", "Print the moves without writing (the default)", false)
       .option("--dir <path>", "Directory holding migration-plan.json", ".parity")
-      .option("--target-dir <path>", "Target repo: a component is ported only when its file exists there")
-      .option("--report <path>", "Closing report.json to check findings against (default: latest under <dir>/parity-output/runs)")
+      .option(
+        "--target-dir <path>",
+        "Target repo: a component is ported only when its file exists there",
+      )
+      .option(
+        "--report <path>",
+        "Closing report.json to check findings against (default: latest under <dir>/parity-output/runs)",
+      )
       .action((opts) => {
         process.exit(
           planReconcileCommand(opts.dir, {
@@ -859,7 +868,10 @@ program
         "Add a page the capture missed to the plan (merge: a page already in the plan is left untouched). Kind comes from the URL shape, demoted to `other` on a content site, unless --kind is given.",
       )
       .argument("<path>", "Page path or same-origin URL, e.g. /blog or /especialidades")
-      .option("--kind <kind>", "Page kind to record (e.g. institutional, blog, plp); default: decided like capture does")
+      .option(
+        "--kind <kind>",
+        "Page kind to record (e.g. institutional, blog, plp); default: decided like capture does",
+      )
       .option(
         "--dir <path>",
         "Directory holding migration-plan.json (default: the target repo's .parity/)",
@@ -876,7 +888,10 @@ program
       )
       .argument("<name>", "Component name, e.g. GuideHero")
       .requiredOption("--page <path>", "A page already in the plan (plan add-page adds one)")
-      .option("--design-node <file#nodeId>", "A node in an imported .fig to judge it against (needs --selector)")
+      .option(
+        "--design-node <file#nodeId>",
+        "A node in an imported .fig to judge it against (needs --selector)",
+      )
       .option("--selector <css>", "The candidate element that node is judged against")
       .option("--note <why>", "Recorded on the reference (default: from the design)")
       .option(
@@ -1091,20 +1106,51 @@ program
       .description(
         "Measure inventory components on prod and the candidate (the heatmap engine, scoped to each component's element, on a page where it appears) and record each verdict the way `plan verify` does. identical = pass, differs = fail, inconclusive = not found / hidden / different height / motion, never a guess. Components with no page edge are located by scanning prod pages and the edges are added to the plan. A component whose reference has a `designNode` (plan set-reference --design-node) is judged against that rendered .fig node instead, with the edge-tolerant approve judge, and needs no prod. Exits 1 when anything differs, 2 when nothing could be compared.",
       )
-      .option("--prod <url>", "Production base URL (optional only when every component to audit has a design node)")
+      .option(
+        "--prod <url>",
+        "Production base URL (optional only when every component to audit has a design node)",
+      )
       .requiredOption("--cand <url>", "Candidate base URL")
       .option("--dir <path>", "Directory holding migration-plan.json", ".parity")
       .option("--limit <n>", "Audit at most N components", (v) => Number.parseInt(v, 10))
-      .option("--only <names>", "Comma-separated component names (a comma inside a name: \\,)", splitNames)
-      .option("--order <list>", "Bucket priority: never-verified,touched,rotation (rotation = oldest check first)")
-      .option("--touched <files...>", "Files or component names changed this round (the `touched` bucket)")
+      .option(
+        "--only <names>",
+        "Comma-separated component names (a comma inside a name: \\,)",
+        splitNames,
+      )
+      .option(
+        "--order <list>",
+        "Bucket priority: never-verified,touched,rotation (rotation = oldest check first)",
+      )
+      .option(
+        "--touched <files...>",
+        "Files or component names changed this round (the `touched` bucket)",
+      )
       .option("--viewports <list>", "Comma-separated viewports", DEFAULT_VIEWPORTS)
       .option("--parallel <n>", "Components in flight at once", (v) => Number.parseInt(v, 10), 2)
-      .option("--max-minutes <n>", "Stop starting components after N minutes", (v) => Number.parseFloat(v))
-      .option("--scan-pages <n>", "Upper bound on prod pages scanned (plan, golden, routes the run touched, sitemap sample) to find where components with no page edge render", (v) => Number.parseInt(v, 10), 40)
-      .option("--golden <dir>", "A recording whose prod pages join the edge scan (its DOM is reused when it holds section markers)")
-      .option("--no-render", "Scan server HTML only (default: also read each page's rendered DOM after the autoscroll)")
-      .option("--scan-minutes <n>", "Time budget for the edge scan", (v) => Number.parseFloat(v), 20)
+      .option("--max-minutes <n>", "Stop starting components after N minutes", (v) =>
+        Number.parseFloat(v),
+      )
+      .option(
+        "--scan-pages <n>",
+        "Upper bound on prod pages scanned (plan, golden, routes the run touched, sitemap sample) to find where components with no page edge render",
+        (v) => Number.parseInt(v, 10),
+        40,
+      )
+      .option(
+        "--golden <dir>",
+        "A recording whose prod pages join the edge scan (its DOM is reused when it holds section markers)",
+      )
+      .option(
+        "--no-render",
+        "Scan server HTML only (default: also read each page's rendered DOM after the autoscroll)",
+      )
+      .option(
+        "--scan-minutes <n>",
+        "Time budget for the edge scan",
+        (v) => Number.parseFloat(v),
+        20,
+      )
       .option("--resume", "Skip components already audited by the last run", false)
       .option("--wait <ms>", "Extra ms after networkidle", "2000")
       .option("--out-dir <dir>", "Screenshots and heatmaps (default: <dir>/audit)")
@@ -1292,7 +1338,10 @@ program
   )
   .option("--dir <dir>", "Directory holding events.jsonl (the target's .parity/)", ".parity")
   .option("--round <n>", "Only one round (events carrying a numeric `round`)")
-  .option("--transcripts <dir>", "A Claude Code project dir to search for transcripts when events do not point at them")
+  .option(
+    "--transcripts <dir>",
+    "A Claude Code project dir to search for transcripts when events do not point at them",
+  )
   .option("--json", "Emit the report as JSON", false)
   .action((opts) => {
     process.exit(timeCommand(opts));
@@ -1323,7 +1372,10 @@ program
       .requiredOption("--kind <kind>", "judgement | hard-stop | credential")
       .requiredOption("--phase <phase>", "The phase that parked it")
       .requiredOption("--question <text>", "One line")
-      .option("--option <text>", "A possible answer (repeatable)", (v, acc: string[] = []) => [...acc, v])
+      .option("--option <text>", "A possible answer (repeatable)", (v, acc: string[] = []) => [
+        ...acc,
+        v,
+      ])
       .requiredOption("--applied <text>", "The default the run went on with, or `blocked`")
       .requiredOption("--blocks <text>", "What cannot advance until it is answered")
       .option("--id <id>", "Explicit id (default: the next free q-<phase>-<n>)")
@@ -1493,11 +1545,20 @@ program
     "One idempotent step of the outside watcher: record a heartbeat while a claude session runs in the target, and open/close halts (auth, crash, machine-down, unknown) in events.jsonl. Run it from cron every minute and at boot.",
   )
   .option("--dir <dir>", "The target's .parity/ directory", ".parity")
-  .option("--target <dir>", "Directory a live session's cwd must be in or under (default: parent of --dir)")
+  .option(
+    "--target <dir>",
+    "Directory a live session's cwd must be in or under (default: parent of --dir)",
+  )
   .option("--tmux <session>", "tmux session to read for login errors")
   .option("--boot", "This run is the first after a boot", false)
-  .option("--restart-cmd <path>", "Absolute path of a command to run (detached, no shell, no args) when a crash halt has been open --restart-after minutes. CLI only: never read from watch.json")
-  .option("--restart-after <min>", "Minutes a crash halt must be open before --restart-cmd runs (default 5)")
+  .option(
+    "--restart-cmd <path>",
+    "Absolute path of a command to run (detached, no shell, no args) when a crash halt has been open --restart-after minutes. CLI only: never read from watch.json",
+  )
+  .option(
+    "--restart-after <min>",
+    "Minutes a crash halt must be open before --restart-cmd runs (default 5)",
+  )
   .option("--json", "Emit the step's result as JSON", false)
   .action((opts) => {
     process.exit(watchCommand(opts));
@@ -1505,7 +1566,9 @@ program
 
 program
   .command("workers")
-  .description("Parallel headless workers on one migration plan, coordinated by the page lease (plan claim).")
+  .description(
+    "Parallel headless workers on one migration plan, coordinated by the page lease (plan claim).",
+  )
   .addCommand(
     new Command("up")
       .description(
@@ -1514,8 +1577,14 @@ program
       .option("--backend <name>", "local | conductor-cloud | deco-sandbox", "local")
       .option("-n <count>", "Number of workers", "1")
       .option("--dir <path>", "The target's .parity/ (holds migration-plan.json)", ".parity")
-      .option("--project-id <id>", "conductor-cloud: Conductor project (default: the repo's origin URL)")
-      .option("--branch <name>", "conductor-cloud: branch the workspaces start from (default: current)")
+      .option(
+        "--project-id <id>",
+        "conductor-cloud: Conductor project (default: the repo's origin URL)",
+      )
+      .option(
+        "--branch <name>",
+        "conductor-cloud: branch the workspaces start from (default: current)",
+      )
       .option("--dry-run", "Print what would be started, start nothing", false)
       .action((opts) => {
         process.exit(workersUpCommand(opts));
@@ -1548,16 +1617,46 @@ program
       .description(
         "Crawl the prod sitemap (plus routes the run touched) slowly, read each page's rendered DOM, and map components to pages in <dir>/site-index.json. Resumable (state on disk), rate-limited, honours robots.txt, never logs in. Merges discovered page->component edges and each component's `reach` into migration-plan.json additively; components never seen after a COMPLETE crawl are listed as legacy candidates for the owner, never decided. Emits index-progress events. `--status` prints one JSON line; `--stop` signals the running crawler.",
       )
-      .option("--dir <path>", "The target's .parity/ (holds migration-plan.json, events.jsonl)", ".parity")
-      .option("--prod <url>", "Prod base URL (optional when site-index.json exists: a resume reads it from there)")
-      .option("--max-pages <n>", "Bound the crawl to the first N pages of the scan list (a bounded crawl never reports legacy candidates). Stored in site-index.json: a resume stays bounded unless --full", (v) => Number(v))
-      .option("--full", "On a resume, drop the stored --max-pages bound and crawl the whole scan list")
-      .option("--rate <pages/min>", "Pages started per minute across all workers (default 6)", (v) => Number(v), 6)
+      .option(
+        "--dir <path>",
+        "The target's .parity/ (holds migration-plan.json, events.jsonl)",
+        ".parity",
+      )
+      .option(
+        "--prod <url>",
+        "Prod base URL (optional when site-index.json exists: a resume reads it from there)",
+      )
+      .option(
+        "--max-pages <n>",
+        "Bound the crawl to the first N pages of the scan list (a bounded crawl never reports legacy candidates). Stored in site-index.json: a resume stays bounded unless --full",
+        (v) => Number(v),
+      )
+      .option(
+        "--full",
+        "On a resume, drop the stored --max-pages bound and crawl the whole scan list",
+      )
+      .option(
+        "--rate <pages/min>",
+        "Pages started per minute across all workers (default 6)",
+        (v) => Number(v),
+        6,
+      )
       .option("--parallel <n>", "Pages in flight, 1-2", (v) => Number(v), 1)
-      .option("--every <n>", "Flush, merge the plan and emit index-progress every N pages", (v) => Number(v), 10)
+      .option(
+        "--every <n>",
+        "Flush, merge the plan and emit index-progress every N pages",
+        (v) => Number(v),
+        10,
+      )
       .option("--status", "Print the index state as one JSON line and exit")
-      .option("--stop", "Stop the running crawler (SIGTERM, flushes first; SIGKILL after 20 s if it is hung) and exit")
-      .option("--remerge", "Re-apply the index on disk to the plan (section keys, aliases, file-derived keys) without crawling, and exit")
+      .option(
+        "--stop",
+        "Stop the running crawler (SIGTERM, flushes first; SIGKILL after 20 s if it is hung) and exit",
+      )
+      .option(
+        "--remerge",
+        "Re-apply the index on disk to the plan (section keys, aliases, file-derived keys) without crawling, and exit",
+      )
       .action(async (opts) => {
         if (opts.status) process.exit(siteIndexStatus(opts.dir));
         if (opts.remerge) process.exit(siteIndexRemerge(opts.dir));
@@ -1582,8 +1681,15 @@ program
       .option("--side <side>", "Which site the owner was looking at: prod | cand")
       .option("--viewport <vp>", "desktop | mobile (or WxH)")
       .option("--screenshot <path>", "Path to a screenshot of the spot")
-      .option("--comment", "A comment on a card (needs --component): relayed to the agent working on it", false)
-      .option("--to <session>", "A message for one session, not a task: a dispatch id from events.jsonl, or `orchestrator`. Relayed verbatim with SendMessage; never becomes a card")
+      .option(
+        "--comment",
+        "A comment on a card (needs --component): relayed to the agent working on it",
+        false,
+      )
+      .option(
+        "--to <session>",
+        "A message for one session, not a task: a dispatch id from events.jsonl, or `orchestrator`. Relayed verbatim with SendMessage; never becomes a card",
+      )
       .option("--no-wake", "Do not type into the session's tmux pane to wake an idle session")
       .action((text, opts) => {
         process.exit(taskAddCommand(text, opts));
@@ -1634,9 +1740,15 @@ program
   .addCommand(
     new Command("check")
       .requiredOption("--dir <dir>", "The target's .parity/")
-      .option("--card <id>", "Queue card id (or title); with --pr defaults to the queue card that carries the PR")
+      .option(
+        "--card <id>",
+        "Queue card id (or title); with --pr defaults to the queue card that carries the PR",
+      )
       .option("--pr <n>", "PR number: reads `gh pr diff` and checks state.gates[<n>]")
-      .option("--repo <owner/name>", "Repo the PR lives in (default: state.target.repo); passed to every `gh pr` call")
+      .option(
+        "--repo <owner/name>",
+        "Repo the PR lives in (default: state.target.repo); passed to every `gh pr` call",
+      )
       .option("--diff-files <file>", "A unified diff or a file list; `-` reads stdin")
       .option("--json", "Emit JSON", false)
       .action((opts) => {
@@ -1649,7 +1761,11 @@ const withDesignSource = (c: Command) =>
   c
     .option("--dir <dir>", "The .parity directory holding design/source.fig", ".parity")
     .option("--file <file>", "A .fig path, or the hosted file id with --remote")
-    .option("--remote", "Read from the hosted figma-file MCP (PARITY_FIGMA_MCP_URL / _TOKEN)", false)
+    .option(
+      "--remote",
+      "Read from the hosted figma-file MCP (PARITY_FIGMA_MCP_URL / _TOKEN)",
+      false,
+    )
     .option("--json", "Machine-readable output", false);
 
 program
@@ -1705,7 +1821,10 @@ program
         .argument("<node>", "Node id")
         .option("--layer <name>", "Render one named layer inside the node")
         .option("--scale <n>", "Device pixel ratio", "2")
-        .option("--area <area>", "drawn (default; children overflowing the node, like Figma's export) | box (the node's own box)")
+        .option(
+          "--area <area>",
+          "drawn (default; children overflowing the node, like Figma's export) | box (the node's own box)",
+        )
         .option("--out <file>", "PNG path (default parity-output/design/<node>.png)"),
     ).action(async (node, opts) => {
       process.exit(await designRenderCommand(node, opts));
@@ -1744,7 +1863,10 @@ program
       )
       .option("--dir <dir>", "The .parity directory holding design/source.fig", ".parity")
       .option("--target <name>", "Target playbook name recorded on the plan")
-      .option("--path <route>", "The route of the page, when the design is one page (default: from the frame's name)")
+      .option(
+        "--path <route>",
+        "The route of the page, when the design is one page (default: from the frame's name)",
+      )
       .option("--force", "Replace a plan that belongs to another source", false)
       .action((opts) => {
         process.exit(designPlanCommand(opts));
@@ -1797,8 +1919,14 @@ program
   .addCommand(
     new Command("detect")
       .requiredOption("--url <prodUrl>", "The live site to fingerprint")
-      .option("--dir <path>", "Local checkout of the site: reads the deco TanStack major (v7 routes to framework-upgrade)")
-      .option("--target <id>", "The target the owner picked (a deco TanStack site going elsewhere is a normal port)")
+      .option(
+        "--dir <path>",
+        "Local checkout of the site: reads the deco TanStack major (v7 routes to framework-upgrade)",
+      )
+      .option(
+        "--target <id>",
+        "The target the owner picked (a deco TanStack site going elsewhere is a normal port)",
+      )
       .option("--json", "Compact one-line JSON", false)
       .action(async (opts) => {
         process.exit(await intakeDetectCommand(opts));
@@ -2675,20 +2803,51 @@ program
     (v: string, prev: string[]) => [...prev, v],
     [] as string[],
   )
-  .option("--config <file>", "JSON list of migrations, local ({id,name,dir}) or another hub ({id,name,url,token}). Default: ~/.config/parity/hub.json when no --dir is given")
+  .option(
+    "--config <file>",
+    "JSON list of migrations, local ({id,name,dir}) or another hub ({id,name,url,token}). Default: ~/.config/parity/hub.json when no --dir is given",
+  )
   .option("--output <dir>", "Directory holding runs/ (default: <dir>/parity-output)")
-  .option("--host <host>", "Interface to bind. Anything but loopback requires --token.", "127.0.0.1")
+  .option(
+    "--host <host>",
+    "Interface to bind. Anything but loopback requires --token.",
+    "127.0.0.1",
+  )
   .option("--port <port>", "Port to bind", "4400")
-  .option("--token <token>", "Shared secret (or PARITY_HUB_TOKEN). Web: ?token= once, then a cookie. MCP: Authorization: Bearer.")
-  .option("--admin-token <token>", "Second secret that allows LAUNCHING a migration from the wizard (or PARITY_HUB_ADMIN_TOKEN). Unset: the wizard can draft but not launch. Must differ from --token.")
-  .option("--trust-access", "Behind Cloudflare Access: accept a valid Cf-Access-Jwt-Assertion instead of the token for the web app and /mcp (never for launching). Needs --access-team and --access-aud.")
-  .option("--access-team <team>", "Access team name, <team>.cloudflareaccess.com (or PARITY_ACCESS_TEAM)")
+  .option(
+    "--token <token>",
+    "Shared secret (or PARITY_HUB_TOKEN). Web: ?token= once, then a cookie. MCP: Authorization: Bearer.",
+  )
+  .option(
+    "--admin-token <token>",
+    "Second secret that allows LAUNCHING a migration from the wizard (or PARITY_HUB_ADMIN_TOKEN). Unset: the wizard can draft but not launch. Must differ from --token.",
+  )
+  .option(
+    "--trust-access",
+    "Behind Cloudflare Access: accept a valid Cf-Access-Jwt-Assertion instead of the token for the web app and /mcp (never for launching). Needs --access-team and --access-aud.",
+  )
+  .option(
+    "--access-team <team>",
+    "Access team name, <team>.cloudflareaccess.com (or PARITY_ACCESS_TEAM)",
+  )
   .option("--access-aud <aud>", "AUD tag of the Access application (or PARITY_ACCESS_AUD)")
   .option("--launch-root <dir>", "Where launched migrations are created (default ~/migrations)")
-  .option("--prod <url>", "Production URL for the side-by-side panes (default: migration.json source.prodUrl)")
-  .option("--cand <url>", "Candidate URL for the side-by-side panes. The panes proxy only the prod and candidate hosts.")
-  .option("--notify-url <url>", "Incoming webhook (Slack, Google Chat, Discord…) told about each new parked question and each run that stops, so the owner hears without opening the hub (or PARITY_HUB_NOTIFY_URL)")
-  .option("--public-url <url>", "The hub's public address, linked from each notification (or PARITY_HUB_PUBLIC_URL)")
+  .option(
+    "--prod <url>",
+    "Production URL for the side-by-side panes (default: migration.json source.prodUrl)",
+  )
+  .option(
+    "--cand <url>",
+    "Candidate URL for the side-by-side panes. The panes proxy only the prod and candidate hosts.",
+  )
+  .option(
+    "--notify-url <url>",
+    "Incoming webhook (Slack, Google Chat, Discord…) told about each new parked question and each run that stops, so the owner hears without opening the hub (or PARITY_HUB_NOTIFY_URL)",
+  )
+  .option(
+    "--public-url <url>",
+    "The hub's public address, linked from each notification (or PARITY_HUB_PUBLIC_URL)",
+  )
   .action(async (opts) => {
     process.exit(
       await hubCommand({
@@ -2762,14 +2921,23 @@ program
   .addCommand(
     new Command("waive")
       .description(
-        "Owner decision: an uncovered plan page stops blocking go-live (readiness `coverage`), with a written reason. Recorded as a `decision` event plus a `state.decisions` entry (`surface: \"coverage\"`). The page is listed as waived, never as covered. An agent passes --delegated (or runs with PARITY_AGENT set) and is refused unless the run contract has `autonomy.decisions: \"delegated\"`.",
+        'Owner decision: an uncovered plan page stops blocking go-live (readiness `coverage`), with a written reason. Recorded as a `decision` event plus a `state.decisions` entry (`surface: "coverage"`). The page is listed as waived, never as covered. An agent passes --delegated (or runs with PARITY_AGENT set) and is refused unless the run contract has `autonomy.decisions: "delegated"`.',
       )
       .argument("<path>", "The plan page's path, as listed by `parity coverage`")
-      .requiredOption("--reason <why>", "Why this page does not need a both-sides comparison before go-live")
-      .option("--delegated", "Waived by an agent under the run contract (recorded `delegated: true`)", false)
+      .requiredOption(
+        "--reason <why>",
+        "Why this page does not need a both-sides comparison before go-live",
+      )
+      .option(
+        "--delegated",
+        "Waived by an agent under the run contract (recorded `delegated: true`)",
+        false,
+      )
       .option("--dir <path>", "The migration's .parity directory", ".parity")
       .action((path, opts) => {
-        process.exit(waiveCommand({ dir: opts.dir, path, reason: opts.reason, delegated: opts.delegated }));
+        process.exit(
+          waiveCommand({ dir: opts.dir, path, reason: opts.reason, delegated: opts.delegated }),
+        );
       }),
   );
 
@@ -2780,12 +2948,25 @@ program
   )
   .option("--dir <path>", "The migration's .parity directory", ".parity")
   .option("--output <path>", "Parity output dir holding runs/ (default: <dir>/parity-output)")
-  .option("--min-identical <pct>", "Share of in-use components that must be measured identical", "90")
-  .option("--milestone <id>", "Judge only a milestone's pages and flows (see `parity milestones`); site-wide items stay and are marked")
+  .option(
+    "--min-identical <pct>",
+    "Share of in-use components that must be measured identical",
+    "90",
+  )
+  .option(
+    "--milestone <id>",
+    "Judge only a milestone's pages and flows (see `parity milestones`); site-wide items stay and are marked",
+  )
   .option("--json", "Emit one-line JSON", false)
   .action((opts) => {
     process.exit(
-      readinessCommand({ dir: opts.dir, output: opts.output, minIdentical: Number(opts.minIdentical), json: opts.json, milestone: opts.milestone }),
+      readinessCommand({
+        dir: opts.dir,
+        output: opts.output,
+        minIdentical: Number(opts.minIdentical),
+        json: opts.json,
+        milestone: opts.milestone,
+      }),
     );
   });
 
@@ -2856,7 +3037,7 @@ program
   )
   .option(
     "--reap",
-    "Instead of measuring: SIGTERM every server listening from a worktree under <dir>/.parity/worktrees that no longer exists (left up by an agent, its worktree removed after the merge). The one non-read-only mode; the agent-stop hook runs it",
+    "Instead of measuring: SIGTERM every server listening from a worktree under <dir>/.parity/worktrees that (a) no longer exists (left up by an agent, its worktree removed after the merge) or (b) still exists but whose branch's PR has merged with none open (one `gh pr list`; an unreadable list, a detached or default-branch worktree and a closed-unmerged PR are never reaped). The one non-read-only mode; the agent-stop hook runs it",
     false,
   )
   .option("--max <n>", "Ceiling on parallel agents (default 5)")
@@ -2916,20 +3097,54 @@ program
   )
   .option("--cand <url>", "Candidate base URL")
   .option("--prod <url>", "Production base URL (live)")
-  .option("--golden <dir>", "A --record recording: prod's side comes from it when every asked mode can be answered from it (not --sections / --select / --text-anchor / --click)")
+  .option(
+    "--golden <dir>",
+    "A --record recording: prod's side comes from it when every asked mode can be answered from it (not --sections / --select / --text-anchor / --click)",
+  )
   .option("--page <path>", "Path (+ query) to read", "/")
   .option("--viewports <list>", "mobile,tablet,desktop", "mobile,desktop")
-  .option("--scroll <mode>", "none | depth:<viewports> | full (default: the gate's fixed depth; full with --golden, which was recorded scrolled to the end)")
-  .option("--sections", "Top-level sections per side: name, top, height, placeholder; pairing, per-section delta, page height", false)
-  .option("--links", "Normalised href inventory and the multiset diff (missing / extra on cand)", false)
+  .option(
+    "--scroll <mode>",
+    "none | depth:<viewports> | full (default: the gate's fixed depth; full with --golden, which was recorded scrolled to the end)",
+  )
+  .option(
+    "--sections",
+    "Top-level sections per side: name, top, height, placeholder; pairing, per-section delta, page height",
+    false,
+  )
+  .option(
+    "--links",
+    "Normalised href inventory and the multiset diff (missing / extra on cand)",
+    false,
+  )
   .option("--images", "Distinct image sources and the diff", false)
   .option("--text", "Leaf text blocks (HTML text, not layout-visible) and the diff", false)
-  .option("--within <selector>", "Scope --links / --images / --text to elements matching this CSS selector")
-  .option("--console", "Console errors and warnings per side, classified; which are new on cand", false)
-  .option("--requests", "Network responses matching --match: counts by status, first ones, the diff", false)
-  .option("--match <regex>", "Pattern for --console (message text) and --requests (URL); substring when not a valid regex")
-  .option("--select <css>", "An element's box, computed style, text and links per side, and the diff")
-  .option("--text-anchor <text>", "Same as --select, finding the deepest element that contains this visible text")
+  .option(
+    "--within <selector>",
+    "Scope --links / --images / --text to elements matching this CSS selector",
+  )
+  .option(
+    "--console",
+    "Console errors and warnings per side, classified; which are new on cand",
+    false,
+  )
+  .option(
+    "--requests",
+    "Network responses matching --match: counts by status, first ones, the diff",
+    false,
+  )
+  .option(
+    "--match <regex>",
+    "Pattern for --console (message text) and --requests (URL); substring when not a valid regex",
+  )
+  .option(
+    "--select <css>",
+    "An element's box, computed style, text and links per side, and the diff",
+  )
+  .option(
+    "--text-anchor <text>",
+    "Same as --select, finding the deepest element that contains this visible text",
+  )
   .option("--ancestors <n>", "With --select / --text-anchor: also the boxes of n ancestors")
   .option(
     "--screenshot <path>",
@@ -3014,7 +3229,11 @@ program
   .option("--page <paths>", "Path(s) (+ query) to read, comma separated")
   .option("--viewports <list>", "mobile,tablet,desktop", "mobile,desktop")
   .option("--scroll <mode>", "none | depth:<viewports> | full (default: the gate's depth)")
-  .option("--ordered", "Also compare card order (product keys): catalogs that differ will differ here", false)
+  .option(
+    "--ordered",
+    "Also compare card order (product keys): catalogs that differ will differ here",
+    false,
+  )
   .option("--json", "JSON instead of compact text", false)
   .action(async (opts) => {
     process.exit(await inventoryCommand(opts));
@@ -3442,9 +3661,11 @@ function buildCaptureCommand(name: string, deprecated: boolean): Command {
     .description(
       `${deprecated ? "[deprecated: use `parity capture`] " : ""}Single-site, phased migration capture (theme → sitemap → components). No prod×cand comparison — produces a target-agnostic, token-lean bundle + prompt for a migration agent: site theme (colors/typography/spacing as Tailwind tokens), classified pages, and per-component detail (suggested Tailwind classes, interaction hints, e2e selectors). Works whether or not the source code exists. Pass --target faststore to append a target playbook. Resumable: re-runs skip a completed phase unless --refresh.`,
     )
-    // `migrate` also hosts the `new` subcommand, and Commander checks a parent's required
-    // options before dispatching to it: so there the requirement moves into the action.
-    [deprecated ? "option" : "requiredOption"]("--url <url>", "Site to capture from")
+    [
+      // `migrate` also hosts the `new` subcommand, and Commander checks a parent's required
+      // options before dispatching to it: so there the requirement moves into the action.
+      deprecated ? "option" : "requiredOption"
+    ]("--url <url>", "Site to capture from")
     .option(
       "--pages <list>",
       'Comma-separated pages: literal paths/URLs, and/or "category-auto"/"pdp-auto". Default: "/,category-auto,pdp-auto" (home + a PLP + a PDP).',
@@ -3544,7 +3765,10 @@ program.addCommand(
       .option("--root <dir>", "Where migrations live", "~/migrations")
       .option("--name <slug>", "Folder/session slug (default: the brand, else the prod host)")
       .option("--plugin-dir <dir>", "The parity plugin checkout (default: found from this install)")
-      .option("--confirm-as <who>", "Stamp autonomy.confirmedBy with this name and now: you are confirming the contract")
+      .option(
+        "--confirm-as <who>",
+        "Stamp autonomy.confirmedBy with this name and now: you are confirming the contract",
+      )
       .option("--dry-run", "Print the plan and change nothing", false)
       .action(async (opts) => {
         process.exit(await migrateNewCommand(opts));
