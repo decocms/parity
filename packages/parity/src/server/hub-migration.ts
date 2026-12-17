@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { NODE_ID, clampScale, designOf, renderCached } from "../design/open.ts";
 import { componentCard, warmCardPr, warmQueuePrs } from "../hub/card.ts";
 import { defaultOutput, eventsBackfill, hubOverview, readEvents, readJsonl, requestBudget, roundText } from "../hub/data.ts";
+import { findHeatmap } from "../hub/heatmap.ts";
 import { sessionsView } from "../hub/sessions.ts";
 import { sessionChat } from "../hub/chat.ts";
 import { summarizeUsage } from "../llm/usage.ts";
@@ -182,6 +183,22 @@ export function localMigration(opts: LocalSource, version: string): Migration {
         if (!buf) return sendJson(res, 404, { error: "no captured screenshot" });
         return void res.writeHead(200, { "content-type": "image/png", "cache-control": "no-store" }).end(buf);
       }
+    }
+
+    // The newest visual-diff PNG for one page and viewport. The file is resolved by `findHeatmap`
+    // inside the run's own screenshots dir; nothing from the query becomes a path.
+    if (path === "/api/heatmap" && (req.method === "GET" || req.method === "HEAD")) {
+      const h = findHeatmap(opts.dir, output, url.searchParams.get("page"), url.searchParams.get("viewport"));
+      if (!h.ok) return sendJson(res, h.status, { error: h.error });
+      return void res
+        .writeHead(200, {
+          "content-type": "image/png",
+          "cache-control": "no-store",
+          "x-content-type-options": "nosniff",
+          "x-parity-run": h.runId,
+          "x-parity-pct-diff": String(h.pctDiff),
+        })
+        .end(req.method === "HEAD" ? undefined : readFileSync(h.file));
     }
 
     // A saved shot, by the name `/api/shot` returned. Nothing else under hub-shots is reachable.

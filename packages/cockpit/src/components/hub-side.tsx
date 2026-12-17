@@ -131,7 +131,7 @@ export function SideBySide({ prodUrl, candUrl, previews, candId, onCand, onResca
         <div className="flex min-h-[55%] min-w-0 flex-1 flex-col md:min-h-0">
           {/* Keyed by URL on purpose: a new page must drop the open note card and the annotate mode of
               the old one. What the person chose (viewport, width, mode) is in the URL, so it survives. */}
-          <ComparePanes key={`${prodAt}|${candAt}|${nonce}`} prodUrl={prodAt} candUrl={candAt} focusSelector={focus ?? null} onNote={onNote} resolve={resolve} />
+          <ComparePanes key={`${prodAt}|${candAt}|${nonce}`} prodUrl={prodAt} candUrl={candAt} page={page} focusSelector={focus ?? null} onNote={onNote} resolve={resolve} />
         </div>
         {/* The design is a third pane beside prod and candidate, or stands in for prod when there is none. */}
         {hasDesign && design && (

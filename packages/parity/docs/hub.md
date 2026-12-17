@@ -151,6 +151,13 @@ agora* and the run's state (the orchestrator itself may still be `rodando` below
   of both sides taken by `POST /api/shot` (headless browser, only the prod and cand hosts, saved
   as `.parity/hub-shots/s-<id>.png` and referenced in the inbox line). A failed shot still files
   the task.
+  **Heatmap** (toolbar, beside *Annotate*): lays the last measured visual diff over the candidate pane,
+  with an opacity slider. It reads `GET /api/heatmap?page=<path>&viewport=mobile|tablet|desktop`, which
+  serves the newest run (under `<output>/runs` or `<dir>/runs`) whose `visualDiff.results` has a
+  `heatmapPath` for that page and viewport, as a PNG (`x-parity-run`, `x-parity-pct-diff` headers). The file
+  is always read from that run's own `screenshots/` dir by its basename (`heatmap-*-diff.png`), never from
+  the stored path; a bad `page`/`viewport` is 400, nothing measured is 404. It is a past measurement: it
+  does not follow edits made since, and it only lines up at the device's own width (not with a custom `w`).
 - **Design.** A migration with `.parity/design/source.fig` gets a **Design** pane in Side by side: a frame
   picker over the file's top-level frames and the frame drawn from the file itself. It is a third pane beside
   prod and the candidate; with no production URL it stands in for prod ("The hub has no production URL or
