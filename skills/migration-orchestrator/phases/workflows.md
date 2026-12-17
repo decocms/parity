@@ -22,7 +22,8 @@ The target repo should be **born with CI/CD**. Where it comes from depends on th
   `lockfile-check`, `main-push-guard` (rendered from
   `decocms/blocks` `packages/blocks-cli/scripts/migrate/templates/*-yml.ts`). Here the
   `workflows` phase only **verifies** `.github/workflows/` has them and doesn't
-  re-create.
+  re-create. They run on every PR as scaffolded; keep Actions off and make the heavy
+  ones opt-in before go-live (`phases/porting.md`, "Post-`deco-migrate` checklist").
 - **template scaffold (vtex-io / wake / live-only → TanStack)**:
   ⚠️ **NEVER create a deploy workflow for `tanstack-deco`.** Deploys are handled by
   the **deco control plane**: its GitHub webhook builds every push to `main`, and its
