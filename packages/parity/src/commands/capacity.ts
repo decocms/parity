@@ -241,7 +241,7 @@ export function parseMeminfo(
 export interface Probe {
   platform: NodeJS.Platform;
   readFile(path: string): string | null;
-  run(cmd: string, args: string[]): string | null;
+  run(cmd: string, args: string[], cwd?: string): string | null;
   freeDiskBytes(dir: string): number | null;
   cores(): number;
   loadavg(): number[];
@@ -257,9 +257,10 @@ const realProbe: Probe = {
       return null;
     }
   },
-  run: (cmd, args) => {
+  run: (cmd, args, cwd) => {
     try {
       return execFileSync(cmd, args, {
+        cwd,
         encoding: "utf8",
         timeout: 5000,
         stdio: ["ignore", "pipe", "ignore"],
