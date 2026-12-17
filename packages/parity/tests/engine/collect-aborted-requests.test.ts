@@ -171,3 +171,34 @@ describe("attachCollectors — requestfailed filtering (issue #40)", () => {
     expect(state.console[0]?.text).toMatch(/^\[request-failed\]/);
   });
 });
+
+describe("attachCollectors — detach (sweep /%00 probe leaked into the home capture)", () => {
+  const failed = (url: string) => makeFailedRequest(url, "net::ERR_CONNECTION_REFUSED");
+
+  it("after detach(), a later navigation on the same page adds nothing to the capture", () => {
+    const page = makeMockPage();
+    const state = attachCollectors(page as any);
+    page.emit("requestfailed", failed("https://x.test/home-asset.js"));
+    page.emit("console", { type: () => "error", text: () => "home error", location: () => ({}) });
+    expect(state.console).toHaveLength(2); // floor: the listeners were live before detach
+    state.detach();
+    // the adversarial probe's `/%00` answers 400 and logs "Failed to load resource"
+    page.emit("requestfailed", failed("https://x.test/%00"));
+    page.emit("console", { type: () => "error", text: () => "Failed to load resource: 400", location: () => ({}) });
+    page.emit("pageerror", new Error("late"));
+    expect(state.console).toHaveLength(2);
+    // every listener is gone, `response` included: the bytes a later navigation transfers must not
+    // be summed into this capture's page weight either.
+    for (const ev of ["console", "pageerror", "requestfailed", "response"])
+      expect(page.listenerCount(ev), ev).toBe(0);
+  });
+
+  it("FALSE NEGATIVE guard: without detach the page keeps recording (the capture window is real)", () => {
+    const page = makeMockPage();
+    const state = attachCollectors(page as any);
+    page.emit("requestfailed", failed("https://x.test/a.js"));
+    page.emit("requestfailed", failed("https://x.test/b.js"));
+    expect(state.console).toHaveLength(2);
+  });
+});
+
