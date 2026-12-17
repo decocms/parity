@@ -389,7 +389,9 @@ before the human cutover is done". The orchestrator never does the cutover itsel
    with the exact command or place, never doing it yourself: the DNS / domain switch;
    **enable Actions** (`gh api -X PUT repos/<owner>/<repo>/actions/permissions -F enabled=true`,
    Actions have been off since `repo-setup`; if `autonomy.authorized` holds
-   `enable-actions:<repo>` do it, cite the contract and set `target.actions: "enabled"`);
+   `enable-actions:<repo>` do it, cite the contract and set `target.actions: "enabled"`;
+   before enabling, the scaffolded `perf`, `playwright` and `react-doctor` workflows must be
+   opt-in (label) or `main`-only, see `phases/porting.md`, "Post-`deco-migrate` checklist");
    production analytics ids; deploy/publish to the production CMS; and anything in
    `autonomy.hardStops`. List them all in the final report.
 5. **Phase.** `done` only when readiness passes AND the owner confirmed the cutover.
