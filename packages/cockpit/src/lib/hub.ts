@@ -679,3 +679,34 @@ export interface QueueDetail {
 }
 export const loadCard = (name: string) => get<CardDetail>(`/api/card?name=${encodeURIComponent(name)}`);
 export const componentShotUrl = (name: string) => (canShots() ? `${base()}/api/plan/component/shot?name=${encodeURIComponent(name)}` : "");
+
+export interface RoutesView {
+  state: "none" | "valid" | "invalid";
+  scope?: { allow: string[]; deny: string[]; updatedBy?: string; updatedAt?: string };
+  reason?: string;
+  canEdit: boolean;
+  preview?: RoutesPreview;
+}
+export interface RoutesPreview {
+  plan: { in: string[]; out: string[] };
+  seen: { in: string[]; out: string[] };
+}
+export const loadRoutes = () => get<RoutesView>("/api/routes");
+
+async function routesCall(path: string, body: unknown, admin?: string): Promise<{ preview?: RoutesPreview } | { error: string }> {
+  try {
+    const r = await fetch(`${base()}${path}`, {
+      method: admin ? "PUT" : "POST",
+      headers: { "content-type": "application/json", ...(admin ? { "x-parity-admin": admin } : {}) },
+      body: JSON.stringify(body),
+    });
+    const j = await r.json().catch(() => ({}));
+    return r.ok ? j : { error: j?.error ?? `HTTP ${r.status}` };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+/** What a DRAFT list would keep and drop (hub token only, writes nothing). */
+export const previewRoutes = (allow: string[], deny: string[]) => routesCall("/api/routes/preview", { allow, deny });
+/** Owner-only save: the admin token rides in a header a cross-site page cannot send. */
+export const saveRoutes = (admin: string, allow: string[], deny: string[]) => routesCall("/api/routes", { allow, deny }, admin);

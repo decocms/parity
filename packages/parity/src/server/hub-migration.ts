@@ -11,7 +11,9 @@ import { summarizeUsage } from "../llm/usage.ts";
 import { timeReport } from "../commands/time.ts";
 import { capacityView, milestonesReport } from "../hub/milestones.ts";
 import { readiness } from "../hub/readiness.ts";
+import { routesPreviewFor } from "../commands/routes.ts";
 import { loadCoverage } from "../migrate/coverage.ts";
+import { resolveRoutesScope, writeRoutesScope } from "../scope/routes.ts";
 import { readTasks } from "../task/inbox.ts";
 import { wakeSession } from "../task/wake.ts";
 import { SHOT_VIEWPORTS, type ShotViewport, shootPair } from "../hub/shot.ts";
@@ -170,6 +172,45 @@ export function localMigration(opts: LocalSource, version: string): Migration {
       const r = requestBudget(opts.dir, body.fixRounds, body.reason, "hub");
       if (!r.ok) return sendJson(res, 400, { error: r.error });
       return sendJson(res, 200, { ok: true, id: r.id, fixRounds: r.fixRounds, wake: wakeSession(opts.dir) });
+    }
+    // The route allow-list (`.parity/routes.json`). Reading it, and previewing a DRAFT of it, take the
+    // hub token like every read; saving it moves what every agent may visit, so it takes the admin
+    // token (the one that launches), same as the budget. One writer (`writeRoutesScope`) logs
+    // `routes-changed {by: "hub", from, to}`.
+    if (path === "/api/routes" && req.method === "GET") {
+      const r = resolveRoutesScope(opts.dir);
+      return sendJson(res, 200, {
+        state: r.state,
+        ...(r.state === "valid" ? { scope: r.scope, preview: routesPreviewFor(opts.dir, r.scope) } : {}),
+        ...(r.state === "invalid" ? { reason: r.reason } : {}),
+        canEdit: Boolean(admin),
+      });
+    }
+    if ((path === "/api/routes" && (req.method === "PUT" || req.method === "POST")) || (path === "/api/routes/preview" && req.method === "POST")) {
+      const preview = path === "/api/routes/preview";
+      if (!preview && !admin) return sendJson(res, 403, { error: "the admin token is required to edit the route list (x-parity-admin)" });
+      if (!/^application\/json/i.test(req.headers["content-type"] ?? "")) {
+        return sendJson(res, 415, { error: "content-type must be application/json" });
+      }
+      let body: { allow?: unknown; deny?: unknown };
+      try {
+        body = JSON.parse((await readBody(req)) || "{}");
+      } catch {
+        return sendJson(res, 400, { error: "invalid JSON" });
+      }
+      const strs = (v: unknown) => (Array.isArray(v) && v.every((x) => typeof x === "string") ? (v as string[]) : null);
+      const allow = strs(body.allow);
+      const deny = body.deny === undefined ? [] : strs(body.deny);
+      if (!allow || !deny || allow.length === 0) return sendJson(res, 400, { error: "allow must be a non-empty list of patterns" });
+      const bad = [...allow, ...deny].filter((x) => !/^\/[^\s?#]*$/.test(x));
+      if (bad.length) return sendJson(res, 400, { error: `patterns must start with "/" and carry no query: ${bad.join(", ")}` });
+      if (preview) return sendJson(res, 200, { preview: routesPreviewFor(opts.dir, { allow, deny }) });
+      try {
+        const scope = writeRoutesScope(opts.dir, { allow, deny }, "hub");
+        return sendJson(res, 200, { ok: true, scope, preview: routesPreviewFor(opts.dir, scope) });
+      } catch (e) {
+        return sendJson(res, 400, { error: (e as Error).message });
+      }
     }
     if (req.method === "GET" && path.startsWith("/api/design/")) return design(res, path, url.searchParams);
     if (req.method === "GET" || req.method === "HEAD") {
