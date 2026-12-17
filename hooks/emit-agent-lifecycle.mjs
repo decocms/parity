@@ -198,6 +198,20 @@ function staleProcesses(cwd) {
   }
 }
 
+// The listener check above only sees the stopped agent's own worktree, and the hook's cwd is the
+// session's, so in a real run it found nothing in ten rounds while eleven servers of removed
+// worktrees held memory. This one needs no owner: a server whose worktree is gone is dead by
+// definition, so every agent stop stops them (`parity capacity --reap`) and logs each one.
+function reapOrphans(parityDir) {
+  try {
+    const r = spawnSync("parity", ["capacity", "--reap", "--json", "--dir", dirname(parityDir)], { encoding: "utf8", timeout: 8000 });
+    for (const l of JSON.parse(r.stdout).reaped ?? [])
+      emit(parityDir, "stale-process", { pid: l.pid, port: l.port, cwd: l.cwd, command: str(l.command), reaped: true });
+  } catch {
+    /* no parity on PATH or no lsof: the --strays check still lists them */
+  }
+}
+
 try {
   const ti = input.tool_input ?? {};
   const agent = str(ti.subagent_type) ?? str(input.agent_type) ?? "general-purpose";
@@ -235,6 +249,7 @@ try {
         // The docs: the final API request only, not a run total. Named so.
         lastRequestTokens: num(tr.totalTokens),
       });
+      reapOrphans(parityDir);
     }
   } else if (event === "PermissionDenied") {
     // Auto mode's classifier (or a deny rule) refused the dispatch after PreToolUse logged its start.
@@ -259,6 +274,7 @@ try {
     if (typeof input.cwd === "string")
       for (const l of staleProcesses(input.cwd))
         emit(parityDir, "stale-process", { agent: input.agent_type, agentId: str(input.agent_id), pid: l.pid, port: l.port, cwd: l.cwd, command: str(l.command) });
+    reapOrphans(parityDir);
   }
 } catch {
   /* a timing log must never break the migration it measures */
