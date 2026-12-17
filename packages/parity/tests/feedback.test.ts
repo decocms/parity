@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -6,6 +6,7 @@ import {
   cleanForFiling,
   draftIssues,
   fileFeedback,
+  fingerprint,
   readFeedback,
   recordFeedback,
   secretShape,
@@ -113,5 +114,48 @@ describe("feedback", () => {
     expect(t.created).toHaveLength(2);
     expect(res.deferred.map((d) => d.trigger)).toContain("transform-defect");
     expect(res.deferred).toHaveLength(3);
+  });
+
+  it("ids are unique across records, and lines that share an id are each filed on their own", () => {
+    const ids = new Set(
+      Array.from({ length: 20 }, () => (rec(tmp.path) as { value: { id: string } }).value.id),
+    );
+    expect(ids.size).toBe(20);
+
+    // Two agents that raced under the old `fb-<count>` scheme: same id, different cause and time.
+    const dir = makeTmpDir("parity-fb-race-");
+    const line = (ts: string, reason: string) =>
+      `${JSON.stringify({ id: "fb-1", ts, trigger: "slow-command", agent: "a", reason, evidence: "e: 1s", fingerprint: fingerprint("slow-command", reason) })}\n`;
+    appendFileSync(
+      join(dir.path, "feedback.jsonl"),
+      line("2026-01-01T00:00:00Z", "gate is slow") + line("2026-01-01T00:00:01Z", "capture hangs"),
+    );
+    const { t, tracker } = fakeTracker();
+    expect(draftIssues(dir.path)).toHaveLength(2);
+    fileFeedback(dir.path, tracker, 1); // files one; the other is only deferred
+    expect(t.created).toHaveLength(1);
+    expect(draftIssues(dir.path)).toHaveLength(1);
+    fileFeedback(dir.path, tracker, 1);
+    expect(t.created).toHaveLength(2);
+    expect(draftIssues(dir.path)).toEqual([]);
+    dir.cleanup();
+  });
+
+  it("refuses --repo from an agent unless the owner approved", async () => {
+    const { feedbackFileCommand } = await import("../src/commands/feedback.ts");
+    rec(tmp.path);
+    const { t, tracker } = fakeTracker();
+    process.env.PARITY_AGENT = "fixer";
+    try {
+      expect(feedbackFileCommand({ dir: tmp.path, repo: "o/r" }, tracker)).toBe(1);
+      expect(t.created).toEqual([]);
+      expect(
+        feedbackFileCommand({ dir: tmp.path, repo: "o/r", ownerApproved: true }, tracker),
+      ).toBe(0);
+      expect(t.created).toHaveLength(1);
+    } finally {
+      process.env.PARITY_AGENT = undefined as unknown as string;
+      delete process.env.PARITY_AGENT;
+    }
   });
 });

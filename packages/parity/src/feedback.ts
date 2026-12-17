@@ -10,7 +10,7 @@
  * opinion, and a tracker flooded with opinions stops being read. Same writer discipline as
  * `questions.ts`: append-only JSONL, every line through zod.
  */
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
@@ -53,6 +53,9 @@ const Line = z.object({
 export type Feedback = z.infer<typeof Line>;
 
 const file = (dir: string) => join(dir, "feedback.jsonl");
+
+/** What `feedback-filed.json` remembers. The id alone is not enough: hand-written or older lines may share one. */
+export const filedKey = (f: Feedback) => `${f.id}@${f.ts}`;
 
 export function readFeedback(dir: string): Feedback[] {
   const text = existsSync(file(dir)) ? readFileSync(file(dir), "utf8") : "";
@@ -102,9 +105,9 @@ export function recordFeedback(
   dir: string,
   input: { trigger: string; agent?: string; reason: string; evidence: string },
 ): { ok: true; value: Feedback } | { ok: false; error: string } {
-  const n = readFeedback(dir).length + 1;
   const parsed = Line.safeParse({
-    id: `fb-${n}`,
+    // Unique, not a line count: agents record concurrently, and two reading the same count would share an id.
+    id: `fb-${Date.now().toString(36)}-${randomBytes(2).toString("hex")}`,
     ts: new Date().toISOString(),
     trigger: input.trigger,
     agent: input.agent ?? process.env.PARITY_AGENT ?? "agent",
@@ -146,7 +149,7 @@ export interface Draft {
 export function draftIssues(dir: string): Draft[] {
   const filed = new Set(Object.values(readFiled(dir)).flatMap((f) => f.ids));
   const groups = new Map<string, Feedback[]>();
-  for (const f of readFeedback(dir).filter((x) => !filed.has(x.id)))
+  for (const f of readFeedback(dir).filter((x) => !filed.has(filedKey(x))))
     groups.set(f.fingerprint, [...(groups.get(f.fingerprint) ?? []), f]);
   return [...groups.entries()].map(([fp, items]) => {
     const first = items[0] as Feedback;
@@ -168,7 +171,7 @@ export function draftIssues(dir: string): Draft[] {
       ].join("\n"),
       count: items.length,
       route: TRIGGERS[first.trigger],
-      ids: items.map((i) => i.id),
+      ids: items.map(filedKey),
       blocked: secretShape(raw) ? `secret-shaped text (${secretShape(raw)})` : undefined,
     };
   });
