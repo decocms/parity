@@ -45,7 +45,7 @@ parity intake gaps .parity/intake.json
 | `pr-mode` | `scope.prMode` | `budget.stackPrs` |
 | `fix-mode` | `scope.fixMode` | `qa.fixMode` |
 | `pr-size` | `budget.maxPrFiles`, `budget.maxPrLines` | `budget.maxPrFiles`, `budget.maxPrLines` |
-| `budgets` | `budget.fixRounds`, `budget.maxParallel`, `budget.tokens` (optional) | `budget.fixRounds`, `budget.maxParallel`, `budget.tokens` |
+| `budgets` | `budget.fixRounds`, `budget.maxParallel`, `budget.turbo` (optional, default false), `budget.tokens` (optional) | `budget.fixRounds`, `budget.maxParallel`, `budget.turbo`, `budget.tokens` |
 | `board` | `board.destination`, `board.org` | `board.destination`, `board.org` |
 | `decision-policy` | `autonomy.mode`, `autonomy.decisions`, `autonomy.onDoubt` | `autonomy.*` |
 | `authorized` | `autonomy.authorized`, `autonomy.hardStops` | `autonomy.authorized`, `autonomy.hardStops` |

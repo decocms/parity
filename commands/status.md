@@ -24,6 +24,9 @@ Also show **the capacity line**: `parity capacity --json --dir <target.dir> --ma
 `advice` (exit 2: say which `unknown` input could not be read; exit 1 is "no headroom",
 not an error).
 
+Also show **the turbo line**: `parity turbo status --json --dir <target.dir>/.parity` through
+`runner` (`on` / `off`; off is the default and not a problem).
+
 Also show **the autonomy block**, from `.parity/migration.json` and the files beside it:
 `autonomy.mode`, `confirmedAt`, `decisions`/`onDoubt`; the **open parked questions**
 (`.parity/questions.jsonl`, last line per id; each with id, question, `applied` default

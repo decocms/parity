@@ -218,6 +218,23 @@ suite and a build; on a 10-core / 16 GB laptop with swap 90% used, three concurr
 agents pushed the 1-minute load to 11.8 and everything got slower, not faster. The first
 agent of a round needs no check.
 
+**Turbo mode (`budget.turbo`, opt-in, default off).** Off, nothing above changes. Read it
+through `runner` at the start of every dispatch cycle, never from the state you hold in context
+(the owner flips it from the CLI, the cockpit or setup while you run, and your whole-file state
+write would undo a stale copy): `parity turbo status --json --dir <target.dir>`. When it says
+`"turbo":true`, `budget.maxParallel` is a **target**, not a ceiling:
+- every time an agent finishes (and you have handled its result), run the same
+  `parity capacity ... --running <n>` check and, when `admit` is true, dispatch the next ready
+  card, hunter, QA or perf agent **immediately** instead of waiting for the round to close;
+  repeat until `admit` is false or `maxParallel` agents run;
+- with no card ready, fill the slot with parallel work that is already in scope: a `hunter`
+  (inside `autonomy.huntMinutes`), a perf pass, QA of a branch awaiting it, the component
+  plan for the next page; never invent cards to keep slots busy and never go over the round's
+  card cap;
+- turbo changes WHEN you dispatch, never WHETHER you may: `parity capacity` (exit 1/2 as above)
+  still wins, `maxParallel` is still the cap, and the `drainForRestart` check, hard stops,
+  the baseline, every gate and the security gate are unchanged. Record `turbo: on` in the round file.
+
 **Gate baseline, once per round.** Before the FIRST `fixer` of a round (and before a
 `porter` batch in the port phase), through `runner`:
 `parity gate --cand <cand_url> --dir <target.dir>/.parity --pages <the card/component pages> --update-baseline`

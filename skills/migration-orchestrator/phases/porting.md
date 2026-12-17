@@ -52,7 +52,9 @@ them:
      and start it only when `admit` is true; when false, wait for a running porter to
      finish and re-check; exit 2 means run one at a time and say which input
      (`unknown`) could not be read. Each porter runs a dev server and a headless
-     Chromium, and the load average already counts the ones running.
+     Chromium, and the load average already counts the ones running. With turbo on
+     (`parity turbo status --json`, see `phases/triage-fix.md`) refill a slot as soon as a porter
+     finishes and `admit` is true; collisions and the capacity check still decide.
    - In practice a batch of 6-8 independent sections is safe, and two components
      that both edit the whitelist are not — the old cap of 4 got both of those
      wrong in opposite directions.

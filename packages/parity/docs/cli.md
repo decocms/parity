@@ -1353,6 +1353,10 @@ parity capacity --json --dir <target.dir>            # before each dispatch
 parity capacity --json --max 3 --running 2           # the state's budget.maxParallel as the ceiling
 ```
 
+Opt-in **turbo mode** (`budget.turbo`, default off) makes `--max` a target the orchestrator
+refills as agents finish, instead of a ceiling; every start is still admitted by this command.
+Flip it with `parity turbo on|off|status` (below), the cockpit toggle or the setup wizard.
+
 `slots = max(0, min(max, memSlots, cpuSlots, swapCap, diskSlots))`:
 
 | Term | Formula | Default |
@@ -1417,6 +1421,30 @@ In `--json` a bad flag prints `{ "error": { "code": "bad_flag", "message" } }`.
 swap, memory, cpu, disk wins, except that `unknown` beats a known term. `terms` are the raw
 values, so `cpuSlots` can be negative (load above the core count) while `slots` stays at 0.
 `running` appears only when `--running` was passed.
+
+## `parity turbo` — parallelism as a target, not a ceiling
+
+```bash
+parity turbo status --dir <target>/.parity [--json]   # on | off, and where that came from
+parity turbo on  --dir <target>/.parity               # budget.turbo = true
+parity turbo off --dir <target>/.parity
+```
+
+`budget.turbo` in `migration.json` (default `false`, absent = off; also settable in the intake
+as `budget.turbo` and from the setup wizard's budget step). Off, `budget.maxParallel` is only a
+ceiling and the orchestrator opens extra agents for cards it already has. On, it is a target:
+whenever an agent finishes and `parity capacity` admits, the next card, hunter, QA or perf agent
+is dispatched at once instead of waiting for the round to close, and spare slots go to parallel
+hunt/perf/QA/component-plan work. Trade-off: faster, with more load on the machine.
+
+Turbo never overrides `parity capacity` (load, memory, swap, disk), `maxParallel`, the hard
+stops, the gates, the baseline, the security gate or `drainForRestart`.
+
+`on`/`off` rewrite `migration.json` atomically (every other key is kept) and record a `turbo`
+event. The orchestrator rewrites the whole state file once per cycle, so the latest `turbo` event
+wins over the file; `status` reports `source` as `event`, `state` or `default`. The hub exposes the
+same through the `TURBO` / `TURBO_SET` tools and a toggle in the cockpit's run verdict. Exits 0, or
+1 for an unknown action or a missing `migration.json`.
 
 ## `parity drift` — what did the source ship since the cut?
 
