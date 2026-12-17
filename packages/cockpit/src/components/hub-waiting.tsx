@@ -7,6 +7,16 @@ import { Empty, Section } from "./hub-parts.tsx";
 /** One open question with its own Responder button: the options open in place, nothing navigates away. */
 export function QuestionCard({ q, onAnswered }: { q: Question; onAnswered: () => void }) {
   const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  // The options are the run's guesses; a real answer is often none of them ("port these 3, skip
+  // the rest"), so free text goes through the same ANSWER_QUESTION line `/parity:decide` writes.
+  const answer = async (a: string) => {
+    const r = await tool<object>("ANSWER_QUESTION", { id: q.id, answer: a });
+    if (r && typeof r === "object" && "error" in r) return setErr(String(r.error));
+    setText("");
+    onAnswered();
+  };
   return (
     <li className="py-2.5">
       <div className="flex items-center gap-3">
@@ -21,9 +31,27 @@ export function QuestionCard({ q, onAnswered }: { q: Question; onAnswered: () =>
           {q.applied && <p className="text-xs text-muted-foreground">{S.waiting.ranWith} {q.applied}</p>}
           <div className="flex flex-wrap gap-1.5">
             {(q.options ?? []).map((o) => (
-              <Button key={o} variant="outline" size="sm" data-tap className="h-auto min-h-8 whitespace-normal py-1.5 text-left" onClick={async () => { await tool("ANSWER_QUESTION", { id: q.id, answer: o }); onAnswered(); }}>{o}</Button>
+              <Button key={o} variant="outline" size="sm" data-tap className="h-auto min-h-8 whitespace-normal py-1.5 text-left" onClick={() => void answer(o)}>{o}</Button>
             ))}
           </div>
+          <div className="flex items-end gap-2">
+            <textarea
+              value={text}
+              onChange={(x) => setText(x.target.value)}
+              onKeyDown={(x) => {
+                if (x.key === "Enter" && !x.shiftKey && text.trim()) {
+                  x.preventDefault();
+                  void answer(text.trim());
+                }
+              }}
+              rows={2}
+              aria-label={S.waiting.ownAnswer}
+              placeholder={S.waiting.ownAnswer}
+              className="min-w-0 flex-1 resize-none rounded-md border border-border bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-muted-foreground focus:border-foreground/30"
+            />
+            <Button size="sm" data-tap disabled={!text.trim()} onClick={() => void answer(text.trim())}>{S.waiting.send}</Button>
+          </div>
+          {err && <p className="text-xs text-tone-bad">{err}</p>}
         </div>
       )}
     </li>

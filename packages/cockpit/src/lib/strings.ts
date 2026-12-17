@@ -221,6 +221,8 @@ export const S = {
     close: "Fechar",
     question: (id: string) => `Pergunta ${id}`,
     ranWith: "O run seguiu com:",
+    ownAnswer: "Ou escreva a sua resposta…",
+    send: "Enviar",
   },
   cardStatus: {
     pending: "Pendente",
