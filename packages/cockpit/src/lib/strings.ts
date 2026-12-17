@@ -74,7 +74,7 @@ export const S = {
     byFeature: "Por funcionalidade",
     scope: "Só as chamadas de LLM da CLI parity (llm-usage.jsonl). Os tokens dos agentes do Claude Code não passam por aqui.",
   },
-  header: { all: "Todas as migrações", allTitle: "Todas as migrações", newRun: "+ Nova migração", theme: "Alternar tema", refresh: "Atualizar tudo agora" },
+  header: { settings: "Configurações", all: "Todas as migrações", allTitle: "Todas as migrações", newRun: "+ Nova migração", theme: "Alternar tema", refresh: "Atualizar tudo agora" },
   lens: { work: "Trabalho", components: "Componentes", pages: "Páginas", aria: "visões do quadro" },
   status: {
     running: "Rodando",
@@ -313,6 +313,8 @@ export const S = {
     bar: (n: number) => (n === 1 ? "1 pergunta esperando você" : `${n} perguntas esperando você`),
     why: "o trabalho que elas travam fica parado até você responder.",
     answer: "Responder",
+    noWebhook: "Sem webhook de alertas: você só fica sabendo abrindo o hub.",
+    configure: "Configurar alertas",
     enable: "Avisar no navegador",
     notifyTitle: "parity precisa de você",
   },

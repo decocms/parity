@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Activity, BarChart01, ClockRewind, Columns03, Grid01, MessageChatCircle, Moon01, RefreshCcw01, SwitchHorizontal01, Sun, Users01, Zap } from "@untitledui/icons";
 import { ChatDrawer } from "./components/chat-drawer.tsx";
+import { SettingsPage } from "./components/hub-settings.tsx";
+import { usePoll } from "./components/hub-time.tsx";
+import { needsWebhook } from "./lib/settings.ts";
 import { MachineChips } from "./components/hub-machine.tsx";
 import { Button } from "@ui/components/button.tsx";
 import { TooltipProvider } from "@ui/components/tooltip.tsx";
@@ -34,6 +37,7 @@ import {
   loadMigrations,
   loadPlanOverview,
   loadPreviews,
+  loadSettings,
   defaultPreview,
   siteLink,
   type Preview,
@@ -216,6 +220,8 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
   // The owner has to KNOW the run needs them: a badge on one nav item went unnoticed for rounds.
   // A bar on every screen, the count in the tab title, and a browser notification on a new one.
   const openQ = badges.overview ?? 0;
+  // Polled slowly: it only decides whether the bar offers to set up alerts.
+  const settings = usePoll(loadSettings, 0, 60_000);
   const prevOpen = useRef<number | null>(null);
   const [notif, setNotif] = useState(() => (typeof Notification === "undefined" ? "unsupported" : Notification.permission));
   useEffect(() => {
@@ -267,6 +273,7 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
               <MessageChatCircle className="size-4" />
               {S.chat.link}
             </Button>
+            <a href="/settings" className="whitespace-nowrap rounded-md px-1.5 py-1 hover:bg-accent hover:text-foreground">{S.header.settings}</a>
             <a href="/new" className="whitespace-nowrap rounded-md px-1.5 py-1 hover:bg-accent hover:text-foreground"><span className="sm:hidden">+ Nova</span><span className="hidden sm:inline">{S.header.newRun}</span></a>
             {plan?.source.prodUrl && <span className="hidden font-mono sm:inline">{new URL(plan.source.prodUrl).host}</span>}
             <Button variant="ghost" size="icon-sm" onClick={toggleTheme} title={S.header.theme} aria-label={S.header.theme}>
@@ -279,6 +286,9 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
             <span className="font-medium">{S.attention.bar(openQ)}</span>
             <span className="text-muted-foreground">{S.attention.why}</span>
             <span className="ml-auto flex items-center gap-2">
+              {needsWebhook(settings) && (
+                <a href="/settings" className="text-xs underline hover:text-foreground" title={S.attention.noWebhook}>{S.attention.configure}</a>
+              )}
               {notif === "default" && (
                 <Button variant="ghost" size="sm" onClick={() => void Notification.requestPermission().then(setNotif)}>{S.attention.enable}</Button>
               )}
@@ -443,5 +453,6 @@ function Routed() {
 
 export function App() {
   if (location.pathname === "/chat") return <GeneralChat />;
+  if (location.pathname === "/settings") return <SettingsPage />;
   return location.pathname === "/new" ? <Wizard /> : <Routed />;
 }
