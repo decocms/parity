@@ -63,6 +63,13 @@ git or long commands.
   it later with one runner call, between other work. A subagent watching a
   30-60 min import spends its whole context on progress lines.
 
+- **One shared browser per migration.** Before dispatching the first agent that will run
+  `parity`, have `runner` start `nohup parity browser serve > .parity/jobs/browser.log 2>&1 &`
+  (record `$!`), read `PARITY_BROWSER_WS` from the log, and pass `export PARITY_BROWSER_WS=…` in
+  every agent prompt. Commands then reuse one Chromium (own isolated context each) and fall back
+  to their own if it dies, so a dead server costs speed, never a run. Stop it by its recorded pid
+  when the run ends.
+
 - **No symlinked `node_modules`, no kill by name or port.** Each worktree runs
   its own `bun install`; a server is stopped by the pid its starter recorded
   (`$!`, a pidfile), never `pkill`/`killall`/`kill $(lsof ...)`. `runner` stays

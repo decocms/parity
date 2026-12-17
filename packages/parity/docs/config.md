@@ -238,6 +238,7 @@ Off unless the file exists and says `"enabled": true`.
 
 | Variable | Purpose |
 | --- | --- |
+| `PARITY_BROWSER_WS` | Reuse the Chromium `parity browser serve` started instead of launching one per command ([cli.md](./cli.md#parity-browser-serve--one-chromium-for-every-command)) |
 | `ANTHROPIC_API_KEY` | Use direct Anthropic API as LLM provider |
 | `OPENROUTER_API_KEY` | Use OpenRouter as LLM provider |
 | `PARITY_OPENROUTER_MODEL` | Override default OpenRouter model |

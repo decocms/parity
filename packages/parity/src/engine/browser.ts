@@ -124,7 +124,50 @@ export async function launchBrowser(opts: LaunchOptions = {}): Promise<Browser> 
   return sinkBrowser(gateNavigations(await launchRawBrowser(opts)));
 }
 
+/**
+ * Flags shared by `launchBrowser` and `parity browser serve`: a shared browser must behave exactly
+ * like one a command would have launched itself, or the same page renders differently depending on
+ * whether a server happened to be up.
+ */
+export const CHROMIUM_ARGS = [
+  "--disable-blink-features=AutomationControlled",
+  // Prevents macOS sandbox_init stalls that headless-shell triggers
+  // when no GUI session is present. Safe for CLI testing tools.
+  "--no-sandbox",
+  // Belt-and-suspenders: removes the inner setuid sandbox that
+  // --no-sandbox doesn't cover and that can also deadlock on macOS.
+  "--disable-setuid-sandbox",
+  // Avoids GPU-init hangs in headless mode on macOS and Linux CI.
+  "--disable-gpu",
+  // Disables the zygote launcher process. The zygote inherits open
+  // file descriptors from the parent and on macOS headless it can
+  // deadlock waiting for a socket that never connects (issue #163).
+  "--no-zygote",
+];
+
+/**
+ * Connect to the shared browser `parity browser serve` started, or `null` to launch our own.
+ * Never throws: a dead or stale endpoint must cost one log line, not the command — the shared
+ * browser is an optimisation, and one crash would otherwise take every agent's run down with it.
+ * Options a running server cannot honour (`slowMo`, classic scrollbars, headed) opt out up front.
+ */
+async function connectSharedBrowser(opts: LaunchOptions): Promise<Browser | null> {
+  const ws = process.env.PARITY_BROWSER_WS?.trim();
+  if (!ws) return null;
+  if (opts.showScrollbars || opts.slowMo || opts.headless === false) return null;
+  try {
+    return await chromium.connect(ws, { timeout: 10_000 });
+  } catch (err) {
+    console.warn(
+      `  ⚠  PARITY_BROWSER_WS unreachable (${(err as Error).message.split("\n")[0]}) — launching a private browser.`,
+    );
+    return null;
+  }
+}
+
 async function launchRawBrowser(opts: LaunchOptions): Promise<Browser> {
+  const shared = await connectSharedBrowser(opts);
+  if (shared) return shared;
   const doLaunch = () =>
     // JS-level race as a 35 s backstop: Playwright's own pipe-level timeout
     // (30 s) sometimes doesn't fire on macOS when the Chromium subprocess
@@ -139,21 +182,7 @@ async function launchRawBrowser(opts: LaunchOptions): Promise<Browser> {
         // level — fires even when libuv is blocked (unlike JS timers).
         timeout: 30_000,
         ignoreDefaultArgs: opts.showScrollbars ? ["--hide-scrollbars"] : undefined,
-        args: [
-          "--disable-blink-features=AutomationControlled",
-          // Prevents macOS sandbox_init stalls that headless-shell triggers
-          // when no GUI session is present. Safe for CLI testing tools.
-          "--no-sandbox",
-          // Belt-and-suspenders: removes the inner setuid sandbox that
-          // --no-sandbox doesn't cover and that can also deadlock on macOS.
-          "--disable-setuid-sandbox",
-          // Avoids GPU-init hangs in headless mode on macOS and Linux CI.
-          "--disable-gpu",
-          // Disables the zygote launcher process. The zygote inherits open
-          // file descriptors from the parent and on macOS headless it can
-          // deadlock waiting for a socket that never connects (issue #163).
-          "--no-zygote",
-        ],
+        args: CHROMIUM_ARGS,
       }),
       new Promise<never>((_, reject) =>
         setTimeout(() => reject(new Error("Chromium launch timeout (35 s)")), 35_000),

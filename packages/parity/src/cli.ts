@@ -14,6 +14,7 @@ import { benchmarkCommand } from "./commands/benchmark.ts";
 import { budgetCommand } from "./commands/budget.ts";
 import { cacheGapCommand } from "./commands/cache-gap.ts";
 import { cacheCommand } from "./commands/cache.ts";
+import { browserServeCommand } from "./commands/browser.ts";
 import { capacityCommand } from "./commands/capacity.ts";
 import { checkCommand } from "./commands/check.ts";
 import { cockpitCommand } from "./commands/cockpit.ts";
@@ -2837,6 +2838,19 @@ program
       }),
     );
   });
+
+program
+  .command("browser")
+  .description(
+    "Share one headless Chromium between parity commands. `parity browser serve` starts it and prints `export PARITY_BROWSER_WS=ws://…`; any command run with that variable connects (own isolated context) instead of launching a browser, and falls back to launching its own when the endpoint is unreachable. Commands that need launch-only options (--headed, slow-mo, classic scrollbars) always launch their own.",
+  )
+  .addCommand(
+    new Command("serve")
+      .description("Start the shared browser and block until SIGINT/SIGTERM")
+      .action(async () => {
+        process.exit(await browserServeCommand());
+      }),
+  );
 
 program
   .command("capacity")
