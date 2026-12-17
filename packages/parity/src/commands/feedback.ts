@@ -78,9 +78,16 @@ const label = (d: Draft) =>
       : chalk.green("draft");
 
 export function feedbackFileCommand(
-  opts: { dir: string; repo?: string; dryRun?: boolean; cap?: string },
+  opts: { dir: string; repo?: string; dryRun?: boolean; cap?: string; ownerApproved?: boolean },
   tracker: Tracker | undefined = opts.repo ? ghTracker(opts.repo) : undefined,
 ): number {
+  // The scrub removes hosts, urls, paths and ids, not prose: publishing is the owner's decision.
+  if (opts.repo && process.env.PARITY_AGENT && !opts.ownerApproved) {
+    console.error(
+      chalk.red("refusing --repo from an agent: pass --owner-approved only when the owner said so"),
+    );
+    return 1;
+  }
   const dir = resolve(opts.dir);
   const drafts = draftIssues(dir);
   if (!drafts.length) {

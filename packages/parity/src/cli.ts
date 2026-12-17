@@ -1383,6 +1383,7 @@ program
     new Command("file")
       .option("--repo <owner/name>", "File into this repository (needs an authenticated `gh`)")
       .option("--dry-run", "Print what would be filed; write nothing", false)
+      .option("--owner-approved", "Allow --repo when PARITY_AGENT is set (an agent); only with the owner's OK", false)
       .option("--cap <n>", "Most issues filed per run", "5")
       .option("--dir <dir>", "The target's .parity/", ".parity")
       .action((opts) => {
