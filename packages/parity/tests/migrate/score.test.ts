@@ -93,6 +93,24 @@ describe("scoreOfRecord (#816): one score, every surface", () => {
     expect(overview(dir).scoreOfRecord).toEqual(sor);
   });
 
+  it("a stamped (inferred) runId is not a declaration: it is the newest full run, flagged, with the summary's numbers beside it", () => {
+    // The CLI stamped round 4 with run 11 (the newest full run); the orchestrator declared 10 in round 3.
+    events(
+      { type: "round-summary", round: 3, score: 91, runId: "10" },
+      { type: "round-summary", round: 4, score: 93, runId: "11", runIdInferred: true },
+    );
+    const sor = scoreOfRecord(dir);
+    expect(sor).toMatchObject({ measured: true, runId: "11", declared: false, reported: { round: 4, score: 93 } });
+    expect(sor.measured && sor.caveat).toContain("round 4 closed without a run id");
+  });
+
+  it("an inferred stamp alone declares nothing, and an explicit declaration after it still wins", () => {
+    events({ type: "round-summary", round: 4, score: 93, runId: "10", runIdInferred: true });
+    expect(scoreOfRecord(dir)).toMatchObject({ runId: "11", declared: false }); // 10 is not taken on the CLI's word
+    events({ type: "round-summary", round: 4, score: 93, runId: "10", runIdInferred: true }, { type: "round-summary", round: 5, score: 91, runId: "10" });
+    expect(scoreOfRecord(dir)).toMatchObject({ runId: "10", declared: true });
+  });
+
   it("the declared run stays declared when it is also the newest full run, and a runId-less summary BEFORE it changes nothing", () => {
     events({ type: "round-summary", round: 2, score: 60 }, { type: "round-summary", round: 3, score: 70, runId: "11" });
     const sor = scoreOfRecord(dir);

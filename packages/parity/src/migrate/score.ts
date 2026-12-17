@@ -13,7 +13,7 @@ import { loadSiteIndex } from "./site-index.ts";
  * the old site, a single-card re-measure) silently became the number the go-live gate read.
  *
  * - `declared`: the run the orchestrator named as the round's closing measurement — the newest
- *   `source-run` event with `source: "measure"` or `round-summary` event that carries a `runId`
+ *   `source-run` event with `source: "measure"` or `round-summary` event that carries a `runId` (one the CLI stamped, `runIdInferred`, is a guess and does not count)
  *   (phases/parity.md). Taken as is, even when scoped: the closing run is the loop form with
  *   `--pages`, and the orchestrator chose it.
  * - fallback, only when nothing usable is declared: the newest FULL paired run against this
@@ -68,7 +68,9 @@ function declaration(dir: string): { id: string | null; reported?: ReportedScore
     if (!e) continue;
     const isSummary = e.type === "round-summary";
     if (!isSummary && !(e.type === "source-run" && e.source === "measure")) continue;
-    if (typeof e.runId === "string" && e.runId) return { id: e.runId, reported };
+    // A stamped (`runIdInferred`) id is the CLI's guess at the newest full run, not a closing measurement the
+    // orchestrator named: it counts like a summary with no run id, or the guess would read as a declaration.
+    if (typeof e.runId === "string" && e.runId && e.runIdInferred !== true) return { id: e.runId, reported };
     if (isSummary && !reported && typeof e.score === "number") {
       reported = {
         score: e.score,
