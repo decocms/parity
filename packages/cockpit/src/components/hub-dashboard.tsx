@@ -220,6 +220,12 @@ export function UsageScreen({ usage }: { usage: UsageSummary | null }) {
   return (
     <div className="mx-auto w-full max-w-5xl space-y-4 p-4 lg:p-6">
       <p className="text-xs text-muted-foreground">{S.usage.scope}</p>
+      {/* Calls with no answer at all are LLM features that silently did not run: say it first. */}
+      {!none && usage && usage.ok === 0 && (
+        <p role="alert" className="rounded-lg border border-tone-bad/40 bg-tone-bad/10 px-3 py-2 text-sm text-tone-bad">
+          {S.usage.noneAnswered(usage.calls)}{usage.lastError ? ` ${S.usage.lastError} ${usage.lastError}` : ""}
+        </p>
+      )}
       <div className="grid grid-cols-3 gap-3">
         <Tile label={S.usage.tokens}>
           <Big>{usage?.tokens == null ? "—" : fmtTokens(usage.tokens)}</Big>
@@ -231,7 +237,7 @@ export function UsageScreen({ usage }: { usage: UsageSummary | null }) {
         </Tile>
         <Tile label={S.usage.calls}>
           <Big>{none ? "—" : usage?.calls}</Big>
-          <Sub>{none ? S.usage.noData : S.usage.errors(usage?.errors ?? 0)}</Sub>
+          <Sub>{none ? S.usage.noData : S.usage.outcomes(usage?.ok ?? 0, usage?.empty ?? 0, usage?.errors ?? 0)}</Sub>
         </Tile>
       </div>
       <Section title={S.usage.daily}>

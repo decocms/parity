@@ -64,6 +64,8 @@ describe("progress — one computation, honest denominator", () => {
     expect(m.segments.unmeasured).toBe(3);
     expect(m.segments.identical).toBe(1);
     expect(m.doneUnmeasured).toBe(2);
+    // The one a measurement ran on and could not judge is said apart from "never measured".
+    expect(m.inconclusive).toBe(1);
   });
 
   it("an empty plan, or one with nothing in use, has no percentage rather than 0% or 100%", () => {

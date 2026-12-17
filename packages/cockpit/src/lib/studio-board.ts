@@ -269,6 +269,8 @@ export const PR_CLS: Record<PrState, string> = {
   closed: "border-tone-bad/40 text-tone-bad",
   unknown: "border-dashed border-border text-muted-foreground",
 };
+/** On the chip itself: the colour alone read as "merged" (GitHub's purple is merged, ours is open). */
+export const PR_SHORT: Record<PrState, string> = { open: "aberto", draft: "rascunho", merged: "mergeado", closed: "fechado", unknown: "" };
 export const PR_WORD: Record<PrState, string> = { open: "aberto", draft: "rascunho", merged: "mergeado", closed: "fechado sem merge", unknown: "estado desconhecido (GitHub inacessível)" };
 
 /** The PR badge: colour by state, and a tooltip that says what the colour means ("PR #58 · merged 31m ago"). */

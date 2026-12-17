@@ -10,6 +10,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
 import { type ChatItem, type SessionChat, type SessionsView, type StreamStatus, addTask, loadChat } from "../lib/hub.ts";
 import { source } from "../lib/api.ts";
+import { Md } from "../lib/md.tsx";
 import { S } from "../lib/strings.ts";
 import { AgentAvatar, agentName } from "./agent-avatar.tsx";
 import { activityRows } from "./hub-activity.tsx";
@@ -33,7 +34,7 @@ export function StreamPill({ status }: { status: StreamStatus | null }) {
   );
 }
 
-export function SessionsScreen({ data, stream, tokens, runStatus }: { data: SessionsView | null; stream: StreamStatus | null; tokens: number | null; runStatus: string }) {
+export function SessionsScreen({ data, stream, runStatus }: { data: SessionsView | null; stream: StreamStatus | null; runStatus: string }) {
   const entries = data?.groups.flatMap((g) => g.entries) ?? [];
   const [pick, setPick] = useState<string | null>(null);
   const sel = entries.find((e) => e.key === pick) ?? entries.find((e) => e.state === "running" && e.role !== "orchestrator") ?? entries[0];
@@ -45,7 +46,6 @@ export function SessionsScreen({ data, stream, tokens, runStatus }: { data: Sess
       <aside className="min-h-0 overflow-auto border-b border-border p-3 lg:border-r lg:border-b-0" aria-label={S.nav.sessions}>
         <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <StreamPill status={stream} />
-          <span>{tokens == null ? S.sessions.tokensNone : S.sessions.tokens(tokens.toLocaleString())}</span>
         </div>
         {!data ? (
           <Skeleton className="h-40" />
@@ -172,6 +172,17 @@ function Detail({ e }: { e: Entry }) {
 }
 
 /** The session's conversation from its transcript; polled while the session runs. */
+/** One session's conversation with its composer, without the events column: the chat drawer. */
+export function ChatPane({ e }: { e: Entry }) {
+  const { chat, failed, reload } = useChat(e);
+  return (
+    <div className="flex min-h-0 flex-1 flex-col px-4 pb-4">
+      <Chat e={e} chat={chat} failed={failed} />
+      <Send e={e} model={chat?.models.at(-1)} onSent={reload} />
+    </div>
+  );
+}
+
 function useChat(e: Entry): { chat: SessionChat | null | undefined; failed: boolean; reload: () => void } {
   const [chat, setChat] = useState<SessionChat | null | undefined>(undefined);
   const [failed, setFailed] = useState(false);
@@ -318,7 +329,7 @@ export function Said({ m, switched }: { m: ChatItem; switched: boolean }) {
     );
   return (
     <li className="text-sm leading-relaxed">
-      <div className="whitespace-pre-wrap break-words">{m.text}</div>
+      <Md text={m.text} />
       <div className="mt-1 text-[10px] text-muted-foreground" title={m.model}>
         {switched && m.model ? <span className="mr-1 font-mono text-brand">→ {modelName(m.model)}</span> : null}
         {at}

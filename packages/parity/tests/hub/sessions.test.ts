@@ -116,4 +116,20 @@ describe("sessionsView", () => {
     expect(orch?.timeline).toEqual([]);
     expect(orch?.hidden).toEqual({ heartbeat: 2 });
   });
+
+  it("reviewers, QA and hunters get their own groups; an unknown agent is still other", () => {
+    const start = (id: string, agent: string) => ev(10, "agent-start", { agent, id, task: id, session: "s1" });
+    const v = sessionsView(
+      [
+        start("a", "parity:security"),
+        start("b", "parity:card-reviewer"),
+        start("c", "parity:sweeper"),
+        start("d", "parity:scout"),
+        start("e", "general-purpose"),
+      ],
+      NOW,
+    );
+    const roleOf = (k: string) => v.groups.flatMap((g) => g.entries).find((e) => e.key === k)?.role;
+    expect(["a", "b", "c", "d", "e"].map(roleOf)).toEqual(["reviewer", "reviewer", "qa", "hunter", "other"]);
+  });
 });

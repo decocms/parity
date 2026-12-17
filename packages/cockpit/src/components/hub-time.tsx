@@ -154,7 +154,7 @@ export function MilestoneTiles({ data }: { data: MilestonesReport | null | undef
               {estimateText(m.estimate)}
               {m.estimate.status === "range" && (
                 <span className="block text-xs text-muted-foreground">
-                  <Tip tip={`${m.estimate.timedRuns} execuções medidas nesta migração${m.estimate.pooled.length ? `; ${m.estimate.pooled.join(", ")} usam a média geral` : ""}`}>{m.estimate.batches} lotes em {m.estimate.slots} vagas</Tip>
+                  <Tip tip={`${m.estimate.timedRuns} execuções medidas nesta migração${m.estimate.pooled.length ? `; ${m.estimate.pooled.join(", ")} usam a média geral` : ""}`}>{S.verdict.batches(m.estimate.batches, m.estimate.slots)}</Tip>
                 </span>
               )}
             </p>

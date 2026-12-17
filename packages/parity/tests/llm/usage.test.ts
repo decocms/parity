@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  noteFailure,
   type UsageLine,
   noteModel,
   noteUsage,
@@ -86,6 +87,20 @@ describe("llm usage ledger", () => {
     expect(out[1]).toMatchObject({ outcome: "error", error: "boom" });
   });
 
+  it("a provider that gave up with a reason is an error with that reason, not an empty answer", async () => {
+    // The sandbox case: every call answered "Not logged in" and the ledger said `empty` 72 times.
+    await recordUsage(meta, async () => {
+      noteFailure("Not logged in · Please run /login");
+      return null;
+    });
+    await recordUsage(meta, async () => null);
+    const out = lines();
+    expect(out).toHaveLength(2);
+    expect(out[0]).toMatchObject({ outcome: "error", error: "Not logged in · Please run /login" });
+    expect(out[0]).not.toHaveProperty("failure");
+    expect(out[1]).toMatchObject({ outcome: "empty" });
+  });
+
   it("never stores prompt or response content", async () => {
     await recordUsage(meta, async () => "the model's secret answer");
     expect(readFileSync(file, "utf8")).not.toContain("secret");
@@ -110,6 +125,14 @@ describe("summarizeUsage", () => {
     expect(s.tokens).toBeNull();
     expect(s.costUsd).toBeNull();
     expect(s.days).toEqual([]);
+  });
+
+  it("says how many calls answered, came back empty or failed, and the newest error", () => {
+    const l = (outcome: string, error?: string) => ({ ts: "2026-12-17T00:00:00Z", feature: "f", outcome, input: 0, output: 0, ...(error ? { error } : {}) }) as never;
+    const s = summarizeUsage([l("empty"), l("empty"), l("error", "old"), l("error", "Not logged in"), l("ok")]);
+    expect(s.calls).toBe(5);
+    expect([s.ok, s.empty, s.errors]).toEqual([1, 2, 2]);
+    expect(s.lastError).toBe("Not logged in");
   });
 
   it("calls that reported no tokens are counted, not folded in as 0", () => {

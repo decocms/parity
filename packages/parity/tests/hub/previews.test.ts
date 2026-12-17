@@ -38,6 +38,24 @@ describe("discoverPreviews", () => {
     expect(p).toHaveLength(1);
     expect(p[0]).toMatchObject({ label: "spike", url: "http://127.0.0.1:4325" });
   });
+  it("finds a Next target's previews outside 43xx; the newest round's main is main", () => {
+    const p = discoverPreviews({
+      planDir: "/x/.parity",
+      state,
+      listeners: () => [
+        { port: 3310, cwd: `${root}/r4-main` },
+        { port: 3168, cwd: `${root}/r9-main` },
+        { port: 3175, cwd: `${root}/r10-backtotop-outage` },
+      ],
+    });
+    expect(p).toHaveLength(4);
+    expect(p.map((x) => [x.id, x.label, x.url])).toEqual([
+      ["main", "main · r9", "http://127.0.0.1:3168"],
+      ["r4-main", "main · r4", "http://127.0.0.1:3310"],
+      ["r10-backtotop-outage", "r10-backtotop-outage", "http://127.0.0.1:3175"],
+      ["cand", "candidate (configured)", "http://localhost:4310"],
+    ]);
+  });
   it("without /proc (macOS) it is just the configured candidate, not an error", () => {
     const p = discoverPreviews({ planDir: "/x/.parity", state, listeners: () => [] });
     expect(p.map((x) => x.id)).toEqual(["cand"]);

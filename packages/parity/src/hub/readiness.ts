@@ -6,7 +6,7 @@ import { measureComponents, planRows } from "../migrate/progress.ts";
 import { loadSiteIndex } from "../migrate/site-index.ts";
 import { discoverRuns } from "../storage/fs.ts";
 import { scoreOfRecord } from "../migrate/score.ts";
-import { readEvents, readJson, readQuestions } from "./data.ts";
+import { defaultOutput, readEvents, readJson, readQuestions } from "./data.ts";
 import { parseQueue } from "./queue.ts";
 import { queueOf } from "./queue-overlay.ts";
 
@@ -143,7 +143,7 @@ function coverageItem(dir: string, output: string, state: Record<string, any> | 
 }
 
 export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {
-  const output = opts.output ?? join(dir, "parity-output");
+  const output = opts.output ?? defaultOutput(dir);
   const min = opts.minIdentical ?? 90;
   // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
   const state = readJson<Record<string, any>>(join(dir, "migration.json"));
@@ -218,7 +218,7 @@ export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {
   if (!m || m.identicalPct === null) {
     add({ id: "components", label: `Componentes em uso idênticos (≥ ${min}%)`, status: "unknown", detail: m ? "nenhum componente em uso: sem régua" : "sem plano de migração", link: "components" });
   } else {
-    add({ id: "components", label: `Componentes em uso idênticos (≥ ${min}%)`, status: m.identicalPct >= min ? "pass" : "fail", detail: `${m.segments.identical} de ${m.inUse} em uso medidos idênticos (${m.identicalPct}%)`, link: "components" });
+    add({ id: "components", label: `Componentes em uso idênticos (≥ ${min}%)`, status: m.identicalPct >= min ? "pass" : "fail", detail: `${m.segments.identical} de ${m.inUse} em uso medidos idênticos (${m.identicalPct}%)${m.inconclusive ? ` · ${m.inconclusive} inconclusivo(s): a medição rodou e não conseguiu comparar (veja a nota do componente)` : ""}`, link: "components" });
   }
 
   // 6. site index complete, legacy candidates decided

@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { loadCoverage } from "../migrate/coverage.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { scoreOfRecord } from "../migrate/score.ts";
@@ -535,7 +535,20 @@ export function cards(dir: string) {
 
 // --- overview ------------------------------------------------------------
 
-export function overview(dir: string, output = join(dir, "parity-output"), now = Date.now()) {
+
+/**
+ * Where a migration's `parity run` reports are. The CLI writes `./parity-output` from the target
+ * repo's root — next to `.parity/`, not inside it — and the hub defaulted to `<.parity>/parity-output`,
+ * so on a real run readiness said "nada comparado" over a folder full of reports. Inside `.parity`
+ * is kept as a fallback for a layout that put it there.
+ */
+export function defaultOutput(dir: string): string {
+  const beside = join(dirname(resolve(dir)), "parity-output");
+  const inside = join(dir, "parity-output");
+  return existsSync(beside) || !existsSync(inside) ? beside : inside;
+}
+
+export function overview(dir: string, output = defaultOutput(dir), now = Date.now()) {
   // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
   const state = readJson<Record<string, any>>(join(dir, "migration.json"));
   const events = readEvents(dir);
@@ -834,7 +847,7 @@ export function roundSummaries(dir: string, events = readEvents(dir)): RoundSumm
 }
 
 /** Everything the Overview screen draws, in one read. */
-export function hubOverview(dir: string, output = join(dir, "parity-output"), now = Date.now()) {
+export function hubOverview(dir: string, output = defaultOutput(dir), now = Date.now()) {
   const base = overview(dir, output, now);
   const events = readEvents(dir);
   const phase = typeof base.state?.phase === "string" ? base.state.phase : undefined;

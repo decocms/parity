@@ -60,6 +60,8 @@ One server, two faces:
   live counts: subagents running on Sessões, open questions on Visão geral. A phone keeps the bottom
   tabs (all seven, same badges). Under `parity cockpit` a third group, *Legado*, links the
   pre-React page at `/legacy`; the hub's context carries no `legacy` path, so the group is absent.
+  The open screen is in the URL (`?v=board`, `?v=sessions`…), so a reload stays on it, Back
+  works, and a screen can be linked. `?chat` opens the chat drawer.
 - **Sessões** (`GET /api/sessions`, `SESSIONS`, folded by `src/hub/sessions.ts`). Left rail
   (`lg:grid-cols-[18rem_1fr]`): every agent in the log grouped by role — orchestrator, porter, fixer,
   triager, runner, other, and *system* for halts, usage-limit pauses, resumes and restarts — each
@@ -261,7 +263,12 @@ the hosts that answer with the page title, labelled as a guess.
 
 ## General chat (`/chat`)
 
-The hub's own conversation, which belongs to no migration. It is linked as **Chat** in the header and on the home grid. Use it for what you would otherwise open a terminal on the hub machine for:
+The hub's own conversation, which belongs to no migration. Inside a migration, **Conversar** (top of the sidebar) and **Chat** (header) open a drawer on the right, over whatever screen is open. The drawer has two tabs:
+
+- **Orquestrador**: this migration's orchestrator, the same conversation as in Sessões.
+- **Hub**: this assistant.
+
+`/chat` is the same assistant as a page, linked from the home grid. Use it for what you would otherwise open a terminal on the hub machine for:
 
 - how all the migrations are going;
 - a setup step;

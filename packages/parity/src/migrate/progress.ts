@@ -75,6 +75,12 @@ export interface ComponentMeasure {
    * so "done" next to "sem medir" reads as a missing step, not a contradiction.
    */
   doneUnmeasured: number;
+  /**
+   * Of `segments.unmeasured`: rows a measurement ran on and could not judge (`inconclusive`). Said
+   * apart because "0 of 28 identical" over 27 audits that matched nothing on cand reads as "nobody
+   * measured", when the measuring step itself is what has to be fixed.
+   */
+  inconclusive: number;
   /** (identical + accepted + dismissed) / inUse. `null` when nothing is in use: no ruler, not 0%. */
   pct: number | null;
   /** Measured identical, over in-use: the strict reading of the same ruler. */
@@ -86,6 +92,7 @@ export function measureComponents(rows: ProgressRow[]): ComponentMeasure {
   let inUse = 0;
   let notSeen = 0;
   let doneUnmeasured = 0;
+  let inconclusive = 0;
   for (const r of rows) {
     const s = segmentOf(r);
     // A row nobody located and nobody ruled on is out of the headline; a ruled-on one stays in.
@@ -96,6 +103,7 @@ export function measureComponents(rows: ProgressRow[]): ComponentMeasure {
     inUse++;
     segments[s]++;
     if (s === "unmeasured" && r.status === "done") doneUnmeasured++;
+    if (s === "unmeasured" && r.verdict === "inconclusive") inconclusive++;
   }
   const pct = (n: number) => (inUse ? Math.round((n / inUse) * 100) : null);
   return {
@@ -104,6 +112,7 @@ export function measureComponents(rows: ProgressRow[]): ComponentMeasure {
     notSeen,
     segments,
     doneUnmeasured,
+    inconclusive,
     pct: pct(segments.identical + segments.accepted + segments.dismissed),
     identicalPct: pct(segments.identical),
   };

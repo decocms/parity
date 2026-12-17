@@ -4,7 +4,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { NODE_ID, clampScale, designOf, renderCached } from "../design/open.ts";
 import { componentCard, warmCardPr, warmQueuePrs } from "../hub/card.ts";
-import { eventsBackfill, hubOverview, readEvents, readJsonl, requestBudget, roundText } from "../hub/data.ts";
+import { defaultOutput, eventsBackfill, hubOverview, readEvents, readJsonl, requestBudget, roundText } from "../hub/data.ts";
 import { sessionsView } from "../hub/sessions.ts";
 import { sessionChat } from "../hub/chat.ts";
 import { summarizeUsage } from "../llm/usage.ts";
@@ -86,7 +86,7 @@ export function localMigration(opts: LocalSource, version: string): Migration {
       return null;
     }
   };
-  const output = opts.output ?? join(opts.dir, "parity-output");
+  const output = opts.output ?? defaultOutput(opts.dir);
   const prodUrl = opts.prodUrl ?? readState()?.source?.prodUrl;
   const ctx = { planDir: opts.dir, output, prodUrl, candUrl: opts.candUrl };
   const cockpitCtx: CockpitContext = {

@@ -22,7 +22,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { tryRepairJson } from "../client.ts";
 import type { ImageInput, MessageCallParams, ToolCallParams } from "../types.ts";
-import { noteModel, noteUsage } from "../usage.ts";
+import { noteFailure, noteModel, noteUsage } from "../usage.ts";
 
 /**
  * Cheap synchronous check — does `~/.claude/` exist? If yes, the user has logged
@@ -192,6 +192,27 @@ async function awaitResult(
   return null;
 }
 
+/**
+ * An error result. Claude Code answers an unauthenticated call with `is_error` and the text "Not
+ * logged in · Please run /login" — and Claude Code strips CLAUDE_CODE_OAUTH_TOKEN from the
+ * environment of the commands its agents run, so a `parity` started by an agent is exactly that
+ * call. Said once per process, loudly, with the fix; every call records the reason.
+ */
+let warnedAuth = false;
+function failed(result: SdkResultSuccess | SdkResultError): null {
+  const text = typeof (result as SdkResultSuccess).result === "string" ? (result as SdkResultSuccess).result : "";
+  const reason = text || result.subtype;
+  noteFailure(reason);
+  if (/not logged in|\/login/i.test(reason)) {
+    if (!warnedAuth)
+      console.error(
+        "[llm-claude-sdk] Claude Code is not logged in for this process, so every LLM feature is skipped. A token in the session's environment (CLAUDE_CODE_OAUTH_TOKEN) does not reach the commands its agents run: log the machine in with `claude` → /login, so ~/.claude/.credentials.json is valid for every process.",
+      );
+    warnedAuth = true;
+  } else console.error(`[llm-claude-sdk] call failed: ${reason.slice(0, 160)}`);
+  return null;
+}
+
 export async function callToolSdk<T>(
   params: ToolCallParams & { model: string; timeoutMs: number },
 ): Promise<T | null> {
@@ -211,10 +232,7 @@ export async function callToolSdk<T>(
       : { prompt: buildTextPrompt(params.systemPrompt, params.userText), options: opts };
     const result = await awaitResult(sdk.query(queryParams));
     if (!result) return null;
-    if (result.subtype !== "success" || result.is_error) {
-      console.error(`[llm-claude-sdk] call failed: ${result.subtype}`);
-      return null;
-    }
+    if (result.subtype !== "success" || result.is_error) return failed(result);
     const success = result as SdkResultSuccess;
     if (success.structured_output && typeof success.structured_output === "object") {
       return success.structured_output as T;
@@ -238,11 +256,13 @@ export async function callToolSdk<T>(
         console.error(
           `[llm-claude-sdk] no structured_output and result is not parseable JSON (head=${text.slice(0, 80)})`,
         );
+        noteFailure("no structured output and the reply is not JSON");
       }
     }
     return null;
   } catch (err) {
     console.error(`[llm-claude-sdk] failed: ${(err as Error).message}`);
+    noteFailure((err as Error).message);
     return null;
   } finally {
     clear();
@@ -261,13 +281,11 @@ export async function callMessageSdk(
       sdk.query({ prompt: buildTextPrompt(params.systemPrompt, params.userText), options: opts }),
     );
     if (!result) return null;
-    if (result.subtype !== "success" || result.is_error) {
-      console.error(`[llm-claude-sdk] message call failed: ${result.subtype}`);
-      return null;
-    }
+    if (result.subtype !== "success" || result.is_error) return failed(result);
     return (result as SdkResultSuccess).result ?? null;
   } catch (err) {
     console.error(`[llm-claude-sdk] failed: ${(err as Error).message}`);
+    noteFailure((err as Error).message);
     return null;
   } finally {
     clear();
