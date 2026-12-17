@@ -7,7 +7,8 @@ import { inScope as tsInScope } from "../../src/scope/routes.ts";
 
 const root = resolve(__dirname, "..", "..", "..", "..");
 const script = resolve(root, "hooks", "routes-scope-guard.mjs");
-const PW = "mcp__plugin_parity_playwright__";
+const PREFIXES = ["mcp__plugin_parity_playwright__", "mcp__playwright__"];
+const PW = PREFIXES[0];
 
 function run(input: Record<string, unknown>, cwd: string) {
   const out = execFileSync("node", [script], { input: JSON.stringify({ cwd, ...input }), cwd, encoding: "utf8" });
@@ -51,11 +52,22 @@ describe("routes-scope-guard hook", () => {
       expect(r.out).toContain("invalid");
     },
   );
+  it.each(PREFIXES)("%s: denies a navigation and a navigating script outside the list", (pw) => {
+    const d = mig(scoped);
+    expect(run({ tool_name: `${pw}browser_navigate`, tool_input: { url: "https://x.com/electrolux" } }, d).denied).toBe(true);
+    expect(run({ tool_name: `${pw}browser_navigate`, tool_input: { url: "https://x.com/inspira/a" } }, d).denied).toBe(false);
+    expect(run({ tool_name: `${pw}browser_run_code_unsafe`, tool_input: { code: "await page.goto('https://x.com/a')" } }, d).denied).toBe(true);
+  });
   it("is wired in hooks.json for the playwright tools", () => {
     const h = JSON.parse(readFileSync(join(root, "hooks", "hooks.json"), "utf8"));
     const e = h.hooks.PreToolUse.find((x: { matcher: string }) => x.matcher.includes("playwright"));
     expect(e).toBeDefined();
-    expect(new RegExp(e.matcher).test(`${PW}browser_navigate`)).toBe(true);
+    for (const pw of PREFIXES) {
+      for (const t of ["navigate", "tabs", "run_code_unsafe", "evaluate"]) {
+        expect(new RegExp(e.matcher).test(`${pw}browser_${t}`), `${pw}${t}`).toBe(true);
+      }
+    }
+    expect(new RegExp(e.matcher).test("mcp__playwright__browser_click")).toBe(false);
   });
   it("its matcher agrees with src/scope/routes.ts over one table (floor 12)", async () => {
     const mod = await import(script);

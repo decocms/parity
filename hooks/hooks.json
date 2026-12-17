@@ -40,7 +40,7 @@
         ]
       },
       {
-        "matcher": "mcp__plugin_parity_playwright__browser_(navigate|tabs|run_code_unsafe|evaluate)",
+        "matcher": "mcp__(plugin_parity_)?playwright__browser_(navigate|tabs|run_code_unsafe|evaluate)",
         "hooks": [
           {
             "type": "command",

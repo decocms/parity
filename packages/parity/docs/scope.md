@@ -50,3 +50,11 @@ parity routes remove /inspira/blog/**
 
 `remove` refuses an unknown pattern and the last `allow` entry (delete the file to run unscoped).
 Each write is validated, atomic, and appends `routes-changed {by, from, to}` to `events.jsonl`.
+
+## Known gaps in the browser guard
+
+The `routes-scope-guard` hook gates the Playwright MCP (`mcp__playwright__browser_*`, or the
+plugin-shipped `mcp__plugin_parity_playwright__browser_*`): `navigate`, `tabs`, and scripts that
+navigate. It does **not** gate `WebFetch` (the `scout` agent) or `curl` through Bash: for those the
+agents' route-scope block is the only rule. Click-driven wandering inside a page is bounded by the
+final-URL guard in the checks, not by the hook.
