@@ -22,8 +22,8 @@ import { TOLERANCES } from "./tolerances.ts";
  *
  * Strategy: extract `width`/`height` attributes from images that look like
  * banners (inside a carousel/slider/banner/hero data-section, or wider than
- * BANNER_WIDTH_THRESHOLD), pair by index across prod and cand, and flag
- * aspect-ratio deltas above the tolerance.
+ * BANNER_WIDTH_THRESHOLD), pair them across prod and cand (by image file, then by position
+ * among the rest), and flag aspect-ratio deltas above the tolerance.
  */
 
 /** Aspect-ratio delta below which we don't bother reporting. */
@@ -50,13 +50,7 @@ export function bannerAspectRatio(ctx: CheckContext): CheckResult {
     if (prodBanners.length === 0 && candBanners.length === 0) continue;
 
     const pageIssuesBefore = issues.length;
-    const len = Math.min(prodBanners.length, candBanners.length);
-    const comparisons: BannerCmp[] = [];
-    for (let i = 0; i < len; i++) {
-      const prod = prodBanners[i];
-      const cand = candBanners[i];
-      if (prod && cand) comparisons.push({ index: i, prod, cand });
-    }
+    const comparisons = pairBanners(prodBanners, candBanners);
 
     for (const cmp of comparisons) {
       issues.push(...issuesForPair(pair.key, cmp));
@@ -150,6 +144,43 @@ function issuesForPair(pageKey: string, cmp: BannerCmp): Issue[] {
   }
 
   return out;
+}
+
+/** The image's file name, through an optimizer (`/_next/image?url=…`, `?src=…`), sans extension. */
+export function bannerKey(src: string): string {
+  let path = src;
+  try {
+    const u = new URL(src, "http://x");
+    const inner = u.searchParams.get("url") ?? u.searchParams.get("src");
+    path = inner ? new URL(inner, "http://x").pathname : u.pathname;
+  } catch {
+    path = src.split("?")[0] ?? src;
+  }
+  const file = decodeURIComponent(path.split("/").pop() ?? "").toLowerCase();
+  return file.replace(/\.(jpe?g|png|webp|avif|gif|svg)$/, "");
+}
+
+/**
+ * Same image on both sides first; only then by position among the rest, and only when the rest
+ * line up (equal counts). Pairing by index alone compared a 1920×440 banner with a 185×324 tile
+ * on a real run, round after round: one extra image earlier on a side shifts every later pair.
+ */
+export function pairBanners(prod: BannerImage[], cand: BannerImage[]): BannerCmp[] {
+  const out: BannerCmp[] = [];
+  const restProd: Array<[number, BannerImage]> = [];
+  const used = new Set<number>();
+  prod.forEach((p, i) => {
+    const k = bannerKey(p.src);
+    const j = k ? cand.findIndex((c, j) => !used.has(j) && bannerKey(c.src) === k) : -1;
+    if (j >= 0) {
+      used.add(j);
+      out.push({ index: i, prod: p, cand: cand[j] as BannerImage });
+    } else restProd.push([i, p]);
+  });
+  const restCand = cand.filter((_, j) => !used.has(j));
+  if (restProd.length === restCand.length)
+    restProd.forEach(([i, p], n) => out.push({ index: i, prod: p, cand: restCand[n] as BannerImage }));
+  return out.sort((a, b) => a.index - b.index);
 }
 
 function describeBanner(b: BannerImage): string | null {

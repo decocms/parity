@@ -115,3 +115,34 @@ describe("bannerAspectRatio", () => {
     expect(r.status).toBe("pass");
   });
 });
+
+import { bannerKey, pairBanners } from "../../src/checks/banner-aspect-ratio.ts";
+describe("pairBanners: same image, not same position", () => {
+  const img = (src: string, w: number, h: number) => ({
+    src,
+    width: w,
+    height: h,
+    aspectRatio: w / h,
+    sectionName: null,
+  });
+  it("an extra tile earlier on cand does not shift the banner onto it (false-positive fixture)", () => {
+    const prod = [img("https://cdn/a/hero.jpg", 1920, 440), img("https://cdn/a/conserto.jpg", 1920, 440)];
+    const cand = [
+      img("/_next/image?url=%2Fimg%2Ftile.png&w=256", 185, 324),
+      img("/_next/image?url=https%3A%2F%2Fcdn%2Fa%2Fhero.webp&w=1920", 1920, 440),
+      img("/_next/image?url=https%3A%2F%2Fcdn%2Fa%2Fconserto.jpg&w=1920", 1920, 440),
+    ];
+    const pairs = pairBanners(prod, cand);
+    expect(pairs).toHaveLength(2);
+    expect(pairs.every((p) => p.prod.aspectRatio === p.cand.aspectRatio)).toBe(true);
+  });
+  it("unnamed leftovers still pair by position when they line up, so a real swap is caught", () => {
+    const pairs = pairBanners([img("/x?id=1", 1920, 440)], [img("/y?id=2", 400, 800)]);
+    expect(pairs).toHaveLength(1);
+    expect(pairs[0]?.cand.height).toBe(800);
+  });
+  it("bannerKey sees through optimizers and format changes", () => {
+    expect(bannerKey("/_next/image?url=https%3A%2F%2Fcdn%2FHero.JPG&w=1")).toBe("hero");
+    expect(bannerKey("https://cdn/x/hero.webp?v=2")).toBe("hero");
+  });
+});

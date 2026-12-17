@@ -151,6 +151,20 @@ const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, "");
 const quote = (v: string) => `[data-manifest-key="${v.replace(/["\\]/g, "\\$&")}"]`;
 
 /**
+ * The cand's root for a section type. A non-Deco target (Next, FastStore) emits no
+ * `data-manifest-key`; the porter marks section roots `data-section="<Namespace/Name>"` instead
+ * (agents/porter.md), and an audit asking only for the first found nothing on a real Next target:
+ * 27 of 29 rows `inconclusive`, every round. Either marker, each excluded when nested in the other,
+ * so a Deco cand carrying both still matches exactly one element (the heatmap refuses more).
+ */
+export function candSectionSelector(liveType: string): string {
+  const key = quote(liveType);
+  const name = liveType.replace(/^(?:[^/]+\/)?sections\//, "").replace(/\.[jt]sx?$/, "");
+  const sec = `[data-section="${name.replace(/["\\]/g, "\\$&")}"]`;
+  return `${key}:not(${sec} *), ${sec}:not(${key} *)`;
+}
+
+/**
  * Where the same component answers on BOTH sides. The plan's own `selector` is an id the page
  * generated (`#3717689516-0`) and it changes per render, so a declared section type is located by
  * the stable `data-manifest-key` both stacks emit; the captured selector is the fallback for
@@ -160,7 +174,7 @@ export function locate(c: PlanComponent): { prod: string; cand: string } | null 
   const refSel = c.reference?.selector;
   if (c.liveType) {
     const sel = quote(c.liveType);
-    return { prod: refSel || sel, cand: sel };
+    return { prod: refSel || sel, cand: candSectionSelector(c.liveType) };
   }
   const sel = refSel || c.selector;
   return sel ? { prod: sel, cand: c.selector || sel } : null;
