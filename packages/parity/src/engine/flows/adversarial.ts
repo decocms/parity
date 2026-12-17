@@ -640,6 +640,9 @@ export const STORE_PROBES: ReadonlySet<string> = new Set([
   "cep-invalid",
 ]);
 
+/** Probe names, for the test that keeps `STORE_PROBES` in step with `PROBES` (a rename must not silently unfilter). */
+export const probeNames = (): string[] => PROBES.map((p) => p.name);
+
 export async function flowAdversarial(ctx: FlowContext): Promise<FlowResult> {
   const pages: PageCapture[] = [];
   const steps: StepCapture[] = [];

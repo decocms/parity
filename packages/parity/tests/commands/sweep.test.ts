@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { STORE_PROBES } from "../../src/engine/flows/adversarial.ts";
+import { STORE_PROBES, probeNames } from "../../src/engine/flows/adversarial.ts";
 import {
   annotateTrend,
   applyCardReview,
@@ -42,6 +42,15 @@ describe("selectSweepFlows", () => {
     expect(selectSweepFlows({ checkout: { enabled: true } }, creds)).toContain("checkout");
     expect(selectSweepFlows({ login: { enabled: false } }, creds)).not.toContain("login");
     expect(selectSweepFlows({}, creds, { skipAdversarial: true })).not.toContain("adversarial");
+  });
+});
+
+describe("STORE_PROBES", () => {
+  it("every name exists in PROBES (a renamed probe would silently stop being filtered)", () => {
+    const names = probeNames();
+    expect(names.length).toBeGreaterThan(10); // floor: the probe list was actually read
+    expect(STORE_PROBES.size).toBeGreaterThan(5);
+    for (const p of STORE_PROBES) expect(names, `unknown store probe ${p}`).toContain(p);
   });
 });
 
