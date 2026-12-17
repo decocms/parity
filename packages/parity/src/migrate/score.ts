@@ -85,20 +85,34 @@ function declaration(dir: string): { id: string | null; reported?: ReportedScore
  * ponytail: `--only` module subsets are not detected — report.json does not record the requested
  * selection; add it to the report if diagnostic `--only` runs start winning the fallback.
  */
-function scoped(r: RawRun, plan: MigrationPlan | null): boolean {
+function scoped(r: RawRun, plan: MigrationPlan | null, standalone?: StandaloneScore): boolean {
   if (!Array.isArray(r.pagePairs) || r.pagePairs.length === 0) return false;
   const paths = new Set(r.pagePairs.map((p: RawRun) => normPath(String(p?.requested?.prod ?? ""))));
+  // Standalone QA has no plan: the intake's pages are the inventory. With none listed there is no
+  // inventory to fall short of, and every paired run is a candidate (unlike a migration, where "no
+  // plan" means the run cannot be shown to cover it).
+  if (standalone) return standalone.pages.length > 0 && paths.size < standalone.pages.length;
   return !plan || paths.size < plan.pages.length;
+}
+
+/**
+ * Standalone QA (`qa/readiness.ts`): no migration plan to read the prod host and the page inventory
+ * from, so the intake supplies both. `prodHost` undefined means no prod is known, as for a plan-less
+ * migration: every paired run is eligible.
+ */
+export interface StandaloneScore {
+  prodHost?: string;
+  pages: string[];
 }
 
 export function scoreOfRecord(
   dir: string,
   output = join(dir, "parity-output"),
   /** `ignoreDeclared`: the newest full paired run, whatever the log declared (stamping a new summary with it). */
-  opts: { ignoreDeclared?: boolean } = {},
+  opts: { ignoreDeclared?: boolean; standalone?: StandaloneScore } = {},
 ): ScoreOfRecord {
-  const plan = loadPlan(dir);
-  const prodHost = hostOf(plan?.url) ?? hostOf(loadSiteIndex(dir)?.prod);
+  const plan = opts.standalone ? null : loadPlan(dir);
+  const prodHost = opts.standalone ? opts.standalone.prodHost : (hostOf(plan?.url) ?? hostOf(loadSiteIndex(dir)?.prod));
   // No known prod (no plan url, no site index): nothing to tell a reference run from a real one,
   // so every paired run is eligible, as coverage does.
   const onProd = (r: RawRun) => !prodHost || hostOf(r.prodUrl) === prodHost;
@@ -133,7 +147,7 @@ export function scoreOfRecord(
   for (const { id: rid, reportPath } of runs) {
     const r = read(reportPath);
     // Paired = it has a verdict or a candidate: a sweep / e2e report measured one site, no score.
-    if (!r || r.partial || !(r.verdict || r.candUrl) || !onProd(r) || scoped(r, plan)) continue;
+    if (!r || r.partial || !(r.verdict || r.candUrl) || !onProd(r) || scoped(r, plan, opts.standalone)) continue;
     return withReported(reading(rid, reportPath, r, rid === id, rid === id ? undefined : caveat));
   }
   return withReported({

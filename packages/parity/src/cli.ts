@@ -120,6 +120,8 @@ import { inventoryCommand } from "./commands/inventory.ts";
 import { probeCommand } from "./commands/probe.ts";
 import { promptCommand } from "./commands/prompt.ts";
 import { qaFileCommand } from "./commands/qa.ts";
+import { qaInitCommand, qaProfilesCommand } from "./qa/init.ts";
+import { QA_PROFILE_IDS } from "./qa/profiles.ts";
 import { replayCommand } from "./commands/replay.ts";
 import { reportCommand } from "./commands/report.ts";
 import { rerenderCommand } from "./commands/rerender.ts";
@@ -2897,10 +2899,10 @@ program
 program
   .command("readiness")
   .description(
-    "Is this migration ready to go live? Judged from files on disk, never from an agent's word: score vs parity.target, open high/critical cards, login and checkout-to-Pix on the candidate, components verified identical, site index and legacy decisions, qa-sweep, perf regressions, parked questions, source drift. An item never measured is `unknown`, which is not a pass. Exits 0 ready, 1 something fails, 2 nothing fails but an item could not be judged.",
+    "Is this migration ready to go live? Judged from files on disk, never from an agent's word: score vs parity.target, open high/critical cards, login and checkout-to-Pix on the candidate, components verified identical, site index and legacy decisions, qa-sweep, perf regressions, parked questions, source drift. An item never measured is `unknown`, which is not a pass. Exits 0 ready, 1 something fails, 2 nothing fails but an item could not be judged. With no migration.json and an intake.json written by `parity qa init`, it judges standalone QA instead: the profile decides which items apply, the ones it turns off are listed as excluded with their reason (never counted as a pass), and runs are read from whichever of <dir>/parity-output and ./parity-output holds the newest.",
   )
-  .option("--dir <path>", "The migration's .parity directory", ".parity")
-  .option("--output <path>", "Parity output dir holding runs/ (default: <dir>/parity-output)")
+  .option("--dir <path>", "The migration's (or standalone QA's) .parity directory", ".parity")
+  .option("--output <path>", "Parity output dir holding runs/ (default: <dir>/parity-output or its sibling ./parity-output, migrations: as before)")
   .option("--min-identical <pct>", "Share of in-use components that must be measured identical", "90")
   .option("--milestone <id>", "Judge only a milestone's pages and flows (see `parity milestones`); site-wide items stay and are marked")
   .option("--json", "Emit one-line JSON", false)
@@ -3417,6 +3419,48 @@ qa.addCommand(
           json: opts.json,
         }),
       );
+    }),
+);
+
+qa.addCommand(
+  new Command("init")
+    .description(
+      "Start QA of a site that no migration orchestrates: writes <dir>/intake.json (and nothing else) with a `qa` block, which switches `parity readiness --dir <dir>` to standalone mode. The profile (`--kind`) is YOUR answer and is never guessed: without it the command asks on a terminal and refuses elsewhere. Store versus content is a fact about the page, so it is detected (or given with --site) and recorded with its evidence. Never overwrites an intake (--force) and refuses a dir that holds a migration.json. See docs/qa-profiles.md.",
+    )
+    .option("--url <url>", "The live site under QA (the prod to pair with); not for new-site")
+    .option("--cand <url>", "The candidate under test (required for new-site: it is the only site)")
+    .option("--kind <kind>", `Profile: ${QA_PROFILE_IDS.join(" | ")}, or its intake kind (framework, storefront-replatform, commerce-backend-swap, new-site, framework-upgrade)`)
+    .option("--site <kind>", "commerce | content (default: detected from the page). Not the migration profile: that is --kind")
+    .option("--pages <paths>", 'Comma-separated paths to compare, e.g. "/,/p/x" (the readiness coverage item reads these)')
+    .option("--target <score>", "Score the candidate must reach (0-100). No default", (v) => Number(v))
+    .option("--dir <path>", "Where intake.json goes", ".parity")
+    .option("--force", "Replace an existing intake.json", false)
+    .option("--json", "Emit JSON", false)
+    .action(async (opts) => {
+      process.exit(
+        await qaInitCommand({
+          dir: opts.dir,
+          url: opts.url,
+          cand: opts.cand,
+          kind: opts.kind,
+          site: opts.site,
+          pages: opts.pages,
+          target: opts.target,
+          force: opts.force,
+          json: opts.json,
+        }),
+      );
+    }),
+);
+qa.addCommand(
+  new Command("profiles")
+    .description(
+      "The QA profile table: which checks, flows and readiness items apply to each kind of migration. --md prints docs/qa-profiles.md (generated from the same table, so there is no second list).",
+    )
+    .option("--md", "Print the Markdown doc", false)
+    .option("--json", "Emit JSON", false)
+    .action((opts) => {
+      process.exit(qaProfilesCommand({ md: opts.md, json: opts.json }));
     }),
 );
 

@@ -4,6 +4,7 @@ import chalk from "chalk";
 import { parseIntake } from "../intake/schema.ts";
 import { type Milestone, DEFAULT_MILESTONE, type ResolvedMilestone, resolveMilestone } from "../migrate/milestones.ts";
 import { loadPlan } from "../migrate/plan.ts";
+import { readIntake } from "../qa/mode.ts";
 
 const readJson = (f: string): unknown => {
   try {
@@ -29,8 +30,12 @@ export function loadMilestones(dir: string): { source: "state" | "intake" | "def
       ? (["intake", fromIntake] as const)
       : (["default", [DEFAULT_MILESTONE]] as const);
   const plan = loadPlan(dir);
+  // Standalone QA has no plan: the intake's own pages stand in, so a milestone that names paths
+  // resolves. Their kinds are unknown, so a milestone naming a KIND still reports it as `missing`.
+  const intake = !plan && !state ? readIntake(dir) : null;
+  const standIn = intake?.qa ? { pages: (intake.scope?.pages ?? []).map((path) => ({ path, kind: "unknown" })) } : null;
   // No plan yet: nothing resolves, and everything is `missing` rather than silently empty.
-  return { source, plan: Boolean(plan), milestones: list.map((m) => resolveMilestone(plan ?? { pages: [] }, m)) };
+  return { source, plan: Boolean(plan), milestones: list.map((m) => resolveMilestone(plan ?? standIn ?? { pages: [] }, m)) };
 }
 
 /** `parity milestones` — what ships first, resolved to plan pages, with what could not be found. */
