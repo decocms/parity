@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { filterInScope, scopeOrExit } from "../scope/routes.ts";
 import chalk from "chalk";
 import * as cheerio from "cheerio";
 import type { Browser } from "playwright";
@@ -1020,7 +1021,7 @@ export async function planAuditCommand(
   }
   const sitemapPaths = await (deps.sitemapPaths
     ? deps.sitemapPaths()
-    : resolveSitemapUrls(prodUrl).then((us) => us.flatMap((u) => toPath(u) ?? []))
+    : resolveSitemapUrls(prodUrl, undefined, { scope: scopeOrExit({ dir: opts.dir }) }).then((us) => us.flatMap((u) => toPath(u) ?? []))
   ).catch(() => [] as string[]);
   const touchedRoutes = collectTouchedRoutes(opts.dir);
   const scan = selectScanPages(
@@ -1050,7 +1051,10 @@ export async function planAuditCommand(
       ? undefined
       : (deps.renderHtml ??
         (browser ? (path: string) => renderPage(browser, new URL(path, prodUrl).toString()) : undefined));
-  const discovery = await discoverEdges(plan, fetchHtml, scan.paths, pageIndex, now().getTime(), {
+  // The scan reads prod pages: plan rows and sitemap samples outside routes.json are not read.
+  const routesScope = scopeOrExit({ dir: opts.dir });
+  const scanPaths = filterInScope(scan.paths, routesScope, (p) => p).kept;
+  const discovery = await discoverEdges(plan, fetchHtml, scanPaths, pageIndex, now().getTime(), {
     renderHtml: render && (async (path) => goldenDom.get(path) ?? (await render(path))),
     parallel: 2,
     deadline: Date.now() + (opts.scanMinutes ?? 20) * 60_000,

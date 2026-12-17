@@ -13,6 +13,7 @@ import { lighthouseOpportunities } from "../checks/lighthouse-opportunities.ts";
 import { lighthouseScores } from "../checks/lighthouse-scores.ts";
 import { webVitalsDesktop, webVitalsMobile } from "../checks/web-vitals.ts";
 import { aggregateOpportunities } from "../diff/lighthouse.ts";
+import { type RoutesScope, scopeOrExit, scopePathsOrExit } from "../scope/routes.ts";
 import { resolveSitemapUrls } from "../diff/sitemap.ts";
 import { launchBrowser } from "../engine/browser.ts";
 import { capturePage, newVitalsContext } from "../engine/collect.ts";
@@ -39,6 +40,8 @@ import { runWithConcurrency } from "../util/concurrency.ts";
 import { isLocalhost } from "../util/localhost.ts";
 
 export interface VitalsOptions {
+  /** routes.json (or its directory); default ./.parity/routes.json when present. */
+  routes?: string;
   prod: string;
   cand: string;
   urls?: string;
@@ -102,7 +105,8 @@ export async function vitalsCommand(opts: VitalsOptions): Promise<number> {
   console.log(chalk.dim(`  cand: ${opts.cand}`));
 
   const discoverSpinner = ora("Descobrindo páginas…").start();
-  const pagePaths = await discoverPagePaths(opts.prod, opts);
+  const routesScope = scopeOrExit({ routes: opts.routes });
+  const pagePaths = scopePathsOrExit(await discoverPagePaths(opts.prod, opts, routesScope), routesScope, "page(s)");
   if (pagePaths.length === 0) {
     discoverSpinner.fail("Nenhuma página descoberta");
     return 2;
@@ -464,10 +468,10 @@ function lhToWebVitals(s: LhSample): WebVitals {
   return { lcp: s.lcp, cls: s.cls, fcp: s.fcp, ttfb: s.ttfb, inp: null, tbt: s.tbt ?? null };
 }
 
-async function discoverPagePaths(prodUrl: string, opts: VitalsOptions): Promise<string[]> {
+async function discoverPagePaths(prodUrl: string, opts: VitalsOptions, scope: RoutesScope | null): Promise<string[]> {
   if (opts.urls) return parseUrlList(opts.urls);
   const limit = opts.limit ?? 20;
-  const all = await resolveSitemapUrls(prodUrl);
+  const all = await resolveSitemapUrls(prodUrl, undefined, { scope });
   if (all.length === 0) return ["/"];
   const seen = new Set<string>(["/"]);
   const out: string[] = ["/"];

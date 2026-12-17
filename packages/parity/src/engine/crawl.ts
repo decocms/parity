@@ -1,3 +1,4 @@
+import { type RoutesScope, inScope } from "../scope/routes.ts";
 /**
  * Whole-site crawl for `parity sweep`.
  *
@@ -20,6 +21,8 @@ import { capturePage } from "./collect.ts";
 import { type PageKind, classifyPath } from "./sitemap-discover.ts";
 
 export interface CrawlOptions {
+  /** Route allow-list (`.parity/routes.json`): the crawl never queues a path outside it. */
+  scope?: RoutesScope | null;
   baseUrl: string;
   maxPages?: number;
   maxDepth?: number;
@@ -147,6 +150,9 @@ export async function crawlSite(
   const enqueue = (href: string, depth: number) => {
     const path = normalizeCrawlPath(href, opts.baseUrl, excludes);
     if (!path || seen.has(path)) return;
+    // The allow-list bounds the crawl itself: an out-of-scope link is never queued, so it is never
+    // visited, judged or turned into a finding. An exclude list cannot do this (it names what to avoid).
+    if (opts.scope && !inScope(path, opts.scope)) return;
     seen.add(path);
     const kind = classifyPath(path.split("?")[0] ?? path);
     discoveredByKind[kind] += 1;
@@ -154,9 +160,11 @@ export async function crawlSite(
   };
 
   enqueue("/", 0);
+  // `/` is usually out of a scoped crawl, so the literal allow patterns are the entry points.
+  for (const a of opts.scope?.allow ?? []) if (!a.includes("*")) enqueue(a, 0);
   // The sitemap is depth 1: it is one click from nowhere, but it is how a shopper arrives from
   // Google, so its pages deserve the same look as the menu's.
-  const sitemap = await resolveSitemapUrls(opts.baseUrl, opts.sitemapHint).catch(
+  const sitemap = await resolveSitemapUrls(opts.baseUrl, opts.sitemapHint, { scope: opts.scope }).catch(
     () => [] as string[],
   );
   for (const u of sitemap) enqueue(u, 1);

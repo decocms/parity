@@ -49,6 +49,7 @@ import { milestonesCommand } from "./commands/milestones.ts";
 import { depsCommand } from "./commands/deps.ts";
 import { readinessCommand } from "./commands/readiness.ts";
 import { coverageCommand, waiveCommand } from "./commands/coverage.ts";
+import { routesAddCommand, routesRemoveCommand, routesSetCommand, routesShowCommand } from "./commands/routes.ts";
 import { e2eCommand } from "./commands/e2e.ts";
 import { eventCommand } from "./commands/event.ts";
 import { knowledgeGapCommand, knowledgeGapsCommand } from "./commands/knowledge.ts";
@@ -294,6 +295,10 @@ program
     "--plan-dir <dir>",
     "Dir holding migration-plan.json (default: ./.parity when it exists). Findings that name a component the plan decided as-is / upgrade / skipped / vanished are counted as accepted: still shown, tagged with the plan's note, out of the defect headline. Never accepts a critical finding or a component with no decision. Issue #541.",
   )
+  .option(
+    "--routes <path>",
+    "routes.json (or its directory) — the fixed route allow-list. Default: <plan-dir|.parity>/routes.json when it exists; absent = unscoped. With it the run samples, crawls and judges ONLY allowed paths (a --pages pair is in scope by its prod path). Invalid or empty file = exit 2. See docs/scope.md.",
+  )
   .option("--no-visual-diff", "Skip the visual diff capture pass entirely")
   // No-ops since the visual module became deterministic (heatmap engine): there
   // is no LLM verdict left to cache. Kept so existing scripts still parse.
@@ -454,6 +459,10 @@ program
 
 program
   .command("e2e")
+  .option(
+    "--routes <path>",
+    "routes.json (or its directory) — the fixed route allow-list. Default ./.parity/routes.json when it exists; absent = unscoped, invalid = exit 2. Out-of-scope pages are never discovered, crawled or measured. See docs/scope.md.",
+  )
   .description(
     "Single-site functional end-to-end. Runs all functional flows (homepage, plp, pdp, purchase-journey, search, cart-interactions, optionally login) against ONE URL, then runs all checks in single-site mode. Use for 'does this site actually work?' verification — broader than `audit` (which only does vitals/console/network/images/seo).",
   )
@@ -503,6 +512,10 @@ program
 
 const sweep = program
   .command("sweep")
+  .option(
+    "--routes <path>",
+    "routes.json (or its directory) — the fixed route allow-list. Default ./.parity/routes.json when it exists; absent = unscoped, invalid = exit 2. Out-of-scope pages are never discovered, crawled or measured. See docs/scope.md.",
+  )
   .description(
     "Monthly QA sweep of ONE site: crawl the whole store (bounded), run every functional flow plus the sweep flows (logged-in account area, adversarial probes, checkout up to Pix), run all checks, compare with the previous sweep of the host, and optionally file findings as cards on the deco Studio task board (--board studio --yes). Login/checkout need PARITY_LOGIN_EMAIL/PASSWORD and `.parityrc.json` (login.enabled, checkout.enabled). Writes to the board are dry runs unless --yes.",
   )
@@ -1939,6 +1952,10 @@ program
 
 const cacheTopCommand = program
   .command("cache")
+  .option(
+    "--routes <path>",
+    "routes.json (or its directory) — the fixed route allow-list. Default ./.parity/routes.json when it exists; absent = unscoped, invalid = exit 2. Out-of-scope pages are never discovered, crawled or measured. See docs/scope.md.",
+  )
   .description(
     "Cache analysis focused on cand. Crawls N pages (lighter than `vitals`: no screenshots, no vitals, no scroll), groups requests by category, lists MISS-asset opportunities.",
   )
@@ -2041,6 +2058,10 @@ function buildCacheProbeCommand(name: string, deprecated: boolean): Command {
       (v) => Number(v),
       1500,
     )
+    .option(
+      "--routes <path>",
+      "routes.json (or its directory) — the fixed route allow-list. Default ./.parity/routes.json when it exists; absent = unscoped, invalid = exit 2. See docs/scope.md.",
+    )
     .option("--ua <string>", "Desktop user-agent override")
     .option("--output <dir>", "Output directory", "./parity-output")
     .option("--json", "Print a one-line JSON summary", false)
@@ -2056,6 +2077,10 @@ program.addCommand(buildCacheProbeCommand("cache-gap", true));
 
 program
   .command("loadtest")
+  .option(
+    "--routes <path>",
+    "routes.json (or its directory) — the fixed route allow-list. Default ./.parity/routes.json when it exists; absent = unscoped, invalid = exit 2. Out-of-scope pages are never discovered, crawled or measured. See docs/scope.md.",
+  )
   .description(
     "Constant-arrival-rate HTTP load (no browser) over sitemap paths, cycling device UAs so every cache segment is warmed; reports latency, status mix and hit rate per segment, device and path kind",
   )
@@ -2081,6 +2106,10 @@ program
 
 program
   .command("vitals")
+  .option(
+    "--routes <path>",
+    "routes.json (or its directory) — the fixed route allow-list. Default ./.parity/routes.json when it exists; absent = unscoped, invalid = exit 2. Out-of-scope pages are never discovered, crawled or measured. See docs/scope.md.",
+  )
   .description(
     "Crawls multiple pages (via sitemap.xml or --urls) and compares Web Vitals prod vs cand on each. HTML output with the top worst/best expanded.",
   )
@@ -2153,6 +2182,10 @@ program
 
 program
   .command("benchmark")
+  .option(
+    "--routes <path>",
+    "routes.json (or its directory) — the fixed route allow-list. Default ./.parity/routes.json when it exists; absent = unscoped, invalid = exit 2. Out-of-scope pages are never discovered, crawled or measured. See docs/scope.md.",
+  )
   .description(
     [
       "User Navigation Benchmark: warm before/after story for a Fresh→TanStack migration.",
@@ -2786,6 +2819,54 @@ program
       }),
     );
   });
+
+program
+  .command("routes")
+  .description(
+    "The fixed route allow-list of a migration (.parity/routes.json, PRODUCTION paths). When the file exists, every command, check and agent follows only it; without it nothing is scoped. Invalid file or empty allow = exit 2 everywhere, never 'unscoped' and never 'nothing allowed'. Every edit logs a routes-changed event. See docs/scope.md.",
+  )
+  .addCommand(
+    new Command("show")
+      .description("Print the list; --preview adds which plan pages and already-seen routes fall in and out")
+      .option("--dir <path>", "The migration's .parity directory", ".parity")
+      .option("--preview", "Show what the list keeps and drops", false)
+      .option("--json", "Emit one-line JSON", false)
+      .action((opts) => {
+        process.exit(routesShowCommand({ dir: opts.dir, preview: opts.preview, json: opts.json }));
+      }),
+  )
+  .addCommand(
+    new Command("set")
+      .description("Replace the list. /x is exactly /x, /x/** is /x and everything under it, * is one segment; deny beats allow")
+      .requiredOption("--allow <patterns>", "Comma-separated allow patterns (never empty)")
+      .option("--deny <patterns>", "Comma-separated deny patterns")
+      .option("--dir <path>", "The migration's .parity directory", ".parity")
+      .option("--by <who>", "Recorded in routes-changed (default: $PARITY_AGENT or cli)")
+      .action((opts) => {
+        process.exit(routesSetCommand({ dir: opts.dir, allow: opts.allow, deny: opts.deny, by: opts.by }));
+      }),
+  )
+  .addCommand(
+    new Command("add")
+      .description("Add one pattern to allow (or to deny with --deny); creates routes.json when absent")
+      .argument("<pattern>")
+      .option("--deny", "Add to deny instead of allow", false)
+      .option("--dir <path>", "The migration's .parity directory", ".parity")
+      .option("--by <who>", "Recorded in routes-changed")
+      .action((pattern, opts) => {
+        process.exit(routesAddCommand({ dir: opts.dir, pattern, asDeny: opts.deny, by: opts.by }));
+      }),
+  )
+  .addCommand(
+    new Command("remove")
+      .description("Remove one pattern. Refused for a pattern not in the list and for the last allow entry (delete the file to run unscoped)")
+      .argument("<pattern>")
+      .option("--dir <path>", "The migration's .parity directory", ".parity")
+      .option("--by <who>", "Recorded in routes-changed")
+      .action((pattern, opts) => {
+        process.exit(routesRemoveCommand({ dir: opts.dir, pattern, by: opts.by }));
+      }),
+  );
 
 program
   .command("coverage")
@@ -3445,6 +3526,10 @@ program
 
 program
   .command("extract")
+  .option(
+    "--routes <path>",
+    "routes.json (or its directory) — the fixed route allow-list. Default ./.parity/routes.json when it exists; absent = unscoped, invalid = exit 2. Out-of-scope pages are never discovered, crawled or measured. See docs/scope.md.",
+  )
   .description(
     "Single-site AI-ready component extraction (M5). No prod×cand comparison — captures structured data (HTML, computed styles, screenshot, assets, links, text) about a site's UI components (header, footer, nav, shelves, hero, minicart, ...) to feed an AI agent doing a from-scratch migration with no source code access.",
   )
@@ -3468,6 +3553,7 @@ program
   .action(async (opts) => {
     process.exit(
       await extractCommand({
+        routes: opts.routes,
         url: opts.url,
         pages: opts.pages,
         components: opts.components,
@@ -3546,6 +3632,10 @@ function buildCaptureCommand(name: string, deprecated: boolean): Command {
       "--storage-state <file>",
       "Playwright storageState (cookies + localStorage) to capture pages behind a login (my account, checkout). Without it those pages capture the login redirect.",
     )
+    .option(
+      "--routes <path>",
+      "routes.json (or its directory) — the fixed route allow-list. Default ./.parity/routes.json when it exists; absent = unscoped, invalid = exit 2. See docs/scope.md.",
+    )
     .option("--out <dir>", "Output directory (stable per host, for resume)", "./parity-migrate")
     .option("--refresh", "Re-run all phases even if cached artifacts exist", false)
     .option("--open", "Open the generated index.html visual report in the browser", false)
@@ -3561,6 +3651,7 @@ function buildCaptureCommand(name: string, deprecated: boolean): Command {
       }
       process.exit(
         await migrateCommand({
+          routes: opts.routes,
           url: opts.url,
           pages: opts.pages,
           components: opts.components,

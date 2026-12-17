@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { relative, resolve } from "node:path";
+import { filterInScope, scopeOrExit } from "../scope/routes.ts";
 import chalk from "chalk";
 import open from "open";
 import type { Page } from "playwright";
@@ -115,6 +116,8 @@ import { parseViewport } from "./section.ts";
  * phase whose artifact already exists unless `--refresh` is passed.
  */
 export interface MigrateOptions {
+  /** routes.json (or its directory); default ./.parity/routes.json when present. */
+  routes?: string;
   url: string;
   pages?: string;
   components?: string;
@@ -162,6 +165,7 @@ interface ResolvedPage {
 }
 
 export async function migrateCommand(opts: MigrateOptions): Promise<number> {
+  const routesScope = scopeOrExit({ routes: opts.routes });
   const viewport = parseViewport(opts.viewport);
   if (!viewport) {
     console.error(chalk.red(`viewport inválido: ${opts.viewport} (use mobile|desktop|tablet)`));
@@ -201,6 +205,14 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
   } catch (err) {
     console.error(chalk.red((err as Error).message));
     return 2;
+  }
+  if (routesScope) {
+    // `category-auto`/`pdp-auto` walk the storefront's own PLP/PDP links; the allow-list says that
+    // is not the migration. Explicit paths and the allow-list's literal entries are what remain.
+    const auto: string[] = pageTokens.filter((t) => t === "category-auto" || t === "pdp-auto");
+    if (auto.length) console.log(chalk.dim(`  routes scope: ${auto.join(", ")} dropped (they discover storefront pages)`));
+    pageTokens = pageTokens.filter((t) => !auto.includes(t));
+    if (!opts.pages) pageTokens = routesScope.allow.filter((a) => !a.includes("*"));
   }
   let playbook: string | undefined;
   if (opts.target) {
@@ -424,7 +436,7 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
           profile,
           profileEvidence,
         ));
-        sitemapUrls = await discoverSitemapUrls(page, opts.url);
+        sitemapUrls = filterInScope(await discoverSitemapUrls(page, opts.url), routesScope, (u) => u).kept;
         // No sitemap and no pinned page list: the site's own navigation is the
         // next best map. Read AFTER lazy content resolved — a deferred header
         // or footer is exactly where the links are.
@@ -434,7 +446,7 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
           );
           const renderedHtml = await page.content().catch(() => homeHtml);
           const robots = await fetchRobotsViaPage(page, new URL(opts.url).origin);
-          linkDiscovery = await discoverRoutesFromLinks(page, opts.url, renderedHtml, robots);
+          linkDiscovery = await discoverRoutesFromLinks(page, opts.url, renderedHtml, robots, undefined, routesScope);
         }
       } finally {
         await page.close().catch(() => undefined);
@@ -491,6 +503,24 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
         `${JSON.stringify({ pages: resolvedPages, sitemapUrls: classified, discovery }, null, 2)}\n`,
         "utf8",
       );
+    }
+    // Applied after the cache read too: a sitemap.json cut before routes.json existed must not
+    // smuggle storefront pages back into the plan. Pinned pages and `category-auto`/`pdp-auto`
+    // resolutions go through the same gate as the sitemap sample.
+    if (routesScope) {
+      const gate = filterInScope(resolvedPages, routesScope, (p) => pathOf(p.url));
+      if (gate.dropped.length) {
+        console.log(
+          chalk.yellow(
+            `  routes scope: ${gate.dropped.length} page(s) outside routes.json left out of the plan: ${gate.dropped.map((p) => pathOf(p.url)).join(", ")}`,
+          ),
+        );
+      }
+      resolvedPages = gate.kept;
+      if (resolvedPages.length === 0) {
+        console.error(chalk.red("  ✖ every resolved page is outside routes.json: nothing to capture (this is not a pass). Pass --url on an allowed path or --pages with allowed paths."));
+        return 2;
+      }
     }
     if (resolvedPages.length === 0) {
       console.error(chalk.red("nenhuma página resolvida a partir de --pages"));

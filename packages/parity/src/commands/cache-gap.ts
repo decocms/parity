@@ -12,6 +12,7 @@ import {
   verdictForSegmentation,
 } from "../diff/cache-probe.ts";
 import { resolveSitemapUrls } from "../diff/sitemap.ts";
+import { type RoutesScope, scopeOrExit, scopePathsOrExit } from "../scope/routes.ts";
 import { noise } from "../engine/noise.ts";
 import { classifyPath } from "../engine/sitemap-discover.ts";
 import { computeVerdict } from "../engine/verdict.ts";
@@ -23,6 +24,8 @@ import { runWithConcurrency } from "../util/concurrency.ts";
 import { resolveDeprecatedPagesLimit } from "../util/pages.ts";
 
 export interface CacheGapOptions {
+  /** routes.json (or its directory); default ./.parity/routes.json when present. */
+  routes?: string;
   url: string;
   /** Routes for the breadth phase (0 skips the HTML phase). */
   limit?: number;
@@ -511,6 +514,12 @@ export async function cacheGapCommand(
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function selectRoutes(opts: CacheGapOptions): Promise<string[]> {
+  const scope = scopeOrExit({ routes: opts.routes });
+  const picked = await selectRoutesUnscoped(opts, scope);
+  return picked.length === 0 ? picked : scopePathsOrExit(picked, scope, "route(s)");
+}
+
+async function selectRoutesUnscoped(opts: CacheGapOptions, scope: RoutesScope | null): Promise<string[]> {
   const max = resolveDeprecatedPagesLimit(opts, 20);
   if (max === 0) return [];
   if (opts.urls) {
@@ -519,7 +528,7 @@ async function selectRoutes(opts: CacheGapOptions): Promise<string[]> {
       : opts.urls.split(",");
     return raw.map((s) => s.trim()).filter(Boolean).slice(0, max);
   }
-  const urls = await resolveSitemapUrls(opts.url);
+  const urls = await resolveSitemapUrls(opts.url, undefined, { scope });
   const paths = urls.map((u) => {
     try {
       return new URL(u).pathname;
