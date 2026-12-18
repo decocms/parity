@@ -205,6 +205,7 @@ export function SettingsPage() {
             <TabsContent value="contas" className="min-w-0"><AccountsTab s={accounts} admin={admin} onUnlock={() => setUnlockOpen(true)} /></TabsContent>
             <TabsContent value="maquinas" className="min-w-0"><MachinesTab s={accounts} /></TabsContent>
             <TabsContent value="hub" className="grid min-w-0 gap-3">
+              {view.chat?.error && <p role="alert" className="surface p-3 text-sm text-tone-bad" data-testid="chat-error">O parity bot está com erro: o deco.chat recusou o último post (HTTP {view.chat.error.status}, {new Date(view.chat.error.at).toLocaleString("pt-BR")}). Confira a sala, o id e o token do bot; ele tenta de novo a cada 10 minutos.</p>}
               {view.adminConfigured && !view.persisted && <p className="text-sm text-tone-warn">Este hub não guarda configurações em arquivo: nada daqui pode ser salvo.</p>}
               <ul className="flex flex-col gap-2">
                 {SETTING_META.map((m) => {

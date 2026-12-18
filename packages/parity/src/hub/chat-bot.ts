@@ -44,7 +44,9 @@ export function chatConfig(
     get("chatBotToken"),
     get("chatSigningSecret"),
   ];
-  return url && room && botId && token && secret
+  // The token travels to this host in a header: whatever the source of the value (env, file), never in the clear.
+  if (!url || !/^https:\/\//i.test(url)) return null;
+  return room && botId && token && secret
     ? { url: url.replace(/\/$/, ""), room, botId, token, secret }
     : null;
 }
@@ -158,6 +160,12 @@ export interface ChatState {
   sentAt: Record<string, number[]>;
   /** Do not post before this (ms): the room paused the thread or rate-limited us. */
   waitUntil: number;
+  /** Which thread generation each migration is on: a person closing a thread starts the next one. */
+  gen: Record<string, number>;
+  /** Lines the bot posted that carry no question (openers, notes, stops, replies): a reply to one is not an answer. */
+  others: string[];
+  /** The last refusal the room gave that waiting will not fix (a 4xx), for the settings page. No url, no token. */
+  error?: { status: number; at: number };
 }
 
 const emptyChatState = (): ChatState => ({
@@ -168,9 +176,12 @@ const emptyChatState = (): ChatState => ({
   deliveries: [],
   sentAt: {},
   waitUntil: 0,
+  gen: {},
+  others: [],
 });
 const KEEP_DELIVERIES = 500;
 const KEEP_MESSAGES = 500;
+const KEEP_OTHERS = 500;
 
 export function readChatState(file: string): ChatState {
   try {
@@ -191,7 +202,12 @@ function writeChatState(file: string, s: ChatState): void {
   const tmp = `${file}.${process.pid}.tmp`;
   writeFileSync(
     tmp,
-    JSON.stringify({ ...s, messages, deliveries: s.deliveries.slice(-KEEP_DELIVERIES) }),
+    JSON.stringify({
+      ...s,
+      messages,
+      deliveries: s.deliveries.slice(-KEEP_DELIVERIES),
+      others: s.others.slice(-KEEP_OTHERS),
+    }),
     { mode: 0o600 },
   );
   chmodSync(tmp, 0o600);
@@ -204,7 +220,7 @@ function writeChatState(file: string, s: ChatState): void {
 
 export interface ChatConfigOfMigration {
   /** The line in main the thread was opened from, and the thread itself. Kept after the first post. */
-  thread?: { main: number; id: string };
+  thread?: { main: number; id: string } | null;
   /** Handles (without `@`) of the people responsible. */
   mention?: string[];
 }
@@ -254,7 +270,10 @@ export function writeChatConfig(
     return { ok: false, error: "migration.json ilegível: não vou sobrescrever" };
   }
   const prev = (state.chat ?? {}) as ChatConfigOfMigration;
-  state.chat = { ...prev, ...patch };
+  const next: ChatConfigOfMigration = { ...prev, ...patch };
+  // `thread: null` forgets a closed thread; nothing else ever removes one.
+  if (next.thread === null) next.thread = undefined;
+  state.chat = next;
   mkdirSync(dir, { recursive: true });
   const tmp = `${file}.${process.pid}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`);
@@ -327,10 +346,24 @@ interface Outgoing {
   key: string;
 }
 
+/** deco.chat refuses a body over 16 KB; stay well under it (the text is not the whole body). */
+const MAX_POST_BYTES = 14_000;
+/** At most this many "respondida" notes in one post; the rest go on the next poll. */
+const MAX_NOTES = 20;
+
+interface Chunk {
+  out: Outgoing;
+  fresh: Question[];
+  noted: Question[];
+  stopped: boolean;
+}
+
 /**
- * Pure: what one migration has to say right now, as ONE post. New open questions (numbered when
- * more than one), questions answered somewhere other than the chat, and a stop, in that order.
- * `link` is the hub address for the migration, if known.
+ * Pure: what one migration has to say right now. New open questions (numbered when more than one),
+ * questions answered somewhere other than the chat, and a stop. Normally ONE post; a long list is
+ * split into parts under `MAX_POST_BYTES`, each with its own numbering and its own
+ * `messageId → questions` mapping, because deco.chat refuses an oversized body for good (413) and
+ * a post that can never land would be retried forever. `link` is the hub address, if known.
  */
 function composeOutgoing(
   m: ChatWatched,
@@ -338,7 +371,7 @@ function composeOutgoing(
   state: Pick<ChatState, "messages" | "posted" | "told" | "status">,
   cfg: ChatConfigOfMigration,
   link: string | null,
-): { out: Outgoing | null; fresh: Question[]; noted: Question[]; stopped: boolean } {
+): Chunk[] {
   const fresh = questions.filter(
     (q) => q.status === "open" && !state.posted.includes(`${m.id}:${q.id}`),
   );
@@ -346,46 +379,67 @@ function composeOutgoing(
     Object.entries(state.messages).find(
       ([, v]) => v.migration === m.id && v.questions.includes(qid),
     )?.[0];
-  const noted = questions.filter(
-    (q) =>
-      q.status === "answered" &&
-      q.via !== "chat" &&
-      state.posted.includes(`${m.id}:${q.id}`) &&
-      !state.told.includes(`${m.id}:${q.id}`),
-  );
+  const noted = questions
+    .filter(
+      (q) =>
+        q.status === "answered" &&
+        q.via !== "chat" &&
+        state.posted.includes(`${m.id}:${q.id}`) &&
+        !state.told.includes(`${m.id}:${q.id}`),
+    )
+    .slice(0, MAX_NOTES);
   const before = state.status[m.id];
   const stopped = m.runStatus === "stopped" && before !== undefined && before !== "stopped";
-  if (!fresh.length && !noted.length && !stopped) return { out: null, fresh, noted, stopped };
+  if (!fresh.length && !noted.length && !stopped) return [];
 
-  const parts: string[] = [];
   const mention = (cfg.mention ?? []).map((h) => `@${h}`).join(" ");
-  if (fresh.length) {
+  const build = (qs: Question[], withNotes: boolean, withStop: boolean): Chunk => {
+    const parts: string[] = [];
+    if (qs.length) {
+      parts.push(
+        `${mention ? `${mention} ` : ""}${qs.length === 1 ? "1 pergunta precisa" : `${qs.length} perguntas precisam`} de você${qs.some((q) => q.kind === "hard-stop") ? " — bloqueia a migração" : ""}`,
+        ...qs.map((q, i) => describe(q, qs.length > 1 ? i + 1 : null)),
+        howToAnswer(qs, link),
+      );
+    }
+    const ns = withNotes ? noted : [];
     parts.push(
-      `${mention ? `${mention} ` : ""}${fresh.length === 1 ? "1 pergunta precisa" : `${fresh.length} perguntas precisam`} de você${fresh.some((q) => q.kind === "hard-stop") ? " — bloqueia a migração" : ""}`,
-      ...fresh.map((q, i) => describe(q, fresh.length > 1 ? i + 1 : null)),
-      howToAnswer(fresh, link),
-    );
-  }
-  if (noted.length)
-    parts.push(
-      ...noted.map(
+      ...ns.map(
         (q) =>
           `Respondida por ${clip(q.by ?? "alguém", 60)} via ${q.via ?? "hub"}: ${clip(q.question ?? q.id, 120)}`,
       ),
     );
-  if (stopped)
-    parts.push(
-      `${fresh.length ? "" : mention ? `${mention} ` : ""}a migração parou${m.runReason ? ` (${clip(m.runReason, 200)})` : ""}${link ? `\n${link}` : ""}`,
-    );
-  const first = noted[0];
-  const replyTo = !fresh.length && first ? Number(msgOf(first.id)) || undefined : undefined;
-  const key = `${m.id}:${fresh.map((q) => q.id).join(",")}|${noted.map((q) => q.id).join(",")}|${stopped ? "stop" : ""}`;
-  return {
-    out: { text: parts.join("\n"), questions: fresh.map((q) => q.id), replyTo, key },
-    fresh,
-    noted,
-    stopped,
+    if (withStop)
+      parts.push(
+        `${qs.length ? "" : mention ? `${mention} ` : ""}a migração parou${m.runReason ? ` (${clip(m.runReason, 200)})` : ""}${link ? `\n${link}` : ""}`,
+      );
+    const first = ns[0];
+    const replyTo = !qs.length && first ? Number(msgOf(first.id)) || undefined : undefined;
+    const key = `${m.id}:${qs.map((q) => q.id).join(",")}|${ns.map((q) => q.id).join(",")}|${withStop ? "stop" : ""}`;
+    return {
+      out: { text: parts.join("\n"), questions: qs.map((q) => q.id), replyTo, key },
+      fresh: qs,
+      noted: ns,
+      stopped: withStop,
+    };
   };
+
+  // Greedy split of the questions; notes and the stop ride in the first part.
+  const groups: Question[][] = [];
+  let cur: Question[] = [];
+  for (const q of fresh) {
+    const tryWith = [...cur, q];
+    const size = Buffer.byteLength(
+      build(tryWith, groups.length === 0, groups.length === 0 && stopped).out.text,
+    );
+    if (cur.length && size > MAX_POST_BYTES) {
+      groups.push(cur);
+      cur = [q];
+    } else cur = tryWith;
+  }
+  if (cur.length) groups.push(cur);
+  if (!groups.length) return [build([], true, stopped)];
+  return groups.map((g, i) => build(g, i === 0, i === 0 && stopped));
 }
 
 /** client_id: 8–64 chars of `A-Za-z0-9_-`, stable for the same content so a retry never double-posts. */
@@ -405,90 +459,137 @@ export interface TickDeps {
 }
 
 /**
- * One pass of the sink. Order matters: the thread first (so a failure there says nothing), then one
- * post per migration, and state is written only for what landed.
+ * One pass of the sink. Order matters: the thread first (so a failure there says nothing), then the
+ * post(s) of each migration, and state is written only for what landed.
  */
 export async function chatTick(d: TickDeps): Promise<void> {
   const now = (d.now ?? Date.now)();
   const state = readChatState(d.file);
   const watched = await d.watched();
   let dirty = false;
+  const fail = (r: Reply, m: ChatWatched, what: string) => {
+    wait(state, r, now, d.cfg.botId, m.id, what);
+    dirty = true;
+  };
   for (const m of watched) {
     const qs = readQuestions(m.dir);
     const cfg = readChat(m.dir);
-    const c = composeOutgoing(m, qs, state, cfg, d.link(m.id));
+    const chunks = composeOutgoing(m, qs, state, cfg, d.link(m.id));
     // A stop is remembered even when nothing is said, so the next poll sees the transition.
-    const seen = state.status[m.id];
-    if (m.runStatus && seen !== m.runStatus && !c.out) {
+    if (m.runStatus && state.status[m.id] !== m.runStatus && !chunks.length) {
       state.status[m.id] = m.runStatus;
       dirty = true;
     }
-    if (!c.out || now < state.waitUntil) continue;
+    if (!chunks.length || now < state.waitUntil) continue;
     const recent = (state.sentAt[m.id] ?? []).filter((t) => now - t < 3_600_000);
     state.sentAt[m.id] = recent;
     if (recent.length >= MAX_POSTS_PER_HOUR) continue;
 
-    let thread = cfg.thread;
+    let thread = cfg.thread ?? undefined;
     if (!thread) {
-      const main = await d.client.post({
-        text: `Migração ${clip(m.name, 80)}`,
-        client_id: clientId(`main:${m.id}`),
-      });
+      // A person closing a thread starts the next generation: new line, new thread, new keys. The
+      // old keys would hand back the closed thread forever and the bot would never speak again.
+      const gen = state.gen[m.id] ?? 1;
+      const title = `Migração ${clip(m.name, 80)}${gen > 1 ? ` (${gen})` : ""}`;
+      const main = await d.client.post({ text: title, client_id: clientId(`main:${m.id}:${gen}`) });
       if (!main.ok) {
-        wait(state, main, now);
-        dirty = true;
+        fail(main, m, "opening line");
         continue;
       }
       const mainId = Number(main.body.id);
+      state.others.push(String(mainId));
       const t = await d.client.thread({
         from_message_id: mainId,
-        title: `Migração ${clip(m.name, 80)}`,
-        client_id: clientId(`thread:${m.id}`),
+        title,
+        client_id: clientId(`thread:${m.id}:${gen}`),
       });
       if (!t.ok || typeof t.body.thread !== "string") {
-        wait(state, t, now);
-        dirty = true;
+        fail(t, m, "opening thread");
         continue;
       }
-      // A person closed it: never reopen it, and keep it quiet rather than posting into the void.
-      if (t.body.done === true) continue;
+      if (t.body.done === true) {
+        state.gen[m.id] = gen + 1;
+        dirty = true;
+        console.error(
+          `chat-bot: a person closed the thread of migration "${m.id}"; the next post opens a new one`,
+        );
+        continue;
+      }
       thread = { main: mainId, id: t.body.thread };
       writeChatConfig(m.dir, { thread });
     }
-    const r = await d.client.post({
-      text: c.out.text,
-      thread: thread.id,
-      ...(c.out.replyTo ? { reply_to: c.out.replyTo } : {}),
-      client_id: clientId(c.out.key),
-    });
-    if (!r.ok) {
-      wait(state, r, now);
+    for (const c of chunks) {
+      if (state.sentAt[m.id] && (state.sentAt[m.id] as number[]).length >= MAX_POSTS_PER_HOUR)
+        break;
+      const r = await d.client.post({
+        text: c.out.text,
+        thread: thread.id,
+        ...(c.out.replyTo ? { reply_to: c.out.replyTo } : {}),
+        client_id: clientId(c.out.key),
+      });
+      if (!r.ok) {
+        // 410: the thread was closed (or killed) under us. Forget it; the next tick opens the next one.
+        if (r.status === 410) {
+          writeChatConfig(m.dir, { thread: null });
+          state.gen[m.id] = (state.gen[m.id] ?? 1) + 1;
+          dirty = true;
+          console.error(
+            `chat-bot: the thread of migration "${m.id}" is gone (HTTP 410); the next post opens a new one`,
+          );
+          break;
+        }
+        fail(r, m, "post");
+        break;
+      }
+      const id =
+        typeof r.body.id === "number" || typeof r.body.id === "string" ? String(r.body.id) : null;
+      if (id) {
+        if (c.out.questions.length)
+          state.messages[id] = { migration: m.id, questions: c.out.questions };
+        else state.others.push(id);
+      }
+      state.posted.push(...c.fresh.map((q) => `${m.id}:${q.id}`));
+      state.told.push(...c.noted.map((q) => `${m.id}:${q.id}`));
+      (state.sentAt[m.id] as number[]).push(now);
+      if (m.runStatus && c.stopped) state.status[m.id] = m.runStatus;
+      state.error = undefined;
       dirty = true;
-      continue;
     }
-    if (typeof r.body.id === "number" || typeof r.body.id === "string") {
-      if (c.out.questions.length)
-        state.messages[String(r.body.id)] = { migration: m.id, questions: c.out.questions };
-    }
-    state.posted.push(...c.fresh.map((q) => `${m.id}:${q.id}`));
-    state.told.push(...c.noted.map((q) => `${m.id}:${q.id}`));
-    state.sentAt[m.id] = [...recent, now];
-    if (m.runStatus) state.status[m.id] = m.runStatus;
-    dirty = true;
+    if (m.runStatus && state.status[m.id] === undefined) state.status[m.id] = m.runStatus;
   }
-  // Questions that left the open list stay remembered only while their line can still be looked up.
   if (dirty) {
-    // The route marks delivery ids while a tick is awaiting the network: keep theirs.
-    state.deliveries = readChatState(d.file).deliveries;
+    // The route and the inbound handler write while a tick is awaiting the network: keep theirs.
+    const cur = readChatState(d.file);
+    state.deliveries = cur.deliveries;
+    state.others = [...new Set([...state.others, ...cur.others])];
     writeChatState(d.file, state);
   }
 }
 
-/** 409 (room paused), 429 (`Retry-After`) and a network error all mean "not now"; none marks anything sent. */
-function wait(state: ChatState, r: Reply, now: number) {
+/**
+ * 409 (room paused), 429 (`Retry-After`) and a network error mean "not now". A final 4xx (400, 404,
+ * 413, 422...) will not get better by asking again once a minute either: back off for ten minutes,
+ * and record the status (never the url or the token) so the settings page can say the chat is failing.
+ * None of them marks anything sent.
+ */
+function wait(
+  state: ChatState,
+  r: Reply,
+  now: number,
+  botId: string,
+  migration: string,
+  what: string,
+) {
   if (r.status === 429) state.waitUntil = now + (r.retryAfter ?? 60) * 1000;
   else if (r.status === 409) state.waitUntil = now + 10 * 60_000;
   else if (r.status === 0 || r.status >= 500) state.waitUntil = now + 60_000;
+  else {
+    state.waitUntil = now + 10 * 60_000;
+    state.error = { status: r.status, at: now };
+    console.error(
+      `chat-bot: bot ${botId} ${what} for migration "${migration}" refused (HTTP ${r.status})`,
+    );
+  }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -572,6 +673,15 @@ export interface InboundDeps {
   /** Where each local migration's `.parity` lives, by id. A migration this hub does not hold is not here. */
   dirOf: (migration: string) => string | null;
   link: (id: string) => string | null;
+  /** The hub's own address, for a mention that is not about any migration. */
+  root: () => string | null;
+}
+
+/** Remembers a line of ours that is not a question, so a reply to it is never read as an answer. */
+function rememberOther(file: string, id: string): void {
+  const s = readChatState(file);
+  s.others.push(id);
+  writeChatState(file, s);
 }
 
 /** A display name from the event: short, one line, no control characters. It is a label, never an identity. */
@@ -599,22 +709,30 @@ export async function handleEvent(
   const state = readChatState(d.file);
   const line = msg.reply_to != null ? state.messages[String(msg.reply_to)] : undefined;
   const dir = line ? d.dirOf(line.migration) : null;
-  const post = (text: string) =>
-    d.client.post({
+  const post = async (text: string) => {
+    const r = await d.client.post({
       text,
       ...(ev.thread ? { thread: ev.thread } : {}),
       reply_to: msg.id as number,
       client_id: clientId(`re:${ev.event_id ?? msg.id}`),
     });
-  // Not a reply to a question line (or one of a migration this hub does not hold): acknowledge with the hub, act on nothing.
-  if (!line || !dir) {
-    // Nothing to say about a line we know nothing of, unless it is addressed to the bot: the platform only delivers those.
-    const hub = line ? d.link(line.migration) : null;
+    // Our own reply carries no question: a "valeu" under it must not get an answer of its own.
+    if (r.ok && r.body.id !== undefined) rememberOther(d.file, String(r.body.id));
+    return r;
+  };
+  // A reply to one of our own lines that asks nothing (a note, the opener, an outcome): nothing to say.
+  if (msg.reply_to != null && state.others.includes(String(msg.reply_to))) return "ignored";
+  // A question of a migration this hub does not hold (a remote one, or another machine's): silently ignored.
+  if (line && !dir) return "ignored";
+  // A mention that is not a reply to a question: acknowledged with a link to the hub, nothing else is acted on.
+  if (!line) {
+    const hub = d.root();
     await post(`Não entendi isso como resposta a uma pergunta.${hub ? ` Hub: ${hub}` : ""}`).catch(
       () => undefined,
     );
     return "hub-link";
   }
+  if (!dir) return "ignored";
   await d.client.ack({ message_id: msg.id, status: "doing" });
   const all = readQuestions(dir);
   const listed = line.questions.map((id) => all.find((q) => q.id === id) ?? ({ id } as Question));

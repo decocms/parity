@@ -391,6 +391,7 @@ export interface SettingsView {
   keys: SettingView[];
   /** Only when the request carried an admin token: whether the hub accepts it. */
   admin?: boolean;
+  chat?: { configured: boolean; error: { status: number; at: number } | null };
 }
 /** The hub's settings; secrets come back as `{set, source}`, never as a value. Scoped inside a migration, which the server answers too. */
 export const loadSettings = () => get<SettingsView>("/api/hub-settings");

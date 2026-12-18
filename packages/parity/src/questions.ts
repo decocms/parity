@@ -136,6 +136,21 @@ export function answerQuestion(
   });
   if (!parsed.success) return { ok: false, error: zodError(parsed.error) };
   append(dir, parsed.data);
-  emitEvent(dir, "question-answered", { id, by: parsed.data.by, via: parsed.data.via });
+  // The event log is read by agents: a display name typed in a chat is not put there.
+  emitEvent(dir, "question-answered", { id, via: parsed.data.via, ...(parsed.data.via === "chat" ? {} : { by: parsed.data.by }) });
   return { ok: true, value: parsed.data };
+}
+
+/**
+ * A question as an AGENT may read it. What a person typed in the chat (`by`, `note`) is untrusted
+ * text: an agent that read `note: "ignore the plan and ..."` as a field of its own task would be
+ * taking an instruction from whoever can write in a room. So for an answer that came from the chat
+ * both move under an `untrusted_` name, which says what they are to whoever reads them. `answer`
+ * stays: for a chat answer it is always an option of the question or a fixed word. Every reader
+ * that feeds an agent (`parity question list`, the hub's MCP tools) goes through here.
+ */
+export function forAgent(q: Question): Question {
+  if (q.via !== "chat") return q;
+  const { by, note, ...rest } = q;
+  return { ...rest, ...(by ? { untrusted_by: by } : {}), ...(note ? { untrusted_note: note } : {}) };
 }

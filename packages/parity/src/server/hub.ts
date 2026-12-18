@@ -31,7 +31,7 @@ import {
 import { capacityView } from "../hub/milestones.ts";
 import { type ChatMigration, generalChat } from "../hub/general-chat.ts";
 import { postWebhook, startNotifier, webhookBody } from "../hub/notify.ts";
-import { type ChatFetch, type ChatWatched, chatClient, chatConfig, firstDelivery, handleEvent, readChat, startChatSink, testChat, verifyEvent, writeChatConfig } from "../hub/chat-bot.ts";
+import { type ChatFetch, type ChatWatched, chatClient, chatConfig, firstDelivery, handleEvent, readChat, readChatState, startChatSink, testChat, verifyEvent, writeChatConfig } from "../hub/chat-bot.ts";
 import { createAccounts } from "./hub-accounts.ts";
 import { type Logins, createLogins } from "./hub-login.ts";
 import { type Given, SETTING_KEYS, type SettingKey, createSettings } from "./hub-settings.ts";
@@ -837,6 +837,8 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     adminConfigured: Boolean(adminToken),
     canWrite: Boolean(adminToken && settings.file),
     keys: settings.view(),
+    // Why the bot is silent when the room refuses it for good (a 4xx): status and time, never a url or a token.
+    chat: { configured: chatCfg() !== null, error: readChatState(chatFile).error ?? null },
   });
 
   /**
@@ -919,10 +921,14 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     } catch {
       return sendJson(res, 400, { error: "invalid JSON" });
     }
-    const id = String(req.headers["x-deco-delivery-id"] ?? ev.event_id ?? "");
-    if (id && !firstDelivery(chatFile, id)) return sendJson(res, 200, { ok: true, duplicate: true });
+    // The delivery id header is NOT under the signature, the body's `event_id` is: dedupe on the signed
+    // one, so nobody can replay a captured body under a fresh header, and a header that disagrees is a forgery.
+    if (typeof ev.event_id !== "string" || !ev.event_id) return sendJson(res, 400, { error: "event_id missing" });
+    const header = req.headers["x-deco-delivery-id"];
+    if (header !== undefined && header !== ev.event_id) return sendJson(res, 401, { error: "delivery id does not match the signed event" });
+    if (!firstDelivery(chatFile, ev.event_id)) return sendJson(res, 200, { ok: true, duplicate: true });
     sendJson(res, 200, { ok: true });
-    void handleEvent(ev, { cfg, client: chatClient(cfg, opts.chatFetch), file: chatFile, dirOf: localDir, link: hubLink }).catch((e) => console.error(`chat-bot: ${(e as Error).name}`));
+    void handleEvent(ev, { cfg, client: chatClient(cfg, opts.chatFetch), file: chatFile, dirOf: localDir, link: hubLink, root: () => settings.get("publicUrl") ?? null }).catch((e) => console.error(`chat-bot: ${(e as Error).name}`));
   }
 
   /** Per-migration people to mention. Reading is the hub's; writing is the admin's, like every setting. */

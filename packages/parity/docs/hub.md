@@ -365,7 +365,7 @@ the `@handle`s the bot mentions (`migration.json` → `chat.mention`; the thread
   hour. An answer given in the hub or the CLI adds one "Respondida por X via hub" line under it.
 - **In.** `POST /api/chat/bot` (also under `/m/<id>/`) is outside the hub token: the signature
   (`X-Deco-Signature`, `v1=` HMAC of `v1:<timestamp>:<body>`), a timestamp within 5 minutes and an unseen
-  `X-Deco-Delivery-Id` are the credential. The answer is a 200 first; the ack (`doing`, `done`) and the
+  `event_id` of the signed body (a delivery-id header that disagrees is a 401) are the credential. The answer is a 200 first; the ack (`doing`, `done`) and the
   reply line come after, and a failed ack never undoes a recorded answer. Any member of the room may
   answer; the person's display name is recorded as `by`, `via` is `chat`.
 - **What a reply can say.** The text is untrusted data and never reaches an agent: only the number or
@@ -373,7 +373,9 @@ the `@handle`s the bot mentions (`migration.json` → `chat.mention`; the thread
   `negar: <motivo>` (stored as `aprovado` / `negado`; the reason goes to `note`, capped). In a numbered
   post, one line per question: `1: aprovar`, `2: opção B`. Anything else gets "responda pelo hub" and
   changes nothing, as does a reply to a line that is not a question. Only a person's line answers.
-- A migration this hub does not hold (a remote one) is ignored with a 200. The bot's own memory
+- A reply to a line of a migration this hub does not hold (a remote one) gets a 200 and nothing else; a mention that is not a reply gets one line with the hub link; a reply to one of the bot's own non-question lines (a note, the opener) is ignored.
+- A thread a person closes (or that comes back 410) is replaced: the next post opens "Migração <name> (2)". A long list is split into parts under 14 KB; a final 4xx backs off for ten minutes and shows on the settings page. What a person types in the chat (`by`, `note`) is shown to agents only as `untrusted_by` / `untrusted_note`.
+- A migration this hub does not hold is ignored with a 200. The bot's own memory
   (`~/.config/parity/chat-bot.json`) is per hub.
 
 ## Settings (`/settings`)

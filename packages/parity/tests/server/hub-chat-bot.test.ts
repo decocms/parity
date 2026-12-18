@@ -47,9 +47,18 @@ describe("POST /api/chat/bot", () => {
   };
   const deliver = (
     body: object,
-    over: { ts?: string; sig?: string; id?: string; path?: string; secret?: string } = {},
+    over: {
+      ts?: string;
+      sig?: string;
+      id?: string;
+      header?: string;
+      path?: string;
+      secret?: string;
+    } = {},
   ) => {
-    const raw = JSON.stringify(body);
+    const id = over.id ?? `d-${Math.random()}`;
+    // The signed `event_id` is the delivery id; the header must agree with it.
+    const raw = JSON.stringify({ ...body, event_id: id });
     const ts = over.ts ?? String(Math.floor(Date.now() / 1000));
     return fetch(`${hub.url}${over.path ?? "/api/chat/bot"}`, {
       method: "POST",
@@ -58,7 +67,7 @@ describe("POST /api/chat/bot", () => {
         "content-type": "application/json",
         "x-deco-timestamp": ts,
         "x-deco-signature": over.sig ?? signEvent(over.secret ?? CHAT.chatSigningSecret, ts, raw),
-        "x-deco-delivery-id": over.id ?? `d-${Math.random()}`,
+        "x-deco-delivery-id": over.header ?? id,
       },
       body: raw,
     });
@@ -141,6 +150,61 @@ describe("POST /api/chat/bot", () => {
     );
     await vi.waitFor(() => expect(sent.length).toBeGreaterThan(0)); // the "Não entendi" line, a mention is acknowledged
     expect(readQuestions(dir)).toEqual([]);
+  });
+
+  it("dedupes on the signed event_id: a header that disagrees is a forgery, a missing event_id is refused", async () => {
+    await start();
+    const r1 = await deliver(event(1, "x"), { id: "signed-1", header: "other-header" });
+    expect(r1.status).toBe(401);
+    // A captured body replayed under a fresh header cannot dodge the dedupe.
+    expect((await deliver(event(1, "x"), { id: "signed-2" })).status).toBe(200);
+    expect((await deliver(event(1, "x"), { id: "signed-2", header: "fresh-header" })).status).toBe(
+      401,
+    );
+    expect((await deliver(event(1, "x"), { id: "signed-2" })).status).toBe(200);
+    const raw = JSON.stringify({ type: "message" });
+    const ts = String(Math.floor(Date.now() / 1000));
+    const noId = await fetch(`${hub.url}/api/chat/bot`, {
+      method: "POST",
+      headers: {
+        "x-deco-timestamp": ts,
+        "x-deco-signature": signEvent(CHAT.chatSigningSecret, ts, raw),
+      },
+      body: raw,
+    });
+    expect(noId.status).toBe(400);
+  });
+
+  it("does not run the bot over http: a chatUrl from env that is not https leaves it off", async () => {
+    await start({ chatUrl: "http://chat.example.test" });
+    const raw = JSON.stringify({ event_id: "e1" });
+    const ts = String(Math.floor(Date.now() / 1000));
+    const r = await fetch(`${hub.url}/api/chat/bot`, {
+      method: "POST",
+      headers: {
+        "x-deco-timestamp": ts,
+        "x-deco-signature": signEvent(CHAT.chatSigningSecret, ts, raw),
+      },
+      body: raw,
+    });
+    expect(r.status).toBe(404);
+  });
+
+  it("shows on the settings view when the room refuses the bot for good, without a token", async () => {
+    writeFileSync(
+      join(tmp.path, "c.json"),
+      JSON.stringify({ error: { status: 404, at: 1_800_000_000_000 } }),
+    );
+    await start();
+    const view = await (
+      await fetch(`${hub.url}/api/hub-settings`, { headers: { authorization: `Bearer ${TOKEN}` } })
+    ).text();
+    expect(JSON.parse(view).chat).toEqual({
+      configured: true,
+      error: { status: 404, at: 1_800_000_000_000 },
+    });
+    for (const secret of [CHAT.chatBotToken, CHAT.chatSigningSecret])
+      expect(view).not.toContain(secret);
   });
 
   it("is off (404) until the bot is fully configured", async () => {

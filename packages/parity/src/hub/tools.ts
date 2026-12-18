@@ -21,6 +21,7 @@ import {
   readJsonl,
   listTasks,
   hubOverview,
+  forAgent,
   readQuestions,
   roundText,
   roundsList,
@@ -183,7 +184,7 @@ export function hubTools(ctx: ToolContext, via: "web" | "mcp"): ToolDef[] {
       description:
         "Questions the run parked in questions.jsonl (last line per id), open and answered, with options and the default the run applied.",
       inputSchema: NONE,
-      handler: () => json(readQuestions(dir)),
+      handler: () => json(readQuestions(dir).map(forAgent)),
     },
     {
       name: "ANSWER_QUESTION",

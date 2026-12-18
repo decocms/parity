@@ -334,7 +334,7 @@ export function runningAgents(events: MigrationEvent[], now = Date.now()) {
 
 // --- questions ------------------------------------------------------------
 
-export { type Question, readQuestions } from "../questions.ts";
+export { type Question, forAgent, readQuestions } from "../questions.ts";
 
 const openQuestions = (dir: string) => readQuestions(dir).filter((q) => q.status === "open");
 
