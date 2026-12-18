@@ -12,7 +12,7 @@ import { queueOf } from "./queue-overlay.ts";
 import { mergedSeen, peekPr, prCtx } from "./pr-state.ts";
 import { type MigrationEvent, emitEvent } from "../events.ts";
 import { openHalts } from "../halts.ts";
-import { belongsTo, unpublishedWork } from "./unpublished.ts";
+import { belongsTo, unpublishedRead } from "./unpublished.ts";
 import { answerQuestion as answerQuestionLine, readQuestions } from "../questions.ts";
 import { discoverRuns, loadRunDir } from "../storage/fs.ts";
 import { type TaskContext, appendBudgetRequest } from "../task/inbox.ts";
@@ -636,6 +636,7 @@ export function overview(dir: string, output = defaultOutput(dir), now = Date.no
     scoreRun: sor.measured ? sor.runId : null,
   };
   const agents = runningAgents(events, now);
+  const unpub = unpublishedRead(dir);
   const tasks = listTasks(dir, events);
   const byStatus: Record<string, number> = {};
   for (const t of tasks) byStatus[t.status] = (byStatus[t.status] ?? 0) + 1;
@@ -677,7 +678,9 @@ export function overview(dir: string, output = defaultOutput(dir), now = Date.no
     /** Additive: each lost agent with the halt that explains it, when the log has one. */
     lost: agents.lost,
     /** Worktrees with commits no remote has or uncommitted changes, minus those a running agent is still working in. */
-    unpublished: unpublishedWork(dir).filter((w) => !agents.running.some((a) => belongsTo(w, a))),
+    unpublished: unpub.items.filter((w) => !agents.running.some((a) => belongsTo(w, a))),
+    /** null = not read yet: an empty `unpublished` then means unknown, not none. */
+    unpublishedReadAt: unpub.readAt,
     counts: {
       queue: queue.length,
       findings,

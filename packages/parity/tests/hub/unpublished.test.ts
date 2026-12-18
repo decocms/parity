@@ -9,7 +9,7 @@ import {
   belongsTo,
   refreshUnpublished,
   unpublishedIn,
-  unpublishedWork,
+  unpublishedRead,
 } from "../../src/hub/unpublished.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
@@ -128,7 +128,7 @@ describe("unpublished work in the agents' worktrees", () => {
       ev(20, { type: "agent-stop", agent: "porter", id: "a", ok: false }),
     ];
     const entry = (events: MigrationEvent[]) =>
-      sessionsView(events, now, w)
+      sessionsView(events, now, { items: w, readAt: null })
         .groups.flatMap((g) => g.entries)
         .find((e) => e.role === "porter");
     expect(entry(stopped)?.unpublished).toEqual(w);
@@ -173,9 +173,17 @@ describe("unpublished work in the agents' worktrees", () => {
     writeFileSync(join(wip, "h.txt"), "x");
     git(wip, "add", "-A");
     git(wip, "commit", "-q", "-m", "wip");
-    expect(unpublishedWork(dir)).toEqual([]); // not read yet: synchronous, git has not even been asked
+    // Not read yet: synchronous (git has not even been asked), and MARKED so "[]" is never taken for "none".
+    expect(unpublishedRead(dir)).toEqual({ items: [], readAt: null });
+    const first = sessionsView([], Date.now(), unpublishedRead(dir));
+    expect(first.unpublishedReadAt).toBeNull();
+    expect(overview(dir).unpublishedReadAt).toBeNull();
     await refreshUnpublished(dir);
-    expect(unpublishedWork(dir)).toHaveLength(1);
+    const read = unpublishedRead(dir);
+    expect(read.items).toHaveLength(1);
+    expect(read.readAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    expect(sessionsView([], Date.now(), read).unpublishedReadAt).toBe(read.readAt);
+    expect(overview(dir).unpublishedReadAt).toBe(read.readAt);
   });
 
   it("reads every worktree with --no-optional-locks, so it never takes an agent's index.lock", async () => {
@@ -199,7 +207,14 @@ describe("unpublished work in the agents' worktrees", () => {
     for (const c of calls) expect(c).toContain("--no-optional-locks");
   });
 
-  it("a branch whose PR merged is not 'unpublished': after a squash merge the work is on main", async () => {
+  const cache = (info: Record<string, unknown>) =>
+    writeFileSync(
+      join(dir, "pr-state.json"),
+      JSON.stringify({ prs: { "41": { at: Date.now(), info: { number: 41, ...info } } } }),
+    );
+
+  /** A fix/a1 worktree with one local commit and a gate naming PR 41, and the PR cache saying what the hub last saw of it. */
+  const merged = (pr: { state: string; headSha?: string }, hook = true) => {
     const wip = wt("fix-a1", "fix/a1");
     writeFileSync(join(wip, "h.txt"), "x");
     git(wip, "add", "-A");
@@ -212,11 +227,64 @@ describe("unpublished work in the agents' worktrees", () => {
         gates: { a1: { branch: "fix/a1", pr: 41 } },
       }),
     );
-    expect(await unpublishedIn(dir)).toHaveLength(1); // open PR: still unpublished
+    if (hook)
+      writeFileSync(
+        join(dir, "events.jsonl"),
+        `${JSON.stringify({ ts: new Date().toISOString(), type: "pr-merged", pr: 41 })}\n`,
+      );
     writeFileSync(
-      join(dir, "events.jsonl"),
-      `${JSON.stringify({ ts: new Date().toISOString(), type: "pr-merged", pr: 41 })}\n`,
+      join(dir, "pr-state.json"),
+      JSON.stringify({ prs: { "41": { at: Date.now(), info: { number: 41, ...pr } } } }),
     );
+    return wip;
+  };
+
+  // Each case is its own migration dir: the hub keeps a PR's settled state in memory, so one dir cannot replay three situations.
+  it("a merge known only from the hook (no head to compare) cannot clear a worktree", async () => {
+    merged({ state: "merged" });
+    expect(await unpublishedIn(dir)).toHaveLength(1);
+  });
+
+  it("an open PR clears nothing, whatever its head", async () => {
+    const wip = merged({ state: "open" }, false);
+    cache({ state: "open", headSha: git(wip, "rev-parse", "HEAD").trim() });
+    expect(await unpublishedIn(dir)).toHaveLength(1);
+  });
+
+  it("a merged PR clears its worktree at the PR's last head, but not a commit made after the merge", async () => {
+    const wip = merged({ state: "merged" }, false);
+    cache({ state: "merged", headSha: git(wip, "rev-parse", "HEAD").trim() });
+    expect(await unpublishedIn(dir)).toEqual([]); // squash-merged, nothing since: the work is on main
+    writeFileSync(join(wip, "after.txt"), "y");
+    git(wip, "add", "-A");
+    git(wip, "commit", "-q", "-m", "after the merge");
+    expect(await unpublishedIn(dir)).toEqual([
+      { worktree: "fix-a1", branch: "fix/a1", ahead: 2, dirty: 0 },
+    ]);
+  });
+
+  it("a merged PR's worktree with uncommitted files stays listed, even at the PR's head", async () => {
+    const wip = merged({ state: "merged" }, false);
+    cache({ state: "merged", headSha: git(wip, "rev-parse", "HEAD").trim() });
     expect(await unpublishedIn(dir)).toEqual([]);
+    writeFileSync(join(wip, "scratch.txt"), "z");
+    expect(await unpublishedIn(dir)).toEqual([
+      { worktree: "fix-a1", branch: "fix/a1", ahead: 1, dirty: 1 },
+    ]);
+  });
+
+  it("the name fallback strips only known role prefixes: footer is not header-footer, header is fwup-header", () => {
+    const w = (worktree: string, branch: string) => ({ worktree, branch, ahead: 1, dirty: 0 });
+    expect(belongsTo(w("header-footer", "port/header-footer"), { component: "footer" })).toBe(
+      false,
+    );
+    expect(belongsTo(w("port-header-footer", "port/header-footer"), { component: "footer" })).toBe(
+      false,
+    );
+    expect(belongsTo(w("fwup-header", "fwup/header"), { component: "header" })).toBe(true);
+    expect(belongsTo(w("port-footer", "port/footer"), { component: "footer" })).toBe(true);
+    expect(
+      belongsTo(w("header-footer", "port/header-footer"), { component: "header-footer" }),
+    ).toBe(true);
   });
 });

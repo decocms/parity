@@ -13,7 +13,7 @@ import type { MigrationEvent } from "../events.ts";
 import { openHalts } from "../halts.ts";
 import { type Run, pairRuns } from "../timeline/compute.ts";
 import { type LostCause, NOISE_TYPES, liveRule, lostCause, runState } from "./data.ts";
-import { type Unpublished, belongsTo } from "./unpublished.ts";
+import { type Unpublished, type UnpublishedRead, belongsTo } from "./unpublished.ts";
 
 export const ROLES = [
   "orchestrator",
@@ -63,6 +63,8 @@ export interface SessionEntry {
 }
 
 export interface SessionsView {
+  /** When the worktrees' unpublished work was last read; null = not read yet, so no entry lacking `unpublished` is evidence of none. */
+  unpublishedReadAt: string | null;
   running: number;
   total: number;
   /** Non-empty groups only, in ROLES order. */
@@ -106,7 +108,12 @@ const roleOf = (agent: string): Role => {
   return (ROLES as readonly string[]).includes(k) && k !== "system" ? (k as Role) : "other";
 };
 
-export function sessionsView(events: MigrationEvent[], now = Date.now(), unpublished: Unpublished[] = []): SessionsView {
+export function sessionsView(
+  events: MigrationEvent[],
+  now = Date.now(),
+  read: UnpublishedRead = { items: [], readAt: null },
+): SessionsView {
+  const unpublished = read.items;
   const { runs } = pairRuns(events);
   const live = liveRule(events, now);
   const status = runState(events, now).status;
@@ -206,6 +213,7 @@ export function sessionsView(events: MigrationEvent[], now = Date.now(), unpubli
       .sort((a, b) => rank(a) - rank(b) || b.startedAt.localeCompare(a.startedAt)),
   })).filter((g) => g.entries.length);
   return {
+    unpublishedReadAt: read.readAt,
     // The orchestrator counts only as itself working; a subagent in flight is what "running" means here.
     running: entries.filter(
       (e) => e.state === "running" && e.role !== "orchestrator" && e.role !== "system",

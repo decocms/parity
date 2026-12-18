@@ -81,12 +81,15 @@ One server, two faces:
   `git rev-list HEAD --not --remotes` (a pure read: it never takes the `index.lock` an agent's own
   `git add` needs), asynchronously and at most 8 worktrees at a time. A request never waits for git: it
   gets the last answer and, when it is older than 15 s, starts a refresh in the background (the first poll
-  of a hub has nothing yet, and shows nothing, not "all published"). A worktree that no longer exists is not
-  listed, and neither is one whose branch has a merged PR (found through the gates; after a squash merge the
-  work is on main). An agent is matched to its worktree by the `worktree` recorded on its `agent-start` (a
+  of a hub has nothing yet: the sessions view and the overview say so with `unpublishedReadAt: null`, and a
+  consumer must read an empty `unpublished` next to a null as "not read yet", never as "all published"; the
+  `SESSIONS` tool description says the same). A worktree that no longer exists is not
+  listed, and neither is one whose branch has a merged PR (found through the gates) when it is clean and its HEAD is
+  the PR's last head (`headRefOid`, cached with the PR): after a squash merge the work is on main, but a commit
+  made since, an uncommitted file, or a merge the hub only knows from the hook (no head to compare) keeps it listed. An agent is matched to its worktree by the `worktree` recorded on its `agent-start` (a
   `worktree: <path>` line in the dispatch's first four lines, else the dispatcher's cwd inside
   `.parity/worktrees/`), exactly. Only for logs without it, by its card/component equal to the whole worktree
-  name or the branch's last segment (role prefix allowed: `header` is `port-header`, not `fix-header-2`).
+  name or the branch's last segment (a known role prefix `port|fix|fwup|perf|qa|review|hunt|feat|style` allowed: `header` is `port-header`, not `fix-header-2`, and `footer` is not `header-footer`).
   Shown on the agent only once it is no longer running. The main
   session has no `agent-start`, so the orchestrator is one entry built from the events that carry no
   `agent`; its list leaves out the live feed's bookkeeping types (`NOISE_TYPES`, which includes

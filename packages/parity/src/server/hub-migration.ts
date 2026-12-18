@@ -6,7 +6,7 @@ import { NODE_ID, clampScale, designOf, renderCached } from "../design/open.ts";
 import { componentCard, warmCardPr, warmQueuePrs } from "../hub/card.ts";
 import { defaultOutput, eventsBackfill, hubOverview, readEvents, readJsonl, requestBudget, roundText } from "../hub/data.ts";
 import { sessionsView } from "../hub/sessions.ts";
-import { unpublishedWork } from "../hub/unpublished.ts";
+import { unpublishedRead } from "../hub/unpublished.ts";
 import { sessionChat } from "../hub/chat.ts";
 import { summarizeUsage } from "../llm/usage.ts";
 import { timeReport } from "../commands/time.ts";
@@ -383,7 +383,7 @@ export function localMigration(opts: LocalSource, version: string): Migration {
       case "/api/events":
         return { status: 200, body: eventsBackfill(opts.dir) };
       case "/api/sessions":
-        return { status: 200, body: sessionsView(readEvents(opts.dir), Date.now(), unpublishedWork(opts.dir)) };
+        return { status: 200, body: sessionsView(readEvents(opts.dir), Date.now(), unpublishedRead(opts.dir)) };
       case "/api/sessions/chat":
         return { status: 200, body: sessionChat(readEvents(opts.dir), params.get("key") ?? "", readTasks(opts.dir).tasks) };
       // The rows the overview leaves out (it is polled): the coverage list asks for them on its own.

@@ -38,12 +38,16 @@ const git = (cwd: string, args: string[]) =>
   );
 
 /** One worktree, or null when git cannot read it (a torn one is not "clean", it is skipped) or it holds nothing local. */
-export async function readWorktree(path: string, name: string): Promise<Unpublished | null> {
-  const [status, count] = await Promise.all([
+export async function readWorktree(
+  path: string,
+  name: string,
+): Promise<(Unpublished & { head: string }) | null> {
+  const [status, count, oid] = await Promise.all([
     git(path, ["status", "--porcelain=v1", "--branch"]),
     git(path, ["rev-list", "--count", "HEAD", "--not", "--remotes"]),
+    git(path, ["rev-parse", "HEAD"]),
   ]);
-  if (status === null || count === null) return null;
+  if (status === null || count === null || oid === null) return null;
   const lines = status.split("\n").filter(Boolean);
   const head = lines.find((l) => l.startsWith("## ")) ?? "";
   // `## feat/x...origin/feat/x [ahead 2]`, `## feat/x` (no upstream), `## HEAD (no branch)`, `## No commits yet on x`
@@ -51,7 +55,13 @@ export async function readWorktree(path: string, name: string): Promise<Unpublis
   const ahead = Number.parseInt(count, 10) || 0;
   const dirty = lines.filter((l) => !l.startsWith("## ")).length;
   if (!ahead && !dirty) return null;
-  return { worktree: name, branch: !branch || branch === "HEAD" ? null : branch, ahead, dirty };
+  return {
+    worktree: name,
+    branch: !branch || branch === "HEAD" ? null : branch,
+    ahead,
+    dirty,
+    head: oid.trim(),
+  };
 }
 
 /** `fn` over `items`, at most `limit` at a time: 32 worktrees must not mean 64 git processes at once. */
@@ -72,9 +82,11 @@ async function pool<T, R>(items: T[], limit: number, fn: (x: T) => Promise<R>): 
 /**
  * The migration's own worktrees (`<target>/.parity/worktrees/*`, where the orchestrator puts every
  * agent's) that hold unpublished work. A worktree that no longer exists is not a directory here, so
- * it never shows. A branch whose PR was merged is dropped: after a squash merge its commits are
- * "not on any remote" but the work is on main (`prOf` finds the PR from the gates, `mergedSeen` /
- * the PR cache say it merged).
+ * it never shows. A branch whose PR was merged is dropped only when nothing happened to it since:
+ * after a squash merge its commits are "not on any remote" but the work is on main. It must be clean
+ * AND its HEAD must be the PR's last head (`headRefOid`, cached with the PR): a commit made after the
+ * merge, or an uncommitted change, is exactly the work that never left, so it stays. A merge known only
+ * from the hook's `pr-merged` event carries no head, so it cannot clear anything.
  */
 export async function unpublishedIn(dir: string): Promise<Unpublished[]> {
   const d = resolve(dir);
@@ -92,12 +104,19 @@ export async function unpublishedIn(dir: string): Promise<Unpublished[]> {
   const read = await pool(names, 8, (n) => readWorktree(join(root, n), n));
   const seen = mergedSeen(d);
   const ctx = prCtx(d);
-  const merged = (name: string) => {
-    const pr = prOf(state, name).pr;
-    return pr !== undefined && (seen.has(pr) || peekPr(ctx, pr).state === "merged");
+  const landed = (w: Unpublished & { head: string }) => {
+    const pr = prOf(state, w.worktree).pr;
+    if (pr === undefined || w.dirty > 0) return false;
+    const info = peekPr(ctx, pr);
+    return (
+      (info.state === "merged" || seen.has(pr)) &&
+      info.headSha !== undefined &&
+      info.headSha === w.head
+    );
   };
   return read
-    .filter((w): w is Unpublished => w !== null && !merged(w.worktree))
+    .filter((w): w is Unpublished & { head: string } => w !== null && !landed(w))
+    .map(({ head: _head, ...w }) => w)
     .sort((a, b) => a.worktree.localeCompare(b.worktree));
 }
 
@@ -106,6 +125,12 @@ const cache = new Map<
   string,
   { items: Unpublished[]; at: number; pending?: Promise<Unpublished[]> }
 >();
+
+/** What was last read, and when. `readAt: null` = nothing read yet: an empty `items` then means "unknown", not "none". */
+export interface UnpublishedRead {
+  items: Unpublished[];
+  readAt: string | null;
+}
 
 /** Re-read now (one read at a time per migration); what a poll triggers in the background and what tests await. */
 export function refreshUnpublished(dir: string): Promise<Unpublished[]> {
@@ -128,14 +153,21 @@ export function refreshUnpublished(dir: string): Promise<Unpublished[]> {
 
 /**
  * What a request handler calls: the last answer, immediately. Never waits for git. Stale (or never
- * read) starts a refresh in the background, so the first poll of a hub answers `[]` and the next one
- * has the list: that `[]` means "not read yet", and the screen shows nothing for it, never a pass.
+ * read) starts a refresh in the background. `readAt` is null until the first read lands: the first
+ * poll of a hub has `items: []` and `readAt: null`, which is "not read yet" and must not be taken for
+ * "no unpublished work" (the sessions view and the overview carry it as `unpublishedReadAt`).
  */
-export function unpublishedWork(dir: string): Unpublished[] {
+export function unpublishedRead(dir: string): UnpublishedRead {
   const cur = cache.get(resolve(dir));
   if (!cur || Date.now() - cur.at > TTL_MS) void refreshUnpublished(dir);
-  return cur?.items ?? [];
+  return {
+    items: cur?.items ?? [],
+    readAt: cur && cur.at > 0 ? new Date(cur.at).toISOString() : null,
+  };
 }
+
+/** The prefixes the orchestrator's worktrees and branches carry; any other leading word is part of the name (`header-footer` is not `footer`). */
+const ROLE_PREFIX = /^(port|fix|fwup|perf|qa|review|reviewer|hunt|feat|style)-/;
 
 const kebab = (s: string) =>
   s
@@ -159,6 +191,6 @@ export function belongsTo(
 ): boolean {
   if (a.worktree) return nameOf(a.worktree) === w.worktree;
   const names = [w.worktree, w.branch?.split("/").pop() ?? ""].map(kebab).filter(Boolean);
-  const candidates = new Set([...names, ...names.map((n) => n.replace(/^[a-z]+-/, ""))]);
+  const candidates = new Set([...names, ...names.map((n) => n.replace(ROLE_PREFIX, ""))]);
   return [a.card, a.component].some((k) => k && kebab(k).length >= 3 && candidates.has(kebab(k)));
 }
