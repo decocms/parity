@@ -44,6 +44,10 @@
           {
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/delegation-guard.mjs\""
+          },
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/hunter-deadline.mjs\""
           }
         ]
       },
@@ -62,6 +66,15 @@
           {
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/routes-scope-guard.mjs\""
+          }
+        ]
+      },
+      {
+        "matcher": "Bash|Read|Write|Grep|Glob|mcp__plugin_parity_context7__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/hunter-deadline.mjs\""
           }
         ]
       }

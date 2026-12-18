@@ -1205,6 +1205,14 @@ the probes. A long listing page costs more: the scroll is ~250 ms per viewport-h
 cart that does not add, a menu that does not expand: anything behind an interaction is invisible
 to it. Those are `parity run`'s flows and `parity states`.
 
+## `parity doctor --plugin` — is what runs what you installed?
+
+Warns when `~/.claude/plugins/cache/parity/parity/<version>` holds a copy other than the one
+`installed_plugins.json` says is loaded, and when any cached `agents/*.md` pins a dated model id
+(`claude-haiku-4-5-20251001`) instead of the `haiku` alias. A session that resolves an old copy runs the
+old agents and models; the repo moved to aliases in #821, so a run still reporting Haiku 4.5 is a stale
+install, not a repo bug. Fix: `/plugin update parity`, then delete the old version directories. Exit 0 clean, 1 warnings.
+
 ## `parity time` — how long, and why it stopped
 
 ```

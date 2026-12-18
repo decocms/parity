@@ -11,17 +11,21 @@
 //     `subagent_type` is denied too: it resolves to a default or a fork of the caller, i.e. the
 //     caller's own long context copied into a new agent.
 //   - Caller is the runner → nothing is allowed. The runner never opens anyone.
-//   - Anything else (the main thread, a `--agent` main thread, a subagent that is not ours) →
-//     ALLOW, this hook has no opinion. `agent_id` is what marks a subagent: `agent_type` alone
-//     is also set on a `--agent` main thread.
+//   - Caller is the MAIN thread (no `agent_id`; `agent_type` alone is also set on a `--agent`
+//     main thread) during an ACTIVE migration → only `parity:<x>`, or the bare `<x>` when it is
+//     exactly a file in agents/. `general-purpose`, `Explore`, `Plan`, an unknown name and a
+//     missing `subagent_type` (defaults to general-purpose) are denied, naming the nearest
+//     `parity:<x>`: a generic agent runs on the session's own (Opus) model with none of parity's
+//     rules (8 such dispatches in one real migration). No active migration → ALLOW, so a session
+//     that merely has the plugin enabled is untouched.
+//   - Anything else (a subagent that is not ours) → ALLOW, this hook has no opinion.
 //
 // Depth: the hook input carries no spawn depth, so depth 2 (orchestrator → agent → runner) is set
 // where the session starts, `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=2` (hooks/lib/spawn-claude.mjs,
 // the cockpit and workers launchers). A session the user starts by hand has no such variable and
 // relies on this hook alone, which is enough: the only thing it lets through has no `Agent`.
 //
-// Main-thread dispatch rules (e.g. "only parity:* agents") belong in this same file, so there is
-// one hook answering "may this dispatch happen", not two that can disagree.
+// One hook answers "may this dispatch happen" for both callers, so two hooks cannot disagree.
 //
 // Fails OPEN on any error (bad JSON, unreadable agents/): a gate must never wedge a session.
 
@@ -56,7 +60,45 @@ try {
 }
 
 const caller = bare(input?.agent_type);
-if (!input?.agent_id || !agents.has(caller)) process.exit(0);
+
+// Where a generic type most plausibly wanted to go. A hint, never a grant.
+const HINTS = { "general-purpose": "porter", explore: "scout", plan: "triager", claude: "porter", "": "runner" };
+function distance(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++)
+    for (let j = 1; j <= b.length; j++)
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+function nearest(type, names) {
+  const t = type.toLowerCase().replace(/^parity:/, "");
+  if (t in HINTS && names.includes(HINTS[t])) return HINTS[t];
+  return [...names].sort((x, y) => distance(t, x) - distance(t, y))[0];
+}
+
+if (!input?.agent_id) {
+  // Main thread. Everything below fails OPEN: an unreadable state or an empty agents/ must not
+  // turn into "deny every dispatch".
+  try {
+    const { activeMigration } = await import("./lib/state.mjs");
+    if (!activeMigration(input?.cwd || process.cwd())) process.exit(0);
+  } catch {
+    process.exit(0);
+  }
+  const names = [...agents];
+  if (!names.length) process.exit(0);
+  const type = String(input.tool_input?.subagent_type ?? "").trim();
+  if (type && agents.has(bare(type))) process.exit(0);
+  deny(
+    `Dispatch denied: subagent_type ${type || "(none — defaults to general-purpose)"} is not a parity agent. ` +
+      "During a migration every dispatch is parity:<agent> — a generic agent runs on the session's own (Opus) " +
+      `model without parity's rules. Use subagent_type: "parity:${nearest(type, names)}" (nearest fit). ` +
+      `Available: ${names.map((n) => `parity:${n}`).join(", ")}. If none fits, use the closest one or stop and ` +
+      "log the gap (parity event); do not fall back to a generic agent.",
+  );
+}
+if (!agents.has(caller)) process.exit(0);
 
 if (caller === RUNNER) {
   deny("parity: the runner never dispatches another agent. Run the command and return the summary.");
