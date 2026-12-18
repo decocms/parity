@@ -43,6 +43,10 @@ export function collectAgentUsage(
       .map((l) => l.dispatchId),
   );
   const { runs, files } = runTranscriptFiles(events, []);
+  const attemptOf = new Map<string, number>();
+  for (const e of events)
+    if (e.type === "agent-start" && typeof e.id === "string" && typeof e.attempt === "number")
+      attemptOf.set(e.id, e.attempt);
   const lines: UsageLine[] = [];
   for (const r of runs) {
     if (have.has(r.key)) continue;
@@ -64,8 +68,11 @@ export function collectAgentUsage(
       res.unreadable++;
       continue;
     }
+    // A model that spent no tokens served nothing (Claude Code's `<synthetic>` placeholder for an API error).
     const models = Object.fromEntries(
-      Object.entries(u.byModel).map(([m, t]) => [
+      Object.entries(u.byModel)
+        .filter(([, t]) => t.total > 0)
+        .map(([m, t]) => [
         m,
         { input: t.input, output: t.output, cacheRead: t.cacheRead, cacheWrite: t.cacheCreation },
       ]),
@@ -96,6 +103,7 @@ export function collectAgentUsage(
       page: r.page,
       card: r.card ?? r.component,
       dispatchId: r.key,
+      attempt: attemptOf.get(r.key),
       turns: u.turns,
       models,
     });

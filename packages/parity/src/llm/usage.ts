@@ -46,6 +46,8 @@ export interface UsageLine extends UsageTokens {
   page?: string;
   card?: string;
   dispatchId?: string;
+  /** Nth dispatch of a producer on the same card/page (hooks/emit-agent-lifecycle.mjs); absent when unknown. */
+  attempt?: number;
   turns?: number;
   /** Tokens per model when a dispatch used more than one, so cost can be applied at read time. */
   models?: Record<string, { input: number; output: number; cacheRead: number; cacheWrite: number }>;
@@ -396,6 +398,7 @@ export function priceLines(lines: Array<Partial<UsageLine>>, prices?: Prices) {
     let cost = 0;
     let complete = true;
     for (const [model, t] of Object.entries(l.models)) {
+      if (t.input + t.output + t.cacheRead + t.cacheWrite === 0) continue;
       const p = prices[model];
       if (!p) {
         unpriced.add(model);

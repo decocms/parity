@@ -8,6 +8,7 @@ import { defaultOutput, eventsBackfill, hubOverview, readEvents, readJsonl, requ
 import { sessionsView } from "../hub/sessions.ts";
 import { sessionChat } from "../hub/chat.ts";
 import { readPrices, summarizeUsage } from "../llm/usage.ts";
+import { agentsReport } from "../timeline/agents.ts";
 import { timeReport } from "../commands/time.ts";
 import { capacityView, milestonesReport } from "../hub/milestones.ts";
 import { readiness } from "../hub/readiness.ts";
@@ -390,6 +391,8 @@ export function localMigration(opts: LocalSource, version: string): Migration {
         return { status: 200, body: loadCoverage(opts.dir, output) };
       case "/api/usage":
         return { status: 200, body: summarizeUsage(readJsonl(join(opts.dir, "llm-usage.jsonl")), readPrices() ?? undefined) };
+      case "/api/agents":
+        return { status: 200, body: agentsReport(opts.dir, { prices: readPrices() ?? undefined }) };
       case "/api/embeddable":
         // Always the proxy: the panes must come through the allow-listed route.
         return { status: 200, body: { embed: false } };

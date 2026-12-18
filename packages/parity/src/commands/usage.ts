@@ -23,7 +23,7 @@ export interface UsageOptions {
   noCollect?: boolean;
 }
 
-const n = (x: number | null) =>
+export const n = (x: number | null) =>
   x === null
     ? "-"
     : x >= 1e6

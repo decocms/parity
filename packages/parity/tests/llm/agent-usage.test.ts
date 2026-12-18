@@ -122,6 +122,16 @@ describe("collecting agent dispatches into the usage ledger", () => {
     expect(lines()).toHaveLength(1);
   });
 
+  it("a model that spent no tokens (Claude Code's <synthetic> placeholder) is not one the dispatch used", () => {
+    const t = transcript("syn.jsonl", [
+      ...msg("m1", 1000, [10, 5, 100, 20]),
+      ...msg("m2", 2000, [0, 0, 0, 0], "<synthetic>"),
+    ]);
+    dispatch("d1", "porter", 1, { transcript: t });
+    collectAgentUsage(dir, { now: NOW });
+    expect(Object.keys(lines()[0]?.models ?? {})).toEqual(["claude-model-a"]);
+  });
+
   it("never writes a zero for what it could not read: running, no transcript, still being written", () => {
     dispatch("run", "fixer", 1, { stop: false });
     dispatch("gone", "fixer", 1, { transcript: join(tmp.path, "missing.jsonl") });
@@ -185,13 +195,10 @@ describe("collecting agent dispatches into the usage ledger", () => {
       ]),
     );
     expect(
-      readiness(dir, { now: new Date(NOW) }).items.find((i) => i.id === "llm-features")
-        ?.status,
+      readiness(dir, { now: new Date(NOW) }).items.find((i) => i.id === "llm-features")?.status,
     ).toBe("pass");
     appendFileSync(ledger(), jl([l("component-detection", "empty", 4)]));
-    const item = readiness(dir, { now: new Date(NOW) }).items.find(
-      (i) => i.id === "llm-features",
-    );
+    const item = readiness(dir, { now: new Date(NOW) }).items.find((i) => i.id === "llm-features");
     expect(item?.status).toBe("fail");
     expect(item?.detail).toContain("component-detection (3 seguidas");
   });

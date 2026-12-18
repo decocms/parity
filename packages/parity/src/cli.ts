@@ -9,6 +9,7 @@ import { abDetectCommand } from "./commands/ab-detect.ts";
 import { acceptAdd, acceptList, acceptRemove } from "./commands/accept.ts";
 import { auditCommand } from "./commands/audit.ts";
 import { baselineList, baselineSet, baselineUnset } from "./commands/baseline.ts";
+import { agentsCommand } from "./commands/agents.ts";
 import { benchCommand } from "./commands/bench.ts";
 import { benchmarkCommand } from "./commands/benchmark.ts";
 import { budgetCommand } from "./commands/budget.ts";
@@ -1302,6 +1303,21 @@ program
   .option("--no-collect", "Do not read transcripts first")
   .action((opts) => {
     process.exit(usageCommand({ ...opts, noCollect: opts.collect === false }));
+  });
+
+program
+  .command("agents")
+  .description(
+    "One row per agent type from <dir>/events.jsonl and the usage ledger: runs, mean minutes, mean tokens per run (output, input+cache write, cache read), cost, models, first-attempt approval and rework. Approval comes from `review-verdict` events (the gates' decisions) joined to the producer attempt they judged (`agent-start.attempt`); an agent with no verdict shows `-`, never 100%. Cost needs --prices or PARITY_PRICES. Reads the agents' transcripts into the ledger first. Exit 2 when there is nothing to report.",
+  )
+  .option("--dir <dir>", "The target's .parity/", ".parity")
+  .option("--round <n>", "Only dispatches of this round")
+  .option("--phase <phase>", "Only dispatches of this phase")
+  .option("--prices <file>", "Price table (USD per million tokens, per model id); or PARITY_PRICES")
+  .option("--json", "Emit the report as JSON", false)
+  .option("--no-collect", "Do not read transcripts first")
+  .action((opts) => {
+    process.exit(agentsCommand({ ...opts, noCollect: opts.collect === false }));
   });
 
 program

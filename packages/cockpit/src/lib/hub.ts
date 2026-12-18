@@ -13,10 +13,11 @@ import type { ComponentMeasure } from "../../../parity/src/migrate/progress.ts";
 import type { SessionEntry, SessionsView } from "../../../parity/src/hub/sessions.ts";
 import type { ChatItem, SessionChat } from "../../../parity/src/hub/chat.ts";
 import type { UsageSummary } from "../../../parity/src/llm/usage.ts";
+import type { AgentsReport } from "../../../parity/src/timeline/agents.ts";
 import type { Coverage, CoverageRow } from "../../../parity/src/migrate/coverage.ts";
 import type { LoopView } from "./loop.ts";
 
-export type { ChatItem, ComponentMeasure, Coverage, CoverageRow, SessionChat, SessionEntry, SessionsView, UsageSummary };
+export type { AgentsReport, ChatItem, ComponentMeasure, Coverage, CoverageRow, SessionChat, SessionEntry, SessionsView, UsageSummary };
 
 /** Kept for the screens that build a URL themselves (shots, links): the http scope prefix. */
 export const base = httpBase;
@@ -416,6 +417,7 @@ export const loadSessions = () => get<SessionsView>("/api/sessions");
 export const loadChat = (key: string) => get<SessionChat>(`/api/sessions/chat?key=${encodeURIComponent(key)}`);
 
 export const loadUsage = () => get<UsageSummary>("/api/usage");
+export const loadAgents = () => get<AgentsReport>("/api/agents");
 
 /** The highest `seq` in a backfill — where the live stream should resume. */
 export const lastSeq = (events: HubEvent[]): number => events.reduce((m, e) => (typeof e.seq === "number" && e.seq > m ? e.seq : m), 0);
