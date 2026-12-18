@@ -1,9 +1,18 @@
 import { execFileSync } from "node:child_process";
-import { readFileSync, statfsSync } from "node:fs";
+import {
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+  statfsSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
-import { resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import chalk from "chalk";
-import { type StrayReport, reapOrphans, strayReport } from "./capacity-strays.ts";
+import { emitEvent } from "../events.ts";
+import { type StrayReport, fetchPrs, reapOrphans, strayReport } from "./capacity-strays.ts";
+import { reapWorktrees, readRound } from "./capacity-worktrees.ts";
 import { CAPACITY_DEFAULTS as D } from "./capacity-tolerances.ts";
 
 /**
@@ -241,7 +250,7 @@ export function parseMeminfo(
 export interface Probe {
   platform: NodeJS.Platform;
   readFile(path: string): string | null;
-  run(cmd: string, args: string[], cwd?: string): string | null;
+  run(cmd: string, args: string[], cwd?: string, timeoutMs?: number): string | null;
   freeDiskBytes(dir: string): number | null;
   cores(): number;
   loadavg(): number[];
@@ -257,12 +266,12 @@ const realProbe: Probe = {
       return null;
     }
   },
-  run: (cmd, args, cwd) => {
+  run: (cmd, args, cwd, timeoutMs) => {
     try {
       return execFileSync(cmd, args, {
         cwd,
         encoding: "utf8",
-        timeout: 5000,
+        timeout: timeoutMs ?? 5000,
         stdio: ["ignore", "pipe", "ignore"],
       });
     } catch {
@@ -338,6 +347,8 @@ export interface CapacityFlags {
   strays?: boolean;
   under?: string;
   reap?: boolean;
+  dryRun?: boolean;
+  emit?: boolean;
   max?: string;
   perAgentGb?: string;
   reserveGb?: string;
@@ -378,6 +389,106 @@ export function paramsFromFlags(flags: CapacityFlags): CapacityParams | { error:
   return params;
 }
 
+/** Realpath, because `lsof` and `git worktree list` print real paths and `--dir` may arrive through a symlink. */
+function realDir(d: string | undefined): string {
+  const r = resolve(d ?? ".");
+  try {
+    return realpathSync(r);
+  } catch {
+    return r;
+  }
+}
+
+/**
+ * Hooks run this detached at every agent stop and at the end of a turn, so two runs can overlap and a
+ * burst of stops would each pay for lsof + gh + git. The lock file is both: a run inside the window
+ * means someone just did it. A crashed run's lock expires by itself.
+ */
+function takeReapLock(dir: string, windowMs = 120_000): boolean {
+  const f = join(dir, ".parity", "reap.lock");
+  try {
+    if (Date.now() - statSync(f).mtimeMs < windowMs) return false;
+  } catch {
+    /* no lock yet */
+  }
+  try {
+    mkdirSync(dirname(f), { recursive: true });
+    writeFileSync(f, String(process.pid));
+  } catch {
+    /* unwritable: run without the guard rather than not at all */
+  }
+  return true;
+}
+
+function reapCommand(flags: CapacityFlags, probe: Probe): number {
+  const dir = realDir(flags.dir);
+  if (flags.emit && !takeReapLock(dir)) return 0;
+  const parityDir = join(dir, ".parity");
+  // One `gh` call for both halves.
+  const fetched = fetchPrs(probe.run, dir);
+  const { prs, reason: ghReason } = fetched;
+  const servers = reapOrphans(probe.run, { dir, dryRun: flags.dryRun, prs: fetched });
+  const round = readRound(dir);
+  const wt = reapWorktrees(probe.run, { dir, prs, round, dryRun: flags.dryRun });
+  if (flags.emit && !flags.dryRun) {
+    for (const l of servers.reaped)
+      emitEvent(parityDir, "stale-process", {
+        pid: l.pid,
+        port: l.port,
+        cwd: l.cwd,
+        command: l.command,
+        reaped: true,
+      });
+    for (const w of wt.removed)
+      emitEvent(parityDir, "worktree-removed", {
+        name: w.name,
+        reason: w.reason,
+        killed: w.killed.length,
+      });
+    // Emitted even when nothing was done: a reaper that never ran, or ran blind (gh down, lsof missing),
+    // used to be indistinguishable from one with nothing to do.
+    emitEvent(parityDir, "reap-run", {
+      servers: servers.reaped.length,
+      removed: wt.removed.length,
+      kept: wt.kept.length,
+      round,
+      serversStatus: servers.status,
+      worktreesStatus: wt.status,
+      gh: ghReason ?? "ok",
+    });
+  }
+  if (flags.json) {
+    console.log(
+      JSON.stringify({
+        ...servers,
+        dryRun: !!flags.dryRun,
+        gh: ghReason ?? "ok",
+        round,
+        worktrees: wt,
+      }),
+    );
+    return servers.status === "ok" ? 0 : 2;
+  }
+  const verb = flags.dryRun ? "would stop" : "stopped";
+  if (servers.status === "unknown") console.log(chalk.yellow(`  reap  unknown: ${servers.reason}`));
+  else if (!servers.reaped.length) console.log("  reap  no orphan servers");
+  for (const l of servers.reaped)
+    console.log(`  reap  ${verb} pid ${l.pid} port ${l.port} ${l.command ?? ""} in ${l.cwd}`);
+  if (ghReason)
+    console.log(
+      chalk.yellow(`  reap  PR state unknown (${ghReason}): worktrees of branches are kept`),
+    );
+  if (wt.status === "unknown") console.log(chalk.yellow(`  reap  worktrees unknown: ${wt.reason}`));
+  for (const w of wt.removed)
+    console.log(
+      `  reap  ${flags.dryRun ? "would remove" : "removed"} worktree ${w.name} (${w.reason})${w.killed.length ? `, ${verb} pid ${w.killed.join(",")}` : ""}`,
+    );
+  for (const w of wt.kept) console.log(chalk.dim(`  reap  kept worktree ${w.name}: ${w.reason}`));
+  for (const n of wt.notWorktrees)
+    console.log(chalk.yellow(`  reap  ${n} under .parity/worktrees is not a worktree: left alone`));
+  return servers.status === "ok" ? 0 : 2;
+}
+
 /** 0 admit, 1 no headroom, 2 could not measure enough to decide (or bad flags). */
 export function capacityCommand(flags: CapacityFlags, probe: Probe = realProbe): number {
   const params = paramsFromFlags(flags);
@@ -390,16 +501,7 @@ export function capacityCommand(flags: CapacityFlags, probe: Probe = realProbe):
     running = n;
   }
   if ("error" in params) return fail(flags, params.error);
-  if (flags.reap) {
-    const out = reapOrphans(probe.run, { dir: resolve(flags.dir ?? ".") });
-    if (flags.json) console.log(JSON.stringify(out));
-    else if (out.status === "unknown") console.log(chalk.yellow(`  reap  unknown: ${out.reason}`));
-    else if (!out.reaped.length) console.log("  reap  no orphan servers");
-    else
-      for (const l of out.reaped)
-        console.log(`  reap  stopped pid ${l.pid} port ${l.port} ${l.command ?? ""} in ${l.cwd}`);
-    return out.status === "ok" ? 0 : 2;
-  }
+  if (flags.reap) return reapCommand(flags, probe);
   const r = decideCapacity(measure(resolve(flags.dir ?? "."), probe), params, running);
   const code = capacityExitCode(r);
   if (flags.strays || flags.under)

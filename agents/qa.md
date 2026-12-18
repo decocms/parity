@@ -294,6 +294,8 @@ run ends is killed by the cockpit — do not rely on that to clean up for you. T
 when you stop, a listener left in your worktree is logged as `stale-process {pid, port, cwd}`
 and `parity capacity --strays` lists it.
 
+Server logs and pid files go under `.parity/jobs/`, never into `.parity/worktrees/` or beside your worktree: a stray file there is a path the reaper cannot attribute, and it outlives the worktree.
+
 <!-- library-docs:begin -->
 ## Third-party library docs (Context7)
 

@@ -68,6 +68,7 @@ import {
 } from "./commands/workers.ts";
 import { cardLogCommand, cardLsCommand } from "./commands/card.ts";
 import { routeCheckCommand } from "./commands/route.ts";
+import { routeBatchCommand } from "./commands/route-batch.ts";
 import { queueShowCommand, queueSyncCommand } from "./commands/queue.ts";
 import { taskAddCommand, taskLsCommand } from "./commands/task.ts";
 import { explainCommand } from "./commands/explain.ts";
@@ -1693,6 +1694,16 @@ program
       .action((opts) => {
         process.exit(routeCheckCommand(opts));
       }),
+  )
+  .addCommand(
+    new Command("batch")
+      .description("Which waiting queue cards may share one writer agent / worktree / PR: same round and component (else page), no security/perf/CMS/test steps, at most --max-cards; the batch route is the union of its cards' routes")
+      .requiredOption("--dir <dir>", "The target's .parity/")
+      .option("--max-cards <n>", "Cards per batch", (v) => Number.parseInt(v, 10), 4)
+      .option("--json", "Emit JSON", false)
+      .action((opts) => {
+        process.exit(routeBatchCommand(opts));
+      }),
   );
 
 // `parity design`: a Figma file (.fig) as a source of truth for a migration.
@@ -2990,9 +3001,11 @@ program
   )
   .option(
     "--reap",
-    "Instead of measuring: SIGTERM every server listening from a worktree under <dir>/.parity/worktrees that (a) no longer exists (left up by an agent, its worktree removed after the merge) or (b) still exists but whose branch's PR has merged with none open (one `gh pr list`; an unreadable list, a detached or default-branch worktree and a closed-unmerged PR are never reaped) or (c) is a detached `rN-main` round preview while a newer round's `rM-main` is itself serving (the newest is never touched). The one non-read-only mode; the agent-stop hook runs it",
+    "Instead of measuring: SIGTERM every server listening from a worktree under <dir>/.parity/worktrees that (a) no longer exists (left up by an agent, its worktree removed after the merge) or (b) still exists but whose branch's PR has merged with none open (one `gh pr list`; an unreadable list, a detached or default-branch worktree and a closed-unmerged PR are never reaped) or (c) is a detached `rN-main` round preview while a newer round's `rM-main` is itself serving (the newest is never touched). It then REMOVES worktrees under <dir>/.parity/worktrees (`git worktree remove`, never --force, after stopping the processes whose cwd is inside, by PID) when the worktree is clean and its commits are published and its branch's PR is merged or closed with none open, or it is the `rN-main` preview of a round before the current one; a dirty, locked, unpublished, no-PR, open-PR or active-round worktree is kept and says why (--dry-run lists it all first). The one non-read-only mode; the hooks run it detached at every agent stop and at the end of a turn",
     false,
   )
+  .option("--dry-run", "With --reap: list what would be stopped and removed; change nothing", false)
+  .option("--emit", "With --reap: write stale-process / worktree-removed / reap-run events to .parity/events.jsonl, at most once per 2 minutes (what the hooks run)", false)
   .option("--max <n>", "Ceiling on parallel agents (default 5)")
   .option("--per-agent-gb <n>", "Memory one agent needs, GB (default 1.5)")
   .option("--reserve-gb <n>", "Memory never handed to agents, GB (default 2)")

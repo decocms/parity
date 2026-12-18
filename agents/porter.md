@@ -192,6 +192,8 @@ server), say so in `left_running` in your `PARITY_RESULT`. This is checked: when
 listener left in your worktree is logged as `stale-process {pid, port, cwd}` and
 `parity capacity --strays` lists it.
 
+Server logs and pid files go under `.parity/jobs/`, never into `.parity/worktrees/` or beside your worktree: a stray file there is a path the reaper cannot attribute, and it outlives the worktree.
+
 ## Golden rules
 
 1. **Copy the source, do not redraw it.** When `component.file` is set, READ that

@@ -124,4 +124,6 @@ run ends is killed by the cockpit — do not rely on that to clean up for you. T
 when you stop, a listener left in your worktree is logged as `stale-process {pid, port, cwd}`
 and `parity capacity --strays` lists it.
 
+Server logs and pid files go under `.parity/jobs/`, never into `.parity/worktrees/` or beside your worktree: a stray file there is a path the reaper cannot attribute, and it outlives the worktree.
+
 Wait for a background task's output with the Task tool's own mechanism or a bounded loop (`timeout 120 bash -c 'until …; do sleep 2; done'`), never an open-ended `until`/`while`, `sleep infinity`, `tail -f` or bare `wait` (the hook denies them).
