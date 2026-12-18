@@ -74,40 +74,56 @@ export function readSent(file: string): Sent {
   }
 }
 
-/** Polls every `everyMs`; a failed post is retried next poll (nothing is marked sent until it lands). */
+/** One POST to the webhook; true when it answered 2xx. The notifier and the settings page's "Testar" share it. */
+export async function postWebhook(url: string, body: string): Promise<boolean> {
+  const r = await fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body,
+    signal: AbortSignal.timeout(10_000),
+  });
+  return r.ok;
+}
+
+/** The webhook URL is a credential, and a failed `fetch` can quote it in its message: never let it reach a log. */
+export function redactUrl(message: string, url: string | undefined): string {
+  return url ? message.split(url).join("<webhook>") : message;
+}
+
+/** The body of a webhook message, in the shape every supported chat accepts. */
+export const webhookBody = (text: string) => JSON.stringify({ text, content: text.slice(0, 2000) });
+
+/**
+ * Polls every `everyMs`; a failed post is retried next poll (nothing is marked sent until it lands).
+ * `url` and `link` may be functions, read on every tick: the webhook is set from the hub's settings
+ * page while it runs, and no restart should be needed for an alert to start (or stop) flowing.
+ */
 export function startNotifier(o: {
-  url: string;
+  url: string | (() => string | undefined);
   file: string;
   poll: () => Promise<Watched[]>;
   link: (id: string) => string | null;
   everyMs?: number;
   post?: (url: string, body: string) => Promise<boolean>;
 }): () => void {
-  const post =
-    o.post ??
-    (async (url: string, body: string) => {
-      const r = await fetch(url, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body,
-        signal: AbortSignal.timeout(10_000),
-      });
-      return r.ok;
-    });
+  const post = o.post ?? postWebhook;
   let busy = false;
   const tick = async () => {
-    if (busy) return;
+    const url = typeof o.url === "function" ? o.url() : o.url;
+    // No webhook (yet): nothing to poll for, and nothing is marked sent, so the questions open
+    // when one is set are announced then.
+    if (!url || busy) return;
     busy = true;
     try {
       const sent = readSent(o.file);
       const { messages, next } = alertsFor(await o.poll(), sent, o.link);
       for (const text of messages) {
-        if (!(await post(o.url, JSON.stringify({ text, content: text.slice(0, 2000) })))) return;
+        if (!(await post(url, webhookBody(text)))) return;
       }
       if (!existsSync(dirname(o.file))) mkdirSync(dirname(o.file), { recursive: true });
       writeFileSync(o.file, JSON.stringify(next));
     } catch (e) {
-      console.error(`notify: ${(e as Error).message}`);
+      console.error(`notify: ${redactUrl((e as Error).message, url)}`);
     } finally {
       busy = false;
     }

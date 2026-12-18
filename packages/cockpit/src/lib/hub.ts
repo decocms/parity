@@ -345,6 +345,47 @@ export interface MilestonesReport {
   milestones: MilestoneView[];
 }
 export const loadMilestones = () => get<MilestonesReport>("/api/milestones");
+export type SettingKey = "notifyUrl" | "publicUrl" | "prodUrl" | "candUrl" | "adminToken" | "token";
+export interface SettingView {
+  key: SettingKey;
+  secret: boolean;
+  set: boolean;
+  source: "flag" | "env" | "file" | null;
+  /** Given by the process (flag/env): read-only here. */
+  locked: boolean;
+  /** Only for a key that is not a secret. */
+  value?: string;
+}
+export interface SettingsView {
+  persisted: boolean;
+  adminConfigured: boolean;
+  canWrite: boolean;
+  keys: SettingView[];
+}
+/** The hub's settings; secrets come back as `{set, source}`, never as a value. Scoped inside a migration, which the server answers too. */
+export const loadSettings = () => get<SettingsView>("/api/hub-settings");
+
+/** A write needs the admin token. The error text comes from the server and never carries a submitted value. */
+export async function saveSettings(admin: string, patch: { set?: Partial<Record<SettingKey, string>>; clear?: SettingKey[] }): Promise<{ view: SettingsView } | { error: string }> {
+  try {
+    const r = await fetch("/api/hub-settings", { method: "PUT", headers: { "content-type": "application/json", "x-parity-admin": admin }, body: JSON.stringify(patch) });
+    const j = (await r.json().catch(() => ({}))) as SettingsView & { error?: string };
+    return r.ok ? { view: j } : { error: j.error ?? `HTTP ${r.status}` };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+export async function testNotify(admin: string): Promise<{ ok: true } | { error: string }> {
+  try {
+    const r = await fetch("/api/hub-settings/test-notify", { method: "POST", headers: { "x-parity-admin": admin } });
+    const j = (await r.json().catch(() => ({}))) as { error?: string };
+    return r.ok ? { ok: true } : { error: j.error ?? `HTTP ${r.status}` };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
 /** This machine: how many agents it can run at once. Unscoped in the wizard, scoped in a migration. */
 export const loadCapacity = () => get<Capacity>("/api/capacity");
 

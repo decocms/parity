@@ -18,7 +18,7 @@ One server, two faces:
   replays from `?since=<seq>` or the `Last-Event-ID` a reconnect sends, so neither a reconnect nor
   the gap between the backfill and the stream opening drops events. Everything that
   would run something — `/api/tasks*` (headless claude), `/api/plan/*` writes, `/api/jobs`,
-  `/api/reindex`, `/api/settings`, PRs, `/legacy` — answers 404, and `/api/context` says
+  `/api/reindex`, `/api/hub-settings`, PRs, `/legacy` — answers 404, and `/api/context` says
   `writes: false`, so the app renders none of the controls that would call them (the card's
   *Decisão* section is the one today). `--prod` / `--cand` give the panes their
   URLs (prod defaults to `migration.json` `source.prodUrl`).
@@ -324,6 +324,43 @@ for rounds with nobody aware. So the hub tells you in two places:
 ```bash
 parity hub --dir inspira=~/migrations/inspira/target/.parity --notify-url "$SLACK_WEBHOOK" --public-url https://hub.example.com
 ```
+
+## Settings (`/settings`)
+
+The hub's runtime variables are editable from the cockpit, so a secret does not have to sit on the
+command line (visible in `ps` to every user of the host) and the alerts do not need a restart.
+They live in `~/.config/parity/hub-settings.json`, written with mode 0600 through a temp file and a
+rename (a reader never sees half a file).
+
+**Precedence, for every key: CLI flag > environment variable > settings file > nothing.** A key the
+process was *given* (flag or env) is read-only on the page and shows where it came from: the file can
+never override what the process was started with, or the page would show a value the hub is not using.
+
+| Key | Flag / env | Applies |
+| --- | --- | --- |
+| `notifyUrl` (the alert webhook) | `--notify-url` / `PARITY_HUB_NOTIFY_URL` | live: the notifier reads it on every poll |
+| `publicUrl` | `--public-url` / `PARITY_HUB_PUBLIC_URL` | live (the link in each alert) |
+| `prodUrl`, `candUrl` (defaults for the side-by-side panes) | `--prod`, `--cand` | at the next start, for migrations that do not set their own |
+| `token` | `--token` / `PARITY_HUB_TOKEN` | live |
+| `adminToken` | `--admin-token` / `PARITY_HUB_ADMIN_TOKEN` | live |
+
+**Secrets are write-only.** `token`, `adminToken` and `notifyUrl` (a webhook URL is a credential) come
+back from `GET /api/hub-settings` as `{set: true, source: "flag" | "env" | "file"}`, never as a value; no
+event, response, error or log line carries one (a failed webhook post is logged with its URL
+redacted). The page shows "definido (via env)" and a field to replace it.
+
+**Who can do what.** Reading takes the normal hub token (or Cloudflare Access). Every write, and the
+"Testar" message, takes the admin token (`x-parity-admin`), the same check as launching, and is never
+accepted through Access alone. A hub with no admin token has read-only settings; to turn writes on give
+it one by env var or by hand in the file (0600). Rotating `token` or `adminToken` from the page needs the
+current admin token, the new one must differ from the other (and be 8+ characters, no spaces), and a hub
+that listens beyond loopback cannot be left without a token. A rotated token takes effect on the next
+request: the browser that rotated it keeps its session, every other open session needs the new one.
+Setting an empty value or an invalid URL is an error shown on the page, never a silent no-op ("Remover"
+is the way to unset a key).
+
+**Alerts.** Next to `notifyUrl`, "Testar" sends one message through the same post the notifier uses. The
+attention bar (open questions) links here while no webhook is set.
 
 ## Time, milestones and machine capacity
 
