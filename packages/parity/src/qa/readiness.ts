@@ -1,43 +1,54 @@
 import { join } from "node:path";
+import { readJson } from "../hub/data.ts";
 import type { ExcludedItem, Readiness, ReadinessOptions } from "../hub/readiness.ts";
 import {
   type RawRun,
   type ReadinessItem,
+  type Runs,
   componentsReading,
   coverageItem,
   evidenceShown,
   flowReading,
   journeyReading,
   perfReading,
-  recentRuns,
   scoreReading,
   siteIndexReading,
 } from "../hub/readiness-parts.ts";
-import { type CoveragePlan, hostOf, normPath } from "../migrate/coverage.ts";
+import { type CoveragePlan, normPath } from "../migrate/coverage.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { scoreOfRecord } from "../migrate/score.ts";
 import { loadSiteIndex } from "../migrate/site-index.ts";
-import type { StandaloneContext } from "./mode.ts";
+import { discoverRuns } from "../storage/fs.ts";
+import { QA_FILE } from "./contract.ts";
+import type { Standalone, StandaloneContext } from "./mode.ts";
 import { pickOutput } from "./output.ts";
 import { ITEM_IDS, type ItemId, type ItemRule, STORE_ONLY_ITEMS } from "./profiles.ts";
+import { type QaSite, belongsTo, covers, qaSite } from "./runs.ts";
 
 /**
  * Readiness for QA of a site that has no `migration.json`: the same file-only judgement as
- * `hub/readiness.ts`, with the inputs the orchestrator would have supplied taken from
- * `intake.json` (the prod URL, the pages, the target score, the profile) and from the run reports.
+ * `hub/readiness.ts`, with the inputs the orchestrator would have supplied taken from `qa.json`
+ * (the prod and candidate URLs, the pages, the target score, the profile) and from the run reports.
  *
  * What differs from a migration, and why:
- * - An item the profile (or the content-site axis) does not apply to goes to `excluded` with its
- *   reason. It is not in `items`, so it can neither pass nor be counted: "not applicable" must not
- *   read as "checked and fine".
+ * - Every item reads only the runs of the site in `qa.json` (`qa/runs.ts`): the output dir is
+ *   shared, and a clean run of another store must not pass anything here.
+ * - An item the profile (or the owner's `--site content`) does not apply to goes to `excluded` with
+ *   its reason. It is not in `items`, so it can neither pass nor be counted: "not applicable" must
+ *   not read as "checked and fine".
+ * - An item no run can judge for the profile (`attest`) is `unknown` until a human attestation is
+ *   recorded in `qa.json`, then a pass that names who and when.
  * - `ready` also needs at least one RESULT item (`score` or `cards`) and one FLOW item judged. A
  *   profile that excluded everything it could measure would otherwise be vacuously ready.
- * - There is no card queue, so `cards` reads the newest run's own findings, under a label that says
- *   so, and `qa-sweep` counts the sweep report's findings instead of the queue. In a migration an
- *   empty queue means "nothing open"; here it would mean "nobody filed", which proves nothing.
+ * - There is no card queue, so `cards` reads the findings of the newest run that compared the
+ *   contract's pages, under a label that says so, and `qa-sweep` counts the sweep report's findings
+ *   instead of the queue. In a migration an empty queue means "nothing open"; here it would mean
+ *   "nobody filed", which proves nothing.
  * - Items whose only source is the orchestrator (`questions`, `route-unenforced`, `drift`) have no
  *   standalone reader: they are excluded by every profile, and `unknown` (never a pass) should a
  *   profile ever turn one on.
+ * - A `qa.json` that does not parse is one `unknown` item naming the errors: never a fall-through to
+ *   the migration reader, never a pass.
  */
 
 const LABELS: Record<ItemId, string> = {
@@ -46,7 +57,7 @@ const LABELS: Record<ItemId, string> = {
   login: "Login funciona na candidata",
   checkout: "Checkout até o Pix funciona",
   "purchase-journey": "Jornada de compra funciona na candidata",
-  coverage: "Páginas do intake comparadas nos dois lados",
+  coverage: "Páginas do qa.json comparadas nos dois lados",
   "qa-sweep": "qa-sweep rodou sem achado",
   perf: "Sem regressão de performance aberta",
   components: "Componentes em uso idênticos",
@@ -83,22 +94,73 @@ export function standaloneGate(items: Array<Pick<ReadinessItem, "id" | "status">
   return items.every((i) => i.status === "pass") && has(RESULT_ITEMS) && has(FLOW_ITEMS);
 }
 
-export function standaloneReadiness(dir: string, ctx: StandaloneContext, opts: ReadinessOptions = {}): Readiness {
-  const { intake, qa, profile } = ctx;
-  const choice = opts.output ? { output: opts.output } : pickOutput(dir);
+const MAX_RUNS = 20;
+
+/** The newest runs of this QA's site, and how many reports of other sites were passed over. */
+function siteRuns(dir: string, output: string, belongs: (r: RawRun) => boolean): { runs: Runs; others: number } {
+  const runs: Runs = [];
+  let others = 0;
+  for (const { id, reportPath } of discoverRuns(dir, output)) {
+    const r = readJson<RawRun>(reportPath);
+    if (!r) continue;
+    if (!belongs(r)) {
+      others++;
+      continue;
+    }
+    if (runs.length < MAX_RUNS) runs.push({ id, path: reportPath, r });
+  }
+  return { runs, others };
+}
+
+const siteText = (site: QaSite) =>
+  [site.prodHost ? `prod ${site.prodHost}` : "", site.candHost ? `candidata ${site.candHost}` : "candidata qualquer"].filter(Boolean).join(", ");
+
+/** The reading of a `qa.json` that does not parse: one item, unknown, naming every error. */
+function invalidReading(dir: string, bad: Extract<Standalone, { state: "invalid" }>, opts: ReadinessOptions): Readiness {
+  const shown = evidenceShown(dir);
+  return {
+    ready: false,
+    checkedAt: (opts.now ?? new Date()).toISOString(),
+    items: [
+      {
+        id: QA_FILE,
+        label: "Contrato de QA (qa.json) válido",
+        status: "unknown",
+        detail: `qa.json inválido, nada foi julgado: ${bad.errors.slice(0, 5).join("; ")}${bad.errors.length > 5 ? `; e mais ${bad.errors.length - 5}` : ""} (refaça com parity qa init --force)`,
+        evidence: shown(bad.path),
+      },
+    ],
+    excluded: [],
+    standalone: { profile: bad.profile ?? "", output: shown(opts.output ?? join(dir, "parity-output")), error: "qa.json inválido" },
+  };
+}
+
+export function standaloneReadiness(dir: string, standalone: Standalone, opts: ReadinessOptions = {}): Readiness {
+  if (standalone.state === "invalid") return invalidReading(dir, standalone, opts);
+  return contractReadiness(dir, standalone.ctx, opts);
+}
+
+function contractReadiness(dir: string, ctx: StandaloneContext, opts: ReadinessOptions): Readiness {
+  const { qa, profile } = ctx;
+  const site = qaSite(qa);
+  const belongs = belongsTo(site);
+  const choice = opts.output ? { output: opts.output } : pickOutput(dir, belongs);
   const output = choice.output;
   const min = opts.minIdentical ?? 90;
-  const runs = recentRuns(dir, output);
+  const { runs, others } = siteRuns(dir, output, belongs);
   const full = runs.filter((x) => !x.r.partial);
   const scoped = opts.pages !== undefined || opts.flows !== undefined;
   const siteWide = (label: string) => (scoped ? `${label} (site-wide)` : label);
-  const pages = (intake.scope?.pages ?? []).map(String);
+  const pages = qa.pages ?? [];
   const content = qa.site?.kind === "content";
-  const contentWhy = `site de conteúdo: ${qa.site?.evidence ?? "declarado no intake"}`;
+  const contentWhy = `site de conteúdo: ${qa.site?.evidence ?? "declarado no qa.json"}`;
+  /** What was looked for, so "nothing found" says where and what else was there. */
+  const nothing = `nenhum run deste site (${siteText(site)}) em ${output}${others ? `; ${others} run(s) de outros sites ignorado(s)` : ""}`;
 
   const items: ReadinessItem[] = [];
   const excluded: ExcludedItem[] = [];
   const wants = (f: string) => !opts.flows || opts.flows.includes(f);
+  const shown = evidenceShown(dir);
 
   /** Build one item; a reader that cannot judge returns unknown, never a pass. */
   const read = (id: ItemId): ReadinessItem | null => {
@@ -107,42 +169,61 @@ export function standaloneReadiness(dir: string, ctx: StandaloneContext, opts: R
         const label = siteWide(LABELS.score);
         if (typeof qa.target !== "number")
           return { id, label, status: "unknown", detail: "sem meta de score: defina --target no `parity qa init` (nenhum padrão escondido)" };
-        const sor = scoreOfRecord(dir, output, { standalone: { prodHost: hostOf(intake.site.prodUrl) ?? undefined, pages } });
+        const sor = scoreOfRecord(dir, output, { standalone: { belongs, covers: (r) => covers(r, pages), prodHost: site.prodHost } });
         const item = scoreReading(sor, qa.target, label);
-        return !sor.measured ? { ...item, detail: `nenhuma medição ainda: nem run completo contra ${hostOf(intake.site.prodUrl) ?? "a prod"} (rode parity run --output ${output})` } : item;
+        return !sor.measured
+          ? { ...item, detail: `nenhuma medição ainda: nenhum run completo pareado deste site (${siteText(site)})${pages.length ? ` que tenha comparado as ${pages.length} página(s) do qa.json` : ""} em ${output} (rode parity run --output ${output})` }
+          : item;
       }
       case "cards": {
+        const scope = opts.pages ?? pages;
         const label = opts.pages ? "Nenhum achado alto/crítico no último run, nas páginas do marco" : LABELS.cards;
-        const last = full[0];
-        if (!last) return { id, label, status: "unknown", detail: `nenhum run lido em ${output}` };
+        if (!full.length) return { id, label, status: "unknown", detail: nothing };
+        // The newest run that compared the pages in scope: a clean run of OTHER pages says nothing
+        // about these, however recent.
+        const last = full.find((x) => covers(x.r, scope));
+        if (!last)
+          return { id, label, status: "unknown", detail: `nenhum dos ${full.length} run(s) deste site comparou todas as ${scope.length} página(s) ${opts.pages ? "do marco" : "do qa.json"}: ${scope.slice(0, 5).join(", ")}` };
         if (unjudged(last.r))
           return { id, label, status: "unknown", detail: `o último run (${last.id}) não mediu o bastante: sem veredito, inconclusivo ou sem lista de achados`, evidence: last.path, link: `run:${last.id}` };
-        const onPage = (i: RawRun) => !opts.pages || (typeof i.page === "string" && opts.pages.map(normPath).includes(normPath(i.page)));
+        const inScope = new Set(scope.map(normPath));
+        const onPage = (i: RawRun) => !opts.pages || (typeof i.page === "string" && inScope.has(normPath(i.page)));
         const hot = (last.r.issues as RawRun[]).filter((i) => live(i) && HOT.has(i.severity) && onPage(i));
+        const provisional = "leitura provisória: achados do run, não os cards do board";
         return {
           id,
           label,
           status: hot.length ? "fail" : "pass",
-          detail: hot.length ? `${hot.length} achado(s) alto/crítico no run ${last.id}: ${String(hot[0]?.summary).slice(0, 90)}` : `0 achados altos/críticos em ${last.r.issues.length} achados do run ${last.id}`,
+          detail: hot.length
+            ? `${hot.length} achado(s) alto/crítico no run ${last.id}: ${String(hot[0]?.summary).slice(0, 90)} (${provisional})`
+            : `0 achados altos/críticos em ${last.r.issues.length} achados do run ${last.id} (${provisional})`,
           evidence: last.path,
           link: `run:${last.id}`,
         };
       }
       case "login":
-        return flowReading(full, id, LABELS.login, "login", "verify-account-area", "o teste de login nunca rodou (rode parity run com o fluxo login e credenciais)");
+        return flowReading(full, id, LABELS.login, "login", "verify-account-area", full.length ? "o teste de login nunca rodou (rode parity run com o fluxo login e credenciais)" : nothing);
       case "checkout":
-        return flowReading(full, id, LABELS.checkout, "checkout", "select-payment", "o teste de checkout nunca rodou (parity sweep, fluxo checkout)");
+        return flowReading(full, id, LABELS.checkout, "checkout", "select-payment", full.length ? "o teste de checkout nunca rodou (parity sweep, fluxo checkout)" : nothing);
       case "purchase-journey":
-        return journeyReading(full);
+        return full.length ? journeyReading(full) : { id, label: LABELS["purchase-journey"], status: "unknown", detail: nothing };
       case "coverage": {
-        const plan: CoveragePlan = { url: intake.site.prodUrl ?? "", pages: pages.map((path) => ({ path, kind: "unknown" })), components: [] };
-        const c = coverageItem(dir, output, null, opts.pages, plan);
+        const plan: CoveragePlan = { url: qa.prodUrl ?? "", pages: pages.map((path) => ({ path, kind: "unknown" })), components: [] };
+        const c = coverageItem(dir, output, null, opts.pages, { plan, keep: (r) => belongs(r as RawRun) });
         return { ...c, label: opts.pages ? "Páginas do marco comparadas nos dois lados" : LABELS.coverage };
       }
       case "qa-sweep": {
         const label = siteWide(LABELS["qa-sweep"]);
         const sweep = full.find((x) => (x.r.flows ?? []).includes("adversarial") || x.r.mode === "sweep");
-        if (!sweep) return { id, label, status: "unknown", detail: "nenhum sweep rodou ainda (parity sweep)" };
+        if (!sweep)
+          return {
+            id,
+            label,
+            status: "unknown",
+            detail: site.candHost
+              ? `nenhum sweep da candidata ${site.candHost} rodou ainda (parity sweep --url ${qa.candUrl})`
+              : "o qa.json não tem candUrl: um sweep (um site só) não pode ser atribuído à candidata (parity qa init --cand)",
+          };
         // The migration reader counts open queue cards, so an empty queue passes. There is no queue
         // here: only the sweep's own findings can say it found nothing, and only if it measured.
         if (unjudged(sweep.r))
@@ -158,7 +239,7 @@ export function standaloneReadiness(dir: string, ctx: StandaloneContext, opts: R
         };
       }
       case "perf":
-        return perfReading(full, [], siteWide(LABELS.perf));
+        return full.length ? perfReading(full, [], siteWide(LABELS.perf)) : { id, label: siteWide(LABELS.perf), status: "unknown", detail: nothing };
       case "components":
         return componentsReading(loadPlan(dir), opts.pages, min);
       case "site-index":
@@ -188,22 +269,31 @@ export function standaloneReadiness(dir: string, ctx: StandaloneContext, opts: R
     }
     // A milestone names the flows it judges: the others are out of scope, as in a migration.
     if ((id === "login" || id === "checkout" || id === "purchase-journey") && !wants(id)) continue;
-    if (typeof rule === "object" && "unknown" in rule) {
-      items.push({ id, label: siteWide(LABELS[id]), status: "unknown", detail: rule.unknown });
+    if (typeof rule === "object" && "attest" in rule) {
+      // No run can judge this item for this profile: only a person who did it by hand can.
+      const a = qa.attestations?.[id];
+      items.push(
+        a
+          ? { id, label: siteWide(LABELS[id]), status: "pass", detail: `atestado por ${a.by} em ${a.at.slice(0, 10)}: ${a.note} (atestado humano, não um run)`, evidence: ctx.path }
+          : { id, label: siteWide(LABELS[id]), status: "unknown", detail: `${rule.attest} (parity qa attest ${id} --by <quem> --note <o que foi verificado>)` },
+      );
       continue;
     }
     const item = read(id);
     if (item) items.push(withCaveat(item, rule));
   }
 
-  const shown = evidenceShown(dir);
   const shownItems = items.map((i) => (i.evidence ? { ...i, evidence: shown(i.evidence) } : i));
-  const reading: Readiness = {
+  return {
     ready: standaloneGate(shownItems),
     checkedAt: (opts.now ?? new Date()).toISOString(),
     items: shownItems,
     excluded,
-    standalone: { profile: profile.id, ...(qa.site ? { site: qa.site.kind } : {}), output: shown(output), ...(choice.alsoFound ? { alsoFound: shown(choice.alsoFound) } : {}) },
+    standalone: {
+      profile: profile.id,
+      ...(qa.site ? { site: qa.site.kind } : {}),
+      output: shown(output),
+      ...(choice.alsoFound ? { alsoFound: shown(choice.alsoFound) } : {}),
+    },
   };
-  return reading;
 }

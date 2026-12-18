@@ -9,11 +9,12 @@
  *  - An item that does not apply is EXCLUDED with a reason, never a pass. A migration kind that has
  *    no checkout to compare must not get a green "checkout" for not having run it.
  *  - Nothing here is inferred about a site: the profile is the owner's answer (`qa init --kind`),
- *    the same rule the intake schema states for `kind`.
+ *    the same rule the intake schema states for `kind`, and so is store versus content (`--site`).
  *
  * Kept free of imports from the rest of parity (types only) so the whole `src/qa/` folder can be
- * lifted into a package of its own: the profile names map 1:1 to the intake `kind` values, so the
- * only coupling is the readiness reader, which consumes `report.json` files and nothing else.
+ * lifted into a package of its own: the profile names map 1:1 to the intake `kind` values (so
+ * `--kind` accepts either vocabulary), but a QA contract is `qa.json`, never `intake.json`: discovery
+ * must never read a QA dir as a migration contract.
  */
 import type { ModuleName } from "../checks/modules.ts";
 
@@ -57,14 +58,18 @@ export type ItemId = (typeof ITEM_IDS)[number];
  * - `"on"`: judged as usual.
  * - `{ on }`: judged, and the caveat is printed next to the verdict.
  * - `{ off }`: excluded, with the reason. Never a pass.
- * - `{ unknown }`: judged by nobody yet; the item is `unknown` with the reason, whatever the runs say.
+ * - `{ attest }`: no run can judge it (the reason says why), so only a human attestation recorded in
+ *   `qa.json` (`parity qa attest <item>`) can: `pass` with who and when, else `unknown` with the
+ *   reason, whatever the runs say. An item a profile needs but no machine can read must stay
+ *   reachable, or the profile is never `ready`; turning it `off` instead would pass a backend swap
+ *   whose checkout nobody ever completed.
  * - `{ optional }`: judged when the artifact it reads exists (a plan, a site index), else excluded.
  */
 export type ItemRule =
   | "on"
   | { on: string }
   | { off: string }
-  | { unknown: string }
+  | { attest: string }
   | { optional: string };
 
 export interface QaProfile {
@@ -156,7 +161,7 @@ export const PROFILES: readonly QaProfile[] = [
       score: "on",
       cards: "on",
       login: "on",
-      checkout: { unknown: "fora do checkout-ui da VTEX o checkout é inconclusivo: só um atestado humano o resolve" },
+      checkout: { attest: "fora do checkout-ui da VTEX o checkout automático é inconclusivo: só um atestado humano o resolve" },
       "purchase-journey": "on",
       coverage: "on",
       "qa-sweep": { on: "checkout é inconclusivo fora do checkout-ui da VTEX" },
@@ -233,7 +238,7 @@ const ruleText = (r: ItemRule): string => {
   if (r === "on") return "on";
   if ("on" in r) return `on (${r.on})`;
   if ("off" in r) return `off: ${r.off}`;
-  if ("unknown" in r) return `unknown: ${r.unknown}`;
+  if ("attest" in r) return `human attestation (\`parity qa attest\`): ${r.attest}`;
   return `if present: ${r.optional}`;
 };
 
@@ -266,7 +271,11 @@ export function profilesMarkdown(): string {
     "",
     "## Content sites",
     "",
-    `Store versus content is a separate axis (\`--site commerce|content\`, recorded in \`intake.json\` with its evidence). On a content site ${STORE_ONLY_ITEMS.map((i) => `\`${i}\``).join(", ")} are excluded with the reason \`site de conteúdo: <evidence>\`, whatever the profile says.`,
+    `Store versus content is a separate axis, and the owner's answer too: only \`--site content\` (recorded in \`qa.json\` as \`site\`) excludes ${STORE_ONLY_ITEMS.map((i) => `\`${i}\``).join(", ")}, with the reason \`site de conteúdo: <evidence>\`, whatever the profile says. What \`qa init\` detects on the home page is recorded as \`siteSuggestion\` and changes nothing: a headless store can show no commerce signal on its home, and reading it as content would pass it without its checkout ever being tested.`,
+    "",
+    "## Attestations",
+    "",
+    "An item marked \`human attestation\` is one no run can judge for that profile. It stays \`unknown\` (never a pass) until \`parity qa attest <item> --by <who> --note <what was checked>\` records it in \`qa.json\`; readiness then shows it as a pass with who, when and the note. Re-running \`qa init --force\` writes a new contract and drops the attestations: a new candidate needs a new one.",
     "",
   );
   for (const p of PROFILES) {

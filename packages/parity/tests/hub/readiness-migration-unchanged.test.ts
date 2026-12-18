@@ -5,8 +5,8 @@ import { readiness } from "../../src/hub/readiness.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 /**
- * Standalone QA (src/qa/) shares helpers with the migration reader, and an intake.json with a `qa`
- * block may sit next to a migration.json. These snapshots were taken from the reader as it was
+ * Standalone QA (src/qa/) shares helpers with the migration reader, and a qa.json may sit next to a
+ * migration.json. These snapshots were taken from the reader as it was
  * BEFORE `qa/` existed: a migration's items must stay byte-identical, whatever else is on disk.
  */
 const json = (p: string, v: unknown) => {
@@ -78,12 +78,18 @@ describe("readiness: a migration is judged exactly as before", () => {
     expect(stable(readiness(dir, { now: NOW }), tmp.path)).toMatchSnapshot();
   });
 
-  it("a qa block in the intake does not move a migration to standalone mode", () => {
+  it("a qa.json, valid or not, does not move a migration to standalone mode", () => {
     json(join(dir, "migration.json"), { parity: { target: 97 }, queue: [] });
-    json(join(dir, "intake.json"), { site: { prodUrl: "https://prod.example" }, qa: { profile: "cms-upgrade", createdAt: "2026-01-01T00:00:00Z" } });
-    const r = readiness(dir, { now: NOW });
-    expect(r.excluded).toBeUndefined();
-    expect(r.standalone).toBeUndefined();
-    expect(r.items.map((i) => i.id)).toContain("questions");
+    const before = stable(readiness(dir, { now: NOW }), tmp.path);
+    for (const qa of [
+      { version: 1, profile: "cms-upgrade", prodUrl: "https://prod.example", createdAt: "2026-01-01T00:00:00Z" },
+      { profile: "nope" },
+    ]) {
+      json(join(dir, "qa.json"), qa);
+      const r = readiness(dir, { now: NOW });
+      expect(r.excluded).toBeUndefined();
+      expect(r.standalone).toBeUndefined();
+      expect(stable(r, tmp.path)).toEqual(before);
+    }
   });
 });

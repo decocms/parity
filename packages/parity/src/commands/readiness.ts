@@ -23,7 +23,8 @@ export function readinessCommand(opts: { dir: string; output?: string; minIdenti
   if (opts.json) console.log(JSON.stringify(r));
   else {
     const mark = { pass: chalk.green("pass"), fail: chalk.red("fail"), unknown: chalk.yellow("????") };
-    if (r.standalone) {
+    if (r.standalone?.error) console.log(chalk.red(`standalone QA: ${r.standalone.error} (parity qa show lists every error)`));
+    else if (r.standalone) {
       console.log(chalk.dim(`standalone QA, profile ${r.standalone.profile}${r.standalone.site ? `, ${r.standalone.site} site` : ""}; runs read from ${r.standalone.output}`));
       if (r.standalone.alsoFound) console.log(chalk.yellow(`also found runs in ${r.standalone.alsoFound}, not read: pass --output to choose`));
     }
