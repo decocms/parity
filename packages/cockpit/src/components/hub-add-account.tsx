@@ -3,12 +3,21 @@ import { Copy01, LinkExternal01 } from "@untitledui/icons";
 import { Button } from "@ui/components/button.tsx";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@ui/components/dialog.tsx";
 import { Input } from "@ui/components/input.tsx";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@ui/components/select.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@ui/components/tabs.tsx";
 import { useCopy } from "@ui/hooks/use-copy.ts";
 import { type AccountsView, accountsCall } from "../lib/hub.ts";
 import { PLAN_LABEL } from "../lib/accounts.ts";
 
-export const SELECT = "h-9 min-w-0 rounded-lg bg-background px-2 text-sm card-shadow focus-ring disabled:opacity-50";
+/** The DS select for a short fixed list. */
+export function Pick({ value, onChange, options, label, className = "w-full" }: { value: string; onChange: (v: string) => void; options: Array<{ value: string; label: string }>; label: string; className?: string }) {
+  return (
+    <Select value={value} onValueChange={onChange}>
+      <SelectTrigger aria-label={label} className={className}><SelectValue /></SelectTrigger>
+      <SelectContent>{options.map((o) => <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>)}</SelectContent>
+    </Select>
+  );
+}
 
 type Way = "login" | "token" | "apiKey" | "import";
 type Login = { id: string; url: string } | null;
@@ -113,9 +122,7 @@ export function AddAccountDialog({ open, onOpenChange, admin, plans, onAdded }: 
             </Field>
             {way !== "apiKey" && (
               <Field label="Plano">
-                <select value={plan} onChange={(e) => setPlan(e.target.value)} disabled={busy || Boolean(login)} className={SELECT}>
-                  {plans.filter((p) => p !== "api").map((p) => <option key={p} value={p}>{PLAN_LABEL[p] ?? p}</option>)}
-                </select>
+                <Pick label="Plano" value={plan} onChange={setPlan} options={plans.filter((p) => p !== "api").map((p) => ({ value: p, label: PLAN_LABEL[p] ?? p }))} className="w-32" />
               </Field>
             )}
           </div>

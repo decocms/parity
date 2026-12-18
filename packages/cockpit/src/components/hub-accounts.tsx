@@ -1,5 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
-import { ChevronDown, Copy01, Edit05, PauseCircle, PlayCircle, Plus, Trash01 } from "@untitledui/icons";
+import { Terminal, ChevronDown, Copy01, Edit05, PauseCircle, PlayCircle, Plus, Trash01 } from "@untitledui/icons";
 import { Button, buttonVariants } from "@ui/components/button.tsx";
 import {
   AlertDialog,
@@ -14,6 +14,7 @@ import {
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@ui/components/collapsible.tsx";
 import { EmptyState } from "@ui/components/empty-state.tsx";
 import { Input } from "@ui/components/input.tsx";
+import { MultiSelect } from "@ui/components/multi-select.tsx";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@ui/components/sheet.tsx";
 import { Skeleton } from "@ui/components/skeleton.tsx";
 import { useCopy } from "@ui/hooks/use-copy.ts";
@@ -25,21 +26,25 @@ import {
   PLAN_LABEL,
   ROUTING_NOTE,
   SOURCE_LABEL,
+  CAP_STEPS,
+  DAY_PRESETS,
+  HALF_HOURS,
   buildWindow,
+  dayPreset,
   capText,
   etaText,
   expiresText,
   fmtTokens,
   rulesText,
   lastUsedText,
-  parseCap,
-  parseList,
   scopeText,
   stateText,
   usageText,
 } from "../lib/accounts.ts";
 import { StatusChip } from "./hub-parts.tsx";
-import { AddAccountDialog, SELECT } from "./hub-add-account.tsx";
+import { AgentAvatar, agentName } from "./agent-avatar.tsx";
+import { PERSONAS } from "../lib/personas.ts";
+import { AddAccountDialog, Pick } from "./hub-add-account.tsx";
 
 const TONE = { active: "ok", idle: "neutral", parked: "neutral", limited: "warn" } as const;
 type Msg = { ok: boolean; text: string } | null;
@@ -113,63 +118,89 @@ function Field({ label, hint, children }: { label: string; hint?: string; childr
 }
 
 /** Editing one account, in a side sheet. The token is optional, replaces the old one and is cleared after sending. */
+
+const capOptions = (current: number) =>
+  [...new Set([...CAP_STEPS, current])].sort((x, y) => y - x).map((n) => ({ value: String(n), label: n === 100 ? "100% · sem limite" : `${n}%` }));
+const ZONES: string[] = (() => {
+  try {
+    return Intl.supportedValuesOf("timeZone");
+  } catch {
+    return ["America/Sao_Paulo", "UTC"];
+  }
+})();
+
+/** Editing one account, in a side sheet. The token is optional, replaces the old one and is cleared after sending. */
 function EditSheet({ a, plans, tiers, onClose, run }: { a: AccountView; plans: string[]; tiers: string[]; onClose: () => void; run: (body: Record<string, unknown>) => Promise<boolean> }) {
   const [type, setType] = useState(a.type);
   const [cap5h, setCap5h] = useState(String(a.cap5h));
   const [capWeek, setCapWeek] = useState(String(a.capWeek));
   const [days, setDays] = useState<number[]>(a.window?.days ?? []);
-  const [from, setFrom] = useState(a.window?.from ?? "");
-  const [to, setTo] = useState(a.window?.to ?? "");
+  const [preset, setPreset] = useState(() => dayPreset(a.window?.days ?? []));
+  const [from, setFrom] = useState(a.window?.from ?? "09:00");
+  const [to, setTo] = useState(a.window?.to ?? "18:00");
   const [tz, setTz] = useState(a.window?.tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
-  const [roles, setRoles] = useState(a.roles.join(", "));
+  const [roles, setRoles] = useState<string[]>(a.roles);
   const [models, setModels] = useState<string[]>(a.models);
   const [token, setToken] = useState("");
   const [err, setErr] = useState("");
+  const always = preset === "always";
+  const choosePreset = (v: string) => {
+    setPreset(v);
+    const p = DAY_PRESETS.find((x) => x.value === v);
+    if (p) setDays(p.days);
+  };
   const save = async () => {
-    const c5 = parseCap(cap5h);
-    const cw = parseCap(capWeek);
-    if (c5 === null || cw === null) return setErr("Os limites são porcentagens inteiras de 1 a 100.");
-    const window = buildWindow({ days, from, to, tz });
+    const window = always ? null : buildWindow({ days, from, to, tz });
     if (typeof window === "string") return setErr(window);
     setErr("");
-    const ok = await run({ type, cap5h: c5, capWeek: cw, window, roles: parseList(roles), models, ...(token.trim() ? { token: token.trim() } : {}) });
+    const ok = await run({ type, cap5h: Number(cap5h), capWeek: Number(capWeek), window, roles, models, ...(token.trim() ? { token: token.trim() } : {}) });
     setToken("");
     if (ok) onClose();
   };
+  // Hours are offered every 30 min; a value saved by hand off that grid stays selectable.
+  const hours = (cur: string) => [...new Set([...HALF_HOURS, cur])].sort().map((h) => ({ value: h, label: h }));
   return (
     <Sheet open onOpenChange={(v) => !v && onClose()}>
       <SheetContent className="w-full overflow-y-auto sm:max-w-md">
         <SheetHeader>
           <SheetTitle>{a.label}</SheetTitle>
         </SheetHeader>
-        <form className="grid gap-5 px-4 pb-6" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+        <form className="grid gap-6 px-4 pb-6" onSubmit={(e) => { e.preventDefault(); void save(); }}>
           <Field label="Plano">
-            <select value={type} onChange={(e) => setType(e.target.value)} className={SELECT}>{plans.map((p) => <option key={p} value={p}>{PLAN_LABEL[p] ?? p}</option>)}</select>
+            <Pick label="Plano" value={type} onChange={setType} options={plans.map((p) => ({ value: p, label: PLAN_LABEL[p] ?? p }))} />
           </Field>
-          <div className="grid grid-cols-2 gap-3">
-            <Field label="Limite da sessão de 5h">
-              <div className="flex items-center gap-1.5"><Input type="number" min={1} max={100} value={cap5h} onChange={(e) => setCap5h(e.target.value)} className="tnum" /><span className="text-muted-foreground">%</span></div>
-            </Field>
-            <Field label="Limite semanal">
-              <div className="flex items-center gap-1.5"><Input type="number" min={1} max={100} value={capWeek} onChange={(e) => setCapWeek(e.target.value)} className="tnum" /><span className="text-muted-foreground">%</span></div>
-            </Field>
-            <p className="text-meta col-span-2">Quanto da franquia estimada esta conta pode gastar antes de sair da rotação. 100% = sem limite.</p>
+          <div className="grid gap-1.5">
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Limite da sessão de 5h"><Pick label="Limite da sessão de 5h" value={cap5h} onChange={setCap5h} options={capOptions(a.cap5h)} /></Field>
+              <Field label="Limite semanal"><Pick label="Limite semanal" value={capWeek} onChange={setCapWeek} options={capOptions(a.capWeek)} /></Field>
+            </div>
+            <p className="text-meta">Quanto da franquia estimada a conta pode gastar antes de sair da rotação.</p>
           </div>
-          <Field label="Janela de uso" hint="Vazia = sempre. Fim antes do início atravessa a noite.">
-            <div className="flex flex-wrap gap-1">
-              {DAY_NAMES.map((d, i) => (
-                <Button key={d} type="button" size="xs" variant={days.includes(i) ? "default" : "outline"} aria-pressed={days.includes(i)} onClick={() => setDays(toggle(days, i))}>{d}</Button>
-              ))}
-            </div>
-            <div className="flex items-center gap-2">
-              <Input type="time" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="início" className="w-28" />
-              <span className="text-muted-foreground">até</span>
-              <Input type="time" value={to} onChange={(e) => setTo(e.target.value)} aria-label="fim" className="w-28" />
-            </div>
-            <Input value={tz} onChange={(e) => setTz(e.target.value)} aria-label="fuso" placeholder="America/Sao_Paulo" />
+          <Field label="Quando pode ser usada">
+            <Pick label="Quando pode ser usada" value={preset} onChange={choosePreset} options={[...DAY_PRESETS, { value: "custom", label: "Escolher os dias…" }]} />
+            {preset === "custom" && (
+              <div className="flex flex-wrap gap-1">
+                {DAY_NAMES.map((d, i) => (
+                  <Button key={d} type="button" size="xs" variant={days.includes(i) ? "default" : "outline"} aria-pressed={days.includes(i)} onClick={() => setDays(toggle(days, i))}>{d}</Button>
+                ))}
+              </div>
+            )}
+            {!always && (
+              <>
+                <div className="flex items-center gap-2">
+                  <Pick label="Início" value={from} onChange={setFrom} options={hours(from)} className="w-28" />
+                  <span className="text-muted-foreground">até</span>
+                  <Pick label="Fim" value={to} onChange={setTo} options={hours(to)} className="w-28" />
+                </div>
+                {/* Native autocomplete: ~400 zones, typed to filter. */}
+                <Input list="tz-list" value={tz} onChange={(e) => setTz(e.target.value)} aria-label="Fuso horário" placeholder="Buscar fuso…" />
+                <datalist id="tz-list">{ZONES.map((z) => <option key={z} value={z} />)}</datalist>
+                <span className="text-meta">Fim antes do início atravessa a noite.</span>
+              </>
+            )}
           </Field>
-          <Field label="Papéis" hint="Vazio = todos. Ex.: orchestrator, other">
-            <Input value={roles} onChange={(e) => setRoles(e.target.value)} />
+          <Field label="Quem pode usar" hint="Vazio = todos">
+            <RoleSelect value={roles} onChange={setRoles} />
           </Field>
           <Field label="Modelos" hint="Nenhum marcado = todos">
             <div className="flex flex-wrap gap-1">
@@ -190,6 +221,36 @@ function EditSheet({ a, plans, tiers, onClose, run }: { a: AccountView; plans: s
       </SheetContent>
     </Sheet>
   );
+}
+
+/** `other` is no agent: it is the LLM calls the parity CLI makes itself. */
+const OTHER = "other";
+const roleName = (r: string) => (r === OTHER ? "chamadas do parity" : agentName(r));
+
+function RoleChip({ role }: { role: string }) {
+  return (
+    <span className="inline-flex items-center gap-1.5 rounded-full bg-background py-0.5 pr-2.5 pl-0.5">
+      {role === OTHER ? <span className="grid size-5 place-items-center rounded-full bg-muted text-muted-foreground"><Terminal className="size-3" /></span> : <AgentAvatar agent={role} size="sm" />}
+      {roleName(role)}
+    </span>
+  );
+}
+
+// One stable icon component per role: MultiSelect takes a component, not an element.
+const roleIcons = new Map<string, (p: { className?: string }) => ReactNode>();
+const roleIcon = (r: string) => {
+  let I = roleIcons.get(r);
+  if (!I) {
+    I = () => (r === OTHER ? <span className="grid size-5 place-items-center rounded-full bg-muted text-muted-foreground"><Terminal className="size-3" /></span> : <AgentAvatar agent={r} size="sm" />);
+    roleIcons.set(r, I);
+  }
+  return I;
+};
+
+/** Pick roles by face and name, with search: every known agent plus parity's own calls. A role saved by hand stays selectable. */
+function RoleSelect({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+  const all = [...new Set([...Object.keys(PERSONAS), OTHER, ...value])];
+  return <MultiSelect options={all.map((r) => ({ value: r, label: roleName(r), icon: roleIcon(r) }))} defaultValue={value} onValueChange={onChange} placeholder="Todos os agentes" maxCount={4} modalPopover className="max-w-none" />;
 }
 
 /** One window's estimated use: a bar to 100% of the allowance, a tick where this account's cap stops it. */
@@ -252,7 +313,9 @@ function AccountRow({ a, canWrite, onEdit, onRemove, run }: { a: AccountView; ca
             )}
             <p className="text-meta">{etaText(a.usage)} · conta só as chamadas do próprio parity</p>
             <div className="flex flex-wrap items-center gap-1.5 text-sm">
-              {rules.length ? rules.map((r) => <span key={r} className="rounded-md bg-background px-2 py-0.5">{r}</span>) : <span className="text-muted-foreground">Sem restrições de horário, papel ou modelo</span>}
+              {rules.map((r) => <span key={r} className="rounded-md bg-background px-2 py-0.5">{r}</span>)}
+              {a.roles.map((r) => <RoleChip key={r} role={r} />)}
+              {!rules.length && !a.roles.length && <span className="text-muted-foreground">Sem restrições de horário, papel ou modelo</span>}
             </div>
             {a.addedAt && <p className="text-meta">Adicionada em {new Date(a.addedAt).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</p>}
           </div>
@@ -334,19 +397,17 @@ export function AccountsTab({ s, admin }: { s: AccountsState; admin: string }) {
 
 function ScopeSheet({ m, labels, onClose, run }: { m: MachineView; labels: string[]; onClose: () => void; run: Run }) {
   const [allowed, setAllowed] = useState<string[]>(m.labels ?? []);
-  const [roles, setRoles] = useState((m.roles ?? []).join(", "));
+  const [roles, setRoles] = useState<string[]>(m.roles ?? []);
   return (
     <Sheet open onOpenChange={(v) => !v && onClose()}>
       <SheetContent className="w-full sm:max-w-md">
         <SheetHeader><SheetTitle>{m.name}</SheetTitle></SheetHeader>
-        <form className="grid gap-5 px-4" onSubmit={(e) => { e.preventDefault(); void run("PUT", `/machines/${m.id}`, { labels: allowed, roles: parseList(roles) }, "Escopo salvo.").then((ok) => ok && onClose()); }}>
+        <form className="grid gap-5 px-4" onSubmit={(e) => { e.preventDefault(); void run("PUT", `/machines/${m.id}`, { labels: allowed, roles }, "Escopo salvo.").then((ok) => ok && onClose()); }}>
           <Field label="Contas que pode usar" hint="Nenhuma marcada = todas">
-            <div className="flex flex-wrap gap-1">
-              {labels.map((l) => <Button key={l} type="button" size="xs" variant={allowed.includes(l) ? "default" : "outline"} aria-pressed={allowed.includes(l)} onClick={() => setAllowed(toggle(allowed, l))}>{l}</Button>)}
-            </div>
+            <MultiSelect options={labels.map((l) => ({ value: l, label: l }))} defaultValue={allowed} onValueChange={setAllowed} placeholder="Todas as contas" maxCount={4} modalPopover className="max-w-none" />
           </Field>
-          <Field label="Papéis que pode pedir" hint="Vazio = todos">
-            <Input value={roles} onChange={(e) => setRoles(e.target.value)} />
+          <Field label="Quem pode pedir conta" hint="Nenhum marcado = todos">
+            <RoleSelect value={roles} onChange={setRoles} />
           </Field>
           <div className="flex justify-end gap-2">
             <Button type="button" variant="ghost" onClick={onClose}>Cancelar</Button>

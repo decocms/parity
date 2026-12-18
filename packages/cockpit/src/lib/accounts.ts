@@ -70,10 +70,31 @@ export const ROUTING_NOTE =
 
 const DAYS = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
 
-export function windowText(w: AccountWindow | null): string {
+/** "seg a sex", "sáb e dom", "seg, qua, sex", "todos os dias": consecutive days fold into a range. */
+export function daysText(days: number[]): string {
+  const d = [...new Set(days)].sort();
+  if (d.length === 7) return "todos os dias";
+  if (d.join() === "0,6") return "sáb e dom";
+  const runs: number[][] = [];
+  for (const x of d) {
+    const last = runs.at(-1);
+    if (last && x === (last.at(-1) as number) + 1) last.push(x);
+    else runs.push([x]);
+  }
+  return runs.map((r) => (r.length >= 3 ? `${DAYS[r[0] as number]} a ${DAYS[r.at(-1) as number]}` : r.map((x) => DAYS[x]).join(", "))).join(", ");
+}
+
+/** "09:00" -> "9h", "09:30" -> "9h30". */
+const hourText = (t: string) => {
+  const [h, m] = t.split(":");
+  return `${Number(h)}h${m === "00" ? "" : m}`;
+};
+
+/** "seg a sex · 9h–18h"; the zone only when it is not the reader's own. */
+export function windowText(w: AccountWindow | null, localTz = Intl.DateTimeFormat().resolvedOptions().timeZone): string {
   if (!w) return "sempre";
-  const days = w.days.length === 7 ? "todos os dias" : w.days.map((d) => DAYS[d]).join(", ");
-  return `${days} ${w.from}–${w.to} (${w.tz})`;
+  const zone = w.tz === localTz ? "" : ` (${w.tz})`;
+  return `${daysText(w.days)} · ${hourText(w.from)}–${hourText(w.to)}${zone}`;
 }
 
 export const listText = (l: string[], any = "qualquer"): string => (l.length ? l.join(", ") : any);
@@ -130,13 +151,31 @@ export function buildWindow(f: { days: number[]; from: string; to: string; tz: s
 export const DAY_NAMES = DAYS;
 
 /**
- * The restrictions an account actually has, one phrase each; [] = none. Defaults ("always", "any role")
+ * The window and model restrictions an account actually has, one phrase each; [] = none. Roles are
+ * drawn as agent faces, not text. Defaults ("always", "any role")
  * are not listed: they say nothing the absence of a restriction does not.
  */
-export function rulesText(a: Pick<AccountView, "window" | "windowOpen" | "roles" | "models">): string[] {
+export function rulesText(a: Pick<AccountView, "window" | "windowOpen" | "models">): string[] {
   return [
     a.window ? `${windowText(a.window)}${a.windowOpen ? "" : " · fechada agora"}` : "",
-    a.roles.length ? `papéis: ${a.roles.join(", ")}` : "",
     a.models.length ? `modelos: ${a.models.join(", ")}` : "",
   ].filter(Boolean);
+}
+
+/** The caps offered in the form; 100 = no cap. A value saved by hand outside this list is added back by the form. */
+export const CAP_STEPS = [100, 90, 80, 75, 70, 60, 50, 40, 30, 25, 20, 10];
+
+/** Every half hour of the day, "00:00" … "23:30". */
+export const HALF_HOURS = Array.from({ length: 48 }, (_, i) => `${String(Math.floor(i / 2)).padStart(2, "0")}:${i % 2 ? "30" : "00"}`);
+
+/** The usual day sets; anything else is "custom" and shows the per-day toggles. */
+export const DAY_PRESETS: Array<{ value: string; label: string; days: number[] }> = [
+  { value: "always", label: "Sempre", days: [] },
+  { value: "weekdays", label: "Dias úteis", days: [1, 2, 3, 4, 5] },
+  { value: "weekend", label: "Fim de semana", days: [0, 6] },
+  { value: "all", label: "Todos os dias, em um horário", days: [0, 1, 2, 3, 4, 5, 6] },
+];
+export function dayPreset(days: number[]): string {
+  const key = [...days].sort().join();
+  return DAY_PRESETS.find((p) => p.days.join() === key)?.value ?? "custom";
 }

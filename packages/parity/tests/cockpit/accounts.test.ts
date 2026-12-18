@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ESTIMATE_NOTE, MARGIN_NOTE, PLAN_LABEL, ROUTING_NOTE, agoText, buildWindow, capText, expiresText, lastUsedText, parseCap, etaText, listText, parseList, scopeText, stateText, usageText, windowText } from "../../../cockpit/src/lib/accounts.ts";
+import { ESTIMATE_NOTE, MARGIN_NOTE, PLAN_LABEL, ROUTING_NOTE, agoText, buildWindow, daysText, capText, expiresText, lastUsedText, parseCap, etaText, listText, parseList, scopeText, stateText, usageText, windowText } from "../../../cockpit/src/lib/accounts.ts";
 import type { AccountUsage } from "../../../cockpit/src/lib/hub.ts";
 
 const usage = (over: Partial<AccountUsage> = {}): AccountUsage => ({
@@ -42,8 +42,10 @@ describe("accounts screen logic", () => {
     expect(stateText({ state: "limited", limitedUntil: "2026-03-04T15:30:00.000Z" })).toBe("no limite até 15:30 UTC");
     expect(stateText({ state: "active", limitedUntil: null })).toBe("ativa");
     expect(windowText(null)).toBe("sempre");
-    expect(windowText({ days: [1, 2], from: "22:00", to: "06:00", tz: "UTC" })).toBe("seg, ter 22:00–06:00 (UTC)");
+    expect(windowText({ days: [1, 2], from: "22:00", to: "06:30", tz: "UTC" }, "America/Sao_Paulo")).toBe("seg, ter · 22h–6h30 (UTC)");
+    expect(windowText({ days: [1, 2, 3, 4, 5], from: "09:00", to: "18:00", tz: "America/Sao_Paulo" }, "America/Sao_Paulo")).toBe("seg a sex · 9h–18h");
     expect(windowText({ days: [0, 1, 2, 3, 4, 5, 6], from: "00:00", to: "12:00", tz: "UTC" })).toContain("todos os dias");
+    expect([daysText([0, 6]), daysText([1, 3, 5]), daysText([0, 1, 2, 5])]).toEqual(["sáb e dom", "seg, qua, sex", "dom a ter, sex"]);
     expect(listText([], "todos")).toBe("todos");
     expect(listText(["haiku"])).toBe("haiku");
   });
