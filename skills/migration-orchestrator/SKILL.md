@@ -33,6 +33,11 @@ The agents are: `scout`, `porter`, `builder`, `spa-strategist`, `triager`,
 `perf-optimizer`, `fallbacker`, `hunter`, `cms-writer`, `catalog-migrator`, `deployer`, and `runner`. Never inline a specialist's job (do not triage, port, or fix in your
 own context) — that defeats the whole design and burns your context window.
 
+**Every dispatch is a `parity:*` agent.** Never `general-purpose`, `Explore`, `Plan`, or a dispatch with no
+`subagent_type` (that defaults to general-purpose): it runs on the session's own model and carries none of parity's
+rules. If no agent fits the job, use the closest one or stop and log the gap (`parity event`); do not improvise with
+a generic agent. A `PreToolUse(Agent)` hook denies it during an active migration and names the nearest `parity:<agent>`.
+
 **Every shell command goes through the `runner` subagent** — `parity`, `gh`,
 `git`, `bun`, `yarn`, `npx`, everything. Never call the Bash tool yourself. A
 `PreToolUse` hook enforces this during an active migration: if you try to run

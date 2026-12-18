@@ -135,7 +135,9 @@ never fixes; you dispatch it and file what it drafts, nothing more.
    `--resume` continues an interrupted run. Pass the file as `audit_path` to the hunter.
 1. Dispatch `hunter` with `audit_path`, `target_dir`, `prod_url`, `cand_url` (the candidate the closing
    measurement used), `round`, `budget` = `autonomy.contract.huntMinutes` (default 30;
-   `0` skips this step and says so in the round file), `report_path` (the closing
+   `0` skips this step and says so in the round file), `deadline` = now + `budget`, as an absolute ISO UTC
+   timestamp (compute it through `runner`: `date -u -v+30M …` / `date -u -d '+30 min' …`; a hook enforces it,
+   so a hunt that runs over loses its tools and reports `partial` with a `deferred` list), `report_path` (the closing
    `report.json`), `merged_prs` (this round's, each with the files it touched, from
    `gh pr view <n> --json files` through `runner`) and `repo` (`target.repo`). Never pass
    `mode`: the hunter derives it from `known.json` and `coverage.json`.

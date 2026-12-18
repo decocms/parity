@@ -52,6 +52,7 @@ import { doctorCommand } from "./commands/doctor.ts";
 import { goldenReplaceCommand } from "./commands/golden.ts";
 import { stateGetCommand, stateSetCommand } from "./commands/state.ts";
 import { coverageCommand, waiveCommand } from "./commands/coverage.ts";
+import { pluginDoctorCommand } from "./commands/doctor-plugin.ts";
 import { routesAddCommand, routesRemoveCommand, routesSetCommand, routesShowCommand } from "./commands/routes.ts";
 import { e2eCommand } from "./commands/e2e.ts";
 import { eventCommand } from "./commands/event.ts";
@@ -2936,7 +2937,12 @@ program
   )
   .option("--dir <path>", "The migration's .parity directory", ".parity")
   .option("--json", "Emit one-line JSON", false)
+  .option(
+    "--plugin",
+    "Instead, check the local plugin install: copies under ~/.claude/plugins/cache/parity/parity/<version> other than the loaded one, and agents in them that pin a dated model id. Exit 0 clean, 1 warnings.",
+  )
   .action((opts) => {
+    if (opts.plugin) process.exit(pluginDoctorCommand({ json: opts.json }));
     process.exit(doctorCommand({ dir: opts.dir, json: opts.json }));
   });
 

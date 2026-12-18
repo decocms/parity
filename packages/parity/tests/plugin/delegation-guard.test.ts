@@ -90,16 +90,74 @@ describe("delegation-guard PreToolUse(Agent|Task) hook", () => {
     expect(dispatch(from("runner", "general-purpose")).denied).toBe(true);
   });
 
-  // False-positive guards: this hook has no opinion outside parity subagents.
-  it("does not touch the main thread", () => {
+  // False-positive guards: outside a migration, and for a subagent that is not ours, no opinion.
+  it("does not touch the main thread when no migration is active", () => {
     expect(dispatch(from(undefined, "general-purpose")).denied).toBe(false);
   });
-  it("does not touch a --agent main thread (agent_type without agent_id)", () => {
+  it("does not touch a --agent main thread without a migration (agent_type without agent_id)", () => {
     const input = from(undefined, "general-purpose");
     expect(dispatch({ ...input, agent_type: "porter" }).denied).toBe(false);
   });
   it("does not touch a subagent that is not ours", () => {
     expect(dispatch(from("Explore", "general-purpose")).denied).toBe(false);
+  });
+
+  describe("main thread during an active migration: parity agents only", () => {
+    const mig = (phase = "porting") => {
+      const dir = mkdtempSync(join(tmpdir(), "parity-guard-main-"));
+      mkdirSync(join(dir, ".parity"));
+      writeFileSync(join(dir, ".parity", "migration.json"), JSON.stringify({ phase }));
+      return dir;
+    };
+    const main = (type: string | undefined, cwd: string, tool_name = "Agent") => ({
+      hook_event_name: "PreToolUse",
+      tool_name,
+      cwd,
+      tool_input: {
+        description: "x",
+        prompt: "y",
+        ...(type === undefined ? {} : { subagent_type: type }),
+      },
+    });
+    it("allows every parity:<agent> and the exact bare name (floor on the list)", () => {
+      const d = mig();
+      expect(agentNames.length).toBeGreaterThan(15);
+      for (const a of agentNames) {
+        expect(dispatch(main(`parity:${a}`, d)).denied, a).toBe(false);
+        expect(dispatch(main(a, d)).denied, `bare ${a}`).toBe(false);
+      }
+    });
+    it("denies generic, built-in, unknown and missing types, naming the nearest parity agent", () => {
+      const d = mig();
+      for (const t of [
+        "general-purpose",
+        "Explore",
+        "Plan",
+        "claude",
+        "",
+        undefined,
+        "parity:nope",
+        "runnr",
+      ]) {
+        const r = dispatch(main(t, d));
+        expect(r.denied, String(t)).toBe(true);
+        expect(r.stdout).toMatch(/parity:[a-z-]+/);
+      }
+      expect(dispatch(main("runnr", d)).stdout).toContain('subagent_type: \\"parity:runner\\"');
+      expect(dispatch(main("Explore", d)).stdout).toContain('subagent_type: \\"parity:scout\\"');
+    });
+    it("is invisible once the migration is done or absent", () => {
+      expect(dispatch(main("general-purpose", mig("done"))).denied).toBe(false);
+      expect(
+        dispatch(main("general-purpose", mkdtempSync(join(tmpdir(), "parity-none-")))).denied,
+      ).toBe(false);
+    });
+    it("a subagent that is not ours is still left alone in a migration", () => {
+      const d = mig();
+      expect(
+        dispatch({ ...main("general-purpose", d), agent_type: "Explore", agent_id: "x" }).denied,
+      ).toBe(false);
+    });
   });
 
   it("fails open on garbage input", () => {
