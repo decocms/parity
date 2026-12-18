@@ -12,7 +12,8 @@
 import type { MigrationEvent } from "../events.ts";
 import { openHalts } from "../halts.ts";
 import { type Run, pairRuns } from "../timeline/compute.ts";
-import { NOISE_TYPES, liveRule, runState } from "./data.ts";
+import { type LostCause, NOISE_TYPES, liveRule, lostCause, runState } from "./data.ts";
+import { type Unpublished, belongsTo } from "./unpublished.ts";
 
 export const ROLES = [
   "orchestrator",
@@ -42,6 +43,10 @@ export interface SessionEntry {
   stoppedAt?: string;
   ageMin: number;
   ok?: boolean;
+  /** `lost` only: the halt that explains it. Absent when nothing recorded why: then it stays "perdido". */
+  halt?: LostCause;
+  /** Not running: worktrees it worked in (matched by its card/component) that hold work no remote has. */
+  unpublished?: Unpublished[];
   /**
    * The transcript the hook recorded for THIS session: a subagent's own (SubagentStop), the
    * orchestrator's from the dispatches it made. A path, never read here (src/hub/chat.ts reads it).
@@ -101,7 +106,7 @@ const roleOf = (agent: string): Role => {
   return (ROLES as readonly string[]).includes(k) && k !== "system" ? (k as Role) : "other";
 };
 
-export function sessionsView(events: MigrationEvent[], now = Date.now()): SessionsView {
+export function sessionsView(events: MigrationEvent[], now = Date.now(), unpublished: Unpublished[] = []): SessionsView {
   const { runs } = pairRuns(events);
   const live = liveRule(events, now);
   const status = runState(events, now).status;
@@ -119,11 +124,17 @@ export function sessionsView(events: MigrationEvent[], now = Date.now()): Sessio
       return t >= r.startMs && t <= end;
     });
     const stop = [...mine].reverse().find((e) => e.type === "agent-stop");
+    const state = r.stopMs !== undefined ? "finished" : live(r as Run) ? "running" : "lost";
+    const halt = state === "lost" ? lostCause(events, r.startMs) : undefined;
+    // A running agent's uncommitted work is just work in progress; only one that stopped has left it behind.
+    const left = state === "running" ? [] : unpublished.filter((w) => belongsTo(w, r));
     entries.push({
       key: r.key,
       agent: r.agent,
       role: roleOf(r.agent),
-      state: r.stopMs !== undefined ? "finished" : live(r as Run) ? "running" : "lost",
+      state,
+      ...(halt ? { halt } : {}),
+      ...(left.length ? { unpublished: left } : {}),
       task: r.task,
       page: r.page,
       component: r.component,

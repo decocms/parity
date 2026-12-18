@@ -17,6 +17,7 @@ import { S } from "../lib/strings.ts";
 import { AgentAvatar, agentName } from "./agent-avatar.tsx";
 import { activityRows } from "./hub-activity.tsx";
 import { Empty, Skeleton, StatusChip, StatusDot } from "./hub-parts.tsx";
+import { lostText, unpublishedText } from "../lib/time.ts";
 
 const DOT: Record<string, string> = { running: "running", halted: "paused", lost: "stopped", finished: "idle" };
 const age = (min: number) => (min < 60 ? `${min} min` : `${Math.floor(min / 60)}h ${min % 60}m`);
@@ -113,7 +114,8 @@ function Row({ e, sel, onPick, role }: { e: Entry; sel: Entry | undefined; onPic
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm">{agentName(e.agent)}{role ? <span className="text-xs text-muted-foreground"> · {S.sessions.role[e.role] ?? e.role}</span> : null}</span>
         <span className="block truncate text-xs text-muted-foreground">{e.task || "—"}</span>
-        <span className="block text-xs text-muted-foreground">{S.sessions.state[e.state]} · {age(e.ageMin)}</span>
+        <span className="block text-xs text-muted-foreground">{e.state === "lost" ? lostText(e.halt) : S.sessions.state[e.state]} · {age(e.ageMin)}</span>
+        {e.unpublished?.map((w) => <span key={w.worktree} className="block text-xs text-tone-warn">{unpublishedText(w)}</span>)}
       </span>
     </button>
   );
@@ -134,7 +136,7 @@ function Detail({ e }: { e: Entry }) {
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-x-2 font-semibold">
               {agentName(e.agent)}
-              <span className="text-xs font-normal text-muted-foreground">{S.sessions.state[e.state]}</span>
+              <span className="text-xs font-normal text-muted-foreground">{e.state === "lost" ? lostText(e.halt) : S.sessions.state[e.state]}</span>
               {model && (
                 <span className="rounded-full border border-border px-2 py-0.5 font-mono text-xs font-normal text-muted-foreground" title={`${S.sessions.model}: ${models.join(" → ")}`}>
                   {modelName(model)}{models.length > 1 ? ` · ${S.sessions.modelsUsed(models.length)}` : ""}
@@ -148,6 +150,11 @@ function Detail({ e }: { e: Entry }) {
             </div>
           </div>
         </div>
+        {e.unpublished?.map((w) => (
+          <p key={w.worktree} className="mt-2 rounded-md border border-tone-warn/40 px-3 py-2 text-xs text-tone-warn" role="status" data-testid="unpublished">
+            Trabalho só nesta máquina em <span className="font-mono">{w.worktree}</span>: {unpublishedText(w)}
+          </p>
+        ))}
         <Chat e={e} chat={chat} failed={failed} />
         {e.role !== "system" && <Send e={e} model={model} onSent={reload} />}
       </div>

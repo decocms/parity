@@ -12,6 +12,7 @@ import { queueOf } from "./queue-overlay.ts";
 import { mergedSeen, peekPr, prCtx } from "./pr-state.ts";
 import { type MigrationEvent, emitEvent } from "../events.ts";
 import { openHalts } from "../halts.ts";
+import { belongsTo, unpublishedWork } from "./unpublished.ts";
 import { answerQuestion as answerQuestionLine, readQuestions } from "../questions.ts";
 import { discoverRuns, loadRunDir } from "../storage/fs.ts";
 import { type TaskContext, appendBudgetRequest } from "../task/inbox.ts";
@@ -253,7 +254,7 @@ function runStateBase(events: MigrationEvent[], now: number): RunState {
  * cannot import the plugin's hooks; the two must agree or the hub says "running" about agents the
  * loop already ignores.
  */
-const AGENT_STALE_MS = 3 * 60 * 60 * 1000;
+export const AGENT_STALE_MS = 3 * 60 * 60 * 1000;
 
 /** The rule above as a predicate over unmatched runs; the Sessions view applies the same one. */
 export function liveRule(events: MigrationEvent[], now = Date.now()) {
@@ -264,11 +265,51 @@ export function liveRule(events: MigrationEvent[], now = Date.now()) {
   return (r: Run) => r.stopMs === undefined && (!current || !r.session || r.session === current) && now - r.startMs <= AGENT_STALE_MS;
 }
 
+/** Why an agent whose session died is not running: the halt the log recorded, and when it ended. */
+export interface LostCause {
+  reason: string;
+  since: string;
+  detail?: string;
+  /** Still open: when the limit lifts, if the message said. */
+  resetAt?: string;
+  /** The halt closed: the loop is moving again. */
+  resumedAt?: string;
+}
+
+/**
+ * The earliest `halt-start` that began after the agent did (an agent that outlives `AGENT_STALE_MS`
+ * is a ghost whatever happened later: a halt weeks on explains nothing about it). No halt: undefined,
+ * and the screen keeps saying "perdido" because nothing recorded why.
+ */
+export function lostCause(events: MigrationEvent[], startMs: number): LostCause | undefined {
+  let found: { haltId: string; cause: LostCause; at: number } | undefined;
+  for (const e of events) {
+    if (e.type !== "halt-start" || typeof e.haltId !== "string") continue;
+    const at = Date.parse(String(e.since ?? e.ts));
+    if (!(at >= startMs && at <= startMs + AGENT_STALE_MS)) continue;
+    if (found && found.at <= at) continue;
+    found = {
+      haltId: e.haltId,
+      at,
+      cause: {
+        reason: String(e.reason),
+        since: new Date(at).toISOString(),
+        ...(typeof e.detail === "string" ? { detail: e.detail } : {}),
+        ...(typeof e.resetAt === "string" ? { resetAt: e.resetAt } : {}),
+      },
+    };
+  }
+  if (!found) return undefined;
+  const end = events.find((e) => e.type === "halt-end" && e.haltId === found?.haltId);
+  return end ? { ...found.cause, resumedAt: end.ts } : found.cause;
+}
+
 export function runningAgents(events: MigrationEvent[], now = Date.now()) {
   const open = pairRuns(events).runs.filter((r) => r.stopMs === undefined);
   const live = liveRule(events, now);
   const shape = (r: (typeof open)[number]) => ({
     agent: r.agent,
+    card: r.card,
     task: r.task.slice(0, 160),
     page: r.page?.slice(0, 80),
     component: r.component?.slice(0, 120),
@@ -278,7 +319,7 @@ export function runningAgents(events: MigrationEvent[], now = Date.now()) {
   return {
     running: open.filter(live).map(shape),
     /** Starts from a session that ended (or older than the bound): never listed as running. */
-    lost: open.filter((r) => !live(r)).map(shape),
+    lost: open.filter((r) => !live(r)).map((r) => ({ ...shape(r), halt: lostCause(events, r.startMs) })),
   };
 }
 
@@ -624,6 +665,10 @@ export function overview(dir: string, output = defaultOutput(dir), now = Date.no
     coverage,
     agents: agents.running,
     lostAgents: agents.lost.length,
+    /** Additive: each lost agent with the halt that explains it, when the log has one. */
+    lost: agents.lost,
+    /** Worktrees with commits no remote has or uncommitted changes, minus those a running agent is still working in. */
+    unpublished: unpublishedWork(dir).filter((w) => !agents.running.some((a) => belongsTo(w, a))),
     counts: {
       queue: queue.length,
       findings,

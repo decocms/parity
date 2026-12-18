@@ -9,6 +9,7 @@ import { componentCard } from "./card.ts";
 import { capacityView, milestonesReport } from "./milestones.ts";
 import { readiness } from "./readiness.ts";
 import { sessionsView } from "./sessions.ts";
+import { unpublishedWork } from "./unpublished.ts";
 import { summarizeUsage } from "../llm/usage.ts";
 import {
   addTask,
@@ -123,7 +124,7 @@ export function hubTools(ctx: ToolContext, via: "web" | "mcp"): ToolDef[] {
       description:
         "Every agent the log knows, grouped by role (orchestrator, porter, fixer, triager, runner, other, system for halts/pauses/resumes): running | finished | lost | halted, task, age, transcript path, and its own events. `running: 0` = no subagent in flight.",
       inputSchema: NONE,
-      handler: () => json(sessionsView(readEvents(dir))),
+      handler: () => json(sessionsView(readEvents(dir), Date.now(), unpublishedWork(dir))),
     },
     {
       name: "LLM_USAGE",

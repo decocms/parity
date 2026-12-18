@@ -68,7 +68,18 @@ One server, two faces:
   `running | finished | lost | halted` with its task and age, the stream pill (*Ao vivo* while the
   SSE is open, *Reconectando* while EventSource retries, *Atualizando a cada 10 s* in an MCP host,
   which has no stream) and the CLI's LLM token total from `/api/usage`. `running` follows the same
-  rule as the run overview (`liveRule`): an unmatched start from a dead session is `lost`. The main
+  rule as the run overview (`liveRule`): an unmatched start from a dead session is `lost`.
+  A lost agent carries `halt` when the log has a `halt-start` that began after the agent did (and within
+  the ghost bound, 3 h): the screen then reads "parado: limite de gasto da org" (`usage-limit`), "esperando
+  o owner" (`waiting-owner`) and so on, plus "deve voltar às HH:MM" while the halt is open and the reset
+  is known, or "o loop retomou às HH:MM" once its `halt-end` is written. No halt recorded: it stays
+  "perdido (sessão encerrada)", never a reason made up. No new event: it reads `halt-start`/`halt-end`.
+  **Unpublished work** (`unpublished` on the overview and on a stopped agent's session): each worktree
+  under `<target>/.parity/worktrees/` with commits no remote-tracking ref has, or uncommitted changes,
+  reads "N commits locais não enviados (branch X)". It is read with `git status` and `git rev-list HEAD
+  --not --remotes` per worktree, cached 15 s; a worktree that no longer exists is not listed. An agent
+  is matched to its worktree by its card/component in the worktree's name or branch (the log does not
+  record it), and only once it is no longer running. The main
   session has no `agent-start`, so the orchestrator is one entry built from the events that carry no
   `agent`; its list leaves out the live feed's bookkeeping types (`NOISE_TYPES`, which includes
 `parity watch`'s once-a-minute `heartbeat`) before the 100-event cap and says how many it hid
