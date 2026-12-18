@@ -175,7 +175,13 @@ export function createLogins(
       if (!/^[\w#.~-]{8,400}$/.test(clean))
         return { error: "código inválido: cole exatamente o que a página da Anthropic mostrou" };
       const before = s.out.length;
-      s.child.stdin?.write(`${clean}\r`);
+      // Claude Code turns bracketed paste on (ESC[?2004h) and treats a long chunk as a paste: a `\r` inside
+      // it becomes a newline in the field, not Enter, and the CLI waits forever. A short code (as in a
+      // quick test) slips under that and submits, which is how this hid. So: the code as an explicit
+      // paste, then Enter on its own write.
+      s.child.stdin?.write(`\x1b[200~${clean}\x1b[201~`);
+      await new Promise((r) => setTimeout(r, 300));
+      s.child.stdin?.write("\r");
       // Only output after the code counts: nothing before it can be the token.
       // Stops at the token, or at the CLI's own refusal: it may not exit after one.
       const got = await waitFor(s, (out) => {

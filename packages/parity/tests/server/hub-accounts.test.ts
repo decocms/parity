@@ -19,7 +19,8 @@ const KEY_API = "sk-ant-api03-FAKEACCT-key-555555555555555555";
 
 /**
  * A stand-in for `claude setup-token` with the same output shape the real one has under a PTY:
- * the link as an OSC 8 hyperlink, then the token once the right code arrives (ended by CR).
+ * the link as an OSC 8 hyperlink, then the token once the right code arrives (ended by CR). The code
+ * comes wrapped in bracketed-paste markers, which the real CLI drops, so this one does too.
  */
 const FAKE_SETUP_TOKEN = [
   process.execPath,
@@ -29,7 +30,7 @@ const FAKE_SETUP_TOKEN = [
    process.stdin.on("data", (b) => {
      buf += b;
      if (!buf.includes("\\r")) return;
-     process.stdout.write(buf.trim() === "good-code-123" ? "\\x1b[1mtoken\\x1b[22m ${TOK_LOGIN}\\r\\n" : "OAuth error\\r\\n");
+     process.stdout.write(buf.replace(/\\x1b\\[20[01]~/g, "").trim() === "good-code-123" ? "\\x1b[1mtoken\\x1b[22m ${TOK_LOGIN}\\r\\n" : "OAuth error\\r\\n");
      process.exit(0);
    });`,
 ];

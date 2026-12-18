@@ -80,4 +80,16 @@ describe("finish relays the CLI's refusal", () => {
     expect(e).toContain("Something else went wrong");
     for (const secret of ["abc123def456", "state789xyz"]) expect(e).not.toContain(secret);
   });
+
+  it("sends the code as a paste and Enter on its own, so a long code is submitted", async () => {
+    // Like Claude Code: bracketed paste on; a chunk carrying the code AND the Enter is a paste whose \r is a
+    // newline, so nothing happens. Only a lone \r after the code submits. A ~90-character code is what a real
+    // sign-in gives, and what used to hang until the wait ran out.
+    const code = `${"A".repeat(48)}#${"B".repeat(43)}`;
+    const fake = `let got="";process.stdout.write(${JSON.stringify(URL_LINE)});process.stdin.on("data",(b)=>{const s=b.toString();if(s==="\\r"&&got.includes(${JSON.stringify(code)})){process.stdout.write("sk-ant-oat01-${"t".repeat(40)} \\r\\n");setTimeout(()=>process.exit(0),20)}else got+=s})`;
+    const l = createLogins({ command: [process.execPath, "-e", fake], waitMs: 3000 });
+    const s = await l.start();
+    const r = await l.finish((s as { id: string }).id, code);
+    expect(r).toEqual({ token: `sk-ant-oat01-${"t".repeat(40)}` });
+  });
 });
