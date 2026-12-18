@@ -1,15 +1,21 @@
 import { useCallback, useEffect, useState } from "react";
+import { ArrowLeft, Lock01, LockUnlocked01 } from "@untitledui/icons";
 import { Button } from "@ui/components/button.tsx";
-import { type SettingKey, type SettingView, type SettingsView, loadSettings, saveSettings, testNotify } from "../lib/hub.ts";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@ui/components/dialog.tsx";
+import { Input } from "@ui/components/input.tsx";
+import { Skeleton } from "@ui/components/skeleton.tsx";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@ui/components/tabs.tsx";
+import { type SettingView, type SettingsView, loadSettings, saveSettings, testNotify } from "../lib/hub.ts";
 import { ROTATE_WARNING, SETTING_META, lockedText, sourceText } from "../lib/settings.ts";
 import { S } from "../lib/strings.ts";
 import { StatusChip } from "./hub-parts.tsx";
 import { MachineChips } from "./hub-machine.tsx";
-import { AccountsSection } from "./hub-accounts.tsx";
+import { AccountsTab, MachinesTab, useAccounts } from "./hub-accounts.tsx";
 
 // The admin token lives for the tab only, as in the chat: whoever holds it can change how the hub is reached.
 const KEY = "parity-admin";
-const INPUT = "h-9 w-full min-w-0 rounded-lg border border-input bg-background px-2 font-mono text-sm";
+const TABS = ["contas", "maquinas", "hub"] as const;
+type Tab = (typeof TABS)[number];
 
 function Row({ meta, view, admin, canWrite, onChanged, onAdmin }: {
   meta: (typeof SETTING_META)[number];
@@ -49,84 +55,122 @@ function Row({ meta, view, admin, canWrite, onChanged, onAdmin }: {
   };
 
   return (
-    <li className="space-y-2 rounded-xl border border-border bg-card p-3" data-testid={`setting-${meta.key}`}>
+    <li className="surface grid gap-3 p-4" data-testid={`setting-${meta.key}`}>
       <div className="flex flex-wrap items-center gap-2">
-        <span className="font-medium">{meta.label}</span>
-        <StatusChip tone={view.set ? "ok" : "neutral"}>{secret || !view.value ? sourceText(view) : `${sourceText(view)}`}</StatusChip>
-        {view.locked && <StatusChip tone="info">somente leitura</StatusChip>}
-        {meta.restart && <span className="text-xs text-muted-foreground">vale a partir do próximo início do hub</span>}
+        <span className="text-sm font-medium">{meta.label}</span>
+        <StatusChip tone={view.set ? "ok" : "neutral"}>{sourceText(view)}</StatusChip>
+        {meta.restart && <span className="text-meta">vale no próximo início do hub</span>}
       </div>
-      <p className="text-xs text-muted-foreground">{meta.hint}</p>
-      {!secret && view.value && <p className="break-all font-mono text-xs">{view.value}</p>}
+      <p className="text-meta -mt-2">{meta.hint}</p>
+      {!secret && view.value && <p className="surface-inset break-all px-2 py-1 font-mono text-xs">{view.value}</p>}
       {locked ? (
-        <p className="text-xs text-tone-info">{locked}</p>
+        <p className="text-meta">{locked}</p>
       ) : (
-        <div className="flex flex-wrap items-center gap-2">
-          <input
+        <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); save(); }}>
+          <Input
             type={secret ? "password" : "text"}
             value={value}
             onChange={(e) => setValue(e.target.value)}
-            placeholder={view.set ? (secret ? "novo valor (substitui o atual)" : "novo valor") : meta.kind === "url" ? "https://…" : "mínimo de 8 caracteres"}
+            placeholder={view.set ? "novo valor" : meta.kind === "url" ? "https://…" : "mínimo de 8 caracteres"}
             aria-label={meta.label}
             autoComplete="off"
             disabled={!canWrite || busy}
-            className={`${INPUT} max-w-md flex-1`}
+            className="min-w-0 flex-1 font-mono sm:max-w-md"
           />
-          <Button size="sm" onClick={save} disabled={!canWrite || busy}>{view.set ? "Substituir" : "Salvar"}</Button>
-          {view.set && <Button size="sm" variant="outline" onClick={() => {
+          <Button size="sm" type="submit" disabled={!canWrite || busy}>{view.set ? "Substituir" : "Salvar"}</Button>
+          {view.set && <Button size="sm" type="button" variant="ghost" onClick={() => {
             // Removing the admin token turns this page read-only; only editing the file brings it back.
             if (meta.key === "adminToken" && !window.confirm("Isso desliga as edições por esta página (só editando o arquivo de configurações elas voltam). Remover mesmo?")) return;
             void run({ clear: [meta.key] }, "Removido.");
           }} disabled={!canWrite || busy}>Remover</Button>}
-          {meta.key === "notifyUrl" && view.set && <Button size="sm" variant="outline" onClick={() => void test()} disabled={!canWrite || busy}>Testar</Button>}
-        </div>
+          {meta.key === "notifyUrl" && view.set && <Button size="sm" type="button" variant="outline" onClick={() => void test()} disabled={!canWrite || busy}>Testar</Button>}
+        </form>
       )}
-      {rotates && !locked && canWrite && <p className="text-xs text-tone-warn">{ROTATE_WARNING}</p>}
-      {msg && <p role={msg.ok ? "status" : "alert"} className={`text-xs ${msg.ok ? "text-tone-ok" : "text-tone-bad"}`}>{msg.text}</p>}
+      {rotates && !locked && canWrite && value && <p className="text-meta text-tone-warn">{ROTATE_WARNING}</p>}
+      {msg && <p role={msg.ok ? "status" : "alert"} className={`text-sm ${msg.ok ? "text-tone-ok" : "text-tone-bad"}`}>{msg.text}</p>}
     </li>
   );
 }
 
-/** `/settings`: the hub's runtime variables. Hub-wide, so unscoped like the chat and the wizard. */
+/** The header's lock: one button that says whether this tab can edit, and asks for the admin token when it cannot. */
+function AdminLock({ admin, configured, onAdmin }: { admin: string; configured: boolean; onAdmin: (v: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState("");
+  if (!configured) return <span className="text-meta" title="Defina PARITY_HUB_ADMIN_TOKEN ou adminToken em ~/.config/parity/hub-settings.json (0600) e reinicie">somente leitura</span>;
+  return (
+    <>
+      <Button size="sm" variant={admin ? "ghost" : "outline"} onClick={() => { setDraft(""); setOpen(true); }}>
+        {admin ? <LockUnlocked01 className="size-4" /> : <Lock01 className="size-4" />}
+        {admin ? "Edição liberada" : "Liberar edição"}
+      </Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader><DialogTitle>Token do admin</DialogTitle></DialogHeader>
+          <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); onAdmin(draft.trim()); setOpen(false); }}>
+            <Input type="password" value={draft} onChange={(e) => setDraft(e.target.value)} autoComplete="off" autoFocus placeholder="vale só para esta aba" />
+            <div className="flex justify-end gap-2">
+              {admin && <Button type="button" variant="ghost" onClick={() => { onAdmin(""); setOpen(false); }}>Bloquear</Button>}
+              <Button type="submit" disabled={!draft.trim()}>Liberar</Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+/** `/settings`: the hub's accounts, machines and runtime variables. Hub-wide, so unscoped like the chat and the wizard. */
 export function SettingsPage() {
   const [view, setView] = useState<SettingsView | null | undefined>(undefined);
   const [admin, setAdmin] = useState(() => sessionStorage.getItem(KEY) ?? "");
+  const [tab, setTab] = useState<Tab>(() => (TABS as readonly string[]).includes(location.hash.slice(1)) ? (location.hash.slice(1) as Tab) : "contas");
   const load = useCallback(() => void loadSettings().then(setView), []);
   useEffect(load, [load]);
+  const accounts = useAccounts(admin);
   const remember = (v: string) => {
     setAdmin(v);
     sessionStorage.setItem(KEY, v);
+  };
+  const pick = (v: string) => {
+    setTab(v as Tab);
+    history.replaceState(null, "", `#${v}`);
   };
   const byKey = new Map((view?.keys ?? []).map((k) => [k.key, k] as const));
   return (
     <div className="min-h-dvh bg-background text-foreground">
       <header className="flex h-12 items-center gap-3 border-b border-border px-3 sm:px-4">
-        <a href="/?todas" className="text-xs text-muted-foreground hover:text-foreground">← {S.header.all}</a>
-        <span className="font-semibold">{S.header.settings}</span>
-        <div className="ml-auto"><MachineChips /></div>
+        <a href="/?todas" className="focus-ring flex items-center gap-1 rounded text-sm text-muted-foreground hover:text-foreground"><ArrowLeft className="size-4" />{S.header.all}</a>
+        <span className="text-sm font-medium">{S.header.settings}</span>
+        <div className="ml-auto flex items-center gap-2">
+          <MachineChips />
+          {view && <AdminLock admin={admin} configured={view.adminConfigured} onAdmin={remember} />}
+        </div>
       </header>
-      <div className="mx-auto w-full max-w-3xl space-y-3 p-3 sm:p-4">
-        {view === undefined && <p className="text-sm text-muted-foreground">{S.loading}</p>}
+      <main className="mx-auto w-full max-w-3xl p-3 sm:p-6">
+        {view === undefined && <Skeleton className="h-10 w-72" />}
         {view === null && <p role="alert" className="text-sm text-tone-bad">Não deu para ler as configurações deste hub (ele pode ser mais antigo que esta página).</p>}
         {view && (
-          <>
-            <section className="space-y-2 rounded-xl border border-border bg-card p-3">
-              <label className="block text-sm font-medium" htmlFor="admin-token">Token do admin</label>
-              <input id="admin-token" type="password" value={admin} onChange={(e) => remember(e.target.value)} autoComplete="off" className={`${INPUT} max-w-md`} placeholder="necessário para alterar qualquer coisa aqui" />
-              {!view.adminConfigured && <p className="text-xs text-tone-warn">Este hub não tem token do admin: as configurações estão só para leitura. Defina <code>PARITY_HUB_ADMIN_TOKEN</code> ou <code>adminToken</code> em <code>~/.config/parity/hub-settings.json</code> (modo 0600) e reinicie.</p>}
-              {view.adminConfigured && !view.persisted && <p className="text-xs text-tone-warn">Este hub não guarda configurações em arquivo: nada daqui pode ser salvo.</p>}
-              <p className="text-xs text-muted-foreground">Ordem de precedência: flag, depois variável de ambiente, depois este arquivo. O que o processo recebeu por flag ou ambiente não pode ser mudado aqui.</p>
-            </section>
-            <ul className="space-y-3">
-              {SETTING_META.map((m) => {
-                const v = byKey.get(m.key);
-                return v ? <Row key={m.key} meta={m} view={v} admin={admin} canWrite={view.canWrite} onChanged={setView} onAdmin={remember} /> : null;
-              })}
-            </ul>
-            <AccountsSection admin={admin} />
-          </>
+          <Tabs value={tab} onValueChange={pick} className="min-w-0 gap-5">
+            <TabsList>
+              <TabsTrigger value="contas">Contas do Claude</TabsTrigger>
+              <TabsTrigger value="maquinas">Máquinas</TabsTrigger>
+              <TabsTrigger value="hub">Hub</TabsTrigger>
+            </TabsList>
+            <TabsContent value="contas" className="min-w-0"><AccountsTab s={accounts} admin={admin} /></TabsContent>
+            <TabsContent value="maquinas" className="min-w-0"><MachinesTab s={accounts} /></TabsContent>
+            <TabsContent value="hub" className="grid min-w-0 gap-3">
+              {view.adminConfigured && !view.persisted && <p className="text-sm text-tone-warn">Este hub não guarda configurações em arquivo: nada daqui pode ser salvo.</p>}
+              <ul className="flex flex-col gap-2">
+                {SETTING_META.map((m) => {
+                  const v = byKey.get(m.key);
+                  return v ? <Row key={m.key} meta={m} view={v} admin={admin} canWrite={view.canWrite && Boolean(admin)} onChanged={setView} onAdmin={remember} /> : null;
+                })}
+              </ul>
+              <p className="text-meta">Precedência: flag, depois variável de ambiente, depois o arquivo. O que veio por flag ou ambiente não muda aqui.</p>
+            </TabsContent>
+          </Tabs>
         )}
-      </div>
+      </main>
     </div>
   );
 }

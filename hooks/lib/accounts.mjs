@@ -35,6 +35,9 @@ export const WEEK_MS = 7 * 24 * HOUR_MS;
 export const PLANS = ["pro", "max5x", "max20x", "team", "api", "other"];
 export const TIERS = ["haiku", "sonnet", "opus"];
 export const ORCHESTRATOR = "orchestrator";
+// How the credential reached the hub. Display only: the env a token goes into is decided by its
+// prefix (credentialEnv), so a hand-written file with no source still lands in the right variable.
+export const SOURCES = ["login", "token", "apiKey", "import"];
 
 // Nominal allowances in parity-recorded tokens (input + output + cache writes) per rolling 5h
 // and per rolling week. They are a RELATIVE scale (Max 5x = 5x Pro, Max 20x = 20x Pro, Team
@@ -102,6 +105,11 @@ const allowanceOf = (v) =>
       ? { fiveHour: v.fiveHour, week: v.week }
       : undefined;
 
+const isoOf = (v) => typeof v === "string" && Number.isFinite(Date.parse(v));
+// A cap is the share (1-100) of the 5h / weekly allowance an account may spend; 100 = no cap, so
+// it is not stored.
+const pctOf = (v) => (Number.isInteger(v) && v >= 1 && v < 100 ? v : undefined);
+
 // Whatever is in the file, the result is well formed: a hand edit with a bad window or an
 // unknown plan loses that field, it does not take the pool down.
 export function normalizeMeta(raw) {
@@ -122,6 +130,11 @@ export function normalizeMeta(raw) {
       ...(window ? { window } : {}),
       roles: strList(a.roles),
       models: strList(a.models),
+      ...(SOURCES.includes(a.source) ? { source: a.source } : {}),
+      ...(isoOf(a.addedAt) ? { addedAt: a.addedAt } : {}),
+      ...(isoOf(a.expiresAt) ? { expiresAt: a.expiresAt } : {}),
+      ...(pctOf(a.cap5h) ? { cap5h: pctOf(a.cap5h) } : {}),
+      ...(pctOf(a.capWeek) ? { capWeek: pctOf(a.capWeek) } : {}),
     };
   }
   return { version: 1, marginPct, allowances, accounts };
@@ -262,17 +275,37 @@ const nearLimit = (e, marginPct) =>
     : false;
 
 // Why `label` cannot be used right now, or null. Order: parked, role, model, limited, window.
-export function whyNot({ label, meta, limits, now, request }) {
+export function whyNot({ label, meta, limits, now, request, rows }) {
   const a = meta?.accounts?.[label];
   if (a) {
     if (a.parked) return "parked";
+    // An imported credential is short-lived and the hub cannot renew it: past its expiry it is dead.
+    if (a.expiresAt && Date.parse(a.expiresAt) <= now) return "expired";
     const r = allowedFor(a, request);
     if (r) return r;
   }
   if ((Date.parse(limits?.limited?.[label] ?? "") || 0) > now) return "limited";
   if (a?.window && !inWindow(a.window, now)) return "outside-window";
+  // Caps judge the ESTIMATE (see the header): they can only stop an account early, never late.
+  if (a && (a.cap5h || a.capWeek)) {
+    const e = estimate({ type: a.type, meta, rows, now });
+    if (e.allowance && a.cap5h && e.pct5h >= a.cap5h / 100) return "cap-5h";
+    if (e.allowance && a.capWeek && e.pctWeek >= a.capWeek / 100) return "cap-week";
+  }
   return null;
 }
+
+// ponytail: a capped account is rechecked on this interval instead of computing when its oldest
+// usage row rolls out of the window; compute that if 15 min of idling ever matters.
+export const CAP_RECHECK_MS = 15 * 60 * 1000;
+export const hasCaps = (meta) => Object.values(meta?.accounts ?? {}).some((a) => a.cap5h || a.capWeek);
+
+// The env a leased credential goes into: an API key and an OAuth token are different variables,
+// and the other one is unset so an inherited value cannot win over the leased one.
+export const credentialEnv = (token) =>
+  token.startsWith("sk-ant-api")
+    ? { ANTHROPIC_API_KEY: token, CLAUDE_CODE_OAUTH_TOKEN: undefined }
+    : { CLAUDE_CODE_OAUTH_TOKEN: token, ANTHROPIC_API_KEY: undefined };
 
 // Pure. Returns
 //   { to, switched }                use `to`
@@ -304,7 +337,7 @@ export function selectAccount({
       : labels
     : [...labels.slice(i + 1), ...labels.slice(0, i + 1)];
   const reasons = Object.fromEntries(
-    labels.map((l) => [l, whyNot({ label: l, meta, limits, now, request })]),
+    labels.map((l) => [l, whyNot({ label: l, meta, limits, now, request, rows: usageRows[l] })]),
   );
   const usable = order.filter((l) => reasons[l] === null);
   const near = (l) => {
@@ -323,7 +356,8 @@ export function selectAccount({
     return { to, switched };
   }
   const backAt = (l) => {
-    if (["parked", "role", "model"].includes(reasons[l])) return Number.POSITIVE_INFINITY;
+    if (["parked", "expired", "role", "model"].includes(reasons[l])) return Number.POSITIVE_INFINITY;
+    if (reasons[l] === "cap-5h" || reasons[l] === "cap-week") return now + CAP_RECHECK_MS;
     const t = Math.max(Date.parse(limits?.limited?.[l] ?? "") || 0, now);
     const a = meta?.accounts?.[l];
     return (a?.window ? nextOpen(a.window, t) : t) ?? Number.POSITIVE_INFINITY;

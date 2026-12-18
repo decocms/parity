@@ -41,7 +41,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { hasMeta, ORCHESTRATOR, readMeta, selectAccount } from "./lib/accounts.mjs";
+import { credentialEnv, hasMeta, ORCHESTRATOR, readMeta, selectAccount } from "./lib/accounts.mjs";
 import { closeHalt } from "./lib/halts.mjs";
 import { hubConfig, lease } from "./lib/hub-lease.mjs";
 import { paneState, parseCursor } from "./lib/pane.mjs";
@@ -160,7 +160,7 @@ for (;;) {
         leased = true;
         env = {
           ...process.env,
-          CLAUDE_CODE_OAUTH_TOKEN: got.token,
+          ...credentialEnv(got.token),
           PARITY_CLAUDE_ACCOUNT: got.label,
         };
       }
@@ -199,7 +199,7 @@ for (;;) {
         switchedNow = true;
       }
       current = d.to;
-      env = { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: tokenOf(dir, current) };
+      env = { ...process.env, ...credentialEnv(tokenOf(dir, current)) };
     }
   }
   // A fresh account has no limit to wait out: resume at once.

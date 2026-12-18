@@ -20,6 +20,7 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { credentialEnv } from "../../../../../hooks/lib/accounts.mjs";
 import { hubConfig, lease, report } from "../../../../../hooks/lib/hub-lease.mjs";
 import { parseResetMs } from "../../../../../hooks/lib/token-pool.mjs";
 import { tryRepairJson } from "../client.ts";
@@ -161,7 +162,7 @@ async function leaseAccount(model: string, opts: Record<string, unknown>): Promi
     noteFailure(`no Claude account available from the hub: ${got.error}${got.earliestAt ? ` (earliest ${got.earliestAt})` : ""}`);
     return false;
   }
-  opts.env = { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: got.token };
+  opts.env = { ...process.env, ...credentialEnv(got.token) };
   return { label: got.label };
 }
 

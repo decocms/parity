@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ESTIMATE_NOTE, MARGIN_NOTE, PLAN_LABEL, ROUTING_NOTE, buildWindow, etaText, listText, parseList, scopeText, stateText, usageText, windowText } from "../../../cockpit/src/lib/accounts.ts";
+import { ESTIMATE_NOTE, MARGIN_NOTE, PLAN_LABEL, ROUTING_NOTE, agoText, buildWindow, capText, expiresText, lastUsedText, parseCap, etaText, listText, parseList, scopeText, stateText, usageText, windowText } from "../../../cockpit/src/lib/accounts.ts";
 import type { AccountUsage } from "../../../cockpit/src/lib/hub.ts";
 
 const usage = (over: Partial<AccountUsage> = {}): AccountUsage => ({
@@ -60,5 +60,26 @@ describe("accounts screen logic", () => {
   it("parses the roles field", () => {
     expect(parseList("Orchestrator, reviewer  other,orchestrator")).toEqual(["orchestrator", "reviewer", "other"]);
     expect(parseList("  ")).toEqual([]);
+  });
+});
+
+describe("what the accounts list says about use, never a secret", () => {
+  const NOW = Date.parse("2026-03-04T12:00:00.000Z");
+  it("last use: when and where, or never", () => {
+    expect(lastUsedText({ lastUsedAt: null, lastMachine: null }, NOW)).toBe("nunca usada");
+    expect(lastUsedText({ lastUsedAt: "2026-03-04T11:48:00.000Z", lastMachine: "sandbox-2" }, NOW)).toBe("usada há 12 min em sandbox-2");
+    expect(lastUsedText({ lastUsedAt: "2026-03-04T11:59:30.000Z", lastMachine: null }, NOW)).toBe("usada agora");
+    expect(agoText("2026-03-02T12:00:00.000Z", NOW)).toBe("há 2 d");
+  });
+  it("caps: silent at 100%, named below it; parseCap takes 1-100 integers only", () => {
+    expect(capText({ cap5h: 100, capWeek: 100 })).toBeNull();
+    expect(capText({ cap5h: 60, capWeek: 100 })).toBe("até 60% das 5h");
+    expect(capText({ cap5h: 60, capWeek: 80 })).toBe("até 60% das 5h · 80% da semana");
+    expect([parseCap("60"), parseCap("100"), parseCap("0"), parseCap("101"), parseCap("5.5"), parseCap("")]).toEqual([60, 100, null, null, null, null]);
+  });
+  it("only an imported credential expires", () => {
+    expect(expiresText(null, NOW)).toBeNull();
+    expect(expiresText("2026-03-04T11:00:00.000Z", NOW)).toBe("expirou");
+    expect(expiresText("2026-03-04T15:00:00.000Z", NOW)).toMatch(/^expira em /);
   });
 });

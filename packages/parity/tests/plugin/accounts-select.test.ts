@@ -178,3 +178,42 @@ describe("the estimate", () => {
     expect(u.unattributed).toBe(7);
   });
 });
+
+describe("per-account caps on the estimated 5h and weekly allowance", () => {
+  const pro = acc.allowanceFor(meta({}), "pro");
+  // 60% of the 5h allowance spent an hour ago; a negligible share of the week.
+  const rows = { "acct-a": [{ ts: NOW - H, tokens: Math.round(pro.fiveHour * 0.6) }] };
+  const pick = (a: Record<string, unknown>, labels = ["acct-a", "acct-b"]) =>
+    acc.selectAccount({ labels, limits: noLimits, current: "acct-a", now: NOW, meta: meta({ "acct-a": { type: "pro", ...a } }), usageRows: rows, keepCurrent: true });
+
+  it("100% (the default) changes nothing; a cap under the spent share takes the account out", () => {
+    expect(pick({})).toEqual({ to: "acct-a", switched: false });
+    expect(pick({ cap5h: 100 })).toEqual({ to: "acct-a", switched: false });
+    expect(pick({ cap5h: 70 })).toEqual({ to: "acct-a", switched: false });
+    expect(pick({ cap5h: 50 })).toEqual({ to: "acct-b", switched: true });
+  });
+
+  it("the weekly cap is judged on its own window", () => {
+    expect(pick({ capWeek: 1 })).toEqual({ to: "acct-b", switched: true });
+    expect(pick({ capWeek: 90 })).toEqual({ to: "acct-a", switched: false });
+  });
+
+  it("a capped account alone is a wait (recheck), never a lease past its cap", () => {
+    const s = pick({ cap5h: 50 }, ["acct-a"]);
+    expect(s.to).toBeUndefined();
+    expect(s.reasons).toEqual({ "acct-a": "cap-5h" });
+    expect(s.wait).toBe(NOW + acc.CAP_RECHECK_MS);
+  });
+
+  it("an imported credential past its expiry is never chosen", () => {
+    const s = pick({ expiresAt: iso(NOW - 1) }, ["acct-a"]);
+    expect(s).toMatchObject({ none: true, reasons: { "acct-a": "expired" } });
+  });
+});
+
+describe("credentialEnv", () => {
+  it("puts an API key and an OAuth token in their own variables and unsets the other", () => {
+    expect(acc.credentialEnv("sk-ant-api03-x")).toEqual({ ANTHROPIC_API_KEY: "sk-ant-api03-x", CLAUDE_CODE_OAUTH_TOKEN: undefined });
+    expect(acc.credentialEnv("sk-ant-oat01-x")).toEqual({ CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-x", ANTHROPIC_API_KEY: undefined });
+  });
+});

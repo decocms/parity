@@ -1,5 +1,7 @@
+import { execFileSync } from "node:child_process";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { appendFileSync, chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import {
   type AccountMeta,
@@ -9,6 +11,7 @@ import {
   activeLabel,
   allowanceFor,
   estimate,
+  hasCaps,
   inWindow,
   normalizeWindow,
   readMeta,
@@ -97,6 +100,12 @@ export interface Accounts {
   createMachine(body: unknown): Result;
   revokeMachine(id: string): Result;
   patchMachine(id: string, body: unknown): Result;
+  /** Before a sign-in starts: would `label` be accepted? null = yes, otherwise why not. */
+  precheck(label: unknown): string | null;
+  /** The end of "Entrar com a conta": the token `claude setup-token` printed, never from a request body. */
+  addLoggedIn(body: unknown, token: string): Result;
+  /** "Importar desta máquina": the credential the hub machine's own Claude Code is logged in with. */
+  importLocal(body: unknown): Result;
   /** "Usar nesta máquina": register the machine `local` and write its credential to a 0600 file. */
   useLocal(): Result;
   authenticate(credential: string | undefined): Machine | null;
@@ -104,7 +113,37 @@ export interface Accounts {
   report(machine: Machine, body: unknown): Result;
 }
 
-export function createAccounts(o: { dir?: string; localCredentialFile?: string; now?: () => number }): Accounts {
+/** What Claude Code keeps for a logged-in user: `{ claudeAiOauth: { accessToken, expiresAt, … } }`. */
+export type LocalCredentialReader = () => { token: string; expiresAt: number | null } | null;
+
+/**
+ * macOS keeps it in the Keychain, elsewhere in ~/.claude/.credentials.json. Only the access token
+ * is taken: the refresh token stays where it is, because refreshing it from here would rotate it
+ * and log the machine's own Claude Code out.
+ */
+export const readClaudeCodeCredential: LocalCredentialReader = () => {
+  const parse = (raw: string) => {
+    const j = JSON.parse(raw)?.claudeAiOauth;
+    return typeof j?.accessToken === "string" ? { token: j.accessToken as string, expiresAt: Number.isFinite(j.expiresAt) ? (j.expiresAt as number) : null } : null;
+  };
+  if (process.platform === "darwin") {
+    try {
+      return parse(execFileSync("security", ["find-generic-password", "-s", "Claude Code-credentials", "-w"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 10_000 }));
+    } catch {
+      /* not in the Keychain: try the file */
+    }
+  }
+  try {
+    return parse(readFileSync(join(homedir(), ".claude", ".credentials.json"), "utf8"));
+  } catch {
+    return null;
+  }
+};
+
+const TOKEN_HINT = "token: uma linha, sem espaços, ao menos 16 caracteres (o de `claude setup-token`)";
+const API_PREFIX = "sk-ant-api";
+
+export function createAccounts(o: { dir?: string; localCredentialFile?: string; now?: () => number; readLocalCredential?: LocalCredentialReader }): Accounts {
   const dir = o.dir;
   const now = o.now ?? Date.now;
   const lastSeenWrite = new Map<string, number>();
@@ -212,6 +251,13 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
         out.window = w;
       }
     }
+    for (const k of ["cap5h", "capWeek"] as const) {
+      if (!(k in b)) continue;
+      const v = b[k];
+      if (!(Number.isInteger(v) && (v as number) >= 1 && (v as number) <= 100)) return `${k}: um inteiro de 1 a 100 (%)`;
+      // 100 is "no cap", which is the absence of the field.
+      out[k] = v === 100 ? undefined : (v as number);
+    }
     for (const k of ["roles", "models"] as const) {
       if (!(k in b)) continue;
       const v = b[k];
@@ -229,6 +275,27 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
     writeMeta(dir as string, meta);
   };
 
+  /** The one write path for a new account; `source` is recorded for display, the token's prefix decides its env. */
+  const add = (b: Record<string, unknown>, source: "login" | "token" | "apiKey" | "import", expiresAt?: string): Result => {
+    if (!dir) return noDir();
+    if (!validLabel(b.label)) return err(400, "label: letras, números, ponto, hífen ou sublinhado (até 40), sem espaços");
+    const label = b.label as string;
+    if (!validToken(b.token)) return err(400, TOKEN_HINT);
+    const isKey = (b.token as string).trim().startsWith(API_PREFIX);
+    if (source === "apiKey" && !isKey) return err(400, `token: uma API key começa com ${API_PREFIX}`);
+    if (source !== "apiKey" && isKey) return err(400, "token: isso é uma API key; use a aba API key");
+    if (tokenFileExists(dir, label)) return err(409, `a conta "${label}" já existe`);
+    const meta = readMeta(dir);
+    const a = parseMeta(source === "apiKey" ? { ...b, type: "api" } : b, { type: "other", parked: false, roles: [], models: [] });
+    if (typeof a === "string") return err(400, a);
+    prepare();
+    writeToken(dir, label, b.token as string);
+    save(meta, label, { ...a, source, addedAt: new Date(now()).toISOString(), ...(expiresAt ? { expiresAt } : {}) });
+    if (!activeLabel(dir)) repoint(dir, label);
+    audit("account-added", { label, source });
+    return ok({ label });
+  };
+
   return {
     dir,
 
@@ -240,6 +307,15 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
       const limits = readLimits(dir);
       const { by, unattributed } = usageByAccount(readUsage(), t);
       const current = activeLabel(dir);
+      const all = readMachines();
+      const names = new Map(all.map((m) => [m.id, m.name]));
+      // When and where each account was last handed out: the newest lease across machines.
+      const last = new Map<string, { at: string; machine: string }>();
+      for (const [id, byLabel] of Object.entries(readLeases())) {
+        for (const [label, at] of Object.entries(byLabel)) {
+          if (at > (last.get(label)?.at ?? "")) last.set(label, { at, machine: names.get(id) ?? id });
+        }
+      }
       const accounts = labels.map((label) => {
         const m = meta.accounts[label] ?? { type: "other", parked: false, roles: [], models: [] };
         const until = Date.parse(limits.limited[label] ?? "") || 0;
@@ -254,11 +330,17 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
           windowOpen: inWindow(m.window, t),
           roles: m.roles,
           models: m.models,
+          cap5h: m.cap5h ?? 100,
+          capWeek: m.capWeek ?? 100,
+          source: m.source ?? null,
+          addedAt: m.addedAt ?? null,
+          expiresAt: m.expiresAt ?? null,
+          lastUsedAt: last.get(label)?.at ?? null,
+          lastMachine: last.get(label)?.machine ?? null,
           // An estimate against nominal allowances, from usage the machines reported: never Anthropic's own number.
           usage: estimate({ type: m.type, meta, rows: by[label], limitedUntil: until, now: t }),
         };
       });
-      const all = readMachines();
       const machines = all.map(({ hash: _hash, ...m }) => m);
       const local = all.some((m) => m.name === LOCAL && !m.revokedAt);
       const allowances = Object.fromEntries(PLANS.map((p) => [p, allowanceFor(meta, p)]));
@@ -266,21 +348,30 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
     },
 
     addAccount(body) {
-      if (!dir) return noDir();
       const b = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
-      if (!validLabel(b.label)) return err(400, "label: letras, números, ponto, hífen ou sublinhado (até 40), sem espaços");
-      const label = b.label as string;
-      if (!validToken(b.token)) return err(400, "token: uma linha, sem espaços, ao menos 16 caracteres (o de `claude setup-token`)");
-      if (tokenFileExists(dir, label)) return err(409, `a conta "${label}" já existe`);
-      const meta = readMeta(dir);
-      const a = parseMeta(b, { type: "other", parked: false, roles: [], models: [] });
-      if (typeof a === "string") return err(400, a);
-      prepare();
-      writeToken(dir, label, b.token as string);
-      save(meta, label, a);
-      if (!activeLabel(dir)) repoint(dir, label);
-      audit("account-added", { label });
-      return ok({ label });
+      const source = b.source === undefined ? "token" : b.source;
+      if (source !== "token" && source !== "apiKey") return err(400, "source: token ou apiKey (login e importação têm rotas próprias)");
+      return add(b, source);
+    },
+
+    precheck(label) {
+      if (!dir) return "nenhuma pasta de contas: o hub foi iniciado sem persistência";
+      if (!validLabel(label)) return "label: letras, números, ponto, hífen ou sublinhado (até 40), sem espaços";
+      return tokenFileExists(dir, label as string) ? `a conta "${label}" já existe` : null;
+    },
+
+    addLoggedIn(body, token) {
+      const { token: _drop, ...rest } = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
+      return add({ ...rest, token }, "login");
+    },
+
+    importLocal(body) {
+      if (!dir) return noDir();
+      const { token: _drop, ...rest } = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
+      const got = (o.readLocalCredential ?? readClaudeCodeCredential)();
+      if (!got) return err(404, "o Claude Code deste computador não está logado (nada no Keychain nem em ~/.claude/.credentials.json)");
+      if (got.expiresAt !== null && got.expiresAt <= now()) return err(409, "a credencial local já expirou: abra o Claude Code neste computador para renová-la e tente de novo");
+      return add({ ...rest, token: got.token }, "import", got.expiresAt === null ? undefined : new Date(got.expiresAt).toISOString());
     },
 
     patchAccount(label, body) {
@@ -292,8 +383,11 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
       if (typeof a === "string") return err(400, a);
       // A new token for the same label (the old one expired): write-only like the first one.
       if ("token" in b) {
-        if (!validToken(b.token)) return err(400, "token: uma linha, sem espaços, ao menos 16 caracteres (o de `claude setup-token`)");
+        if (!validToken(b.token)) return err(400, TOKEN_HINT);
         writeToken(dir, label, b.token as string);
+        // A replaced credential is a pasted one: an import's expiry no longer applies.
+        a.source = (b.token as string).trim().startsWith(API_PREFIX) ? "apiKey" : "token";
+        a.expiresAt = undefined;
         // The block and the trips belonged to the old credential: a fixed account re-enters rotation.
         clearLimit(dir, label);
       }
@@ -455,7 +549,7 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
         now: t,
         meta,
         request,
-        usageRows: meta.marginPct > 0 ? usageByAccount(readUsage(), t).by : {},
+        usageRows: meta.marginPct > 0 || hasCaps(meta) ? usageByAccount(readUsage(), t).by : {},
         switches: [],
         keepCurrent: true,
       });

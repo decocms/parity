@@ -6,6 +6,47 @@
 import type { AccountUsage, AccountView, AccountWindow } from "./hub.ts";
 import { fmtDur } from "./time.ts";
 
+export const SOURCE_LABEL: Record<string, string> = {
+  login: "login",
+  token: "token",
+  apiKey: "API key",
+  import: "importada",
+};
+
+/** "há 12 min" / "há 3 h" / "há 2 d"; under a minute is "agora". */
+export function agoText(iso: string, now = Date.now()): string {
+  const ms = Math.max(now - Date.parse(iso), 0);
+  if (ms < 60_000) return "agora";
+  if (ms < 3_600_000) return `há ${Math.floor(ms / 60_000)} min`;
+  if (ms < 86_400_000) return `há ${Math.floor(ms / 3_600_000)} h`;
+  return `há ${Math.floor(ms / 86_400_000)} d`;
+}
+
+/** "usada há 12 min em sandbox-2", or "nunca usada": when and where the hub last handed it out. */
+export function lastUsedText(a: Pick<AccountView, "lastUsedAt" | "lastMachine">, now = Date.now()): string {
+  if (!a.lastUsedAt) return "nunca usada";
+  return `usada ${agoText(a.lastUsedAt, now)}${a.lastMachine ? ` em ${a.lastMachine}` : ""}`;
+}
+
+/** Only an imported credential expires; "expira em 3 h" / "expirou". */
+export function expiresText(iso: string | null, now = Date.now()): string | null {
+  if (!iso) return null;
+  const ms = Date.parse(iso) - now;
+  return ms <= 0 ? "expirou" : `expira em ${fmtDur(ms)}`;
+}
+
+/** "até 60% das 5h · 80% da semana"; null when both are 100 (no cap). */
+export function capText(a: Pick<AccountView, "cap5h" | "capWeek">): string | null {
+  const parts = [a.cap5h < 100 ? `${a.cap5h}% das 5h` : "", a.capWeek < 100 ? `${a.capWeek}% da semana` : ""].filter(Boolean);
+  return parts.length ? `até ${parts.join(" · ")}` : null;
+}
+
+/** "60" -> 60; anything outside 1-100 or not an integer -> null. */
+export function parseCap(s: string): number | null {
+  const n = Number(s.trim());
+  return Number.isInteger(n) && n >= 1 && n <= 100 ? n : null;
+}
+
 export const PLAN_LABEL: Record<string, string> = {
   pro: "Pro",
   max5x: "Max 5x",
