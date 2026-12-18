@@ -54,6 +54,7 @@ import { coverageCommand, waiveCommand } from "./commands/coverage.ts";
 import { routesAddCommand, routesRemoveCommand, routesSetCommand, routesShowCommand } from "./commands/routes.ts";
 import { e2eCommand } from "./commands/e2e.ts";
 import { eventCommand } from "./commands/event.ts";
+import { execCommand } from "./commands/exec.ts";
 import { knowledgeGapCommand, knowledgeGapsCommand } from "./commands/knowledge.ts";
 import {
   questionAddCommand,
@@ -3091,6 +3092,18 @@ program
   .option("--json", "Emit one-line JSON instead of text", false)
   .action((opts) => {
     process.exit(capacityCommand(opts));
+  });
+
+program
+  .command("exec")
+  .description(
+    "Run ONE command and keep its whole output out of the caller's context: stdout+stderr go to .parity/logs/<id>.log, and only the exit code, the time, every error/warning line with its line number (tsc, biome, next build, yarn/npm), the last 20 lines and the log path are printed. Deterministic, no LLM. The command is argv after `--` (run directly, no shell) or comes on stdin (run by bash -c; a quoted heredoc keeps its lines bare for the PreToolUse guards). Exits with the command's own code (127 could not start, 2 no command).",
+  )
+  .argument("[cmd...]", "The command and its arguments, after `--`")
+  .allowUnknownOption()
+  .passThroughOptions()
+  .action((cmd: string[]) => {
+    process.exit(execCommand(cmd));
   });
 
 program
