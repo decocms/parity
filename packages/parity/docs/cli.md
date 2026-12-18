@@ -1389,7 +1389,8 @@ The command comes on stdin (run by `bash -c`, so `&&` and pipes work) or as argv
 heredoc form is the one the runner uses: its lines stay bare in the Bash call, where the PreToolUse
 guards for deploys and foreground servers read them (they also read through `parity exec --`).
 
-Output, always the same shape:
+Output under ~80 lines and 4 KB comes back whole, under one header line
+(`[exec] exit 0 · 0.4s · 40 lines · log: <path>`). Larger output has this shape:
 
 ```
 [exec] exit 2 · 12.3s · 451 lines · 18.2 KB
@@ -1402,10 +1403,12 @@ tail (20):
 
 The whole stdout+stderr (interleaved as they happened) is in the log, even when it is small, so the
 path is never absent. A line is flagged when it matches `error`/`fail`/`warn` words or a known shape
-(`error TS…`, `lint/…`, `Type error:`, `Failed to compile`, `ELIFECYCLE`); the match is deliberately
-wide, because a missing error line is the failure this exists to prevent. A flagged line that is
+(`error TS…`, `lint/…`, `Type error:`, `Failed to compile`, `ELIFECYCLE`; an empty JSON field such as
+`"error": null` is data, not a match); the match is deliberately wide, because a missing error line is the failure this exists to prevent. A flagged line that is
 already inside the last 20 is printed once, there. Exit code is the command's own: 127 could not
-start, 2 no command. `.parity/logs/` is append-only and never read whole.
+start, 2 no command. `.parity/logs/` is append-only and never read whole. The plugin and the CLI
+install separately: against a CLI without `exec` the runner gets `unknown command 'exec'`, runs the
+command plain and says `exec: unavailable` in its signal (`agents/runner.md`).
 
 Depth: `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=2` (orchestrator -> agent -> runner) is set where parity
 starts a session (resume, context restart, cockpit tasks, local workers). A session started by hand

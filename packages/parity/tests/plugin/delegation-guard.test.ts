@@ -119,11 +119,39 @@ describe("require-runner reads through `parity exec`", () => {
     });
     return out.includes('"permissionDecision":"deny"');
   }
+  // The caller of these is always `agent_type: runner`, whoever dispatched it: a deployer (which has no
+  // Bash of its own) that asks the runner for a deploy gets the same veto as the orchestrator would.
   it("still denies a foreground server and a deploy wrapped by it", () => {
     expect(runBash("parity exec -- bun run dev")).toBe(true);
     expect(runBash("parity exec -- wrangler deploy")).toBe(true);
   });
   it("still allows an ordinary build wrapped by it", () => {
     expect(runBash("parity exec -- bun run build")).toBe(false);
+  });
+
+  // The form agents/runner.md actually uses: the command is bare lines inside a quoted heredoc.
+  const heredoc = (cmd: string) => `parity exec <<'PARITY_CMD'\n${cmd}\nPARITY_CMD`;
+  it("heredoc form: denies a deploy, a foreground server and an unbounded wait", () => {
+    expect(runBash(heredoc("cd app && wrangler deploy"))).toBe(true);
+    expect(runBash(heredoc("bun run preview"))).toBe(true);
+    expect(runBash(heredoc("until curl -sf localhost:3000; do sleep 2; done"))).toBe(true);
+  });
+  it("heredoc form: allows a build, a dry-run deploy and a bounded wait", () => {
+    expect(runBash(heredoc("cd app && bun run build"))).toBe(false);
+    expect(runBash(heredoc("wrangler deploy --dry-run"))).toBe(false);
+    expect(runBash(heredoc("timeout 60 bash -c 'until curl -sf localhost:3000; do sleep 2; done'"))).toBe(false);
+  });
+});
+
+describe("runner.md and an older parity CLI", () => {
+  const runner = readFileSync(resolve(root, "agents", "runner.md"), "utf8");
+  // The plugin and the CLI install separately: every runner call would fail on a CLI without `exec`.
+  it("falls back to the plain command and says so, instead of failing", () => {
+    expect(runner).toContain("unknown command 'exec'");
+    expect(runner).toContain("exec: unavailable");
+    expect(runner).toMatch(/Do not retry `parity exec`/);
+  });
+  it("still runs every command through parity exec first", () => {
+    expect(runner).toContain("parity exec <<'PARITY_CMD'");
   });
 });

@@ -12,9 +12,9 @@ import { join, relative } from "node:path";
  * comes back is the exit code, the time, every error/warning line WITH its line number, the last 20
  * lines and the log path. No LLM, so the same output gives the same summary.
  *
- * Deliberately different from `hooks/lib/spill.mjs` (which it replaces in the runner): small
- * output is not passed through and the log is never deleted, so "where is the log" always has an
- * answer and the summary has one shape for the caller to parse.
+ * Like the `hooks/lib/spill.mjs` it replaces, output under ~80 lines / 4 KB comes back whole. Unlike
+ * it, the log is never deleted, so "where is the log" always has an answer; a header line gives the
+ * exit code, time and path in both cases.
  *
  * The command comes either as argv after `--` (run directly, no shell: nothing is re-quoted) or on
  * stdin (run by `bash -c`: pipes and `&&` work). The stdin form exists for the PreToolUse guards:
@@ -23,6 +23,11 @@ import { join, relative } from "node:path";
  */
 
 export const TAIL_LINES = 20;
+// Under both limits the output is returned whole, as `hooks/lib/spill.mjs` did: ~4 KB is about 1k
+// tokens, and 80 lines is what the old `| tail -80` allowed. A 40-line `gh … --json` must not come
+// back cut to its last 20 and force a second read of the log.
+const PASS_BYTES = 4096;
+const PASS_LINES = 80;
 const MAX_FLAGGED = 40;
 const LINE_CUT = 240; // a minified bundle line is one line and 200 KB
 
@@ -32,6 +37,11 @@ const LINE_CUT = 240; // a minified bundle line is one line and 200 KB
 // (`Failed to compile`), yarn/npm (`error Command failed`, `npm ERR!`, `ELIFECYCLE`).
 const FLAG =
   /\b(error|errors|err!|fatal|fail|failed|failure|failing|panic|exception|traceback|warn|warning|warnings)\b|error TS\d+|\blint\/|Type error:|Failed to compile|ELIFECYCLE|✖|✗|✘|×/i;
+
+// A JSON field that merely NAMES a problem and holds nothing (`"error": null`, `"warnings": []`) is
+// data, not a finding. Only these empty values are excluded; `"error": "boom"` still counts.
+const EMPTY_FIELD = /"(?:errors?|warnings?|fail(?:ed|ure)?s?)"\s*:\s*(?:null|false|0|\[\s*\]|"")/gi;
+const isFlagged = (l: string) => FLAG.test(l.replace(EMPTY_FIELD, ""));
 
 const cut = (l: string) => (l.length > LINE_CUT ? `${l.slice(0, LINE_CUT)}…` : l);
 
@@ -46,10 +56,12 @@ export interface ExecResult {
 export function summarizeExec(out: string, r: ExecResult): string {
   const lines = out.split("\n");
   if (lines.at(-1) === "") lines.pop();
+  if (Buffer.byteLength(out) <= PASS_BYTES && lines.length <= PASS_LINES)
+    return `[exec] exit ${r.code} · ${(r.ms / 1000).toFixed(1)}s · ${lines.length} lines · log: ${r.log}\n${out}${out.endsWith("\n") || !out ? "" : "\n"}`;
   const tailStart = Math.max(0, lines.length - TAIL_LINES);
 
   const flagged: number[] = [];
-  lines.forEach((l, i) => FLAG.test(l) && flagged.push(i));
+  lines.forEach((l, i) => isFlagged(l) && flagged.push(i));
   // A flagged line already inside the tail is printed once, there.
   const before = flagged.filter((i) => i < tailStart);
 

@@ -43,13 +43,21 @@ PARITY_CMD
 
 The whole stdout+stderr always goes to `.parity/logs/<id>.log`; you get back the exit code, the
 time, every error/warning line with its line number (tsc, biome, next build, yarn/npm), the last 20
-lines and the log path. No LLM is involved, so the same output gives the same summary. The exit code
+lines and the log path (output under ~80 lines / 4 KB comes back whole, under a header line). No LLM is involved, so the same output gives the same summary. The exit code
 is the command's own. Put the first error with file:line and the log path in `signal`
 (`"build failed: TS2304 src/x.ts:3 (full log .parity/logs/…)"`), so the caller can ask for a `grep -n`
 of it later instead of the dump. Use the heredoc form, not `parity exec -- <cmd>`: its lines stay bare
 in the Bash call, where the PreToolUse guards (deploys, foreground servers, unbounded waits) read
 them. Do not add `| tail` to the cmd: it cuts the head, where the first real error usually is. The
 detached forms below (`nohup … &`, servers) are not wrapped.
+
+**An older `parity` CLI has no `exec`.** The plugin and the CLI are installed separately, so a plugin
+that is newer than the CLI answers `error: unknown command 'exec'` (exit 1, nothing run). When, and
+only when, that exact message is the whole output, run the same `cmd` once, plain, in one Bash call
+(the same heredoc lines, without the `parity exec` line, under `bash`), and put `exec: unavailable`
+at the start of `signal` so the caller knows the log was not written. Take `raw` from the last 20 lines
+of that output. Do not retry `parity exec`, and never treat the "unknown command" message as the
+command's own failure.
 
 An agent that dispatched you (`porter`, `fixer`, `builder`…) wants the same contract as the
 orchestrator: end with the `PARITY_RESULT` line. You open no agent yourself.

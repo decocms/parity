@@ -32,22 +32,44 @@ describe("summarizeExec", () => {
     ["npm", "npm ERR! code ELIFECYCLE"],
     ["warning", "warning: unused variable"],
   ])("flags a %s line", (_n, line) => {
-    const filler = Array.from({ length: 60 }, (_, i) => `ok ${i}`);
+    const filler = Array.from({ length: 100 }, (_, i) => `ok ${i}`);
     const out = summarizeExec([...filler.slice(0, 5), line, ...filler.slice(5)].join("\n"), r);
     expect(out).toContain(`L6: ${line}`);
   });
 
   it("false-positive guard: ordinary progress lines are not flagged", () => {
-    const calm = Array.from({ length: 60 }, (_, i) => `compiled module ${i} in 12ms`).join("\n");
+    const calm = Array.from({ length: 100 }, (_, i) => `compiled module ${i} in 12ms`).join("\n");
     const out = summarizeExec(calm, { ...r, code: 0 });
     expect(out).toContain("errors/warnings: 0 matched");
     expect(out).not.toMatch(/ {2}L\d+:/);
   });
 
   it("prints a flagged line once: only inside the tail when it is there", () => {
-    const out = summarizeExec(`ok\nerror: boom\nok`, r);
+    const pad = Array.from({ length: 100 }, (_, i) => `ok ${i}`);
+    const out = summarizeExec([...pad, "error: boom", "ok"].join("\n"), r);
     expect(out).toContain("1 matched, 0 before the tail");
     expect(out.match(/error: boom/g)).toHaveLength(1);
+  });
+
+  it("returns output under 80 lines and 4 KB whole, with a header, not the last 20", () => {
+    const body = Array.from({ length: 40 }, (_, i) => `  "field${i}": ${i},`).join("\n");
+    const out = summarizeExec(`${body}\n`, { ...r, code: 0 });
+    expect(out).toBe(`[exec] exit 0 · 1.2s · 40 lines · log: .parity/logs/x.log\n${body}\n`);
+  });
+
+  it("spills at the limit: 81 lines, or 4 KB in one line", () => {
+    const eighty = Array.from({ length: 80 }, (_, i) => `l${i}`).join("\n");
+    expect(summarizeExec(`${eighty}\n`, r)).not.toContain("tail (");
+    expect(summarizeExec(`${eighty}\nl80\n`, r)).toContain("tail (20):");
+    expect(summarizeExec(`${"x".repeat(4097)}\n`, r)).toContain("tail (1):");
+  });
+
+  it("false-positive guard: an empty JSON `error`/`warnings` field is data, a filled one is a finding", () => {
+    const json = Array.from({ length: 120 }, (_, i) => `  {"id": ${i}, "error": null, "warnings": [], "failed": false},`);
+    const quiet = summarizeExec(json.join("\n"), { ...r, code: 0 });
+    expect(quiet).toContain("errors/warnings: 0 matched");
+    const loud = summarizeExec([...json.slice(0, 5), '  {"id": 5, "error": "boom"},', ...json.slice(5)].join("\n"), r);
+    expect(loud).toContain('L6:   {"id": 5, "error": "boom"},');
   });
 
   it("caps the flagged list and says where the rest is", () => {
