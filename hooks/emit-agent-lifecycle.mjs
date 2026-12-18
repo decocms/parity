@@ -26,7 +26,7 @@
 // fails open and silent. Prompt bodies are never written, only a short
 // redacted task description.
 
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { closeSync, fstatSync, openSync, readSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -213,11 +213,14 @@ function reapOrphans(parityDir) {
 }
 
 // Tokens per dispatch go into the ledger from the transcripts (`parity usage --collect-only`,
-// src/llm/agent-usage.ts). Idempotent: a transcript not flushed yet is picked up by the next stop
-// or the next `parity usage`. No parity on PATH just means no line.
+// src/llm/agent-usage.ts). Detached: the hook returns at once and the collector (which waits out the
+// transcript's last write itself) outlives it, so a stop never pays for re-reading the logs.
+// Idempotent: whatever it misses is picked up by the next stop or the next `parity usage`/hub read.
 function collectUsage(parityDir) {
   try {
-    spawnSync("parity", ["usage", "--collect-only", "--dir", parityDir], { encoding: "utf8", timeout: 8000 });
+    const child = spawn("parity", ["usage", "--collect-only", "--dir", parityDir], { detached: true, stdio: "ignore" });
+    child.on("error", () => {}); // no parity on PATH just means no line
+    child.unref();
   } catch {
     /* optional */
   }
@@ -261,7 +264,6 @@ try {
         lastRequestTokens: num(tr.totalTokens),
       });
       reapOrphans(parityDir);
-      collectUsage(parityDir);
     }
   } else if (event === "PermissionDenied") {
     // Auto mode's classifier (or a deny rule) refused the dispatch after PreToolUse logged its start.

@@ -77,6 +77,7 @@ export const S = {
     byAgent: "Por agente",
     byRound: "Por rodada",
     round: (r: string) => (r === "unknown" ? "sem rodada" : `rodada ${r}`),
+    uncollected: (n: number) => `${n} dispatch(es) de agente ainda fora dos totais (transcript ainda sendo gravado ou ilegível).`,
     unpriced: (m: string) => `sem preço para: ${m}`,
   },
   header: { settings: "Configurações", all: "Todas as migrações", allTitle: "Todas as migrações", newRun: "+ Nova migração", theme: "Alternar tema", refresh: "Atualizar tudo agora" },

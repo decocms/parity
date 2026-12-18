@@ -55,7 +55,14 @@ export function collectAgentUsage(
       res.unreadable++;
       continue;
     }
-    if (now - statSync(file).mtimeMs < settleMs) {
+    let touched: number;
+    try {
+      touched = statSync(file).mtimeMs;
+    } catch {
+      res.unreadable++; // listed a moment ago, gone now: tried again next pass
+      continue;
+    }
+    if (now - touched < settleMs) {
       res.unsettled++;
       continue;
     }

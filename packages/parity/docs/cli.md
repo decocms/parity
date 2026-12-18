@@ -1234,11 +1234,16 @@ SDK does when nothing ran, is stored as null with `usage: "unreported"`), and a 
 
 Agent dispatches go into the same file as `kind: "agent"` lines (agent, phase, round, page, card,
 model, input/output/cache tokens, `dispatchId`), read from the agents' transcripts by
-`parity usage --collect-only` (the agent-stop hook runs it; `parity usage` runs it first). One
+`parity usage --collect-only` (the SubagentStop hook starts it detached; `parity usage` and the hub run it too). One
 line per dispatch, written once; a dispatch whose transcript is missing, unreadable or still being
 written is skipped and retried, never written as zero. Cost is not stored: the transcript carries
-tokens, so cost is applied when read, from a price table you supply (`--prices` or `PARITY_PRICES`,
-same shape as `parity timeline --prices`); a model with no price is listed, not guessed.
+tokens, so cost is applied when read, from the default table in `src/llm/prices.ts` (source and date
+in its comment) or a table you supply (`--prices` or `PARITY_PRICES`, same shape as
+`parity timeline --prices`, replaces the default). A model with no price is listed, not guessed; a
+rate nobody confirmed (cache writes today) leaves those tokens out and the cost prints as a floor
+(`≥$x`). The totals above the table are the CLI's own LLM calls only; dispatches are
+`--by agent|phase|round`, and `unmeasured: N` (JSON) / a note (table) counts the dispatches not in
+the ledger yet.
 
 ```bash
 parity timeline --dir <target>/.parity                 # text report

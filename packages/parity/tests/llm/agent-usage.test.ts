@@ -164,6 +164,21 @@ describe("collecting agent dispatches into the usage ledger", () => {
     expect(usageCommand({ dir, by: "nope" })).toBe(2);
   });
 
+  it("`parity usage` says how many dispatches are not in its totals, in JSON and in the table", () => {
+    dispatch("d1", "porter", 1, { transcript: transcript("a.jsonl", msg("m1", 1, [5, 5, 0, 0])) });
+    dispatch("gone", "fixer", 1, { transcript: join(tmp.path, "missing.jsonl") });
+    const out: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((s: string) => void out.push(s));
+    try {
+      expect(usageCommand({ dir, by: "agent", json: true })).toBe(0);
+      expect(usageCommand({ dir, by: "agent" })).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(JSON.parse(out[0] as string).unmeasured).toBe(1);
+    expect(out[1]).toContain("1 dispatch(es) not measured yet");
+  });
+
   it("readiness: a feature that went quiet fails the go-live item; a healthy ledger passes; no ledger, no item", () => {
     expect(
       readiness(dir, { now: new Date(NOW) }).items.find((i) => i.id === "llm-features"),
