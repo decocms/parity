@@ -77,7 +77,7 @@ line rather than silently skipping.
 - **The branch.** Pick one working branch for the migration and pass its **id**
   to every call. If there is none yet, have `runner` create it —
   `parity cms branch create "<site> migration" --yes` prints the id — and
-  record it as `cms.branchId` in `.parity/migration.json` so a resume reuses
+  record it with `parity state merge cms --json '{"branchId":"<id>"}'` so a resume reuses
   it. Never `main` (`[ask:hard-stop]`: publishing to production is parked as
   `publish-cms-production`, never done and never asked inline): promoting content to the live site is a human
   action in the Admin, where whoever owns the content reviews the diff. A

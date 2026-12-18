@@ -49,7 +49,7 @@ import { milestonesCommand } from "./commands/milestones.ts";
 import { depsCommand } from "./commands/deps.ts";
 import { readinessCommand } from "./commands/readiness.ts";
 import { doctorCommand } from "./commands/doctor.ts";
-import { stateGetCommand } from "./commands/state.ts";
+import { stateGetCommand, stateSetCommand } from "./commands/state.ts";
 import { coverageCommand, waiveCommand } from "./commands/coverage.ts";
 import { routesAddCommand, routesRemoveCommand, routesSetCommand, routesShowCommand } from "./commands/routes.ts";
 import { e2eCommand } from "./commands/e2e.ts";
@@ -2925,7 +2925,7 @@ program
 
 program
   .command("state")
-  .description("Read migration data from its one home. `get <name>` returns ONE registered migration.json key or file, never the whole state.")
+  .description("Read and write migration data at its one home. `get <name>` returns ONE registered migration.json key or file, never the whole state; `set` / `merge` are the only way to write migration.json (registered keys only, atomic).")
   .addCommand(
     new Command("get")
       .description(
@@ -2941,6 +2941,28 @@ program
         process.exit(
           stateGetCommand({ dir: opts.dir, name, json: opts.json, type: opts.type, since: opts.since, limit: opts.limit }),
         );
+      }),
+  )
+  .addCommand(
+    new Command("set")
+      .description("Replace ONE registered migration.json key. Refuses an unregistered key (with its home), a pointer key that grows sub-keys, and a rewrite of source.snapshot. Atomic; logs state-set {key}.")
+      .argument("<key>", "A registered migration.json key")
+      .option("--json <value>", "The value, as JSON text")
+      .option("--file <path>", "Read the JSON from a file, or - for stdin")
+      .option("--dir <path>", "The migration's .parity directory", ".parity")
+      .action((key, opts) => {
+        process.exit(stateSetCommand({ dir: opts.dir, key, json: opts.json, file: opts.file }));
+      }),
+  )
+  .addCommand(
+    new Command("merge")
+      .description("Shallow-merge an object into one registered key (<key> given), or apply an object of registered keys in ONE write (no <key>): the one-write-per-cycle form.")
+      .argument("[key]", "A registered key whose object value is merged into; omit to pass {key: value, ...}")
+      .option("--json <value>", "The object, as JSON text")
+      .option("--file <path>", "Read the JSON from a file, or - for stdin")
+      .option("--dir <path>", "The migration's .parity directory", ".parity")
+      .action((key, opts) => {
+        process.exit(stateSetCommand({ dir: opts.dir, key, json: opts.json, file: opts.file, merge: true }));
       }),
   );
 

@@ -379,9 +379,9 @@ after 13 minutes**, and one agent whose only job was waiting for a process cost
   with files/lines, score and trend, **Delegated decisions**, **Parked questions**,
   **Deferred**. Do not restate it in chat.
 - **Every turn costs the whole context, so turns are the unit to save.** One state
-  write per dispatch cycle, never one `Edit` of `migration.json` per fact: collect the
+  write per dispatch cycle, never one write per fact: collect the
   card status, PR number, decision and queue entries you learned, then write them in a
-  single `Edit`/`Write` (or one `runner` command). A measured run spent 101 of 227
+  single `runner` command: `parity state merge --json '{"queue":[…],"decisions":[…]}'`. A measured run spent 101 of 227
   turns, 47% of its main-thread tokens, on 144 one-field `Edit`s. Do not dispatch
   `runner` for a command you can fold into the previous runner call (merge + verify +
   log is one call).
@@ -417,10 +417,14 @@ Every datum has ONE place it is written and ONE `parity` command that reads it. 
   marked `⚠ grows` are never read whole.
 - **Dispatch passes the command, never the value.** A prompt with the data pasted is a frozen copy
   that goes stale while the agent works; the agent runs the command itself.
-- **Write only to the home.** The route scope is `routes.json`, the plan `migration-plan.json`,
-  per-round summaries `rounds/<n>.md`, the intake `intake.json`. A hook denies a new `migration.json`
-  key that is not registered, and says where the data lives; `parity doctor` lists strays. Leftovers
-  the owner moved to `.parity/attic/` are not yours to read or restore.
+- **Write only to the home, and only with `parity state set|merge`.** The route scope is
+  `routes.json`, the plan `migration-plan.json`, per-round summaries `rounds/<n>.md`, the intake
+  `intake.json`; everything else is a registered `migration.json` key, written with
+  `parity state set <key> --json '<value>'` or `parity state merge --json '{…}'` (several keys, one
+  write). Never by hand, nor `jq … > tmp && mv`, nor a `python3` dump: those bypass the Write/Edit
+  guard, and a hook only reports them afterwards (`state-stray-key`). A hook denies a new
+  `migration.json` key that is not registered, and says where the data lives; `parity doctor` lists
+  strays. Leftovers the owner moved to `.parity/attic/` are not yours to read or restore.
 
 ## Plan file — the single source of truth for components
 

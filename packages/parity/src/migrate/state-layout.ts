@@ -115,7 +115,7 @@ const internal = (name: string, owner: string, extra: Partial<LayoutItem> = {}):
   file(name, owner, null, { internal: true, ...extra });
 
 export const PARITY_ENTRIES: readonly LayoutItem[] = [
-  file("migration.json", "orchestrator (whole-file rewrites) and `parity coverage waive`", "parity state get <key> --json"),
+  file("migration.json", "`parity state set|merge` (the one writer for agents) and `parity coverage waive`", "parity state get <key> --json"),
   file("migration-plan.json", "`parity plan *`, `capture`, `design`; the only committed artifact", "parity plan status --json", {
     noDuplicate: "migration-plan.local.json, a `plan` key in migration.json — merge with `parity plan merge`",
   }),
@@ -246,6 +246,12 @@ export function renderLayoutTable(): string {
     "command, never by opening the JSON, and never paste its value into a prompt: a pasted value is a frozen",
     "copy. Dispatch passes the command (`parity state get <key> --json`), the agent runs it. A key that is not",
     "in this table is refused by the write guard; `parity doctor` lists strays.",
+    "",
+    "Write migration.json ONLY with `parity state set <key> --json '<value>'` (or `--file -`), or",
+    "`parity state merge --json '{\"phase\":\"fix\",\"round\":2}'` for several keys in one write. It accepts a",
+    "registered key only, is atomic and logs `state-set`. Never `jq … > tmp && mv`, `python3 json.dump` or",
+    "`sed -i` on the file: those bypass the guard, and a key that still slips in is reported afterwards as a",
+    "`state-stray-key` event.",
     "",
     "Cost: `migration.json` is ~200 KB and `events.jsonl` grows past a megabyte on a real run. Read ONE key",
     "(`parity state get <key>`) and filter events (`--type`, `--since`, `--limit`); a `⚠ grows` entry is never",

@@ -5,7 +5,7 @@ import { join, relative, resolve } from "node:path";
 import type { Command } from "commander";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { auditStateLayout } from "../../src/commands/doctor.ts";
-import { stateGetCommand } from "../../src/commands/state.ts";
+import { stateGetCommand, stateSetCommand } from "../../src/commands/state.ts";
 import {
   MISPLACED,
   PARITY_ENTRIES,
@@ -384,5 +384,232 @@ describe("no raw read of a registered datum in agents, skills and commands", () 
     const named = names.filter((n) => sample.includes(n));
     expect(named).toEqual(expect.arrayContaining(["migration.json", "events.jsonl"]));
     expect(READ_VERB.test(sample) && !POINTS_AT_COMMAND.test(sample)).toBe(true);
+  });
+});
+
+describe("parity state set / merge — the one writer", () => {
+  afterEach(() => vi.restoreAllMocks());
+  const mk = (state: Record<string, unknown>) => {
+    const d = join(tmp("parity-set-"), ".parity");
+    mkdirSync(d);
+    writeFileSync(join(d, "migration.json"), JSON.stringify(state));
+    return d;
+  };
+  const stateOf = (d: string) => JSON.parse(readFileSync(join(d, "migration.json"), "utf8"));
+  const events = (d: string) => {
+    try {
+      return readFileSync(join(d, "events.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    } catch {
+      return [];
+    }
+  };
+  const quiet = () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    return vi.spyOn(console, "error").mockImplementation(() => {});
+  };
+
+  it("sets one registered key, keeps the rest, and logs a short state-set event", () => {
+    quiet();
+    const d = mk({ phase: "porting", queue: [] });
+    expect(stateSetCommand({ dir: d, key: "phase", json: '"fix"' })).toBe(0);
+    expect(stateOf(d)).toEqual({ phase: "fix", queue: [] });
+    const ev = events(d).filter((e) => e.type === "state-set");
+    expect(ev).toHaveLength(1);
+    expect(ev[0]).toMatchObject({ key: "phase" });
+    expect(JSON.stringify(ev[0]).length).toBeLessThan(120); // short: never the value
+  });
+
+  it("refuses an unregistered key with its home, and writes nothing", () => {
+    const err = quiet();
+    const d = mk({ phase: "porting" });
+    expect(stateSetCommand({ dir: d, key: "scopePages", json: '["/a"]' })).toBe(2);
+    expect(String(err.mock.calls.at(-1)?.[0])).toMatch(/routes\.json/);
+    expect(stateOf(d)).toEqual({ phase: "porting" });
+    expect(events(d)).toEqual([]);
+  });
+
+  it("merge with no key applies several registered keys in ONE write, and one bad key stops all of them", () => {
+    quiet();
+    const d = mk({ phase: "porting", round: 1 });
+    expect(stateSetCommand({ dir: d, merge: true, json: '{"phase":"fix","round":2}' })).toBe(0);
+    expect(stateOf(d)).toEqual({ phase: "fix", round: 2 });
+    expect(events(d).filter((e) => e.type === "state-set").map((e) => e.key)).toEqual(["phase", "round"]);
+    expect(stateSetCommand({ dir: d, merge: true, json: '{"phase":"done","round3":{}}' })).toBe(2);
+    expect(stateOf(d)).toEqual({ phase: "fix", round: 2 }); // all or nothing
+  });
+
+  it("merge <key> folds into the existing object, and a pointer key cannot grow a copy", () => {
+    const err = quiet();
+    const d = mk({ cms: { siteId: "x" }, intake: { path: "intake.json", confirmedBy: "o" } });
+    expect(stateSetCommand({ dir: d, key: "cms", merge: true, json: '{"branchId":"b1"}' })).toBe(0);
+    expect(stateOf(d).cms).toEqual({ siteId: "x", branchId: "b1" });
+    expect(stateSetCommand({ dir: d, key: "intake", merge: true, json: '{"scope":{"pages":["/a"]}}' })).toBe(2);
+    expect(String(err.mock.calls.at(-1)?.[0])).toMatch(/pointer/);
+    expect(stateOf(d).intake).toEqual({ path: "intake.json", confirmedBy: "o" });
+  });
+
+  it("never rewrites source.snapshot, but lets reconciledTo advance", () => {
+    quiet();
+    const d = mk({ source: { snapshot: "abc", reconciledTo: "abc" } });
+    expect(stateSetCommand({ dir: d, key: "source", merge: true, json: '{"snapshot":"def"}' })).toBe(2);
+    expect(stateSetCommand({ dir: d, key: "source", merge: true, json: '{"reconciledTo":"def"}' })).toBe(0);
+    expect(stateOf(d).source).toEqual({ snapshot: "abc", reconciledTo: "def" });
+  });
+
+  it("needs exactly one value source and valid JSON", () => {
+    quiet();
+    const d = mk({ phase: "porting" });
+    expect(stateSetCommand({ dir: d, key: "phase" })).toBe(2);
+    expect(stateSetCommand({ dir: d, key: "phase", json: "{nope" })).toBe(2);
+    expect(stateSetCommand({ dir: join(d, "missing"), key: "phase", json: '"x"' })).toBe(2);
+    expect(stateOf(d)).toEqual({ phase: "porting" });
+  });
+});
+
+describe("Bash safety net (state-stray-key.mjs)", () => {
+  const script = join(root, "hooks", "state-stray-key.mjs");
+  const call = (phase: "PreToolUse" | "PostToolUse", file: string, command: string) => {
+    const out = execFileSync("node", [script], {
+      input: JSON.stringify({ hook_event_name: phase, tool_name: "Bash", tool_use_id: "toolu_t1", session_id: "s-t1", cwd: join(file, "..", ".."), tool_input: { command } }),
+      encoding: "utf8",
+    });
+    return out ? (JSON.parse(out).hookSpecificOutput as { additionalContext?: string }) : {};
+  };
+  const mk = (state: unknown) => {
+    const d = tmp("parity-stray-");
+    mkdirSync(join(d, ".parity"));
+    const f = join(d, ".parity", "migration.json");
+    writeFileSync(f, JSON.stringify(state));
+    return f;
+  };
+  const events = (f: string) => {
+    try {
+      return readFileSync(join(f, "..", "events.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+    } catch {
+      return [];
+    }
+  };
+  // What the shell command does to the file between the Pre and the Post hook.
+  const shellWrites = (f: string, mutate: (s: Record<string, unknown>) => void) => {
+    const s = JSON.parse(readFileSync(f, "utf8"));
+    mutate(s);
+    writeFileSync(f, JSON.stringify(s));
+  };
+  const CMD = "jq '.scopePages=[\"/a\"]' .parity/migration.json > /tmp/x && mv /tmp/x .parity/migration.json";
+
+  it("a shell write that introduces scopePages gets a warning and a state-stray-key event", () => {
+    const f = mk({ phase: "porting", legacyNote: "x" });
+    expect(call("PreToolUse", f, CMD)).toEqual({});
+    shellWrites(f, (s) => {
+      s.scopePages = ["/a"];
+    });
+    const post = call("PostToolUse", f, CMD);
+    expect(post.additionalContext).toMatch(/scopePages/);
+    expect(post.additionalContext).toMatch(/routes\.json/); // where the data lives
+    expect(post.additionalContext).toMatch(/parity state/); // how to remove it
+    const ev = events(f).filter((e) => e.type === "state-stray-key");
+    expect(ev).toHaveLength(1); // floor before the key assertion
+    expect(ev[0]).toMatchObject({ key: "scopePages" });
+  });
+
+  it("FALSE POSITIVE guard: a registered key, a legacy key already on disk, and an unrelated command produce nothing", () => {
+    const f = mk({ phase: "porting", legacyNote: "x" });
+    call("PreToolUse", f, CMD);
+    shellWrites(f, (s) => {
+      s.phase = "fix";
+      s.queue = [];
+      s.legacyNote = "changed";
+    });
+    expect(call("PostToolUse", f, CMD)).toEqual({});
+    expect(events(f)).toEqual([]);
+    // no mention of migration.json: no snapshot, and even a stray key that appears is not this hook's business
+    expect(call("PreToolUse", f, "ls -la")).toEqual({});
+    shellWrites(f, (s) => {
+      s.scopePages = [];
+    });
+    expect(call("PostToolUse", f, "ls -la")).toEqual({});
+    expect(events(f)).toEqual([]);
+  });
+
+  it("flags a pointer key that grew a copy through the shell", () => {
+    const f = mk({ intake: { path: "intake.json", confirmedBy: "o" } });
+    call("PreToolUse", f, CMD);
+    shellWrites(f, (s) => {
+      (s.intake as Record<string, unknown>).scope = { pages: [] };
+    });
+    expect(call("PostToolUse", f, CMD).additionalContext).toMatch(/pointer/);
+    expect(events(f).map((e) => e.key)).toEqual(["intake"]);
+  });
+
+  it("without a snapshot it compares against nothing and stays silent", () => {
+    const f = mk({ phase: "porting" });
+    shellWrites(f, (s) => {
+      s.scopePages = [];
+    });
+    expect(call("PostToolUse", f, CMD)).toEqual({});
+  });
+
+  it("is wired for PreToolUse and PostToolUse on Bash", () => {
+    const hooks = JSON.parse(read("hooks/hooks.json")).hooks as Record<string, { matcher: string; hooks: { command: string }[] }[]>;
+    for (const phase of ["PreToolUse", "PostToolUse"]) {
+      const entry = hooks[phase]?.find((h) => h.hooks.some((x) => x.command.includes("state-stray-key.mjs")));
+      expect(entry?.matcher, phase).toBe("Bash");
+    }
+  });
+});
+
+describe("no raw write of migration.json in agents, skills and commands", () => {
+  const files = [
+    ...walk(join(root, "agents")),
+    ...walk(join(root, "commands")),
+    ...walk(join(root, "skills")).filter((f) => !f.includes("/skills/knowledge/")),
+  ].filter((f) => f.endsWith(".md") && !f.endsWith("state-layout.md"));
+
+  // A line that names the state file AND a way of writing it by hand.
+  const WRITES = [
+    /\bjq\b[^\n]*(>|\|\s*sponge|-i\b)/,
+    /\b(mv|cp|tee)\b/,
+    /\bsed\s+-i\b/,
+    /json\.dump|writeFileSync|open\([^)]*['"]w/,
+    /(^|\s)>>?\s*\S*migration\.json/,
+    /\b(Edit|MultiEdit|Write)\b/,
+    /\b(write|writes|rewrite|update|edit)\b[^.\n]*`?[^\s`]*migration\.json/i,
+  ];
+  // Empty on purpose: the rule that forbids a hand write is written without naming the file on the same line.
+  const ALLOW: { file: string; includes: string; why: string }[] = [];
+  const hits = files.flatMap((f) =>
+    readFileSync(f, "utf8")
+      .split("\n")
+      .flatMap((line, i) =>
+        /migration\.json/.test(line) && !/parity state (set|merge)/.test(line) && WRITES.some((rx) => rx.test(line))
+          ? [{ file: relative(root, f), line: i + 1, text: line.trim() }]
+          : [],
+      ),
+  );
+
+  it("scans a real corpus", () => {
+    expect(files.length).toBeGreaterThan(50);
+    expect(files.some((f) => f.endsWith("migration-orchestrator/SKILL.md"))).toBe(true);
+  });
+
+  it("finds no raw write outside the justified allowlist", () => {
+    const unjustified = hits.filter((h) => !ALLOW.some((a) => a.file === h.file && h.text.includes(a.includes)));
+    expect(unjustified.map((h) => `${h.file}:${h.line} ${h.text.slice(0, 130)}`)).toEqual([]);
+  });
+
+  it("the allowlist stays small and every entry still matches a real line", () => {
+    expect(ALLOW.length).toBeLessThan(5);
+    for (const a of ALLOW)
+      expect(hits.some((h) => h.file === a.file && h.text.includes(a.includes)), `stale allowlist entry: ${a.file} ${a.includes}`).toBe(true);
+  });
+
+  it("the scan itself catches the real patterns (it is not vacuous)", () => {
+    for (const sample of [
+      "jq '.x=1' .parity/migration.json > tmp && mv tmp .parity/migration.json",
+      "python3 - <<EOF  json.dump(state, open('.parity/migration.json','w'))",
+      "sed -i 's/a/b/' .parity/migration.json",
+      "Write or update `.parity/migration.json`.",
+    ])
+      expect(WRITES.some((rx) => rx.test(sample)) && /migration\.json/.test(sample), sample).toBe(true);
   });
 });
