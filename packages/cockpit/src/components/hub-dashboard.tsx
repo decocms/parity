@@ -185,7 +185,7 @@ function Kpis({ hub, scores, measure, pagesBy, pagesTotal, nQuestions, onCompone
       <Tile label={S.tile.agents}>
         <Big><Num value={hub.agents.length} /></Big>
         <Sub>{names.join(", ") || S.sub.noneRunning}</Sub>
-        {hub.lostAgents > 0 && <Sub>{hub.lostAgents} {S.sub.lost}</Sub>}
+        {hub.lostAgents - (hub.lost ?? []).filter((a) => a.halt).length > 0 && <Sub>{hub.lostAgents - (hub.lost ?? []).filter((a) => a.halt).length} {S.sub.lost}</Sub>}
       </Tile>
     </div>
   );
@@ -561,7 +561,7 @@ export function Dashboard({ hub, plan, library, events, questions, onRefresh, on
       <div className="col-span-12 min-w-0"><TimePanel hub={hub} /></div>
       <div className="col-span-12 min-w-0">
         <Section title={S.section.now}>
-          <NowAgents agents={hub.agents} lost={hub.lostAgents} />
+          <NowAgents agents={hub.agents} lost={hub.lostAgents} lostDetail={hub.lost} unpublished={hub.unpublished} />
         </Section>
       </div>
 

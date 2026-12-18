@@ -22,6 +22,8 @@ export interface PrInfo {
   checks?: { pass: number; fail: number; pending: number };
   mergedAt?: string;
   mergeSha?: string;
+  /** The PR branch's head commit at the last fetch: what a merged PR actually contained. */
+  headSha?: string;
   /** Written by the merge/close hook from a few fields: settled, but the hub refetches the full ones once. */
   partial?: boolean;
 }
@@ -37,7 +39,7 @@ export interface PrCtx {
 
 type Runner = (args: string[], cwd?: string, timeoutMs?: number) => Promise<string>;
 
-export const FIELDS = "state,isDraft,title,url,mergedAt,mergeCommit,additions,deletions,changedFiles,statusCheckRollup";
+export const FIELDS = "state,isDraft,title,url,mergedAt,mergeCommit,additions,deletions,changedFiles,statusCheckRollup,headRefOid";
 const TTL_MS = 120_000;
 const TIMEOUT_MS = 4000;
 /** `warmPr` gives up on a PR after this: the bound on a whole sync's lookups, which run in parallel. */
@@ -179,6 +181,7 @@ export function parseGhPr(n: number, raw: unknown): PrInfo {
     checks: checks.pass + checks.fail + checks.pending ? checks : undefined,
     mergedAt: typeof o.mergedAt === "string" ? o.mergedAt : undefined,
     mergeSha: typeof oid === "string" ? oid : undefined,
+    headSha: typeof o.headRefOid === "string" ? o.headRefOid : undefined,
   };
 }
 

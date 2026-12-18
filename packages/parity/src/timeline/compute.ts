@@ -26,6 +26,8 @@ export interface Run {
   round?: number;
   /** The card the dispatch named on a `card: <id>` line; absent, never guessed. */
   card?: string;
+  /** The worktree the dispatch named (or the dispatcher's cwd); absent on older logs. */
+  worktree?: string;
   startMs: number;
   stopMs?: number;
   durationMs?: number;
@@ -152,6 +154,7 @@ export function pairRuns(events: MigrationEvent[]): { runs: Run[]; orphanStops: 
       phase: str(e.phase),
       round: num(e.round),
       card: str(e.card),
+      worktree: str(e.worktree),
       startMs: ms(e),
     };
     runs.push(run);
