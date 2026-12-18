@@ -96,20 +96,20 @@ function Row({ meta, view, admin, canWrite, onChanged, onAdmin }: {
 function AdminLock({ admin, configured, onAdmin, open, setOpen }: { admin: string; configured: boolean; onAdmin: (v: string) => void; open: boolean; setOpen: (v: boolean) => void }) {
   const [draft, setDraft] = useState("");
   const [checking, setChecking] = useState(false);
-  const [wrong, setWrong] = useState(false);
+  const [wrong, setWrong] = useState<"token" | "net" | null>(null);
   // The hub is asked first: a wrong token is never remembered, so the first write cannot be the one to find out.
   const unlock = async () => {
     setChecking(true);
     const ok = await checkAdmin(draft.trim());
     setChecking(false);
-    if (!ok) return setWrong(true);
+    if (ok !== true) return setWrong(ok === null ? "net" : "token");
     onAdmin(draft.trim());
     setOpen(false);
   };
   if (!configured) return <span className="text-meta" title="Defina PARITY_HUB_ADMIN_TOKEN ou adminToken em ~/.config/parity/hub-settings.json (0600) e reinicie">somente leitura</span>;
   return (
     <>
-      <Button size="sm" variant={admin ? "ghost" : "outline"} onClick={() => { setDraft(""); setWrong(false); setOpen(true); }}>
+      <Button size="sm" variant={admin ? "ghost" : "outline"} onClick={() => { setDraft(""); setWrong(null); setOpen(true); }}>
         {admin ? <LockUnlocked01 className="size-4" /> : <Lock01 className="size-4" />}
         {admin ? "Edição liberada" : "Liberar edição"}
       </Button>
@@ -117,8 +117,8 @@ function AdminLock({ admin, configured, onAdmin, open, setOpen }: { admin: strin
         <DialogContent className="sm:max-w-sm">
           <DialogHeader><DialogTitle>Token do admin</DialogTitle></DialogHeader>
           <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); void unlock(); }}>
-            <Input type="password" value={draft} onChange={(e) => { setDraft(e.target.value); setWrong(false); }} autoComplete="off" autoFocus placeholder="vale só para esta aba" aria-invalid={wrong} />
-            {wrong && <p role="alert" className="text-sm text-tone-bad">Token errado.</p>}
+            <Input type="password" value={draft} onChange={(e) => { setDraft(e.target.value); setWrong(null); }} autoComplete="off" autoFocus placeholder="vale só para esta aba" aria-invalid={wrong === "token"} />
+            {wrong && <p role="alert" className="text-sm text-tone-bad">{wrong === "net" ? "Não deu para falar com o hub, tente de novo." : "Token errado."}</p>}
             <div className="flex justify-end gap-2">
               {admin && <Button type="button" variant="ghost" onClick={() => { onAdmin(""); setOpen(false); }}>Bloquear</Button>}
               <Button type="submit" disabled={!draft.trim() || checking}>{checking ? "Verificando…" : "Liberar"}</Button>

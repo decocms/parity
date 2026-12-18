@@ -395,13 +395,14 @@ export interface SettingsView {
 /** The hub's settings; secrets come back as `{set, source}`, never as a value. Scoped inside a migration, which the server answers too. */
 export const loadSettings = () => get<SettingsView>("/api/hub-settings");
 
-/** Asks the hub whether `admin` is its admin token, before the tab remembers it. A network failure is "no", not "yes". */
-export async function checkAdmin(admin: string): Promise<boolean> {
+/** Asks the hub whether `admin` is its admin token, before the tab remembers it. null = the hub could not be reached (never "yes"). */
+export async function checkAdmin(admin: string): Promise<boolean | null> {
   try {
     const r = await fetch("/api/hub-settings", { headers: { "x-parity-admin": admin } });
-    return r.ok && ((await r.json().catch(() => ({}))) as SettingsView).admin === true;
+    if (!r.ok) return null;
+    return ((await r.json().catch(() => ({}))) as SettingsView).admin === true;
   } catch {
-    return false;
+    return null;
   }
 }
 

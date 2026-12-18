@@ -283,6 +283,9 @@ function AccountRow({ a, canWrite, onEdit, onRemove, run }: { a: AccountView; ca
   // An API key's plan is always "API": say it once.
   // Anthropic's numbers, when a probe is fresh: they replace the estimate. A refused token (401) has none.
   const live = a.live?.fresh && !a.live.invalid ? a.live : null;
+  // At its limit right now (a fresh probe said "rejected"): the row says so, with the reset of the window `claim` names.
+  const atLimit = live?.status === "rejected";
+  const limitWindow = live?.claim?.startsWith("seven_day") ? live.d7 : live?.claim === "five_hour" ? live.h5 : null;
   const facts = [a.source === "apiKey" ? null : (PLAN_LABEL[a.type] ?? a.type), a.source ? SOURCE_LABEL[a.source] : null, lastUsedText(a), capText(a), expiresText(a.expiresAt)].filter(Boolean);
   return (
     <li className="surface p-4" data-testid={`account-${a.label}`}>
@@ -293,6 +296,7 @@ function AccountRow({ a, canWrite, onEdit, onRemove, run }: { a: AccountView; ca
               <span className="truncate text-sm font-medium">{a.label}</span>
               <StatusChip tone={TONE[a.state]}>{stateText(a)}</StatusChip>
               {a.live?.invalid && <StatusChip tone="bad">token inválido</StatusChip>}
+              {atLimit && <StatusChip tone="warn">no limite{resetText(limitWindow?.resetAt ?? null) ? ` · ${resetText(limitWindow?.resetAt ?? null)}` : ""}</StatusChip>}
             </div>
             <p className="text-meta mt-0.5 sm:truncate">{facts.join(" · ")}</p>
           </div>
