@@ -90,23 +90,26 @@ function declaration(dir: string): { id: string | null; reported?: ReportedScore
  * selection; add it to the report if diagnostic `--only` runs start winning the fallback.
  */
 function scoped(r: RawRun, plan: MigrationPlan | null, standalone?: StandaloneScore): boolean {
+  // Standalone QA has no plan: qa.json's pages are the inventory, and a run must have visited every
+  // one of them (a count would let a run of three OTHER pages stand for three listed ones).
+  if (standalone) return !standalone.covers(r);
   if (!Array.isArray(r.pagePairs) || r.pagePairs.length === 0) return false;
   const paths = new Set(r.pagePairs.map((p: RawRun) => normPath(String(p?.requested?.prod ?? ""))));
-  // Standalone QA has no plan: the intake's pages are the inventory. With none listed there is no
-  // inventory to fall short of, and every paired run is a candidate (unlike a migration, where "no
-  // plan" means the run cannot be shown to cover it).
-  if (standalone) return standalone.pages.length > 0 && paths.size < standalone.pages.length;
   return !plan || paths.size < plan.pages.length;
 }
 
 /**
  * Standalone QA (`qa/readiness.ts`): no migration plan to read the prod host and the page inventory
- * from, so the intake supplies both. `prodHost` undefined means no prod is known, as for a plan-less
- * migration: every paired run is eligible.
+ * from, so `qa.json` supplies both, as predicates (`qa/runs.ts`) so this file, which the cockpit
+ * bundle imports, does not import the QA module.
  */
 export interface StandaloneScore {
+  /** The run is of this QA's site: its prod host and, when qa.json names one, its candidate. */
+  belongs: (r: RawRun) => boolean;
+  /** The run visited every page qa.json lists. */
+  covers: (r: RawRun) => boolean;
+  /** Only for the "nothing measured" reason. */
   prodHost?: string;
-  pages: string[];
 }
 
 export function scoreOfRecord(
@@ -116,10 +119,14 @@ export function scoreOfRecord(
   opts: { ignoreDeclared?: boolean; standalone?: StandaloneScore } = {},
 ): ScoreOfRecord {
   const plan = opts.standalone ? null : loadPlan(dir);
-  const prodHost = opts.standalone ? opts.standalone.prodHost : (hostOf(plan?.url) ?? hostOf(loadSiteIndex(dir)?.prod));
+  const sa = opts.standalone;
+  const prodHost = sa ? sa.prodHost : (hostOf(plan?.url) ?? hostOf(loadSiteIndex(dir)?.prod));
   // No known prod (no plan url, no site index): nothing to tell a reference run from a real one,
-  // so every paired run is eligible, as coverage does.
-  const onProd = (r: RawRun) => !prodHost || hostOf(r.prodUrl) === prodHost;
+  // so every paired run is eligible, as coverage does. Standalone always knows its site, and a
+  // single-site report of its candidate belongs to it but measured no pair: it is no score.
+  const onProd = sa
+    ? (r: RawRun) => typeof r.prodUrl === "string" && r.prodUrl !== "" && sa.belongs(r)
+    : (r: RawRun) => !prodHost || hostOf(r.prodUrl) === prodHost;
   const read = (p: string): RawRun | null => {
     try {
       return JSON.parse(readFileSync(p, "utf8"));

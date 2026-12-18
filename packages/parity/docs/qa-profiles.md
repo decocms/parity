@@ -22,7 +22,7 @@ the language readiness prints (pt-BR), since that is where the owner reads them.
 | `score` | on | on | on | off: sem site de produção para parear: não há nota de paridade | on |
 | `cards` | on | on | on | on | on |
 | `login` | on | on | on | on | off: perfil cms-upgrade: só homepage, plp e pdp são comparadas |
-| `checkout` | on | on (só no host real: o preview não alcança o checkout) | unknown: fora do checkout-ui da VTEX o checkout é inconclusivo: só um atestado humano o resolve | on | off: perfil cms-upgrade: só homepage, plp e pdp são comparadas |
+| `checkout` | on | on (só no host real: o preview não alcança o checkout) | human attestation (`parity qa attest`): fora do checkout-ui da VTEX o checkout automático é inconclusivo: só um atestado humano o resolve | on | off: perfil cms-upgrade: só homepage, plp e pdp são comparadas |
 | `purchase-journey` | on | on | on | on | off: perfil cms-upgrade: só homepage, plp e pdp são comparadas |
 | `coverage` | on | on | on | off: sem site de produção: não há o que parear | on |
 | `qa-sweep` | on | on | on (checkout é inconclusivo fora do checkout-ui da VTEX) | on | off: perfil cms-upgrade: o sweep não faz parte do upgrade |
@@ -35,7 +35,11 @@ the language readiness prints (pt-BR), since that is where the owner reads them.
 
 ## Content sites
 
-Store versus content is a separate axis (`--site commerce|content`, recorded in `intake.json` with its evidence). On a content site `login`, `checkout`, `purchase-journey` are excluded with the reason `site de conteúdo: <evidence>`, whatever the profile says.
+Store versus content is a separate axis, and the owner's answer too: only `--site content` (recorded in `qa.json` as `site`) excludes `login`, `checkout`, `purchase-journey`, with the reason `site de conteúdo: <evidence>`, whatever the profile says. What `qa init` detects on the home page is recorded as `siteSuggestion` and changes nothing: a headless store can show no commerce signal on its home, and reading it as content would pass it without its checkout ever being tested.
+
+## Attestations
+
+An item marked `human attestation` is one no run can judge for that profile. It stays `unknown` (never a pass) until `parity qa attest <item> --by <who> --note <what was checked>` records it in `qa.json`; readiness then shows it as a pass with who, when and the note. Re-running `qa init --force` writes a new contract and drops the attestations: a new candidate needs a new one.
 
 ## `fresh-to-tanstack` notes
 

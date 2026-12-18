@@ -6,7 +6,7 @@ import { defaultOutput } from "../hub/data.ts";
 import { type Attainment, type Milestone, DEFAULT_MILESTONE, type ResolvedMilestone, attainment, resolveMilestone, validTarget } from "../migrate/milestones.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { pageScoresOfRecord, togetherOfRecord } from "../migrate/page-score.ts";
-import { readIntake } from "../qa/mode.ts";
+import { readQaContract } from "../qa/contract.ts";
 
 const readJson = (f: string): unknown => {
   try {
@@ -39,10 +39,10 @@ export function loadMilestones(dir: string, output = defaultOutput(dir)): { sour
       ? (["intake", fromIntake] as const)
       : (["default", [DEFAULT_MILESTONE]] as const);
   const plan = loadPlan(dir);
-  // Standalone QA has no plan: the intake's own pages stand in, so a milestone that names paths
-  // resolves. Their kinds are unknown, so a milestone naming a KIND still reports it as `missing`.
-  const intake = !plan && !state ? readIntake(dir) : null;
-  const standIn = intake?.qa ? { pages: (intake.scope?.pages ?? []).map((path) => ({ path, kind: "unknown" })) } : null;
+  // Standalone QA has no plan: qa.json's pages stand in, so a milestone that names paths resolves.
+  // Their kinds are unknown, so a milestone naming a KIND still reports it as `missing`.
+  const qa = !plan && !state ? readQaContract(dir) : null;
+  const standIn = qa?.state === "ok" ? { pages: (qa.contract.pages ?? []).map((path) => ({ path, kind: "unknown" })) } : null;
   // No plan yet: nothing resolves, and everything is `missing` rather than silently empty.
   const milestones = list.map((m): MilestoneWithTarget => {
     const r = resolveMilestone(plan ?? standIn ?? { pages: [] }, m);

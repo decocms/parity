@@ -1,33 +1,51 @@
+import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import type { RawRun } from "../hub/readiness-parts.ts";
 import { listRuns } from "../storage/fs.ts";
 
 /**
  * Which parity output dir standalone QA reads runs from. `run`/`e2e`/`sweep` write to
- * `./parity-output` by default, while `qa run` (and the readiness docs) put them in
- * `<dir>/parity-output`, so a run started by hand from the repo root lands next to `.parity/` and
- * is invisible to a reader that only looks inside it. Rather than guess one place, look at both and
- * take the one holding the newest run; say so when the other has runs too, so the owner can see
- * that two sets exist and pick with `--output`.
+ * `./parity-output` (relative to where they were started) by default, while the readiness docs put
+ * them in `<dir>/parity-output`, so a run started by hand from the repo that holds `.parity/` lands
+ * in `<dir>/../parity-output`, next to `.parity/`, and is invisible to a reader that only looks
+ * inside it. Rather than guess one place, look at both and take the one holding the newest run OF
+ * THIS SITE (`belongs`): a newer run of another store in the shared dir must not decide where this
+ * QA's evidence is read from. Say so when the other also holds this site's runs, so the owner can
+ * see that two sets exist and pick with `--output`.
  */
 export interface OutputChoice {
   output: string;
-  /** The other candidate, when it also holds runs and was not chosen. */
+  /** The other candidate, when it also holds this site's runs and was not chosen. */
   alsoFound?: string;
 }
 
-const newest = (output: string): string | null => {
-  const ts = listRuns(output).map((r) => r.timestamp);
-  return ts.length ? ts.reduce((a, b) => (Date.parse(a) >= Date.parse(b) ? a : b)) : null;
+const readRaw = (p: string): RawRun | null => {
+  try {
+    return JSON.parse(readFileSync(p, "utf8"));
+  } catch {
+    return null;
+  }
 };
 
-export function pickOutput(dir: string): OutputChoice {
+/** The newest timestamp among the runs in `output` that belong to the site, or null. */
+function newest(output: string, belongs: (r: RawRun) => boolean): number | null {
+  let best: number | null = null;
+  for (const run of listRuns(output)) {
+    const r = readRaw(run.reportPath);
+    if (!r || !belongs(r)) continue;
+    const t = Date.parse(run.timestamp) || 0;
+    if (best === null || t > best) best = t;
+  }
+  return best;
+}
+
+export function pickOutput(dir: string, belongs: (r: RawRun) => boolean): OutputChoice {
   const inside = join(dir, "parity-output");
   const beside = join(dirname(resolve(dir)), "parity-output");
-  const tIn = newest(inside);
-  const tBeside = newest(beside);
-  if (tIn === null && tBeside === null) return { output: inside };
+  const tIn = newest(inside, belongs);
+  const tBeside = newest(beside, belongs);
   if (tBeside === null) return { output: inside };
   if (tIn === null) return { output: beside };
-  const winner = (Date.parse(tBeside) || 0) > (Date.parse(tIn) || 0) ? beside : inside;
+  const winner = tBeside > tIn ? beside : inside;
   return { output: winner, alsoFound: winner === beside ? inside : beside };
 }

@@ -271,12 +271,19 @@ export function coverageOf(
 
 /** Read the inputs from `.parity/` and its output dir. Every report.json is parsed on each call. */
 // ponytail: re-reads every run report per call; snapshot to .parity/coverage.json if the hub poll gets slow.
-export function loadCoverage(dir: string, output = join(dir, "parity-output"), plan?: CoveragePlan): Coverage {
+export function loadCoverage(
+  dir: string,
+  output = join(dir, "parity-output"),
+  plan?: CoveragePlan,
+  /** Standalone QA: only this QA's runs (its prod AND its candidate), not just any run of the prod host. */
+  keep?: (r: CoverageRun) => boolean,
+): Coverage {
   const runs: CoverageRun[] = [];
   // No verdict is no reason to skip: a run killed before its verdict still captured what it captured.
   for (const { id, reportPath, root } of discoverRuns(dir, output)) {
     try {
-      runs.push({ ...(JSON.parse(readFileSync(reportPath, "utf8")) as CoverageRun), id, root });
+      const r = { ...(JSON.parse(readFileSync(reportPath, "utf8")) as CoverageRun), id, root };
+      if (!keep || keep(r)) runs.push(r);
     } catch {
       /* a run still being written, or a torn report: not a capture */
     }

@@ -2,21 +2,22 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import chalk from "chalk";
-import { type Intake, parseIntake } from "../intake/schema.ts";
 import { type SiteProfile, detectSiteProfile } from "../learned/platform.ts";
 import { classifyLiveStack } from "../migrate/sources/classify.ts";
+import { QA_FILE, type QaContractInput, normalizePages, parseQaContract, readQaContract } from "./contract.ts";
 import { PROFILES, QA_PROFILE_IDS, type QaProfile, profilesMarkdown, resolveProfile } from "./profiles.ts";
 
 /**
- * `parity qa init` — write `<dir>/intake.json` for QA of a site that no migration orchestrates.
+ * `parity qa init` — write `<dir>/qa.json` for QA of a site that no migration orchestrates.
  *
- * It writes that one file and nothing else (no migration.json, plan or events): the intake is the
- * contract, and `parity readiness` reads its `qa` block to switch to standalone mode.
+ * It writes that one file and nothing else (no migration.json, plan, events, and never intake.json):
+ * qa.json is the contract, and `parity readiness` reads it to switch to standalone mode. It is a
+ * file of its own so that discovery can never read a QA dir as a migration contract.
  *
- * The profile is the owner's answer and is never filled in here. Without `--kind` the command asks
- * (interactive terminal) or refuses (anything else); a detector may SUGGEST, never decide, which is
- * the rule the intake schema states for `kind`. The store-versus-content axis is different: it is
- * a fact about the page, so it is detected (or given with `--site`) and recorded with its evidence.
+ * Both answers that change what readiness judges are the owner's, never filled in here: the profile
+ * (`--kind`; without it the command asks on a terminal and refuses elsewhere) and store versus
+ * content (`--site`). A detector reads the home page and records a SUGGESTION with its evidence,
+ * which readiness ignores.
  */
 export interface QaInitOptions {
   dir: string;
@@ -26,11 +27,12 @@ export interface QaInitOptions {
   cand?: string;
   /** A profile id or its intake `kind`. */
   kind?: string;
-  /** `commerce` or `content`; absent = detect from the page. */
+  /** `commerce` or `content`, as the owner states it; absent = all store items stay, a suggestion is recorded. */
   site?: string;
   /** Comma-separated paths. */
   pages?: string;
-  target?: number;
+  /** As typed (`--target`): parsed here so an empty string is refused, not read as 0. */
+  target?: string | number;
   force?: boolean;
   json?: boolean;
   now?: Date;
@@ -77,13 +79,26 @@ const fail = (msg: string, json?: boolean): number => {
   return 2;
 };
 
+/**
+ * `--target` as typed. Commander hands over the raw string, and `Number("")` is 0: a stray
+ * `--target ""` must be refused, not become a target every candidate meets.
+ */
+export function parseTarget(v: string | number | undefined): { target?: number; error?: string } {
+  if (v === undefined) return {};
+  const t = typeof v === "number" ? v : v.trim() === "" ? Number.NaN : Number(v.trim());
+  if (!Number.isFinite(t) || t < 0 || t > 100) return { error: `--target ${JSON.stringify(v)}: a score from 0 to 100` };
+  return { target: t };
+}
+
 export async function qaInitCommand(opts: QaInitOptions): Promise<number> {
   const dir = resolve(opts.dir);
   if (existsSync(join(dir, "migration.json")))
     return fail(`${dir} holds a migration (migration.json): standalone QA is for a dir with none. Use \`parity readiness\` here as before.`, opts.json);
-  const file = join(dir, "intake.json");
+  // Only qa.json is ever written. intake.json (a migration's contract, if one is being prepared
+  // here) is never read, written or overwritten, --force or not.
+  const file = join(dir, QA_FILE);
   if (existsSync(file) && !opts.force)
-    return fail(`${file} exists: not overwritten (pass --force to replace it)`, opts.json);
+    return fail(`${file} exists: not overwritten (pass --force to replace it; its attestations go with it)`, opts.json);
 
   // The profile: the owner's answer, asked for, never inferred.
   let kind = opts.kind?.trim();
@@ -99,53 +114,110 @@ export async function qaInitCommand(opts: QaInitOptions): Promise<number> {
 
   if (opts.site && !(SITE_KINDS as readonly string[]).includes(opts.site))
     return fail(`--site ${opts.site}: use ${SITE_KINDS.join("|")}`, opts.json);
-  if (opts.target !== undefined && !(opts.target >= 0 && opts.target <= 100))
-    return fail(`--target ${opts.target}: a score from 0 to 100`, opts.json);
+  const t = parseTarget(opts.target);
+  if (t.error) return fail(t.error, opts.json);
 
-  const pages = opts.pages
+  const typed = opts.pages
     ? opts.pages
         .split(",")
         .map((p) => p.trim())
         .filter(Boolean)
     : undefined;
-  const badPage = pages?.find((p) => !p.startsWith("/"));
+  const badPage = typed?.find((p) => !p.startsWith("/"));
   if (badPage) return fail(`--pages: "${badPage}" is not a path (start with /)`, opts.json);
+  const pages = typed ? normalizePages(typed) : undefined;
 
-  let site: { kind: SiteProfile; evidence?: string } | undefined;
+  // Store versus content: the owner's answer, like the profile. A detector can only SUGGEST it: a
+  // headless store's home can show no commerce signal at all, and reading that as "content" would
+  // exclude login, checkout and the purchase journey, so the store would pass on score and sweep alone.
+  let site: { kind: SiteProfile; evidence: string } | undefined;
+  let suggestion: { kind: SiteProfile; evidence: string } | undefined;
   if (opts.site) site = { kind: opts.site as SiteProfile, evidence: "stated by the owner (--site)" };
   else {
-    const found = await (opts.detectSite ?? detectOnPage)((opts.url ?? opts.cand) as string);
-    if (found) site = found;
-    else if (!opts.json) console.error(chalk.yellow("could not read the site to tell store from content: recording nothing (pass --site to say)"));
+    suggestion = (await (opts.detectSite ?? detectOnPage)((opts.url ?? opts.cand) as string)) ?? undefined;
+    if (!suggestion && !opts.json) console.error(chalk.yellow("could not read the site to suggest store or content: recording nothing (pass --site to say)"));
   }
 
-  const intake: Intake = {
+  const draft: QaContractInput = {
     version: 1,
-    kind: profile.intakeKind,
-    site: opts.url ? { prodUrl: opts.url } : {},
-    ...(pages?.length ? { scope: { pages } } : {}),
-    qa: {
-      profile: profile.id,
-      ...(opts.cand ? { candUrl: opts.cand } : {}),
-      ...(opts.target !== undefined ? { target: opts.target } : {}),
-      ...(site ? { site } : {}),
-      createdAt: (opts.now ?? new Date()).toISOString(),
-    },
+    profile: profile.id,
+    ...(opts.url ? { prodUrl: opts.url } : {}),
+    ...(opts.cand ? { candUrl: opts.cand } : {}),
+    ...(site ? { site } : {}),
+    ...(suggestion ? { siteSuggestion: suggestion } : {}),
+    ...(pages?.length ? { pages } : {}),
+    ...(t.target !== undefined ? { target: t.target } : {}),
+    createdAt: (opts.now ?? new Date()).toISOString(),
   };
-  const parsed = parseIntake(intake);
-  if (!parsed.intake) return fail(`the intake would be invalid:\n${parsed.errors.join("\n")}`, opts.json);
+  const parsed = parseQaContract(draft);
+  if (!parsed.contract) return fail(`qa.json would be invalid:\n${parsed.errors.join("\n")}`, opts.json);
 
   mkdirSync(dir, { recursive: true });
-  writeFileSync(file, `${JSON.stringify(parsed.intake, null, 2)}\n`);
+  writeFileSync(file, `${JSON.stringify(parsed.contract, null, 2)}\n`);
 
-  if (opts.json) console.log(JSON.stringify({ ok: true, file, profile: profile.id, site: site?.kind ?? null }));
+  if (opts.json)
+    console.log(JSON.stringify({ ok: true, file, profile: profile.id, site: site?.kind ?? null, siteSuggestion: suggestion?.kind ?? null }));
   else {
     console.log(chalk.green(`wrote ${file}`) + chalk.dim(`  (${profile.id}${site ? `, ${site.kind} site` : ""})`));
-    if (opts.target === undefined) console.log(chalk.yellow("no --target: the readiness score item stays `unknown` until you set one"));
-    if (!pages?.length) console.log(chalk.yellow("no --pages: the readiness coverage item fails until the intake lists the pages to compare"));
+    if (suggestion?.kind === "content")
+      console.log(
+        chalk.yellow(
+          `the home page reads as a content site (${suggestion.evidence}): recorded as a suggestion only. Login, checkout and the purchase journey stay in the readiness until you say so with --site content`,
+        ),
+      );
+    if (typed && pages && typed.length !== pages.length) console.log(chalk.dim(`--pages: ${typed.length - pages.length} duplicate path(s) dropped (/a and /a/ are one page)`));
+    if (t.target === undefined) console.log(chalk.yellow("no --target: the readiness score item stays `unknown` until you set one"));
+    if (!pages?.length) console.log(chalk.yellow("no --pages: the readiness coverage item fails until qa.json lists the pages to compare"));
+    if (!opts.cand) console.log(chalk.yellow("no --cand: runs against any candidate of this prod are read, and a single-site sweep cannot be tied to the candidate"));
     const out = join(dir, "parity-output");
     console.log(chalk.dim(`next: run parity with --output ${out}, then \`parity readiness --dir ${dir}\``));
   }
+  return 0;
+}
+
+/**
+ * `parity qa attest <item>` — record that a person checked an item no run can judge for this
+ * profile (`attest` in `qa/profiles.ts`, e.g. checkout after a commerce backend swap). Refused for
+ * an item a run judges: an attestation must never stand in for a measurement that exists.
+ */
+export function qaAttestCommand(opts: { dir: string; item: string; by?: string; note?: string; json?: boolean; now?: Date }): number {
+  const dir = resolve(opts.dir);
+  if (existsSync(join(dir, "migration.json"))) return fail(`${dir} holds a migration (migration.json): attestations belong to standalone QA only`, opts.json);
+  const read = readQaContract(dir);
+  if (read.state === "absent") return fail(`no ${QA_FILE} in ${dir}: run \`parity qa init\` first`, opts.json);
+  if (read.state === "invalid") return fail(`${read.path} is invalid, nothing recorded:\n${read.errors.join("\n")}`, opts.json);
+  const profile = resolveProfile(read.contract.profile);
+  const rule = profile?.readiness[opts.item as keyof NonNullable<typeof profile>["readiness"]];
+  if (!profile || !(typeof rule === "object" && "attest" in rule)) {
+    const takes = profile ? Object.entries(profile.readiness).filter(([, r]) => typeof r === "object" && "attest" in r).map(([id]) => id) : [];
+    return fail(
+      `profile ${read.contract.profile} does not take an attestation for "${opts.item}": ${takes.length ? `only for ${takes.join(", ")}` : "every item it judges is read from the runs"}`,
+      opts.json,
+    );
+  }
+  const by = opts.by?.trim();
+  const note = opts.note?.trim();
+  if (!by || !note) return fail("--by <who checked it> and --note <what was checked, where, with what outcome> are both required", opts.json);
+  const next = { ...read.contract, attestations: { ...(read.contract.attestations ?? {}), [opts.item]: { by, note, at: (opts.now ?? new Date()).toISOString() } } };
+  const parsed = parseQaContract(next);
+  if (!parsed.contract) return fail(`qa.json would be invalid:\n${parsed.errors.join("\n")}`, opts.json);
+  writeFileSync(read.path, `${JSON.stringify(parsed.contract, null, 2)}\n`);
+  if (opts.json) console.log(JSON.stringify({ ok: true, file: read.path, item: opts.item }));
+  else console.log(chalk.green(`recorded: ${opts.item} attested by ${by}`) + chalk.dim(` in ${read.path}`));
+  return 0;
+}
+
+/** `parity qa show` — the one reader of qa.json (registered in `migrate/state-layout.ts`). Exit 2 when absent or invalid. */
+export function qaShowCommand(opts: { dir: string; json?: boolean }): number {
+  const read = readQaContract(resolve(opts.dir));
+  if (read.state === "absent") return fail(`no ${QA_FILE} in ${resolve(opts.dir)}`, opts.json);
+  if (read.state === "invalid") {
+    if (opts.json) console.log(JSON.stringify({ ok: false, file: read.path, errors: read.errors }));
+    else console.error(chalk.red(`${read.path} is invalid:\n${read.errors.join("\n")}`));
+    return 2;
+  }
+  if (opts.json) console.log(JSON.stringify(read.contract));
+  else console.log(JSON.stringify(read.contract, null, 2));
   return 0;
 }
 

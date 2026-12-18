@@ -1,5 +1,5 @@
 import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
-import { type CoveragePlan, type CoverageRow, loadCoverage, sourcesText } from "../migrate/coverage.ts";
+import { type CoveragePlan, type CoverageRow, type CoverageRun, loadCoverage, sourcesText } from "../migrate/coverage.ts";
 import type { MigrationPlan } from "../migrate/plan.ts";
 import { measureComponents, planRows } from "../migrate/progress.ts";
 import type { SiteIndex } from "../migrate/site-index.ts";
@@ -116,15 +116,15 @@ export function coverageItem(
   // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
   state: Record<string, any> | null,
   pages?: string[],
-  /** Standalone QA: the pages come from the intake, not from a migration plan. */
-  standalone?: CoveragePlan,
+  /** Standalone QA: the pages come from qa.json, not from a migration plan, and only its runs count. */
+  standalone?: { plan: CoveragePlan; keep: (r: CoverageRun) => boolean },
 ): ReadinessItem {
   const label = pages ? "Páginas do marco comparadas nos dois lados" : "Páginas do plano comparadas nos dois lados";
-  const c = loadCoverage(dir, output, standalone);
+  const c = loadCoverage(dir, output, standalone?.plan, standalone?.keep);
   const rows = pages ? c.pages.rows.filter((r) => pages.includes(r.path)) : c.pages.rows;
   if (!rows.length)
     return { id: "coverage", label, status: "fail", detail: pages ? "nada comparado: nenhuma página do marco está no plano" : standalone
-        ? "nada comparado: o intake não lista páginas (scope.pages: parity qa init --pages)"
+        ? "nada comparado: o qa.json não lista páginas (parity qa init --pages)"
         : "nada comparado: o plano não tem páginas (parity plan)" };
   // Zero reports read is its own reading: "N pages never compared" would blame the pages for runs
   // the walk did not find. Still `fail`: nothing compared never opens the gate.

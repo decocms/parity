@@ -25,12 +25,12 @@ describe("qa profiles", () => {
     expect(qaProfile("nope")).toBeUndefined();
   });
 
-  it("decides every readiness item, and an item that is off or unknown says why", () => {
+  it("decides every readiness item, and an item that is off or needs an attestation says why", () => {
     for (const p of PROFILES) {
       expect(Object.keys(p.readiness).sort()).toEqual([...ITEM_IDS].sort());
       for (const [id, rule] of Object.entries(p.readiness)) {
         if (rule === "on") continue;
-        const why = "off" in rule ? rule.off : "unknown" in rule ? rule.unknown : "on" in rule ? rule.on : rule.optional;
+        const why = "off" in rule ? rule.off : "attest" in rule ? rule.attest : "on" in rule ? rule.on : rule.optional;
         expect(why.trim().length, `${p.id}/${id}`).toBeGreaterThan(10);
       }
     }
@@ -47,7 +47,8 @@ describe("qa profiles", () => {
     expect(qaProfile("new-site")).toMatchObject({ needsProd: false, run: { base: "e2e" } });
     expect(qaProfile("new-site")?.readiness.score).toHaveProperty("off");
     expect(qaProfile("platform-change")?.run.only).not.toContain("visual");
-    expect(qaProfile("platform-change")?.readiness.checkout).toHaveProperty("unknown");
+    // checkout cannot be judged by a run after a backend swap: reachable only by a human attestation
+    expect(qaProfile("platform-change")?.readiness.checkout).toHaveProperty("attest");
     expect(qaProfile("cms-upgrade")?.sweep).toBe(false);
     expect(qaProfile("cms-upgrade")?.readiness["qa-sweep"]).toHaveProperty("off");
     for (const p of PROFILES) if (p.id !== "new-site") expect(p.needsProd).toBe(true);

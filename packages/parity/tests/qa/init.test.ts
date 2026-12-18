@@ -1,8 +1,8 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { parseIntake } from "../../src/intake/schema.ts";
-import { type QaInitOptions, qaInitCommand, qaProfilesCommand } from "../../src/qa/init.ts";
+import { parseQaContract } from "../../src/qa/contract.ts";
+import { type QaInitOptions, parseTarget, qaAttestCommand, qaInitCommand, qaProfilesCommand, qaShowCommand } from "../../src/qa/init.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 describe("parity qa init", () => {
@@ -14,7 +14,7 @@ describe("parity qa init", () => {
   };
   const init = (o: Partial<QaInitOptions> = {}) =>
     qaInitCommand({ dir, url: "https://prod.example", kind: "fresh-to-tanstack", site: "commerce", now: NOW, json: true, ask: async () => null, ...o });
-  const written = () => parseIntake(JSON.parse(readFileSync(join(dir, "intake.json"), "utf8"))).intake;
+  const written = () => parseQaContract(JSON.parse(readFileSync(join(dir, "qa.json"), "utf8"))).contract;
 
   beforeEach(() => {
     tmp = makeTmpDir("qa-init-");
@@ -27,65 +27,93 @@ describe("parity qa init", () => {
     vi.restoreAllMocks();
   });
 
-  it("writes intake.json and nothing else, with the qa block", async () => {
-    expect(await init({ pages: "/, /p/x", target: 90, cand: "https://cand.example" })).toBe(0);
-    expect(readdirSync(dir)).toEqual(["intake.json"]); // no migration.json, plan or events
-    const i = written();
-    expect(i).toMatchObject({
-      kind: "framework",
-      site: { prodUrl: "https://prod.example" },
-      scope: { pages: ["/", "/p/x"] },
-      qa: { profile: "fresh-to-tanstack", candUrl: "https://cand.example", target: 90, site: { kind: "commerce" }, createdAt: NOW.toISOString() },
+  it("writes qa.json and nothing else: no intake.json, no migration.json, no plan", async () => {
+    expect(await init({ pages: "/, /p/x", target: "90", cand: "https://cand.example" })).toBe(0);
+    expect(readdirSync(dir)).toEqual(["qa.json"]);
+    expect(written()).toEqual({
+      version: 1,
+      profile: "fresh-to-tanstack",
+      prodUrl: "https://prod.example",
+      candUrl: "https://cand.example",
+      site: { kind: "commerce", evidence: "stated by the owner (--site)" },
+      pages: ["/", "/p/x"],
+      target: 90,
+      createdAt: NOW.toISOString(),
     });
+  });
+
+  it("never touches an intake.json, even with --force (it is a migration's contract)", async () => {
+    mkdirSync(dir, { recursive: true });
+    const intake = JSON.stringify({ kind: "framework", site: { prodUrl: "https://prod.example" } });
+    writeFileSync(join(dir, "intake.json"), intake);
+    expect(await init()).toBe(0);
+    expect(await init({ force: true, target: 80 })).toBe(0);
+    expect(readFileSync(join(dir, "intake.json"), "utf8")).toBe(intake);
+    expect(written()?.target).toBe(80);
   });
 
   it("never fills the profile by itself: no --kind and nobody to ask is a refusal, and nothing is written", async () => {
     expect(await init({ kind: undefined })).toBe(2);
-    expect(existsSync(join(dir, "intake.json"))).toBe(false);
+    expect(existsSync(join(dir, "qa.json"))).toBe(false);
   });
 
   it("asks when it can, and takes the answer as given (a profile id or its intake kind)", async () => {
     expect(await init({ kind: undefined, ask: async () => "storefront-replatform" })).toBe(0);
-    expect(written()?.qa?.profile).toBe("io-to-faststore");
+    expect(written()?.profile).toBe("io-to-faststore");
     expect(await init({ kind: undefined, force: true, ask: async () => "bogus" })).toBe(2);
-    expect(written()?.qa?.profile).toBe("io-to-faststore"); // the refusal left the file alone
+    expect(written()?.profile).toBe("io-to-faststore"); // the refusal left the file alone
   });
 
   it("does not ask when --kind is given", async () => {
     const ask = vi.fn(async () => "new-site");
     expect(await init({ ask })).toBe(0);
     expect(ask).not.toHaveBeenCalled();
-    expect(written()?.qa?.profile).toBe("fresh-to-tanstack");
+    expect(written()?.profile).toBe("fresh-to-tanstack");
   });
 
   it("leaves target absent when not given: no default", async () => {
     await init();
-    expect(written()?.qa).not.toHaveProperty("target");
+    expect(written()).not.toHaveProperty("target");
   });
 
-  it("does not overwrite an intake, unless told to", async () => {
+  it("refuses an empty or non-numeric --target instead of reading it as 0", async () => {
+    expect(parseTarget("")).toHaveProperty("error");
+    expect(parseTarget("  ")).toHaveProperty("error");
+    expect(parseTarget("abc")).toHaveProperty("error");
+    expect(parseTarget("140")).toHaveProperty("error");
+    expect(parseTarget("0")).toEqual({ target: 0 }); // 0 typed on purpose is still a target
+    expect(parseTarget(" 85 ")).toEqual({ target: 85 });
+    expect(await init({ target: "" })).toBe(2);
+    expect(existsSync(join(dir, "qa.json"))).toBe(false);
+  });
+
+  it("normalises and de-duplicates --pages, so /a and /a/ are one page", async () => {
+    expect(await init({ pages: "/a,/a/,/b, /a//, /b?x=1" })).toBe(0);
+    expect(written()?.pages).toEqual(["/a", "/b", "/b?x=1"]);
+  });
+
+  it("does not overwrite qa.json, unless told to", async () => {
     mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, "intake.json"), "{}");
+    writeFileSync(join(dir, "qa.json"), "{}");
     expect(await init()).toBe(2);
-    expect(readFileSync(join(dir, "intake.json"), "utf8")).toBe("{}");
+    expect(readFileSync(join(dir, "qa.json"), "utf8")).toBe("{}");
     expect(await init({ force: true })).toBe(0);
-    expect(written()?.qa).toBeDefined();
+    expect(written()?.profile).toBe("fresh-to-tanstack");
   });
 
   it("refuses a dir that belongs to a migration", async () => {
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, "migration.json"), "{}");
     expect(await init()).toBe(2);
-    expect(existsSync(join(dir, "intake.json"))).toBe(false);
+    expect(existsSync(join(dir, "qa.json"))).toBe(false);
   });
 
-  it("new-site has no prod: --cand is the site, --url is refused, and the intake still validates", async () => {
+  it("new-site has no prod: --cand is the site, --url is refused", async () => {
     expect(await init({ kind: "new-site", url: "https://prod.example" })).toBe(2);
     expect(await init({ kind: "new-site", url: undefined })).toBe(2); // no --cand either
     expect(await init({ kind: "new-site", url: undefined, cand: "https://new.example" })).toBe(0);
-    const i = written();
-    expect(i?.site.prodUrl).toBeUndefined();
-    expect(i?.qa).toMatchObject({ profile: "new-site", candUrl: "https://new.example" });
+    expect(written()).toMatchObject({ profile: "new-site", candUrl: "https://new.example" });
+    expect(written()).not.toHaveProperty("prodUrl");
   });
 
   it("a profile that pairs with prod needs --url", async () => {
@@ -96,20 +124,26 @@ describe("parity qa init", () => {
     expect(await init({ site: "shop" })).toBe(2);
     expect(await init({ target: 140 })).toBe(2);
     expect(await init({ pages: "cart" })).toBe(2);
-    expect(existsSync(join(dir, "intake.json"))).toBe(false);
+    expect(existsSync(join(dir, "qa.json"))).toBe(false);
   });
 
-  it("detects store versus content and records the evidence; --site skips the detection", async () => {
-    const detectSite = vi.fn(async () => ({ kind: "content" as const, evidence: "detected from portal.example: no commerce signal on the home page" }));
-    await init({ site: undefined, detectSite });
-    expect(written()?.qa?.site).toEqual({ kind: "content", evidence: expect.stringContaining("no commerce signal") });
-    await init({ site: "commerce", detectSite: never, force: true });
-    expect(written()?.qa?.site?.evidence).toContain("owner");
+  it("FALSE POSITIVE guard: a detected 'content' home is a suggestion only, never the site kind", async () => {
+    // A headless store whose home shows no commerce signal: reading that as content would drop
+    // login, checkout and the purchase journey from readiness.
+    const detectSite = vi.fn(async () => ({ kind: "content" as const, evidence: "detected from store.example: no commerce signal on the home page" }));
+    expect(await init({ site: undefined, detectSite })).toBe(0);
+    expect(written()).not.toHaveProperty("site");
+    expect(written()?.siteSuggestion).toEqual({ kind: "content", evidence: expect.stringContaining("no commerce signal") });
+    // the owner's --site is the only way to say content, and it skips the detection
+    await init({ site: "content", detectSite: never, force: true });
+    expect(written()?.site).toEqual({ kind: "content", evidence: "stated by the owner (--site)" });
+    expect(written()).not.toHaveProperty("siteSuggestion");
   });
 
   it("records nothing about the site when it cannot be read, rather than guessing", async () => {
     await init({ site: undefined, detectSite: async () => null });
-    expect(written()?.qa).not.toHaveProperty("site");
+    expect(written()).not.toHaveProperty("site");
+    expect(written()).not.toHaveProperty("siteSuggestion");
   });
 
   it("`qa profiles` prints the table in the three shapes", () => {
@@ -118,5 +152,102 @@ describe("parity qa init", () => {
     expect(String(out.mock.calls[0]?.[0])).toContain("# QA profiles");
     expect(qaProfilesCommand({})).toBe(0);
     expect(qaProfilesCommand({ json: true })).toBe(0);
+  });
+
+  describe("attest", () => {
+    const AT = new Date("2026-12-18T12:00:00Z");
+    it("records a human attestation only for an item the profile marks attest", async () => {
+      expect(await init({ kind: "platform-change", cand: "https://cand.example" })).toBe(0);
+      // checkout: no run can judge it after a backend swap, so a person may attest it
+      expect(qaAttestCommand({ dir, item: "checkout", by: "qa owner", note: "paid with Pix on cand.example, order created", now: AT, json: true })).toBe(0);
+      expect(written()?.attestations).toEqual({ checkout: { by: "qa owner", note: "paid with Pix on cand.example, order created", at: AT.toISOString() } });
+      // login is read from the runs: an attestation must never stand in for a measurement that exists
+      expect(qaAttestCommand({ dir, item: "login", by: "x", note: "worked for me", json: true })).toBe(2);
+      expect(written()?.attestations).not.toHaveProperty("login");
+    });
+
+    it("needs who and what, and a valid qa.json", async () => {
+      expect(qaAttestCommand({ dir, item: "checkout", by: "a", note: "b", json: true })).toBe(2); // no qa.json
+      await init({ kind: "platform-change" });
+      expect(qaAttestCommand({ dir, item: "checkout", by: "", note: "b", json: true })).toBe(2);
+      expect(qaAttestCommand({ dir, item: "checkout", by: "a", json: true })).toBe(2);
+      writeFileSync(join(dir, "qa.json"), "{ not json");
+      expect(qaAttestCommand({ dir, item: "checkout", by: "a", note: "b", json: true })).toBe(2);
+    });
+
+    it("a profile with nothing to attest refuses every item", async () => {
+      await init();
+      expect(qaAttestCommand({ dir, item: "checkout", by: "a", note: "b", json: true })).toBe(2);
+    });
+  });
+
+  describe("show", () => {
+    it("prints a valid qa.json and exits 2, listing every error, on an absent or invalid one", async () => {
+      const log = vi.mocked(console.log);
+      expect(qaShowCommand({ dir, json: true })).toBe(2);
+      await init();
+      log.mockClear();
+      expect(qaShowCommand({ dir, json: true })).toBe(0);
+      expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toMatchObject({ profile: "fresh-to-tanstack" });
+      writeFileSync(join(dir, "qa.json"), JSON.stringify({ version: 1, profile: "fresh-to-tanstack", kind: "new-site", createdAt: NOW.toISOString() }));
+      log.mockClear();
+      expect(qaShowCommand({ dir, json: true })).toBe(2);
+      const out = JSON.parse(String(log.mock.calls[0]?.[0]));
+      expect(out.ok).toBe(false);
+      expect(out.errors.join(" ")).toMatch(/"kind"/); // a stray intake-style `kind` is named, not dropped
+    });
+  });
+});
+
+describe("parity qa CLI wiring", () => {
+  let tmp: ReturnType<typeof makeTmpDir>;
+  beforeEach(() => {
+    tmp = makeTmpDir("qa-cli-");
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+  });
+  afterEach(() => {
+    tmp.cleanup();
+    vi.restoreAllMocks();
+  });
+
+  /**
+   * Run the real command tree; `process.exit` is captured instead of ending the test runner. A fresh
+   * module per call: commander 12 keeps option values on the command between parses, so a second
+   * parse of the same tree would inherit the first one's flags.
+   */
+  async function cli(...args: string[]): Promise<number | undefined> {
+    vi.resetModules();
+    const { program } = await import("../../src/cli.ts");
+    let code: number | undefined;
+    vi.spyOn(process, "exit").mockImplementation(((c?: number) => {
+      code = c;
+    }) as never);
+    program.exitOverride();
+    await program.parseAsync(["node", "parity", ...args]);
+    return code;
+  }
+
+  it("qa init passes every flag through, --target as typed, and writes qa.json", async () => {
+    const dir = join(tmp.path, ".parity");
+    const code = await cli("qa", "init", "--dir", dir, "--kind", "commerce-backend-swap", "--url", "https://prod.example", "--cand", "https://cand.example", "--site", "commerce", "--pages", "/,/a,/a/", "--target", "85", "--json");
+    expect(code).toBe(0);
+    const qa = JSON.parse(readFileSync(join(dir, "qa.json"), "utf8"));
+    expect(qa).toMatchObject({ profile: "platform-change", prodUrl: "https://prod.example", candUrl: "https://cand.example", site: { kind: "commerce" }, pages: ["/", "/a"], target: 85 });
+    expect(existsSync(join(dir, "intake.json"))).toBe(false);
+  });
+
+  it("an empty --target reaches the command as text and is refused", async () => {
+    const dir = join(tmp.path, ".parity");
+    expect(await cli("qa", "init", "--dir", dir, "--kind", "fresh-to-tanstack", "--url", "https://prod.example", "--site", "commerce", "--target", "", "--json")).toBe(2);
+    expect(existsSync(join(dir, "qa.json"))).toBe(false);
+  });
+
+  it("qa attest and qa show are wired", async () => {
+    const dir = join(tmp.path, ".parity");
+    await cli("qa", "init", "--dir", dir, "--kind", "platform-change", "--url", "https://prod.example", "--site", "commerce", "--json");
+    expect(await cli("qa", "attest", "checkout", "--dir", dir, "--by", "qa owner", "--note", "order placed with Pix", "--json")).toBe(0);
+    expect(await cli("qa", "show", "--dir", dir, "--json")).toBe(0);
+    expect(JSON.parse(readFileSync(join(dir, "qa.json"), "utf8")).attestations.checkout.by).toBe("qa owner");
   });
 });

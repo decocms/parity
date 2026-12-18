@@ -47,8 +47,10 @@ export interface Readiness {
     site?: string;
     /** The parity output dir the runs were read from. */
     output: string;
-    /** A second output dir that also holds runs and was not read (`--output` picks one). */
+    /** A second output dir that also holds this site's runs and was not read (`--output` picks one). */
     alsoFound?: string;
+    /** Set when qa.json could not be read: nothing was judged, the one item says why. */
+    error?: string;
   };
 }
 export interface ExcludedItem {
@@ -71,8 +73,9 @@ export interface ReadinessOptions {
 }
 
 export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {
-  // Standalone QA: no migration.json, an intake with a `qa` block. A migration is never re-judged
-  // here, so everything below is exactly what it was before `qa/` existed.
+  // Standalone QA: no migration.json, a qa.json (valid or not: an invalid one is reported, never
+  // skipped). A migration is never re-judged here, so everything below is exactly what it was
+  // before `qa/` existed.
   const standalone = standaloneContext(dir);
   if (standalone) return standaloneReadiness(dir, standalone, opts);
   const output = opts.output ?? defaultOutput(dir);
