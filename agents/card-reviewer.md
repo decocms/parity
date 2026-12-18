@@ -1,5 +1,6 @@
 ---
 name: card-reviewer
+description: "The last gate before a sweep's cards reach the client's board"
 model: sonnet
 effort: low
 tools: [Bash, Read, Grep, Glob, Write, Agent]

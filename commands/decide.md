@@ -1,3 +1,7 @@
+---
+description: "Answer a question the run parked (.parity/questions.jsonl), or list them"
+---
+
 # /parity:decide
 
 Answer a question the run parked, without the run having waited for you.

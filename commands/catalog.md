@@ -1,3 +1,7 @@
+---
+description: "Move a product catalog between commerce platforms — POC plan, full load, delta sync or storefront assets"
+---
+
 # /parity:catalog
 
 Move a product catalog between commerce platforms: a POC plan, the full load, a delta sync, or

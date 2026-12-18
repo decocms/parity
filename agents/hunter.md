@@ -1,5 +1,6 @@
 ---
 name: hunter
+description: "Looks for user-visible defects nobody asked about, and never fixes one"
 model: sonnet
 tools: [Bash, Read, Grep, Glob, Write, mcp__plugin_parity_context7__resolve-library-id, mcp__plugin_parity_context7__query-docs, Agent]
 ---

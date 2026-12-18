@@ -1,3 +1,7 @@
+---
+description: "Bring source-repo changes since the migration cut into the target"
+---
+
 # /parity:reconcile
 
 Bring the source repo's changes since the migration cut into the target.

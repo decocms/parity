@@ -1,3 +1,7 @@
+---
+description: "Show the current phase and score of an active migration"
+---
+
 # /parity:status
 
 Show the current phase and score of the active migration.

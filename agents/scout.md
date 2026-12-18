@@ -1,5 +1,6 @@
 ---
 name: scout
+description: "Discovery agent — maps what exists in the source before any migration work starts; reads and fetches, never writes"
 model: sonnet
 tools: [Read, Grep, Glob, WebFetch, Agent]
 ---
