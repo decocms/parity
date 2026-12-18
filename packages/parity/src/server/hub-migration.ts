@@ -10,6 +10,7 @@ import { unpublishedRead } from "../hub/unpublished.ts";
 import { sessionChat } from "../hub/chat.ts";
 import { collectAgentUsage } from "../llm/agent-usage.ts";
 import { readPrices, summarizeUsage } from "../llm/usage.ts";
+import { agentsReport } from "../timeline/agents.ts";
 import { timeReport } from "../commands/time.ts";
 import { capacityView, milestonesReport } from "../hub/milestones.ts";
 import { readiness } from "../hub/readiness.ts";
@@ -419,6 +420,8 @@ export function localMigration(opts: LocalSource, version: string): Migration {
             uncollected: collectForHub(opts.dir),
           },
         };
+      case "/api/agents":
+        return { status: 200, body: agentsOnce() };
       case "/api/embeddable":
         // Always the proxy: the panes must come through the allow-listed route.
         return { status: 200, body: { embed: false } };
@@ -484,6 +487,14 @@ export function localMigration(opts: LocalSource, version: string): Migration {
   const overviewOnce = memoizeBySignature(
     () => fileSignature(opts.dir, ["events.jsonl", "migration.json", "queue-sync.json", "inbox.jsonl", "migration-plan.json", "site-index.json"]),
     () => hubOverview(opts.dir, output),
+    SUMMARY_TTL_MS,
+  );
+
+  // The Agentes table reads events.jsonl and the ledger whole: keyed by their mtime/size, it is
+  // recomputed when either changes (at most every few seconds), not on every poll of the screen.
+  const agentsOnce = memoizeBySignature(
+    () => fileSignature(opts.dir, ["events.jsonl", "llm-usage.jsonl"]),
+    () => agentsReport(opts.dir, { prices: readPrices() ?? undefined }),
     SUMMARY_TTL_MS,
   );
 

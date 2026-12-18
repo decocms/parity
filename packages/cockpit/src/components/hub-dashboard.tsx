@@ -11,7 +11,7 @@ import { CoverageSection, coverageSegments } from "./hub-coverage.tsx";
 import { MilestonesPanel, TimePanel, useMilestones } from "./hub-time.tsx";
 import { Badge } from "@ui/components/badge.tsx";
 import { SEGMENTS, libraryRows, measureComponents } from "../lib/progress.ts";
-import { type ComponentMeasure, type HubEvent, type HubOverview, type LibComponent, type PlanOverview, type Question, type UsageSummary, pendingTasks } from "../lib/hub.ts";
+import { type ComponentMeasure, type HubEvent, type HubOverview, type LibComponent, type PlanOverview, type Question, type UsageSummary, type AgentsReport, pendingTasks } from "../lib/hub.ts";
 import { AgentAvatar, agentName } from "./agent-avatar.tsx";
 import { Elapsed, Empty, Num, Section, Skeleton, SplitBar, StatusDot, Tip, useFresh } from "./hub-parts.tsx";
 import { S } from "../lib/strings.ts";
@@ -221,7 +221,7 @@ function TokenBars({ days }: { days: UsageSummary["days"] }) {
 }
 
 /** System > Usage: the CLI's LLM ledger, totals over the daily bars and the per-feature table. */
-export function UsageScreen({ usage }: { usage: UsageSummary | null }) {
+export function UsageScreen({ usage, agents }: { usage: UsageSummary | null; agents?: AgentsReport | null }) {
   const none = !usage?.calls;
   return (
     <div className="mx-auto w-full max-w-5xl space-y-4 p-4 lg:p-6">
@@ -258,7 +258,8 @@ export function UsageScreen({ usage }: { usage: UsageSummary | null }) {
       <Section title={S.usage.daily}>
         <TokenBars days={usage?.days ?? []} />
       </Section>
-      {([[S.usage.byAgent, usage?.byAgent.map((a) => ({ key: a.agent, label: a.agent, ...a })) ?? []], [S.usage.byRound, usage?.byRound.map((r) => ({ key: r.round, label: S.usage.round(r.round), ...r })) ?? []]] as const).map(([title, rows]) =>
+      {agents?.agents.length ? <AgentsTable agents={agents} /> : null}
+      {([[S.usage.byRound, usage?.byRound.map((r) => ({ key: r.round, label: S.usage.round(r.round), ...r })) ?? []]] as const).map(([title, rows]) =>
         rows.length ? (
           <Section key={title} title={title}>
             <table className="w-full text-sm">
@@ -296,6 +297,53 @@ export function UsageScreen({ usage }: { usage: UsageSummary | null }) {
         )}
       </Section>
     </div>
+  );
+}
+
+/** System > Usage > Agentes: one row per agent type (`GET /api/agents`, timeline/agents.ts). A dash is "not measured / not judged", never a 0% or a 100%. */
+function AgentsTable({ agents }: { agents: AgentsReport }) {
+  const c = S.usage.agentCols;
+  const pct = (x: number | null) => (x === null ? "—" : `${Math.round(x * 100)}%`);
+  const tok = (x: number | null) => (x === null ? "—" : fmtTokens(x));
+  return (
+    <Section title={S.usage.agents}>
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="border-b border-border text-left text-xs text-muted-foreground">
+            <th className="py-1.5 font-normal">{c.agent}</th>
+            <th className="py-1.5 text-right font-normal">{c.runs}</th>
+            <th className="py-1.5 text-right font-normal">{c.min}</th>
+            <th className="py-1.5 text-right font-normal">{c.out}</th>
+            <th className="py-1.5 text-right font-normal">{c.inCw}</th>
+            <th className="py-1.5 text-right font-normal">{c.cacheRd}</th>
+            <th className="py-1.5 text-right font-normal">{c.cost}</th>
+            <th className="py-1.5 text-right font-normal">{c.firstTry}</th>
+            <th className="py-1.5 text-right font-normal">{c.rework}</th>
+            <th className="py-1.5 pl-3 font-normal">{c.models}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {agents.agents.map((a) => (
+            <tr key={a.agent} className="border-b border-border last:border-0">
+              <td className="py-1.5 font-mono text-xs">{a.agent}</td>
+              <td className="py-1.5 text-right tabular-nums">{a.runs}</td>
+              <td className="py-1.5 text-right tabular-nums">{a.avgMinutes ?? "—"}</td>
+              <td className="py-1.5 text-right tabular-nums">{tok(a.tokens.avgOutput)}</td>
+              <td className="py-1.5 text-right tabular-nums">{tok(a.tokens.avgInputCacheWrite)}</td>
+              <td className="py-1.5 text-right tabular-nums">{tok(a.tokens.avgCacheRead)}</td>
+              <td className="py-1.5 text-right tabular-nums text-muted-foreground">{a.costUsd === null ? "—" : `${a.costPartial ? "≥" : ""}${fmtUsd(a.costUsd)}`}</td>
+              <td className="py-1.5 text-right tabular-nums">{a.firstAttemptApproval.rate === null ? "—" : `${pct(a.firstAttemptApproval.rate)} (${a.firstAttemptApproval.approved}/${a.firstAttemptApproval.judged})`}</td>
+              <td className="py-1.5 text-right tabular-nums">{pct(a.rework.pct)}</td>
+              <td className="py-1.5 pl-3 font-mono text-xs text-muted-foreground">{Object.entries(a.models).map(([m, n]) => `${m}×${n}`).join(", ") || "—"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <Sub>{S.usage.agentsNote}</Sub>
+      {agents.notes.map((n) => (
+        <Sub key={n}>{n}</Sub>
+      ))}
+    </Section>
   );
 }
 

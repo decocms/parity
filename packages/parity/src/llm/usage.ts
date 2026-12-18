@@ -49,6 +49,8 @@ export interface UsageLine extends UsageTokens {
   page?: string;
   card?: string;
   dispatchId?: string;
+  /** Nth dispatch of a producer on the same card/page (hooks/emit-agent-lifecycle.mjs); absent when unknown. */
+  attempt?: number;
   turns?: number;
   /** Tokens per model when a dispatch used more than one, so cost can be applied at read time. */
   models?: Record<
