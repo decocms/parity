@@ -353,7 +353,7 @@ parity hub --dir inspira=~/migrations/inspira/target/.parity --notify-url "$SLAC
 A deco.chat **channel bot** is the two-way version of the webhook: each migration gets one thread in
 the team's room, the bot posts there, and a reply answers. Set the five `chat*` keys on the settings
 page (the token and the signing secret are shown once by deco.chat at install and are write-only here)
-and point the bot's URL at `<public hub address>/api/chat/bot`. Per migration, the settings page lists
+and install the bot with the URL `https://<hub>/m/<id>/api/chat/bot` (any `<id>` works: the route is hub-wide, and `https://<hub>/api/chat/bot` is the same thing). If the hub sits behind Cloudflare Access, that path needs a bypass policy: deco.chat cannot present a login, the signature is its credential. Per migration, the settings page lists
 the `@handle`s the bot mentions (`migration.json` → `chat.mention`; the thread it opened is kept in
 `chat.thread`).
 
