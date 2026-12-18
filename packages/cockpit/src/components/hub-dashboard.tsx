@@ -230,6 +230,9 @@ export function UsageScreen({ usage, agents }: { usage: UsageSummary | null; age
         </p>
       )}
       {/* A feature whose newest calls all came back empty or failed: it is not "quiet", it is not working. */}
+      {usage?.uncollected ? (
+        <p className="rounded-lg border border-tone-warn/40 bg-tone-warn/10 px-3 py-2 text-sm">{S.usage.uncollected(usage.uncollected)}</p>
+      ) : null}
       {usage?.silent?.map((q) => (
         <p key={q.feature} role="alert" className="rounded-lg border border-tone-bad/40 bg-tone-bad/10 px-3 py-2 text-sm text-tone-bad">
           {S.usage.silent(q.feature, q.run, q.lastError?.slice(0, 80) ?? "")}

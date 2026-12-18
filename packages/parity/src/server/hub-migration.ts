@@ -7,6 +7,7 @@ import { componentCard, warmCardPr, warmQueuePrs } from "../hub/card.ts";
 import { defaultOutput, eventsBackfill, hubOverview, readEvents, readJsonl, requestBudget, roundText } from "../hub/data.ts";
 import { sessionsView } from "../hub/sessions.ts";
 import { sessionChat } from "../hub/chat.ts";
+import { collectAgentUsage } from "../llm/agent-usage.ts";
 import { readPrices, summarizeUsage } from "../llm/usage.ts";
 import { agentsReport } from "../timeline/agents.ts";
 import { timeReport } from "../commands/time.ts";
@@ -38,6 +39,25 @@ import { streamEvents } from "./event-stream.ts";
  * Both answer the same scoped routes (`/api/*`, `/events`, `/proxy`, `/hub-shots/*`), so the app
  * cannot tell which it is looking at, and every write is the remote hub's own decision.
  */
+/**
+ * Agent dispatches are written to the ledger by a collector the hook starts at each stop, which
+ * skips a transcript still being written. The hub runs it too (throttled: it re-reads the logs) and
+ * says how many dispatches are still outside the totals, so "latest dispatches" is never silently stale.
+ */
+let lastCollect = { at: 0, uncollected: 0 };
+function collectForHub(dir: string): number {
+  if (Date.now() - lastCollect.at < 15_000 || !existsSync(join(dir, "events.jsonl"))) return lastCollect.uncollected;
+  let uncollected = lastCollect.uncollected;
+  try {
+    const c = collectAgentUsage(dir);
+    uncollected = c.unreadable + c.unsettled;
+  } catch {
+    /* unreadable transcripts: the numbers stay as recorded */
+  }
+  lastCollect = { at: Date.now(), uncollected };
+  return uncollected;
+}
+
 export interface LocalSource {
   id: string;
   name?: string;
@@ -390,7 +410,13 @@ export function localMigration(opts: LocalSource, version: string): Migration {
       case "/api/coverage":
         return { status: 200, body: loadCoverage(opts.dir, output) };
       case "/api/usage":
-        return { status: 200, body: summarizeUsage(readJsonl(join(opts.dir, "llm-usage.jsonl")), readPrices() ?? undefined) };
+        return {
+          status: 200,
+          body: {
+            ...summarizeUsage(readJsonl(join(opts.dir, "llm-usage.jsonl")), readPrices() ?? undefined),
+            uncollected: collectForHub(opts.dir),
+          },
+        };
       case "/api/agents":
         return { status: 200, body: agentsReport(opts.dir, { prices: readPrices() ?? undefined }) };
       case "/api/embeddable":
