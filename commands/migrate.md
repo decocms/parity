@@ -23,7 +23,7 @@ phase in `.parity/migration.json` (or from `discovery` if no state exists).
 2. If found: announce the current phase and continue from it, **without asking** — a
    state with `autonomy.confirmedAt` is already confirmed, and one without it is
    supervised: `discovery` produces the contract. Same as `/parity:resume`.
-3. If not found: run discovery (delegate to `scout`). It reads `.parity/intake.json` first when
+3. If not found: run discovery (delegate to `scout`). It reads the intake first (`parity state get intake.json --json`) when
    one exists (`parity migrate new` and the hub wizard write it): what the intake answers is not
    asked, and one with `autonomy.confirmedBy` stands in for the message below. Its last step is the **run
    contract** (`phases/discovery.md`): ONE consolidated confirmation — source,
@@ -31,7 +31,7 @@ phase in `.parity/migration.json` (or from `discovery` if no state exists).
    is out of bounds, and who decides `as-is` / `upgrade` — after which the migration
    runs in a loop until `done` (see "Run contract" in the skill). Flags passed above
    pre-fill their lines of that message; they do not skip it.
-4. Write or update `.parity/migration.json`.
+4. Record the run in `.parity/migration.json` with `parity state merge --init --json '{"phase":…,"target":…}'` (one write; `--init` creates `.parity/` and an empty state on the first write; never edit the JSON by hand or with `jq`).
 5. Advance phase after phase in the same turn. Never end a turn with a question while
    `autonomy.mode` is `autonomous`: judgement calls are decided by the contract's
    policy and logged, hard stops are parked in `.parity/questions.jsonl`

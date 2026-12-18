@@ -116,8 +116,8 @@ Code, commands and URLs stay as they are.
 A migration files through the same rubric and the same command (`parity qa file`) as the
 monthly sweep. Four things are specific to it:
 
-- **Never file a decided row.** Read the component's `status` in `.parity/migration-plan.json`
-  first. `as-is` (divergence accepted), `skipped` (out of scope) and `vanished` (prod dropped
+- **Never file a decided row.** Read the component's `status` (`parity plan page <path> --json`,
+  `tasks[].status`) first. `as-is` (divergence accepted), `skipped` (out of scope) and `vanished` (prod dropped
   it; built and shipped disabled) are never filed, not even as `low`. `upgrade` means the
   target is deliberately ahead of prod: a "does not match prod" card is wrong by construction;
   file it only when it diverges from the row's `reference`. These are user decisions, and filing

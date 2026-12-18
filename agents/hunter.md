@@ -98,10 +98,10 @@ merged by `fingerprint` (a later source adds to an item, it does not replace its
 | Source | Gives | How |
 | --- | --- | --- |
 | previous `known.json` | everything, including `verification`, `reopened`, evidence | read first; it is the base |
-| `migration.json` `queue[]` | open items (and entries that say `CLOSED` / `SETTLED` → see decisions) | one item per entry; the entry text is free prose, so fingerprint it yourself; an entry with no user-visible symptom (build, cache, follow-ups) gets `fingerprint: null` and `kind: "internal"` and is never used for dedupe |
-| `migration.json` `deferred[]` | open items with a written reason | same; keep the reason in `note` |
-| `migration.json` `decisions[]` | `as-is`, `upgrade`, `noise`, `instrument` → `status: "as-is"` with `decision.kind`, `delegated`, `why` | an item with `status: "as-is"` is **never reopened and never filed**, by you or by anyone you hand it to. If your new evidence contradicts a decision, record it under `contradicts` in the round file and stop there |
-| `.parity/questions.jsonl` | parked questions, `status: "open"` | an item with `parked: "<question id>"`; its symptom is known and undecided: do not file it, do not test it deeper than one step |
+| `parity queue show` | open items (and entries that say `CLOSED` / `SETTLED` → see decisions) | one item per entry; the entry text is free prose, so fingerprint it yourself; an entry with no user-visible symptom (build, cache, follow-ups) gets `fingerprint: null` and `kind: "internal"` and is never used for dedupe |
+| `parity queue show`, cards with status `deferred` | open items with a written reason | same; keep the reason in `note` |
+| `parity state get decisions --json` | `as-is`, `upgrade`, `noise`, `instrument` → `status: "as-is"` with `decision.kind`, `delegated`, `why` | an item with `status: "as-is"` is **never reopened and never filed**, by you or by anyone you hand it to. If your new evidence contradicts a decision, record it under `contradicts` in the round file and stop there |
+| `parity question list --json` | parked questions, `status: "open"` | an item with `parked: "<question id>"`; its symptom is known and undecided: do not file it, do not test it deeper than one step |
 | board (`parity studio tasks --repo <repo> --json`, only when `repo` is given and the command exists and answers) | open cards (`card.board`), their column | match to items by title/fingerprint; a card with no item becomes one (`origin: "board"`). If the board is unreachable, say `sources.board: "unavailable"` in `known.json` and go on: the other sources are enough, but say it in the result |
 | the round's merged PRs | `fixed` candidates: an open item whose card/PR is merged this round becomes `status: "fixed"`, `verification: null` until a record is found | a `fixed` item with `verification: null` is **unverified**: you test it in full, not in one step |
 

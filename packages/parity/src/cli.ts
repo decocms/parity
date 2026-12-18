@@ -48,6 +48,8 @@ import { driftCommand } from "./commands/drift.ts";
 import { milestonesCommand } from "./commands/milestones.ts";
 import { depsCommand } from "./commands/deps.ts";
 import { readinessCommand } from "./commands/readiness.ts";
+import { doctorCommand } from "./commands/doctor.ts";
+import { stateGetCommand, stateSetCommand } from "./commands/state.ts";
 import { coverageCommand, waiveCommand } from "./commands/coverage.ts";
 import { routesAddCommand, routesRemoveCommand, routesSetCommand, routesShowCommand } from "./commands/routes.ts";
 import { e2eCommand } from "./commands/e2e.ts";
@@ -2920,6 +2922,74 @@ program
       readinessCommand({ dir: opts.dir, output: opts.output, minIdentical: Number(opts.minIdentical), json: opts.json, milestone: opts.milestone }),
     );
   });
+
+program
+  .command("doctor")
+  .description(
+    "Is the migration's data where it belongs? Lists top-level migration.json keys and .parity entries that are not in the layout registry (src/migrate/state-layout.ts) with the place the data belongs when there is one: a scopePages key (routes.json), an intake copy beside intake.json, round0..N keys (rounds/), migration-plan.local.json, loose golden-* dirs and .pid/.log files. attic/ is ignored. Exits 0 clean, 1 something outside the registry, 2 no migration.json to check -- never 0 on nothing checked.",
+  )
+  .option("--dir <path>", "The migration's .parity directory", ".parity")
+  .option("--json", "Emit one-line JSON", false)
+  .action((opts) => {
+    process.exit(doctorCommand({ dir: opts.dir, json: opts.json }));
+  });
+
+program
+  .command("state")
+  .description("Read and write migration data at its one home. `get <name>` returns ONE registered migration.json key or file, never the whole state; `set` / `merge` are the only way to write migration.json (registered keys only, atomic).")
+  .addCommand(
+    new Command("get")
+      .description(
+        "Print one registered migration.json key (or intake.json, events.jsonl, rounds/handover.md). migration.json is ~200 KB on a real run: read the key you need, not the file. events.jsonl is filtered: --type, --since, --limit (default 50, max 500). An unregistered name exits 2 with the place that data lives. A key that is not set prints null and says so on stderr.",
+      )
+      .argument("<name>", "A migration.json key (phase, source, queue, ...), intake.json or events.jsonl")
+      .option("--dir <path>", "The migration's .parity directory", ".parity")
+      .option("--type <types>", "events.jsonl only: comma-separated event types")
+      .option("--since <iso|duration>", "events.jsonl only: ISO time or 90m / 6h / 2d back from now")
+      .option("--limit <n>", "events.jsonl only: newest N events after filtering", (v) => Number(v))
+      .option("--json", "One-line JSON", false)
+      .action((name, opts) => {
+        process.exit(
+          stateGetCommand({ dir: opts.dir, name, json: opts.json, type: opts.type, since: opts.since, limit: opts.limit }),
+        );
+      }),
+  )
+  .addCommand(
+    new Command("set")
+      .description("Replace ONE registered migration.json key. Refuses an unregistered key (with its home), a pointer key that grows sub-keys, and a rewrite of source.snapshot. Atomic; logs state-set {key}.")
+      .argument("<key>", "A registered migration.json key")
+      .option("--json <value>", "The value, as JSON text")
+      .option("--file <path>", "Read the JSON from a file, or - for stdin")
+      .option("--dir <path>", "The migration's .parity directory", ".parity")
+      .option("--init", "Create .parity/ and an empty state when there is none (the first write)", false)
+      .action((key, opts) => {
+        process.exit(stateSetCommand({ dir: opts.dir, key, json: opts.json, file: opts.file, init: opts.init }));
+      }),
+  )
+  .addCommand(
+    new Command("merge")
+      .description("Shallow-merge an object into one registered key (<key> given), or apply an object of registered keys in ONE write (no <key>). Scalars replace, objects merge, a LIST is refused (it would drop the older entries): use `append`.")
+      .argument("[key]", "A registered key whose object value is merged into; omit to pass {key: value, ...}")
+      .option("--json <value>", "The object, as JSON text")
+      .option("--file <path>", "Read the JSON from a file, or - for stdin")
+      .option("--dir <path>", "The migration's .parity directory", ".parity")
+      .option("--init", "Create .parity/ and an empty state when there is none (the first write)", false)
+      .action((key, opts) => {
+        process.exit(stateSetCommand({ dir: opts.dir, key, json: opts.json, file: opts.file, merge: true, init: opts.init }));
+      }),
+  )
+  .addCommand(
+    new Command("append")
+      .description("Add items to a list key (queue, decisions) and keep every entry already there; with no <key>, an object of {key: [items]} in one write.")
+      .argument("[key]", "A registered list key; omit to pass {key: [items], ...}")
+      .option("--json <value>", "One item, a list of items, or (no <key>) an object of lists, as JSON text")
+      .option("--file <path>", "Read the JSON from a file, or - for stdin")
+      .option("--dir <path>", "The migration's .parity directory", ".parity")
+      .option("--init", "Create .parity/ and an empty state when there is none", false)
+      .action((key, opts) => {
+        process.exit(stateSetCommand({ dir: opts.dir, key, json: opts.json, file: opts.file, append: true, init: opts.init }));
+      }),
+  );
 
 program
   .command("deps")
