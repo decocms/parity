@@ -154,6 +154,12 @@ const IntakeSchema = z.object({
             name: z.string().min(1),
             pages: z.array(z.string()).describe("Paths ('/cart') or page kinds ('home','plp','pdp','cart','checkout')."),
             flows: z.array(z.string()).describe("Flows that must pass on the candidate, e.g. 'purchase-journey'."),
+            target: z
+              .number()
+              .min(0)
+              .max(100)
+              .optional()
+              .describe("Score every page of the milestone must reach together. Absent: no score gate."),
           }),
         )
         .optional()

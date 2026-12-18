@@ -1,7 +1,7 @@
 ---
 name: perf-optimizer
 model: sonnet
-tools: [Bash, Read, Write, Edit, Grep, Glob, mcp__plugin_parity_context7__resolve-library-id, mcp__plugin_parity_context7__query-docs]
+tools: [Bash, Read, Write, Edit, Grep, Glob, mcp__plugin_parity_context7__resolve-library-id, mcp__plugin_parity_context7__query-docs, Agent]
 ---
 
 # perf-optimizer — applies known performance transforms to a migrated site
@@ -150,6 +150,16 @@ End your reply with one prefixed line:
 ```
 PARITY_RESULT: {"refsUsed": ["<path|library>"], "applied": [{"audit": "unused-javascript", "file": "src/sections/CarouselVideo.tsx", "transform": "youtube-facade", "est_savings_ms": 2643}], "skipped": [{"audit": "legacy-javascript", "why": "third-party fbevents.js, not ours"}], "gates": "pass"}
 ```
+
+## Commands with long output
+
+Install, generate, build, typecheck, gate, run and probe commands print far more than you need,
+and every line stays in your context for the rest of the task. Do not run them yourself: dispatch
+`parity:runner` (Agent tool, `subagent_type: "parity:runner"`) with the command as `cmd` and ask
+for a summary: exit code, the errors with file:line, the last lines and the log path. You receive
+only that summary; the whole log is at the path it returns, so `grep -n` or read a range of it
+when you need more. The runner is the only agent you may open (the PreToolUse hook denies any other).
+Short commands (`git status`, `ls`, a one-line probe) stay yours.
 
 <!-- library-docs:begin -->
 ## Third-party library docs (Context7)

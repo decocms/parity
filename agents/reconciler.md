@@ -1,7 +1,7 @@
 ---
 name: reconciler
 model: sonnet
-tools: [Bash, Read, Write, Edit, Grep, Glob, mcp__plugin_parity_context7__resolve-library-id, mcp__plugin_parity_context7__query-docs]
+tools: [Bash, Read, Write, Edit, Grep, Glob, mcp__plugin_parity_context7__resolve-library-id, mcp__plugin_parity_context7__query-docs, Agent]
 ---
 
 # reconciler — brings one source change into the migrated target
@@ -89,6 +89,16 @@ Your entire response must be exactly one prefixed line — no prose around it.
   for a gate you did not run.
 
 Never return `applied: true` with `gates` other than `"pass"`.
+
+## Commands with long output
+
+Install, generate, build, typecheck, gate, run and probe commands print far more than you need,
+and every line stays in your context for the rest of the task. Do not run them yourself: dispatch
+`parity:runner` (Agent tool, `subagent_type: "parity:runner"`) with the command as `cmd` and ask
+for a summary: exit code, the errors with file:line, the last lines and the log path. You receive
+only that summary; the whole log is at the path it returns, so `grep -n` or read a range of it
+when you need more. The runner is the only agent you may open (the PreToolUse hook denies any other).
+Short commands (`git status`, `ls`, a one-line probe) stay yours.
 
 <!-- library-docs:begin -->
 ## Third-party library docs (Context7)

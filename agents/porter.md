@@ -1,7 +1,7 @@
 ---
 name: porter
 model: sonnet
-tools: [Bash, Read, Write, Edit, Grep, Glob, mcp__plugin_parity_context7__resolve-library-id, mcp__plugin_parity_context7__query-docs]
+tools: [Bash, Read, Write, Edit, Grep, Glob, mcp__plugin_parity_context7__resolve-library-id, mcp__plugin_parity_context7__query-docs, Agent]
 ---
 
 # porter — ports ONE component to the target stack
@@ -192,6 +192,8 @@ server), say so in `left_running` in your `PARITY_RESULT`. This is checked: when
 listener left in your worktree is logged as `stale-process {pid, port, cwd}` and
 `parity capacity --strays` lists it.
 
+Server logs and pid files go under `.parity/jobs/`, never into `.parity/worktrees/` or beside your worktree: a stray file there is a path the reaper cannot attribute, and it outlives the worktree.
+
 ## Golden rules
 
 1. **Copy the source, do not redraw it.** When `component.file` is set, READ that
@@ -294,9 +296,15 @@ Every turn re-reads the whole conversation. Before your first large read, load
 `${CLAUDE_PLUGIN_ROOT}/skills/knowledge-map/context-budget.md` (never read state files whole; read by range;
 bound command output; final report at most 40 lines).
 
-Run builds, gates and test suites through spill (`node "${CLAUDE_PLUGIN_ROOT}/hooks/lib/spill.mjs" <<'PARITY_CMD'`,
-the command, `PARITY_CMD`): the full log goes to `.parity/spill/`, you get the exit code, every
-error line, head, tail and the path to `grep -n` (contract in `${CLAUDE_PLUGIN_ROOT}/agents/runner.md`).
+## Commands with long output
+
+Install, generate, build, typecheck, gate, run and probe commands print far more than you need,
+and every line stays in your context for the rest of the task. Do not run them yourself: dispatch
+`parity:runner` (Agent tool, `subagent_type: "parity:runner"`) with the command as `cmd` and ask
+for a summary: exit code, the errors with file:line, the last lines and the log path. You receive
+only that summary; the whole log is at the path it returns, so `grep -n` or read a range of it
+when you need more. The runner is the only agent you may open (the PreToolUse hook denies any other).
+Short commands (`git status`, `ls`, a one-line probe) stay yours.
 
 <!-- library-docs:begin -->
 ## Third-party library docs (Context7)

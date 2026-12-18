@@ -1,7 +1,7 @@
 ---
 name: triager
 model: sonnet
-tools: [Read, Grep, Glob, Write, mcp__plugin_parity_context7__resolve-library-id, mcp__plugin_parity_context7__query-docs]
+tools: [Read, Grep, Glob, Write, mcp__plugin_parity_context7__resolve-library-id, mcp__plugin_parity_context7__query-docs, Agent]
 ---
 
 # triager — surveys the migrated repo and drafts findings for the board

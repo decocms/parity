@@ -375,7 +375,7 @@ export function syncDue(dir, everyMs, now = Date.now()) {
   return now - Math.max(synced, Number(c.syncFail.at) || 0) >= Math.max(everyMs, [15, 60][Math.min(streak, 2) - 1] * 60_000);
 }
 
-const onPath = (bin) =>
+export const onPath = (bin) =>
   (bin.includes("/") ? [bin] : String(process.env.PATH ?? "").split(delimiter).filter(Boolean).map((d) => join(d, bin))).some((f) => {
     try { accessSync(f, constants.X_OK); return statSync(f).isFile(); } catch { return false; }
   });

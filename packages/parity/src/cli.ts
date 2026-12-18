@@ -49,10 +49,13 @@ import { driftCommand } from "./commands/drift.ts";
 import { milestonesCommand } from "./commands/milestones.ts";
 import { depsCommand } from "./commands/deps.ts";
 import { readinessCommand } from "./commands/readiness.ts";
+import { doctorCommand } from "./commands/doctor.ts";
+import { stateGetCommand, stateSetCommand } from "./commands/state.ts";
 import { coverageCommand, waiveCommand } from "./commands/coverage.ts";
 import { routesAddCommand, routesRemoveCommand, routesSetCommand, routesShowCommand } from "./commands/routes.ts";
 import { e2eCommand } from "./commands/e2e.ts";
 import { eventCommand } from "./commands/event.ts";
+import { execCommand } from "./commands/exec.ts";
 import { knowledgeGapCommand, knowledgeGapsCommand } from "./commands/knowledge.ts";
 import {
   questionAddCommand,
@@ -69,6 +72,7 @@ import {
 } from "./commands/workers.ts";
 import { cardLogCommand, cardLsCommand } from "./commands/card.ts";
 import { routeCheckCommand } from "./commands/route.ts";
+import { routeBatchCommand } from "./commands/route-batch.ts";
 import { queueShowCommand, queueSyncCommand } from "./commands/queue.ts";
 import { taskAddCommand, taskLsCommand } from "./commands/task.ts";
 import { explainCommand } from "./commands/explain.ts";
@@ -1308,7 +1312,7 @@ program
 program
   .command("agents")
   .description(
-    "One row per agent type from <dir>/events.jsonl and the usage ledger: runs, mean minutes, mean tokens per run (output, input+cache write, cache read), cost, models, first-attempt approval and rework. Approval comes from `review-verdict` events (the gates' decisions) joined to the producer attempt they judged (`agent-start.attempt`); an agent with no verdict shows `-`, never 100%. Cost needs --prices or PARITY_PRICES. Reads the agents' transcripts into the ledger first. Exit 2 when there is nothing to report.",
+    "One row per agent type from <dir>/events.jsonl and the usage ledger: runs, mean minutes, mean tokens per run (output, input+cache write, cache read), cost, models, first-attempt approval and rework. Approval comes from `review-verdict` events (the gates' decisions) joined to the producer attempt they judged (`agent-start.attempt`); an agent with no verdict shows `-`, never 100%. Cost from the default price table (src/llm/prices.ts) or --prices / PARITY_PRICES; ≥ marks a floor. Reads the agents' transcripts into the ledger first. Exit 2 when there is nothing to report.",
   )
   .option("--dir <dir>", "The target's .parity/", ".parity")
   .option("--round <n>", "Only dispatches of this round")
@@ -1712,6 +1716,16 @@ program
       .option("--json", "Emit JSON", false)
       .action((opts) => {
         process.exit(routeCheckCommand(opts));
+      }),
+  )
+  .addCommand(
+    new Command("batch")
+      .description("Which waiting queue cards may share one writer agent / worktree / PR: same round and component (else page), no security/perf/CMS/test steps, at most --max-cards; the batch route is the union of its cards' routes")
+      .requiredOption("--dir <dir>", "The target's .parity/")
+      .option("--max-cards <n>", "Cards per batch", (v) => Number.parseInt(v, 10), 4)
+      .option("--json", "Emit JSON", false)
+      .action((opts) => {
+        process.exit(routeBatchCommand(opts));
       }),
   );
 
@@ -2931,6 +2945,74 @@ program
   });
 
 program
+  .command("doctor")
+  .description(
+    "Is the migration's data where it belongs? Lists top-level migration.json keys and .parity entries that are not in the layout registry (src/migrate/state-layout.ts) with the place the data belongs when there is one: a scopePages key (routes.json), an intake copy beside intake.json, round0..N keys (rounds/), migration-plan.local.json, loose golden-* dirs and .pid/.log files. attic/ is ignored. Exits 0 clean, 1 something outside the registry, 2 no migration.json to check -- never 0 on nothing checked.",
+  )
+  .option("--dir <path>", "The migration's .parity directory", ".parity")
+  .option("--json", "Emit one-line JSON", false)
+  .action((opts) => {
+    process.exit(doctorCommand({ dir: opts.dir, json: opts.json }));
+  });
+
+program
+  .command("state")
+  .description("Read and write migration data at its one home. `get <name>` returns ONE registered migration.json key or file, never the whole state; `set` / `merge` are the only way to write migration.json (registered keys only, atomic).")
+  .addCommand(
+    new Command("get")
+      .description(
+        "Print one registered migration.json key (or intake.json, events.jsonl, rounds/handover.md). migration.json is ~200 KB on a real run: read the key you need, not the file. events.jsonl is filtered: --type, --since, --limit (default 50, max 500). An unregistered name exits 2 with the place that data lives. A key that is not set prints null and says so on stderr.",
+      )
+      .argument("<name>", "A migration.json key (phase, source, queue, ...), intake.json or events.jsonl")
+      .option("--dir <path>", "The migration's .parity directory", ".parity")
+      .option("--type <types>", "events.jsonl only: comma-separated event types")
+      .option("--since <iso|duration>", "events.jsonl only: ISO time or 90m / 6h / 2d back from now")
+      .option("--limit <n>", "events.jsonl only: newest N events after filtering", (v) => Number(v))
+      .option("--json", "One-line JSON", false)
+      .action((name, opts) => {
+        process.exit(
+          stateGetCommand({ dir: opts.dir, name, json: opts.json, type: opts.type, since: opts.since, limit: opts.limit }),
+        );
+      }),
+  )
+  .addCommand(
+    new Command("set")
+      .description("Replace ONE registered migration.json key. Refuses an unregistered key (with its home), a pointer key that grows sub-keys, and a rewrite of source.snapshot. Atomic; logs state-set {key}.")
+      .argument("<key>", "A registered migration.json key")
+      .option("--json <value>", "The value, as JSON text")
+      .option("--file <path>", "Read the JSON from a file, or - for stdin")
+      .option("--dir <path>", "The migration's .parity directory", ".parity")
+      .option("--init", "Create .parity/ and an empty state when there is none (the first write)", false)
+      .action((key, opts) => {
+        process.exit(stateSetCommand({ dir: opts.dir, key, json: opts.json, file: opts.file, init: opts.init }));
+      }),
+  )
+  .addCommand(
+    new Command("merge")
+      .description("Shallow-merge an object into one registered key (<key> given), or apply an object of registered keys in ONE write (no <key>). Scalars replace, objects merge, a LIST is refused (it would drop the older entries): use `append`.")
+      .argument("[key]", "A registered key whose object value is merged into; omit to pass {key: value, ...}")
+      .option("--json <value>", "The object, as JSON text")
+      .option("--file <path>", "Read the JSON from a file, or - for stdin")
+      .option("--dir <path>", "The migration's .parity directory", ".parity")
+      .option("--init", "Create .parity/ and an empty state when there is none (the first write)", false)
+      .action((key, opts) => {
+        process.exit(stateSetCommand({ dir: opts.dir, key, json: opts.json, file: opts.file, merge: true, init: opts.init }));
+      }),
+  )
+  .addCommand(
+    new Command("append")
+      .description("Add items to a list key (queue, decisions) and keep every entry already there; with no <key>, an object of {key: [items]} in one write.")
+      .argument("[key]", "A registered list key; omit to pass {key: [items], ...}")
+      .option("--json <value>", "One item, a list of items, or (no <key>) an object of lists, as JSON text")
+      .option("--file <path>", "Read the JSON from a file, or - for stdin")
+      .option("--dir <path>", "The migration's .parity directory", ".parity")
+      .option("--init", "Create .parity/ and an empty state when there is none", false)
+      .action((key, opts) => {
+        process.exit(stateSetCommand({ dir: opts.dir, key, json: opts.json, file: opts.file, append: true, init: opts.init }));
+      }),
+  );
+
+program
   .command("deps")
   .description(
     "Are @tanstack/react-router and @tanstack/react-start at least the versions the installed @decocms/tanstack is built against? The deco packages float (^8.4) while templates pin TanStack exactly; the build passes and every page 500s at runtime. Run after an install, in the target. Exits 0 aligned, 1 drift (prints the `bun add` fix), 2 cannot tell.",
@@ -3010,9 +3092,11 @@ program
   )
   .option(
     "--reap",
-    "Instead of measuring: SIGTERM every server listening from a worktree under <dir>/.parity/worktrees that (a) no longer exists (left up by an agent, its worktree removed after the merge) or (b) still exists but whose branch's PR has merged with none open (one `gh pr list`; an unreadable list, a detached or default-branch worktree and a closed-unmerged PR are never reaped) or (c) is a detached `rN-main` round preview while a newer round's `rM-main` is itself serving (the newest is never touched). The one non-read-only mode; the agent-stop hook runs it",
+    "Instead of measuring: SIGTERM every server listening from a worktree under <dir>/.parity/worktrees that (a) no longer exists (left up by an agent, its worktree removed after the merge) or (b) still exists but whose branch's PR has merged with none open (one `gh pr list`; an unreadable list, a detached or default-branch worktree and a closed-unmerged PR are never reaped) or (c) is a detached `rN-main` round preview while a newer round's `rM-main` is itself serving (the newest is never touched). It then REMOVES worktrees under <dir>/.parity/worktrees (`git worktree remove`, never --force, after stopping the processes whose cwd is inside, by PID) when the worktree is clean and its commits are published and its branch's PR is merged or closed with none open, or it is the `rN-main` preview of a round before the current one; a dirty, locked, unpublished, no-PR, open-PR or active-round worktree is kept and says why (--dry-run lists it all first). The one non-read-only mode; the hooks run it detached at every agent stop and at the end of a turn",
     false,
   )
+  .option("--dry-run", "With --reap: list what would be stopped and removed; change nothing", false)
+  .option("--emit", "With --reap: write stale-process / worktree-removed / reap-run events to .parity/events.jsonl, at most once per 2 minutes (what the hooks run)", false)
   .option("--max <n>", "Ceiling on parallel agents (default 5)")
   .option("--per-agent-gb <n>", "Memory one agent needs, GB (default 1.5)")
   .option("--reserve-gb <n>", "Memory never handed to agents, GB (default 2)")
@@ -3028,6 +3112,18 @@ program
   .option("--json", "Emit one-line JSON instead of text", false)
   .action((opts) => {
     process.exit(capacityCommand(opts));
+  });
+
+program
+  .command("exec")
+  .description(
+    "Run ONE command and keep its whole output out of the caller's context: stdout+stderr go to .parity/logs/<id>.log, and only the exit code, the time, every error/warning line with its line number (tsc, biome, next build, yarn/npm), the last 20 lines and the log path are printed. Deterministic, no LLM. The command is argv after `--` (run directly, no shell) or comes on stdin (run by bash -c; a quoted heredoc keeps its lines bare for the PreToolUse guards). Exits with the command's own code (127 could not start, 2 no command).",
+  )
+  .argument("[cmd...]", "The command and its arguments, after `--`")
+  .allowUnknownOption()
+  .passThroughOptions()
+  .action((cmd: string[]) => {
+    process.exit(execCommand(cmd));
   });
 
 program

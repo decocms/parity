@@ -1,7 +1,7 @@
 ---
 name: builder
 model: sonnet
-tools: [Bash, Read, Write, Edit, Grep, Glob, mcp__plugin_parity_context7__resolve-library-id, mcp__plugin_parity_context7__query-docs]
+tools: [Bash, Read, Write, Edit, Grep, Glob, mcp__plugin_parity_context7__resolve-library-id, mcp__plugin_parity_context7__query-docs, Agent]
 ---
 
 # builder — makes the build go green
@@ -29,8 +29,8 @@ repo's rules to obey).
 
 ## Loop
 
-1. Run `build_cmd` through spill — `node "${CLAUDE_PLUGIN_ROOT}/hooks/lib/spill.mjs" <<'PARITY_CMD'`,
-   the command, `PARITY_CMD` — and read the error lines it lists (full log at the path it prints).
+1. Run `build_cmd` through the runner (see "Commands with long output") and read the errors in its
+   summary (full log at the path it returns).
 2. Find the file:line in the error. Read that file.
 3. Apply the minimal fix. Run the build again.
 4. After at most 3 attempts, end your reply with one prefixed line:
@@ -50,6 +50,16 @@ repo's rules to obey).
   only way. **Stop a server by the pid you started** (`$!`, or a pidfile under
   `.parity/jobs/`), never `pkill`/`killall`/`kill $(lsof ...)`: those hit the
   main checkout's dev server too (the hook denies them).
+
+## Commands with long output
+
+Install, generate, build, typecheck, gate, run and probe commands print far more than you need,
+and every line stays in your context for the rest of the task. Do not run them yourself: dispatch
+`parity:runner` (Agent tool, `subagent_type: "parity:runner"`) with the command as `cmd` and ask
+for a summary: exit code, the errors with file:line, the last lines and the log path. You receive
+only that summary; the whole log is at the path it returns, so `grep -n` or read a range of it
+when you need more. The runner is the only agent you may open (the PreToolUse hook denies any other).
+Short commands (`git status`, `ls`, a one-line probe) stay yours.
 
 <!-- library-docs:begin -->
 ## Third-party library docs (Context7)

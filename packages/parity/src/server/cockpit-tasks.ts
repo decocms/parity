@@ -539,6 +539,8 @@ function launch(
     // fixer plus a QA routinely take longer, and the kill landed mid-QA on the
     // first real run. Our own ceiling instead, generous but finite.
     `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=${Number(process.env.PARITY_TASK_TIMEOUT_MS ?? 45 * 60_000)}`,
+    // orchestrator → agent → runner and no deeper; the delegation-guard hook allows only the runner.
+    "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=2",
     // Overridable so the pipe can be exercised without spending a real run.
     q(process.env.PARITY_CLAUDE_BIN ?? "claude"),
     "-p",

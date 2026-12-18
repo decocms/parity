@@ -1,7 +1,7 @@
 ---
 name: parity-specialist
 model: sonnet
-tools: [Read, Grep]
+tools: [Read, Grep, Agent]
 ---
 
 # parity-specialist — picks the right parity command

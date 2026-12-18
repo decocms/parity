@@ -95,7 +95,7 @@ export function hubTools(ctx: ToolContext, via: "web" | "mcp"): ToolDef[] {
     {
       name: "MILESTONES",
       description:
-        "Each milestone resolved to plan pages (what could not be found is `missing`), its progress on the component ruler, readiness scoped to its pages and flows, and an ESTIMATE range from this migration's own measured agent times over this machine's slots. `estimate.status` is `none` (with a reason) when too few agent runs were timed: never a made-up number.",
+        "Each milestone resolved to plan pages (what could not be found is `missing`), its progress on the component ruler, readiness scoped to its pages and flows, and an ESTIMATE range from this migration's own measured agent times over this machine's slots. `estimate.status` is `none` (with a reason) when too few agent runs were timed: never a made-up number. A milestone with a `target` also has `attainment` (`pages[{path, score, runId, atTarget}]`, `complete`, `done`): a page not measured is `score: null` and never at target; `done` is the only verdict on the target.",
       inputSchema: NONE,
       handler: () => json(milestonesReport(dir, { output: ctx.output })),
     },

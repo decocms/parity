@@ -6,6 +6,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { launchSync, mergeQueue, prNumbers, readOverlay, syncDue } from "./lib/queue-ops.mjs";
+import { launchReap } from "./lib/reap.mjs";
 import { activeMigration, emit } from "./lib/state.mjs";
 
 function main() {
@@ -18,6 +19,9 @@ function main() {
   // failing waits longer each time (`syncDue`), so a dead gh is not started again every turn.
   const syncedAt = (() => { try { return Number(JSON.parse(readFileSync(join(dir, "pr-state.json"), "utf8")).syncedAt) || 0; } catch { return 0; } })();
   if (syncDue(dir, 60_000)) launchSync(dir);
+  // The last turn before a pause is a stop too: servers and worktrees of PRs merged since the last agent stop go now,
+  // not whenever the next agent happens to stop (a paused run held six servers for a day).
+  launchReap(dir);
 
   const log = (() => { try { return readFileSync(join(dir, "events.jsonl"), "utf8").split("\n").slice(-3000); } catch { return []; } })()
     .map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);

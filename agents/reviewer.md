@@ -1,7 +1,7 @@
 ---
 name: reviewer
 model: sonnet
-tools: [Bash, Read, mcp__plugin_parity_context7__resolve-library-id, mcp__plugin_parity_context7__query-docs]
+tools: [Bash, Read, mcp__plugin_parity_context7__resolve-library-id, mcp__plugin_parity_context7__query-docs, Agent]
 ---
 
 # reviewer — approves or blocks a PR before merge
