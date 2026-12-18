@@ -680,7 +680,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     // The settings page: hub-wide, and reachable from inside a migration's scope (its attention bar asks).
     const sp = /^(?:\/m\/[^/]+)?\/api\/hub-settings(\/test-notify)?$/.exec(path);
     if (sp) return settingsRoute(req, res, Boolean(sp[1]));
-    const ap = /^(?:\/m\/[^/]+)?\/api\/hub-accounts(?:\/(accounts|machines|login|import)(?:\/([\w.-]+))?)?$/.exec(path);
+    const ap = /^(?:\/m\/[^/]+)?\/api\/hub-accounts(?:\/(accounts|machines|login|import|probe)(?:\/([\w.-]+))?)?$/.exec(path);
     if (ap) return accountsRoute(req, res, ap[1], ap[2]);
     // The wizard asks before any migration exists, and the machine is one for all of them.
     if (path === "/api/capacity" && req.method === "GET" && !only()) return sendJson(res, 200, capacityView(process.cwd()));
@@ -760,6 +760,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       kind === "machines" ? (id === "local" ? ["POST"] : id ? ["DELETE", "PUT"] : ["POST"])
       : kind === "accounts" ? (id ? ["PUT", "DELETE"] : [])
       : kind === "login" ? (id ? ["POST", "DELETE"] : ["POST"])
+      : kind === "probe" ? (id ? ["POST"] : [])
       : kind === "import" ? (id ? [] : ["POST"])
       : ["POST", "PUT"];
     if (!allowed.includes(req.method ?? "")) return sendJson(res, 405, { error: "method not allowed" });
@@ -772,6 +773,10 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       } catch {
         return sendJson(res, 400, { error: "the body must be JSON" });
       }
+    }
+    if (kind === "probe") {
+      const r = await accounts.probe(id as string);
+      return sendJson(res, r.status, r.status === 200 ? { ...view(), ...r.body } : r.body);
     }
     if (kind === "login") {
       // Start: check the name first, so nobody signs in to Anthropic only to be told it is taken.
@@ -824,7 +829,8 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
    * to the world, or point its alerts somewhere else. Cf-Access alone never carries it.
    */
   async function settingsRoute(req: IncomingMessage, res: ServerResponse, testNotify: boolean) {
-    if (!testNotify && req.method === "GET") return sendJson(res, 200, settingsView());
+    // `admin` answers only when the header was sent: it is how the unlock dialog tells a wrong token from a right one.
+    if (!testNotify && req.method === "GET") return sendJson(res, 200, req.headers["x-parity-admin"] === undefined ? settingsView() : { ...settingsView(), admin: isAdmin(req) });
     if (req.method !== (testNotify ? "POST" : "PUT")) return sendJson(res, 405, { error: "method not allowed" });
     if (!adminToken) {
       return sendJson(res, 403, { error: "changing settings is off: give the hub an admin token (--admin-token, PARITY_HUB_ADMIN_TOKEN or adminToken in hub-settings.json)" });

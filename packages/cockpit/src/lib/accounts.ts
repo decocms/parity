@@ -53,8 +53,20 @@ export const PLAN_LABEL: Record<string, string> = {
   max20x: "Max 20x",
   team: "Team",
   api: "API",
-  other: "Outro",
+  other: "Não sei",
 };
+
+/** Plans as the pickers list them: "Não sei" first, because it is the honest default. */
+export const planOptions = (plans: string[]) => [...plans].sort((a, b) => Number(b === "other") - Number(a === "other")).map((p) => ({ value: p, label: PLAN_LABEL[p] ?? p }));
+
+/** "reseta às 14:30" today, "reseta qui 14:30" otherwise. */
+export function resetText(iso: string | null, now = Date.now()): string {
+  const t = Date.parse(iso ?? "");
+  if (!Number.isFinite(t)) return "";
+  const d = new Date(t);
+  const hm = d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  return d.toDateString() === new Date(now).toDateString() ? `reseta às ${hm}` : `reseta ${d.toLocaleDateString("pt-BR", { weekday: "short" })} ${hm}`;
+}
 
 export const ESTIMATE_NOTE =
   "Estimativa parcial: a Anthropic não expõe a cota de uma conta de setup-token. O uso mostrado é só o das chamadas de LLM do próprio parity (as que o CLI faz pelo Agent SDK e reporta ao hub); NÃO inclui a sessão do orquestrador nem os subagentes, que são a maior parte do consumo. Por isso o percentual, a margem e o tempo até o limite tendem a subestimar: o sinal confiável é o limite observado. A franquia nominal por plano é editável em .accounts.json, na pasta de contas do hub.";
