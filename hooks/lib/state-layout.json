@@ -132,6 +132,16 @@
       "pointerOnly": null,
       "noDuplicate": null
     },
+    "golden": {
+      "pointerOnly": [
+        "path",
+        "recordedAt",
+        "prodUrl",
+        "candUrl",
+        "score"
+      ],
+      "noDuplicate": "a goldenXxx / golden-<x> key or dir — a new recording REPLACES the old one, the old files are not kept"
+    },
     "siteIndex": {
       "pointerOnly": null,
       "noDuplicate": null
@@ -151,7 +161,7 @@
     },
     {
       "pattern": "^golden",
-      "home": "a `parity run --record` dir kept OUTSIDE .parity/ and passed as golden_dir in the dispatch — it is not recorded in state"
+      "home": "`.parity/golden/` (the ONE current recording) and the `golden` state key; record to a scratch dir and run `parity golden replace <dir>` — the previous recording is dropped, not versioned"
     },
     {
       "pattern": "^phaseLog$",

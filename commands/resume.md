@@ -11,10 +11,14 @@ turns and sessions get cut off mid-phase.
      `/parity:migrate`. Stop.
 2. If `parity state get rounds/handover.md` prints a handover (exit 2 = none), read it FIRST: it is what the previous
    session (or a context restart, see `hooks/context-restart.mjs`) wrote for exactly
-   this moment — open PRs and gates, cards, parked questions, goldens, ports, next
+   this moment — open PRs and gates, cards, parked questions, the current golden, ports, next
    actions. Where it disagrees with `.parity/migration.json` or the plan, the files
    win. Then load `skills/migration-orchestrator/SKILL.md` (one skill reference per
    turn; pass any further reference paths to the agents instead of loading them).
+2b. **A migration that predates `state.golden`**: if `parity state get golden --json` prints `null` and the
+   handover or an earlier `run --record` names a prod recording directory, adopt it once with
+   `parity golden replace <that dir>` (it is moved to `.parity/golden`; any other `golden-*` leftovers are
+   the owner's to move to `attic/`, the doctor lists them). No recording at all: record one (phase `parity`).
 3. **Recover interrupted work before dispatching anything new.** A limit kills
    the subagents with the main turn, and what they had not pushed sits in their
    worktrees. Dispatch `runner` with this `cmd` (signal: "every output line"):

@@ -10,13 +10,16 @@ import { type StreamStatus, httpBase, source } from "./api.ts";
 
 export type { StreamStatus };
 import type { ComponentMeasure } from "../../../parity/src/migrate/progress.ts";
+import type { LostCause } from "../../../parity/src/hub/data.ts";
 import type { SessionEntry, SessionsView } from "../../../parity/src/hub/sessions.ts";
+import type { Unpublished } from "../../../parity/src/hub/unpublished.ts";
 import type { ChatItem, SessionChat } from "../../../parity/src/hub/chat.ts";
 import type { UsageSummary } from "../../../parity/src/llm/usage.ts";
 import type { AgentsReport } from "../../../parity/src/timeline/agents.ts";
 import type { Coverage, CoverageRow } from "../../../parity/src/migrate/coverage.ts";
 import type { LoopView } from "./loop.ts";
 
+export type { LostCause, Unpublished };
 export type { AgentsReport, ChatItem, ComponentMeasure, Coverage, CoverageRow, SessionChat, SessionEntry, SessionsView, UsageSummary };
 
 /** Kept for the screens that build a URL themselves (shots, links): the http scope prefix. */
@@ -100,6 +103,10 @@ export interface HubOverview {
   agents: Agent[];
   /** Starts whose session ended: counted, never listed as running. */
   lostAgents: number;
+  /** Each lost agent with the halt that explains it, when the log has one (absent on an older hub). */
+  lost?: Array<{ agent: string; task: string; card?: string; component?: string; halt?: LostCause }>;
+  /** Worktrees holding commits no remote has or uncommitted changes (absent on an older hub). */
+  unpublished?: Unpublished[];
   /** `findings`: open queue cards by severity; null when no card was ever filed (not "zero"). */
   counts: { queue: number; findings?: Record<string, number> | null; deferred?: number; openQuestions: number; tasks: Record<string, number> };
   phases: PhaseStep[];
