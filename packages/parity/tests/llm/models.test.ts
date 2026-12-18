@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   applyModelOverrides,
   DEFAULT_FEATURE_TIER,
+  type Feature,
   PROVIDER_MODELS,
   resetModelOverrides,
   resolveModel,
@@ -55,5 +56,15 @@ describe("PARITY_LLM_MODEL per-feature override (#800)", () => {
     expect(resolveModel("step-recovery", "anthropic")).toBe(PROVIDER_MODELS.anthropic.sonnet);
     expect(spy).toHaveBeenCalledWith(expect.stringContaining('unknown feature "step-recovry"'));
     spy.mockRestore();
+  });
+});
+
+describe("the Agent SDK path asks for tier aliases, not pinned ids", () => {
+  // A pinned id through Claude Code (`claude-sonnet-5`) is what produced a ledger of ~0.8 s calls with
+  // no tokens and no answer (#821 moved this path to aliases); a pin coming back is that bug again.
+  it("every feature resolves to haiku | sonnet | opus on claude-agent-sdk", () => {
+    const features = Object.keys(DEFAULT_FEATURE_TIER) as Feature[];
+    expect(features.length).toBeGreaterThan(5); // floor: an empty list would pass vacuously
+    for (const f of features) expect(["haiku", "sonnet", "opus"]).toContain(resolveModel(f, "claude-agent-sdk"));
   });
 });

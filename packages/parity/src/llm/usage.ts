@@ -10,8 +10,10 @@
  * `null` — "not measured", never 0.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import { appendFileSync, existsSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Prices } from "../timeline/compute.ts";
+import { DEFAULT_PRICES, type ModelPrice, priceFor } from "./prices.ts";
 
 export interface UsageTokens {
   input: number | null;
@@ -23,7 +25,8 @@ export interface UsageTokens {
 
 export interface UsageLine extends UsageTokens {
   ts: string;
-  kind: "tool" | "message";
+  /** `tool`/`message` are the CLI's own LLM calls; `agent` is one dispatch of a Claude Code agent (agent-usage.ts). */
+  kind: "tool" | "message" | "agent";
   feature: string;
   provider: string;
   model: string;
@@ -34,6 +37,31 @@ export interface UsageLine extends UsageTokens {
    *  Agent SDK resolves to whatever generation Claude Code is on, and `model` is that concrete id,
    *  so `By model` keeps generations apart. Absent when they are the same. */
   requestedModel?: string;
+  /** `unreported`: the call went through but the provider gave no usable count (none, or all zero
+   *  on an answer that cost tokens). The counts are then null: zero is a number, this is "unknown". */
+  usage?: "unreported";
+  /** Agent lines, set at read time: the cost leaves out tokens whose rate is not confirmed (a floor). */
+  costPartial?: boolean;
+  /** Agent lines only: who, where in the run, and which dispatch (the dedup key). */
+  agent?: string;
+  phase?: string;
+  round?: number;
+  page?: string;
+  card?: string;
+  dispatchId?: string;
+  turns?: number;
+  /** Tokens per model when a dispatch used more than one, so cost can be applied at read time. */
+  models?: Record<
+    string,
+    {
+      input: number;
+      output: number;
+      cacheRead: number;
+      cacheWrite: number;
+      /** Of `cacheWrite`, the 1-hour part; absent when the transcript did not split the writes. */
+      cacheWrite1h?: number;
+    }
+  >;
 }
 
 const scope = new AsyncLocalStorage<UsageTokens & { served?: string; failure?: string }>();
@@ -97,8 +125,11 @@ export async function recordUsage<T>(
   let error: string | undefined;
   try {
     const out = await scope.run(tokens, fn);
-    outcome = out != null ? "ok" : tokens.failure ? "error" : "empty";
-    if (out == null && tokens.failure) error = tokens.failure;
+    // A blank reply is nothing said, not an answer: `ok` with an empty string was how a feature
+    // that got no content could still count as working.
+    const said = out != null && !(typeof out === "string" && !out.trim());
+    outcome = said ? "ok" : tokens.failure ? "error" : "empty";
+    if (!said && tokens.failure) error = tokens.failure;
     return out;
   } catch (e) {
     error = (e as Error).message?.slice(0, 200);
@@ -106,7 +137,17 @@ export async function recordUsage<T>(
   } finally {
     const file = usageLogPath();
     if (file) {
-      const { served, failure: _failure, ...counts } = tokens;
+      const { served, failure: _failure, ...reported } = tokens;
+      // The Agent SDK fills `usage` and `total_cost_usd` with zeros when nothing ran (not logged
+      // in, aborted before a model answered), and a provider may send zeros it never counted. A
+      // zero-only report is "not measured": printing it as 0 reads as a feature that cost nothing.
+      const allZero = ![
+        reported.input,
+        reported.output,
+        reported.cacheRead,
+        reported.cacheWrite,
+      ].some((n) => (n ?? 0) > 0);
+      const counts = allZero ? empty() : reported;
       const line: UsageLine = {
         ts: new Date().toISOString(),
         ...meta,
@@ -115,6 +156,7 @@ export async function recordUsage<T>(
         ms: Date.now() - start,
         outcome,
         ...(error ? { error } : {}),
+        ...(allZero && outcome !== "error" ? { usage: "unreported" as const } : {}),
       };
       try {
         appendFileSync(file, `${JSON.stringify(line)}\n`);
@@ -127,6 +169,9 @@ export async function recordUsage<T>(
 
 export interface UsageBucket {
   calls: number;
+  /** `costUsd` is a floor: a line in it is partly priced, or (`unpricedRuns`) an agent run in it has no price. */
+  costPartial?: boolean;
+  unpricedRuns?: number;
   /** input + output + cache tokens of the calls that reported any; null = none of them did. */
   tokens: number | null;
   costUsd: number | null;
@@ -147,18 +192,42 @@ export interface UsageSummary extends UsageBucket {
   cacheWrite: number | null;
   /** UTC days, oldest first; only days with a call. */
   days: Array<UsageBucket & { day: string }>;
-  /** Biggest spender first. */
+  /** Everything above (totals, `days`, `byFeature`) is the CLI's own LLM calls: an agent dispatch is
+   *  a different order of magnitude and a different model mix, and folding it in would distort the
+   *  per-model numbers a tier change is held against (#102). Agents are `agents`/`byAgent`/`byRound`. */
+  agents: UsageBucket;
+  /** Biggest spender first. The CLI's own LLM calls only; agents are in `byAgent`. */
   byFeature: Array<UsageBucket & { feature: string }>;
+  /** Agent dispatches (kind "agent") by agent type and by round, biggest first; rounds oldest first. */
+  byAgent: Array<UsageBucket & { agent: string }>;
+  byRound: Array<UsageBucket & { round: string }>;
+  /** LLM features whose newest calls were all empty or failed: answered nothing, spent nothing visible. */
+  silent: SilentFeature[];
+  /** Set by the hub's `/api/usage`: dispatches whose tokens are not in the ledger yet. */
+  uncollected?: number;
+  /** Models seen on agent lines that `prices` has no entry for: their cost is left null, never guessed. */
+  unpriced: string[];
 }
 
-const bucket = (): UsageBucket => ({ calls: 0, tokens: null, costUsd: null });
+const bucket = (): UsageBucket => ({
+  calls: 0,
+  tokens: null,
+  costUsd: null,
+  costPartial: false,
+  unpricedRuns: 0,
+});
 const lineTokens = (l: Partial<UsageTokens>) =>
   [l.input, l.output, l.cacheRead, l.cacheWrite].reduce<number | null>((a, b) => add(a, b), null);
 const fold = (b: UsageBucket, l: Partial<UsageLine>) => {
   b.calls++;
   b.tokens = add(b.tokens, lineTokens(l));
   b.costUsd = add(b.costUsd, l.costUsd);
+  if (l.costPartial) b.costPartial = true;
+  if (l.kind === "agent" && l.costUsd == null) b.unpricedRuns = (b.unpricedRuns ?? 0) + 1;
 };
+/** The figure to print: priced, and a floor when anything in it was not priced in full. */
+export const isFloor = (b: Pick<UsageBucket, "costUsd" | "costPartial" | "unpricedRuns">) =>
+  b.costUsd != null && (b.costPartial === true || (b.unpricedRuns ?? 0) > 0);
 const at = <K>(m: Map<K, UsageBucket>, k: K) => {
   const b = m.get(k) ?? bucket();
   m.set(k, b);
@@ -169,9 +238,11 @@ const at = <K>(m: Map<K, UsageBucket>, k: K) => {
  * The ledger aggregated for the hub. An empty ledger answers `calls: 0` with every total null: the
  * screen prints "not measured", never a zero that reads as "spent nothing".
  */
-export function summarizeUsage(lines: Array<Partial<UsageLine>>): UsageSummary {
+export function summarizeUsage(raw: Array<Partial<UsageLine>>, prices?: Prices): UsageSummary {
+  const { lines, unpriced } = priceLines(uniqueAgents(raw), prices);
   const sum: UsageSummary = {
     ...bucket(),
+    agents: bucket(),
     errors: 0,
     empty: 0,
     ok: 0,
@@ -182,11 +253,23 @@ export function summarizeUsage(lines: Array<Partial<UsageLine>>): UsageSummary {
     cacheWrite: null,
     days: [],
     byFeature: [],
+    byAgent: [],
+    byRound: [],
+    silent: llmFeatureHealth(lines),
+    unpriced,
   };
   const days = new Map<string, UsageBucket>();
   const feats = new Map<string, UsageBucket>();
+  const agents = new Map<string, UsageBucket>();
+  const rounds = new Map<string, UsageBucket>();
   for (const l of lines) {
     if (typeof l.ts !== "string") continue;
+    if (l.kind === "agent") {
+      fold(sum.agents, l);
+      fold(at(agents, l.agent || "unknown"), l);
+      fold(at(rounds, l.round === undefined ? "unknown" : String(l.round)), l);
+      continue;
+    }
     fold(sum, l);
     if (l.outcome === "error") {
       sum.errors++;
@@ -202,6 +285,11 @@ export function summarizeUsage(lines: Array<Partial<UsageLine>>): UsageSummary {
     fold(at(days, l.ts.slice(0, 10)), l);
     fold(at(feats, l.feature || "unknown"), l);
   }
+  const byTokens = <T extends UsageBucket>(a: T, b: T) => (b.tokens ?? -1) - (a.tokens ?? -1);
+  sum.byAgent = [...agents].map(([agent, b]) => ({ agent, ...b })).sort(byTokens);
+  sum.byRound = [...rounds]
+    .map(([round, b]) => ({ round, ...b }))
+    .sort((a, b) => Number(a.round) - Number(b.round) || a.round.localeCompare(b.round));
   sum.days = [...days].sort(([a], [b]) => a.localeCompare(b)).map(([day, b]) => ({ day, ...b }));
   sum.byFeature = [...feats]
     .map(([feature, b]) => ({ feature, ...b }))
@@ -223,6 +311,8 @@ export interface RoleRow {
   cacheRead: number | null;
   cacheWrite: number | null;
   costUsd: number | null;
+  /** Some dispatch in the row is unpriced or only partly priced: costUsd is a floor (shown as a lower bound). */
+  costPartial: boolean;
   /** cacheRead / (input + cacheRead + cacheWrite); null when no call reported input-side tokens. */
   cacheHitRatio: number | null;
   /** Calls that reported no tokens at all (counted, never folded in as 0). */
@@ -258,6 +348,11 @@ function roleRows(lines: Array<Partial<UsageLine>>, keyOf: (l: Partial<UsageLine
       cacheRead,
       cacheWrite,
       costUsd: sum("costUsd"),
+      costPartial:
+        ls.some((l) => l.costPartial) ||
+        ls.some(
+          (l) => l.kind === "agent" && l.costUsd == null && ls.some((o) => o.costUsd != null),
+        ),
       cacheHitRatio: seen ? (cacheRead ?? 0) / seen : null,
       unmeasured: ls.filter((l) => lineTokens(l) === null).length,
     };
@@ -269,11 +364,149 @@ function roleRows(lines: Array<Partial<UsageLine>>, keyOf: (l: Partial<UsageLine
  * against (#800; #102 is why a tier never moves on judgement alone). Most calls first.
  */
 export function usageByRole(lines: Array<Partial<UsageLine>>) {
-  const valid = lines.filter((l) => typeof l.ts === "string");
+  // The CLI's own calls: agent dispatches are in `parity usage --by agent|phase|round`.
+  const valid = lines.filter((l) => typeof l.ts === "string" && l.kind !== "agent");
   const byCalls = (a: RoleRow, b: RoleRow) => b.calls - a.calls || a.key.localeCompare(b.key);
   return {
     total: roleRows(valid, () => "all")[0] ?? null,
     byFeature: roleRows(valid, (l) => l.feature ?? "").sort(byCalls),
     byModel: roleRows(valid, (l) => l.model ?? "").sort(byCalls),
   };
+}
+
+export interface SilentFeature {
+  feature: string;
+  /** Length of the unbroken run of non-`ok` calls ending at the newest one. */
+  run: number;
+  empty: number;
+  errors: number;
+  /** When the run began. */
+  since: string;
+  lastError?: string;
+}
+
+/**
+ * The LLM features that have gone quiet: their newest `min` calls or more all came back `empty` or
+ * failed, with no `ok` in between. A migration once logged 69 empty calls over four features and
+ * nothing said so: component detection returning nothing thins the plan, and a plan that is thin
+ * does not look broken. One `ok` ends the run, so a feature that recovered is not reported.
+ */
+export function llmFeatureHealth(lines: Array<Partial<UsageLine>>, min = 3): SilentFeature[] {
+  const by = new Map<string, Array<Partial<UsageLine>>>();
+  for (const l of lines)
+    if (typeof l.ts === "string" && l.kind !== "agent") {
+      const k = l.feature || "unknown";
+      const g = by.get(k);
+      if (g) g.push(l);
+      else by.set(k, [l]);
+    }
+  const out: SilentFeature[] = [];
+  for (const [feature, ls] of by) {
+    ls.sort((a, b) => String(a.ts).localeCompare(String(b.ts)));
+    let i = ls.length;
+    while (i > 0 && ls[i - 1]?.outcome !== "ok") i--;
+    const run = ls.slice(i);
+    if (run.length < min) continue;
+    out.push({
+      feature,
+      run: run.length,
+      empty: run.filter((l) => l.outcome === "empty").length,
+      errors: run.filter((l) => l.outcome === "error").length,
+      since: String(run[0]?.ts),
+      lastError: [...run].reverse().find((l) => l.error)?.error,
+    });
+  }
+  return out.sort((a, b) => b.run - a.run || a.feature.localeCompare(b.feature));
+}
+
+/** One line per dispatch: two collectors racing may both append it; the later line wins. */
+export function uniqueAgents(lines: Array<Partial<UsageLine>>): Array<Partial<UsageLine>> {
+  const last = new Map<string, Partial<UsageLine>>();
+  for (const l of lines) if (l.kind === "agent" && l.dispatchId) last.set(l.dispatchId, l);
+  return lines.filter((l) => l.kind !== "agent" || !l.dispatchId || last.get(l.dispatchId) === l);
+}
+
+/**
+ * Cost is applied at read time, from a price table the reader supplies: tokens are facts, prices
+ * are not (they change, and a table baked into a ledger line would be wrong the day they do). A
+ * line that already carries `costUsd` keeps it; a model with no price leaves the line unpriced and
+ * is listed, never costed at a guess.
+ */
+export function priceLines(
+  lines: Array<Partial<UsageLine>>,
+  prices: Record<string, ModelPrice> = DEFAULT_PRICES,
+) {
+  const unpriced = new Set<string>();
+  const out = lines.map((l) => {
+    if (l.kind !== "agent" || l.costUsd != null || !l.models) return l;
+    let cost = 0;
+    let partial = false;
+    let any = false;
+    for (const [model, t] of Object.entries(l.models)) {
+      if (t.input + t.output + t.cacheRead + t.cacheWrite === 0) continue;
+      const p = priceFor<ModelPrice>(prices, model);
+      if (!p || p.input == null || p.output == null) {
+        unpriced.add(model);
+        partial = true;
+        continue;
+      }
+      any = true;
+      cost += t.input * p.input + t.output * p.output;
+      if (t.cacheRead) {
+        if (p.cacheRead == null) partial = true;
+        else cost += t.cacheRead * p.cacheRead;
+      }
+      if (t.cacheWrite) {
+        // The transcript's split prices each write at its own rate; without it the whole write is
+        // taken as 5-minute (the lower rate) and the number is a floor.
+        const hour = t.cacheWrite1h;
+        const five = hour === undefined ? t.cacheWrite : t.cacheWrite - hour;
+        if (hour === undefined) partial = true;
+        if (five && p.cacheCreation == null) partial = true;
+        else cost += five * (p.cacheCreation ?? 0);
+        if (hour) {
+          if (p.cacheCreation1h == null) partial = true;
+          else cost += hour * p.cacheCreation1h;
+        }
+      }
+      // Billed per request, priced here per dispatch: over the threshold in total means one request
+      // may have crossed it, so the figure can be low.
+      if (p.longPromptAbove && t.input + t.cacheRead + t.cacheWrite > p.longPromptAbove)
+        partial = true;
+    }
+    if (!any) return l;
+    return { ...l, costUsd: cost / 1e6, ...(partial ? { costPartial: true } : {}) };
+  });
+  return { lines: out, unpriced: [...unpriced].sort() };
+}
+
+/**
+ * `parity usage --by agent|phase|round`: the agent dispatches grouped. Lines of the CLI's own calls
+ * are not in it; a dispatch with no value for the key is grouped as `unknown`, not dropped.
+ */
+export function usageByAgentKey(
+  raw: Array<Partial<UsageLine>>,
+  by: "agent" | "phase" | "round",
+  prices?: Prices,
+) {
+  const { lines, unpriced } = priceLines(uniqueAgents(raw), prices);
+  const agents = lines.filter((l) => typeof l.ts === "string" && l.kind === "agent");
+  const keyOf = (l: Partial<UsageLine>) => (l[by] === undefined ? "" : String(l[by]));
+  const rows = roleRows(agents, keyOf);
+  const sorted =
+    by === "round"
+      ? rows.sort((a, b) => Number(a.key) - Number(b.key) || a.key.localeCompare(b.key))
+      : rows.sort((a, b) => b.calls - a.calls || a.key.localeCompare(b.key));
+  return { by, total: roleRows(agents, () => "all")[0] ?? null, rows: sorted, unpriced };
+}
+
+/** The price table at `file`, else at PARITY_PRICES; undefined when neither is set, null when unreadable. */
+export function readPrices(file?: string): Prices | undefined | null {
+  const f = file ?? process.env.PARITY_PRICES;
+  if (!f) return undefined;
+  try {
+    return JSON.parse(readFileSync(f, "utf8")) as Prices;
+  } catch {
+    return null;
+  }
 }
