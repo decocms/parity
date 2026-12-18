@@ -7,7 +7,7 @@ import { componentCard, warmCardPr, warmQueuePrs } from "../hub/card.ts";
 import { defaultOutput, eventsBackfill, hubOverview, readEvents, readJsonl, requestBudget, roundText } from "../hub/data.ts";
 import { sessionsView } from "../hub/sessions.ts";
 import { sessionChat } from "../hub/chat.ts";
-import { summarizeUsage } from "../llm/usage.ts";
+import { readPrices, summarizeUsage } from "../llm/usage.ts";
 import { timeReport } from "../commands/time.ts";
 import { capacityView, milestonesReport } from "../hub/milestones.ts";
 import { readiness } from "../hub/readiness.ts";
@@ -389,7 +389,7 @@ export function localMigration(opts: LocalSource, version: string): Migration {
       case "/api/coverage":
         return { status: 200, body: loadCoverage(opts.dir, output) };
       case "/api/usage":
-        return { status: 200, body: summarizeUsage(readJsonl(join(opts.dir, "llm-usage.jsonl"))) };
+        return { status: 200, body: summarizeUsage(readJsonl(join(opts.dir, "llm-usage.jsonl")), readPrices() ?? undefined) };
       case "/api/embeddable":
         // Always the proxy: the panes must come through the allow-listed route.
         return { status: 200, body: { embed: false } };

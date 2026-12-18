@@ -1228,7 +1228,17 @@ CLI-side LLM calls (`src/llm/client.ts`: triage, selector discovery, explain…)
 separately, one line per call in `.parity/llm-usage.jsonl` when `./.parity` exists (or at
 `PARITY_USAGE_LOG`): feature, provider, model, input/output/cache tokens, cost when the provider
 reports it, latency and outcome (`ok` / `empty` / `error`). Failed calls are included; tokens a
-provider did not report are `null`, never 0; no prompt or response content is stored.
+provider did not report are `null`, never 0 (a call whose provider sent only zeros, which the Agent
+SDK does when nothing ran, is stored as null with `usage: "unreported"`), and a blank reply is
+`empty`, not `ok`; no prompt or response content is stored.
+
+Agent dispatches go into the same file as `kind: "agent"` lines (agent, phase, round, page, card,
+model, input/output/cache tokens, `dispatchId`), read from the agents' transcripts by
+`parity usage --collect-only` (the agent-stop hook runs it; `parity usage` runs it first). One
+line per dispatch, written once; a dispatch whose transcript is missing, unreadable or still being
+written is skipped and retried, never written as zero. Cost is not stored: the transcript carries
+tokens, so cost is applied when read, from a price table you supply (`--prices` or `PARITY_PRICES`,
+same shape as `parity timeline --prices`); a model with no price is listed, not guessed.
 
 ```bash
 parity timeline --dir <target>/.parity                 # text report
@@ -1314,6 +1324,7 @@ over time. See `NEXT.md`.
 parity usage --dir <target>/.parity         # two tables: by feature, by model
 parity usage --since 6h                     # or an ISO time
 parity usage --json                         # {total, byFeature[], byModel[]}
+parity usage --by agent|phase|round         # the agent dispatches, grouped (add --prices prices.json for cost)
 ```
 
 Per row: calls, empty and error rate, p50/p90 latency (nearest rank, failed calls included: a

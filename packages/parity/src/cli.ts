@@ -1288,7 +1288,7 @@ program
 program
   .command("usage")
   .description(
-    "The CLI's own LLM calls, from <dir>/llm-usage.jsonl, by feature (call site) and by model: calls, empty and error rate, p50/p90 latency, input/output/cache tokens, cache hit ratio, cost. Tokens a provider did not report print `-` (not measured, never 0). The numbers to hold a model-tier change against (see src/llm/models.ts). Exits 0, or 2 with `nothing recorded` on a missing or empty ledger.",
+    "The CLI's own LLM calls, from <dir>/llm-usage.jsonl, by feature (call site) and by model: calls, empty and error rate, p50/p90 latency, input/output/cache tokens, cache hit ratio, cost. Tokens a provider did not report print `-` (not measured, never 0). `--by agent|phase|round` groups the agent dispatches instead (their tokens are read from the transcripts into the same file first). The numbers to hold a model-tier change against (see src/llm/models.ts). Exits 0, or 2 with `nothing recorded` on a missing or empty ledger.",
   )
   .option("--dir <dir>", "Directory holding llm-usage.jsonl (the target's .parity/)", ".parity")
   .option(
@@ -1296,8 +1296,12 @@ program
     "Only calls at or after this time (ISO timestamp, or 90m / 6h / 2d back from now)",
   )
   .option("--json", "Emit the report as JSON", false)
+  .option("--by <key>", "Group the agent dispatches instead: agent | phase | round")
+  .option("--prices <file>", "Price table (USD per million tokens, per model id) to cost agent dispatches; or PARITY_PRICES")
+  .option("--collect-only", "Read the agents' transcripts into the ledger and print nothing (the agent-stop hook)", false)
+  .option("--no-collect", "Do not read transcripts first")
   .action((opts) => {
-    process.exit(usageCommand(opts));
+    process.exit(usageCommand({ ...opts, noCollect: opts.collect === false }));
   });
 
 program

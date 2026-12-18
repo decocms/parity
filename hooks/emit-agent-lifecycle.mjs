@@ -212,6 +212,17 @@ function reapOrphans(parityDir) {
   }
 }
 
+// Tokens per dispatch go into the ledger from the transcripts (`parity usage --collect-only`,
+// src/llm/agent-usage.ts). Idempotent: a transcript not flushed yet is picked up by the next stop
+// or the next `parity usage`. No parity on PATH just means no line.
+function collectUsage(parityDir) {
+  try {
+    spawnSync("parity", ["usage", "--collect-only", "--dir", parityDir], { encoding: "utf8", timeout: 8000 });
+  } catch {
+    /* optional */
+  }
+}
+
 try {
   const ti = input.tool_input ?? {};
   const agent = str(ti.subagent_type) ?? str(input.agent_type) ?? "general-purpose";
@@ -250,6 +261,7 @@ try {
         lastRequestTokens: num(tr.totalTokens),
       });
       reapOrphans(parityDir);
+      collectUsage(parityDir);
     }
   } else if (event === "PermissionDenied") {
     // Auto mode's classifier (or a deny rule) refused the dispatch after PreToolUse logged its start.
@@ -275,6 +287,7 @@ try {
       for (const l of staleProcesses(input.cwd))
         emit(parityDir, "stale-process", { agent: input.agent_type, agentId: str(input.agent_id), pid: l.pid, port: l.port, cwd: l.cwd, command: str(l.command) });
     reapOrphans(parityDir);
+    collectUsage(parityDir);
   }
 } catch {
   /* a timing log must never break the migration it measures */

@@ -52,6 +52,8 @@ async function loadSdk(): Promise<SdkModule | null> {
     console.error(
       `[llm-claude-sdk] failed to load @anthropic-ai/claude-agent-sdk: ${(err as Error).message}`,
     );
+    // A call that never reached a model is an error with a reason, not "the model had nothing to say".
+    noteFailure("the Claude Agent SDK could not be loaded");
     return null;
   }
 }
@@ -189,6 +191,7 @@ async function awaitResult(
       return msg;
     }
   }
+  noteFailure("the SDK stream ended without a result message");
   return null;
 }
 

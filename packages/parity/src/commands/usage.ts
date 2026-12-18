@@ -1,7 +1,8 @@
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { readJsonl } from "../hub/data.ts";
-import { type RoleRow, type UsageLine, usageByRole } from "../llm/usage.ts";
+import { collectAgentUsage } from "../llm/agent-usage.ts";
+import { type RoleRow, type UsageLine, readPrices, usageByAgentKey, usageByRole } from "../llm/usage.ts";
 import { parseSince } from "../timeline/compute.ts";
 
 /**
@@ -13,6 +14,13 @@ export interface UsageOptions {
   dir: string;
   json?: boolean;
   since?: string;
+  /** Group the agent dispatches instead of the CLI's own calls. */
+  by?: string;
+  /** JSON `{ "<model id>": { input, output, cacheRead, cacheCreation } }`, USD per million tokens; or PARITY_PRICES. */
+  prices?: string;
+  /** Collect agent usage from the transcripts and print nothing (the agent-stop hook). */
+  collectOnly?: boolean;
+  noCollect?: boolean;
 }
 
 const n = (x: number | null) =>
@@ -49,12 +57,36 @@ export function renderUsage(r: ReturnType<typeof usageByRole>, file: string): st
   ].join("\n");
 }
 
+export function renderByAgent(r: ReturnType<typeof usageByAgentKey>, file: string): string {
+  const t = r.total as RoleRow;
+  return [
+    `parity usage --by ${r.by} — ${t.calls} agent dispatch(es) in ${file}`,
+    "  '-' = not measured (no transcript, or no price for the model); cost needs --prices or PARITY_PRICES",
+    ...table(`By ${r.by}`, r.rows),
+    ...(r.unpriced.length ? ["", `  no price for: ${r.unpriced.join(", ")} (their cost is left out, not guessed)`] : []),
+  ].join("\n");
+}
+
 export function usageCommand(opts: UsageOptions, now = Date.now()): number {
   const file = join(resolve(opts.dir), "llm-usage.jsonl");
   const err = (m: string) => {
     console.error(`parity usage: ${m}`);
     return 2;
   };
+  const dir = resolve(opts.dir);
+  if (!opts.noCollect && existsSync(join(dir, "events.jsonl"))) {
+    try {
+      collectAgentUsage(dir);
+    } catch {
+      /* a transcript that cannot be read must not stop the report of what was recorded */
+    }
+  }
+  if (opts.collectOnly) return 0;
+  const by = opts.by;
+  if (by !== undefined && by !== "agent" && by !== "phase" && by !== "round")
+    return err(`--by "${by}" is not agent, phase or round`);
+  const prices = readPrices(opts.prices);
+  if (prices === null) return err(`prices ${opts.prices ?? process.env.PARITY_PRICES} is not readable JSON`);
   if (!existsSync(file)) return err(`nothing recorded: ${file} does not exist`);
   const since = opts.since === undefined ? undefined : parseSince(opts.since, now);
   if (since === null)
@@ -62,6 +94,12 @@ export function usageCommand(opts: UsageOptions, now = Date.now()): number {
   const all = readJsonl<Partial<UsageLine>>(file);
   const picked =
     since === undefined ? all : all.filter((l) => Date.parse(String(l.ts)) >= since);
+  if (by) {
+    const r = usageByAgentKey(picked, by, prices);
+    if (!r.total) return err(`no agent dispatch recorded${all.length ? " in that range" : ""} in ${file}`);
+    console.log(opts.json ? JSON.stringify(r) : renderByAgent(r, file));
+    return 0;
+  }
   const report = usageByRole(picked);
   if (!report.total)
     return err(`nothing recorded${all.length ? " in that range" : ""} in ${file}`);

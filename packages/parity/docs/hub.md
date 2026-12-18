@@ -114,8 +114,10 @@ agora* and the run's state (the orchestrator itself may still be `rodando` below
     route.
 - **Uso de LLM** (`GET /api/usage`, `LLM_USAGE`, `summarizeUsage` in `src/llm/usage.ts`): the CLI's
   `llm-usage.jsonl` totals (tokens, cost, calls, errors, calls that reported no tokens), a bar per
-  UTC day (last 30) and a per-feature table. Only parity's own LLM calls are in that ledger; Claude
-  Code agent tokens are not. An empty ledger answers `calls: 0` with null totals and every tile
+  UTC day (last 30) and a per-feature table, plus per-agent and per-round tables of the agent
+  dispatches (cost only when `PARITY_PRICES` names a price table; models without a price are
+  listed). A feature whose newest calls (3 or more) were all empty or failed gets a red banner, and
+  the `llm-features` item in `parity readiness` fails. An empty ledger answers `calls: 0` with null totals and every tile
   reads "sem dados" — never a 0. The desktop Overview adds two KPI tiles — *Achados abertos* (open
   queue cards by severity, `RUN_OVERVIEW.counts.findings`; null, shown as "sem dados", when the
   queue never held a card) and *LLM (CLI)* (opens Uso de LLM) — and the daily token bars under the
