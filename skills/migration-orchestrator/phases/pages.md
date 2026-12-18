@@ -158,7 +158,12 @@ next round summary under their own heading.
 - **A milestone with a `target`** (a score every page of it must reach together) is
   delivered only when `parity milestones --dir <target.dir>/.parity --json` says
   `done: true` for it. Read that field; never judge the score yourself, from the round's
-  headline score or from one page's number: `done` is false for any page not measured yet
+  headline score or from one page's number: `done` also needs ONE run that compared every page of the milestone (`attainment.together`: its `runId`, and
+  how many pages are at target in that run), because a per-page reading can be rounds old and a shared
+  component (header, footer, card) may have regressed it since. When the per-page numbers all close but
+  `together` does not (`runId: null`, or `atTarget < total`), the next step is a `parity run` over
+  ALL the milestone's pages (`--pages`), not a fix; its result is what `done` reads.
+  `done` is false for any page not measured yet
   (`score: null`), for an entry in `missing`, and for an empty milestone, and none of those is
   a pass. `attainment.complete` has `atTarget`/`measured`/`total`/`pct` for the round summary
   ("11/15 pages >= 97, 15 measured"), and `attainment.pages[]` the score and run of each page.

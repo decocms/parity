@@ -61,9 +61,21 @@ export interface PageAttainment {
   atTarget: boolean;
 }
 
+/**
+ * The newest run that compared EVERY page of the milestone, and how many of them are at target in
+ * that run (`runId: null`: no run did, nothing at target). Per-page readings may come from different
+ * rounds; only this one judges the pages side by side.
+ */
+export interface Together {
+  runId: string | null;
+  atTarget: number;
+  total: number;
+}
+
 export interface Attainment {
   target: number;
   pages: PageAttainment[];
+  together: Together;
   complete: {
     atTarget: number;
     total: number;
@@ -71,7 +83,7 @@ export interface Attainment {
     measured: number;
     pct: number;
   };
-  /** True only when EVERY page is measured and at or above the target, and nothing the milestone names is missing. */
+  /** True only when EVERY page is at or above the target in ONE run that compared them all (`together`), and nothing the milestone names is missing. */
   done: boolean;
 }
 
@@ -83,7 +95,7 @@ export const validTarget = (t: unknown): t is number => typeof t === "number" &&
  * absence), and an entry the plan could not resolve keeps the milestone open: it is a page nobody
  * can have measured. An empty milestone is never `done` either.
  */
-export function attainment(m: ResolvedMilestone & { target: number }, readings: Map<string, PageReading>): Attainment {
+export function attainment(m: ResolvedMilestone & { target: number }, readings: Map<string, PageReading>, together: Together): Attainment {
   const pages = m.resolved.map((path): PageAttainment => {
     const r = readings.get(path);
     const score = r?.score ?? null;
@@ -94,7 +106,8 @@ export function attainment(m: ResolvedMilestone & { target: number }, readings: 
   return {
     target: m.target,
     pages,
+    together,
     complete: { atTarget, total, measured: pages.filter((p) => p.score !== null).length, pct: total ? Math.round((atTarget / total) * 100) : 0 },
-    done: total > 0 && atTarget === total && m.missing.length === 0,
+    done: total > 0 && atTarget === total && together.runId !== null && together.atTarget === total && m.missing.length === 0,
   };
 }

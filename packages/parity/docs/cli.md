@@ -3032,8 +3032,10 @@ run against the plan's prod that compared it on both sides on every viewport it 
 scored with the run's own formula over that page's findings (a live critical holds it at 79).
 A `--pages` re-measure counts. **A page no run compared is `score: null` and not at target**,
 never a pass for having no findings; a newest measurement that did not finish (no verdict,
-inconclusive) is `null` too, an older run's number does not stand in. `done` is true only when
-every page is at target, nothing in `missing` and the milestone is not empty. A `target` that
+inconclusive) is `null` too, an older run's number does not stand in. `attainment.together` is `{runId, atTarget, total}` for the newest run that compared EVERY page
+(`runId: null` when none did): per-page readings can come from different rounds, and a shared
+component may have regressed a page nobody re-measured. `done` is true only when
+every page is at target, `together` is a run with every page at target, nothing in `missing` and the milestone is not empty. A `target` that
 is not a number from 0 to 100 is reported as `targetInvalid: true` (never done). The
 orchestrator and the go-live gate read `done` instead of judging the score themselves.
 

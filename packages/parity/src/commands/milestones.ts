@@ -5,7 +5,7 @@ import { parseIntake } from "../intake/schema.ts";
 import { defaultOutput } from "../hub/data.ts";
 import { type Attainment, type Milestone, DEFAULT_MILESTONE, type ResolvedMilestone, attainment, resolveMilestone, validTarget } from "../migrate/milestones.ts";
 import { loadPlan } from "../migrate/plan.ts";
-import { pageScoresOfRecord } from "../migrate/page-score.ts";
+import { pageScoresOfRecord, togetherOfRecord } from "../migrate/page-score.ts";
 
 const readJson = (f: string): unknown => {
   try {
@@ -44,7 +44,11 @@ export function loadMilestones(dir: string, output = defaultOutput(dir)): { sour
     if (m.target === undefined) return r;
     if (!validTarget(m.target)) return { ...r, targetInvalid: true };
     // Page scores are read from the runs, not stored: a stored one goes stale the moment a run lands.
-    return { ...r, attainment: attainment({ ...r, target: m.target }, pageScoresOfRecord(dir, output, r.resolved)) };
+    return { ...r, attainment: attainment(
+        { ...r, target: m.target },
+        pageScoresOfRecord(dir, output, r.resolved),
+        togetherOfRecord(dir, output, r.resolved, m.target),
+      ) };
   });
   return { source, plan: Boolean(plan), milestones };
 }
@@ -58,7 +62,7 @@ export function milestonesCommand(opts: { dir: string; json?: boolean }): number
     for (const m of r.milestones) {
       console.log(`${m.id}  ${m.name}: ${m.resolved.join(", ") || "-"}${m.missing.length ? chalk.yellow(`  missing: ${m.missing.join(", ")}`) : ""}  flows: ${m.flows.join(", ") || "-"}`);
       const a = m.attainment;
-      if (a) console.log(`  target ${a.target}: ${a.complete.atTarget}/${a.complete.total} pages at target (${a.complete.pct}%), ${a.complete.measured}/${a.complete.total} measured — ${a.done ? chalk.green("done") : chalk.yellow("not done")}`);
+      if (a) console.log(`  target ${a.target}: ${a.complete.atTarget}/${a.complete.total} pages at target (${a.complete.pct}%), ${a.complete.measured}/${a.complete.total} measured, ${a.together.runId ? `run ${a.together.runId} compared them all: ${a.together.atTarget}/${a.together.total} at target` : "no run compared them all"} — ${a.done ? chalk.green("done") : chalk.yellow("not done")}`);
       if (m.targetInvalid) console.log(chalk.red(`  target ${JSON.stringify(m.target)} is not a number from 0 to 100: not done`));
     }
   }

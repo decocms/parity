@@ -317,6 +317,8 @@ export interface PageAttainment {
 export interface Attainment {
   target: number;
   pages: PageAttainment[];
+  /** The newest run that compared EVERY page, and how many are at target in it; `runId: null` = no run did. */
+  together: { runId: string | null; atTarget: number; total: number };
   complete: { atTarget: number; total: number; measured: number; pct: number };
   done: boolean;
 }

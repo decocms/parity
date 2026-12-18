@@ -179,6 +179,10 @@ function TargetBlock({ a }: { a: NonNullable<MilestoneView["attainment"]> }) {
         <StatusChip tone={a.done ? "ok" : "warn"}>{a.done ? mm.targetDone : mm.targetOpen}</StatusChip>
         <span className="text-xs text-muted-foreground">{c.measured === 0 ? mm.targetNone(c.total) : c.measured < c.total ? mm.targetSome(c.measured, c.total) : ""}</span>
       </div>
+      {/* The per-page bar can be full while no single run saw the pages side by side: that is what the gate waits for. */}
+      <p className="mt-1 text-xs text-tone-warn" data-testid="together">
+        {a.together.runId === null ? mm.needTogether(c.total) : a.together.atTarget < a.together.total ? mm.together(a.together.runId, a.together.atTarget, a.together.total) : ""}
+      </p>
       <SplitBar total={c.total} segments={[{ label: "na meta", n: c.atTarget, cls: "bg-success" }, { label: "abaixo", n: below, cls: "bg-destructive" }, { label: "não medidas", n: unmeasured, cls: "bg-border" }]} />
       <details className="mt-2" open={!a.done}>
         <summary className="cursor-pointer text-xs text-muted-foreground">{rows.length} páginas{below > 0 ? ` · ${mm.pagesBelow(below)}` : ""}</summary>

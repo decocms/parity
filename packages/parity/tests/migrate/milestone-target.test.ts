@@ -105,8 +105,54 @@ describe("milestone target: how far the pages are from it", () => {
       atTarget: true,
     });
     expect(a.pages.find((p) => p.path === "/blog/p2")?.runId).toBe("10");
+    // Every page reads 97+ on its own record, but no ONE run saw them all clean: not done yet.
     expect(a.complete).toMatchObject({ atTarget: 15, total: 15, pct: 100 });
+    expect(a.together).toEqual({ runId: "10", atTarget: 14, total: 15 });
+    expect(a.done).toBe(false);
+    run("12", PATHS);
+    a = read();
+    expect(a.together).toEqual({ runId: "12", atTarget: 15, total: 15 });
     expect(a.done).toBe(true);
+  });
+
+  it("together: a page at 97 in an old run, re-measured at 97 alone, is 90 in a newer complete run: not done", () => {
+    const A = "/blog/p1";
+    const B = "/blog/p2";
+    state({ pages: [A, B] });
+    run("10", [A, B]); // A at 100 here
+    run("11", [B]); // a later run with only B
+    run(
+      "12",
+      [A, B],
+      [
+        { page: `${A}::desktop`, severity: "medium" },
+        { page: `${A}::desktop`, severity: "high" },
+      ],
+    ); // a shared component regressed A
+    const a = read();
+    expect(a.pages).toHaveLength(2); // floor
+    expect(a.pages.find((p) => p.path === A)!.score).toBeLessThan(97);
+    expect(a.together).toEqual({ runId: "12", atTarget: 1, total: 2 });
+    expect(a.together.atTarget).toBe(a.together.total - 1);
+    expect(a.done).toBe(false);
+  });
+
+  it("together: with no run that compared every page, done is false even when every per-page reading is at target", () => {
+    run("10", PATHS.slice(0, 8));
+    run("11", PATHS.slice(8));
+    const a = read();
+    expect(a.pages).toHaveLength(15);
+    expect(a.complete).toMatchObject({ atTarget: 15, total: 15, measured: 15 });
+    expect(a.together).toEqual({ runId: null, atTarget: 0, total: 15 });
+    expect(a.done).toBe(false);
+  });
+
+  it("together: the newest complete run is the record even when it did not finish; an older complete run does not stand in", () => {
+    run("10", PATHS);
+    run("11", PATHS, [], { verdict: { status: "inconclusive", score: 0 } });
+    const a = read();
+    expect(a.together).toEqual({ runId: "11", atTarget: 0, total: 15 });
+    expect(a.done).toBe(false);
   });
 
   it("false positive: a page no run captured has no findings and is NOT a 100", () => {

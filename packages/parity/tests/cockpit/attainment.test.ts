@@ -4,6 +4,7 @@ import { attainmentView } from "../../../cockpit/src/lib/time.ts";
 
 const att = (scores: Array<number | null>, target = 97): Attainment => ({
   target,
+  together: { runId: null, atTarget: 0, total: scores.length },
   pages: scores.map((score, i) => ({
     path: `/blog/p${i + 1}`,
     score,

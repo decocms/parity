@@ -164,6 +164,8 @@ export const S = {
     targetNone: (total: number) => `0/${total} medidas: nenhuma página foi medida ainda`,
     targetSome: (measured: number, total: number) => `${measured}/${total} medidas`,
     targetInvalid: (t: unknown) => `meta ${JSON.stringify(t)} inválida (use um número de 0 a 100): o marco não conta como cumprido`,
+    needTogether: (total: number) => `falta um run com as ${total} juntas`,
+    together: (runId: string, ok: number, total: number) => `no run ${runId}, que comparou as ${total} juntas: ${ok}/${total} na meta`,
     notMeasured: "não medida",
     pagesBelow: (n: number) => `${n} abaixo da meta`,
     doneUnmeasured: (n: number) => `${n === 1 ? "1 componente marcado done" : `${n} componentes marcados done`} sem veredito medido: contam como "sem medir" até rodar parity plan audit (ou plan verify).`,

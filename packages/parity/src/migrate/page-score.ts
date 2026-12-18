@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { FAIL_SCORE_CAP, capTriggers, computeScore } from "../engine/verdict.ts";
 import { discoverRuns } from "../storage/fs.ts";
 import { compared, hostOf, normPath } from "./coverage.ts";
-import type { PageReading } from "./milestones.ts";
+import type { PageReading, Together } from "./milestones.ts";
 import { loadPlan } from "./plan.ts";
 import { loadSiteIndex } from "./site-index.ts";
 
@@ -31,10 +31,46 @@ export function pageScoresOfRecord(
   paths: string[],
 ): Map<string, PageReading> {
   const out = new Map<string, PageReading>();
+  for (const { id, r, seen } of eligibleRuns(dir, output)) {
+    if (out.size === paths.length) break;
+    for (const path of paths) {
+      if (out.has(path) || seen.get(normPath(path))?.state !== "covered") continue;
+      out.set(path, { score: scoreIn(r, path), runId: id });
+    }
+  }
+  return out;
+}
+
+/**
+ * "All together" (the owner's rule: the pages reach the target TOGETHER): the newest eligible run
+ * that compared EVERY path, and how many of them are at `target` in THAT run. Per-page records can
+ * come from different rounds, and a fix to a shared component (header, footer, card) can regress a
+ * page nobody re-measured: a page that read 97 three rounds ago still reads 97 there. Only one run
+ * that saw them all judges them side by side. No such run: `runId: null`, nothing at target. The
+ * newest such run IS the record even when it is inconclusive (its pages read `null`): an older
+ * complete run does not stand in for it.
+ */
+export function togetherOfRecord(
+  dir: string,
+  output: string,
+  paths: string[],
+  target: number,
+): Together {
+  const total = paths.length;
+  if (total === 0) return { runId: null, atTarget: 0, total };
+  for (const { id, r, seen } of eligibleRuns(dir, output)) {
+    if (!paths.every((p) => seen.get(normPath(p))?.state === "covered")) continue;
+    const atTarget = paths.filter((p) => (scoreIn(r, p) ?? -1) >= target).length;
+    return { runId: id, atTarget, total };
+  }
+  return { runId: null, atTarget: 0, total };
+}
+
+/** Newest first: the paired runs against this store's prod that could have measured a page. */
+function* eligibleRuns(dir: string, output: string) {
   const plan = loadPlan(dir);
   const prodHost = hostOf(plan?.url) ?? hostOf(loadSiteIndex(dir)?.prod);
   for (const { id, reportPath } of discoverRuns(dir, output)) {
-    if (out.size === paths.length) break;
     let r: RawRun;
     try {
       r = JSON.parse(readFileSync(reportPath, "utf8"));
@@ -43,27 +79,18 @@ export function pageScoresOfRecord(
     }
     if (r.partial || !(r.verdict || r.candUrl) || (prodHost && hostOf(r.prodUrl) !== prodHost))
       continue;
-    const seen = compared([{ id, ...r }]);
-    for (const path of paths) {
-      if (out.has(path) || seen.get(normPath(path))?.state !== "covered") continue;
-      const v = r.verdict;
-      if (!v || v.status === "inconclusive" || typeof v.score !== "number") {
-        out.set(path, { score: null, runId: id });
-        continue;
-      }
-      const mine = (Array.isArray(r.issues) ? r.issues : []).filter(
-        (i: RawRun) =>
-          typeof i?.page === "string" &&
-          normPath(i.page.replace(/::[^:]*$/, "")) === normPath(path),
-      );
-      const { score } = computeScore(mine, {
-        pagesAnalyzed: Math.max(1, r.viewports?.length ?? 1),
-      });
-      out.set(path, {
-        score: capTriggers([], mine).length ? Math.min(score, FAIL_SCORE_CAP) : score,
-        runId: id,
-      });
-    }
+    yield { id, r, seen: compared([{ id, ...r }]) };
   }
-  return out;
+}
+
+/** One page's score in one run that compared it; `null` when that run has no usable verdict. */
+function scoreIn(r: RawRun, path: string): number | null {
+  const v = r.verdict;
+  if (!v || v.status === "inconclusive" || typeof v.score !== "number") return null;
+  const mine = (Array.isArray(r.issues) ? r.issues : []).filter(
+    (i: RawRun) =>
+      typeof i?.page === "string" && normPath(i.page.replace(/::[^:]*$/, "")) === normPath(path),
+  );
+  const { score } = computeScore(mine, { pagesAnalyzed: Math.max(1, r.viewports?.length ?? 1) });
+  return capTriggers([], mine).length ? Math.min(score, FAIL_SCORE_CAP) : score;
 }
