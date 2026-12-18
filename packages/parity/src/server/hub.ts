@@ -750,7 +750,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   async function accountsRoute(req: IncomingMessage, res: ServerResponse, kind: string | undefined, id: string | undefined) {
     const view = () => ({ ...accounts.view().body, canWrite: Boolean(adminToken && accounts.dir) });
     if (req.method === "GET" && !kind) return sendJson(res, 200, view());
-    const allowed = kind === "machines" ? (id === "local" ? ["POST"] : id ? ["DELETE"] : ["POST"]) : kind === "accounts" ? (id ? ["PUT", "DELETE"] : []) : ["POST", "PUT"];
+    const allowed = kind === "machines" ? (id === "local" ? ["POST"] : id ? ["DELETE", "PUT"] : ["POST"]) : kind === "accounts" ? (id ? ["PUT", "DELETE"] : []) : ["POST", "PUT"];
     if (!allowed.includes(req.method ?? "")) return sendJson(res, 405, { error: "method not allowed" });
     if (!adminToken) return sendJson(res, 403, { error: "changing the accounts is off: give the hub an admin token (--admin-token, PARITY_HUB_ADMIN_TOKEN or adminToken in hub-settings.json)" });
     if (!isAdmin(req)) return sendJson(res, 403, { error: "the admin token is required to change the accounts (x-parity-admin)" });
@@ -764,7 +764,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     }
     const r =
       kind === "machines"
-        ? id === "local" ? accounts.useLocal() : id ? accounts.revokeMachine(id) : accounts.createMachine(body)
+        ? id === "local" ? accounts.useLocal() : id ? (req.method === "PUT" ? accounts.patchMachine(id, body) : accounts.revokeMachine(id)) : accounts.createMachine(body)
         : kind === "accounts"
           ? req.method === "DELETE" ? accounts.removeAccount(id as string) : accounts.patchAccount(id as string, body)
           : req.method === "POST" ? accounts.addAccount(body) : accounts.patchPool(body);

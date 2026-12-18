@@ -807,6 +807,8 @@ export interface MachineView {
   createdAt: string;
   lastSeen?: string;
   revokedAt?: string;
+  labels?: string[];
+  roles?: string[];
 }
 export interface AccountsView {
   configured: boolean;

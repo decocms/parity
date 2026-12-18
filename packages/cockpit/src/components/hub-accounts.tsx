@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
 import { type AccountView, type AccountsView, accountsCall, loadAccounts } from "../lib/hub.ts";
-import { DAY_NAMES, ESTIMATE_NOTE, PLAN_LABEL, ROUTING_NOTE, buildWindow, etaText, listText, parseList, stateText, usageText, windowText } from "../lib/accounts.ts";
+import { DAY_NAMES, ESTIMATE_NOTE, MARGIN_NOTE, PLAN_LABEL, ROUTING_NOTE, buildWindow, etaText, listText, parseList, scopeText, stateText, usageText, windowText } from "../lib/accounts.ts";
 import { StatusChip } from "./hub-parts.tsx";
 
 const INPUT = "h-9 min-w-0 rounded-lg border border-input bg-background px-2 text-sm";
@@ -152,7 +152,7 @@ export function AccountsSection({ admin }: { admin: string }) {
           <label htmlFor="margin">Margem antes do limite (%)</label>
           <input id="margin" type="number" min={0} max={100} value={margin} onChange={(e) => setMargin(e.target.value)} disabled={!canWrite} className={`${INPUT} w-20`} />
           <Button size="sm" variant="outline" disabled={!canWrite} onClick={() => void run("PUT", "", { marginPct: Number(margin) }, "Margem salva.")}>Salvar</Button>
-          <span className="text-xs text-muted-foreground">0 = trocar só quando o limite for observado. Acima de 0, o hub evita a conta que chegou a essa margem da franquia estimada.</span>
+          <span className="text-xs text-muted-foreground">0 = trocar só quando o limite for observado. {MARGIN_NOTE}</span>
         </div>
       )}
 
@@ -179,6 +179,14 @@ export function AccountsSection({ admin }: { admin: string }) {
                 <span className="font-medium">{m.name}</span>
                 <StatusChip tone={m.revokedAt ? "neutral" : "ok"}>{m.revokedAt ? "revogada" : "ativa"}</StatusChip>
                 <span className="text-xs text-muted-foreground">visto por último: {m.lastSeen ? m.lastSeen.slice(0, 16).replace("T", " ") : "nunca"}</span>
+                <span className="text-xs text-muted-foreground">{scopeText(m)}</span>
+                {!m.revokedAt && <Button size="sm" variant="outline" disabled={!canWrite} onClick={() => {
+                  const l = window.prompt("Contas que esta máquina pode usar (separadas por vírgula; vazio = todas):", (m.labels ?? []).join(", "));
+                  if (l === null) return;
+                  const r = window.prompt("Papéis que esta máquina pode pedir (vazio = todos):", (m.roles ?? []).join(", "));
+                  if (r === null) return;
+                  void run("PUT", `/machines/${m.id}`, { labels: parseList(l), roles: parseList(r) }, "Escopo da máquina salvo.");
+                }}>Escopo</Button>}
                 {!m.revokedAt && <Button size="sm" variant="outline" className="ml-auto" disabled={!canWrite} onClick={() => { if (window.confirm(`Revogar a máquina “${m.name}”? Ela perde o acesso às contas agora.`)) void run("DELETE", `/machines/${m.id}`, undefined, "Máquina revogada."); }}>Revogar</Button>}
               </li>
             ))}

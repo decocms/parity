@@ -137,7 +137,7 @@ describe("the hooks against a hub", () => {
   };
   const baseEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith("CONDUCTOR_") && !k.startsWith("PARITY_") && k !== "CLAUDE_CODE_OAUTH_TOKEN"));
   // Async, not spawnSync: the fake hub lives in this process and must keep answering while the hook runs.
-  const fire = (env: Record<string, string>) =>
+  const fire = (env: Record<string, string>, extra: Record<string, unknown> = {}) =>
     new Promise<{ stdout: string; stderr: string }>((done) => {
       const c = spawn("node", [onLimit], {
         cwd: dir,
@@ -152,7 +152,7 @@ describe("the hooks against a hub", () => {
         stderr += d;
       });
       c.on("close", () => done({ stdout, stderr }));
-      c.stdin.end(JSON.stringify({ hook_event_name: "StopFailure", session_id: "sess-1", cwd: dir, error: "rate_limit", last_assistant_message: "API Error: Rate limit reached" }));
+      c.stdin.end(JSON.stringify({ hook_event_name: "StopFailure", session_id: "sess-1", cwd: dir, error: "rate_limit", last_assistant_message: "API Error: Rate limit reached", ...extra }));
     });
   const events = () =>
     existsSync(join(dir, ".parity", "events.jsonl"))
@@ -197,6 +197,16 @@ describe("the hooks against a hub", () => {
     await waitFor(() => events().some((e) => e.type === "resume-skipped"));
     hub = fakeHub();
     url = await hub.start();
+  });
+
+  it("a dead key on a session whose account is unknown stops, as it did with no pool: nothing was reported, so a resumer would probe the same failure", async () => {
+    await fire({ ...hubEnv, PARITY_HUB_URL: url, PARITY_CLAUDE_ACCOUNT: "" }, { error: "authentication_failed" });
+    await new Promise((r) => setTimeout(r, 300));
+    const types = events().map((e) => e.type);
+    expect(types).toContain("account-unknown");
+    expect(types).not.toContain("paused");
+    expect(existsSync(join(dir, ".parity", "paused.json"))).toBe(false);
+    expect(hub.seen.filter((s) => s.path.endsWith("/lease"))).toEqual([]);
   });
 
   it("without the hub variables the behaviour is the old one: nothing is sent anywhere", async () => {

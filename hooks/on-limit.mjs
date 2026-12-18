@@ -116,6 +116,14 @@ const hub = hubConfig();
     }
   }
 }
+// Hub configured but this session's account is unknown (nobody exported PARITY_CLAUDE_ACCOUNT): say
+// so. A dead key or an empty balance then stops here, as it always did with no pool: nothing was
+// reported, so a resumer would only probe the same failure.
+if (hub && !hubReported && !process.env.PARITY_CLAUDE_ACCOUNT) {
+  emit(parityDir, "account-unknown", {
+    reason: "PARITY_HUB_URL is set but PARITY_CLAUDE_ACCOUNT is not: the hub cannot be told which account is spent",
+  });
+}
 try {
   const dir = hubReported ? null : poolDir();
   const labels = poolLabels(dir);
@@ -142,7 +150,7 @@ try {
 }
 // A dead key or an empty balance does not clear by waiting: with no other
 // account to move to, a resumer would only probe the same failure for 8h.
-if (HARD_FAILURES.has(input.error ?? input.error_type) && !tokenLabel && !hub) done();
+if (HARD_FAILURES.has(input.error ?? input.error_type) && !tokenLabel) done();
 
 // The halt is opened first so its id travels in paused.json to the resumer, which
 // closes it. `resetAt` is only known when the message carries an unambiguous reset

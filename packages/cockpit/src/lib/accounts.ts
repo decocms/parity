@@ -16,7 +16,13 @@ export const PLAN_LABEL: Record<string, string> = {
 };
 
 export const ESTIMATE_NOTE =
-  "Estimativa: a Anthropic não expõe a cota de uma conta de setup-token. Os números vêm do uso que as máquinas reportaram ao hub e dos limites observados, contra uma franquia nominal por plano (editável em .accounts.json, na pasta de contas do hub).";
+  "Estimativa parcial: a Anthropic não expõe a cota de uma conta de setup-token. O uso mostrado é só o das chamadas de LLM do próprio parity (as que o CLI faz pelo Agent SDK e reporta ao hub); NÃO inclui a sessão do orquestrador nem os subagentes, que são a maior parte do consumo. Por isso o percentual, a margem e o tempo até o limite tendem a subestimar: o sinal confiável é o limite observado. A franquia nominal por plano é editável em .accounts.json, na pasta de contas do hub.";
+
+export const MARGIN_NOTE = "Desligada por padrão: com o uso parcial acima, a margem só dispara tarde. Use só se quiser evitar uma conta que o próprio parity já consumiu muito.";
+
+export function scopeText(m: { labels?: string[]; roles?: string[] }): string {
+  return `contas: ${m.labels?.length ? m.labels.join(", ") : "todas"} · papéis: ${m.roles?.length ? m.roles.join(", ") : "todos"}`;
+}
 
 export const ROUTING_NOTE =
   "O hub escolhe a conta onde o parity inicia um processo: a sessão do orquestrador retomada pelo hook e as chamadas de LLM do próprio CLI. Subagentes criados DENTRO de uma sessão do Claude Code usam a conta dessa sessão e não podem ser redirecionados.";

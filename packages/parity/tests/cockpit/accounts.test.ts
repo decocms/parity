@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ESTIMATE_NOTE, PLAN_LABEL, ROUTING_NOTE, buildWindow, etaText, listText, parseList, stateText, usageText, windowText } from "../../../cockpit/src/lib/accounts.ts";
+import { ESTIMATE_NOTE, MARGIN_NOTE, PLAN_LABEL, ROUTING_NOTE, buildWindow, etaText, listText, parseList, scopeText, stateText, usageText, windowText } from "../../../cockpit/src/lib/accounts.ts";
 import type { AccountUsage } from "../../../cockpit/src/lib/hub.ts";
 
 const usage = (over: Partial<AccountUsage> = {}): AccountUsage => ({
@@ -19,6 +19,12 @@ describe("accounts screen logic", () => {
     expect(Object.keys(PLAN_LABEL)).toEqual(["pro", "max5x", "max20x", "team", "api", "other"]);
     expect(ESTIMATE_NOTE).toMatch(/Estimativa/);
     expect(ROUTING_NOTE).toMatch(/Subagentes/);
+    // the meter is partial and the page must not present it as reliable
+    expect(ESTIMATE_NOTE).toMatch(/NÃO inclui a sessão do orquestrador/);
+    expect(ESTIMATE_NOTE).toMatch(/subestimar/);
+    expect(MARGIN_NOTE).toMatch(/Desligada por padrão/);
+    expect(scopeText({})).toBe("contas: todas · papéis: todos");
+    expect(scopeText({ labels: ["acct-a"], roles: ["other"] })).toBe("contas: acct-a · papéis: other");
   });
 
   it("marks every number as an estimate and never invents one for a plan with no allowance", () => {

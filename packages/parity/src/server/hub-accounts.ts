@@ -23,6 +23,7 @@ import {
 } from "../../../../hooks/lib/accounts.mjs";
 import {
   DEFAULT_WINDOW_MS,
+  clearLimit,
   listLabels,
   markLimited,
   readLimits,
@@ -54,6 +55,10 @@ interface Machine {
   createdAt: string;
   lastSeen?: string;
   revokedAt?: string;
+  /** Accounts this machine may lease (empty/absent = all). */
+  labels?: string[];
+  /** Roles this machine may ask for (empty/absent = any). */
+  roles?: string[];
 }
 
 const HOUR_MS = 3_600_000;
@@ -63,6 +68,8 @@ const SEEN_EVERY_MS = 30_000;
 const USAGE_COMPACT_BYTES = 2 * 1024 * 1024;
 const MAX_NAME = 60;
 const LOCAL = "local";
+/** A machine may report a limit/failure only for an account it leased within this window. */
+export const REPORT_WINDOW_MS = 7 * 24 * HOUR_MS;
 
 const ok = (body: Record<string, unknown> = {}): Result => ({ status: 200, body });
 const err = (status: number, error: string, extra: Record<string, unknown> = {}): Result => ({ status, body: { error, ...extra } });
@@ -89,6 +96,7 @@ export interface Accounts {
   patchPool(body: unknown): Result;
   createMachine(body: unknown): Result;
   revokeMachine(id: string): Result;
+  patchMachine(id: string, body: unknown): Result;
   /** "Usar nesta máquina": register the machine `local` and write its credential to a 0600 file. */
   useLocal(): Result;
   authenticate(credential: string | undefined): Machine | null;
@@ -159,6 +167,29 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
       /* best effort */
     }
   };
+
+  const leasesFile = () => join(dir as string, ".leases.json");
+  const readLeases = (): Record<string, Record<string, string>> => {
+    try {
+      return JSON.parse(readFileSync(leasesFile(), "utf8"));
+    } catch {
+      return {};
+    }
+  };
+  const noteLease = (machineId: string, label: string, t: number) => {
+    const all = readLeases();
+    const mine = all[machineId] ?? {};
+    mine[label] = new Date(t).toISOString();
+    all[machineId] = mine;
+    prepare();
+    writeSecret(leasesFile(), `${JSON.stringify(all)}\n`);
+  };
+  const dropUsage = (label: string) => {
+    const keep = readUsage().filter((l) => (l as { account?: string }).account !== label);
+    if (dir) writeSecret(usageFile(), keep.map((l) => `${JSON.stringify(l)}\n`).join(""));
+  };
+  const scopeList = (v: unknown): string[] | string =>
+    !Array.isArray(v) || v.some((x) => typeof x !== "string" || !/^[\w.-]{1,40}$/.test(x)) ? "uma lista de nomes curtos" : [...new Set(v.map((x: string) => x.toLowerCase()))];
 
   const noDir = () => err(409, "nenhuma pasta de contas: o hub foi iniciado sem persistência");
 
@@ -263,6 +294,8 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
       if ("token" in b) {
         if (!validToken(b.token)) return err(400, "token: uma linha, sem espaços, ao menos 16 caracteres (o de `claude setup-token`)");
         writeToken(dir, label, b.token as string);
+        // The block and the trips belonged to the old credential: a fixed account re-enters rotation.
+        clearLimit(dir, label);
       }
       save(meta, label, a);
       audit("account-updated", { label, fields: Object.keys(b).filter((k) => k !== "token").concat("token" in b ? ["token"] : []) });
@@ -273,6 +306,8 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
       if (!dir) return noDir();
       if (!validLabel(label) || !tokenFileExists(dir, label)) return err(404, "conta desconhecida");
       removeToken(dir, label, listLabels(dir).find((l) => l !== label));
+      clearLimit(dir, label);
+      dropUsage(label);
       const meta = readMeta(dir);
       delete meta.accounts[label];
       writeMeta(dir, meta);
@@ -313,7 +348,15 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
       const machines = readMachines();
       const id = randomBytes(4).toString("hex");
       const secret = randomBytes(24).toString("base64url");
-      machines.push({ id, name, hash: sha(secret), createdAt: new Date(now()).toISOString() });
+      const scope = { labels: [] as string[], roles: [] as string[] };
+      for (const k of ["labels", "roles"] as const) {
+        const v = (body as Record<string, unknown> | null)?.[k];
+        if (v === undefined) continue;
+        const list = scopeList(v);
+        if (typeof list === "string") return err(400, `${k}: ${list}`);
+        scope[k] = list;
+      }
+      machines.push({ id, name, hash: sha(secret), createdAt: new Date(now()).toISOString(), ...scope });
       writeMachines(machines);
       audit("machine-created", { machine: id, name });
       // The only time the credential exists in clear: it is stored as a hash.
@@ -339,6 +382,23 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
       audit("machine-created", { machine: id, name: LOCAL, local: true });
       // The credential goes to the file only: the answer carries no secret, like every other read.
       return ok({ machine: { id, name: LOCAL } });
+    },
+
+    patchMachine(id, body) {
+      if (!dir) return noDir();
+      const machines = readMachines();
+      const m = machines.find((x) => x.id === id);
+      if (!m || m.revokedAt) return err(404, "máquina desconhecida");
+      const b = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
+      for (const k of ["labels", "roles"] as const) {
+        if (!(k in b)) continue;
+        const list = scopeList(b[k]);
+        if (typeof list === "string") return err(400, `${k}: ${list}`);
+        m[k] = list;
+      }
+      writeMachines(machines);
+      audit("machine-scoped", { machine: id, name: m.name, labels: m.labels ?? [], roles: m.roles ?? [] });
+      return ok({ id });
     },
 
     revokeMachine(id) {
@@ -380,8 +440,13 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
       leases.set(machine.id, [...recent, t]);
       const b = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
       const request = { role: str(b.role), model: str(b.model) };
-      const labels = listLabels(dir);
-      if (!labels.length) return err(503, "o hub não tem contas do Claude");
+      // The machine's scope is the hub's, not the caller's: a role the machine may not ask for is refused.
+      if (machine.roles?.length && !machine.roles.includes((request.role ?? "other").toLowerCase())) {
+        audit("lease-refused", { machine: machine.id, name: machine.name, role: request.role ?? null, reason: "role-scope" });
+        return err(403, "esta máquina não pode pedir esse papel");
+      }
+      const labels = listLabels(dir).filter((l) => !machine.labels?.length || machine.labels.includes(l));
+      if (!labels.length) return err(503, "o hub não tem contas do Claude para esta máquina");
       const meta = readMeta(dir);
       const sel = selectAccount({
         labels,
@@ -401,6 +466,7 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
       const a = meta.accounts[sel.to];
       // The shared rotation: an unrestricted lease that had to move off the active account moves it for every machine.
       if (sel.switched && !a?.roles.length && !a?.models.length) repoint(dir, sel.to);
+      noteLease(machine.id, sel.to, t);
       audit("lease", { machine: machine.id, name: machine.name, label: sel.to, role: request.role ?? null, model: request.model ?? null });
       return ok({ label: sel.to, token: tokenOf(dir, sel.to), planType: a?.type ?? "other" });
     },
@@ -411,6 +477,12 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
       const label = str(b.label);
       if (!label || !validLabel(label) || !tokenFileExists(dir, label)) return err(404, "conta desconhecida");
       const t = now();
+      // Only an account this machine holds (leased in the last window) can be taken out of rotation by it.
+      const leasedAt = Date.parse(readLeases()[machine.id]?.[label] ?? "");
+      if (!(t - leasedAt < REPORT_WINDOW_MS)) {
+        audit("report-refused", { machine: machine.id, name: machine.name, label, event: b.event ?? null });
+        return err(403, "esta máquina não tem essa conta emprestada");
+      }
       if (b.event === "limited") {
         const reset = typeof b.resetAt === "string" ? Date.parse(b.resetAt) : Number.NaN;
         const until = Number.isFinite(reset) && reset > t ? Math.min(reset, t + MAX_RESET_MS) : t + DEFAULT_WINDOW_MS;

@@ -413,13 +413,19 @@ injected clock.
 
 ### What is exact and what is an estimate
 
-Exact: parked, the observed limits and their reset times, who leased what. **Estimated**: usage and "time to
-limit". Anthropic does not expose the quota of a setup-token account, so the page shows what the machines
-reported (tokens: input + output + cache writes, summed over the last 5 hours and 7 days per account across
-all machines) against a **nominal allowance per plan**, and the time to limit assumes the last hour's rate
-continues. The nominal allowances are a relative scale (Max 5x = 5 Pro, Max 20x = 20 Pro), not Anthropic's
-numbers: edit `allowances` in `.accounts.json` (or `PUT /api/hub-accounts`) to calibrate; `null` = no estimate
-(`api`, `other`). The page labels every such number as an estimate.
+Exact: parked, the observed limits and their reset times, who leased what. **Estimated, and partial**: usage
+and "time to limit". Anthropic does not expose the quota of a setup-token account, and parity measures only
+**its own LLM calls**: the usage a machine reports is what the Agent SDK provider (the CLI's calls) spent,
+summed over the last 5 hours and 7 days per account across machines (input + output + cache writes). It does
+**not** include the orchestrator session the resumer starts or its subagents, which are most of what an
+account spends, and nothing is invented for them. So the percentage, the margin and the time to limit
+(which assumes the last hour's rate continues) tend to under-report; the reliable signal is the observed
+limit. For that reason `marginPct` is off (0) by default. The nominal allowances are a relative scale
+(Max 5x = 5 Pro, Max 20x = 20 Pro), not Anthropic's numbers: edit `allowances` in `.accounts.json` (or
+`PUT /api/hub-accounts`) to calibrate; `null` = no estimate (`api`, `other`). The page says all of this.
+
+Replacing an account's token, or removing and re-adding a label, starts it clean: its recorded limit, trips
+and (on removal) usage rows are dropped, so a fixed account re-enters rotation at once.
 
 ### Where the role routing stops
 
@@ -478,12 +484,21 @@ credential **once** (`pmt_<id>.<secret>`) and keeps only its hash. On that machi
 `PARITY_MACHINE_TOKEN`. The table shows last seen; "Revogar" cuts one machine off at once. No discovery,
 tunnels or TLS termination are built in: reach the hub the way "Reach the hub from anywhere" describes.
 
+**Machine scope.** A machine can be limited to some accounts and some roles (`PUT /api/hub-accounts/machines/<id>`
+`{labels, roles}`, or "Escopo" on the page; empty = all, the default). The hub enforces it on the lease: a role
+the machine may not ask for is a 403, and only its accounts are considered. `report` is accepted only for an
+account that machine leased in the last 7 days (403 otherwise), so one credential cannot take every account out
+of rotation. This is scope, not a hard boundary: the credential file is readable by every process of that user
+and the environment is passed to children, so any code running as that user can use it; role and model
+restrictions on an account are routing rules for honest callers. Mode bits and the `active` symlink are POSIX
+behaviour; Windows is not supported for the hub's state dir.
+
 API for a machine (its credential as `Authorization: Bearer pmt_...`, not the hub token; 401 when missing,
 wrong or revoked; leases are limited to 30 per machine per minute, then 429):
 
 * `POST /api/claude-accounts/lease` `{role, model}` -> `{label, token, planType}`, or 503 with
   `{error, earliestAt, reasons}`.
-* `POST /api/claude-accounts/report` `{label, event: "limited" | "ok" | "failed", resetAt?, usage?, model?}`.
+* `POST /api/claude-accounts/report` `{label, event: "limited" | "ok" | "failed", resetAt?, usage?, model?}` (only for an account that machine leased).
   `limited` takes the account out of rotation on every machine (a longer block already there is kept);
   `failed` trips it (dead or revoked token); `ok` carries usage for the meter.
 

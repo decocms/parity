@@ -84,6 +84,7 @@ describe("the accounts API", () => {
     const r = await add("acct-a", TOK_A, { type: "max5x", roles: ["orchestrator"], window: { days: [1, 2], from: "22:00", to: "06:00", tz: "UTC" } });
     expect(r.status).toBe(200);
     expect(statSync(join(acctDir, "acct-a")).mode & 0o777).toBe(0o600);
+    expect(statSync(acctDir).mode & 0o777).toBe(0o700);
     expect(readFileSync(join(acctDir, "acct-a"), "utf8").trim()).toBe(TOK_A);
     const meta = readFileSync(join(acctDir, ".accounts.json"), "utf8");
     expect(meta).not.toContain(TOK_A);
@@ -229,6 +230,7 @@ describe("the accounts API", () => {
       const m1 = await newMachine("one");
       const m2 = await newMachine("two");
       expect((await lease(m2.credential)).json().label).toBe("acct-a");
+      expect((await lease(m1.credential)).json().label).toBe("acct-a"); // both hold it
       const resetAt = new Date(Date.now() + 3 * 3_600_000).toISOString();
       expect((await call("POST", "/api/claude-accounts/report", { bearer: m1.credential, body: { label: "acct-a", event: "limited", resetAt } })).status).toBe(200);
       expect((await lease(m2.credential)).json().label).toBe("acct-b"); // machine two, which saw nothing
@@ -238,6 +240,7 @@ describe("the accounts API", () => {
       await call("POST", "/api/claude-accounts/report", { bearer: m2.credential, body: { label: "acct-a", event: "limited", resetAt: new Date(Date.now() + 60_000).toISOString() } });
       expect(JSON.parse(readFileSync(join(acctDir, ".limits.json"), "utf8")).limited["acct-a"]).toBe(resetAt);
       // everyone limited: a clear refusal that says when
+      expect((await lease(m1.credential)).json().label).toBe("acct-b"); // m1 now holds acct-b
       await call("POST", "/api/claude-accounts/report", { bearer: m1.credential, body: { label: "acct-b", event: "limited" } });
       const none = await lease(m1.credential);
       expect(none.status).toBe(503);
@@ -262,6 +265,7 @@ describe("the accounts API", () => {
       await add("acct-a", TOK_A, { type: "pro" });
       const m1 = await newMachine("one");
       const m2 = await newMachine("two");
+      for (const m of [m1, m2]) await lease(m.credential);
       for (const m of [m1, m2]) await call("POST", "/api/claude-accounts/report", { bearer: m.credential, body: { label: "acct-a", event: "ok", model: "sonnet", usage: { input: 1000, output: 500, cacheWrite: 100 } } });
       const a = (await ui("GET", "/api/hub-accounts")).json().accounts[0];
       expect(a.usage).toMatchObject({ estimated: true, used5h: 3200, usedWeek: 3200, basis: "recent-rate" });
@@ -295,6 +299,58 @@ describe("the accounts API", () => {
       expect((await ui("GET", "/api/hub-accounts")).json().machines.filter((m: { revokedAt?: string }) => !m.revokedAt)).toHaveLength(1);
     });
 
+    it("a replaced token, or a label removed and added again, starts clean: no inherited limit, trip or usage", async () => {
+      await add("acct-a", TOK_A, { type: "pro" });
+      const m = await newMachine();
+      await lease(m.credential);
+      const rep = (body: Record<string, unknown>) => call("POST", "/api/claude-accounts/report", { bearer: m.credential, body: { label: "acct-a", ...body } });
+      await rep({ event: "ok", usage: { input: 900, output: 100 } });
+      await rep({ event: "limited", resetAt: new Date(Date.now() + 3 * 3_600_000).toISOString() });
+      expect((await lease(m.credential)).status).toBe(503);
+      // new token for the same label: leasable at once, and the trip ladder is gone too
+      await ui("PUT", "/api/hub-accounts/accounts/acct-a", { admin: ADMIN, body: { token: TOK_NEW } });
+      expect((await lease(m.credential)).json().token).toBe(TOK_NEW);
+      await rep({ event: "failed" });
+      expect((await lease(m.credential)).status).toBe(503);
+      await ui("PUT", "/api/hub-accounts/accounts/acct-a", { admin: ADMIN, body: { token: TOK_A } });
+      const limits = JSON.parse(readFileSync(join(acctDir, ".limits.json"), "utf8"));
+      expect(limits.limited["acct-a"]).toBeUndefined();
+      expect(limits.trips["acct-a"]).toBeUndefined();
+      // remove + re-add
+      await rep({ event: "limited" });
+      await ui("DELETE", "/api/hub-accounts/accounts/acct-a", { admin: ADMIN });
+      await add("acct-a", TOK_B, { type: "pro" });
+      const v = (await ui("GET", "/api/hub-accounts")).json().accounts[0];
+      expect(v.state).not.toBe("limited");
+      expect(v.usage.used5h).toBe(0); // the old usage rows were dropped
+      expect((await lease(m.credential)).status).toBe(200);
+    });
+
+    it("a machine can report only an account it leased, and its scope (accounts, roles) is enforced by the hub", async () => {
+      await add("acct-a", TOK_A);
+      await add("acct-b", TOK_B);
+      const scoped = (await ui("POST", "/api/hub-accounts/machines", { admin: ADMIN, body: { name: "scoped", labels: ["acct-b"], roles: ["other"] } })).json().credential as string;
+      const open = await newMachine("open");
+      // never leased acct-a: cannot take it out of rotation, and nothing changed
+      const nope = await call("POST", "/api/claude-accounts/report", { bearer: scoped, body: { label: "acct-a", event: "limited" } });
+      expect(nope.status).toBe(403);
+      expect((await lease(open.credential)).json().label).toBe("acct-a");
+      expect(existsSync(join(acctDir, ".limits.json")) ? JSON.parse(readFileSync(join(acctDir, ".limits.json"), "utf8")).limited["acct-a"] : undefined).toBeUndefined();
+      // the role is the machine's scope, not the caller's choice
+      expect((await lease(scoped, { role: "orchestrator", model: "opus" })).status).toBe(403);
+      const got = await lease(scoped, { role: "other", model: "opus" });
+      expect(got.json().label).toBe("acct-b"); // only its account, though acct-a is the active one
+      expect((await call("POST", "/api/claude-accounts/report", { bearer: scoped, body: { label: "acct-b", event: "limited" } })).status).toBe(200);
+      expect((await lease(scoped, { role: "other" })).status).toBe(503); // its only account is limited
+      // changing a scope is admin-only and validated
+      const id = (await ui("GET", "/api/hub-accounts")).json().machines.find((x: { name: string }) => x.name === "open").id;
+      expect((await ui("PUT", `/api/hub-accounts/machines/${id}`, { body: { labels: ["acct-b"] } })).status).toBe(403);
+      expect((await ui("PUT", `/api/hub-accounts/machines/${id}`, { admin: ADMIN, body: { labels: "acct-b" } })).status).toBe(400);
+      expect((await ui("PUT", `/api/hub-accounts/machines/${id}`, { admin: ADMIN, body: { labels: ["acct-b"] } })).status).toBe(200);
+      // acct-b is limited and acct-a is out of this machine's scope now: nothing to hand out
+      expect((await lease(open.credential)).status).toBe(503);
+    });
+
     it("rate-limits a machine's leases", async () => {
       await add("acct-a", TOK_A);
       const m = await newMachine();
@@ -304,6 +360,31 @@ describe("the accounts API", () => {
       const other = await newMachine("other"); // per machine
       expect((await lease(other.credential)).status).toBe(200);
     });
+  });
+
+  it("refuses a foreign Origin and a rebinding Host on the account routes", async () => {
+    await add("acct-a", TOK_A);
+    const m = await newMachine();
+    const raw = (path: string, headers: Record<string, string>, port = new URL(hub.url).port) =>
+      new Promise<number>((done, fail) => {
+        const r = httpRequest({ host: "127.0.0.1", port, path, method: "POST", headers: { "content-type": "application/json", ...headers } }, (res) => {
+          res.resume();
+          res.on("end", () => done(res.statusCode ?? 0));
+        });
+        r.on("error", fail);
+        r.end("{}");
+      });
+    for (const path of ["/api/hub-accounts", "/api/claude-accounts/lease"]) {
+      const auth = { authorization: `Bearer ${path.includes("claude-accounts") ? m.credential : HUB_TOKEN}`, "x-parity-admin": ADMIN };
+      expect(await raw(path, { ...auth, origin: "https://example.org" }), `${path} origin`).toBe(403);
+    }
+    // Host: the DNS-rebinding defence applies to a hub with no token
+    await hub.close();
+    await start({ token: undefined });
+    const m2 = (await newMachine("m2")).credential;
+    for (const path of ["/api/hub-accounts", "/api/claude-accounts/lease"]) {
+      expect(await raw(path, { host: "rebind.example.org", authorization: `Bearer ${m2}`, "x-parity-admin": ADMIN }), `${path} host`).toBe(403);
+    }
   });
 
   it("a hub with no accounts dir cannot lease or write", async () => {
@@ -324,6 +405,7 @@ describe("the accounts store", () => {
     const { credential } = s.createMachine({ name: "m" }).body as { credential: string };
     const m = s.authenticate(credential);
     expect(m).not.toBeNull();
+    s.lease(m as NonNullable<typeof m>, {});
     s.report(m as NonNullable<typeof m>, { label: "acct-a", event: "limited", resetAt: new Date(t + 3_600_000).toISOString() });
     expect(s.lease(m as NonNullable<typeof m>, {}).status).toBe(503);
     t += 3_600_001;
@@ -333,4 +415,5 @@ describe("the accounts store", () => {
 });
 
 import { createHash } from "node:crypto";
+import { request as httpRequest } from "node:http";
 const createHashHex = (s: string) => createHash("sha256").update(s).digest("hex");

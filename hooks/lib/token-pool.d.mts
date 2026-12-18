@@ -12,3 +12,4 @@ export function markLimited(dir: string, label: string, untilMs: number): void;
 export function tripAccount(dir: string, label: string, now: number): number;
 export function repoint(dir: string, label: string): void;
 export function parseResetMs(text: string, now: number): number | null;
+export function clearLimit(dir: string, label: string): void;
