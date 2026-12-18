@@ -80,7 +80,10 @@ The card's `Como verificar` / regression test is the check you run before the PR
    (ignore lockfiles and generated files). If you were given `maxPrFiles` /
    `maxPrLines` and the diff exceeds either, do NOT append to a big PR: stop
    and return `"oversize": {"files": N, "lines": N}` in `PARITY_RESULT` so the
-   orchestrator can split it by page/topic. One issue → one PR, and a topic
+   orchestrator can split it by page/topic. On a **batch** (several cards, one branch)
+   finish and commit whole cards one at a time and check the size after each: when the next card
+   would push it over, stop, open the PR with the cards done and list the others under
+   `"oversize"` in `PARITY_RESULT` by card id; they go back to the queue. One issue → one PR, and a topic
    change (security, infra, another page) is a new PR.
 7. Open the PR **against `base_branch`** (so a stacked PR shows only its own
    incremental diff, and the top of the stack accumulates every fix):

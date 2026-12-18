@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
-import { planBatches } from "../../src/commands/route-batch.ts";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import { planBatches, routeBatchCommand } from "../../src/commands/route-batch.ts";
 import type { QueueCard } from "../../src/hub/queue.ts";
+import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 const steps = (...s: string[]) => s.map((step) => ({ step }));
 const card = (id: string, over: Partial<QueueCard> = {}): QueueCard => ({
@@ -60,6 +63,8 @@ describe("planBatches", () => {
     ["cms writer", { route: steps("cms-writer", "gate", "merge") }],
     ["benchmark", { route: steps("fixer", "gate", "benchmark", "merge") }],
     ["checkout test", { route: steps("fixer", "gate", "checkout-test", "merge") }],
+    ["any other -test step", { route: steps("fixer", "gate", "a11y-test", "merge") }],
+    ["no round recorded", { round: undefined }],
     ["no route", { route: undefined }],
     ["not waiting", { status: "in_progress" as const }],
     ["nothing to group on", { component: undefined, page: undefined }],
@@ -71,5 +76,30 @@ describe("planBatches", () => {
 
   it("returns nothing to batch for an empty queue (never a fabricated batch)", () => {
     expect(planBatches([])).toEqual({ batches: [], solo: [] });
+  });
+});
+
+describe("routeBatchCommand", () => {
+  it("hands the budget's size caps to the batch, so the fixer can split by card when they trip", () => {
+    const t = makeTmpDir();
+    try {
+      mkdirSync(join(t.path, ".parity"));
+      writeFileSync(
+        join(t.path, ".parity", "migration.json"),
+        JSON.stringify({
+          budget: { maxPrFiles: 8, maxPrLines: 120 },
+          queue: [card("a"), card("b")],
+        }),
+      );
+      const out: string[] = [];
+      vi.spyOn(console, "log").mockImplementation((m) => void out.push(String(m)));
+      expect(routeBatchCommand({ dir: join(t.path, ".parity"), json: true })).toBe(0);
+      const j = JSON.parse(out.join(""));
+      expect(j.limits).toEqual({ maxPrFiles: 8, maxPrLines: 120 });
+      expect(j.batches).toHaveLength(1);
+    } finally {
+      vi.restoreAllMocks();
+      t.cleanup();
+    }
   });
 });

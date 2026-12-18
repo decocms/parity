@@ -250,7 +250,7 @@ export function parseMeminfo(
 export interface Probe {
   platform: NodeJS.Platform;
   readFile(path: string): string | null;
-  run(cmd: string, args: string[], cwd?: string): string | null;
+  run(cmd: string, args: string[], cwd?: string, timeoutMs?: number): string | null;
   freeDiskBytes(dir: string): number | null;
   cores(): number;
   loadavg(): number[];
@@ -266,12 +266,12 @@ const realProbe: Probe = {
       return null;
     }
   },
-  run: (cmd, args, cwd) => {
+  run: (cmd, args, cwd, timeoutMs) => {
     try {
       return execFileSync(cmd, args, {
         cwd,
         encoding: "utf8",
-        timeout: 5000,
+        timeout: timeoutMs ?? 5000,
         stdio: ["ignore", "pipe", "ignore"],
       });
     } catch {
@@ -389,7 +389,6 @@ export function paramsFromFlags(flags: CapacityFlags): CapacityParams | { error:
   return params;
 }
 
-/** 0 admit, 1 no headroom, 2 could not measure enough to decide (or bad flags). */
 /** Realpath, because `lsof` and `git worktree list` print real paths and `--dir` may arrive through a symlink. */
 function realDir(d: string | undefined): string {
   const r = resolve(d ?? ".");
@@ -425,8 +424,10 @@ function reapCommand(flags: CapacityFlags, probe: Probe): number {
   const dir = realDir(flags.dir);
   if (flags.emit && !takeReapLock(dir)) return 0;
   const parityDir = join(dir, ".parity");
-  const servers = reapOrphans(probe.run, { dir, dryRun: flags.dryRun });
-  const { prs, reason: ghReason } = fetchPrs(probe.run, dir);
+  // One `gh` call for both halves.
+  const fetched = fetchPrs(probe.run, dir);
+  const { prs, reason: ghReason } = fetched;
+  const servers = reapOrphans(probe.run, { dir, dryRun: flags.dryRun, prs: fetched });
   const round = readRound(dir);
   const wt = reapWorktrees(probe.run, { dir, prs, round, dryRun: flags.dryRun });
   if (flags.emit && !flags.dryRun) {
@@ -488,6 +489,7 @@ function reapCommand(flags: CapacityFlags, probe: Probe): number {
   return servers.status === "ok" ? 0 : 2;
 }
 
+/** 0 admit, 1 no headroom, 2 could not measure enough to decide (or bad flags). */
 export function capacityCommand(flags: CapacityFlags, probe: Probe = realProbe): number {
   const params = paramsFromFlags(flags);
   let running: number | undefined;

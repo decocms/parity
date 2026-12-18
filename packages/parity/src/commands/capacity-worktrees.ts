@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { basename, join } from "node:path";
-import { type PrHead, inside, parseLsof } from "./capacity-strays.ts";
+import { type PrHead, inside, parseListeners, parseLsof } from "./capacity-strays.ts";
 
 /**
  * `parity capacity --reap`, worktree half. The servers were never the whole cost: a live run held
@@ -105,7 +105,13 @@ export function parseWorktreeList(
   return out;
 }
 
-type Run = (cmd: string, args: string[], cwd?: string) => string | null;
+type Run = (cmd: string, args: string[], cwd?: string, timeoutMs?: number) => string | null;
+
+/** `git worktree remove` deletes a ~1 GB `node_modules`; the shared 5 s probe timeout would kill git mid-delete. */
+const REMOVE_TIMEOUT_MS = 120_000;
+
+/** Commands that only wrap a server (`sh -c next start`, `npm exec`): they die with it and hold its cwd. An interactive shell or an editor is NOT here. */
+const WRAPPERS = /^(sh|dash|npm|npx|bun|yarn|pnpm|node)$/;
 
 export interface WorktreeReap {
   status: "ok" | "unknown";
@@ -116,14 +122,19 @@ export interface WorktreeReap {
   notWorktrees: string[];
 }
 
-/** Ancestors of this process: the hook that launched us, the agent's shell. Never ours to kill. */
-function ancestors(run: Run, pid: number): Set<number> {
-  const out = new Set([pid]);
+/** pid -> ppid for every process. Empty when `ps` fails. */
+function ppidTable(run: Run): Map<number, number> {
   const table = new Map<number, number>();
   for (const l of (run("ps", ["-axo", "pid=,ppid="]) ?? "").split("\n")) {
     const [a, b] = l.trim().split(/\s+/).map(Number);
     if (a && b !== undefined) table.set(a, b);
   }
+  return table;
+}
+
+/** Ancestors of this process: the hook that launched us, the agent's shell. Never ours to kill. */
+function ancestors(table: Map<number, number>, pid: number): Set<number> {
+  const out = new Set([pid]);
   for (let p = table.get(pid); p && !out.has(p); p = table.get(p)) out.add(p);
   return out;
 }
@@ -164,7 +175,8 @@ export function reapWorktrees(
   if (porcelain === null) return none("git worktree list failed");
   const wts = parseWorktreeList(porcelain, root);
   const facts: WorktreeFacts[] = wts.map((w) => {
-    const st = run("git", ["-C", w.path, "status", "--porcelain"]);
+    // --untracked-files=all: a collapsed `?? dir/` hides nothing here, but a status config that hides untracked files would.
+    const st = run("git", ["-C", w.path, "status", "--porcelain", "--untracked-files=all"]);
     return {
       name: basename(w.path),
       path: w.path,
@@ -204,19 +216,57 @@ export function reapWorktrees(
       }
     });
   const wait = o.wait ?? ((ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms));
-  const protect = ancestors(run, o.pid ?? process.pid);
+  const table = ppidTable(run);
+  const protect = ancestors(table, o.pid ?? process.pid);
 
   const removed: WorktreeReap["removed"] = [];
   const kept: Verdict[] = verdicts.filter((v) => !v.remove);
   const doomed = verdicts.filter((v) => v.remove);
-  // Every process whose cwd is inside a doomed worktree (the dev server, the `npm exec`/`sh -c` wrappers
-  // around it, a watcher). By PID only, never by name or port: the main checkout's server must survive.
-  const cwds = doomed.length ? parseLsof(run("lsof", ["-nP", "-d", "cwd", "-Fpcn"]) ?? "") : [];
+  const hold = (v: Verdict, reason: string) => kept.push({ ...v, remove: false, reason });
+
+  // Who is inside a doomed worktree. Unreadable cwds are "keep": reading nothing must not look like
+  // "nothing is running there" (the same rule as every other input).
+  const cwdOut = doomed.length ? run("lsof", ["-nP", "-d", "cwd", "-Fpcn"]) : "";
+  if (cwdOut === null) {
+    for (const v of doomed) hold(v, "could not read process cwds");
+    return { status: "ok", removed, kept, notWorktrees };
+  }
+  const procs = parseLsof(cwdOut).map((r) => ({
+    pid: r.pid,
+    command: r.command ?? "?",
+    cwd: (r.names[0] ?? "").replace(/ \(deleted\)$/, ""),
+  }));
+  // lsof exits 1 when nothing listens, which the probe reads as null: no listeners is then the safe
+  // reading, because every process left inside is "in use" and keeps the worktree.
+  const listenOut = doomed.length
+    ? (run("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn"]) ?? "")
+    : "";
+  const listenerPids = new Set(parseListeners(listenOut, "").map((l) => l.pid));
+
   for (const v of doomed) {
-    const pids = cwds
-      .filter((r) => r.names[0] && inside(r.names[0].replace(/ \(deleted\)$/, ""), v.path))
-      .filter((r) => !protect.has(r.pid) && !/^claude/.test(r.command ?? ""))
-      .map((r) => r.pid);
+    const here = procs.filter((r) => inside(r.cwd, v.path));
+    const byPid = new Map(here.map((r) => [r.pid, r]));
+    // What may be stopped: this worktree's servers, whatever they spawned, and the wrappers directly
+    // above them. Never "everything with this cwd": that is the user's shell, an editor, or another
+    // agent's Bash (a gate still working in a just-merged tree).
+    const ours = new Set(here.filter((r) => listenerPids.has(r.pid)).map((r) => r.pid));
+    for (const [pid, ppid] of table) {
+      for (let p: number | undefined = ppid; p && !ours.has(pid); p = table.get(p))
+        if (ours.has(p)) ours.add(pid);
+    }
+    for (const pid of [...ours]) {
+      for (let p = table.get(pid); p; p = table.get(p)) {
+        const w = byPid.get(p);
+        if (!w || !WRAPPERS.test(w.command) || protect.has(p)) break;
+        ours.add(p);
+      }
+    }
+    const inUse = here.find((r) => !ours.has(r.pid) || protect.has(r.pid));
+    if (inUse) {
+      hold(v, `in use by pid ${inUse.pid} (${inUse.command})`);
+      continue;
+    }
+    const pids = [...ours].filter((p) => !protect.has(p));
     if (o.dryRun) {
       removed.push({ ...v, killed: pids });
       continue;
@@ -238,9 +288,14 @@ export function reapWorktrees(
         /* gone */
       }
     }
+    const left = here.find((r) => alive(r.pid));
+    if (left) {
+      hold(v, `in use by pid ${left.pid} (${left.command})`);
+      continue;
+    }
     // No --force: git refuses an unclean worktree, which is the last guard if a file appeared since we looked.
-    run("git", ["-C", real, "worktree", "remove", v.path]);
-    if (exists(v.path)) kept.push({ ...v, remove: false, reason: "git refused to remove it" });
+    run("git", ["-C", real, "worktree", "remove", v.path], undefined, REMOVE_TIMEOUT_MS);
+    if (exists(v.path)) hold(v, "git refused to remove it");
     else removed.push({ ...v, killed: pids });
   }
   return { status: "ok", removed, kept, notWorktrees };

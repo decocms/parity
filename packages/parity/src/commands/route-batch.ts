@@ -48,8 +48,10 @@ const idOf = (c: QueueCard): string => c.id ?? c.title;
 function soloReason(c: QueueCard): string | null {
   if (c.status !== "todo") return `status ${c.status}`;
   if (!c.route?.length) return "no route planned";
+  // `r?` would put cards of different rounds in one batch: the round is part of "same context".
+  if (c.round === undefined) return "no round recorded";
   if (c.kind && SOLO_KINDS.has(c.kind)) return `kind ${c.kind}`;
-  const heavy = c.route.find((s) => SOLO_STEPS.has(s.step));
+  const heavy = c.route.find((s) => SOLO_STEPS.has(s.step) || s.step.endsWith("-test"));
   if (heavy) return `route has ${heavy.step}`;
   if (!c.component && !c.page) return "no component or page to group on";
   return null;
@@ -70,7 +72,7 @@ export function planBatches(cards: QueueCard[], maxCards = 4): BatchPlan {
       solo.push({ card: idOf(c), why });
       continue;
     }
-    const key = `r${c.round ?? "?"}:${c.component ? `component:${c.component}` : `page:${c.page}`}`;
+    const key = `r${c.round}:${c.component ? `component:${c.component}` : `page:${c.page}`}`;
     groups.set(key, [...(groups.get(key) ?? []), c]);
   }
   const batches: Batch[] = [];
@@ -107,14 +109,24 @@ export function routeBatchCommand(opts: {
     console.error(chalk.red(`cannot read ${join(dir, "migration.json")}`));
     return 2;
   }
-  const plan = planBatches(
+  // The size caps the batch's fixer must honour (`agents/fixer.md`, size check): a batch of 4 small cards
+  // can still be one oversize PR, so the card cap alone is not the limit.
+  const budget = (state.budget ?? {}) as Record<string, unknown>;
+  const num = (v: unknown) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : undefined);
+  const limits = { maxPrFiles: num(budget.maxPrFiles), maxPrLines: num(budget.maxPrLines) };
+  const base = planBatches(
     parseQueue(queueOf(dir, state)).filter((c) => c.status === "todo"),
     opts.maxCards,
   );
+  const plan = { ...base, limits };
   if (opts.json) console.log(JSON.stringify(plan, null, 2));
   else {
     for (const b of plan.batches)
       console.log(`${chalk.green("batch")} ${b.key}: ${b.cards.join(" + ")}`);
+    if (plan.batches.length)
+      console.log(
+        `pass each batch's fixer maxPrFiles=${limits.maxPrFiles ?? "unset"} maxPrLines=${limits.maxPrLines ?? "unset"}`,
+      );
     for (const s of plan.solo) console.log(chalk.dim(`solo  ${s.card}: ${s.why}`));
   }
   return 0;

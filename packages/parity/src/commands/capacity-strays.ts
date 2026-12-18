@@ -149,6 +149,8 @@ export interface PrHead {
   state: string;
   /** The PR's last commit: published work even after the remote branch was deleted by the merge. */
   headRefOid?: string;
+  /** A fork's PR can reuse a branch name of ours; it says nothing about our worktree. */
+  isCrossRepository?: boolean;
 }
 
 /**
@@ -218,7 +220,7 @@ export function fetchPrs(
 ): { prs: PrHead[] | null; reason?: string } {
   const raw = run(
     "gh",
-    ["pr", "list", "--state", "all", "--limit", "500", "--json", "headRefName,state,headRefOid"],
+    ["pr", "list", "--state", "all", "--limit", "500", "--json", "headRefName,state,headRefOid,isCrossRepository"],
     dir,
   );
   if (raw === null)
@@ -228,7 +230,7 @@ export function fetchPrs(
     };
   try {
     const j = JSON.parse(raw);
-    if (Array.isArray(j)) return { prs: j };
+    if (Array.isArray(j)) return { prs: (j as PrHead[]).filter((p) => !p.isCrossRepository) };
   } catch {
     /* fall through */
   }
@@ -241,6 +243,8 @@ export function reapOrphans(
   o: {
     dir: string;
     dryRun?: boolean;
+    /** Already fetched by the caller (`fetchPrs`): one `gh` call per reap. */
+    prs?: { prs: PrHead[] | null; reason?: string };
     kill?: (pid: number) => void;
     exists?: (p: string) => boolean;
   },
@@ -272,7 +276,7 @@ export function reapOrphans(
   };
   let merged: Listener[] = [];
   if (live.length) {
-    const { prs } = fetchPrs(run, o.dir);
+    const { prs } = o.prs ?? fetchPrs(run, o.dir);
     if (prs?.length) {
       merged = mergedListeners(live, root, branchOf, prs);
     }

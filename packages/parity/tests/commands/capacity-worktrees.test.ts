@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { fetchPrs } from "../../src/commands/capacity-strays.ts";
 import type { PrHead } from "../../src/commands/capacity-strays.ts";
 import {
   type Verdict,
@@ -178,22 +179,37 @@ describe("reapWorktrees (mocked processes)", () => {
   const prs: PrHead[] = [pr("fix/m", "MERGED"), pr("fix/o", "OPEN")];
 
   function harness(
-    over: { cwds?: string; alive?: Set<number>; refuse?: boolean; ps?: string } = {},
+    over: {
+      cwds?: string | null;
+      listen?: string | null;
+      alive?: Set<number>;
+      refuse?: boolean;
+      ps?: string;
+    } = {},
   ) {
     const log: string[] = [];
+    const timeouts: (number | undefined)[] = [];
     const gone = new Set<string>();
     const alive = over.alive ?? new Set<number>();
-    const run = (cmd: string, args: string[]): string | null => {
+    const run = (cmd: string, args: string[], _cwd?: string, timeoutMs?: number): string | null => {
       if (cmd === "git" && args.includes("list")) return porcelain;
       if (cmd === "git" && args.includes("status")) return "";
       if (cmd === "git" && args.includes("rev-list")) return "";
       if (cmd === "git" && args.includes("remove")) {
         log.push(`remove ${args.at(-1)}`);
+        timeouts.push(timeoutMs);
         if (!over.refuse) gone.add(args.at(-1) as string);
         return "";
       }
       if (cmd === "ps") return over.ps ?? "300 200\n200 100\n100 1\n";
-      if (cmd === "lsof") return over.cwds ?? "";
+      if (cmd === "lsof")
+        return args.includes("-iTCP")
+          ? over.listen === undefined
+            ? ""
+            : over.listen
+          : over.cwds === undefined
+            ? ""
+            : over.cwds;
       return null;
     };
     const kill = (pid: number, sig: string) => {
@@ -211,18 +227,31 @@ describe("reapWorktrees (mocked processes)", () => {
       exists: (p: string) => !gone.has(p),
       list: () => ["merged", "open", "r4-main", "notwt", "server.pid"],
     };
-    return { run, base, log };
+    return { run, base, log, timeouts };
   }
 
-  it("stops the processes whose cwd is inside, THEN removes; the open PR's and the kept ones' are untouched", () => {
+  const rec = (pid: number, cmd: string, cwd: string) => `p${pid}\nc${cmd}\nn${cwd}\n`;
+  const lis = (pid: number) => `p${pid}\ncnode\nn*:3000\n`;
+
+  it("stops the server, what it spawned and the wrappers above it, THEN removes; other worktrees are untouched", () => {
     const h = harness({
-      cwds: `p10\ncnode\nn${ROOT}/merged\np11\ncsh\nn${ROOT}/merged/app\np20\ncnode\nn${ROOT}/open\np30\ncnode\nn${ROOT}/r4-main\np40\ncnode\nn/t\n`,
+      // 10 = the listener, 11 = its child, 9 = the `sh -c` wrapper above it; 20 serves the open PR's tree.
+      ps: "300 200\n200 100\n100 1\n10 9\n11 10\n9 1\n20 1\n30 1\n",
+      listen: lis(10) + lis(20) + lis(30),
+      cwds:
+        rec(10, "node", `${ROOT}/merged`) +
+        rec(11, "sh", `${ROOT}/merged/app`) +
+        rec(9, "sh", `${ROOT}/merged`) +
+        rec(20, "node", `${ROOT}/open`) +
+        rec(30, "node", `${ROOT}/r4-main`) +
+        rec(40, "node", "/t"),
     });
     const r = reapWorktrees(h.run, h.base);
     expect(r.removed.map((w) => w.name)).toEqual(["merged", "r4-main"]);
     expect(h.log).toEqual([
       "SIGTERM 10",
       "SIGTERM 11",
+      "SIGTERM 9",
       `remove ${ROOT}/merged`,
       "SIGTERM 30",
       `remove ${ROOT}/r4-main`,
@@ -230,22 +259,98 @@ describe("reapWorktrees (mocked processes)", () => {
     expect(r.kept.map((w) => [w.name, w.reason])).toEqual([["open", "PR open"]]);
   });
 
-  it("never signals this process, its ancestors (the hook, the agent's shell) or a claude session", () => {
-    const h = harness({
-      cwds: `p300\ncparity\nn${ROOT}/merged\np200\ncnode\nn${ROOT}/merged\np100\ncbash\nn${ROOT}/merged\np55\ncclaude\nn${ROOT}/merged\np10\ncnode\nn${ROOT}/merged\n`,
-    });
+  it("gives `git worktree remove` a long timeout: a 1 GB node_modules outlives the 5 s probe default", () => {
+    const h = harness();
     reapWorktrees(h.run, h.base);
-    expect(h.log.filter((l) => l.startsWith("SIG"))).toEqual(["SIGTERM 10"]);
+    expect(h.timeouts.length).toBe(2);
+    for (const t of h.timeouts) expect(t).toBeGreaterThanOrEqual(60_000);
   });
 
-  it("escalates to SIGKILL for a process that ignored SIGTERM, before removing", () => {
-    const h = harness({ cwds: `p10\ncnode\nn${ROOT}/merged\n`, alive: new Set([10]) });
+  it("keeps every doomed worktree when the process cwds cannot be read (null is not 'nobody there')", () => {
+    const h = harness({ cwds: null });
+    const r = reapWorktrees(h.run, h.base);
+    expect(r.removed).toEqual([]);
+    expect(h.log).toEqual([]);
+    expect(
+      r.kept.filter((w) => w.reason === "could not read process cwds").map((w) => w.name),
+    ).toEqual(["merged", "r4-main"]);
+  });
+
+  // False-positive fixtures: anything inside that is not a server of this tree keeps the tree.
+  it.each([
+    ["the user's shell", rec(12, "zsh", `${ROOT}/merged`), "in use by pid 12 (zsh)"],
+    ["an editor", rec(12, "Code Helper", `${ROOT}/merged/src`), "in use by pid 12 (Code Helper)"],
+    ["another agent's Bash", rec(12, "bash", `${ROOT}/merged`), "in use by pid 12 (bash)"],
+    // `claude` runs as `node` here: only its not being a server (or a wrapper of one) protects it.
+    [
+      "a claude session shown as node",
+      rec(12, "node", `${ROOT}/merged`),
+      "in use by pid 12 (node)",
+    ],
+  ])("keeps the worktree, and signals nothing, when %s is inside it", (_n, cwds, reason) => {
+    const h = harness({ cwds, ps: "300 200\n200 100\n100 1\n12 1\n" });
+    const r = reapWorktrees(h.run, h.base);
+    expect(r.kept.find((w) => w.name === "merged")?.reason).toBe(reason);
+    expect(h.log).not.toContain(`remove ${ROOT}/merged`);
+    expect(r.removed.map((w) => w.name)).not.toContain("merged");
+    expect(h.log.filter((l) => l.startsWith("SIG"))).toEqual([]);
+  });
+
+  it("does not take a wrapper that is not directly above a server (a shell between them breaks the chain)", () => {
+    const h = harness({
+      ps: "300 200\n200 100\n100 1\n10 8\n8 7\n7 1\n",
+      listen: lis(10),
+      cwds:
+        rec(10, "node", `${ROOT}/merged`) +
+        rec(8, "zsh", `${ROOT}/merged`) +
+        rec(7, "node", `${ROOT}/merged`),
+    });
+    const r = reapWorktrees(h.run, h.base);
+    expect(r.kept.find((w) => w.name === "merged")?.reason).toBe("in use by pid 8 (zsh)");
+    expect(h.log.filter((l) => l.startsWith("SIG"))).toEqual([]);
+  });
+
+  it("never signals this process or its ancestors, and keeps the tree they stand in", () => {
+    const h = harness({
+      listen: lis(10),
+      ps: "300 200\n200 100\n100 1\n10 1\n",
+      cwds: rec(300, "parity", `${ROOT}/merged`) + rec(10, "node", `${ROOT}/merged`),
+    });
+    const r = reapWorktrees(h.run, h.base);
+    expect(r.kept.find((w) => w.name === "merged")?.reason).toBe("in use by pid 300 (parity)");
+    expect(h.log.filter((l) => l.startsWith("SIG"))).toEqual([]);
+  });
+
+  it("escalates to SIGKILL for a server that ignored SIGTERM, before removing", () => {
+    const h = harness({
+      listen: lis(10),
+      ps: "300 200\n200 100\n100 1\n10 1\n",
+      cwds: rec(10, "node", `${ROOT}/merged`),
+      alive: new Set([10]),
+    });
     reapWorktrees(h.run, h.base);
     expect(h.log.slice(0, 3)).toEqual(["SIGTERM 10", "SIGKILL 10", `remove ${ROOT}/merged`]);
   });
 
+  it("keeps the tree when a server survives even SIGKILL (cannot be removed from under it)", () => {
+    const h = harness({
+      listen: lis(10),
+      ps: "300 200\n200 100\n100 1\n10 1\n",
+      cwds: rec(10, "node", `${ROOT}/merged`),
+      alive: new Set([10]),
+    });
+    h.base.alive = () => true;
+    const r = reapWorktrees(h.run, h.base);
+    expect(r.kept.find((w) => w.name === "merged")?.reason).toBe("in use by pid 10 (node)");
+    expect(h.log.some((l) => l === `remove ${ROOT}/merged`)).toBe(false);
+  });
+
   it("--dry-run lists what it would do and does nothing", () => {
-    const h = harness({ cwds: `p10\ncnode\nn${ROOT}/merged\n` });
+    const h = harness({
+      listen: lis(10),
+      ps: "300 200\n200 100\n100 1\n10 1\n",
+      cwds: rec(10, "node", `${ROOT}/merged`),
+    });
     const r = reapWorktrees(h.run, { ...h.base, dryRun: true });
     expect(r.removed).toMatchObject([{ name: "merged", killed: [10] }, { name: "r4-main" }]);
     expect(h.log).toEqual([]);
@@ -317,49 +422,64 @@ describe("reapWorktrees against real git", () => {
     }
   };
 
-  it("removes a squash-merged clean worktree (remote branch deleted) and keeps dirty, unpublished and open ones", { timeout: 60_000 }, () => {
-    const origin = join(t.path, "origin.git");
-    const repo = join(t.path, "repo");
-    mkdirSync(origin);
-    git(origin, "init", "-q", "--bare");
-    mkdirSync(repo);
-    git(repo, "init", "-q", "-b", "main");
-    git(repo, "remote", "add", "origin", origin);
-    git(repo, "commit", "-q", "--allow-empty", "-m", "init");
-    git(repo, "push", "-q", "origin", "main");
-    const heads: Record<string, string> = {};
-    for (const n of ["merged", "dirty", "unpub", "open"]) {
-      git(repo, "worktree", "add", "-q", join(".parity", "worktrees", n), "-b", `fix/${n}`);
-      const w = join(repo, ".parity", "worktrees", n);
-      writeFileSync(join(w, "f"), n);
-      git(w, "add", "f");
-      git(w, "commit", "-q", "-m", n);
-      git(w, "push", "-q", "origin", `fix/${n}`);
-      heads[n] = git(w, "rev-parse", "HEAD").trim();
-    }
-    // The merge deleted these remote branches, so only the PR's own head commit proves they were published.
-    git(repo, "push", "-q", "origin", "--delete", "fix/merged", "fix/dirty", "fix/unpub");
-    writeFileSync(join(repo, ".parity", "worktrees", "dirty", "f"), "edited");
-    const u = join(repo, ".parity", "worktrees", "unpub");
-    writeFileSync(join(u, "g"), "local only");
-    git(u, "add", "g");
-    git(u, "commit", "-q", "-m", "never pushed");
+  it(
+    "removes a squash-merged clean worktree (remote branch deleted) and keeps dirty, unpublished and open ones",
+    { timeout: 60_000 },
+    () => {
+      const origin = join(t.path, "origin.git");
+      const repo = join(t.path, "repo");
+      mkdirSync(origin);
+      git(origin, "init", "-q", "--bare");
+      mkdirSync(repo);
+      git(repo, "init", "-q", "-b", "main");
+      git(repo, "remote", "add", "origin", origin);
+      git(repo, "commit", "-q", "--allow-empty", "-m", "init");
+      git(repo, "push", "-q", "origin", "main");
+      const heads: Record<string, string> = {};
+      for (const n of ["merged", "dirty", "unpub", "open"]) {
+        git(repo, "worktree", "add", "-q", join(".parity", "worktrees", n), "-b", `fix/${n}`);
+        const w = join(repo, ".parity", "worktrees", n);
+        writeFileSync(join(w, "f"), n);
+        git(w, "add", "f");
+        git(w, "commit", "-q", "-m", n);
+        git(w, "push", "-q", "origin", `fix/${n}`);
+        heads[n] = git(w, "rev-parse", "HEAD").trim();
+      }
+      // The merge deleted these remote branches, so only the PR's own head commit proves they were published.
+      git(repo, "push", "-q", "origin", "--delete", "fix/merged", "fix/dirty", "fix/unpub");
+      writeFileSync(join(repo, ".parity", "worktrees", "dirty", "f"), "edited");
+      const u = join(repo, ".parity", "worktrees", "unpub");
+      writeFileSync(join(u, "g"), "local only");
+      git(u, "add", "g");
+      git(u, "commit", "-q", "-m", "never pushed");
 
-    const prs: PrHead[] = [
-      { headRefName: "fix/merged", state: "MERGED", headRefOid: heads.merged },
-      { headRefName: "fix/dirty", state: "MERGED", headRefOid: heads.dirty },
-      { headRefName: "fix/unpub", state: "MERGED", headRefOid: heads.unpub },
-      { headRefName: "fix/open", state: "OPEN", headRefOid: heads.open },
-    ];
-    const r = reapWorktrees(run, { dir: repo, prs, round: 5 });
-    expect(r.removed.map((w) => w.name)).toEqual(["merged"]);
-    expect(existsSync(join(repo, ".parity", "worktrees", "merged"))).toBe(false);
-    expect(Object.fromEntries(r.kept.map((w) => [w.name, w.reason]))).toEqual({
-      dirty: "uncommitted changes",
-      unpub: "unpublished commits",
-      open: "PR open",
-    });
-    for (const n of ["dirty", "unpub", "open"])
-      expect(existsSync(join(repo, ".parity", "worktrees", n))).toBe(true);
+      const prs: PrHead[] = [
+        { headRefName: "fix/merged", state: "MERGED", headRefOid: heads.merged },
+        { headRefName: "fix/dirty", state: "MERGED", headRefOid: heads.dirty },
+        { headRefName: "fix/unpub", state: "MERGED", headRefOid: heads.unpub },
+        { headRefName: "fix/open", state: "OPEN", headRefOid: heads.open },
+      ];
+      const r = reapWorktrees(run, { dir: repo, prs, round: 5 });
+      expect(r.removed.map((w) => w.name)).toEqual(["merged"]);
+      expect(existsSync(join(repo, ".parity", "worktrees", "merged"))).toBe(false);
+      expect(Object.fromEntries(r.kept.map((w) => [w.name, w.reason]))).toEqual({
+        dirty: "uncommitted changes",
+        unpub: "unpublished commits",
+        open: "PR open",
+      });
+      for (const n of ["dirty", "unpub", "open"])
+        expect(existsSync(join(repo, ".parity", "worktrees", n))).toBe(true);
+    },
+  );
+});
+
+describe("fetchPrs", () => {
+  it("drops fork PRs: a branch name reused by a fork says nothing about our worktree", () => {
+    const run = () =>
+      JSON.stringify([
+        { headRefName: "fix/a", state: "MERGED", isCrossRepository: true },
+        { headRefName: "fix/b", state: "MERGED", isCrossRepository: false },
+      ]);
+    expect(fetchPrs(run, "/t").prs?.map((p) => p.headRefName)).toEqual(["fix/b"]);
   });
 });
