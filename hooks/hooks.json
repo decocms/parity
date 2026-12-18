@@ -27,6 +27,10 @@
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/merge-guard.mjs\"",
             "timeout": 120
+          },
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/state-stray-key.mjs\""
           }
         ]
       },
@@ -36,6 +40,23 @@
           {
             "type": "command",
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/emit-agent-lifecycle.mjs\""
+          },
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/delegation-guard.mjs\""
+          },
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/hunter-deadline.mjs\""
+          }
+        ]
+      },
+      {
+        "matcher": "Write|Edit|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/state-layout-guard.mjs\""
           }
         ]
       },
@@ -47,9 +68,27 @@
             "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/routes-scope-guard.mjs\""
           }
         ]
+      },
+      {
+        "matcher": "Bash|Read|Write|Grep|Glob|mcp__plugin_parity_context7__.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/hunter-deadline.mjs\""
+          }
+        ]
       }
     ],
     "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/hooks/state-stray-key.mjs\""
+          }
+        ]
+      },
       {
         "matcher": "*",
         "hooks": [

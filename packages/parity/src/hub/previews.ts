@@ -73,7 +73,7 @@ export function procListeners(proc = "/proc"): Listener[] {
 type State = Record<string, any> | null;
 
 /** A worktree's PR, from the gates the orchestrator records: `fix/r9-a1-img` ↔ worktree `fix-r9-a1-img`. */
-function prOf(state: State, name: string): { pr?: number; branch?: string } {
+export function prOf(state: State, name: string): { pr?: number; branch?: string } {
   for (const [k, v] of Object.entries(state ?? {})) {
     if (!/^gates/.test(k) || !v || typeof v !== "object") continue;
     const all: Array<Record<string, unknown>> = "branch" in v ? [v] : Object.values(v);

@@ -11,7 +11,7 @@ import { CoverageSection, coverageSegments } from "./hub-coverage.tsx";
 import { MilestonesPanel, TimePanel, useMilestones } from "./hub-time.tsx";
 import { Badge } from "@ui/components/badge.tsx";
 import { SEGMENTS, libraryRows, measureComponents } from "../lib/progress.ts";
-import { type ComponentMeasure, type HubEvent, type HubOverview, type LibComponent, type PlanOverview, type Question, type UsageSummary, pendingTasks } from "../lib/hub.ts";
+import { type ComponentMeasure, type HubEvent, type HubOverview, type LibComponent, type PlanOverview, type Question, type UsageSummary, type AgentsReport, pendingTasks } from "../lib/hub.ts";
 import { AgentAvatar, agentName } from "./agent-avatar.tsx";
 import { Elapsed, Empty, Num, Section, Skeleton, SplitBar, StatusDot, Tip, useFresh } from "./hub-parts.tsx";
 import { S } from "../lib/strings.ts";
@@ -185,7 +185,7 @@ function Kpis({ hub, scores, measure, pagesBy, pagesTotal, nQuestions, onCompone
       <Tile label={S.tile.agents}>
         <Big><Num value={hub.agents.length} /></Big>
         <Sub>{names.join(", ") || S.sub.noneRunning}</Sub>
-        {hub.lostAgents > 0 && <Sub>{hub.lostAgents} {S.sub.lost}</Sub>}
+        {hub.lostAgents - (hub.lost ?? []).filter((a) => a.halt).length > 0 && <Sub>{hub.lostAgents - (hub.lost ?? []).filter((a) => a.halt).length} {S.sub.lost}</Sub>}
       </Tile>
     </div>
   );
@@ -195,6 +195,9 @@ function Kpis({ hub, scores, measure, pagesBy, pagesTotal, nQuestions, onCompone
 
 const fmtTokens = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n));
 const fmtUsd = (n: number) => `US$ ${n.toFixed(2)}`;
+/** An agent bucket's cost: a floor (`≥`) when any run in it was not priced in full. */
+const fmtBucketUsd = (b: { costUsd: number | null; costPartial?: boolean; unpricedRuns?: number }) =>
+  b.costUsd == null ? "—" : `${b.costPartial || (b.unpricedRuns ?? 0) > 0 ? "≥" : ""}${fmtUsd(b.costUsd)}`;
 
 /** One bar per UTC day with a call. A day whose calls reported no tokens is a dashed stub, not a zero bar. */
 function TokenBars({ days }: { days: UsageSummary["days"] }) {
@@ -218,7 +221,7 @@ function TokenBars({ days }: { days: UsageSummary["days"] }) {
 }
 
 /** System > Usage: the CLI's LLM ledger, totals over the daily bars and the per-feature table. */
-export function UsageScreen({ usage }: { usage: UsageSummary | null }) {
+export function UsageScreen({ usage, agents }: { usage: UsageSummary | null; agents?: AgentsReport | null }) {
   const none = !usage?.calls;
   return (
     <div className="mx-auto w-full max-w-5xl space-y-4 p-4 lg:p-6">
@@ -229,6 +232,15 @@ export function UsageScreen({ usage }: { usage: UsageSummary | null }) {
           {S.usage.noneAnswered(usage.calls)}{usage.lastError ? ` ${S.usage.lastError} ${usage.lastError}` : ""}
         </p>
       )}
+      {/* A feature whose newest calls all came back empty or failed: it is not "quiet", it is not working. */}
+      {usage?.uncollected ? (
+        <p className="rounded-lg border border-tone-warn/40 bg-tone-warn/10 px-3 py-2 text-sm">{S.usage.uncollected(usage.uncollected)}</p>
+      ) : null}
+      {usage?.silent?.map((q) => (
+        <p key={q.feature} role="alert" className="rounded-lg border border-tone-bad/40 bg-tone-bad/10 px-3 py-2 text-sm text-tone-bad">
+          {S.usage.silent(q.feature, q.run, q.lastError?.slice(0, 80) ?? "")}
+        </p>
+      ))}
       <div className="grid grid-cols-3 gap-3">
         <Tile label={S.usage.tokens}>
           <Big>{usage?.tokens == null ? "—" : fmtTokens(usage.tokens)}</Big>
@@ -246,6 +258,26 @@ export function UsageScreen({ usage }: { usage: UsageSummary | null }) {
       <Section title={S.usage.daily}>
         <TokenBars days={usage?.days ?? []} />
       </Section>
+      {agents?.agents.length ? <AgentsTable agents={agents} /> : null}
+      {([[S.usage.byRound, usage?.byRound.map((r) => ({ key: r.round, label: S.usage.round(r.round), ...r })) ?? []]] as const).map(([title, rows]) =>
+        rows.length ? (
+          <Section key={title} title={title}>
+            <table className="w-full text-sm">
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.key} className="border-b border-border last:border-0">
+                    <td className="py-1.5 font-mono text-xs">{r.label}</td>
+                    <td className="py-1.5 text-right tabular-nums">{r.tokens == null ? "—" : fmtTokens(r.tokens)}</td>
+                    <td className="py-1.5 text-right tabular-nums text-muted-foreground">{r.calls}×</td>
+                    <td className="py-1.5 text-right tabular-nums text-muted-foreground">{fmtBucketUsd(r)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {usage?.unpriced.length ? <Sub>{S.usage.unpriced(usage.unpriced.join(", "))}</Sub> : null}
+          </Section>
+        ) : null,
+      )}
       <Section title={S.usage.byFeature}>
         {usage?.byFeature.length ? (
           <table className="w-full text-sm">
@@ -265,6 +297,53 @@ export function UsageScreen({ usage }: { usage: UsageSummary | null }) {
         )}
       </Section>
     </div>
+  );
+}
+
+/** System > Usage > Agentes: one row per agent type (`GET /api/agents`, timeline/agents.ts). A dash is "not measured / not judged", never a 0% or a 100%. */
+function AgentsTable({ agents }: { agents: AgentsReport }) {
+  const c = S.usage.agentCols;
+  const pct = (x: number | null) => (x === null ? "—" : `${Math.round(x * 100)}%`);
+  const tok = (x: number | null) => (x === null ? "—" : fmtTokens(x));
+  return (
+    <Section title={S.usage.agents}>
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="border-b border-border text-left text-xs text-muted-foreground">
+            <th className="py-1.5 font-normal">{c.agent}</th>
+            <th className="py-1.5 text-right font-normal">{c.runs}</th>
+            <th className="py-1.5 text-right font-normal">{c.min}</th>
+            <th className="py-1.5 text-right font-normal">{c.out}</th>
+            <th className="py-1.5 text-right font-normal">{c.inCw}</th>
+            <th className="py-1.5 text-right font-normal">{c.cacheRd}</th>
+            <th className="py-1.5 text-right font-normal">{c.cost}</th>
+            <th className="py-1.5 text-right font-normal">{c.firstTry}</th>
+            <th className="py-1.5 text-right font-normal">{c.rework}</th>
+            <th className="py-1.5 pl-3 font-normal">{c.models}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {agents.agents.map((a) => (
+            <tr key={a.agent} className="border-b border-border last:border-0">
+              <td className="py-1.5 font-mono text-xs">{a.agent}</td>
+              <td className="py-1.5 text-right tabular-nums">{a.runs}</td>
+              <td className="py-1.5 text-right tabular-nums">{a.avgMinutes ?? "—"}</td>
+              <td className="py-1.5 text-right tabular-nums">{tok(a.tokens.avgOutput)}</td>
+              <td className="py-1.5 text-right tabular-nums">{tok(a.tokens.avgInputCacheWrite)}</td>
+              <td className="py-1.5 text-right tabular-nums">{tok(a.tokens.avgCacheRead)}</td>
+              <td className="py-1.5 text-right tabular-nums text-muted-foreground">{a.costUsd === null ? "—" : `${a.costPartial ? "≥" : ""}${fmtUsd(a.costUsd)}`}</td>
+              <td className="py-1.5 text-right tabular-nums">{a.firstAttemptApproval.rate === null ? "—" : `${pct(a.firstAttemptApproval.rate)} (${a.firstAttemptApproval.approved}/${a.firstAttemptApproval.judged})`}</td>
+              <td className="py-1.5 text-right tabular-nums">{pct(a.rework.pct)}</td>
+              <td className="py-1.5 pl-3 font-mono text-xs text-muted-foreground">{Object.entries(a.models).map(([m, n]) => `${m}×${n}`).join(", ") || "—"}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <Sub>{S.usage.agentsNote}</Sub>
+      {agents.notes.map((n) => (
+        <Sub key={n}>{n}</Sub>
+      ))}
+    </Section>
   );
 }
 
@@ -530,7 +609,7 @@ export function Dashboard({ hub, plan, library, events, questions, onRefresh, on
       <div className="col-span-12 min-w-0"><TimePanel hub={hub} /></div>
       <div className="col-span-12 min-w-0">
         <Section title={S.section.now}>
-          <NowAgents agents={hub.agents} lost={hub.lostAgents} />
+          <NowAgents agents={hub.agents} lost={hub.lostAgents} lostDetail={hub.lost} unpublished={hub.unpublished} />
         </Section>
       </div>
 

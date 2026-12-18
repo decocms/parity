@@ -68,7 +68,29 @@ One server, two faces:
   `running | finished | lost | halted` with its task and age, the stream pill (*Ao vivo* while the
   SSE is open, *Reconectando* while EventSource retries, *Atualizando a cada 10 s* in an MCP host,
   which has no stream) and the CLI's LLM token total from `/api/usage`. `running` follows the same
-  rule as the run overview (`liveRule`): an unmatched start from a dead session is `lost`. The main
+  rule as the run overview (`liveRule`): an unmatched start from a dead session is `lost`.
+  A lost agent carries `halt` when the log has a `halt-start` written after the agent's start and
+  before another session took over (by log position, like `halts.ts`), within the ghost bound (3 h): the
+  screen then reads "parado: limite de gasto da org" (`usage-limit`), "esperando o owner" (`waiting-owner`)
+  and so on, plus "deve voltar às HH:MM" while the halt is open and the reset is known, or "o loop retomou às
+  HH:MM" once its `halt-end` is written. No halt recorded: it stays "perdido (sessão encerrada)", never a
+  reason made up. No new event: it reads `halt-start`/`halt-end`.
+  **Unpublished work** (`unpublished` on the overview and on a stopped agent's session): each worktree
+  under `<target>/.parity/worktrees/` with commits no remote-tracking ref has, or uncommitted changes,
+  reads "N commits locais não enviados (branch X)". It is read with `git --no-optional-locks status` and
+  `git rev-list HEAD --not --remotes` (a pure read: it never takes the `index.lock` an agent's own
+  `git add` needs), asynchronously and at most 8 worktrees at a time. A request never waits for git: it
+  gets the last answer and, when it is older than 15 s, starts a refresh in the background (the first poll
+  of a hub has nothing yet: the sessions view and the overview say so with `unpublishedReadAt: null`, and a
+  consumer must read an empty `unpublished` next to a null as "not read yet", never as "all published"; the
+  `SESSIONS` tool description says the same). A worktree that no longer exists is not
+  listed, and neither is one whose branch has a merged PR (found through the gates) when it is clean and its HEAD is
+  the PR's last head (`headRefOid`, cached with the PR): after a squash merge the work is on main, but a commit
+  made since, an uncommitted file, or a merge the hub only knows from the hook (no head to compare) keeps it listed. An agent is matched to its worktree by the `worktree` recorded on its `agent-start` (a
+  `worktree: <path>` line in the dispatch's first four lines, else the dispatcher's cwd inside
+  `.parity/worktrees/`), exactly. Only for logs without it, by its card/component equal to the whole worktree
+  name or the branch's last segment (a known role prefix `port|fix|fwup|perf|qa|review|hunt|feat|style` allowed: `header` is `port-header`, not `fix-header-2`, and `footer` is not `header-footer`).
+  Shown on the agent only once it is no longer running. The main
   session has no `agent-start`, so the orchestrator is one entry built from the events that carry no
   `agent`; its list leaves out the live feed's bookkeeping types (`NOISE_TYPES`, which includes
 `parity watch`'s once-a-minute `heartbeat`) before the 100-event cap and says how many it hid
@@ -114,8 +136,9 @@ agora* and the run's state (the orchestrator itself may still be `rodando` below
     route.
 - **Uso de LLM** (`GET /api/usage`, `LLM_USAGE`, `summarizeUsage` in `src/llm/usage.ts`): the CLI's
   `llm-usage.jsonl` totals (tokens, cost, calls, errors, calls that reported no tokens), a bar per
-  UTC day (last 30) and a per-feature table. Only parity's own LLM calls are in that ledger; Claude
-  Code agent tokens are not. An empty ledger answers `calls: 0` with null totals and every tile
+  UTC day (last 30) and a per-feature table, plus a per-round table of the agent dispatches and an *Agentes* table (`GET /api/agents`, `parity agents`: runs, minutes
+  and tokens per run, cost, models, first-attempt approval, rework; a dash is "not measured / not judged", never 0% or 100%). Dispatches are priced from the default table in `src/llm/prices.ts`, or `PARITY_PRICES`; models without a price are listed, partly priced runs show a floor. The top tiles are the CLI's own calls only; `/api/usage` also collects new dispatches (throttled per migration directory) and reports `uncollected`. A feature whose newest calls (3 or more) were all empty or failed gets a red banner, and
+  the `llm-features` item in `parity readiness` fails. An empty ledger answers `calls: 0` with null totals and every tile
   reads "sem dados" — never a 0. The desktop Overview adds two KPI tiles — *Achados abertos* (open
   queue cards by severity, `RUN_OVERVIEW.counts.findings`; null, shown as "sem dados", when the
   queue never held a card) and *LLM (CLI)* (opens Uso de LLM) — and the daily token bars under the

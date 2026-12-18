@@ -153,7 +153,7 @@ export function workersUpCommand(opts: {
           cwd,
           detached: true,
           stdio: ["ignore", log, log],
-          env: { ...process.env, PARITY_AGENT: id },
+          env: { ...process.env, PARITY_AGENT: id, CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: "2" },
         },
       );
       child.on("error", (e) => console.error(chalk.red(`${id}: ${e.message}`)));

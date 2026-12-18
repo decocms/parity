@@ -5,15 +5,20 @@ turns and sessions get cut off mid-phase.
 
 ## Trigger
 
-1. Read `.parity/migration.json` from the current directory or any parent.
-   - If none is found, tell the user there's nothing to resume and point them at
+1. Locate `.parity/` from the current directory or any parent (read state only through
+   `parity state get <key> --json`, one key at a time).
+   - If there is no `.parity/migration.json`, tell the user there's nothing to resume and point them at
      `/parity:migrate`. Stop.
-2. If `.parity/rounds/handover.md` exists, read it FIRST: it is what the previous
+2. If `parity state get rounds/handover.md` prints a handover (exit 2 = none), read it FIRST: it is what the previous
    session (or a context restart, see `hooks/context-restart.mjs`) wrote for exactly
-   this moment — open PRs and gates, cards, parked questions, goldens, ports, next
+   this moment — open PRs and gates, cards, parked questions, the current golden, ports, next
    actions. Where it disagrees with `.parity/migration.json` or the plan, the files
    win. Then load `skills/migration-orchestrator/SKILL.md` (one skill reference per
    turn; pass any further reference paths to the agents instead of loading them).
+2b. **A migration that predates `state.golden`**: if `parity state get golden --json` prints `null` and the
+   handover or an earlier `run --record` names a prod recording directory, adopt it once with
+   `parity golden replace <that dir>` (it is moved to `.parity/golden`; any other `golden-*` leftovers are
+   the owner's to move to `attic/`, the doctor lists them). No recording at all: record one (phase `parity`).
 3. **Recover interrupted work before dispatching anything new.** A limit kills
    the subagents with the main turn, and what they had not pushed sits in their
    worktrees. Dispatch `runner` with this `cmd` (signal: "every output line"):
@@ -39,7 +44,7 @@ turns and sessions get cut off mid-phase.
    If `autonomy.confirmedAt` is set, the run contract holds: **do not ask it again**,
    and do not end this turn with a question — this command also runs headless
    (`claude --resume <id> -p /parity:resume`, from `hooks/resume-when-ready.mjs`),
-   where nobody can answer. Read `.parity/questions.jsonl`: answered questions
+   where nobody can answer. Run `parity question list --json`: answered questions
    unblock their work (apply the answer first), open ones stay parked.
    **Exception — an oversized branch.** If the current branch or an open PR is
    over `budget.maxPrFiles` / `maxPrLines` (`gh pr view <n> --json

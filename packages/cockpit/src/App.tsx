@@ -47,8 +47,10 @@ import {
   subscribeEvents,
   type SessionsView,
   type StreamStatus,
+  type AgentsReport,
   type UsageSummary,
   loadSessions,
+  loadAgents,
   loadUsage,
   base,
 } from "./lib/hub.ts";
@@ -126,6 +128,7 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
   const [spin, setSpin] = useState(false);
   const [sessions, setSessions] = useState<SessionsView | null>(null);
   const [usage, setUsage] = useState<UsageSummary | null>(null);
+  const [agents, setAgents] = useState<AgentsReport | null>(null);
   const [stream, setStream] = useState<StreamStatus | null>(null);
   // Only `parity cockpit` has the pre-React page; the hub's context carries no path, so no link.
   const [legacy, setLegacy] = useState<string | null>(null);
@@ -148,6 +151,16 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
     setTasks(t);
     setQuestions(q);
   }, []);
+
+  // The Agentes table reads both logs whole: only fetched (and re-fetched on the poll) while the
+  // usage screen is the one open.
+  useEffect(() => {
+    if (screen !== "usage") return;
+    const load = () => void loadAgents().then(setAgents);
+    load();
+    const poll = setInterval(load, 10_000);
+    return () => clearInterval(poll);
+  }, [screen]);
 
   useEffect(() => {
     void loadContext().then((c) => {
@@ -356,7 +369,7 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
           {screen === "tasks" && <TasksScreen tasks={tasks} hub={hub} library={library} pages={pages} onCreated={() => void refresh()} />}
           {screen === "activity" && <ActivityScreen events={events} />}
           {screen === "sessions" && <SessionsScreen data={sessions} stream={stream} runStatus={st ?? "no-events"} />}
-          {screen === "usage" && <UsageScreen usage={usage} />}
+          {screen === "usage" && <UsageScreen usage={usage} agents={agents} />}
         </main>
         </div>
 

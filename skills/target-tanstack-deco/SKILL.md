@@ -64,6 +64,9 @@ Saved type names are never renamed (content stores them); a rename keeps the old
 
 **No async rendering in v8.** There is no `Lazy`/`Deferred` and no `/deco/render`; every section
 renders in the first SSR HTML. Keep the payload small by trimming props, not by deferring.
+Content that still carries `Lazy`/`SingleDeferred`/`Deferred` comes through `parity deco port-page
+<block> --into .` (it unwraps them, keeps the saved-block names, and prunes with `deco check --json`);
+do not unwrap by hand.
 
 ### VTEX on v8
 

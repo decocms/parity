@@ -79,7 +79,7 @@ describe("sessionsView", () => {
 
   it("no events is an empty view, distinct from one where everything finished", () => {
     const empty = sessionsView([], NOW);
-    expect(empty).toEqual({ running: 0, total: 0, groups: [] });
+    expect(empty).toEqual({ unpublishedReadAt: null, running: 0, total: 0, groups: [] });
     const idle = sessionsView(
       [
         ev(10, "agent-start", { agent: "runner", id: "r" }),

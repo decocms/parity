@@ -56,6 +56,8 @@ async function loadSdk(): Promise<SdkModule | null> {
     console.error(
       `[llm-claude-sdk] failed to load @anthropic-ai/claude-agent-sdk: ${(err as Error).message}`,
     );
+    // A call that never reached a model is an error with a reason, not "the model had nothing to say".
+    noteFailure("the Claude Agent SDK could not be loaded");
     return null;
   }
 }
@@ -256,6 +258,7 @@ async function awaitResult(
       return msg;
     }
   }
+  noteFailure("the SDK stream ended without a result message");
   return null;
 }
 
@@ -311,24 +314,32 @@ export async function callToolSdk<T>(
     // attempt a parse, with the same fence/brace repair the OpenRouter
     // provider uses.
     const text = success.result;
+    // `"null"` / `"[]"` / `"3"` parse fine and are not an answer to an object-root schema: a
+    // parsed non-object used to flow out as the call's result with no failure noted.
+    const asObject = (raw: string): T | null => {
+      const v = JSON.parse(raw) as unknown;
+      return v && typeof v === "object" && !Array.isArray(v) ? (v as T) : null;
+    };
     if (typeof text === "string") {
       try {
-        return JSON.parse(text) as T;
+        const v = asObject(text);
+        if (v) return v;
       } catch {
         const repaired = tryRepairJson(text);
         if (repaired) {
           try {
-            return JSON.parse(repaired) as T;
+            const v = asObject(repaired);
+            if (v) return v;
           } catch {
             /* fall through */
           }
         }
-        console.error(
-          `[llm-claude-sdk] no structured_output and result is not parseable JSON (head=${text.slice(0, 80)})`,
-        );
-        noteFailure("no structured output and the reply is not JSON");
       }
-    }
+      console.error(
+        `[llm-claude-sdk] no structured_output and result is not a JSON object (head=${text.slice(0, 80)})`,
+      );
+      noteFailure("no structured output and the reply is not a JSON object");
+    } else noteFailure("the call succeeded without a structured output or a text reply");
     return null;
   } catch (err) {
     console.error(`[llm-claude-sdk] failed: ${(err as Error).message}`);
@@ -355,7 +366,9 @@ export async function callMessageSdk(
     await settle(acct, result, params.model);
     if (!result) return null;
     if (result.subtype !== "success" || result.is_error) return failed(result);
-    return (result as SdkResultSuccess).result ?? null;
+    const reply = (result as SdkResultSuccess).result;
+    if (typeof reply !== "string") noteFailure("the call succeeded without a text reply");
+    return typeof reply === "string" ? reply : null;
   } catch (err) {
     console.error(`[llm-claude-sdk] failed: ${(err as Error).message}`);
     noteFailure((err as Error).message);

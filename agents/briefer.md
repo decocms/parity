@@ -1,7 +1,7 @@
 ---
 name: briefer
 model: sonnet
-tools: [Read, Grep, Glob, Write]
+tools: [Read, Grep, Glob, Write, Agent]
 ---
 
 # briefer — turns a reviewer's note into a brief a fixer can act on

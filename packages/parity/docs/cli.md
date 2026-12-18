@@ -44,14 +44,21 @@
 | `parity drift` | How far has the SOURCE repo moved since the migration cut / last reconcile? Commits + changed files grouped by path as JSON; exit 0 none, 1 drift, 2 could not tell ([below](#parity-drift--what-did-the-source-ship-since-the-cut)) |
 | `parity gate` | Pre-commit regression gate: did this change break a page that was fine at the last accepted state? One load per page x viewport against the candidate's OWN baseline (`gate-baseline.json`); exit 0 no regression with at least one page compared, 1 regression, 2 could not judge ([below](#parity-gate--did-this-change-break-a-page-that-was-fine)) |
 | `parity probe` | Read ONE page, fast, print only what was asked (compact JSON): section heights, WHICH links / images / text differ, console and requests by pattern, an element's box and style, whether a click lands. The replacement for a throwaway browser script ([below](#parity-probe--one-question-one-page-seconds)) |
+| `parity state get <name>` | The one reader for migration data that has no dedicated command: ONE registered `migration.json` key (never the whole ~200 KB file), `intake.json`, `rounds/handover.md`, or `events.jsonl` filtered by `--type` / `--since` / `--limit` (default 50, max 500). An unregistered name exits 2 with the place that data lives; an unset key prints `null` and says so on stderr ([below](#one-home-per-datum)) |
+| `parity state set <key>` / `merge [<key>]` / `append [<key>]` | The one writer of `migration.json`: `--json '<value>'` or `--file <path\|->`, `--init` for the first write of a new migration. Registered keys only (an unknown one fails with its home; `gates…` is a registered family), a pointer key (`intake`) cannot grow sub-keys, `source.snapshot` is never rewritten, the write is atomic (temp file + rename) and logs `state-set {key}`. `set` replaces one key; `merge` puts scalars and shallow-merges objects and **refuses a list** (it would drop older `decisions`/`queue` entries); `append` adds to a list and keeps the old entries. With no key, `merge`/`append` take an object of keys in one write |
+| `parity doctor` | Lists `migration.json` keys and `.parity/` entries outside the layout registry (a `scopePages` copy beside `routes.json`, an `intake` copy, `round0..N` keys, `migration-plan.local.json`, loose `golden-*` dirs and `.pid`/`.log` files) with the place the data belongs; `attic/` is ignored. Exit 0 clean, 1 strays, 2 nothing to check ([below](#one-home-per-datum)) |
+| `parity golden replace <recording>` | Makes a finished `run --record` dir THE golden: moves it to `.parity/golden/`, deletes the previous one, points `state.golden` at it (`path`, `recordedAt`, URLs, `--score`) and logs one `golden-replaced {from, to, score}` event (`from: null` on the first install) and `state-set {key: golden}`. The swap stages the recording in `golden.next`, then two renames (`golden` → `golden.old`, `golden.next` → `golden`, then `.old` removed) with rollback. A kill between them leaves `golden.old` + `golden.next` and no `golden`; the next call recovers first (no usable source: it finishes the replace from `golden.next`; a fresh source: it drops the stale `.next` and restores `.old`), and a source that is `golden.next`/`golden.old` is refused. If the new recording cannot be moved back after a failure, it is kept in `golden.next` and the error says so. Superseded recordings are not kept; re-record if one is ever needed |
 | `parity inventory` | What a listing (`--kind plp`) or product page (`--kind pdp`) is made of, per side and viewport, and with `--cand` + `--prod` what differs structurally (not prices): cards, facets, sort, pagination, banner, variants, buy CTAs. The replacement for a throwaway card-counting script ([below](#parity-inventory--what-is-on-the-page-not-what-it-costs)) |
 | `parity capacity` | May one more heavy agent start on this machine now, and how many more? Cores, load, available memory, swap and free disk -> `slots`; exit 0 admit, 1 no headroom, 2 could not measure enough ([below](#parity-capacity--may-one-more-agent-start)) |
+| `parity exec` | Run ONE command and keep its whole output out of the caller's context: stdout+stderr go to `.parity/logs/<id>.log`; printed are the exit code, the time, every error/warning line with its line number, the last 20 lines and the log path. Deterministic, no LLM; the runner subagent uses it ([below](#parity-exec--a-long-log-never-enters-an-agents-context)) |
+| `parity deco port-page` | Port ONE CMS page block from a v7 source into a v8 target, deterministically: unwrap the `Lazy`/`SingleDeferred`/`Deferred` wrappers, apply the legacy type renames, rejoin strings spread into numeric keys, report `ids: [null]`, copy the saved blocks it references under the same name, remove the keys `deco check` calls `unknown field`. Exit 0 written and checked clean, 1 needs a decision (never a pass), 2 nothing written ([below](#parity-deco-port-page--the-hygiene-a-porter-improvised)) |
 | `parity loop state` | Is the run draining for a context restart? Reads the `loop.json` next to the nearest `.parity/migration.json` (the file the Stop hook writes); exit 0 not draining, 1 draining (dispatch nothing), 2 unreadable |
 | `parity loop stagnation` | The round-level stagnation gate: did the last 2 rounds file any card the board had never seen (`findings-filed` from `parity qa file --dir --round`), and did the score rise? Exit 0 moving, 1 stagnant (nothing new, score flat), 2 cannot judge (a round with no filing or no score). Not the Stop hook's `noProgress`, which counts turns with no progress event |
 | `parity budget` | The run's token budget (`budget.tokens`) against what it spent: the transcripts `parity timeline` reads plus parity's own `llm-usage.jsonl`. Records `budget-usage`; the autonomy Stop hook warns at 80% and stops the loop at 100% (`loop-stop {reason: token-budget}`, a `waiting-owner` halt). Exit 0 ok/warn, 1 spent, 2 cannot judge (no budget, nothing measured). Only the owner raises the budget |
 | `parity time` | How long did the migration take, and why did it stop? Wall, active and stopped hours (stops by reason), per phase and round; work time by agent x outcome (median/p90); tokens by agent and account label. `--round n --json` feeds the `round-summary` ([below](#parity-time--how-long-and-why-it-stopped)) |
 | `parity timeline` | Where did the time and tokens go? Per phase/round, agent type, concurrency, measurement, pauses, score, token use by agent/kind/phase/tool, from `events.jsonl` and the Claude Code transcripts ([below](#parity-timeline--where-did-the-time-and-tokens-go)) |
 | `parity usage` | The CLI's own LLM calls by feature and by model: calls, empty/error rate, p50/p90 latency, tokens, cache hit ratio, cost, from `llm-usage.jsonl` ([below](#parity-usage--the-clis-llm-calls-by-role)) |
+| `parity agents` | One row per agent type from `<dir>/events.jsonl` and the usage ledger: runs, mean minutes, mean tokens per run (output, input + cache write, cache read), cost, models, first-attempt approval and rework. `--round N`, `--phase P`, `--json`, `--prices <file>` (or `PARITY_PRICES`; without it cost is `-`), `--dir` (default `.parity/`). Reads the agents' transcripts into the ledger first (`--no-collect` skips it). First-attempt approval = of the producer dispatches with `attempt` 1 that a gate judged, the share no gate sent back; rework = dispatches with `attempt` > 1 of those that carry one, and the share of tokens they spent. An agent no gate judged has approval `-`, never 100%; one whose dispatches carry no `attempt` (a gate, an older log) has rework `-`, never 0%. A `review-verdict` that names no `attempt` is listed aside (`unattributedVerdicts`), in nobody's rate. Exit 2: nothing to report |
 | `parity mcp` | Expose the migration over MCP on stdio — state, board, worksheet, run verdicts ([`mcp.md`](./mcp.md)) |
 | `parity catalog` | Move a product catalog between platforms: `--from <source> --to <target>` (VTEX → Nuvemshop today), idempotent plan, resumable load, rollback, storefront assets. Same tree as the standalone `catalog` bin — reference: [`packages/catalog/README.md`](../../catalog/README.md) |
 | `parity cockpit` | The hub's React app on loopback with the writes on: component status and as-is / upgrade decisions, headless tasks, settings, PRs; the pre-React page at `/legacy` ([`cockpit.md`](./cockpit.md)) |
@@ -79,6 +86,7 @@
 | `parity event` | Append a typed migration event to `<dir>/events.jsonl` (`<type>`, `--dir` default `.parity/`, `--data <json>`) — the sanctioned emission path for hooks and the orchestrator. `parity hub` and `parity cockpit` tail this file into their live activity feed. Types: `phase-change`, `status`, `dispatch`, `bench`, `section`, `run`, `plan-mutation`, `score`, `note`, `build`, `commit` |
 | `parity card log\|ls <component>` | A card's thread. `log --kind comment\|outcome\|verdict\|decision --text "<line>" [--agent <name>]` appends to `<dir>/cards/<slug>.jsonl` and emits `card-thread`; `ls [--last 10] [--max-chars 2000] [--json]` prints newest first, capped (the newest entry is always kept). The orchestrator pastes `ls` into every dispatch that names the component |
 | `parity route check --dir <.parity> (--card <id> \| --pr <n>) [--repo <owner/name>] [--diff-files <file>\|-] [--json]` | A card's route against the policy floor (`phases/triage-fix.md`). The floor is computed from the diff (file list plus a content scan: auth/session/cart/checkout/server fn/cache/env/proxy paths and keywords; logic vs visual-only by file type and changed lines; lines over `budget.maxPrLines`; `package.json`), then compared with the card's route (queue, else the latest `card-route` event) and, with `--pr`, with the steps `state.gates[<pr>]` records as resolved. `--diff-files` takes a unified diff or a bare file list (a list has no lines to scan, so code files count as logic). `--card` is optional with `--pr`: the card is every queue row whose `pr` names that PR (bare number, `#n`, or a PR URL of the target repo; several cards sharing it are judged together, their routes unioned). `--repo` (default `state.target.repo`) goes to every `gh pr diff/view`, each bounded at 30 s. With neither `--card` nor `--pr`: usage error (exit 64), no event. Exit 0 ok, 1 missing steps (`not-on-route` or `not-recorded`; the orchestrator adds them, never removes), 2 cannot judge (no diff, or no route AND nothing recorded for the PR: never a pass). A card with no route is judged against the floor alone: every required step must appear resolved in `state.gates[<pr>]` or as an ok `agent-stop` for the card, else `missing` (`not-recorded`). Emits `route-check`; `hooks/merge-guard.mjs` also runs it (`--pr <n> --repo <target.repo> --json`) when a merge has no ok for the PR's current head, and allows only if the event it wrote is ok for that head |
+| `parity route batch --dir <.parity> [--max-cards <n>] [--json]` | Which waiting (`todo`) queue cards may share one writer agent, worktree and PR (`phases/triage-fix.md`, Batching). Same round and component (no component: same page), at most `--max-cards` (default 4); a card whose route has `security`, `*-test`, `cms-writer`, `perf-optimizer` or `benchmark`, whose kind is `perf`/`sensitive`, or that has no route stays alone and is listed with the reason. A batch's route is the union of its cards' routes. The JSON carries `limits {maxPrFiles, maxPrLines}` from the budget, for the batch's fixer, which returns the cards it could not fit as `oversize`. Cards with no round recorded stay alone. Read-only: it writes nothing and emits nothing. Exit 2 when `migration.json` cannot be read (never "no batches") |
 | `parity queue show [--dir .parity] [--card <id>]` | Print the queue as the hub reads it: `migration.json`'s `queue` with the sync overlay (`.parity/queue-sync.json`) merged over it. The orchestrator reads the queue with this, never by cat-ing `migration.json`, whose PR links and PR-derived statuses live in the overlay. Exit 2 when `--card` names no card |
 | `parity queue sync [--dir .parity] [--dry-run] [--json]` | Reconcile the queue `status` with GitHub (written to `.parity/queue-sync.json`, never `migration.json`; see below): every PR of the card merged -> `done` (a card `deferred` with a `reason` stays), any open -> `in_review`, drafts only -> `in_progress`, all closed unmerged -> `todo` with `note: "PR closed without merge"`. `pr` may list several (`"67,68,69"`, `#n`, or a PR URL of the target repo); any other text in it makes the card unreadable, and a card's free text is never mined for PRs. A done card is never demoted by closed PRs, a deferral with a reason is never overridden by an open one. A card with no PR, or whose PRs `gh` cannot read, is never touched. **Linking:** a PR opened by `runner` names its card only in the title or branch, so sync lists the target repo's PRs created since the run's first event and appends each PR that is on no card yet to every card whose id is a token of its title/branch (exact id, else the longest hyphen-boundary prefix: `CHECK-ZERO-9` reaches `CHECK-ZERO`, and is appended even when that card already has PRs); a card with unreadable free-text `pr` is never overwritten. A `card-pr-linked {card, pr, by: "queue-sync", via}` event follows each write. The listing also seeds `pr-state.json` (state, `mergedAt`, draft), so linked PRs need no per-PR `gh pr view`. `--json` prints `{dryRun, changes, links: [{card, pr, via}], observed, withPrs, compared}`. **`--dry-run`** prints what would change (`would link (dry run)`) and writes nothing: no overlay, no events, no `pr-state.json` (PR states come from the listing or a read-only `gh pr view`), no `syncedAt`. PR states are cached in `.parity/pr-state.json` (merged/closed permanent, open ~2 min; `syncedAt` lets the Stop hook skip a sync under a minute old) and shared with the hub; the closed-without-merge note is cleared when the card moves on. Additive fields `prState`, `mergedAt`; one `status {kind:"queue", by:"queue-sync"}` event per move (plus `task-status` when the card id is an inbox task). Idempotent. The hook and sync own `.parity/queue-sync.json` (`{cards: {<id>: {pr?, status?, prState?, mergedAt?, note?}}}`, `note: null` drops the base note), re-read and replaced write-then-rename; the orchestrator owns `migration.json` and rewrites it whole once per dispatch cycle, which used to overwrite the links the hook had just written. Every reader (hub, readiness, milestones, `route check`, `plan reconcile`, `queue show`, the Stop hook) merges the overlay over the queue: `pr` numbers are unioned (free-text `pr` is left alone), the other fields win. **Who starts it:** always detached, so no caller waits on it or kills it. The Stop hook starts one each turn (skipped while the last sync is under a minute old); `parity watch` (cron) starts one every 5 minutes for an active migration only (not `phase: done`, not frozen), since a busy run's Stop hook rarely fires; the `gh pr merge` hook starts one once the merge is confirmed, after it has written its own move, so the card transitions once. `.parity/queue-sync.lock` (`{pid, start, pst, token}`) keeps two from running: it is live while its pid is (pid and process start time, so a reused pid does not hold it) and under ~75 s old; a stale one is taken over atomically; the sync removes it on exit by its token. **A sync that keeps failing** (`gh` unreachable: exit 2; a crash: exit 1) records `syncFail {exit, at, streak}` in `pr-state.json` and is not relaunched every tick: the next launch waits 15 min after one failure and an hour after two or more (by watch and by the Stop hook alike), a good run clears it, and one `queue-sync-failed {exit}` event is emitted per failure streak. The plugin runs it from the Stop hook every turn (bounded, best-effort); the PostToolUse hook `queue-from-gh.mjs` applies a `gh pr merge\|create\|close` at once, read from the command and confirmed with `gh pr view` (gh's own "Merged pull request" line is TTY-only) (`by: hook:merge`) and records `pr-merged`; a merged PR whose card is still not done after sync is reported as `queue-drift {card, pr}` |
 | `parity question add\|answer\|list` | Parked questions, `<dir>/questions.jsonl` (append-only, last line per id wins; `--dir` default `.parity/`). The only sanctioned writer: every line is validated with zod. `add --kind judgement\|hard-stop\|credential --phase <p> --question "<line>" [--option <a> …] --applied "<default or blocked>" --blocks "<what waits>" [--id <id>]` prints the id (default the next free `q-<phase>-<n>`; an existing id is refused) and emits `question-parked`. `answer <id> "<answer>" [--by user] [--via cli\|cockpit\|hub]` refuses an unknown or already answered id, appends `{id,ts,status:"answered",answer,by,via}` and emits `question-answered {id,by,via}`; the hub's `ANSWER_QUESTION` writes the same line with `via: "hub"`. `list [--open] [--json]` |
@@ -109,7 +117,7 @@ mounted under parity — same commands, same flags. Full reference lives there.
 ### Events the UI reads
 
 - `status {kind: "component"|"page", name, from, to, by}` — a plan row moved (`parity plan set-status` / `set-page-status`, the cockpit, the MCP tools). `from` is `null` when the call created the row; no event when `from === to`. `by` is `$PARITY_AGENT` if set, else `cli`, `cockpit`, `mcp` or `reconcile`.
-- `agent-start {agent, id, task, page, component?, page?, round?, card?, …}` — `component`/`page` come only from the dispatch prompt's first line, `target: component=<name> page=<path>`; absent when the line is. `round` is `state.round` at dispatch; `card` is the id on a `card: <id>` line within the prompt's first four lines (absent, never guessed). `agent-stop` carries the same `round`/`card`; a background agent's stop (which only knows `agentId`) takes them, its `id` and a `durationMs` from the matching start.
+- `agent-start {agent, id, task, page, component?, page?, round?, card?, …}` — `component`/`page` come only from the dispatch prompt's first line, `target: component=<name> page=<path>`; absent when the line is. `round` is `state.round` at dispatch; `card` is the id on a `card: <id>` line within the prompt's first four lines (absent, never guessed). `worktree` (optional, additive) is the path on a `worktree: <path>` line in those same four lines, else the dispatcher's cwd when it is inside `.parity/worktrees/<name>`: the hub uses it to show the unpublished work of exactly that worktree. `agent-stop` carries the same `round`/`card`; a background agent's stop (which only knows `agentId`) takes them, its `id` and a `durationMs` from the matching start.
 - `task-status {task, status, …}` — see `parity task`; still used when a comment also became a task.
 - `card-comment {task, component, page?, text, relayed, agent?}` — an owner comment on a card (`parity task add --comment --component <name>`). `relayed: true` = an agent was working on that component and the orchestrator forwarded it (`agent` names it); `false` = it waits in the card thread for the next dispatch.
 - `card-thread {component, ts, kind: "comment"|"outcome"|"verdict"|"decision", text, agent?}` — one line appended to `.parity/cards/<component-slug>.jsonl` by `parity card log`. The file is append-only, one JSON object per line (`{ts, kind, text, agent?}`); slug = lowercased component, non-alphanumerics to `-`.
@@ -1198,6 +1206,14 @@ the probes. A long listing page costs more: the scroll is ~250 ms per viewport-h
 cart that does not add, a menu that does not expand: anything behind an interaction is invisible
 to it. Those are `parity run`'s flows and `parity states`.
 
+## `parity doctor --plugin` — is what runs what you installed?
+
+Warns when `~/.claude/plugins/cache/parity/parity/<version>` holds a copy other than the one
+`installed_plugins.json` says is loaded, and when any cached `agents/*.md` pins a dated model id
+(`claude-haiku-4-5-20251001`) instead of the `haiku` alias. A session that resolves an old copy runs the
+old agents and models; the repo moved to aliases in #821, so a run still reporting Haiku 4.5 is a stale
+install, not a repo bug. Fix: `/plugin update parity`, then delete the old version directories. Exit 0 clean, 1 warnings.
+
 ## `parity time` — how long, and why it stopped
 
 ```
@@ -1228,7 +1244,26 @@ CLI-side LLM calls (`src/llm/client.ts`: triage, selector discovery, explain…)
 separately, one line per call in `.parity/llm-usage.jsonl` when `./.parity` exists (or at
 `PARITY_USAGE_LOG`): feature, provider, model, input/output/cache tokens, cost when the provider
 reports it, latency and outcome (`ok` / `empty` / `error`). Failed calls are included; tokens a
-provider did not report are `null`, never 0; no prompt or response content is stored.
+provider did not report are `null`, never 0 (a call whose provider sent only zeros, which the Agent
+SDK does when nothing ran, is stored as null with `usage: "unreported"`), and a blank reply is
+`empty`, not `ok`; no prompt or response content is stored.
+
+Agent dispatches go into the same file as `kind: "agent"` lines (agent, phase, round, page, card,
+model, input/output/cache tokens, `dispatchId`), read from the agents' transcripts by
+`parity usage --collect-only` (the SubagentStop hook starts it detached; `parity usage` and the hub run it too). One
+line per dispatch, written once; a dispatch whose transcript is missing, unreadable or still being
+written is skipped and retried, never written as zero. Cost is not stored: the transcript carries
+tokens, so cost is applied when read, from the default table in `src/llm/prices.ts` (source and date
+in its comment) or a table you supply (`--prices` or `PARITY_PRICES`, same shape as
+`parity timeline --prices`, replaces the default). A model with no price is listed, not guessed. The table prices
+5-minute and 1-hour cache writes apart (the transcript's `cache_creation.ephemeral_5m/1h` split is
+carried into the ledger as `models[...].cacheWrite1h`); a write the transcript did not split is
+priced at the 5-minute rate, and Haiku 5.5 dispatches whose input side passes its 100K-token
+threshold in total are priced at the lower tier: both print as a floor (`≥$x`), as does any row with
+an unpriced run. The totals above the table are the CLI's own LLM calls only; dispatches are
+`--by agent|phase|round`. In JSON, `uncollected` counts dispatches whose tokens are not in the
+ledger yet (transcript unreadable or still being written), `unmeasured` those that never can be
+(an older log without their agent id).
 
 ```bash
 parity timeline --dir <target>/.parity                 # text report
@@ -1243,9 +1278,10 @@ Totals print how many events they come from.
 
 | Event | Fields |
 | --- | --- |
-| `agent-start` | `agent`, `id` (the dispatching tool_use_id), `task` (redacted, 120 chars), `page`, `phase`, `model?`, `session`, `transcript`, `capacity?` `{slots, limitedBy, load1, availableGB}` |
+| `agent-start` | `agent`, `id` (the dispatching tool_use_id), `task` (redacted, 120 chars), `page`, `phase`, `attempt?` (porter / fixer: the Nth dispatch on the same `card`, else `component@page`, else `page`; denied and failed dispatches are not counted; absent for every other agent — perf-optimizer included, it is re-dispatched by design — when the dispatch names none of them, and when the log outgrew the hook's 8 MB read window), `model?`, `session`, `transcript`, `capacity?` `{slots, limitedBy, load1, availableGB}` |
 | `agent-backgrounded` | `agent`, `id`, `agentId` (a background launch returns at once) |
 | `agent-stop` | `agent`, `id?`, `agentId?`, `ok?`/`signal?`/`probeGap?` (the `PARITY_RESULT` line), `durationMs?`, `toolUses?`, `lastRequestTokens?`, `agentTranscript?` |
+| `review-verdict` | `verdict` (`approve` \| `changes`), `by` (`reviewer` \| `security` \| `qa`), `reasons[]` (the gate's `blockers`, else its `findings`, ≤ 8), `card?`, `page?`, `detail?` (qa's own verdict), `attempt?` (the attempt of the producer dispatch it judged: the latest producer start on the same card/page), `id`, `agentId?`, `round?`. Written by `hooks/emit-agent-lifecycle.mjs` once per gate run, from the `approved` field of its `PARITY_RESULT`; a gate that returned no `approved` (an API error, `card-reviewer`'s counts) judged nothing and writes none. A person's review is `parity event review-verdict --data '{…}'` |
 | `card-route` | `card`, `kind` (a label: `style`/`content`/`logic`/`perf`/`cls-fallback`/`sensitive`), `component?`, `route[]` (`{step, agent?, reason}`), `reason`; emitted when the triager's route is applied and again each time steps are added. `agents.minutesPerCard` joins the last kind per card to its finished runs by `component` |
 | `stale-process` | `agent`, `agentId`, `pid`, `port`, `cwd`, `command?`: a listener left running in a stopped agent's linked worktree |
 | `measure` | `command` (`run`/`gate`), `seconds`, `pages`, `viewports`, `score?`, `exit`, `baseline?` (gate only: `recorded` when the run wrote the baseline, `missing` when there was none) |
@@ -1314,6 +1350,7 @@ over time. See `NEXT.md`.
 parity usage --dir <target>/.parity         # two tables: by feature, by model
 parity usage --since 6h                     # or an ISO time
 parity usage --json                         # {total, byFeature[], byModel[]}
+parity usage --by agent|phase|round         # the agent dispatches, grouped (add --prices prices.json for cost)
 ```
 
 Per row: calls, empty and error rate, p50/p90 latency (nearest rank, failed calls included: a
@@ -1368,6 +1405,79 @@ loopback with an unguessable path; whoever starts the server stops it (SIGINT/SI
 Measured locally (macOS, 4 concurrent commands each opening one page): private browsers — 4 browser
 roots, 16 Chromium processes, ~1.0 GB RSS, ~0.3–0.6 s to first page; shared — 1 root, 7 processes,
 ~0.5 GB, ~0.1 s. Active renderers still cost per page; the saving is roots and idle helpers.
+
+## `parity exec` — a long log never enters an agent's context
+
+An agent that runs `bun install` or `next build` itself reads the whole log into a context that is
+re-read on every later turn. Every parity agent except the `runner` may now dispatch the `runner`
+(`parity:runner`, and nothing else: `hooks/delegation-guard.mjs` denies any other dispatch from a
+subagent), and the runner runs the command through `parity exec`.
+
+```bash
+parity exec <<'PARITY_CMD'
+cd <target.dir> && bun run build
+PARITY_CMD
+parity exec -- bun run build        # argv form: run directly, no shell
+```
+
+The command comes on stdin (run by `bash -c`, so `&&` and pipes work) or as argv after `--`. The
+heredoc form is the one the runner uses: its lines stay bare in the Bash call, where the PreToolUse
+guards for deploys and foreground servers read them (they also read through `parity exec --`).
+
+Output under ~80 lines and 4 KB comes back whole, under one header line
+(`[exec] exit 0 · 0.4s · 40 lines`); the log would only repeat it, so it is deleted. Larger output
+keeps its log and has this shape:
+
+```
+[exec] exit 2 · 12.3s · 451 lines · 18.2 KB
+log: .parity/logs/<ts>-<pid>-<slug>.log
+errors/warnings: 3 matched, 2 before the tail
+  L401: src/x.ts(3,1): error TS2304: Cannot find name 'y'.
+tail (20):
+  …
+```
+
+The whole stdout+stderr (interleaved as they happened) is in the log of every larger output. A line is flagged when it matches `error`/`fail`/`warn` words or a known shape
+(`error TS…`, `lint/…`, `Type error:`, `Failed to compile`, `ELIFECYCLE`; an empty JSON field such as
+`"error": null` is data, not a match); the match is deliberately wide, because a missing error line is the failure this exists to prevent. A flagged line that is
+already inside the last 20 is printed once, there. Exit code is the command's own: 127 could not
+start, 2 no command. `.parity/logs/` is append-only and never read whole. The plugin and the CLI
+install separately: against a CLI without `exec` the output begins with `error: unknown command 'exec'` (then a "Did you
+mean" line), and the runner runs the
+command plain and says `exec: unavailable` in its signal (`agents/runner.md`).
+
+Depth: `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=2` (orchestrator -> agent -> runner) is set where parity
+starts a session (resume, context restart, cockpit tasks, local workers). A session started by hand
+has no such variable and relies on the hook, which lets through only an agent that has no `Agent`.
+
+## `parity deco port-page` — the hygiene a porter improvised
+
+Every page a porter moved from a v7 site to a v8 target needed the same small fixes, written as a
+throwaway script each time. This is that script, deterministic and with a report of what it changed.
+
+```bash
+parity deco port-page .deco/blocks/pages-Home-1.json --into ../site-v8 [--drop-null-ids | --keep-null-ids] [--prune-from r.json] [--json]
+parity deco port-page "Header - Desktop" --source ../site-v7 --into ../site-v8   # a saved block, by name
+```
+
+| Step | What it does | Not done |
+| --- | --- | --- |
+| Async wrappers | `website/sections/Rendering/{Lazy,SingleDeferred,Deferred}.tsx` give way to their sections, at any depth; in a list a `Deferred` becomes ALL its sections, outside one only a wrapper holding exactly one section is unwrapped (the blocks migration script's rule; mirrored here until decocms/blocks#910 exports the step) | A wrapper outside a list that holds 0 or 2+ sections is left and reported |
+| Legacy types | `multivariate/{image,message,page}.ts` and `$live/flags/multivariate.ts` → `website/flags/multivariate.ts`; `$live/matchers/MatchAlways.ts` → `website/matchers/always.ts`; each rename is reported | `website/matchers/date.ts` / `MatchDate.ts` become `date`, which v8 has no block for: reported as a decision (move the window into a saved block `campaigns`) |
+| Split strings | `{"0":"a","1":"b"}` becomes `"ab"` | Fewer than 2 keys, a gap, a value of more than one character or a named key beside the digits: real content, left |
+| `ids: [null]` | Reported with the loader's type | **Not rewritten.** In the VTEX `productList` loaders the by-ids mode runs only for a non-empty array, so `[null]` ran a junk `sku:` query while `[]` falls through to `collection` / a search term: a shelf empty on the source would start listing products. `--drop-null-ids` applies it knowingly; `--keep-null-ids` records that it stays (still listed, exit no longer held at 1) |
+| Referenced blocks | Every `__resolveType` that names a saved block of the source is copied under the same file name, and its own references followed | A different file already in the target is kept and reported as a conflict, never overwritten or pruned |
+| Unknown fields | Runs `deco check --json` from the target's `node_modules/.bin`, removes every error-level `unknown field` in the files it wrote, runs it again and reports what is left | With no `deco` in the target, `--prune-from <report.json>` reads a saved report instead (not re-checked) |
+
+Exit 0 only when the files are written, `deco check` ran clean on them and no `ids: [null]` or
+wrapper-it-could-not-unwrap or `date` matcher awaits a decision. Exit 1 otherwise, and **no check at all is exit 1, "unchecked"**,
+however clean the content looks. Exit 2 nothing written (unknown block, missing target, invalid JSON).
+Run `deco schema` first: `deco check` validates against the schema file as it is on disk. A rerun
+REWRITES a target file that is the source with some keys removed (the output of an earlier run) and prunes it again from the check
+as it stands now: a key pruned under a stale schema comes back once the schema is fixed, and a key the source gained arrives. A
+file is reported `unchanged` only when it ends up byte-identical to what was there, and then its work is not narrated again.
+Every source file is parsed before any is written (an invalid one is exit 2 with the target untouched). With no check available a rerun does NOT rewrite a file that is a pruned variant of the source: it is kept and reported `kept (unchecked)`, since re-pruning is impossible. A rewrite lists each key it brought back as `key-restored`. `--prune-from` is validated before anything is written (no `problems` array is exit 2). Paths in the forms `a[0]`, `a["key"]`
+are understood; one that cannot be located is reported as not removed.
 
 ## `parity capacity` — may one more agent start?
 
@@ -1430,6 +1540,32 @@ worktree that exists but is not listening yet keeps the old one up — so the pr
 measurement needs is never the one reaped. The newest preview, a lone preview, detached worktrees
 not named `rN-main` and a `rN-main` that carries a branch are kept; an unreadable branch kills
 nothing.
+
+**Removing the worktrees.** After the servers, `--reap` removes the clean worktrees themselves (a
+measured run kept 24 of 26 GB in `.parity/worktrees`, ~1.2 GB each, most for PRs long merged).
+A worktree goes when its PR is **merged** or **closed**, or when it is the `rN-main` of a round
+smaller than `state.round`. Before removing, every process whose cwd is inside it is stopped by PID
+(SIGTERM, then SIGKILL after 1.5 s) only when every process with a cwd inside is one of the tree's
+listeners, something they spawned, or a `sh`/`npm`/`bun`/`node` wrapper directly above one; anything
+else (a shell, an editor, another agent's Bash, a `claude` that shows as `node`, the reaper's own
+ancestors) keeps the worktree as `in use by pid N (cmd)`, and so does a process that survives SIGKILL
+or a `lsof` that cannot be read (`could not read process cwds`). Then
+`git worktree remove` runs **without `--force`** and with a 120 s timeout (a ~1 GB `node_modules`), so git itself refuses a dirty tree. Kept, with
+the reason printed: uncommitted changes, locked, no PR yet, PR open, commits that exist on no remote
+(unless the PR's `headRefOid` equals HEAD: a squash-merge deletes the remote branch), the default
+branch, the active round's preview, an unreadable `gh` / git status / round. A folder under
+`.parity/worktrees` that git does not know is reported, never deleted.
+
+`--dry-run` prints the plan and touches nothing. `--emit` is what the hooks pass: it appends
+`stale-process`, `worktree-removed {name, reason, killed}` and always one `reap-run {servers,
+removed, kept, round, gh, serversStatus, worktreesStatus}` to `events.jsonl` (so a reaper that
+silently does nothing shows up as a `gh` status, not as an absence), and takes `.parity/reap.lock`
+so concurrent triggers collapse to one run per 2 minutes. The `SubagentStop` and `Stop` hooks start it
+detached; the end of each round runs it explicitly. `--json` is additive: `dryRun`, `gh`, `round`,
+`worktrees`.
+
+Logs and pid files of a server an agent starts belong under `.parity/jobs/`, never beside the
+worktree: a loose file in `.parity/worktrees/` is a path the reaper reports as "not a worktree".
 
 `--running` is **echoed back and never subtracted**: the 1-minute load and the available
 memory already include the agents that are running, so subtracting them would count them
@@ -2938,6 +3074,32 @@ recording ~7-8 s on a home page; ~23 s on a listing walked to the end with `--sc
 `--golden` default; use `--scroll depth:4` for ~4 s when you only care about the first screens).
 A cold dev server answers its first request late: warm it first (probe does not prime).
 
+
+## One home per datum
+
+A migration's data lives in exactly one place and is read through exactly one command. The registry is
+`src/migrate/state-layout.ts`: every top-level `migration.json` key and every `.parity/` file or directory,
+with who writes it, the `parity` command that reads it, and where it must not be copied. Four things are
+rendered from it: `parity doctor`, `parity state get`, the plugin's write guard
+(`hooks/state-layout-guard.mjs`, which denies an agent write that introduces an unregistered top-level key
+and names where the data lives) and the orchestrator's table
+(`skills/migration-orchestrator/state-layout.md`). `bun run sync-state-layout` regenerates the last two; a test
+fails on drift.
+
+- `parity state get <key> --dir <target>/.parity --json` returns the one key asked for. Append-only data
+  (`events.jsonl`, `llm-usage.jsonl`, `jobs/`) is marked in the registry and never read whole:
+  `parity state get events.jsonl --type phase-change --since 6h --limit 20 --json`.
+- The write guard denies when it can see the resulting file (Write content, or an Edit applied to the file on
+  disk) and only warns when it cannot; a legacy key already on disk is left alone, so a stale state can still be
+  updated and cleaned up by the owner (`attic/` is where leftovers go).
+- Adding a key is deliberate: register it (owner, reader), then `bun run sync-state-layout`.
+- **Write with `parity state set|merge`, not with the shell.** The Write/Edit guard cannot see
+  `jq '…' migration.json > tmp && mv tmp migration.json` or a `python3` dump, which is how the file is mostly
+  written in practice. The writer refuses an unregistered key (naming its home), is atomic and logs
+  `state-set {key}`. A PreToolUse+PostToolUse `Bash` hook (`hooks/state-stray-key.mjs`) is the net for what
+  still goes through the shell: it only acts on commands that mention `migration.json`, snapshots the keys
+  before, compares after, and when a key outside the registry appeared it cannot deny (the command already
+  ran) but it warns the agent with the key's home and logs `state-stray-key {key}` for the doctor and the hub.
 
 ## `parity inventory` — what is on the page, not what it costs
 

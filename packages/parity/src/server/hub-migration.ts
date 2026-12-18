@@ -6,8 +6,11 @@ import { NODE_ID, clampScale, designOf, renderCached } from "../design/open.ts";
 import { componentCard, warmCardPr, warmQueuePrs } from "../hub/card.ts";
 import { defaultOutput, eventsBackfill, hubOverview, readEvents, readJsonl, requestBudget, roundText } from "../hub/data.ts";
 import { sessionsView } from "../hub/sessions.ts";
+import { unpublishedRead } from "../hub/unpublished.ts";
 import { sessionChat } from "../hub/chat.ts";
-import { summarizeUsage } from "../llm/usage.ts";
+import { collectAgentUsage } from "../llm/agent-usage.ts";
+import { readPrices, summarizeUsage } from "../llm/usage.ts";
+import { agentsReport } from "../timeline/agents.ts";
 import { timeReport } from "../commands/time.ts";
 import { capacityView, milestonesReport } from "../hub/milestones.ts";
 import { readiness } from "../hub/readiness.ts";
@@ -37,6 +40,27 @@ import { streamEvents } from "./event-stream.ts";
  * Both answer the same scoped routes (`/api/*`, `/events`, `/proxy`, `/hub-shots/*`), so the app
  * cannot tell which it is looking at, and every write is the remote hub's own decision.
  */
+/**
+ * Agent dispatches are written to the ledger by a collector the hook starts at each stop, which
+ * skips a transcript still being written. The hub runs it too (throttled: it re-reads the logs) and
+ * says how many dispatches are still outside the totals, so "latest dispatches" is never silently stale.
+ */
+// Keyed by directory: one process can serve several migrations, and one's throttle must not hide another's.
+const lastCollect = new Map<string, { at: number; uncollected: number }>();
+export function collectForHub(dir: string): number {
+  const last = lastCollect.get(dir);
+  if ((last && Date.now() - last.at < 15_000) || !existsSync(join(dir, "events.jsonl"))) return last?.uncollected ?? 0;
+  let uncollected = last?.uncollected ?? 0;
+  try {
+    const c = collectAgentUsage(dir);
+    uncollected = c.unreadable + c.unsettled;
+  } catch {
+    /* unreadable transcripts: the numbers stay as recorded */
+  }
+  lastCollect.set(dir, { at: Date.now(), uncollected });
+  return uncollected;
+}
+
 export interface LocalSource {
   id: string;
   name?: string;
@@ -382,14 +406,22 @@ export function localMigration(opts: LocalSource, version: string): Migration {
       case "/api/events":
         return { status: 200, body: eventsBackfill(opts.dir) };
       case "/api/sessions":
-        return { status: 200, body: sessionsView(readEvents(opts.dir)) };
+        return { status: 200, body: sessionsView(readEvents(opts.dir), Date.now(), unpublishedRead(opts.dir)) };
       case "/api/sessions/chat":
         return { status: 200, body: sessionChat(readEvents(opts.dir), params.get("key") ?? "", readTasks(opts.dir).tasks) };
       // The rows the overview leaves out (it is polled): the coverage list asks for them on its own.
       case "/api/coverage":
         return { status: 200, body: loadCoverage(opts.dir, output) };
       case "/api/usage":
-        return { status: 200, body: summarizeUsage(readJsonl(join(opts.dir, "llm-usage.jsonl"))) };
+        return {
+          status: 200,
+          body: {
+            ...summarizeUsage(readJsonl(join(opts.dir, "llm-usage.jsonl")), readPrices() ?? undefined),
+            uncollected: collectForHub(opts.dir),
+          },
+        };
+      case "/api/agents":
+        return { status: 200, body: agentsOnce() };
       case "/api/embeddable":
         // Always the proxy: the panes must come through the allow-listed route.
         return { status: 200, body: { embed: false } };
@@ -455,6 +487,14 @@ export function localMigration(opts: LocalSource, version: string): Migration {
   const overviewOnce = memoizeBySignature(
     () => fileSignature(opts.dir, ["events.jsonl", "migration.json", "queue-sync.json", "inbox.jsonl", "migration-plan.json", "site-index.json"]),
     () => hubOverview(opts.dir, output),
+    SUMMARY_TTL_MS,
+  );
+
+  // The Agentes table reads events.jsonl and the ledger whole: keyed by their mtime/size, it is
+  // recomputed when either changes (at most every few seconds), not on every poll of the screen.
+  const agentsOnce = memoizeBySignature(
+    () => fileSignature(opts.dir, ["events.jsonl", "llm-usage.jsonl"]),
+    () => agentsReport(opts.dir, { prices: readPrices() ?? undefined }),
     SUMMARY_TTL_MS,
   );
 

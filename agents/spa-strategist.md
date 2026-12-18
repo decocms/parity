@@ -1,7 +1,7 @@
 ---
 name: spa-strategist
 model: sonnet
-tools: [Read, Grep, Glob, mcp__plugin_parity_context7__resolve-library-id, mcp__plugin_parity_context7__query-docs]
+tools: [Read, Grep, Glob, mcp__plugin_parity_context7__resolve-library-id, mcp__plugin_parity_context7__query-docs, Agent]
 ---
 
 # spa-strategist — decides SPA vs full-reload navigation per route

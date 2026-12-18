@@ -12,7 +12,8 @@
 import type { MigrationEvent } from "../events.ts";
 import { openHalts } from "../halts.ts";
 import { type Run, pairRuns } from "../timeline/compute.ts";
-import { NOISE_TYPES, liveRule, runState } from "./data.ts";
+import { type LostCause, NOISE_TYPES, liveRule, lostCause, runState } from "./data.ts";
+import { type Unpublished, type UnpublishedRead, belongsTo } from "./unpublished.ts";
 
 export const ROLES = [
   "orchestrator",
@@ -42,6 +43,10 @@ export interface SessionEntry {
   stoppedAt?: string;
   ageMin: number;
   ok?: boolean;
+  /** `lost` only: the halt that explains it. Absent when nothing recorded why: then it stays "perdido". */
+  halt?: LostCause;
+  /** Not running: worktrees it worked in (matched by its card/component) that hold work no remote has. */
+  unpublished?: Unpublished[];
   /**
    * The transcript the hook recorded for THIS session: a subagent's own (SubagentStop), the
    * orchestrator's from the dispatches it made. A path, never read here (src/hub/chat.ts reads it).
@@ -58,6 +63,8 @@ export interface SessionEntry {
 }
 
 export interface SessionsView {
+  /** When the worktrees' unpublished work was last read; null = not read yet, so no entry lacking `unpublished` is evidence of none. */
+  unpublishedReadAt: string | null;
   running: number;
   total: number;
   /** Non-empty groups only, in ROLES order. */
@@ -101,7 +108,12 @@ const roleOf = (agent: string): Role => {
   return (ROLES as readonly string[]).includes(k) && k !== "system" ? (k as Role) : "other";
 };
 
-export function sessionsView(events: MigrationEvent[], now = Date.now()): SessionsView {
+export function sessionsView(
+  events: MigrationEvent[],
+  now = Date.now(),
+  read: UnpublishedRead = { items: [], readAt: null },
+): SessionsView {
+  const unpublished = read.items;
   const { runs } = pairRuns(events);
   const live = liveRule(events, now);
   const status = runState(events, now).status;
@@ -119,11 +131,17 @@ export function sessionsView(events: MigrationEvent[], now = Date.now()): Sessio
       return t >= r.startMs && t <= end;
     });
     const stop = [...mine].reverse().find((e) => e.type === "agent-stop");
+    const state = r.stopMs !== undefined ? "finished" : live(r as Run) ? "running" : "lost";
+    const halt = state === "lost" ? lostCause(events, r) : undefined;
+    // A running agent's uncommitted work is just work in progress; only one that stopped has left it behind.
+    const left = state === "running" ? [] : unpublished.filter((w) => belongsTo(w, r));
     entries.push({
       key: r.key,
       agent: r.agent,
       role: roleOf(r.agent),
-      state: r.stopMs !== undefined ? "finished" : live(r as Run) ? "running" : "lost",
+      state,
+      ...(halt ? { halt } : {}),
+      ...(left.length ? { unpublished: left } : {}),
       task: r.task,
       page: r.page,
       component: r.component,
@@ -195,6 +213,7 @@ export function sessionsView(events: MigrationEvent[], now = Date.now()): Sessio
       .sort((a, b) => rank(a) - rank(b) || b.startedAt.localeCompare(a.startedAt)),
   })).filter((g) => g.entries.length);
   return {
+    unpublishedReadAt: read.readAt,
     // The orchestrator counts only as itself working; a subagent in flight is what "running" means here.
     running: entries.filter(
       (e) => e.state === "running" && e.role !== "orchestrator" && e.role !== "system",

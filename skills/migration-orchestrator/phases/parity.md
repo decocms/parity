@@ -83,8 +83,9 @@ Load skill `skills/parity-validation/SKILL.md`.
 **Measure with the cheap loop, sign off with the full run.** A fix round re-measures only what it
 touched, so the command `parity-specialist` hands to `runner` for rounds 1..N is the loop form:
 `parity run --cand <candUrl> --golden <dir> --pages <the plan's pages this round changed>
---flows none --vitals-pages 0` (`<dir>` is a `--record` of production, made once at the start with
-a full `parity run --prod … --cand … --record <dir>`; re-record it if its age warning prints).
+--flows none --vitals-pages 0` (`<dir>` is `<target.dir>/.parity/golden`, the ONE recording of production: made at the start with a
+full `parity run --prod … --cand … --record <scratch>` then `parity golden replace <scratch> --score <n>`,
+which also drops the previous one; re-record it the same way if its age warning prints, never keep both).
 On a 4-page storefront that is about 175 s against 290 s for the full run with `--golden` and 400 s
 or more without it. Two consequences: the `e2e` checks come back `skipped` (the report says
 `flows-skipped`), so a loop score says nothing about the checkout; and the measurement of a pre-go-live verification
@@ -99,7 +100,7 @@ that does nothing and a sort that changes the URL but not the order pass every r
 shipped both, and its listing page was not among the loop's pages); the same pilot shipped a dead
 search autocomplete through five rounds because no closing run typed into the search. The flows
 need the production recording to hold them: make it with
-`--record <dir> --flows purchase-journey,plp,pdp,search`. A recording made before `search` joined
+`--record <scratch> --flows purchase-journey,plp,pdp,search` and `parity golden replace <scratch>`. A recording made before `search` joined
 the list does not hold it, and the closing run then reads `inconclusive` (a requested flow judged
 nothing): re-record the golden once, at a round boundary, instead of dropping the flow.
 Read the result with `parity summary <id> --json [--vs <previous id>]` (score, verdict, top issues, delta), never by opening `report.json`.
@@ -134,7 +135,9 @@ never fixes; you dispatch it and file what it drafts, nothing more.
    `--resume` continues an interrupted run. Pass the file as `audit_path` to the hunter.
 1. Dispatch `hunter` with `audit_path`, `target_dir`, `prod_url`, `cand_url` (the candidate the closing
    measurement used), `round`, `budget` = `autonomy.contract.huntMinutes` (default 30;
-   `0` skips this step and says so in the round file), `report_path` (the closing
+   `0` skips this step and says so in the round file), `deadline` = now + `budget`, as an absolute ISO UTC
+   timestamp (compute it through `runner`: `date -u -v+30M …` / `date -u -d '+30 min' …`; a hook enforces it,
+   so a hunt that runs over loses its tools and reports `partial` with a `deferred` list), `report_path` (the closing
    `report.json`), `merged_prs` (this round's, each with the files it touched, from
    `gh pr view <n> --json files` through `runner`) and `repo` (`target.repo`). Never pass
    `mode`: the hunter derives it from `known.json` and `coverage.json`.
@@ -315,7 +318,7 @@ Load `skills/migration-orchestrator/phases/source-drift.md` only when this round
   `runner`, write `.parity/rounds/<n>.md` as always AND emit one event built from the same
   facts (score event, this round's merged PRs, the queue diff, the hunt round file, this
   round's `decision` events, the deferred list):
-  `parity event round-summary --data '{"round":N,"score":94,"runId":"<closing run id>","scoreDelta":6,"golden":"golden-9","prs":[{"n":41,"title":"..."}],"cardsClosed":4,"cardsOpened":3,"hunt":{"tested":17,"found":4,"filed":4},"audit":{"identical":12,"differs":5,"inconclusive":3,"located":2},"sources":[{"id":"measure","ran":true,"found":3},{"id":"hunt","ran":true,"found":4},{"id":"performance","ran":true,"found":0},{"id":"benchmark","ran":false}],"decisions":[{"surface":"...","decision":"..."}],"deferred":[{"item":"...","reason":"..."}],"next":["...","...","..."],"text":"3-6 plain sentences: what was done, what changed for a visitor, what is still wrong"}'`.
+  `parity event round-summary --data '{"round":N,"score":94,"runId":"<closing run id>","scoreDelta":6,"golden":"<state.golden.recordedAt>","prs":[{"n":41,"title":"..."}],"cardsClosed":4,"cardsOpened":3,"hunt":{"tested":17,"found":4,"filed":4},"audit":{"identical":12,"differs":5,"inconclusive":3,"located":2},"sources":[{"id":"measure","ran":true,"found":3},{"id":"hunt","ran":true,"found":4},{"id":"performance","ran":true,"found":0},{"id":"benchmark","ran":false}],"decisions":[{"surface":"...","decision":"..."}],"deferred":[{"item":"...","reason":"..."}],"next":["...","...","..."],"text":"3-6 plain sentences: what was done, what changed for a visitor, what is still wrong"}'`.
   `sources` lists every source of the table above with `ran` and, when it ran and could judge,
   `found` (the same numbers as the `source-run` events); `ran: false` is a source this round's
   conditions left out. Add `"perf":{"regressions":<n filed this round>,"optimization":"ran|enabled-next|not-yet|skipped"}`
@@ -345,7 +348,7 @@ Load `skills/migration-orchestrator/phases/source-drift.md` only when this round
   step of the round (after `phase` is `triage` and its `phase-change`
   event is emitted): `.parity/rounds/handover.md`, through `runner`, a few lines
   rather than a paste, holding: the round, merged PRs, open PRs with their gate
-  state, open cards, parked questions, the goldens and the measuring command in use,
+  state, open cards, parked questions, the current golden (`state.golden`) and the measuring command in use,
   ports in use, and the next three actions. Stop dev servers and shells you no
   longer need. An autonomous run's Stop hook restarts the session with an empty
   context at this boundary (`autonomy.contextRestart`, see SKILL.md) and the new
