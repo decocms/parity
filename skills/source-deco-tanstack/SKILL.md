@@ -48,6 +48,9 @@ strings are what the target ports. The framework wiring below is what you do **n
   `useCart` or the worker with it: express the behaviour in the target's own mechanism.
 - A `Lazy`-wrapped section (v7) is deferred in the source but an ordinary section in the
   content; port it as a section and decide deferral by the target's rules.
+- Moving a page's saved content is `parity deco port-page <block> --into <target>`, not a script of
+  your own: it unwraps the async wrappers and prunes what `deco check` rejects, and lists what needs
+  a decision (see `skills/source-deco-fresh/SKILL.md`, "Moving one CMS page").
 - Saved type names (`site/sections/X.tsx`, aliases) are what the content stores. If the target
   reads that content, never rename them.
 - Per-visitor data (cart, user, wishlist, regional price) is private in both majors; keep it out

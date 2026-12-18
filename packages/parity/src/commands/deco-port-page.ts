@@ -8,7 +8,9 @@ import chalk from "chalk";
  * in a throwaway script for every CMS page it moved from a v7 site to a v8 target.
  *
  * Deterministic, no LLM, and it never claims a pass it did not check. Per page it:
- *   1. removes the `Rendering/Lazy.tsx` wrapper (the page's own section takes its place);
+ *   1. unwraps the async-rendering wrappers `Lazy`, `SingleDeferred` and `Deferred` (the page's own
+ *      sections take their place) and applies the legacy `__resolveType` renames, as the blocks
+ *      migration script's content step does (see `WRAPPER`, `RENAMED_TYPES`);
  *   2. rejoins a string that a bad merge spread into numeric keys (`{"0":"a","1":"b"}` → `"ab"`);
  *   3. REPORTS `ids: [null]` (see `isNullIds` for why it is not rewritten unless asked);
  *   4. copies the saved blocks the page references, under the same name, and follows their own refs;
@@ -25,10 +27,14 @@ type Obj = { [k: string]: Json };
 type ChangeKind =
   | "lazy-unwrapped"
   | "lazy-without-section"
+  | "type-renamed"
+  | "date-matcher"
   | "numeric-keys-joined"
   | "ids-null"
   | "ids-null-dropped"
-  | "unknown-field-removed";
+  | "ids-null-kept"
+  | "unknown-field-removed"
+  | "unresolved-path";
 
 interface Change {
   /** Target-relative file, e.g. `.deco/blocks/Home.json`. */
@@ -39,7 +45,25 @@ interface Change {
   detail?: string;
 }
 
-const LAZY = /(^|\/)Rendering\/Lazy\.tsx$/;
+/**
+ * MIRRORED from the blocks migration script (`deco-v7-to-v8-migration/scripts/asyncRendering.ts` and
+ * `legacyNames.ts`), which is not an exported package API, so the port-one-page path cannot call it
+ * (decocms/blocks#910 asks for the export; `docs/deco-migrate-boundary.md` says why parity does not
+ * own transforms: delete this mirror when that lands). Semantics kept identical: `Lazy` and
+ * `SingleDeferred` hold `section`, `Deferred` holds `sections`; inside a list a wrapper gives way to
+ * ALL its sections, outside one only when it holds exactly one; wrapper options are dropped.
+ */
+const WRAPPER = /^website\/sections\/Rendering\/(Lazy|SingleDeferred|Deferred)\.tsx?$/;
+const RENAMED_TYPES: Record<string, string> = {
+  "website/flags/multivariate/image.ts": "website/flags/multivariate.ts",
+  "website/flags/multivariate/message.ts": "website/flags/multivariate.ts",
+  "website/flags/multivariate/page.ts": "website/flags/multivariate.ts",
+  "$live/flags/multivariate.ts": "website/flags/multivariate.ts",
+  "$live/matchers/MatchAlways.ts": "website/matchers/always.ts",
+  // v8 has no `date` block and `deco check` rejects it: the window moves into a saved block `campaigns`.
+  "website/matchers/date.ts": "date",
+  "$live/matchers/MatchDate.ts": "date",
+};
 const isObj = (v: Json | undefined): v is Obj => !!v && typeof v === "object" && !Array.isArray(v);
 
 /**
@@ -65,51 +89,135 @@ function joinedString(o: Obj): string | null {
  * other modes (`collection`, a search term). A shelf that was empty on the source would start
  * listing products. `dropNullIds` applies it knowingly.
  */
-const isNullIds = (k: string, v: Json): v is Json[] => k === "ids" && Array.isArray(v) && v.includes(null);
+const isNullIds = (k: string, v: Json): v is Json[] =>
+  k === "ids" && Array.isArray(v) && v.includes(null);
 
 interface Ctx {
   file: string;
   dropNullIds: boolean;
+  keepNullIds?: boolean;
   changes: Change[];
   /** Every `__resolveType` string met, in order: the candidates for saved-block references. */
   refs: Set<string>;
 }
 
+/** The plain-object sections a wrapper holds, or null when `node` is not a wrapper. */
+function wrapped(node: Obj): { name: string; inner: Obj[] } | null {
+  const rt = node.__resolveType;
+  const m = typeof rt === "string" ? WRAPPER.exec(rt) : null;
+  if (!m) return null;
+  const raw = m[1] === "Deferred" ? node.sections : node.section;
+  return {
+    name: m[1] as string,
+    inner: (Array.isArray(raw) ? raw : raw === undefined ? [] : [raw]).filter(isObj),
+  };
+}
+
+/** A list element → the sections it stands for: a wrapper gives way to all of its sections, recursively. */
+function expand(x: Json, path: string, ctx: Ctx): Json[] {
+  const w = isObj(x) ? wrapped(x) : null;
+  if (!w) return [x];
+  ctx.changes.push({
+    file: ctx.file,
+    path,
+    kind: "lazy-unwrapped",
+    detail: `${w.name}, ${w.inner.length} section(s)`,
+  });
+  return w.inner.flatMap((s) => expand(s, path, ctx));
+}
+
 /** Applies the structural fixes to one block. Pure: the input is not modified. */
 export function tidy(node: Json, path: string, ctx: Ctx): Json {
-  if (Array.isArray(node)) return node.map((x, i) => tidy(x, `${path}[${i}]`, ctx));
+  if (Array.isArray(node))
+    return node.flatMap((x, i) =>
+      expand(x, `${path}[${i}]`, ctx).map((y) => tidy(y, `${path}[${i}]`, ctx)),
+    );
   if (!isObj(node)) return node;
 
   const rt = node.__resolveType;
-  if (typeof rt === "string" && LAZY.test(rt)) {
-    if (isObj(node.section)) {
-      ctx.changes.push({ file: ctx.file, path: path || "(root)", kind: "lazy-unwrapped" });
-      return tidy(node.section, path, ctx);
+  const w = wrapped(node);
+  if (w) {
+    if (w.inner.length === 1) {
+      ctx.changes.push({
+        file: ctx.file,
+        path: path || "(root)",
+        kind: "lazy-unwrapped",
+        detail: w.name,
+      });
+      return tidy(w.inner[0] as Obj, path, ctx);
     }
-    ctx.changes.push({ file: ctx.file, path: path || "(root)", kind: "lazy-without-section", detail: "no `section` to unwrap; left as is" });
+    ctx.changes.push({
+      file: ctx.file,
+      path: path || "(root)",
+      kind: "lazy-without-section",
+      detail: `${w.name} holds ${w.inner.length} sections and is not in a list: left as is`,
+    });
   }
 
   const joined = joinedString(node);
   if (joined !== null) {
-    ctx.changes.push({ file: ctx.file, path: path || "(root)", kind: "numeric-keys-joined", detail: `${[...joined].length} characters` });
+    ctx.changes.push({
+      file: ctx.file,
+      path: path || "(root)",
+      kind: "numeric-keys-joined",
+      detail: `${[...joined].length} characters`,
+    });
     return joined;
   }
 
+  const renamed =
+    typeof rt === "string" && Object.hasOwn(RENAMED_TYPES, rt)
+      ? (RENAMED_TYPES[rt] as string)
+      : null;
+  if (typeof rt === "string" && renamed) {
+    const at = path || "(root)";
+    ctx.changes.push({
+      file: ctx.file,
+      path: at,
+      kind: "type-renamed",
+      detail: `${rt} → ${renamed}`,
+    });
+    if (renamed === "date")
+      ctx.changes.push({
+        file: ctx.file,
+        path: at,
+        kind: "date-matcher",
+        detail:
+          "v8 has no `date` block: move the window into a saved block `campaigns` and reference it",
+      });
+  }
   if (typeof rt === "string") ctx.refs.add(rt);
   const out: Obj = {};
   for (const [k, v] of Object.entries(node)) {
     const at = path ? `${path}.${k}` : k;
+    if (k === "__resolveType" && renamed) {
+      out[k] = renamed;
+      continue;
+    }
     if (isNullIds(k, v)) {
       const via = typeof rt === "string" ? rt : "an untyped object";
+      const kind = ctx.dropNullIds
+        ? "ids-null-dropped"
+        : ctx.keepNullIds
+          ? "ids-null-kept"
+          : "ids-null";
       ctx.changes.push({
         file: ctx.file,
         path: at,
-        kind: ctx.dropNullIds ? "ids-null-dropped" : "ids-null",
+        kind,
         detail: ctx.dropNullIds
           ? `null removed (${via})`
-          : `left as is (${via}): [] would fall through to the loader's other modes; decide, or rerun with --drop-null-ids`,
+          : ctx.keepNullIds
+            ? `kept on purpose (${via}), --keep-null-ids`
+            : `left as is (${via}): [] would fall through to the loader's other modes; decide, or rerun with --drop-null-ids / --keep-null-ids`,
       });
-      out[k] = ctx.dropNullIds ? tidy(v.filter((x) => x !== null), at, ctx) : tidy(v, at, ctx);
+      out[k] = ctx.dropNullIds
+        ? tidy(
+            v.filter((x) => x !== null),
+            at,
+            ctx,
+          )
+        : tidy(v, at, ctx);
       continue;
     }
     out[k] = tidy(v, at, ctx);
@@ -123,14 +231,33 @@ export function tidy(node: Json, path: string, ctx: Ctx): Json {
  * second run of the same command would report a conflict with its own output.
  */
 export function isPrunedVariant(fresh: Json, old: Json): boolean {
-  if (Array.isArray(fresh)) return Array.isArray(old) && old.length === fresh.length && fresh.every((x, i) => isPrunedVariant(x, old[i] as Json));
-  if (isObj(fresh)) return isObj(old) && Object.keys(old).every((k) => k in fresh && isPrunedVariant(fresh[k] as Json, old[k] as Json));
+  if (Array.isArray(fresh))
+    return (
+      Array.isArray(old) &&
+      old.length === fresh.length &&
+      fresh.every((x, i) => isPrunedVariant(x, old[i] as Json))
+    );
+  if (isObj(fresh))
+    return (
+      isObj(old) &&
+      Object.keys(old).every((k) => k in fresh && isPrunedVariant(fresh[k] as Json, old[k] as Json))
+    );
   return fresh === old;
 }
 
-/** `sections[2].title` → ["sections", 2, "title"]. */
+/** `sections[2].title`, `a["my key"].b` → ["sections", 2, "title"], ["a", "my key", "b"]. */
 export function parsePath(p: string): (string | number)[] {
-  return [...p.matchAll(/([^.[\]]+)|\[(\d+)\]/g)].map((m) => (m[2] !== undefined ? Number(m[2]) : (m[1] as string)));
+  return [
+    ...p.matchAll(/\["((?:[^"\\]|\\.)*)"\]|\['((?:[^'\\]|\\.)*)'\]|\[(\d+)\]|([^.[\]]+)/g),
+  ].map((m) =>
+    m[1] !== undefined
+      ? (JSON.parse(`"${m[1]}"`) as string)
+      : m[2] !== undefined
+        ? m[2].replace(/\\(.)/g, "$1")
+        : m[3] !== undefined
+          ? Number(m[3])
+          : (m[4] as string),
+  );
 }
 
 /** Removes the key at `path`; false when it is not there (already gone, or not an object key). */
@@ -138,7 +265,8 @@ export function unset(root: Json, path: string): boolean {
   const toks = parsePath(path);
   const last = toks.pop();
   let cur: Json | undefined = root;
-  for (const t of toks) cur = Array.isArray(cur) ? cur[t as number] : isObj(cur) ? cur[t as string] : undefined;
+  for (const t of toks)
+    cur = Array.isArray(cur) ? cur[Number(t)] : isObj(cur) ? cur[String(t)] : undefined;
   if (typeof last !== "string" || !isObj(cur) || !(last in cur)) return false;
   delete cur[last];
   return true;
@@ -162,7 +290,14 @@ export function runDecoCheck(target: string): CheckReport | null {
   if (!existsSync(bin)) return null;
   let out: string;
   try {
-    out = execFileSync(bin, ["check", "--json"], { cwd: target, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+    // A hung or chatty check must not hang or crash the port: a cap on both, and null (not "no binary") on overrun.
+    out = execFileSync(bin, ["check", "--json"], {
+      cwd: target,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      timeout: 300_000,
+      maxBuffer: 256 * 1024 * 1024,
+    });
   } catch (e) {
     // Exit 1 is "there are problems", and the report is still on stdout.
     out = String((e as { stdout?: string }).stdout ?? "");
@@ -185,6 +320,8 @@ export interface PortPageOptions {
   source?: string;
   pruneFrom?: string;
   dropNullIds?: boolean;
+  /** Record that `ids: [null]` stays on purpose: listed, but no longer holds the exit at 1. */
+  keepNullIds?: boolean;
   json?: boolean;
 }
 interface CopiedBlock {
@@ -195,7 +332,12 @@ export interface PortPageReport {
   page: { file: string; status: "written" | "unchanged" | "conflict" } | null;
   copied: CopiedBlock[];
   changes: Change[];
-  check: { source: "deco-check" | "report-file" | "unavailable"; remaining: number | null };
+  check: {
+    source: "deco-check" | "report-file" | "unavailable";
+    remaining: number | null;
+    /** Why there is no check: no binary at all, or one that ran and gave nothing readable. */
+    reason?: "no-binary" | "failed";
+  };
   error?: string;
 }
 
@@ -221,26 +363,65 @@ export function portPage(
   deps: { runCheck?: (target: string) => CheckReport | null } = {},
 ): { report: PortPageReport; code: number } {
   const fail = (error: string) => ({
-    report: { page: null, copied: [], changes: [], check: { source: "unavailable" as const, remaining: null }, error },
+    report: {
+      page: null,
+      copied: [],
+      changes: [],
+      check: { source: "unavailable" as const, remaining: null },
+      error,
+    },
     code: 2,
   });
   const target = resolve(opts.into);
   const direct = resolve(block);
-  const blocksDir = existsSync(direct) ? dirname(direct) : join(resolve(opts.source ?? "."), ".deco", "blocks");
+  const blocksDir = existsSync(direct)
+    ? dirname(direct)
+    : join(resolve(opts.source ?? "."), ".deco", "blocks");
   const index = indexBlocks(blocksDir);
   const wanted = basename(block).replace(/\.json$/, "");
   const pageFile = existsSync(direct)
     ? basename(direct)
-    : (index.get(block) ?? index.get(wanted) ?? (existsSync(join(blocksDir, `${wanted}.json`)) ? `${wanted}.json` : undefined));
-  if (!pageFile || !existsSync(join(blocksDir, pageFile))) return fail(`no block "${block}" in ${blocksDir}`);
+    : (index.get(block) ??
+      index.get(wanted) ??
+      (existsSync(join(blocksDir, `${wanted}.json`)) ? `${wanted}.json` : undefined));
+  if (!pageFile || !existsSync(join(blocksDir, pageFile)))
+    return fail(`no block "${block}" in ${blocksDir}`);
   if (!existsSync(target)) return fail(`--into ${target} does not exist`);
+
+  if (opts.dropNullIds && opts.keepNullIds)
+    return fail("--drop-null-ids and --keep-null-ids contradict each other");
+
+  // A report file is validated BEFORE anything is written: exit 2 means "nothing written".
+  let given: CheckReport | null = null;
+  if (opts.pruneFrom) {
+    try {
+      given = JSON.parse(readFileSync(resolve(opts.pruneFrom), "utf8")) as CheckReport;
+    } catch {
+      return fail(`--prune-from ${opts.pruneFrom}: not a readable \`deco check --json\` report`);
+    }
+    if (!Array.isArray(given?.problems))
+      return fail(
+        `--prune-from ${opts.pruneFrom}: no "problems" array, not a \`deco check --json\` report`,
+      );
+  }
 
   const outDir = join(target, ".deco", "blocks");
   const rel = (f: string) => `.deco/blocks/${f}`;
   const changes: Change[] = [];
-  const copied: CopiedBlock[] = [];
   const ours = new Set<string>(); // target files this run owns, the only ones it may prune
-  let page: PortPageReport["page"] = null;
+
+  // A target file that is this page with some keys removed is the output of an earlier run (or of the
+  // same page under an older schema): it is REWRITTEN from the source and pruned again from the check
+  // as it stands now, never trusted. A key pruned once because the schema file was stale must come
+  // back when the schema is fixed, and a key the source gained must arrive. "Unchanged" is decided
+  // at the end, by comparing what is on disk with what was there before.
+  interface Entry {
+    file: string;
+    isPage: boolean;
+    status: "new" | "rewrite" | "conflict";
+    prior?: string;
+  }
+  const entries: Entry[] = [];
 
   const queue: { file: string; isPage: boolean }[] = [{ file: pageFile, isPage: true }];
   const seen = new Set<string>([pageFile]);
@@ -252,11 +433,17 @@ export function portPage(
     } catch (e) {
       return fail(`${rel(file)}: not valid JSON (${(e as Error).message})`);
     }
-    const ctx: Ctx = { file: rel(file), dropNullIds: !!opts.dropNullIds, changes, refs: new Set() };
+    const ctx: Ctx = {
+      file: rel(file),
+      dropNullIds: !!opts.dropNullIds,
+      keepNullIds: !!opts.keepNullIds,
+      changes,
+      refs: new Set(),
+    };
     const text = `${JSON.stringify(tidy(src, "", ctx), null, 2)}\n`;
 
     const dest = join(outDir, file);
-    let status: "written" | "copied" | "unchanged" | "conflict";
+    const entry: Entry = { file, isPage, status: "new" };
     if (existsSync(dest)) {
       let there: Json | undefined;
       try {
@@ -264,16 +451,17 @@ export function portPage(
       } catch {
         /* unreadable: a conflict */
       }
-      status = there !== undefined && isPrunedVariant(JSON.parse(text) as Json, there) ? "unchanged" : "conflict";
+      if (there !== undefined && isPrunedVariant(JSON.parse(text) as Json, there)) {
+        entry.status = "rewrite";
+        entry.prior = JSON.stringify(there);
+      } else entry.status = "conflict";
     }
-    else {
+    if (entry.status !== "conflict") {
       mkdirSync(outDir, { recursive: true });
       writeFileSync(dest, text);
-      status = isPage ? "written" : "copied";
+      ours.add(rel(file));
     }
-    if (status !== "conflict") ours.add(rel(file));
-    if (isPage) page = { file: rel(file), status: status === "copied" ? "written" : status };
-    else copied.push({ file: rel(file), status: status as CopiedBlock["status"] });
+    entries.push(entry);
 
     for (const ref of ctx.refs) {
       const f = index.get(ref);
@@ -285,29 +473,37 @@ export function portPage(
   }
 
   // Prune what `deco check` calls unknown, in our files only: a conflict file is the target's own.
+  const run = deps.runCheck ?? runDecoCheck;
   let source: PortPageReport["check"]["source"] = "unavailable";
-  let report: CheckReport | null = null;
-  if (opts.pruneFrom) {
-    try {
-      report = JSON.parse(readFileSync(resolve(opts.pruneFrom), "utf8")) as CheckReport;
-      source = "report-file";
-    } catch {
-      return fail(`--prune-from ${opts.pruneFrom}: not a readable \`deco check --json\` report`);
-    }
-  } else {
-    report = (deps.runCheck ?? runDecoCheck)(target);
+  let reason: PortPageReport["check"]["reason"];
+  let report: CheckReport | null = given;
+  if (given) source = "report-file";
+  else {
+    report = run(target);
     if (report) source = "deco-check";
+    else reason = existsSync(join(target, "node_modules", ".bin", "deco")) ? "failed" : "no-binary";
   }
   const mine = (p: CheckProblem) => ours.has(norm(p.file));
   if (report) {
     const byFile = new Map<string, CheckProblem[]>();
-    for (const p of report.problems.filter((p) => isError(p) && mine(p) && /^unknown field/i.test(p.message)))
+    for (const p of report.problems.filter(
+      (p) => isError(p) && mine(p) && /^unknown field/i.test(p.message),
+    ))
       byFile.set(norm(p.file), [...(byFile.get(norm(p.file)) ?? []), p]);
     for (const [file, ps] of byFile) {
       const abs = join(target, file);
       const json = JSON.parse(readFileSync(abs, "utf8")) as Json;
       for (const p of ps)
-        if (unset(json, p.path)) changes.push({ file, path: p.path, kind: "unknown-field-removed" });
+        changes.push(
+          unset(json, p.path)
+            ? { file, path: p.path, kind: "unknown-field-removed" }
+            : {
+                file,
+                path: p.path,
+                kind: "unresolved-path",
+                detail: "could not locate this key in the file; not removed",
+              },
+        );
       writeFileSync(abs, `${JSON.stringify(json, null, 2)}\n`);
     }
   }
@@ -315,22 +511,54 @@ export function portPage(
   // After pruning, ask again: a count printed beside a verdict has to come from a check that ran after the edit.
   let remaining: number | null = null;
   if (source === "deco-check") {
-    const again = (deps.runCheck ?? runDecoCheck)(target);
+    const again = run(target);
     remaining = again ? again.problems.filter((p) => isError(p) && mine(p)).length : null;
   }
 
+  const unchanged = new Set<string>();
+  let page: PortPageReport["page"] = null;
+  const copied: CopiedBlock[] = [];
+  for (const e of entries) {
+    let status: "written" | "copied" | "unchanged" | "conflict";
+    if (e.status === "conflict") status = "conflict";
+    else if (
+      e.status === "rewrite" &&
+      JSON.stringify(JSON.parse(readFileSync(join(outDir, e.file), "utf8"))) === e.prior
+    ) {
+      status = "unchanged";
+      unchanged.add(rel(e.file));
+    } else status = e.isPage ? "written" : "copied";
+    if (e.isPage) page = { file: rel(e.file), status: status === "copied" ? "written" : status };
+    else copied.push({ file: rel(e.file), status: status as CopiedBlock["status"] });
+  }
+  // A no-op rerun must not narrate work it did not do; what still awaits a decision stays listed.
+  const AWAITS: ChangeKind[] = ["ids-null", "lazy-without-section", "date-matcher"];
+  // `ids-null-kept` is a standing decision, so it stays visible on every run.
+  const shown = changes.filter(
+    (c) => !unchanged.has(c.file) || AWAITS.includes(c.kind) || c.kind === "ids-null-kept",
+  );
+
   const conflicts = [page, ...copied].filter((b) => b?.status === "conflict").length;
-  const decide = changes.some((c) => c.kind === "ids-null" || c.kind === "lazy-without-section");
+  const decide = shown.some((c) => AWAITS.includes(c.kind));
   const clean = conflicts === 0 && remaining === 0 && !decide;
   return {
-    report: { page, copied, changes, check: { source, remaining } },
+    report: {
+      page,
+      copied,
+      changes: shown,
+      check: { source, remaining, ...(reason ? { reason } : {}) },
+    },
     code: clean ? 0 : 1,
   };
 }
 
 const KIND_LABEL: Record<ChangeKind, string> = {
-  "lazy-unwrapped": "Lazy wrapper removed",
-  "lazy-without-section": "Lazy wrapper with no section (left)",
+  "lazy-unwrapped": "async-rendering wrapper removed",
+  "lazy-without-section": "wrapper that cannot be unwrapped (left) — DECIDE",
+  "type-renamed": "legacy `__resolveType` renamed",
+  "date-matcher": "`date` matcher has no v8 block — DECIDE",
+  "ids-null-kept": "`ids: [null]` kept on purpose",
+  "unresolved-path": "unknown fields that could not be located (not removed)",
   "numeric-keys-joined": "numeric-key strings rejoined",
   "ids-null": "`ids: [null]` left as is — DECIDE",
   "ids-null-dropped": "`ids: [null]` emptied",
@@ -349,22 +577,30 @@ export function portPageCommand(block: string, opts: PortPageOptions): number {
   }
   const out: string[] = [];
   if (report.page) out.push(`page   ${report.page.file}: ${report.page.status}`);
-  for (const c of report.copied) out.push(`block  ${c.file}: ${c.status}${c.status === "conflict" ? " (the target's own file is kept; not pruned)" : ""}`);
+  for (const c of report.copied)
+    out.push(
+      `block  ${c.file}: ${c.status}${c.status === "conflict" ? " (the target's own file is kept; not pruned)" : ""}`,
+    );
   const kinds = [...new Set(report.changes.map((c) => c.kind))];
   for (const k of kinds) {
     const cs = report.changes.filter((c) => c.kind === k);
     out.push(`${String(cs.length).padStart(4)} ${KIND_LABEL[k]}`);
     // What awaits a decision is listed in full, one line per occurrence (the page or block file, and
     // the path inside it): the porter decides each one, and "… 7 more" would hide which.
-    const cap = k === "ids-null" || k === "lazy-without-section" ? cs.length : 5;
-    for (const c of cs.slice(0, cap)) out.push(`       ${c.file} ${c.path}${c.detail ? ` — ${c.detail}` : ""}`);
+    const cap = ["ids-null", "lazy-without-section", "date-matcher", "unresolved-path"].includes(k)
+      ? cs.length
+      : 5;
+    for (const c of cs.slice(0, cap))
+      out.push(`       ${c.file} ${c.path}${c.detail ? ` — ${c.detail}` : ""}`);
     if (cs.length > cap) out.push(`       … ${cs.length - cap} more (--json)`);
   }
   if (!kinds.length) out.push("   0 changes needed");
   const ck = report.check;
   out.push(
     ck.source === "unavailable"
-      ? "check  UNCHECKED: no `deco` in the target's node_modules/.bin; run `deco check --json > r.json` and pass --prune-from r.json"
+      ? ck.reason === "failed"
+        ? "check  UNCHECKED: `deco check --json` is in the target but gave no readable report (crash, timeout or not JSON); run it by hand and pass --prune-from"
+        : "check  UNCHECKED: no `deco` in the target's node_modules/.bin; run `deco check --json > r.json` and pass --prune-from r.json"
       : ck.source === "report-file"
         ? "check  UNCHECKED: pruned from the report file only; run `deco check` to confirm"
         : `check  deco check ran: ${ck.remaining ?? "?"} problem(s) left in these files`,
