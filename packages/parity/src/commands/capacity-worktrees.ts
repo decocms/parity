@@ -110,8 +110,13 @@ type Run = (cmd: string, args: string[], cwd?: string, timeoutMs?: number) => st
 /** `git worktree remove` deletes a ~1 GB `node_modules`; the shared 5 s probe timeout would kill git mid-delete. */
 const REMOVE_TIMEOUT_MS = 120_000;
 
-/** Commands that only wrap a server (`sh -c next start`, `npm exec`): they die with it and hold its cwd. An interactive shell or an editor is NOT here. */
-const WRAPPERS = /^(sh|dash|npm|npx|bun|yarn|pnpm|node)$/;
+/**
+ * Command LINES that only wrap a server (`sh -c next start`, `npm exec`, `npx`): they die with it and
+ * hold its cwd. Matched on the full line, never the process name: `claude` shows up as `node`, so a name
+ * match would walk from a server up through `sh -c` into the agent session that started it.
+ */
+const WRAPPER_ARGS =
+  /^(?:\S*\/)?(?:(?:sh|dash) -c |(?:npm|npx|bun|bunx|yarn|pnpm) (?:exec|run|x|start|dev|dlx)\b|node \S*\/(?:npm|npx)-cli\.js )/;
 
 export interface WorktreeReap {
   status: "ok" | "unknown";
@@ -122,14 +127,17 @@ export interface WorktreeReap {
   notWorktrees: string[];
 }
 
-/** pid -> ppid for every process. Empty when `ps` fails. */
-function ppidTable(run: Run): Map<number, number> {
-  const table = new Map<number, number>();
-  for (const l of (run("ps", ["-axo", "pid=,ppid="]) ?? "").split("\n")) {
-    const [a, b] = l.trim().split(/\s+/).map(Number);
-    if (a && b !== undefined) table.set(a, b);
+/** pid -> ppid and pid -> full command line for every process. Empty when `ps` fails. */
+function psTable(run: Run): { ppid: Map<number, number>; args: Map<number, string> } {
+  const ppid = new Map<number, number>();
+  const args = new Map<number, string>();
+  for (const l of (run("ps", ["-axo", "pid=,ppid=,args="]) ?? "").split("\n")) {
+    const m = /^\s*(\d+)\s+(\d+)\s*(.*)$/.exec(l);
+    if (!m) continue;
+    ppid.set(Number(m[1]), Number(m[2]));
+    args.set(Number(m[1]), m[3] ?? "");
   }
-  return table;
+  return { ppid, args };
 }
 
 /** Ancestors of this process: the hook that launched us, the agent's shell. Never ours to kill. */
@@ -216,7 +224,7 @@ export function reapWorktrees(
       }
     });
   const wait = o.wait ?? ((ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms));
-  const table = ppidTable(run);
+  const { ppid: table, args: argsOf } = psTable(run);
   const protect = ancestors(table, o.pid ?? process.pid);
 
   const removed: WorktreeReap["removed"] = [];
@@ -254,10 +262,13 @@ export function reapWorktrees(
       for (let p: number | undefined = ppid; p && !ours.has(pid); p = table.get(p))
         if (ours.has(p)) ours.add(pid);
     }
+    // Climb through a wrapper only when its command line says it is one AND every child it has is
+    // already marked: a wrapper that also holds something else is not ours to stop.
+    const childrenOf = (p: number) => [...table].filter(([, pp]) => pp === p).map(([c]) => c);
     for (const pid of [...ours]) {
       for (let p = table.get(pid); p; p = table.get(p)) {
-        const w = byPid.get(p);
-        if (!w || !WRAPPERS.test(w.command) || protect.has(p)) break;
+        if (!byPid.has(p) || protect.has(p) || !WRAPPER_ARGS.test(argsOf.get(p) ?? "")) break;
+        if (!childrenOf(p).every((c) => ours.has(c))) break;
         ours.add(p);
       }
     }

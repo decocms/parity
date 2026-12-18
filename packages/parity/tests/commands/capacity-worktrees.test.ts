@@ -236,7 +236,7 @@ describe("reapWorktrees (mocked processes)", () => {
   it("stops the server, what it spawned and the wrappers above it, THEN removes; other worktrees are untouched", () => {
     const h = harness({
       // 10 = the listener, 11 = its child, 9 = the `sh -c` wrapper above it; 20 serves the open PR's tree.
-      ps: "300 200\n200 100\n100 1\n10 9\n11 10\n9 1\n20 1\n30 1\n",
+      ps: "300 200 parity\n200 100 bash\n100 1 claude\n10 9 node next start\n11 10 sh helper\n9 1 sh -c next start\n20 1 node\n30 1 node\n",
       listen: lis(10) + lis(20) + lis(30),
       cwds:
         rec(10, "node", `${ROOT}/merged`) +
@@ -307,6 +307,35 @@ describe("reapWorktrees (mocked processes)", () => {
     });
     const r = reapWorktrees(h.run, h.base);
     expect(r.kept.find((w) => w.name === "merged")?.reason).toBe("in use by pid 8 (zsh)");
+    expect(h.log.filter((l) => l.startsWith("SIG"))).toEqual([]);
+  });
+
+  it("does not climb from a server through `sh -c` into the claude session (shown as node) that started it", () => {
+    const h = harness({
+      ps: "300 200 parity\n200 100 bash\n100 1 claude\n10 8 node next start\n8 7 sh -c next start\n7 1 node /usr/local/bin/claude\n",
+      listen: lis(10),
+      cwds:
+        rec(10, "node", `${ROOT}/merged`) +
+        rec(8, "sh", `${ROOT}/merged`) +
+        rec(7, "node", `${ROOT}/merged`),
+    });
+    const r = reapWorktrees(h.run, h.base);
+    expect(r.kept.find((w) => w.name === "merged")?.reason).toBe("in use by pid 7 (node)");
+    expect(h.log.filter((l) => l.startsWith("SIG"))).toEqual([]);
+    expect(h.log).not.toContain(`remove ${ROOT}/merged`);
+  });
+
+  it("does not take a `sh -c` wrapper that also holds something that is not going to die", () => {
+    const h = harness({
+      ps: "300 200 parity\n200 100 bash\n100 1 claude\n10 8 node next start\n8 1 sh -c next start\n13 8 vim notes\n",
+      listen: lis(10),
+      cwds:
+        rec(10, "node", `${ROOT}/merged`) +
+        rec(8, "sh", `${ROOT}/merged`) +
+        rec(13, "vim", `${ROOT}/merged`),
+    });
+    const r = reapWorktrees(h.run, h.base);
+    expect(r.kept.find((w) => w.name === "merged")?.reason).toMatch(/^in use by pid (8|13) /);
     expect(h.log.filter((l) => l.startsWith("SIG"))).toEqual([]);
   });
 

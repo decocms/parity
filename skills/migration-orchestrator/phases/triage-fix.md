@@ -172,12 +172,10 @@ every card left alone, why. A card stays alone when its route has `security`, `*
 `perf-optimizer` or `benchmark`, when its kind is `perf` or `sensitive`, or when it has no route yet:
 those gate on something a neighbour's diff does not share. A batch's route is the union of its cards'
 routes, each card's own check (one `--selector` for `deterministic`) is run and recorded separately, and
-the
-escalation rules above judge the batch's diff as a whole. The command also prints the budget's
+the escalation rules above judge the batch's diff as a whole. The command also prints the budget's
 `maxPrFiles` / `maxPrLines`: pass them to the batch's `fixer`. If the batch's diff goes over, the
-fixer ships the cards it has finished and returns the rest as `oversize` (per card, as in a single
-fixer's size check); you put those cards back in the queue and they go out in a later batch or alone.
-The batch is split by card, never by trimming a card. A measured run fixed one card per agent (86 writers for 69
+fixer ships the cards it has finished and returns the rest in `oversize.cards`; you put those cards back in the queue and they go out in a
+later batch or alone. The batch is split by card, never by trimming a card. A measured run fixed one card per agent (86 writers for 69
 cards; 9 component groups held 20 cards, so 9 agents instead of 20) while the old visual-only rule was
 used on 4 of 78 dispatches.
 
@@ -428,9 +426,10 @@ listing each PR with its files/lines
 (`gh pr view <pr> --json changedFiles,additions,deletions`) and flagging any
 over `budget.maxPrFiles` / `maxPrLines`, then the score, **Delegated decisions**,
 **Parked questions** and **Deferred** (the triager's `deferred` list, held cards,
-escalated issues). When the fixer returns `oversize`,
+escalated issues). When a single-card fixer returns `oversize`,
 split by page/topic into a new branch (stacked on the previous one when
-`stackPrs`) instead of growing the open PR. Each fix round is its own commit
+`stackPrs`) instead of growing the open PR; when a batch's returns `oversize.cards`, those cards
+go back to the queue (above). Each fix round is its own commit
 range, mapped to one card.
 
 The round file also carries **minutes per card by kind**: `parity timeline --dir <target.dir>/.parity --round <round> --json`
