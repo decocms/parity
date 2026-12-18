@@ -4,6 +4,7 @@ import {
   PARITY_ENTRIES,
   PATTERN_ENTRIES,
   STATE_KEYS,
+  isRegisteredKey,
   misplacedHome,
 } from "../migrate/state-layout.ts";
 
@@ -40,11 +41,15 @@ export function auditStateLayout(dir: string): DoctorReport | { error: string } 
     return { error: `${statePath} is not valid JSON (${(err as Error).message})` };
   }
 
+  // An empty state is "nothing to check", not "nothing wrong": a `{}` would otherwise print a clean bill.
+  if (Object.keys(state).length === 0) return { error: `${statePath} has no keys: nothing to check` };
+
   const findings: DoctorFinding[] = [];
   const registered = new Map(STATE_KEYS.map((k) => [k.name, k]));
   const keys = Object.keys(state);
   for (const k of keys) {
     const item = registered.get(k);
+    if (!item && isRegisteredKey(k)) continue; // a registered family (`gates…`)
     if (!item) {
       const home = misplacedHome(k);
       findings.push({

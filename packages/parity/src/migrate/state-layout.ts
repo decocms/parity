@@ -54,6 +54,18 @@ const key = (
   extra: Partial<LayoutItem> = {},
 ): LayoutItem => ({ name, kind: "key", owner, read, ...extra });
 
+/**
+ * Keys that are registered by PATTERN, not by name. The code reads every top-level key that starts
+ * with `gates` (route.ts findGate, hub/card.ts, hub/loop.ts, previews.ts), and real migrations carry
+ * per-PR ones, so denying them would break a reader the code itself ships; the registry lists the
+ * family instead of a single name.
+ */
+const KEY_PATTERNS: readonly { pattern: string; owner: string }[] = [
+  { pattern: "^gates", owner: "orchestrator, per-PR gate outcomes: `gates` or `gates<…>`; every key starting with `gates` is read by `parity route` and the hub" },
+];
+export const isRegisteredKey = (name: string): boolean =>
+  STATE_KEY_NAMES.includes(name) || KEY_PATTERNS.some((p) => new RegExp(p.pattern).test(name));
+
 export const STATE_KEYS: readonly LayoutItem[] = [
   key("phase", "orchestrator (every phase change also emits `phase-change`)"),
   key("round", "orchestrator, triage→fix→parity loop; summaries live in rounds/", STATE_GET("round"), {
@@ -201,7 +213,7 @@ export const MISPLACED: readonly { pattern: string; home: string }[] = [
   { pattern: "^golden", home: "a `parity run --record` dir kept OUTSIDE .parity/ and passed as golden_dir in the dispatch — it is not recorded in state" },
   { pattern: "^phaseLog$", home: "events.jsonl (`parity event phase-change`, read with `parity timeline --json`)" },
   { pattern: "^deferred$", home: "queue[] cards with status `deferred` (`parity queue show`)" },
-  { pattern: "^productionUrl$", home: "source.prodUrl" },
+  { pattern: "^productionUrl$", home: "`target.productionUrl` (NOT source.prodUrl: that is the prod side of every `parity run`)" },
   { pattern: "^migration-plan.+\\.json$", home: "migration-plan.json (merge with `parity plan merge`)" },
   { pattern: "\\.local\\.json$", home: "the file it shadows (the registered one is the only copy)" },
   { pattern: "\\.(pid|log)$", home: "jobs/<name>.pid / jobs/<name>.log" },
@@ -229,6 +241,7 @@ export function layoutJson() {
     keys: Object.fromEntries(
       STATE_KEYS.map((k) => [k.name, { pointerOnly: k.pointerOnly ?? null, noDuplicate: k.noDuplicate ?? null }]),
     ),
+    keyPatterns: KEY_PATTERNS.map((p) => p.pattern),
     misplaced: MISPLACED,
   };
 }
@@ -248,8 +261,9 @@ export function renderLayoutTable(): string {
     "in this table is refused by the write guard; `parity doctor` lists strays.",
     "",
     "Write migration.json ONLY with `parity state set <key> --json '<value>'` (or `--file -`), or",
-    "`parity state merge --json '{\"phase\":\"fix\",\"round\":2}'` for several keys in one write. It accepts a",
-    "registered key only, is atomic and logs `state-set`. Never `jq … > tmp && mv`, `python3 json.dump` or",
+    "`parity state merge --json '{\"phase\":\"fix\",\"round\":2}'` for scalars and objects (one write; it refuses a",
+    "list), and `parity state append queue|decisions --json '<items>'` for lists (older entries stay). It",
+    "accepts a registered key only, is atomic and logs `state-set`. Never `jq … > tmp && mv`, `python3 json.dump` or",
     "`sed -i` on the file: those bypass the guard, and a key that still slips in is reported afterwards as a",
     "`state-stray-key` event.",
     "",
@@ -261,6 +275,7 @@ export function renderLayoutTable(): string {
     "",
     head,
     ...STATE_KEYS.map(row),
+    ...KEY_PATTERNS.map((p) => `| \`${p.pattern.slice(1)}…\` (any key starting so) | \`parity state get <key> --json\` | ${p.owner} | |`),
     "",
     "## Files and directories under `.parity/`",
     "",

@@ -1,8 +1,9 @@
-import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { emitEvent } from "../events.ts";
 import { readEvents } from "../hub/data.ts";
-import { STATE_GET_FILES, STATE_KEYS, STATE_KEY_NAMES, misplacedHome } from "../migrate/state-layout.ts";
+import { writeStateAtomic } from "../migrate/state-file.ts";
+import { STATE_GET_FILES, STATE_KEYS, STATE_KEY_NAMES, isRegisteredKey, misplacedHome } from "../migrate/state-layout.ts";
 import { parseSince } from "../timeline/compute.ts";
 
 export interface StateGetOptions {
@@ -108,38 +109,54 @@ export function stateGetCommand(opts: StateGetOptions, now = Date.now()): number
 
 export interface StateSetOptions {
   dir: string;
-  /** Absent only for `merge`: the value is then an object of registered top-level keys. */
+  /** Absent only for `merge` / `append`: the value is then an object of registered top-level keys. */
   key?: string;
   /** The value as JSON text. */
   json?: string;
   /** Read the JSON from this file; "-" is stdin (a value with quotes in it is easier to pipe). */
   file?: string;
-  /** Shallow-merge an object into the existing value instead of replacing it. */
+  /** Shallow-merge objects into the existing value; scalars replace; lists are refused. */
   merge?: boolean;
+  /** Add to a list (`queue`, `decisions`) without touching what is already in it. */
+  append?: boolean;
+  /** Create `.parity/` and an empty state when there is none (the first write of a new migration). */
+  init?: boolean;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
 /**
- * `parity state set <key>` / `parity state merge [<key>]`: the only way an agent writes
- * migration.json. Agents had been writing it with `jq … > tmp && mv`, or a `python3 -` that dumps the
- * file, and neither goes through the Write/Edit guard, so a `scopePages` or an `intake` copy came
- * back the way it left. The writer closes that path by construction rather than by detection: it
- * accepts a registered key only, refuses a pointer key (`intake`, `golden`) that grows sub-keys, never
- * rewrites `source.snapshot` (the cut a migration was made from), writes through a temp file + rename
- * so a reader never sees half a file, and leaves one short `state-set {key}` event.
+ * `parity state set | merge | append`: the only way an agent writes migration.json. Agents had been
+ * writing it with `jq … > tmp && mv`, or a `python3 -` that dumps the file, and neither goes through
+ * the Write/Edit guard, so a `scopePages` or an `intake` copy came back the way it left. The writer
+ * closes that path by construction rather than by detection: it accepts a registered key only,
+ * refuses a pointer key (`intake`) that grows sub-keys, never rewrites `source.snapshot` (the cut a
+ * migration was made from), writes through temp file + rename, and leaves one short
+ * `state-set {key}` event per key.
  *
- * `merge` with no key takes an object of registered keys and applies all of them in ONE write: the
- * orchestrator's rule is one state write per dispatch cycle, and one call per key would turn that
+ * Three verbs, because "write the new entries" means different things per shape:
+ *   set     replaces the whole value of ONE key (explicit: it is how you overwrite a list);
+ *   merge   puts scalars, shallow-merges objects into the existing object, and REFUSES a list: a list
+ *           given to a merge would replace the older entries, and `decisions` (the delegated ones are
+ *           never removed) and `queue` are lists that only grow;
+ *   append  adds items to a list and keeps every entry already there.
+ * With no <key>, merge/append take an object of registered keys and apply all of them in ONE write:
+ * the orchestrator's rule is one state write per dispatch cycle, and one call per key would turn that
  * into a runner turn per fact.
+ *
+ * The first write of a migration finds no migration.json: it is created (as `{}`) when `.parity/`
+ * already exists, or with --init when it does not, instead of leaving the agent to improvise one
+ * with the shell this command exists to replace.
  */
 export function stateSetCommand(opts: StateSetOptions): number {
   const path = join(opts.dir, "migration.json");
-  if (!existsSync(path)) return fail(`parity state: no ${path}`);
+  if (!existsSync(path) && !existsSync(opts.dir) && !opts.init)
+    return fail(`parity state: no ${opts.dir} (pass --init for the first write of a new migration)`);
   if ((opts.json === undefined) === (opts.file === undefined))
     return fail("parity state: pass exactly one of --json '<value>' or --file <path|->");
-  if (!opts.merge && !opts.key) return fail("parity state set: a <key> is required (use `merge` for several)");
+  if (!opts.merge && !opts.append && !opts.key)
+    return fail("parity state set: a <key> is required (use `merge` or `append` for several)");
 
   let raw: string;
   try {
@@ -154,19 +171,21 @@ export function stateSetCommand(opts: StateSetOptions): number {
     return fail(`parity state: the value is not valid JSON (${(err as Error).message})`);
   }
 
-  let state: Record<string, unknown>;
-  try {
-    const parsed = JSON.parse(readFileSync(path, "utf8"));
-    if (!isObj(parsed)) throw new Error("not a JSON object");
-    state = parsed;
-  } catch (err) {
-    return fail(`parity state: ${path} is not a valid state file (${(err as Error).message})`);
+  let state: Record<string, unknown> = {};
+  if (existsSync(path)) {
+    try {
+      const parsed = JSON.parse(readFileSync(path, "utf8"));
+      if (!isObj(parsed)) throw new Error("not a JSON object");
+      state = parsed;
+    } catch (err) {
+      return fail(`parity state: ${path} is not a valid state file (${(err as Error).message})`);
+    }
   }
 
   // What to write: [key, value] pairs, each key checked against the registry.
   let patch: Array<[string, unknown]>;
   if (!opts.key) {
-    if (!isObj(value)) return fail("parity state merge: without a <key> the value must be a JSON object of keys");
+    if (!isObj(value)) return fail("parity state: without a <key> the value must be a JSON object of keys");
     patch = Object.entries(value);
   } else {
     patch = [[opts.key, value]];
@@ -176,7 +195,7 @@ export function stateSetCommand(opts: StateSetOptions): number {
   const written: string[] = [];
   for (const [key, v] of patch) {
     const reg = STATE_KEYS.find((k) => k.name === key);
-    if (!reg) {
+    if (!isRegisteredKey(key)) {
       const home = misplacedHome(key);
       return fail(
         `parity state: "${key}" is not a registered migration.json key (src/migrate/state-layout.ts).${
@@ -184,12 +203,23 @@ export function stateSetCommand(opts: StateSetOptions): number {
         } Registered keys: ${STATE_KEY_NAMES.join(", ")}.`,
       );
     }
-    // `merge <key>` and top-level `merge` of an object value both fold into the existing object.
-    const mergeInto = opts.merge && opts.key !== undefined;
-    if (mergeInto && !isObj(v)) return fail(`parity state merge ${key}: the value must be a JSON object`);
     const prev = state[key];
-    const next = mergeInto ? { ...(isObj(prev) ? prev : {}), ...(v as Record<string, unknown>) } : v;
-    if (reg.pointerOnly && isObj(next)) {
+    let next: unknown = v;
+    if (opts.append) {
+      if (prev !== undefined && !Array.isArray(prev))
+        return fail(`parity state append ${key}: the current value is not a list`);
+      next = [...(Array.isArray(prev) ? prev : []), ...(Array.isArray(v) ? v : [v])];
+    } else if (opts.merge) {
+      if (Array.isArray(v))
+        return fail(
+          `parity state merge ${key}: a list would replace the entries already there (decisions and queue only grow). Use \`parity state append ${key}\` to add, or \`parity state set ${key}\` to replace on purpose.`,
+        );
+      if (opts.key !== undefined && !isObj(v)) return fail(`parity state merge ${key}: the value must be a JSON object`);
+      if (isObj(v) && isObj(prev)) next = { ...prev, ...v };
+      else if (isObj(v) && Array.isArray(prev))
+        return fail(`parity state merge ${key}: the current value is a list; use \`append\` or \`set\``);
+    }
+    if (reg?.pointerOnly && isObj(next)) {
       const had = isObj(prev) ? Object.keys(prev) : [];
       const extra = Object.keys(next).filter((s) => !reg.pointerOnly?.includes(s) && !had.includes(s));
       if (extra.length)
@@ -209,10 +239,10 @@ export function stateSetCommand(opts: StateSetOptions): number {
     written.push(key);
   }
 
-  const tmp = `${path}.${process.pid}.tmp`;
-  writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`);
-  renameSync(tmp, path);
-  for (const key of written) emitEvent(opts.dir, "state-set", { key, ...(opts.merge ? { merge: true } : {}) });
-  console.log(`state: set ${written.join(", ")}`);
+  mkdirSync(opts.dir, { recursive: true });
+  writeStateAtomic(opts.dir, state);
+  const verb = opts.append ? { append: true } : opts.merge ? { merge: true } : {};
+  for (const key of written) emitEvent(opts.dir, "state-set", { key, ...verb });
+  console.log(`state: ${opts.append ? "appended to" : "set"} ${written.join(", ")}`);
   return 0;
 }

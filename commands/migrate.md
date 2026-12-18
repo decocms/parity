@@ -31,7 +31,7 @@ phase in `.parity/migration.json` (or from `discovery` if no state exists).
    is out of bounds, and who decides `as-is` / `upgrade` — after which the migration
    runs in a loop until `done` (see "Run contract" in the skill). Flags passed above
    pre-fill their lines of that message; they do not skip it.
-4. Record the run in `.parity/migration.json` with `parity state merge --json '{"phase":…,"target":…}'` (one write; never edit the JSON by hand or with `jq`).
+4. Record the run in `.parity/migration.json` with `parity state merge --init --json '{"phase":…,"target":…}'` (one write; `--init` creates `.parity/` and an empty state on the first write; never edit the JSON by hand or with `jq`).
 5. Advance phase after phase in the same turn. Never end a turn with a question while
    `autonomy.mode` is `autonomous`: judgement calls are decided by the contract's
    policy and logged, hard stops are parked in `.parity/questions.jsonl`

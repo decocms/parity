@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import type { Command } from "commander";
@@ -611,5 +611,138 @@ describe("no raw write of migration.json in agents, skills and commands", () => 
       "Write or update `.parity/migration.json`.",
     ])
       expect(WRITES.some((rx) => rx.test(sample)) && /migration\.json/.test(sample), sample).toBe(true);
+  });
+});
+
+describe("state writer: lists only grow, first write, key families", () => {
+  afterEach(() => vi.restoreAllMocks());
+  const quiet = () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    return vi.spyOn(console, "error").mockImplementation(() => {});
+  };
+  const mk = (state?: Record<string, unknown>) => {
+    const d = join(tmp("parity-grow-"), ".parity");
+    mkdirSync(d);
+    if (state) writeFileSync(join(d, "migration.json"), JSON.stringify(state));
+    return d;
+  };
+  const stateOf = (d: string) => JSON.parse(readFileSync(join(d, "migration.json"), "utf8"));
+  const old = { date: "2026-01-01", delegated: true, why: "owner delegated" };
+
+  it("merge REFUSES a list, so a delegated decision is never dropped; append keeps the old ones", () => {
+    const err = quiet();
+    const d = mk({ decisions: [old], queue: [{ id: "a" }] });
+    expect(stateSetCommand({ dir: d, merge: true, json: '{"decisions":[{"date":"2026-02-02"}]}' })).toBe(2);
+    expect(String(err.mock.calls.at(-1)?.[0])).toMatch(/state append/);
+    expect(stateOf(d).decisions).toEqual([old]); // floor: the old entry is really there to lose
+    expect(stateSetCommand({ dir: d, key: "decisions", merge: true, json: "[]" })).toBe(2);
+    expect(stateSetCommand({ dir: d, append: true, json: '{"decisions":{"date":"2026-02-02"},"queue":[{"id":"b"},{"id":"c"}]}' })).toBe(0);
+    expect(stateOf(d).decisions).toEqual([old, { date: "2026-02-02" }]);
+    expect(stateOf(d).queue.map((c: { id: string }) => c.id)).toEqual(["a", "b", "c"]);
+  });
+
+  it("append creates an absent list and refuses a key that is not a list", () => {
+    quiet();
+    const d = mk({ phase: "porting" });
+    expect(stateSetCommand({ dir: d, key: "queue", append: true, json: '{"id":"a"}' })).toBe(0);
+    expect(stateOf(d).queue).toEqual([{ id: "a" }]);
+    expect(stateSetCommand({ dir: d, key: "phase", append: true, json: '"x"' })).toBe(2);
+  });
+
+  it("merge shallow-merges objects and replaces scalars, without losing sibling sub-keys", () => {
+    quiet();
+    const d = mk({ autonomy: { mode: "autonomous", decisions: "delegated" }, phase: "porting" });
+    expect(stateSetCommand({ dir: d, merge: true, json: '{"autonomy":{"mode":"supervised"},"phase":"fix"}' })).toBe(0);
+    expect(stateOf(d)).toEqual({ autonomy: { mode: "supervised", decisions: "delegated" }, phase: "fix" });
+  });
+
+  it("the first write of a migration works: `{}` is created when .parity/ exists, --init creates .parity/ too", () => {
+    quiet();
+    const d = mk(); // .parity/ exists, no migration.json
+    expect(existsSync(join(d, "migration.json"))).toBe(false);
+    expect(stateSetCommand({ dir: d, merge: true, json: '{"phase":"discovery"}' })).toBe(0);
+    expect(stateOf(d)).toEqual({ phase: "discovery" });
+    const fresh = join(tmp("parity-init-"), ".parity");
+    expect(stateSetCommand({ dir: fresh, merge: true, json: '{"phase":"discovery"}' })).toBe(2); // no dir, no --init
+    expect(stateSetCommand({ dir: fresh, merge: true, json: '{"phase":"discovery"}', init: true })).toBe(0);
+    expect(stateOf(fresh)).toEqual({ phase: "discovery" });
+  });
+
+  it("every `gates…` key is a registered family (the code reads them all); a look-alike is not", () => {
+    quiet();
+    const d = mk({ phase: "fix" });
+    expect(stateSetCommand({ dir: d, key: "gatesPr41", json: '{"pr":41,"ok":true}' })).toBe(0);
+    expect(stateSetCommand({ dir: d, key: "gateway", json: "1" })).toBe(2);
+    const audit = auditStateLayout(d);
+    if ("error" in audit) throw new Error(audit.error);
+    expect(audit.checked.keys).toBe(2); // floor
+    expect(audit.findings).toEqual([]);
+  });
+
+  it("productionUrl points at target.productionUrl, never at source.prodUrl", () => {
+    expect(misplacedHome("productionUrl")).toMatch(/target\.productionUrl/);
+    expect(misplacedHome("productionUrl")).toMatch(/NOT source\.prodUrl/);
+  });
+
+  it("the doctor does not call an empty state clean", () => {
+    const d = mk({});
+    const r = auditStateLayout(d);
+    expect("error" in r).toBe(true);
+  });
+});
+
+describe("hooks run through a symlink and a path with a space (the dev install)", () => {
+  const linked = (name: string) => {
+    const dir = join(tmp("parity-link-"), "my plugin");
+    mkdirSync(dir);
+    const link = join(dir, name);
+    symlinkSync(join(root, "hooks", name), link);
+    return link;
+  };
+
+  it("state-layout-guard.mjs still denies a new key", () => {
+    const d = tmp("parity-linked-state-");
+    mkdirSync(join(d, ".parity"));
+    const f = join(d, ".parity", "migration.json");
+    writeFileSync(f, JSON.stringify({ phase: "fix" }));
+    const out = execFileSync("node", [linked("state-layout-guard.mjs")], {
+      input: JSON.stringify({ tool_name: "Write", tool_input: { file_path: f, content: JSON.stringify({ phase: "fix", scopePages: [] }) } }),
+      encoding: "utf8",
+    });
+    expect(out).not.toBe(""); // floor: it spoke at all
+    expect(JSON.parse(out).hookSpecificOutput.permissionDecision).toBe("deny");
+  });
+
+  it("state-stray-key.mjs still reports a stray key", () => {
+    const script = linked("state-stray-key.mjs");
+    const d = tmp("parity-linked-stray-");
+    mkdirSync(join(d, ".parity"));
+    const f = join(d, ".parity", "migration.json");
+    writeFileSync(f, JSON.stringify({ phase: "fix" }));
+    const run = (phase: string) =>
+      execFileSync("node", [script], {
+        input: JSON.stringify({ hook_event_name: phase, tool_name: "Bash", tool_use_id: "toolu_link", session_id: "s-link", cwd: d, tool_input: { command: "jq . .parity/migration.json" } }),
+        encoding: "utf8",
+      });
+    run("PreToolUse");
+    writeFileSync(f, JSON.stringify({ phase: "fix", scopePages: [] }));
+    expect(run("PostToolUse")).toMatch(/scopePages/);
+  });
+
+  it("drops snapshots an hour old (a Pre another hook denied never gets its Post)", () => {
+    const snaps = join(tmpdir(), "parity-state-snap");
+    mkdirSync(snaps, { recursive: true });
+    const stale = join(snaps, "stale-test-orphan.json");
+    writeFileSync(stale, "{}");
+    const past = new Date(Date.now() - 2 * 3600_000);
+    utimesSync(stale, past, past);
+    expect(existsSync(stale)).toBe(true);
+    const d = tmp("parity-sweep-");
+    mkdirSync(join(d, ".parity"));
+    writeFileSync(join(d, ".parity", "migration.json"), JSON.stringify({ phase: "fix" }));
+    execFileSync("node", [join(root, "hooks", "state-stray-key.mjs")], {
+      input: JSON.stringify({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_use_id: "toolu_sweep", session_id: "s-sweep", cwd: d, tool_input: { command: "cat .parity/migration.json" } }),
+    });
+    expect(existsSync(stale)).toBe(false);
   });
 });

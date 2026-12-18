@@ -137,6 +137,9 @@
       "noDuplicate": null
     }
   },
+  "keyPatterns": [
+    "^gates"
+  ],
   "misplaced": [
     {
       "pattern": "^scope[A-Z_-]",
@@ -160,7 +163,7 @@
     },
     {
       "pattern": "^productionUrl$",
-      "home": "source.prodUrl"
+      "home": "`target.productionUrl` (NOT source.prodUrl: that is the prod side of every `parity run`)"
     },
     {
       "pattern": "^migration-plan.+\\.json$",

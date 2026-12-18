@@ -24,8 +24,9 @@ and "via X" below all mean exactly one thing:
 
 > **Invoke the Task tool with `subagent_type: "<agent>"`** and a prompt carrying
 > everything that agent needs (task name, paths, the plan entry, and the
-> COMMAND that reads each datum it needs — see "One home per datum"). Then read
-> its reply and continue.
+> COMMAND that reads each datum it needs — see "One home per datum"; the one
+> exception is the target's `conventions.rules` and `gates`, which go in
+> literally, see "Conventions discipline"). Then read its reply and continue.
 
 The agents are: `scout`, `porter`, `builder`, `spa-strategist`, `triager`,
 `fixer`, `reviewer`, `qa`, `security`, `sweeper`, `card-reviewer`, `briefer`, `parity-specialist`,
@@ -381,7 +382,9 @@ after 13 minutes**, and one agent whose only job was waiting for a process cost
 - **Every turn costs the whole context, so turns are the unit to save.** One state
   write per dispatch cycle, never one write per fact: collect the
   card status, PR number, decision and queue entries you learned, then write them in a
-  single `runner` command: `parity state merge --json '{"queue":[…],"decisions":[…]}'`. A measured run spent 101 of 227
+  single `runner` command: `parity state merge --json '{"phase":…,"round":…}'` for scalars and
+objects, and `parity state append queue|decisions --json '<new entries>'` for the lists (merge refuses a
+list, so it can never drop the older entries; a delegated decision is never removed). A measured run spent 101 of 227
   turns, 47% of its main-thread tokens, on 144 one-field `Edit`s. Do not dispatch
   `runner` for a command you can fold into the previous runner call (merge + verify +
   log is one call).
@@ -842,9 +845,10 @@ is never pasted. Record one only with evidence: `parity lesson add --cue … --a
 ## Conventions discipline
 
 When dispatching a `porter` or `fixer` to the TARGET repo, ALWAYS include
-`source_dir` (`state.source.repo`, or null for `live-only`) plus the command that reads the
-target's conventions (`parity state get conventions --dir <target.dir>/.parity --json`: `rules` and
-`gates`; the command, not the pasted values). The porter/fixer must
+`source_dir` (`state.source.repo`, or null for `live-only`) plus the
+`conventions.rules` and `conventions.gates` from state, **verbatim** (read them once with
+`parity state get conventions --dir <target.dir>/.parity --json`; the agents expect the literal
+text in the prompt, not a command to run). The porter/fixer must
 obey the target repo's rules (e.g. mobile-first, no `:global()`, only `--fs-*`
 tokens for FastStore) — do not impose parity's own conventions on top.
 
@@ -877,7 +881,8 @@ Task: port <component> | fix card #<n>: <title>
 Source: <source_dir>/<file> — open this first     (null → live-only; plus `source_project` when written)
 Findings: <only this task's: the card body, the row's failing checks, reviewer/qa blockers — never a whole report>
 Run: target_dir=<dir> cand_url=<own preview port> pages=<paths> golden_dir=<dir> base_branch=<branch> build_cmd=<cmd> — gate baseline recorded
-Conventions + gates (target repo): run `parity state get conventions --dir <target.dir>/.parity --json` (`rules`, `gates`)
+Conventions (target repo): <state.conventions.rules, verbatim>
+Gates (target repo): <state.conventions.gates, verbatim>
 References: <1-2 ${CLAUDE_PLUGIN_ROOT}/skills/... paths>
 Card thread: <parity card ls output, ≤2k chars>
 Measure with `parity probe` (run `parity probe --help` first), verify with `parity gate`; never write a browser script, and if `probe` cannot answer, say what was missing as `probeGap` in PARITY_RESULT.

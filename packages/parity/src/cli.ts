@@ -2950,19 +2950,33 @@ program
       .option("--json <value>", "The value, as JSON text")
       .option("--file <path>", "Read the JSON from a file, or - for stdin")
       .option("--dir <path>", "The migration's .parity directory", ".parity")
+      .option("--init", "Create .parity/ and an empty state when there is none (the first write)", false)
       .action((key, opts) => {
-        process.exit(stateSetCommand({ dir: opts.dir, key, json: opts.json, file: opts.file }));
+        process.exit(stateSetCommand({ dir: opts.dir, key, json: opts.json, file: opts.file, init: opts.init }));
       }),
   )
   .addCommand(
     new Command("merge")
-      .description("Shallow-merge an object into one registered key (<key> given), or apply an object of registered keys in ONE write (no <key>): the one-write-per-cycle form.")
+      .description("Shallow-merge an object into one registered key (<key> given), or apply an object of registered keys in ONE write (no <key>). Scalars replace, objects merge, a LIST is refused (it would drop the older entries): use `append`.")
       .argument("[key]", "A registered key whose object value is merged into; omit to pass {key: value, ...}")
       .option("--json <value>", "The object, as JSON text")
       .option("--file <path>", "Read the JSON from a file, or - for stdin")
       .option("--dir <path>", "The migration's .parity directory", ".parity")
+      .option("--init", "Create .parity/ and an empty state when there is none (the first write)", false)
       .action((key, opts) => {
-        process.exit(stateSetCommand({ dir: opts.dir, key, json: opts.json, file: opts.file, merge: true }));
+        process.exit(stateSetCommand({ dir: opts.dir, key, json: opts.json, file: opts.file, merge: true, init: opts.init }));
+      }),
+  )
+  .addCommand(
+    new Command("append")
+      .description("Add items to a list key (queue, decisions) and keep every entry already there; with no <key>, an object of {key: [items]} in one write.")
+      .argument("[key]", "A registered list key; omit to pass {key: [items], ...}")
+      .option("--json <value>", "One item, a list of items, or (no <key>) an object of lists, as JSON text")
+      .option("--file <path>", "Read the JSON from a file, or - for stdin")
+      .option("--dir <path>", "The migration's .parity directory", ".parity")
+      .option("--init", "Create .parity/ and an empty state when there is none", false)
+      .action((key, opts) => {
+        process.exit(stateSetCommand({ dir: opts.dir, key, json: opts.json, file: opts.file, append: true, init: opts.init }));
       }),
   );
 

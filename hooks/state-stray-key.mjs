@@ -14,16 +14,15 @@
 // (the node start-up is the only price), and the snapshot is a few hundred bytes. If the snapshot is
 // missing (the Pre phase did not run) nothing is compared: a comparison against nothing would call
 // every legacy key new. Fails OPEN on any unreadable input; `parity doctor` is the backstop.
-// The check itself is `introduced()` from the Write/Edit guard, so both hooks judge the same way.
+// The check itself is `introduced()` (hooks/lib/state-layout.mjs), the Write/Edit guard's, so both hooks judge the same way.
 
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { emit, findState } from "./lib/state.mjs";
-import { introduced } from "./state-layout-guard.mjs";
+import { introduced, isObj } from "./lib/state-layout.mjs";
 
-const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
 const MENTIONS = /migration\.json/;
 
 /** The state file a command is about: a path it names, else the nearest one above `cwd`. */
@@ -49,6 +48,18 @@ export function shape(state, layout) {
     out[k] = layout.keys[k]?.pointerOnly && isObj(v) ? Object.fromEntries(Object.keys(v).map((s) => [s, 1])) : 1;
   }
   return out;
+}
+
+/** A Pre another hook denied never reaches its Post; drop snapshots older than an hour. */
+function sweepOrphans(dir) {
+  try {
+    for (const n of readdirSync(dir)) {
+      const f = join(dir, n);
+      if (Date.now() - statSync(f).mtimeMs > 3600_000) rmSync(f, { force: true });
+    }
+  } catch {
+    /* the directory does not exist yet */
+  }
 }
 
 function main() {
@@ -81,6 +92,7 @@ function main() {
   };
 
   if (input.hook_event_name === "PreToolUse") {
+    sweepOrphans(dirname(snap));
     const s = state();
     if (!s) return;
     mkdirSync(dirname(snap), { recursive: true });
@@ -117,10 +129,9 @@ function main() {
   );
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
-  try {
-    main();
-  } catch {
-    /* fail open */
-  }
+// Unconditionally: an entry-point check on import.meta.url breaks under a symlinked install.
+try {
+  main();
+} catch {
+  /* fail open */
 }

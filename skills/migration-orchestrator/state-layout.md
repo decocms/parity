@@ -7,8 +7,9 @@ copy. Dispatch passes the command (`parity state get <key> --json`), the agent r
 in this table is refused by the write guard; `parity doctor` lists strays.
 
 Write migration.json ONLY with `parity state set <key> --json '<value>'` (or `--file -`), or
-`parity state merge --json '{"phase":"fix","round":2}'` for several keys in one write. It accepts a
-registered key only, is atomic and logs `state-set`. Never `jq … > tmp && mv`, `python3 json.dump` or
+`parity state merge --json '{"phase":"fix","round":2}'` for scalars and objects (one write; it refuses a
+list), and `parity state append queue|decisions --json '<items>'` for lists (older entries stay). It
+accepts a registered key only, is atomic and logs `state-set`. Never `jq … > tmp && mv`, `python3 json.dump` or
 `sed -i` on the file: those bypass the guard, and a key that still slips in is reported afterwards as a
 `state-stray-key` event.
 
@@ -53,6 +54,7 @@ read whole — not with `cat`, not with the Read tool.
 | `parity` | `parity readiness --json` | parity phase; {lastScore, target, reportPath} |  |
 | `pagesClosed` | `parity state get pagesClosed --json` | orchestrator; read by `plan reconcile` and the hub as evidence |  |
 | `siteIndex` | `parity site index status` | discovery; {pid, log, startedAt} of the background crawl |  |
+| `gates…` (any key starting so) | `parity state get <key> --json` | orchestrator, per-PR gate outcomes: `gates` or `gates<…>`; every key starting with `gates` is read by `parity route` and the hub | |
 
 ## Files and directories under `.parity/`
 
