@@ -354,8 +354,11 @@ export function portPageCommand(block: string, opts: PortPageOptions): number {
   for (const k of kinds) {
     const cs = report.changes.filter((c) => c.kind === k);
     out.push(`${String(cs.length).padStart(4)} ${KIND_LABEL[k]}`);
-    for (const c of cs.slice(0, 5)) out.push(`       ${c.file} ${c.path}${c.detail ? ` — ${c.detail}` : ""}`);
-    if (cs.length > 5) out.push(`       … ${cs.length - 5} more (--json)`);
+    // What awaits a decision is listed in full, one line per occurrence (the page or block file, and
+    // the path inside it): the porter decides each one, and "… 7 more" would hide which.
+    const cap = k === "ids-null" || k === "lazy-without-section" ? cs.length : 5;
+    for (const c of cs.slice(0, cap)) out.push(`       ${c.file} ${c.path}${c.detail ? ` — ${c.detail}` : ""}`);
+    if (cs.length > cap) out.push(`       … ${cs.length - cap} more (--json)`);
   }
   if (!kinds.length) out.push("   0 changes needed");
   const ck = report.check;

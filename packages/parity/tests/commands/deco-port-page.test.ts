@@ -1,6 +1,6 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type CheckProblem,
   type CheckReport,
@@ -8,6 +8,7 @@ import {
   isPrunedVariant,
   parsePath,
   portPage,
+  portPageCommand,
   runDecoCheck,
   tidy,
   unset,
@@ -252,6 +253,29 @@ describe("portPage", () => {
     writeFileSync(join(t.src, ".deco", "blocks", "Bad.json"), "{nope");
     expect(portPage(join(t.src, ".deco", "blocks", "Bad.json"), { into: t.tgt }).code).toBe(2);
     expect(existsSync(join(t.tgt, ".deco"))).toBe(false);
+  });
+});
+
+describe("portPageCommand report", () => {
+  it("lists EVERY ids: [null] with its page or block file and path, not '… N more'", () => {
+    const loader = "vtex/loaders/intelligentSearch/productList.ts";
+    const shelf = (n: number) => ({ __resolveType: loader, ids: [null], count: n });
+    const t = tree({
+      [PAGE]: { __resolveType: "website/pages/Page.tsx", sections: [1, 2, 3, 4, 5, 6, 7].map((n) => ({ __resolveType: "site/sections/Shelf.tsx", products: shelf(n) })).concat([{ __resolveType: "Rail" } as never]) },
+      "Rail.json": { __resolveType: "site/sections/Rail.tsx", products: shelf(9) },
+    });
+    const lines: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((s: string) => void lines.push(String(s)));
+    try {
+      portPageCommand(join(t.src, ".deco", "blocks", PAGE), { into: t.tgt });
+    } finally {
+      spy.mockRestore();
+    }
+    const text = lines.join("\n");
+    expect(text).toContain("8 `ids: [null]` left as is");
+    for (let i = 0; i < 7; i++) expect(text).toContain(`${PAGE_REL} sections[${i}].products.ids`);
+    expect(text).toContain(".deco/blocks/Rail.json products.ids"); // the referenced block, not only the page
+    expect(text).not.toMatch(/\d+ more/);
   });
 });
 
