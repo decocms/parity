@@ -185,7 +185,13 @@ export function agentsReport(
         avgCacheRead: meanOf((l) => l.cacheRead ?? 0),
       },
       costUsd: priceable.length ? priceable.reduce((a, l) => a + (l.costUsd as number), 0) : null,
-      costPartial: lines.length > priceable.length ? priceable.length > 0 : lines.some((l) => l.costPartial),
+      // A floor when any run of the agent is not in the sum: unpriced, partly priced, or with no ledger
+      // line at all (still running, transcript not collected yet).
+      costPartial:
+        priceable.length > 0 &&
+        (rs.some((r) => !lineOf.has(r.key)) ||
+          lines.length > priceable.length ||
+          lines.some((l) => l.costPartial)),
       unpricedRuns: lines.length - priceable.length,
       models,
       firstAttemptApproval: {

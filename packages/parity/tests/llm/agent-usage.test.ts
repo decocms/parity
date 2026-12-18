@@ -139,7 +139,7 @@ describe("collecting agent dispatches into the usage ledger", () => {
     writeFileSync(fresh, jl(msg("m1", 1, [1, 1, 0, 0])));
     dispatch("busy", "fixer", 1, { transcript: fresh });
     const r = collectAgentUsage(dir, { now: Date.now(), settleMs: 60_000 });
-    expect(r).toEqual({ added: 0, running: 1, unreadable: 1, unsettled: 1 });
+    expect(r).toEqual({ added: 0, running: 1, unreadable: 1, unmeasurable: 0, unsettled: 1 });
     expect(() => readFileSync(ledger())).toThrow();
     // Next pass, once it settled, picks the busy one up.
     expect(collectAgentUsage(dir, { now: Date.now() + 120_000, settleMs: 60_000 }).added).toBe(1);
@@ -185,8 +185,79 @@ describe("collecting agent dispatches into the usage ledger", () => {
     } finally {
       spy.mockRestore();
     }
-    expect(JSON.parse(out[0] as string).unmeasured).toBe(1);
+    expect(JSON.parse(out[0] as string)).toMatchObject({ uncollected: 1, unmeasured: 0 });
     expect(out[1]).toContain("1 dispatch(es) not measured yet");
+  });
+
+  it("a stopped dispatch whose log never named its agent id is `unmeasurable`, not pending forever", () => {
+    appendFileSync(
+      join(dir, "events.jsonl"),
+      jl([
+        {
+          type: "agent-start",
+          ts: iso(0),
+          id: "old",
+          agent: "parity:porter",
+          round: 1,
+          phase: "porting",
+        },
+        { type: "agent-stop", ts: iso(60_000), id: "old", ok: true },
+      ]),
+    );
+    expect(collectAgentUsage(dir, { now: NOW })).toEqual({
+      added: 0,
+      running: 0,
+      unreadable: 0,
+      unmeasurable: 1,
+      unsettled: 0,
+    });
+    const out: string[] = [];
+    const spy = vi.spyOn(console, "log").mockImplementation((s: string) => void out.push(s));
+    try {
+      dispatch("d1", "porter", 1, {
+        transcript: transcript("a.jsonl", msg("m1", 1, [5, 5, 0, 0])),
+      });
+      expect(usageCommand({ dir, by: "agent", json: true })).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
+    expect(JSON.parse(out[0] as string)).toMatchObject({ uncollected: 0, unmeasured: 1 });
+  });
+
+  it("the transcript's 5m/1h cache-write split reaches the ledger only when every write carried it", () => {
+    const row = (id: string, creation: Record<string, number> | undefined, total: number) => ({
+      type: "assistant",
+      timestamp: iso(1),
+      message: {
+        id,
+        model: "claude-model-a",
+        content: [{ type: "text", text: "x" }],
+        usage: {
+          input_tokens: 1,
+          output_tokens: 1,
+          cache_read_input_tokens: 0,
+          cache_creation_input_tokens: total,
+          ...(creation ? { cache_creation: creation } : {}),
+        },
+      },
+    });
+    dispatch("s1", "porter", 1, {
+      transcript: transcript("s1.jsonl", [
+        row("m1", { ephemeral_5m_input_tokens: 70, ephemeral_1h_input_tokens: 30 }, 100),
+      ]),
+    });
+    dispatch("s2", "porter", 1, {
+      transcript: transcript("s2.jsonl", [
+        row("m1", { ephemeral_5m_input_tokens: 70, ephemeral_1h_input_tokens: 30 }, 100),
+        row("m2", undefined, 50),
+      ]),
+    });
+    collectAgentUsage(dir, { now: NOW });
+    const by = Object.fromEntries(lines().map((l) => [l.dispatchId, l.models?.["claude-model-a"]]));
+    expect(by.s1).toMatchObject({ cacheWrite: 100, cacheWrite1h: 30 });
+    // One write had no split: the 1h share is unknown for the model, so it is left out, never guessed.
+    expect(by.s2?.cacheWrite).toBe(150);
+    expect(by.s2).not.toHaveProperty("cacheWrite1h");
   });
 
   it("readiness: a feature that went quiet fails the go-live item; a healthy ledger passes; no ledger, no item", () => {

@@ -195,6 +195,9 @@ function Kpis({ hub, scores, measure, pagesBy, pagesTotal, nQuestions, onCompone
 
 const fmtTokens = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n));
 const fmtUsd = (n: number) => `US$ ${n.toFixed(2)}`;
+/** An agent bucket's cost: a floor (`≥`) when any run in it was not priced in full. */
+const fmtBucketUsd = (b: { costUsd: number | null; costPartial?: boolean; unpricedRuns?: number }) =>
+  b.costUsd == null ? "—" : `${b.costPartial || (b.unpricedRuns ?? 0) > 0 ? "≥" : ""}${fmtUsd(b.costUsd)}`;
 
 /** One bar per UTC day with a call. A day whose calls reported no tokens is a dashed stub, not a zero bar. */
 function TokenBars({ days }: { days: UsageSummary["days"] }) {
@@ -266,7 +269,7 @@ export function UsageScreen({ usage, agents }: { usage: UsageSummary | null; age
                     <td className="py-1.5 font-mono text-xs">{r.label}</td>
                     <td className="py-1.5 text-right tabular-nums">{r.tokens == null ? "—" : fmtTokens(r.tokens)}</td>
                     <td className="py-1.5 text-right tabular-nums text-muted-foreground">{r.calls}×</td>
-                    <td className="py-1.5 text-right tabular-nums text-muted-foreground">{r.costUsd == null ? "—" : fmtUsd(r.costUsd)}</td>
+                    <td className="py-1.5 text-right tabular-nums text-muted-foreground">{fmtBucketUsd(r)}</td>
                   </tr>
                 ))}
               </tbody>

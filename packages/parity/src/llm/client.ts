@@ -13,7 +13,7 @@ import {
 } from "./providers/claude-agent-sdk.ts";
 import type { ImageInput, MessageCallParams, ToolCallParams } from "./types.ts";
 import { withUntrustedRule } from "./untrusted.ts";
-import { noteUsage, recordUsage } from "./usage.ts";
+import { noteFailure, noteUsage, recordUsage } from "./usage.ts";
 
 export type { Feature, Provider } from "./models.ts";
 export type { ImageInput, MessageCallParams, ToolCallParams } from "./types.ts";
@@ -244,8 +244,10 @@ async function callAnthropicTool<T>(
         return block.input as T;
       }
     }
+    noteFailure(`the response had no ${params.tool.name} tool_use block (stop_reason ${response.stop_reason})`);
   } catch (err) {
     console.error(`[llm-anthropic] failed: ${(err as Error).message}`);
+    noteFailure((err as Error).message);
   } finally {
     clear();
   }
@@ -354,7 +356,10 @@ async function openRouterToolOnce<T>(
   attemptTimeoutMs: number,
 ): Promise<T | null | undefined> {
   const apiKey = process.env.OPENROUTER_API_KEY;
-  if (!apiKey) return null;
+  if (!apiKey) {
+    noteFailure("OPENROUTER_API_KEY is not set");
+    return null;
+  }
 
   const userContent: OpenAiContentBlock[] = [{ type: "text", text: withLanguage(params.userText) }];
   for (const img of params.userImages ?? []) {
@@ -400,6 +405,7 @@ async function openRouterToolOnce<T>(
     if (!response.ok) {
       const txt = await response.text().catch(() => "");
       console.error(`[llm-openrouter] HTTP ${response.status}: ${txt.slice(0, 200)}`);
+      noteFailure(`HTTP ${response.status}: ${txt.slice(0, 120)}`);
       if (response.status >= 500 || response.status === 429) return undefined;
       return null;
     }
@@ -433,6 +439,7 @@ async function openRouterToolOnce<T>(
           console.error(
             `[llm-openrouter] failed to parse tool arguments after retry (raw len=${raw.length}, head=${JSON.stringify(raw.slice(0, 80))})`,
           );
+          noteFailure("the tool arguments are not parseable JSON after a retry");
           return null;
         }
         console.error(
@@ -449,10 +456,12 @@ async function openRouterToolOnce<T>(
         /* not parseable, fall through */
       }
     }
+    noteFailure(`the response had no ${params.tool.name} tool call`);
     return null;
   } catch (err) {
     const msg = (err as Error).message;
     console.error(`[llm-openrouter] failed: ${msg}`);
+    noteFailure(msg);
     if (!isRetry && (msg.includes("ECONN") || msg.includes("aborted") || msg.includes("fetch"))) {
       return undefined;
     }
@@ -549,9 +558,11 @@ async function callAnthropicMessage(
     for (const block of response.content) {
       if (block.type === "text") parts.push(block.text);
     }
+    if (!parts.length) noteFailure(`the response had no text block (stop_reason ${response.stop_reason})`);
     return parts.join("\n");
   } catch (err) {
     console.error(`[llm-anthropic] failed: ${(err as Error).message}`);
+    noteFailure((err as Error).message);
     return null;
   } finally {
     clear();
@@ -564,7 +575,10 @@ async function callOpenRouterMessage(
   timeoutMs: number,
 ): Promise<string | null> {
   const apiKey = process.env.OPENROUTER_API_KEY;
-  if (!apiKey) return null;
+  if (!apiKey) {
+    noteFailure("OPENROUTER_API_KEY is not set");
+    return null;
+  }
   const { signal, clear } = makeTimeoutSignal(timeoutMs);
   try {
     const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
@@ -585,14 +599,20 @@ async function callOpenRouterMessage(
         ],
       }),
     });
-    if (!response.ok) return null;
+    if (!response.ok) {
+      noteFailure(`HTTP ${response.status}`);
+      return null;
+    }
     const json = (await response.json()) as {
       choices?: Array<{ message?: { content?: string } }>;
       usage?: OpenRouterUsage;
     };
     noteOpenRouterUsage(json.usage);
-    return json.choices?.[0]?.message?.content ?? null;
-  } catch {
+    const text = json.choices?.[0]?.message?.content ?? null;
+    if (text === null) noteFailure("the response had no message content");
+    return text;
+  } catch (err) {
+    noteFailure((err as Error).message);
     return null;
   } finally {
     clear();

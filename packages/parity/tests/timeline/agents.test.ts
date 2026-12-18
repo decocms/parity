@@ -243,12 +243,33 @@ describe("parity agents", () => {
 
   it("a run that died is not counted in the rework denominator", () => {
     ev([
-      { type: "agent-start", ts: iso(0), id: "x", agent: "parity:fixer", round: 1, phase: "fix", card: "C", attempt: 1 },
+      {
+        type: "agent-start",
+        ts: iso(0),
+        id: "x",
+        agent: "parity:fixer",
+        round: 1,
+        phase: "fix",
+        card: "C",
+        attempt: 1,
+      },
       { type: "agent-stop", ts: iso(1), id: "x", ok: false, signal: "boom" },
-      { type: "agent-start", ts: iso(2), id: "y", agent: "parity:fixer", round: 1, phase: "fix", card: "C", attempt: 1 },
+      {
+        type: "agent-start",
+        ts: iso(2),
+        id: "y",
+        agent: "parity:fixer",
+        round: 1,
+        phase: "fix",
+        card: "C",
+        attempt: 1,
+      },
       { type: "agent-stop", ts: iso(3), id: "y", ok: true },
     ]);
-    expect(agentsReport(dir).agents.find((a) => a.agent === "fixer")?.rework).toMatchObject({ runs: 0, of: 1 });
+    expect(agentsReport(dir).agents.find((a) => a.agent === "fixer")?.rework).toMatchObject({
+      runs: 0,
+      of: 1,
+    });
   });
 
   it("cost is a floor (`costPartial`) when a run is unpriced or its cache-write rate is unconfirmed", () => {
@@ -263,6 +284,17 @@ describe("parity agents", () => {
     run("f1", "fixer");
     tokens("f1", "fixer", [1_000_000, 0, 0, 0], "claude-sonnet-5-5");
     expect(row(agentsReport(dir), "fixer").costPartial).toBe(false);
+  });
+
+  it("a run with no ledger line yet makes the agent's cost a floor", () => {
+    run("u1", "porter");
+    run("u2", "porter");
+    tokens("u1", "porter", [1_000_000, 0, 0, 0], "claude-sonnet-5-5");
+    const a = row(agentsReport(dir), "porter");
+    expect(a.costUsd).toBeCloseTo(2);
+    expect(a.costPartial).toBe(true); // u2 is not measured: its cost is not in the sum
+    tokens("u2", "porter", [1_000_000, 0, 0, 0], "claude-sonnet-5-5");
+    expect(row(agentsReport(dir), "porter").costPartial).toBe(false);
   });
 
   it("--round and --phase narrow the dispatches, and the verdicts with them", () => {

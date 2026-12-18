@@ -44,17 +44,19 @@ import { streamEvents } from "./event-stream.ts";
  * skips a transcript still being written. The hub runs it too (throttled: it re-reads the logs) and
  * says how many dispatches are still outside the totals, so "latest dispatches" is never silently stale.
  */
-let lastCollect = { at: 0, uncollected: 0 };
-function collectForHub(dir: string): number {
-  if (Date.now() - lastCollect.at < 15_000 || !existsSync(join(dir, "events.jsonl"))) return lastCollect.uncollected;
-  let uncollected = lastCollect.uncollected;
+// Keyed by directory: one process can serve several migrations, and one's throttle must not hide another's.
+const lastCollect = new Map<string, { at: number; uncollected: number }>();
+export function collectForHub(dir: string): number {
+  const last = lastCollect.get(dir);
+  if ((last && Date.now() - last.at < 15_000) || !existsSync(join(dir, "events.jsonl"))) return last?.uncollected ?? 0;
+  let uncollected = last?.uncollected ?? 0;
   try {
     const c = collectAgentUsage(dir);
     uncollected = c.unreadable + c.unsettled;
   } catch {
     /* unreadable transcripts: the numbers stay as recorded */
   }
-  lastCollect = { at: Date.now(), uncollected };
+  lastCollect.set(dir, { at: Date.now(), uncollected });
   return uncollected;
 }
 
