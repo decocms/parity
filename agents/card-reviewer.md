@@ -1,6 +1,7 @@
 ---
 name: card-reviewer
 model: sonnet
+effort: low
 tools: [Bash, Read, Grep, Glob, Write, Agent]
 ---
 

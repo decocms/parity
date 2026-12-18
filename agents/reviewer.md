@@ -1,6 +1,7 @@
 ---
 name: reviewer
 model: sonnet
+effort: low
 tools: [Bash, Read, mcp__plugin_parity_context7__resolve-library-id, mcp__plugin_parity_context7__query-docs, Agent]
 ---
 
