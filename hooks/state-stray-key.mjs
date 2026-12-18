@@ -21,7 +21,7 @@ import { createHash } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { emit, findState } from "./lib/state.mjs";
-import { introduced, isObj } from "./lib/state-layout.mjs";
+import { introduced, isObj, patternKey } from "./lib/state-layout.mjs";
 
 const MENTIONS = /migration\.json/;
 
@@ -115,7 +115,7 @@ function main() {
   const parityDir = dirname(file);
   for (const k of Object.keys(after)) {
     // introduced() reports by message; the event names the KEY so the doctor and the hub can count it.
-    if ((!layout.keys[k] && !(k in before)) || problems.some((p) => p.startsWith(`"${k}" is a pointer`))) {
+    if ((!layout.keys[k] && !(k in before) && !patternKey(k, layout)) || problems.some((p) => p.startsWith(`"${k}" is a pointer`))) {
       emit(parityDir, "state-stray-key", { key: k, via: "bash" });
     }
   }

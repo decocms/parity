@@ -531,6 +531,16 @@ describe("Bash safety net (state-stray-key.mjs)", () => {
     expect(events(f)).toEqual([]);
   });
 
+  it("a shell write of a `gates…` key is a registered family: no warning, no event", () => {
+    const f = mk({ phase: "fix" });
+    call("PreToolUse", f, CMD);
+    shellWrites(f, (s) => {
+      s.gatesPr41 = { pr: 41 };
+    });
+    expect(call("PostToolUse", f, CMD)).toEqual({});
+    expect(events(f)).toEqual([]);
+  });
+
   it("flags a pointer key that grew a copy through the shell", () => {
     const f = mk({ intake: { path: "intake.json", confirmedBy: "o" } });
     call("PreToolUse", f, CMD);
@@ -636,6 +646,10 @@ describe("state writer: lists only grow, first write, key families", () => {
     expect(String(err.mock.calls.at(-1)?.[0])).toMatch(/state append/);
     expect(stateOf(d).decisions).toEqual([old]); // floor: the old entry is really there to lose
     expect(stateSetCommand({ dir: d, key: "decisions", merge: true, json: "[]" })).toBe(2);
+    // a null or a scalar over a list erased the delegated decision too
+    for (const v of ["null", '"x"', "0", '{"a":1}'])
+      expect(stateSetCommand({ dir: d, merge: true, json: `{"decisions":${v}}` }), v).toBe(2);
+    expect(stateOf(d).decisions).toEqual([old]);
     expect(stateSetCommand({ dir: d, append: true, json: '{"decisions":{"date":"2026-02-02"},"queue":[{"id":"b"},{"id":"c"}]}' })).toBe(0);
     expect(stateOf(d).decisions).toEqual([old, { date: "2026-02-02" }]);
     expect(stateOf(d).queue.map((c: { id: string }) => c.id)).toEqual(["a", "b", "c"]);

@@ -210,6 +210,12 @@ export function stateSetCommand(opts: StateSetOptions): number {
         return fail(`parity state append ${key}: the current value is not a list`);
       next = [...(Array.isArray(prev) ? prev : []), ...(Array.isArray(v) ? v : [v])];
     } else if (opts.merge) {
+      // Any merge over a list, whatever the value (a list, an object, null, a scalar), would replace
+      // the entries already there: `{"decisions":null}` erased a delegated decision.
+      if (Array.isArray(prev))
+        return fail(
+          `parity state merge ${key}: the current value is a list; merge would replace it. Use \`parity state append ${key}\` to add, or \`parity state set ${key}\` to replace on purpose.`,
+        );
       if (Array.isArray(v))
         return fail(
           `parity state merge ${key}: a list would replace the entries already there (decisions and queue only grow). Use \`parity state append ${key}\` to add, or \`parity state set ${key}\` to replace on purpose.`,

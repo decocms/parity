@@ -420,7 +420,7 @@ Every datum has ONE place it is written and ONE `parity` command that reads it. 
   marked `⚠ grows` are never read whole.
 - **Dispatch passes the command, never the value.** A prompt with the data pasted is a frozen copy
   that goes stale while the agent works; the agent runs the command itself.
-- **Write only to the home, and only with `parity state set|merge`.** The route scope is
+- **Write only to the home, and only with `parity state set|merge|append`.** The route scope is
   `routes.json`, the plan `migration-plan.json`, per-round summaries `rounds/<n>.md`, the intake
   `intake.json`; everything else is a registered `migration.json` key, written with
   `parity state set <key> --json '<value>'` or `parity state merge --json '{…}'` (several keys, one

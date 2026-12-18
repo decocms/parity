@@ -27,7 +27,7 @@ export function textAfter(tool, input, current) {
   return null;
 }
 
-const patternKey = (k, layout) => (layout.keyPatterns ?? []).some((p) => new RegExp(p).test(k));
+export const patternKey = (k, layout) => (layout.keyPatterns ?? []).some((p) => new RegExp(p).test(k));
 
 /** Problems with the keys a write introduces. `layout` is hooks/lib/state-layout.json. */
 export function introduced(before, after, layout) {
