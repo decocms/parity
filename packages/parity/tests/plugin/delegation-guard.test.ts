@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { Command } from "commander";
 import { describe, expect, it } from "vitest";
 
 // Repo root: tests/plugin -> packages/parity -> packages -> <root>
@@ -129,6 +130,25 @@ describe("require-runner reads through `parity exec`", () => {
     expect(runBash("parity exec -- bun run build")).toBe(false);
   });
 
+  // The wait rules anchor on the start of a command; the wrapper must not push the wait off that anchor.
+  it.each([
+    "tail -f x.log",
+    "tail --follow x.log",
+    "sleep infinity",
+    "wait",
+  ])("denies an unbounded wait behind the wrapper: parity exec -- %s", (wait) => {
+    expect(runBash(`parity exec -- ${wait}`)).toBe(true);
+    expect(runBash(`parity exec ${wait}`)).toBe(true);
+    expect(runBash(wait)).toBe(true); // the plain form was already denied: the two must agree
+    expect(runBash(`cd app && parity exec -- ${wait}`)).toBe(true);
+  });
+  it("false-positive guard: a bounded or finite command behind the wrapper is allowed", () => {
+    expect(runBash("parity exec -- tail -n 5 x.log")).toBe(false);
+    expect(runBash("parity exec -- timeout 60 tail -f x.log")).toBe(false);
+    expect(runBash("parity exec -- sleep 2")).toBe(false);
+    expect(runBash("parity exec -- git log --oneline -5")).toBe(false);
+  });
+
   // The form agents/runner.md actually uses: the command is bare lines inside a quoted heredoc.
   const heredoc = (cmd: string) => `parity exec <<'PARITY_CMD'\n${cmd}\nPARITY_CMD`;
   it("heredoc form: denies a deploy, a foreground server and an unbounded wait", () => {
@@ -150,6 +170,30 @@ describe("runner.md and an older parity CLI", () => {
     expect(runner).toContain("unknown command 'exec'");
     expect(runner).toContain("exec: unavailable");
     expect(runner).toMatch(/Do not retry `parity exec`/);
+  });
+
+  // The real thing, not the markdown's idea of it: what a CLI that predates `exec` prints is two lines,
+  // the second a "did you mean" that varies. The rule must match when the output BEGINS with the message.
+  function oldCliOutput(): string {
+    let err = "";
+    const old = new Command("parity")
+      .exitOverride()
+      .configureOutput({ writeErr: (s) => { err += s; }, writeOut: () => {} });
+    old.command("e2e");
+    try {
+      old.parse(["exec", "--", "bun", "run", "build"], { from: "user" });
+    } catch {
+      /* commander throws after printing, with exitOverride */
+    }
+    return err;
+  }
+  it("the quoted prefix matches the first line of what an older CLI really prints", () => {
+    const real = oldCliOutput();
+    expect(real.split("\n").filter(Boolean)).toHaveLength(2); // the message and the suggestion: not "the whole output" of one line
+    const quoted = runner.match(/\*\*begins with\*\* `([^`]+)`/)?.[1];
+    expect(quoted).toBe("error: unknown command 'exec'");
+    expect(real.startsWith(quoted as string)).toBe(true);
+    expect(runner).not.toMatch(/is the whole output/);
   });
   it("still runs every command through parity exec first", () => {
     expect(runner).toContain("parity exec <<'PARITY_CMD'");

@@ -54,7 +54,8 @@ describe("summarizeExec", () => {
   it("returns output under 80 lines and 4 KB whole, with a header, not the last 20", () => {
     const body = Array.from({ length: 40 }, (_, i) => `  "field${i}": ${i},`).join("\n");
     const out = summarizeExec(`${body}\n`, { ...r, code: 0 });
-    expect(out).toBe(`[exec] exit 0 · 1.2s · 40 lines · log: .parity/logs/x.log\n${body}\n`);
+    expect(out).toBe(`[exec] exit 0 · 1.2s · 40 lines\n${body}\n`);
+    expect(out).not.toContain("log:"); // nothing was cut, so there is no log to point at
   });
 
   it("spills at the limit: 81 lines, or 4 KB in one line", () => {
@@ -122,22 +123,26 @@ describe("execCommand", () => {
     expect(x.printed.split("\n").length).toBeLessThan(40);
   });
 
-  it("small output also lands in a log: the path is never absent", () => {
-    const x = run([], "echo hi");
-    expect(x.code).toBe(0);
-    expect(x.logs).toHaveLength(1);
-    expect(x.printed).toContain("log: .parity/logs/");
-    expect(readFileSync(x.logs[0] as string, "utf8")).toBe("hi\n");
+  it("output that came back whole leaves no log behind; larger output keeps its log", () => {
+    const small = run([], "echo hi");
+    expect(small.code).toBe(0);
+    expect(small.printed).toContain("hi\n");
+    expect(small.printed).not.toContain("log:");
+    expect(small.logs).toEqual([]); // the loop that would otherwise fill .parity/logs/ with copies
+    const big = run([], "for i in $(seq 200); do echo line $i; done");
+    expect(big.logs).toHaveLength(1);
+    expect(big.printed).toContain("log: .parity/logs/");
   });
 
   it("argv runs without a shell, so quoting survives and pipes do not exist", () => {
     const x = run(["node", "-e", "console.log(JSON.stringify(process.argv.slice(1))); process.exit(4)", "a b", "c"]);
     expect(x.code).toBe(4);
-    expect(readFileSync(x.logs[0] as string, "utf8")).toBe('["a b","c"]\n');
+    expect(x.printed).toContain('["a b","c"]\n');
   });
 
   it("names the log without leaking a KEY=value or a flag value", () => {
-    const x = run([], "TOKEN=hunter2 bun run build --token=hunter2");
+    const x = run([], "TOKEN=hunter2 bash -c 'seq 1 200' --token=hunter2"); // 200 lines, so the log is kept
+    expect(x.logs).toHaveLength(1);
     expect(x.logs[0]).not.toContain("hunter2");
   });
 

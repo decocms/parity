@@ -1,20 +1,19 @@
 import { spawnSync } from "node:child_process";
-import { closeSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, rmSync } from "node:fs";
 import { constants } from "node:os";
 import { join, relative } from "node:path";
 
 /**
- * `parity exec` — run ONE command, keep its whole output on disk, print only what a caller needs.
+ * `parity exec` — run ONE command, keep a long output on disk, print only what a caller needs.
  *
  * Why it exists: an agent that runs `bun install` or `next build` itself reads the whole log into a
  * context that is re-read on every later turn. The runner subagent runs those commands instead, and
- * this is what it runs: the full stdout+stderr always lands in `.parity/logs/<id>.log`, and what
+ * this is what it runs: the full stdout+stderr lands in `.parity/logs/<id>.log`, and what
  * comes back is the exit code, the time, every error/warning line WITH its line number, the last 20
  * lines and the log path. No LLM, so the same output gives the same summary.
  *
- * Like the `hooks/lib/spill.mjs` it replaces, output under ~80 lines / 4 KB comes back whole. Unlike
- * it, the log is never deleted, so "where is the log" always has an answer; a header line gives the
- * exit code, time and path in both cases.
+ * Like the `hooks/lib/spill.mjs` it replaces, output under ~80 lines / 4 KB comes back whole under
+ * a header line, and then the log is deleted: it would hold exactly what was just returned.
  *
  * The command comes either as argv after `--` (run directly, no shell: nothing is re-quoted) or on
  * stdin (run by `bash -c`: pipes and `&&` work). The stdin form exists for the PreToolUse guards:
@@ -45,6 +44,10 @@ const isFlagged = (l: string) => FLAG.test(l.replace(EMPTY_FIELD, ""));
 
 const cut = (l: string) => (l.length > LINE_CUT ? `${l.slice(0, LINE_CUT)}…` : l);
 
+/** Output this short is returned whole; the log would only repeat it, so it is not kept. */
+const passesThrough = (out: string) =>
+  Buffer.byteLength(out) <= PASS_BYTES && out.replace(/\n$/, "").split("\n").length <= PASS_LINES;
+
 export interface ExecResult {
   code: number;
   ms: number;
@@ -56,8 +59,8 @@ export interface ExecResult {
 export function summarizeExec(out: string, r: ExecResult): string {
   const lines = out.split("\n");
   if (lines.at(-1) === "") lines.pop();
-  if (Buffer.byteLength(out) <= PASS_BYTES && lines.length <= PASS_LINES)
-    return `[exec] exit ${r.code} · ${(r.ms / 1000).toFixed(1)}s · ${lines.length} lines · log: ${r.log}\n${out}${out.endsWith("\n") || !out ? "" : "\n"}`;
+  if (passesThrough(out))
+    return `[exec] exit ${r.code} · ${(r.ms / 1000).toFixed(1)}s · ${lines.length} lines\n${out}${out.endsWith("\n") || !out ? "" : "\n"}`;
   const tailStart = Math.max(0, lines.length - TAIL_LINES);
 
   const flagged: number[] = [];
@@ -133,6 +136,8 @@ export function execCommand(
 
   const code = r.error ? 127 : (r.status ?? 128 + (constants.signals[r.signal as NodeJS.Signals] ?? 0));
   const out = readFileSync(file, "utf8") + (r.error ? `exec: ${r.error.message}\n` : "");
+  // Logs of small commands would pile up in `.parity/logs/` with nothing in them the caller lacks.
+  if (passesThrough(out)) rmSync(file, { force: true });
   write(summarizeExec(out, { code, ms, log: relative(cwd, file) }));
   return code;
 }
