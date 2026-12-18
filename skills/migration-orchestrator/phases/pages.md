@@ -151,10 +151,21 @@ checkout the crawl cannot reach): they are kept, never dropped, and said out lou
 next round summary under their own heading.
 
 - The page loop and `triage-fix.md` order work **active milestone first, then reach**.
-- A milestone closes when `parity readiness --milestone <id>` exits 0, or the owner
-  accepts it (`/parity:decide`). Then advance `activeMilestone` to the next one, emit
+- A milestone closes when `parity readiness --milestone <id>` exits 0 (and, if it has a
+  `target`, `done` is true, see below), or the owner accepts it (`/parity:decide`). Then advance `activeMilestone` to the next one, emit
   `parity event milestone-change --dir <target.dir>/.parity --data '{"from":"<id>","to":"<id|null>","reason":"readiness-pass|owner-accepted"}'`,
   and move on; after the last milestone the rest of the site follows the old order.
+- **A milestone with a `target`** (a score every page of it must reach together) is
+  delivered only when `parity milestones --dir <target.dir>/.parity --json` says
+  `done: true` for it. Read that field; never judge the score yourself, from the round's
+  headline score or from one page's number: `done` is false for any page not measured yet
+  (`score: null`), for an entry in `missing`, and for an empty milestone, and none of those is
+  a pass. `attainment.complete` has `atTarget`/`measured`/`total`/`pct` for the round summary
+  ("11/15 pages >= 97, 15 measured"), and `attainment.pages[]` the score and run of each page.
+  The pages with `atTarget: false` are what the next `triage`/`fix` round works on: pass them
+  as `milestone_pages`, lowest score first; a page with `score: null` needs a measurement
+  (`parity run --pages`), not a fix. `targetInvalid: true` means the `target` is not a number
+  from 0 to 100: say so and ask the owner, do not treat the milestone as ungated.
 - Deferred items of the closed milestone (open cards, `missing` entries, `unknown`
   readiness items) are listed in that round's summary, never dropped.
 - `[ask:judgement]` A milestone that cannot pass because a page is `missing` or a flow

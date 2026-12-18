@@ -1,5 +1,5 @@
 /** Pure helpers for the time and milestone panels (no React: tested from packages/parity). */
-import type { Capacity, Estimate, HaltReason } from "./hub.ts";
+import type { Attainment, Capacity, Estimate, HaltReason } from "./hub.ts";
 
 export const REASON_LABEL: Record<HaltReason, string> = {
   "usage-limit": "limite de uso",
@@ -62,3 +62,23 @@ export const capacityText = (c: Capacity): string => {
   const by = { memory: "RAM", cpu: "CPU", swap: "swap", disk: "disco", max: "o teto do orçamento", unknown: "medida incompleta" }[c.limitedBy];
   return c.slots < 1 ? `esta máquina está sem folga agora (limitada por ${by})` : `esta máquina aguenta ${c.slots} ${c.slots === 1 ? "agente" : "agentes"} em paralelo (limitado por ${by})`;
 };
+
+export interface AttainmentRow {
+  path: string;
+  /** `below` is the one to look at; `unmeasured` is NEVER shown as passing. */
+  state: "below" | "unmeasured" | "ok";
+  score: number | null;
+  runId: string | null;
+}
+
+/**
+ * What the milestone card prints for a score target: the pages that need work first (lowest score
+ * on top), then those nobody measured, then the ones at target. Counts come from the server so the
+ * card and `parity milestones --json` cannot disagree.
+ */
+export function attainmentView(a: Attainment): { rows: AttainmentRow[]; below: number; unmeasured: number } {
+  const rows = a.pages.map((p): AttainmentRow => ({ path: p.path, score: p.score, runId: p.runId, state: p.score === null ? "unmeasured" : p.atTarget ? "ok" : "below" }));
+  const order = { below: 0, unmeasured: 1, ok: 2 } as const;
+  rows.sort((x, y) => order[x.state] - order[y.state] || (x.score ?? 0) - (y.score ?? 0));
+  return { rows, below: rows.filter((r) => r.state === "below").length, unmeasured: rows.filter((r) => r.state === "unmeasured").length };
+}

@@ -399,7 +399,13 @@ before the human cutover is done". The orchestrator never does the cutover itsel
    opt-in (label) or `main`-only, see `phases/porting.md`, "Post-`deco-migrate` checklist");
    production analytics ids; deploy/publish to the production CMS; and anything in
    `autonomy.hardStops`. List them all in the final report.
-5. **Phase.** `done` only when readiness passes AND the owner confirmed the cutover.
+   **Milestone targets.** For every milestone with a `target`, the gate reads
+   `parity milestones --dir <target.dir>/.parity --json`: its `done` must be `true`. Not
+   judged from the headline score or from a page's number here. A milestone with `done: false`
+   is "not ready" with its `attainment.complete` ("11/15 pages >= 97"); the pages with
+   `atTarget: false` are what the next triage/fix round takes (`deferred`, said out loud, when
+   no round remains), and a page with `score: null` is not measured yet, not passing.
+5. **Phase.** `done` only when readiness passes, every milestone `target` is `done: true` AND the owner confirmed the cutover.
    Otherwise stay in `go-live` (the phase id) and say which: "ready, waiting for the owner" or
    "not ready: N items" (the failing ids).
 6. **Share lessons.** On entering `done`, via `runner`: `parity lesson promote --dir

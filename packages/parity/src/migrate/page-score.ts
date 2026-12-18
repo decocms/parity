@@ -1,0 +1,69 @@
+import { readFileSync } from "node:fs";
+import { FAIL_SCORE_CAP, capTriggers, computeScore } from "../engine/verdict.ts";
+import { discoverRuns } from "../storage/fs.ts";
+import { compared, hostOf, normPath } from "./coverage.ts";
+import type { PageReading } from "./milestones.ts";
+import { loadPlan } from "./plan.ts";
+import { loadSiteIndex } from "./site-index.ts";
+
+// biome-ignore lint/suspicious/noExplicitAny: report.json is read raw so an older CLI's report never throws here
+type RawRun = Record<string, any>;
+
+/**
+ * The latest measured score of each path for milestone targets: the newest paired run against this
+ * store's prod that compared the page on both sides on every viewport it measured. Same ruler as the
+ * run's headline score — `computeScore` over the page's own findings, held at the cap by a live
+ * critical on it — so a page's number and the run's can be read side by side.
+ *
+ * Differences from `scoreOfRecord` (`./score.ts`, which the cockpit bundle imports: this lives apart so it does not drag the whole check registry in with `engine/verdict.ts`), on purpose: a `--pages` run counts (the fix loop re-measures
+ * one page at a time, and that IS the page's latest record), and the "declared closing run" does not
+ * apply (it names one run for the whole site; a page has its own latest one).
+ * - A page no run compared has no entry: no findings on a page nobody captured is not a 100.
+ * - The newest run that compared it IS the record: if that run's verdict is missing or inconclusive
+ *   the page is `score: null` and an older run's number does not stand in for it.
+ * - Findings with no page (sitemap, robots...) belong to no page and are left out.
+ * ponytail: `--only` module subsets are not detected (as in `scoped`): a page measured by a run that
+ * skipped modules reads as the modules that ran. Record the selection in report.json to close it.
+ */
+export function pageScoresOfRecord(
+  dir: string,
+  output: string,
+  paths: string[],
+): Map<string, PageReading> {
+  const out = new Map<string, PageReading>();
+  const plan = loadPlan(dir);
+  const prodHost = hostOf(plan?.url) ?? hostOf(loadSiteIndex(dir)?.prod);
+  for (const { id, reportPath } of discoverRuns(dir, output)) {
+    if (out.size === paths.length) break;
+    let r: RawRun;
+    try {
+      r = JSON.parse(readFileSync(reportPath, "utf8"));
+    } catch {
+      continue;
+    }
+    if (r.partial || !(r.verdict || r.candUrl) || (prodHost && hostOf(r.prodUrl) !== prodHost))
+      continue;
+    const seen = compared([{ id, ...r }]);
+    for (const path of paths) {
+      if (out.has(path) || seen.get(normPath(path))?.state !== "covered") continue;
+      const v = r.verdict;
+      if (!v || v.status === "inconclusive" || typeof v.score !== "number") {
+        out.set(path, { score: null, runId: id });
+        continue;
+      }
+      const mine = (Array.isArray(r.issues) ? r.issues : []).filter(
+        (i: RawRun) =>
+          typeof i?.page === "string" &&
+          normPath(i.page.replace(/::[^:]*$/, "")) === normPath(path),
+      );
+      const { score } = computeScore(mine, {
+        pagesAnalyzed: Math.max(1, r.viewports?.length ?? 1),
+      });
+      out.set(path, {
+        score: capTriggers([], mine).length ? Math.min(score, FAIL_SCORE_CAP) : score,
+        runId: id,
+      });
+    }
+  }
+  return out;
+}
