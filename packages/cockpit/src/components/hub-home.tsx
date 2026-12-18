@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Badge } from "@ui/components/badge.tsx";
 import { type MigrationCard, ago, loadArchivedCount, loadMigrations, pendingTasks } from "../lib/hub.ts";
 import { Empty, StatusChip, StatusDot } from "./hub-parts.tsx";
+import { MachineChips } from "./hub-machine.tsx";
 import { RUN_TONE, S } from "../lib/strings.ts";
 import { isArchived } from "../lib/migrations.ts";
 import { scoreOf } from "../lib/verdict.ts";
@@ -112,7 +113,9 @@ export function HomeScreen({ initial, onPick }: { initial: MigrationCard[]; onPi
         <div className="size-5 rounded-md bg-brand" />
         <span className="font-semibold tracking-tight">parity</span>
         <span className="ml-2 text-xs text-muted-foreground">{S.home.migrations(list.length)}</span>
-        <a href="/chat" className="ml-auto rounded-lg border border-border px-3 py-1.5 text-xs font-semibold">{S.chat.link}</a>
+        <div className="ml-auto"><MachineChips /></div>
+        <a href="/settings" className="rounded-lg border border-border px-3 py-1.5 text-xs font-semibold">{S.header.settings}</a>
+        <a href="/chat" className="rounded-lg border border-border px-3 py-1.5 text-xs font-semibold">{S.chat.link}</a>
         <a href="/new" className="rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground">{S.home.newRun}</a>
       </header>
       <div className="mx-auto w-full max-w-6xl p-3 sm:p-4">

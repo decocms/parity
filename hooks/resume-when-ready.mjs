@@ -41,7 +41,9 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { credentialEnv, hasMeta, ORCHESTRATOR, readMeta, selectAccount } from "./lib/accounts.mjs";
 import { closeHalt } from "./lib/halts.mjs";
+import { hubConfig, lease } from "./lib/hub-lease.mjs";
 import { paneState, parseCursor } from "./lib/pane.mjs";
 import { CLAUDE, spawnClaudeLogged } from "./lib/spawn-claude.mjs";
 import { conductorApplies, emit, writeJsonAtomic } from "./lib/state.mjs";
@@ -131,15 +133,59 @@ const pooled = Boolean(
 let current = paused.tokenLabel;
 let env = process.env; // becomes process.env + the chosen account's token
 let switchedNow = false;
+// The hub's pool (PARITY_HUB_URL + PARITY_MACHINE_TOKEN, see lib/hub-lease.mjs) takes the place of
+// the local one. Unreachable hub: the local pool if there is one; otherwise it fails CLOSED, i.e.
+// waits and retries (event `account-lease-failed`, once), never resumes with a credential of its own.
+const hub = conductorApplies(process.env, paused.conductorSessionId) ? null : hubConfig();
+let leased = false;
+let leaseFailedSaid = false;
 
 for (;;) {
   let waitUntil = 0;
   switchedNow = false;
-  if (pooled) {
+  let hubOk = false;
+  if (hub) {
+    try {
+      const got = await lease(hub, { role: ORCHESTRATOR });
+      hubOk = true;
+      if ("none" in got) {
+        // Nothing eligible: sleep to the hub's earliest time, or a probe interval when it names none.
+        waitUntil = (got.earliestAt && Date.parse(got.earliestAt)) || Date.now() + PROBE_INTERVAL_MS;
+      } else {
+        if (got.label !== current) {
+          emit(parityDir, "token-switched", { from: current ?? null, to: got.label, via: "hub" });
+          switchedNow = true;
+        }
+        current = got.label;
+        leased = true;
+        env = {
+          ...process.env,
+          ...credentialEnv(got.token),
+          PARITY_CLAUDE_ACCOUNT: got.label,
+        };
+      }
+    } catch (e) {
+      if (!leaseFailedSaid) emit(parityDir, "account-lease-failed", { reason: e.message });
+      leaseFailedSaid = true;
+      if (!pooled) waitUntil = Date.now() + PROBE_INTERVAL_MS;
+    }
+  }
+  if (pooled && !hubOk) {
     const now = Date.now();
     const limits = readLimits(dir);
-    const d = decide({ labels, limits, current, now });
-    if (d.wait) {
+    const d = hasMeta(dir)
+      ? selectAccount({
+          labels,
+          limits,
+          current,
+          now,
+          meta: readMeta(dir),
+          request: { role: ORCHESTRATOR },
+        })
+      : decide({ labels, limits, current, now });
+    if (d.none) {
+      waitUntil = now + PROBE_INTERVAL_MS;
+    } else if (d.wait) {
       waitUntil = d.wait;
     } else {
       if (d.switched) {
@@ -153,7 +199,7 @@ for (;;) {
         switchedNow = true;
       }
       current = d.to;
-      env = { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: tokenOf(dir, current) };
+      env = { ...process.env, ...credentialEnv(tokenOf(dir, current)) };
     }
   }
   // A fresh account has no limit to wait out: resume at once.
@@ -214,7 +260,7 @@ if (!via && conductorApplies(process.env, paused.conductorSessionId)) {
   const args = ["message", "create", "--session", paused.conductorSessionId, "--message", PROMPT];
   if (run(CONDUCTOR, args, paused.cwd, process.env)) via = "conductor";
 }
-if (!via && pooled && current) {
+if (!via && (pooled || leased) && current) {
   const ok = await spawnClaudeLogged({
     parityDir,
     cwd: paused.cwd,
@@ -224,7 +270,7 @@ if (!via && pooled && current) {
   });
   if (ok) via = `claude -p (account ${current})`;
 }
-if (!via) {
+if (!via && !hub) {
   const args = ["--bg", "--resume", paused.sessionId, "--permission-mode", "acceptEdits", PROMPT];
   if (run(CLAUDE, args, paused.cwd, process.env)) via = "claude --bg";
 }

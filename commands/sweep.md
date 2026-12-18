@@ -1,3 +1,7 @@
+---
+description: "Monthly QA sweep of a live store — crawl, flows, logged-in area, break-it probes, checkout to Pix → cards on the Studio board"
+---
+
 # /parity:sweep
 
 Monthly QA sweep of ONE live store: crawl it, run every flow (purchase, search, cart, coupon,

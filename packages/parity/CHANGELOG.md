@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Hub settings redone on the design system, and four ways to add a Claude account.** `/settings` is now
+  three tabs (Contas do Claude, Máquinas, Hub) built from `@decocms/ui` (surfaces, dialogs, sheets,
+  confirmations instead of `window.confirm`/`prompt`), with the admin token behind a lock in the header.
+  An account is added by **Login** (the hub runs `claude setup-token` under a PTY and relays the link
+  and the code), a pasted **token**, an **API key** (leased into `ANTHROPIC_API_KEY`), or **imported**
+  from the hub computer's own Claude Code login. Each row shows when and on which machine the account was
+  last used, never a secret. Per-account **caps** on the estimated 5h and weekly allowance (default 100%).
+* **Claude accounts managed from the hub (`/settings`, "Contas do Claude").** The hub keeps the accounts
+  (token write-only, 0600, plus a no-secret `.accounts.json`): add, edit, park, remove; a plan type
+  per account; time windows, role and model restrictions; an estimated usage meter. Sandboxes lease an
+  account per process from `POST /api/claude-accounts/lease` with a per-machine credential (issued once,
+  stored hashed, revocable, last seen; "Usar nesta máquina" for the same-host case) and report limits and
+  usage, so a limit seen on one machine counts on all. `on-limit`, `resume-when-ready` and the Agent SDK
+  provider use it when `PARITY_HUB_URL` is set; unset, the local pool behaves exactly as before. See
+  `docs/hub.md`.
 * **`parity probe`: one question about one page, in seconds, instead of a throwaway browser script.**
   `--sections` (section tops/heights per side, pairing, deltas), `--links` / `--images` / `--text`
   (multiset diff naming WHICH differ, normalised, scopable with `--within`), `--console --match`,

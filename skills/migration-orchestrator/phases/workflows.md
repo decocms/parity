@@ -77,7 +77,7 @@ The target repo should be **born with CI/CD**. Where it comes from depends on th
   | `app_not_installed` | `[ask:hard-stop]` Park the `installUrl` (install the deco-hosting GitHub App on the repo); re-dispatch once answered. |
   | `name_taken` | `[ask:hard-stop]` The slug belongs to another org, usually the legacy site being migrated. Park "name, or a deco admin moves the site". Never pick a name yourself, delegated or not. |
   | `preflight_failed` | Hand the failed checks to `builder` (usually a missing `DECO_KV` binding or `DECO_FAST_DEPLOY`), then re-dispatch. |
-  | `hosted` | Commit `wrangler.jsonc` if `wranglerEdited`, record `productionUrl` in state. |
+  | `hosted` | Commit `wrangler.jsonc` if `wranglerEdited`, record it as `target.productionUrl` with `parity state merge target --json '{"productionUrl":"<url>"}'` (never `source.prodUrl`: that is the prod side of every `parity run`). |
 
   For `deco-fresh`, `deco-migrate` already calls `SITE_CREATE` when
   `DECO_CONTROL_PLANE_TOKEN` and `DECO_ORG` are set. `deployer` checks `SITE_LIST`

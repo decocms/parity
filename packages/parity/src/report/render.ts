@@ -1697,6 +1697,13 @@ function renderSeoPanel(run: Run, runDir: string): string {
 }
 
 function renderSeoRobotsCard(robots: NonNullable<Run["seo"]>["robotsTxt"]): string {
+  if (robots.notCompared) {
+    return `
+  <div class="card">
+    <h2>robots.txt</h2>
+    <p class="muted">Não comparado: <code>/robots.txt</code> está fora de <code>routes.json</code>.</p>
+  </div>`;
+  }
   const prodBadge = robots.prodPresent
     ? `<span class="vd-badge good">presente</span>`
     : `<span class="vd-badge bad">ausente</span>`;

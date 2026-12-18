@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useMemo, useState } from "react";
+import { MachineChips } from "./hub-machine.tsx";
 import { Badge } from "@ui/components/badge.tsx";
 import { Button } from "@ui/components/button.tsx";
 import {
@@ -361,6 +362,7 @@ export function Wizard() {
         <a href="/?todas" className="rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground">← all</a>
         <div className="size-5 rounded-md bg-brand" />
         <span className="font-semibold tracking-tight">New migration</span>
+        <div className="ml-auto"><MachineChips /></div>
       </header>
       <div className="mx-auto w-full max-w-2xl space-y-3 p-3 sm:p-4">
         <ol ref={hscroll} className="hscroll flex gap-1.5" aria-label="steps">

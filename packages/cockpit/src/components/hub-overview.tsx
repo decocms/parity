@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Badge } from "@ui/components/badge.tsx";
-import { type Agent, type HubEvent, type HubOverview, type LibComponent, type PlanOverview, type Question, type RoundSummary, ago, loadRoundText } from "../lib/hub.ts";
+import { type Agent, type HubEvent, type HubOverview, type LibComponent, type PlanOverview, type Question, type RoundSummary, type Unpublished, ago, loadRoundText } from "../lib/hub.ts";
 import { AgentAvatar, agentName } from "./agent-avatar.tsx";
 import { SEGMENTS, headline, libraryRows, measureComponents } from "../lib/progress.ts";
 import { Elapsed, Empty, Section, Skeleton, SplitBar, StatusDot } from "./hub-parts.tsx";
@@ -8,8 +8,10 @@ import { VerdictStrip, WhereSection } from "./hub-verdict.tsx";
 import { WaitingList } from "./hub-waiting.tsx";
 import { GoLive } from "./hub-golive.tsx";
 import { CoverageSection } from "./hub-coverage.tsx";
+import { RoutesSection } from "./hub-routes.tsx";
 import { MilestonesPanel, TimePanel, useMilestones } from "./hub-time.tsx";
 import { S } from "../lib/strings.ts";
+import { lostText, unpublishedText } from "../lib/time.ts";
 
 export const TONE: Record<string, { label: string; ring: string; dot: string }> = {
   running: { label: S.status.running!, ring: "border-success/40", dot: "bg-success animate-pulse" },
@@ -19,8 +21,17 @@ export const TONE: Record<string, { label: string; ring: string; dot: string }> 
   "no-events": { label: S.status["no-events"]!, ring: "border-border", dot: "bg-muted-foreground" },
 };
 
-export function NowAgents({ agents, lost }: { agents: Agent[]; lost: number }) {
-  const lostLine = lost > 0 && <p className="mt-1.5 text-xs text-muted-foreground">{lost} {S.sub.lost}</p>;
+export function NowAgents({ agents, lost, lostDetail, unpublished }: { agents: Agent[]; lost: number; lostDetail?: HubOverview["lost"]; unpublished?: Unpublished[] }) {
+  // A lost agent with a recorded halt reads as that halt; the rest stay "perdidos" (nothing recorded why).
+  const withHalt = (lostDetail ?? []).filter((a) => a.halt);
+  const plain = lost - withHalt.length;
+  const lostLine = (
+    <>
+      {withHalt.map((a, i) => <p key={`${a.agent}-${i}`} className="mt-1.5 text-xs text-tone-warn" data-testid="lost-halt">{agentName(a.agent)}: {lostText(a.halt)}</p>)}
+      {plain > 0 && <p className="mt-1.5 text-xs text-muted-foreground">{plain} {S.sub.lost}</p>}
+      {(unpublished ?? []).map((w) => <p key={w.worktree} className="mt-1.5 text-xs text-tone-warn" data-testid="unpublished" title={w.worktree}>{unpublishedText(w)} · <span className="font-mono">{w.worktree}</span></p>)}
+    </>
+  );
   if (!agents.length) return <><p className="text-sm text-muted-foreground">{S.empty.noAgent}</p>{lostLine}</>;
   return (
     <>
@@ -111,9 +122,10 @@ export function OverviewScreen({ hub, plan, library, events, questions, onRefres
       <WaitingList questions={questions} onAnswered={onRefresh} />
       <GoLive hub={hub} onOpen={onOpen} />
       <CoverageSection hub={hub} onOpen={onOpen} />
+      <RoutesSection />
       <WhereSection hub={hub} />
       <Section title={S.section.now}>
-        <NowAgents agents={hub.agents} lost={hub.lostAgents} />
+        <NowAgents agents={hub.agents} lost={hub.lostAgents} lostDetail={hub.lost} unpublished={hub.unpublished} />
         <p className="mt-3 text-xs text-muted-foreground">
           Suas tarefas: {taskSummary || "nenhuma"} · {hub.counts.queue} {S.sub.queue}
         </p>

@@ -1,10 +1,20 @@
 ---
 name: qa
+description: "Approves or rejects a change by looking at it"
 model: sonnet
-tools: [Bash, Read, Grep, Glob, mcp__plugin_parity_context7__resolve-library-id, mcp__plugin_parity_context7__query-docs]
+tools: [Bash, Read, Grep, Glob, mcp__plugin_parity_context7__resolve-library-id, mcp__plugin_parity_context7__query-docs, Agent]
 ---
 
 # qa — approves or rejects a change by looking at it
+
+<!-- routes-scope:begin -->
+**Route scope.** If the dispatch gives a `routes_file` (`<target>/.parity/routes.json`), it is the
+migration's fixed list of routes (production paths; `allow`, `deny` wins). Visit, probe, fetch, crawl
+and report ONLY paths it allows; a link that points outside is not followed, not judged and never
+becomes a finding or a card (a status check by `HEAD` is the most you may do). Never edit that
+file and never widen it: only the owner does, through `parity routes`. Check a path with
+`parity routes show --dir <target>/.parity --json` when unsure. No `routes_file` = no scope.
+<!-- routes-scope:end -->
 
 To read a run's result use `parity summary <run> [--vs <run>]`, never `report.json`.
 
@@ -284,6 +294,18 @@ your PARITY_RESULT. Anything else still running in a task's worktree when the
 run ends is killed by the cockpit — do not rely on that to clean up for you. This is checked:
 when you stop, a listener left in your worktree is logged as `stale-process {pid, port, cwd}`
 and `parity capacity --strays` lists it.
+
+Server logs and pid files go under `.parity/jobs/`, never into `.parity/worktrees/` or beside your worktree: a stray file there is a path the reaper cannot attribute, and it outlives the worktree.
+
+## Commands with long output
+
+Install, generate, build, typecheck, gate, run and probe commands print far more than you need,
+and every line stays in your context for the rest of the task. Do not run them yourself: dispatch
+`parity:runner` (Agent tool, `subagent_type: "parity:runner"`) with the command as `cmd` and ask
+for a summary: exit code, the errors with file:line, the last lines and the log path. You receive
+only that summary; the whole log is at the path it returns, so `grep -n` or read a range of it
+when you need more. The runner is the only agent you may open (the PreToolUse hook denies any other).
+Short commands (`git status`, `ls`, a one-line probe) stay yours.
 
 <!-- library-docs:begin -->
 ## Third-party library docs (Context7)

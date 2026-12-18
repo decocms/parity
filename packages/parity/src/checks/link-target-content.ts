@@ -1,3 +1,4 @@
+import { type RoutesScope, inScope } from "../scope/routes.ts";
 import * as cheerio from "cheerio";
 import { politeFetch } from "../engine/noise.ts";
 import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
@@ -54,7 +55,7 @@ interface Target {
 }
 
 /** Internal footer/nav targets of the prod home, bounded, footer first. */
-export function collectTargets(home: PageCapture, max: number): Target[] {
+export function collectTargets(home: PageCapture, max: number, scope?: RoutesScope | null): Target[] {
   const out = new Map<string, Target>();
   const host = new URL(home.finalUrl || home.url).host;
   const add = (href: string, source: Target["source"]) => {
@@ -67,6 +68,8 @@ export function collectTargets(home: PageCapture, max: number): Target[] {
     if (u.host !== host || !/^https?:$/.test(u.protocol)) return;
     const path = u.pathname + u.search;
     if (u.pathname === "/" || NON_PAGE.test(u.pathname) || out.has(path)) return;
+    // Before the `max` cut: a storefront link must not use up a slot the allow-list could have had.
+    if (scope && !inScope(u.pathname, scope)) return;
     out.set(path, { path, source });
   };
   for (const href of extractFooterLinks(home, { followExternal: false, maxLinks: 200 })) add(href, "footer");
@@ -131,8 +134,8 @@ export async function linkTargetContent(ctx: CheckContext): Promise<CheckResult>
     issues: [],
   });
   if (!prodHome || !candHome) return skipped("Sem captura de home nos dois lados: nada a comparar");
-  const targets = collectTargets(prodHome, T.maxLinks.value);
-  if (targets.length === 0) return skipped("Nenhum link interno de footer/nav na home de prod");
+  const targets = collectTargets(prodHome, T.maxLinks.value, ctx.scope);
+  if (targets.length === 0) return skipped(ctx.scope ? "nothing compared: no footer/nav link of the prod home is inside routes.json" : "Nenhum link interno de footer/nav na home de prod");
 
   const prodBase = new URL(prodHome.finalUrl || prodHome.url);
   const candBase = new URL(candHome.finalUrl || candHome.url);

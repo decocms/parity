@@ -1,8 +1,9 @@
 import { networkInterfaces } from "node:os";
-import { resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import chalk from "chalk";
 import { isLoopback, startHub } from "../server/hub.ts";
 import { DEFAULT_CONFIG, resolveSources } from "../server/hub-config.ts";
+import { DEFAULT_SETTINGS_FILE, type SettingKey } from "../server/hub-settings.ts";
 
 /**
  * `parity hub` — the run on a phone. See src/server/hub.ts for why this is its
@@ -37,6 +38,16 @@ export async function hubCommand(opts: HubCommandOptions): Promise<number> {
     console.error(chalk.red("  ✖ --trust-access needs --access-team and --access-aud (or PARITY_ACCESS_TEAM / PARITY_ACCESS_AUD)"));
     return 2;
   }
+  // What the process is GIVEN wins over hub-settings.json, and the settings page says which it was.
+  const adminToken = opts.adminToken ?? process.env.PARITY_HUB_ADMIN_TOKEN;
+  const notifyUrl = opts.notifyUrl ?? process.env.PARITY_HUB_NOTIFY_URL;
+  const publicUrl = opts.publicUrl ?? process.env.PARITY_HUB_PUBLIC_URL;
+  const settingsGiven: Partial<Record<SettingKey, "flag" | "env">> = {
+    token: opts.token !== undefined ? "flag" : "env",
+    adminToken: opts.adminToken !== undefined ? "flag" : "env",
+    notifyUrl: opts.notifyUrl !== undefined ? "flag" : "env",
+    publicUrl: opts.publicUrl !== undefined ? "flag" : "env",
+  };
   let handle: Awaited<ReturnType<typeof startHub>>;
   let sources: ReturnType<typeof resolveSources>;
   try {
@@ -61,18 +72,25 @@ export async function hubCommand(opts: HubCommandOptions): Promise<number> {
       port: opts.port ? Number.parseInt(opts.port, 10) : undefined,
       token,
       access: opts.trustAccess && team && aud ? { team, aud } : undefined,
-      adminToken: opts.adminToken ?? process.env.PARITY_HUB_ADMIN_TOKEN,
+      adminToken,
+      prodUrl: opts.prod,
+      candUrl: opts.cand,
+      settingsFile: DEFAULT_SETTINGS_FILE,
+      accountsDir: join(dirname(DEFAULT_SETTINGS_FILE), "claude-accounts"),
+      localCredentialFile: join(dirname(DEFAULT_SETTINGS_FILE), "machine-token"),
+      settingsGiven,
       launchRoot: opts.launchRoot,
       configPath: opts.config ?? DEFAULT_CONFIG,
-      notifyUrl: opts.notifyUrl ?? process.env.PARITY_HUB_NOTIFY_URL,
-      publicUrl: opts.publicUrl ?? process.env.PARITY_HUB_PUBLIC_URL,
+      notifyUrl,
+      publicUrl,
       includeArchived: opts.includeArchived,
     });
   } catch (err) {
     console.error(chalk.red(`  ✖ could not start the hub: ${(err as Error).message}`));
     return 2;
   }
-  const q = token ? `/?token=${encodeURIComponent(token)}` : "/";
+  const shownToken = handle.token ?? token;
+  const q = shownToken ? `/?token=${encodeURIComponent(shownToken)}` : "/";
   console.log("");
   console.log(chalk.bold("  parity hub"));
   console.log(`  ${chalk.green("●")} ${handle.url}${q}`);

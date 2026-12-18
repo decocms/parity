@@ -18,7 +18,7 @@ One server, two faces:
   replays from `?since=<seq>` or the `Last-Event-ID` a reconnect sends, so neither a reconnect nor
   the gap between the backfill and the stream opening drops events. Everything that
   would run something — `/api/tasks*` (headless claude), `/api/plan/*` writes, `/api/jobs`,
-  `/api/reindex`, `/api/settings`, PRs, `/legacy` — answers 404, and `/api/context` says
+  `/api/reindex`, `/api/hub-settings`, PRs, `/legacy` — answers 404, and `/api/context` says
   `writes: false`, so the app renders none of the controls that would call them (the card's
   *Decisão* section is the one today). `--prod` / `--cand` give the panes their
   URLs (prod defaults to `migration.json` `source.prodUrl`).
@@ -68,7 +68,29 @@ One server, two faces:
   `running | finished | lost | halted` with its task and age, the stream pill (*Ao vivo* while the
   SSE is open, *Reconectando* while EventSource retries, *Atualizando a cada 10 s* in an MCP host,
   which has no stream) and the CLI's LLM token total from `/api/usage`. `running` follows the same
-  rule as the run overview (`liveRule`): an unmatched start from a dead session is `lost`. The main
+  rule as the run overview (`liveRule`): an unmatched start from a dead session is `lost`.
+  A lost agent carries `halt` when the log has a `halt-start` written after the agent's start and
+  before another session took over (by log position, like `halts.ts`), within the ghost bound (3 h): the
+  screen then reads "parado: limite de gasto da org" (`usage-limit`), "esperando o owner" (`waiting-owner`)
+  and so on, plus "deve voltar às HH:MM" while the halt is open and the reset is known, or "o loop retomou às
+  HH:MM" once its `halt-end` is written. No halt recorded: it stays "perdido (sessão encerrada)", never a
+  reason made up. No new event: it reads `halt-start`/`halt-end`.
+  **Unpublished work** (`unpublished` on the overview and on a stopped agent's session): each worktree
+  under `<target>/.parity/worktrees/` with commits no remote-tracking ref has, or uncommitted changes,
+  reads "N commits locais não enviados (branch X)". It is read with `git --no-optional-locks status` and
+  `git rev-list HEAD --not --remotes` (a pure read: it never takes the `index.lock` an agent's own
+  `git add` needs), asynchronously and at most 8 worktrees at a time. A request never waits for git: it
+  gets the last answer and, when it is older than 15 s, starts a refresh in the background (the first poll
+  of a hub has nothing yet: the sessions view and the overview say so with `unpublishedReadAt: null`, and a
+  consumer must read an empty `unpublished` next to a null as "not read yet", never as "all published"; the
+  `SESSIONS` tool description says the same). A worktree that no longer exists is not
+  listed, and neither is one whose branch has a merged PR (found through the gates) when it is clean and its HEAD is
+  the PR's last head (`headRefOid`, cached with the PR): after a squash merge the work is on main, but a commit
+  made since, an uncommitted file, or a merge the hub only knows from the hook (no head to compare) keeps it listed. An agent is matched to its worktree by the `worktree` recorded on its `agent-start` (a
+  `worktree: <path>` line in the dispatch's first four lines, else the dispatcher's cwd inside
+  `.parity/worktrees/`), exactly. Only for logs without it, by its card/component equal to the whole worktree
+  name or the branch's last segment (a known role prefix `port|fix|fwup|perf|qa|review|hunt|feat|style` allowed: `header` is `port-header`, not `fix-header-2`, and `footer` is not `header-footer`).
+  Shown on the agent only once it is no longer running. The main
   session has no `agent-start`, so the orchestrator is one entry built from the events that carry no
   `agent`; its list leaves out the live feed's bookkeeping types (`NOISE_TYPES`, which includes
 `parity watch`'s once-a-minute `heartbeat`) before the 100-event cap and says how many it hid
@@ -114,8 +136,9 @@ agora* and the run's state (the orchestrator itself may still be `rodando` below
     route.
 - **Uso de LLM** (`GET /api/usage`, `LLM_USAGE`, `summarizeUsage` in `src/llm/usage.ts`): the CLI's
   `llm-usage.jsonl` totals (tokens, cost, calls, errors, calls that reported no tokens), a bar per
-  UTC day (last 30) and a per-feature table. Only parity's own LLM calls are in that ledger; Claude
-  Code agent tokens are not. An empty ledger answers `calls: 0` with null totals and every tile
+  UTC day (last 30) and a per-feature table, plus a per-round table of the agent dispatches and an *Agentes* table (`GET /api/agents`, `parity agents`: runs, minutes
+  and tokens per run, cost, models, first-attempt approval, rework; a dash is "not measured / not judged", never 0% or 100%). Dispatches are priced from the default table in `src/llm/prices.ts`, or `PARITY_PRICES`; models without a price are listed, partly priced runs show a floor. The top tiles are the CLI's own calls only; `/api/usage` also collects new dispatches (throttled per migration directory) and reports `uncollected`. A feature whose newest calls (3 or more) were all empty or failed gets a red banner, and
+  the `llm-features` item in `parity readiness` fails. An empty ledger answers `calls: 0` with null totals and every tile
   reads "sem dados" — never a 0. The desktop Overview adds two KPI tiles — *Achados abertos* (open
   queue cards by severity, `RUN_OVERVIEW.counts.findings`; null, shown as "sem dados", when the
   queue never held a card) and *LLM (CLI)* (opens Uso de LLM) — and the daily token bars under the
@@ -188,6 +211,18 @@ parity hub --config ~/.config/parity/hub.json --token $T     # also the default 
   { "id": "sandbox", "name": "Store B (sandbox)", "url": "https://hub.example.net", "token": "<that hub's token>" }
 ]
 ```
+
+**Machine health.** Every screen's header shows the machine the run is on: RAM available, swap used / total,
+CPU (1-minute load / cores), free disk, and "cabem N · limitado por X" (the `slots` / `limitedBy` of
+`parity capacity`, the number that explains why a run does not parallelise). They are drawn from
+`GET /api/capacity`, which now also carries `inputs` (the six measures, `null` = unreadable), `terms` and
+`params` (the same thresholds `decideCapacity` used), polled every 15 s and measured at most every 10 s.
+Alerts (`tone-warn` / `tone-bad`, the tooltip says why and what to do): swap only when above the threshold
+AND RAM is short (high swap with RAM to spare is neutral: stale pages); disk below the reserve plus one
+agent (clean worktrees and `parity-output`); load above the cores (bad from twice); RAM below the reserve
+plus one agent. An unreadable measure is `?` in the warning colour, never ok. Home, wizard and chat show
+the hub host's machine; inside a migration, that migration's (a remote one answers with its own, an older
+hub with nothing).
 
 **Archiving.** An old migration (stopped for weeks, owner answered or abandoned) can stay in the file
 with `"archived": true`. The hub then neither lists it nor reads its `.parity/` (the home list reads
@@ -313,6 +348,229 @@ for rounds with nobody aware. So the hub tells you in two places:
 parity hub --dir inspira=~/migrations/inspira/target/.parity --notify-url "$SLACK_WEBHOOK" --public-url https://hub.example.com
 ```
 
+## Settings (`/settings`)
+
+The hub's runtime variables are editable from the cockpit, so a secret does not have to sit on the
+command line (visible in `ps` to every user of the host) and the alerts do not need a restart.
+They live in `~/.config/parity/hub-settings.json`, written with mode 0600 through a temp file and a
+rename (a reader never sees half a file).
+
+**Precedence, for every key: CLI flag > environment variable > settings file > nothing.** A key the
+process was *given* (flag or env) is read-only on the page and shows where it came from: the file can
+never override what the process was started with, or the page would show a value the hub is not using.
+
+| Key | Flag / env | Applies |
+| --- | --- | --- |
+| `notifyUrl` (the alert webhook) | `--notify-url` / `PARITY_HUB_NOTIFY_URL` | live: the notifier reads it on every poll |
+| `publicUrl` | `--public-url` / `PARITY_HUB_PUBLIC_URL` | live (the link in each alert) |
+| `prodUrl`, `candUrl` (defaults for the side-by-side panes) | `--prod`, `--cand` | at the next start, for migrations that do not set their own |
+| `token` | `--token` / `PARITY_HUB_TOKEN` | live |
+| `adminToken` | `--admin-token` / `PARITY_HUB_ADMIN_TOKEN` | live |
+
+**Secrets are write-only.** `token`, `adminToken` and `notifyUrl` (a webhook URL is a credential) come
+back from `GET /api/hub-settings` as `{set: true, source: "flag" | "env" | "file"}`, never as a value; no
+event, response, error or log line carries one (a failed webhook post is logged with its URL
+redacted). The page shows "definido (via env)" and a field to replace it.
+
+**Who can do what.** Reading takes the normal hub token (or Cloudflare Access). Every write, and the
+"Testar" message, takes the admin token (`x-parity-admin`), the same check as launching, and is never
+accepted through Access alone. A hub with no admin token has read-only settings; to turn writes on give
+it one by env var or by hand in the file (0600). Rotating `token` or `adminToken` from the page needs the
+current admin token, the new one must differ from the other (and be 8+ characters, no spaces), and a hub
+that listens beyond loopback cannot be left without a token. A rotated token takes effect on the next
+request: the browser that rotated it keeps its session, every other open session needs the new one.
+Setting an empty value or an invalid URL is an error shown on the page, never a silent no-op ("Remover"
+is the way to unset a key).
+
+**Alerts.** Next to `notifyUrl`, "Testar" sends one message through the same post the notifier uses. The
+attention bar (open questions) links here while no webhook is set.
+
+## Claude accounts (`/settings`, "Contas do Claude")
+
+The hub keeps the Claude accounts the sandboxes use: the pool is no longer only files on each machine.
+Each account is a label plus a long-lived OAuth token (from `claude setup-token`), a **type** (`pro`,
+`max5x`, `max20x`, `team`, `api`, `other`) and optional rules. Everything is edited on the settings page
+(Configurações): add, edit, park ("Pausar"), unpark, remove with a confirmation. Reads need the hub token,
+every write the admin token (403 without it); a hub with no admin token shows the section read-only.
+
+The page has three tabs: **Contas do Claude**, **Máquinas** and **Hub** (the runtime variables). Editing
+is unlocked once per browser tab with the admin token, from the lock in the header. Each account row shows
+only non-secret facts: name, state, plan, how it was added (`login`, `token`, `API key`, `importada`),
+when and on which machine it was last handed out ("usada há 12 min em sandbox-2", from the lease log),
+its caps, and, for an imported credential, its expiry. Window, roles, models and the usage estimate sit
+behind the row's disclosure.
+
+### Four ways to add an account
+
+"Adicionar conta" opens one dialog with four tabs:
+
+1. **Login.** The hub runs `claude setup-token` on its own computer, under a PTY relay (a few lines of
+   `python3`, stdlib `pty`: the CLI is an Ink TUI that refuses to run without a terminal, and on macOS
+   `script` refuses a piped stdin). The page shows the sign-in link; you open it, sign in, paste the code
+   back, and the hub writes the printed token straight to the pool. The token never crosses the HTTP
+   API. Routes: `POST /api/hub-accounts/login` (`{label, type}`, checks the name before anyone signs in) →
+   `{login: {id, url}}`; `POST /api/hub-accounts/login/<id>` (`{code}`) → the new view;
+   `DELETE /api/hub-accounts/login/<id>` cancels. One sign-in at a time; it expires after 10 minutes.
+   Needs `python3` and the Claude Code CLI on the hub's computer.
+2. **Token.** Paste a token from `claude setup-token` run anywhere (`source: "token"`).
+3. **API key.** Paste an `sk-ant-api…` key (`source: "apiKey"`); the plan is forced to `api`. A key pasted
+   as a token, or a token pasted as a key, is refused. When leased, an API key goes into
+   `ANTHROPIC_API_KEY` and an OAuth token into `CLAUDE_CODE_OAUTH_TOKEN` (`credentialEnv`), the other one
+   unset, so an inherited value cannot win.
+4. **Deste computador.** `POST /api/hub-accounts/import` copies the access token the hub computer's own
+   Claude Code is logged in with (macOS Keychain `Claude Code-credentials`, otherwise
+   `~/.claude/.credentials.json`). Only the access token is taken: refreshing from here would rotate the
+   refresh token and log that Claude Code out. So it lasts hours, its `expiresAt` is shown, and past it the
+   account is never chosen (`expired`). Use Login for a pool account.
+
+### One machine (the setup today)
+
+The hub and the sandbox run on the same computer.
+
+1. Start the hub as usual (`parity hub ... --admin-token ...`) and open Configurações.
+2. Add the accounts ("Adicionar conta": name, type, token). The token field is a password input, cleared
+   after sending, and the token is never shown again.
+3. Press **"Usar nesta máquina"**. The hub registers a machine called `local` and writes its credential to
+   `~/.config/parity/machine-token` (mode 0600). Nothing is copied by hand.
+4. Point the hooks and the CLI at the hub: `export PARITY_HUB_URL=http://127.0.0.1:<hub port>`.
+   With a loopback hub and no `PARITY_MACHINE_TOKEN`, they read the credential file by themselves
+   (`PARITY_CONFIG_DIR` or `PARITY_MACHINE_TOKEN_FILE` move it).
+
+Loopback is not trusted: a lease still needs that machine credential, and pressing the button again
+rotates it (the old one stops working). Unset `PARITY_HUB_URL` and nothing changes: the usage-limit hooks
+keep using the local pool (`PARITY_CLAUDE_TOKEN_DIR`) exactly as before.
+
+### Which account is used (the eligibility rules)
+
+An account can be used for a request when ALL of these hold: it is not parked; it is not limited now (a
+limit one machine observed counts for all); it is inside its time window; its roles allow the requested
+role (empty = any); its models allow the requested model tier (empty = any). Then:
+
+1. **Rotation by limit (the default).** The hub keeps handing out the active account until it reports a
+   limit, then moves to the next eligible one in name order and keeps that one. With no metadata at all
+   this is exactly what `on-limit` / `resume-when-ready` already did.
+2. **Margin.** `marginPct` (settings page; 0 = off): an account whose estimated use is within that margin
+   of its allowance is used only when no other account is eligible.
+3. **Windows.** `{days, from, to, tz}`: days 0 (Sunday) to 6, `[from, to)` in an IANA timezone. A window
+   with `from` later than `to` is overnight and belongs to the day it starts (Mon 22:00 to 06:00 covers
+   Tue 05:59).
+4. **Roles and models.** Roles are free names: `orchestrator`, an agent role, or `other` (what parity's
+   own LLM calls use). Models are tiers: `haiku`, `sonnet`, `opus`. A model restriction is never met by an
+   unknown model.
+5. **Caps.** `cap5h` and `capWeek` (1-100, default 100 = no cap) are the share of the estimated 5h and
+   weekly allowance an account may spend before it leaves rotation (`cap-5h` / `cap-week`). They judge
+   the estimate below, so they can only stop an account early. A capped account comes back when its usage
+   rolls out of the window; the hub rechecks every 15 minutes.
+6. **Nobody eligible.** The lease is refused (503) with the earliest time an account is back
+   (`earliestAt`) or, when waiting cannot help (all parked, nothing allowed for that role), without one. A
+   limited account is never handed out to make a call work.
+
+The selection is one pure function (`selectAccount`, `hooks/lib/accounts.mjs`), unit-tested with an
+injected clock.
+
+### What is exact and what is an estimate
+
+Exact: parked, the observed limits and their reset times, who leased what. **Estimated, and partial**: usage
+and "time to limit". Anthropic does not expose the quota of a setup-token account, and parity measures only
+**its own LLM calls**: the usage a machine reports is what the Agent SDK provider (the CLI's calls) spent,
+summed over the last 5 hours and 7 days per account across machines (input + output + cache writes). It does
+**not** include the orchestrator session the resumer starts or its subagents, which are most of what an
+account spends, and nothing is invented for them. So the percentage, the margin and the time to limit
+(which assumes the last hour's rate continues) tend to under-report; the reliable signal is the observed
+limit. For that reason `marginPct` is off (0) by default. The nominal allowances are a relative scale
+(Max 5x = 5 Pro, Max 20x = 20 Pro), not Anthropic's numbers: edit `allowances` in `.accounts.json` (or
+`PUT /api/hub-accounts`) to calibrate; `null` = no estimate (`api`, `other`). The page says all of this.
+
+Replacing an account's token, or removing and re-adding a label, starts it clean: its recorded limit, trips
+and (on removal) usage rows are dropped, so a fixed account re-enters rotation at once.
+
+### Where the role routing stops
+
+A token is chosen where PARITY starts a process: the orchestrator session the usage-limit resumer
+(`resume-when-ready`) launches, and the parity CLI's own LLM calls (the Claude Agent SDK provider, role
+`other`). A subagent spawned INSIDE a Claude Code session uses that session's account and cannot be
+re-routed, so "this agent role only on that account" is not enforceable for them. Also: Claude Code strips
+`CLAUDE_CODE_OAUTH_TOKEN` from the environment of the commands its agents run, which is why the SDK provider
+passes the leased token to its own child explicitly instead of relying on an inherited variable. Which
+account the session that hit the limit was using is known only if whoever started it exported
+`PARITY_CLAUDE_ACCOUNT=<label>` (the resumer does it for the sessions it resumes); without it the hub is not
+told which account to take out of rotation.
+
+### What is stored, and where
+
+In the hub's state dir (`~/.config/parity/claude-accounts/`), all files mode 0600, written through a temp
+file and renamed:
+
+| File | Content |
+| --- | --- |
+| `<label>` | the token: one whitespace-free line (the layout `PARITY_CLAUDE_TOKEN_DIR` uses) |
+| `active` | symlink to the label the shared rotation currently prefers |
+| `.accounts.json` | metadata, no secrets (below) |
+| `.limits.json` | observed limits: `{limited: {label: ISO}, trips, switches}` |
+| `.machines.json` | per machine `{id, name, hash, createdAt, lastSeen, revokedAt}`: SHA-256 of the credential's secret, never the credential |
+| `.usage.jsonl` | usage reported per account and machine (kept 8 days) |
+| `.audit.jsonl` | machine, label, role, time of every lease and change; never a token |
+
+`.accounts.json`:
+
+```json
+{
+  "version": 1,
+  "marginPct": 0,
+  "allowances": { "pro": { "fiveHour": 1000000, "week": 10000000 }, "team": null },
+  "accounts": {
+    "acct-a": {
+      "type": "max5x",
+      "parked": false,
+      "window": { "days": [1, 2, 3, 4, 5], "from": "09:00", "to": "18:00", "tz": "America/Sao_Paulo" },
+      "roles": ["orchestrator"],
+      "models": ["haiku"]
+    }
+  }
+}
+```
+
+Anything malformed in a hand edit loses that field, never the pool. A token is write-only: no route returns
+it except the lease below, and no message, log or event carries one.
+
+### More machines later
+
+Each extra sandbox is registered under "Máquinas" ("Registrar outra máquina", a name): the hub shows the
+credential **once** (`pmt_<id>.<secret>`) and keeps only its hash. On that machine set `PARITY_HUB_URL`
+(https, or http to loopback only: the client refuses anything else before sending) and
+`PARITY_MACHINE_TOKEN`. The table shows last seen; "Revogar" cuts one machine off at once. No discovery,
+tunnels or TLS termination are built in: reach the hub the way "Reach the hub from anywhere" describes.
+
+**Machine scope.** A machine can be limited to some accounts and some roles (`PUT /api/hub-accounts/machines/<id>`
+`{labels, roles}`, or "Escopo" on the page; empty = all, the default). The hub enforces it on the lease: a role
+the machine may not ask for is a 403, and only its accounts are considered. `report` is accepted only for an
+account that machine leased in the last 7 days (403 otherwise), so one credential cannot take every account out
+of rotation. This is scope, not a hard boundary: the credential file is readable by every process of that user
+and the environment is passed to children, so any code running as that user can use it; role and model
+restrictions on an account are routing rules for honest callers. Mode bits and the `active` symlink are POSIX
+behaviour; Windows is not supported for the hub's state dir.
+
+API for a machine (its credential as `Authorization: Bearer pmt_...`, not the hub token; 401 when missing,
+wrong or revoked; leases are limited to 30 per machine per minute, then 429):
+
+* `POST /api/claude-accounts/lease` `{role, model}` -> `{label, token, planType}`, or 503 with
+  `{error, earliestAt, reasons}`.
+* `POST /api/claude-accounts/report` `{label, event: "limited" | "ok" | "failed", resetAt?, usage?, model?}` (only for an account that machine leased).
+  `limited` takes the account out of rotation on every machine (a longer block already there is kept);
+  `failed` trips it (dead or revoked token); `ok` carries usage for the meter.
+
+Client side (hooks and CLI): with the hub configured, `on-limit` reports the limit, `resume-when-ready`
+leases an account for the resumed orchestrator, and the SDK provider leases one per call and reports usage.
+The leased token goes to the child's **environment only** (never argv, never a file, never an event). If the
+hub is unreachable the client **fails closed** with a clear message (`account-lease-failed` event; the SDK
+provider records the reason and skips the call): no cached token on disk, no silent fallback, except the
+local pool when `PARITY_CLAUDE_TOKEN_DIR` is also configured.
+
+**Threat note.** A leased token sits in that machine's process environment for as long as the call runs. If
+a machine is compromised: revoke it under Máquinas, and rotate the account's token (`claude setup-token`,
+then "Editar" with the new token). A machine credential only reaches the lease and report routes, never the
+settings or the accounts screen.
+
 ## Time, milestones and machine capacity
 
 The Overview carries two panels and one sentence (all read-only, all also MCP tools so the MCP App shows them):
@@ -323,6 +581,9 @@ The Overview carries two panels and one sentence (all read-only, all also MCP to
   and is never counted as work.
 - **Marcos** (`GET /api/milestones`, `MILESTONES`): one tile per milestone with the component %, pages the plan could not resolve,
   readiness scoped to the milestone (`parity readiness --milestone`), open cards, flows, an "ativo" badge and an **estimate range**.
+  A milestone with a `target` also shows "X/N páginas ≥ meta (Y%)" with a bar and every page's own score ("falta um run com as N juntas" while no single run compared them all; below-target pages first;
+  a page nobody measured reads "não medida", never green). The same numbers are `attainment` in the route / tool and in
+  `parity milestones --json` (see `cli.md`, "parity milestones").
   The estimate is remaining work (components not started, differing or unmeasured, plus open cards with no component) times the
   median / p90 work time per agent kind measured in THIS migration by `parity time`, in batches of `slots`, plus the median
   per-round overhead (`rounds[].activeMs - agentWallMs`). Fewer than 10 timed agent runs: "sem dados suficientes: N de 10", never a
@@ -344,6 +605,7 @@ Two appends, one screenshot and (behind the admin token) a launch or a design up
 | answer a parked question (`ANSWER_QUESTION`) | `<dir>/questions.jsonl` + a `question-answered` event | the line `/parity:decide` writes: `{"id","ts","status":"answered","answer","by":"user"}` |
 
 | raise the fix-round budget (`POST /api/budget`, **admin token**) | `<dir>/inbox.jsonl` + a `budget-request` event | `{"id","ts","text","from":"owner","via":"hub","kind":"budget","fixRounds":<new total>,"reason"?}`; the total must exceed the current one |
+| edit the route allow-list (`PUT /api/routes`, **admin token**) | `<dir>/routes.json` (atomic) + a `routes-changed` event | `{"allow":[…],"deny":[…],"updatedBy":"hub","updatedAt"}`; an empty or malformed `allow` is a 400 and nothing is written. `GET /api/routes` (hub token) returns `none\|valid\|invalid` plus an in/out preview of plan pages and already-seen routes; `POST /api/routes/preview` previews a draft and writes nothing. The cockpit's "Rotas do escopo" section edits it; semantics in [scope.md](scope.md) |
 
 The budget is the owner's: it needs the same `x-parity-admin` token as launching (the hub token
 every agent-facing surface holds gets 403), it has no CLI verb and no MCP tool, and it wakes an idle
@@ -368,7 +630,9 @@ against another host) it falls back to the newest full paired run against the pl
 medição de fechamento declarada"). A `round-summary` that carries a `score` but no `runId` and is
 newer than the declared run makes that run stale: the newest full run stands, the summary's own
 numbers ride beside it as `reported {round, score, adjusted?}`, never in its place. `parity event
-round-summary` stamps such a summary with the newest full paired run when it is written. Never a run whose prod host differs from the plan's (a reference
+round-summary` stamps such a summary with the newest full paired run when it is written, marked
+`runIdInferred: true`: a stamped id is a guess, so it is read like a summary with no run id, never as a
+declaration. Never a run whose prod host differs from the plan's (a reference
 comparison against the old site), a `partial` report, or a `--pages` subset smaller than the plan;
 none left is "not measured", never the score of such a run. A chosen run with no verdict or an
 inconclusive one is that measurement and reads `unknown`, not an older run's number. The `score`

@@ -23,13 +23,20 @@ to specialist subagents and sequence their results. "Delegate to X", "spawn X",
 and "via X" below all mean exactly one thing:
 
 > **Invoke the Task tool with `subagent_type: "<agent>"`** and a prompt carrying
-> everything that agent needs (task name, paths, the relevant `conventions`,
-> the plan entry). Then read its reply and continue.
+> everything that agent needs (task name, paths, the plan entry, and the
+> COMMAND that reads each datum it needs — see "One home per datum"; the one
+> exception is the target's `conventions.rules` and `gates`, which go in
+> literally, see "Conventions discipline"). Then read its reply and continue.
 
 The agents are: `scout`, `porter`, `builder`, `spa-strategist`, `triager`,
 `fixer`, `reviewer`, `qa`, `security`, `sweeper`, `card-reviewer`, `briefer`, `parity-specialist`,
 `perf-optimizer`, `fallbacker`, `hunter`, `cms-writer`, `catalog-migrator`, `deployer`, and `runner`. Never inline a specialist's job (do not triage, port, or fix in your
 own context) — that defeats the whole design and burns your context window.
+
+**Every dispatch is a `parity:*` agent.** Never `general-purpose`, `Explore`, `Plan`, or a dispatch with no
+`subagent_type` (that defaults to general-purpose): it runs on the session's own model and carries none of parity's
+rules. If no agent fits the job, use the closest one or stop and log the gap (`parity event`); do not improvise with
+a generic agent. A `PreToolUse(Agent)` hook denies it during an active migration and names the nearest `parity:<agent>`.
 
 **Every shell command goes through the `runner` subagent** — `parity`, `gh`,
 `git`, `bun`, `yarn`, `npx`, everything. Never call the Bash tool yourself. A
@@ -204,6 +211,7 @@ never into a second one.
 | Source and target | repo or `live-only` (the user's own words), target kind/commerce, repo owner/name and visibility | `source.*`, `target.*` |
 | Deploy timing | `tanstack-deco` only: is the repo born with deploy (`start`, default: the control-plane site is created in `workflows`, pushes deploy, PRs get previews) or hosted only at go-live (`end`). Either answer names and authorises `create-site:<slug>`, so the deployer never parks it | `target.hosting`, `autonomy.authorized` |
 | Scope | stage, page order, merge vs stack, who fixes (`qa.fixMode`) | `stage`, `budget.stackPrs`, `qa.fixMode` |
+| Routes | the fixed list of production paths the migration owns, when it covers only part of a domain (a blog under one path of a store). Default: none (no file) | `.parity/routes.json` via `parity routes set --by discovery` — a file of its own, never `migration.json` |
 | Done means | `parity.target`, no `benchmark` regression, `qa-sweep` run, `source-drift` reconciled (all sources of the pre-go-live verification; `parity readiness` passes) | `autonomy.contract.doneWhen`, `parity.target` |
 | Budgets | fix rounds, tokens (`budget.tokens`, optional: the run total `parity budget` measures; 80% warns, 100% stops the loop and parks), parallelism, PR size. Only the owner raises them: you never raise `budget.fixRounds` or `budget.tokens` yourself, delegated or not. An inbox item `{kind:"budget", fixRounds:N}` is applied through runner (`budget-change` event, `task-status` done); N at or below the rounds already used is refused with a note | `budget.*` |
 | Measured at | which URL is the candidate (dev server, PR preview, production) and which is prod | `autonomy.contract.measuredAt`, `source.prodUrl` |
@@ -377,9 +385,11 @@ after 13 minutes**, and one agent whose only job was waiting for a process cost
   with files/lines, score and trend, **Delegated decisions**, **Parked questions**,
   **Deferred**. Do not restate it in chat.
 - **Every turn costs the whole context, so turns are the unit to save.** One state
-  write per dispatch cycle, never one `Edit` of `migration.json` per fact: collect the
+  write per dispatch cycle, never one write per fact: collect the
   card status, PR number, decision and queue entries you learned, then write them in a
-  single `Edit`/`Write` (or one `runner` command). A measured run spent 101 of 227
+  single `runner` command: `parity state merge --json '{"phase":…,"round":…}'` for scalars and
+objects, and `parity state append queue|decisions --json '<new entries>'` for the lists (merge refuses a
+list, so it can never drop the older entries; a delegated decision is never removed). A measured run spent 101 of 227
   turns, 47% of its main-thread tokens, on 144 one-field `Edit`s. Do not dispatch
   `runner` for a command you can fold into the previous runner call (merge + verify +
   log is one call).
@@ -402,6 +412,27 @@ itself). Resolve it once, at the start of every turn:
 3. If neither resolves (first run, no target yet), keep state in memory and write
    it only after `repo-setup` establishes `target.dir`. Never scatter a
    `.parity/` into the parity repo or an unrelated cwd.
+
+## One home per datum
+
+Every datum has ONE place it is written and ONE `parity` command that reads it. The table is
+`skills/migration-orchestrator/state-layout.md` (generated from the CLI's registry; give agents its
+**path**, never its rows):
+
+- **Read through the command, never the file.**
+  `parity state get <key> --dir <target.dir>/.parity --json` returns ONE key (the whole file is ~200 KB);
+  events are filtered: `parity state get events.jsonl --type <t> --since 6h --limit 50`. Entries
+  marked `⚠ grows` are never read whole.
+- **Dispatch passes the command, never the value.** A prompt with the data pasted is a frozen copy
+  that goes stale while the agent works; the agent runs the command itself.
+- **Write only to the home, and only with `parity state set|merge|append`.** The route scope is
+  `routes.json`, the plan `migration-plan.json`, per-round summaries `rounds/<n>.md`, the intake
+  `intake.json`; everything else is a registered `migration.json` key, written with
+  `parity state set <key> --json '<value>'` or `parity state merge --json '{…}'` (several keys, one
+  write). Never by hand, nor `jq … > tmp && mv`, nor a `python3` dump: those bypass the Write/Edit
+  guard, and a hook only reports them afterwards (`state-stray-key`). A hook denies a new
+  `migration.json` key that is not registered, and says where the data lives; `parity doctor` lists
+  strays. Leftovers the owner moved to `.parity/attic/` are not yours to read or restore.
 
 ## Plan file — the single source of truth for components
 
@@ -570,6 +601,7 @@ or fewer than two tokens, changes nothing. It applies to the `claude` resume pat
 only, not Conductor cloud workspaces, and the variable must be in the environment
 of the Claude Code process itself (the hook inherits it). Using several accounts
 this way must be allowed by each account's plan terms: that is the operator's call.
+The hub can own the accounts instead (`PARITY_HUB_URL`, see `packages/parity/docs/hub.md`, "Claude accounts").
 
 The limit kills the subagents too, mid-edit. The editing specialists commit
 `wip(<agent>): <task>` checkpoints on their branch for exactly this, and
@@ -744,7 +776,7 @@ single `discovery` confirmation, never defaulted to something the user did not s
   "stage": "pages",               // pages (default) | components | polish — scopes what triage reports
   "board": { "destination": "terminal", "org": null },  // terminal | studio; org = Studio slug when the login has several — where the per-page kanban goes
   "scope": null,                  // parallel owners: { "include": ["src/sections/Account/**"], "exclude": ["src/components/Header/**"] } — passed to `reviewer`
-  "milestones": [],               // [{id, name, pages, flows, resolved, missing}] from `parity milestones --json` (phases/pages.md, "Milestones"); `missing` = entries no plan page matched, kept and said out loud
+  "milestones": [],               // [{id, name, pages, flows, target?, resolved, missing}] from `parity milestones --json` (phases/pages.md, "Milestones"); `missing` = entries no plan page matched, kept and said out loud; a milestone with `target` is met only when `parity milestones --json` says `done: true` for it (never judged from the headline score, see `phases/pages.md`)
   "activeMilestone": null,        // id of the milestone being closed; changes emit `milestone-change {from, to, reason}`
   "currentPage": null,            // REQUIRED in stage `pages`: the ONE page being closed right now
   "perf": { "optimizeRound": null },  // set once, to the round that runs the pre-go-live optimization source; never reset (phases/parity.md, perf optimization)
@@ -797,6 +829,11 @@ dispatched for a card), add a second line right under it:
 The hook puts it, with the round, on `agent-start`/`agent-stop` so `parity time` can
 say what a card cost. No card (a runner call, a sweep): omit the line; it is never guessed.
 
+When the agent works in a git worktree (`<target.dir>/.parity/worktrees/<name>`), add a
+`worktree: <path>` line among the first four lines too (or dispatch from inside it). The hook
+records it on `agent-start`, and the hub uses it to show exactly that worktree's commits that
+never left the machine; without it the hub falls back to matching the card/component by name.
+
 A PR that works a card carries its id in the title and branch (`fwup CHECK-ZERO-4: ...`,
 `fwup/check-zero-4`; several cards: `F-THUMB+S-MAP`), also when `runner` opens it from a
 dispatch with no `card:` line. That id is how the `gh pr create|merge` hook and
@@ -820,9 +857,21 @@ is never pasted. Record one only with evidence: `parity lesson add --cue … --a
 
 When dispatching a `porter` or `fixer` to the TARGET repo, ALWAYS include
 `source_dir` (`state.source.repo`, or null for `live-only`) plus the
-`conventions.rules` and `conventions.gates` from state. The porter/fixer must
+`conventions.rules` and `conventions.gates` from state, **verbatim** (read them once with
+`parity state get conventions --dir <target.dir>/.parity --json`; the agents expect the literal
+text in the prompt, not a command to run). The porter/fixer must
 obey the target repo's rules (e.g. mobile-first, no `:global()`, only `--fs-*`
 tokens for FastStore) — do not impose parity's own conventions on top.
+
+## Routes discipline
+
+If `<target.dir>/.parity/routes.json` exists, the migration has a fixed route list and every
+dispatch that can visit a URL (`hunter`, `sweeper`, `qa`, `fixer`, `porter`, `scout`,
+`perf-optimizer`, `security`, `card-reviewer`) carries `routes_file: <target.dir>/.parity/routes.json`
+next to `source_dir`. The agents' own files say what that means; you only pass the path. Never
+write the file yourself and never widen it to make a finding fit: a route outside it is not part
+of the migration, so a finding there is dropped, not parked. An invalid file stops the run
+(`parity routes show` prints why): `[ask:hard-stop]`.
 
 ## Task brief — every `porter` / `fixer` dispatch
 
@@ -842,7 +891,7 @@ card: <card id>                                  (only when it works a card)
 Task: port <component> | fix card #<n>: <title>
 Source: <source_dir>/<file> — open this first     (null → live-only; plus `source_project` when written)
 Findings: <only this task's: the card body, the row's failing checks, reviewer/qa blockers — never a whole report>
-Run: target_dir=<dir> cand_url=<own preview port> pages=<paths> golden_dir=<dir> base_branch=<branch> build_cmd=<cmd> — gate baseline recorded
+Run: target_dir=<dir> cand_url=<own preview port> pages=<paths> golden_dir=<target.dir>/.parity/golden base_branch=<branch> build_cmd=<cmd> — gate baseline recorded
 Conventions (target repo): <state.conventions.rules, verbatim>
 Gates (target repo): <state.conventions.gates, verbatim>
 References: <1-2 ${CLAUDE_PLUGIN_ROOT}/skills/... paths>

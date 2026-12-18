@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { type HubOverview, type MilestonesReport, type TimeReport, loadCapacity, loadMilestones, loadTime } from "../lib/hub.ts";
-import { REASON_LABEL, capacityText, estimateText, fmtDur, timelineSegments } from "../lib/time.ts";
+import { type HubOverview, type MilestoneView, type MilestonesReport, type TimeReport, loadCapacity, loadMilestones, loadTime } from "../lib/hub.ts";
+import { REASON_LABEL, attainmentView, capacityText, estimateText, fmtDur, timelineSegments } from "../lib/time.ts";
 import { S } from "../lib/strings.ts";
 import { Section, SplitBar, StatusChip, Tip } from "./hub-parts.tsx";
 
@@ -158,9 +158,43 @@ export function MilestoneTiles({ data }: { data: MilestonesReport | null | undef
                 </span>
               )}
             </p>
+            {m.attainment && <TargetBlock a={m.attainment} />}
+            {m.targetInvalid && <p className="mt-3 text-xs text-tone-bad lg:col-span-full">{mm.targetInvalid(m.target)}</p>}
           </article>
         );
       })}
+    </div>
+  );
+}
+
+/** "X/15 pages ≥ target", the bar and every page's own score: the pages below the target are the next round's work. */
+function TargetBlock({ a }: { a: NonNullable<MilestoneView["attainment"]> }) {
+  const mm = S.ms;
+  const { rows, below, unmeasured } = attainmentView(a);
+  const c = a.complete;
+  return (
+    <div className="mt-3 border-t border-border pt-3 lg:col-span-full" data-testid="target">
+      <div className="flex flex-wrap items-baseline gap-2">
+        <b className="text-sm">{mm.target(c.atTarget, c.total, a.target, c.pct)}</b>
+        <StatusChip tone={a.done ? "ok" : "warn"}>{a.done ? mm.targetDone : mm.targetOpen}</StatusChip>
+        <span className="text-xs text-muted-foreground">{c.measured === 0 ? mm.targetNone(c.total) : c.measured < c.total ? mm.targetSome(c.measured, c.total) : ""}</span>
+      </div>
+      {/* The per-page bar can be full while no single run saw the pages side by side: that is what the gate waits for. */}
+      <p className="mt-1 text-xs text-tone-warn" data-testid="together">
+        {a.together.runId === null ? mm.needTogether(c.total) : a.together.atTarget < a.together.total ? mm.together(a.together.runId, a.together.atTarget, a.together.total) : ""}
+      </p>
+      <SplitBar total={c.total} segments={[{ label: "na meta", n: c.atTarget, cls: "bg-success" }, { label: "abaixo", n: below, cls: "bg-destructive" }, { label: "não medidas", n: unmeasured, cls: "bg-border" }]} />
+      <details className="mt-2" open={!a.done}>
+        <summary className="cursor-pointer text-xs text-muted-foreground">{rows.length} páginas{below > 0 ? ` · ${mm.pagesBelow(below)}` : ""}</summary>
+        <ul className="mt-1 grid grid-cols-1 gap-x-6 text-xs sm:grid-cols-2">
+          {rows.map((r) => (
+            <li key={r.path} className="flex items-center justify-between gap-2 border-b border-border/50 py-1" data-state={r.state}>
+              <span className="min-w-0 truncate font-mono">{r.path}</span>
+              <span className={`shrink-0 tabular-nums ${r.state === "below" ? "font-semibold text-tone-bad" : r.state === "unmeasured" ? "text-muted-foreground" : "text-tone-ok"}`}>{r.score === null ? mm.notMeasured : r.score}</span>
+            </li>
+          ))}
+        </ul>
+      </details>
     </div>
   );
 }

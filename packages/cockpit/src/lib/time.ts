@@ -1,5 +1,5 @@
 /** Pure helpers for the time and milestone panels (no React: tested from packages/parity). */
-import type { Capacity, Estimate, HaltReason } from "./hub.ts";
+import type { Attainment, Capacity, Estimate, HaltReason, LostCause, Unpublished } from "./hub.ts";
 
 export const REASON_LABEL: Record<HaltReason, string> = {
   "usage-limit": "limite de uso",
@@ -62,3 +62,59 @@ export const capacityText = (c: Capacity): string => {
   const by = { memory: "RAM", cpu: "CPU", swap: "swap", disk: "disco", max: "o teto do orçamento", unknown: "medida incompleta" }[c.limitedBy];
   return c.slots < 1 ? `esta máquina está sem folga agora (limitada por ${by})` : `esta máquina aguenta ${c.slots} ${c.slots === 1 ? "agente" : "agentes"} em paralelo (limitado por ${by})`;
 };
+
+export interface AttainmentRow {
+  path: string;
+  /** `below` is the one to look at; `unmeasured` is NEVER shown as passing. */
+  state: "below" | "unmeasured" | "ok";
+  score: number | null;
+  runId: string | null;
+}
+
+/**
+ * What the milestone card prints for a score target: the pages that need work first (lowest score
+ * on top), then those nobody measured, then the ones at target. Counts come from the server so the
+ * card and `parity milestones --json` cannot disagree.
+ */
+export function attainmentView(a: Attainment): { rows: AttainmentRow[]; below: number; unmeasured: number } {
+  const rows = a.pages.map((p): AttainmentRow => ({ path: p.path, score: p.score, runId: p.runId, state: p.score === null ? "unmeasured" : p.atTarget ? "ok" : "below" }));
+  const order = { below: 0, unmeasured: 1, ok: 2 } as const;
+  rows.sort((x, y) => order[x.state] - order[y.state] || (x.score ?? 0) - (y.score ?? 0));
+  return { rows, below: rows.filter((r) => r.state === "below").length, unmeasured: rows.filter((r) => r.state === "unmeasured").length };
+}
+
+/** Why an agent stopped, in the words the screen uses; the keys are the `halt-start` reasons. */
+const LOST_REASON: Record<string, string> = {
+  "usage-limit": "parado: limite de gasto da org",
+  auth: "parado: sessão deslogada",
+  "machine-down": "parado: máquina fora",
+  "waiting-owner": "esperando o owner",
+  ci: "esperando o CI",
+  crash: "parado: sessão caiu",
+  stuck: "travado: nada se move",
+  unknown: "parado: motivo não registrado",
+};
+
+const hm = (iso: string) => {
+  const t = new Date(iso);
+  return Number.isNaN(t.getTime()) ? "?" : t.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+};
+
+/**
+ * What a lost agent reads: the recorded halt and when the loop picks up again, or "perdido" when the
+ * log recorded no reason (never a reason made up). An open halt with no reset time says it is still stopped.
+ */
+export function lostText(h: LostCause | undefined): string {
+  if (!h) return "perdido (sessão encerrada)";
+  const why = LOST_REASON[h.reason] ?? `parado: ${h.reason}`;
+  if (h.resumedAt) return `${why} · o loop retomou às ${hm(h.resumedAt)}`;
+  return h.resetAt ? `${why} · deve voltar às ${hm(h.resetAt)}` : `${why} · ainda parado`;
+}
+
+/** "3 commits locais não enviados (branch fix/x)" and/or "2 arquivos não commitados"; never empty for a listed worktree. */
+export function unpublishedText(w: Unpublished): string {
+  const parts: string[] = [];
+  if (w.ahead > 0) parts.push(`${w.ahead} ${w.ahead === 1 ? "commit local não enviado" : "commits locais não enviados"} (branch ${w.branch ?? "sem branch"})`);
+  if (w.dirty > 0) parts.push(`${w.dirty} ${w.dirty === 1 ? "arquivo não commitado" : "arquivos não commitados"}${w.ahead > 0 ? "" : ` (branch ${w.branch ?? "sem branch"})`}`);
+  return parts.join(" · ");
+}

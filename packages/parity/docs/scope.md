@@ -30,11 +30,12 @@ the list**.
 | --- | --- |
 | `resolveSitemapUrls` (every sitemap consumer) | URLs outside the list are dropped at the source |
 | `run` visual sample / vitals pages / `--pages` | sampled and pinned pages are filtered; none left → exit 2 |
-| `run`, `e2e`, `sweep` flows | only `homepage` can be bounded, and only when `/` is allowed; the click-driven flows are dropped, loudly |
+| `run`, `e2e`, `sweep` flows | with a narrow list only `homepage` can be bounded (and only when `/` is allowed) and the click-driven flows are dropped, loudly; with `/**` allowed (a list that only fences areas off) all flows run and the final-URL guard withholds any step that ended outside |
 | `sweep`/`e2e` crawl, menu audit | an out-of-scope link is never queued or navigated |
 | `capture`, `extract` | `category-auto`/`pdp-auto` are dropped; pages and sitemap/link samples are gated; the allow-list's literal entries are the default pages |
 | `plan audit`, `site index` | the scan set is filtered |
 | `vitals`, `cache`, `cache-gap`, `loadtest` | sitemap and `--urls` paths are filtered; none left → exit 2 |
+| checks (`runAllChecks`) | captures outside the list are never judged (both sides); a page requested inside that ended outside is withheld as inconclusive; nav/footer/link-target probes only follow links inside the list; sitemap-based checks (`url-compat-sweep`, `seo-deep-audit`) read the scoped sitemap; `robots.txt`/`llms.txt` are judged only when the list allows them; PLP checks skip a PLP outside the list. Nothing left to judge → `skipped`, never `pass` |
 | `benchmark` | only pinned in-scope pages, content journey (the commerce journey finds pages by clicking) |
 
 Pass `--routes <file|dir>` to use a list from elsewhere. The default is `<plan-dir|--dir|.parity>/routes.json`.
@@ -50,3 +51,11 @@ parity routes remove /inspira/blog/**
 
 `remove` refuses an unknown pattern and the last `allow` entry (delete the file to run unscoped).
 Each write is validated, atomic, and appends `routes-changed {by, from, to}` to `events.jsonl`.
+
+## Known gaps in the browser guard
+
+The `routes-scope-guard` hook gates the Playwright MCP (`mcp__playwright__browser_*`, or the
+plugin-shipped `mcp__plugin_parity_playwright__browser_*`): `navigate`, `tabs`, and scripts that
+navigate. It does **not** gate `WebFetch` (the `scout` agent) or `curl` through Bash: for those the
+agents' route-scope block is the only rule. Click-driven wandering inside a page is bounded by the
+final-URL guard in the checks, not by the hook.

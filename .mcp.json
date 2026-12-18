@@ -1,10 +1,12 @@
 {
-  "deco-control-plane": {
-    "type": "http",
-    "url": "https://control-plane.infra.deco.cx/mcp"
-  },
-  "context7": {
-    "type": "http",
-    "url": "https://mcp.context7.com/mcp"
+  "mcpServers": {
+    "deco-control-plane": {
+      "type": "http",
+      "url": "https://control-plane.infra.deco.cx/mcp"
+    },
+    "context7": {
+      "type": "http",
+      "url": "https://mcp.context7.com/mcp"
+    }
   }
 }

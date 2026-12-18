@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { computeTimeline, parseEvents } from "../../src/timeline/compute.ts";
+import { stubParity } from "../helpers/stub-parity.ts";
 
 const root = resolve(__dirname, "..", "..", "..", "..");
 const script = resolve(root, "hooks", "emit-agent-lifecycle.mjs");
@@ -24,11 +25,14 @@ function migration(phase = "porting") {
   );
   return dir;
 }
+// The hook starts `parity capacity --reap` detached; a parity that does nothing keeps a test from starting the real one.
+const quiet = mkdtempSync(join(tmpdir(), "parity-quiet-"));
+stubParity(quiet);
 function fire(dir: string, payload: unknown, raw?: string, env: Record<string, string> = {}) {
   execFileSync("node", [script], {
     input: raw ?? JSON.stringify(payload),
     cwd: dir,
-    env: { ...process.env, ...env },
+    env: { ...process.env, PATH: `${quiet}:${process.env.PATH}`, ...env },
   });
 }
 const events = (dir: string) => {
@@ -196,6 +200,20 @@ describe("emit-agent-lifecycle hook", () => {
     expect(t.agents.total).toBe(1);
     expect(t.agents.finished).toBe(1);
     expect(t.agents.unmatched).toEqual([]);
+  });
+
+  it("records the worktree the dispatch named, else the dispatcher's own, and nothing when neither", () => {
+    const dir = migration();
+    fire(dir, pre(dir, { prompt: "worktree: /tmp/t/.parity/worktrees/port-header\nport it" }));
+    const wt = join(dir, ".parity", "worktrees", "fix-a1");
+    mkdirSync(wt, { recursive: true });
+    fire(dir, { ...pre(dir, { tool_use_id: "y", prompt: "no line" }), cwd: wt });
+    fire(dir, pre(dir, { tool_use_id: "z", prompt: "a\nb\nc\nd\nworktree: /tmp/too-deep" }));
+    const ev = events(dir);
+    expect(ev).toHaveLength(3); // floor
+    expect(ev[0].worktree).toBe("/tmp/t/.parity/worktrees/port-header");
+    expect(ev[1].worktree).toBe(wt);
+    expect(ev[2].worktree).toBeUndefined(); // prose past the first lines is not read
   });
 
   it("stamps round and card on start and stop, and a background stop inherits them with a duration", () => {

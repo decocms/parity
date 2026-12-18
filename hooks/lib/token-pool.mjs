@@ -111,6 +111,15 @@ function writeLimits(dir, limits) {
   renameSync(tmp, limitsFile(dir));
 }
 
+// A label whose token was replaced (or that was removed) starts clean: the block and the trip
+// belonged to the old credential.
+export function clearLimit(dir, label) {
+  const l = readLimits(dir);
+  delete l.limited[label];
+  delete l.trips[label];
+  writeLimits(dir, l);
+}
+
 export function markLimited(dir, label, untilMs) {
   const l = readLimits(dir);
   l.limited[label] = new Date(untilMs).toISOString();

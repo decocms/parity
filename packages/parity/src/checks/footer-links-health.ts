@@ -1,3 +1,4 @@
+import { allLinksOutOfScope, scopeHrefs } from "./lib/route-scope.ts";
 import * as cheerio from "cheerio";
 import { politeFetch } from "../engine/noise.ts";
 import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
@@ -44,8 +45,10 @@ export async function footerLinksHealth(ctx: CheckContext): Promise<CheckResult>
 
   if (single) {
     const home = prodHome ?? candHome!;
-    const links = extractFooterLinks(home, { followExternal, maxLinks });
-    const results = await probeLinks(links);
+    const all = extractFooterLinks(home, { followExternal, maxLinks });
+    const sc = scopeHrefs(all, ctx, (l) => l, home.finalUrl || home.url);
+    if (ctx.scope && all.length > 0 && sc.kept.length === 0) return allLinksOutOfScope("footer-links-health", all.length, start);
+    const results = await probeLinks(sc.kept);
     for (const r of results) {
       if (r.status >= 400 || r.status === 0) {
         issues.push({
@@ -60,8 +63,15 @@ export async function footerLinksHealth(ctx: CheckContext): Promise<CheckResult>
       }
     }
   } else {
-    const prodLinks = extractFooterLinks(prodHome!, { followExternal, maxLinks });
-    const candLinks = extractFooterLinks(candHome!, { followExternal, maxLinks });
+    const prodAll = extractFooterLinks(prodHome!, { followExternal, maxLinks });
+    const candAll = extractFooterLinks(candHome!, { followExternal, maxLinks });
+    const prodSc = scopeHrefs(prodAll, ctx, (l) => l, prodHome!.finalUrl || prodHome!.url);
+    const candSc = scopeHrefs(candAll, ctx, (l) => l, candHome!.finalUrl || candHome!.url);
+    if (ctx.scope && prodAll.length + candAll.length > 0 && prodSc.kept.length + candSc.kept.length === 0) {
+      return allLinksOutOfScope("footer-links-health", prodAll.length + candAll.length, start);
+    }
+    const prodLinks = prodSc.kept;
+    const candLinks = candSc.kept;
     const prodResults = await probeLinks(prodLinks);
     const candResults = await probeLinks(candLinks);
     const prodByPath = new Map(prodResults.map((r) => [pathOf(r.url), r] as const));

@@ -2,8 +2,10 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import chalk from "chalk";
 import { parseIntake } from "../intake/schema.ts";
-import { type Milestone, DEFAULT_MILESTONE, type ResolvedMilestone, resolveMilestone } from "../migrate/milestones.ts";
+import { defaultOutput } from "../hub/data.ts";
+import { type Attainment, type Milestone, DEFAULT_MILESTONE, type ResolvedMilestone, attainment, resolveMilestone, validTarget } from "../migrate/milestones.ts";
 import { loadPlan } from "../migrate/plan.ts";
+import { pageScoresOfRecord, togetherOfRecord } from "../migrate/page-score.ts";
 import { readIntake } from "../qa/mode.ts";
 
 const readJson = (f: string): unknown => {
@@ -20,7 +22,14 @@ const readJson = (f: string): unknown => {
  * journey. Re-resolving on every read is the point: a plan that gained a cart page moves it out
  * of `missing` without anyone editing state.
  */
-export function loadMilestones(dir: string): { source: "state" | "intake" | "default"; milestones: ResolvedMilestone[]; plan: boolean } {
+export type MilestoneWithTarget = ResolvedMilestone & {
+  /** Set only on a milestone with a valid `target`. */
+  attainment?: Attainment;
+  /** `target` was written but is not a number in 0–100: the gate is NOT silently dropped, `done` stays false. */
+  targetInvalid?: true;
+};
+
+export function loadMilestones(dir: string, output = defaultOutput(dir)): { source: "state" | "intake" | "default"; milestones: MilestoneWithTarget[]; plan: boolean } {
   const state = readJson(join(dir, "migration.json")) as { milestones?: Milestone[] } | undefined;
   const intakeRaw = readJson(join(dir, "intake.json"));
   const fromIntake = intakeRaw ? parseIntake(intakeRaw).intake?.scope?.milestones : undefined;
@@ -35,7 +44,18 @@ export function loadMilestones(dir: string): { source: "state" | "intake" | "def
   const intake = !plan && !state ? readIntake(dir) : null;
   const standIn = intake?.qa ? { pages: (intake.scope?.pages ?? []).map((path) => ({ path, kind: "unknown" })) } : null;
   // No plan yet: nothing resolves, and everything is `missing` rather than silently empty.
-  return { source, plan: Boolean(plan), milestones: list.map((m) => resolveMilestone(plan ?? standIn ?? { pages: [] }, m)) };
+  const milestones = list.map((m): MilestoneWithTarget => {
+    const r = resolveMilestone(plan ?? standIn ?? { pages: [] }, m);
+    if (m.target === undefined) return r;
+    if (!validTarget(m.target)) return { ...r, targetInvalid: true };
+    // Page scores are read from the runs, not stored: a stored one goes stale the moment a run lands.
+    return { ...r, attainment: attainment(
+        { ...r, target: m.target },
+        pageScoresOfRecord(dir, output, r.resolved),
+        togetherOfRecord(dir, output, r.resolved, m.target),
+      ) };
+  });
+  return { source, plan: Boolean(plan), milestones };
 }
 
 /** `parity milestones` — what ships first, resolved to plan pages, with what could not be found. */
@@ -46,6 +66,9 @@ export function milestonesCommand(opts: { dir: string; json?: boolean }): number
     console.log(chalk.dim(`milestones from ${r.source}${r.plan ? "" : " (no plan yet: nothing resolves)"}`));
     for (const m of r.milestones) {
       console.log(`${m.id}  ${m.name}: ${m.resolved.join(", ") || "-"}${m.missing.length ? chalk.yellow(`  missing: ${m.missing.join(", ")}`) : ""}  flows: ${m.flows.join(", ") || "-"}`);
+      const a = m.attainment;
+      if (a) console.log(`  target ${a.target}: ${a.complete.atTarget}/${a.complete.total} pages at target (${a.complete.pct}%), ${a.complete.measured}/${a.complete.total} measured, ${a.together.runId ? `run ${a.together.runId} compared them all: ${a.together.atTarget}/${a.together.total} at target` : "no run compared them all"} — ${a.done ? chalk.green("done") : chalk.yellow("not done")}`);
+      if (m.targetInvalid) console.log(chalk.red(`  target ${JSON.stringify(m.target)} is not a number from 0 to 100: not done`));
     }
   }
   return 0;

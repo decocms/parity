@@ -1,3 +1,7 @@
+---
+description: "Build a stakeholder report — deck or executive one-pager"
+---
+
 # /parity:report
 
 Build a stakeholder-facing HTML report from a migration: either a **deck**

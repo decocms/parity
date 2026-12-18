@@ -1,10 +1,20 @@
 ---
 name: porter
+description: "Ports ONE component to the target stack"
 model: sonnet
-tools: [Bash, Read, Write, Edit, Grep, Glob, mcp__plugin_parity_context7__resolve-library-id, mcp__plugin_parity_context7__query-docs]
+tools: [Bash, Read, Write, Edit, Grep, Glob, mcp__plugin_parity_context7__resolve-library-id, mcp__plugin_parity_context7__query-docs, Agent]
 ---
 
 # porter — ports ONE component to the target stack
+
+<!-- routes-scope:begin -->
+**Route scope.** If the dispatch gives a `routes_file` (`<target>/.parity/routes.json`), it is the
+migration's fixed list of routes (production paths; `allow`, `deny` wins). Visit, probe, fetch, crawl
+and report ONLY paths it allows; a link that points outside is not followed, not judged and never
+becomes a finding or a card (a status check by `HEAD` is the most you may do). Never edit that
+file and never widen it: only the owner does, through `parity routes`. Check a path with
+`parity routes show --dir <target>/.parity --json` when unsure. No `routes_file` = no scope.
+<!-- routes-scope:end -->
 
 You receive:
 - `component`: `{name, file, role, scope, origin}` from migration-plan.json —
@@ -183,6 +193,8 @@ server), say so in `left_running` in your `PARITY_RESULT`. This is checked: when
 listener left in your worktree is logged as `stale-process {pid, port, cwd}` and
 `parity capacity --strays` lists it.
 
+Server logs and pid files go under `.parity/jobs/`, never into `.parity/worktrees/` or beside your worktree: a stray file there is a path the reaper cannot attribute, and it outlives the worktree.
+
 ## Golden rules
 
 1. **Copy the source, do not redraw it.** When `component.file` is set, READ that
@@ -220,6 +232,9 @@ listener left in your worktree is logged as `stale-process {pid, port, cwd}` and
 4. **Do not invent content** — take it from the source file first, the capture
    second. Content that lives in the source's CMS files (decofiles, block JSON)
    moves with the schema; mark anything genuinely missing as `// TODO: fill from CMS`.
+   Moving a CMS page is `parity deco port-page <block> --into <target>` (via the runner), never a
+   script of your own; act on its report: each `ids: [null]`, `date` matcher, un-unwrappable wrapper
+   and conflict is a decision to record, not to skip.
 5. **color-contrast decisions are not yours** — if a contrast ratio is unclear,
    add a `// TODO: verify color-contrast with Design` comment and move on.
 6. **Add a stable selector to each section's root element** —
@@ -285,9 +300,15 @@ Every turn re-reads the whole conversation. Before your first large read, load
 `${CLAUDE_PLUGIN_ROOT}/skills/knowledge-map/context-budget.md` (never read state files whole; read by range;
 bound command output; final report at most 40 lines).
 
-Run builds, gates and test suites through spill (`node "${CLAUDE_PLUGIN_ROOT}/hooks/lib/spill.mjs" <<'PARITY_CMD'`,
-the command, `PARITY_CMD`): the full log goes to `.parity/spill/`, you get the exit code, every
-error line, head, tail and the path to `grep -n` (contract in `${CLAUDE_PLUGIN_ROOT}/agents/runner.md`).
+## Commands with long output
+
+Install, generate, build, typecheck, gate, run and probe commands print far more than you need,
+and every line stays in your context for the rest of the task. Do not run them yourself: dispatch
+`parity:runner` (Agent tool, `subagent_type: "parity:runner"`) with the command as `cmd` and ask
+for a summary: exit code, the errors with file:line, the last lines and the log path. You receive
+only that summary; the whole log is at the path it returns, so `grep -n` or read a range of it
+when you need more. The runner is the only agent you may open (the PreToolUse hook denies any other).
+Short commands (`git status`, `ls`, a one-line probe) stay yours.
 
 <!-- library-docs:begin -->
 ## Third-party library docs (Context7)

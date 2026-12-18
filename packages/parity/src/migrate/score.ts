@@ -14,7 +14,7 @@ import { loadSiteIndex } from "./site-index.ts";
  *
  * - `declared`: the run the orchestrator named as the round's closing measurement — the newest
  *   `source-run` event with `source: "measure"` or `round-summary` event that carries a `runId`
- *   (phases/parity.md). Taken as is, even when scoped: the closing run is the loop form with
+ *   (one the CLI stamped, `runIdInferred`, is a guess and does not count) (phases/parity.md). Taken as is, even when scoped: the closing run is the loop form with
  *   `--pages`, and the orchestrator chose it.
  * - fallback, only when nothing usable is declared: the newest FULL paired run against this
  *   store's prod, flagged with a caveat so no surface shows it as a closing measurement.
@@ -68,7 +68,11 @@ function declaration(dir: string): { id: string | null; reported?: ReportedScore
     if (!e) continue;
     const isSummary = e.type === "round-summary";
     if (!isSummary && !(e.type === "source-run" && e.source === "measure")) continue;
-    if (typeof e.runId === "string" && e.runId) return { id: e.runId, reported };
+    // A stamped (`runIdInferred`) id is the CLI's guess at the newest full run, not a closing
+    // measurement the orchestrator named: it counts like a summary with no run id, or the guess
+    // would read as a declaration.
+    const named = typeof e.runId === "string" && e.runId && e.runIdInferred !== true;
+    if (named) return { id: e.runId as string, reported };
     if (isSummary && !reported && typeof e.score === "number") {
       reported = {
         score: e.score,

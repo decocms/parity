@@ -53,11 +53,11 @@ export function findSubagentTranscript(
   return cands.find((c) => existsSync(c)) ?? null;
 }
 
-export function loadUsage(
+/** Each dispatch's transcript file (null = not found), and the session that dispatched it. */
+export function runTranscriptFiles(
   events: ReturnType<typeof parseEvents>["events"],
-  window: [number, number],
   dirs: string[],
-): Usage {
+) {
   const { runs } = pairRuns(events);
   const sessionOf = new Map<string, string>();
   const hintOf = new Map<string, string>();
@@ -71,13 +71,25 @@ export function loadUsage(
     )
       hintOf.set(e.agentId, e.agentTranscript);
   }
+  const files = new Map<string, string | null>();
+  for (const r of runs)
+    files.set(
+      r.key,
+      r.agentId
+        ? findSubagentTranscript(r.agentId, hintOf.get(r.agentId), sessionOf.get(r.key), dirs)
+        : null,
+    );
+  return { runs, files, sessionOf };
+}
+
+export function loadUsage(
+  events: ReturnType<typeof parseEvents>["events"],
+  window: [number, number],
+  dirs: string[],
+): Usage {
+  const { files, sessionOf } = runTranscriptFiles(events, dirs);
   const map = new Map<string, TranscriptUsage | null>();
-  for (const r of runs) {
-    const file = r.agentId
-      ? findSubagentTranscript(r.agentId, hintOf.get(r.agentId), sessionOf.get(r.key), dirs)
-      : null;
-    map.set(r.key, file ? readTranscript(file) : null);
-  }
+  for (const [key, file] of files) map.set(key, file ? readTranscript(file) : null);
   const mains = new Set<string>([...sessionOf.values()].map(expand));
   for (const d of dirs) {
     try {

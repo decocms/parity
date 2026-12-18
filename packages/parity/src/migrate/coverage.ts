@@ -151,7 +151,7 @@ export const hostOf = (u: string | undefined) => {
 type Hit = { state: CoverageState; run: string; gap?: CoverageGap };
 
 /** Path -> best state any single run reached for it, which run, and (partial) what it lacked. */
-function compared(runs: CoverageRun[]): Map<string, Hit> {
+export function compared(runs: CoverageRun[]): Map<string, Hit> {
   const best = new Map<string, Hit>();
   for (const run of runs) {
     // path -> viewport -> sides. status 0 is a page that never answered: not a capture.

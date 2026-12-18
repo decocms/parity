@@ -10,13 +10,17 @@ import { type StreamStatus, httpBase, source } from "./api.ts";
 
 export type { StreamStatus };
 import type { ComponentMeasure } from "../../../parity/src/migrate/progress.ts";
+import type { LostCause } from "../../../parity/src/hub/data.ts";
 import type { SessionEntry, SessionsView } from "../../../parity/src/hub/sessions.ts";
+import type { Unpublished } from "../../../parity/src/hub/unpublished.ts";
 import type { ChatItem, SessionChat } from "../../../parity/src/hub/chat.ts";
 import type { UsageSummary } from "../../../parity/src/llm/usage.ts";
+import type { AgentsReport } from "../../../parity/src/timeline/agents.ts";
 import type { Coverage, CoverageRow } from "../../../parity/src/migrate/coverage.ts";
 import type { LoopView } from "./loop.ts";
 
-export type { ChatItem, ComponentMeasure, Coverage, CoverageRow, SessionChat, SessionEntry, SessionsView, UsageSummary };
+export type { LostCause, Unpublished };
+export type { AgentsReport, ChatItem, ComponentMeasure, Coverage, CoverageRow, SessionChat, SessionEntry, SessionsView, UsageSummary };
 
 /** Kept for the screens that build a URL themselves (shots, links): the http scope prefix. */
 export const base = httpBase;
@@ -99,6 +103,10 @@ export interface HubOverview {
   agents: Agent[];
   /** Starts whose session ended: counted, never listed as running. */
   lostAgents: number;
+  /** Each lost agent with the halt that explains it, when the log has one (absent on an older hub). */
+  lost?: Array<{ agent: string; task: string; card?: string; component?: string; halt?: LostCause }>;
+  /** Worktrees holding commits no remote has or uncommitted changes (absent on an older hub). */
+  unpublished?: Unpublished[];
   /** `findings`: open queue cards by severity; null when no card was ever filed (not "zero"). */
   counts: { queue: number; findings?: Record<string, number> | null; deferred?: number; openQuestions: number; tasks: Record<string, number> };
   phases: PhaseStep[];
@@ -307,12 +315,32 @@ export type Estimate =
   | { status: "none"; reason: string; timedRuns: number }
   | { status: "done" }
   | { status: "range"; lowMs: number; highMs: number; slots: number; batches: number; timedRuns: number; pooled: string[] };
+export interface PageAttainment {
+  path: string;
+  /** `null` = never measured (or the newest measurement did not finish). */
+  score: number | null;
+  runId: string | null;
+  atTarget: boolean;
+}
+export interface Attainment {
+  target: number;
+  pages: PageAttainment[];
+  /** The newest run that compared EVERY page, and how many are at target in it; `runId: null` = no run did. */
+  together: { runId: string | null; atTarget: number; total: number };
+  complete: { atTarget: number; total: number; measured: number; pct: number };
+  done: boolean;
+}
 export interface MilestoneView {
   id: string;
   name: string;
   pages: string[];
   missing: string[];
   flows: string[];
+  /** Score every page must reach together. Absent: the milestone has no score gate. */
+  target?: number;
+  attainment?: Attainment;
+  /** `target` was written but is not a number from 0 to 100: shown, never a silently dropped gate. */
+  targetInvalid?: boolean;
   measure: { components: ComponentMeasure; flows: { passing: number; total: number; pct: number | null } } | null;
   openCards: number;
   readiness: { ready: boolean; pass: number; fail: number; unknown: number; total: number };
@@ -323,6 +351,19 @@ export interface Capacity {
   limitedBy: "memory" | "cpu" | "swap" | "disk" | "max" | "unknown";
   unknown: string[];
   advice?: string;
+  /** What `parity capacity` measured (`null` = unreadable). Absent from a hub that predates the machine chips. */
+  inputs?: MachineInputs;
+  /** The per-resource terms `decideCapacity` judged by; `swapCap` is null unless swap is high AND RAM short. */
+  terms?: { memSlots: number; cpuSlots: number; swapCap: number | null; diskSlots: number };
+  params?: { reserveGB: number; perAgentGB: number; reserveDiskGB: number; perAgentDiskGB: number; swapThreshold: number; maxParallel: number };
+}
+export interface MachineInputs {
+  cores: number | null;
+  load1: number | null;
+  availableGB: number | null;
+  swapUsedGB: number | null;
+  swapTotalGB: number | null;
+  freeDiskGB: number | null;
 }
 export interface MilestonesReport {
   source: string;
@@ -332,6 +373,60 @@ export interface MilestonesReport {
   milestones: MilestoneView[];
 }
 export const loadMilestones = () => get<MilestonesReport>("/api/milestones");
+export type SettingKey = "notifyUrl" | "publicUrl" | "prodUrl" | "candUrl" | "adminToken" | "token";
+export interface SettingView {
+  key: SettingKey;
+  secret: boolean;
+  set: boolean;
+  source: "flag" | "env" | "file" | null;
+  /** Given by the process (flag/env): read-only here. */
+  locked: boolean;
+  /** Only for a key that is not a secret. */
+  value?: string;
+}
+export interface SettingsView {
+  persisted: boolean;
+  adminConfigured: boolean;
+  canWrite: boolean;
+  keys: SettingView[];
+  /** Only when the request carried an admin token: whether the hub accepts it. */
+  admin?: boolean;
+}
+/** The hub's settings; secrets come back as `{set, source}`, never as a value. Scoped inside a migration, which the server answers too. */
+export const loadSettings = () => get<SettingsView>("/api/hub-settings");
+
+/** Asks the hub whether `admin` is its admin token, before the tab remembers it. null = the hub could not be reached (never "yes"). */
+export async function checkAdmin(admin: string): Promise<boolean | null> {
+  try {
+    const r = await fetch("/api/hub-settings", { headers: { "x-parity-admin": admin } });
+    if (!r.ok) return null;
+    return ((await r.json().catch(() => ({}))) as SettingsView).admin === true;
+  } catch {
+    return null;
+  }
+}
+
+/** A write needs the admin token. The error text comes from the server and never carries a submitted value. */
+export async function saveSettings(admin: string, patch: { set?: Partial<Record<SettingKey, string>>; clear?: SettingKey[] }): Promise<{ view: SettingsView } | { error: string }> {
+  try {
+    const r = await fetch("/api/hub-settings", { method: "PUT", headers: { "content-type": "application/json", "x-parity-admin": admin }, body: JSON.stringify(patch) });
+    const j = (await r.json().catch(() => ({}))) as SettingsView & { error?: string };
+    return r.ok ? { view: j } : { error: j.error ?? `HTTP ${r.status}` };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+export async function testNotify(admin: string): Promise<{ ok: true } | { error: string }> {
+  try {
+    const r = await fetch("/api/hub-settings/test-notify", { method: "POST", headers: { "x-parity-admin": admin } });
+    const j = (await r.json().catch(() => ({}))) as { error?: string };
+    return r.ok ? { ok: true } : { error: j.error ?? `HTTP ${r.status}` };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
 /** This machine: how many agents it can run at once. Unscoped in the wizard, scoped in a migration. */
 export const loadCapacity = () => get<Capacity>("/api/capacity");
 
@@ -362,6 +457,7 @@ export const loadSessions = () => get<SessionsView>("/api/sessions");
 export const loadChat = (key: string) => get<SessionChat>(`/api/sessions/chat?key=${encodeURIComponent(key)}`);
 
 export const loadUsage = () => get<UsageSummary>("/api/usage");
+export const loadAgents = () => get<AgentsReport>("/api/agents");
 
 /** The highest `seq` in a backfill — where the live stream should resume. */
 export const lastSeq = (events: HubEvent[]): number => events.reduce((m, e) => (typeof e.seq === "number" && e.seq > m ? e.seq : m), 0);
@@ -666,3 +762,125 @@ export interface QueueDetail {
 }
 export const loadCard = (name: string) => get<CardDetail>(`/api/card?name=${encodeURIComponent(name)}`);
 export const componentShotUrl = (name: string) => (canShots() ? `${base()}/api/plan/component/shot?name=${encodeURIComponent(name)}` : "");
+
+export interface RoutesView {
+  state: "none" | "valid" | "invalid";
+  scope?: { allow: string[]; deny: string[]; updatedBy?: string; updatedAt?: string };
+  reason?: string;
+  canEdit: boolean;
+  preview?: RoutesPreview;
+}
+export interface RoutesPreview {
+  plan: { in: string[]; out: string[] };
+  seen: { in: string[]; out: string[] };
+}
+export const loadRoutes = () => get<RoutesView>("/api/routes");
+
+async function routesCall(path: string, body: unknown, admin?: string): Promise<{ preview?: RoutesPreview } | { error: string }> {
+  try {
+    const r = await fetch(`${base()}${path}`, {
+      method: admin ? "PUT" : "POST",
+      headers: { "content-type": "application/json", ...(admin ? { "x-parity-admin": admin } : {}) },
+      body: JSON.stringify(body),
+    });
+    const j = await r.json().catch(() => ({}));
+    return r.ok ? j : { error: j?.error ?? `HTTP ${r.status}` };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+/** What a DRAFT list would keep and drop (hub token only, writes nothing). */
+export const previewRoutes = (allow: string[], deny: string[]) => routesCall("/api/routes/preview", { allow, deny });
+/** Owner-only save: the admin token rides in a header a cross-site page cannot send. */
+export const saveRoutes = (admin: string, allow: string[], deny: string[]) => routesCall("/api/routes", { allow, deny }, admin);
+
+/** The Claude accounts (hub-accounts.ts). Never a token: `usage` is an ESTIMATE from reported usage. */
+export interface AccountWindow {
+  days: number[];
+  from: string;
+  to: string;
+  tz: string;
+}
+export interface AccountUsage {
+  estimated: true;
+  used5h: number;
+  usedWeek: number;
+  allowance: { fiveHour: number; week: number } | null;
+  pct5h: number | null;
+  pctWeek: number | null;
+  etaMs: number | null;
+  basis: "no-allowance" | "limited" | "over-allowance" | "no-recent-use" | "recent-rate";
+}
+/** What the last "Verificar" saw (Anthropic's own numbers). A null window is "sem dados". `pct` is 0..1. */
+export interface AccountLiveWindow {
+  pct: number;
+  resetAt: string | null;
+  status: string | null;
+}
+export interface AccountLive {
+  at: string;
+  /** Under 15 minutes old: the screen prefers it to the estimate. */
+  fresh: boolean;
+  /** The token was refused (401). */
+  invalid: boolean;
+  status: string | null;
+  claim: string | null;
+  h5: AccountLiveWindow | null;
+  d7: AccountLiveWindow | null;
+}
+export interface AccountView {
+  label: string;
+  type: string;
+  parked: boolean;
+  state: "active" | "idle" | "parked" | "limited";
+  limitedUntil: string | null;
+  window: AccountWindow | null;
+  windowOpen: boolean;
+  roles: string[];
+  models: string[];
+  /** Share (1-100) of the estimated 5h / weekly allowance the account may spend. */
+  cap5h: number;
+  capWeek: number;
+  /** How the credential got here; null for one written by hand. Never the credential itself. */
+  source: "login" | "token" | "apiKey" | "import" | null;
+  addedAt: string | null;
+  expiresAt: string | null;
+  lastUsedAt: string | null;
+  lastMachine: string | null;
+  usage: AccountUsage;
+  live: AccountLive | null;
+}
+export interface MachineView {
+  id: string;
+  name: string;
+  createdAt: string;
+  lastSeen?: string;
+  revokedAt?: string;
+  labels?: string[];
+  roles?: string[];
+}
+export interface AccountsView {
+  configured: boolean;
+  canWrite?: boolean;
+  plans: string[];
+  tiers: string[];
+  marginPct?: number;
+  accounts: AccountView[];
+  machines: MachineView[];
+  local?: { registered: boolean; available: boolean };
+  /** Present only in the answer that creates a machine, once. */
+  credential?: string;
+  error?: string;
+}
+export const loadAccounts = () => get<AccountsView>("/api/hub-accounts");
+
+/** A write needs the admin token. The error text comes from the server and never carries a submitted value. */
+export async function accountsCall<T = AccountsView>(admin: string, method: "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T | { error: string }> {
+  try {
+    const r = await fetch(`/api/hub-accounts${path}`, { method, headers: { "content-type": "application/json", "x-parity-admin": admin }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const j = (await r.json().catch(() => ({}))) as T & { error?: string };
+    return r.ok ? j : { error: j.error ?? `HTTP ${r.status}` };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}

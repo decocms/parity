@@ -30,7 +30,10 @@ import {
 } from "./hub-migration.ts";
 import { capacityView } from "../hub/milestones.ts";
 import { type ChatMigration, generalChat } from "../hub/general-chat.ts";
-import { startNotifier } from "../hub/notify.ts";
+import { postWebhook, startNotifier, webhookBody } from "../hub/notify.ts";
+import { createAccounts } from "./hub-accounts.ts";
+import { type Logins, createLogins } from "./hub-login.ts";
+import { type Given, SETTING_KEYS, type SettingKey, createSettings } from "./hub-settings.ts";
 import { readQuestions } from "../questions.ts";
 import { intakeApi } from "./intake-routes.ts";
 import { HUB_COOKIE, readBody, send, sendJson } from "./hub-util.ts";
@@ -105,6 +108,24 @@ export interface HubOptions {
   notifyUrl?: string;
   /** The hub's public address, for the link in a notification (e.g. https://hub.example.com). */
   publicUrl?: string;
+  /**
+   * The settings page's file (`~/.config/parity/hub-settings.json` from `parity hub`). Unset: nothing is
+   * persisted and the page is read-only, so a hub started from code never touches the user's file.
+   */
+  settingsFile?: string;
+  /** Which of the options above came from the environment, not a flag: the settings page says where each value comes from. */
+  settingsGiven?: Partial<Record<SettingKey, "flag" | "env">>;
+  /**
+   * The Claude accounts' state dir (`~/.config/parity/claude-accounts` from `parity hub`): tokens, metadata,
+   * machines, shared limits. Unset: the accounts screen is read-only and no machine can lease.
+   */
+  accountsDir?: string;
+  /** Tests swap the `claude setup-token` runner. */
+  logins?: Logins;
+  /** Where "Usar nesta máquina" writes this host's machine credential (0600); `parity hub` sets `~/.config/parity/machine-token`. */
+  localCredentialFile?: string;
+  /** Test seam: the webhook POST (default: a real fetch). The notifier and "Testar" both go through it. */
+  notifyPost?: (url: string, body: string) => Promise<boolean>;
   /** Where sent notifications are remembered (default ~/.config/parity/notified.json). */
   notifyFile?: string;
   /** Directory holding the built cockpit app (default: next to the bundle; "" = none, serve /lite at /). */
@@ -190,7 +211,15 @@ const STALE_PART_MS = 60 * 60_000;
 
 export async function startHub(opts: HubOptions): Promise<ServerHandle & { token?: string }> {
   const host = opts.host ?? "127.0.0.1";
-  const token = opts.token?.trim() || undefined;
+  // Flag > env > settings file: what the process was given is read-only on the settings page.
+  const given: Given = {};
+  for (const k of SETTING_KEYS) {
+    const v = opts[k]?.trim();
+    if (v) given[k] = { value: v, source: opts.settingsGiven?.[k] ?? "flag" };
+  }
+  const settings = createSettings({ file: opts.settingsFile, given });
+  // Mutable: rotated from the settings page, and every check below must see the new one at once.
+  let token = settings.get("token");
   // The cockpit's writes start agents in the client's repo and open PRs, behind no token at all on
   // loopback. A token does not make them safe to expose either: it is shared with every agent-facing
   // surface. So writes and a non-loopback bind are refused together, before the token is even asked.
@@ -205,11 +234,13 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   if (opts.access && !token) throw new Error("--trust-access needs --token too: /mcp keeps the bearer token");
   const viaAccess = opts.access ? accessVerifier(opts.access) : null;
   const version = getPackageVersion();
-  const sources: Array<LocalSource | RemoteSource> =
+  // The panes' defaults fill what a migration did not set for itself (hub.json or `--prod`); read at start.
+  const withDefaults = (s: LocalSource | RemoteSource) =>
+    isRemote(s) ? s : { ...s, prodUrl: s.prodUrl ?? settings.get("prodUrl"), candUrl: s.candUrl ?? settings.get("candUrl") };
+  const sources: Array<LocalSource | RemoteSource> = (
     opts.migrations ??
-    (opts.dir
-      ? [{ id: "default", dir: opts.dir, output: opts.output, prodUrl: opts.prodUrl, candUrl: opts.candUrl }]
-      : []);
+    (opts.dir ? [{ id: "default", dir: opts.dir, output: opts.output }] : [])
+  ).map(withDefaults);
   if (!sources.length) throw new Error("no migration to serve: pass a directory or --config");
   if (new Set(sources.map((s) => s.id)).size !== sources.length) throw new Error("migration ids must be unique");
   // An archived migration is kept out of the home list and never read, but stays addressable at
@@ -370,7 +401,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   // Reading, validating, detecting and saving a draft are for anyone with the hub token. LAUNCHING
   // starts a Claude Code session on this machine with a repo clone: it needs a second secret
   // (`x-parity-admin`, a header a cross-site page cannot send) and is off when none is configured.
-  const adminToken = opts.adminToken?.trim() || undefined;
+  let adminToken = settings.get("adminToken");
   if (adminToken && adminToken === token) {
     throw new Error("the admin token must differ from the hub token, or it guards nothing");
   }
@@ -601,6 +632,11 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       );
     }
 
+    // A sandbox machine asks for an account with ITS credential, not the hub token: it is authenticated
+    // here, before the token gate, and nowhere else.
+    const mr = /^\/api\/claude-accounts\/(lease|report)$/.exec(path);
+    if (mr) return machineRoute(req, res, mr[1] as "lease" | "report");
+
     // `?token=` once: trade it for the cookie and drop it from the URL.
     const q = url.searchParams.get("token");
     if (
@@ -641,6 +677,11 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     if (/^(?:\/m\/[^/]+)?\/api\/migrations$/.test(path) && req.method === "GET") return sendJson(res, 200, await cards(url.searchParams.get("archived") === "1"));
     // How many are kept off the list, so the home can say they did not vanish.
     if (/^(?:\/m\/[^/]+)?\/api\/migrations\/archived$/.test(path) && req.method === "GET") return sendJson(res, 200, { count: archivedList.length });
+    // The settings page: hub-wide, and reachable from inside a migration's scope (its attention bar asks).
+    const sp = /^(?:\/m\/[^/]+)?\/api\/hub-settings(\/test-notify)?$/.exec(path);
+    if (sp) return settingsRoute(req, res, Boolean(sp[1]));
+    const ap = /^(?:\/m\/[^/]+)?\/api\/hub-accounts(?:\/(accounts|machines|login|import|probe)(?:\/([\w.-]+))?)?$/.exec(path);
+    if (ap) return accountsRoute(req, res, ap[1], ap[2]);
     // The wizard asks before any migration exists, and the machine is one for all of them.
     if (path === "/api/capacity" && req.method === "GET" && !only()) return sendJson(res, 200, capacityView(process.cwd()));
     if (path.startsWith("/api/intake/")) return intake(req, res, path, url);
@@ -682,10 +723,143 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       return send(res, 200, HUB_HTML, "text/html", { "content-security-policy": PAGE_CSP });
     }
     // `/new` is a screen of the app, not a file.
-    if ((req.method === "GET" || req.method === "HEAD") && serveApp(res, !scope && (rest === "/new" || rest === "/chat") ? "/" : rest)) return;
+    if ((req.method === "GET" || req.method === "HEAD") && serveApp(res, !scope && (rest === "/new" || rest === "/chat" || rest === "/settings") ? "/" : rest)) return;
     if (!mig) return sendJson(res, 404, { error: "not found" });
     return mig.route(req, res, rest, url, scope, isAdmin(req));
   };
+
+  const accounts = createAccounts({ dir: opts.accountsDir, localCredentialFile: opts.localCredentialFile });
+  const logins = opts.logins ?? createLogins();
+  /** The account fields a sign-in carries from its start to its end (the token comes from the CLI). */
+  const pendingLogin = new Map<string, unknown>();
+  const accountsMachineCredential = (req: IncomingMessage) => {
+    const m = /^Bearer (.+)$/i.exec(req.headers.authorization ?? "");
+    return m?.[1]?.trim();
+  };
+
+  /** `lease` and `report`: the only door a token leaves through, and only for a live machine credential. */
+  async function machineRoute(req: IncomingMessage, res: ServerResponse, action: "lease" | "report") {
+    if (req.method !== "POST") return sendJson(res, 405, { error: "POST only" }, { allow: "POST" });
+    const machine = accounts.authenticate(accountsMachineCredential(req));
+    if (!machine) return sendJson(res, 401, { error: "unauthorized: a valid machine credential is required" });
+    let body: unknown;
+    try {
+      body = JSON.parse((await readBody(req)) || "{}");
+    } catch {
+      return sendJson(res, 400, { error: "invalid JSON" });
+    }
+    const r = action === "lease" ? accounts.lease(machine, body) : accounts.report(machine, body);
+    return sendJson(res, r.status, r.body);
+  }
+
+  /** The accounts screen. Reading is for anyone the hub lets in and never carries a token; every write is the admin's. */
+  async function accountsRoute(req: IncomingMessage, res: ServerResponse, kind: string | undefined, id: string | undefined) {
+    const view = () => ({ ...accounts.view().body, canWrite: Boolean(adminToken && accounts.dir) });
+    if (req.method === "GET" && !kind) return sendJson(res, 200, view());
+    const allowed =
+      kind === "machines" ? (id === "local" ? ["POST"] : id ? ["DELETE", "PUT"] : ["POST"])
+      : kind === "accounts" ? (id ? ["PUT", "DELETE"] : [])
+      : kind === "login" ? (id ? ["POST", "DELETE"] : ["POST"])
+      : kind === "probe" ? (id ? ["POST"] : [])
+      : kind === "import" ? (id ? [] : ["POST"])
+      : ["POST", "PUT"];
+    if (!allowed.includes(req.method ?? "")) return sendJson(res, 405, { error: "method not allowed" });
+    if (!adminToken) return sendJson(res, 403, { error: "changing the accounts is off: give the hub an admin token (--admin-token, PARITY_HUB_ADMIN_TOKEN or adminToken in hub-settings.json)" });
+    if (!isAdmin(req)) return sendJson(res, 403, { error: "the admin token is required to change the accounts (x-parity-admin)" });
+    let body: unknown = {};
+    if (req.method !== "DELETE") {
+      try {
+        body = JSON.parse((await readBody(req)) || "{}");
+      } catch {
+        return sendJson(res, 400, { error: "the body must be JSON" });
+      }
+    }
+    if (kind === "probe") {
+      const r = await accounts.probe(id as string);
+      return sendJson(res, r.status, r.status === 200 ? { ...view(), ...r.body } : r.body);
+    }
+    if (kind === "login") {
+      // Start: check the name first, so nobody signs in to Anthropic only to be told it is taken.
+      if (!id) {
+        const why = accounts.precheck((body as { label?: unknown } | null)?.label);
+        if (why) return sendJson(res, 400, { error: why });
+        const s = await logins.start();
+        if ("error" in s) return sendJson(res, 502, { error: s.error });
+        pendingLogin.clear();
+        pendingLogin.set(s.id, body);
+        return sendJson(res, 200, { login: s });
+      }
+      if (req.method === "DELETE") {
+        logins.cancel(id);
+        pendingLogin.delete(id);
+        return sendJson(res, 200, { ok: true });
+      }
+      const code = (body as { code?: unknown } | null)?.code;
+      if (typeof code !== "string") return sendJson(res, 400, { error: "code: o código que a página da Anthropic mostrou" });
+      const got = await logins.finish(id, code);
+      const fields = pendingLogin.get(id);
+      pendingLogin.delete(id);
+      if ("error" in got) return sendJson(res, 400, { error: got.error });
+      const r = accounts.addLoggedIn(fields, got.token);
+      return sendJson(res, r.status, r.status === 200 ? { ...view(), ...r.body } : r.body);
+    }
+    const r =
+      kind === "import"
+        ? accounts.importLocal(body)
+        : kind === "machines"
+        ? id === "local" ? accounts.useLocal() : id ? (req.method === "PUT" ? accounts.patchMachine(id, body) : accounts.revokeMachine(id)) : accounts.createMachine(body)
+        : kind === "accounts"
+          ? req.method === "DELETE" ? accounts.removeAccount(id as string) : accounts.patchAccount(id as string, body)
+          : req.method === "POST" ? accounts.addAccount(body) : accounts.patchPool(body);
+    // The new machine's credential rides in this one answer and is never in `view()`.
+    return sendJson(res, r.status, r.status === 200 ? { ...view(), ...r.body } : r.body);
+  }
+
+  /** What the settings page may see: where each key stands, never a secret's value. */
+  const settingsView = () => ({
+    persisted: Boolean(settings.file),
+    adminConfigured: Boolean(adminToken),
+    canWrite: Boolean(adminToken && settings.file),
+    keys: settings.view(),
+  });
+
+  /**
+   * `GET /api/hub-settings` is for anyone the hub already lets in (token or Access). Every write, and the
+   * test message, takes the admin token (`x-parity-admin`) like launching does: it can open the hub
+   * to the world, or point its alerts somewhere else. Cf-Access alone never carries it.
+   */
+  async function settingsRoute(req: IncomingMessage, res: ServerResponse, testNotify: boolean) {
+    // `admin` answers only when the header was sent: it is how the unlock dialog tells a wrong token from a right one.
+    if (!testNotify && req.method === "GET") return sendJson(res, 200, req.headers["x-parity-admin"] === undefined ? settingsView() : { ...settingsView(), admin: isAdmin(req) });
+    if (req.method !== (testNotify ? "POST" : "PUT")) return sendJson(res, 405, { error: "method not allowed" });
+    if (!adminToken) {
+      return sendJson(res, 403, { error: "changing settings is off: give the hub an admin token (--admin-token, PARITY_HUB_ADMIN_TOKEN or adminToken in hub-settings.json)" });
+    }
+    if (!isAdmin(req)) return sendJson(res, 403, { error: "the admin token is required to change settings (x-parity-admin)" });
+    if (testNotify) {
+      const url = settings.get("notifyUrl");
+      if (!url) return sendJson(res, 409, { error: "nenhum webhook definido" });
+      // The same post the notifier uses. Whatever fails, the answer never carries the URL (it is a credential).
+      const ok = await (opts.notifyPost ?? postWebhook)(url, webhookBody("parity · mensagem de teste: o alerta chegou até aqui.")).catch(() => false);
+      return ok ? sendJson(res, 200, { ok: true }) : sendJson(res, 502, { error: "o webhook não aceitou a mensagem de teste" });
+    }
+    let body: { set?: Partial<Record<SettingKey, unknown>>; clear?: unknown };
+    try {
+      body = JSON.parse(await readBody(req));
+    } catch {
+      return sendJson(res, 400, { error: "the body must be JSON: {set: {key: value}, clear: [key]}" });
+    }
+    // Same invariant as startup: a hub off loopback, or one trusting Access, never runs without a token
+    // (Access alone would leave authed() open to everyone and /mcp without its bearer).
+    const r = settings.apply(body ?? {}, { tokenRequired: !isLoopback(host) || Boolean(opts.access), tokenRequiredBy: opts.access ? "access" : "network" });
+    if (!r.ok) return sendJson(res, r.status, { error: r.error });
+    // Live: the checks above and below read these, so the change holds from the next request on.
+    token = settings.get("token");
+    adminToken = settings.get("adminToken");
+    // The browser that rotated the token keeps its session; every other one needs the new token.
+    const cookie = r.changed.includes("token") && token ? { "set-cookie": `${COOKIE}=${sha(token).toString("hex")}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000` } : undefined;
+    return sendJson(res, 200, { ...settingsView(), changed: r.changed }, cookie);
+  }
 
   /** The general chat (src/hub/general-chat.ts). Reading is the hub token's; sending runs an agent
    *  with bypassed permissions on this machine, so it is the admin token's, like launching. */
@@ -742,31 +916,33 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   });
   const addr = server.address() as AddressInfo;
   // ponytail: polls the migrations the hub started with; a launched one is watched after a restart.
-  const stopNotify = opts.notifyUrl
-    ? startNotifier({
-        url: opts.notifyUrl,
-        file: opts.notifyFile ?? join(homedir(), ".config", "parity", "notified.json"),
-        link: (id) =>
-          opts.publicUrl ? `${opts.publicUrl.replace(/\/$/, "")}${list.length === 1 ? "/" : `/m/${id}/`}` : null,
-        poll: async () =>
-          Promise.all(
-            sources
-              .filter((s): s is LocalSource => !isRemote(s))
-              .map(async (s) => {
-                const m = byId.get(s.id);
-                const sum = m ? await m.summary().catch(() => null) : null;
-                return {
-                  id: s.id,
-                  name: m?.name ?? s.id,
-                  questions: readQuestions(s.dir)
-                    .filter((q) => q.status === "open")
-                    .map((q) => ({ id: q.id, question: q.question, kind: q.kind, blocks: q.blocks })),
-                  runState: (sum?.runState ?? null) as { status?: string; reason?: string } | null,
-                };
-              }),
-          ),
-      })
-    : () => {};
+  // Always running, idle until a webhook is set: the settings page sets (or removes) it while the hub runs.
+  const stopNotify = startNotifier({
+    url: () => settings.get("notifyUrl"),
+    post: opts.notifyPost,
+    file: opts.notifyFile ?? join(homedir(), ".config", "parity", "notified.json"),
+    link: (id) => {
+      const pub = settings.get("publicUrl");
+      return pub ? `${pub.replace(/\/$/, "")}${list.length === 1 ? "/" : `/m/${id}/`}` : null;
+    },
+    poll: async () =>
+      Promise.all(
+        sources
+          .filter((s): s is LocalSource => !isRemote(s))
+          .map(async (s) => {
+            const m = byId.get(s.id);
+            const sum = m ? await m.summary().catch(() => null) : null;
+            return {
+              id: s.id,
+              name: m?.name ?? s.id,
+              questions: readQuestions(s.dir)
+                .filter((q) => q.status === "open")
+                .map((q) => ({ id: q.id, question: q.question, kind: q.kind, blocks: q.blocks })),
+              runState: (sum?.runState ?? null) as { status?: string; reason?: string } | null,
+            };
+          }),
+      ),
+  });
   return {
     port: addr.port,
     url: `http://${host.includes(":") ? `[${host}]` : host}:${addr.port}`,

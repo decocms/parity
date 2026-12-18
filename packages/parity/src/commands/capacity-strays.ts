@@ -32,7 +32,7 @@ export interface StrayReport {
 const LIVE_AGENT_MS = 2 * 3_600_000;
 
 /** `lsof -F` output: `p<pid>` opens a record, `c<command>`, `n<name>` (`*:3000`, `[::1]:5173`, or a path for cwd). */
-function parseLsof(text: string): Array<{ pid: number; command?: string; names: string[] }> {
+export function parseLsof(text: string): Array<{ pid: number; command?: string; names: string[] }> {
   const out: Array<{ pid: number; command?: string; names: string[] }> = [];
   for (const line of text.split("\n")) {
     const v = line.slice(1);
@@ -60,7 +60,7 @@ export function parseListeners(listenOut: string, cwdOut: string): Listener[] {
   });
 }
 
-const inside = (cwd: string, root: string) => cwd === root || cwd.startsWith(`${root}/`);
+export const inside = (cwd: string, root: string) => cwd === root || cwd.startsWith(`${root}/`);
 
 /** Pure. `roots` are the worktrees to look under; `liveAgents` null = unknown. */
 export function findStrays(
@@ -147,6 +147,10 @@ function worktreeOf(cwd: string | null, root: string): string | null {
 export interface PrHead {
   headRefName: string;
   state: string;
+  /** The PR's last commit: published work even after the remote branch was deleted by the merge. */
+  headRefOid?: string;
+  /** A fork's PR can reuse a branch name of ours; it says nothing about our worktree. */
+  isCrossRepository?: boolean;
 }
 
 /**
@@ -205,17 +209,52 @@ export function staleRoundPreviews(
   return rounds.filter((r) => r.n !== null && r.n < newest).map((r) => r.l);
 }
 
+/**
+ * Every PR of the target by head branch and state, or why it could not be read. The reason is
+ * returned (and logged by the caller) because "gh failed" used to look exactly like "nothing is
+ * merged": the reaper silently did nothing and a run could not tell it had never worked.
+ */
+export function fetchPrs(
+  run: (cmd: string, args: string[], cwd?: string) => string | null,
+  dir: string,
+): { prs: PrHead[] | null; reason?: string } {
+  const raw = run(
+    "gh",
+    ["pr", "list", "--state", "all", "--limit", "500", "--json", "headRefName,state,headRefOid,isCrossRepository"],
+    dir,
+  );
+  if (raw === null)
+    return {
+      prs: null,
+      reason: "gh failed (missing, not authenticated, offline, or no default repo)",
+    };
+  try {
+    const j = JSON.parse(raw);
+    if (Array.isArray(j)) return { prs: (j as PrHead[]).filter((p) => !p.isCrossRepository) };
+  } catch {
+    /* fall through */
+  }
+  return { prs: null, reason: "gh output unreadable" };
+}
+
 /** `parity capacity --reap`: SIGTERM every orphan listener of `<dir>/.parity/worktrees`. */
 export function reapOrphans(
   run: (cmd: string, args: string[], cwd?: string) => string | null,
-  o: { dir: string; kill?: (pid: number) => void; exists?: (p: string) => boolean },
+  o: {
+    dir: string;
+    dryRun?: boolean;
+    /** Already fetched by the caller (`fetchPrs`): one `gh` call per reap. */
+    prs?: { prs: PrHead[] | null; reason?: string };
+    kill?: (pid: number) => void;
+    exists?: (p: string) => boolean;
+  },
 ): { status: "ok" | "unknown"; reason?: string; reaped: Listener[] } {
   const listen = run("lsof", ["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn"]);
   if (listen === null) return { status: "unknown", reason: "lsof not available", reaped: [] };
   const pids = [...new Set(parseLsof(listen).map((r) => r.pid))];
   const cwdOut = pids.length ? run("lsof", ["-a", "-d", "cwd", "-p", pids.join(","), "-Fpn"]) : "";
   if (cwdOut === null) return { status: "unknown", reason: "lsof could not read cwds", reaped: [] };
-  const kill = o.kill ?? ((pid: number) => process.kill(pid, "SIGTERM"));
+  const kill = o.dryRun ? () => {} : (o.kill ?? ((pid: number) => process.kill(pid, "SIGTERM")));
   const orphans = orphanListeners(
     parseListeners(listen, cwdOut),
     join(o.dir, ".parity", "worktrees"),
@@ -237,18 +276,7 @@ export function reapOrphans(
   };
   let merged: Listener[] = [];
   if (live.length) {
-    const raw = run(
-      "gh",
-      ["pr", "list", "--state", "all", "--limit", "200", "--json", "headRefName,state"],
-      o.dir,
-    );
-    let prs: PrHead[] | null = null;
-    try {
-      const j = raw ? JSON.parse(raw) : null;
-      if (Array.isArray(j)) prs = j;
-    } catch {
-      /* unreadable: no merged reaping */
-    }
+    const { prs } = o.prs ?? fetchPrs(run, o.dir);
     if (prs?.length) {
       merged = mergedListeners(live, root, branchOf, prs);
     }

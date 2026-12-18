@@ -9,6 +9,7 @@ import { componentCard } from "./card.ts";
 import { capacityView, milestonesReport } from "./milestones.ts";
 import { readiness } from "./readiness.ts";
 import { sessionsView } from "./sessions.ts";
+import { unpublishedRead } from "./unpublished.ts";
 import { summarizeUsage } from "../llm/usage.ts";
 import {
   addTask,
@@ -95,7 +96,7 @@ export function hubTools(ctx: ToolContext, via: "web" | "mcp"): ToolDef[] {
     {
       name: "MILESTONES",
       description:
-        "Each milestone resolved to plan pages (what could not be found is `missing`), its progress on the component ruler, readiness scoped to its pages and flows, and an ESTIMATE range from this migration's own measured agent times over this machine's slots. `estimate.status` is `none` (with a reason) when too few agent runs were timed: never a made-up number.",
+        "Each milestone resolved to plan pages (what could not be found is `missing`), its progress on the component ruler, readiness scoped to its pages and flows, and an ESTIMATE range from this migration's own measured agent times over this machine's slots. `estimate.status` is `none` (with a reason) when too few agent runs were timed: never a made-up number. A milestone with a `target` also has `attainment` (`pages[{path, score, runId, atTarget}]`, `complete`, `done`): a page not measured is `score: null` and never at target; `done` is the only verdict on the target.",
       inputSchema: NONE,
       handler: () => json(milestonesReport(dir, { output: ctx.output })),
     },
@@ -121,9 +122,9 @@ export function hubTools(ctx: ToolContext, via: "web" | "mcp"): ToolDef[] {
     {
       name: "SESSIONS",
       description:
-        "Every agent the log knows, grouped by role (orchestrator, porter, fixer, triager, runner, other, system for halts/pauses/resumes): running | finished | lost | halted, task, age, transcript path, and its own events. `running: 0` = no subagent in flight.",
+        "Every agent the log knows, grouped by role (orchestrator, porter, fixer, triager, runner, other, system for halts/pauses/resumes): running | finished | lost | halted, task, age, transcript path, and its own events. `running: 0` = no subagent in flight. A lost agent has `halt` (the recorded reason: usage-limit, waiting-owner...; absent = nothing recorded). A stopped agent has `unpublished` (its worktree's commits no remote has, uncommitted files). `unpublishedReadAt: null` means the worktrees have NOT been read yet (the first call after a hub restart starts the read): then an absent or empty `unpublished` means unknown, NOT `nothing unpublished`; ask again in a few seconds.",
       inputSchema: NONE,
-      handler: () => json(sessionsView(readEvents(dir))),
+      handler: () => json(sessionsView(readEvents(dir), Date.now(), unpublishedRead(dir))),
     },
     {
       name: "LLM_USAGE",

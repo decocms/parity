@@ -5,7 +5,8 @@ import { loadSiteIndex } from "../migrate/site-index.ts";
 import { standaloneContext } from "../qa/mode.ts";
 import { standaloneReadiness } from "../qa/readiness.ts";
 import { scoreOfRecord } from "../migrate/score.ts";
-import { defaultOutput, readEvents, readJson, readQuestions } from "./data.ts";
+import { llmFeatureHealth } from "../llm/usage.ts";
+import { defaultOutput, readEvents, readJson, readJsonl, readQuestions } from "./data.ts";
 import { parseQueue } from "./queue.ts";
 import { queueOf } from "./queue-overlay.ts";
 import {
@@ -141,6 +142,21 @@ export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {
   // 9. parked questions
   const open = readQuestions(dir).filter((q) => q.status === "open");
   add({ id: "questions", label: siteWide("Nenhuma pergunta parada"), status: open.length ? "fail" : "pass", detail: open.length ? `${open.length} pergunta(s) esperando você` : "0 perguntas abertas", link: "questions" });
+  // Features do LLM que ficaram mudas: sem o ledger (nunca houve chamada) não há o que julgar, e o
+  // item não aparece; com ele, uma sequência de `empty`/erro é falha, não "sem achado".
+  const llmFile = join(dir, "llm-usage.jsonl");
+  if (existsSync(llmFile)) {
+    const quiet = llmFeatureHealth(readJsonl(llmFile));
+    add({
+      id: "llm-features",
+      label: siteWide("Features do LLM respondem"),
+      status: quiet.length ? "fail" : "pass",
+      detail: quiet.length
+        ? `sem resposta nas últimas chamadas: ${quiet.map((q) => `${q.feature} (${q.run} seguidas: ${q.empty} vazias, ${q.errors} erros${q.lastError ? `; ${q.lastError.slice(0, 70)}` : ""})`).join("; ")} — um plano sem essas respostas fica mais pobre sem aviso (parity usage)`
+        : "nenhuma feature com sequência de chamadas vazias ou com erro",
+      evidence: llmFile,
+    });
+  }
 
   // 9b. merges the route policy never judged: the merge guard could not read a verdict. Only a MERGED PR
   // counts (`pr-merged`, written by queue sync), and a later ok route-check for it clears the item.

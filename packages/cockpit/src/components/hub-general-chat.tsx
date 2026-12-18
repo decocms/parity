@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { MachineChips } from "./hub-machine.tsx";
 import { Button } from "@ui/components/button.tsx";
 import type { ChatItem } from "../lib/hub.ts";
 import { S } from "../lib/strings.ts";
@@ -46,6 +47,7 @@ export function GeneralChat() {
         <a href="/?todas" className="text-muted-foreground hover:text-foreground">← {S.header.all}</a>
         <span className="font-semibold">{S.chat.title}</span>
         <span className="text-xs text-muted-foreground">{S.chat.subtitle}</span>
+        <div className="ml-auto"><MachineChips /></div>
       </header>
       <GeneralChatPane />
     </div>

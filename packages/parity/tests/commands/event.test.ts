@@ -40,7 +40,7 @@ describe("parity event round-summary", () => {
     expect(eventCommand("round-summary", { dir, data: JSON.stringify({ round: 7, score: 89 }) })).toBe(0);
     const [e, ...more] = written();
     expect(more).toHaveLength(0);
-    expect(e).toMatchObject({ round: 7, score: 89, runId: "2026-11-01T00-00-00-000Z" });
+    expect(e).toMatchObject({ round: 7, score: 89, runId: "2026-11-01T00-00-00-000Z", runIdInferred: true });
   });
 
   it("keeps a runId the caller named, and writes the summary unstamped when no run exists (never invents one)", () => {
@@ -52,5 +52,6 @@ describe("parity event round-summary", () => {
     const [a, b] = written();
     expect(a.runId).toBeUndefined();
     expect(b.runId).toBe("named");
+    expect(b.runIdInferred).toBeUndefined(); // a named id is the caller's declaration
   });
 });

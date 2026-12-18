@@ -6,12 +6,17 @@ import { NODE_ID, clampScale, designOf, renderCached } from "../design/open.ts";
 import { componentCard, warmCardPr, warmQueuePrs } from "../hub/card.ts";
 import { defaultOutput, eventsBackfill, hubOverview, readEvents, readJsonl, requestBudget, roundText } from "../hub/data.ts";
 import { sessionsView } from "../hub/sessions.ts";
+import { unpublishedRead } from "../hub/unpublished.ts";
 import { sessionChat } from "../hub/chat.ts";
-import { summarizeUsage } from "../llm/usage.ts";
+import { collectAgentUsage } from "../llm/agent-usage.ts";
+import { readPrices, summarizeUsage } from "../llm/usage.ts";
+import { agentsReport } from "../timeline/agents.ts";
 import { timeReport } from "../commands/time.ts";
 import { capacityView, milestonesReport } from "../hub/milestones.ts";
 import { readiness } from "../hub/readiness.ts";
+import { routesPreviewFor } from "../commands/routes.ts";
 import { loadCoverage } from "../migrate/coverage.ts";
+import { resolveRoutesScope, writeRoutesScope } from "../scope/routes.ts";
 import { readTasks } from "../task/inbox.ts";
 import { wakeSession } from "../task/wake.ts";
 import { SHOT_VIEWPORTS, type ShotViewport, shootPair } from "../hub/shot.ts";
@@ -35,6 +40,27 @@ import { streamEvents } from "./event-stream.ts";
  * Both answer the same scoped routes (`/api/*`, `/events`, `/proxy`, `/hub-shots/*`), so the app
  * cannot tell which it is looking at, and every write is the remote hub's own decision.
  */
+/**
+ * Agent dispatches are written to the ledger by a collector the hook starts at each stop, which
+ * skips a transcript still being written. The hub runs it too (throttled: it re-reads the logs) and
+ * says how many dispatches are still outside the totals, so "latest dispatches" is never silently stale.
+ */
+// Keyed by directory: one process can serve several migrations, and one's throttle must not hide another's.
+const lastCollect = new Map<string, { at: number; uncollected: number }>();
+export function collectForHub(dir: string): number {
+  const last = lastCollect.get(dir);
+  if ((last && Date.now() - last.at < 15_000) || !existsSync(join(dir, "events.jsonl"))) return last?.uncollected ?? 0;
+  let uncollected = last?.uncollected ?? 0;
+  try {
+    const c = collectAgentUsage(dir);
+    uncollected = c.unreadable + c.unsettled;
+  } catch {
+    /* unreadable transcripts: the numbers stay as recorded */
+  }
+  lastCollect.set(dir, { at: Date.now(), uncollected });
+  return uncollected;
+}
+
 export interface LocalSource {
   id: string;
   name?: string;
@@ -170,6 +196,45 @@ export function localMigration(opts: LocalSource, version: string): Migration {
       const r = requestBudget(opts.dir, body.fixRounds, body.reason, "hub");
       if (!r.ok) return sendJson(res, 400, { error: r.error });
       return sendJson(res, 200, { ok: true, id: r.id, fixRounds: r.fixRounds, wake: wakeSession(opts.dir) });
+    }
+    // The route allow-list (`.parity/routes.json`). Reading it, and previewing a DRAFT of it, take the
+    // hub token like every read; saving it moves what every agent may visit, so it takes the admin
+    // token (the one that launches), same as the budget. One writer (`writeRoutesScope`) logs
+    // `routes-changed {by: "hub", from, to}`.
+    if (path === "/api/routes" && req.method === "GET") {
+      const r = resolveRoutesScope(opts.dir);
+      return sendJson(res, 200, {
+        state: r.state,
+        ...(r.state === "valid" ? { scope: r.scope, preview: routesPreviewFor(opts.dir, r.scope) } : {}),
+        ...(r.state === "invalid" ? { reason: r.reason } : {}),
+        canEdit: Boolean(admin),
+      });
+    }
+    if ((path === "/api/routes" && (req.method === "PUT" || req.method === "POST")) || (path === "/api/routes/preview" && req.method === "POST")) {
+      const preview = path === "/api/routes/preview";
+      if (!preview && !admin) return sendJson(res, 403, { error: "the admin token is required to edit the route list (x-parity-admin)" });
+      if (!/^application\/json/i.test(req.headers["content-type"] ?? "")) {
+        return sendJson(res, 415, { error: "content-type must be application/json" });
+      }
+      let body: { allow?: unknown; deny?: unknown };
+      try {
+        body = JSON.parse((await readBody(req)) || "{}");
+      } catch {
+        return sendJson(res, 400, { error: "invalid JSON" });
+      }
+      const strs = (v: unknown) => (Array.isArray(v) && v.every((x) => typeof x === "string") ? (v as string[]) : null);
+      const allow = strs(body.allow);
+      const deny = body.deny === undefined ? [] : strs(body.deny);
+      if (!allow || !deny || allow.length === 0) return sendJson(res, 400, { error: "allow must be a non-empty list of patterns" });
+      const bad = [...allow, ...deny].filter((x) => !/^\/[^\s?#]*$/.test(x));
+      if (bad.length) return sendJson(res, 400, { error: `patterns must start with "/" and carry no query: ${bad.join(", ")}` });
+      if (preview) return sendJson(res, 200, { preview: routesPreviewFor(opts.dir, { allow, deny }) });
+      try {
+        const scope = writeRoutesScope(opts.dir, { allow, deny }, "hub");
+        return sendJson(res, 200, { ok: true, scope, preview: routesPreviewFor(opts.dir, scope) });
+      } catch (e) {
+        return sendJson(res, 400, { error: (e as Error).message });
+      }
     }
     if (req.method === "GET" && path.startsWith("/api/design/")) return design(res, path, url.searchParams);
     if (req.method === "GET" || req.method === "HEAD") {
@@ -341,14 +406,22 @@ export function localMigration(opts: LocalSource, version: string): Migration {
       case "/api/events":
         return { status: 200, body: eventsBackfill(opts.dir) };
       case "/api/sessions":
-        return { status: 200, body: sessionsView(readEvents(opts.dir)) };
+        return { status: 200, body: sessionsView(readEvents(opts.dir), Date.now(), unpublishedRead(opts.dir)) };
       case "/api/sessions/chat":
         return { status: 200, body: sessionChat(readEvents(opts.dir), params.get("key") ?? "", readTasks(opts.dir).tasks) };
       // The rows the overview leaves out (it is polled): the coverage list asks for them on its own.
       case "/api/coverage":
         return { status: 200, body: loadCoverage(opts.dir, output) };
       case "/api/usage":
-        return { status: 200, body: summarizeUsage(readJsonl(join(opts.dir, "llm-usage.jsonl"))) };
+        return {
+          status: 200,
+          body: {
+            ...summarizeUsage(readJsonl(join(opts.dir, "llm-usage.jsonl")), readPrices() ?? undefined),
+            uncollected: collectForHub(opts.dir),
+          },
+        };
+      case "/api/agents":
+        return { status: 200, body: agentsOnce() };
       case "/api/embeddable":
         // Always the proxy: the panes must come through the allow-listed route.
         return { status: 200, body: { embed: false } };
@@ -414,6 +487,14 @@ export function localMigration(opts: LocalSource, version: string): Migration {
   const overviewOnce = memoizeBySignature(
     () => fileSignature(opts.dir, ["events.jsonl", "migration.json", "queue-sync.json", "inbox.jsonl", "migration-plan.json", "site-index.json"]),
     () => hubOverview(opts.dir, output),
+    SUMMARY_TTL_MS,
+  );
+
+  // The Agentes table reads events.jsonl and the ledger whole: keyed by their mtime/size, it is
+  // recomputed when either changes (at most every few seconds), not on every poll of the screen.
+  const agentsOnce = memoizeBySignature(
+    () => fileSignature(opts.dir, ["events.jsonl", "llm-usage.jsonl"]),
+    () => agentsReport(opts.dir, { prices: readPrices() ?? undefined }),
     SUMMARY_TTL_MS,
   );
 

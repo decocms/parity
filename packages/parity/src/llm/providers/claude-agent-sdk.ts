@@ -20,6 +20,9 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { credentialEnv } from "../../../../../hooks/lib/accounts.mjs";
+import { hubConfig, lease, report } from "../../../../../hooks/lib/hub-lease.mjs";
+import { parseResetMs } from "../../../../../hooks/lib/token-pool.mjs";
 import { tryRepairJson } from "../client.ts";
 import type { ImageInput, MessageCallParams, ToolCallParams } from "../types.ts";
 import { noteFailure, noteModel, noteUsage } from "../usage.ts";
@@ -30,6 +33,8 @@ import { noteFailure, noteModel, noteUsage } from "../usage.ts";
  * Actual auth validity is checked on the first real call.
  */
 export function isClaudeAgentSdkAvailable(): boolean {
+  // A sandbox that leases its account from the hub has no login of its own.
+  if (hubConfig()) return true;
   const dir = join(homedir(), ".claude");
   return existsSync(dir);
 }
@@ -52,6 +57,8 @@ async function loadSdk(): Promise<SdkModule | null> {
     console.error(
       `[llm-claude-sdk] failed to load @anthropic-ai/claude-agent-sdk: ${(err as Error).message}`,
     );
+    // A call that never reached a model is an error with a reason, not "the model had nothing to say".
+    noteFailure("the Claude Agent SDK could not be loaded");
     return null;
   }
 }
@@ -124,6 +131,69 @@ function baseSdkOptions(model: string, controller: AbortController): Record<stri
 }
 
 /**
+ * The hub's account pool (PARITY_HUB_URL + PARITY_MACHINE_TOKEN): each call leases an account for
+ * its own process and reports back, so a limit hit here takes the account out of rotation on every
+ * machine. Unset, nothing here runs and the call uses whatever login the process has.
+ *
+ * `undefined` = no hub configured, `false` = the hub refused or is unreachable (fail closed: the call
+ * is skipped with the reason in the ledger, never a silent fall back to some other credential).
+ * The leased token goes into the child's `env` only, and nothing here logs it. The role of every
+ * call parity makes itself is `other`: only a process parity starts can be routed, never a
+ * subagent inside a Claude Code session.
+ */
+interface Leased {
+  label: string;
+}
+let warnedHub = false;
+async function leaseAccount(model: string, opts: Record<string, unknown>): Promise<Leased | false | undefined> {
+  const cfg = hubConfig();
+  if (!cfg) return undefined;
+  let got: Awaited<ReturnType<typeof lease>>;
+  try {
+    got = await lease(cfg, { role: "other", model });
+  } catch (e) {
+    const msg = (e as Error).message;
+    if (!warnedHub) console.error(`[llm-claude-sdk] ${msg}: LLM features are skipped until the hub answers`);
+    warnedHub = true;
+    noteFailure(msg);
+    return false;
+  }
+  if ("none" in got) {
+    noteFailure(`no Claude account available from the hub: ${got.error}${got.earliestAt ? ` (earliest ${got.earliestAt})` : ""}`);
+    return false;
+  }
+  opts.env = { ...process.env, ...credentialEnv(got.token) };
+  return { label: got.label };
+}
+
+const LIMIT_TEXT = /usage limit|rate limit|limit reached|limit will reset|hit your limit/i;
+const DEAD_TEXT = /authentication|invalid (?:api key|token)|credit balance|not logged in|\/login/i;
+
+/** Tell the hub how the leased call went. Never throws and never carries a token. */
+async function settle(
+  acct: Leased | false | undefined,
+  result: SdkResultSuccess | SdkResultError | null,
+  model: string,
+): Promise<void> {
+  const cfg = hubConfig();
+  if (!acct || !cfg || !result) return;
+  const text = typeof (result as SdkResultSuccess).result === "string" ? (result as SdkResultSuccess).result : "";
+  const u = (result as SdkResultSuccess).usage;
+  try {
+    if (result.is_error && LIMIT_TEXT.test(text)) {
+      const reset = parseResetMs(text, Date.now());
+      await report(cfg, { label: acct.label, event: "limited", ...(reset ? { resetAt: new Date(reset).toISOString() } : {}) });
+    } else if (result.is_error && DEAD_TEXT.test(text)) {
+      await report(cfg, { label: acct.label, event: "failed" });
+    } else {
+      await report(cfg, { label: acct.label, event: "ok", model, usage: { input: u?.input_tokens, output: u?.output_tokens, cacheWrite: u?.cache_creation_input_tokens } });
+    }
+  } catch {
+    /* the call already happened; the hub missing one report is not a reason to fail it */
+  }
+}
+
+/**
  * Build a text-only prompt string (when no images are present).
  */
 function buildTextPrompt(systemPrompt: string, userText: string): string {
@@ -189,6 +259,7 @@ async function awaitResult(
       return msg;
     }
   }
+  noteFailure("the SDK stream ended without a result message");
   return null;
 }
 
@@ -221,6 +292,8 @@ export async function callToolSdk<T>(
   const { controller, clear } = makeAbortHandle(params.timeoutMs);
   try {
     const opts = baseSdkOptions(params.model, controller);
+    const acct = await leaseAccount(params.model, opts);
+    if (acct === false) return null;
     // Ask for structured output matching the tool's input schema. The SDK
     // surfaces the parsed object on the success message as `structured_output`.
     opts.outputFormat = { type: "json_schema", schema: params.tool.inputSchema };
@@ -231,6 +304,7 @@ export async function callToolSdk<T>(
         }
       : { prompt: buildTextPrompt(params.systemPrompt, params.userText), options: opts };
     const result = await awaitResult(sdk.query(queryParams));
+    await settle(acct, result, params.model);
     if (!result) return null;
     if (result.subtype !== "success" || result.is_error) return failed(result);
     const success = result as SdkResultSuccess;
@@ -241,24 +315,32 @@ export async function callToolSdk<T>(
     // attempt a parse, with the same fence/brace repair the OpenRouter
     // provider uses.
     const text = success.result;
+    // `"null"` / `"[]"` / `"3"` parse fine and are not an answer to an object-root schema: a
+    // parsed non-object used to flow out as the call's result with no failure noted.
+    const asObject = (raw: string): T | null => {
+      const v = JSON.parse(raw) as unknown;
+      return v && typeof v === "object" && !Array.isArray(v) ? (v as T) : null;
+    };
     if (typeof text === "string") {
       try {
-        return JSON.parse(text) as T;
+        const v = asObject(text);
+        if (v) return v;
       } catch {
         const repaired = tryRepairJson(text);
         if (repaired) {
           try {
-            return JSON.parse(repaired) as T;
+            const v = asObject(repaired);
+            if (v) return v;
           } catch {
             /* fall through */
           }
         }
-        console.error(
-          `[llm-claude-sdk] no structured_output and result is not parseable JSON (head=${text.slice(0, 80)})`,
-        );
-        noteFailure("no structured output and the reply is not JSON");
       }
-    }
+      console.error(
+        `[llm-claude-sdk] no structured_output and result is not a JSON object (head=${text.slice(0, 80)})`,
+      );
+      noteFailure("no structured output and the reply is not a JSON object");
+    } else noteFailure("the call succeeded without a structured output or a text reply");
     return null;
   } catch (err) {
     console.error(`[llm-claude-sdk] failed: ${(err as Error).message}`);
@@ -277,12 +359,17 @@ export async function callMessageSdk(
   const { controller, clear } = makeAbortHandle(params.timeoutMs);
   try {
     const opts = baseSdkOptions(params.model, controller);
+    const acct = await leaseAccount(params.model, opts);
+    if (acct === false) return null;
     const result = await awaitResult(
       sdk.query({ prompt: buildTextPrompt(params.systemPrompt, params.userText), options: opts }),
     );
+    await settle(acct, result, params.model);
     if (!result) return null;
     if (result.subtype !== "success" || result.is_error) return failed(result);
-    return (result as SdkResultSuccess).result ?? null;
+    const reply = (result as SdkResultSuccess).result;
+    if (typeof reply !== "string") noteFailure("the call succeeded without a text reply");
+    return typeof reply === "string" ? reply : null;
   } catch (err) {
     console.error(`[llm-claude-sdk] failed: ${(err as Error).message}`);
     noteFailure((err as Error).message);

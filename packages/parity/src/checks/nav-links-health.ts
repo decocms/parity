@@ -1,3 +1,4 @@
+import { allLinksOutOfScope, scopeHrefs } from "./lib/route-scope.ts";
 import * as cheerio from "cheerio";
 import { politeFetch } from "../engine/noise.ts";
 import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
@@ -51,9 +52,17 @@ export async function navLinksHealth(ctx: CheckContext): Promise<CheckResult> {
   }
 
   // Broken internal nav routes (compare prod vs cand).
+  let allOut = 0;
   if (prodHome && candHome) {
-    const prodResults = await probeRoutes(navLinks(prodHome), prodHome.finalUrl);
-    const candResults = await probeRoutes(navLinks(candHome), candHome.finalUrl);
+    // The nav lists the whole site; only links inside routes.json are probed (a blog's header
+    // links the storefront, which is not this migration's to judge).
+    const prodNav = scopeHrefs(routable(navLinks(prodHome)), ctx, (l) => l.href, prodHome.finalUrl);
+    const candNav = scopeHrefs(routable(navLinks(candHome)), ctx, (l) => l.href, candHome.finalUrl);
+    if (ctx.scope && prodNav.kept.length + candNav.kept.length === 0 && prodNav.dropped.length + candNav.dropped.length > 0) {
+      allOut = prodNav.dropped.length + candNav.dropped.length;
+    }
+    const prodResults = await probeRoutes(prodNav.kept, prodHome.finalUrl);
+    const candResults = await probeRoutes(candNav.kept, candHome.finalUrl);
     const prodByPath = new Map(prodResults.map((r) => [r.path, r.status] as const));
     for (const c of candResults) {
       const candBroken = c.status >= 400 || c.status === 0;
@@ -72,6 +81,7 @@ export async function navLinksHealth(ctx: CheckContext): Promise<CheckResult> {
     }
   }
 
+  if (allOut > 0 && issues.length === 0) return allLinksOutOfScope("nav-links-health", allOut, start);
   const status: CheckResult["status"] = issues.some((i) => i.severity === "high")
     ? "fail"
     : issues.length > 0
@@ -86,6 +96,8 @@ export async function navLinksHealth(ctx: CheckContext): Promise<CheckResult> {
     issues,
   };
 }
+
+const routable = (links: NavLink[]) => links.filter((l) => !/^(#|mailto:|tel:|javascript:)/i.test(l.href));
 
 export function navLinks(page: PageCapture): NavLink[] {
   const out: NavLink[] = [];

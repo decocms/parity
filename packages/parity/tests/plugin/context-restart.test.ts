@@ -672,7 +672,8 @@ describe("plugin text", () => {
     }
   });
   it("resume reads the handover first; the round end writes it; the contract documents the field", () => {
-    expect(read("commands", "resume.md")).toContain(".parity/rounds/handover.md");
+    // read through the one reader (`parity state get`), not by opening the file
+    expect(read("commands", "resume.md")).toContain("parity state get rounds/handover.md");
     expect(read("skills", "migration-orchestrator", "phases", "parity.md")).toContain(
       "handover.md",
     );

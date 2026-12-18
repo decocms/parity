@@ -359,13 +359,30 @@ export function isKnownAsyncTrackingUrl(url: string): boolean {
 export interface CollectorState {
   console: ConsoleEntry[];
   network: NetworkEntry[];
+  /** Stop recording: the arrays above are final from here on. */
+  detach(): void;
 }
 
 /** Attach console + network listeners to a page. Returns the accumulator. */
 export function attachCollectors(page: Page): CollectorState {
-  const state: CollectorState = { console: [], network: [] };
+  const off: Array<() => void> = [];
+  const on = <E extends "console" | "pageerror" | "requestfailed" | "response">(
+    event: E,
+    // biome-ignore lint/suspicious/noExplicitAny: Playwright's per-event handler types differ
+    handler: (arg: any) => void,
+  ) => {
+    page.on(event as never, handler as never);
+    off.push(() => page.off(event as never, handler as never));
+  };
+  const state: CollectorState = {
+    console: [],
+    network: [],
+    detach: () => {
+      for (const f of off.splice(0)) f();
+    },
+  };
 
-  page.on("console", (msg) => {
+  on("console", (msg) => {
     const type = msg.type();
     if (
       type !== "error" &&
@@ -383,7 +400,7 @@ export function attachCollectors(page: Page): CollectorState {
     });
   });
 
-  page.on("pageerror", (err) => {
+  on("pageerror", (err) => {
     state.console.push({
       type: "error",
       text: err.message,
@@ -391,7 +408,7 @@ export function attachCollectors(page: Page): CollectorState {
     });
   });
 
-  page.on("requestfailed", (req) => {
+  on("requestfailed", (req) => {
     const errorText = req.failure()?.errorText ?? "unknown";
     // Issue #40: async tracking pixels (Google Ads, Criteo, LiveIntent,
     // GTM-fired beacons) get canceled by the next navigation in the
@@ -412,7 +429,7 @@ export function attachCollectors(page: Page): CollectorState {
   });
 
   const responseQueue: Promise<void>[] = [];
-  page.on("response", (resp) => {
+  on("response", (resp) => {
     responseQueue.push(
       (async () => {
         const entry = await responseToEntry(resp);
@@ -1823,6 +1840,11 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
     }),
   ]);
   clearTimeout(outerTimer);
+  // The capture holds these arrays by reference and the page outlives the capture: a flow that
+  // keeps navigating it (the adversarial probes' deliberately malformed `/%00`) would otherwise
+  // write ITS 400 and console error into the home's capture, and the audits would file them as
+  // the home's own defects.
+  state.detach();
   capturesInFlight--;
   page.off("request", onRequest);
   page.off("requestfinished", onRequestDone);

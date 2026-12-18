@@ -55,13 +55,13 @@ function ruleOf(agent: string): string {
 describe("context7 — server", () => {
   it("is registered in the plugin's .mcp.json", () => {
     const mcp = JSON.parse(read(".mcp.json"));
-    expect(mcp.context7, ".mcp.json has a context7 entry").toBeTruthy();
-    expect(mcp.context7.type).toBe("http");
-    expect(mcp.context7.url).toMatch(/^https:\/\/mcp\.context7\.com\/mcp/);
+    expect(mcp.mcpServers?.context7, ".mcp.json has a context7 entry").toBeTruthy();
+    expect(mcp.mcpServers.context7.type).toBe("http");
+    expect(mcp.mcpServers.context7.url).toMatch(/^https:\/\/mcp\.context7\.com\/mcp/);
   });
 
   it("carries no key: the repo is public", () => {
-    const entry = JSON.stringify(JSON.parse(read(".mcp.json")).context7 ?? {});
+    const entry = JSON.stringify(JSON.parse(read(".mcp.json")).mcpServers?.context7 ?? {});
     expect(entry).not.toMatch(/ctx7sk|bearer/i);
   });
 });

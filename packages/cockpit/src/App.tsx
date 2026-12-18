@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Activity, BarChart01, ClockRewind, Columns03, Grid01, MessageChatCircle, Moon01, RefreshCcw01, SwitchHorizontal01, Sun, Users01, Zap } from "@untitledui/icons";
 import { ChatDrawer } from "./components/chat-drawer.tsx";
+import { SettingsPage } from "./components/hub-settings.tsx";
+import { usePoll } from "./components/hub-time.tsx";
+import { needsWebhook } from "./lib/settings.ts";
+import { MachineChips } from "./components/hub-machine.tsx";
 import { Button } from "@ui/components/button.tsx";
 import { TooltipProvider } from "@ui/components/tooltip.tsx";
 import { ActivityScreen } from "./components/hub-activity.tsx";
@@ -33,6 +37,7 @@ import {
   loadMigrations,
   loadPlanOverview,
   loadPreviews,
+  loadSettings,
   defaultPreview,
   siteLink,
   type Preview,
@@ -42,8 +47,10 @@ import {
   subscribeEvents,
   type SessionsView,
   type StreamStatus,
+  type AgentsReport,
   type UsageSummary,
   loadSessions,
+  loadAgents,
   loadUsage,
   base,
 } from "./lib/hub.ts";
@@ -121,6 +128,7 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
   const [spin, setSpin] = useState(false);
   const [sessions, setSessions] = useState<SessionsView | null>(null);
   const [usage, setUsage] = useState<UsageSummary | null>(null);
+  const [agents, setAgents] = useState<AgentsReport | null>(null);
   const [stream, setStream] = useState<StreamStatus | null>(null);
   // Only `parity cockpit` has the pre-React page; the hub's context carries no path, so no link.
   const [legacy, setLegacy] = useState<string | null>(null);
@@ -143,6 +151,16 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
     setTasks(t);
     setQuestions(q);
   }, []);
+
+  // The Agentes table reads both logs whole: only fetched (and re-fetched on the poll) while the
+  // usage screen is the one open.
+  useEffect(() => {
+    if (screen !== "usage") return;
+    const load = () => void loadAgents().then(setAgents);
+    load();
+    const poll = setInterval(load, 10_000);
+    return () => clearInterval(poll);
+  }, [screen]);
 
   useEffect(() => {
     void loadContext().then((c) => {
@@ -215,6 +233,8 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
   // The owner has to KNOW the run needs them: a badge on one nav item went unnoticed for rounds.
   // A bar on every screen, the count in the tab title, and a browser notification on a new one.
   const openQ = badges.overview ?? 0;
+  // Polled slowly: it only decides whether the bar offers to set up alerts.
+  const settings = usePoll(loadSettings, 0, 60_000);
   const prevOpen = useRef<number | null>(null);
   const [notif, setNotif] = useState(() => (typeof Notification === "undefined" ? "unsupported" : Notification.permission));
   useEffect(() => {
@@ -243,6 +263,7 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
             </StatusChip>
           </div>
           <div className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
+            <MachineChips />
             <div className="relative">
               <button type="button" onClick={() => setSiteOpen(!siteOpen)} aria-expanded={siteOpen} className="whitespace-nowrap rounded-md px-1.5 py-1 hover:bg-accent hover:text-foreground">Ver site ▾</button>
               {siteOpen && (
@@ -265,6 +286,7 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
               <MessageChatCircle className="size-4" />
               {S.chat.link}
             </Button>
+            <a href="/settings" className="whitespace-nowrap rounded-md px-1.5 py-1 hover:bg-accent hover:text-foreground">{S.header.settings}</a>
             <a href="/new" className="whitespace-nowrap rounded-md px-1.5 py-1 hover:bg-accent hover:text-foreground"><span className="sm:hidden">+ Nova</span><span className="hidden sm:inline">{S.header.newRun}</span></a>
             {plan?.source.prodUrl && <span className="hidden font-mono sm:inline">{new URL(plan.source.prodUrl).host}</span>}
             <Button variant="ghost" size="icon-sm" onClick={toggleTheme} title={S.header.theme} aria-label={S.header.theme}>
@@ -277,6 +299,9 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
             <span className="font-medium">{S.attention.bar(openQ)}</span>
             <span className="text-muted-foreground">{S.attention.why}</span>
             <span className="ml-auto flex items-center gap-2">
+              {needsWebhook(settings) && (
+                <a href="/settings" className="text-xs underline hover:text-foreground" title={S.attention.noWebhook}>{S.attention.configure}</a>
+              )}
               {notif === "default" && (
                 <Button variant="ghost" size="sm" onClick={() => void Notification.requestPermission().then(setNotif)}>{S.attention.enable}</Button>
               )}
@@ -344,7 +369,7 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
           {screen === "tasks" && <TasksScreen tasks={tasks} hub={hub} library={library} pages={pages} onCreated={() => void refresh()} />}
           {screen === "activity" && <ActivityScreen events={events} />}
           {screen === "sessions" && <SessionsScreen data={sessions} stream={stream} runStatus={st ?? "no-events"} />}
-          {screen === "usage" && <UsageScreen usage={usage} />}
+          {screen === "usage" && <UsageScreen usage={usage} agents={agents} />}
         </main>
         </div>
 
@@ -441,5 +466,6 @@ function Routed() {
 
 export function App() {
   if (location.pathname === "/chat") return <GeneralChat />;
+  if (location.pathname === "/settings") return <SettingsPage />;
   return location.pathname === "/new" ? <Wizard /> : <Routed />;
 }

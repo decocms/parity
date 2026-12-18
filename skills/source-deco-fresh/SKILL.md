@@ -34,6 +34,17 @@ The `@decocms/blocks-cli deco-migrate` script handles:
 - **`invoke` calls** — Fresh used a Preact proxy; TanStack uses generated `invoke.gen.ts`.
 - **Commerce hooks** — `useCart`, `useUser`: import from `@decocms/apps-vtex/hooks`.
 
+## Moving one CMS page
+
+Never write a throwaway script to move a page's content. `parity deco port-page <block> --into <target>`
+(`--source <v7 repo>` when `<block>` is a saved block's name) does the mechanical part, deterministically:
+unwraps `Lazy` / `SingleDeferred` / `Deferred`, applies the legacy `__resolveType` renames, rejoins strings
+spread into numeric keys, copies the saved blocks the page references under the same name, and removes
+what `deco check` calls `unknown field`. Run `deco schema` in the target first. Its report is the
+hand-off: every `ids: [null]` (decide, or `--drop-null-ids` / `--keep-null-ids`), a `date` matcher
+(v8 has no such block), a wrapper it could not unwrap, a conflict with a file the target already has.
+Exit 0 means written and checked clean; anything else is a decision, never a pass.
+
 ## References (load only what you need)
 
 Load via explicit path — do not load all at once:
