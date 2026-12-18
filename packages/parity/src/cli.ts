@@ -46,6 +46,7 @@ import {
 } from "./commands/design.ts";
 import { driftCommand } from "./commands/drift.ts";
 import { milestonesCommand } from "./commands/milestones.ts";
+import { portPageCommand } from "./commands/deco-port-page.ts";
 import { depsCommand } from "./commands/deps.ts";
 import { readinessCommand } from "./commands/readiness.ts";
 import { doctorCommand } from "./commands/doctor.ts";
@@ -3074,6 +3075,26 @@ program
       .description("Start the shared browser and block until SIGINT/SIGTERM")
       .action(async () => {
         process.exit(await browserServeCommand());
+      }),
+  );
+
+program
+  .command("deco")
+  .description("Mechanical helpers for a deco target's CMS content")
+  .addCommand(
+    new Command("port-page")
+      .description(
+        "Port ONE CMS page block from a v7 source into a v8 target, deterministically: unwrap the Lazy, SingleDeferred and Deferred wrappers and apply the legacy type renames, rejoin strings split into numeric keys, report `ids: [null]` (--drop-null-ids empties it, --keep-null-ids records that it stays), copy the saved blocks it references under the same name (a different file already in the target is kept and reported), and remove the keys `deco check` calls `unknown field` (it runs `deco check --json` from the target's node_modules/.bin, or reads --prune-from). Exit 0 written and checked clean; 1 written but a conflict, a remaining problem, an `ids: [null]` or no check needs a decision (never a pass); 2 nothing written.",
+      )
+      .argument("<block>", "A block file path, or a saved block's name under <source>/.deco/blocks")
+      .requiredOption("--into <target>", "The v8 target repo")
+      .option("--source <dir>", "The v7 source repo (default: the block path's repo, else .)")
+      .option("--prune-from <file>", "A `deco check --json` report to prune from when deco cannot run in the target")
+      .option("--drop-null-ids", "Remove null from `ids` arrays (an empty array makes the VTEX product loaders fall through to their other modes)", false)
+      .option("--keep-null-ids", "Record that `ids: [null]` stays on purpose: still listed, but it no longer holds the exit code at 1", false)
+      .option("--json", "Emit the report as one line of JSON", false)
+      .action((block, opts) => {
+        process.exit(portPageCommand(block, opts));
       }),
   );
 
