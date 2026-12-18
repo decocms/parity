@@ -1,8 +1,10 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { startHub } from "../../src/server/hub.ts";
 import { LEASES_PER_MINUTE, createAccounts } from "../../src/server/hub-accounts.ts";
+import { createLogins } from "../../src/server/hub-login.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 const HUB_TOKEN = "hub-token-aaaaaaaa";
@@ -11,6 +13,26 @@ const ADMIN = "admin-token-bbbbbbbb";
 const TOK_A = "sk-ant-oat01-FAKEACCT-a-0000000000000000000";
 const TOK_B = "sk-ant-oat01-FAKEACCT-b-1111111111111111111";
 const TOK_NEW = "sk-ant-oat01-FAKEACCT-new-22222222222222222";
+const TOK_LOGIN = "sk-ant-oat01-FAKEACCT-login-3333333333333333";
+const TOK_IMPORT = "sk-ant-oat01-FAKEACCT-import-44444444444444";
+const KEY_API = "sk-ant-api03-FAKEACCT-key-555555555555555555";
+
+/**
+ * A stand-in for `claude setup-token` with the same output shape the real one has under a PTY:
+ * the link as an OSC 8 hyperlink, then the token once the right code arrives (ended by CR).
+ */
+const FAKE_SETUP_TOKEN = [
+  process.execPath,
+  "-e",
+  `process.stdout.write("Welcome\\x1b]8;id=ab1;https://claude.ai/oauth/authorize?code=true&state=s1\\x07open\\x1b]8;;\\x07\\r\\n");
+   let buf = "";
+   process.stdin.on("data", (b) => {
+     buf += b;
+     if (!buf.includes("\\r")) return;
+     process.stdout.write(buf.trim() === "good-code-123" ? "\\x1b[1mtoken\\x1b[22m ${TOK_LOGIN}\\r\\n" : "OAuth error\\r\\n");
+     process.exit(0);
+   });`,
+];
 
 describe("the accounts API", () => {
   let tmp: ReturnType<typeof makeTmpDir>;
@@ -53,7 +75,7 @@ describe("the accounts API", () => {
   });
   afterEach(async () => {
     // No response of the UI-facing routes ever held a token or a machine hash.
-    for (const b of bodies) for (const secret of [TOK_A, TOK_B, TOK_NEW]) expect(b).not.toContain(secret);
+    for (const b of bodies) for (const secret of [TOK_A, TOK_B, TOK_NEW, TOK_LOGIN, TOK_IMPORT, KEY_API]) expect(b).not.toContain(secret);
     await hub.close();
     tmp.cleanup();
   });
@@ -385,6 +407,101 @@ describe("the accounts API", () => {
     for (const path of ["/api/hub-accounts", "/api/claude-accounts/lease"]) {
       expect(await raw(path, { host: "rebind.example.org", authorization: `Bearer ${m2}`, "x-parity-admin": ADMIN }), `${path} host`).toBe(403);
     }
+  });
+
+  it("signs in through `claude setup-token`: link out, code in, token straight to the pool", async () => {
+    await hub.close();
+    await start({ logins: createLogins({ command: FAKE_SETUP_TOKEN, waitMs: 5000 }) });
+    // A taken or bad name is refused before anyone signs in.
+    expect((await ui("POST", "/api/hub-accounts/login", { admin: ADMIN, body: { label: "bad name" } })).status).toBe(400);
+    const s = await ui("POST", "/api/hub-accounts/login", { admin: ADMIN, body: { label: "via-login", type: "max5x" } });
+    expect(s.status).toBe(200);
+    const { id, url } = s.json().login;
+    expect(url).toBe("https://claude.ai/oauth/authorize?code=true&state=s1");
+    const r = await ui("POST", `/api/hub-accounts/login/${id}`, { admin: ADMIN, body: { code: "good-code-123" } });
+    expect(r.status).toBe(200);
+    const a = r.json().accounts.find((x: { label: string }) => x.label === "via-login");
+    expect(a).toMatchObject({ type: "max5x", source: "login" });
+    expect(readFileSync(join(acctDir, "via-login"), "utf8").trim()).toBe(TOK_LOGIN);
+    expect(readFileSync(join(acctDir, ".accounts.json"), "utf8")).not.toContain(TOK_LOGIN);
+    // The session is spent: the same id cannot be finished twice.
+    expect((await ui("POST", `/api/hub-accounts/login/${id}`, { admin: ADMIN, body: { code: "good-code-123" } })).status).toBe(400);
+  });
+
+  it.skipIf(spawnSync("python3", ["-c", "import pty"]).status !== 0)("drives a real PTY: the relay types the code into a CLI that insists on a terminal", async () => {
+    // A `claude` that, like the real one, refuses to run without a TTY.
+    const bin = join(tmp.path, "bin");
+    mkdirSync(bin);
+    writeFileSync(join(bin, "claude"), `#!${process.execPath}\nif (!process.stdin.isTTY) { console.error("not a tty"); process.exit(1); }\nprocess.stdin.setRawMode(true);\n${FAKE_SETUP_TOKEN[2]}`, { mode: 0o755 });
+    const PATH = process.env.PATH;
+    process.env.PATH = `${bin}:${PATH}`;
+    try {
+      const logins = createLogins({ waitMs: 10_000 });
+      const s = await logins.start();
+      expect(s).toMatchObject({ url: "https://claude.ai/oauth/authorize?code=true&state=s1" });
+      const r = await logins.finish((s as { id: string }).id, "good-code-123");
+      expect(r).toEqual({ token: TOK_LOGIN });
+    } finally {
+      process.env.PATH = PATH;
+    }
+  });
+
+  it("a code Anthropic refuses adds nothing and says so", async () => {
+    await hub.close();
+    await start({ logins: createLogins({ command: FAKE_SETUP_TOKEN, waitMs: 5000 }) });
+    const { id } = (await ui("POST", "/api/hub-accounts/login", { admin: ADMIN, body: { label: "nope" } })).json().login;
+    const r = await ui("POST", `/api/hub-accounts/login/${id}`, { admin: ADMIN, body: { code: "wrong-code-123" } });
+    expect(r.status).toBe(400);
+    expect(existsSync(join(acctDir, "nope"))).toBe(false);
+  });
+
+  it("an API key goes in as plan api, and a key pasted as a token (or the reverse) is refused", async () => {
+    expect((await add("k", KEY_API)).status).toBe(400);
+    expect((await add("k", TOK_A, { source: "apiKey" })).status).toBe(400);
+    const r = await add("k", KEY_API, { source: "apiKey", type: "pro" });
+    expect(r.status).toBe(200);
+    expect(r.json().accounts[0]).toMatchObject({ label: "k", type: "api", source: "apiKey" });
+  });
+
+  it("imports this computer's Claude Code login with its expiry, and refuses an expired one", async () => {
+    await hub.close();
+    let cred: { token: string; expiresAt: number | null } | null = { token: TOK_IMPORT, expiresAt: Date.now() + 3_600_000 };
+    // The store under the hub reads through the option; startHub builds its own, so test the store directly.
+    const store = createAccounts({ dir: acctDir, readLocalCredential: () => cred });
+    const r = store.importLocal({ label: "mine", type: "max20x", token: "ignored-from-the-body-000000" });
+    expect(r.status).toBe(200);
+    const a = (store.view().body.accounts as Array<Record<string, unknown>>)[0];
+    expect(a).toMatchObject({ label: "mine", source: "import", type: "max20x" });
+    expect(Date.parse(a?.expiresAt as string)).toBeGreaterThan(Date.now());
+    expect(readFileSync(join(acctDir, "mine"), "utf8").trim()).toBe(TOK_IMPORT);
+    cred = { token: TOK_IMPORT, expiresAt: Date.now() - 1 };
+    expect(store.importLocal({ label: "old" }).status).toBe(409);
+    cred = null;
+    expect(store.importLocal({ label: "none" }).status).toBe(404);
+    await start();
+  });
+
+  it("shows when and on which machine each account was last handed out, never the token", async () => {
+    await add("a", TOK_A);
+    await add("b", TOK_B);
+    const m = await newMachine("sandbox-9");
+    expect((await lease(m.credential)).status).toBe(200);
+    const v = (await ui("GET", "/api/hub-accounts")).json();
+    const used = v.accounts.filter((x: { lastUsedAt: string | null }) => x.lastUsedAt);
+    expect(used).toHaveLength(1);
+    expect(used[0].lastMachine).toBe("sandbox-9");
+    expect(v.accounts.find((x: { lastUsedAt: string | null }) => !x.lastUsedAt)).toBeDefined();
+  });
+
+  it("caps: 1-100 per account, 100 stores nothing, a bad value is refused", async () => {
+    await add("a", TOK_A);
+    expect((await ui("PUT", "/api/hub-accounts/accounts/a", { admin: ADMIN, body: { cap5h: 0 } })).status).toBe(400);
+    expect((await ui("PUT", "/api/hub-accounts/accounts/a", { admin: ADMIN, body: { capWeek: 50.5 } })).status).toBe(400);
+    const r = await ui("PUT", "/api/hub-accounts/accounts/a", { admin: ADMIN, body: { cap5h: 60, capWeek: 100 } });
+    expect(r.json().accounts[0]).toMatchObject({ cap5h: 60, capWeek: 100 });
+    const meta = JSON.parse(readFileSync(join(acctDir, ".accounts.json"), "utf8"));
+    expect(meta.accounts.a).toMatchObject({ cap5h: 60 });
+    expect(meta.accounts.a.capWeek).toBeUndefined();
   });
 
   it("a hub with no accounts dir cannot lease or write", async () => {

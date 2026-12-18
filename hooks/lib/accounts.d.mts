@@ -12,6 +12,13 @@ export interface AccountMeta {
   window?: AccountWindow;
   roles: string[];
   models: string[];
+  source?: "login" | "token" | "apiKey" | "import";
+  addedAt?: string;
+  /** Only an imported (short-lived) credential has one. */
+  expiresAt?: string;
+  /** Share (1-99) of the 5h / weekly allowance this account may spend; absent = 100. */
+  cap5h?: number;
+  capWeek?: number;
 }
 export interface Allowance {
   fiveHour: number;
@@ -42,6 +49,10 @@ export type Selection =
 export const PLANS: string[];
 export const TIERS: string[];
 export const ORCHESTRATOR: string;
+export const SOURCES: string[];
+export const CAP_RECHECK_MS: number;
+export function hasCaps(meta: PoolMeta | null): boolean;
+export function credentialEnv(token: string): Record<string, string | undefined>;
 export const DEFAULT_ALLOWANCES: Record<string, Allowance | null>;
 export const LABEL_RE: RegExp;
 export function metaFile(dir: string): string;
@@ -57,7 +68,7 @@ export function tierOf(model: unknown): string | null;
 export function allowedFor(account: AccountMeta, request?: { role?: string; model?: string }): "role" | "model" | null;
 export function usageByAccount(lines: unknown[], now: number): { by: UsageRows; unattributed: number };
 export function estimate(o: { type: string; meta: PoolMeta | null; rows?: Array<{ ts: number; tokens: number }>; limitedUntil?: number; now: number }): Estimate;
-export function whyNot(o: { label: string; meta: PoolMeta | null; limits: Limits; now: number; request?: { role?: string; model?: string } }): string | null;
+export function whyNot(o: { label: string; meta: PoolMeta | null; limits: Limits; now: number; request?: { role?: string; model?: string }; rows?: Array<{ ts: number; tokens: number }> }): string | null;
 export function selectAccount(o: {
   labels: string[];
   limits: Limits;

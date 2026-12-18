@@ -808,6 +808,15 @@ export interface AccountView {
   windowOpen: boolean;
   roles: string[];
   models: string[];
+  /** Share (1-100) of the estimated 5h / weekly allowance the account may spend. */
+  cap5h: number;
+  capWeek: number;
+  /** How the credential got here; null for one written by hand. Never the credential itself. */
+  source: "login" | "token" | "apiKey" | "import" | null;
+  addedAt: string | null;
+  expiresAt: string | null;
+  lastUsedAt: string | null;
+  lastMachine: string | null;
   usage: AccountUsage;
 }
 export interface MachineView {
@@ -835,10 +844,10 @@ export interface AccountsView {
 export const loadAccounts = () => get<AccountsView>("/api/hub-accounts");
 
 /** A write needs the admin token. The error text comes from the server and never carries a submitted value. */
-export async function accountsCall(admin: string, method: "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<AccountsView | { error: string }> {
+export async function accountsCall<T = AccountsView>(admin: string, method: "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T | { error: string }> {
   try {
     const r = await fetch(`/api/hub-accounts${path}`, { method, headers: { "content-type": "application/json", "x-parity-admin": admin }, body: body === undefined ? undefined : JSON.stringify(body) });
-    const j = (await r.json().catch(() => ({}))) as AccountsView;
+    const j = (await r.json().catch(() => ({}))) as T & { error?: string };
     return r.ok ? j : { error: j.error ?? `HTTP ${r.status}` };
   } catch (e) {
     return { error: (e as Error).message };

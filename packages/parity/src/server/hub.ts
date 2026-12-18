@@ -32,6 +32,7 @@ import { capacityView } from "../hub/milestones.ts";
 import { type ChatMigration, generalChat } from "../hub/general-chat.ts";
 import { postWebhook, startNotifier, webhookBody } from "../hub/notify.ts";
 import { createAccounts } from "./hub-accounts.ts";
+import { type Logins, createLogins } from "./hub-login.ts";
 import { type Given, SETTING_KEYS, type SettingKey, createSettings } from "./hub-settings.ts";
 import { readQuestions } from "../questions.ts";
 import { intakeApi } from "./intake-routes.ts";
@@ -119,6 +120,8 @@ export interface HubOptions {
    * machines, shared limits. Unset: the accounts screen is read-only and no machine can lease.
    */
   accountsDir?: string;
+  /** Tests swap the `claude setup-token` runner. */
+  logins?: Logins;
   /** Where "Usar nesta máquina" writes this host's machine credential (0600); `parity hub` sets `~/.config/parity/machine-token`. */
   localCredentialFile?: string;
   /** Test seam: the webhook POST (default: a real fetch). The notifier and "Testar" both go through it. */
@@ -677,7 +680,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     // The settings page: hub-wide, and reachable from inside a migration's scope (its attention bar asks).
     const sp = /^(?:\/m\/[^/]+)?\/api\/hub-settings(\/test-notify)?$/.exec(path);
     if (sp) return settingsRoute(req, res, Boolean(sp[1]));
-    const ap = /^(?:\/m\/[^/]+)?\/api\/hub-accounts(?:\/(accounts|machines)(?:\/([\w.-]+))?)?$/.exec(path);
+    const ap = /^(?:\/m\/[^/]+)?\/api\/hub-accounts(?:\/(accounts|machines|login|import)(?:\/([\w.-]+))?)?$/.exec(path);
     if (ap) return accountsRoute(req, res, ap[1], ap[2]);
     // The wizard asks before any migration exists, and the machine is one for all of them.
     if (path === "/api/capacity" && req.method === "GET" && !only()) return sendJson(res, 200, capacityView(process.cwd()));
@@ -726,6 +729,9 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   };
 
   const accounts = createAccounts({ dir: opts.accountsDir, localCredentialFile: opts.localCredentialFile });
+  const logins = opts.logins ?? createLogins();
+  /** The account fields a sign-in carries from its start to its end (the token comes from the CLI). */
+  const pendingLogin = new Map<string, unknown>();
   const accountsMachineCredential = (req: IncomingMessage) => {
     const m = /^Bearer (.+)$/i.exec(req.headers.authorization ?? "");
     return m?.[1]?.trim();
@@ -750,7 +756,12 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   async function accountsRoute(req: IncomingMessage, res: ServerResponse, kind: string | undefined, id: string | undefined) {
     const view = () => ({ ...accounts.view().body, canWrite: Boolean(adminToken && accounts.dir) });
     if (req.method === "GET" && !kind) return sendJson(res, 200, view());
-    const allowed = kind === "machines" ? (id === "local" ? ["POST"] : id ? ["DELETE", "PUT"] : ["POST"]) : kind === "accounts" ? (id ? ["PUT", "DELETE"] : []) : ["POST", "PUT"];
+    const allowed =
+      kind === "machines" ? (id === "local" ? ["POST"] : id ? ["DELETE", "PUT"] : ["POST"])
+      : kind === "accounts" ? (id ? ["PUT", "DELETE"] : [])
+      : kind === "login" ? (id ? ["POST", "DELETE"] : ["POST"])
+      : kind === "import" ? (id ? [] : ["POST"])
+      : ["POST", "PUT"];
     if (!allowed.includes(req.method ?? "")) return sendJson(res, 405, { error: "method not allowed" });
     if (!adminToken) return sendJson(res, 403, { error: "changing the accounts is off: give the hub an admin token (--admin-token, PARITY_HUB_ADMIN_TOKEN or adminToken in hub-settings.json)" });
     if (!isAdmin(req)) return sendJson(res, 403, { error: "the admin token is required to change the accounts (x-parity-admin)" });
@@ -762,8 +773,35 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
         return sendJson(res, 400, { error: "the body must be JSON" });
       }
     }
+    if (kind === "login") {
+      // Start: check the name first, so nobody signs in to Anthropic only to be told it is taken.
+      if (!id) {
+        const why = accounts.precheck((body as { label?: unknown } | null)?.label);
+        if (why) return sendJson(res, 400, { error: why });
+        const s = await logins.start();
+        if ("error" in s) return sendJson(res, 502, { error: s.error });
+        pendingLogin.clear();
+        pendingLogin.set(s.id, body);
+        return sendJson(res, 200, { login: s });
+      }
+      if (req.method === "DELETE") {
+        logins.cancel(id);
+        pendingLogin.delete(id);
+        return sendJson(res, 200, { ok: true });
+      }
+      const code = (body as { code?: unknown } | null)?.code;
+      if (typeof code !== "string") return sendJson(res, 400, { error: "code: o código que a página da Anthropic mostrou" });
+      const got = await logins.finish(id, code);
+      const fields = pendingLogin.get(id);
+      pendingLogin.delete(id);
+      if ("error" in got) return sendJson(res, 400, { error: got.error });
+      const r = accounts.addLoggedIn(fields, got.token);
+      return sendJson(res, r.status, r.status === 200 ? { ...view(), ...r.body } : r.body);
+    }
     const r =
-      kind === "machines"
+      kind === "import"
+        ? accounts.importLocal(body)
+        : kind === "machines"
         ? id === "local" ? accounts.useLocal() : id ? (req.method === "PUT" ? accounts.patchMachine(id, body) : accounts.revokeMachine(id)) : accounts.createMachine(body)
         : kind === "accounts"
           ? req.method === "DELETE" ? accounts.removeAccount(id as string) : accounts.patchAccount(id as string, body)

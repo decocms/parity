@@ -393,6 +393,36 @@ Each account is a label plus a long-lived OAuth token (from `claude setup-token`
 (Configurações): add, edit, park ("Pausar"), unpark, remove with a confirmation. Reads need the hub token,
 every write the admin token (403 without it); a hub with no admin token shows the section read-only.
 
+The page has three tabs: **Contas do Claude**, **Máquinas** and **Hub** (the runtime variables). Editing
+is unlocked once per browser tab with the admin token, from the lock in the header. Each account row shows
+only non-secret facts: name, state, plan, how it was added (`login`, `token`, `API key`, `importada`),
+when and on which machine it was last handed out ("usada há 12 min em sandbox-2", from the lease log),
+its caps, and, for an imported credential, its expiry. Window, roles, models and the usage estimate sit
+behind the row's disclosure.
+
+### Four ways to add an account
+
+"Adicionar conta" opens one dialog with four tabs:
+
+1. **Login.** The hub runs `claude setup-token` on its own computer, under a PTY relay (a few lines of
+   `python3`, stdlib `pty`: the CLI is an Ink TUI that refuses to run without a terminal, and on macOS
+   `script` refuses a piped stdin). The page shows the sign-in link; you open it, sign in, paste the code
+   back, and the hub writes the printed token straight to the pool. The token never crosses the HTTP
+   API. Routes: `POST /api/hub-accounts/login` (`{label, type}`, checks the name before anyone signs in) →
+   `{login: {id, url}}`; `POST /api/hub-accounts/login/<id>` (`{code}`) → the new view;
+   `DELETE /api/hub-accounts/login/<id>` cancels. One sign-in at a time; it expires after 10 minutes.
+   Needs `python3` and the Claude Code CLI on the hub's computer.
+2. **Token.** Paste a token from `claude setup-token` run anywhere (`source: "token"`).
+3. **API key.** Paste an `sk-ant-api…` key (`source: "apiKey"`); the plan is forced to `api`. A key pasted
+   as a token, or a token pasted as a key, is refused. When leased, an API key goes into
+   `ANTHROPIC_API_KEY` and an OAuth token into `CLAUDE_CODE_OAUTH_TOKEN` (`credentialEnv`), the other one
+   unset, so an inherited value cannot win.
+4. **Deste computador.** `POST /api/hub-accounts/import` copies the access token the hub computer's own
+   Claude Code is logged in with (macOS Keychain `Claude Code-credentials`, otherwise
+   `~/.claude/.credentials.json`). Only the access token is taken: refreshing from here would rotate the
+   refresh token and log that Claude Code out. So it lasts hours, its `expiresAt` is shown, and past it the
+   account is never chosen (`expired`). Use Login for a pool account.
+
 ### One machine (the setup today)
 
 The hub and the sandbox run on the same computer.
@@ -427,7 +457,11 @@ role (empty = any); its models allow the requested model tier (empty = any). The
 4. **Roles and models.** Roles are free names: `orchestrator`, an agent role, or `other` (what parity's
    own LLM calls use). Models are tiers: `haiku`, `sonnet`, `opus`. A model restriction is never met by an
    unknown model.
-5. **Nobody eligible.** The lease is refused (503) with the earliest time an account is back
+5. **Caps.** `cap5h` and `capWeek` (1-100, default 100 = no cap) are the share of the estimated 5h and
+   weekly allowance an account may spend before it leaves rotation (`cap-5h` / `cap-week`). They judge
+   the estimate below, so they can only stop an account early. A capped account comes back when its usage
+   rolls out of the window; the hub rechecks every 15 minutes.
+6. **Nobody eligible.** The lease is refused (503) with the earliest time an account is back
    (`earliestAt`) or, when waiting cannot help (all parked, nothing allowed for that role), without one. A
    limited account is never handed out to make a call work.
 

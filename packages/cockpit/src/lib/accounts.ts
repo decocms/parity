@@ -6,6 +6,47 @@
 import type { AccountUsage, AccountView, AccountWindow } from "./hub.ts";
 import { fmtDur } from "./time.ts";
 
+export const SOURCE_LABEL: Record<string, string> = {
+  login: "login",
+  token: "token",
+  apiKey: "API key",
+  import: "importada",
+};
+
+/** "há 12 min" / "há 3 h" / "há 2 d"; under a minute is "agora". */
+export function agoText(iso: string, now = Date.now()): string {
+  const ms = Math.max(now - Date.parse(iso), 0);
+  if (ms < 60_000) return "agora";
+  if (ms < 3_600_000) return `há ${Math.floor(ms / 60_000)} min`;
+  if (ms < 86_400_000) return `há ${Math.floor(ms / 3_600_000)} h`;
+  return `há ${Math.floor(ms / 86_400_000)} d`;
+}
+
+/** "usada há 12 min em sandbox-2", or "nunca usada": when and where the hub last handed it out. */
+export function lastUsedText(a: Pick<AccountView, "lastUsedAt" | "lastMachine">, now = Date.now()): string {
+  if (!a.lastUsedAt) return "nunca usada";
+  return `usada ${agoText(a.lastUsedAt, now)}${a.lastMachine ? ` em ${a.lastMachine}` : ""}`;
+}
+
+/** Only an imported credential expires; "expira em 3 h" / "expirou". */
+export function expiresText(iso: string | null, now = Date.now()): string | null {
+  if (!iso) return null;
+  const ms = Date.parse(iso) - now;
+  return ms <= 0 ? "expirou" : `expira em ${fmtDur(ms)}`;
+}
+
+/** "até 60% das 5h · 80% da semana"; null when both are 100 (no cap). */
+export function capText(a: Pick<AccountView, "cap5h" | "capWeek">): string | null {
+  const parts = [a.cap5h < 100 ? `${a.cap5h}% das 5h` : "", a.capWeek < 100 ? `${a.capWeek}% da semana` : ""].filter(Boolean);
+  return parts.length ? `até ${parts.join(" · ")}` : null;
+}
+
+/** "60" -> 60; anything outside 1-100 or not an integer -> null. */
+export function parseCap(s: string): number | null {
+  const n = Number(s.trim());
+  return Number.isInteger(n) && n >= 1 && n <= 100 ? n : null;
+}
+
 export const PLAN_LABEL: Record<string, string> = {
   pro: "Pro",
   max5x: "Max 5x",
@@ -29,10 +70,31 @@ export const ROUTING_NOTE =
 
 const DAYS = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
 
-export function windowText(w: AccountWindow | null): string {
+/** "seg a sex", "sáb e dom", "seg, qua, sex", "todos os dias": consecutive days fold into a range. */
+export function daysText(days: number[]): string {
+  const d = [...new Set(days)].sort();
+  if (d.length === 7) return "todos os dias";
+  if (d.join() === "0,6") return "sáb e dom";
+  const runs: number[][] = [];
+  for (const x of d) {
+    const last = runs.at(-1);
+    if (last && x === (last.at(-1) as number) + 1) last.push(x);
+    else runs.push([x]);
+  }
+  return runs.map((r) => (r.length >= 3 ? `${DAYS[r[0] as number]} a ${DAYS[r.at(-1) as number]}` : r.map((x) => DAYS[x]).join(", "))).join(", ");
+}
+
+/** "09:00" -> "9h", "09:30" -> "9h30". */
+const hourText = (t: string) => {
+  const [h, m] = t.split(":");
+  return `${Number(h)}h${m === "00" ? "" : m}`;
+};
+
+/** "seg a sex · 9h–18h"; the zone only when it is not the reader's own. */
+export function windowText(w: AccountWindow | null, localTz = Intl.DateTimeFormat().resolvedOptions().timeZone): string {
   if (!w) return "sempre";
-  const days = w.days.length === 7 ? "todos os dias" : w.days.map((d) => DAYS[d]).join(", ");
-  return `${days} ${w.from}–${w.to} (${w.tz})`;
+  const zone = w.tz === localTz ? "" : ` (${w.tz})`;
+  return `${daysText(w.days)} · ${hourText(w.from)}–${hourText(w.to)}${zone}`;
 }
 
 export const listText = (l: string[], any = "qualquer"): string => (l.length ? l.join(", ") : any);
@@ -87,3 +149,33 @@ export function buildWindow(f: { days: number[]; from: string; to: string; tz: s
 }
 
 export const DAY_NAMES = DAYS;
+
+/**
+ * The window and model restrictions an account actually has, one phrase each; [] = none. Roles are
+ * drawn as agent faces, not text. Defaults ("always", "any role")
+ * are not listed: they say nothing the absence of a restriction does not.
+ */
+export function rulesText(a: Pick<AccountView, "window" | "windowOpen" | "models">): string[] {
+  return [
+    a.window ? `${windowText(a.window)}${a.windowOpen ? "" : " · fechada agora"}` : "",
+    a.models.length ? `modelos: ${a.models.join(", ")}` : "",
+  ].filter(Boolean);
+}
+
+/** The caps offered in the form; 100 = no cap. A value saved by hand outside this list is added back by the form. */
+export const CAP_STEPS = [100, 90, 80, 75, 70, 60, 50, 40, 30, 25, 20, 10];
+
+/** Every half hour of the day, "00:00" … "23:30". */
+export const HALF_HOURS = Array.from({ length: 48 }, (_, i) => `${String(Math.floor(i / 2)).padStart(2, "0")}:${i % 2 ? "30" : "00"}`);
+
+/** The usual day sets; anything else is "custom" and shows the per-day toggles. */
+export const DAY_PRESETS: Array<{ value: string; label: string; days: number[] }> = [
+  { value: "always", label: "Sempre", days: [] },
+  { value: "weekdays", label: "Dias úteis", days: [1, 2, 3, 4, 5] },
+  { value: "weekend", label: "Fim de semana", days: [0, 6] },
+  { value: "all", label: "Todos os dias, em um horário", days: [0, 1, 2, 3, 4, 5, 6] },
+];
+export function dayPreset(days: number[]): string {
+  const key = [...days].sort().join();
+  return DAY_PRESETS.find((p) => p.days.join() === key)?.value ?? "custom";
+}

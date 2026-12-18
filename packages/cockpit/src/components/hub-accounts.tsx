@@ -1,203 +1,496 @@
-import { useCallback, useEffect, useState } from "react";
-import { Button } from "@ui/components/button.tsx";
-import { type AccountView, type AccountsView, accountsCall, loadAccounts } from "../lib/hub.ts";
-import { DAY_NAMES, ESTIMATE_NOTE, MARGIN_NOTE, PLAN_LABEL, ROUTING_NOTE, buildWindow, etaText, listText, parseList, scopeText, stateText, usageText, windowText } from "../lib/accounts.ts";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { Terminal, ChevronDown, Copy01, Edit05, PauseCircle, PlayCircle, Plus, Trash01 } from "@untitledui/icons";
+import { Button, buttonVariants } from "@ui/components/button.tsx";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@ui/components/alert-dialog.tsx";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@ui/components/collapsible.tsx";
+import { EmptyState } from "@ui/components/empty-state.tsx";
+import { Input } from "@ui/components/input.tsx";
+import { MultiSelect } from "@ui/components/multi-select.tsx";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@ui/components/sheet.tsx";
+import { Skeleton } from "@ui/components/skeleton.tsx";
+import { useCopy } from "@ui/hooks/use-copy.ts";
+import { type AccountView, type AccountsView, type MachineView, accountsCall, loadAccounts } from "../lib/hub.ts";
+import {
+  DAY_NAMES,
+  ESTIMATE_NOTE,
+  MARGIN_NOTE,
+  PLAN_LABEL,
+  ROUTING_NOTE,
+  SOURCE_LABEL,
+  CAP_STEPS,
+  DAY_PRESETS,
+  HALF_HOURS,
+  buildWindow,
+  dayPreset,
+  capText,
+  etaText,
+  expiresText,
+  fmtTokens,
+  rulesText,
+  lastUsedText,
+  scopeText,
+  stateText,
+  usageText,
+} from "../lib/accounts.ts";
 import { StatusChip } from "./hub-parts.tsx";
+import { AgentAvatar, agentName } from "./agent-avatar.tsx";
+import { PERSONAS } from "../lib/personas.ts";
+import { AddAccountDialog, Pick } from "./hub-add-account.tsx";
 
-const INPUT = "h-9 min-w-0 rounded-lg border border-input bg-background px-2 text-sm";
 const TONE = { active: "ok", idle: "neutral", parked: "neutral", limited: "warn" } as const;
-
 type Msg = { ok: boolean; text: string } | null;
+type Run = (method: "POST" | "PUT" | "DELETE", path: string, body: unknown, done: string) => Promise<boolean>;
 
 const toggle = <T,>(l: T[], v: T) => (l.includes(v) ? l.filter((x) => x !== v) : [...l, v]);
 
-/** The edit form of one account. The token is optional (it replaces the old one) and is cleared after sending. */
-function EditForm({ a, plans, tiers, run, close }: { a: AccountView; plans: string[]; tiers: string[]; run: (body: Record<string, unknown>) => Promise<boolean>; close: () => void }) {
-  const [type, setType] = useState(a.type);
-  const [days, setDays] = useState<number[]>(a.window?.days ?? []);
-  const [from, setFrom] = useState(a.window?.from ?? "");
-  const [to, setTo] = useState(a.window?.to ?? "");
-  const [tz, setTz] = useState(a.window?.tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
-  const [roles, setRoles] = useState(a.roles.join(", "));
-  const [models, setModels] = useState<string[]>(a.models);
-  const [token, setToken] = useState("");
-  const [err, setErr] = useState("");
-  const save = async () => {
-    const window = buildWindow({ days, from, to, tz });
-    if (typeof window === "string") return setErr(window);
-    setErr("");
-    const ok = await run({ type, window, roles: parseList(roles), models, ...(token.trim() ? { token: token.trim() } : {}) });
-    setToken("");
-    if (ok) close();
-  };
-  return (
-    <div className="space-y-2 rounded-lg border border-border bg-background p-3 text-sm" data-testid={`edit-${a.label}`}>
-      <label className="flex items-center gap-2">Tipo
-        <select value={type} onChange={(e) => setType(e.target.value)} className={INPUT}>{plans.map((p) => <option key={p} value={p}>{PLAN_LABEL[p] ?? p}</option>)}</select>
-      </label>
-      <fieldset className="space-y-1">
-        <legend className="text-xs text-muted-foreground">Janela de uso (vazia = sempre)</legend>
-        <div className="flex flex-wrap gap-2">
-          {DAY_NAMES.map((d, i) => <label key={d} className="flex items-center gap-1"><input type="checkbox" checked={days.includes(i)} onChange={() => setDays(toggle(days, i))} />{d}</label>)}
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <input type="time" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="início" className={INPUT} />
-          <span>até</span>
-          <input type="time" value={to} onChange={(e) => setTo(e.target.value)} aria-label="fim" className={INPUT} />
-          <input value={tz} onChange={(e) => setTz(e.target.value)} aria-label="fuso" placeholder="America/Sao_Paulo" className={`${INPUT} w-52`} />
-        </div>
-        <p className="text-xs text-muted-foreground">Fim menor que o início vale a noite (ex.: 22:00 até 06:00 começa no dia marcado).</p>
-      </fieldset>
-      <label className="block">Papéis permitidos <span className="text-xs text-muted-foreground">(vazio = todos; ex.: orchestrator, other)</span>
-        <input value={roles} onChange={(e) => setRoles(e.target.value)} className={`${INPUT} mt-1 w-full`} />
-      </label>
-      <div className="flex flex-wrap items-center gap-3">
-        <span>Modelos permitidos <span className="text-xs text-muted-foreground">(nenhum marcado = todos)</span></span>
-        {tiers.map((t) => <label key={t} className="flex items-center gap-1"><input type="checkbox" checked={models.includes(t)} onChange={() => setModels(toggle(models, t))} />{t}</label>)}
-      </div>
-      <label className="block">Novo token <span className="text-xs text-muted-foreground">(opcional; substitui o atual e nunca é mostrado)</span>
-        <input type="password" value={token} onChange={(e) => setToken(e.target.value)} autoComplete="off" className={`${INPUT} mt-1 w-full font-mono`} />
-      </label>
-      {err && <p role="alert" className="text-xs text-tone-bad">{err}</p>}
-      <div className="flex gap-2"><Button size="sm" onClick={() => void save()}>Salvar</Button><Button size="sm" variant="outline" onClick={close}>Cancelar</Button></div>
-    </div>
-  );
-}
-
-/** Configurações > Contas do Claude (+ Máquinas). Reads need the hub token; every write the admin token. */
-export function AccountsSection({ admin }: { admin: string }) {
+/** The accounts view, its one write path and the outcome line, shared by both tabs. */
+export function useAccounts(admin: string) {
   const [view, setView] = useState<AccountsView | null | undefined>(undefined);
   const [msg, setMsg] = useState<Msg>(null);
-  const [editing, setEditing] = useState<string | null>(null);
-  const [label, setLabel] = useState("");
-  const [token, setToken] = useState("");
-  const [plan, setPlan] = useState("pro");
-  const [machine, setMachine] = useState("");
   const [credential, setCredential] = useState<string | null>(null);
-  const [margin, setMargin] = useState("");
-  const load = useCallback(() => void loadAccounts().then((v) => { setView(v); if (v?.marginPct !== undefined) setMargin(String(v.marginPct)); }), []);
+  const load = useCallback(() => void loadAccounts().then(setView), []);
   useEffect(load, [load]);
-
-  const canWrite = Boolean(view?.canWrite && admin);
-  // One path for every write: the answer is the new view; the credential of a new machine rides in it once.
-  const run = async (method: "POST" | "PUT" | "DELETE", path: string, body: unknown, done: string): Promise<boolean> => {
+  // The answer to every write is the new view; a new machine's credential rides in it once.
+  const run: Run = async (method, path, body, done) => {
     const r = await accountsCall(admin, method, path, body);
-    if (!("accounts" in r)) { setMsg({ ok: false, text: r.error }); return false; }
+    // An AccountsView may carry `error` too: the list is what marks a success.
+    if (!("accounts" in r)) {
+      setMsg({ ok: false, text: r.error ?? "erro" });
+      return false;
+    }
     setCredential(r.credential ?? null);
     setView({ ...r, credential: undefined });
     setMsg({ ok: true, text: done });
     return true;
   };
-  const add = async () => {
-    if (!label.trim() || !token.trim()) return setMsg({ ok: false, text: "Informe o nome da conta e o token." });
-    const ok = await run("POST", "", { label: label.trim(), token: token.trim(), type: plan }, "Conta adicionada.");
-    setToken(""); // never kept after sending, success or not
-    if (ok) setLabel("");
-  };
+  return { view, setView, msg, setMsg, run, credential, setCredential, canWrite: Boolean(view?.canWrite && admin) };
+}
+export type AccountsState = ReturnType<typeof useAccounts>;
 
-  if (view === undefined) return null;
-  if (view === null) return <p role="alert" className="text-sm text-tone-bad">Não deu para ler as contas deste hub (ele pode ser mais antigo que esta página).</p>;
+function Outcome({ msg }: { msg: Msg }) {
+  if (!msg) return null;
+  return <p role={msg.ok ? "status" : "alert"} className={`text-sm ${msg.ok ? "text-tone-ok" : "text-tone-bad"}`}>{msg.text}</p>;
+}
+
+/** `window.confirm`, in the design system. `onConfirm` runs on the destructive button. */
+function Confirm({ open, onOpenChange, title, body, action, onConfirm }: { open: boolean; onOpenChange: (v: boolean) => void; title: string; body: string; action: string; onConfirm: () => void }) {
   return (
-    <section className="space-y-3" data-testid="accounts-section">
-      <h2 className="text-base font-semibold">Contas do Claude</h2>
-      <p className="text-xs text-muted-foreground">{ESTIMATE_NOTE}</p>
-      <p className="text-xs text-muted-foreground">{ROUTING_NOTE}</p>
-      {!view.configured && <p className="text-xs text-tone-warn">Este hub não guarda contas (foi iniciado sem pasta de estado): nada daqui pode ser salvo.</p>}
-      {view.configured && !canWrite && <p className="text-xs text-tone-warn">Somente leitura: {view.canWrite ? "informe o token do admin acima para alterar." : "este hub não tem token do admin."}</p>}
-      {msg && <p role={msg.ok ? "status" : "alert"} className={`text-xs ${msg.ok ? "text-tone-ok" : "text-tone-bad"}`}>{msg.text}</p>}
+    <AlertDialog open={open} onOpenChange={onOpenChange}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription>{body}</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>Cancelar</AlertDialogCancel>
+          <AlertDialogAction className={buttonVariants({ variant: "destructive" })} onClick={onConfirm}>{action}</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  );
+}
 
-      {view.configured && (
-        <ul className="space-y-2">
-          {view.accounts.length === 0 && <li className="text-sm text-muted-foreground">Nenhuma conta ainda.</li>}
-          {view.accounts.map((a) => (
-            <li key={a.label} className="space-y-2 rounded-xl border border-border bg-card p-3" data-testid={`account-${a.label}`}>
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="font-medium">{a.label}</span>
-                <StatusChip tone="neutral">{PLAN_LABEL[a.type] ?? a.type}</StatusChip>
-                <StatusChip tone={TONE[a.state]}>{stateText(a)}</StatusChip>
-                <div className="ml-auto flex gap-2">
-                  <Button size="sm" variant="outline" disabled={!canWrite} onClick={() => void run("PUT", `/accounts/${a.label}`, { parked: !a.parked }, a.parked ? "Conta reativada." : "Conta pausada.")}>{a.parked ? "Reativar" : "Pausar"}</Button>
-                  <Button size="sm" variant="outline" disabled={!canWrite} onClick={() => setEditing(editing === a.label ? null : a.label)}>Editar</Button>
-                  <Button size="sm" variant="outline" disabled={!canWrite} onClick={() => { if (window.confirm(`Remover a conta “${a.label}”? O token é apagado do hub.`)) void run("DELETE", `/accounts/${a.label}`, undefined, "Conta removida."); }}>Remover</Button>
-                </div>
+function IconAction({ label, onClick, disabled, children }: { label: string; onClick: () => void; disabled?: boolean; children: ReactNode }) {
+  return (
+    <Button size="icon-sm" variant="ghost" aria-label={label} title={label} onClick={onClick} disabled={disabled}>
+      {children}
+    </Button>
+  );
+}
+
+function Field({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+  return (
+    <div className="grid gap-1.5 text-sm">
+      <span className="text-muted-foreground">{label}</span>
+      {children}
+      {hint && <span className="text-meta">{hint}</span>}
+    </div>
+  );
+}
+
+/** Editing one account, in a side sheet. The token is optional, replaces the old one and is cleared after sending. */
+
+const capOptions = (current: number) =>
+  [...new Set([...CAP_STEPS, current])].sort((x, y) => y - x).map((n) => ({ value: String(n), label: n === 100 ? "100% · sem limite" : `${n}%` }));
+const ZONES: string[] = (() => {
+  try {
+    return Intl.supportedValuesOf("timeZone");
+  } catch {
+    return ["America/Sao_Paulo", "UTC"];
+  }
+})();
+
+/** Editing one account, in a side sheet. The token is optional, replaces the old one and is cleared after sending. */
+function EditSheet({ a, plans, tiers, onClose, run }: { a: AccountView; plans: string[]; tiers: string[]; onClose: () => void; run: (body: Record<string, unknown>) => Promise<boolean> }) {
+  const [type, setType] = useState(a.type);
+  const [cap5h, setCap5h] = useState(String(a.cap5h));
+  const [capWeek, setCapWeek] = useState(String(a.capWeek));
+  const [days, setDays] = useState<number[]>(a.window?.days ?? []);
+  const [preset, setPreset] = useState(() => dayPreset(a.window?.days ?? []));
+  const [from, setFrom] = useState(a.window?.from ?? "09:00");
+  const [to, setTo] = useState(a.window?.to ?? "18:00");
+  const [tz, setTz] = useState(a.window?.tz ?? Intl.DateTimeFormat().resolvedOptions().timeZone);
+  const [roles, setRoles] = useState<string[]>(a.roles);
+  const [models, setModels] = useState<string[]>(a.models);
+  const [token, setToken] = useState("");
+  const [err, setErr] = useState("");
+  const always = preset === "always";
+  const choosePreset = (v: string) => {
+    setPreset(v);
+    const p = DAY_PRESETS.find((x) => x.value === v);
+    if (p) setDays(p.days);
+  };
+  const save = async () => {
+    const window = always ? null : buildWindow({ days, from, to, tz });
+    if (typeof window === "string") return setErr(window);
+    setErr("");
+    const ok = await run({ type, cap5h: Number(cap5h), capWeek: Number(capWeek), window, roles, models, ...(token.trim() ? { token: token.trim() } : {}) });
+    setToken("");
+    if (ok) onClose();
+  };
+  // Hours are offered every 30 min; a value saved by hand off that grid stays selectable.
+  const hours = (cur: string) => [...new Set([...HALF_HOURS, cur])].sort().map((h) => ({ value: h, label: h }));
+  return (
+    <Sheet open onOpenChange={(v) => !v && onClose()}>
+      <SheetContent className="w-full overflow-y-auto sm:max-w-md">
+        <SheetHeader>
+          <SheetTitle>{a.label}</SheetTitle>
+        </SheetHeader>
+        <form className="grid gap-6 px-4 pb-6" onSubmit={(e) => { e.preventDefault(); void save(); }}>
+          <Field label="Plano">
+            <Pick label="Plano" value={type} onChange={setType} options={plans.map((p) => ({ value: p, label: PLAN_LABEL[p] ?? p }))} />
+          </Field>
+          <div className="grid gap-1.5">
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Limite da sessão de 5h"><Pick label="Limite da sessão de 5h" value={cap5h} onChange={setCap5h} options={capOptions(a.cap5h)} /></Field>
+              <Field label="Limite semanal"><Pick label="Limite semanal" value={capWeek} onChange={setCapWeek} options={capOptions(a.capWeek)} /></Field>
+            </div>
+            <p className="text-meta">Quanto da franquia estimada a conta pode gastar antes de sair da rotação.</p>
+          </div>
+          <Field label="Quando pode ser usada">
+            <Pick label="Quando pode ser usada" value={preset} onChange={choosePreset} options={[...DAY_PRESETS, { value: "custom", label: "Escolher os dias…" }]} />
+            {preset === "custom" && (
+              <div className="flex flex-wrap gap-1">
+                {DAY_NAMES.map((d, i) => (
+                  <Button key={d} type="button" size="xs" variant={days.includes(i) ? "default" : "outline"} aria-pressed={days.includes(i)} onClick={() => setDays(toggle(days, i))}>{d}</Button>
+                ))}
               </div>
-              <dl className="grid gap-x-4 gap-y-1 text-xs sm:grid-cols-2">
-                <div><dt className="inline text-muted-foreground">Janela: </dt><dd className="inline">{windowText(a.window)}{a.window && !a.windowOpen ? " (fechada agora)" : ""}</dd></div>
-                <div><dt className="inline text-muted-foreground">Papéis: </dt><dd className="inline">{listText(a.roles, "todos")}</dd></div>
-                <div><dt className="inline text-muted-foreground">Modelos: </dt><dd className="inline">{listText(a.models, "todos")}</dd></div>
-                <div><dt className="inline text-muted-foreground">Uso: </dt><dd className="inline">{usageText(a.usage)}</dd></div>
-                <div className="sm:col-span-2"><dt className="inline text-muted-foreground">Até o limite: </dt><dd className="inline">{etaText(a.usage)}</dd></div>
-              </dl>
-              {editing === a.label && <EditForm a={a} plans={view.plans} tiers={view.tiers} close={() => setEditing(null)} run={(b) => run("PUT", `/accounts/${a.label}`, b, "Conta atualizada.")} />}
-            </li>
+            )}
+            {!always && (
+              <>
+                <div className="flex items-center gap-2">
+                  <Pick label="Início" value={from} onChange={setFrom} options={hours(from)} className="w-28" />
+                  <span className="text-muted-foreground">até</span>
+                  <Pick label="Fim" value={to} onChange={setTo} options={hours(to)} className="w-28" />
+                </div>
+                {/* Native autocomplete: ~400 zones, typed to filter. */}
+                <Input list="tz-list" value={tz} onChange={(e) => setTz(e.target.value)} aria-label="Fuso horário" placeholder="Buscar fuso…" />
+                <datalist id="tz-list">{ZONES.map((z) => <option key={z} value={z} />)}</datalist>
+                <span className="text-meta">Fim antes do início atravessa a noite.</span>
+              </>
+            )}
+          </Field>
+          <Field label="Quem pode usar" hint="Vazio = todos">
+            <RoleSelect value={roles} onChange={setRoles} />
+          </Field>
+          <Field label="Modelos" hint="Nenhum marcado = todos">
+            <div className="flex flex-wrap gap-1">
+              {tiers.map((t) => (
+                <Button key={t} type="button" size="xs" variant={models.includes(t) ? "default" : "outline"} aria-pressed={models.includes(t)} onClick={() => setModels(toggle(models, t))}>{t}</Button>
+              ))}
+            </div>
+          </Field>
+          <Field label="Trocar credencial" hint="Opcional. Substitui a atual e nunca é mostrada.">
+            <Input type="password" value={token} onChange={(e) => setToken(e.target.value)} autoComplete="off" className="font-mono" placeholder="sk-ant-…" />
+          </Field>
+          {err && <p role="alert" className="text-sm text-tone-bad">{err}</p>}
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" onClick={onClose}>Cancelar</Button>
+            <Button type="submit">Salvar</Button>
+          </div>
+        </form>
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+/** `other` is no agent: it is the LLM calls the parity CLI makes itself. */
+const OTHER = "other";
+const roleName = (r: string) => (r === OTHER ? "chamadas do parity" : agentName(r));
+
+function RoleChip({ role }: { role: string }) {
+  return (
+    <span className="inline-flex items-center gap-1.5 rounded-full bg-background py-0.5 pr-2.5 pl-0.5">
+      {role === OTHER ? <span className="grid size-5 place-items-center rounded-full bg-muted text-muted-foreground"><Terminal className="size-3" /></span> : <AgentAvatar agent={role} size="sm" />}
+      {roleName(role)}
+    </span>
+  );
+}
+
+// One stable icon component per role: MultiSelect takes a component, not an element.
+const roleIcons = new Map<string, (p: { className?: string }) => ReactNode>();
+const roleIcon = (r: string) => {
+  let I = roleIcons.get(r);
+  if (!I) {
+    I = () => (r === OTHER ? <span className="grid size-5 place-items-center rounded-full bg-muted text-muted-foreground"><Terminal className="size-3" /></span> : <AgentAvatar agent={r} size="sm" />);
+    roleIcons.set(r, I);
+  }
+  return I;
+};
+
+/** Pick roles by face and name, with search: every known agent plus parity's own calls. A role saved by hand stays selectable. */
+function RoleSelect({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
+  const all = [...new Set([...Object.keys(PERSONAS), OTHER, ...value])];
+  return <MultiSelect options={all.map((r) => ({ value: r, label: roleName(r), icon: roleIcon(r) }))} defaultValue={value} onValueChange={onChange} placeholder="Todos os agentes" maxCount={4} modalPopover className="max-w-none" />;
+}
+
+/** One window's estimated use: a bar to 100% of the allowance, a tick where this account's cap stops it. */
+function Meter({ label, pct, cap, used }: { label: string; pct: number | null; cap: number; used: number }) {
+  const p = Math.round((pct ?? 0) * 100);
+  const over = p >= cap;
+  return (
+    <div className="grid gap-1.5">
+      <div className="flex items-baseline justify-between gap-2 text-sm">
+        <span className="text-muted-foreground">{label}</span>
+        <span className="tnum">
+          ≈ {p}%<span className="text-meta"> · {fmtTokens(used)}{cap < 100 ? ` · limite ${cap}%` : ""}</span>
+        </span>
+      </div>
+      <div className="relative h-1.5 rounded-full bg-background" role="meter" aria-label={label} aria-valuenow={p} aria-valuemin={0} aria-valuemax={100}>
+        <div className={`h-full rounded-full ${over ? "bg-warning" : "bg-foreground/60"}`} style={{ width: `${Math.min(p, 100)}%` }} />
+        {cap < 100 && <div className="absolute -top-0.5 h-2.5 w-0.5 rounded-full bg-warning" style={{ left: `${cap}%` }} title={`limite ${cap}%`} />}
+      </div>
+    </div>
+  );
+}
+
+function AccountRow({ a, canWrite, onEdit, onRemove, run }: { a: AccountView; canWrite: boolean; onEdit: () => void; onRemove: () => void; run: Run }) {
+  const rules = rulesText(a);
+  // An API key's plan is always "API": say it once.
+  const facts = [a.source === "apiKey" ? null : (PLAN_LABEL[a.type] ?? a.type), a.source ? SOURCE_LABEL[a.source] : null, lastUsedText(a), capText(a), expiresText(a.expiresAt)].filter(Boolean);
+  return (
+    <li className="surface p-4" data-testid={`account-${a.label}`}>
+      <Collapsible>
+        <div className="flex items-center gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <span className="truncate text-sm font-medium">{a.label}</span>
+              <StatusChip tone={TONE[a.state]}>{stateText(a)}</StatusChip>
+            </div>
+            <p className="text-meta mt-0.5 sm:truncate">{facts.join(" · ")}</p>
+          </div>
+          <div className="flex shrink-0 items-center gap-0.5">
+            {canWrite && <>
+            <IconAction label={a.parked ? "Reativar" : "Pausar"} disabled={!canWrite} onClick={() => void run("PUT", `/accounts/${a.label}`, { parked: !a.parked }, a.parked ? "Conta reativada." : "Conta pausada.")}>
+              {a.parked ? <PlayCircle className="size-4" /> : <PauseCircle className="size-4" />}
+            </IconAction>
+            <IconAction label="Editar" disabled={!canWrite} onClick={onEdit}><Edit05 className="size-4" /></IconAction>
+            <IconAction label="Remover" disabled={!canWrite} onClick={onRemove}><Trash01 className="size-4" /></IconAction>
+            </>}
+            <CollapsibleTrigger asChild>
+              <Button size="icon-sm" variant="ghost" aria-label="Detalhes" title="Detalhes" className="[&[data-state=open]>svg]:rotate-180"><ChevronDown className="size-4 transition-transform" /></Button>
+            </CollapsibleTrigger>
+          </div>
+        </div>
+        <CollapsibleContent>
+          <div className="surface-inset mt-3 grid gap-4 p-4">
+            {a.usage.allowance ? (
+              <div className="grid gap-3 sm:grid-cols-2 sm:gap-6">
+                <Meter label="Sessão de 5h" pct={a.usage.pct5h} cap={a.cap5h} used={a.usage.used5h} />
+                <Meter label="Semana" pct={a.usage.pctWeek} cap={a.capWeek} used={a.usage.usedWeek} />
+              </div>
+            ) : (
+              <p className="text-sm tnum">{usageText(a.usage)}</p>
+            )}
+            <p className="text-meta">{etaText(a.usage)} · conta só as chamadas do próprio parity</p>
+            <div className="flex flex-wrap items-center gap-1.5 text-sm">
+              {rules.map((r) => <span key={r} className="rounded-md bg-background px-2 py-0.5">{r}</span>)}
+              {a.roles.map((r) => <RoleChip key={r} role={r} />)}
+              {!rules.length && !a.roles.length && <span className="text-muted-foreground">Sem restrições de horário, papel ou modelo</span>}
+            </div>
+            {a.addedAt && <p className="text-meta">Adicionada em {new Date(a.addedAt).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</p>}
+          </div>
+        </CollapsibleContent>
+      </Collapsible>
+    </li>
+  );
+}
+
+function RowsSkeleton() {
+  return <div className="grid gap-2">{[0, 1].map((i) => <Skeleton key={i} className="h-[72px] rounded-[14px]" />)}</div>;
+}
+
+function Unavailable({ view }: { view: AccountsView | null }) {
+  if (view === null) return <p role="alert" className="text-sm text-tone-bad">Não deu para ler as contas deste hub (ele pode ser mais antigo que esta página).</p>;
+  return <p className="text-sm text-tone-warn">Este hub foi iniciado sem pasta de estado: as contas não podem ser guardadas.</p>;
+}
+
+/** Configurações › Contas. Reads need the hub token; every write the admin token. */
+export function AccountsTab({ s, admin }: { s: AccountsState; admin: string }) {
+  const { view, msg, run, canWrite } = s;
+  const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<string | null>(null);
+  const [margin, setMargin] = useState<string | null>(null);
+
+  if (view === undefined) return <RowsSkeleton />;
+  if (!view?.configured) return <Unavailable view={view} />;
+  const edited = view.accounts.find((a) => a.label === editing);
+  const add = (
+    <Button disabled={!canWrite} onClick={() => setAdding(true)} title={canWrite ? undefined : "Desbloqueie a edição com o token do admin"}>
+      <Plus className="size-4" />Adicionar conta
+    </Button>
+  );
+  return (
+    <div className="flex flex-col gap-4" data-testid="accounts-section">
+      {view.accounts.length > 0 && <div className="flex items-center justify-end">{add}</div>}
+      <Outcome msg={msg} />
+      {view.accounts.length === 0 ? (
+        <div className="surface"><EmptyState title="Nenhuma conta ainda" description="Entre com uma conta do Claude, cole um token ou uma API key." buttonComponent={add} /></div>
+      ) : (
+        <ul className="flex flex-col gap-2">
+          {view.accounts.map((a) => (
+            <AccountRow key={a.label} a={a} canWrite={canWrite} run={run} onEdit={() => setEditing(a.label)} onRemove={() => setRemoving(a.label)} />
           ))}
         </ul>
       )}
 
-      {view.configured && (
-        <form className="space-y-2 rounded-xl border border-border bg-card p-3" onSubmit={(e) => { e.preventDefault(); void add(); }}>
-          <p className="text-sm font-medium">Adicionar conta</p>
-          <div className="flex flex-wrap items-center gap-2">
-            <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="nome (ex.: conta-a)" aria-label="Nome da conta" disabled={!canWrite} className={`${INPUT} w-44`} />
-            <select value={plan} onChange={(e) => setPlan(e.target.value)} aria-label="Tipo da conta" disabled={!canWrite} className={INPUT}>{view.plans.map((p) => <option key={p} value={p}>{PLAN_LABEL[p] ?? p}</option>)}</select>
-            <input type="password" value={token} onChange={(e) => setToken(e.target.value)} placeholder="token de `claude setup-token`" aria-label="Token da conta" autoComplete="off" disabled={!canWrite} className={`${INPUT} w-72 flex-1 font-mono`} />
-            <Button size="sm" type="submit" disabled={!canWrite}>Adicionar</Button>
-          </div>
-          <p className="text-xs text-muted-foreground">O token é gravado só no hub (modo 0600) e nunca mais é mostrado.</p>
-        </form>
-      )}
-
-      {view.configured && (
-        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card p-3 text-sm">
-          <label htmlFor="margin">Margem antes do limite (%)</label>
-          <input id="margin" type="number" min={0} max={100} value={margin} onChange={(e) => setMargin(e.target.value)} disabled={!canWrite} className={`${INPUT} w-20`} />
-          <Button size="sm" variant="outline" disabled={!canWrite} onClick={() => void run("PUT", "", { marginPct: Number(margin) }, "Margem salva.")}>Salvar</Button>
-          <span className="text-xs text-muted-foreground">0 = trocar só quando o limite for observado. {MARGIN_NOTE}</span>
-        </div>
-      )}
-
-      {view.configured && (
-        <div className="space-y-2" data-testid="machines">
-          <h3 className="text-sm font-semibold">Máquinas</h3>
-          <p className="text-xs text-muted-foreground">As máquinas pedem uma conta ao hub a cada processo e avisam quando uma chega ao limite. A credencial de uma máquina aparece uma vez e fica guardada só como hash.</p>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" disabled={!canWrite || !view.local?.available} onClick={() => void run("POST", "/machines/local", undefined, "Esta máquina está pronta: os hooks e o CLI leem a credencial sozinhos.")}>{view.local?.registered ? "Renovar credencial desta máquina" : "Usar nesta máquina"}</Button>
-            <span className="text-xs text-muted-foreground">O hub e os hooks estão no mesmo computador: grava a credencial da máquina `local` (modo 0600) na pasta de configuração, sem copiar nada. Os hooks a usam quando PARITY_HUB_URL aponta para este computador.</span>
-          </div>
-          {credential && (
-            <div role="status" className="space-y-1 rounded-lg border border-tone-warn bg-card p-3 text-xs">
-              <p className="font-medium text-tone-warn">Copie agora: esta credencial não será mostrada de novo.</p>
-              <p className="break-all font-mono text-sm" data-testid="new-credential">{credential}</p>
-              <p>Na máquina: <code>PARITY_HUB_URL</code> (https, ou http só no loopback) e <code>PARITY_MACHINE_TOKEN</code>.</p>
-              <Button size="sm" variant="outline" onClick={() => setCredential(null)}>Já copiei</Button>
-            </div>
-          )}
-          <ul className="space-y-1">
-            {view.machines.length === 0 && <li className="text-sm text-muted-foreground">Nenhuma máquina registrada.</li>}
-            {view.machines.map((m) => (
-              <li key={m.id} className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm" data-testid={`machine-${m.id}`}>
-                <span className="font-medium">{m.name}</span>
-                <StatusChip tone={m.revokedAt ? "neutral" : "ok"}>{m.revokedAt ? "revogada" : "ativa"}</StatusChip>
-                <span className="text-xs text-muted-foreground">visto por último: {m.lastSeen ? m.lastSeen.slice(0, 16).replace("T", " ") : "nunca"}</span>
-                <span className="text-xs text-muted-foreground">{scopeText(m)}</span>
-                {!m.revokedAt && <Button size="sm" variant="outline" disabled={!canWrite} onClick={() => {
-                  const l = window.prompt("Contas que esta máquina pode usar (separadas por vírgula; vazio = todas):", (m.labels ?? []).join(", "));
-                  if (l === null) return;
-                  const r = window.prompt("Papéis que esta máquina pode pedir (vazio = todos):", (m.roles ?? []).join(", "));
-                  if (r === null) return;
-                  void run("PUT", `/machines/${m.id}`, { labels: parseList(l), roles: parseList(r) }, "Escopo da máquina salvo.");
-                }}>Escopo</Button>}
-                {!m.revokedAt && <Button size="sm" variant="outline" className="ml-auto" disabled={!canWrite} onClick={() => { if (window.confirm(`Revogar a máquina “${m.name}”? Ela perde o acesso às contas agora.`)) void run("DELETE", `/machines/${m.id}`, undefined, "Máquina revogada."); }}>Revogar</Button>}
-              </li>
-            ))}
-          </ul>
-          <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); if (!machine.trim()) return; void run("POST", "/machines", { name: machine.trim() }, "Máquina registrada.").then((ok) => ok && setMachine("")); }}>
-            <input value={machine} onChange={(e) => setMachine(e.target.value)} placeholder="nome da máquina (ex.: sandbox-2)" aria-label="Nome da máquina" disabled={!canWrite} className={`${INPUT} w-64`} />
-            <Button size="sm" type="submit" variant="outline" disabled={!canWrite}>Registrar outra máquina</Button>
+      <Collapsible className="text-sm">
+        <CollapsibleTrigger className="focus-ring flex items-center gap-1 rounded text-muted-foreground hover:text-foreground [&[data-state=open]>svg]:rotate-180">
+          Como o uso é estimado <ChevronDown className="size-4 transition-transform" />
+        </CollapsibleTrigger>
+        <CollapsibleContent className="surface-inset mt-2 grid gap-3 p-3 text-muted-foreground">
+          <p>{ESTIMATE_NOTE}</p>
+          <p>{ROUTING_NOTE}</p>
+          <form className="flex flex-wrap items-center gap-2 text-foreground" onSubmit={(e) => { e.preventDefault(); void run("PUT", "", { marginPct: Number(margin ?? view.marginPct ?? 0) }, "Margem salva."); }}>
+            <label htmlFor="margin">Margem antes do limite</label>
+            <Input id="margin" type="number" min={0} max={100} value={margin ?? String(view.marginPct ?? 0)} onChange={(e) => setMargin(e.target.value)} disabled={!canWrite} className="tnum w-20" />
+            <span>%</span>
+            <Button size="sm" variant="outline" type="submit" disabled={!canWrite}>Salvar</Button>
           </form>
-          <p className="text-xs text-muted-foreground">Se uma máquina for comprometida: revogue-a aqui e troque o token da conta com <code>claude setup-token</code>. Um token emprestado fica no ambiente do processo dela enquanto a chamada dura.</p>
+          <p>0 = trocar só quando o limite for observado. {MARGIN_NOTE}</p>
+        </CollapsibleContent>
+      </Collapsible>
+
+      <AddAccountDialog open={adding} onOpenChange={setAdding} admin={admin} plans={view.plans} onAdded={(v, label) => { s.setView(v); s.setMsg({ ok: true, text: `Conta “${label}” adicionada.` }); setAdding(false); }} />
+      {edited && <EditSheet a={edited} plans={view.plans} tiers={view.tiers} onClose={() => setEditing(null)} run={(b) => run("PUT", `/accounts/${edited.label}`, b, "Conta atualizada.")} />}
+      <Confirm
+        open={removing !== null}
+        onOpenChange={(v) => !v && setRemoving(null)}
+        title={`Remover “${removing}”?`}
+        body="A credencial é apagada do hub, junto com os limites e o uso registrados."
+        action="Remover"
+        onConfirm={() => { if (removing) void run("DELETE", `/accounts/${removing}`, undefined, "Conta removida."); setRemoving(null); }}
+      />
+    </div>
+  );
+}
+
+function ScopeSheet({ m, labels, onClose, run }: { m: MachineView; labels: string[]; onClose: () => void; run: Run }) {
+  const [allowed, setAllowed] = useState<string[]>(m.labels ?? []);
+  const [roles, setRoles] = useState<string[]>(m.roles ?? []);
+  return (
+    <Sheet open onOpenChange={(v) => !v && onClose()}>
+      <SheetContent className="w-full sm:max-w-md">
+        <SheetHeader><SheetTitle>{m.name}</SheetTitle></SheetHeader>
+        <form className="grid gap-5 px-4" onSubmit={(e) => { e.preventDefault(); void run("PUT", `/machines/${m.id}`, { labels: allowed, roles }, "Escopo salvo.").then((ok) => ok && onClose()); }}>
+          <Field label="Contas que pode usar" hint="Nenhuma marcada = todas">
+            <MultiSelect options={labels.map((l) => ({ value: l, label: l }))} defaultValue={allowed} onValueChange={setAllowed} placeholder="Todas as contas" maxCount={4} modalPopover className="max-w-none" />
+          </Field>
+          <Field label="Quem pode pedir conta" hint="Nenhum marcado = todos">
+            <RoleSelect value={roles} onChange={setRoles} />
+          </Field>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="ghost" onClick={onClose}>Cancelar</Button>
+            <Button type="submit">Salvar</Button>
+          </div>
+        </form>
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+/** Configurações › Máquinas: who may borrow an account from this hub. */
+export function MachinesTab({ s }: { s: AccountsState }) {
+  const { view, msg, run, canWrite, credential, setCredential } = s;
+  const [name, setName] = useState("");
+  const [scoping, setScoping] = useState<string | null>(null);
+  const [revoking, setRevoking] = useState<MachineView | null>(null);
+  const { copied, handleCopy } = useCopy();
+
+  if (view === undefined) return <RowsSkeleton />;
+  if (!view?.configured) return <Unavailable view={view} />;
+  const live = view.machines.filter((m) => !m.revokedAt);
+  const scoped = live.find((m) => m.id === scoping);
+  return (
+    <div className="flex flex-col gap-4" data-testid="machines">
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        <Button
+          disabled={!canWrite || !view.local?.available}
+          title="O hub e os hooks rodam neste computador: grava a credencial da máquina `local` (0600), sem copiar nada."
+          onClick={() => void run("POST", "/machines/local", undefined, "Este computador está pronto: os hooks e o CLI leem a credencial sozinhos.")}
+        >
+          {view.local?.registered ? "Renovar credencial deste computador" : "Usar neste computador"}
+        </Button>
+      </div>
+      <Outcome msg={msg} />
+      {credential && (
+        <div role="status" className="surface grid gap-2 p-4">
+          <p className="text-sm font-medium text-tone-warn">Copie agora: esta credencial não aparece de novo.</p>
+          <div className="surface-inset flex items-center gap-2 p-2">
+            <span className="min-w-0 flex-1 break-all font-mono text-xs" data-testid="new-credential">{credential}</span>
+            <Button size="icon-sm" variant="ghost" aria-label={copied ? "Copiado" : "Copiar"} onClick={() => void handleCopy(credential)}><Copy01 className="size-4" /></Button>
+          </div>
+          <p className="text-meta">Na máquina: <code>PARITY_HUB_URL</code> (https, ou http só no loopback) e <code>PARITY_MACHINE_TOKEN</code>.</p>
+          <div><Button size="sm" variant="outline" onClick={() => setCredential(null)}>Já copiei</Button></div>
         </div>
       )}
-    </section>
+      {view.machines.length === 0 ? (
+        <div className="surface"><EmptyState title="Nenhuma máquina registrada" description="Cada máquina pede uma conta ao hub a cada processo e avisa quando ela chega ao limite." /></div>
+      ) : (
+        <ul className="flex flex-col gap-2">
+          {view.machines.map((m) => (
+            <li key={m.id} className={`surface flex items-center gap-3 p-4 ${m.revokedAt ? "opacity-60" : ""}`} data-testid={`machine-${m.id}`}>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <span className="truncate text-sm font-medium">{m.name}</span>
+                  {m.revokedAt && <StatusChip tone="neutral">revogada</StatusChip>}
+                </div>
+                <p className="text-meta mt-0.5 sm:truncate">{m.lastSeen ? `visto ${m.lastSeen.slice(0, 16).replace("T", " ")}` : "nunca visto"} · {scopeText(m)}</p>
+              </div>
+              {!m.revokedAt && canWrite && (
+                <div className="flex shrink-0 items-center gap-0.5">
+                  <IconAction label="Escopo" disabled={!canWrite} onClick={() => setScoping(m.id)}><Edit05 className="size-4" /></IconAction>
+                  <IconAction label="Revogar" disabled={!canWrite} onClick={() => setRevoking(m)}><Trash01 className="size-4" /></IconAction>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); if (name.trim()) void run("POST", "/machines", { name: name.trim() }, "Máquina registrada.").then((ok) => ok && setName("")); }}>
+        <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="sandbox-2" aria-label="Nome da máquina" disabled={!canWrite} className="w-56" />
+        <Button type="submit" variant="outline" disabled={!canWrite || !name.trim()}>Registrar outra máquina</Button>
+      </form>
+      <p className="text-meta">Máquina comprometida: revogue aqui e troque a credencial da conta. Uma credencial emprestada fica no ambiente do processo enquanto a chamada dura.</p>
+      {scoped && <ScopeSheet m={scoped} labels={view.accounts.map((a) => a.label)} onClose={() => setScoping(null)} run={run} />}
+      <Confirm
+        open={revoking !== null}
+        onOpenChange={(v) => !v && setRevoking(null)}
+        title={`Revogar “${revoking?.name}”?`}
+        body="Ela perde o acesso às contas agora."
+        action="Revogar"
+        onConfirm={() => { if (revoking) void run("DELETE", `/machines/${revoking.id}`, undefined, "Máquina revogada."); setRevoking(null); }}
+      />
+    </div>
   );
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ESTIMATE_NOTE, MARGIN_NOTE, PLAN_LABEL, ROUTING_NOTE, buildWindow, etaText, listText, parseList, scopeText, stateText, usageText, windowText } from "../../../cockpit/src/lib/accounts.ts";
+import { ESTIMATE_NOTE, MARGIN_NOTE, PLAN_LABEL, ROUTING_NOTE, agoText, buildWindow, daysText, capText, expiresText, lastUsedText, parseCap, etaText, listText, parseList, scopeText, stateText, usageText, windowText } from "../../../cockpit/src/lib/accounts.ts";
 import type { AccountUsage } from "../../../cockpit/src/lib/hub.ts";
 
 const usage = (over: Partial<AccountUsage> = {}): AccountUsage => ({
@@ -42,8 +42,10 @@ describe("accounts screen logic", () => {
     expect(stateText({ state: "limited", limitedUntil: "2026-03-04T15:30:00.000Z" })).toBe("no limite até 15:30 UTC");
     expect(stateText({ state: "active", limitedUntil: null })).toBe("ativa");
     expect(windowText(null)).toBe("sempre");
-    expect(windowText({ days: [1, 2], from: "22:00", to: "06:00", tz: "UTC" })).toBe("seg, ter 22:00–06:00 (UTC)");
+    expect(windowText({ days: [1, 2], from: "22:00", to: "06:30", tz: "UTC" }, "America/Sao_Paulo")).toBe("seg, ter · 22h–6h30 (UTC)");
+    expect(windowText({ days: [1, 2, 3, 4, 5], from: "09:00", to: "18:00", tz: "America/Sao_Paulo" }, "America/Sao_Paulo")).toBe("seg a sex · 9h–18h");
     expect(windowText({ days: [0, 1, 2, 3, 4, 5, 6], from: "00:00", to: "12:00", tz: "UTC" })).toContain("todos os dias");
+    expect([daysText([0, 6]), daysText([1, 3, 5]), daysText([0, 1, 2, 5])]).toEqual(["sáb e dom", "seg, qua, sex", "dom a ter, sex"]);
     expect(listText([], "todos")).toBe("todos");
     expect(listText(["haiku"])).toBe("haiku");
   });
@@ -60,5 +62,26 @@ describe("accounts screen logic", () => {
   it("parses the roles field", () => {
     expect(parseList("Orchestrator, reviewer  other,orchestrator")).toEqual(["orchestrator", "reviewer", "other"]);
     expect(parseList("  ")).toEqual([]);
+  });
+});
+
+describe("what the accounts list says about use, never a secret", () => {
+  const NOW = Date.parse("2026-03-04T12:00:00.000Z");
+  it("last use: when and where, or never", () => {
+    expect(lastUsedText({ lastUsedAt: null, lastMachine: null }, NOW)).toBe("nunca usada");
+    expect(lastUsedText({ lastUsedAt: "2026-03-04T11:48:00.000Z", lastMachine: "sandbox-2" }, NOW)).toBe("usada há 12 min em sandbox-2");
+    expect(lastUsedText({ lastUsedAt: "2026-03-04T11:59:30.000Z", lastMachine: null }, NOW)).toBe("usada agora");
+    expect(agoText("2026-03-02T12:00:00.000Z", NOW)).toBe("há 2 d");
+  });
+  it("caps: silent at 100%, named below it; parseCap takes 1-100 integers only", () => {
+    expect(capText({ cap5h: 100, capWeek: 100 })).toBeNull();
+    expect(capText({ cap5h: 60, capWeek: 100 })).toBe("até 60% das 5h");
+    expect(capText({ cap5h: 60, capWeek: 80 })).toBe("até 60% das 5h · 80% da semana");
+    expect([parseCap("60"), parseCap("100"), parseCap("0"), parseCap("101"), parseCap("5.5"), parseCap("")]).toEqual([60, 100, null, null, null, null]);
+  });
+  it("only an imported credential expires", () => {
+    expect(expiresText(null, NOW)).toBeNull();
+    expect(expiresText("2026-03-04T11:00:00.000Z", NOW)).toBe("expirou");
+    expect(expiresText("2026-03-04T15:00:00.000Z", NOW)).toMatch(/^expira em /);
   });
 });

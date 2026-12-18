@@ -133,7 +133,7 @@ try {
     (kind === "rate_limit" || HARD_FAILURES.has(kind)) &&
     !conductorApplies(process.env, process.env.CONDUCTOR_SESSION_ID)
   ) {
-    const label = currentLabel(dir, labels, process.env.CLAUDE_CODE_OAUTH_TOKEN);
+    const label = currentLabel(dir, labels, process.env.CLAUDE_CODE_OAUTH_TOKEN || process.env.ANTHROPIC_API_KEY);
     if (label) {
       const now = Date.now();
       const text = [input.last_assistant_message, input.error_details, input.error_message].join(

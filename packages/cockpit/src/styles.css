@@ -74,3 +74,13 @@
   header button, header a:not(.site-menu a) { min-width: 44px; display: inline-flex; align-items: center; justify-content: center; }
   .site-menu a, .site-menu span.block { padding-block: 12px; }
 }
+
+/* The DS v1.21 vocabulary (`surface`, `surface-inset`, `text-meta`, …), restated with this vendored
+   copy's tokens: the vendor predates it, and re-vendoring would restyle every screen at once. When the
+   vendor is synced past v1.21 these become duplicates and should be deleted. */
+@utility surface { background-color: var(--card); color: var(--card-foreground); border-radius: 14px; box-shadow: var(--card-shadow); }
+@utility surface-inset { background-color: var(--muted); border-radius: var(--radius-lg); }
+@utility text-meta { font-size: var(--text-xs); line-height: 1.0625rem; font-variant-numeric: tabular-nums; color: var(--muted-foreground); }
+@utility font-display { font-weight: 640; letter-spacing: -0.03em; text-wrap: balance; }
+@utility tnum { font-variant-numeric: tabular-nums; }
+@utility focus-ring { &:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; } }
