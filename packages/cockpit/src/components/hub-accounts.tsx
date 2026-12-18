@@ -361,6 +361,14 @@ export function AccountsTab({ s, admin, onUnlock }: { s: AccountsState; admin: s
   const [editing, setEditing] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
   const [margin, setMargin] = useState<string | null>(null);
+  // "Adicionar conta" while locked opens the unlock dialog; once the token is accepted, carry on to the form it was for.
+  const [wantAdd, setWantAdd] = useState(false);
+  useEffect(() => {
+    if (wantAdd && canWrite) {
+      setWantAdd(false);
+      setAdding(true);
+    }
+  }, [wantAdd, canWrite]);
 
   if (view === undefined) return <RowsSkeleton />;
   if (!view?.configured) return <Unavailable view={view} />;
@@ -369,7 +377,7 @@ export function AccountsTab({ s, admin, onUnlock }: { s: AccountsState; admin: s
   const hubEditable = Boolean(view.canWrite);
   const add = (
     <div className="flex flex-col items-end gap-1">
-      <Button disabled={!hubEditable} onClick={() => (canWrite ? setAdding(true) : onUnlock())}>
+      <Button disabled={!hubEditable} onClick={() => { if (canWrite) return setAdding(true); setWantAdd(true); onUnlock(); }}>
         <Plus className="size-4" />Adicionar conta
       </Button>
       {!hubEditable && <p className="text-meta">Este hub não tem token de admin: defina PARITY_HUB_ADMIN_TOKEN (ou adminToken em hub-settings.json) e reinicie para adicionar contas.</p>}

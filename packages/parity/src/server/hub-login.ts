@@ -62,6 +62,17 @@ export const strip = (s: string) =>
     .replace(/\x1b\[[0-9;?>]*[a-zA-Z]/g, "")
     .replace(/\r/g, "");
 
+/** The last few lines the CLI printed, one line, with the submitted code and anything token-shaped masked. */
+const lastLines = (out: string, code: string): string => {
+  let t = out.replace(/sk-ant-[\w-]+/g, "sk-ant-…");
+  for (const part of [code, ...code.split("#")]) if (part.length >= 8) t = t.split(part).join("…");
+  const lines = t
+    .split("\n")
+    .map((l) => l.replace(/[\s─│╭╮╰╯✻✽✶✳✢·*]+/g, " ").trim())
+    .filter((l) => l.length > 1);
+  return lines.slice(-3).join(" / ").slice(-300);
+};
+
 interface Session {
   id: string;
   child: ChildProcess;
@@ -80,7 +91,9 @@ export function createLogins(
 ): Logins {
   const command = o.command ?? SETUP_TOKEN_COMMAND;
   const ttlMs = o.ttlMs ?? 10 * 60_000;
-  const waitMs = o.waitMs ?? 60_000;
+  // Minutes, not seconds: after the code the CLI exchanges it and checks the subscription, and a slow
+  // answer used to end here as a refusal nobody could explain.
+  const waitMs = o.waitMs ?? 120_000;
   // ponytail: one sign-in at a time; a second start cancels the first. Enough for one admin page.
   let current: Session | null = null;
 
@@ -121,7 +134,10 @@ export function createLogins(
           env: { ...process.env, BROWSER: "true" },
         });
       } catch {
-        return { error: "não deu para iniciar o `claude setup-token` no computador do hub (precisa de python3 e do Claude Code)" };
+        return {
+          error:
+            "não deu para iniciar o `claude setup-token` no computador do hub (precisa de python3 e do Claude Code)",
+        };
       }
       const s: Session = {
         id: randomBytes(6).toString("hex"),
@@ -159,19 +175,30 @@ export function createLogins(
       if (!/^[\w#.~-]{8,400}$/.test(clean))
         return { error: "código inválido: cole exatamente o que a página da Anthropic mostrou" };
       const before = s.out.length;
-      s.child.stdin?.write(`${clean}\r`);
+      // Claude Code turns bracketed paste on (ESC[?2004h) and treats a long chunk as a paste: a `\r` inside
+      // it becomes a newline in the field, not Enter, and the CLI waits forever. A short code (as in a
+      // quick test) slips under that and submits, which is how this hid. So: the code as an explicit
+      // paste, then Enter on its own write.
+      s.child.stdin?.write(`\x1b[200~${clean}\x1b[201~`);
+      await new Promise((r) => setTimeout(r, 300));
+      s.child.stdin?.write("\r");
       // Only output after the code counts: nothing before it can be the token.
       // Stops at the token, or at the CLI's own refusal: it may not exit after one.
       const got = await waitFor(s, (out) => {
         const t = strip(out.slice(before));
         return TOKEN.exec(t)?.[0] ?? OAUTH_ERROR.exec(t)?.[0] ?? null;
       });
+      // Still running here means the wait ran out, not that the CLI gave up.
+      const timedOut = !got && s.child.exitCode === null;
       stop(s);
       if (got && TOKEN.test(`${got} `)) return { token: got };
       const said = got?.replace(/\s+/g, " ").trim();
       if (said && !said.includes(clean)) return { error: said };
+      // Neither a token nor a refusal: say what the CLI did show, so the next failure has a cause on screen.
+      // The code (each half of code#state) and anything token-shaped are masked; it is the admin's own sign-in.
+      const tail = lastLines(strip(s.out.slice(before)), clean);
       return {
-        error: "a Anthropic não aceitou o código (ele vale uma vez e expira rápido): comece de novo",
+        error: `a Anthropic não aceitou o código (ele vale uma vez e expira rápido): comece de novo${timedOut ? " (sem resposta do Claude Code a tempo)" : ""}${tail ? ` — o Claude Code mostrou: ${tail}` : ""}`,
       };
     },
 
