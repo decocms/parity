@@ -62,7 +62,10 @@ function unwrap(words) {
   for (;;) {
     while (w.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(w[0])) w = w.slice(1);
     const head = w[0]?.split("/").pop();
-    if (LAUNCHERS.has(head)) w = w.slice(1);
+    // `parity exec -- <cmd>` runs <cmd> and only summarizes it: the deploy and server vetoes must
+    // read through it. (The stdin form's heredoc lines are already bare in the Bash call.)
+    if (head === "parity" && w[1] === "exec") w = w.slice(w[2] === "--" ? 3 : 2);
+    else if (LAUNCHERS.has(head)) w = w.slice(1);
     else if (SUBLAUNCH[head]?.includes(w[1])) w = w.slice(2);
     else if (head === "yarn" && w.length > 1)
       w = w.slice(1); // `yarn deploy` runs the script

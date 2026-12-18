@@ -8,6 +8,10 @@ import { join } from "node:path";
 
 export const CLAUDE = process.env.PARITY_CLAUDE_BIN ?? "claude";
 
+// orchestrator → agent → runner and no deeper (hooks/delegation-guard.mjs says why). Forced, not
+// defaulted: a 3 exported in the user's shell would leave a layer nobody budgeted for.
+const SPAWN_DEPTH = { CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: "2" };
+
 /**
  * Detached, output to a log (never the env): the caller is about to exit and
  * the run lasts as long as the migration does. Resolves true once spawned.
@@ -23,7 +27,12 @@ export async function spawnClaudeLogged({ parityDir, cwd, env, prompt, session }
   ];
   const log = openSync(join(parityDir, "resume.log"), "a");
   try {
-    const child = spawn(CLAUDE, args, { cwd, env, detached: true, stdio: ["ignore", log, log] });
+    const child = spawn(CLAUDE, args, {
+      cwd,
+      env: { ...(env ?? process.env), ...SPAWN_DEPTH },
+      detached: true,
+      stdio: ["ignore", log, log],
+    });
     const ok = await new Promise((res) => {
       child.once("spawn", () => res(true));
       child.once("error", () => res(false));

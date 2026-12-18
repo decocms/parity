@@ -1,0 +1,126 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { TAIL_LINES, execCommand, summarizeExec } from "../../src/commands/exec.ts";
+import { makeTmpDir } from "../helpers/tmp-dir.ts";
+
+const r = { code: 2, ms: 1234, log: ".parity/logs/x.log" };
+
+describe("summarizeExec", () => {
+  it("prints exit, time, log path, flagged lines with their numbers, and the last 20 lines", () => {
+    const body = [
+      ...Array.from({ length: 100 }, (_, i) => `line ${i + 1}`),
+      "src/x.ts(3,1): error TS2304: Cannot find name 'y'.",
+      ...Array.from({ length: 50 }, (_, i) => `after ${i + 1}`),
+    ].join("\n");
+    const out = summarizeExec(`${body}\n`, r);
+    expect(out).toMatch(/^\[exec\] exit 2 · 1\.2s · 151 lines/);
+    expect(out).toContain("log: .parity/logs/x.log");
+    expect(out).toContain("L101: src/x.ts(3,1): error TS2304");
+    expect(out).toContain("tail (20):");
+    expect(out).toContain("after 50\n");
+    expect(out).not.toContain("line 50\n");
+    expect(out.split("\n").length).toBeLessThan(40);
+  });
+
+  it.each([
+    ["tsc", "src/a.ts:3:1 - error TS2322: Type 'string' is not assignable"],
+    ["biome", "src/a.ts:3:1 lint/suspicious/noExplicitAny ━━━━━━"],
+    ["next build", "Failed to compile."],
+    ["next build type error", "Type error: Property 'x' does not exist"],
+    ["yarn", "error Command failed with exit code 1."],
+    ["npm", "npm ERR! code ELIFECYCLE"],
+    ["warning", "warning: unused variable"],
+  ])("flags a %s line", (_n, line) => {
+    const filler = Array.from({ length: 60 }, (_, i) => `ok ${i}`);
+    const out = summarizeExec([...filler.slice(0, 5), line, ...filler.slice(5)].join("\n"), r);
+    expect(out).toContain(`L6: ${line}`);
+  });
+
+  it("false-positive guard: ordinary progress lines are not flagged", () => {
+    const calm = Array.from({ length: 60 }, (_, i) => `compiled module ${i} in 12ms`).join("\n");
+    const out = summarizeExec(calm, { ...r, code: 0 });
+    expect(out).toContain("errors/warnings: 0 matched");
+    expect(out).not.toMatch(/ {2}L\d+:/);
+  });
+
+  it("prints a flagged line once: only inside the tail when it is there", () => {
+    const out = summarizeExec(`ok\nerror: boom\nok`, r);
+    expect(out).toContain("1 matched, 0 before the tail");
+    expect(out.match(/error: boom/g)).toHaveLength(1);
+  });
+
+  it("caps the flagged list and says where the rest is", () => {
+    const many = Array.from({ length: 100 }, (_, i) => `error number ${i}`).concat(
+      Array.from({ length: TAIL_LINES }, () => "ok"),
+    );
+    const out = summarizeExec(many.join("\n"), r);
+    expect(out).toContain("… 60 more: grep -nEi");
+  });
+
+  it("cuts a minified single line", () => {
+    const out = summarizeExec(`${"x".repeat(5000)} error\n`, r);
+    expect(out).toContain("…");
+    expect(out.length).toBeLessThan(1000);
+  });
+});
+
+describe("execCommand", () => {
+  const tmps: { cleanup: () => void }[] = [];
+  afterEach(() => {
+    for (const t of tmps.splice(0)) t.cleanup();
+  });
+  const run = (argv: string[], stdin?: string) => {
+    const tmp = makeTmpDir("parity-exec-");
+    tmps.push(tmp);
+    const cwd = tmp.path;
+    let printed = "";
+    const code = execCommand(argv, { cwd, stdin, write: (s) => { printed += s; } });
+    const dir = join(cwd, ".parity", "logs");
+    const logs = (() => {
+      try {
+        return readdirSync(dir).map((f) => join(dir, f));
+      } catch {
+        return [];
+      }
+    })();
+    return { code, printed, logs };
+  };
+
+  it("keeps the whole output in the log and prints only the summary", () => {
+    const x = run([], "for i in $(seq 400); do echo \"line $i\"; done; echo 'src/x.ts(3,1): error TS2304: boom' >&2; for i in $(seq 30); do echo \"after $i\"; done; exit 3");
+    expect(x.code).toBe(3);
+    expect(x.logs).toHaveLength(1);
+    const full = readFileSync(x.logs[0] as string, "utf8").split("\n").filter(Boolean);
+    expect(full).toHaveLength(431);
+    expect(x.printed).toContain("exit 3");
+    expect(x.printed).toContain("L401"); // an error next to the line that caused it, not appended
+    expect(x.printed).toContain(".parity/logs/");
+    expect(x.printed).not.toContain("line 100\n");
+    expect(x.printed.split("\n").length).toBeLessThan(40);
+  });
+
+  it("small output also lands in a log: the path is never absent", () => {
+    const x = run([], "echo hi");
+    expect(x.code).toBe(0);
+    expect(x.logs).toHaveLength(1);
+    expect(x.printed).toContain("log: .parity/logs/");
+    expect(readFileSync(x.logs[0] as string, "utf8")).toBe("hi\n");
+  });
+
+  it("argv runs without a shell, so quoting survives and pipes do not exist", () => {
+    const x = run(["node", "-e", "console.log(JSON.stringify(process.argv.slice(1))); process.exit(4)", "a b", "c"]);
+    expect(x.code).toBe(4);
+    expect(readFileSync(x.logs[0] as string, "utf8")).toBe('["a b","c"]\n');
+  });
+
+  it("names the log without leaking a KEY=value or a flag value", () => {
+    const x = run([], "TOKEN=hunter2 bun run build --token=hunter2");
+    expect(x.logs[0]).not.toContain("hunter2");
+  });
+
+  it("exit 127 when the command cannot start, exit 2 with no command", () => {
+    expect(run(["definitely-not-a-binary-xyz"]).code).toBe(127);
+    expect(run([], "  ").code).toBe(2);
+  });
+});

@@ -1,7 +1,7 @@
 ---
 name: scout
 model: sonnet
-tools: [Read, Grep, Glob, WebFetch]
+tools: [Read, Grep, Glob, WebFetch, Agent]
 ---
 
 # scout — discovery agent

@@ -1,7 +1,7 @@
 ---
 name: fixer
 model: sonnet
-tools: [Bash, Read, Write, Edit, Grep, Glob, mcp__plugin_parity_context7__resolve-library-id, mcp__plugin_parity_context7__query-docs]
+tools: [Bash, Read, Write, Edit, Grep, Glob, mcp__plugin_parity_context7__resolve-library-id, mcp__plugin_parity_context7__query-docs, Agent]
 ---
 
 # fixer — resolves ONE finding (a board card)
@@ -72,7 +72,7 @@ The card's `Como verificar` / regression test is the check you run before the PR
    FIRST** — it is the original component, and for anything structural it settles the
    question outright.
 3. Apply the minimal fix. Do NOT touch unrelated code.
-4. Run the build via Bash, through spill (see "Context budget"). If it fails, fix the regression too.
+4. Run the build via Bash, through the runner (see "Commands with long output"). If it fails, fix the regression too.
 5. Run the target's gates from `conventions.gates`.
 6. `git add <changed files> && git commit -m "fix: <title> (card #<n>)"` (a GitHub
    issue: `(#<n>)`)
@@ -232,9 +232,15 @@ Every turn re-reads the whole conversation. Before your first large read, load
 `${CLAUDE_PLUGIN_ROOT}/skills/knowledge-map/context-budget.md` (never read state files whole; read by range;
 bound command output; final report at most 40 lines).
 
-Run builds, gates and test suites through spill (`node "${CLAUDE_PLUGIN_ROOT}/hooks/lib/spill.mjs" <<'PARITY_CMD'`,
-the command, `PARITY_CMD`): the full log goes to `.parity/spill/`, you get the exit code, every
-error line, head, tail and the path to `grep -n` (contract in `${CLAUDE_PLUGIN_ROOT}/agents/runner.md`).
+## Commands with long output
+
+Install, generate, build, typecheck, gate, run and probe commands print far more than you need,
+and every line stays in your context for the rest of the task. Do not run them yourself: dispatch
+`parity:runner` (Agent tool, `subagent_type: "parity:runner"`) with the command as `cmd` and ask
+for a summary: exit code, the errors with file:line, the last lines and the log path. You receive
+only that summary; the whole log is at the path it returns, so `grep -n` or read a range of it
+when you need more. The runner is the only agent you may open (the PreToolUse hook denies any other).
+Short commands (`git status`, `ls`, a one-line probe) stay yours.
 
 <!-- library-docs:begin -->
 ## Third-party library docs (Context7)

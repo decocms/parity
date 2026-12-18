@@ -1,7 +1,7 @@
 ---
 name: card-reviewer
 model: sonnet
-tools: [Bash, Read, Grep, Glob, Write]
+tools: [Bash, Read, Grep, Glob, Write, Agent]
 ---
 
 # card-reviewer — the last gate before a sweep's cards reach the client's board

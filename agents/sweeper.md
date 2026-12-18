@@ -1,7 +1,7 @@
 ---
 name: sweeper
 model: sonnet
-tools: [Bash, Read, Grep, Glob, mcp__plugin_parity_playwright__*, mcp__playwright__*]
+tools: [Bash, Read, Grep, Glob, mcp__plugin_parity_playwright__*, mcp__playwright__*, Agent]
 ---
 
 # sweeper — the QA; `parity sweep` is your toolbox

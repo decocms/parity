@@ -46,6 +46,7 @@
 | `parity probe` | Read ONE page, fast, print only what was asked (compact JSON): section heights, WHICH links / images / text differ, console and requests by pattern, an element's box and style, whether a click lands. The replacement for a throwaway browser script ([below](#parity-probe--one-question-one-page-seconds)) |
 | `parity inventory` | What a listing (`--kind plp`) or product page (`--kind pdp`) is made of, per side and viewport, and with `--cand` + `--prod` what differs structurally (not prices): cards, facets, sort, pagination, banner, variants, buy CTAs. The replacement for a throwaway card-counting script ([below](#parity-inventory--what-is-on-the-page-not-what-it-costs)) |
 | `parity capacity` | May one more heavy agent start on this machine now, and how many more? Cores, load, available memory, swap and free disk -> `slots`; exit 0 admit, 1 no headroom, 2 could not measure enough ([below](#parity-capacity--may-one-more-agent-start)) |
+| `parity exec` | Run ONE command and keep its whole output out of the caller's context: stdout+stderr go to `.parity/logs/<id>.log`; printed are the exit code, the time, every error/warning line with its line number, the last 20 lines and the log path. Deterministic, no LLM; the runner subagent uses it ([below](#parity-exec--a-long-log-never-enters-an-agents-context)) |
 | `parity loop state` | Is the run draining for a context restart? Reads the `loop.json` next to the nearest `.parity/migration.json` (the file the Stop hook writes); exit 0 not draining, 1 draining (dispatch nothing), 2 unreadable |
 | `parity loop stagnation` | The round-level stagnation gate: did the last 2 rounds file any card the board had never seen (`findings-filed` from `parity qa file --dir --round`), and did the score rise? Exit 0 moving, 1 stagnant (nothing new, score flat), 2 cannot judge (a round with no filing or no score). Not the Stop hook's `noProgress`, which counts turns with no progress event |
 | `parity budget` | The run's token budget (`budget.tokens`) against what it spent: the transcripts `parity timeline` reads plus parity's own `llm-usage.jsonl`. Records `budget-usage`; the autonomy Stop hook warns at 80% and stops the loop at 100% (`loop-stop {reason: token-budget}`, a `waiting-owner` halt). Exit 0 ok/warn, 1 spent, 2 cannot judge (no budget, nothing measured). Only the owner raises the budget |
@@ -1369,6 +1370,46 @@ loopback with an unguessable path; whoever starts the server stops it (SIGINT/SI
 Measured locally (macOS, 4 concurrent commands each opening one page): private browsers — 4 browser
 roots, 16 Chromium processes, ~1.0 GB RSS, ~0.3–0.6 s to first page; shared — 1 root, 7 processes,
 ~0.5 GB, ~0.1 s. Active renderers still cost per page; the saving is roots and idle helpers.
+
+## `parity exec` — a long log never enters an agent's context
+
+An agent that runs `bun install` or `next build` itself reads the whole log into a context that is
+re-read on every later turn. Every parity agent except the `runner` may now dispatch the `runner`
+(`parity:runner`, and nothing else: `hooks/delegation-guard.mjs` denies any other dispatch from a
+subagent), and the runner runs the command through `parity exec`.
+
+```bash
+parity exec <<'PARITY_CMD'
+cd <target.dir> && bun run build
+PARITY_CMD
+parity exec -- bun run build        # argv form: run directly, no shell
+```
+
+The command comes on stdin (run by `bash -c`, so `&&` and pipes work) or as argv after `--`. The
+heredoc form is the one the runner uses: its lines stay bare in the Bash call, where the PreToolUse
+guards for deploys and foreground servers read them (they also read through `parity exec --`).
+
+Output, always the same shape:
+
+```
+[exec] exit 2 · 12.3s · 451 lines · 18.2 KB
+log: .parity/logs/<ts>-<pid>-<slug>.log
+errors/warnings: 3 matched, 2 before the tail
+  L401: src/x.ts(3,1): error TS2304: Cannot find name 'y'.
+tail (20):
+  …
+```
+
+The whole stdout+stderr (interleaved as they happened) is in the log, even when it is small, so the
+path is never absent. A line is flagged when it matches `error`/`fail`/`warn` words or a known shape
+(`error TS…`, `lint/…`, `Type error:`, `Failed to compile`, `ELIFECYCLE`); the match is deliberately
+wide, because a missing error line is the failure this exists to prevent. A flagged line that is
+already inside the last 20 is printed once, there. Exit code is the command's own: 127 could not
+start, 2 no command. `.parity/logs/` is append-only and never read whole.
+
+Depth: `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=2` (orchestrator -> agent -> runner) is set where parity
+starts a session (resume, context restart, cockpit tasks, local workers). A session started by hand
+has no such variable and relies on the hook, which lets through only an agent that has no `Agent`.
 
 ## `parity capacity` — may one more agent start?
 

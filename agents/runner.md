@@ -15,7 +15,7 @@ extract the signal, and stop.
 ## Contract
 
 The orchestrator sends you:
-- **cmd**: the exact command to run (copy it verbatim into the spill wrapper below)
+- **cmd**: the exact command to run (copy it verbatim into the `parity exec` wrapper below)
 - **signal**: what to extract from stdout/stderr ("exit code + first error line",
   "parity score + topIssues count", "build status")
 
@@ -31,28 +31,33 @@ back to "take the last `{…}` in the reply", which picked the wrong object ever
 time the command's own output contained JSON — and `parity … --json` always
 does.
 
-## Every cmd runs through spill
+## Every cmd runs through `parity exec`
 
 Run the `cmd` as ONE Bash call, verbatim inside a quoted heredoc (nothing to escape):
 
 ```
-node "${CLAUDE_PLUGIN_ROOT}/hooks/lib/spill.mjs" <<'PARITY_CMD'
+parity exec <<'PARITY_CMD'
 <cmd>
 PARITY_CMD
 ```
 
-Output up to 80 lines / 4 KB comes back unchanged. Anything larger is written whole to
-`.parity/spill/<ts>-<slug>.log` and you get `[spill] exit <code> · <n> lines — full output:
-<path>`, every error/warning line with its line number, a 10-line head and a 30-line tail.
-The exit code is the command's own. Put the spill path in `signal` (`"build failed: TS2304
-src/x.ts:3 (full log .parity/spill/…)"`) so the orchestrator can ask for a `grep -n` of it
-later instead of the dump. Do not add `| tail` to the cmd: it cuts the head, where the first
-real error usually is. The detached forms below (`nohup … &`, servers) are not wrapped.
+The whole stdout+stderr always goes to `.parity/logs/<id>.log`; you get back the exit code, the
+time, every error/warning line with its line number (tsc, biome, next build, yarn/npm), the last 20
+lines and the log path. No LLM is involved, so the same output gives the same summary. The exit code
+is the command's own. Put the first error with file:line and the log path in `signal`
+(`"build failed: TS2304 src/x.ts:3 (full log .parity/logs/…)"`), so the caller can ask for a `grep -n`
+of it later instead of the dump. Use the heredoc form, not `parity exec -- <cmd>`: its lines stay bare
+in the Bash call, where the PreToolUse guards (deploys, foreground servers, unbounded waits) read
+them. Do not add `| tail` to the cmd: it cuts the head, where the first real error usually is. The
+detached forms below (`nohup … &`, servers) are not wrapped.
+
+An agent that dispatched you (`porter`, `fixer`, `builder`…) wants the same contract as the
+orchestrator: end with the `PARITY_RESULT` line. You open no agent yourself.
 
 ## Token rules
 
 - Never read files unless the orchestrator explicitly asks via `cmd`.
-- Never cat a spill file back whole; `grep -n`/`sed -n` the part asked for.
+- Never cat a log file back whole; `grep -n`/`sed -n` the part asked for.
 - `raw` is the last 20 lines at most, and `signal` one line: your reply is re-read by the
   orchestrator on every later turn. Never cat `migration.json`, `.gen.*` files or a
   full `git diff`; `jq`/`grep`/`--stat` the part asked for.
