@@ -31,6 +31,7 @@ import {
 import { capacityView } from "../hub/milestones.ts";
 import { type ChatMigration, generalChat } from "../hub/general-chat.ts";
 import { postWebhook, startNotifier, webhookBody } from "../hub/notify.ts";
+import { createAccounts } from "./hub-accounts.ts";
 import { type Given, SETTING_KEYS, type SettingKey, createSettings } from "./hub-settings.ts";
 import { readQuestions } from "../questions.ts";
 import { intakeApi } from "./intake-routes.ts";
@@ -113,6 +114,13 @@ export interface HubOptions {
   settingsFile?: string;
   /** Which of the options above came from the environment, not a flag: the settings page says where each value comes from. */
   settingsGiven?: Partial<Record<SettingKey, "flag" | "env">>;
+  /**
+   * The Claude accounts' state dir (`~/.config/parity/claude-accounts` from `parity hub`): tokens, metadata,
+   * machines, shared limits. Unset: the accounts screen is read-only and no machine can lease.
+   */
+  accountsDir?: string;
+  /** Where "Usar nesta máquina" writes this host's machine credential (0600); `parity hub` sets `~/.config/parity/machine-token`. */
+  localCredentialFile?: string;
   /** Test seam: the webhook POST (default: a real fetch). The notifier and "Testar" both go through it. */
   notifyPost?: (url: string, body: string) => Promise<boolean>;
   /** Where sent notifications are remembered (default ~/.config/parity/notified.json). */
@@ -621,6 +629,11 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       );
     }
 
+    // A sandbox machine asks for an account with ITS credential, not the hub token: it is authenticated
+    // here, before the token gate, and nowhere else.
+    const mr = /^\/api\/claude-accounts\/(lease|report)$/.exec(path);
+    if (mr) return machineRoute(req, res, mr[1] as "lease" | "report");
+
     // `?token=` once: trade it for the cookie and drop it from the URL.
     const q = url.searchParams.get("token");
     if (
@@ -664,6 +677,8 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     // The settings page: hub-wide, and reachable from inside a migration's scope (its attention bar asks).
     const sp = /^(?:\/m\/[^/]+)?\/api\/hub-settings(\/test-notify)?$/.exec(path);
     if (sp) return settingsRoute(req, res, Boolean(sp[1]));
+    const ap = /^(?:\/m\/[^/]+)?\/api\/hub-accounts(?:\/(accounts|machines)(?:\/([\w.-]+))?)?$/.exec(path);
+    if (ap) return accountsRoute(req, res, ap[1], ap[2]);
     // The wizard asks before any migration exists, and the machine is one for all of them.
     if (path === "/api/capacity" && req.method === "GET" && !only()) return sendJson(res, 200, capacityView(process.cwd()));
     if (path.startsWith("/api/intake/")) return intake(req, res, path, url);
@@ -709,6 +724,53 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     if (!mig) return sendJson(res, 404, { error: "not found" });
     return mig.route(req, res, rest, url, scope, isAdmin(req));
   };
+
+  const accounts = createAccounts({ dir: opts.accountsDir, localCredentialFile: opts.localCredentialFile });
+  const accountsMachineCredential = (req: IncomingMessage) => {
+    const m = /^Bearer (.+)$/i.exec(req.headers.authorization ?? "");
+    return m?.[1]?.trim();
+  };
+
+  /** `lease` and `report`: the only door a token leaves through, and only for a live machine credential. */
+  async function machineRoute(req: IncomingMessage, res: ServerResponse, action: "lease" | "report") {
+    if (req.method !== "POST") return sendJson(res, 405, { error: "POST only" }, { allow: "POST" });
+    const machine = accounts.authenticate(accountsMachineCredential(req));
+    if (!machine) return sendJson(res, 401, { error: "unauthorized: a valid machine credential is required" });
+    let body: unknown;
+    try {
+      body = JSON.parse((await readBody(req)) || "{}");
+    } catch {
+      return sendJson(res, 400, { error: "invalid JSON" });
+    }
+    const r = action === "lease" ? accounts.lease(machine, body) : accounts.report(machine, body);
+    return sendJson(res, r.status, r.body);
+  }
+
+  /** The accounts screen. Reading is for anyone the hub lets in and never carries a token; every write is the admin's. */
+  async function accountsRoute(req: IncomingMessage, res: ServerResponse, kind: string | undefined, id: string | undefined) {
+    const view = () => ({ ...accounts.view().body, canWrite: Boolean(adminToken && accounts.dir) });
+    if (req.method === "GET" && !kind) return sendJson(res, 200, view());
+    const allowed = kind === "machines" ? (id === "local" ? ["POST"] : id ? ["DELETE", "PUT"] : ["POST"]) : kind === "accounts" ? (id ? ["PUT", "DELETE"] : []) : ["POST", "PUT"];
+    if (!allowed.includes(req.method ?? "")) return sendJson(res, 405, { error: "method not allowed" });
+    if (!adminToken) return sendJson(res, 403, { error: "changing the accounts is off: give the hub an admin token (--admin-token, PARITY_HUB_ADMIN_TOKEN or adminToken in hub-settings.json)" });
+    if (!isAdmin(req)) return sendJson(res, 403, { error: "the admin token is required to change the accounts (x-parity-admin)" });
+    let body: unknown = {};
+    if (req.method !== "DELETE") {
+      try {
+        body = JSON.parse((await readBody(req)) || "{}");
+      } catch {
+        return sendJson(res, 400, { error: "the body must be JSON" });
+      }
+    }
+    const r =
+      kind === "machines"
+        ? id === "local" ? accounts.useLocal() : id ? (req.method === "PUT" ? accounts.patchMachine(id, body) : accounts.revokeMachine(id)) : accounts.createMachine(body)
+        : kind === "accounts"
+          ? req.method === "DELETE" ? accounts.removeAccount(id as string) : accounts.patchAccount(id as string, body)
+          : req.method === "POST" ? accounts.addAccount(body) : accounts.patchPool(body);
+    // The new machine's credential rides in this one answer and is never in `view()`.
+    return sendJson(res, r.status, r.status === 200 ? { ...view(), ...r.body } : r.body);
+  }
 
   /** What the settings page may see: where each key stands, never a secret's value. */
   const settingsView = () => ({

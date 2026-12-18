@@ -385,6 +385,158 @@ is the way to unset a key).
 **Alerts.** Next to `notifyUrl`, "Testar" sends one message through the same post the notifier uses. The
 attention bar (open questions) links here while no webhook is set.
 
+## Claude accounts (`/settings`, "Contas do Claude")
+
+The hub keeps the Claude accounts the sandboxes use: the pool is no longer only files on each machine.
+Each account is a label plus a long-lived OAuth token (from `claude setup-token`), a **type** (`pro`,
+`max5x`, `max20x`, `team`, `api`, `other`) and optional rules. Everything is edited on the settings page
+(Configurações): add, edit, park ("Pausar"), unpark, remove with a confirmation. Reads need the hub token,
+every write the admin token (403 without it); a hub with no admin token shows the section read-only.
+
+### One machine (the setup today)
+
+The hub and the sandbox run on the same computer.
+
+1. Start the hub as usual (`parity hub ... --admin-token ...`) and open Configurações.
+2. Add the accounts ("Adicionar conta": name, type, token). The token field is a password input, cleared
+   after sending, and the token is never shown again.
+3. Press **"Usar nesta máquina"**. The hub registers a machine called `local` and writes its credential to
+   `~/.config/parity/machine-token` (mode 0600). Nothing is copied by hand.
+4. Point the hooks and the CLI at the hub: `export PARITY_HUB_URL=http://127.0.0.1:<hub port>`.
+   With a loopback hub and no `PARITY_MACHINE_TOKEN`, they read the credential file by themselves
+   (`PARITY_CONFIG_DIR` or `PARITY_MACHINE_TOKEN_FILE` move it).
+
+Loopback is not trusted: a lease still needs that machine credential, and pressing the button again
+rotates it (the old one stops working). Unset `PARITY_HUB_URL` and nothing changes: the usage-limit hooks
+keep using the local pool (`PARITY_CLAUDE_TOKEN_DIR`) exactly as before.
+
+### Which account is used (the eligibility rules)
+
+An account can be used for a request when ALL of these hold: it is not parked; it is not limited now (a
+limit one machine observed counts for all); it is inside its time window; its roles allow the requested
+role (empty = any); its models allow the requested model tier (empty = any). Then:
+
+1. **Rotation by limit (the default).** The hub keeps handing out the active account until it reports a
+   limit, then moves to the next eligible one in name order and keeps that one. With no metadata at all
+   this is exactly what `on-limit` / `resume-when-ready` already did.
+2. **Margin.** `marginPct` (settings page; 0 = off): an account whose estimated use is within that margin
+   of its allowance is used only when no other account is eligible.
+3. **Windows.** `{days, from, to, tz}`: days 0 (Sunday) to 6, `[from, to)` in an IANA timezone. A window
+   with `from` later than `to` is overnight and belongs to the day it starts (Mon 22:00 to 06:00 covers
+   Tue 05:59).
+4. **Roles and models.** Roles are free names: `orchestrator`, an agent role, or `other` (what parity's
+   own LLM calls use). Models are tiers: `haiku`, `sonnet`, `opus`. A model restriction is never met by an
+   unknown model.
+5. **Nobody eligible.** The lease is refused (503) with the earliest time an account is back
+   (`earliestAt`) or, when waiting cannot help (all parked, nothing allowed for that role), without one. A
+   limited account is never handed out to make a call work.
+
+The selection is one pure function (`selectAccount`, `hooks/lib/accounts.mjs`), unit-tested with an
+injected clock.
+
+### What is exact and what is an estimate
+
+Exact: parked, the observed limits and their reset times, who leased what. **Estimated, and partial**: usage
+and "time to limit". Anthropic does not expose the quota of a setup-token account, and parity measures only
+**its own LLM calls**: the usage a machine reports is what the Agent SDK provider (the CLI's calls) spent,
+summed over the last 5 hours and 7 days per account across machines (input + output + cache writes). It does
+**not** include the orchestrator session the resumer starts or its subagents, which are most of what an
+account spends, and nothing is invented for them. So the percentage, the margin and the time to limit
+(which assumes the last hour's rate continues) tend to under-report; the reliable signal is the observed
+limit. For that reason `marginPct` is off (0) by default. The nominal allowances are a relative scale
+(Max 5x = 5 Pro, Max 20x = 20 Pro), not Anthropic's numbers: edit `allowances` in `.accounts.json` (or
+`PUT /api/hub-accounts`) to calibrate; `null` = no estimate (`api`, `other`). The page says all of this.
+
+Replacing an account's token, or removing and re-adding a label, starts it clean: its recorded limit, trips
+and (on removal) usage rows are dropped, so a fixed account re-enters rotation at once.
+
+### Where the role routing stops
+
+A token is chosen where PARITY starts a process: the orchestrator session the usage-limit resumer
+(`resume-when-ready`) launches, and the parity CLI's own LLM calls (the Claude Agent SDK provider, role
+`other`). A subagent spawned INSIDE a Claude Code session uses that session's account and cannot be
+re-routed, so "this agent role only on that account" is not enforceable for them. Also: Claude Code strips
+`CLAUDE_CODE_OAUTH_TOKEN` from the environment of the commands its agents run, which is why the SDK provider
+passes the leased token to its own child explicitly instead of relying on an inherited variable. Which
+account the session that hit the limit was using is known only if whoever started it exported
+`PARITY_CLAUDE_ACCOUNT=<label>` (the resumer does it for the sessions it resumes); without it the hub is not
+told which account to take out of rotation.
+
+### What is stored, and where
+
+In the hub's state dir (`~/.config/parity/claude-accounts/`), all files mode 0600, written through a temp
+file and renamed:
+
+| File | Content |
+| --- | --- |
+| `<label>` | the token: one whitespace-free line (the layout `PARITY_CLAUDE_TOKEN_DIR` uses) |
+| `active` | symlink to the label the shared rotation currently prefers |
+| `.accounts.json` | metadata, no secrets (below) |
+| `.limits.json` | observed limits: `{limited: {label: ISO}, trips, switches}` |
+| `.machines.json` | per machine `{id, name, hash, createdAt, lastSeen, revokedAt}`: SHA-256 of the credential's secret, never the credential |
+| `.usage.jsonl` | usage reported per account and machine (kept 8 days) |
+| `.audit.jsonl` | machine, label, role, time of every lease and change; never a token |
+
+`.accounts.json`:
+
+```json
+{
+  "version": 1,
+  "marginPct": 0,
+  "allowances": { "pro": { "fiveHour": 1000000, "week": 10000000 }, "team": null },
+  "accounts": {
+    "acct-a": {
+      "type": "max5x",
+      "parked": false,
+      "window": { "days": [1, 2, 3, 4, 5], "from": "09:00", "to": "18:00", "tz": "America/Sao_Paulo" },
+      "roles": ["orchestrator"],
+      "models": ["haiku"]
+    }
+  }
+}
+```
+
+Anything malformed in a hand edit loses that field, never the pool. A token is write-only: no route returns
+it except the lease below, and no message, log or event carries one.
+
+### More machines later
+
+Each extra sandbox is registered under "Máquinas" ("Registrar outra máquina", a name): the hub shows the
+credential **once** (`pmt_<id>.<secret>`) and keeps only its hash. On that machine set `PARITY_HUB_URL`
+(https, or http to loopback only: the client refuses anything else before sending) and
+`PARITY_MACHINE_TOKEN`. The table shows last seen; "Revogar" cuts one machine off at once. No discovery,
+tunnels or TLS termination are built in: reach the hub the way "Reach the hub from anywhere" describes.
+
+**Machine scope.** A machine can be limited to some accounts and some roles (`PUT /api/hub-accounts/machines/<id>`
+`{labels, roles}`, or "Escopo" on the page; empty = all, the default). The hub enforces it on the lease: a role
+the machine may not ask for is a 403, and only its accounts are considered. `report` is accepted only for an
+account that machine leased in the last 7 days (403 otherwise), so one credential cannot take every account out
+of rotation. This is scope, not a hard boundary: the credential file is readable by every process of that user
+and the environment is passed to children, so any code running as that user can use it; role and model
+restrictions on an account are routing rules for honest callers. Mode bits and the `active` symlink are POSIX
+behaviour; Windows is not supported for the hub's state dir.
+
+API for a machine (its credential as `Authorization: Bearer pmt_...`, not the hub token; 401 when missing,
+wrong or revoked; leases are limited to 30 per machine per minute, then 429):
+
+* `POST /api/claude-accounts/lease` `{role, model}` -> `{label, token, planType}`, or 503 with
+  `{error, earliestAt, reasons}`.
+* `POST /api/claude-accounts/report` `{label, event: "limited" | "ok" | "failed", resetAt?, usage?, model?}` (only for an account that machine leased).
+  `limited` takes the account out of rotation on every machine (a longer block already there is kept);
+  `failed` trips it (dead or revoked token); `ok` carries usage for the meter.
+
+Client side (hooks and CLI): with the hub configured, `on-limit` reports the limit, `resume-when-ready`
+leases an account for the resumed orchestrator, and the SDK provider leases one per call and reports usage.
+The leased token goes to the child's **environment only** (never argv, never a file, never an event). If the
+hub is unreachable the client **fails closed** with a clear message (`account-lease-failed` event; the SDK
+provider records the reason and skips the call): no cached token on disk, no silent fallback, except the
+local pool when `PARITY_CLAUDE_TOKEN_DIR` is also configured.
+
+**Threat note.** A leased token sits in that machine's process environment for as long as the call runs. If
+a machine is compromised: revoke it under Máquinas, and rotate the account's token (`claude setup-token`,
+then "Editar" with the new token). A machine credential only reaches the lease and report routes, never the
+settings or the accounts screen.
+
 ## Time, milestones and machine capacity
 
 The Overview carries two panels and one sentence (all read-only, all also MCP tools so the MCP App shows them):

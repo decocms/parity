@@ -5,6 +5,7 @@ import { ROTATE_WARNING, SETTING_META, lockedText, sourceText } from "../lib/set
 import { S } from "../lib/strings.ts";
 import { StatusChip } from "./hub-parts.tsx";
 import { MachineChips } from "./hub-machine.tsx";
+import { AccountsSection } from "./hub-accounts.tsx";
 
 // The admin token lives for the tab only, as in the chat: whoever holds it can change how the hub is reached.
 const KEY = "parity-admin";
@@ -122,6 +123,7 @@ export function SettingsPage() {
                 return v ? <Row key={m.key} meta={m} view={v} admin={admin} canWrite={view.canWrite} onChanged={setView} onAdmin={remember} /> : null;
               })}
             </ul>
+            <AccountsSection admin={admin} />
           </>
         )}
       </div>

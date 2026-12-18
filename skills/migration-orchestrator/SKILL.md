@@ -601,6 +601,7 @@ or fewer than two tokens, changes nothing. It applies to the `claude` resume pat
 only, not Conductor cloud workspaces, and the variable must be in the environment
 of the Claude Code process itself (the hook inherits it). Using several accounts
 this way must be allowed by each account's plan terms: that is the operator's call.
+The hub can own the accounts instead (`PARITY_HUB_URL`, see `packages/parity/docs/hub.md`, "Claude accounts").
 
 The limit kills the subagents too, mid-edit. The editing specialists commit
 `wip(<agent>): <task>` checkpoints on their branch for exactly this, and
