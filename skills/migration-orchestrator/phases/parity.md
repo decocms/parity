@@ -346,7 +346,7 @@ Load `skills/migration-orchestrator/phases/source-drift.md` only when this round
   step of the round (after `phase` is `triage` and its `phase-change`
   event is emitted): `.parity/rounds/handover.md`, through `runner`, a few lines
   rather than a paste, holding: the round, merged PRs, open PRs with their gate
-  state, open cards, parked questions, the goldens and the measuring command in use,
+  state, open cards, parked questions, the current golden (`state.golden`) and the measuring command in use,
   ports in use, and the next three actions. Stop dev servers and shells you no
   longer need. An autonomous run's Stop hook restarts the session with an empty
   context at this boundary (`autonomy.contextRestart`, see SKILL.md) and the new
