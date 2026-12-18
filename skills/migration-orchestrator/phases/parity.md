@@ -83,7 +83,7 @@ Load skill `skills/parity-validation/SKILL.md`.
 **Measure with the cheap loop, sign off with the full run.** A fix round re-measures only what it
 touched, so the command `parity-specialist` hands to `runner` for rounds 1..N is the loop form:
 `parity run --cand <candUrl> --golden <dir> --pages <the plan's pages this round changed>
---flows none --vitals-pages 0` (`<dir>` is `.parity/golden`, the ONE recording of production: made at the start with a
+--flows none --vitals-pages 0` (`<dir>` is `<target.dir>/.parity/golden`, the ONE recording of production: made at the start with a
 full `parity run --prod … --cand … --record <scratch>` then `parity golden replace <scratch> --score <n>`,
 which also drops the previous one; re-record it the same way if its age warning prints, never keep both).
 On a 4-page storefront that is about 175 s against 290 s for the full run with `--golden` and 400 s

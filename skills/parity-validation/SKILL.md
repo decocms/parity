@@ -57,7 +57,7 @@ the full form once before sign-off:
 | closing each round | the same command with `--flows plp,pdp,search` instead of `--flows none`, and `--pages` holding at least one listing page when the site has any | the loop clicks nothing, so a dead filter trigger or a sort that does not reorder survives every round; this one presses both on a real listing page, opens a product page and types into the search. The recording needs `--flows purchase-journey,plp,pdp,search` (re-record a golden made before `search` joined) (without a prod `plp` capture the check judges cand alone, by absolute criteria) |
 | before sign-off | `parity run --prod <prodUrl> --cand <candUrl>` (or `--golden <dir>` if the recording is fresh) with the plan's pages, **with** flows | the loop's `e2e` checks are `skipped` (`flows-skipped` caveat): a loop never exercised the checkout, so its score cannot be the sign-off score |
 
-`<dir>` is `.parity/golden`: `parity run --prod <prodUrl> --cand <candUrl> --flows purchase-journey,plp,pdp --record <scratch>`
+`<dir>` is `<target.dir>/.parity/golden` (absolute: agents work from worktrees): `parity run --prod <prodUrl> --cand <candUrl> --flows purchase-journey,plp,pdp --record <scratch>`
 then `parity golden replace <scratch>`, made once at the start of the migration (it holds full page HTML and
 screenshots of both sides: never commit it) and made again the same way when its age warning prints or prod has
 shipped. The new recording REPLACES the old one (one `golden-replaced` event is all that stays); never keep `golden-v2`. `parity run --timings` prints where a run's

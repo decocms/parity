@@ -105,6 +105,54 @@ describe("parity golden replace — one current recording", () => {
     expect(readdirSync(parity).filter((n) => n.startsWith("golden"))).toEqual(["golden"]);
   });
 
+  /** The directory state a kill between the two renames leaves: no golden, golden.old and golden.next. */
+  function killedMidSwap(root: string, parity: string) {
+    replaceGolden(parity, recording(root, "scratch1", "2026-01-01T00:00:00Z"));
+    renameSync(join(parity, "golden"), join(parity, "golden.old"));
+    renameSync(recording(root, "scratch2", "2026-02-01T00:00:00Z"), join(parity, "golden.next"));
+    expect(existsSync(join(parity, "golden"))).toBe(false); // floor: this really is the dangerous state
+    expect(existsSync(join(parity, "golden.old"))).toBe(true);
+    expect(existsSync(join(parity, "golden.next", "context.json"))).toBe(true);
+  }
+
+  it("a retry with the ORIGINAL source (now gone) finishes the interrupted replace from golden.next", () => {
+    const { root, parity } = setup();
+    killedMidSwap(root, parity);
+    const r = replaceGolden(parity, join(root, "scratch2"), { score: 90 });
+    expect(r.replaced).toBe("2026-01-01T00:00:00Z");
+    expect(JSON.parse(readFileSync(join(parity, "golden", "context.json"), "utf8")).recordedAt).toBe("2026-02-01T00:00:00Z");
+    expect(readdirSync(parity).filter((n) => n.startsWith("golden"))).toEqual(["golden"]);
+    expect(JSON.parse(readFileSync(join(parity, "migration.json"), "utf8")).golden.recordedAt).toBe("2026-02-01T00:00:00Z");
+  });
+
+  it("refuses golden.next and golden.old as a source: they are the staging area, not a recording to adopt", () => {
+    const { root, parity } = setup();
+    killedMidSwap(root, parity);
+    expect(() => replaceGolden(parity, join(parity, "golden.next"))).toThrow(/staging area/);
+    expect(() => replaceGolden(parity, join(parity, "golden.old"))).toThrow(/staging area/);
+    expect(existsSync(join(parity, "golden.next", "context.json"))).toBe(true); // nothing was deleted
+  });
+
+  it("a retry with a fresh source drops the abandoned golden.next and restores golden.old first", () => {
+    const { root, parity } = setup();
+    killedMidSwap(root, parity);
+    const r = replaceGolden(parity, recording(root, "scratch3", "2026-03-01T00:00:00Z"));
+    expect(r.replaced).toBe("2026-01-01T00:00:00Z");
+    expect(JSON.parse(readFileSync(join(parity, "golden", "context.json"), "utf8")).recordedAt).toBe("2026-03-01T00:00:00Z");
+    expect(readdirSync(parity).filter((n) => n.startsWith("golden"))).toEqual(["golden"]);
+  });
+
+  it("when the finishing rename fails, the real error surfaces and golden.next (the only copy) is kept", () => {
+    const { root, parity } = setup();
+    killedMidSwap(root, parity);
+    const boom = (() => {
+      throw new Error("boom");
+    }) as typeof renameSync;
+    expect(() => replaceGolden(parity, join(root, "scratch2"), { rename: boom })).toThrow(/boom.*kept at/);
+    expect(existsSync(join(parity, "golden.next", "context.json"))).toBe(true);
+    expect(JSON.parse(readFileSync(join(parity, "golden", "context.json"), "utf8")).recordedAt).toBe("2026-01-01T00:00:00Z"); // old restored
+  });
+
   it("refuses a dir that is not a recording and leaves the current golden alone", () => {
     const { root, parity } = setup();
     replaceGolden(parity, recording(root, "scratch1", "2026-01-01T00:00:00Z"));
