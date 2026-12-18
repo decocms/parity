@@ -148,7 +148,7 @@ describe("parity doctor", () => {
     expect(by.get("round3")?.home).toMatch(/rounds\//);
     expect(by.get("foo.local.json")).toBeDefined();
     expect(by.get("migration-plan.local.json")?.home).toMatch(/migration-plan\.json/);
-    expect(by.get("golden-foo-v2/")?.home).toMatch(/OUTSIDE/);
+    expect(by.get("golden-foo-v2/")?.home).toMatch(/golden replace/);
     expect([...by.keys()].some((n) => n.includes("attic"))).toBe(false);
     expect(by.has("phase")).toBe(false);
   });

@@ -885,7 +885,7 @@ card: <card id>                                  (only when it works a card)
 Task: port <component> | fix card #<n>: <title>
 Source: <source_dir>/<file> — open this first     (null → live-only; plus `source_project` when written)
 Findings: <only this task's: the card body, the row's failing checks, reviewer/qa blockers — never a whole report>
-Run: target_dir=<dir> cand_url=<own preview port> pages=<paths> golden_dir=<dir> base_branch=<branch> build_cmd=<cmd> — gate baseline recorded
+Run: target_dir=<dir> cand_url=<own preview port> pages=<paths> golden_dir=<target.dir>/.parity/golden base_branch=<branch> build_cmd=<cmd> — gate baseline recorded
 Conventions (target repo): <state.conventions.rules, verbatim>
 Gates (target repo): <state.conventions.gates, verbatim>
 References: <1-2 ${CLAUDE_PLUGIN_ROOT}/skills/... paths>

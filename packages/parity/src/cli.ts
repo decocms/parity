@@ -49,6 +49,7 @@ import { milestonesCommand } from "./commands/milestones.ts";
 import { depsCommand } from "./commands/deps.ts";
 import { readinessCommand } from "./commands/readiness.ts";
 import { doctorCommand } from "./commands/doctor.ts";
+import { goldenReplaceCommand } from "./commands/golden.ts";
 import { stateGetCommand, stateSetCommand } from "./commands/state.ts";
 import { coverageCommand, waiveCommand } from "./commands/coverage.ts";
 import { routesAddCommand, routesRemoveCommand, routesSetCommand, routesShowCommand } from "./commands/routes.ts";
@@ -2938,6 +2939,24 @@ program
   .action((opts) => {
     process.exit(doctorCommand({ dir: opts.dir, json: opts.json }));
   });
+
+program
+  .command("golden")
+  .description(
+    "The ONE current prod recording, .parity/golden/. `replace <recording>` moves a finished `run --record` dir in, deletes the previous golden, points state.golden at it and logs a golden-replaced event. Old recordings are not kept.",
+  )
+  .addCommand(
+    new Command("replace")
+      .argument("<recording>", "A finished `parity run --record <dir>` directory (moved, not copied)")
+      .option("--dir <path>", "The migration's .parity directory", ".parity")
+      .option("--score <n>", "The run's score the replacement was made at (stored in the event)")
+      .option("--json", "Emit one-line JSON", false)
+      .action((recording, opts) => {
+        process.exit(
+          goldenReplaceCommand({ dir: opts.dir, from: recording, score: opts.score === undefined ? undefined : Number(opts.score), json: opts.json }),
+        );
+      }),
+  );
 
 program
   .command("state")
