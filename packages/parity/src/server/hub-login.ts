@@ -44,14 +44,20 @@ export const SETUP_TOKEN_COMMAND: string[] = ["python3", "-c", PTY_RELAY, "claud
 // Each pattern needs the character AFTER its match, so a value cut between two reads never passes.
 // biome-ignore lint/suspicious/noControlCharactersInRegex: matching the ESC and BEL bytes is the point
 const OSC8_URL = /\x1b\]8;[^;\x07\x1b]*;(https:\/\/[^\x07\x1b]+)(?=[\x07\x1b])/;
-const PLAIN_URL = /https:\/\/claude\.ai\/oauth\/authorize\S+(?=\s)/;
+const PLAIN_URL = /https:\/\/claude\.(?:ai|com)\/(?:cai\/)?oauth\/authorize\S+(?=\s)/;
+// The CLI's own reason when it refuses the code. It never contains the secret; finish() still drops it if it echoes the submitted code.
+// Needs the newline after it, so a line cut between two reads is never taken for the whole message.
+const OAUTH_ERROR = /OAuth error:[^\n]*(?=\n)/;
 const TOKEN = /sk-ant-oat\d*-[\w-]{20,}(?=[^\w-])/;
-const strip = (s: string) =>
+export const strip = (s: string) =>
   s
     // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping escape sequences is the point
     .replace(/\x1b\][^\x07]*\x07/g, "")
     // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping escape sequences is the point
     .replace(/\x1b\[(\d*)C/g, (_m, n) => " ".repeat(Number(n) || 1))
+    // Ink also spaces words with an absolute column move (ESC[<n>G): deleting it glues "OAuth error:That code…".
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping escape sequences is the point
+    .replace(/\x1b\[\d*G/g, " ")
     // biome-ignore lint/suspicious/noControlCharactersInRegex: stripping escape sequences is the point
     .replace(/\x1b\[[0-9;?>]*[a-zA-Z]/g, "")
     .replace(/\r/g, "");
@@ -155,14 +161,18 @@ export function createLogins(
       const before = s.out.length;
       s.child.stdin?.write(`${clean}\r`);
       // Only output after the code counts: nothing before it can be the token.
-      const token = await waitFor(s, (out) => TOKEN.exec(strip(out.slice(before)))?.[0] ?? null);
+      // Stops at the token, or at the CLI's own refusal: it may not exit after one.
+      const got = await waitFor(s, (out) => {
+        const t = strip(out.slice(before));
+        return TOKEN.exec(t)?.[0] ?? OAUTH_ERROR.exec(t)?.[0] ?? null;
+      });
       stop(s);
-      return token
-        ? { token }
-        : {
-            error:
-              "a Anthropic não aceitou o código (ele vale uma vez e expira rápido): comece de novo",
-          };
+      if (got && TOKEN.test(`${got} `)) return { token: got };
+      const said = got?.replace(/\s+/g, " ").trim();
+      if (said && !said.includes(clean)) return { error: said };
+      return {
+        error: "a Anthropic não aceitou o código (ele vale uma vez e expira rápido): comece de novo",
+      };
     },
 
     cancel(id) {

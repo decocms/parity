@@ -5,7 +5,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@ui/components
 import { Input } from "@ui/components/input.tsx";
 import { Skeleton } from "@ui/components/skeleton.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@ui/components/tabs.tsx";
-import { type SettingView, type SettingsView, loadSettings, saveSettings, testNotify } from "../lib/hub.ts";
+import { type SettingView, type SettingsView, checkAdmin, loadSettings, saveSettings, testNotify } from "../lib/hub.ts";
 import { ROTATE_WARNING, SETTING_META, lockedText, sourceText } from "../lib/settings.ts";
 import { S } from "../lib/strings.ts";
 import { StatusChip } from "./hub-parts.tsx";
@@ -93,24 +93,35 @@ function Row({ meta, view, admin, canWrite, onChanged, onAdmin }: {
 }
 
 /** The header's lock: one button that says whether this tab can edit, and asks for the admin token when it cannot. */
-function AdminLock({ admin, configured, onAdmin }: { admin: string; configured: boolean; onAdmin: (v: string) => void }) {
-  const [open, setOpen] = useState(false);
+function AdminLock({ admin, configured, onAdmin, open, setOpen }: { admin: string; configured: boolean; onAdmin: (v: string) => void; open: boolean; setOpen: (v: boolean) => void }) {
   const [draft, setDraft] = useState("");
+  const [checking, setChecking] = useState(false);
+  const [wrong, setWrong] = useState<"token" | "net" | null>(null);
+  // The hub is asked first: a wrong token is never remembered, so the first write cannot be the one to find out.
+  const unlock = async () => {
+    setChecking(true);
+    const ok = await checkAdmin(draft.trim());
+    setChecking(false);
+    if (ok !== true) return setWrong(ok === null ? "net" : "token");
+    onAdmin(draft.trim());
+    setOpen(false);
+  };
   if (!configured) return <span className="text-meta" title="Defina PARITY_HUB_ADMIN_TOKEN ou adminToken em ~/.config/parity/hub-settings.json (0600) e reinicie">somente leitura</span>;
   return (
     <>
-      <Button size="sm" variant={admin ? "ghost" : "outline"} onClick={() => { setDraft(""); setOpen(true); }}>
+      <Button size="sm" variant={admin ? "ghost" : "outline"} onClick={() => { setDraft(""); setWrong(null); setOpen(true); }}>
         {admin ? <LockUnlocked01 className="size-4" /> : <Lock01 className="size-4" />}
         {admin ? "Edição liberada" : "Liberar edição"}
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="sm:max-w-sm">
           <DialogHeader><DialogTitle>Token do admin</DialogTitle></DialogHeader>
-          <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); onAdmin(draft.trim()); setOpen(false); }}>
-            <Input type="password" value={draft} onChange={(e) => setDraft(e.target.value)} autoComplete="off" autoFocus placeholder="vale só para esta aba" />
+          <form className="grid gap-3" onSubmit={(e) => { e.preventDefault(); void unlock(); }}>
+            <Input type="password" value={draft} onChange={(e) => { setDraft(e.target.value); setWrong(null); }} autoComplete="off" autoFocus placeholder="vale só para esta aba" aria-invalid={wrong === "token"} />
+            {wrong && <p role="alert" className="text-sm text-tone-bad">{wrong === "net" ? "Não deu para falar com o hub, tente de novo." : "Token errado."}</p>}
             <div className="flex justify-end gap-2">
               {admin && <Button type="button" variant="ghost" onClick={() => { onAdmin(""); setOpen(false); }}>Bloquear</Button>}
-              <Button type="submit" disabled={!draft.trim()}>Liberar</Button>
+              <Button type="submit" disabled={!draft.trim() || checking}>{checking ? "Verificando…" : "Liberar"}</Button>
             </div>
           </form>
         </DialogContent>
@@ -126,6 +137,7 @@ export function SettingsPage() {
   const [tab, setTab] = useState<Tab>(() => (TABS as readonly string[]).includes(location.hash.slice(1)) ? (location.hash.slice(1) as Tab) : "contas");
   const load = useCallback(() => void loadSettings().then(setView), []);
   useEffect(load, [load]);
+  const [unlockOpen, setUnlockOpen] = useState(false);
   const accounts = useAccounts(admin);
   const remember = (v: string) => {
     setAdmin(v);
@@ -143,7 +155,7 @@ export function SettingsPage() {
         <span className="text-sm font-medium">{S.header.settings}</span>
         <div className="ml-auto flex items-center gap-2">
           <MachineChips />
-          {view && <AdminLock admin={admin} configured={view.adminConfigured} onAdmin={remember} />}
+          {view && <AdminLock admin={admin} configured={view.adminConfigured} onAdmin={remember} open={unlockOpen} setOpen={setUnlockOpen} />}
         </div>
       </header>
       <main className="mx-auto w-full max-w-3xl p-3 sm:p-6">
@@ -156,7 +168,7 @@ export function SettingsPage() {
               <TabsTrigger value="maquinas">Máquinas</TabsTrigger>
               <TabsTrigger value="hub">Hub</TabsTrigger>
             </TabsList>
-            <TabsContent value="contas" className="min-w-0"><AccountsTab s={accounts} admin={admin} /></TabsContent>
+            <TabsContent value="contas" className="min-w-0"><AccountsTab s={accounts} admin={admin} onUnlock={() => setUnlockOpen(true)} /></TabsContent>
             <TabsContent value="maquinas" className="min-w-0"><MachinesTab s={accounts} /></TabsContent>
             <TabsContent value="hub" className="grid min-w-0 gap-3">
               {view.adminConfigured && !view.persisted && <p className="text-sm text-tone-warn">Este hub não guarda configurações em arquivo: nada daqui pode ser salvo.</p>}

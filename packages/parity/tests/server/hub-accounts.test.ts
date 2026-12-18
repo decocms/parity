@@ -493,6 +493,81 @@ describe("the accounts API", () => {
     expect(v.accounts.find((x: { lastUsedAt: string | null }) => !x.lastUsedAt)).toBeDefined();
   });
 
+  describe("probe: Anthropic's own rate-limit numbers", () => {
+    const RESET = Math.floor(Date.now() / 1000) + 3600;
+    const hdrs = (over: Record<string, string> = {}) => ({ "anthropic-ratelimit-unified-5h-utilization": "0.42", "anthropic-ratelimit-unified-5h-reset": String(RESET), "anthropic-ratelimit-unified-5h-status": "allowed", "anthropic-ratelimit-unified-7d-utilization": "0.1", "anthropic-ratelimit-unified-7d-reset": String(RESET + 86400), "anthropic-ratelimit-unified-7d-status": "allowed", "anthropic-ratelimit-unified-status": "allowed", "anthropic-ratelimit-unified-representative-claim": "five_hour", ...over });
+    const setup = async (status: number, headers: Record<string, string>, clock = { t: Date.now() }) => {
+      await hub.close();
+      const seen: Array<{ auth: string | null; body: string }> = [];
+      const probeFetch = (async (_u: string, init: RequestInit) => {
+        seen.push({ auth: (init.headers as Record<string, string>).authorization ?? null, body: String(init.body) });
+        return new Response("{}", { status, headers });
+      }) as unknown as typeof fetch;
+      const store = createAccounts({ dir: acctDir, probeFetch, now: () => clock.t });
+      expect(store.addAccount({ label: "a", token: TOK_A, type: "other" }).status).toBe(200);
+      return { store, seen, clock };
+    };
+    const live = (store: ReturnType<typeof createAccounts>) => (store.view().body.accounts as Array<{ live: Record<string, unknown> | null }>)[0]?.live;
+
+    it("reads the 5h and week windows from a 429 too, and never writes the token anywhere", async () => {
+      const { store, seen } = await setup(429, hdrs());
+      expect((await store.probe("a")).status).toBe(200);
+      expect(seen[0]?.auth).toBe(`Bearer ${TOK_A}`);
+      expect(live(store)).toMatchObject({ fresh: true, invalid: false, claim: "five_hour", h5: { pct: 0.42, status: "allowed", resetAt: new Date(RESET * 1000).toISOString() }, d7: { pct: 0.1 } });
+      for (const f of readdirSync(acctDir).filter((x) => x.startsWith("."))) expect(readFileSync(join(acctDir, f), "utf8"), f).not.toContain(TOK_A);
+      expect(JSON.stringify(store.view())).not.toContain(TOK_A);
+      await start();
+    });
+
+    it("a 401 is an invalid token", async () => {
+      const { store } = await setup(401, {});
+      await store.probe("a");
+      expect(live(store)).toMatchObject({ invalid: true, h5: null, d7: null });
+      await start();
+    });
+
+    it("an answer with no rate-limit headers is no data, never 0%", async () => {
+      const { store } = await setup(200, {});
+      await store.probe("a");
+      expect(live(store)).toMatchObject({ invalid: false, h5: null, d7: null });
+      await start();
+    });
+
+    it("a blank or garbage utilization is no data either", async () => {
+      const { store } = await setup(200, hdrs({ "anthropic-ratelimit-unified-5h-utilization": "", "anthropic-ratelimit-unified-7d-utilization": "n/a" }));
+      await store.probe("a");
+      expect(live(store)).toMatchObject({ h5: null, d7: null });
+      await start();
+    });
+
+    it("is throttled, goes stale, and an API key is not probed", async () => {
+      const { store, seen, clock } = await setup(200, hdrs());
+      await store.probe("a");
+      expect(await store.probe("a")).toMatchObject({ status: 200, body: { cached: true } });
+      expect(seen).toHaveLength(1);
+      clock.t += 16 * 60_000;
+      expect(live(store)).toMatchObject({ fresh: false });
+      await store.probe("a");
+      expect(seen).toHaveLength(2);
+      expect(store.addAccount({ label: "k", token: KEY_API, source: "apiKey" }).status).toBe(200);
+      expect((await store.probe("k")).status).toBe(409);
+      expect((await store.probe("nope")).status).toBe(404);
+      await start();
+    });
+
+    it("over HTTP: admin only", async () => {
+      await add("a", TOK_A);
+      expect((await ui("POST", "/api/hub-accounts/probe/a", { admin: undefined })).status).toBe(403);
+      expect((await ui("POST", "/api/hub-accounts/probe")).status).toBe(405);
+    });
+  });
+
+  it("the settings GET says whether the admin header was right, only when it was sent", async () => {
+    expect((await ui("GET", "/api/hub-settings")).json().admin).toBeUndefined();
+    expect((await ui("GET", "/api/hub-settings", { admin: ADMIN })).json().admin).toBe(true);
+    expect((await ui("GET", "/api/hub-settings", { admin: "wrong-wrong-wrong" })).json().admin).toBe(false);
+  });
+
   it("caps: 1-100 per account, 100 stores nothing, a bad value is refused", async () => {
     await add("a", TOK_A);
     expect((await ui("PUT", "/api/hub-accounts/accounts/a", { admin: ADMIN, body: { cap5h: 0 } })).status).toBe(400);

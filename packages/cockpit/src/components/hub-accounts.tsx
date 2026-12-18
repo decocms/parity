@@ -1,5 +1,5 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
-import { Terminal, ChevronDown, Copy01, Edit05, PauseCircle, PlayCircle, Plus, Trash01 } from "@untitledui/icons";
+import { Terminal, ChevronDown, Copy01, Edit05, PauseCircle, PlayCircle, Plus, RefreshCw01, Trash01 } from "@untitledui/icons";
 import { Button, buttonVariants } from "@ui/components/button.tsx";
 import {
   AlertDialog,
@@ -18,7 +18,7 @@ import { MultiSelect } from "@ui/components/multi-select.tsx";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@ui/components/sheet.tsx";
 import { Skeleton } from "@ui/components/skeleton.tsx";
 import { useCopy } from "@ui/hooks/use-copy.ts";
-import { type AccountView, type AccountsView, type MachineView, accountsCall, loadAccounts } from "../lib/hub.ts";
+import { type AccountLiveWindow, type AccountView, type AccountsView, type MachineView, accountsCall, loadAccounts } from "../lib/hub.ts";
 import {
   DAY_NAMES,
   ESTIMATE_NOTE,
@@ -37,6 +37,8 @@ import {
   fmtTokens,
   rulesText,
   lastUsedText,
+  planOptions,
+  resetText,
   scopeText,
   stateText,
   usageText,
@@ -167,7 +169,7 @@ function EditSheet({ a, plans, tiers, onClose, run }: { a: AccountView; plans: s
         </SheetHeader>
         <form className="grid gap-6 px-4 pb-6" onSubmit={(e) => { e.preventDefault(); void save(); }}>
           <Field label="Plano">
-            <Pick label="Plano" value={type} onChange={setType} options={plans.map((p) => ({ value: p, label: PLAN_LABEL[p] ?? p }))} />
+            <Pick label="Plano" value={type} onChange={setType} options={planOptions(plans)} />
           </Field>
           <div className="grid gap-1.5">
             <div className="grid grid-cols-2 gap-3">
@@ -254,15 +256,18 @@ function RoleSelect({ value, onChange }: { value: string[]; onChange: (v: string
 }
 
 /** One window's estimated use: a bar to 100% of the allowance, a tick where this account's cap stops it. */
-function Meter({ label, pct, cap, used }: { label: string; pct: number | null; cap: number; used: number }) {
-  const p = Math.round((pct ?? 0) * 100);
+function Meter({ label, pct, cap, used, real }: { label: string; pct: number | null; cap: number; used: number; real?: AccountLiveWindow | null }) {
+  // `real` is Anthropic's own number from "Verificar": null there means the answer had no such window, which is "sem dados", never 0%.
+  if (real === null) return <div className="flex items-baseline justify-between gap-2 text-sm"><span className="text-muted-foreground">{label}</span><span className="text-meta">sem dados</span></div>;
+  const p = Math.round((real ? real.pct : (pct ?? 0)) * 100);
   const over = p >= cap;
   return (
     <div className="grid gap-1.5">
       <div className="flex items-baseline justify-between gap-2 text-sm">
         <span className="text-muted-foreground">{label}</span>
         <span className="tnum">
-          ≈ {p}%<span className="text-meta"> · {fmtTokens(used)}{cap < 100 ? ` · limite ${cap}%` : ""}</span>
+          {real ? "" : "≈ "}{p}%
+          <span className="text-meta"> · {real ? `medido${resetText(real.resetAt) ? ` · ${resetText(real.resetAt)}` : ""}` : fmtTokens(used)}{cap < 100 ? ` · limite ${cap}%` : ""}</span>
         </span>
       </div>
       <div className="relative h-1.5 rounded-full bg-background" role="meter" aria-label={label} aria-valuenow={p} aria-valuemin={0} aria-valuemax={100}>
@@ -276,6 +281,11 @@ function Meter({ label, pct, cap, used }: { label: string; pct: number | null; c
 function AccountRow({ a, canWrite, onEdit, onRemove, run }: { a: AccountView; canWrite: boolean; onEdit: () => void; onRemove: () => void; run: Run }) {
   const rules = rulesText(a);
   // An API key's plan is always "API": say it once.
+  // Anthropic's numbers, when a probe is fresh: they replace the estimate. A refused token (401) has none.
+  const live = a.live?.fresh && !a.live.invalid ? a.live : null;
+  // At its limit right now (a fresh probe said "rejected"): the row says so, with the reset of the window `claim` names.
+  const atLimit = live?.status === "rejected";
+  const limitWindow = live?.claim?.startsWith("seven_day") ? live.d7 : live?.claim === "five_hour" ? live.h5 : null;
   const facts = [a.source === "apiKey" ? null : (PLAN_LABEL[a.type] ?? a.type), a.source ? SOURCE_LABEL[a.source] : null, lastUsedText(a), capText(a), expiresText(a.expiresAt)].filter(Boolean);
   return (
     <li className="surface p-4" data-testid={`account-${a.label}`}>
@@ -285,11 +295,14 @@ function AccountRow({ a, canWrite, onEdit, onRemove, run }: { a: AccountView; ca
             <div className="flex items-center gap-2">
               <span className="truncate text-sm font-medium">{a.label}</span>
               <StatusChip tone={TONE[a.state]}>{stateText(a)}</StatusChip>
+              {a.live?.invalid && <StatusChip tone="bad">token inválido</StatusChip>}
+              {atLimit && <StatusChip tone="warn">no limite{resetText(limitWindow?.resetAt ?? null) ? ` · ${resetText(limitWindow?.resetAt ?? null)}` : ""}</StatusChip>}
             </div>
             <p className="text-meta mt-0.5 sm:truncate">{facts.join(" · ")}</p>
           </div>
           <div className="flex shrink-0 items-center gap-0.5">
             {canWrite && <>
+            {a.source !== "apiKey" && <IconAction label="Verificar" disabled={!canWrite} onClick={() => void run("POST", `/probe/${a.label}`, undefined, "Conta verificada.")}><RefreshCw01 className="size-4" /></IconAction>}
             <IconAction label={a.parked ? "Reativar" : "Pausar"} disabled={!canWrite} onClick={() => void run("PUT", `/accounts/${a.label}`, { parked: !a.parked }, a.parked ? "Conta reativada." : "Conta pausada.")}>
               {a.parked ? <PlayCircle className="size-4" /> : <PauseCircle className="size-4" />}
             </IconAction>
@@ -303,7 +316,12 @@ function AccountRow({ a, canWrite, onEdit, onRemove, run }: { a: AccountView; ca
         </div>
         <CollapsibleContent>
           <div className="surface-inset mt-3 grid gap-4 p-4">
-            {a.usage.allowance ? (
+            {live ? (
+              <div className="grid gap-3 sm:grid-cols-2 sm:gap-6">
+                <Meter label="Sessão de 5h" pct={null} cap={a.cap5h} used={0} real={live.h5} />
+                <Meter label="Semana" pct={null} cap={a.capWeek} used={0} real={live.d7} />
+              </div>
+            ) : a.usage.allowance ? (
               <div className="grid gap-3 sm:grid-cols-2 sm:gap-6">
                 <Meter label="Sessão de 5h" pct={a.usage.pct5h} cap={a.cap5h} used={a.usage.used5h} />
                 <Meter label="Semana" pct={a.usage.pctWeek} cap={a.capWeek} used={a.usage.usedWeek} />
@@ -311,7 +329,9 @@ function AccountRow({ a, canWrite, onEdit, onRemove, run }: { a: AccountView; ca
             ) : (
               <p className="text-sm tnum">{usageText(a.usage)}</p>
             )}
-            <p className="text-meta">{etaText(a.usage)} · conta só as chamadas do próprio parity</p>
+            <p className="text-meta">
+              {live ? `medido pela Anthropic às ${new Date(live.at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}` : a.live?.invalid ? "a Anthropic recusou este token: troque a credencial" : `${etaText(a.usage)} · conta só as chamadas do próprio parity · use Verificar para ver o uso real`}
+            </p>
             <div className="flex flex-wrap items-center gap-1.5 text-sm">
               {rules.map((r) => <span key={r} className="rounded-md bg-background px-2 py-0.5">{r}</span>)}
               {a.roles.map((r) => <RoleChip key={r} role={r} />)}
@@ -335,7 +355,7 @@ function Unavailable({ view }: { view: AccountsView | null }) {
 }
 
 /** Configurações › Contas. Reads need the hub token; every write the admin token. */
-export function AccountsTab({ s, admin }: { s: AccountsState; admin: string }) {
+export function AccountsTab({ s, admin, onUnlock }: { s: AccountsState; admin: string; onUnlock: () => void }) {
   const { view, msg, run, canWrite } = s;
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<string | null>(null);
@@ -345,10 +365,15 @@ export function AccountsTab({ s, admin }: { s: AccountsState; admin: string }) {
   if (view === undefined) return <RowsSkeleton />;
   if (!view?.configured) return <Unavailable view={view} />;
   const edited = view.accounts.find((a) => a.label === editing);
+  // Three states, each says what to do: editable, locked (the click opens the unlock dialog), or the hub has no admin token at all.
+  const hubEditable = Boolean(view.canWrite);
   const add = (
-    <Button disabled={!canWrite} onClick={() => setAdding(true)} title={canWrite ? undefined : "Desbloqueie a edição com o token do admin"}>
-      <Plus className="size-4" />Adicionar conta
-    </Button>
+    <div className="flex flex-col items-end gap-1">
+      <Button disabled={!hubEditable} onClick={() => (canWrite ? setAdding(true) : onUnlock())}>
+        <Plus className="size-4" />Adicionar conta
+      </Button>
+      {!hubEditable && <p className="text-meta">Este hub não tem token de admin: defina PARITY_HUB_ADMIN_TOKEN (ou adminToken em hub-settings.json) e reinicie para adicionar contas.</p>}
+    </div>
   );
   return (
     <div className="flex flex-col gap-4" data-testid="accounts-section">

@@ -7,7 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@ui/components/tabs.tsx";
 import { useCopy } from "@ui/hooks/use-copy.ts";
 import { type AccountsView, accountsCall } from "../lib/hub.ts";
-import { PLAN_LABEL } from "../lib/accounts.ts";
+import { planOptions } from "../lib/accounts.ts";
 
 /** The DS select for a short fixed list. */
 export function Pick({ value, onChange, options, label, className = "w-full" }: { value: string; onChange: (v: string) => void; options: Array<{ value: string; label: string }>; label: string; className?: string }) {
@@ -44,7 +44,7 @@ export function AddAccountDialog({ open, onOpenChange, admin, plans, onAdded }: 
 }) {
   const [way, setWay] = useState<Way>("login");
   const [label, setLabel] = useState("");
-  const [plan, setPlan] = useState("max5x");
+  const [plan, setPlan] = useState("other");
   const [secret, setSecret] = useState("");
   const [login, setLogin] = useState<Login>(null);
   const [busy, setBusy] = useState(false);
@@ -122,7 +122,7 @@ export function AddAccountDialog({ open, onOpenChange, admin, plans, onAdded }: 
             </Field>
             {way !== "apiKey" && (
               <Field label="Plano">
-                <Pick label="Plano" value={plan} onChange={setPlan} options={plans.filter((p) => p !== "api").map((p) => ({ value: p, label: PLAN_LABEL[p] ?? p }))} className="w-32" />
+                <Pick label="Plano" value={plan} onChange={setPlan} options={planOptions(plans.filter((p) => p !== "api"))} className="w-32" />
               </Field>
             )}
           </div>
@@ -142,6 +142,7 @@ export function AddAccountDialog({ open, onOpenChange, admin, plans, onAdded }: 
                   <Field label="Código">
                     <Input value={secret} onChange={(e) => setSecret(e.target.value)} placeholder="cole o código da página da Anthropic" autoComplete="off" className="font-mono" disabled={busy} autoFocus />
                   </Field>
+                  <p className="text-meta -mt-1.5">Cole o código inteiro, incluindo a parte depois do #.</p>
                 </>
               )}
             </TabsContent>

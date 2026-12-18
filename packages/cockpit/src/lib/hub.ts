@@ -389,9 +389,22 @@ export interface SettingsView {
   adminConfigured: boolean;
   canWrite: boolean;
   keys: SettingView[];
+  /** Only when the request carried an admin token: whether the hub accepts it. */
+  admin?: boolean;
 }
 /** The hub's settings; secrets come back as `{set, source}`, never as a value. Scoped inside a migration, which the server answers too. */
 export const loadSettings = () => get<SettingsView>("/api/hub-settings");
+
+/** Asks the hub whether `admin` is its admin token, before the tab remembers it. null = the hub could not be reached (never "yes"). */
+export async function checkAdmin(admin: string): Promise<boolean | null> {
+  try {
+    const r = await fetch("/api/hub-settings", { headers: { "x-parity-admin": admin } });
+    if (!r.ok) return null;
+    return ((await r.json().catch(() => ({}))) as SettingsView).admin === true;
+  } catch {
+    return null;
+  }
+}
 
 /** A write needs the admin token. The error text comes from the server and never carries a submitted value. */
 export async function saveSettings(admin: string, patch: { set?: Partial<Record<SettingKey, string>>; clear?: SettingKey[] }): Promise<{ view: SettingsView } | { error: string }> {
@@ -798,6 +811,23 @@ export interface AccountUsage {
   etaMs: number | null;
   basis: "no-allowance" | "limited" | "over-allowance" | "no-recent-use" | "recent-rate";
 }
+/** What the last "Verificar" saw (Anthropic's own numbers). A null window is "sem dados". `pct` is 0..1. */
+export interface AccountLiveWindow {
+  pct: number;
+  resetAt: string | null;
+  status: string | null;
+}
+export interface AccountLive {
+  at: string;
+  /** Under 15 minutes old: the screen prefers it to the estimate. */
+  fresh: boolean;
+  /** The token was refused (401). */
+  invalid: boolean;
+  status: string | null;
+  claim: string | null;
+  h5: AccountLiveWindow | null;
+  d7: AccountLiveWindow | null;
+}
 export interface AccountView {
   label: string;
   type: string;
@@ -818,6 +848,7 @@ export interface AccountView {
   lastUsedAt: string | null;
   lastMachine: string | null;
   usage: AccountUsage;
+  live: AccountLive | null;
 }
 export interface MachineView {
   id: string;
