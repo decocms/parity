@@ -31,6 +31,7 @@ import {
 import { capacityView } from "../hub/milestones.ts";
 import { type ChatMigration, generalChat } from "../hub/general-chat.ts";
 import { postWebhook, startNotifier, webhookBody } from "../hub/notify.ts";
+import { type ChatFetch, type ChatWatched, chatClient, chatConfig, firstDelivery, handleEvent, readChat, startChatSink, testChat, verifyEvent, writeChatConfig } from "../hub/chat-bot.ts";
 import { createAccounts } from "./hub-accounts.ts";
 import { type Logins, createLogins } from "./hub-login.ts";
 import { type Given, SETTING_KEYS, type SettingKey, createSettings } from "./hub-settings.ts";
@@ -124,6 +125,16 @@ export interface HubOptions {
   logins?: Logins;
   /** Where "Usar nesta máquina" writes this host's machine credential (0600); `parity hub` sets `~/.config/parity/machine-token`. */
   localCredentialFile?: string;
+  /** The deco.chat bot (src/hub/chat-bot.ts): given by flag/env like the notify URL, or set on the settings page. */
+  chatUrl?: string;
+  chatRoom?: string;
+  chatBotId?: string;
+  chatBotToken?: string;
+  chatSigningSecret?: string;
+  /** Test seam: the bot's HTTP calls out to deco.chat (default: a real fetch, redirects refused). */
+  chatFetch?: ChatFetch;
+  /** Where the bot remembers what it posted (default ~/.config/parity/chat-bot.json). */
+  chatStateFile?: string;
   /** Test seam: the webhook POST (default: a real fetch). The notifier and "Testar" both go through it. */
   notifyPost?: (url: string, body: string) => Promise<boolean>;
   /** Where sent notifications are remembered (default ~/.config/parity/notified.json). */
@@ -637,6 +648,9 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     const mr = /^\/api\/claude-accounts\/(lease|report)$/.exec(path);
     if (mr) return machineRoute(req, res, mr[1] as "lease" | "report");
 
+    // deco.chat delivers replies here, signed: the signature is the credential, so this sits before the token gate.
+    if (/^(?:\/m\/[^/]+)?\/api\/chat\/bot$/.test(path)) return chatBotRoute(req, res);
+
     // `?token=` once: trade it for the cookie and drop it from the URL.
     const q = url.searchParams.get("token");
     if (
@@ -678,8 +692,10 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     // How many are kept off the list, so the home can say they did not vanish.
     if (/^(?:\/m\/[^/]+)?\/api\/migrations\/archived$/.test(path) && req.method === "GET") return sendJson(res, 200, { count: archivedList.length });
     // The settings page: hub-wide, and reachable from inside a migration's scope (its attention bar asks).
-    const sp = /^(?:\/m\/[^/]+)?\/api\/hub-settings(\/test-notify)?$/.exec(path);
-    if (sp) return settingsRoute(req, res, Boolean(sp[1]));
+    const sp = /^(?:\/m\/[^/]+)?\/api\/hub-settings(\/test-notify|\/test-chat)?$/.exec(path);
+    if (sp) return settingsRoute(req, res, sp[1] === "/test-notify" ? "notify" : sp[1] === "/test-chat" ? "chat" : null);
+    const cp = /^(?:\/m\/[^/]+)?\/api\/hub-chat(?:\/([a-z0-9-]+))?$/.exec(path);
+    if (cp) return chatConfigRoute(req, res, cp[1]);
     const ap = /^(?:\/m\/[^/]+)?\/api\/hub-accounts(?:\/(accounts|machines|login|import|probe)(?:\/([\w.-]+))?)?$/.exec(path);
     if (ap) return accountsRoute(req, res, ap[1], ap[2]);
     // The wizard asks before any migration exists, and the machine is one for all of them.
@@ -828,7 +844,8 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
    * test message, takes the admin token (`x-parity-admin`) like launching does: it can open the hub
    * to the world, or point its alerts somewhere else. Cf-Access alone never carries it.
    */
-  async function settingsRoute(req: IncomingMessage, res: ServerResponse, testNotify: boolean) {
+  async function settingsRoute(req: IncomingMessage, res: ServerResponse, test: "notify" | "chat" | null) {
+    const testNotify = test !== null;
     // `admin` answers only when the header was sent: it is how the unlock dialog tells a wrong token from a right one.
     if (!testNotify && req.method === "GET") return sendJson(res, 200, req.headers["x-parity-admin"] === undefined ? settingsView() : { ...settingsView(), admin: isAdmin(req) });
     if (req.method !== (testNotify ? "POST" : "PUT")) return sendJson(res, 405, { error: "method not allowed" });
@@ -836,6 +853,12 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       return sendJson(res, 403, { error: "changing settings is off: give the hub an admin token (--admin-token, PARITY_HUB_ADMIN_TOKEN or adminToken in hub-settings.json)" });
     }
     if (!isAdmin(req)) return sendJson(res, 403, { error: "the admin token is required to change settings (x-parity-admin)" });
+    if (test === "chat") {
+      const cfg = chatCfg();
+      if (!cfg) return sendJson(res, 409, { error: "o bot do chat não está completo: faltam endereço, sala, id, token ou segredo de assinatura" });
+      const r = await testChat(cfg, opts.chatFetch);
+      return r.ok ? sendJson(res, 200, { ok: true }) : sendJson(res, 502, { error: r.error });
+    }
     if (testNotify) {
       const url = settings.get("notifyUrl");
       if (!url) return sendJson(res, 409, { error: "nenhum webhook definido" });
@@ -859,6 +882,70 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     // The browser that rotated the token keeps its session; every other one needs the new token.
     const cookie = r.changed.includes("token") && token ? { "set-cookie": `${COOKIE}=${sha(token).toString("hex")}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000` } : undefined;
     return sendJson(res, 200, { ...settingsView(), changed: r.changed }, cookie);
+  }
+
+  const chatCfg = () => chatConfig((k) => settings.get(k));
+  const chatFile = opts.chatStateFile ?? join(homedir(), ".config", "parity", "chat-bot.json");
+  const hubLink = (id: string) => {
+    const pub = settings.get("publicUrl");
+    return pub ? `${pub.replace(/\/$/, "")}${list.length === 1 ? "/" : `/m/${id}/`}` : null;
+  };
+  const localDir = (id: string) => {
+    const s = sources.find((x) => x.id === id);
+    return s && !isRemote(s) ? s.dir : null;
+  };
+
+  /**
+   * deco.chat's delivery. Order: configured → POST → signature + 5 minute window → JSON → delivery id
+   * not seen. Everything after that runs once the 200 is out: deco.chat wants a 2xx in 3 s, and a
+   * slow `ack` or post must never turn into a retry of an answer already written.
+   */
+  async function chatBotRoute(req: IncomingMessage, res: ServerResponse) {
+    if (req.method !== "POST") return sendJson(res, 405, { error: "POST only" }, { allow: "POST" });
+    const cfg = chatCfg();
+    if (!cfg) return sendJson(res, 404, { error: "not found" });
+    let body: string;
+    try {
+      body = await readBody(req);
+    } catch {
+      return sendJson(res, 413, { error: "body too large" });
+    }
+    const ts = String(req.headers["x-deco-timestamp"] ?? "");
+    const sig = String(req.headers["x-deco-signature"] ?? "");
+    if (!verifyEvent(cfg.secret, ts, body, sig)) return sendJson(res, 401, { error: "bad signature" });
+    let ev: { event_id?: string };
+    try {
+      ev = JSON.parse(body);
+    } catch {
+      return sendJson(res, 400, { error: "invalid JSON" });
+    }
+    const id = String(req.headers["x-deco-delivery-id"] ?? ev.event_id ?? "");
+    if (id && !firstDelivery(chatFile, id)) return sendJson(res, 200, { ok: true, duplicate: true });
+    sendJson(res, 200, { ok: true });
+    void handleEvent(ev, { cfg, client: chatClient(cfg, opts.chatFetch), file: chatFile, dirOf: localDir, link: hubLink }).catch((e) => console.error(`chat-bot: ${(e as Error).name}`));
+  }
+
+  /** Per-migration people to mention. Reading is the hub's; writing is the admin's, like every setting. */
+  async function chatConfigRoute(req: IncomingMessage, res: ServerResponse, id: string | undefined) {
+    const local = sources.filter((s): s is LocalSource => !isRemote(s));
+    if (req.method === "GET" && !id) {
+      return sendJson(res, 200, { migrations: local.map((s) => ({ id: s.id, name: byId.get(s.id)?.name ?? s.id, mention: readChat(s.dir).mention ?? [], thread: Boolean(readChat(s.dir).thread) })) });
+    }
+    if (req.method !== "PUT" || !id) return sendJson(res, 405, { error: "method not allowed" });
+    if (!adminToken) return sendJson(res, 403, { error: "changing settings is off: give the hub an admin token" });
+    if (!isAdmin(req)) return sendJson(res, 403, { error: "the admin token is required to change settings (x-parity-admin)" });
+    const dir = localDir(id);
+    if (!dir) return sendJson(res, 404, { error: `no local migration "${id}"` });
+    let body: { mention?: unknown };
+    try {
+      body = JSON.parse(await readBody(req));
+    } catch {
+      return sendJson(res, 400, { error: "the body must be JSON: {mention: [handle]}" });
+    }
+    if (!Array.isArray(body.mention)) return sendJson(res, 400, { error: "mention: uma lista de handles" });
+    const mention = body.mention.map((h) => String(h).replace(/^@/, "").trim()).filter(Boolean);
+    const r = writeChatConfig(dir, { mention });
+    return r.ok ? sendJson(res, 200, { id, mention }) : sendJson(res, 400, { error: r.error });
   }
 
   /** The general chat (src/hub/general-chat.ts). Reading is the hub token's; sending runs an agent
@@ -943,6 +1030,23 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
           }),
       ),
   });
+  const stopChat = startChatSink({
+    cfg: chatCfg,
+    fetch: opts.chatFetch,
+    file: chatFile,
+    link: hubLink,
+    watched: async () =>
+      Promise.all(
+        sources
+          .filter((s): s is LocalSource => !isRemote(s))
+          .map(async (s): Promise<ChatWatched> => {
+            const m = byId.get(s.id);
+            const sum = m ? await m.summary().catch(() => null) : null;
+            const rs = (sum?.runState ?? null) as { status?: string; reason?: string } | null;
+            return { id: s.id, name: m?.name ?? s.id, dir: s.dir, runStatus: rs?.status, runReason: rs?.reason };
+          }),
+      ),
+  });
   return {
     port: addr.port,
     url: `http://${host.includes(":") ? `[${host}]` : host}:${addr.port}`,
@@ -950,6 +1054,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     close: () =>
       new Promise<void>((done) => {
         stopNotify();
+        stopChat();
         server.closeAllConnections();
         server.close(() => done());
       }),

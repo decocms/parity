@@ -7,12 +7,12 @@ const view = (over: Partial<Record<string, { set: boolean; source: "flag" | "env
   persisted: true,
   adminConfigured: true,
   canWrite: true,
-  keys: SETTING_KEYS.map((key) => ({ key, secret: ["token", "adminToken", "notifyUrl"].includes(key), locked: false, ...(over[key] ?? { set: false, source: null }) })),
+  keys: SETTING_KEYS.map((key) => ({ key, secret: ["token", "adminToken", "notifyUrl", "chatBotToken", "chatSigningSecret"].includes(key), locked: false, ...(over[key] ?? { set: false, source: null }) })),
 });
 
 describe("settings page logic", () => {
   it("has a label and a hint for every key the server knows, in a single row each", () => {
-    expect(SETTING_KEYS).toHaveLength(6); // floor: an empty enumeration would pass the equality below
+    expect(SETTING_KEYS).toHaveLength(11); // floor: an empty enumeration would pass the equality below
     expect(SETTING_META.map((m) => m.key).sort()).toEqual([...SETTING_KEYS].sort());
     for (const m of SETTING_META) {
       expect(m.label.length, m.key).toBeGreaterThan(0);

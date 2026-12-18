@@ -42,11 +42,19 @@ export async function hubCommand(opts: HubCommandOptions): Promise<number> {
   const adminToken = opts.adminToken ?? process.env.PARITY_HUB_ADMIN_TOKEN;
   const notifyUrl = opts.notifyUrl ?? process.env.PARITY_HUB_NOTIFY_URL;
   const publicUrl = opts.publicUrl ?? process.env.PARITY_HUB_PUBLIC_URL;
+  const chatGiven = {
+    chatUrl: process.env.PARITY_HUB_CHAT_URL,
+    chatRoom: process.env.PARITY_HUB_CHAT_ROOM,
+    chatBotId: process.env.PARITY_HUB_CHAT_BOT_ID,
+    chatBotToken: process.env.PARITY_HUB_CHAT_BOT_TOKEN,
+    chatSigningSecret: process.env.PARITY_HUB_CHAT_SIGNING_SECRET,
+  };
   const settingsGiven: Partial<Record<SettingKey, "flag" | "env">> = {
     token: opts.token !== undefined ? "flag" : "env",
     adminToken: opts.adminToken !== undefined ? "flag" : "env",
     notifyUrl: opts.notifyUrl !== undefined ? "flag" : "env",
     publicUrl: opts.publicUrl !== undefined ? "flag" : "env",
+    ...Object.fromEntries(Object.keys(chatGiven).map((k) => [k, "env" as const])),
   };
   let handle: Awaited<ReturnType<typeof startHub>>;
   let sources: ReturnType<typeof resolveSources>;
@@ -83,6 +91,7 @@ export async function hubCommand(opts: HubCommandOptions): Promise<number> {
       configPath: opts.config ?? DEFAULT_CONFIG,
       notifyUrl,
       publicUrl,
+      ...chatGiven,
       includeArchived: opts.includeArchived,
     });
   } catch (err) {

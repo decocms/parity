@@ -17,7 +17,7 @@ import { z } from "zod";
 import { emitEvent } from "./events.ts";
 
 /** Where the answer came from: so a review can tell a CLI answer from a click. */
-const ANSWER_VIA = ["cli", "cockpit", "hub"] as const;
+const ANSWER_VIA = ["cli", "cockpit", "hub", "chat"] as const;
 
 const ParkLine = z.object({
   id: z.string().regex(/^q-[\w.-]+$/, "id must look like q-<phase>-<n>"),
@@ -38,6 +38,8 @@ const AnswerLine = z.object({
   answer: z.string().trim().min(1).max(4000),
   by: z.string().trim().min(1),
   via: z.enum(ANSWER_VIA),
+  /** Untrusted context that came with the answer (a chat denial's reason). Never the answer itself. */
+  note: z.string().trim().min(1).max(500).optional(),
 });
 
 export interface Question {
@@ -52,6 +54,7 @@ export interface Question {
   answer?: string;
   by?: string;
   via?: string;
+  note?: string;
   [k: string]: unknown;
 }
 
@@ -116,7 +119,7 @@ export function answerQuestion(
   dir: string,
   id: string,
   answer: string,
-  opts: { by?: string; via?: string } = {},
+  opts: { by?: string; via?: string; note?: string } = {},
 ): Result<z.infer<typeof AnswerLine>> {
   const q = readQuestions(dir).find((x) => x.id === id);
   if (!q) return { ok: false, error: `no question ${id}` };
@@ -129,6 +132,7 @@ export function answerQuestion(
     answer,
     by: opts.by ?? "user",
     via: opts.via ?? "cli",
+    note: opts.note,
   });
   if (!parsed.success) return { ok: false, error: zodError(parsed.error) };
   append(dir, parsed.data);

@@ -10,16 +10,16 @@ import { dirname, join } from "node:path";
  * was GIVEN (flag or env) is read-only here and says where it came from: the file can never
  * override what the process was started with, or the screen would show a value the hub is not using.
  *
- * Three of the keys are credentials (`token`, `adminToken`, and `notifyUrl`: a webhook URL lets
+ * Five of the keys are credentials (`token`, `adminToken`, `chatBotToken`, `chatSigningSecret` and `notifyUrl`: a webhook URL lets
  * whoever holds it post into the owner's channel). They are write-only: the view says that one is
  * set and where it came from, never what it is, and no message here carries a submitted value.
  */
 export const DEFAULT_SETTINGS_FILE = join(homedir(), ".config", "parity", "hub-settings.json");
 
-export const SETTING_KEYS = ["notifyUrl", "publicUrl", "prodUrl", "candUrl", "adminToken", "token"] as const;
+export const SETTING_KEYS = ["notifyUrl", "publicUrl", "prodUrl", "candUrl", "adminToken", "token", "chatUrl", "chatRoom", "chatBotId", "chatBotToken", "chatSigningSecret"] as const;
 export type SettingKey = (typeof SETTING_KEYS)[number];
-export const SECRET_KEYS: ReadonlySet<SettingKey> = new Set<SettingKey>(["notifyUrl", "adminToken", "token"]);
-const URL_KEYS: ReadonlySet<SettingKey> = new Set<SettingKey>(["notifyUrl", "publicUrl", "prodUrl", "candUrl"]);
+export const SECRET_KEYS: ReadonlySet<SettingKey> = new Set<SettingKey>(["notifyUrl", "adminToken", "token", "chatBotToken", "chatSigningSecret"]);
+const URL_KEYS: ReadonlySet<SettingKey> = new Set<SettingKey>(["notifyUrl", "publicUrl", "prodUrl", "candUrl", "chatUrl"]);
 const MIN_TOKEN = 8;
 
 export type SettingSource = "flag" | "env" | "file";
@@ -74,6 +74,8 @@ function invalid(key: SettingKey, value: string): string | null {
     try {
       const u = new URL(value.trim());
       if (u.protocol !== "http:" && u.protocol !== "https:") return `${key}: precisa ser uma URL http(s)`;
+      // The bot token travels to this host in a header: never in the clear.
+      if (key === "chatUrl" && u.protocol !== "https:") return `${key}: precisa ser https`;
     } catch {
       return `${key}: não é uma URL válida`;
     }

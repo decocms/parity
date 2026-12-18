@@ -373,7 +373,7 @@ export interface MilestonesReport {
   milestones: MilestoneView[];
 }
 export const loadMilestones = () => get<MilestonesReport>("/api/milestones");
-export type SettingKey = "notifyUrl" | "publicUrl" | "prodUrl" | "candUrl" | "adminToken" | "token";
+export type SettingKey = "notifyUrl" | "publicUrl" | "prodUrl" | "candUrl" | "adminToken" | "token" | "chatUrl" | "chatRoom" | "chatBotId" | "chatBotToken" | "chatSigningSecret";
 export interface SettingView {
   key: SettingKey;
   secret: boolean;
@@ -422,6 +422,33 @@ export async function testNotify(admin: string): Promise<{ ok: true } | { error:
     const r = await fetch("/api/hub-settings/test-notify", { method: "POST", headers: { "x-parity-admin": admin } });
     const j = (await r.json().catch(() => ({}))) as { error?: string };
     return r.ok ? { ok: true } : { error: j.error ?? `HTTP ${r.status}` };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+export async function testChat(admin: string): Promise<{ ok: true } | { error: string }> {
+  try {
+    const r = await fetch("/api/hub-settings/test-chat", { method: "POST", headers: { "x-parity-admin": admin } });
+    const j = (await r.json().catch(() => ({}))) as { error?: string };
+    return r.ok ? { ok: true } : { error: j.error ?? `HTTP ${r.status}` };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+export interface ChatMigrationView {
+  id: string;
+  name: string;
+  mention: string[];
+  thread: boolean;
+}
+export const loadChatMigrations = () => get<{ migrations: ChatMigrationView[] }>("/api/hub-chat");
+export async function saveChatMention(admin: string, id: string, mention: string[]): Promise<{ mention: string[] } | { error: string }> {
+  try {
+    const r = await fetch(`/api/hub-chat/${encodeURIComponent(id)}`, { method: "PUT", headers: { "content-type": "application/json", "x-parity-admin": admin }, body: JSON.stringify({ mention }) });
+    const j = (await r.json().catch(() => ({}))) as { mention?: string[]; error?: string };
+    return r.ok ? { mention: j.mention ?? mention } : { error: j.error ?? `HTTP ${r.status}` };
   } catch (e) {
     return { error: (e as Error).message };
   }
