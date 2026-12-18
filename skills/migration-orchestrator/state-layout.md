@@ -53,6 +53,7 @@ read whole — not with `cat`, not with the Read tool.
 | `qa` | `parity state get qa --json` | discovery; {fixMode} |  |
 | `parity` | `parity readiness --json` | parity phase; {lastScore, target, reportPath} |  |
 | `pagesClosed` | `parity state get pagesClosed --json` | orchestrator; read by `plan reconcile` and the hub as evidence |  |
+| `golden` | `parity state get golden --json` | `parity golden replace`: a POINTER + metadata of the ONE current prod recording, .parity/golden/ | a goldenXxx / golden-<x> key or dir — a new recording REPLACES the old one, the old files are not kept |
 | `siteIndex` | `parity site index status` | discovery; {pid, log, startedAt} of the background crawl |  |
 | `gates…` (any key starting so) | `parity state get <key> --json` | orchestrator, per-PR gate outcomes: `gates` or `gates<…>`; every key starting with `gates` is read by `parity route` and the hub | |
 
@@ -61,6 +62,7 @@ read whole — not with `cat`, not with the Read tool.
 | data | read it with | written by | never copy it into |
 | --- | --- | --- | --- |
 | `migration.json` | `parity state get <key> --json` | `parity state set|merge` (the one writer for agents) and `parity coverage waive` |  |
+| `golden/` | `parity state get golden --json` | `parity golden replace` (a `parity run --record` of prod, moved in; ~300 MB, never committed) | golden-<x>/, golden-<x>-v2/ … — one dir; a new recording replaces it and leaves a `golden-replaced` event |
 | `migration-plan.json` | `parity plan status --json` | `parity plan *`, `capture`, `design`; the only committed artifact | migration-plan.local.json, a `plan` key in migration.json — merge with `parity plan merge` |
 | `intake.json` | `parity state get intake.json --json` | `parity migrate new` / the intake wizard | the `intake` key of migration.json, which is a pointer only |
 | `routes.json` | `parity routes show --json` | `parity routes set` (logs `routes-changed`) | migration.json scopePages / scope-style route lists |

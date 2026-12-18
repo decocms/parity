@@ -110,6 +110,10 @@ export const STATE_KEYS: readonly LayoutItem[] = [
   key("qa", "discovery; {fixMode}"),
   key("parity", "parity phase; {lastScore, target, reportPath}", "parity readiness --json"),
   key("pagesClosed", "orchestrator; read by `plan reconcile` and the hub as evidence"),
+  key("golden", "`parity golden replace`: a POINTER + metadata of the ONE current prod recording, .parity/golden/", STATE_GET("golden"), {
+    noDuplicate: "a goldenXxx / golden-<x> key or dir — a new recording REPLACES the old one, the old files are not kept",
+    pointerOnly: ["path", "recordedAt", "prodUrl", "candUrl", "score"],
+  }),
   key("siteIndex", "discovery; {pid, log, startedAt} of the background crawl", "parity site index status"),
 ];
 
@@ -128,6 +132,9 @@ const internal = (name: string, owner: string, extra: Partial<LayoutItem> = {}):
 
 export const PARITY_ENTRIES: readonly LayoutItem[] = [
   file("migration.json", "`parity state set|merge` (the one writer for agents) and `parity coverage waive`", "parity state get <key> --json"),
+  file("golden/", "`parity golden replace` (a `parity run --record` of prod, moved in; ~300 MB, never committed)", "parity state get golden --json", {
+    noDuplicate: "golden-<x>/, golden-<x>-v2/ … — one dir; a new recording replaces it and leaves a `golden-replaced` event",
+  }),
   file("migration-plan.json", "`parity plan *`, `capture`, `design`; the only committed artifact", "parity plan status --json", {
     noDuplicate: "migration-plan.local.json, a `plan` key in migration.json — merge with `parity plan merge`",
   }),
@@ -210,7 +217,7 @@ export const PATTERN_ENTRIES: readonly RegExp[] = [
 export const MISPLACED: readonly { pattern: string; home: string }[] = [
   { pattern: "^scope[A-Z_-]", home: "routes.json (`parity routes set`, read with `parity routes show --json`)" },
   { pattern: "^round\\d+$", home: "rounds/<n>.md; the current round number is state.round" },
-  { pattern: "^golden", home: "a `parity run --record` dir kept OUTSIDE .parity/ and passed as golden_dir in the dispatch — it is not recorded in state" },
+  { pattern: "^golden", home: "`.parity/golden/` (the ONE current recording) and the `golden` state key; record to a scratch dir and run `parity golden replace <dir>` — the previous recording is dropped, not versioned" },
   { pattern: "^phaseLog$", home: "events.jsonl (`parity event phase-change`, read with `parity timeline --json`)" },
   { pattern: "^deferred$", home: "queue[] cards with status `deferred` (`parity queue show`)" },
   { pattern: "^productionUrl$", home: "`target.productionUrl` (NOT source.prodUrl: that is the prod side of every `parity run`)" },

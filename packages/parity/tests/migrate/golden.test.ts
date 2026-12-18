@@ -1,0 +1,97 @@
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { auditStateLayout } from "../../src/commands/doctor.ts";
+import { replaceGolden } from "../../src/migrate/golden.ts";
+import { makeTmpDir } from "../helpers/tmp-dir.ts";
+
+const tmp: Array<() => void> = [];
+afterEach(() => {
+  for (const c of tmp.splice(0)) c();
+});
+
+/** A stand-in recording: only what replaceGolden reads (context.json) plus one payload file. */
+function recording(root: string, name: string, recordedAt: string) {
+  const d = join(root, name);
+  mkdirSync(join(d, "files"), { recursive: true });
+  writeFileSync(
+    join(d, "context.json"),
+    JSON.stringify({ recordedAt, prodUrl: "https://prod.example", candUrl: "http://localhost:3000" }),
+  );
+  writeFileSync(join(d, "files", "1-home.png"), "x");
+  return d;
+}
+
+function setup() {
+  const t = makeTmpDir("golden-");
+  tmp.push(t.cleanup);
+  const parity = join(t.path, ".parity");
+  mkdirSync(parity);
+  writeFileSync(join(parity, "migration.json"), JSON.stringify({ phase: "parity", queue: [] }));
+  return { root: t.path, parity };
+}
+
+const events = (parity: string) =>
+  readFileSync(join(parity, "events.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+
+describe("parity golden replace — one current recording", () => {
+  it("installs the first recording, points state at it, and logs nothing to replace", () => {
+    const { root, parity } = setup();
+    const r = replaceGolden(parity, recording(root, "scratch1", "2026-01-01T00:00:00Z"), { score: 91 });
+    expect(r.replaced).toBeNull();
+    expect(existsSync(join(parity, "golden", "files", "1-home.png"))).toBe(true);
+    const state = JSON.parse(readFileSync(join(parity, "migration.json"), "utf8"));
+    expect(state.golden).toEqual({
+      path: "golden",
+      recordedAt: "2026-01-01T00:00:00Z",
+      prodUrl: "https://prod.example",
+      candUrl: "http://localhost:3000",
+      score: 91,
+    });
+    expect(state.queue).toEqual([]); // the rest of the state is untouched
+    expect(existsSync(join(parity, "events.jsonl"))).toBe(false);
+  });
+
+  it("a second recording REPLACES the first: old files gone, one golden-replaced event, no golden-* dirs", () => {
+    const { root, parity } = setup();
+    replaceGolden(parity, recording(root, "scratch1", "2026-01-01T00:00:00Z"));
+    const second = recording(root, "scratch2", "2026-02-01T00:00:00Z");
+    writeFileSync(join(second, "files", "2-plp.png"), "y");
+    const r = replaceGolden(parity, second, { score: 94 });
+
+    expect(r.replaced).toBe("2026-01-01T00:00:00Z");
+    expect(existsSync(second)).toBe(false); // moved, not copied: no second 300 MB
+    expect(existsSync(join(root, "scratch1"))).toBe(false);
+    expect(existsSync(join(parity, "golden", "files", "2-plp.png"))).toBe(true);
+    const ev = events(parity).filter((e) => e.type === "golden-replaced");
+    expect(ev).toHaveLength(1); // floor: the assertion below is about a real event
+    expect(ev[0]).toMatchObject({ from: "2026-01-01T00:00:00Z", to: "2026-02-01T00:00:00Z", score: 94 });
+    expect(readdirSync(parity).filter((n) => n.startsWith("golden"))).toEqual(["golden"]);
+    // The doctor is clean: the one golden dir and the golden key are both registered.
+    const audit = auditStateLayout(parity);
+    if ("error" in audit) throw new Error(audit.error);
+    expect(audit.findings.filter((f) => /golden/i.test(f.name))).toEqual([]);
+  });
+
+  it("refuses a dir that is not a recording and leaves the current golden alone", () => {
+    const { root, parity } = setup();
+    replaceGolden(parity, recording(root, "scratch1", "2026-01-01T00:00:00Z"));
+    const bogus = join(root, "bogus");
+    mkdirSync(bogus);
+    expect(() => replaceGolden(parity, bogus)).toThrow(/holds no recording/);
+    expect(() => replaceGolden(parity, join(parity, "golden"))).toThrow(/already the golden/);
+    expect(existsSync(join(parity, "golden", "context.json"))).toBe(true);
+  });
+
+  it("the doctor flags golden-* beside the real golden (false-positive guard: golden/ itself is fine)", () => {
+    const { root, parity } = setup();
+    replaceGolden(parity, recording(root, "scratch1", "2026-01-01T00:00:00Z"));
+    mkdirSync(join(parity, "golden-foo-v2"));
+    const audit = auditStateLayout(parity);
+    if ("error" in audit) throw new Error(audit.error);
+    const names = audit.findings.map((f) => f.name);
+    expect(names).toContain("golden-foo-v2/");
+    expect(names).not.toContain("golden/");
+    expect(audit.findings.find((f) => f.name === "golden-foo-v2/")?.home).toMatch(/golden replace/);
+  });
+});

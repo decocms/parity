@@ -244,7 +244,7 @@ brief** in the orchestrator skill (the card, its findings, target `conventions.r
 1-2 reference paths); the `Run:` line and the last line of that template are this list:
 - `cand_url`: its OWN preview port (`bun run preview -- --port <n> --strictPort`, one per agent), never the dev server;
 - `pages`: the paths it owns (what `parity gate --only` and `probe --page` take);
-- `golden_dir`: the prod recording, so prod is not hit in a fix loop (`--golden`);
+- `golden_dir`: `.parity/golden`, the one prod recording (`parity state get golden --json`), so prod is not hit in a fix loop (`--golden`);
 - the baseline is recorded (see above) and the agent runs `parity gate` before every commit;
 - the measuring rule, verbatim: "measure with `parity probe` (run `parity probe --help` first), verify with `parity gate`; never write a browser script, and if `probe` cannot answer, say what was missing as `probeGap` in PARITY_RESULT".
 Never write "a small playwright/bun script" or "optionally `parity ...`" in a prompt: three of four
