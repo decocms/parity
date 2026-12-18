@@ -34,6 +34,7 @@ type ChangeKind =
   | "ids-null-dropped"
   | "ids-null-kept"
   | "unknown-field-removed"
+  | "key-restored"
   | "unresolved-path";
 
 interface Change {
@@ -245,6 +246,19 @@ export function isPrunedVariant(fresh: Json, old: Json): boolean {
   return fresh === old;
 }
 
+/** Paths of object keys present in `now` and absent from `before`. */
+function addedKeys(now: Json, before: Json | undefined, path: string): string[] {
+  if (Array.isArray(now))
+    return now.flatMap((x, i) =>
+      addedKeys(x, Array.isArray(before) ? before[i] : undefined, `${path}[${i}]`),
+    );
+  if (!isObj(now)) return [];
+  const old = isObj(before) ? before : {};
+  return Object.entries(now).flatMap(([k, v]) =>
+    k in old ? addedKeys(v, old[k], path ? `${path}.${k}` : k) : [path ? `${path}.${k}` : k],
+  );
+}
+
 /** `sections[2].title`, `a["my key"].b` → ["sections", 2, "title"], ["a", "my key", "b"]. */
 export function parsePath(p: string): (string | number)[] {
   return [
@@ -326,10 +340,10 @@ export interface PortPageOptions {
 }
 interface CopiedBlock {
   file: string;
-  status: "copied" | "unchanged" | "conflict";
+  status: "copied" | "unchanged" | "conflict" | "kept";
 }
 export interface PortPageReport {
-  page: { file: string; status: "written" | "unchanged" | "conflict" } | null;
+  page: { file: string; status: "written" | "unchanged" | "conflict" | "kept" } | null;
   copied: CopiedBlock[];
   changes: Change[];
   check: {
@@ -419,7 +433,9 @@ export function portPage(
     file: string;
     isPage: boolean;
     status: "new" | "rewrite" | "conflict";
+    text: string;
     prior?: string;
+    priorText?: string;
   }
   const entries: Entry[] = [];
 
@@ -431,7 +447,9 @@ export function portPage(
     try {
       src = JSON.parse(readFileSync(join(blocksDir, file), "utf8")) as Json;
     } catch (e) {
-      return fail(`${rel(file)}: not valid JSON (${(e as Error).message})`);
+      return fail(
+        `source ${rel(file)}: not valid JSON (${(e as Error).message}); nothing was written`,
+      );
     }
     const ctx: Ctx = {
       file: rel(file),
@@ -443,23 +461,20 @@ export function portPage(
     const text = `${JSON.stringify(tidy(src, "", ctx), null, 2)}\n`;
 
     const dest = join(outDir, file);
-    const entry: Entry = { file, isPage, status: "new" };
+    const entry: Entry = { file, isPage, status: "new", text };
     if (existsSync(dest)) {
       let there: Json | undefined;
+      const raw = readFileSync(dest, "utf8");
       try {
-        there = JSON.parse(readFileSync(dest, "utf8")) as Json;
+        there = JSON.parse(raw) as Json;
       } catch {
         /* unreadable: a conflict */
       }
       if (there !== undefined && isPrunedVariant(JSON.parse(text) as Json, there)) {
         entry.status = "rewrite";
         entry.prior = JSON.stringify(there);
+        entry.priorText = raw;
       } else entry.status = "conflict";
-    }
-    if (entry.status !== "conflict") {
-      mkdirSync(outDir, { recursive: true });
-      writeFileSync(dest, text);
-      ours.add(rel(file));
     }
     entries.push(entry);
 
@@ -470,6 +485,14 @@ export function portPage(
         queue.push({ file: f, isPage: false });
       }
     }
+  }
+
+  // Every source file parsed above: only now is anything written, so exit 2 never leaves a half port.
+  for (const e of entries) {
+    if (e.status === "conflict") continue;
+    mkdirSync(outDir, { recursive: true });
+    writeFileSync(join(outDir, e.file), e.text);
+    ours.add(rel(e.file));
   }
 
   // Prune what `deco check` calls unknown, in our files only: a conflict file is the target's own.
@@ -484,6 +507,15 @@ export function portPage(
     else reason = existsSync(join(target, "node_modules", ".bin", "deco")) ? "failed" : "no-binary";
   }
   const mine = (p: CheckProblem) => ours.has(norm(p.file));
+  // Without a check nothing can re-prune: a rewrite would bring back every key an earlier run removed
+  // and make the target's own `deco check` fail. Keep those files as they were; only new ones stay written.
+  const kept = new Set<string>();
+  if (!report)
+    for (const e of entries)
+      if (e.status === "rewrite" && e.priorText !== undefined) {
+        writeFileSync(join(outDir, e.file), e.priorText);
+        kept.add(rel(e.file));
+      }
   if (report) {
     const byFile = new Map<string, CheckProblem[]>();
     for (const p of report.problems.filter(
@@ -516,12 +548,16 @@ export function portPage(
   }
 
   const unchanged = new Set<string>();
+  const rewritten = new Set<string>();
   let page: PortPageReport["page"] = null;
   const copied: CopiedBlock[] = [];
   for (const e of entries) {
-    let status: "written" | "copied" | "unchanged" | "conflict";
+    let status: "written" | "copied" | "unchanged" | "conflict" | "kept";
     if (e.status === "conflict") status = "conflict";
-    else if (
+    else if (kept.has(rel(e.file))) {
+      status = "kept";
+      unchanged.add(rel(e.file));
+    } else if (
       e.status === "rewrite" &&
       JSON.stringify(JSON.parse(readFileSync(join(outDir, e.file), "utf8"))) === e.prior
     ) {
@@ -530,12 +566,28 @@ export function portPage(
     } else status = e.isPage ? "written" : "copied";
     if (e.isPage) page = { file: rel(e.file), status: status === "copied" ? "written" : status };
     else copied.push({ file: rel(e.file), status: status as CopiedBlock["status"] });
+    if (e.status === "rewrite" && status === "written") {
+      const now = JSON.parse(readFileSync(join(outDir, e.file), "utf8")) as Json;
+      for (const path of addedKeys(now, JSON.parse(e.priorText as string) as Json, ""))
+        changes.push({ file: rel(e.file), path, kind: "key-restored" });
+    }
+    if (e.status === "rewrite") rewritten.add(rel(e.file));
   }
   // A no-op rerun must not narrate work it did not do; what still awaits a decision stays listed.
   const AWAITS: ChangeKind[] = ["ids-null", "lazy-without-section", "date-matcher"];
   // `ids-null-kept` is a standing decision, so it stays visible on every run.
+  // On a rewrite the tidy steps were done by an earlier run: only the new writes (and the restored keys) are news.
+  const REDONE: ChangeKind[] = [
+    "lazy-unwrapped",
+    "numeric-keys-joined",
+    "type-renamed",
+    "ids-null-dropped",
+  ];
   const shown = changes.filter(
-    (c) => !unchanged.has(c.file) || AWAITS.includes(c.kind) || c.kind === "ids-null-kept",
+    (c) =>
+      AWAITS.includes(c.kind) ||
+      c.kind === "ids-null-kept" ||
+      (!unchanged.has(c.file) && !(rewritten.has(c.file) && REDONE.includes(c.kind))),
   );
 
   const conflicts = [page, ...copied].filter((b) => b?.status === "conflict").length;
@@ -558,6 +610,7 @@ const KIND_LABEL: Record<ChangeKind, string> = {
   "type-renamed": "legacy `__resolveType` renamed",
   "date-matcher": "`date` matcher has no v8 block — DECIDE",
   "ids-null-kept": "`ids: [null]` kept on purpose",
+  "key-restored": "keys written that the target lacked (restored, or new in the source)",
   "unresolved-path": "unknown fields that could not be located (not removed)",
   "numeric-keys-joined": "numeric-key strings rejoined",
   "ids-null": "`ids: [null]` left as is — DECIDE",
@@ -576,10 +629,13 @@ export function portPageCommand(block: string, opts: PortPageOptions): number {
     return code;
   }
   const out: string[] = [];
-  if (report.page) out.push(`page   ${report.page.file}: ${report.page.status}`);
+  if (report.page)
+    out.push(
+      `page   ${report.page.file}: ${report.page.status === "kept" ? "kept (unchecked)" : report.page.status}`,
+    );
   for (const c of report.copied)
     out.push(
-      `block  ${c.file}: ${c.status}${c.status === "conflict" ? " (the target's own file is kept; not pruned)" : ""}`,
+      `block  ${c.file}: ${c.status === "kept" ? "kept (unchecked)" : c.status}${c.status === "conflict" ? " (the target's own file is kept; not pruned)" : ""}`,
     );
   const kinds = [...new Set(report.changes.map((c) => c.kind))];
   for (const k of kinds) {

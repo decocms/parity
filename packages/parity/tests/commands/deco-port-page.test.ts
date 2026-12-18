@@ -507,6 +507,55 @@ describe("portPageCommand report", () => {
   });
 });
 
+describe("port-page, a failed or unchecked run leaves the target as it was", () => {
+  it("an invalid referenced source block is exit 2 and NOTHING is written, not even the page", () => {
+    const t = tree();
+    writeFileSync(join(t.src, ".deco", "blocks", "Menu.json"), "{ nope");
+    const { report, code } = portPage(
+      join(t.src, ".deco", "blocks", PAGE),
+      { into: t.tgt },
+      { runCheck: () => ({ problems: [] }) },
+    );
+    expect(code).toBe(2);
+    expect(report.error).toMatch(/source .*Menu\.json/);
+    expect(existsSync(join(t.tgt, ".deco"))).toBe(false);
+  });
+
+  it("a rerun with a deco that gives no report keeps the pruned file, does not restore its key", () => {
+    const t = tree();
+    const block = join(t.src, ".deco", "blocks", PAGE);
+    portPage(
+      block,
+      { into: t.tgt, dropNullIds: true },
+      checkStub([unknown("sections[1].legacyFlag")]),
+    );
+    const before = readFileSync(join(t.tgt, PAGE_REL), "utf8");
+    const again = portPage(block, { into: t.tgt, dropNullIds: true }, { runCheck: () => null });
+    expect(readFileSync(join(t.tgt, PAGE_REL), "utf8")).toBe(before);
+    expect(again.report.page?.status).toBe("kept");
+    expect(again.code).toBe(1);
+  });
+
+  it("a restored key is listed, and the wrapper removal is not narrated again on a rewrite", () => {
+    const t = tree();
+    const block = join(t.src, ".deco", "blocks", PAGE);
+    portPage(
+      block,
+      { into: t.tgt, dropNullIds: true },
+      checkStub([unknown("sections[1].legacyFlag")]),
+    );
+    const again = portPage(
+      block,
+      { into: t.tgt, dropNullIds: true },
+      { runCheck: () => ({ problems: [] }) },
+    );
+    expect(
+      again.report.changes.filter((c) => c.kind === "key-restored").map((c) => [c.file, c.path]),
+    ).toEqual([[PAGE_REL, "sections[1].legacyFlag"]]);
+    expect(again.report.changes.some((c) => c.kind === "lazy-unwrapped")).toBe(false);
+  });
+});
+
 describe("port-page, the options and the report file", () => {
   it("--keep-null-ids zeroes the exit that `ids: [null]` otherwise holds at 1, and the report still lists it", () => {
     const t = tree();

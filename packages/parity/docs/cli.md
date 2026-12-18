@@ -1445,7 +1445,7 @@ Run `deco schema` first: `deco check` validates against the schema file as it is
 REWRITES a target file that is the source with some keys removed (the output of an earlier run) and prunes it again from the check
 as it stands now: a key pruned under a stale schema comes back once the schema is fixed, and a key the source gained arrives. A
 file is reported `unchanged` only when it ends up byte-identical to what was there, and then its work is not narrated again.
-`--prune-from` is validated before anything is written (no `problems` array is exit 2). Paths in the forms `a[0]`, `a["key"]`
+Every source file is parsed before any is written (an invalid one is exit 2 with the target untouched). With no check available a rerun does NOT rewrite a file that is a pruned variant of the source: it is kept and reported `kept (unchecked)`, since re-pruning is impossible. A rewrite lists each key it brought back as `key-restored`. `--prune-from` is validated before anything is written (no `problems` array is exit 2). Paths in the forms `a[0]`, `a["key"]`
 are understood; one that cannot be located is reported as not removed.
 
 ## `parity capacity` — may one more agent start?
