@@ -307,12 +307,32 @@ export type Estimate =
   | { status: "none"; reason: string; timedRuns: number }
   | { status: "done" }
   | { status: "range"; lowMs: number; highMs: number; slots: number; batches: number; timedRuns: number; pooled: string[] };
+export interface PageAttainment {
+  path: string;
+  /** `null` = never measured (or the newest measurement did not finish). */
+  score: number | null;
+  runId: string | null;
+  atTarget: boolean;
+}
+export interface Attainment {
+  target: number;
+  pages: PageAttainment[];
+  /** The newest run that compared EVERY page, and how many are at target in it; `runId: null` = no run did. */
+  together: { runId: string | null; atTarget: number; total: number };
+  complete: { atTarget: number; total: number; measured: number; pct: number };
+  done: boolean;
+}
 export interface MilestoneView {
   id: string;
   name: string;
   pages: string[];
   missing: string[];
   flows: string[];
+  /** Score every page must reach together. Absent: the milestone has no score gate. */
+  target?: number;
+  attainment?: Attainment;
+  /** `target` was written but is not a number from 0 to 100: shown, never a silently dropped gate. */
+  targetInvalid?: boolean;
   measure: { components: ComponentMeasure; flows: { passing: number; total: number; pct: number | null } } | null;
   openCards: number;
   readiness: { ready: boolean; pass: number; fail: number; unknown: number; total: number };

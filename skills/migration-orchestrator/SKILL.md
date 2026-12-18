@@ -745,7 +745,7 @@ single `discovery` confirmation, never defaulted to something the user did not s
   "stage": "pages",               // pages (default) | components | polish — scopes what triage reports
   "board": { "destination": "terminal", "org": null },  // terminal | studio; org = Studio slug when the login has several — where the per-page kanban goes
   "scope": null,                  // parallel owners: { "include": ["src/sections/Account/**"], "exclude": ["src/components/Header/**"] } — passed to `reviewer`
-  "milestones": [],               // [{id, name, pages, flows, resolved, missing}] from `parity milestones --json` (phases/pages.md, "Milestones"); `missing` = entries no plan page matched, kept and said out loud
+  "milestones": [],               // [{id, name, pages, flows, target?, resolved, missing}] from `parity milestones --json` (phases/pages.md, "Milestones"); `missing` = entries no plan page matched, kept and said out loud; a milestone with `target` is met only when `parity milestones --json` says `done: true` for it (never judged from the headline score, see `phases/pages.md`)
   "activeMilestone": null,        // id of the milestone being closed; changes emit `milestone-change {from, to, reason}`
   "currentPage": null,            // REQUIRED in stage `pages`: the ONE page being closed right now
   "perf": { "optimizeRound": null },  // set once, to the round that runs the pre-go-live optimization source; never reset (phases/parity.md, perf optimization)

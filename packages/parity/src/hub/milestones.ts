@@ -34,7 +34,7 @@ export function machineCapacity(dir: string, maxParallel?: number): CapacityRepo
  */
 export function milestonesReport(dir: string, o: { output?: string; capacity?: CapacityReport } = {}) {
   const d = resolve(dir);
-  const { source, milestones, plan: hasPlan } = loadMilestones(d);
+  const { source, milestones, plan: hasPlan } = loadMilestones(d, o.output);
   const plan = loadPlan(d);
   // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
   const state = readJson<Record<string, any>>(join(d, "migration.json"));
@@ -69,6 +69,9 @@ export function milestonesReport(dir: string, o: { output?: string; capacity?: C
         pages: m.resolved,
         missing: m.missing,
         flows: m.flows,
+        // Additive: `pages` above stays the path list. Absent when the milestone has no `target`.
+        ...(m.attainment ? { target: m.attainment.target, attainment: m.attainment } : {}),
+        ...(m.targetInvalid ? { targetInvalid: true } : {}),
         measure,
         openCards: cards,
         readiness: {

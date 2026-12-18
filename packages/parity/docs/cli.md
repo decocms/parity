@@ -3009,7 +3009,7 @@ while a moved element, a wrong colour or a missing glyph do. Artifacts land in
 
 ## `parity milestones` — what ships first
 
-`scope.milestones` in the intake (`[{id, name, pages, flows}]`, additive) is the owner's
+`scope.milestones` in the intake (`[{id, name, pages, flows, target?}]`, additive) is the owner's
 priority list. `pages` entries are paths (`/cart`) or page kinds (`home`, `plp`, `pdp`,
 `cart`, `checkout`, resolved against `migration-plan.json`; a kind can match several pages).
 Absent, the default is one milestone `purchase` ("Fluxo de compra"): kinds home, plp, pdp,
@@ -3022,6 +3022,22 @@ listed, never dropped. The orchestrator records the result as `state.milestones`
 `milestones` as an item; the wizard shows the default pre-filled. Progress per milestone is
 `measureMilestone` in `src/migrate/progress.ts` (component ruler over its pages + share of
 its flows passing on the candidate).
+
+A milestone may carry `target` (0–100, in the intake and in `state.milestones`): the score its
+pages must reach **together**. Without it nothing changes. With it, each milestone in
+`--json` (and in the hub's `/api/milestones` and MCP `MILESTONES`) gains `attainment`:
+`pages: [{path, score, runId, atTarget}]`, `complete: {atTarget, total, measured, pct}` and
+`done`. A page's score is its latest record (`src/migrate/page-score.ts`): the newest paired
+run against the plan's prod that compared it on both sides on every viewport it measured,
+scored with the run's own formula over that page's findings (a live critical holds it at 79).
+A `--pages` re-measure counts. **A page no run compared is `score: null` and not at target**,
+never a pass for having no findings; a newest measurement that did not finish (no verdict,
+inconclusive) is `null` too, an older run's number does not stand in. `attainment.together` is `{runId, atTarget, total}` for the newest run that compared EVERY page
+(`runId: null` when none did): per-page readings can come from different rounds, and a shared
+component may have regressed a page nobody re-measured. `done` is true only when
+every page is at target, `together` is a run with every page at target, nothing in `missing` and the milestone is not empty. A `target` that
+is not a number from 0 to 100 is reported as `targetInvalid: true` (never done). The
+orchestrator and the go-live gate read `done` instead of judging the score themselves.
 
 ## `parity coverage` — what the score was measured over
 

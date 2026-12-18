@@ -372,6 +372,9 @@ The Overview carries two panels and one sentence (all read-only, all also MCP to
   and is never counted as work.
 - **Marcos** (`GET /api/milestones`, `MILESTONES`): one tile per milestone with the component %, pages the plan could not resolve,
   readiness scoped to the milestone (`parity readiness --milestone`), open cards, flows, an "ativo" badge and an **estimate range**.
+  A milestone with a `target` also shows "X/N páginas ≥ meta (Y%)" with a bar and every page's own score ("falta um run com as N juntas" while no single run compared them all; below-target pages first;
+  a page nobody measured reads "não medida", never green). The same numbers are `attainment` in the route / tool and in
+  `parity milestones --json` (see `cli.md`, "parity milestones").
   The estimate is remaining work (components not started, differing or unmeasured, plus open cards with no component) times the
   median / p90 work time per agent kind measured in THIS migration by `parity time`, in batches of `slots`, plus the median
   per-round overhead (`rounds[].activeMs - agentWallMs`). Fewer than 10 timed agent runs: "sem dados suficientes: N de 10", never a
