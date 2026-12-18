@@ -50,6 +50,7 @@
 | `parity inventory` | What a listing (`--kind plp`) or product page (`--kind pdp`) is made of, per side and viewport, and with `--cand` + `--prod` what differs structurally (not prices): cards, facets, sort, pagination, banner, variants, buy CTAs. The replacement for a throwaway card-counting script ([below](#parity-inventory--what-is-on-the-page-not-what-it-costs)) |
 | `parity capacity` | May one more heavy agent start on this machine now, and how many more? Cores, load, available memory, swap and free disk -> `slots`; exit 0 admit, 1 no headroom, 2 could not measure enough ([below](#parity-capacity--may-one-more-agent-start)) |
 | `parity exec` | Run ONE command and keep its whole output out of the caller's context: stdout+stderr go to `.parity/logs/<id>.log`; printed are the exit code, the time, every error/warning line with its line number, the last 20 lines and the log path. Deterministic, no LLM; the runner subagent uses it ([below](#parity-exec--a-long-log-never-enters-an-agents-context)) |
+| `parity deco port-page` | Port ONE CMS page block from a v7 source into a v8 target, deterministically: unwrap `Rendering/Lazy.tsx`, rejoin strings spread into numeric keys, report `ids: [null]`, copy the saved blocks it references under the same name, remove the keys `deco check` calls `unknown field`. Exit 0 written and checked clean, 1 needs a decision (never a pass), 2 nothing written ([below](#parity-deco-port-page--the-hygiene-a-porter-improvised)) |
 | `parity loop state` | Is the run draining for a context restart? Reads the `loop.json` next to the nearest `.parity/migration.json` (the file the Stop hook writes); exit 0 not draining, 1 draining (dispatch nothing), 2 unreadable |
 | `parity loop stagnation` | The round-level stagnation gate: did the last 2 rounds file any card the board had never seen (`findings-filed` from `parity qa file --dir --round`), and did the score rise? Exit 0 moving, 1 stagnant (nothing new, score flat), 2 cannot judge (a round with no filing or no score). Not the Stop hook's `noProgress`, which counts turns with no progress event |
 | `parity budget` | The run's token budget (`budget.tokens`) against what it spent: the transcripts `parity timeline` reads plus parity's own `llm-usage.jsonl`. Records `budget-usage`; the autonomy Stop hook warns at 80% and stops the loop at 100% (`loop-stop {reason: token-budget}`, a `waiting-owner` halt). Exit 0 ok/warn, 1 spent, 2 cannot judge (no budget, nothing measured). Only the owner raises the budget |
@@ -1417,6 +1418,30 @@ command plain and says `exec: unavailable` in its signal (`agents/runner.md`).
 Depth: `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=2` (orchestrator -> agent -> runner) is set where parity
 starts a session (resume, context restart, cockpit tasks, local workers). A session started by hand
 has no such variable and relies on the hook, which lets through only an agent that has no `Agent`.
+
+## `parity deco port-page` — the hygiene a porter improvised
+
+Every page a porter moved from a v7 site to a v8 target needed the same small fixes, written as a
+throwaway script each time. This is that script, deterministic and with a report of what it changed.
+
+```bash
+parity deco port-page .deco/blocks/pages-Home-1.json --into ../site-v8 [--drop-null-ids] [--json]
+parity deco port-page "Header - Desktop" --source ../site-v7 --into ../site-v8   # a saved block, by name
+```
+
+| Step | What it does | Not done |
+| --- | --- | --- |
+| Lazy | `{__resolveType: ".../Rendering/Lazy.tsx", section}` becomes `section`, at any depth | A Lazy with no `section` is left and reported |
+| Split strings | `{"0":"a","1":"b"}` becomes `"ab"` | Fewer than 2 keys, a gap, a value of more than one character or a named key beside the digits: real content, left |
+| `ids: [null]` | Reported with the loader's type | **Not rewritten.** In the VTEX `productList` loaders the by-ids mode runs only for a non-empty array, so `[null]` ran a junk `sku:` query while `[]` falls through to `collection` / a search term: a shelf empty on the source would start listing products. `--drop-null-ids` applies it knowingly |
+| Referenced blocks | Every `__resolveType` that names a saved block of the source is copied under the same file name, and its own references followed | A different file already in the target is kept and reported as a conflict, never overwritten or pruned |
+| Unknown fields | Runs `deco check --json` from the target's `node_modules/.bin`, removes every error-level `unknown field` in the files it wrote, runs it again and reports what is left | With no `deco` in the target, `--prune-from <report.json>` reads a saved report instead (not re-checked) |
+
+Exit 0 only when the files are written, `deco check` ran clean on them and no `ids: [null]` or
+Lazy-without-section awaits a decision. Exit 1 otherwise, and **no check at all is exit 1, "unchecked"**,
+however clean the content looks. Exit 2 nothing written (unknown block, missing target, invalid JSON).
+Run `deco schema` first: `deco check` validates against the schema file as it is on disk. A second run
+over the same page is a no-op: a target file that is the source with some keys removed counts as unchanged.
 
 ## `parity capacity` — may one more agent start?
 
