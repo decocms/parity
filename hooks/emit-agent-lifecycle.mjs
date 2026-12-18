@@ -129,6 +129,18 @@ function card(prompt) {
   return undefined;
 }
 
+// The worktree the agent works in: a `worktree: <path>` line among the prompt's first four lines, else
+// the dispatching session's own cwd when that is inside one (`.parity/worktrees/<name>`). Absent, never
+// guessed: the hub then falls back to matching by name for logs and dispatches that do not say.
+function worktree(prompt, cwd) {
+  for (const line of String(prompt ?? "").split("\n", 4)) {
+    const m = line.trim().match(/^worktree:\s+(\S.*)$/);
+    if (m) return tilde(m[1].trim());
+  }
+  const m = typeof cwd === "string" ? cwd.match(/^(.*[\\/]\.parity[\\/]worktrees[\\/][^\\/]+)/) : null;
+  return m ? tilde(m[1]) : undefined;
+}
+
 // A background agent's SubagentStop knows only agentId. Join it back to its start through the
 // log itself (`agent-backgrounded` / a foreground stop carry id + agentId), so the stop can carry
 // the same id, round, card and a duration. Bounded to the log's tail: a long run's log is large.
@@ -224,6 +236,7 @@ try {
       ...target(ti.prompt),
       round: num(state.round),
       card: card(ti.prompt),
+      worktree: worktree(ti.prompt, input.cwd),
       model: str(ti.model),
       session: str(input.session_id),
       transcript: tilde(input.transcript_path),

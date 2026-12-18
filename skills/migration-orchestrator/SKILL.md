@@ -798,6 +798,11 @@ dispatched for a card), add a second line right under it:
 The hook puts it, with the round, on `agent-start`/`agent-stop` so `parity time` can
 say what a card cost. No card (a runner call, a sweep): omit the line; it is never guessed.
 
+When the agent works in a git worktree (`<target.dir>/.parity/worktrees/<name>`), add a
+`worktree: <path>` line among the first four lines too (or dispatch from inside it). The hook
+records it on `agent-start`, and the hub uses it to show exactly that worktree's commits that
+never left the machine; without it the hub falls back to matching the card/component by name.
+
 A PR that works a card carries its id in the title and branch (`fwup CHECK-ZERO-4: ...`,
 `fwup/check-zero-4`; several cards: `F-THUMB+S-MAP`), also when `runner` opens it from a
 dispatch with no `card:` line. That id is how the `gh pr create|merge` hook and

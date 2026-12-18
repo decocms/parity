@@ -1,11 +1,16 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { MigrationEvent } from "../../src/events.ts";
 import { overview } from "../../src/hub/data.ts";
 import { sessionsView } from "../../src/hub/sessions.ts";
-import { belongsTo, unpublishedIn } from "../../src/hub/unpublished.ts";
+import {
+  belongsTo,
+  refreshUnpublished,
+  unpublishedIn,
+  unpublishedWork,
+} from "../../src/hub/unpublished.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 const env = {
@@ -59,7 +64,7 @@ describe("unpublished work in the agents' worktrees", () => {
   });
   afterEach(() => tmp.cleanup());
 
-  it("lists a local-only commit and uncommitted changes; a clean, pushed or removed worktree is not listed", () => {
+  it("lists a local-only commit and uncommitted changes; a clean, pushed or removed worktree is not listed", async () => {
     const wip = wt("port-header", "port/header");
     writeFileSync(join(wip, "h.txt"), "x");
     git(wip, "add", "-A");
@@ -78,7 +83,7 @@ describe("unpublished work in the agents' worktrees", () => {
     git(gone, "commit", "-q", "-m", "g");
     rmSync(gone, { recursive: true, force: true });
 
-    const list = unpublishedIn(dir);
+    const list = await unpublishedIn(dir);
     expect(list).toHaveLength(2); // floor: the exact names below would pass over an empty read
     expect(list).toEqual([
       { worktree: "fix-a1", branch: "fix/a1", ahead: 0, dirty: 1 },
@@ -86,11 +91,12 @@ describe("unpublished work in the agents' worktrees", () => {
     ]);
   });
 
-  it("the overview carries it, minus worktrees a running agent is still working in", () => {
+  it("the overview carries it, minus worktrees a running agent is still working in", async () => {
     const wip = wt("port-header", "port/header");
     writeFileSync(join(wip, "h.txt"), "x");
     git(wip, "add", "-A");
     git(wip, "commit", "-q", "-m", "wip");
+    await refreshUnpublished(dir);
     expect(overview(dir).unpublished).toHaveLength(1);
     const events = [
       {
@@ -136,5 +142,81 @@ describe("unpublished work in the agents' worktrees", () => {
       ev(20, { type: "agent-stop", agent: "porter", id: "b", ok: false }),
     ];
     expect(entry(other)?.unpublished).toBeUndefined();
+  });
+
+  it("matches an agent to its worktree exactly: the recorded path decides, the name fallback is not a substring", () => {
+    const w = (worktree: string, branch: string) => ({ worktree, branch, ahead: 1, dirty: 0 });
+    // The dispatch said where it worked: that worktree, and no other one with a similar name.
+    expect(
+      belongsTo(w("fix-header-2", "fix/header-2"), {
+        component: "header",
+        worktree: "~/t/.parity/worktrees/port-header",
+      }),
+    ).toBe(false);
+    expect(
+      belongsTo(w("port-header", "port/header"), {
+        component: "other",
+        worktree: "~/t/.parity/worktrees/port-header",
+      }),
+    ).toBe(true);
+    // Old logs: whole name (role prefix allowed), never a substring.
+    expect(belongsTo(w("port-header", "port/header"), { component: "Header" })).toBe(true);
+    expect(belongsTo(w("fix-header-2", "fix/header-2"), { component: "header" })).toBe(false);
+    expect(belongsTo(w("header-footer", "port/header-footer"), { component: "header" })).toBe(
+      false,
+    );
+    expect(belongsTo(w("port-header", "port/header"), { card: "ab" })).toBe(false); // too short to mean anything
+  });
+
+  it("never blocks a request: the first poll answers at once with nothing, the refresh fills the next", async () => {
+    const wip = wt("port-header", "port/header");
+    writeFileSync(join(wip, "h.txt"), "x");
+    git(wip, "add", "-A");
+    git(wip, "commit", "-q", "-m", "wip");
+    expect(unpublishedWork(dir)).toEqual([]); // not read yet: synchronous, git has not even been asked
+    await refreshUnpublished(dir);
+    expect(unpublishedWork(dir)).toHaveLength(1);
+  });
+
+  it("reads every worktree with --no-optional-locks, so it never takes an agent's index.lock", async () => {
+    const wip = wt("port-header", "port/header");
+    writeFileSync(join(wip, "h.txt"), "x");
+    const bin = join(tmp.path, "bin");
+    mkdirSync(bin);
+    const log = join(tmp.path, "git-calls.log");
+    const real = execFileSync("which", ["git"]).toString().trim();
+    writeFileSync(join(bin, "git"), `#!/bin/sh\necho "$@" >> "${log}"\nexec "${real}" "$@"\n`);
+    chmodSync(join(bin, "git"), 0o755);
+    const path = process.env.PATH;
+    process.env.PATH = `${bin}:${path}`;
+    try {
+      expect(await unpublishedIn(dir)).toHaveLength(1);
+    } finally {
+      process.env.PATH = path;
+    }
+    const calls = readFileSync(log, "utf8").split("\n").filter(Boolean);
+    expect(calls.length).toBeGreaterThanOrEqual(2); // floor: status and rev-list both went through the wrapper
+    for (const c of calls) expect(c).toContain("--no-optional-locks");
+  });
+
+  it("a branch whose PR merged is not 'unpublished': after a squash merge the work is on main", async () => {
+    const wip = wt("fix-a1", "fix/a1");
+    writeFileSync(join(wip, "h.txt"), "x");
+    git(wip, "add", "-A");
+    git(wip, "commit", "-q", "-m", "wip");
+    writeFileSync(
+      join(dir, "migration.json"),
+      JSON.stringify({
+        phase: "fix",
+        target: { dir: repo },
+        gates: { a1: { branch: "fix/a1", pr: 41 } },
+      }),
+    );
+    expect(await unpublishedIn(dir)).toHaveLength(1); // open PR: still unpublished
+    writeFileSync(
+      join(dir, "events.jsonl"),
+      `${JSON.stringify({ ts: new Date().toISOString(), type: "pr-merged", pr: 41 })}\n`,
+    );
+    expect(await unpublishedIn(dir)).toEqual([]);
   });
 });

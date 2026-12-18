@@ -277,17 +277,23 @@ export interface LostCause {
 }
 
 /**
- * The earliest `halt-start` that began after the agent did (an agent that outlives `AGENT_STALE_MS`
- * is a ghost whatever happened later: a halt weeks on explains nothing about it). No halt: undefined,
- * and the screen keeps saying "perdido" because nothing recorded why.
+ * The earliest `halt-start` the log put after the agent's start and before its session was replaced
+ * (by position, the rule `halts.ts` uses: same-millisecond events keep their order), and within
+ * `AGENT_STALE_MS`. A halt written after another session had already taken over, or weeks later,
+ * explains nothing about this agent. No halt: undefined, and the screen keeps saying "perdido"
+ * because nothing recorded why.
  */
-export function lostCause(events: MigrationEvent[], startMs: number): LostCause | undefined {
+export function lostCause(events: MigrationEvent[], r: { id?: string; startMs: number; session?: string }): LostCause | undefined {
+  const start = events.findIndex((e) => (r.id ? e.type === "agent-start" && e.id === r.id : Date.parse(e.ts) >= r.startMs));
+  if (start < 0) return undefined;
+  const replaced = r.session ? events.findIndex((e, i) => i > start && typeof e.session === "string" && e.session !== "" && e.session !== r.session) : -1;
+  const end = replaced < 0 ? events.length : replaced;
   let found: { haltId: string; cause: LostCause; at: number } | undefined;
-  for (const e of events) {
+  for (let i = start + 1; i < end; i++) {
+    const e = events[i] as MigrationEvent;
     if (e.type !== "halt-start" || typeof e.haltId !== "string") continue;
     const at = Date.parse(String(e.since ?? e.ts));
-    if (!(at >= startMs && at <= startMs + AGENT_STALE_MS)) continue;
-    if (found && found.at <= at) continue;
+    if (at > r.startMs + AGENT_STALE_MS) continue;
     found = {
       haltId: e.haltId,
       at,
@@ -298,10 +304,12 @@ export function lostCause(events: MigrationEvent[], startMs: number): LostCause 
         ...(typeof e.resetAt === "string" ? { resetAt: e.resetAt } : {}),
       },
     };
+    break;
   }
   if (!found) return undefined;
-  const end = events.find((e) => e.type === "halt-end" && e.haltId === found?.haltId);
-  return end ? { ...found.cause, resumedAt: end.ts } : found.cause;
+  const h = found.haltId;
+  const closed = events.find((e, i) => i > start && e.type === "halt-end" && e.haltId === h);
+  return closed ? { ...found.cause, resumedAt: closed.ts } : found.cause;
 }
 
 export function runningAgents(events: MigrationEvent[], now = Date.now()) {
@@ -310,6 +318,7 @@ export function runningAgents(events: MigrationEvent[], now = Date.now()) {
   const shape = (r: (typeof open)[number]) => ({
     agent: r.agent,
     card: r.card,
+    worktree: r.worktree,
     task: r.task.slice(0, 160),
     page: r.page?.slice(0, 80),
     component: r.component?.slice(0, 120),
@@ -319,7 +328,7 @@ export function runningAgents(events: MigrationEvent[], now = Date.now()) {
   return {
     running: open.filter(live).map(shape),
     /** Starts from a session that ended (or older than the bound): never listed as running. */
-    lost: open.filter((r) => !live(r)).map((r) => ({ ...shape(r), halt: lostCause(events, r.startMs) })),
+    lost: open.filter((r) => !live(r)).map((r) => ({ ...shape(r), halt: lostCause(events, r) })),
   };
 }
 

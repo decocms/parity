@@ -125,7 +125,7 @@ export function sessionsView(events: MigrationEvent[], now = Date.now(), unpubli
     });
     const stop = [...mine].reverse().find((e) => e.type === "agent-stop");
     const state = r.stopMs !== undefined ? "finished" : live(r as Run) ? "running" : "lost";
-    const halt = state === "lost" ? lostCause(events, r.startMs) : undefined;
+    const halt = state === "lost" ? lostCause(events, r) : undefined;
     // A running agent's uncommitted work is just work in progress; only one that stopped has left it behind.
     const left = state === "running" ? [] : unpublished.filter((w) => belongsTo(w, r));
     entries.push({

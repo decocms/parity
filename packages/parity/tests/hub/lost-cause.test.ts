@@ -21,12 +21,18 @@ const base = [
   ev(30, "phase-change", { phase: "porting", session: "s2" }),
 ];
 
+/** The log's own order: the halt lands while s1 is still the session, before s2's first event. */
+const during = (...halts: MigrationEvent[]) => [
+  base[0] as MigrationEvent,
+  ...halts,
+  base[1] as MigrationEvent,
+];
+
 describe("a lost agent says why when the log recorded a halt", () => {
   it("a usage-limit halt that began after the agent explains it, with when the limit lifts", () => {
-    const events = [
-      ...base,
+    const events = during(
       ev(10, "halt-start", { haltId: "h1", reason: "usage-limit", resetAt: at(200) }),
-    ];
+    );
     const lost = runningAgents(events, NOW).lost;
     expect(lost).toHaveLength(1); // floor: the assertions below read lost[0]
     expect(lost[0]?.halt).toMatchObject({ reason: "usage-limit", resetAt: at(200) });
@@ -38,12 +44,11 @@ describe("a lost agent says why when the log recorded a halt", () => {
   });
 
   it("a closed halt says when the loop resumed; waiting-owner is its own reason", () => {
-    const events = [
-      ...base,
+    const events = during(
       ev(10, "halt-start", { haltId: "h2", reason: "waiting-owner" }),
       ev(25, "halt-end", { haltId: "h2", reason: "waiting-owner", durationMs: 15 * 60_000 }),
-    ];
-    const h = lostCause(events, T0);
+    );
+    const h = lostCause(events, { id: "a1", startMs: T0, session: "s1" });
     expect(h).toMatchObject({ reason: "waiting-owner", resumedAt: at(25) });
   });
 
@@ -52,8 +57,22 @@ describe("a lost agent says why when the log recorded a halt", () => {
     expect(runningAgents(base, NOW).lost[0]?.halt).toBeUndefined();
     const before = [ev(-30, "halt-start", { haltId: "h0", reason: "usage-limit" }), ...base];
     expect(runningAgents(before, NOW).lost[0]?.halt).toBeUndefined();
-    const weeks = [...base, ev(60 * 24 * 7, "halt-start", { haltId: "h3", reason: "ci" })];
+    const weeks = during(ev(60 * 24 * 7, "halt-start", { haltId: "h3", reason: "ci" }));
     expect(runningAgents(weeks, T0 + 60 * 24 * 8 * 60_000).lost[0]?.halt).toBeUndefined();
+  });
+
+  it("a halt the log wrote after another session had taken over is not this agent's", () => {
+    // s2 is already writing when the halt lands: by position it is the new session's stop, not the one that killed s1's agent.
+    const late = [...base, ev(40, "halt-start", { haltId: "h7", reason: "waiting-owner" })];
+    expect(runningAgents(late, NOW).lost).toHaveLength(1);
+    expect(runningAgents(late, NOW).lost[0]?.halt).toBeUndefined();
+    // the same halt, written before s2's first event, is
+    const early = [
+      base[0] as MigrationEvent,
+      ev(10, "halt-start", { haltId: "h7", reason: "waiting-owner" }),
+      base[1] as MigrationEvent,
+    ];
+    expect(runningAgents(early, NOW).lost[0]?.halt?.reason).toBe("waiting-owner");
   });
 
   it("a running agent has no halt, and the earliest of several halts wins", () => {
@@ -63,11 +82,10 @@ describe("a lost agent says why when the log recorded a halt", () => {
     ];
     expect(runningAgents(running, T0 + 10 * 60_000).running).toHaveLength(1);
     expect(runningAgents(running, T0 + 10 * 60_000).lost).toHaveLength(0);
-    const two = [
-      ...base,
-      ev(20, "halt-start", { haltId: "h6", reason: "ci" }),
+    const two = during(
       ev(10, "halt-start", { haltId: "h5", reason: "usage-limit" }),
-    ];
-    expect(lostCause(two, T0)?.reason).toBe("usage-limit");
+      ev(20, "halt-start", { haltId: "h6", reason: "ci" }),
+    );
+    expect(lostCause(two, { id: "a1", startMs: T0, session: "s1" })?.reason).toBe("usage-limit");
   });
 });
