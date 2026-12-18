@@ -23,7 +23,7 @@ phase in `.parity/migration.json` (or from `discovery` if no state exists).
 2. If found: announce the current phase and continue from it, **without asking** — a
    state with `autonomy.confirmedAt` is already confirmed, and one without it is
    supervised: `discovery` produces the contract. Same as `/parity:resume`.
-3. If not found: run discovery (delegate to `scout`). It reads `.parity/intake.json` first when
+3. If not found: run discovery (delegate to `scout`). It reads the intake first (`parity state get intake.json --json`) when
    one exists (`parity migrate new` and the hub wizard write it): what the intake answers is not
    asked, and one with `autonomy.confirmedBy` stands in for the message below. Its last step is the **run
    contract** (`phases/discovery.md`): ONE consolidated confirmation — source,

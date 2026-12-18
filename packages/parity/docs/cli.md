@@ -44,6 +44,8 @@
 | `parity drift` | How far has the SOURCE repo moved since the migration cut / last reconcile? Commits + changed files grouped by path as JSON; exit 0 none, 1 drift, 2 could not tell ([below](#parity-drift--what-did-the-source-ship-since-the-cut)) |
 | `parity gate` | Pre-commit regression gate: did this change break a page that was fine at the last accepted state? One load per page x viewport against the candidate's OWN baseline (`gate-baseline.json`); exit 0 no regression with at least one page compared, 1 regression, 2 could not judge ([below](#parity-gate--did-this-change-break-a-page-that-was-fine)) |
 | `parity probe` | Read ONE page, fast, print only what was asked (compact JSON): section heights, WHICH links / images / text differ, console and requests by pattern, an element's box and style, whether a click lands. The replacement for a throwaway browser script ([below](#parity-probe--one-question-one-page-seconds)) |
+| `parity state get <name>` | The one reader for migration data that has no dedicated command: ONE registered `migration.json` key (never the whole ~200 KB file), `intake.json`, `rounds/handover.md`, or `events.jsonl` filtered by `--type` / `--since` / `--limit` (default 50, max 500). An unregistered name exits 2 with the place that data lives; an unset key prints `null` and says so on stderr ([below](#one-home-per-datum)) |
+| `parity doctor` | Lists `migration.json` keys and `.parity/` entries outside the layout registry (a `scopePages` copy beside `routes.json`, an `intake` copy, `round0..N` keys, `migration-plan.local.json`, loose `golden-*` dirs and `.pid`/`.log` files) with the place the data belongs; `attic/` is ignored. Exit 0 clean, 1 strays, 2 nothing to check ([below](#one-home-per-datum)) |
 | `parity inventory` | What a listing (`--kind plp`) or product page (`--kind pdp`) is made of, per side and viewport, and with `--cand` + `--prod` what differs structurally (not prices): cards, facets, sort, pagination, banner, variants, buy CTAs. The replacement for a throwaway card-counting script ([below](#parity-inventory--what-is-on-the-page-not-what-it-costs)) |
 | `parity capacity` | May one more heavy agent start on this machine now, and how many more? Cores, load, available memory, swap and free disk -> `slots`; exit 0 admit, 1 no headroom, 2 could not measure enough ([below](#parity-capacity--may-one-more-agent-start)) |
 | `parity loop state` | Is the run draining for a context restart? Reads the `loop.json` next to the nearest `.parity/migration.json` (the file the Stop hook writes); exit 0 not draining, 1 draining (dispatch nothing), 2 unreadable |
@@ -2938,6 +2940,25 @@ recording ~7-8 s on a home page; ~23 s on a listing walked to the end with `--sc
 `--golden` default; use `--scroll depth:4` for ~4 s when you only care about the first screens).
 A cold dev server answers its first request late: warm it first (probe does not prime).
 
+
+## One home per datum
+
+A migration's data lives in exactly one place and is read through exactly one command. The registry is
+`src/migrate/state-layout.ts`: every top-level `migration.json` key and every `.parity/` file or directory,
+with who writes it, the `parity` command that reads it, and where it must not be copied. Four things are
+rendered from it: `parity doctor`, `parity state get`, the plugin's write guard
+(`hooks/state-layout-guard.mjs`, which denies an agent write that introduces an unregistered top-level key
+and names where the data lives) and the orchestrator's table
+(`skills/migration-orchestrator/state-layout.md`). `bun run sync-state-layout` regenerates the last two; a test
+fails on drift.
+
+- `parity state get <key> --dir <target>/.parity --json` returns the one key asked for. Append-only data
+  (`events.jsonl`, `llm-usage.jsonl`, `jobs/`) is marked in the registry and never read whole:
+  `parity state get events.jsonl --type phase-change --since 6h --limit 20 --json`.
+- The write guard denies when it can see the resulting file (Write content, or an Edit applied to the file on
+  disk) and only warns when it cannot; a legacy key already on disk is left alone, so a stale state can still be
+  updated and cleaned up by the owner (`attic/` is where leftovers go).
+- Adding a key is deliberate: register it (owner, reader), then `bun run sync-state-layout`.
 
 ## `parity inventory` — what is on the page, not what it costs
 

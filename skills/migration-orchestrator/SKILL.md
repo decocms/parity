@@ -23,8 +23,9 @@ to specialist subagents and sequence their results. "Delegate to X", "spawn X",
 and "via X" below all mean exactly one thing:
 
 > **Invoke the Task tool with `subagent_type: "<agent>"`** and a prompt carrying
-> everything that agent needs (task name, paths, the relevant `conventions`,
-> the plan entry). Then read its reply and continue.
+> everything that agent needs (task name, paths, the plan entry, and the
+> COMMAND that reads each datum it needs — see "One home per datum"). Then read
+> its reply and continue.
 
 The agents are: `scout`, `porter`, `builder`, `spa-strategist`, `triager`,
 `fixer`, `reviewer`, `qa`, `security`, `sweeper`, `card-reviewer`, `briefer`, `parity-specialist`,
@@ -403,6 +404,23 @@ itself). Resolve it once, at the start of every turn:
 3. If neither resolves (first run, no target yet), keep state in memory and write
    it only after `repo-setup` establishes `target.dir`. Never scatter a
    `.parity/` into the parity repo or an unrelated cwd.
+
+## One home per datum
+
+Every datum has ONE place it is written and ONE `parity` command that reads it. The table is
+`skills/migration-orchestrator/state-layout.md` (generated from the CLI's registry; give agents its
+**path**, never its rows):
+
+- **Read through the command, never the file.**
+  `parity state get <key> --dir <target.dir>/.parity --json` returns ONE key (the whole file is ~200 KB);
+  events are filtered: `parity state get events.jsonl --type <t> --since 6h --limit 50`. Entries
+  marked `⚠ grows` are never read whole.
+- **Dispatch passes the command, never the value.** A prompt with the data pasted is a frozen copy
+  that goes stale while the agent works; the agent runs the command itself.
+- **Write only to the home.** The route scope is `routes.json`, the plan `migration-plan.json`,
+  per-round summaries `rounds/<n>.md`, the intake `intake.json`. A hook denies a new `migration.json`
+  key that is not registered, and says where the data lives; `parity doctor` lists strays. Leftovers
+  the owner moved to `.parity/attic/` are not yours to read or restore.
 
 ## Plan file — the single source of truth for components
 
@@ -820,8 +838,9 @@ is never pasted. Record one only with evidence: `parity lesson add --cue … --a
 ## Conventions discipline
 
 When dispatching a `porter` or `fixer` to the TARGET repo, ALWAYS include
-`source_dir` (`state.source.repo`, or null for `live-only`) plus the
-`conventions.rules` and `conventions.gates` from state. The porter/fixer must
+`source_dir` (`state.source.repo`, or null for `live-only`) plus the command that reads the
+target's conventions (`parity state get conventions --dir <target.dir>/.parity --json`: `rules` and
+`gates`; the command, not the pasted values). The porter/fixer must
 obey the target repo's rules (e.g. mobile-first, no `:global()`, only `--fs-*`
 tokens for FastStore) — do not impose parity's own conventions on top.
 
@@ -854,8 +873,7 @@ Task: port <component> | fix card #<n>: <title>
 Source: <source_dir>/<file> — open this first     (null → live-only; plus `source_project` when written)
 Findings: <only this task's: the card body, the row's failing checks, reviewer/qa blockers — never a whole report>
 Run: target_dir=<dir> cand_url=<own preview port> pages=<paths> golden_dir=<dir> base_branch=<branch> build_cmd=<cmd> — gate baseline recorded
-Conventions (target repo): <state.conventions.rules, verbatim>
-Gates (target repo): <state.conventions.gates, verbatim>
+Conventions + gates (target repo): run `parity state get conventions --dir <target.dir>/.parity --json` (`rules`, `gates`)
 References: <1-2 ${CLAUDE_PLUGIN_ROOT}/skills/... paths>
 Card thread: <parity card ls output, ≤2k chars>
 Measure with `parity probe` (run `parity probe --help` first), verify with `parity gate`; never write a browser script, and if `probe` cannot answer, say what was missing as `probeGap` in PARITY_RESULT.

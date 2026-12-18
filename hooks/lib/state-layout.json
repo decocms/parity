@@ -1,0 +1,178 @@
+{
+  "generatedFrom": "packages/parity/src/migrate/state-layout.ts — run `bun run sync-state-layout`",
+  "keys": {
+    "phase": {
+      "pointerOnly": null,
+      "noDuplicate": null
+    },
+    "round": {
+      "pointerOnly": null,
+      "noDuplicate": "round0/round3/… keys — per-round summaries are rounds/<n>.md only"
+    },
+    "stage": {
+      "pointerOnly": null,
+      "noDuplicate": null
+    },
+    "currentPage": {
+      "pointerOnly": null,
+      "noDuplicate": null
+    },
+    "source": {
+      "pointerOnly": null,
+      "noDuplicate": null
+    },
+    "target": {
+      "pointerOnly": null,
+      "noDuplicate": null
+    },
+    "platform": {
+      "pointerOnly": null,
+      "noDuplicate": null
+    },
+    "conventions": {
+      "pointerOnly": null,
+      "noDuplicate": null
+    },
+    "cms": {
+      "pointerOnly": null,
+      "noDuplicate": null
+    },
+    "catalog": {
+      "pointerOnly": null,
+      "noDuplicate": null
+    },
+    "autonomy": {
+      "pointerOnly": null,
+      "noDuplicate": null
+    },
+    "framework": {
+      "pointerOnly": null,
+      "noDuplicate": null
+    },
+    "siteProfile": {
+      "pointerOnly": null,
+      "noDuplicate": null
+    },
+    "kind": {
+      "pointerOnly": null,
+      "noDuplicate": null
+    },
+    "intake": {
+      "pointerOnly": [
+        "path",
+        "confirmedBy"
+      ],
+      "noDuplicate": "the intake's content — it lives in .parity/intake.json only"
+    },
+    "provenance": {
+      "pointerOnly": null,
+      "noDuplicate": null
+    },
+    "accounts": {
+      "pointerOnly": null,
+      "noDuplicate": null
+    },
+    "pagePairs": {
+      "pointerOnly": null,
+      "noDuplicate": null
+    },
+    "decisions": {
+      "pointerOnly": null,
+      "noDuplicate": null
+    },
+    "coverage": {
+      "pointerOnly": null,
+      "noDuplicate": null
+    },
+    "board": {
+      "pointerOnly": null,
+      "noDuplicate": null
+    },
+    "scope": {
+      "pointerOnly": null,
+      "noDuplicate": "the route allow-list — that is routes.json only"
+    },
+    "milestones": {
+      "pointerOnly": null,
+      "noDuplicate": "intake.json scope.milestones is the seed only; read the resolved list with the command"
+    },
+    "activeMilestone": {
+      "pointerOnly": null,
+      "noDuplicate": null
+    },
+    "perf": {
+      "pointerOnly": null,
+      "noDuplicate": null
+    },
+    "budget": {
+      "pointerOnly": null,
+      "noDuplicate": null
+    },
+    "gates": {
+      "pointerOnly": null,
+      "noDuplicate": null
+    },
+    "stack": {
+      "pointerOnly": null,
+      "noDuplicate": null
+    },
+    "queue": {
+      "pointerOnly": null,
+      "noDuplicate": "pr/prState/mergedAt on the card — queue-sync.json owns them"
+    },
+    "qa": {
+      "pointerOnly": null,
+      "noDuplicate": null
+    },
+    "parity": {
+      "pointerOnly": null,
+      "noDuplicate": null
+    },
+    "pagesClosed": {
+      "pointerOnly": null,
+      "noDuplicate": null
+    },
+    "siteIndex": {
+      "pointerOnly": null,
+      "noDuplicate": null
+    }
+  },
+  "misplaced": [
+    {
+      "pattern": "^scope[A-Z_-]",
+      "home": "routes.json (`parity routes set`, read with `parity routes show --json`)"
+    },
+    {
+      "pattern": "^round\\d+$",
+      "home": "rounds/<n>.md; the current round number is state.round"
+    },
+    {
+      "pattern": "^golden",
+      "home": "a `parity run --record` dir kept OUTSIDE .parity/ and passed as golden_dir in the dispatch — it is not recorded in state"
+    },
+    {
+      "pattern": "^phaseLog$",
+      "home": "events.jsonl (`parity event phase-change`, read with `parity timeline --json`)"
+    },
+    {
+      "pattern": "^deferred$",
+      "home": "queue[] cards with status `deferred` (`parity queue show`)"
+    },
+    {
+      "pattern": "^productionUrl$",
+      "home": "source.prodUrl"
+    },
+    {
+      "pattern": "^migration-plan.+\\.json$",
+      "home": "migration-plan.json (merge with `parity plan merge`)"
+    },
+    {
+      "pattern": "\\.local\\.json$",
+      "home": "the file it shadows (the registered one is the only copy)"
+    },
+    {
+      "pattern": "\\.(pid|log)$",
+      "home": "jobs/<name>.pid / jobs/<name>.log"
+    }
+  ]
+}
