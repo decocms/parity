@@ -29,14 +29,14 @@ import {
   capText,
   etaText,
   expiresText,
+  fmtTokens,
+  rulesText,
   lastUsedText,
-  listText,
   parseCap,
   parseList,
   scopeText,
   stateText,
   usageText,
-  windowText,
 } from "../lib/accounts.ts";
 import { StatusChip } from "./hub-parts.tsx";
 import { AddAccountDialog, SELECT } from "./hub-add-account.tsx";
@@ -192,7 +192,28 @@ function EditSheet({ a, plans, tiers, onClose, run }: { a: AccountView; plans: s
   );
 }
 
+/** One window's estimated use: a bar to 100% of the allowance, a tick where this account's cap stops it. */
+function Meter({ label, pct, cap, used }: { label: string; pct: number | null; cap: number; used: number }) {
+  const p = Math.round((pct ?? 0) * 100);
+  const over = p >= cap;
+  return (
+    <div className="grid gap-1.5">
+      <div className="flex items-baseline justify-between gap-2 text-sm">
+        <span className="text-muted-foreground">{label}</span>
+        <span className="tnum">
+          ≈ {p}%<span className="text-meta"> · {fmtTokens(used)}{cap < 100 ? ` · limite ${cap}%` : ""}</span>
+        </span>
+      </div>
+      <div className="relative h-1.5 rounded-full bg-background" role="meter" aria-label={label} aria-valuenow={p} aria-valuemin={0} aria-valuemax={100}>
+        <div className={`h-full rounded-full ${over ? "bg-warning" : "bg-foreground/60"}`} style={{ width: `${Math.min(p, 100)}%` }} />
+        {cap < 100 && <div className="absolute -top-0.5 h-2.5 w-0.5 rounded-full bg-warning" style={{ left: `${cap}%` }} title={`limite ${cap}%`} />}
+      </div>
+    </div>
+  );
+}
+
 function AccountRow({ a, canWrite, onEdit, onRemove, run }: { a: AccountView; canWrite: boolean; onEdit: () => void; onRemove: () => void; run: Run }) {
+  const rules = rulesText(a);
   // An API key's plan is always "API": say it once.
   const facts = [a.source === "apiKey" ? null : (PLAN_LABEL[a.type] ?? a.type), a.source ? SOURCE_LABEL[a.source] : null, lastUsedText(a), capText(a), expiresText(a.expiresAt)].filter(Boolean);
   return (
@@ -220,14 +241,21 @@ function AccountRow({ a, canWrite, onEdit, onRemove, run }: { a: AccountView; ca
           </div>
         </div>
         <CollapsibleContent>
-          <dl className="surface-inset mt-3 grid gap-x-6 gap-y-1.5 p-3 text-sm sm:grid-cols-[auto_minmax(0,1fr)]">
-            <dt className="text-muted-foreground">Janela</dt><dd>{windowText(a.window)}{a.window && !a.windowOpen ? " (fechada agora)" : ""}</dd>
-            <dt className="text-muted-foreground">Papéis</dt><dd>{listText(a.roles, "todos")}</dd>
-            <dt className="text-muted-foreground">Modelos</dt><dd>{listText(a.models, "todos")}</dd>
-            <dt className="text-muted-foreground">Uso estimado</dt><dd className="tnum">{usageText(a.usage)}</dd>
-            <dt className="text-muted-foreground">Até o limite</dt><dd>{etaText(a.usage)}</dd>
-            {a.addedAt && <><dt className="text-muted-foreground">Adicionada</dt><dd className="tnum">{a.addedAt.slice(0, 16).replace("T", " ")}</dd></>}
-          </dl>
+          <div className="surface-inset mt-3 grid gap-4 p-4">
+            {a.usage.allowance ? (
+              <div className="grid gap-3 sm:grid-cols-2 sm:gap-6">
+                <Meter label="Sessão de 5h" pct={a.usage.pct5h} cap={a.cap5h} used={a.usage.used5h} />
+                <Meter label="Semana" pct={a.usage.pctWeek} cap={a.capWeek} used={a.usage.usedWeek} />
+              </div>
+            ) : (
+              <p className="text-sm tnum">{usageText(a.usage)}</p>
+            )}
+            <p className="text-meta">{etaText(a.usage)} · conta só as chamadas do próprio parity</p>
+            <div className="flex flex-wrap items-center gap-1.5 text-sm">
+              {rules.length ? rules.map((r) => <span key={r} className="rounded-md bg-background px-2 py-0.5">{r}</span>) : <span className="text-muted-foreground">Sem restrições de horário, papel ou modelo</span>}
+            </div>
+            {a.addedAt && <p className="text-meta">Adicionada em {new Date(a.addedAt).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })}</p>}
+          </div>
         </CollapsibleContent>
       </Collapsible>
     </li>

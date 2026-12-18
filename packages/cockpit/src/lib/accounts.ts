@@ -128,3 +128,15 @@ export function buildWindow(f: { days: number[]; from: string; to: string; tz: s
 }
 
 export const DAY_NAMES = DAYS;
+
+/**
+ * The restrictions an account actually has, one phrase each; [] = none. Defaults ("always", "any role")
+ * are not listed: they say nothing the absence of a restriction does not.
+ */
+export function rulesText(a: Pick<AccountView, "window" | "windowOpen" | "roles" | "models">): string[] {
+  return [
+    a.window ? `${windowText(a.window)}${a.windowOpen ? "" : " · fechada agora"}` : "",
+    a.roles.length ? `papéis: ${a.roles.join(", ")}` : "",
+    a.models.length ? `modelos: ${a.models.join(", ")}` : "",
+  ].filter(Boolean);
+}
