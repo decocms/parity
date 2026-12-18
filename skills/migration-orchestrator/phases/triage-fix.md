@@ -165,11 +165,17 @@ exported signature. Emit `card-route` again with the longer route and run the ad
 merging. A route never shrinks after the fact: a card that grew heavier stays heavy even if a
 rework shrinks the diff.
 
-**Batching.** Cards on the same component or page whose routes are the visual-only one (`gate` +
-`deterministic`, no agent evidence step) may go to ONE `fixer` as a batch: one branch, one PR, **at
-most 4 cards**, each card's `deterministic` check run separately (one `--selector` each) and
-recorded separately. Every other card is one card per agent. A batch is upgraded as a whole when
-its diff trips an escalation rule.
+**Batching.** Waiting cards on the same component (no component: the same page) in the same round go
+to ONE `fixer` as a batch: one worktree, one branch, one PR, **at most 4 cards**. Ask the tool, do not
+eyeball it: `parity route batch --dir <target.dir>/.parity` (via `runner`) lists the batches and, for
+every card left alone, why. A card stays alone when its route has `security`, `*-test`, `cms-writer`,
+`perf-optimizer` or `benchmark`, when its kind is `perf` or `sensitive`, or when it has no route yet:
+those gate on something a neighbour's diff does not share. A batch's route is the union of its cards'
+routes, each card's own check (one `--selector` for `deterministic`) is run and recorded separately, and
+the escalation rules above judge the batch's diff as a whole: if it trips one, the batch takes the
+longer route, it is not split afterwards. A measured run fixed one card per agent (86 writers for 69
+cards; 9 component groups held 20 cards, so 9 agents instead of 20) while the old visual-only rule was
+used on 4 of 78 dispatches.
 
 **What "approved" means** is the route's own: every step on it resolved, none skipped, and the
 route includes at least one step that measured the change. A visual-only route is approved by
@@ -398,7 +404,7 @@ round, each admitted as above; get their numbers by matching the titles `parity 
    step only ran on the fixer path. After each merge or close, find the worktree by branch
    (`git -C <target.dir> worktree list`) and remove it. Detached `rN-main` previews of a
    finished round go the same way once the next round's preview is up. As a net,
-   `parity capacity --reap` stops the servers of any worktree whose PR merged and of `rN-main` previews once a newer round's is serving.
+   `parity capacity --reap` does this as a net and more: it stops servers by PID and removes the clean worktrees of every merged or closed PR and of `rN-main` previews of earlier rounds (never a dirty one, one with unpublished commits, or the active round). Run `parity capacity --reap --emit --dir <target.dir>` via `runner` at the end of each round; the hooks also run it after every agent stop. Read its `kept worktree …` lines: each names why one stayed.
 6. **Close the card on evidence**, via `runner`:
    `parity studio move <card> done --comment "<pr url> — route: <kind>, review: <…>, qa: <…>, security: <…>" --yes`.
    The gate results go on the card because the client reads the board, not the PR.

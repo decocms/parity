@@ -30,6 +30,7 @@ import { spawnSync } from "node:child_process";
 import { closeSync, fstatSync, openSync, readSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { launchReap } from "./lib/reap.mjs";
 import { brief } from "./lib/redact.mjs";
 import { activeMigration, emit, pagePath } from "./lib/state.mjs";
 
@@ -200,16 +201,11 @@ function staleProcesses(cwd) {
 
 // The listener check above only sees the stopped agent's own worktree, and the hook's cwd is the
 // session's, so in a real run it found nothing in ten rounds while eleven servers of removed
-// worktrees held memory. This one needs no owner: a server whose worktree is gone is dead by
-// definition, so every agent stop stops them (`parity capacity --reap`) and logs each one.
+// worktrees held memory. `parity capacity --reap` needs no owner: it stops a server whose worktree is
+// gone or whose PR merged, and removes the worktrees nothing needs any more. It runs detached and
+// writes its own events (`stale-process`, `worktree-removed`, and `reap-run` even when it did nothing).
 function reapOrphans(parityDir) {
-  try {
-    const r = spawnSync("parity", ["capacity", "--reap", "--json", "--dir", dirname(parityDir)], { encoding: "utf8", timeout: 8000 });
-    for (const l of JSON.parse(r.stdout).reaped ?? [])
-      emit(parityDir, "stale-process", { pid: l.pid, port: l.port, cwd: l.cwd, command: str(l.command), reaped: true });
-  } catch {
-    /* no parity on PATH or no lsof: the --strays check still lists them */
-  }
+  launchReap(parityDir);
 }
 
 try {
