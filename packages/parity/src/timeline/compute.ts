@@ -542,7 +542,7 @@ function computeTokens(a: {
   for (const r of measured) agents = addTokens(agents, (U(r) as TranscriptUsage).tokens);
   const orchestrator = orch ? orch.tokens : null;
   const total = orchestrator ? addTokens(agents, orchestrator) : agents;
-  const kind = (k: keyof Tokens) => ({ tokens: total[k], share: share(total[k], total.total) });
+  const kind = (k: "input" | "output" | "cacheRead" | "cacheCreation") => ({ tokens: total[k], share: share(total[k], total.total) });
 
   const byAgent = [...new Set(runs.map((r) => r.agent))]
     .map((agent) => {

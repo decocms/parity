@@ -23,6 +23,9 @@ export interface CollectResult {
   running: number;
   /** No transcript found, or it held no usage: tried again next pass. */
   unreadable: number;
+  /** Stopped, but its events name no agent id (an older log): no transcript can ever be found for it,
+   *  so it is not "pending" and must not keep a warning up forever. */
+  unmeasurable: number;
   /** Transcript touched within `settleMs`: probably still being written. */
   unsettled: number;
 }
@@ -34,7 +37,7 @@ export function collectAgentUsage(
   const now = opts.now ?? Date.now();
   const settleMs = opts.settleMs ?? 3000;
   const ledger = join(dir, "llm-usage.jsonl");
-  const res: CollectResult = { added: 0, running: 0, unreadable: 0, unsettled: 0 };
+  const res: CollectResult = { added: 0, running: 0, unreadable: 0, unmeasurable: 0, unsettled: 0 };
   const events = readEvents(dir);
   if (!events.length) return res;
   const have = new Set(
@@ -48,6 +51,10 @@ export function collectAgentUsage(
     if (have.has(r.key)) continue;
     if (r.stopMs === undefined) {
       res.running++;
+      continue;
+    }
+    if (!r.agentId) {
+      res.unmeasurable++;
       continue;
     }
     const file = files.get(r.key);
@@ -74,7 +81,17 @@ export function collectAgentUsage(
     const models = Object.fromEntries(
       Object.entries(u.byModel).map(([m, t]) => [
         m,
-        { input: t.input, output: t.output, cacheRead: t.cacheRead, cacheWrite: t.cacheCreation },
+        {
+          input: t.input,
+          output: t.output,
+          cacheRead: t.cacheRead,
+          cacheWrite: t.cacheCreation,
+          // Only when every cache write of the model came with its split: a partial split would price
+          // the unsplit part as 5-minute and call the result exact.
+          ...(t.cacheSplit === t.cacheCreation && t.cacheSplit !== undefined
+            ? { cacheWrite1h: t.cacheCreation1h ?? 0 }
+            : {}),
+        },
       ]),
     );
     // The model that wrote the most is the dispatch's model; `models` keeps the split for pricing.

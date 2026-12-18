@@ -1239,11 +1239,15 @@ line per dispatch, written once; a dispatch whose transcript is missing, unreada
 written is skipped and retried, never written as zero. Cost is not stored: the transcript carries
 tokens, so cost is applied when read, from the default table in `src/llm/prices.ts` (source and date
 in its comment) or a table you supply (`--prices` or `PARITY_PRICES`, same shape as
-`parity timeline --prices`, replaces the default). A model with no price is listed, not guessed; a
-rate nobody confirmed (cache writes today) leaves those tokens out and the cost prints as a floor
-(`≥$x`). The totals above the table are the CLI's own LLM calls only; dispatches are
-`--by agent|phase|round`, and `unmeasured: N` (JSON) / a note (table) counts the dispatches not in
-the ledger yet.
+`parity timeline --prices`, replaces the default). A model with no price is listed, not guessed. The table prices
+5-minute and 1-hour cache writes apart (the transcript's `cache_creation.ephemeral_5m/1h` split is
+carried into the ledger as `models[...].cacheWrite1h`); a write the transcript did not split is
+priced at the 5-minute rate, and Haiku 5.5 dispatches whose input side passes its 100K-token
+threshold in total are priced at the lower tier: both print as a floor (`≥$x`), as does any row with
+an unpriced run. The totals above the table are the CLI's own LLM calls only; dispatches are
+`--by agent|phase|round`. In JSON, `uncollected` counts dispatches whose tokens are not in the
+ledger yet (transcript unreadable or still being written), `unmeasured` those that never can be
+(an older log without their agent id).
 
 ```bash
 parity timeline --dir <target>/.parity                 # text report

@@ -47,28 +47,34 @@ function table(title: string, rows: RoleRow[]): string[] {
   return L;
 }
 
-export function renderUsage(r: ReturnType<typeof usageByRole>, file: string, unmeasured = 0): string {
+export function renderUsage(r: ReturnType<typeof usageByRole>, file: string, uncollected = 0, unmeasured = 0): string {
   const t = r.total as RoleRow;
   return [
     `parity usage — ${t.calls} LLM call(s) in ${file}`,
     "  '-' = not reported by the provider (not measured, never 0); hit = cache-rd / all input-side tokens",
     ...table("By feature (call site)", r.byFeature),
     ...table("By model", r.byModel),
-    ...note(unmeasured),
+    ...note(uncollected, unmeasured),
   ].join("\n");
 }
 
-const note = (n: number) =>
-  n ? ["", `  ${n} dispatch(es) not measured yet (no readable transcript, or still being written): not in these totals`] : [];
+const note = (pending: number, never: number) => [
+  ...(pending
+    ? ["", `  ${pending} dispatch(es) not measured yet (no readable transcript, or still being written): not in these totals`]
+    : []),
+  ...(never
+    ? ["", `  ${never} dispatch(es) can never be measured (an older log without their agent id): not in these totals`]
+    : []),
+];
 
-export function renderByAgent(r: ReturnType<typeof usageByAgentKey>, file: string, unmeasured = 0): string {
+export function renderByAgent(r: ReturnType<typeof usageByAgentKey>, file: string, uncollected = 0, unmeasured = 0): string {
   const t = r.total as RoleRow;
   return [
     `parity usage --by ${r.by} — ${t.calls} agent dispatch(es) in ${file}`,
-    "  '-' = not measured (no transcript, or no price for the model); cost needs --prices or PARITY_PRICES",
+    "  '-' = not measured (no transcript, or no price for the model); cost from the default table in src/llm/prices.ts, or --prices / PARITY_PRICES; ≥ = a floor",
     ...table(`By ${r.by}`, r.rows),
     ...(r.unpriced.length ? ["", `  no price for: ${r.unpriced.join(", ")} (their cost is left out, not guessed)`] : []),
-    ...note(unmeasured),
+    ...note(uncollected, unmeasured),
   ].join("\n");
 }
 
@@ -82,6 +88,7 @@ export function usageCommand(opts: UsageOptions, now = Date.now()): number {
   // Dispatches whose tokens are not in the ledger yet (no transcript, unreadable, still being
   // written): said next to the numbers, so a total is never read as complete when it is not.
   let uncollected = 0;
+  let unmeasured = 0;
   if (!opts.noCollect && existsSync(join(dir, "events.jsonl"))) {
     try {
       let c = collectAgentUsage(dir);
@@ -91,6 +98,7 @@ export function usageCommand(opts: UsageOptions, now = Date.now()): number {
         c = collectAgentUsage(dir);
       }
       uncollected = c.unreadable + c.unsettled;
+      unmeasured = c.unmeasurable;
     } catch {
       /* a transcript that cannot be read must not stop the report of what was recorded */
     }
@@ -112,7 +120,7 @@ export function usageCommand(opts: UsageOptions, now = Date.now()): number {
     const r = usageByAgentKey(picked, by, prices);
     if (!r.total) return err(`no agent dispatch recorded${all.length ? " in that range" : ""} in ${file}`);
     console.log(
-      opts.json ? JSON.stringify({ ...r, unmeasured: uncollected }) : renderByAgent(r, file, uncollected),
+      opts.json ? JSON.stringify({ ...r, unmeasured, uncollected }) : renderByAgent(r, file, uncollected, unmeasured),
     );
     return 0;
   }
@@ -120,7 +128,7 @@ export function usageCommand(opts: UsageOptions, now = Date.now()): number {
   if (!report.total)
     return err(`nothing recorded${all.length ? " in that range" : ""} in ${file}`);
   console.log(
-    opts.json ? JSON.stringify({ ...report, unmeasured: uncollected }) : renderUsage(report, file, uncollected),
+    opts.json ? JSON.stringify({ ...report, unmeasured, uncollected }) : renderUsage(report, file, uncollected, unmeasured),
   );
   return 0;
 }

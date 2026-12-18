@@ -19,6 +19,11 @@ export interface Tokens {
   output: number;
   cacheRead: number;
   cacheCreation: number;
+  /** Of `cacheCreation`, the part written to the 1-hour cache, and the part the transcript split at all
+   *  (`usage.cache_creation.ephemeral_5m/1h`): the two writes are priced differently. Absent when no
+   *  message carried the split. */
+  cacheCreation1h?: number;
+  cacheSplit?: number;
   total: number;
 }
 
@@ -73,6 +78,12 @@ export function addTokens(a: Tokens, b: Tokens): Tokens {
     output: a.output + b.output,
     cacheRead: a.cacheRead + b.cacheRead,
     cacheCreation: a.cacheCreation + b.cacheCreation,
+    ...(a.cacheSplit !== undefined || b.cacheSplit !== undefined
+      ? {
+          cacheCreation1h: (a.cacheCreation1h ?? 0) + (b.cacheCreation1h ?? 0),
+          cacheSplit: (a.cacheSplit ?? 0) + (b.cacheSplit ?? 0),
+        }
+      : {}),
     total: a.total + b.total,
   };
 }
@@ -88,6 +99,12 @@ function toTokens(u: Record<string, unknown>): Tokens {
     total: 0,
   };
   t.total = t.input + t.output + t.cacheRead + t.cacheCreation;
+  const split = u.cache_creation as Record<string, unknown> | undefined;
+  if (split && typeof split === "object") {
+    const five = n(split.ephemeral_5m_input_tokens);
+    const hour = n(split.ephemeral_1h_input_tokens);
+    return { ...t, cacheCreation1h: hour, cacheSplit: five + hour };
+  }
   return t;
 }
 

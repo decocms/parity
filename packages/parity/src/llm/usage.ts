@@ -51,7 +51,17 @@ export interface UsageLine extends UsageTokens {
   dispatchId?: string;
   turns?: number;
   /** Tokens per model when a dispatch used more than one, so cost can be applied at read time. */
-  models?: Record<string, { input: number; output: number; cacheRead: number; cacheWrite: number }>;
+  models?: Record<
+    string,
+    {
+      input: number;
+      output: number;
+      cacheRead: number;
+      cacheWrite: number;
+      /** Of `cacheWrite`, the 1-hour part; absent when the transcript did not split the writes. */
+      cacheWrite1h?: number;
+    }
+  >;
 }
 
 const scope = new AsyncLocalStorage<UsageTokens & { served?: string; failure?: string }>();
@@ -119,7 +129,7 @@ export async function recordUsage<T>(
     // that got no content could still count as working.
     const said = out != null && !(typeof out === "string" && !out.trim());
     outcome = said ? "ok" : tokens.failure ? "error" : "empty";
-    if (out == null && tokens.failure) error = tokens.failure;
+    if (!said && tokens.failure) error = tokens.failure;
     return out;
   } catch (e) {
     error = (e as Error).message?.slice(0, 200);
@@ -131,9 +141,12 @@ export async function recordUsage<T>(
       // The Agent SDK fills `usage` and `total_cost_usd` with zeros when nothing ran (not logged
       // in, aborted before a model answered), and a provider may send zeros it never counted. A
       // zero-only report is "not measured": printing it as 0 reads as a feature that cost nothing.
-      const allZero = ![reported.input, reported.output, reported.cacheRead, reported.cacheWrite].some(
-        (n) => (n ?? 0) > 0,
-      );
+      const allZero = ![
+        reported.input,
+        reported.output,
+        reported.cacheRead,
+        reported.cacheWrite,
+      ].some((n) => (n ?? 0) > 0);
       const counts = allZero ? empty() : reported;
       const line: UsageLine = {
         ts: new Date().toISOString(),
@@ -156,6 +169,9 @@ export async function recordUsage<T>(
 
 export interface UsageBucket {
   calls: number;
+  /** `costUsd` is a floor: a line in it is partly priced, or (`unpricedRuns`) an agent run in it has no price. */
+  costPartial?: boolean;
+  unpricedRuns?: number;
   /** input + output + cache tokens of the calls that reported any; null = none of them did. */
   tokens: number | null;
   costUsd: number | null;
@@ -193,14 +209,25 @@ export interface UsageSummary extends UsageBucket {
   unpriced: string[];
 }
 
-const bucket = (): UsageBucket => ({ calls: 0, tokens: null, costUsd: null });
+const bucket = (): UsageBucket => ({
+  calls: 0,
+  tokens: null,
+  costUsd: null,
+  costPartial: false,
+  unpricedRuns: 0,
+});
 const lineTokens = (l: Partial<UsageTokens>) =>
   [l.input, l.output, l.cacheRead, l.cacheWrite].reduce<number | null>((a, b) => add(a, b), null);
 const fold = (b: UsageBucket, l: Partial<UsageLine>) => {
   b.calls++;
   b.tokens = add(b.tokens, lineTokens(l));
   b.costUsd = add(b.costUsd, l.costUsd);
+  if (l.costPartial) b.costPartial = true;
+  if (l.kind === "agent" && l.costUsd == null) b.unpricedRuns = (b.unpricedRuns ?? 0) + 1;
 };
+/** The figure to print: priced, and a floor when anything in it was not priced in full. */
+export const isFloor = (b: Pick<UsageBucket, "costUsd" | "costPartial" | "unpricedRuns">) =>
+  b.costUsd != null && (b.costPartial === true || (b.unpricedRuns ?? 0) > 0);
 const at = <K>(m: Map<K, UsageBucket>, k: K) => {
   const b = m.get(k) ?? bucket();
   m.set(k, b);
@@ -211,10 +238,7 @@ const at = <K>(m: Map<K, UsageBucket>, k: K) => {
  * The ledger aggregated for the hub. An empty ledger answers `calls: 0` with every total null: the
  * screen prints "not measured", never a zero that reads as "spent nothing".
  */
-export function summarizeUsage(
-  raw: Array<Partial<UsageLine>>,
-  prices?: Prices,
-): UsageSummary {
+export function summarizeUsage(raw: Array<Partial<UsageLine>>, prices?: Prices): UsageSummary {
   const { lines, unpriced } = priceLines(uniqueAgents(raw), prices);
   const sum: UsageSummary = {
     ...bucket(),
@@ -326,7 +350,9 @@ function roleRows(lines: Array<Partial<UsageLine>>, keyOf: (l: Partial<UsageLine
       costUsd: sum("costUsd"),
       costPartial:
         ls.some((l) => l.costPartial) ||
-        ls.some((l) => l.kind === "agent" && l.costUsd == null && ls.some((o) => o.costUsd != null)),
+        ls.some(
+          (l) => l.kind === "agent" && l.costUsd == null && ls.some((o) => o.costUsd != null),
+        ),
       cacheHitRatio: seen ? (cacheRead ?? 0) / seen : null,
       unmeasured: ls.filter((l) => lineTokens(l) === null).length,
     };
@@ -406,36 +432,50 @@ export function uniqueAgents(lines: Array<Partial<UsageLine>>): Array<Partial<Us
  * line that already carries `costUsd` keeps it; a model with no price leaves the line unpriced and
  * is listed, never costed at a guess.
  */
-export function priceLines(lines: Array<Partial<UsageLine>>, prices: Record<string, ModelPrice> = DEFAULT_PRICES) {
+export function priceLines(
+  lines: Array<Partial<UsageLine>>,
+  prices: Record<string, ModelPrice> = DEFAULT_PRICES,
+) {
   const unpriced = new Set<string>();
   const out = lines.map((l) => {
     if (l.kind !== "agent" || l.costUsd != null || !l.models) return l;
     let cost = 0;
-    let complete = true;
+    let partial = false;
     let any = false;
     for (const [model, t] of Object.entries(l.models)) {
-      const p = priceFor<ModelPrice>(prices, model) as
-        | Partial<ModelPrice>
-        | undefined;
+      if (t.input + t.output + t.cacheRead + t.cacheWrite === 0) continue;
+      const p = priceFor<ModelPrice>(prices, model);
       if (!p || p.input == null || p.output == null) {
         unpriced.add(model);
-        complete = false;
+        partial = true;
         continue;
       }
       any = true;
       cost += t.input * p.input + t.output * p.output;
-      // A rate nobody confirmed leaves its tokens out of the sum and the line partial.
-      for (const [tokens, rate] of [
-        [t.cacheRead, p.cacheRead],
-        [t.cacheWrite, p.cacheCreation],
-      ] as const) {
-        if (!tokens) continue;
-        if (rate == null) complete = false;
-        else cost += tokens * rate;
+      if (t.cacheRead) {
+        if (p.cacheRead == null) partial = true;
+        else cost += t.cacheRead * p.cacheRead;
       }
+      if (t.cacheWrite) {
+        // The transcript's split prices each write at its own rate; without it the whole write is
+        // taken as 5-minute (the lower rate) and the number is a floor.
+        const hour = t.cacheWrite1h;
+        const five = hour === undefined ? t.cacheWrite : t.cacheWrite - hour;
+        if (hour === undefined) partial = true;
+        if (five && p.cacheCreation == null) partial = true;
+        else cost += five * (p.cacheCreation ?? 0);
+        if (hour) {
+          if (p.cacheCreation1h == null) partial = true;
+          else cost += hour * p.cacheCreation1h;
+        }
+      }
+      // Billed per request, priced here per dispatch: over the threshold in total means one request
+      // may have crossed it, so the figure can be low.
+      if (p.longPromptAbove && t.input + t.cacheRead + t.cacheWrite > p.longPromptAbove)
+        partial = true;
     }
     if (!any) return l;
-    return { ...l, costUsd: cost / 1e6, ...(complete ? {} : { costPartial: true }) };
+    return { ...l, costUsd: cost / 1e6, ...(partial ? { costPartial: true } : {}) };
   });
   return { lines: out, unpriced: [...unpriced].sort() };
 }

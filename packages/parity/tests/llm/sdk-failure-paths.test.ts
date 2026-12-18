@@ -141,7 +141,7 @@ describe("Agent SDK failure paths are `error` with a reason, never a silent `emp
   it.each(['"null"', "null", "[]", "3"])(
     "success whose reply parses to a non-object (%s)",
     async (text) => {
-      const { out, line } = await run([result({ result: text.replaceAll('"', "") })]);
+      const { out, line } = await run([result({ result: text })]);
       expect(out).toBeNull();
       expect(line.outcome).toBe("error");
       expect(line.error).toMatch(/not a JSON object/);

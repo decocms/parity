@@ -117,7 +117,7 @@ agora* and the run's state (the orchestrator itself may still be `rodando` below
   UTC day (last 30) and a per-feature table, plus per-agent and per-round tables of the agent
   dispatches (priced from the default table in `src/llm/prices.ts`, or `PARITY_PRICES`; models
   without a price are listed, partly priced runs show a floor). The top tiles are the CLI's own calls
-  only; the endpoint also collects new dispatches and reports `uncollected`. A feature whose newest calls (3 or more) were all empty or failed gets a red banner, and
+  only; the endpoint also collects new dispatches (throttled per migration directory) and reports `uncollected`. A feature whose newest calls (3 or more) were all empty or failed gets a red banner, and
   the `llm-features` item in `parity readiness` fails. An empty ledger answers `calls: 0` with null totals and every tile
   reads "sem dados" — never a 0. The desktop Overview adds two KPI tiles — *Achados abertos* (open
   queue cards by severity, `RUN_OVERVIEW.counts.findings`; null, shown as "sem dados", when the
