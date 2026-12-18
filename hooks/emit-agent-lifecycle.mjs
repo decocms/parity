@@ -82,10 +82,24 @@ function result(text) {
 // repeated dispatch. Agent names arrive as `parity:porter` or `porter`.
 const bare = (a) => String(a ?? "").replace(/^parity:/, "");
 const GATES = new Set(["reviewer", "card-reviewer", "security", "qa"]);
-const PRODUCERS = new Set(["porter", "fixer", "perf-optimizer"]);
-// The target a dispatch works on: its card, else its page. A producer dispatched with neither has
-// no attempt number (never a guess).
-const targetKey = (e) => str(e.card) ?? str(e.page);
+// perf-optimizer is not one: it is dispatched again by design (one pass per budget) and no gate
+// judges it, so counting its repeats would report rework that is just the schedule.
+const PRODUCERS = new Set(["porter", "fixer"]);
+// The target a dispatch works on: its card, else component@page, else the page. The component is
+// part of it: two porters on different components of one page are two targets, not a retry. A
+// producer dispatched with none of them has no attempt number (never a guess).
+const targetKey = (e) => {
+  const c = str(e.card);
+  if (c) return c;
+  const comp = str(e.component);
+  const page = str(e.page);
+  return comp ? (page ? `${comp}@${page}` : comp) : page;
+};
+// A dispatch the harness refused (denied) or that died (ok:false) did no work to redo: it does not
+// count towards the next one's attempt.
+const countable = (log, start) => !log.some((e) => e.type === "agent-stop" && e.id === start.id && (e.ok === false || e.signal === "denied"));
+const producerStarts = (log, key) =>
+  log.filter((e) => e.type === "agent-start" && PRODUCERS.has(bare(e.agent)) && targetKey(e) === key && countable(log, e));
 
 // A gate's own decision, from its PARITY_RESULT: `approved` (reviewer, security, qa) with the
 // blockers, else the findings, as reasons. No `approved` = no verdict: a gate that died on an API
@@ -166,8 +180,10 @@ function readLog() {
   try {
     const fd = openSync(join(parityDir, "events.jsonl"), "r");
     let text;
+    let truncated = false;
     try {
       const size = fstatSync(fd).size;
+      truncated = size > 8 * 1024 * 1024;
       const len = Math.min(size, 8 * 1024 * 1024);
       const buf = Buffer.alloc(len);
       readSync(fd, buf, 0, len, size - len);
@@ -175,13 +191,16 @@ function readLog() {
     } finally {
       closeSync(fd);
     }
-    return text.split("\n").flatMap((l) => {
+    const events = text.split("\n").flatMap((l) => {
       try {
         return [JSON.parse(l)];
       } catch {
         return [];
       }
     });
+    // Only the tail is read: counting attempts over it would undercount on a long run.
+    events.truncated = truncated;
+    return events;
   } catch {
     return [];
   }
@@ -254,9 +273,10 @@ function reviewVerdict(agent, text, ref) {
   const log = readLog();
   if (log.some((e) => e.type === "review-verdict" && ((ref.id && e.id === ref.id) || (ref.agentId && e.agentId === ref.agentId)))) return;
   const key = targetKey(ref);
-  const judged = key ? log.filter((e) => e.type === "agent-start" && PRODUCERS.has(bare(e.agent)) && targetKey(e) === key).at(-1) : undefined;
+  const judged = key ? producerStarts(log, key).at(-1) : undefined;
   emit(parityDir, "review-verdict", {
     card: ref.card,
+    component: ref.component,
     page: ref.page,
     verdict: v.approved ? "approve" : "changes",
     by: gate,
@@ -289,10 +309,9 @@ try {
   if (event === "PreToolUse") {
     const at = { page: pagePath(state.currentPage), ...target(ti.prompt), card: card(ti.prompt) };
     const key = targetKey(at);
-    const attempt =
-      PRODUCERS.has(bare(agent)) && key
-        ? 1 + readLog().filter((e) => e.type === "agent-start" && PRODUCERS.has(bare(e.agent)) && targetKey(e) === key).length
-        : undefined;
+    const log = PRODUCERS.has(bare(agent)) && key ? readLog() : [];
+    // Past the log window the count would be short: say nothing rather than a wrong number.
+    const attempt = PRODUCERS.has(bare(agent)) && key && !log.truncated ? 1 + producerStarts(log, key).length : undefined;
     emit(parityDir, "agent-start", {
       agent,
       id: str(input.tool_use_id),
@@ -329,6 +348,7 @@ try {
       });
       reviewVerdict(agent, textOf(tr.content), {
         card: card(ti.prompt),
+        component: target(ti.prompt).component,
         page: target(ti.prompt).page ?? pagePath(state.currentPage),
         id: str(input.tool_use_id),
         agentId: str(tr.agentId),
@@ -356,13 +376,19 @@ try {
       agentTranscript: tilde(input.agent_transcript_path),
       source: "SubagentStop",
     });
-    reviewVerdict(input.agent_type, input.last_assistant_message, {
-      card: str(from?.start?.card),
-      page: str(from?.start?.page),
-      id: from?.id,
-      agentId: str(input.agent_id),
-      round: num(from?.start?.round),
-    });
+    // A foreground agent's SubagentStop fires BEFORE its PostToolUse, when the log does not yet tie
+    // its agentId to a start: a verdict written now would have no card or attempt, and the attributed
+    // one the PostToolUse writes next would be dropped as a duplicate. So only a stop that resolved
+    // its start (a background agent) writes here; a foreground one leaves it to the PostToolUse.
+    if (from?.id)
+      reviewVerdict(input.agent_type, input.last_assistant_message, {
+        card: str(from.start?.card),
+        component: str(from.start?.component),
+        page: str(from.start?.page),
+        id: from.id,
+        agentId: str(input.agent_id),
+        round: num(from.start?.round),
+      });
     if (typeof input.cwd === "string")
       for (const l of staleProcesses(input.cwd))
         emit(parityDir, "stale-process", { agent: input.agent_type, agentId: str(input.agent_id), pid: l.pid, port: l.port, cwd: l.cwd, command: str(l.command) });

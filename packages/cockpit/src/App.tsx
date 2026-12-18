@@ -141,10 +141,9 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
     else if (link === "coverage") document.getElementById("coverage-list")?.scrollIntoView();
   };
   const refresh = useCallback(async () => {
-    const [h, p, lib, t, q, pv, ss, u, ag] = await Promise.all([loadHub(), loadPlanOverview(), loadComponents(), loadTasks(), loadQuestions(), loadPreviews(), loadSessions(), loadUsage(), loadAgents()]);
+    const [h, p, lib, t, q, pv, ss, u] = await Promise.all([loadHub(), loadPlanOverview(), loadComponents(), loadTasks(), loadQuestions(), loadPreviews(), loadSessions(), loadUsage()]);
     setSessions(ss);
     setUsage(u);
-    setAgents(ag);
     setPreviews(pv?.previews ?? []);
     setHub(h);
     setPlan(p);
@@ -152,6 +151,16 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
     setTasks(t);
     setQuestions(q);
   }, []);
+
+  // The Agentes table reads both logs whole: only fetched (and re-fetched on the poll) while the
+  // usage screen is the one open.
+  useEffect(() => {
+    if (screen !== "usage") return;
+    const load = () => void loadAgents().then(setAgents);
+    load();
+    const poll = setInterval(load, 10_000);
+    return () => clearInterval(poll);
+  }, [screen]);
 
   useEffect(() => {
     void loadContext().then((c) => {

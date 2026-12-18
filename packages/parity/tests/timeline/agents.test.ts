@@ -205,6 +205,66 @@ describe("parity agents", () => {
     });
   });
 
+  it("a verdict on one component is not attributed to another component's porter on the same page", () => {
+    const start = (id: string, component: string, min: number) => ({
+      type: "agent-start",
+      ts: iso(min),
+      id,
+      agent: "parity:porter",
+      round: 1,
+      phase: "fix",
+      component,
+      page: "/cart",
+      attempt: 1,
+    });
+    ev([
+      start("h", "Hero", 0),
+      { type: "agent-stop", ts: iso(1), id: "h", ok: true },
+      start("f", "Footer", 2),
+      { type: "agent-stop", ts: iso(3), id: "f", ok: true },
+      {
+        type: "review-verdict",
+        ts: iso(4),
+        component: "Hero",
+        page: "/cart",
+        verdict: "changes",
+        by: "reviewer",
+        reasons: [],
+        attempt: 1,
+        id: "g",
+        round: 1,
+      },
+    ]);
+    const porter = agentsReport(dir).agents.find((a) => a.agent === "porter");
+    // Both are attempt 1: no rework. Only Hero was judged, and it asked for changes.
+    expect(porter?.rework).toMatchObject({ runs: 0, of: 2 });
+    expect(porter?.firstAttemptApproval).toMatchObject({ judged: 1, approved: 0, rate: 0 });
+  });
+
+  it("a run that died is not counted in the rework denominator", () => {
+    ev([
+      { type: "agent-start", ts: iso(0), id: "x", agent: "parity:fixer", round: 1, phase: "fix", card: "C", attempt: 1 },
+      { type: "agent-stop", ts: iso(1), id: "x", ok: false, signal: "boom" },
+      { type: "agent-start", ts: iso(2), id: "y", agent: "parity:fixer", round: 1, phase: "fix", card: "C", attempt: 1 },
+      { type: "agent-stop", ts: iso(3), id: "y", ok: true },
+    ]);
+    expect(agentsReport(dir).agents.find((a) => a.agent === "fixer")?.rework).toMatchObject({ runs: 0, of: 1 });
+  });
+
+  it("cost is a floor (`costPartial`) when a run is unpriced or its cache-write rate is unconfirmed", () => {
+    run("p1", "porter");
+    run("p2", "porter");
+    tokens("p1", "porter", [1_000_000, 0, 0, 0], "claude-sonnet-5-5");
+    tokens("p2", "porter", [0, 0, 0, 5], "some-future-model");
+    const a = row(agentsReport(dir), "porter");
+    expect(a.costUsd).toBeCloseTo(2);
+    expect(a.costPartial).toBe(true);
+    // False positive: every run priced in full is not a floor.
+    run("f1", "fixer");
+    tokens("f1", "fixer", [1_000_000, 0, 0, 0], "claude-sonnet-5-5");
+    expect(row(agentsReport(dir), "fixer").costPartial).toBe(false);
+  });
+
   it("--round and --phase narrow the dispatches, and the verdicts with them", () => {
     run("p1", "porter", { card: "C1", attempt: 1, round: 1, phase: "porting" });
     run("r1", "reviewer", { card: "C1", round: 1, phase: "porting" });

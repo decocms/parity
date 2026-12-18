@@ -40,7 +40,7 @@ export function renderAgents(r: AgentsReport): string {
         ? `  [verdicts: ${a.verdicts.approve} approve, ${a.verdicts.changes} changes]`
         : "";
     L.push(
-      `  ${a.agent.padEnd(15)} ${String(a.runs).padStart(4)} ${(a.avgMinutes === null ? "-" : String(a.avgMinutes)).padStart(6)} ${tok(a.tokens.avgOutput).padStart(8)} ${tok(a.tokens.avgInputCacheWrite).padStart(10)} ${tok(a.tokens.avgCacheRead).padStart(13)} ${(a.costUsd === null ? "-" : `$${a.costUsd.toFixed(2)}`).padStart(7)}  ${(fa.rate === null ? "-" : `${pct(fa.rate)} (${fa.approved}/${fa.judged})`).padStart(10)} ${pct(a.rework.pct).padStart(7)}  ${models}${verdicts}`,
+      `  ${a.agent.padEnd(15)} ${String(a.runs).padStart(4)} ${(a.avgMinutes === null ? "-" : String(a.avgMinutes)).padStart(6)} ${tok(a.tokens.avgOutput).padStart(8)} ${tok(a.tokens.avgInputCacheWrite).padStart(10)} ${tok(a.tokens.avgCacheRead).padStart(13)} ${(a.costUsd === null ? "-" : `${a.costPartial ? "≥" : ""}$${a.costUsd.toFixed(2)}`).padStart(7)}  ${(fa.rate === null ? "-" : `${pct(fa.rate)} (${fa.approved}/${fa.judged})`).padStart(10)} ${pct(a.rework.pct).padStart(7)}  ${models}${verdicts}`,
     );
   }
   if (r.unpriced.length)

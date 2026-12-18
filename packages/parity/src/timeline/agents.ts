@@ -32,6 +32,8 @@ export interface AgentRow {
   };
   /** Sum over the measured runs that could be priced; null when none could (no price table, or no price for the model). */
   costUsd: number | null;
+  /** Some measured run is unpriced or only partly priced: `costUsd` is a floor (shown `≥$x`). */
+  costPartial: boolean;
   unpricedRuns: number;
   /** Model id -> dispatches that used it. */
   models: Record<string, number>;
@@ -59,6 +61,15 @@ export interface AgentsReport {
 }
 
 const bare = (a: string) => a.replace(/^parity:/, "");
+/** Same key as the lifecycle hook: card, else component@page, else page (two components of a page are two targets). */
+const targetKey = (e: object) => {
+  const { card, component, page } = e as Record<string, unknown>;
+  const s = (v: unknown) => (typeof v === "string" && v ? v : undefined);
+  if (s(card)) return s(card);
+  const comp = s(component);
+  const pg = s(page);
+  return comp ? (pg ? `${comp}@${pg}` : comp) : pg;
+};
 const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null);
 const round1 = (x: number | null) => (x === null ? null : Math.round(x * 10) / 10);
 const sumTokens = (l: Partial<UsageLine>) =>
@@ -90,7 +101,7 @@ export function agentsReport(
   const producer = new Map<string, string>();
   for (const r of runs) {
     const a = r.id ? attemptOf.get(r.id) : undefined;
-    const key = r.card ?? r.page;
+    const key = targetKey(r);
     if (a !== undefined && key) producer.set(`${key}#${a}`, r.key);
   }
   const keys = new Set(runs.map((r) => r.id).filter(Boolean));
@@ -114,9 +125,7 @@ export function agentsReport(
     const g = gateVerdicts.get(by) ?? { approve: 0, changes: 0 };
     g[approve ? "approve" : "changes"]++;
     gateVerdicts.set(by, g);
-    const key =
-      (typeof e.card === "string" ? e.card : undefined) ??
-      (typeof e.page === "string" ? e.page : undefined);
+    const key = targetKey(e);
     const run =
       key && typeof e.attempt === "number" ? producer.get(`${key}#${e.attempt}`) : undefined;
     if (!run) {
@@ -146,7 +155,10 @@ export function agentsReport(
           : [])
         models[m] = (models[m] ?? 0) + 1;
     const priceable = lines.filter((l) => l.costUsd != null);
-    const withAttempt = rs.filter((r) => (r.id ? attemptOf.get(r.id) : undefined) !== undefined);
+    // A dispatch that died did no work to redo, and the hook does not count it either.
+    const withAttempt = rs.filter(
+      (r) => r.ok !== false && (r.id ? attemptOf.get(r.id) : undefined) !== undefined,
+    );
     const redo = withAttempt.filter((r) => (attemptOf.get(r.id as string) as number) > 1);
     const redoTokens = redo
       .map((r) => lineOf.get(r.key))
@@ -173,6 +185,7 @@ export function agentsReport(
         avgCacheRead: meanOf((l) => l.cacheRead ?? 0),
       },
       costUsd: priceable.length ? priceable.reduce((a, l) => a + (l.costUsd as number), 0) : null,
+      costPartial: lines.length > priceable.length ? priceable.length > 0 : lines.some((l) => l.costPartial),
       unpricedRuns: lines.length - priceable.length,
       models,
       firstAttemptApproval: {

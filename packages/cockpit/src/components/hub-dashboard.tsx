@@ -328,7 +328,7 @@ function AgentsTable({ agents }: { agents: AgentsReport }) {
               <td className="py-1.5 text-right tabular-nums">{tok(a.tokens.avgOutput)}</td>
               <td className="py-1.5 text-right tabular-nums">{tok(a.tokens.avgInputCacheWrite)}</td>
               <td className="py-1.5 text-right tabular-nums">{tok(a.tokens.avgCacheRead)}</td>
-              <td className="py-1.5 text-right tabular-nums text-muted-foreground">{a.costUsd === null ? "—" : fmtUsd(a.costUsd)}</td>
+              <td className="py-1.5 text-right tabular-nums text-muted-foreground">{a.costUsd === null ? "—" : `${a.costPartial ? "≥" : ""}${fmtUsd(a.costUsd)}`}</td>
               <td className="py-1.5 text-right tabular-nums">{a.firstAttemptApproval.rate === null ? "—" : `${pct(a.firstAttemptApproval.rate)} (${a.firstAttemptApproval.approved}/${a.firstAttemptApproval.judged})`}</td>
               <td className="py-1.5 text-right tabular-nums">{pct(a.rework.pct)}</td>
               <td className="py-1.5 pl-3 font-mono text-xs text-muted-foreground">{Object.entries(a.models).map(([m, n]) => `${m}×${n}`).join(", ") || "—"}</td>

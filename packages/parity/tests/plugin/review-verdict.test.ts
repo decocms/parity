@@ -61,7 +61,7 @@ const stop = (
   });
 
 describe("attempt on a producer's agent-start", () => {
-  it("counts the producers' dispatches on one card, across porter / fixer / perf-optimizer; a gate has none", () => {
+  it("counts the producers' dispatches on one card, across porter and fixer; a gate and perf-optimizer have none", () => {
     const dir = migration();
     start(dir, "t1", "parity:porter", "card: C1\nport it");
     start(dir, "t2", "parity:fixer", "card: C1\nfix it");
@@ -71,7 +71,7 @@ describe("attempt on a producer's agent-start", () => {
     const attempts = Object.fromEntries(events(dir).map((e) => [e.id, e.attempt]));
     // Floor: five starts were recorded, so the object below is not an empty read.
     expect(Object.keys(attempts)).toHaveLength(5);
-    expect(attempts).toEqual({ t1: 1, t2: 2, t3: 3, t4: 1, t5: undefined });
+    expect(attempts).toEqual({ t1: 1, t2: 2, t3: undefined, t4: 1, t5: undefined });
   });
 
   it("falls back to the page when the dispatch names no card, and a non-producer never gets one", () => {
@@ -184,5 +184,70 @@ describe("review-verdict from a gate's stop", () => {
       id: "t2",
       agentId: "bg1",
     });
+  });
+});
+
+describe("attempt is rework, not just another dispatch", () => {
+  it("false-positive fixture: two components of one page are attempt 1 each", () => {
+    const dir = migration();
+    start(dir, "t1", "porter", "target: component=Hero page=/cart\nport");
+    start(dir, "t2", "porter", "target: component=Footer page=/cart\nport");
+    start(dir, "t3", "porter", "target: component=Hero page=/cart\nport again");
+    expect(events(dir).map((e) => e.attempt)).toEqual([1, 1, 2]);
+  });
+
+  it("a denied or failed dispatch is not an attempt that came back", () => {
+    const dir = migration();
+    start(dir, "t1", "porter", "card: C1\nport");
+    fire(dir, {
+      hook_event_name: "PermissionDenied",
+      tool_name: "Agent",
+      tool_use_id: "t1",
+      cwd: dir,
+      tool_input: { subagent_type: "porter", prompt: "card: C1\nport" },
+    });
+    start(dir, "t2", "porter", "card: C1\nport");
+    fire(dir, {
+      hook_event_name: "PostToolUseFailure",
+      tool_name: "Agent",
+      tool_use_id: "t2",
+      cwd: dir,
+      tool_input: { subagent_type: "porter", prompt: "card: C1\nport" },
+      error: "boom",
+    });
+    start(dir, "t3", "porter", "card: C1\nport");
+    expect(events(dir).filter((e) => e.type === "agent-start").map((e) => e.attempt)).toEqual([1, 1, 1]);
+  });
+
+  it("past the log window the attempt is absent, never a short count", () => {
+    const dir = migration();
+    start(dir, "t1", "porter", "card: C1\nport");
+    // 9 MB of unrelated events pushes the first start out of the tail the hook reads.
+    const pad = JSON.stringify({ type: "note", ts: "2026-01-01T00:00:00Z", pad: "x".repeat(900) });
+    const f = join(dir, ".parity", "events.jsonl");
+    writeFileSync(f, `${readFileSync(f, "utf8")}${`${pad}\n`.repeat(10_000)}`);
+    start(dir, "t2", "porter", "card: C1\nport");
+    expect(events(dir).find((e) => e.id === "t2")?.attempt).toBeUndefined();
+  });
+});
+
+describe("verdict attribution when SubagentStop fires first", () => {
+  it("a foreground gate: the attributed verdict from PostToolUse is the one that is kept", () => {
+    const dir = migration();
+    start(dir, "t1", "parity:porter", "target: component=Hero page=/cart\nport");
+    start(dir, "t2", "parity:reviewer", "target: component=Hero page=/cart\nreview");
+    const result = { approved: false, blockers: ["b"] };
+    fire(dir, {
+      hook_event_name: "SubagentStop",
+      agent_id: "g1",
+      agent_type: "parity:reviewer",
+      cwd: dir,
+      last_assistant_message: `x\nPARITY_RESULT: ${JSON.stringify(result)}`,
+    });
+    expect(events(dir).filter((e) => e.type === "review-verdict")).toEqual([]);
+    stop(dir, "t2", "parity:reviewer", "target: component=Hero page=/cart\nreview", "g1", result);
+    const v = events(dir).filter((e) => e.type === "review-verdict");
+    expect(v).toHaveLength(1);
+    expect(v[0]).toMatchObject({ component: "Hero", page: "/cart", attempt: 1, id: "t2", by: "reviewer" });
   });
 });
