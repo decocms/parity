@@ -771,3 +771,65 @@ async function routesCall(path: string, body: unknown, admin?: string): Promise<
 export const previewRoutes = (allow: string[], deny: string[]) => routesCall("/api/routes/preview", { allow, deny });
 /** Owner-only save: the admin token rides in a header a cross-site page cannot send. */
 export const saveRoutes = (admin: string, allow: string[], deny: string[]) => routesCall("/api/routes", { allow, deny }, admin);
+
+/** The Claude accounts (hub-accounts.ts). Never a token: `usage` is an ESTIMATE from reported usage. */
+export interface AccountWindow {
+  days: number[];
+  from: string;
+  to: string;
+  tz: string;
+}
+export interface AccountUsage {
+  estimated: true;
+  used5h: number;
+  usedWeek: number;
+  allowance: { fiveHour: number; week: number } | null;
+  pct5h: number | null;
+  pctWeek: number | null;
+  etaMs: number | null;
+  basis: "no-allowance" | "limited" | "over-allowance" | "no-recent-use" | "recent-rate";
+}
+export interface AccountView {
+  label: string;
+  type: string;
+  parked: boolean;
+  state: "active" | "idle" | "parked" | "limited";
+  limitedUntil: string | null;
+  window: AccountWindow | null;
+  windowOpen: boolean;
+  roles: string[];
+  models: string[];
+  usage: AccountUsage;
+}
+export interface MachineView {
+  id: string;
+  name: string;
+  createdAt: string;
+  lastSeen?: string;
+  revokedAt?: string;
+}
+export interface AccountsView {
+  configured: boolean;
+  canWrite?: boolean;
+  plans: string[];
+  tiers: string[];
+  marginPct?: number;
+  accounts: AccountView[];
+  machines: MachineView[];
+  local?: { registered: boolean; available: boolean };
+  /** Present only in the answer that creates a machine, once. */
+  credential?: string;
+  error?: string;
+}
+export const loadAccounts = () => get<AccountsView>("/api/hub-accounts");
+
+/** A write needs the admin token. The error text comes from the server and never carries a submitted value. */
+export async function accountsCall(admin: string, method: "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<AccountsView | { error: string }> {
+  try {
+    const r = await fetch(`/api/hub-accounts${path}`, { method, headers: { "content-type": "application/json", "x-parity-admin": admin }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const j = (await r.json().catch(() => ({}))) as AccountsView;
+    return r.ok ? j : { error: j.error ?? `HTTP ${r.status}` };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}

@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Claude accounts managed from the hub (`/settings`, "Contas do Claude").** The hub keeps the accounts
+  (token write-only, 0600, plus a no-secret `.accounts.json`): add, edit, park, remove; a plan type
+  per account; time windows, role and model restrictions; an estimated usage meter. Sandboxes lease an
+  account per process from `POST /api/claude-accounts/lease` with a per-machine credential (issued once,
+  stored hashed, revocable, last seen; "Usar nesta máquina" for the same-host case) and report limits and
+  usage, so a limit seen on one machine counts on all. `on-limit`, `resume-when-ready` and the Agent SDK
+  provider use it when `PARITY_HUB_URL` is set; unset, the local pool behaves exactly as before. See
+  `docs/hub.md`.
 * **`parity probe`: one question about one page, in seconds, instead of a throwaway browser script.**
   `--sections` (section tops/heights per side, pairing, deltas), `--links` / `--images` / `--text`
   (multiset diff naming WHICH differ, normalised, scopable with `--within`), `--console --match`,

@@ -22,6 +22,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startHalt } from "./lib/halts.mjs";
+import { hubConfig, report } from "./lib/hub-lease.mjs";
 import { activeMigration, conductorApplies, emit, writeJsonAtomic } from "./lib/state.mjs";
 import {
   currentLabel,
@@ -86,8 +87,37 @@ if (attempts > MAX_ATTEMPTS) {
 // fallbacks. Which label was running is recorded in paused.json so the resumer
 // never has to guess. Not applicable where the resumer goes through Conductor.
 let tokenLabel;
+// Hub pool (PARITY_HUB_URL + PARITY_MACHINE_TOKEN): the hub owns the accounts and the limits, so
+// the limit is REPORTED there and every machine sees it. Which account this session runs as is
+// what whoever started it exported in PARITY_CLAUDE_ACCOUNT (a label, never a token); without it
+// the hub cannot be told which one is spent. If the hub cannot be reached the local pool, if there
+// is one, still applies below.
+let hubReported = false;
+const hub = hubConfig();
+{
+  const kind = input.error ?? input.error_type;
+  const label = process.env.PARITY_CLAUDE_ACCOUNT;
+  if (hub && label && (kind === "rate_limit" || HARD_FAILURES.has(kind))) {
+    try {
+      const now = Date.now();
+      const reset = parseResetMs(
+        [input.last_assistant_message, input.error_details, input.error_message].join(" "),
+        now,
+      );
+      await report(hub, {
+        label,
+        event: kind === "rate_limit" ? "limited" : "failed",
+        ...(reset ? { resetAt: new Date(reset).toISOString() } : {}),
+      });
+      tokenLabel = label;
+      hubReported = true;
+    } catch (e) {
+      emit(parityDir, "account-report-failed", { label, reason: e.message });
+    }
+  }
+}
 try {
-  const dir = poolDir();
+  const dir = hubReported ? null : poolDir();
   const labels = poolLabels(dir);
   const kind = input.error ?? input.error_type;
   if (
@@ -112,7 +142,7 @@ try {
 }
 // A dead key or an empty balance does not clear by waiting: with no other
 // account to move to, a resumer would only probe the same failure for 8h.
-if (HARD_FAILURES.has(input.error ?? input.error_type) && !tokenLabel) done();
+if (HARD_FAILURES.has(input.error ?? input.error_type) && !tokenLabel && !hub) done();
 
 // The halt is opened first so its id travels in paused.json to the resumer, which
 // closes it. `resetAt` is only known when the message carries an unambiguous reset

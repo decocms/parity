@@ -1,5 +1,5 @@
 import { networkInterfaces } from "node:os";
-import { resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import chalk from "chalk";
 import { isLoopback, startHub } from "../server/hub.ts";
 import { DEFAULT_CONFIG, resolveSources } from "../server/hub-config.ts";
@@ -76,6 +76,8 @@ export async function hubCommand(opts: HubCommandOptions): Promise<number> {
       prodUrl: opts.prod,
       candUrl: opts.cand,
       settingsFile: DEFAULT_SETTINGS_FILE,
+      accountsDir: join(dirname(DEFAULT_SETTINGS_FILE), "claude-accounts"),
+      localCredentialFile: join(dirname(DEFAULT_SETTINGS_FILE), "machine-token"),
       settingsGiven,
       launchRoot: opts.launchRoot,
       configPath: opts.config ?? DEFAULT_CONFIG,
