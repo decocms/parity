@@ -3,13 +3,15 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   type ChatConfig,
-  chatConfig,
   type ChatFetch,
   type ChatWatched,
   chatClient,
+  chatConfig,
   chatTick,
+  explainChatStatus,
   firstDelivery,
   handleEvent,
+  parseChatRoomLink,
   parseReply,
   readChat,
   readChatState,
@@ -513,6 +515,26 @@ describe("chat bot", () => {
       );
     });
 
+    it("one question whose own text is huge still fits in a post (no endless 413)", async () => {
+      const huge = "é".repeat(2_000);
+      // question text, blocks and 500 options of multibyte text: each clipped by characters, still far over 14 KB in bytes
+      const parked = parkQuestion(dir, {
+        kind: "judgement",
+        phase: "parity",
+        question: huge,
+        options: Array.from({ length: 500 }, () => huge),
+        applied: "none",
+        blocks: huge,
+      });
+      expect(parked.ok).toBe(true);
+      await tick();
+      const lines = chat.posts().filter((c) => c.body.thread);
+      expect(lines).toHaveLength(1);
+      expect(Buffer.byteLength(JSON.stringify(lines[0]?.body))).toBeLessThan(16 * 1024);
+      expect(String(lines[0]?.body.text)).toContain("Responda nesta thread");
+      expect(readChatState(file).error).toBeUndefined();
+    });
+
     it("a final 4xx backs off, records the status (no token, no url) and is logged with the bot id", async () => {
       const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
       park("judgement", "q?", ["a"]);
@@ -630,6 +652,37 @@ describe("chat bot", () => {
       expect(r.ok).toBe(false);
       expect(JSON.stringify(r)).not.toContain(CFG.token);
       expect(JSON.stringify(r)).not.toContain("chat.example.test");
+    });
+  });
+
+  describe("parseChatRoomLink", () => {
+    it.each([
+      ["https://chat.example.test/b/room-1", "https://chat.example.test", "room-1"],
+      ["  https://chat.example.test/b/room_2/ ", "https://chat.example.test", "room_2"],
+      ["https://chat.example.test/b/abc?x=1#y", "https://chat.example.test", "abc"],
+    ])("%s", (link, url, room) => {
+      expect(parseChatRoomLink(link)).toEqual({ ok: true, url, room });
+    });
+    it.each([
+      "http://chat.example.test/b/room-1",
+      "https://chat.example.test",
+      "https://chat.example.test/b/",
+      "https://chat.example.test/x/room-1",
+      "https://chat.example.test/b/a/b",
+      "room-1",
+      "",
+    ])("refuses %j", (link) => {
+      expect(parseChatRoomLink(link).ok).toBe(false);
+    });
+  });
+
+  describe("explainChatStatus", () => {
+    it("says what each refusal means, and never returns an empty explanation", () => {
+      expect(explainChatStatus(401)).toContain("token errado");
+      expect(explainChatStatus(404)).toContain("não instalado nesta sala");
+      expect(explainChatStatus(0)).toContain("não respondeu");
+      for (const s of [0, 400, 401, 403, 404, 413, 429, 500, 503])
+        expect(explainChatStatus(s).length).toBeGreaterThan(10);
     });
   });
 });

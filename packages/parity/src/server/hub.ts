@@ -31,7 +31,7 @@ import {
 import { capacityView } from "../hub/milestones.ts";
 import { type ChatMigration, generalChat } from "../hub/general-chat.ts";
 import { postWebhook, startNotifier, webhookBody } from "../hub/notify.ts";
-import { type ChatFetch, type ChatWatched, chatClient, chatConfig, firstDelivery, handleEvent, readChat, readChatState, startChatSink, testChat, verifyEvent, writeChatConfig } from "../hub/chat-bot.ts";
+import { type ChatFetch, type ChatWatched, chatClient, chatConfig, clearChatCheck, explainChatStatus, firstDelivery, handleEvent, parseChatRoomLink, readChat, readChatState, recordChatCheck, recordInbound, startChatSink, testChat, verifyEvent, writeChatConfig } from "../hub/chat-bot.ts";
 import { createAccounts } from "./hub-accounts.ts";
 import { type Logins, createLogins } from "./hub-login.ts";
 import { type Given, SETTING_KEYS, type SettingKey, createSettings } from "./hub-settings.ts";
@@ -692,8 +692,8 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     // How many are kept off the list, so the home can say they did not vanish.
     if (/^(?:\/m\/[^/]+)?\/api\/migrations\/archived$/.test(path) && req.method === "GET") return sendJson(res, 200, { count: archivedList.length });
     // The settings page: hub-wide, and reachable from inside a migration's scope (its attention bar asks).
-    const sp = /^(?:\/m\/[^/]+)?\/api\/hub-settings(\/test-notify|\/test-chat)?$/.exec(path);
-    if (sp) return settingsRoute(req, res, sp[1] === "/test-notify" ? "notify" : sp[1] === "/test-chat" ? "chat" : null);
+    const sp = /^(?:\/m\/[^/]+)?\/api\/hub-settings(\/test-notify|\/test-chat|\/chat-room)?$/.exec(path);
+    if (sp) return settingsRoute(req, res, sp[1] === "/test-notify" ? "notify" : sp[1] === "/test-chat" ? "chat" : sp[1] === "/chat-room" ? "room" : null);
     const cp = /^(?:\/m\/[^/]+)?\/api\/hub-chat(?:\/([a-z0-9-]+))?$/.exec(path);
     if (cp) return chatConfigRoute(req, res, cp[1]);
     const ap = /^(?:\/m\/[^/]+)?\/api\/hub-accounts(?:\/(accounts|machines|login|import|probe)(?:\/([\w.-]+))?)?$/.exec(path);
@@ -838,7 +838,13 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     canWrite: Boolean(adminToken && settings.file),
     keys: settings.view(),
     // Why the bot is silent when the room refuses it for good (a 4xx): status and time, never a url or a token.
-    chat: { configured: chatCfg() !== null, error: readChatState(chatFile).error ?? null },
+    // `lastCheck` / `lastInboundAt` are null until they happened: the page reads null as "não testado", never as connected.
+    chat: (() => {
+      const st = readChatState(chatFile);
+      // `words` is the plain-language reading of the status, so the page never carries its own table of HTTP codes.
+      const say = <T extends { status: number }>(x: T | undefined) => (x ? { ...x, words: explainChatStatus(x.status) } : null);
+      return { configured: chatCfg() !== null, error: say(st.error), lastCheck: say(st.lastCheck), lastInboundAt: st.lastInboundAt ?? null };
+    })(),
   });
 
   /**
@@ -846,10 +852,11 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
    * test message, takes the admin token (`x-parity-admin`) like launching does: it can open the hub
    * to the world, or point its alerts somewhere else. Cf-Access alone never carries it.
    */
-  async function settingsRoute(req: IncomingMessage, res: ServerResponse, test: "notify" | "chat" | null) {
-    const testNotify = test !== null;
+  async function settingsRoute(req: IncomingMessage, res: ServerResponse, test: "notify" | "chat" | "room" | null) {
+    // A test is a POST; the room link is a PUT of its own (it shares the generic write's checks below).
+    const testNotify = test === "notify" || test === "chat";
     // `admin` answers only when the header was sent: it is how the unlock dialog tells a wrong token from a right one.
-    if (!testNotify && req.method === "GET") return sendJson(res, 200, req.headers["x-parity-admin"] === undefined ? settingsView() : { ...settingsView(), admin: isAdmin(req) });
+    if (!testNotify && test !== "room" && req.method === "GET") return sendJson(res, 200, req.headers["x-parity-admin"] === undefined ? settingsView() : { ...settingsView(), admin: isAdmin(req) });
     if (req.method !== (testNotify ? "POST" : "PUT")) return sendJson(res, 405, { error: "method not allowed" });
     if (!adminToken) {
       return sendJson(res, 403, { error: "changing settings is off: give the hub an admin token (--admin-token, PARITY_HUB_ADMIN_TOKEN or adminToken in hub-settings.json)" });
@@ -859,7 +866,8 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       const cfg = chatCfg();
       if (!cfg) return sendJson(res, 409, { error: "o bot do chat não está completo: faltam endereço, sala, id, token ou segredo de assinatura" });
       const r = await testChat(cfg, opts.chatFetch);
-      return r.ok ? sendJson(res, 200, { ok: true }) : sendJson(res, 502, { error: r.error });
+      recordChatCheck(chatFile, { ok: r.ok, status: r.ok ? 200 : r.status, at: Date.now() });
+      return r.ok ? sendJson(res, 200, { ok: true }) : sendJson(res, 502, { error: r.error, status: r.status });
     }
     if (testNotify) {
       const url = settings.get("notifyUrl");
@@ -868,22 +876,31 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       const ok = await (opts.notifyPost ?? postWebhook)(url, webhookBody("parity · mensagem de teste: o alerta chegou até aqui.")).catch(() => false);
       return ok ? sendJson(res, 200, { ok: true }) : sendJson(res, 502, { error: "o webhook não aceitou a mensagem de teste" });
     }
-    let body: { set?: Partial<Record<SettingKey, unknown>>; clear?: unknown };
+    let body: { set?: Partial<Record<SettingKey, unknown>>; clear?: unknown; link?: unknown };
     try {
       body = JSON.parse(await readBody(req));
     } catch {
       return sendJson(res, 400, { error: "the body must be JSON: {set: {key: value}, clear: [key]}" });
     }
+    // The room link is the owner's one paste; the two settings it holds are derived here, not in the browser.
+    let room: string | undefined;
+    if (test === "room") {
+      const parsed = parseChatRoomLink(typeof body?.link === "string" ? body.link : "");
+      if (!parsed.ok) return sendJson(res, 400, { error: parsed.error });
+      body = { set: { chatUrl: parsed.url, chatRoom: parsed.room } };
+      room = parsed.room;
+    }
     // Same invariant as startup: a hub off loopback, or one trusting Access, never runs without a token
     // (Access alone would leave authed() open to everyone and /mcp without its bearer).
     const r = settings.apply(body ?? {}, { tokenRequired: !isLoopback(host) || Boolean(opts.access), tokenRequiredBy: opts.access ? "access" : "network" });
     if (!r.ok) return sendJson(res, r.status, { error: r.error });
+    if (r.changed.some((k) => k.startsWith("chat") || k === "publicUrl")) clearChatCheck(chatFile);
     // Live: the checks above and below read these, so the change holds from the next request on.
     token = settings.get("token");
     adminToken = settings.get("adminToken");
     // The browser that rotated the token keeps its session; every other one needs the new token.
     const cookie = r.changed.includes("token") && token ? { "set-cookie": `${COOKIE}=${sha(token).toString("hex")}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000` } : undefined;
-    return sendJson(res, 200, { ...settingsView(), changed: r.changed }, cookie);
+    return sendJson(res, 200, { ...settingsView(), changed: r.changed, ...(room ? { room } : {}) }, cookie);
   }
 
   const chatCfg = () => chatConfig((k) => settings.get(k));
@@ -915,6 +932,8 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     const ts = String(req.headers["x-deco-timestamp"] ?? "");
     const sig = String(req.headers["x-deco-signature"] ?? "");
     if (!verifyEvent(cfg.secret, ts, body, sig)) return sendJson(res, 401, { error: "bad signature" });
+    // Signed and in the window: deco.chat really reached us, which is all the settings page claims from this.
+    recordInbound(chatFile, Date.now());
     let ev: { event_id?: string };
     try {
       ev = JSON.parse(body);
