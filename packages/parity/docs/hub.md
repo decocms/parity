@@ -348,6 +348,36 @@ for rounds with nobody aware. So the hub tells you in two places:
 parity hub --dir inspira=~/migrations/inspira/target/.parity --notify-url "$SLACK_WEBHOOK" --public-url https://hub.example.com
 ```
 
+### The parity bot in deco.chat
+
+A deco.chat **channel bot** is the two-way version of the webhook: each migration gets one thread in
+the team's room, the bot posts there, and a reply answers. Set the five `chat*` keys on the settings
+page (the token and the signing secret are shown once by deco.chat at install and are write-only here)
+and install the bot with the URL `https://<hub>/m/<id>/api/chat/bot` (any `<id>` works: the route is hub-wide, and `https://<hub>/api/chat/bot` is the same thing). If the hub sits behind Cloudflare Access, that path needs a bypass policy: deco.chat cannot present a login, the signature is its credential. Per migration, the settings page lists
+the `@handle`s the bot mentions (`migration.json` → `chat.mention`; the thread it opened is kept in
+`chat.thread`).
+
+- **Out.** The first alert of a migration posts "Migração <name>" in the room's main line and opens
+  the thread from it. A new open question, an approval (a `hard-stop` question) and a stop go in the
+  thread, mentioning the people. Everything one migration has to say in one poll is **one numbered
+  post**: deco.chat pauses a thread after six agent lines in a row, and a bot counts as one. A 409 or
+  a 429 (`Retry-After`) is waited out and nothing is marked sent; a migration posts at most 12 times an
+  hour. An answer given in the hub or the CLI adds one "Respondida por X via hub" line under it.
+- **In.** `POST /api/chat/bot` (also under `/m/<id>/`) is outside the hub token: the signature
+  (`X-Deco-Signature`, `v1=` HMAC of `v1:<timestamp>:<body>`), a timestamp within 5 minutes and an unseen
+  `event_id` of the signed body (a delivery-id header that disagrees is a 401) are the credential. The answer is a 200 first; the ack (`doing`, `done`) and the
+  reply line come after, and a failed ack never undoes a recorded answer. Any member of the room may
+  answer; the person's display name is recorded as `by`, `via` is `chat`.
+- **What a reply can say.** The text is untrusted data and never reaches an agent: only the number or
+  the exact text of one of the question's `options`, or, on a `hard-stop` without options, `aprovar` /
+  `negar: <motivo>` (stored as `aprovado` / `negado`; the reason goes to `note`, capped). In a numbered
+  post, one line per question: `1: aprovar`, `2: opção B`. Anything else gets "responda pelo hub" and
+  changes nothing, as does a reply to a line that is not a question. Only a person's line answers.
+- A reply to a line of a migration this hub does not hold (a remote one) gets a 200 and nothing else; a mention that is not a reply gets one line with the hub link; a reply to one of the bot's own non-question lines (a note, the opener) is ignored.
+- A thread a person closes (or that comes back 410) is replaced: the next post opens "Migração <name> (2)". A long list is split into parts under 14 KB; a final 4xx backs off for ten minutes and shows on the settings page. What a person types in the chat (`by`, `note`) is shown to agents only as `untrusted_by` / `untrusted_note`.
+- A migration this hub does not hold is ignored with a 200. The bot's own memory
+  (`~/.config/parity/chat-bot.json`) is per hub.
+
 ## Settings (`/settings`)
 
 The hub's runtime variables are editable from the cockpit, so a secret does not have to sit on the
@@ -364,10 +394,11 @@ never override what the process was started with, or the page would show a value
 | `notifyUrl` (the alert webhook) | `--notify-url` / `PARITY_HUB_NOTIFY_URL` | live: the notifier reads it on every poll |
 | `publicUrl` | `--public-url` / `PARITY_HUB_PUBLIC_URL` | live (the link in each alert) |
 | `prodUrl`, `candUrl` (defaults for the side-by-side panes) | `--prod`, `--cand` | at the next start, for migrations that do not set their own |
+| `chatUrl`, `chatRoom`, `chatBotId`, `chatBotToken`, `chatSigningSecret` (the deco.chat bot) | env only: `PARITY_HUB_CHAT_URL`, `_ROOM`, `_BOT_ID`, `_BOT_TOKEN`, `_SIGNING_SECRET` | live |
 | `token` | `--token` / `PARITY_HUB_TOKEN` | live |
 | `adminToken` | `--admin-token` / `PARITY_HUB_ADMIN_TOKEN` | live |
 
-**Secrets are write-only.** `token`, `adminToken` and `notifyUrl` (a webhook URL is a credential) come
+**Secrets are write-only.** `token`, `adminToken`, `chatBotToken`, `chatSigningSecret` and `notifyUrl` (a webhook URL is a credential) come
 back from `GET /api/hub-settings` as `{set: true, source: "flag" | "env" | "file"}`, never as a value; no
 event, response, error or log line carries one (a failed webhook post is logged with its URL
 redacted). The page shows "definido (via env)" and a field to replace it.

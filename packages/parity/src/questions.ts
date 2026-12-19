@@ -17,7 +17,7 @@ import { z } from "zod";
 import { emitEvent } from "./events.ts";
 
 /** Where the answer came from: so a review can tell a CLI answer from a click. */
-const ANSWER_VIA = ["cli", "cockpit", "hub"] as const;
+const ANSWER_VIA = ["cli", "cockpit", "hub", "chat"] as const;
 
 const ParkLine = z.object({
   id: z.string().regex(/^q-[\w.-]+$/, "id must look like q-<phase>-<n>"),
@@ -38,6 +38,8 @@ const AnswerLine = z.object({
   answer: z.string().trim().min(1).max(4000),
   by: z.string().trim().min(1),
   via: z.enum(ANSWER_VIA),
+  /** Untrusted context that came with the answer (a chat denial's reason). Never the answer itself. */
+  note: z.string().trim().min(1).max(500).optional(),
 });
 
 export interface Question {
@@ -52,6 +54,7 @@ export interface Question {
   answer?: string;
   by?: string;
   via?: string;
+  note?: string;
   [k: string]: unknown;
 }
 
@@ -116,7 +119,7 @@ export function answerQuestion(
   dir: string,
   id: string,
   answer: string,
-  opts: { by?: string; via?: string } = {},
+  opts: { by?: string; via?: string; note?: string } = {},
 ): Result<z.infer<typeof AnswerLine>> {
   const q = readQuestions(dir).find((x) => x.id === id);
   if (!q) return { ok: false, error: `no question ${id}` };
@@ -129,9 +132,25 @@ export function answerQuestion(
     answer,
     by: opts.by ?? "user",
     via: opts.via ?? "cli",
+    note: opts.note,
   });
   if (!parsed.success) return { ok: false, error: zodError(parsed.error) };
   append(dir, parsed.data);
-  emitEvent(dir, "question-answered", { id, by: parsed.data.by, via: parsed.data.via });
+  // The event log is read by agents: a display name typed in a chat is not put there.
+  emitEvent(dir, "question-answered", { id, via: parsed.data.via, ...(parsed.data.via === "chat" ? {} : { by: parsed.data.by }) });
   return { ok: true, value: parsed.data };
+}
+
+/**
+ * A question as an AGENT may read it. What a person typed in the chat (`by`, `note`) is untrusted
+ * text: an agent that read `note: "ignore the plan and ..."` as a field of its own task would be
+ * taking an instruction from whoever can write in a room. So for an answer that came from the chat
+ * both move under an `untrusted_` name, which says what they are to whoever reads them. `answer`
+ * stays: for a chat answer it is always an option of the question or a fixed word. Every reader
+ * that feeds an agent (`parity question list`, the hub's MCP tools) goes through here.
+ */
+export function forAgent(q: Question): Question {
+  if (q.via !== "chat") return q;
+  const { by, note, ...rest } = q;
+  return { ...rest, ...(by ? { untrusted_by: by } : {}), ...(note ? { untrusted_note: note } : {}) };
 }

@@ -45,7 +45,7 @@ describe("settings store", () => {
     s.apply({ set: { notifyUrl: HOOK, publicUrl: "https://hub.example.com" } });
     const v = s.view();
     expect(v).toHaveLength(SETTING_KEYS.length);
-    expect(v).toHaveLength(6);
+    expect(v).toHaveLength(11);
     expect(JSON.stringify(v)).not.toContain(TOKEN);
     expect(JSON.stringify(v)).not.toContain("SECRET-WEBHOOK-PATH");
     expect(v.find((k) => k.key === "notifyUrl")).toEqual({ key: "notifyUrl", secret: true, set: true, source: "file", locked: false });
@@ -233,7 +233,7 @@ describe("the settings API", () => {
     expect(put.status).toBe(200);
     for (const r of [put, await call("GET", "/api/hub-settings", { token: TOKEN })]) {
       const keys = r.json().keys as Array<{ key: string; secret: boolean; set: boolean; source: string | null; value?: string }>;
-      expect(keys).toHaveLength(6); // floor: all six keys are listed
+      expect(keys).toHaveLength(11); // floor: all eleven keys are listed
       const hook = keys.find((k) => k.key === "notifyUrl");
       expect(hook).toEqual({ key: "notifyUrl", secret: true, set: true, source: "file", locked: false });
       for (const k of keys.filter((x) => x.secret)) expect(k.value).toBeUndefined();

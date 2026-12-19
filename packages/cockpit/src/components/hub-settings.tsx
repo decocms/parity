@@ -5,8 +5,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@ui/components
 import { Input } from "@ui/components/input.tsx";
 import { Skeleton } from "@ui/components/skeleton.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@ui/components/tabs.tsx";
-import { type SettingView, type SettingsView, checkAdmin, loadSettings, saveSettings, testNotify } from "../lib/hub.ts";
-import { ROTATE_WARNING, SETTING_META, lockedText, sourceText } from "../lib/settings.ts";
+import { type ChatMigrationView, type SettingView, type SettingsView, checkAdmin, loadChatMigrations, loadSettings, saveChatMention, saveSettings, testChat, testNotify } from "../lib/hub.ts";
+import { ROTATE_WARNING, SETTING_META, lockedText, parseHandles, sourceText } from "../lib/settings.ts";
 import { S } from "../lib/strings.ts";
 import { StatusChip } from "./hub-parts.tsx";
 import { MachineChips } from "./hub-machine.tsx";
@@ -30,7 +30,7 @@ function Row({ meta, view, admin, canWrite, onChanged, onAdmin }: {
   const [busy, setBusy] = useState(false);
   const locked = lockedText(view);
   const secret = view.secret;
-  const rotates = meta.kind === "token";
+  const rotates = meta.key === "token" || meta.key === "adminToken";
 
   const run = async (patch: Parameters<typeof saveSettings>[1], done: string, after?: () => void) => {
     setBusy(true);
@@ -49,7 +49,7 @@ function Row({ meta, view, admin, canWrite, onChanged, onAdmin }: {
   };
   const test = async () => {
     setBusy(true);
-    const r = await testNotify(admin);
+    const r = await (meta.key === "chatBotToken" ? testChat(admin) : testNotify(admin));
     setBusy(false);
     setMsg("error" in r ? { ok: false, text: r.error } : { ok: true, text: "Mensagem de teste enviada." });
   };
@@ -71,7 +71,7 @@ function Row({ meta, view, admin, canWrite, onChanged, onAdmin }: {
             type={secret ? "password" : "text"}
             value={value}
             onChange={(e) => setValue(e.target.value)}
-            placeholder={view.set ? "novo valor" : meta.kind === "url" ? "https://…" : "mínimo de 8 caracteres"}
+            placeholder={view.set ? "novo valor" : meta.kind === "url" ? "https://…" : meta.kind === "id" ? "id" : "mínimo de 8 caracteres"}
             aria-label={meta.label}
             autoComplete="off"
             disabled={!canWrite || busy}
@@ -83,7 +83,7 @@ function Row({ meta, view, admin, canWrite, onChanged, onAdmin }: {
             if (meta.key === "adminToken" && !window.confirm("Isso desliga as edições por esta página (só editando o arquivo de configurações elas voltam). Remover mesmo?")) return;
             void run({ clear: [meta.key] }, "Removido.");
           }} disabled={!canWrite || busy}>Remover</Button>}
-          {meta.key === "notifyUrl" && view.set && <Button size="sm" type="button" variant="outline" onClick={() => void test()} disabled={!canWrite || busy}>Testar</Button>}
+          {(meta.key === "notifyUrl" || meta.key === "chatBotToken") && view.set && <Button size="sm" type="button" variant="outline" onClick={() => void test()} disabled={!canWrite || busy}>Testar</Button>}
         </form>
       )}
       {rotates && !locked && canWrite && value && <p className="text-meta text-tone-warn">{ROTATE_WARNING}</p>}
@@ -130,6 +130,40 @@ function AdminLock({ admin, configured, onAdmin, open, setOpen }: { admin: strin
   );
 }
 
+/** Who the bot mentions in each migration's thread. A handle, not a name: the room notifies by `@handle`. */
+function ChatMentions({ admin, canWrite }: { admin: string; canWrite: boolean }) {
+  const [rows, setRows] = useState<ChatMigrationView[] | null>(null);
+  const [text, setText] = useState<Record<string, string>>({});
+  const [msg, setMsg] = useState<Record<string, { ok: boolean; text: string }>>({});
+  useEffect(() => {
+    void loadChatMigrations().then((r) => {
+      setRows(r?.migrations ?? []);
+      setText(Object.fromEntries((r?.migrations ?? []).map((m) => [m.id, m.mention.map((h) => `@${h}`).join(" ")])));
+    });
+  }, []);
+  if (!rows?.length) return null;
+  const save = async (id: string) => {
+    const r = await saveChatMention(admin, id, parseHandles(text[id] ?? ""));
+    setMsg((p) => ({ ...p, [id]: "error" in r ? { ok: false, text: r.error } : { ok: true, text: "Salvo." } }));
+  };
+  return (
+    <section className="surface grid gap-3 p-4" data-testid="chat-mentions">
+      <h2 className="text-sm font-medium">deco.chat: quem o bot marca em cada migração</h2>
+      <p className="text-meta">Os @handles das pessoas responsáveis. O bot marca cada uma ao postar uma pergunta, uma aprovação ou um alerta na thread da migração.</p>
+      <ul className="grid gap-2">
+        {rows.map((m) => (
+          <li key={m.id} className="flex flex-wrap items-center gap-2">
+            <span className="w-40 truncate text-sm">{m.name}</span>
+            <Input value={text[m.id] ?? ""} onChange={(e) => setText((p) => ({ ...p, [m.id]: e.target.value }))} placeholder="@ana @bia" aria-label={`Pessoas de ${m.name}`} disabled={!canWrite} className="min-w-0 flex-1 font-mono sm:max-w-xs" />
+            <Button size="sm" onClick={() => void save(m.id)} disabled={!canWrite}>Salvar</Button>
+            {msg[m.id] && <span role={msg[m.id]?.ok ? "status" : "alert"} className={`text-sm ${msg[m.id]?.ok ? "text-tone-ok" : "text-tone-bad"}`}>{msg[m.id]?.text}</span>}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
 /** `/settings`: the hub's accounts, machines and runtime variables. Hub-wide, so unscoped like the chat and the wizard. */
 export function SettingsPage() {
   const [view, setView] = useState<SettingsView | null | undefined>(undefined);
@@ -171,6 +205,7 @@ export function SettingsPage() {
             <TabsContent value="contas" className="min-w-0"><AccountsTab s={accounts} admin={admin} onUnlock={() => setUnlockOpen(true)} /></TabsContent>
             <TabsContent value="maquinas" className="min-w-0"><MachinesTab s={accounts} /></TabsContent>
             <TabsContent value="hub" className="grid min-w-0 gap-3">
+              {view.chat?.error && <p role="alert" className="surface p-3 text-sm text-tone-bad" data-testid="chat-error">O parity bot está com erro: o deco.chat recusou o último post (HTTP {view.chat.error.status}, {new Date(view.chat.error.at).toLocaleString("pt-BR")}). Confira a sala, o id e o token do bot; ele tenta de novo a cada 10 minutos.</p>}
               {view.adminConfigured && !view.persisted && <p className="text-sm text-tone-warn">Este hub não guarda configurações em arquivo: nada daqui pode ser salvo.</p>}
               <ul className="flex flex-col gap-2">
                 {SETTING_META.map((m) => {
@@ -178,6 +213,7 @@ export function SettingsPage() {
                   return v ? <Row key={m.key} meta={m} view={v} admin={admin} canWrite={view.canWrite && Boolean(admin)} onChanged={setView} onAdmin={remember} /> : null;
                 })}
               </ul>
+              <ChatMentions admin={admin} canWrite={view.canWrite && Boolean(admin)} />
               <p className="text-meta">Precedência: flag, depois variável de ambiente, depois o arquivo. O que veio por flag ou ambiente não muda aqui.</p>
             </TabsContent>
           </Tabs>

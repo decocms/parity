@@ -5,11 +5,16 @@
 import type { SettingKey, SettingView, SettingsView } from "./hub.ts";
 
 /** The page's order and wording. One place, so a key added on the server without a label fails the test. */
-export const SETTING_META: Array<{ key: SettingKey; label: string; hint: string; kind: "url" | "token"; restart?: boolean }> = [
+export const SETTING_META: Array<{ key: SettingKey; label: string; hint: string; kind: "url" | "token" | "id"; restart?: boolean }> = [
   { key: "notifyUrl", label: "Webhook de alertas", hint: "Slack, Google Chat, Discord ou Mattermost. É uma credencial: o valor não é mostrado depois de salvo.", kind: "url" },
   { key: "publicUrl", label: "Endereço público do hub", hint: "O link que vai dentro de cada alerta (ex.: https://hub.exemplo.com).", kind: "url" },
   { key: "prodUrl", label: "URL de produção padrão", hint: "Usada nos painéis lado a lado das migrações que não têm a sua.", kind: "url", restart: true },
   { key: "candUrl", label: "URL candidata padrão", hint: "Idem, para o lado da candidata.", kind: "url", restart: true },
+  { key: "chatUrl", label: "deco.chat: endereço", hint: "O endereço do deco.chat onde o bot está instalado (https).", kind: "url" },
+  { key: "chatRoom", label: "deco.chat: sala", hint: "O id da sala onde o parity bot posta (ex.: a sala de migrações).", kind: "id" },
+  { key: "chatBotId", label: "deco.chat: id do bot", hint: "O id do channel bot, mostrado na instalação.", kind: "id" },
+  { key: "chatBotToken", label: "deco.chat: token do bot", hint: "Mostrado uma única vez na instalação. É uma credencial: o valor não é mostrado depois de salvo.", kind: "token" },
+  { key: "chatSigningSecret", label: "deco.chat: segredo de assinatura", hint: "Confere que cada resposta veio mesmo do deco.chat. A URL do bot é <endereço público do hub>/api/chat/bot.", kind: "token" },
   { key: "token", label: "Token do hub", hint: "Quem abre o hub usa este token.", kind: "token" },
   { key: "adminToken", label: "Token do admin", hint: "Libera lançar migrações, conversar com o agente e alterar estas configurações. Precisa ser diferente do token do hub.", kind: "token" },
 ];
@@ -29,4 +34,7 @@ export function lockedText(v: Pick<SettingView, "locked" | "source">): string | 
 export const needsWebhook = (s: SettingsView | null | undefined): boolean => !!s && s.keys.find((k) => k.key === "notifyUrl")?.set === false;
 
 /** Rotating changes what every other open session must present. */
+/** The handles a person types: `@ana, bia` → `["ana", "bia"]`. */
+export const parseHandles = (text: string): string[] => text.split(/[\s,;]+/).map((h) => h.replace(/^@/, "")).filter(Boolean);
+
 export const ROTATE_WARNING = "Quem estiver com o hub aberto (outras abas, o celular, o MCP) vai precisar do novo token. Este navegador continua dentro.";

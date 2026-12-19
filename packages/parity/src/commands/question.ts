@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import chalk from "chalk";
-import { answerQuestion, parkQuestion, readQuestions } from "../questions.ts";
+import { answerQuestion, forAgent, parkQuestion, readQuestions } from "../questions.ts";
 
 /**
  * `parity question add|answer|list` — the CLI face of `src/questions.ts`, the
@@ -44,7 +44,7 @@ export function questionAnswerCommand(
 }
 
 export function questionListCommand(opts: { dir: string; open?: boolean; json?: boolean }): number {
-  const all = readQuestions(resolve(opts.dir));
+  const all = readQuestions(resolve(opts.dir)).map(forAgent);
   const qs = opts.open ? all.filter((q) => q.status !== "answered") : all;
   if (opts.json) {
     console.log(JSON.stringify(qs, null, 2));
@@ -54,7 +54,7 @@ export function questionListCommand(opts: { dir: string; open?: boolean; json?: 
   for (const q of qs) {
     const tail =
       q.status === "answered"
-        ? chalk.green(`answered: ${q.answer} (${q.by ?? "?"} via ${q.via ?? "?"})`)
+        ? chalk.green(`answered: ${q.answer} (${q.by ?? q.untrusted_by ?? "?"} via ${q.via ?? "?"})`)
         : chalk.yellow(`open — applied: ${q.applied ?? "?"}; blocks: ${q.blocks ?? "?"}`);
     const opt = q.options?.length ? chalk.dim(` [${q.options.join(" | ")}]`) : "";
     console.log(`${q.id}  ${q.kind ?? ""}  ${q.question ?? ""}${opt}\n    ${tail}`);
