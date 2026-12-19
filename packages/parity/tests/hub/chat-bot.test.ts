@@ -530,6 +530,26 @@ describe("chat bot", () => {
       );
     });
 
+    it("one question whose own text is huge still fits in a post (no endless 413)", async () => {
+      const huge = "é".repeat(2_000);
+      // question text, blocks and 500 options of multibyte text: each clipped by characters, still far over 14 KB in bytes
+      const parked = parkQuestion(dir, {
+        kind: "judgement",
+        phase: "parity",
+        question: huge,
+        options: Array.from({ length: 500 }, () => huge),
+        applied: "none",
+        blocks: huge,
+      });
+      expect(parked.ok).toBe(true);
+      await tick();
+      const lines = chat.posts().filter((c) => c.body.thread);
+      expect(lines).toHaveLength(1);
+      expect(Buffer.byteLength(JSON.stringify(lines[0]?.body))).toBeLessThan(16 * 1024);
+      expect(String(lines[0]?.body.text)).toContain("Responda nesta thread");
+      expect(readChatState(file).error).toBeUndefined();
+    });
+
     it("a final 4xx backs off, records the status (no token, no url) and is logged with the bot id", async () => {
       const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
       park("judgement", "q?", ["a"]);
