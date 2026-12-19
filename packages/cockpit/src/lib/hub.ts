@@ -603,7 +603,18 @@ export interface SettingsView {
   keys: SettingView[];
   /** Only when the request carried an admin token: whether the hub accepts it. */
   admin?: boolean;
-  chat?: { configured: boolean; error: { status: number; at: number } | null };
+  /** An older hub has no `chat`, or no `lastCheck`: both read as "never checked", never as connected. */
+  chat?: {
+    configured: boolean;
+    /** The room's last final refusal (a 4xx), in words. */
+    error: { status: number; at: number; words: string } | null;
+    /** The last "Testar", null = never. */
+    lastCheck?: { ok: boolean; status: number; at: number; words: string } | null;
+    /** The last correctly signed delivery from deco.chat, null = none yet. */
+    lastInboundAt?: number | null;
+    /** One room for the whole hub, and several organizations in it: the bot says nothing at all. */
+    off?: boolean;
+  };
   /** Operators only: migrations with no `orgId`, which nobody can open. */
   unowned?: string[];
 }
@@ -647,6 +658,17 @@ export async function testChat(admin: string): Promise<{ ok: true } | { error: s
     const r = await hubFetch("/api/hub-settings/test-chat", { method: "POST", headers: { "x-parity-admin": admin } });
     const j = (await r.json().catch(() => ({}))) as { error?: string };
     return r.ok ? { ok: true } : { error: j.error ?? `HTTP ${r.status}` };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+/** The pasted room link; the hub derives the address and the room id from it and answers with what it understood. */
+export async function saveChatRoom(admin: string, link: string): Promise<{ view: SettingsView; room: string } | { error: string }> {
+  try {
+    const r = await fetch("/api/hub-settings/chat-room", { method: "PUT", headers: { "content-type": "application/json", "x-parity-admin": admin }, body: JSON.stringify({ link }) });
+    const j = (await r.json().catch(() => ({}))) as SettingsView & { error?: string; room?: string };
+    return r.ok && j.room ? { view: j, room: j.room } : { error: j.error ?? `HTTP ${r.status}` };
   } catch (e) {
     return { error: (e as Error).message };
   }

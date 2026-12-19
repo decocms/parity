@@ -613,6 +613,7 @@ describe("hub: sign in with Studio", () => {
     "/api/hub-settings",
     "/api/hub-settings/test-notify",
     "/api/hub-settings/test-chat",
+    "/api/hub-settings/chat-room",
     "/api/hub-chat",
     "/api/hub-chat/alpha",
     "/api/hub-accounts",
