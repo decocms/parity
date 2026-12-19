@@ -77,6 +77,7 @@ import { cardLogCommand, cardLsCommand } from "./commands/card.ts";
 import { routeCheckCommand } from "./commands/route.ts";
 import { routeBatchCommand } from "./commands/route-batch.ts";
 import { queueShowCommand, queueSyncCommand } from "./commands/queue.ts";
+import { chatSayCommand } from "./commands/chat.ts";
 import { taskAddCommand, taskLsCommand } from "./commands/task.ts";
 import { explainCommand } from "./commands/explain.ts";
 import { summaryCommand } from "./commands/summary.ts";
@@ -1673,6 +1674,23 @@ program
       .option("--json", "Emit JSON", false)
       .action((opts) => {
         process.exit(taskLsCommand(opts));
+      }),
+  );
+
+program
+  .command("chat")
+  .description(
+    "The migration's thread in deco.chat. `say` answers there, through the local hub (hub token, never the bot token): the orchestrator uses it for an inbox item that came `via: chat`.",
+  )
+  .addCommand(
+    new Command("say")
+      .argument("<text>", "The answer, short, in the language of the person who asked")
+      .option("--dir <dir>", "The target's .parity/", ".parity")
+      .option("--reply-to <messageId>", "The deco.chat line being answered (from the inbox item); it is acked done")
+      .option("--hub <url>", "The hub (or PARITY_HUB_URL)")
+      .option("--token <token>", "The hub token (or PARITY_HUB_TOKEN)")
+      .action(async (text, opts) => {
+        process.exit(await chatSayCommand(text, opts));
       }),
   );
 

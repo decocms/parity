@@ -31,7 +31,8 @@ import {
 import { capacityView } from "../hub/milestones.ts";
 import { type ChatMigration, generalChat } from "../hub/general-chat.ts";
 import { postWebhook, startNotifier, webhookBody } from "../hub/notify.ts";
-import { type ChatFetch, type ChatWatched, chatClient, chatConfig, firstDelivery, handleEvent, readChat, readChatState, startChatSink, testChat, verifyEvent, writeChatConfig } from "../hub/chat-bot.ts";
+import { type ChatFetch, type ChatWatched, chatClient, chatSay, chatConfig, firstDelivery, handleEvent, readChat, readChatState, startChatSink, testChat, verifyEvent, writeChatConfig } from "../hub/chat-bot.ts";
+import { wakeSession } from "../task/wake.ts";
 import { createAccounts } from "./hub-accounts.ts";
 import { type Logins, createLogins } from "./hub-login.ts";
 import { type Given, SETTING_KEYS, type SettingKey, createSettings } from "./hub-settings.ts";
@@ -702,6 +703,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     if (path === "/api/capacity" && req.method === "GET" && !only()) return sendJson(res, 200, capacityView(process.cwd()));
     if (path.startsWith("/api/intake/")) return intake(req, res, path, url);
     if (path === "/api/chat") return generalChatRoute(req, res);
+    if (/^(?:\/m\/[^/]+)?\/api\/chat\/say$/.test(path)) return chatSayRoute(req, res, /^\/m\/([^/]+)\//.exec(path)?.[1]);
 
     // A proxied page that builds a root-relative URL at run time (`import("/_frsh/js/…")`, a `<use href>`
     // set by a client runtime) lands on the hub's root, where nothing can tell it from the hub's own
@@ -928,30 +930,57 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     if (header !== undefined && header !== ev.event_id) return sendJson(res, 401, { error: "delivery id does not match the signed event" });
     if (!firstDelivery(chatFile, ev.event_id)) return sendJson(res, 200, { ok: true, duplicate: true });
     sendJson(res, 200, { ok: true });
-    void handleEvent(ev, { cfg, client: chatClient(cfg, opts.chatFetch), file: chatFile, dirOf: localDir, link: hubLink, root: () => settings.get("publicUrl") ?? null }).catch((e) => console.error(`chat-bot: ${(e as Error).name}`));
+    void handleEvent(ev, { cfg, client: chatClient(cfg, opts.chatFetch), file: chatFile, dirOf: localDir, link: hubLink, root: () => settings.get("publicUrl") ?? null, migrations: () => sources.filter((x): x is LocalSource => !isRemote(x)).map((x) => ({ id: x.id, name: byId.get(x.id)?.name ?? x.id, dir: x.dir })), wake: wakeSession }).catch((e) => console.error(`chat-bot: ${(e as Error).name}`));
+  }
+
+  /**
+   * The agent answering in its migration's thread (`parity chat say`). It is behind the hub token like
+   * every agent-facing route; the bot token never leaves this process. The migration is the scoped id,
+   * or the `dir` the CLI sends (its `.parity`), or the only one.
+   */
+  async function chatSayRoute(req: IncomingMessage, res: ServerResponse, scoped: string | undefined) {
+    if (req.method !== "POST") return sendJson(res, 405, { error: "POST only" }, { allow: "POST" });
+    const cfg = chatCfg();
+    if (!cfg) return sendJson(res, 404, { error: "the deco.chat bot is not configured on this hub" });
+    let body: { text?: unknown; reply_to?: unknown; dir?: unknown };
+    try {
+      body = JSON.parse((await readBody(req)) || "{}");
+    } catch {
+      return sendJson(res, 400, { error: "invalid JSON" });
+    }
+    const local = sources.filter((s): s is LocalSource => !isRemote(s));
+    const dirArg = typeof body.dir === "string" && body.dir ? resolve(body.dir) : null;
+    const mig = scoped ? local.find((s) => s.id === scoped) : dirArg ? local.find((s) => resolve(s.dir) === dirArg) : local.length === 1 ? local[0] : undefined;
+    if (!mig) return sendJson(res, 404, { error: "no local migration for this request (send `dir`, or use /m/<id>/)" });
+    if (typeof body.text !== "string") return sendJson(res, 400, { error: "text is required" });
+    const replyTo = typeof body.reply_to === "number" && Number.isInteger(body.reply_to) && body.reply_to > 0 ? body.reply_to : undefined;
+    const r = await chatSay(cfg, chatClient(cfg, opts.chatFetch), chatFile, { id: mig.id, dir: mig.dir, text: body.text, replyTo });
+    return r.ok ? sendJson(res, 200, { ok: true }) : sendJson(res, r.status, { error: r.error });
   }
 
   /** Per-migration people to mention. Reading is the hub's; writing is the admin's, like every setting. */
   async function chatConfigRoute(req: IncomingMessage, res: ServerResponse, id: string | undefined) {
     const local = sources.filter((s): s is LocalSource => !isRemote(s));
     if (req.method === "GET" && !id) {
-      return sendJson(res, 200, { migrations: local.map((s) => ({ id: s.id, name: byId.get(s.id)?.name ?? s.id, mention: readChat(s.dir).mention ?? [], thread: Boolean(readChat(s.dir).thread) })) });
+      return sendJson(res, 200, { migrations: local.map((s) => ({ id: s.id, name: byId.get(s.id)?.name ?? s.id, mention: readChat(s.dir).mention ?? [], allow: readChat(s.dir).allow ?? [], thread: Boolean(readChat(s.dir).thread) })) });
     }
     if (req.method !== "PUT" || !id) return sendJson(res, 405, { error: "method not allowed" });
     if (!adminToken) return sendJson(res, 403, { error: "changing settings is off: give the hub an admin token" });
     if (!isAdmin(req)) return sendJson(res, 403, { error: "the admin token is required to change settings (x-parity-admin)" });
     const dir = localDir(id);
     if (!dir) return sendJson(res, 404, { error: `no local migration "${id}"` });
-    let body: { mention?: unknown };
+    let body: { mention?: unknown; allow?: unknown };
     try {
       body = JSON.parse(await readBody(req));
     } catch {
       return sendJson(res, 400, { error: "the body must be JSON: {mention: [handle]}" });
     }
-    if (!Array.isArray(body.mention)) return sendJson(res, 400, { error: "mention: uma lista de handles" });
-    const mention = body.mention.map((h) => String(h).replace(/^@/, "").trim()).filter(Boolean);
-    const r = writeChatConfig(dir, { mention });
-    return r.ok ? sendJson(res, 200, { id, mention }) : sendJson(res, 400, { error: r.error });
+    if (!Array.isArray(body.mention) && !Array.isArray(body.allow)) return sendJson(res, 400, { error: "mention / allow: uma lista de handles" });
+    const handles = (v: unknown) => (Array.isArray(v) ? v.map((h) => String(h).replace(/^@/, "").trim()).filter(Boolean) : undefined);
+    const mention = handles(body.mention);
+    const allow = handles(body.allow);
+    const r = writeChatConfig(dir, { ...(mention ? { mention } : {}), ...(allow ? { allow } : {}) });
+    return r.ok ? sendJson(res, 200, { id, ...(mention ? { mention } : {}), ...(allow ? { allow } : {}) }) : sendJson(res, 400, { error: r.error });
   }
 
   /** The general chat (src/hub/general-chat.ts). Reading is the hub token's; sending runs an agent

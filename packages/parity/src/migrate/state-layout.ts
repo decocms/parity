@@ -114,8 +114,8 @@ export const STATE_KEYS: readonly LayoutItem[] = [
     noDuplicate: "a goldenXxx / golden-<x> key or dir — a new recording REPLACES the old one, the old files are not kept",
     pointerOnly: ["path", "recordedAt", "prodUrl", "candUrl", "score"],
   }),
-  key("chat", "`parity hub` only (src/hub/chat-bot.ts `writeChatConfig`); {thread: {main, id}, mention: [handles]}: the deco.chat thread of this migration and the people the bot mentions", STATE_GET("chat"), {
-    pointerOnly: ["thread", "mention"],
+  key("chat", "`parity hub` only (src/hub/chat-bot.ts `writeChatConfig`); {thread: {main, id}, mention: [handles], allow: [handles]}: the deco.chat thread of this migration, the people the bot mentions, and who may resume the run from the chat", STATE_GET("chat"), {
+    pointerOnly: ["thread", "mention", "allow"],
   }),
   key("siteIndex", "discovery; {pid, log, startedAt} of the background crawl", "parity site index status"),
 ];

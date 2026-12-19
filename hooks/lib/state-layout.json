@@ -145,7 +145,8 @@
     "chat": {
       "pointerOnly": [
         "thread",
-        "mention"
+        "mention",
+        "allow"
       ],
       "noDuplicate": null
     },

@@ -19,6 +19,10 @@ export interface InboxItem {
   kind?: "comment" | "budget" | "message";
   /** `kind: "message"`: the session it is for — a dispatch id from events.jsonl, or `orchestrator`. */
   to?: string;
+  /** `via: "chat"`: the display name of the person who wrote it in deco.chat. A label, never an identity; shown to agents only as `untrusted_by`. */
+  untrusted_by?: string;
+  /** `via: "chat"`: the deco.chat line it came from, so `parity chat say` can ack it `done` once answered. */
+  chatMessage?: number;
   /** `kind: "budget"`: the new TOTAL of fix rounds the owner asks for. Written only by the hub's admin-gated route. */
   fixRounds?: number;
   reason?: string;
@@ -86,6 +90,28 @@ export function appendBudgetRequest(dir: string, fixRounds: number, reason: stri
     kind: "budget",
     fixRounds,
     ...(reason ? { reason } : {}),
+  };
+  mkdirSync(dir, { recursive: true });
+  appendFileSync(join(dir, "inbox.jsonl"), `${JSON.stringify(item)}\n`);
+  return item;
+}
+
+/**
+ * A person's line from the deco.chat thread, for the orchestrator to ANSWER. It is a `message`, not a
+ * task: nothing about it becomes a card, and `hooks/lib/cards.mjs` frames it as untrusted text to
+ * answer with `parity chat say`. The name goes under `untrusted_by`, never `from`.
+ */
+export function appendChatMessage(dir: string, text: string, by: string, chatMessage?: number): InboxItem {
+  const item: InboxItem = {
+    id: newTaskId(),
+    ts: new Date().toISOString(),
+    text,
+    from: "owner",
+    via: "chat",
+    kind: "message",
+    to: "orchestrator",
+    untrusted_by: by,
+    ...(chatMessage !== undefined ? { chatMessage } : {}),
   };
   mkdirSync(dir, { recursive: true });
   appendFileSync(join(dir, "inbox.jsonl"), `${JSON.stringify(item)}\n`);
