@@ -1,5 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, chmodSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type Question, answerQuestion, readQuestions } from "../questions.ts";
 
@@ -296,11 +296,26 @@ export interface ChatWatched {
 const clip = (s: string, n: number) => s.replace(/\s+/g, " ").trim().slice(0, n);
 const MAX_POSTS_PER_HOUR = 12;
 
-/** What one question looks like in a post. Pure. */
+/**
+ * The most one question may take in a post. `composeOutgoing` splits BETWEEN questions, so a single
+ * one that alone exceeds `MAX_POST_BYTES` would still ship as one oversized part: a 413 that waiting
+ * never fixes (ten-minute backoff, forever). Character clips do not bound bytes (multibyte text, an
+ * unbounded id or option count), so the whole block is held to a byte budget.
+ */
+const MAX_QUESTION_BYTES = 3_000;
+const MAX_OPTIONS = 20;
+
+/** What one question looks like in a post. Pure; never more than `MAX_QUESTION_BYTES`. */
 function describe(q: Question, n: number | null): string {
   const head = `${n === null ? "•" : `${n}.`} ${q.kind === "hard-stop" ? "[bloqueia] " : ""}${clip(q.question ?? q.id, 400)}${q.blocks ? ` (trava: ${clip(q.blocks, 120)})` : ""}`;
-  const opts = (q.options ?? []).map((o, i) => `${i + 1}) ${clip(o, 120)}`).join("  ");
-  return opts ? `${head}\n   opções: ${opts}` : head;
+  const all = q.options ?? [];
+  const shown = all.slice(0, MAX_OPTIONS).map((o, i) => `${i + 1}) ${clip(o, 120)}`);
+  if (all.length > MAX_OPTIONS) shown.push(`… +${all.length - MAX_OPTIONS} no hub`);
+  const text = shown.length ? `${head}\n   opções: ${shown.join("  ")}` : head;
+  let out = text;
+  while (Buffer.byteLength(out) > MAX_QUESTION_BYTES)
+    out = out.slice(0, Math.floor(out.length * 0.9));
+  return out === text ? text : `${out}…`;
 }
 
 /** How to answer, said once per post. */
