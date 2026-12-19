@@ -8,8 +8,10 @@ import {
   chatClient,
   chatConfig,
   chatTick,
+  explainChatStatus,
   firstDelivery,
   handleEvent,
+  parseChatRoomLink,
   parseReply,
   readChat,
   readChatState,
@@ -650,6 +652,37 @@ describe("chat bot", () => {
       expect(r.ok).toBe(false);
       expect(JSON.stringify(r)).not.toContain(CFG.token);
       expect(JSON.stringify(r)).not.toContain("chat.example.test");
+    });
+  });
+
+  describe("parseChatRoomLink", () => {
+    it.each([
+      ["https://chat.example.test/b/room-1", "https://chat.example.test", "room-1"],
+      ["  https://chat.example.test/b/room_2/ ", "https://chat.example.test", "room_2"],
+      ["https://chat.example.test/b/abc?x=1#y", "https://chat.example.test", "abc"],
+    ])("%s", (link, url, room) => {
+      expect(parseChatRoomLink(link)).toEqual({ ok: true, url, room });
+    });
+    it.each([
+      "http://chat.example.test/b/room-1",
+      "https://chat.example.test",
+      "https://chat.example.test/b/",
+      "https://chat.example.test/x/room-1",
+      "https://chat.example.test/b/a/b",
+      "room-1",
+      "",
+    ])("refuses %j", (link) => {
+      expect(parseChatRoomLink(link).ok).toBe(false);
+    });
+  });
+
+  describe("explainChatStatus", () => {
+    it("says what each refusal means, and never returns an empty explanation", () => {
+      expect(explainChatStatus(401)).toContain("token errado");
+      expect(explainChatStatus(404)).toContain("não instalado nesta sala");
+      expect(explainChatStatus(0)).toContain("não respondeu");
+      for (const s of [0, 400, 401, 403, 404, 413, 429, 500, 503])
+        expect(explainChatStatus(s).length).toBeGreaterThan(10);
     });
   });
 });

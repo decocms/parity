@@ -351,11 +351,36 @@ parity hub --dir inspira=~/migrations/inspira/target/.parity --notify-url "$SLAC
 ### The parity bot in deco.chat
 
 A deco.chat **channel bot** is the two-way version of the webhook: each migration gets one thread in
-the team's room, the bot posts there, and a reply answers. Set the five `chat*` keys on the settings
-page (the token and the signing secret are shown once by deco.chat at install and are write-only here)
-and install the bot with the URL `https://<hub>/m/<id>/api/chat/bot` (any `<id>` works: the route is hub-wide, and `https://<hub>/api/chat/bot` is the same thing). If the hub sits behind Cloudflare Access, that path needs a bypass policy: deco.chat cannot present a login, the signature is its credential. Per migration, the settings page lists
-the `@handle`s the bot mentions (`migration.json` → `chat.mention`; the thread it opened is kept in
-`chat.thread`).
+the team's room, the bot posts there, and a reply answers.
+
+**Connecting it** is one tab on the settings page, **deco.chat** (`/settings#chat`), in the order it has
+to be done. The tab opens with where the bot stands (**Conectado**, **Não testado**, **Incompleto** with
+the step that is missing, or **Com erro** with the room's last refusal in words), then:
+
+1. **Sala.** Paste the room's link (`https://<host>/b/<room>`). The hub derives `chatUrl` (the origin)
+   and `chatRoom` (the id) from it (`PUT /api/hub-settings/chat-room {link}`, admin token) and the page
+   says which room it understood. Only `https` links are taken: the bot token travels to that host.
+2. **Instalar o bot.** The address to paste in deco.chat's "Adicionar bot", `<publicUrl>/api/chat/bot`
+   (any `/m/<id>/` prefix works too: the route is hub-wide), with a copy button and the suggested name
+   `parity`. If `publicUrl` is not set it is asked for here, prefilled with the page's origin unless that
+   is loopback. If the hub sits behind Cloudflare Access, that path needs a bypass policy: deco.chat
+   cannot present a login, the signature is its credential.
+3. **Colar o que o deco.chat mostrou.** `chatBotId`, `chatBotToken`, `chatSigningSecret`. deco.chat shows
+   the token and the secret once; they are write-only here.
+4. **Testar.** `POST /api/hub-settings/test-chat` posts one line in a test thread (fixed `client_id` per
+   day, so pressing it twice posts once). A refusal comes back in words (401 wrong token, 403 no
+   permission in the room, 404 bot not installed in this room, no answer = wrong address or deco.chat
+   down) and the outcome is kept in `chat-bot.json` as `lastCheck`. That proves **hub → deco.chat** only;
+   for the other direction the page asks the owner to click "Testar" on the bot in the room, and shows
+   when the hub last received a correctly signed delivery (`lastInboundAt`).
+5. **Quem marcar.** Per migration, the `@handle`s the bot mentions (`migration.json` → `chat.mention`;
+   the thread it opened is kept in `chat.thread`).
+
+"Conectado" needs steps 1–3 filled **and** a passing test **and** no refusal newer than that test.
+Anything unknown (no test yet, an older hub) reads "Não testado", never connected. Changing the room,
+the bot id, the token, the secret or `publicUrl` forgets `lastCheck` and the last refusal and lifts the
+ten-minute backoff, so the new values are tried at once. A value that came by flag or env shows as
+read-only with where it came from.
 
 - **Out.** The first alert of a migration posts "Migração <name>" in the room's main line and opens
   the thread from it. A new open question, an approval (a `hard-stop` question) and a stop go in the
@@ -374,9 +399,9 @@ the `@handle`s the bot mentions (`migration.json` → `chat.mention`; the thread
   post, one line per question: `1: aprovar`, `2: opção B`. Anything else gets "responda pelo hub" and
   changes nothing, as does a reply to a line that is not a question. Only a person's line answers.
 - A reply to a line of a migration this hub does not hold (a remote one) gets a 200 and nothing else; a mention that is not a reply gets one line with the hub link; a reply to one of the bot's own non-question lines (a note, the opener) is ignored.
-- A thread a person closes (or that comes back 410) is replaced: the next post opens "Migração <name> (2)". A long list is split into parts under 14 KB; a final 4xx backs off for ten minutes and shows on the settings page. What a person types in the chat (`by`, `note`) is shown to agents only as `untrusted_by` / `untrusted_note`.
+- A thread a person closes (or that comes back 410) is replaced: the next post opens "Migração <name> (2)". A long list is split into parts under 14 KB; a final 4xx backs off for ten minutes and shows on the settings page. One question never takes more than 3 KB of a post (at most 20 options are listed), so a single question can always be sent. What a person types in the chat (`by`, `note`) is shown to agents only as `untrusted_by` / `untrusted_note`.
 - A migration this hub does not hold is ignored with a 200. The bot's own memory
-  (`~/.config/parity/chat-bot.json`) is per hub.
+  (`~/.config/parity/chat-bot.json`, including `lastCheck` and `lastInboundAt`) is per hub.
 
 ## Settings (`/settings`)
 

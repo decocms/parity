@@ -166,6 +166,10 @@ export interface ChatState {
   others: string[];
   /** The last refusal the room gave that waiting will not fix (a 4xx), for the settings page. No url, no token. */
   error?: { status: number; at: number };
+  /** The settings page's last "Testar": what the room answered. Cleared when the connection settings change. */
+  lastCheck?: { ok: boolean; status: number; at: number };
+  /** When the last correctly signed delivery from deco.chat arrived: the proof the inbound direction works. */
+  lastInboundAt?: number;
 }
 
 const emptyChatState = (): ChatState => ({
@@ -810,6 +814,79 @@ export function firstDelivery(file: string, id: string): boolean {
   return true;
 }
 
+/** Remembers the outcome of a "Testar", so the page can say "conectado" without posting again. */
+export function recordChatCheck(
+  file: string,
+  c: { ok: boolean; status: number; at: number },
+): void {
+  const s = readChatState(file);
+  s.lastCheck = c;
+  writeChatState(file, s);
+}
+
+/** A verified, in-window delivery arrived (whatever it says): inbound works. */
+export function recordInbound(file: string, at: number): void {
+  const s = readChatState(file);
+  s.lastInboundAt = at;
+  writeChatState(file, s);
+}
+
+/**
+ * A passed test, or a 4xx, says nothing about a different room, bot or token: forget both when the
+ * connection settings change, and lift the backoff the old values earned so the new ones are tried now.
+ */
+export function clearChatCheck(file: string): void {
+  const s = readChatState(file);
+  if (!s.lastCheck && !s.error) return;
+  s.lastCheck = undefined;
+  s.error = undefined;
+  s.waitUntil = 0;
+  writeChatState(file, s);
+}
+
+/**
+ * `https://<host>/b/<room>` (the link deco.chat shows for a room) → the two settings it holds: the
+ * origin the bot API lives on and the room id. Pure. https only: the bot token travels to this host.
+ */
+export function parseChatRoomLink(
+  link: string,
+): { ok: true; url: string; room: string } | { ok: false; error: string } {
+  let u: URL;
+  try {
+    u = new URL(link.trim());
+  } catch {
+    return {
+      ok: false,
+      error:
+        "isso não parece um link. Cole o endereço da sala, como https://chat.exemplo.com/b/<sala>",
+    };
+  }
+  if (u.protocol !== "https:")
+    return { ok: false, error: "o link da sala precisa começar com https://" };
+  const m = /^\/b\/([A-Za-z0-9_-]{1,120})\/?$/.exec(u.pathname);
+  if (!m)
+    return { ok: false, error: "não achei a sala nesse link: ele precisa terminar em /b/<sala>" };
+  return { ok: true, url: u.origin, room: m[1] as string };
+}
+
+/** What a refusal means to someone who never read the bot API. 0 = no answer at all. */
+export function explainChatStatus(status: number): string {
+  if (status === 0)
+    return "o deco.chat não respondeu: confira o endereço da sala ou se o deco.chat está no ar";
+  if (status === 401)
+    return "token errado: copie de novo o token que o deco.chat mostrou ao adicionar o bot";
+  if (status === 403)
+    return "o bot não tem permissão nesta sala: confira se ele foi adicionado a ela";
+  if (status === 404)
+    return "bot não instalado nesta sala (ou o id do bot está errado): confira o id e a sala";
+  if (status === 413) return "o deco.chat recusou a mensagem por ser grande demais";
+  if (status === 429)
+    return "o deco.chat pediu para esperar um pouco: tente de novo em alguns minutos";
+  if (status >= 500)
+    return `o deco.chat está com problema do lado dele (HTTP ${status}): tente de novo mais tarde`;
+  return `o deco.chat recusou o teste (HTTP ${status})`;
+}
+
 /** Polls like the webhook notifier: `cfg` is read every tick (the settings page changes it while the hub runs). */
 export function startChatSink(o: {
   cfg: () => ChatConfig | null;
@@ -853,33 +930,28 @@ export async function testChat(
   cfg: ChatConfig,
   doFetch?: ChatFetch,
   day = new Date().toISOString().slice(0, 10),
-): Promise<{ ok: true } | { ok: false; error: string }> {
+): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
   const c = chatClient(cfg, doFetch);
+  const fail = (status: number) => ({
+    ok: false as const,
+    status,
+    error: explainChatStatus(status),
+  });
   const main = await c.post({
     text: `parity · teste do bot (${day})`,
     client_id: clientId(`test-main:${day}`),
   });
-  if (!main.ok)
-    return {
-      ok: false,
-      error: `a sala não aceitou a linha de teste (HTTP ${main.status || "sem resposta"})`,
-    };
+  if (!main.ok) return fail(main.status);
   const t = await c.thread({
     from_message_id: Number(main.body.id),
     title: `parity · teste (${day})`,
     client_id: clientId(`test-thread:${day}`),
   });
-  if (!t.ok || typeof t.body.thread !== "string")
-    return { ok: false, error: `não abriu a thread de teste (HTTP ${t.status || "sem resposta"})` };
+  if (!t.ok || typeof t.body.thread !== "string") return fail(t.status);
   const r = await c.post({
     text: "o parity bot chegou até aqui.",
     thread: t.body.thread,
     client_id: clientId(`test-line:${day}`),
   });
-  return r.ok
-    ? { ok: true }
-    : {
-        ok: false,
-        error: `a thread não aceitou a linha de teste (HTTP ${r.status || "sem resposta"})`,
-      };
+  return r.ok ? { ok: true } : fail(r.status);
 }

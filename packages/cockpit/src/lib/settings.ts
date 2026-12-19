@@ -5,16 +5,16 @@
 import type { SettingKey, SettingView, SettingsView } from "./hub.ts";
 
 /** The page's order and wording. One place, so a key added on the server without a label fails the test. */
-export const SETTING_META: Array<{ key: SettingKey; label: string; hint: string; kind: "url" | "token" | "id"; restart?: boolean }> = [
+export const SETTING_META: Array<{ key: SettingKey; label: string; hint: string; kind: "url" | "token" | "id"; restart?: boolean; group?: "chat" }> = [
   { key: "notifyUrl", label: "Webhook de alertas", hint: "Slack, Google Chat, Discord ou Mattermost. É uma credencial: o valor não é mostrado depois de salvo.", kind: "url" },
   { key: "publicUrl", label: "Endereço público do hub", hint: "O link que vai dentro de cada alerta (ex.: https://hub.exemplo.com).", kind: "url" },
   { key: "prodUrl", label: "URL de produção padrão", hint: "Usada nos painéis lado a lado das migrações que não têm a sua.", kind: "url", restart: true },
   { key: "candUrl", label: "URL candidata padrão", hint: "Idem, para o lado da candidata.", kind: "url", restart: true },
-  { key: "chatUrl", label: "deco.chat: endereço", hint: "O endereço do deco.chat onde o bot está instalado (https).", kind: "url" },
-  { key: "chatRoom", label: "deco.chat: sala", hint: "O id da sala onde o parity bot posta (ex.: a sala de migrações).", kind: "id" },
-  { key: "chatBotId", label: "deco.chat: id do bot", hint: "O id do channel bot, mostrado na instalação.", kind: "id" },
-  { key: "chatBotToken", label: "deco.chat: token do bot", hint: "Mostrado uma única vez na instalação. É uma credencial: o valor não é mostrado depois de salvo.", kind: "token" },
-  { key: "chatSigningSecret", label: "deco.chat: segredo de assinatura", hint: "Confere que cada resposta veio mesmo do deco.chat. A URL do bot é <endereço público do hub>/api/chat/bot.", kind: "token" },
+  { group: "chat", key: "chatUrl", label: "deco.chat: endereço", hint: "Vem do link da sala (passo 1): você não digita isto.", kind: "url" },
+  { group: "chat", key: "chatRoom", label: "deco.chat: sala", hint: "Vem do link da sala (passo 1): você não digita isto.", kind: "id" },
+  { group: "chat", key: "chatBotId", label: "ID do bot", hint: "O deco.chat mostra ao adicionar o bot.", kind: "id" },
+  { group: "chat", key: "chatBotToken", label: "Token do bot", hint: "O deco.chat mostra uma única vez. É uma credencial: depois de salvo o valor não aparece mais.", kind: "token" },
+  { group: "chat", key: "chatSigningSecret", label: "Segredo de assinatura", hint: "O deco.chat mostra uma única vez. Serve para conferir que cada resposta veio mesmo dele.", kind: "token" },
   { key: "token", label: "Token do hub", hint: "Quem abre o hub usa este token.", kind: "token" },
   { key: "adminToken", label: "Token do admin", hint: "Libera lançar migrações, conversar com o agente e alterar estas configurações. Precisa ser diferente do token do hub.", kind: "token" },
 ];
@@ -38,3 +38,45 @@ export const needsWebhook = (s: SettingsView | null | undefined): boolean => !!s
 export const parseHandles = (text: string): string[] => text.split(/[\s,;]+/).map((h) => h.replace(/^@/, "")).filter(Boolean);
 
 export const ROTATE_WARNING = "Quem estiver com o hub aberto (outras abas, o celular, o MCP) vai precisar do novo token. Este navegador continua dentro.";
+
+const LOOPBACK = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|0\.0\.0\.0)$/;
+
+/** The address deco.chat is told to call. The page's own origin only counts when it is not loopback: deco.chat cannot reach this machine's localhost. */
+export function hubBase(publicUrl: string | undefined, origin: string): string | null {
+  if (publicUrl) return publicUrl.replace(/\/$/, "");
+  try {
+    return LOOPBACK.test(new URL(origin).hostname) ? null : new URL(origin).origin;
+  } catch {
+    return null;
+  }
+}
+export const botInstallUrl = (publicUrl: string | undefined, origin: string): string | null => {
+  const base = hubBase(publicUrl, origin);
+  return base ? `${base}/api/chat/bot` : null;
+};
+
+export type ChatState =
+  | { state: "connected"; text: string }
+  | { state: "untested"; text: string }
+  | { state: "incomplete"; step: 1 | 2 | 3; text: string }
+  | { state: "error"; text: string };
+
+export const CHAT_STEP_NAMES = { 1: "Sala", 2: "Instalar o bot", 3: "Colar o que o deco.chat mostrou" } as const;
+
+/**
+ * The one line at the top of the deco.chat tab. "Conectado" needs everything: the three steps filled in
+ * AND a test that passed AND no refusal newer than that test. Anything unknown (an older hub, no test yet,
+ * a change since the test) is "não testado": a green state nobody earned is the failure to avoid here.
+ */
+export function chatState(s: SettingsView): ChatState {
+  const set = (k: SettingKey) => s.keys.find((x) => x.key === k)?.set === true;
+  const step: 1 | 2 | 3 | null = !(set("chatUrl") && set("chatRoom")) ? 1 : !set("publicUrl") ? 2 : !(set("chatBotId") && set("chatBotToken") && set("chatSigningSecret")) ? 3 : null;
+  if (step) return { state: "incomplete", step, text: `Incompleto: falta o passo ${step} (${CHAT_STEP_NAMES[step]})` };
+  const c = s.chat;
+  const last = c?.lastCheck ?? null;
+  // A refusal the bot met after the last test (or with no test at all) wins over an older pass.
+  if (c?.error && (!last || c.error.at > last.at)) return { state: "error", text: `Com erro: ${c.error.words}` };
+  if (last && !last.ok) return { state: "error", text: `Com erro: ${last.words}` };
+  if (last?.ok) return { state: "connected", text: c?.lastInboundAt ? "O envio e o recebimento estão funcionando." : "O envio funciona. Falta conferir a volta: na sala, clique em Testar no bot (passo 4)." };
+  return { state: "untested", text: "Não testado: use o passo 4 para conferir" };
+}

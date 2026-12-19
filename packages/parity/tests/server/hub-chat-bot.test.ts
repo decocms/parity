@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type ChatFetch, signEvent } from "../../src/hub/chat-bot.ts";
-import { readQuestions, parkQuestion } from "../../src/questions.ts";
+import { parkQuestion, readQuestions } from "../../src/questions.ts";
 import { startHub } from "../../src/server/hub.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
@@ -199,7 +199,7 @@ describe("POST /api/chat/bot", () => {
     const view = await (
       await fetch(`${hub.url}/api/hub-settings`, { headers: { authorization: `Bearer ${TOKEN}` } })
     ).text();
-    expect(JSON.parse(view).chat).toEqual({
+    expect(JSON.parse(view).chat).toMatchObject({
       configured: true,
       error: { status: 404, at: 1_800_000_000_000 },
     });
@@ -263,5 +263,118 @@ describe("POST /api/chat/bot", () => {
       "alice",
       "bob",
     ]);
+  });
+
+  describe("connecting from the settings page", () => {
+    const auth = {
+      authorization: `Bearer ${TOKEN}`,
+      "x-parity-admin": ADMIN,
+      "content-type": "application/json",
+    };
+    const NO_CHAT = {
+      chatUrl: undefined,
+      chatRoom: undefined,
+      chatBotId: undefined,
+      chatBotToken: undefined,
+      chatSigningSecret: undefined,
+    };
+    const settingsOf = async () =>
+      (await (
+        await fetch(`${hub.url}/api/hub-settings`, {
+          headers: { authorization: `Bearer ${TOKEN}` },
+        })
+      ).json()) as {
+        keys: Array<{ key: string; set: boolean; value?: string }>;
+        chat: {
+          configured: boolean;
+          lastCheck: { ok: boolean; status: number } | null;
+          lastInboundAt: number | null;
+        };
+      };
+    const putRoom = (link: unknown) =>
+      fetch(`${hub.url}/api/hub-settings/chat-room`, {
+        method: "PUT",
+        headers: auth,
+        body: JSON.stringify({ link }),
+      });
+    const refusing =
+      (status: number): ChatFetch =>
+      async () => ({ status, headers: { get: () => null }, json: async () => ({}) });
+    const testIt = () =>
+      fetch(`${hub.url}/api/hub-settings/test-chat`, { method: "POST", headers: auth });
+
+    it("derives the url and the room from the pasted link, on the server", async () => {
+      await start(NO_CHAT);
+      const res = await putRoom("https://chat.example.test/b/room-xyz?utm=1");
+      expect(res.status).toBe(200);
+      expect(((await res.json()) as { room: string }).room).toBe("room-xyz");
+      const s = await settingsOf();
+      expect(s.keys.find((k) => k.key === "chatUrl")?.value).toBe("https://chat.example.test");
+      expect(s.keys.find((k) => k.key === "chatRoom")?.value).toBe("room-xyz");
+    });
+
+    it("refuses a link that is not a room (and saves nothing), and needs the admin token", async () => {
+      await start(NO_CHAT);
+      for (const bad of [
+        "http://chat.example.test/b/room-xyz",
+        "https://chat.example.test/",
+        "not a link",
+        42,
+      ])
+        expect((await putRoom(bad)).status).toBe(400);
+      const anon = await fetch(`${hub.url}/api/hub-settings/chat-room`, {
+        method: "PUT",
+        headers: { authorization: `Bearer ${TOKEN}` },
+        body: JSON.stringify({ link: "https://chat.example.test/b/room-xyz" }),
+      });
+      expect(anon.status).toBe(403);
+      expect((await settingsOf()).keys.find((k) => k.key === "chatRoom")?.set).toBe(false);
+    });
+
+    it("a room given by env/flag is not overwritten by the link", async () => {
+      await start();
+      expect((await putRoom("https://chat.example.test/b/other-room")).status).toBe(409);
+    });
+
+    it.each([
+      [401, "token errado"],
+      [404, "não instalado nesta sala"],
+      [0, "não respondeu"],
+    ])(
+      "the test maps a %s to words and records it, so the page cannot call it connected",
+      async (status, words) => {
+        const down: ChatFetch = async () => {
+          throw new Error("network");
+        };
+        await start({ chatFetch: status === 0 ? down : refusing(status) });
+        const res = await testIt();
+        expect(res.status).toBe(502);
+        const body = (await res.json()) as { error: string; status: number };
+        expect(body.error).toContain(words);
+        expect(body.status).toBe(status);
+        expect(JSON.stringify(body)).not.toContain(CHAT.chatBotToken);
+        expect((await settingsOf()).chat.lastCheck).toMatchObject({ ok: false, status });
+      },
+    );
+
+    it("a passing test is recorded; changing the room afterwards forgets it", async () => {
+      await start({ chatUrl: undefined, chatRoom: undefined });
+      expect((await settingsOf()).chat.lastCheck).toBeNull();
+      expect((await putRoom("https://chat.example.test/b/room-aaaa")).status).toBe(200);
+      expect((await testIt()).status).toBe(200);
+      expect((await settingsOf()).chat.lastCheck).toMatchObject({ ok: true });
+      expect((await putRoom("https://chat.example.test/b/room-bbbb")).status).toBe(200);
+      expect((await settingsOf()).chat.lastCheck).toBeNull();
+    });
+
+    it("only a correctly signed delivery counts as proof of the inbound direction", async () => {
+      await start();
+      expect((await settingsOf()).chat.lastInboundAt).toBeNull();
+      expect((await deliver(event(1, "x"), { sig: "v1=00" })).status).toBe(401);
+      expect((await deliver(event(1, "x"), { secret: "someone-else-secret" })).status).toBe(401);
+      expect((await settingsOf()).chat.lastInboundAt).toBeNull();
+      expect((await deliver(event(1, "x"))).status).toBe(200);
+      expect((await settingsOf()).chat.lastInboundAt).toBeGreaterThan(0);
+    });
   });
 });
