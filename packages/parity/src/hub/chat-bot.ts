@@ -2,6 +2,10 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, chmodSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { type Question, answerQuestion, readQuestions } from "../questions.ts";
+import { appendChatMessage } from "../task/inbox.ts";
+import type { WakeResult } from "../task/wake.ts";
+import { asksNewMigration, classify, nameMatch, statusBlock } from "./chat-talk.ts";
+import { readEvents, runState } from "./data.ts";
 
 /**
  * The parity bot in deco.chat: one thread per migration where the bot posts parked questions,
@@ -223,6 +227,12 @@ export interface ChatConfigOfMigration {
   thread?: { main: number; id: string } | null;
   /** Handles (without `@`) of the people responsible. */
   mention?: string[];
+  /**
+   * Handles (without `@`) who may resume the run from the chat, besides `mention`. deco.chat gives the
+   * bot a display name for sure and a handle only sometimes, so "who may" is decided on the handle
+   * alone and an event without one is refused: a name is something anybody can type.
+   */
+  allow?: string[];
 }
 
 const HANDLE = /^[a-z0-9][a-z0-9._-]{0,39}$/i;
@@ -234,15 +244,17 @@ export function readChat(dir: string): ChatConfigOfMigration {
         chat?: ChatConfigOfMigration;
       }
     ).chat;
-    const mention = Array.isArray(c?.mention)
-      ? c.mention.filter((h): h is string => typeof h === "string" && HANDLE.test(h))
-      : undefined;
+    const handles = (v: unknown) =>
+      Array.isArray(v) ? v.filter((h): h is string => typeof h === "string" && HANDLE.test(h)) : undefined;
+    const mention = handles(c?.mention);
+    const allow = handles(c?.allow);
     const t = c?.thread;
     return {
       ...(t && typeof t.main === "number" && typeof t.id === "string"
         ? { thread: { main: t.main, id: t.id } }
         : {}),
       ...(mention ? { mention } : {}),
+      ...(allow ? { allow } : {}),
     };
   } catch {
     return {};
@@ -258,10 +270,11 @@ export function writeChatConfig(
   dir: string,
   patch: ChatConfigOfMigration,
 ): { ok: true } | { ok: false; error: string } {
-  if (patch.mention && !patch.mention.every((h) => typeof h === "string" && HANDLE.test(h)))
-    return { ok: false, error: "handle inválido: use letras, números, ponto, hífen ou sublinhado" };
-  if (patch.mention && patch.mention.length > 10)
-    return { ok: false, error: "no máximo 10 pessoas" };
+  for (const list of [patch.mention, patch.allow]) {
+    if (list && !list.every((h) => typeof h === "string" && HANDLE.test(h)))
+      return { ok: false, error: "handle inválido: use letras, números, ponto, hífen ou sublinhado" };
+    if (list && list.length > 10) return { ok: false, error: "no máximo 10 pessoas" };
+  }
   const file = join(dir, "migration.json");
   let state: Record<string, unknown> = {};
   try {
@@ -605,7 +618,7 @@ export interface ChatEvent {
     id?: number;
     text?: string;
     reply_to?: number | null;
-    from?: { kind?: string; name?: string };
+    from?: { kind?: string; name?: string; handle?: string };
   };
 }
 
@@ -675,6 +688,10 @@ export interface InboundDeps {
   link: (id: string) => string | null;
   /** The hub's own address, for a mention that is not about any migration. */
   root: () => string | null;
+  /** The local migrations a person can talk to (id, display name, `.parity` dir). */
+  migrations: () => { id: string; name: string; dir: string }[];
+  /** Nudges the migration's idle session: the one resume the hub has (`wakeSession`). Tests inject it. */
+  wake: (dir: string) => WakeResult;
 }
 
 /** Remembers a line of ours that is not a question, so a reply to it is never read as an answer. */
@@ -700,7 +717,9 @@ const personName = (n: unknown) =>
 export async function handleEvent(
   ev: ChatEvent,
   d: InboundDeps,
-): Promise<"ignored" | "hub-link" | "answered" | "already" | "refused" | "mixed"> {
+): Promise<
+  "ignored" | "hub-link" | "answered" | "already" | "refused" | "mixed" | "status" | "queued" | "resumed" | "denied"
+> {
   const msg = ev.message;
   if (ev.type !== "message" || !msg || typeof msg.id !== "number" || typeof msg.text !== "string")
     return "ignored";
@@ -720,18 +739,14 @@ export async function handleEvent(
     if (r.ok && r.body.id !== undefined) rememberOther(d.file, String(r.body.id));
     return r;
   };
-  // A reply to one of our own lines that asks nothing (a note, the opener, an outcome): nothing to say.
-  if (msg.reply_to != null && state.others.includes(String(msg.reply_to))) return "ignored";
+  // Inside a migration's own thread everything said to the bot belongs to that migration, a reply to
+  // one of our lines included; a reply to a line that asks nothing, anywhere else, has nothing to answer.
+  const migs = d.migrations();
+  const inThread = ev.thread ? migs.find((m) => readChat(m.dir).thread?.id === ev.thread) : undefined;
+  if (!inThread && msg.reply_to != null && state.others.includes(String(msg.reply_to))) return "ignored";
   // A question of a migration this hub does not hold (a remote one, or another machine's): silently ignored.
   if (line && !dir) return "ignored";
-  // A mention that is not a reply to a question: acknowledged with a link to the hub, nothing else is acted on.
-  if (!line) {
-    const hub = d.root();
-    await post(`Não entendi isso como resposta a uma pergunta.${hub ? ` Hub: ${hub}` : ""}`).catch(
-      () => undefined,
-    );
-    return "hub-link";
-  }
+  if (!line) return talk(ev, msg as TalkMsg, d, post, inThread ?? null, migs);
   if (!dir) return "ignored";
   await d.client.ack({ message_id: msg.id, status: "doing" });
   const all = readQuestions(dir);
@@ -784,6 +799,185 @@ export async function handleEvent(
   if (!answered && already && !refused) return "already";
   if (!answered && !already) return "refused";
   return "mixed";
+}
+
+type TalkMsg = { id: number; text: string; from?: { name?: string; handle?: string } };
+type Post = (text: string) => Promise<Reply>;
+
+const cleanHandle = (h: unknown) => (typeof h === "string" ? h.replace(/^@/, "").toLowerCase() : "");
+
+/**
+ * A person talking TO a migration (not answering one of its questions). The target is the migration
+ * whose thread this is, or the one a main-line mention names; with neither, the reply lists them and
+ * writes nothing. Three things can be said: ask for the status (answered here, no LLM), `retomar`
+ * (allowed people only), anything else (queued for the agent as untrusted text, answered later with
+ * `parity chat say`). One post per event: deco.chat pauses a thread after a short run of bot lines.
+ */
+async function talk(
+  ev: ChatEvent,
+  msg: TalkMsg,
+  d: InboundDeps,
+  post: Post,
+  inThread: { id: string; name: string; dir: string } | null,
+  migs: { id: string; name: string; dir: string }[],
+): Promise<"ignored" | "hub-link" | "status" | "queued" | "resumed" | "denied"> {
+  const hub = d.root();
+  let target = inThread;
+  if (!target) {
+    const hit = nameMatch(msg.text, migs);
+    if (hit && hit !== "many") target = hit;
+  }
+  if (!target) {
+    const reply = asksNewMigration(msg.text)
+      ? `Começar uma migração nova não dá por aqui ainda.${hub ? ` Use o assistente do hub: ${hub}` : ""}`
+      : migs.length
+        ? `Não sei de qual migração você fala. Migrações: ${migs.map((m) => m.name).join(", ")}. Cite o nome ("@parity ${migs[0]?.name} como está?") ou escreva na thread dela.${hub ? ` Hub: ${hub}` : ""}`
+        : `Não há migrações neste hub.${hub ? ` Hub: ${hub}` : ""}`;
+    await post(reply).catch(() => undefined);
+    return "hub-link";
+  }
+  const intent = classify(msg.text, inThread ? [] : [target.id, target.name]);
+  // A "valeu" under one of our lines is not a question for the agent.
+  if (intent === "thanks") return "ignored";
+  const cfg = readChat(target.dir);
+  const link = d.link(target.id);
+  const by = personName(msg.from?.name);
+  await d.client.ack({ message_id: msg.id, status: "doing" });
+
+  // Where the answer goes: the thread the person is in; from the main line, the migration's own thread
+  // (opened now when it does not exist yet, with the same keys the sink uses, so it is never opened twice).
+  let thread = inThread ? ev.thread : cfg.thread?.id;
+  if (!thread) thread = await openThread(d, target, readChatState(d.file));
+  const say = async (text: string) => {
+    if (!thread) return;
+    const r = await d.client.post({
+      text,
+      thread,
+      ...(inThread ? { reply_to: msg.id } : {}),
+      client_id: clientId(`re:${ev.event_id ?? msg.id}`),
+    });
+    if (r.ok && r.body.id !== undefined) rememberOther(d.file, String(r.body.id));
+  };
+  const finish = async () => {
+    await d.client.ack({ message_id: msg.id, status: "done" }).catch(() => undefined);
+  };
+  if (!thread) {
+    await post("Não consegui abrir a thread dessa migração agora; tente de novo daqui a pouco.").catch(
+      () => undefined,
+    );
+    return "hub-link";
+  }
+
+  if (intent === "status") {
+    await say(statusBlock(target.dir, target.name, link)).catch(() => undefined);
+    await finish();
+    return "status";
+  }
+
+  const run = readEvents(target.dir).length ? runState(readEvents(target.dir)).status : "no-events";
+  if (intent === "resume") {
+    const handle = cleanHandle(msg.from?.handle);
+    const allowed = [...new Set([...(cfg.allow ?? []), ...(cfg.mention ?? [])].map(cleanHandle))];
+    if (!handle || !allowed.includes(handle)) {
+      await say(
+        allowed.length
+          ? `Só ${allowed.map((h) => `@${h}`).join(", ")} podem retomar.`
+          : "Ninguém está autorizado a retomar por aqui: liste os handles em `chat.allow` da migração no hub.",
+      ).catch(() => undefined);
+      await finish();
+      return "denied";
+    }
+    if (run === "running" || run === "waiting") {
+      await say("A migração já está rodando; nada a retomar.").catch(() => undefined);
+      await finish();
+      return "resumed";
+    }
+    const w = d.wake(target.dir);
+    await say(
+      w === "woken"
+        ? `Retomando a migração (pedido de ${by}).`
+        : w === "no-pane"
+          ? `Não há uma sessão aberta para acordar.${link ? ` Retome pelo hub: ${link}` : ""}`
+          : `Não consegui acordar a sessão (${w}).${link ? ` Retome pelo hub: ${link}` : ""}`,
+    ).catch(() => undefined);
+    await finish();
+    return "resumed";
+  }
+
+  // Anything else is for the agent: queued as data, answered later with `parity chat say`.
+  appendChatMessage(target.dir, msg.text.replace(/(?:^|\s)@[\w.-]+/g, " ").trim().slice(0, 2000), by, msg.id);
+  d.wake(target.dir);
+  const done = readStatePhase(target.dir) === "done";
+  await say(
+    done
+      ? `A migração está concluída; registrei sua mensagem, mas ninguém está rodando para responder.${link ? ` Hub: ${link}` : ""}`
+      : run === "paused" || run === "stopped"
+        ? `A migração está ${run === "paused" ? "pausada" : "parada"}: registrei sua mensagem e o agente responde aqui quando voltar. Quem tem permissão pode dizer \`retomar\`${link ? `, ou retome pelo hub: ${link}` : ""}.`
+        : "Recebi — o agente responde aqui quando terminar o passo atual.",
+  ).catch(() => undefined);
+  return "queued";
+}
+
+const readStatePhase = (dir: string): string | null => {
+  try {
+    const p = (JSON.parse(readFileSync(join(dir, "migration.json"), "utf8")) as { phase?: unknown }).phase;
+    return typeof p === "string" ? p : null;
+  } catch {
+    return null;
+  }
+};
+
+/** Opens "Migração <name>" for a migration the sink has not reached yet; the sink's own keys make a repeat a no-op. */
+async function openThread(
+  d: InboundDeps,
+  m: { id: string; name: string; dir: string },
+  state: ChatState,
+): Promise<string | undefined> {
+  const gen = state.gen[m.id] ?? 1;
+  const title = `Migração ${clip(m.name, 80)}${gen > 1 ? ` (${gen})` : ""}`;
+  const main = await d.client.post({ text: title, client_id: clientId(`main:${m.id}:${gen}`) });
+  if (!main.ok) return undefined;
+  const mainId = Number(main.body.id);
+  rememberOther(d.file, String(mainId));
+  const t = await d.client.thread({
+    from_message_id: mainId,
+    title,
+    client_id: clientId(`thread:${m.id}:${gen}`),
+  });
+  if (!t.ok || typeof t.body.thread !== "string" || t.body.done === true) return undefined;
+  writeChatConfig(m.dir, { thread: { main: mainId, id: t.body.thread } });
+  return t.body.thread;
+}
+
+/**
+ * The agent answering in its migration's thread (`parity chat say` → the hub's `POST /api/chat/say`).
+ * One post, in the thread the migration already has; when the answer is to a person's line, that line
+ * is acked `done`. The bot token stays in the hub: the agent only ever holds the hub token.
+ */
+export async function chatSay(
+  cfg: ChatConfig,
+  client: ChatClient,
+  file: string,
+  o: { id: string; dir: string; text: string; replyTo?: number; now?: number },
+): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+  const thread = readChat(o.dir).thread?.id;
+  if (!thread) return { ok: false, status: 409, error: "esta migração ainda não tem thread no deco.chat" };
+  const text = o.text.trim().slice(0, 12_000);
+  if (!text) return { ok: false, status: 400, error: "texto vazio" };
+  const r = await client.post({
+    text,
+    thread,
+    ...(o.replyTo ? { reply_to: o.replyTo } : {}),
+    // A retry of the same answer inside ten minutes is the same post; a later identical one is new.
+    client_id: clientId(`say:${o.id}:${o.replyTo ?? 0}:${Math.floor((o.now ?? Date.now()) / 600_000)}:${text}`),
+  });
+  if (!r.ok) {
+    if (r.status === 410) writeChatConfig(o.dir, { thread: null });
+    return { ok: false, status: r.status === 409 || r.status === 429 ? 503 : 502, error: `deco.chat recusou o post (HTTP ${r.status})` };
+  }
+  if (r.body.id !== undefined) rememberOther(file, String(r.body.id));
+  if (o.replyTo) await client.ack({ message_id: o.replyTo, status: "done" }).catch(() => undefined);
+  return { ok: true };
 }
 
 /** Marks a delivery id seen and tells whether it was new. A retry of a handled delivery is a no-op. */

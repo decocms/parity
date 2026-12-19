@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { type ChatFetch, signEvent } from "../../src/hub/chat-bot.ts";
+import { type ChatFetch, signEvent, writeChatConfig } from "../../src/hub/chat-bot.ts";
 import { readQuestions, parkQuestion } from "../../src/questions.ts";
 import { startHub } from "../../src/server/hub.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
@@ -150,6 +150,50 @@ describe("POST /api/chat/bot", () => {
     );
     await vi.waitFor(() => expect(sent.length).toBeGreaterThan(0)); // the "Não entendi" line, a mention is acknowledged
     expect(readQuestions(dir)).toEqual([]);
+  });
+
+  it("a line in the migration's thread reaches the inbox once, however many times it is delivered", async () => {
+    writeChatConfig(dir, { thread: { main: 1, id: "t" } });
+    await start();
+    const inboxLines = () => {
+      try {
+        return readFileSync(join(dir, "inbox.jsonl"), "utf8").split("\n").filter(Boolean);
+      } catch {
+        return [];
+      }
+    };
+    expect((await deliver(event(null, "como vai o header?"), { id: "say-1" })).status).toBe(200);
+    await vi.waitFor(() => expect(inboxLines()).toHaveLength(1));
+    expect((await deliver(event(null, "como vai o header?"), { id: "say-1" })).status).toBe(200);
+    await new Promise((r) => setTimeout(r, 100));
+    expect(inboxLines()).toHaveLength(1);
+    expect(JSON.parse(inboxLines()[0] as string)).toMatchObject({ via: "chat", untrusted_by: "Alice" });
+  });
+
+  describe("POST /api/chat/say (the agent answers in the thread)", () => {
+    const say = (body: object, headers: Record<string, string> = { authorization: `Bearer ${TOKEN}` }) =>
+      fetch(`${hub.url}/api/chat/say`, { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
+
+    it("posts in the migration's thread as the bot, acks the line done, and never shows the bot token", async () => {
+      writeChatConfig(dir, { thread: { main: 1, id: "t-say" } });
+      await start();
+      const r = await say({ text: "Está no passo 3 de 5.", dir, reply_to: 777 });
+      expect(r.status).toBe(200);
+      expect(await r.text()).not.toContain(CHAT.chatBotToken);
+      const post = sent.find((x) => x.path === "post");
+      expect(post?.body).toMatchObject({ text: "Está no passo 3 de 5.", thread: "t-say", reply_to: 777 });
+      expect(sent.find((x) => x.path === "ack")?.body).toMatchObject({ message_id: 777, status: "done" });
+    });
+
+    it("needs the hub token, a thread, and a text", async () => {
+      await start();
+      expect((await say({ text: "x" }, {})).status).toBe(401);
+      expect((await say({ text: "x", dir })).status).toBe(409); // no thread yet
+      writeChatConfig(dir, { thread: { main: 1, id: "t-say" } });
+      expect((await say({ text: "   ", dir })).status).toBe(400);
+      expect((await say({ dir })).status).toBe(400);
+      expect(sent).toEqual([]);
+    });
   });
 
   it("dedupes on the signed event_id: a header that disagrees is a forgery, a missing event_id is refused", async () => {

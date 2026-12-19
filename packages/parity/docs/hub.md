@@ -355,7 +355,7 @@ the team's room, the bot posts there, and a reply answers. Set the five `chat*` 
 page (the token and the signing secret are shown once by deco.chat at install and are write-only here)
 and install the bot with the URL `https://<hub>/m/<id>/api/chat/bot` (any `<id>` works: the route is hub-wide, and `https://<hub>/api/chat/bot` is the same thing). If the hub sits behind Cloudflare Access, that path needs a bypass policy: deco.chat cannot present a login, the signature is its credential. Per migration, the settings page lists
 the `@handle`s the bot mentions (`migration.json` → `chat.mention`; the thread it opened is kept in
-`chat.thread`).
+`chat.thread`). `chat.allow` lists, beyond `mention`, who may `retomar` the run (`PUT /api/hub-chat/<id>` with `{allow: [handle]}`, admin token, or edit `migration.json`).
 
 - **Out.** The first alert of a migration posts "Migração <name>" in the room's main line and opens
   the thread from it. A new open question, an approval (a `hard-stop` question) and a stop go in the
@@ -373,7 +373,39 @@ the `@handle`s the bot mentions (`migration.json` → `chat.mention`; the thread
   `negar: <motivo>` (stored as `aprovado` / `negado`; the reason goes to `note`, capped). In a numbered
   post, one line per question: `1: aprovar`, `2: opção B`. Anything else gets "responda pelo hub" and
   changes nothing, as does a reply to a line that is not a question. Only a person's line answers.
-- A reply to a line of a migration this hub does not hold (a remote one) gets a 200 and nothing else; a mention that is not a reply gets one line with the hub link; a reply to one of the bot's own non-question lines (a note, the opener) is ignored.
+- A reply to a line of a migration this hub does not hold (a remote one) gets a 200 and nothing else; a reply to one of the bot's own non-question lines (a note, the opener) is ignored, except inside a migration's thread (next section).
+
+#### Talking to a migration
+
+A line to the bot **inside a migration's thread** (a mention, or a reply to any line of the bot's that
+is not a question) belongs to that migration. A mention **in the room's main line** that names a
+migration by id or name ("@parity acme como está?") belongs to it too and is answered in *its*
+thread, which is opened ("Migração <name>") when it does not exist yet. A main-line mention that names
+none gets one line listing the migrations and how to address one, and writes nothing. A reply to a
+question line still answers the question. What the person said is one of:
+
+- **Status** (`status`, `como está`, `como tá`; the whole line, so "status do checkout não funciona"
+  is not one): answered at once, no LLM, from the files: run state, plan rows by status, open
+  questions, last event, the score of record, plus the hub link. A field with no data is left out or
+  says "sem dados", never a zero. The account in use is not shown: the hub's pool records leases per
+  machine, not per migration.
+- **`retomar` / `resume`**: does what the hub already does for a stopped session, `wakeSession` (types
+  `/parity:resume` into the idle tmux pane; a run paused on a usage limit also resumes by itself).
+  Only handles in `chat.mention` or `chat.allow` may; the decision uses the event's `from.handle` and
+  never the display name (anyone can type a name). An event without a handle, or a handle not listed,
+  gets "Só @a, @b podem retomar" and nothing is woken.
+- **Anything else** goes to the agent: one `inbox.jsonl` line `{kind: "message", to: "orchestrator",
+  via: "chat", from: "owner", untrusted_by: <display name>, text, chatMessage: <line id>}` (a message,
+  never a card). The orchestrator reads it wrapped as untrusted data to *answer*, and replies with
+  `parity chat say "<answer>" --reply-to <chatMessage>`. The bot acks the line `doing` and replies at
+  once ("Recebi — o agente responde aqui quando terminar o passo atual"), or says the run is
+  paused / stopped / done and how to resume. A bare "valeu" / "ok" is ignored.
+- **A new migration** cannot be started from the chat: the reply points to the hub wizard.
+
+`parity chat say <text> [--reply-to <messageId>] [--hub <url>] [--token <hubToken>]` posts through the
+hub's `POST /api/chat/say` (behind the hub token; `PARITY_HUB_URL`, default `http://127.0.0.1:4400`, and
+`PARITY_HUB_TOKEN`). The bot token never leaves the hub. Each event gets one post (the thread pause
+rule above), and the existing per-delivery dedupe means a retried delivery writes one inbox line.
 - A thread a person closes (or that comes back 410) is replaced: the next post opens "Migração <name> (2)". A long list is split into parts under 14 KB; a final 4xx backs off for ten minutes and shows on the settings page. What a person types in the chat (`by`, `note`) is shown to agents only as `untrusted_by` / `untrusted_note`.
 - A migration this hub does not hold is ignored with a 200. The bot's own memory
   (`~/.config/parity/chat-bot.json`) is per hub.

@@ -54,7 +54,7 @@ read whole — not with `cat`, not with the Read tool.
 | `parity` | `parity readiness --json` | parity phase; {lastScore, target, reportPath} |  |
 | `pagesClosed` | `parity state get pagesClosed --json` | orchestrator; read by `plan reconcile` and the hub as evidence |  |
 | `golden` | `parity state get golden --json` | `parity golden replace`: a POINTER + metadata of the ONE current prod recording, .parity/golden/ | a goldenXxx / golden-<x> key or dir — a new recording REPLACES the old one, the old files are not kept |
-| `chat` | `parity state get chat --json` | `parity hub` only (src/hub/chat-bot.ts `writeChatConfig`); {thread: {main, id}, mention: [handles]}: the deco.chat thread of this migration and the people the bot mentions |  |
+| `chat` | `parity state get chat --json` | `parity hub` only (src/hub/chat-bot.ts `writeChatConfig`); {thread: {main, id}, mention: [handles], allow: [handles]}: the deco.chat thread of this migration, the people the bot mentions, and who may resume the run from the chat |  |
 | `siteIndex` | `parity site index status` | discovery; {pid, log, startedAt} of the background crawl |  |
 | `gates…` (any key starting so) | `parity state get <key> --json` | orchestrator, per-PR gate outcomes: `gates` or `gates<…>`; every key starting with `gates` is read by `parity route` and the hub | |
 
