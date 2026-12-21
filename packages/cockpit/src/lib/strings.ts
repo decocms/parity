@@ -4,8 +4,8 @@
  * Pass 1 covers the chrome and the Overview; the rest of the screens still carry their own text.
  */
 export const S = {
-  nav: { overview: "Visão geral", board: "Quadro", side: "Lado a lado", tasks: "Tarefas", activity: "Atividade", sessions: "Sessões", usage: "Uso de LLM", legacy: "Cockpit antigo", legacyTitle: "A página anterior ao app: quadro por página, ficha da página, deltas do bench e veredito do run" },
-  navShort: { overview: "Geral", board: "Quadro", side: "Lado", tasks: "Tarefas", activity: "Atividade", sessions: "Sessões", usage: "Uso" },
+  nav: { overview: "Visão geral", board: "Quadro", side: "Lado a lado", tasks: "Tarefas", activity: "Atividade", sessions: "Sessões", scenarios: "Cenários", usage: "Uso de LLM", legacy: "Cockpit antigo", legacyTitle: "A página anterior ao app: quadro por página, ficha da página, deltas do bench e veredito do run" },
+  navShort: { overview: "Geral", board: "Quadro", side: "Lado", tasks: "Tarefas", activity: "Atividade", sessions: "Sessões", scenarios: "Cenários", usage: "Uso" },
   navGroup: { migration: "Migração", system: "Sistema", legacy: "Legado" },
   stream: { live: "Ao vivo", reconnecting: "Reconectando", polling: "Atualizando a cada 10 s" } as Record<string, string>,
   sessions: {
