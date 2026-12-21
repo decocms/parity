@@ -169,7 +169,7 @@ function contractReadiness(dir: string, ctx: StandaloneContext, opts: ReadinessO
         const label = siteWide(LABELS.score);
         if (typeof qa.target !== "number")
           return { id, label, status: "unknown", detail: "sem meta de score: defina --target no `parity qa init` (nenhum padrão escondido)" };
-        const sor = scoreOfRecord(dir, output, { standalone: { belongs, covers: (r) => covers(r, pages), prodHost: site.prodHost } });
+        const sor = scoreOfRecord(dir, output, { ignoreDeclared: true, standalone: { belongs, covers: (r) => covers(r, pages), prodHost: site.prodHost } });
         const item = scoreReading(sor, qa.target, label);
         return !sor.measured
           ? { ...item, detail: `nenhuma medição ainda: nenhum run completo pareado deste site (${siteText(site)})${pages.length ? ` que tenha comparado as ${pages.length} página(s) do qa.json` : ""} em ${output} (rode parity run --output ${output})` }

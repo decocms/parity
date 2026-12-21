@@ -4,7 +4,7 @@ import { createInterface } from "node:readline/promises";
 import chalk from "chalk";
 import { type SiteProfile, detectSiteProfile } from "../learned/platform.ts";
 import { classifyLiveStack } from "../migrate/sources/classify.ts";
-import { QA_FILE, type QaContractInput, normalizePages, parseQaContract, readQaContract } from "./contract.ts";
+import { QA_FILE, type QaContractInput, normalizePages, parseQaContract, readQaContract, siteKey } from "./contract.ts";
 import { PROFILES, QA_PROFILE_IDS, type QaProfile, profilesMarkdown, resolveProfile } from "./profiles.ts";
 
 /**
@@ -111,6 +111,12 @@ export async function qaInitCommand(opts: QaInitOptions): Promise<number> {
   if (!profile.needsProd && opts.url) return fail(`${profile.id} has no legacy site to pair with: pass --cand <the site>, not --url`, opts.json);
   if (profile.needsProd && !opts.url) return fail(`${profile.id} compares against the live site: --url <prod> is required`, opts.json);
   if (!profile.needsProd && !opts.cand) return fail(`${profile.id}: --cand <the site under test> is required`, opts.json);
+
+  if (opts.url && opts.cand && siteKey(opts.url) === siteKey(opts.cand))
+    return fail(
+      `--cand ${opts.cand} is the same site as --url ${opts.url} (${siteKey(opts.url)}): the candidate must be another host or port, or a sweep of prod would pass as the candidate's QA`,
+      opts.json,
+    );
 
   if (opts.site && !(SITE_KINDS as readonly string[]).includes(opts.site))
     return fail(`--site ${opts.site}: use ${SITE_KINDS.join("|")}`, opts.json);
