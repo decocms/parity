@@ -121,3 +121,30 @@ describe("docs/scenarios.md", () => {
     expect(m?.[1]).toBe(scenariosMarkdown());
   });
 });
+
+describe("scenarioCdpCommands", () => {
+  it("throttles the network in bytes per second", async () => {
+    const { scenarioCdpCommands } = await import("../../src/engine/scenarios.ts");
+    const cmds = scenarioCdpCommands(scenarioById("slow-3g")!);
+    const net = cmds.find((c) => c.method === "Network.emulateNetworkConditions");
+    expect(net?.params).toMatchObject({ offline: false, latency: 400, downloadThroughput: 51200 });
+  });
+
+  it("does not throttle offline-after-load up front: the load must finish first", async () => {
+    const { scenarioCdpCommands } = await import("../../src/engine/scenarios.ts");
+    expect(scenarioCdpCommands(scenarioById("offline-after-load")!)).toEqual([]);
+  });
+
+  it("re-lists reduced motion when it sets reduced data (one call sets every media feature)", async () => {
+    const { scenarioCdpCommands } = await import("../../src/engine/scenarios.ts");
+    const cmds = scenarioCdpCommands(scenarioById("low-power")!);
+    expect(cmds.map((c) => c.method)).toEqual(["Emulation.setCPUThrottlingRate", "Emulation.setEmulatedMedia"]);
+    const media = cmds[1]?.params.features as { name: string }[];
+    expect(media.map((f) => f.name).sort()).toEqual(["prefers-reduced-data", "prefers-reduced-motion"]);
+  });
+
+  it("sends nothing for a scenario with no CDP need", async () => {
+    const { scenarioCdpCommands } = await import("../../src/engine/scenarios.ts");
+    expect(scenarioCdpCommands(scenarioById("inapp-instagram")!)).toEqual([]);
+  });
+});

@@ -46,10 +46,50 @@ parity scenarios --json
 | `ios-low-power` | Modo Pouca Energia no iPhone | manual (device) | — | iOS throttles timers and video autoplay in Low Power Mode; only a device shows it. |
 <!-- end generated -->
 
+## How a scenario run works
+
+```bash
+parity run --prod https://www.example.com --cand https://cand.example.com \
+  --scenario slow-3g,low-power,inapp-instagram,returning --output .parity/parity-output
+parity run --only scenarios --scenario inapp-facebook --pages "/,/p/x" …   # just the scenarios
+```
+
+- After the flows and the visual pass, a **scenario pass** opens every requested scenario × page
+  × viewport × side in its own browser context. Pages are the visual pass's sample (or `--pages`),
+  at most 5. Each capture carries `scenario`, so it pairs only with the same scenario on the other
+  side.
+- Scenario captures feed the **`scenarios` module only** (`scenario-page-health`, `inapp-arrival`,
+  `slow-network-ux`, `reduced-motion-respect`, `returning-visit`; see [checks.md](./checks.md)).
+  The other checks never see them, so a slow-3g capture cannot read as a vitals regression of the
+  default run.
+- `report.json` gains `scenarioRun`: the scenarios requested and one row per capture (scenario,
+  page key, viewport, side, status, final URL, screenshot). A capture that threw stays listed with
+  its `error`; a hole in the matrix is never silent.
+- A scenario that could not be applied (the CDP call failed) marks its captures unread, and the
+  checks do not judge them.
+
+What each scenario does to the browser:
+
+| Scenario | Applied as |
+| --- | --- |
+| `slow-4g`, `slow-3g` | CDP `Network.emulateNetworkConditions` on every page of the context |
+| `offline-after-load` | loads online, then `context.setOffline(true)`, scrolls, and records uncaught page errors for 4 s |
+| `low-power` | CDP `Emulation.setCPUThrottlingRate` 4×, Playwright `reducedMotion: "reduce"`, `prefers-reduced-data` via `Emulation.setEmulatedMedia`; animations are **not** frozen |
+| `inapp-*` | the app's user agent on the context + its arrival params on the URL |
+| `returning` | one visit, the page closed, a second visit in the same context; storage keys read after each |
+| `private` | a clean context: today's default, named |
+
+**Measured limits.** On Chromium 147, network emulation throttles the document and scripts
+(a 200 KB script takes ~4.4 s on `slow-3g`), but images and `fetch()` only got the added latency,
+not the bandwidth cap. The page as a whole still loads slowly (`load` went from 88 ms to 4.8 s in
+the test page), but do not read an image's own timing as a 3G number.
+
 ## Status
 
-In place: the scenario list, the `scenario` field on captures/steps/flows, the pairing key, and
-`.parityrc.json` `scenarios: ["slow-3g", "inapp-instagram"]` (accepted, not yet applied).
-Next: `--scenario <ids>` on `run`, `e2e` and `sweep`, which applies the conditions to the
-browser and runs each check once per scenario; then the scenario checks, the device checklist
-and the cockpit's Cenários screen.
+In place: the scenario list, the scenario fields on captures/steps/flows, the pairing key,
+`.parityrc.json` `scenarios`, `parity run --scenario` (the scenario pass) and the five
+`scenarios` checks. Not yet: `keyboard` and `a11y-tree` are accepted by `--scenario` but have no
+check yet (their captures are judged only by `scenario-page-health`). Also not yet: `--scenario` on `e2e`
+and `sweep` (single-site), and flows (cart, checkout) under a scenario (the pass captures pages).
+Next: the keyboard/accessibility-tree checks, the device checklist, and the cockpit's Cenários
+screen.
