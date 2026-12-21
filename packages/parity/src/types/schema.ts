@@ -427,6 +427,28 @@ export const PageCapture = z.object({
    */
   scenario: z.string().optional(),
   /**
+   * What the scenario pass read beyond the capture itself (`engine/scenario-pass.ts`). Only the
+   * field the scenario is about is set: arrival params for in-app, running animations for a
+   * reduced-motion scenario, storage keys across two visits for `returning`, page errors after
+   * the network was cut for `offline-after-load`. `error` = the probe could not read, which a
+   * check treats as inconclusive, never as "nothing found".
+   */
+  scenarioProbe: z
+    .object({
+      requestedUrl: z.string().optional(),
+      keptParams: z.array(z.string()).optional(),
+      droppedParams: z.array(z.string()).optional(),
+      motion: z
+        .object({ running: z.number(), infinite: z.number(), samples: z.array(z.string()) })
+        .optional(),
+      storage: z
+        .object({ firstVisit: z.array(z.string()), returning: z.array(z.string()) })
+        .optional(),
+      offlineErrors: z.array(z.string()).optional(),
+      error: z.string().optional(),
+    })
+    .optional(),
+  /**
    * Which capture pass of `parity run` produced this page: `extra` (the extra-vitals pass, which
    * captures with `skipScreenshot`, so `screenshotPath` names a file that was never written) or
    * `visual` (the visual-diff pass). Absent = captured by a flow. `--golden` reads it to know
@@ -1181,6 +1203,29 @@ export const Run = z.object({
   topIssues: z.array(Issue),
   issues: z.array(Issue),
   checks: z.array(CheckResult),
+  /**
+   * `--scenario`: which environment scenarios this run captured and one row per capture
+   * (scenario × page × viewport × side). Additive; absent on a run with no scenario. What the
+   * cockpit's scenario matrix reads; the findings themselves are in `issues`.
+   */
+  scenarioRun: z
+    .object({
+      requested: z.array(z.string()),
+      captures: z.array(
+        z.object({
+          scenario: z.string(),
+          key: z.string(),
+          viewport: Viewport,
+          side: Side,
+          status: z.number(),
+          finalUrl: z.string(),
+          screenshotPath: z.string(),
+          error: z.string().optional(),
+        }),
+      ),
+      skippedReason: z.string().optional(),
+    })
+    .optional(),
   flowCaptures: z.array(FlowCapture),
   visualDiff: VisualDiffSummary.optional(),
   seo: SeoSummary.optional(),

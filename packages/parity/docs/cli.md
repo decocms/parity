@@ -330,6 +330,7 @@ alias in `requestedModel`.
 | `--json <path\|->` | Stream JSONL progress (one line per check/metadata) to a file or stdout (`-`) for agents/scripts |
 | `--pt` | Tell the LLM to respond in Brazilian Portuguese |
 | `--no-interactive` | Disable the interactive selector/module prompts that auto-fire in a TTY |
+| `--scenario <ids>` | Environment scenarios to compare under (`slow-3g`, `low-power`, `inapp-instagram`, `returning`… see [scenarios.md](./scenarios.md)). A separate pass over up to 5 pages (scenarios × viewports × 2 loads each) feeds the `scenarios` module only; the default run is untouched. Unknown or device-only ids exit 2; ignored with a note on a `--golden` run. Default: `.parityrc.json` `scenarios` |
 | `--prod-cookie <name=value>` / `--cand-cookie` | Cookie on every browser context and plain request of that side; repeatable. Pins the side to one A/B variant — see below |
 | `--prod-header <"Name: value">` / `--cand-header` | Request header on every request of that side (all origins); repeatable. The header twin of `--prod-cookie` |
 

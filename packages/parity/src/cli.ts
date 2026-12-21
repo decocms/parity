@@ -230,6 +230,10 @@ program
   .option("--viewports <list>", "Comma-separated viewports: mobile,desktop", "mobile,desktop")
   .option("--cep <cep>", "CEP for shipping calculation", "01310-100")
   .option(
+    "--scenario <ids>",
+    "Environment scenarios to compare prod × cand under, comma-separated (slow-3g, low-power, inapp-instagram, returning… see `parity scenarios`). Each runs its own pass over up to 5 pages and feeds the `scenarios` module only; the default run is unchanged. Unknown or device-only ids exit 2. Default: .parityrc.json `scenarios`",
+  )
+  .option(
     "--prod-cookie <name=value>",
     "Cookie set on every prod browser context and plain request; repeatable. Pins prod to one A/B variant (e.g. a Fresh-vs-TanStack bucket cookie) so the run does not compare whichever build each fresh context drew. Values are redacted in logs and report.json.",
     collectCookie,

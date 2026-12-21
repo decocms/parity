@@ -247,3 +247,44 @@ export function scenariosMarkdown(list: readonly Scenario[] = SCENARIOS): string
     ...list.map(row),
   ].join("\n");
 }
+
+export interface CdpCommand {
+  method: string;
+  params: Record<string, unknown>;
+}
+
+/**
+ * The CDP calls that put one page under a scenario, in order. Pure, so the mapping from preset
+ * to protocol is tested without a browser. CDP sessions are per page, so `newContext` runs these
+ * on every page the context opens, before its first navigation.
+ *
+ * `offline-after-load` emits nothing here on purpose: throttling to 0 kbps up front would block
+ * the very load the scenario needs to finish first; the scenario pass cuts the network after it.
+ */
+export function scenarioCdpCommands(s: Scenario): CdpCommand[] {
+  const out: CdpCommand[] = [];
+  if (s.network && !s.network.offlineAfterLoad) {
+    out.push({ method: "Network.enable", params: {} });
+    out.push({
+      method: "Network.emulateNetworkConditions",
+      params: {
+        offline: false,
+        latency: s.network.latencyMs,
+        // CDP wants bytes per second.
+        downloadThroughput: Math.round((s.network.downKbps * 1024) / 8),
+        uploadThroughput: Math.round((s.network.upKbps * 1024) / 8),
+      },
+    });
+  }
+  if (s.cpuThrottle && s.cpuThrottle > 1) {
+    out.push({ method: "Emulation.setCPUThrottlingRate", params: { rate: s.cpuThrottle } });
+  }
+  if (s.media?.reducedData) {
+    // One call sets every emulated media feature: list reduced-motion again, or this call would
+    // reset the one Playwright's `reducedMotion` context option already set.
+    const features = [{ name: "prefers-reduced-data", value: "reduce" }];
+    if (s.media.reducedMotion) features.push({ name: "prefers-reduced-motion", value: "reduce" });
+    out.push({ method: "Emulation.setEmulatedMedia", params: { features } });
+  }
+  return out;
+}

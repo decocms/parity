@@ -19,7 +19,8 @@ export type ModuleName =
   | "cache"
   | "console"
   | "html"
-  | "network";
+  | "network"
+  | "scenarios";
 
 export interface ModuleDef {
   name: ModuleName;
@@ -154,6 +155,13 @@ export const MODULES: Record<ModuleName, ModuleDef> = {
     description: "Network request summary delta (counts, sizes, failures) between prod and cand",
     checks: ["network-summary-delta", "third-party-scripts-parity", "analytics-beacon-parity"],
     flows: ["homepage", "plp", "pdp"],
+  },
+  scenarios: {
+    name: "scenarios",
+    description:
+      "Environment scenarios (--scenario) — the page under slow network, low power / reduced motion, in-app browsers (Instagram, Facebook, WhatsApp) and a return visit, prod × cand under the same condition. Skipped unless the run captured a scenario",
+    checks: ["scenario-page-health", "inapp-arrival", "slow-network-ux", "reduced-motion-respect", "returning-visit"],
+    flows: [],
   },
 };
 
