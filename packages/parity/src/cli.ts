@@ -56,6 +56,7 @@ import { stateGetCommand, stateSetCommand } from "./commands/state.ts";
 import { coverageCommand, waiveCommand } from "./commands/coverage.ts";
 import { pluginDoctorCommand } from "./commands/doctor-plugin.ts";
 import { routesAddCommand, routesRemoveCommand, routesSetCommand, routesShowCommand } from "./commands/routes.ts";
+import { scenariosCommand } from "./commands/scenarios.ts";
 import { e2eCommand } from "./commands/e2e.ts";
 import { eventCommand } from "./commands/event.ts";
 import { execCommand } from "./commands/exec.ts";
@@ -2710,6 +2711,17 @@ program
         json: opts.json,
       }),
     );
+  });
+
+program
+  .command("scenarios")
+  .description(
+    "List the environment scenarios a run can be asked for (slow network, low power, in-app browsers, return visit, keyboard, accessibility tree) and the device-only ones that are a guided checklist. --md prints the docs table (docs/scenarios.md).",
+  )
+  .option("--md", "Print the Markdown table (the source of docs/scenarios.md)", false)
+  .option("--json", "Emit JSON", false)
+  .action((opts) => {
+    process.exit(scenariosCommand(opts));
   });
 
 program
