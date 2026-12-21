@@ -198,6 +198,28 @@ agora* and the run's state (the orchestrator itself may still be `rodando` below
   content; see [mcp.md](./mcp.md)). `RUN_OVERVIEW` is linked to the MCP App view `ui://parity/hub` (the React
   cockpit, one file), so a host that renders MCP Apps shows it inline; others just get the JSON.
 
+## Cenários (`?v=scenarios`)
+
+The pages × environment scenarios of the newest run that captured any (`parity run --scenario`, see
+[scenarios.md](./scenarios.md)). Read from `report.json` `scenarioRun` by `GET /api/scenarios`
+(`src/hub/scenarios.ts`); the hub and the cockpit both serve it, it writes nothing.
+
+- **A cell is green only when both sides were captured, readable and judged with no finding.**
+  Every other cell says why:
+  - `não medido` (grey, dashed): not captured on one or both sides, or the capture could not read
+    the scenario (a CDP call failed, the page never answered);
+  - `inconclusivo`: captured, but the check that owns the scenario could not judge it (the cand
+    stored nothing on a first visit), or every finding was inconclusive;
+  - `atenção` / `falha`: medium/low or high/critical findings of the `scenarios` checks.
+  A finding on the base run's page key never lands in a scenario cell.
+- Clicking a cell opens its findings and the prod | candidate screenshots taken under the scenario.
+  Images come from `GET /api/scenarios/shot?run=<id>&file=<name>`, which serves only a file that
+  run's `scenarioRun` lists.
+- **Ainda não rodados** lists the automated scenarios that run did not ask for. They are coverage
+  nobody measured and never count as ok. **Só no aparelho** lists the device-only ones (VoiceOver,
+  iOS Low Power Mode), which will become a guided checklist.
+- With no scenario run, the screen shows the command that produces one.
+
 ## Several migrations
 
 ```bash

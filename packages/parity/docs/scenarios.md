@@ -91,5 +91,5 @@ In place: the scenario list, the scenario fields on captures/steps/flows, the pa
 `scenarios` checks. Not yet: `keyboard` and `a11y-tree` are accepted by `--scenario` but have no
 check yet (their captures are judged only by `scenario-page-health`). Also not yet: `--scenario` on `e2e`
 and `sweep` (single-site), and flows (cart, checkout) under a scenario (the pass captures pages).
-Next: the keyboard/accessibility-tree checks, the device checklist, and the cockpit's Cenários
-screen.
+The cockpit's **Cenários** screen shows the matrix (see [hub.md](./hub.md#cenários-vscenarios)).
+Next: the keyboard/accessibility-tree checks and the device checklist.
