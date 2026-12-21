@@ -59,8 +59,11 @@ export function pairCaptures(
  * the right key whenever both sides share a route.
  */
 export function captureKey(c: PageCapture): string {
-  if (c.pairKey) return `${c.pairKey}::${c.viewport}`;
-  return urlPageKey(c.url, c.viewport);
+  const base = c.pairKey ? `${c.pairKey}::${c.viewport}` : urlPageKey(c.url, c.viewport);
+  // A scenario capture of `/` must never pair with the default capture of `/` (a slow-3g cand
+  // against a full-speed prod is a guaranteed "regression"). Suffix only when set: a run with no
+  // scenario keeps the exact keys baselines and accept rules already match on.
+  return c.scenario ? `${base}::${c.scenario}` : base;
 }
 
 /**
