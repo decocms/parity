@@ -116,6 +116,19 @@ describe("parity qa init", () => {
     expect(written()).not.toHaveProperty("prodUrl");
   });
 
+  it("refuses a --cand that is the same site as --url, however spelled, and writes nothing", async () => {
+    for (const cand of ["https://prod.example", "https://prod.example/shop", "https://WWW.Prod.example", "https://prod.example:443", "http://prod.example:80"]) {
+      expect(await init({ cand }), cand).toBe(2);
+      expect(existsSync(join(dir, "qa.json")), cand).toBe(false);
+    }
+    expect(vi.mocked(console.log).mock.calls.flat().join("\n")).toContain("is the same site as --url");
+  });
+
+  it("a --cand on another port of the same host is another site: accepted", async () => {
+    expect(await init({ url: "http://localhost:3000", cand: "http://localhost:4000" })).toBe(0);
+    expect(written()).toMatchObject({ prodUrl: "http://localhost:3000", candUrl: "http://localhost:4000" });
+  });
+
   it("a profile that pairs with prod needs --url", async () => {
     expect(await init({ url: undefined })).toBe(2);
   });

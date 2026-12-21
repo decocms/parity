@@ -1,6 +1,6 @@
 import type { RawRun } from "../hub/readiness-parts.ts";
-import { hostOf, normPath } from "../migrate/coverage.ts";
-import type { QaContract } from "./contract.ts";
+import { normPath } from "../migrate/coverage.ts";
+import { type QaContract, siteKey } from "./contract.ts";
 
 /**
  * Which run reports belong to the QA in `qa.json`. `parity-output/` is shared: a diagnostic run
@@ -10,13 +10,14 @@ import type { QaContract } from "./contract.ts";
  * run of some other site would pass `cards`, `login` or `qa-sweep` here.
  */
 export interface QaSite {
+  /** `host[:port]` as `siteKey` writes it (qa/contract.ts): the port tells two local servers apart. */
   prodHost?: string;
   candHost?: string;
 }
 
 export function qaSite(c: QaContract): QaSite {
-  const prodHost = hostOf(c.prodUrl) ?? undefined;
-  const candHost = hostOf(c.candUrl) ?? undefined;
+  const prodHost = siteKey(c.prodUrl) ?? undefined;
+  const candHost = siteKey(c.candUrl) ?? undefined;
   return { ...(prodHost ? { prodHost } : {}), ...(candHost ? { candHost } : {}) };
 }
 
@@ -35,12 +36,12 @@ export function belongsTo(site: QaSite): (r: RawRun) => boolean {
     const cand = str(r.candUrl);
     if (prod || cand) {
       if (!site.prodHost && !site.candHost) return false;
-      if (site.prodHost && hostOf(prod) !== site.prodHost) return false;
-      if (site.candHost && hostOf(cand) !== site.candHost) return false;
+      if (site.prodHost && siteKey(prod) !== site.prodHost) return false;
+      if (site.candHost && siteKey(cand) !== site.candHost) return false;
       return true;
     }
     const url = str(r.url);
-    return Boolean(url && site.candHost && hostOf(url) === site.candHost);
+    return Boolean(url && site.candHost && siteKey(url) === site.candHost);
   };
 }
 

@@ -128,6 +128,39 @@ describe("standalone readiness (qa.json)", () => {
       expect(get(r, "coverage")?.status).toBe("fail"); // nothing of this site compared
     });
 
+    it("FALSE PASS guard: the same hostname on another port is another site (localhost:4000 is not localhost:5000)", () => {
+      qa({ prodUrl: "http://localhost:3000", candUrl: "http://localhost:4000" });
+      const local = { prodUrl: "http://localhost:3000", candUrl: "http://localhost:5000", flowCaptures: [...ALL_FLOWS, ...both("/", "localhost:3000", "localhost:5000")] };
+      report("2026-12-10T00:00:00Z", local);
+      sweep("2026-12-11T00:00:00Z", { url: "http://localhost:5000" });
+      let r = read();
+      for (const id of ["score", "cards", "login", "qa-sweep"]) expect(get(r, id)?.status, id).toBe("unknown");
+      // the same runs on the contract's own port are read
+      report("2026-12-12T00:00:00Z", { ...local, candUrl: "http://localhost:4000" });
+      sweep("2026-12-13T00:00:00Z", { url: "http://localhost:4000" });
+      r = read();
+      for (const id of ["score", "cards", "login", "qa-sweep"]) expect(get(r, id)?.status, id).toBe("pass");
+    });
+
+    it("www, case and the default port are not a different site (no false unknown)", () => {
+      qa({ prodUrl: "https://WWW.Prod.example:443", candUrl: "http://cand.example:80" });
+      report("2026-12-10T00:00:00Z", { prodUrl: "https://prod.example/", candUrl: "https://www.cand.example" });
+      sweep("2026-12-11T00:00:00Z", { url: "https://Cand.example:443/" });
+      const r = read();
+      expect(get(r, "score")).toMatchObject({ status: "pass" });
+      expect(get(r, "login")?.status).toBe("pass");
+      expect(get(r, "qa-sweep")?.status).toBe("pass");
+    });
+
+    it("FALSE PASS guard: a stray events.jsonl naming a partial run does not make its score the record", () => {
+      qa({ pages: ["/", "/a", "/b"] }); // the contract lists 3 pages; the run visited 1
+      report("2026-12-10T00:00:00Z", { partial: true });
+      writeFileSync(join(dir, "events.jsonl"), `${JSON.stringify({ type: "round-summary", runId: "2026-12-10T00:00:00Z", score: 95, ts: "2026-12-10T01:00:00Z" })}\n`);
+      const r = read();
+      expect(get(r, "score")?.status).toBe("unknown");
+      expect(r.ready).toBe(false);
+    });
+
     it("without a candidate in qa.json, a single-site sweep cannot be tied to it: unknown, with the fix", () => {
       qa({ candUrl: undefined });
       report("2026-12-10T00:00:00Z", { flowCaptures: ALL_FLOWS });
@@ -358,6 +391,8 @@ describe("standalone readiness (qa.json)", () => {
       ["intake-style kind next to the profile", { version: 1, profile: "fresh-to-tanstack", kind: "new-site", prodUrl: "https://prod.example", createdAt: "2026-12-01T00:00:00Z" }],
       ["a prod profile with no prod", { version: 1, profile: "fresh-to-tanstack", createdAt: "2026-12-01T00:00:00Z" }],
       ["new-site with a prod", { version: 1, profile: "new-site", prodUrl: "https://prod.example", candUrl: "https://new.example", createdAt: "2026-12-01T00:00:00Z" }],
+      ["cand the same site as prod", { version: 1, profile: "fresh-to-tanstack", prodUrl: "https://prod.example", candUrl: "https://prod.example/other", createdAt: "2026-12-01T00:00:00Z" }],
+      ["cand the same site as prod, spelled with www, case and a default port", { version: 1, profile: "fresh-to-tanstack", prodUrl: "https://prod.example", candUrl: "https://WWW.Prod.example:443/", createdAt: "2026-12-01T00:00:00Z" }],
       ["a target out of range", { version: 1, profile: "fresh-to-tanstack", prodUrl: "https://prod.example", target: 140, createdAt: "2026-12-01T00:00:00Z" }],
     ];
     it.each(cases)("%s: one unknown item naming the error, exit 2, not the migration reader", (_name, body) => {
@@ -372,7 +407,7 @@ describe("standalone readiness (qa.json)", () => {
       expect(r.ready).toBe(false);
       expect(readinessExit(r)).toBe(2);
     });
-    it("covers the cases listed (a floor)", () => expect(cases.length).toBe(6));
+    it("covers the cases listed (a floor)", () => expect(cases.length).toBe(8));
   });
 
   it("an intake.json is never a QA contract: without qa.json, the migration reader runs as before", () => {

@@ -17,6 +17,24 @@ import { QA_PROFILE_IDS, qaProfile } from "./profiles.ts";
  */
 export const QA_FILE = "qa.json";
 
+/**
+ * The identity of a site for standalone QA: lowercase host AND port, with a leading `www.` and the
+ * default ports (80, 443) dropped, so `https://WWW.Shop.example:443/` and `https://shop.example` are
+ * one site while `localhost:3000` and `localhost:4000` are two. Deliberately not `hostOf` (migrate/
+ * coverage.ts, hostname only): a migration reads prod and cand by hostname, a local candidate on
+ * another port of the same machine is exactly what standalone QA has to tell apart.
+ */
+export function siteKey(u: string | undefined): string | null {
+  try {
+    if (!u) return null;
+    const { hostname, port } = new URL(u);
+    const host = hostname.toLowerCase().replace(/^www\./, "");
+    return port && port !== "80" && port !== "443" ? `${host}:${port}` : host;
+  } catch {
+    return null;
+  }
+}
+
 const SITE_KINDS = ["commerce", "content"] as const;
 
 /**
@@ -65,6 +83,12 @@ const QaContractSchema = z
       ctx.addIssue({ code: "custom", path: ["prodUrl"], message: `required: profile ${p.id} compares against the live site` });
     if (!p.needsProd && c.prodUrl)
       ctx.addIssue({ code: "custom", path: ["prodUrl"], message: `profile ${p.id} has no live site to pair with` });
+    if (c.prodUrl && c.candUrl && siteKey(c.prodUrl) === siteKey(c.candUrl))
+      ctx.addIssue({
+        code: "custom",
+        path: ["candUrl"],
+        message: `is the same site as prodUrl (${siteKey(c.prodUrl)}): a candidate must be another host or port, or a sweep of prod would pass as the candidate's QA`,
+      });
     if (!p.needsProd && !c.candUrl)
       ctx.addIssue({ code: "custom", path: ["candUrl"], message: `required: profile ${p.id} has no other site to read` });
     for (const id of Object.keys(c.attestations ?? {})) {
