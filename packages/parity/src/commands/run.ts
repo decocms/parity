@@ -1943,7 +1943,7 @@ async function runCommandInner(
       viewports,
       candIsProduction: opts.candIsProduction,
       scope: routesScope,
-      ...(scenarios.length > 0 ? { scenarioPages } : {}),
+      ...(scenarios.length > 0 ? { scenarioPages, scenarioRequested: scenarios.map((s) => s.id) } : {}),
     };
     // Did the local candidate degrade during the passes? One sequential re-request of every primed
     // URL, then mark the captures that carry their own evidence. Before the recording is saved, so

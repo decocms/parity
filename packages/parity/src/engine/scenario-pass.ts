@@ -75,8 +75,12 @@ export async function captureScenarioTask(
       // close the page and come back in the SAME context — the return visit a fresh run never makes.
       const warm = await ctx.newPage();
       try {
-        await warm.goto(requestedUrl, { waitUntil: "load", timeout: 45_000 });
-        await warm.waitForTimeout(1_500);
+        // `domcontentloaded`, then a bounded wait for `load`: a store's third-party tags can hold
+        // `load` for minutes (oficina.com prod never fired it in 45 s), and what this visit needs is
+        // the site's own scripts writing storage, not every pixel beacon.
+        await warm.goto(requestedUrl, { waitUntil: "domcontentloaded", timeout: 60_000 });
+        await warm.waitForLoadState("load", { timeout: 10_000 }).catch(() => undefined);
+        await warm.waitForTimeout(2_000);
         firstVisit = await storageKeys(ctx, warm, requestedUrl);
       } finally {
         await warm.close().catch(() => undefined);

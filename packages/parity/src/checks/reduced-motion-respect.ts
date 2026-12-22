@@ -1,6 +1,6 @@
 import type { CheckResult, Issue } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
-import { NO_SCENARIO, finish, scenarioPairs, skipped, unread } from "./lib/scenario-pairs.ts";
+import { NO_SCENARIO, finish, noPairs, scenarioPairs, skipped, unread } from "./lib/scenario-pairs.ts";
 
 const NAME = "reduced-motion-respect";
 
@@ -13,9 +13,9 @@ const NAME = "reduced-motion-respect";
  */
 export function reducedMotionRespect(ctx: CheckContext): CheckResult {
   const start = Date.now();
-  const { pairs, captured } = scenarioPairs(ctx, (s) => !!s.media?.reducedMotion);
-  if (!captured) return skipped(NAME, start, NO_SCENARIO);
-  if (pairs.length === 0) return skipped(NAME, start, "nothing compared: no reduced-motion scenario requested (low-power)");
+  const { pairs, captured, requested } = scenarioPairs(ctx, (s) => !!s.media?.reducedMotion);
+  if (!captured && requested.length === 0) return skipped(NAME, start, NO_SCENARIO);
+  if (pairs.length === 0) return noPairs(NAME, start, requested, "nothing compared: no reduced-motion scenario requested (low-power)");
   const issues: Issue[] = [];
   const unjudged: string[] = [];
   let judged = 0;

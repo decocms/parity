@@ -1,6 +1,6 @@
 import type { CheckResult, Issue } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
-import { NO_SCENARIO, finish, scenarioPairs, skipped, unread } from "./lib/scenario-pairs.ts";
+import { NO_SCENARIO, finish, noPairs, scenarioPairs, unread } from "./lib/scenario-pairs.ts";
 
 const NAME = "scenario-page-health";
 
@@ -12,8 +12,8 @@ const NAME = "scenario-page-health";
  */
 export function scenarioPageHealth(ctx: CheckContext): CheckResult {
   const start = Date.now();
-  const { pairs, captured } = scenarioPairs(ctx, () => true);
-  if (!captured) return skipped(NAME, start, NO_SCENARIO);
+  const { pairs, captured, requested } = scenarioPairs(ctx, () => true);
+  if (!captured) return noPairs(NAME, start, requested, NO_SCENARIO);
   const issues: Issue[] = [];
   const unjudged: string[] = [];
   let judged = 0;

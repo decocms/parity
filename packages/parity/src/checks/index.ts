@@ -154,6 +154,8 @@ export interface CheckContext {
    * base check. Undefined when no scenario was requested.
    */
   scenarioPages?: PageCapture[];
+  /** Scenario ids the run asked for (`--scenario`), so a check can tell "not asked" from "asked, nothing captured". */
+  scenarioRequested?: string[];
 }
 
 export type Check = (ctx: CheckContext) => Promise<CheckResult> | CheckResult;
