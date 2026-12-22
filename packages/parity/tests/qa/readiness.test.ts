@@ -11,13 +11,27 @@ const json = (p: string, v: unknown) => {
   mkdirSync(join(p, ".."), { recursive: true });
   writeFileSync(p, JSON.stringify(v));
 };
-const STEP = (flow: string, name: string, status = "ok") => ({ flow, side: "cand", steps: [{ name, status }] });
+const STEP = (flow: string, name: string, status = "ok") => ({
+  flow,
+  side: "cand",
+  steps: [{ name, status }],
+});
 const both = (path: string, prod = "prod.example", cand = "cand.example") =>
   [
     ["prod", prod],
     ["cand", cand],
-  ].map(([side, host]) => ({ flow: "pages", side, viewport: "desktop", pages: [{ url: `https://${host}${path}`, status: 200 }] }));
-const ALL_FLOWS = [STEP("login", "verify-account-area"), STEP("checkout", "select-payment"), STEP("purchase-journey", "add-to-cart"), ...both("/")];
+  ].map(([side, host]) => ({
+    flow: "pages",
+    side,
+    viewport: "desktop",
+    pages: [{ url: `https://${host}${path}`, status: 200 }],
+  }));
+const ALL_FLOWS = [
+  STEP("login", "verify-account-area"),
+  STEP("checkout", "select-payment"),
+  STEP("purchase-journey", "add-to-cart"),
+  ...both("/"),
+];
 const NOW = new Date("2026-12-17T00:00:00Z");
 
 describe("standalone readiness (qa.json)", () => {
@@ -36,7 +50,11 @@ describe("standalone readiness (qa.json)", () => {
       createdAt: "2026-12-01T00:00:00Z",
       ...over,
     });
-  const report = (id: string, over: Record<string, unknown> = {}, out = join(dir, "parity-output")) =>
+  const report = (
+    id: string,
+    over: Record<string, unknown> = {},
+    out = join(dir, "parity-output"),
+  ) =>
     json(join(out, "runs", id, "report.json"), {
       timestamp: id,
       prodUrl: "https://prod.example",
@@ -51,7 +69,15 @@ describe("standalone readiness (qa.json)", () => {
     });
   /** A single-site sweep report, as `parity sweep` writes it: `url`, no prodUrl/candUrl. */
   const sweep = (id: string, over: Record<string, unknown> = {}) =>
-    report(id, { prodUrl: undefined, candUrl: undefined, url: "https://cand.example", mode: "sweep", flows: ["adversarial"], flowCaptures: [], ...over });
+    report(id, {
+      prodUrl: undefined,
+      candUrl: undefined,
+      url: "https://cand.example",
+      mode: "sweep",
+      flows: ["adversarial"],
+      flowCaptures: [],
+      ...over,
+    });
   const read = (o = {}) => readiness(dir, { now: NOW, ...o });
 
   beforeEach(() => {
@@ -75,8 +101,10 @@ describe("standalone readiness (qa.json)", () => {
     expect(get(r, "coverage")).toMatchObject({ status: "pass" });
     expect(get(r, "perf")).toMatchObject({ status: "pass" });
     // never exercised: unknown, not pass
-    for (const id of ["checkout", "purchase-journey", "qa-sweep"]) expect(get(r, id)?.status, id).toBe("unknown");
-    for (const i of r.items) if (i.status !== "pass") expect(i.detail.length, i.id).toBeGreaterThan(10);
+    for (const id of ["checkout", "purchase-journey", "qa-sweep"])
+      expect(get(r, id)?.status, id).toBe("unknown");
+    for (const i of r.items)
+      if (i.status !== "pass") expect(i.detail.length, i.id).toBeGreaterThan(10);
     expect(r.ready).toBe(false);
     expect(readinessExit(r)).toBe(2);
   });
@@ -91,7 +119,13 @@ describe("standalone readiness (qa.json)", () => {
     expect(readinessExit(r)).toBe(0);
     // the five items only an orchestrator can feed are listed, with a reason, and are not items
     const ex = r.excluded ?? [];
-    expect(ex.map((x) => x.id).sort()).toEqual(["components", "drift", "questions", "route-unenforced", "site-index"]);
+    expect(ex.map((x) => x.id).sort()).toEqual([
+      "components",
+      "drift",
+      "questions",
+      "route-unenforced",
+      "site-index",
+    ]);
     for (const x of ex) {
       expect(r.items.map((i) => i.id)).not.toContain(x.id);
       expect(x.reason.length).toBeGreaterThan(10);
@@ -106,9 +140,15 @@ describe("standalone readiness (qa.json)", () => {
         issues: [{ id: "h", severity: "high", summary: "pdp price missing", page: "/" }],
         flowCaptures: [STEP("login", "verify-account-area", "failed"), ...both("/")],
       });
-      sweep("2026-12-10T01:00:00Z", { issues: [{ id: "m", severity: "medium", summary: "broken filter" }] });
+      sweep("2026-12-10T01:00:00Z", {
+        issues: [{ id: "m", severity: "medium", summary: "broken filter" }],
+      });
       // another store, later, all green: must not be read
-      const other = { prodUrl: "https://other.example", candUrl: "https://other-cand.example", flowCaptures: [...ALL_FLOWS, ...both("/", "other.example", "other-cand.example")] };
+      const other = {
+        prodUrl: "https://other.example",
+        candUrl: "https://other-cand.example",
+        flowCaptures: [...ALL_FLOWS, ...both("/", "other.example", "other-cand.example")],
+      };
       report("2026-12-11T00:00:00Z", other);
       sweep("2026-12-11T01:00:00Z", { url: "https://other-cand.example" });
       const r = read();
@@ -121,30 +161,43 @@ describe("standalone readiness (qa.json)", () => {
 
     it("a run against this prod but another candidate is not this QA's when qa.json names the candidate", () => {
       qa();
-      report("2026-12-10T00:00:00Z", { candUrl: "http://localhost:3000", flowCaptures: [...ALL_FLOWS, ...both("/", "prod.example", "localhost:3000")] });
+      report("2026-12-10T00:00:00Z", {
+        candUrl: "http://localhost:3000",
+        flowCaptures: [...ALL_FLOWS, ...both("/", "prod.example", "localhost:3000")],
+      });
       const r = read();
-      for (const id of ["score", "cards", "login", "checkout", "perf"]) expect(get(r, id)?.status, id).toBe("unknown");
+      for (const id of ["score", "cards", "login", "checkout", "perf"])
+        expect(get(r, id)?.status, id).toBe("unknown");
       expect(get(r, "cards")?.detail).toContain("1 run(s) de outros sites ignorado(s)");
       expect(get(r, "coverage")?.status).toBe("fail"); // nothing of this site compared
     });
 
     it("FALSE PASS guard: the same hostname on another port is another site (localhost:4000 is not localhost:5000)", () => {
       qa({ prodUrl: "http://localhost:3000", candUrl: "http://localhost:4000" });
-      const local = { prodUrl: "http://localhost:3000", candUrl: "http://localhost:5000", flowCaptures: [...ALL_FLOWS, ...both("/", "localhost:3000", "localhost:5000")] };
+      const local = {
+        prodUrl: "http://localhost:3000",
+        candUrl: "http://localhost:5000",
+        flowCaptures: [...ALL_FLOWS, ...both("/", "localhost:3000", "localhost:5000")],
+      };
       report("2026-12-10T00:00:00Z", local);
       sweep("2026-12-11T00:00:00Z", { url: "http://localhost:5000" });
       let r = read();
-      for (const id of ["score", "cards", "login", "qa-sweep"]) expect(get(r, id)?.status, id).toBe("unknown");
+      for (const id of ["score", "cards", "login", "qa-sweep"])
+        expect(get(r, id)?.status, id).toBe("unknown");
       // the same runs on the contract's own port are read
       report("2026-12-12T00:00:00Z", { ...local, candUrl: "http://localhost:4000" });
       sweep("2026-12-13T00:00:00Z", { url: "http://localhost:4000" });
       r = read();
-      for (const id of ["score", "cards", "login", "qa-sweep"]) expect(get(r, id)?.status, id).toBe("pass");
+      for (const id of ["score", "cards", "login", "qa-sweep"])
+        expect(get(r, id)?.status, id).toBe("pass");
     });
 
     it("www, case and the default port are not a different site (no false unknown)", () => {
       qa({ prodUrl: "https://WWW.Prod.example:443", candUrl: "http://cand.example:80" });
-      report("2026-12-10T00:00:00Z", { prodUrl: "https://prod.example/", candUrl: "https://www.cand.example" });
+      report("2026-12-10T00:00:00Z", {
+        prodUrl: "https://prod.example/",
+        candUrl: "https://www.cand.example",
+      });
       sweep("2026-12-11T00:00:00Z", { url: "https://Cand.example:443/" });
       const r = read();
       expect(get(r, "score")).toMatchObject({ status: "pass" });
@@ -155,7 +208,10 @@ describe("standalone readiness (qa.json)", () => {
     it("FALSE PASS guard: a stray events.jsonl naming a partial run does not make its score the record", () => {
       qa({ pages: ["/", "/a", "/b"] }); // the contract lists 3 pages; the run visited 1
       report("2026-12-10T00:00:00Z", { partial: true });
-      writeFileSync(join(dir, "events.jsonl"), `${JSON.stringify({ type: "round-summary", runId: "2026-12-10T00:00:00Z", score: 95, ts: "2026-12-10T01:00:00Z" })}\n`);
+      writeFileSync(
+        join(dir, "events.jsonl"),
+        `${JSON.stringify({ type: "round-summary", runId: "2026-12-10T00:00:00Z", score: 95, ts: "2026-12-10T01:00:00Z" })}\n`,
+      );
       const r = read();
       expect(get(r, "score")?.status).toBe("unknown");
       expect(r.ready).toBe(false);
@@ -171,6 +227,28 @@ describe("standalone readiness (qa.json)", () => {
       expect(get(r, "qa-sweep")?.detail).toContain("--cand");
     });
 
+    it("FALSE PASS guard: a prod-against-prod run (A/A) is nobody's QA, with or without candUrl in qa.json", () => {
+      const aa = {
+        candUrl: "https://prod.example",
+        flowCaptures: [...ALL_FLOWS, ...both("/", "prod.example", "prod.example")],
+      };
+      for (const cand of [undefined, "https://cand.example"]) {
+        qa({ candUrl: cand });
+        report("2026-12-10T00:00:00Z", aa);
+        const r = read();
+        for (const id of ["score", "cards", "login", "perf"])
+          expect(get(r, id)?.status, `${id} ${cand}`).toBe("unknown");
+        expect(get(r, "coverage")?.status).toBe("fail");
+        expect(r.ready).toBe(false);
+      }
+    });
+
+    it("a single-site sweep with no pair keeps working next to the A/A guard", () => {
+      qa();
+      sweep("2026-12-11T00:00:00Z");
+      expect(get(read(), "qa-sweep")?.status).toBe("pass");
+    });
+
     it("a sweep of the live site is not a sweep of the candidate", () => {
       qa();
       report("2026-12-10T00:00:00Z", { flowCaptures: ALL_FLOWS });
@@ -182,7 +260,11 @@ describe("standalone readiness (qa.json)", () => {
       qa();
       report("2026-12-10T00:00:00Z", {}, join(dir, "parity-output"));
       // the parity-output next to .parity has a NEWER run, of another store
-      report("2026-12-12T00:00:00Z", { prodUrl: "https://other.example", candUrl: "https://other-cand.example" }, join(tmp.path, "parity-output"));
+      report(
+        "2026-12-12T00:00:00Z",
+        { prodUrl: "https://other.example", candUrl: "https://other-cand.example" },
+        join(tmp.path, "parity-output"),
+      );
       const r = read();
       expect(r.standalone?.output).toBe(".parity/parity-output");
       expect(r.standalone?.alsoFound).toBeUndefined();
@@ -202,30 +284,47 @@ describe("standalone readiness (qa.json)", () => {
     expect(r.standalone?.alsoFound).toBe("parity-output");
     expect(get(r, "score")).toMatchObject({ status: "fail" });
     // an explicit --output wins
-    expect(read({ output: join(tmp.path, "parity-output") }).standalone?.output).toBe("parity-output");
+    expect(read({ output: join(tmp.path, "parity-output") }).standalone?.output).toBe(
+      "parity-output",
+    );
   });
 
   describe("store versus content", () => {
     it("FALSE POSITIVE guard: a detected 'content' suggestion excludes nothing", () => {
       // A headless store whose home showed no commerce signal: qa init records a suggestion, and the
       // store items must stay, or the store would be `ready` on score and sweep alone.
-      qa({ site: undefined, siteSuggestion: { kind: "content", evidence: "detected from prod.example: no commerce signal on the home page" } });
+      qa({
+        site: undefined,
+        siteSuggestion: {
+          kind: "content",
+          evidence: "detected from prod.example: no commerce signal on the home page",
+        },
+      });
       report("2026-12-10T00:00:00Z");
       sweep("2026-12-11T00:00:00Z");
       const r = read();
-      for (const id of ["login", "checkout", "purchase-journey"]) expect(r.items.map((i) => i.id), id).toContain(id);
+      for (const id of ["login", "checkout", "purchase-journey"])
+        expect(
+          r.items.map((i) => i.id),
+          id,
+        ).toContain(id);
       expect(r.excluded?.map((x) => x.id)).not.toContain("checkout");
       expect(r.standalone?.site).toBeUndefined();
       expect(r.ready).toBe(false); // checkout and the journey never ran
     });
 
     it("the owner's --site content drops the store-only items, with the evidence as the reason", () => {
-      qa({ profile: "io-to-faststore", site: { kind: "content", evidence: "stated by the owner (--site)" } });
+      qa({
+        profile: "io-to-faststore",
+        site: { kind: "content", evidence: "stated by the owner (--site)" },
+      });
       report("2026-12-10T00:00:00Z");
       const r = read();
       for (const id of ["login", "checkout", "purchase-journey"]) {
         expect(get(r, id), id).toBeUndefined();
-        expect(r.excluded?.find((x) => x.id === id)?.reason).toBe("site de conteúdo: stated by the owner (--site)");
+        expect(r.excluded?.find((x) => x.id === id)?.reason).toBe(
+          "site de conteúdo: stated by the owner (--site)",
+        );
       }
       expect(get(r, "coverage")?.status).toBe("pass");
     });
@@ -242,7 +341,13 @@ describe("standalone readiness (qa.json)", () => {
     sweep("2026-12-12T00:00:00Z", { issues: undefined });
     expect(get(read(), "qa-sweep")?.status).toBe("unknown");
     // a sweep with a live finding fails; an inconclusive or accepted one does not count
-    sweep("2026-12-13T00:00:00Z", { issues: [{ id: "a", severity: "high", summary: "broken search" }, { id: "b", severity: "high", summary: "maybe", inconclusive: true }, { id: "c", severity: "high", summary: "ok", accepted: { note: "n" } }] });
+    sweep("2026-12-13T00:00:00Z", {
+      issues: [
+        { id: "a", severity: "high", summary: "broken search" },
+        { id: "b", severity: "high", summary: "maybe", inconclusive: true },
+        { id: "c", severity: "high", summary: "ok", accepted: { note: "n" } },
+      ],
+    });
     expect(get(read(), "qa-sweep")).toMatchObject({ status: "fail" });
     expect(get(read(), "qa-sweep")?.detail).toContain("1 achado(s)");
     // questions: no profile reads it; it is excluded for all of them, never an item
@@ -250,26 +355,41 @@ describe("standalone readiness (qa.json)", () => {
     for (const p of PROFILES) {
       qa({ profile: p.id, ...(p.needsProd ? {} : { prodUrl: undefined }) });
       const r = read();
-      expect(r.items.map((i) => i.id), p.id).not.toContain("questions");
-      expect(r.excluded?.map((x) => x.id), p.id).toContain("questions");
+      expect(
+        r.items.map((i) => i.id),
+        p.id,
+      ).not.toContain("questions");
+      expect(
+        r.excluded?.map((x) => x.id),
+        p.id,
+      ).toContain("questions");
     }
   });
 
   describe("cards", () => {
     it("reads the newest run's own findings and treats an unjudged run as unknown", () => {
       qa({ pages: ["/", "/p/x"] });
-      report("2026-12-10T00:00:00Z", { issues: [{ id: "h", severity: "high", summary: "pdp price missing", page: "/p/x" }], flowCaptures: [...both("/"), ...both("/p/x")] });
+      report("2026-12-10T00:00:00Z", {
+        issues: [{ id: "h", severity: "high", summary: "pdp price missing", page: "/p/x" }],
+        flowCaptures: [...both("/"), ...both("/p/x")],
+      });
       expect(get(read(), "cards")).toMatchObject({ status: "fail" });
       expect(get(read(), "cards")?.detail).toContain("pdp price missing");
       // scoped to a milestone's pages, a finding elsewhere does not count
       expect(get(read({ pages: ["/"] }), "cards")?.status).toBe("pass");
-      report("2026-12-11T00:00:00Z", { verdict: undefined, flowCaptures: [...both("/"), ...both("/p/x")] });
+      report("2026-12-11T00:00:00Z", {
+        verdict: undefined,
+        flowCaptures: [...both("/"), ...both("/p/x")],
+      });
       expect(get(read(), "cards")?.status).toBe("unknown");
     });
 
     it("FALSE POSITIVE guard: a clean newer run of other pages is not the reading of these", () => {
       qa({ pages: ["/", "/p/x"] });
-      report("2026-12-10T00:00:00Z", { issues: [{ id: "h", severity: "high", summary: "pdp price missing", page: "/p/x" }], flowCaptures: [...both("/"), ...both("/p/x")] });
+      report("2026-12-10T00:00:00Z", {
+        issues: [{ id: "h", severity: "high", summary: "pdp price missing", page: "/p/x" }],
+        flowCaptures: [...both("/"), ...both("/p/x")],
+      });
       // later spot check of the home only: clean, but it never looked at /p/x
       report("2026-12-11T00:00:00Z", { flowCaptures: both("/") });
       expect(get(read(), "cards")).toMatchObject({ status: "fail" });
@@ -294,8 +414,19 @@ describe("standalone readiness (qa.json)", () => {
   });
 
   it("new-site has no score: the item is excluded, not unknown and not pass", () => {
-    qa({ profile: "new-site", prodUrl: undefined, candUrl: "https://new.example", pages: undefined });
-    report("2026-12-10T00:00:00Z", { prodUrl: undefined, candUrl: undefined, url: "https://new.example", mode: "e2e", flowCaptures: [STEP("login", "verify-account-area")] });
+    qa({
+      profile: "new-site",
+      prodUrl: undefined,
+      candUrl: "https://new.example",
+      pages: undefined,
+    });
+    report("2026-12-10T00:00:00Z", {
+      prodUrl: undefined,
+      candUrl: undefined,
+      url: "https://new.example",
+      mode: "e2e",
+      flowCaptures: [STEP("login", "verify-account-area")],
+    });
     const r = read();
     expect(get(r, "score")).toBeUndefined();
     expect(r.excluded?.map((x) => x.id)).toEqual(expect.arrayContaining(["score", "coverage"]));
@@ -303,12 +434,57 @@ describe("standalone readiness (qa.json)", () => {
     expect(get(r, "perf")?.detail).toContain("critério absoluto");
   });
 
+  it("new-site with no pages in qa.json: a run of any page is not a verdict (cards unknown, never ready)", () => {
+    qa({
+      profile: "new-site",
+      prodUrl: undefined,
+      candUrl: "https://new.example",
+      pages: undefined,
+    });
+    const e2e = {
+      prodUrl: undefined,
+      candUrl: undefined,
+      url: "https://new.example",
+      mode: "e2e",
+      flowCaptures: ALL_FLOWS.slice(0, 3),
+    };
+    report("2026-12-10T00:00:00Z", {
+      ...e2e,
+      pages: [{ url: "https://new.example/obscure", status: 200 }],
+    });
+    sweep("2026-12-11T00:00:00Z", { url: "https://new.example" });
+    const r = read();
+    expect(get(r, "cards")).toMatchObject({ status: "unknown" });
+    expect(get(r, "cards")?.detail).toContain("não lista páginas");
+    expect(r.ready).toBe(false);
+  });
+
   it("new-site cards read a single-site run's crawled pages as the pages it visited", () => {
-    qa({ profile: "new-site", prodUrl: undefined, candUrl: "https://new.example", pages: ["/", "/sobre"] });
-    const e2e = { prodUrl: undefined, candUrl: undefined, url: "https://new.example", mode: "e2e", flowCaptures: [] };
-    report("2026-12-10T00:00:00Z", { ...e2e, pages: [{ url: "https://new.example/", status: 200 }] });
+    qa({
+      profile: "new-site",
+      prodUrl: undefined,
+      candUrl: "https://new.example",
+      pages: ["/", "/sobre"],
+    });
+    const e2e = {
+      prodUrl: undefined,
+      candUrl: undefined,
+      url: "https://new.example",
+      mode: "e2e",
+      flowCaptures: [],
+    };
+    report("2026-12-10T00:00:00Z", {
+      ...e2e,
+      pages: [{ url: "https://new.example/", status: 200 }],
+    });
     expect(get(read(), "cards")?.status).toBe("unknown"); // /sobre never visited
-    report("2026-12-11T00:00:00Z", { ...e2e, pages: [{ url: "https://new.example/", status: 200 }, { url: "https://new.example/sobre/", status: 200 }] });
+    report("2026-12-11T00:00:00Z", {
+      ...e2e,
+      pages: [
+        { url: "https://new.example/", status: 200 },
+        { url: "https://new.example/sobre/", status: 200 },
+      ],
+    });
     expect(get(read(), "cards")?.status).toBe("pass");
   });
 
@@ -322,7 +498,16 @@ describe("standalone readiness (qa.json)", () => {
       expect(get(r, "checkout")?.detail).toContain("parity qa attest checkout");
       expect(r.ready).toBe(false);
       expect(readinessExit(r)).toBe(2);
-      qa({ profile: "platform-change", attestations: { checkout: { by: "qa owner", at: "2026-12-12T10:00:00Z", note: "order placed with Pix on cand.example" } } });
+      qa({
+        profile: "platform-change",
+        attestations: {
+          checkout: {
+            by: "qa owner",
+            at: "2026-12-12T10:00:00Z",
+            note: "order placed with Pix on cand.example",
+          },
+        },
+      });
       r = read();
       expect(get(r, "checkout")).toMatchObject({ status: "pass", evidence: ".parity/qa.json" });
       expect(get(r, "checkout")?.detail).toContain("qa owner");
@@ -332,7 +517,9 @@ describe("standalone readiness (qa.json)", () => {
 
     it("an attestation for an item a run judges makes qa.json invalid, not a pass", () => {
       qa({ attestations: { login: { by: "x", at: "2026-12-12T10:00:00Z", note: "looked fine" } } });
-      report("2026-12-10T00:00:00Z", { flowCaptures: [STEP("login", "verify-account-area", "failed"), ...both("/")] });
+      report("2026-12-10T00:00:00Z", {
+        flowCaptures: [STEP("login", "verify-account-area", "failed"), ...both("/")],
+      });
       const r = read();
       expect(r.items.map((i) => i.id)).toEqual(["qa.json"]);
       expect(r.items[0]?.detail).toContain("attestations.login");
@@ -354,7 +541,10 @@ describe("standalone readiness (qa.json)", () => {
       expect(get(read(), "score")?.detail).toContain("--target");
       qa();
       // a diagnostic run against some other store, newer: not the score of this site
-      report("2026-12-11T00:00:00Z", { prodUrl: "https://other.example", verdict: { status: "fail", score: 12 } });
+      report("2026-12-11T00:00:00Z", {
+        prodUrl: "https://other.example",
+        verdict: { status: "fail", score: 12 },
+      });
       expect(get(read(), "score")?.detail).toContain("95 de meta 90");
       // below target fails with the number
       report("2026-12-12T00:00:00Z", { verdict: { status: "warn", score: 70 } });
@@ -363,13 +553,23 @@ describe("standalone readiness (qa.json)", () => {
 
     it("a run that did not compare every listed page is not the score of record", () => {
       qa({ pages: ["/", "/a", "/b"] });
-      report("2026-12-10T00:00:00Z", { pagePairs: [{ requested: { prod: "/" } }, { requested: { prod: "/x" } }, { requested: { prod: "/y" } }], flowCaptures: [] });
+      report("2026-12-10T00:00:00Z", {
+        pagePairs: [
+          { requested: { prod: "/" } },
+          { requested: { prod: "/x" } },
+          { requested: { prod: "/y" } },
+        ],
+        flowCaptures: [],
+      });
       expect(get(read(), "score")?.status).toBe("unknown"); // three pages, but not these three
     });
 
     it("a hand-edited duplicate page (/a and /a/) does not keep the score unknown forever", () => {
       qa({ pages: ["/", "/a", "/a/"] });
-      report("2026-12-10T00:00:00Z", { pagePairs: [{ requested: { prod: "/" } }, { requested: { prod: "/a" } }], flowCaptures: [...both("/"), ...both("/a")] });
+      report("2026-12-10T00:00:00Z", {
+        pagePairs: [{ requested: { prod: "/" } }, { requested: { prod: "/a" } }],
+        flowCaptures: [...both("/"), ...both("/a")],
+      });
       const r = read();
       expect(get(r, "score")).toMatchObject({ status: "pass" });
       expect(get(r, "coverage")).toMatchObject({ status: "pass" });
@@ -387,31 +587,98 @@ describe("standalone readiness (qa.json)", () => {
   describe("an invalid qa.json is reported, never skipped", () => {
     const cases: Array<[string, unknown]> = [
       ["not JSON", "{ nope"],
-      ["unknown profile", { version: 1, profile: "bogus", prodUrl: "https://prod.example", createdAt: "2026-12-01T00:00:00Z" }],
-      ["intake-style kind next to the profile", { version: 1, profile: "fresh-to-tanstack", kind: "new-site", prodUrl: "https://prod.example", createdAt: "2026-12-01T00:00:00Z" }],
-      ["a prod profile with no prod", { version: 1, profile: "fresh-to-tanstack", createdAt: "2026-12-01T00:00:00Z" }],
-      ["new-site with a prod", { version: 1, profile: "new-site", prodUrl: "https://prod.example", candUrl: "https://new.example", createdAt: "2026-12-01T00:00:00Z" }],
-      ["cand the same site as prod", { version: 1, profile: "fresh-to-tanstack", prodUrl: "https://prod.example", candUrl: "https://prod.example/other", createdAt: "2026-12-01T00:00:00Z" }],
-      ["cand the same site as prod, spelled with www, case and a default port", { version: 1, profile: "fresh-to-tanstack", prodUrl: "https://prod.example", candUrl: "https://WWW.Prod.example:443/", createdAt: "2026-12-01T00:00:00Z" }],
-      ["a target out of range", { version: 1, profile: "fresh-to-tanstack", prodUrl: "https://prod.example", target: 140, createdAt: "2026-12-01T00:00:00Z" }],
+      [
+        "unknown profile",
+        {
+          version: 1,
+          profile: "bogus",
+          prodUrl: "https://prod.example",
+          createdAt: "2026-12-01T00:00:00Z",
+        },
+      ],
+      [
+        "intake-style kind next to the profile",
+        {
+          version: 1,
+          profile: "fresh-to-tanstack",
+          kind: "new-site",
+          prodUrl: "https://prod.example",
+          createdAt: "2026-12-01T00:00:00Z",
+        },
+      ],
+      [
+        "a prod profile with no prod",
+        { version: 1, profile: "fresh-to-tanstack", createdAt: "2026-12-01T00:00:00Z" },
+      ],
+      [
+        "new-site with a prod",
+        {
+          version: 1,
+          profile: "new-site",
+          prodUrl: "https://prod.example",
+          candUrl: "https://new.example",
+          createdAt: "2026-12-01T00:00:00Z",
+        },
+      ],
+      [
+        "cand the same site as prod",
+        {
+          version: 1,
+          profile: "fresh-to-tanstack",
+          prodUrl: "https://prod.example",
+          candUrl: "https://prod.example/other",
+          createdAt: "2026-12-01T00:00:00Z",
+        },
+      ],
+      [
+        "cand the same site as prod, spelled with www, case and a default port",
+        {
+          version: 1,
+          profile: "fresh-to-tanstack",
+          prodUrl: "https://prod.example",
+          candUrl: "https://WWW.Prod.example:443/",
+          createdAt: "2026-12-01T00:00:00Z",
+        },
+      ],
+      [
+        "a target out of range",
+        {
+          version: 1,
+          profile: "fresh-to-tanstack",
+          prodUrl: "https://prod.example",
+          target: 140,
+          createdAt: "2026-12-01T00:00:00Z",
+        },
+      ],
     ];
-    it.each(cases)("%s: one unknown item naming the error, exit 2, not the migration reader", (_name, body) => {
-      if (typeof body === "string") writeFileSync(join(dir, "qa.json"), body);
-      else json(join(dir, "qa.json"), body);
-      report("2026-12-10T00:00:00Z", { flowCaptures: ALL_FLOWS });
-      const r = read();
-      expect(r.items).toHaveLength(1);
-      expect(r.items[0]).toMatchObject({ id: "qa.json", status: "unknown", evidence: ".parity/qa.json" });
-      expect(r.items[0]?.detail).toContain("qa.json inválido");
-      expect(r.standalone?.error).toBeDefined();
-      expect(r.ready).toBe(false);
-      expect(readinessExit(r)).toBe(2);
-    });
+    it.each(cases)(
+      "%s: one unknown item naming the error, exit 2, not the migration reader",
+      (_name, body) => {
+        if (typeof body === "string") writeFileSync(join(dir, "qa.json"), body);
+        else json(join(dir, "qa.json"), body);
+        report("2026-12-10T00:00:00Z", { flowCaptures: ALL_FLOWS });
+        const r = read();
+        expect(r.items).toHaveLength(1);
+        expect(r.items[0]).toMatchObject({
+          id: "qa.json",
+          status: "unknown",
+          evidence: ".parity/qa.json",
+        });
+        expect(r.items[0]?.detail).toContain("qa.json inválido");
+        expect(r.standalone?.error).toBeDefined();
+        expect(r.ready).toBe(false);
+        expect(readinessExit(r)).toBe(2);
+      },
+    );
     it("covers the cases listed (a floor)", () => expect(cases.length).toBe(8));
   });
 
   it("an intake.json is never a QA contract: without qa.json, the migration reader runs as before", () => {
-    json(join(dir, "intake.json"), { kind: "framework", site: { prodUrl: "https://prod.example" }, qa: { profile: "fresh-to-tanstack" } });
+    json(join(dir, "intake.json"), {
+      kind: "framework",
+      site: { prodUrl: "https://prod.example" },
+      qa: { profile: "fresh-to-tanstack" },
+    });
     const r = read();
     expect(r.standalone).toBeUndefined();
     expect(r.excluded).toBeUndefined();
@@ -425,8 +692,18 @@ describe("standalone readiness (qa.json)", () => {
     expect(standaloneGate([])).toBe(false);
     expect(standaloneGate([{ id: "score", status: "pass" }])).toBe(false); // no flow judged
     expect(standaloneGate([{ id: "coverage", status: "pass" }])).toBe(false); // no result judged
-    expect(standaloneGate([{ id: "score", status: "pass" }, { id: "coverage", status: "pass" }])).toBe(true);
-    expect(standaloneGate([{ id: "score", status: "pass" }, { id: "coverage", status: "unknown" }])).toBe(false);
+    expect(
+      standaloneGate([
+        { id: "score", status: "pass" },
+        { id: "coverage", status: "pass" },
+      ]),
+    ).toBe(true);
+    expect(
+      standaloneGate([
+        { id: "score", status: "pass" },
+        { id: "coverage", status: "unknown" },
+      ]),
+    ).toBe(false);
   });
 
   it("every profile decides every item: each id is either read or excluded, none vanishes", () => {
@@ -450,7 +727,12 @@ describe("standalone readiness (qa.json)", () => {
 
   it("milestones resolve against qa.json's pages when there is no plan", () => {
     qa({ pages: ["/", "/cart"] });
-    json(join(dir, "intake.json"), { site: { prodUrl: "https://prod.example" }, scope: { milestones: [{ id: "m1", name: "cart", pages: ["/cart", "checkout"], flows: ["login"] }] } });
+    json(join(dir, "intake.json"), {
+      site: { prodUrl: "https://prod.example" },
+      scope: {
+        milestones: [{ id: "m1", name: "cart", pages: ["/cart", "checkout"], flows: ["login"] }],
+      },
+    });
     const m = loadMilestones(dir).milestones[0];
     expect(m?.resolved).toEqual(["/cart"]);
     expect(m?.missing).toEqual(["checkout"]); // a kind needs a plan: reported, not dropped

@@ -2,7 +2,14 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseQaContract } from "../../src/qa/contract.ts";
-import { type QaInitOptions, parseTarget, qaAttestCommand, qaInitCommand, qaProfilesCommand, qaShowCommand } from "../../src/qa/init.ts";
+import {
+  type QaInitOptions,
+  parseTarget,
+  qaAttestCommand,
+  qaInitCommand,
+  qaProfilesCommand,
+  qaShowCommand,
+} from "../../src/qa/init.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 describe("parity qa init", () => {
@@ -13,8 +20,18 @@ describe("parity qa init", () => {
     throw new Error("the page must not be read");
   };
   const init = (o: Partial<QaInitOptions> = {}) =>
-    qaInitCommand({ dir, url: "https://prod.example", kind: "fresh-to-tanstack", site: "commerce", now: NOW, json: true, ask: async () => null, ...o });
-  const written = () => parseQaContract(JSON.parse(readFileSync(join(dir, "qa.json"), "utf8"))).contract;
+    qaInitCommand({
+      dir,
+      url: "https://prod.example",
+      kind: "fresh-to-tanstack",
+      site: "commerce",
+      now: NOW,
+      json: true,
+      ask: async () => null,
+      ...o,
+    });
+  const written = () =>
+    parseQaContract(JSON.parse(readFileSync(join(dir, "qa.json"), "utf8"))).contract;
 
   beforeEach(() => {
     tmp = makeTmpDir("qa-init-");
@@ -117,16 +134,40 @@ describe("parity qa init", () => {
   });
 
   it("refuses a --cand that is the same site as --url, however spelled, and writes nothing", async () => {
-    for (const cand of ["https://prod.example", "https://prod.example/shop", "https://WWW.Prod.example", "https://prod.example:443", "http://prod.example:80"]) {
+    for (const cand of [
+      "https://prod.example",
+      "https://prod.example/shop",
+      "https://WWW.Prod.example",
+      "https://prod.example:443",
+      "http://prod.example:80",
+    ]) {
       expect(await init({ cand }), cand).toBe(2);
       expect(existsSync(join(dir, "qa.json")), cand).toBe(false);
     }
-    expect(vi.mocked(console.log).mock.calls.flat().join("\n")).toContain("is the same site as --url");
+    expect(vi.mocked(console.log).mock.calls.flat().join("\n")).toContain(
+      "is the same site as --url",
+    );
+  });
+
+  it("the --pages warning says what really happens per profile (new-site has no coverage item)", async () => {
+    const said = () => vi.mocked(console.log).mock.calls.flat().join("\n");
+    expect(
+      await init({ kind: "new-site", url: undefined, cand: "https://new.example", json: false }),
+    ).toBe(0);
+    expect(said()).toContain("has no coverage item");
+    expect(said()).toContain("cards item stays unknown");
+    expect(said()).not.toContain("coverage item fails");
+    vi.mocked(console.log).mockClear();
+    expect(await init({ force: true, json: false })).toBe(0);
+    expect(said()).toContain("coverage item fails and the cards item stays unknown");
   });
 
   it("a --cand on another port of the same host is another site: accepted", async () => {
     expect(await init({ url: "http://localhost:3000", cand: "http://localhost:4000" })).toBe(0);
-    expect(written()).toMatchObject({ prodUrl: "http://localhost:3000", candUrl: "http://localhost:4000" });
+    expect(written()).toMatchObject({
+      prodUrl: "http://localhost:3000",
+      candUrl: "http://localhost:4000",
+    });
   });
 
   it("a profile that pairs with prod needs --url", async () => {
@@ -143,10 +184,16 @@ describe("parity qa init", () => {
   it("FALSE POSITIVE guard: a detected 'content' home is a suggestion only, never the site kind", async () => {
     // A headless store whose home shows no commerce signal: reading that as content would drop
     // login, checkout and the purchase journey from readiness.
-    const detectSite = vi.fn(async () => ({ kind: "content" as const, evidence: "detected from store.example: no commerce signal on the home page" }));
+    const detectSite = vi.fn(async () => ({
+      kind: "content" as const,
+      evidence: "detected from store.example: no commerce signal on the home page",
+    }));
     expect(await init({ site: undefined, detectSite })).toBe(0);
     expect(written()).not.toHaveProperty("site");
-    expect(written()?.siteSuggestion).toEqual({ kind: "content", evidence: expect.stringContaining("no commerce signal") });
+    expect(written()?.siteSuggestion).toEqual({
+      kind: "content",
+      evidence: expect.stringContaining("no commerce signal"),
+    });
     // the owner's --site is the only way to say content, and it skips the detection
     await init({ site: "content", detectSite: never, force: true });
     expect(written()?.site).toEqual({ kind: "content", evidence: "stated by the owner (--site)" });
@@ -172,10 +219,27 @@ describe("parity qa init", () => {
     it("records a human attestation only for an item the profile marks attest", async () => {
       expect(await init({ kind: "platform-change", cand: "https://cand.example" })).toBe(0);
       // checkout: no run can judge it after a backend swap, so a person may attest it
-      expect(qaAttestCommand({ dir, item: "checkout", by: "qa owner", note: "paid with Pix on cand.example, order created", now: AT, json: true })).toBe(0);
-      expect(written()?.attestations).toEqual({ checkout: { by: "qa owner", note: "paid with Pix on cand.example, order created", at: AT.toISOString() } });
+      expect(
+        qaAttestCommand({
+          dir,
+          item: "checkout",
+          by: "qa owner",
+          note: "paid with Pix on cand.example, order created",
+          now: AT,
+          json: true,
+        }),
+      ).toBe(0);
+      expect(written()?.attestations).toEqual({
+        checkout: {
+          by: "qa owner",
+          note: "paid with Pix on cand.example, order created",
+          at: AT.toISOString(),
+        },
+      });
       // login is read from the runs: an attestation must never stand in for a measurement that exists
-      expect(qaAttestCommand({ dir, item: "login", by: "x", note: "worked for me", json: true })).toBe(2);
+      expect(
+        qaAttestCommand({ dir, item: "login", by: "x", note: "worked for me", json: true }),
+      ).toBe(2);
       expect(written()?.attestations).not.toHaveProperty("login");
     });
 
@@ -201,8 +265,18 @@ describe("parity qa init", () => {
       await init();
       log.mockClear();
       expect(qaShowCommand({ dir, json: true })).toBe(0);
-      expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toMatchObject({ profile: "fresh-to-tanstack" });
-      writeFileSync(join(dir, "qa.json"), JSON.stringify({ version: 1, profile: "fresh-to-tanstack", kind: "new-site", createdAt: NOW.toISOString() }));
+      expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toMatchObject({
+        profile: "fresh-to-tanstack",
+      });
+      writeFileSync(
+        join(dir, "qa.json"),
+        JSON.stringify({
+          version: 1,
+          profile: "fresh-to-tanstack",
+          kind: "new-site",
+          createdAt: NOW.toISOString(),
+        }),
+      );
       log.mockClear();
       expect(qaShowCommand({ dir, json: true })).toBe(2);
       const out = JSON.parse(String(log.mock.calls[0]?.[0]));
@@ -243,24 +317,92 @@ describe("parity qa CLI wiring", () => {
 
   it("qa init passes every flag through, --target as typed, and writes qa.json", async () => {
     const dir = join(tmp.path, ".parity");
-    const code = await cli("qa", "init", "--dir", dir, "--kind", "commerce-backend-swap", "--url", "https://prod.example", "--cand", "https://cand.example", "--site", "commerce", "--pages", "/,/a,/a/", "--target", "85", "--json");
+    const code = await cli(
+      "qa",
+      "init",
+      "--dir",
+      dir,
+      "--kind",
+      "commerce-backend-swap",
+      "--url",
+      "https://prod.example",
+      "--cand",
+      "https://cand.example",
+      "--site",
+      "commerce",
+      "--pages",
+      "/,/a,/a/",
+      "--target",
+      "85",
+      "--json",
+    );
     expect(code).toBe(0);
     const qa = JSON.parse(readFileSync(join(dir, "qa.json"), "utf8"));
-    expect(qa).toMatchObject({ profile: "platform-change", prodUrl: "https://prod.example", candUrl: "https://cand.example", site: { kind: "commerce" }, pages: ["/", "/a"], target: 85 });
+    expect(qa).toMatchObject({
+      profile: "platform-change",
+      prodUrl: "https://prod.example",
+      candUrl: "https://cand.example",
+      site: { kind: "commerce" },
+      pages: ["/", "/a"],
+      target: 85,
+    });
     expect(existsSync(join(dir, "intake.json"))).toBe(false);
   });
 
   it("an empty --target reaches the command as text and is refused", async () => {
     const dir = join(tmp.path, ".parity");
-    expect(await cli("qa", "init", "--dir", dir, "--kind", "fresh-to-tanstack", "--url", "https://prod.example", "--site", "commerce", "--target", "", "--json")).toBe(2);
+    expect(
+      await cli(
+        "qa",
+        "init",
+        "--dir",
+        dir,
+        "--kind",
+        "fresh-to-tanstack",
+        "--url",
+        "https://prod.example",
+        "--site",
+        "commerce",
+        "--target",
+        "",
+        "--json",
+      ),
+    ).toBe(2);
     expect(existsSync(join(dir, "qa.json"))).toBe(false);
   });
 
   it("qa attest and qa show are wired", async () => {
     const dir = join(tmp.path, ".parity");
-    await cli("qa", "init", "--dir", dir, "--kind", "platform-change", "--url", "https://prod.example", "--site", "commerce", "--json");
-    expect(await cli("qa", "attest", "checkout", "--dir", dir, "--by", "qa owner", "--note", "order placed with Pix", "--json")).toBe(0);
+    await cli(
+      "qa",
+      "init",
+      "--dir",
+      dir,
+      "--kind",
+      "platform-change",
+      "--url",
+      "https://prod.example",
+      "--site",
+      "commerce",
+      "--json",
+    );
+    expect(
+      await cli(
+        "qa",
+        "attest",
+        "checkout",
+        "--dir",
+        dir,
+        "--by",
+        "qa owner",
+        "--note",
+        "order placed with Pix",
+        "--json",
+      ),
+    ).toBe(0);
     expect(await cli("qa", "show", "--dir", dir, "--json")).toBe(0);
-    expect(JSON.parse(readFileSync(join(dir, "qa.json"), "utf8")).attestations.checkout.by).toBe("qa owner");
+    expect(JSON.parse(readFileSync(join(dir, "qa.json"), "utf8")).attestations.checkout.by).toBe(
+      "qa owner",
+    );
   });
 });
