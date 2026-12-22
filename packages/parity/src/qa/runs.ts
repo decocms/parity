@@ -26,7 +26,7 @@ const str = (v: unknown): string | undefined => (typeof v === "string" && v ? v 
 /**
  * A paired report (`run`) carries `prodUrl`/`candUrl`; a single-site one (`e2e`, `sweep`) carries
  * `url` and tests it in the candidate slot. A paired run belongs when every host the contract knows
- * matches. A single-site run belongs only when it ran on the contract's candidate: with no candidate
+ * matches, and its two sides are different sites. A single-site run belongs only when it ran on the contract's candidate: with no candidate
  * in `qa.json` there is no telling whether a sweep exercised the candidate or the live site, and a
  * sweep of prod says nothing about the site under QA, so it is not read (the item says why).
  */
@@ -35,6 +35,9 @@ export function belongsTo(site: QaSite): (r: RawRun) => boolean {
     const prod = str(r.prodUrl);
     const cand = str(r.candUrl);
     if (prod || cand) {
+      // A pair of one site against itself (prod x prod) compares nothing and says nothing about a
+      // candidate, whatever qa.json names: it would pass the score with no candidate ever read.
+      if (prod && cand && siteKey(prod) === siteKey(cand)) return false;
       if (!site.prodHost && !site.candHost) return false;
       if (site.prodHost && siteKey(prod) !== site.prodHost) return false;
       if (site.candHost && siteKey(cand) !== site.candHost) return false;
@@ -55,7 +58,8 @@ function runPaths(r: RawRun): Set<string> {
     if (typeof u === "string" && u) out.add(normPath(u));
   };
   for (const p of Array.isArray(r.pagePairs) ? r.pagePairs : []) add(p?.requested?.prod);
-  for (const f of Array.isArray(r.flowCaptures) ? r.flowCaptures : []) for (const pg of Array.isArray(f?.pages) ? f.pages : []) add(pg?.url);
+  for (const f of Array.isArray(r.flowCaptures) ? r.flowCaptures : [])
+    for (const pg of Array.isArray(f?.pages) ? f.pages : []) add(pg?.url);
   for (const pg of Array.isArray(r.pages) ? r.pages : []) add(pg?.url);
   return out;
 }

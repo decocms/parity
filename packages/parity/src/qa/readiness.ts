@@ -69,7 +69,13 @@ const LABELS: Record<ItemId, string> = {
 
 /** Items that decide whether the result is good, and items that show the site was exercised. */
 const RESULT_ITEMS: readonly ItemId[] = ["score", "cards"];
-const FLOW_ITEMS: readonly ItemId[] = ["login", "checkout", "purchase-journey", "coverage", "qa-sweep"];
+const FLOW_ITEMS: readonly ItemId[] = [
+  "login",
+  "checkout",
+  "purchase-journey",
+  "coverage",
+  "qa-sweep",
+];
 
 /** Findings that block: the sweep files from `medium` up by default, and a low one never gates a launch. */
 const BLOCKING = new Set(["medium", "high", "critical"]);
@@ -79,10 +85,13 @@ const HOT = new Set(["high", "critical"]);
 const live = (i: RawRun) => !i.inconclusive && !i.accepted;
 
 /** A run with no verdict (killed mid-write) or an inconclusive one measured too little to say clean. */
-const unjudged = (r: RawRun) => !r.verdict || r.verdict.status === "inconclusive" || !Array.isArray(r.issues);
+const unjudged = (r: RawRun) =>
+  !r.verdict || r.verdict.status === "inconclusive" || !Array.isArray(r.issues);
 
 function withCaveat(item: ReadinessItem, rule: ItemRule): ReadinessItem {
-  return typeof rule === "object" && "on" in rule ? { ...item, detail: `${item.detail} · ${rule.on}` } : item;
+  return typeof rule === "object" && "on" in rule
+    ? { ...item, detail: `${item.detail} · ${rule.on}` }
+    : item;
 }
 
 /**
@@ -90,14 +99,19 @@ function withCaveat(item: ReadinessItem, rule: ItemRule): ReadinessItem {
  * empty or one-sided reading never opens the gate, however green what is left is.
  */
 export function standaloneGate(items: Array<Pick<ReadinessItem, "id" | "status">>): boolean {
-  const has = (ids: readonly ItemId[]) => items.some((i) => (ids as readonly string[]).includes(i.id));
+  const has = (ids: readonly ItemId[]) =>
+    items.some((i) => (ids as readonly string[]).includes(i.id));
   return items.every((i) => i.status === "pass") && has(RESULT_ITEMS) && has(FLOW_ITEMS);
 }
 
 const MAX_RUNS = 20;
 
 /** The newest runs of this QA's site, and how many reports of other sites were passed over. */
-function siteRuns(dir: string, output: string, belongs: (r: RawRun) => boolean): { runs: Runs; others: number } {
+function siteRuns(
+  dir: string,
+  output: string,
+  belongs: (r: RawRun) => boolean,
+): { runs: Runs; others: number } {
   const runs: Runs = [];
   let others = 0;
   for (const { id, reportPath } of discoverRuns(dir, output)) {
@@ -113,10 +127,19 @@ function siteRuns(dir: string, output: string, belongs: (r: RawRun) => boolean):
 }
 
 const siteText = (site: QaSite) =>
-  [site.prodHost ? `prod ${site.prodHost}` : "", site.candHost ? `candidata ${site.candHost}` : "candidata qualquer"].filter(Boolean).join(", ");
+  [
+    site.prodHost ? `prod ${site.prodHost}` : "",
+    site.candHost ? `candidata ${site.candHost}` : "candidata qualquer",
+  ]
+    .filter(Boolean)
+    .join(", ");
 
 /** The reading of a `qa.json` that does not parse: one item, unknown, naming every error. */
-function invalidReading(dir: string, bad: Extract<Standalone, { state: "invalid" }>, opts: ReadinessOptions): Readiness {
+function invalidReading(
+  dir: string,
+  bad: Extract<Standalone, { state: "invalid" }>,
+  opts: ReadinessOptions,
+): Readiness {
   const shown = evidenceShown(dir);
   return {
     ready: false,
@@ -131,11 +154,19 @@ function invalidReading(dir: string, bad: Extract<Standalone, { state: "invalid"
       },
     ],
     excluded: [],
-    standalone: { profile: bad.profile ?? "", output: shown(opts.output ?? join(dir, "parity-output")), error: "qa.json inválido" },
+    standalone: {
+      profile: bad.profile ?? "",
+      output: shown(opts.output ?? join(dir, "parity-output")),
+      error: "qa.json inválido",
+    },
   };
 }
 
-export function standaloneReadiness(dir: string, standalone: Standalone, opts: ReadinessOptions = {}): Readiness {
+export function standaloneReadiness(
+  dir: string,
+  standalone: Standalone,
+  opts: ReadinessOptions = {},
+): Readiness {
   if (standalone.state === "invalid") return invalidReading(dir, standalone, opts);
   return contractReadiness(dir, standalone.ctx, opts);
 }
@@ -168,27 +199,66 @@ function contractReadiness(dir: string, ctx: StandaloneContext, opts: ReadinessO
       case "score": {
         const label = siteWide(LABELS.score);
         if (typeof qa.target !== "number")
-          return { id, label, status: "unknown", detail: "sem meta de score: defina --target no `parity qa init` (nenhum padrão escondido)" };
-        const sor = scoreOfRecord(dir, output, { ignoreDeclared: true, standalone: { belongs, covers: (r) => covers(r, pages), prodHost: site.prodHost } });
+          return {
+            id,
+            label,
+            status: "unknown",
+            detail:
+              "sem meta de score: defina --target no `parity qa init` (nenhum padrão escondido)",
+          };
+        const sor = scoreOfRecord(dir, output, {
+          ignoreDeclared: true,
+          standalone: { belongs, covers: (r) => covers(r, pages), prodHost: site.prodHost },
+        });
         const item = scoreReading(sor, qa.target, label);
         return !sor.measured
-          ? { ...item, detail: `nenhuma medição ainda: nenhum run completo pareado deste site (${siteText(site)})${pages.length ? ` que tenha comparado as ${pages.length} página(s) do qa.json` : ""} em ${output} (rode parity run --output ${output})` }
+          ? {
+              ...item,
+              detail: `nenhuma medição ainda: nenhum run completo pareado deste site (${siteText(site)})${pages.length ? ` que tenha comparado as ${pages.length} página(s) do qa.json` : ""} em ${output} (rode parity run --output ${output})`,
+            }
           : item;
       }
       case "cards": {
         const scope = opts.pages ?? pages;
-        const label = opts.pages ? "Nenhum achado alto/crítico no último run, nas páginas do marco" : LABELS.cards;
+        const label = opts.pages
+          ? "Nenhum achado alto/crítico no último run, nas páginas do marco"
+          : LABELS.cards;
         if (!full.length) return { id, label, status: "unknown", detail: nothing };
+        // With no page to look for, `covers` accepts any run: the last run of ANY page would be the
+        // verdict (new-site has no coverage item to catch it). Say what is missing instead.
+        if (!scope.length)
+          return {
+            id,
+            label,
+            status: "unknown",
+            detail:
+              "o qa.json não lista páginas: um run de qualquer página não basta para este veredito (parity qa init --pages /,/produto)",
+          };
         // The newest run that compared the pages in scope: a clean run of OTHER pages says nothing
         // about these, however recent.
         const last = full.find((x) => covers(x.r, scope));
         if (!last)
-          return { id, label, status: "unknown", detail: `nenhum dos ${full.length} run(s) deste site comparou todas as ${scope.length} página(s) ${opts.pages ? "do marco" : "do qa.json"}: ${scope.slice(0, 5).join(", ")}` };
+          return {
+            id,
+            label,
+            status: "unknown",
+            detail: `nenhum dos ${full.length} run(s) deste site comparou todas as ${scope.length} página(s) ${opts.pages ? "do marco" : "do qa.json"}: ${scope.slice(0, 5).join(", ")}`,
+          };
         if (unjudged(last.r))
-          return { id, label, status: "unknown", detail: `o último run (${last.id}) não mediu o bastante: sem veredito, inconclusivo ou sem lista de achados`, evidence: last.path, link: `run:${last.id}` };
+          return {
+            id,
+            label,
+            status: "unknown",
+            detail: `o último run (${last.id}) não mediu o bastante: sem veredito, inconclusivo ou sem lista de achados`,
+            evidence: last.path,
+            link: `run:${last.id}`,
+          };
         const inScope = new Set(scope.map(normPath));
-        const onPage = (i: RawRun) => !opts.pages || (typeof i.page === "string" && inScope.has(normPath(i.page)));
-        const hot = (last.r.issues as RawRun[]).filter((i) => live(i) && HOT.has(i.severity) && onPage(i));
+        const onPage = (i: RawRun) =>
+          !opts.pages || (typeof i.page === "string" && inScope.has(normPath(i.page)));
+        const hot = (last.r.issues as RawRun[]).filter(
+          (i) => live(i) && HOT.has(i.severity) && onPage(i),
+        );
         const provisional = "leitura provisória: achados do run, não os cards do board";
         return {
           id,
@@ -202,19 +272,49 @@ function contractReadiness(dir: string, ctx: StandaloneContext, opts: ReadinessO
         };
       }
       case "login":
-        return flowReading(full, id, LABELS.login, "login", "verify-account-area", full.length ? "o teste de login nunca rodou (rode parity run com o fluxo login e credenciais)" : nothing);
+        return flowReading(
+          full,
+          id,
+          LABELS.login,
+          "login",
+          "verify-account-area",
+          full.length
+            ? "o teste de login nunca rodou (rode parity run com o fluxo login e credenciais)"
+            : nothing,
+        );
       case "checkout":
-        return flowReading(full, id, LABELS.checkout, "checkout", "select-payment", full.length ? "o teste de checkout nunca rodou (parity sweep, fluxo checkout)" : nothing);
+        return flowReading(
+          full,
+          id,
+          LABELS.checkout,
+          "checkout",
+          "select-payment",
+          full.length ? "o teste de checkout nunca rodou (parity sweep, fluxo checkout)" : nothing,
+        );
       case "purchase-journey":
-        return full.length ? journeyReading(full) : { id, label: LABELS["purchase-journey"], status: "unknown", detail: nothing };
+        return full.length
+          ? journeyReading(full)
+          : { id, label: LABELS["purchase-journey"], status: "unknown", detail: nothing };
       case "coverage": {
-        const plan: CoveragePlan = { url: qa.prodUrl ?? "", pages: pages.map((path) => ({ path, kind: "unknown" })), components: [] };
-        const c = coverageItem(dir, output, null, opts.pages, { plan, keep: (r) => belongs(r as RawRun) });
-        return { ...c, label: opts.pages ? "Páginas do marco comparadas nos dois lados" : LABELS.coverage };
+        const plan: CoveragePlan = {
+          url: qa.prodUrl ?? "",
+          pages: pages.map((path) => ({ path, kind: "unknown" })),
+          components: [],
+        };
+        const c = coverageItem(dir, output, null, opts.pages, {
+          plan,
+          keep: (r) => belongs(r as RawRun),
+        });
+        return {
+          ...c,
+          label: opts.pages ? "Páginas do marco comparadas nos dois lados" : LABELS.coverage,
+        };
       }
       case "qa-sweep": {
         const label = siteWide(LABELS["qa-sweep"]);
-        const sweep = full.find((x) => (x.r.flows ?? []).includes("adversarial") || x.r.mode === "sweep");
+        const sweep = full.find(
+          (x) => (x.r.flows ?? []).includes("adversarial") || x.r.mode === "sweep",
+        );
         if (!sweep)
           return {
             id,
@@ -227,25 +327,43 @@ function contractReadiness(dir: string, ctx: StandaloneContext, opts: ReadinessO
         // The migration reader counts open queue cards, so an empty queue passes. There is no queue
         // here: only the sweep's own findings can say it found nothing, and only if it measured.
         if (unjudged(sweep.r))
-          return { id, label, status: "unknown", detail: `o sweep ${sweep.id} não mediu o bastante: sem veredito, inconclusivo ou sem lista de achados`, evidence: sweep.path, link: `run:${sweep.id}` };
-        const found = (sweep.r.issues as RawRun[]).filter((i) => live(i) && BLOCKING.has(i.severity));
+          return {
+            id,
+            label,
+            status: "unknown",
+            detail: `o sweep ${sweep.id} não mediu o bastante: sem veredito, inconclusivo ou sem lista de achados`,
+            evidence: sweep.path,
+            link: `run:${sweep.id}`,
+          };
+        const found = (sweep.r.issues as RawRun[]).filter(
+          (i) => live(i) && BLOCKING.has(i.severity),
+        );
         return {
           id,
           label,
           status: found.length ? "fail" : "pass",
-          detail: found.length ? `${found.length} achado(s) do sweep ${sweep.id}: ${String(found[0]?.summary).slice(0, 80)}` : `sweep ${sweep.id}, 0 achados medium ou acima (de ${sweep.r.issues.length})`,
+          detail: found.length
+            ? `${found.length} achado(s) do sweep ${sweep.id}: ${String(found[0]?.summary).slice(0, 80)}`
+            : `sweep ${sweep.id}, 0 achados medium ou acima (de ${sweep.r.issues.length})`,
           evidence: sweep.path,
           link: `run:${sweep.id}`,
         };
       }
       case "perf":
-        return full.length ? perfReading(full, [], siteWide(LABELS.perf)) : { id, label: siteWide(LABELS.perf), status: "unknown", detail: nothing };
+        return full.length
+          ? perfReading(full, [], siteWide(LABELS.perf))
+          : { id, label: siteWide(LABELS.perf), status: "unknown", detail: nothing };
       case "components":
         return componentsReading(loadPlan(dir), opts.pages, min);
       case "site-index":
         return siteIndexReading(loadPlan(dir), loadSiteIndex(dir), siteWide(LABELS["site-index"]));
       default:
-        return { id, label: siteWide(LABELS[id]), status: "unknown", detail: "sem leitor standalone para este item" };
+        return {
+          id,
+          label: siteWide(LABELS[id]),
+          status: "unknown",
+          detail: "sem leitor standalone para este item",
+        };
     }
   };
 
@@ -274,8 +392,19 @@ function contractReadiness(dir: string, ctx: StandaloneContext, opts: ReadinessO
       const a = qa.attestations?.[id];
       items.push(
         a
-          ? { id, label: siteWide(LABELS[id]), status: "pass", detail: `atestado por ${a.by} em ${a.at.slice(0, 10)}: ${a.note} (atestado humano, não um run)`, evidence: ctx.path }
-          : { id, label: siteWide(LABELS[id]), status: "unknown", detail: `${rule.attest} (parity qa attest ${id} --by <quem> --note <o que foi verificado>)` },
+          ? {
+              id,
+              label: siteWide(LABELS[id]),
+              status: "pass",
+              detail: `atestado por ${a.by} em ${a.at.slice(0, 10)}: ${a.note} (atestado humano, não um run)`,
+              evidence: ctx.path,
+            }
+          : {
+              id,
+              label: siteWide(LABELS[id]),
+              status: "unknown",
+              detail: `${rule.attest} (parity qa attest ${id} --by <quem> --note <o que foi verificado>)`,
+            },
       );
       continue;
     }

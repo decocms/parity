@@ -4,8 +4,21 @@ import { createInterface } from "node:readline/promises";
 import chalk from "chalk";
 import { type SiteProfile, detectSiteProfile } from "../learned/platform.ts";
 import { classifyLiveStack } from "../migrate/sources/classify.ts";
-import { QA_FILE, type QaContractInput, normalizePages, parseQaContract, readQaContract, siteKey } from "./contract.ts";
-import { PROFILES, QA_PROFILE_IDS, type QaProfile, profilesMarkdown, resolveProfile } from "./profiles.ts";
+import {
+  QA_FILE,
+  type QaContractInput,
+  normalizePages,
+  parseQaContract,
+  readQaContract,
+  siteKey,
+} from "./contract.ts";
+import {
+  PROFILES,
+  QA_PROFILE_IDS,
+  type QaProfile,
+  profilesMarkdown,
+  resolveProfile,
+} from "./profiles.ts";
 
 /**
  * `parity qa init` — write `<dir>/qa.json` for QA of a site that no migration orchestrates.
@@ -67,7 +80,10 @@ async function detectOnPage(url: string): Promise<{ kind: SiteProfile; evidence:
     const kind = detectSiteProfile({ url: res.url, html, headers });
     const stack = classifyLiveStack(html);
     const signals = [...stack.evidence].slice(0, 3).join(", ");
-    return { kind, evidence: `detected from ${new URL(res.url).host}${signals ? `: ${signals}` : ": no commerce signal on the home page"}` };
+    return {
+      kind,
+      evidence: `detected from ${new URL(res.url).host}${signals ? `: ${signals}` : ": no commerce signal on the home page"}`,
+    };
   } catch {
     return null;
   }
@@ -86,31 +102,51 @@ const fail = (msg: string, json?: boolean): number => {
 export function parseTarget(v: string | number | undefined): { target?: number; error?: string } {
   if (v === undefined) return {};
   const t = typeof v === "number" ? v : v.trim() === "" ? Number.NaN : Number(v.trim());
-  if (!Number.isFinite(t) || t < 0 || t > 100) return { error: `--target ${JSON.stringify(v)}: a score from 0 to 100` };
+  if (!Number.isFinite(t) || t < 0 || t > 100)
+    return { error: `--target ${JSON.stringify(v)}: a score from 0 to 100` };
   return { target: t };
 }
 
 export async function qaInitCommand(opts: QaInitOptions): Promise<number> {
   const dir = resolve(opts.dir);
   if (existsSync(join(dir, "migration.json")))
-    return fail(`${dir} holds a migration (migration.json): standalone QA is for a dir with none. Use \`parity readiness\` here as before.`, opts.json);
+    return fail(
+      `${dir} holds a migration (migration.json): standalone QA is for a dir with none. Use \`parity readiness\` here as before.`,
+      opts.json,
+    );
   // Only qa.json is ever written. intake.json (a migration's contract, if one is being prepared
   // here) is never read, written or overwritten, --force or not.
   const file = join(dir, QA_FILE);
   if (existsSync(file) && !opts.force)
-    return fail(`${file} exists: not overwritten (pass --force to replace it; its attestations go with it)`, opts.json);
+    return fail(
+      `${file} exists: not overwritten (pass --force to replace it; its attestations go with it)`,
+      opts.json,
+    );
 
   // The profile: the owner's answer, asked for, never inferred.
   let kind = opts.kind?.trim();
   if (!kind) kind = (await (opts.ask ?? askOnTerminal)(PROFILES)) ?? undefined;
   if (!kind)
-    return fail(`--kind is required: the profile is your answer, parity does not guess it. One of: ${QA_PROFILE_IDS.join(", ")}`, opts.json);
+    return fail(
+      `--kind is required: the profile is your answer, parity does not guess it. One of: ${QA_PROFILE_IDS.join(", ")}`,
+      opts.json,
+    );
   const profile = resolveProfile(kind);
-  if (!profile) return fail(`--kind ${kind}: not a profile. One of: ${QA_PROFILE_IDS.join(", ")}`, opts.json);
+  if (!profile)
+    return fail(`--kind ${kind}: not a profile. One of: ${QA_PROFILE_IDS.join(", ")}`, opts.json);
 
-  if (!profile.needsProd && opts.url) return fail(`${profile.id} has no legacy site to pair with: pass --cand <the site>, not --url`, opts.json);
-  if (profile.needsProd && !opts.url) return fail(`${profile.id} compares against the live site: --url <prod> is required`, opts.json);
-  if (!profile.needsProd && !opts.cand) return fail(`${profile.id}: --cand <the site under test> is required`, opts.json);
+  if (!profile.needsProd && opts.url)
+    return fail(
+      `${profile.id} has no legacy site to pair with: pass --cand <the site>, not --url`,
+      opts.json,
+    );
+  if (profile.needsProd && !opts.url)
+    return fail(
+      `${profile.id} compares against the live site: --url <prod> is required`,
+      opts.json,
+    );
+  if (!profile.needsProd && !opts.cand)
+    return fail(`${profile.id}: --cand <the site under test> is required`, opts.json);
 
   if (opts.url && opts.cand && siteKey(opts.url) === siteKey(opts.cand))
     return fail(
@@ -138,10 +174,17 @@ export async function qaInitCommand(opts: QaInitOptions): Promise<number> {
   // exclude login, checkout and the purchase journey, so the store would pass on score and sweep alone.
   let site: { kind: SiteProfile; evidence: string } | undefined;
   let suggestion: { kind: SiteProfile; evidence: string } | undefined;
-  if (opts.site) site = { kind: opts.site as SiteProfile, evidence: "stated by the owner (--site)" };
+  if (opts.site)
+    site = { kind: opts.site as SiteProfile, evidence: "stated by the owner (--site)" };
   else {
-    suggestion = (await (opts.detectSite ?? detectOnPage)((opts.url ?? opts.cand) as string)) ?? undefined;
-    if (!suggestion && !opts.json) console.error(chalk.yellow("could not read the site to suggest store or content: recording nothing (pass --site to say)"));
+    suggestion =
+      (await (opts.detectSite ?? detectOnPage)((opts.url ?? opts.cand) as string)) ?? undefined;
+    if (!suggestion && !opts.json)
+      console.error(
+        chalk.yellow(
+          "could not read the site to suggest store or content: recording nothing (pass --site to say)",
+        ),
+      );
   }
 
   const draft: QaContractInput = {
@@ -156,27 +199,63 @@ export async function qaInitCommand(opts: QaInitOptions): Promise<number> {
     createdAt: (opts.now ?? new Date()).toISOString(),
   };
   const parsed = parseQaContract(draft);
-  if (!parsed.contract) return fail(`qa.json would be invalid:\n${parsed.errors.join("\n")}`, opts.json);
+  if (!parsed.contract)
+    return fail(`qa.json would be invalid:\n${parsed.errors.join("\n")}`, opts.json);
 
   mkdirSync(dir, { recursive: true });
   writeFileSync(file, `${JSON.stringify(parsed.contract, null, 2)}\n`);
 
   if (opts.json)
-    console.log(JSON.stringify({ ok: true, file, profile: profile.id, site: site?.kind ?? null, siteSuggestion: suggestion?.kind ?? null }));
+    console.log(
+      JSON.stringify({
+        ok: true,
+        file,
+        profile: profile.id,
+        site: site?.kind ?? null,
+        siteSuggestion: suggestion?.kind ?? null,
+      }),
+    );
   else {
-    console.log(chalk.green(`wrote ${file}`) + chalk.dim(`  (${profile.id}${site ? `, ${site.kind} site` : ""})`));
+    console.log(
+      chalk.green(`wrote ${file}`) +
+        chalk.dim(`  (${profile.id}${site ? `, ${site.kind} site` : ""})`),
+    );
     if (suggestion?.kind === "content")
       console.log(
         chalk.yellow(
           `the home page reads as a content site (${suggestion.evidence}): recorded as a suggestion only. Login, checkout and the purchase journey stay in the readiness until you say so with --site content`,
         ),
       );
-    if (typed && pages && typed.length !== pages.length) console.log(chalk.dim(`--pages: ${typed.length - pages.length} duplicate path(s) dropped (/a and /a/ are one page)`));
-    if (t.target === undefined) console.log(chalk.yellow("no --target: the readiness score item stays `unknown` until you set one"));
-    if (!pages?.length) console.log(chalk.yellow("no --pages: the readiness coverage item fails until qa.json lists the pages to compare"));
-    if (!opts.cand) console.log(chalk.yellow("no --cand: runs against any candidate of this prod are read, and a single-site sweep cannot be tied to the candidate"));
+    if (typed && pages && typed.length !== pages.length)
+      console.log(
+        chalk.dim(
+          `--pages: ${typed.length - pages.length} duplicate path(s) dropped (/a and /a/ are one page)`,
+        ),
+      );
+    if (t.target === undefined)
+      console.log(
+        chalk.yellow("no --target: the readiness score item stays `unknown` until you set one"),
+      );
+    if (!pages?.length)
+      console.log(
+        chalk.yellow(
+          profile.readiness.coverage &&
+            typeof profile.readiness.coverage === "object" &&
+            "off" in profile.readiness.coverage
+            ? `no --pages: profile ${profile.id} has no coverage item, so the readiness cards item stays unknown until qa.json lists the pages a run must have visited`
+            : "no --pages: the readiness coverage item fails and the cards item stays unknown until qa.json lists the pages to compare",
+        ),
+      );
+    if (!opts.cand)
+      console.log(
+        chalk.yellow(
+          "no --cand: runs against any candidate of this prod are read, and a single-site sweep cannot be tied to the candidate",
+        ),
+      );
     const out = join(dir, "parity-output");
-    console.log(chalk.dim(`next: run parity with --output ${out}, then \`parity readiness --dir ${dir}\``));
+    console.log(
+      chalk.dim(`next: run parity with --output ${out}, then \`parity readiness --dir ${dir}\``),
+    );
   }
   return 0;
 }
@@ -186,16 +265,33 @@ export async function qaInitCommand(opts: QaInitOptions): Promise<number> {
  * profile (`attest` in `qa/profiles.ts`, e.g. checkout after a commerce backend swap). Refused for
  * an item a run judges: an attestation must never stand in for a measurement that exists.
  */
-export function qaAttestCommand(opts: { dir: string; item: string; by?: string; note?: string; json?: boolean; now?: Date }): number {
+export function qaAttestCommand(opts: {
+  dir: string;
+  item: string;
+  by?: string;
+  note?: string;
+  json?: boolean;
+  now?: Date;
+}): number {
   const dir = resolve(opts.dir);
-  if (existsSync(join(dir, "migration.json"))) return fail(`${dir} holds a migration (migration.json): attestations belong to standalone QA only`, opts.json);
+  if (existsSync(join(dir, "migration.json")))
+    return fail(
+      `${dir} holds a migration (migration.json): attestations belong to standalone QA only`,
+      opts.json,
+    );
   const read = readQaContract(dir);
-  if (read.state === "absent") return fail(`no ${QA_FILE} in ${dir}: run \`parity qa init\` first`, opts.json);
-  if (read.state === "invalid") return fail(`${read.path} is invalid, nothing recorded:\n${read.errors.join("\n")}`, opts.json);
+  if (read.state === "absent")
+    return fail(`no ${QA_FILE} in ${dir}: run \`parity qa init\` first`, opts.json);
+  if (read.state === "invalid")
+    return fail(`${read.path} is invalid, nothing recorded:\n${read.errors.join("\n")}`, opts.json);
   const profile = resolveProfile(read.contract.profile);
   const rule = profile?.readiness[opts.item as keyof NonNullable<typeof profile>["readiness"]];
   if (!profile || !(typeof rule === "object" && "attest" in rule)) {
-    const takes = profile ? Object.entries(profile.readiness).filter(([, r]) => typeof r === "object" && "attest" in r).map(([id]) => id) : [];
+    const takes = profile
+      ? Object.entries(profile.readiness)
+          .filter(([, r]) => typeof r === "object" && "attest" in r)
+          .map(([id]) => id)
+      : [];
     return fail(
       `profile ${read.contract.profile} does not take an attestation for "${opts.item}": ${takes.length ? `only for ${takes.join(", ")}` : "every item it judges is read from the runs"}`,
       opts.json,
@@ -203,13 +299,27 @@ export function qaAttestCommand(opts: { dir: string; item: string; by?: string; 
   }
   const by = opts.by?.trim();
   const note = opts.note?.trim();
-  if (!by || !note) return fail("--by <who checked it> and --note <what was checked, where, with what outcome> are both required", opts.json);
-  const next = { ...read.contract, attestations: { ...(read.contract.attestations ?? {}), [opts.item]: { by, note, at: (opts.now ?? new Date()).toISOString() } } };
+  if (!by || !note)
+    return fail(
+      "--by <who checked it> and --note <what was checked, where, with what outcome> are both required",
+      opts.json,
+    );
+  const next = {
+    ...read.contract,
+    attestations: {
+      ...(read.contract.attestations ?? {}),
+      [opts.item]: { by, note, at: (opts.now ?? new Date()).toISOString() },
+    },
+  };
   const parsed = parseQaContract(next);
-  if (!parsed.contract) return fail(`qa.json would be invalid:\n${parsed.errors.join("\n")}`, opts.json);
+  if (!parsed.contract)
+    return fail(`qa.json would be invalid:\n${parsed.errors.join("\n")}`, opts.json);
   writeFileSync(read.path, `${JSON.stringify(parsed.contract, null, 2)}\n`);
   if (opts.json) console.log(JSON.stringify({ ok: true, file: read.path, item: opts.item }));
-  else console.log(chalk.green(`recorded: ${opts.item} attested by ${by}`) + chalk.dim(` in ${read.path}`));
+  else
+    console.log(
+      chalk.green(`recorded: ${opts.item} attested by ${by}`) + chalk.dim(` in ${read.path}`),
+    );
   return 0;
 }
 
@@ -231,6 +341,10 @@ export function qaShowCommand(opts: { dir: string; json?: boolean }): number {
 export function qaProfilesCommand(opts: { md?: boolean; json?: boolean }): number {
   if (opts.md) process.stdout.write(profilesMarkdown());
   else if (opts.json) console.log(JSON.stringify(PROFILES, null, 2));
-  else for (const p of PROFILES) console.log(`${p.id.padEnd(18)} ${p.intakeKind.padEnd(22)} ${p.needsProd ? "pair with prod" : "single site "}  ${p.title}`);
+  else
+    for (const p of PROFILES)
+      console.log(
+        `${p.id.padEnd(18)} ${p.intakeKind.padEnd(22)} ${p.needsProd ? "pair with prod" : "single site "}  ${p.title}`,
+      );
   return 0;
 }
