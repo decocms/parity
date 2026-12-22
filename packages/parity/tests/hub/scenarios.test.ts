@@ -75,13 +75,13 @@ describe("scenarioMatrix", () => {
     expect(m.pages).toEqual(["/p/x::mobile"]);
     expect(row?.["slow-3g"]?.state).toBe("pass");
     expect(row?.["inapp-facebook"]?.state).toBe("warn");
-    expect(row?.["returning"]?.state).toBe("inconclusive");
-    expect(row?.["returning"]?.reason).toMatch(/stored nothing/);
+    expect(row?.returning?.state).toBe("inconclusive");
+    expect(row?.returning?.reason).toMatch(/stored nothing/);
     expect(row?.["low-power"]?.state).toBe("not-measured");
     expect(row?.["low-power"]?.reason).toMatch(/candidata/);
     expect(row?.["offline-after-load"]?.state).toBe("not-measured");
     expect(row?.["offline-after-load"]?.reason).toMatch(/CDP/);
-    expect(row?.["keyboard"]?.state).toBe("inconclusive");
+    expect(row?.keyboard?.state).toBe("inconclusive");
     // Every cell counted once: the counts are the grid, not a separate tally.
     const total = Object.values(m.counts).reduce((a, b) => a + b, 0);
     expect(total).toBe(m.pages.length * m.scenarios.length);
