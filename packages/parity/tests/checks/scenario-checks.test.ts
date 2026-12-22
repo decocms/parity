@@ -44,6 +44,21 @@ describe("scenarios module", () => {
     }
   });
 
+  it("requested but never captured is a warn naming the scenario, not 'not requested' (seen on oficina.com)", async () => {
+    // returning was asked for; every prod capture timed out, so only cand captures exist.
+    const onlyCand = pair("returning").filter((p) => p.side === "cand");
+    const c = { ...makeContext({ scenarioPages: onlyCand }), scenarioRequested: ["returning", "slow-3g"] };
+    const r = await returningVisit(c);
+    expect(r.status).toBe("warn");
+    expect(r.summary).toMatch(/returning requested, but no prod × cand pair/);
+    // A scenario this check is not about is still a plain skip.
+    const r2 = await inappArrival(c);
+    expect(r2.status).toBe("skipped");
+    // Every capture failed on both sides: page-health names what was asked.
+    const none = { ...makeContext({ scenarioPages: [] }), scenarioRequested: ["slow-3g"] };
+    expect(scenarioPageHealth(none).status).toBe("warn");
+  });
+
   it("keeps scenario captures away from the base checks' pages", () => {
     const c = ctx(pair("slow-3g"));
     expect(c.prodPages).toEqual([]);

@@ -79,6 +79,17 @@ What each scenario does to the browser:
 | `returning` | one visit, the page closed, a second visit in the same context; storage keys read after each |
 | `private` | a clean context: today's default, named |
 
+**`--only scenarios` with a single scenario reads `inconclusive`.** The run verdict needs at least
+3 checks that judged something before it may say `pass` (`MIN_JUDGED`, engine/verdict.ts), and
+one scenario feeds two checks (`scenario-page-health` plus its own). That is the verdict guarding
+against a pass about almost nothing, not a scenario failure: read the scenario checks themselves,
+or run the scenarios beside the default run (no `--only`).
+
+**Requested but not captured is said out loud.** If every capture of a requested scenario fails
+on one side (a prod whose `load` never fires, a timeout), its check is a `warn` naming the scenario
+("requested, but no prod × cand pair was captured"), and `scenarioRun` lists each failed capture
+with its error. It never reads as "not requested".
+
 **Measured limits.** On Chromium 147, network emulation throttles the document and scripts
 (a 200 KB script takes ~4.4 s on `slow-3g`), but images and `fetch()` only got the added latency,
 not the bandwidth cap. The page as a whole still loads slowly (`load` went from 88 ms to 4.8 s in

@@ -14,9 +14,15 @@ export interface ScenarioPair extends PagePair {
 export function scenarioPairs(
   ctx: CheckContext,
   wants: (s: Scenario) => boolean,
-): { pairs: ScenarioPair[]; captured: boolean; orphans: number } {
+): { pairs: ScenarioPair[]; captured: boolean; orphans: number; requested: string[] } {
+  // What the run asked for, of the scenarios this check is about: lets "requested but every capture
+  // failed" say so instead of reading as "not requested".
+  const requested = (ctx.scenarioRequested ?? []).filter((id) => {
+    const s = scenarioById(id);
+    return !!s && wants(s);
+  });
   const pages = ctx.scenarioPages ?? [];
-  if (pages.length === 0) return { pairs: [], captured: false, orphans: 0 };
+  if (pages.length === 0) return { pairs: [], captured: false, orphans: 0, requested };
   const relevant = (p: PageCapture) => {
     const s = p.scenario ? scenarioById(p.scenario) : undefined;
     return !!s && wants(s);
@@ -29,6 +35,7 @@ export function scenarioPairs(
     pairs: pairs.map((pair) => ({ ...pair, scenario: scenarioById(pair.prod.scenario as string) as Scenario })),
     captured: true,
     orphans: orphansProd.length + orphansCand.length,
+    requested,
   };
 }
 
@@ -80,3 +87,21 @@ export function finish(
 }
 
 export const NO_SCENARIO = "nothing compared: the run captured no scenario (pass --scenario, see `parity scenarios`)";
+
+/**
+ * No pair to judge. Requested-but-not-captured (every capture of the scenario failed or never
+ * answered on one side) is a `warn` naming the scenarios, never a quiet skip that reads as "not
+ * asked": on a real store a prod that never fires `load` would otherwise hide the whole scenario.
+ */
+export function noPairs(name: string, start: number, requested: string[], notRequested: string): CheckResult {
+  if (requested.length === 0) return skipped(name, start, notRequested);
+  return {
+    name,
+    status: "warn",
+    severity: "medium",
+    durationMs: Date.now() - start,
+    summary: `nothing compared: ${requested.join(", ")} requested, but no prod × cand pair was captured (failed captures are listed in report.json scenarioRun)`,
+    issues: [],
+    data: { judged: 0, unjudged: requested },
+  };
+}
