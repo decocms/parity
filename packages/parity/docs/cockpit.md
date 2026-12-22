@@ -77,6 +77,7 @@ Mounted only by `parity cockpit` (`src/server/cockpit.ts`, `cockpitWriteRoute`):
 | Route | Does |
 | --- | --- |
 | `POST /api/plan/component` `{name, status, note?, url?, design?}` | set a component's status / decision |
+| `POST /api/qa/manual/record` `{id, status, note?, evidence?: [{name, data}]}` | record a device-checklist verdict (`parity qa manual record`); `fail`/`blocked` need a note; up to 3 files of 20 MB, base64 |
 | `POST /api/plan/component/selector` `{name, selector}` | pin the selector a person pointed at |
 | `POST /api/plan/page` `{path, status}` | set a page's gate status |
 | `POST /api/coverage/waive` `{path, reason}` | waive an uncovered plan page for go-live (owner, `delegated: false`, `by: "cockpit"`); same function as `parity coverage waive` |

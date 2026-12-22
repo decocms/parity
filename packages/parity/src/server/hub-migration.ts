@@ -1,4 +1,5 @@
 import { scenarioMatrix, scenarioShot } from "../hub/scenarios.ts";
+import { manualEvidence, manualView } from "../qa/manual.ts";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -182,6 +183,13 @@ export function localMigration(opts: LocalSource, version: string): Migration {
     if (path === "/api/capacity" && req.method === "GET") return sendJson(res, 200, capacityView(opts.dir));
     if (path === "/api/readiness" && req.method === "GET") return sendJson(res, 200, readiness(opts.dir, { output }));
     if (path === "/api/scenarios" && req.method === "GET") return sendJson(res, 200, scenarioMatrix(opts.dir, output));
+    if (path === "/api/qa/manual" && req.method === "GET") return sendJson(res, 200, manualView(opts.dir, opts.candUrl));
+    if (path === "/api/qa/manual/evidence" && (req.method === "GET" || req.method === "HEAD")) {
+      const e = manualEvidence(opts.dir, url.searchParams.get("file") ?? "");
+      if (!e) return sendJson(res, 404, { error: "no such evidence on any case" });
+      const type: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", heic: "image/heic", mp4: "video/mp4", mov: "video/quicktime" };
+      return void res.writeHead(200, { "content-type": type[e.ext] ?? "application/octet-stream", "cache-control": "private, max-age=300", "x-content-type-options": "nosniff" }).end(e.bytes);
+    }
     if (path === "/api/scenarios/shot" && (req.method === "GET" || req.method === "HEAD")) {
       const buf = scenarioShot(opts.dir, output, url.searchParams.get("run") ?? "", url.searchParams.get("file") ?? "");
       if (!buf) return sendJson(res, 404, { error: "no such scenario screenshot in that run" });
