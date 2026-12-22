@@ -95,6 +95,38 @@ with its error. It never reads as "not requested".
 not the bandwidth cap. The page as a whole still loads slowly (`load` went from 88 ms to 4.8 s in
 the test page), but do not read an image's own timing as a 3G number.
 
+## The device checklist (`parity qa manual`)
+
+VoiceOver, iOS Low Power Mode, a 3G link on a real iPhone, a link tapped inside WhatsApp,
+Instagram or Facebook, Safari private mode: no emulator reproduces them. A person executes them on
+a phone and records the result, with evidence, in `.parity/qa/manual.json`.
+
+```bash
+parity qa manual init --dir .parity --cand https://cand.example.com --prod https://www.example.com \
+  --plp /roupas/camisetas --pdp /camiseta-x/p        # the 8 template cases, all pending
+parity qa manual list --dir .parity                   # status + the link to open on the phone
+parity qa manual record inapp-whatsapp --dir .parity --status fail \
+  --note "iPhone 15, iOS 18.5: abre a home" --evidence IMG_0412.PNG
+```
+
+- **Cases:** `voiceover-pdp`, `voiceover-menu`, `ios-low-power`, `ios-slow-network`,
+  `inapp-whatsapp`, `inapp-instagram`, `inapp-facebook`, `safari-private`. Each has steps, the
+  expected result, and "repeat on prod and compare". In-app cases link with that app's arrival
+  params (`utm_source=whatsapp`…).
+- **`init` never overwrites a verdict.** It adds the template cases the checklist lacks and leaves
+  every existing case (status, note, evidence) as it was. An invalid file is refused, never replaced.
+- **`fail` and `blocked` need a note.** Evidence (png, jpg, webp, heic, mp4, mov; up to 20 MB) is
+  copied to `.parity/qa/evidence/`; only files a case lists are ever served.
+- **Go-live item `manual-scenarios`:**
+  - opt-in: absent until a checklist exists, so a migration that never started one is not blocked;
+  - once started: `unknown` while any case is pending or blocked, `fail` on any failed case, `pass`
+    only when every case passed;
+  - an empty checklist is `unknown`.
+- **Cockpit:** Cenários › **No aparelho**. Each case has a QR code of its link (point the phone's
+  camera), "copy link to send in the app", the same page on prod, and the record form (result,
+  note, photos straight from the camera). Recording is a cockpit write
+  (`POST /api/qa/manual/record`); on the hub the tab is read-only.
+
 ## Status
 
 In place: the scenario list, the scenario fields on captures/steps/flows, the pairing key,
@@ -103,4 +135,4 @@ In place: the scenario list, the scenario fields on captures/steps/flows, the pa
 check yet (their captures are judged only by `scenario-page-health`). Also not yet: `--scenario` on `e2e`
 and `sweep` (single-site), and flows (cart, checkout) under a scenario (the pass captures pages).
 The cockpit's **Cenários** screen shows the matrix (see [hub.md](./hub.md#cenários-vscenarios)).
-Next: the keyboard/accessibility-tree checks and the device checklist.
+The device checklist is `parity qa manual` (above). Next: the keyboard and accessibility-tree checks.

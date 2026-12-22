@@ -18,10 +18,11 @@ import type { UsageSummary } from "../../../parity/src/llm/usage.ts";
 import type { AgentsReport } from "../../../parity/src/timeline/agents.ts";
 import type { Coverage, CoverageRow } from "../../../parity/src/migrate/coverage.ts";
 import type { CellState, ScenarioCell, ScenarioMatrix } from "../../../parity/src/hub/scenarios.ts";
+import type { ManualView } from "../../../parity/src/qa/manual.ts";
 import type { LoopView } from "./loop.ts";
 
 export type { LostCause, Unpublished };
-export type { CellState, ScenarioCell, ScenarioMatrix };
+export type { CellState, ManualView, ScenarioCell, ScenarioMatrix };
 export type { AgentsReport, ChatItem, ComponentMeasure, Coverage, CoverageRow, SessionChat, SessionEntry, SessionsView, UsageSummary };
 
 /** Kept for the screens that build a URL themselves (shots, links): the http scope prefix. */
@@ -262,6 +263,29 @@ export async function setComponentStatus(name: string, status: string, note?: st
 /** `GET /api/coverage`: the ledger with its rows (src/migrate/coverage.ts). */
 export const loadCoverage = () => get<Coverage>("/api/coverage");
 export const loadScenarios = () => get<ScenarioMatrix>("/api/scenarios");
+export const loadManual = () => get<ManualView>("/api/qa/manual");
+export const manualEvidenceUrl = (file: string) => `${base()}/api/qa/manual/evidence?file=${encodeURIComponent(file)}`;
+
+/** A file the person attached, as the record route takes it. */
+export async function fileToEvidence(f: File): Promise<{ name: string; data: string }> {
+  const buf = new Uint8Array(await f.arrayBuffer());
+  let bin = "";
+  for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode(...buf.subarray(i, i + 0x8000));
+  return { name: f.name, data: btoa(bin) };
+}
+
+/** Record a device-checklist verdict (cockpit only: `POST /api/qa/manual/record`). */
+export async function recordManualCase(body: { id: string; status: string; note?: string; evidence?: Array<{ name: string; data: string }> }): Promise<{ ok: true } | { error: string }> {
+  if (source().kind !== "http") return { error: "o roteiro é registrado no cockpit local" };
+  try {
+    const r = await fetch(`${base()}/api/qa/manual/record`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    if (r.ok) return { ok: true };
+    const b = await r.json().catch(() => null);
+    return { error: b?.error ?? `HTTP ${r.status}` };
+  } catch (err) {
+    return { error: (err as Error).message };
+  }
+}
 /** A scenario capture's screenshot, by the run and the file name the matrix gave. */
 export const scenarioShotUrl = (run: string, file: string) =>
   `${base()}/api/scenarios/shot?run=${encodeURIComponent(run)}&file=${encodeURIComponent(file)}`;
