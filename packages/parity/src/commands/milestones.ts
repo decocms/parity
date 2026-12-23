@@ -6,6 +6,9 @@ import { defaultOutput } from "../hub/data.ts";
 import { type Attainment, type Milestone, DEFAULT_MILESTONE, type ResolvedMilestone, attainment, resolveMilestone, validTarget } from "../migrate/milestones.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { pageScoresOfRecord, togetherOfRecord } from "../migrate/page-score.ts";
+import { normPath } from "../migrate/coverage.ts";
+import { readQaContract } from "../qa/contract.ts";
+import { belongsTo, qaSite } from "../qa/runs.ts";
 
 const readJson = (f: string): unknown => {
   try {
@@ -28,7 +31,7 @@ export type MilestoneWithTarget = ResolvedMilestone & {
   targetInvalid?: true;
 };
 
-export function loadMilestones(dir: string, output = defaultOutput(dir)): { source: "state" | "intake" | "default"; milestones: MilestoneWithTarget[]; plan: boolean } {
+export function loadMilestones(dir: string, output = defaultOutput(dir)): { source: "state" | "intake" | "default"; milestones: MilestoneWithTarget[]; plan: boolean; /** Standalone QA: how many qa.json pages stood in for the plan. */ qaPages?: number } {
   const state = readJson(join(dir, "migration.json")) as { milestones?: Milestone[] } | undefined;
   const intakeRaw = readJson(join(dir, "intake.json"));
   const fromIntake = intakeRaw ? parseIntake(intakeRaw).intake?.scope?.milestones : undefined;
@@ -38,19 +41,27 @@ export function loadMilestones(dir: string, output = defaultOutput(dir)): { sour
       ? (["intake", fromIntake] as const)
       : (["default", [DEFAULT_MILESTONE]] as const);
   const plan = loadPlan(dir);
+  // Standalone QA has no plan: qa.json's pages stand in, so a milestone that names paths resolves.
+  // Their kinds are unknown, so a milestone naming a KIND still reports it as `missing`.
+  const qa = !plan && !state ? readQaContract(dir) : null;
+  const standIn = qa?.state === "ok" ? { pages: (qa.contract.pages ?? []).map((path) => ({ path, kind: "unknown" })) } : null;
+  // Standalone QA: page scores read only this QA's runs (no plan names the prod host), and milestone
+  // entries are normalised like qa.json's pages (`/a/` and `/a` are one page).
+  const keep = qa?.state === "ok" ? belongsTo(qaSite(qa.contract)) : undefined;
+  const entry = (m: Milestone): Milestone => (standIn ? { ...m, pages: m.pages.map((p) => (p.startsWith("/") ? normPath(p) : p)) } : m);
   // No plan yet: nothing resolves, and everything is `missing` rather than silently empty.
   const milestones = list.map((m): MilestoneWithTarget => {
-    const r = resolveMilestone(plan ?? { pages: [] }, m);
+    const r = resolveMilestone(plan ?? standIn ?? { pages: [] }, entry(m));
     if (m.target === undefined) return r;
     if (!validTarget(m.target)) return { ...r, targetInvalid: true };
     // Page scores are read from the runs, not stored: a stored one goes stale the moment a run lands.
     return { ...r, attainment: attainment(
         { ...r, target: m.target },
-        pageScoresOfRecord(dir, output, r.resolved),
-        togetherOfRecord(dir, output, r.resolved, m.target),
+        pageScoresOfRecord(dir, output, r.resolved, keep),
+        togetherOfRecord(dir, output, r.resolved, m.target, keep),
       ) };
   });
-  return { source, plan: Boolean(plan), milestones };
+  return { source, plan: Boolean(plan), ...(standIn ? { qaPages: standIn.pages.length } : {}), milestones };
 }
 
 /** `parity milestones` — what ships first, resolved to plan pages, with what could not be found. */
@@ -58,7 +69,7 @@ export function milestonesCommand(opts: { dir: string; json?: boolean }): number
   const r = loadMilestones(resolve(opts.dir));
   if (opts.json) console.log(JSON.stringify(r));
   else {
-    console.log(chalk.dim(`milestones from ${r.source}${r.plan ? "" : " (no plan yet: nothing resolves)"}`));
+    console.log(chalk.dim(`milestones from ${r.source}${r.plan ? "" : r.qaPages ? ` (no plan: resolved against the ${r.qaPages} page(s) of qa.json)` : " (no plan yet: nothing resolves)"}`));
     for (const m of r.milestones) {
       console.log(`${m.id}  ${m.name}: ${m.resolved.join(", ") || "-"}${m.missing.length ? chalk.yellow(`  missing: ${m.missing.join(", ")}`) : ""}  flows: ${m.flows.join(", ") || "-"}`);
       const a = m.attainment;
