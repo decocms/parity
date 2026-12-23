@@ -51,10 +51,22 @@ const SiteAnswer = z.strictObject({
   evidence: z.string().min(1),
 });
 
+/** Clock skew tolerated when refusing an attestation dated in the future. */
+export const ATTEST_SKEW_MS = 5 * 60_000;
+/** `by` and `note` must say something: one character is not an account of what was checked. */
+export const ATTEST_MIN_CHARS = 3;
+
 const Attestation = z.strictObject({
-  by: z.string().trim().min(1).describe("Who checked it by hand."),
-  at: z.iso.datetime({ offset: true }),
-  note: z.string().trim().min(1).describe("What was checked, on which host, with which outcome."),
+  by: z.string().trim().min(ATTEST_MIN_CHARS).describe("Who checked it by hand."),
+  at: z.iso
+    .datetime({ offset: true })
+    .refine((v) => Date.parse(v) <= Date.now() + ATTEST_SKEW_MS, "is in the future: an attestation cannot predate itself"),
+  note: z.string().trim().min(ATTEST_MIN_CHARS).describe("What was checked, on which host, with which outcome."),
+  cand: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("siteKey of the candidate when attested. Absent (or another candidate than candUrl) and readiness does not honour it."),
 });
 
 const QaContractSchema = z

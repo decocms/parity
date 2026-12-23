@@ -70,6 +70,12 @@ export interface ReadinessOptions {
    */
   pages?: string[];
   flows?: string[];
+  /**
+   * Standalone QA only: milestone entries that did not resolve to a qa.json page (a path it does not
+   * list, or a kind that needs a plan). They are reported by `coverage`, never dropped. A migration
+   * ignores this option.
+   */
+  unresolvedPages?: string[];
 }
 
 export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {

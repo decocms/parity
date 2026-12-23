@@ -215,7 +215,7 @@ describe("parity qa init", () => {
   });
 
   describe("attest", () => {
-    const AT = new Date("2026-12-18T12:00:00Z");
+    const AT = new Date(Date.now() - 60_000);
     it("records a human attestation only for an item the profile marks attest", async () => {
       expect(await init({ kind: "platform-change", cand: "https://cand.example" })).toBe(0);
       // checkout: no run can judge it after a backend swap, so a person may attest it
@@ -234,27 +234,75 @@ describe("parity qa init", () => {
           by: "qa owner",
           note: "paid with Pix on cand.example, order created",
           at: AT.toISOString(),
+          cand: "cand.example", // the candidate it vouches for
         },
       });
       // login is read from the runs: an attestation must never stand in for a measurement that exists
       expect(
-        qaAttestCommand({ dir, item: "login", by: "x", note: "worked for me", json: true }),
+        qaAttestCommand({ dir, item: "login", by: "xyz", note: "worked for me", json: true }),
       ).toBe(2);
       expect(written()?.attestations).not.toHaveProperty("login");
     });
 
     it("needs who and what, and a valid qa.json", async () => {
-      expect(qaAttestCommand({ dir, item: "checkout", by: "a", note: "b", json: true })).toBe(2); // no qa.json
-      await init({ kind: "platform-change" });
-      expect(qaAttestCommand({ dir, item: "checkout", by: "", note: "b", json: true })).toBe(2);
-      expect(qaAttestCommand({ dir, item: "checkout", by: "a", json: true })).toBe(2);
+      const ok = { dir, item: "checkout", by: "qa owner", note: "paid with Pix", json: true };
+      expect(qaAttestCommand(ok)).toBe(2); // no qa.json
+      await init({ kind: "platform-change", cand: "https://cand.example" });
+      expect(qaAttestCommand({ ...ok, by: "" })).toBe(2);
+      expect(qaAttestCommand({ ...ok, note: undefined })).toBe(2);
+      // one or two characters is not an account of what was checked
+      expect(qaAttestCommand({ ...ok, by: "a" })).toBe(2);
+      expect(qaAttestCommand({ ...ok, note: "ok" })).toBe(2);
+      expect(qaAttestCommand({ ...ok, by: "  a ", note: "  b  " })).toBe(2);
+      expect(written()?.attestations).toBeUndefined();
       writeFileSync(join(dir, "qa.json"), "{ not json");
-      expect(qaAttestCommand({ dir, item: "checkout", by: "a", note: "b", json: true })).toBe(2);
+      expect(qaAttestCommand(ok)).toBe(2);
+    });
+
+    it("refuses when qa.json names no candidate: there is nothing to tie it to", async () => {
+      await init({ kind: "platform-change" }); // no --cand
+      expect(
+        qaAttestCommand({ dir, item: "checkout", by: "qa owner", note: "paid with Pix", json: true }),
+      ).toBe(2);
+      expect(written()?.attestations).toBeUndefined();
+    });
+
+    it("qa.json refuses an attestation dated in the future, and a trivial by/note", () => {
+      const base = {
+        version: 1,
+        profile: "platform-change",
+        prodUrl: "https://prod.example",
+        candUrl: "https://cand.example",
+        createdAt: "2026-12-01T00:00:00Z",
+      };
+      const att = (over: Record<string, unknown>) =>
+        parseQaContract({
+          ...base,
+          attestations: {
+            checkout: {
+              by: "qa owner",
+              note: "paid with Pix",
+              cand: "cand.example",
+              at: new Date(Date.now() - 1000).toISOString(),
+              ...over,
+            },
+          },
+        });
+      expect(att({}).errors).toBeUndefined();
+      // a few minutes of clock skew is tolerated, a day ahead is not
+      expect(att({ at: new Date(Date.now() + 60_000).toISOString() }).errors).toBeUndefined();
+      expect(att({ at: new Date(Date.now() + 86_400_000).toISOString() }).errors?.join()).toContain(
+        "attestations.checkout.at",
+      );
+      expect(att({ by: "a" }).errors?.join()).toContain("attestations.checkout.by");
+      expect(att({ note: " ok " }).errors?.join()).toContain("attestations.checkout.note");
     });
 
     it("a profile with nothing to attest refuses every item", async () => {
       await init();
-      expect(qaAttestCommand({ dir, item: "checkout", by: "a", note: "b", json: true })).toBe(2);
+      expect(
+        qaAttestCommand({ dir, item: "checkout", by: "qa owner", note: "paid with Pix", json: true }),
+      ).toBe(2);
     });
   });
 
@@ -382,6 +430,8 @@ describe("parity qa CLI wiring", () => {
       "platform-change",
       "--url",
       "https://prod.example",
+      "--cand",
+      "https://cand.example",
       "--site",
       "commerce",
       "--json",

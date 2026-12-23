@@ -275,7 +275,7 @@ export function profilesMarkdown(): string {
     "",
     "## Attestations",
     "",
-    "An item marked \`human attestation\` is one no run can judge for that profile. It stays \`unknown\` (never a pass) until \`parity qa attest <item> --by <who> --note <what was checked>\` records it in \`qa.json\`; readiness then shows it as a pass with who, when and the note. Re-running \`qa init --force\` writes a new contract and drops the attestations: a new candidate needs a new one.",
+    "An item marked \`human attestation\` is one no run can judge for that profile. It stays \`unknown\` (never a pass) until \`parity qa attest <item> --by <who> --note <what was checked>\` records it in \`qa.json\`; readiness then shows it as a pass with who, when and the note. The attestation records the candidate it vouches for (the `candUrl` host and port), so `qa.json` must name one; if `candUrl` later points elsewhere, or the attestation has no candidate recorded, it does not count and the item is `unknown` again (`atestado de outro candidato; refaça qa attest`). `--by` and `--note` need at least 3 characters each, and an `at` in the future is refused. Re-running \`qa init --force\` writes a new contract and drops the attestations: a new candidate needs a new one.",
     "",
   );
   for (const p of PROFILES) {

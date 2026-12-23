@@ -5,6 +5,7 @@ import chalk from "chalk";
 import { type SiteProfile, detectSiteProfile } from "../learned/platform.ts";
 import { classifyLiveStack } from "../migrate/sources/classify.ts";
 import {
+  ATTEST_MIN_CHARS,
   QA_FILE,
   type QaContractInput,
   normalizePages,
@@ -299,16 +300,23 @@ export function qaAttestCommand(opts: {
   }
   const by = opts.by?.trim();
   const note = opts.note?.trim();
-  if (!by || !note)
+  if (!by || !note || by.length < ATTEST_MIN_CHARS || note.length < ATTEST_MIN_CHARS)
     return fail(
-      "--by <who checked it> and --note <what was checked, where, with what outcome> are both required",
+      `--by <who checked it> and --note <what was checked, where, with what outcome> are both required, ${ATTEST_MIN_CHARS} characters or more each`,
+      opts.json,
+    );
+  // The attestation is about THIS candidate: without one in qa.json there is nothing to tie it to.
+  const cand = siteKey(read.contract.candUrl);
+  if (!cand)
+    return fail(
+      "qa.json has no candUrl: an attestation must name the candidate it vouches for (parity qa init --cand <url> --force)",
       opts.json,
     );
   const next = {
     ...read.contract,
     attestations: {
       ...(read.contract.attestations ?? {}),
-      [opts.item]: { by, note, at: (opts.now ?? new Date()).toISOString() },
+      [opts.item]: { by, note, at: (opts.now ?? new Date()).toISOString(), cand },
     },
   };
   const parsed = parseQaContract(next);

@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readinessCommand } from "../../src/commands/readiness.ts";
 import { loadMilestones } from "../../src/commands/milestones.ts";
 import { readiness, readinessExit } from "../../src/hub/readiness.ts";
 import { standaloneGate } from "../../src/qa/readiness.ts";
@@ -384,6 +385,45 @@ describe("standalone readiness (qa.json)", () => {
       expect(get(read(), "cards")?.status).toBe("unknown");
     });
 
+    it("a finding with no page is counted in a milestone, never dropped as off-scope", () => {
+      qa({ pages: ["/", "/p/x"] });
+      report("2026-12-10T00:00:00Z", {
+        issues: [
+          { id: "h", severity: "critical", summary: "checkout blocked, no page" },
+          { id: "l", severity: "high", summary: "pdp price missing", page: "/p/x" },
+        ],
+        flowCaptures: [...both("/"), ...both("/p/x")],
+      });
+      const c = get(read({ pages: ["/"] }), "cards");
+      expect(c?.status).toBe("fail");
+      expect(c?.detail).toContain("1 achado(s)");
+      expect(c?.detail).toContain("sem página");
+      // an unplaced finding is not the milestone's only blocker either way: with none, it passes
+      report("2026-12-11T00:00:00Z", {
+        issues: [{ id: "l", severity: "high", summary: "pdp price missing", page: "/p/x" }],
+        flowCaptures: [...both("/"), ...both("/p/x")],
+      });
+      expect(get(read({ pages: ["/"] }), "cards")?.status).toBe("pass");
+    });
+
+    it("milestone entries that resolve to no qa.json page are never a pass", () => {
+      qa({ pages: ["/"] });
+      report("2026-12-10T00:00:00Z", { flowCaptures: both("/") });
+      expect(get(read({ pages: ["/"] }), "cards")?.status).toBe("pass");
+      expect(get(read({ pages: ["/"] }), "coverage")?.status).toBe("pass");
+      const scoped = read({ pages: ["/"], unresolvedPages: ["/cart", "checkout"] });
+      const cov = get(scoped, "coverage");
+      expect(cov?.status).toBe("fail");
+      expect(cov?.detail).toContain("/cart");
+      expect(cov?.detail).toContain("checkout");
+      expect(get(scoped, "cards")?.status).toBe("unknown");
+      expect(scoped.ready).toBe(false);
+      // a milestone page that qa.json does not list, passed as a page, is named too
+      const cov2 = get(read({ pages: ["/", "/cart"] }), "coverage");
+      expect(cov2?.status).toBe("fail");
+      expect(cov2?.detail).toContain("/cart");
+    });
+
     it("FALSE POSITIVE guard: a clean newer run of other pages is not the reading of these", () => {
       qa({ pages: ["/", "/p/x"] });
       report("2026-12-10T00:00:00Z", {
@@ -505,6 +545,7 @@ describe("standalone readiness (qa.json)", () => {
             by: "qa owner",
             at: "2026-12-12T10:00:00Z",
             note: "order placed with Pix on cand.example",
+            cand: "cand.example",
           },
         },
       });
@@ -515,8 +556,48 @@ describe("standalone readiness (qa.json)", () => {
       expect(r.ready).toBe(true);
     });
 
+    it("an attestation of another candidate, or with none recorded, is unknown, never a pass", () => {
+      const att = (over: Record<string, unknown>) => ({
+        checkout: {
+          by: "qa owner",
+          at: "2026-12-12T10:00:00Z",
+          note: "order placed with Pix on cand.example",
+          ...over,
+        },
+      });
+      report("2026-12-10T00:00:00Z", { flowCaptures: ALL_FLOWS });
+      sweep("2026-12-11T00:00:00Z");
+      // same candidate (www and the default port do not make another host): honoured
+      qa({ profile: "platform-change", attestations: att({ cand: "cand.example" }) });
+      expect(get(read(), "checkout")?.status).toBe("pass");
+      expect(read().ready).toBe(true);
+      // candUrl moved on: the old attestation vouches for a site no longer under test
+      qa({
+        profile: "platform-change",
+        candUrl: "https://other.example",
+        attestations: att({ cand: "cand.example" }),
+      });
+      let r = read();
+      expect(get(r, "checkout")?.status).toBe("unknown");
+      expect(get(r, "checkout")?.detail).toContain("atestado de outro candidato; refaça qa attest");
+      expect(r.ready).toBe(false);
+      // another port is another site
+      qa({
+        profile: "platform-change",
+        candUrl: "http://localhost:4000",
+        attestations: att({ cand: "localhost:3000" }),
+      });
+      expect(get(read(), "checkout")?.status).toBe("unknown");
+      // no candidate recorded (older file): not valid either
+      qa({ profile: "platform-change", attestations: att({}) });
+      r = read();
+      expect(get(r, "checkout")?.status).toBe("unknown");
+      expect(get(r, "checkout")?.detail).toContain("atestado de outro candidato");
+      expect(r.ready).toBe(false);
+    });
+
     it("an attestation for an item a run judges makes qa.json invalid, not a pass", () => {
-      qa({ attestations: { login: { by: "x", at: "2026-12-12T10:00:00Z", note: "looked fine" } } });
+      qa({ attestations: { login: { by: "xyz", at: "2026-12-12T10:00:00Z", note: "looked fine" } } });
       report("2026-12-10T00:00:00Z", {
         flowCaptures: [STEP("login", "verify-account-area", "failed"), ...both("/")],
       });
@@ -723,6 +804,27 @@ describe("standalone readiness (qa.json)", () => {
     const r = read();
     expect(r.standalone).toBeUndefined();
     expect(r.excluded).toBeUndefined();
+  });
+
+  it("`readiness --milestone` carries the milestone entries qa.json cannot resolve into the reading", () => {
+    qa({ pages: ["/"] });
+    report("2026-12-10T00:00:00Z", { flowCaptures: both("/") });
+    json(join(dir, "intake.json"), {
+      site: { prodUrl: "https://prod.example" },
+      scope: { milestones: [{ id: "m1", name: "cart", pages: ["/", "/cart"], flows: ["login"] }] },
+    });
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const code = readinessCommand({ dir, json: true, milestone: "m1" });
+      const r = JSON.parse(String(log.mock.calls[0]?.[0]));
+      const cov = r.items.find((i: { id: string }) => i.id === "coverage");
+      expect(cov.status).toBe("fail");
+      expect(cov.detail).toContain("/cart");
+      expect(r.ready).toBe(false);
+      expect(code).not.toBe(0);
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it("milestones resolve against qa.json's pages when there is no plan", () => {

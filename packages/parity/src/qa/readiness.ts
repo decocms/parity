@@ -19,7 +19,7 @@ import { loadPlan } from "../migrate/plan.ts";
 import { scoreOfRecord } from "../migrate/score.ts";
 import { loadSiteIndex } from "../migrate/site-index.ts";
 import { discoverRuns } from "../storage/fs.ts";
-import { QA_FILE } from "./contract.ts";
+import { QA_FILE, siteKey } from "./contract.ts";
 import type { Standalone, StandaloneContext } from "./mode.ts";
 import { pickOutput } from "./output.ts";
 import { ITEM_IDS, type ItemId, type ItemRule, STORE_ONLY_ITEMS } from "./profiles.ts";
@@ -254,18 +254,32 @@ function contractReadiness(dir: string, ctx: StandaloneContext, opts: ReadinessO
             link: `run:${last.id}`,
           };
         const inScope = new Set(scope.map(normPath));
+        // A finding with no page cannot be placed outside the milestone, so it counts: dropping it
+        // would let a milestone read clean over a finding nobody could attribute.
         const onPage = (i: RawRun) =>
-          !opts.pages || (typeof i.page === "string" && inScope.has(normPath(i.page)));
+          !opts.pages || typeof i.page !== "string" || inScope.has(normPath(i.page));
         const hot = (last.r.issues as RawRun[]).filter(
           (i) => live(i) && HOT.has(i.severity) && onPage(i),
         );
         const provisional = "leitura provisória: achados do run, não os cards do board";
+        const unplaced = opts.pages ? hot.filter((i) => typeof i.page !== "string").length : 0;
+        // Milestone entries that resolved to no qa.json page were never looked at: no pass over them.
+        const lost = opts.unresolvedPages ?? [];
+        if (!hot.length && lost.length)
+          return {
+            id,
+            label,
+            status: "unknown",
+            detail: `${lost.length} item(ns) do marco não resolvem a páginas do qa.json e não foram lidos: ${lost.slice(0, 5).join(", ")} (parity qa init --pages)`,
+            evidence: last.path,
+            link: `run:${last.id}`,
+          };
         return {
           id,
           label,
           status: hot.length ? "fail" : "pass",
           detail: hot.length
-            ? `${hot.length} achado(s) alto/crítico no run ${last.id}: ${String(hot[0]?.summary).slice(0, 90)} (${provisional})`
+            ? `${hot.length} achado(s) alto/crítico no run ${last.id}: ${String(hot[0]?.summary).slice(0, 90)}${unplaced ? ` (${unplaced} sem página: contado no marco por precaução)` : ""} (${provisional})`
             : `0 achados altos/críticos em ${last.r.issues.length} achados do run ${last.id} (${provisional})`,
           evidence: last.path,
           link: `run:${last.id}`,
@@ -304,6 +318,7 @@ function contractReadiness(dir: string, ctx: StandaloneContext, opts: ReadinessO
         const c = coverageItem(dir, output, null, opts.pages, {
           plan,
           keep: (r) => belongs(r as RawRun),
+          unresolved: opts.unresolvedPages,
         });
         return {
           ...c,
@@ -390,8 +405,9 @@ function contractReadiness(dir: string, ctx: StandaloneContext, opts: ReadinessO
     if (typeof rule === "object" && "attest" in rule) {
       // No run can judge this item for this profile: only a person who did it by hand can.
       const a = qa.attestations?.[id];
+      const stale = a && a.cand !== siteKey(qa.candUrl);
       items.push(
-        a
+        a && !stale
           ? {
               id,
               label: siteWide(LABELS[id]),
@@ -403,7 +419,9 @@ function contractReadiness(dir: string, ctx: StandaloneContext, opts: ReadinessO
               id,
               label: siteWide(LABELS[id]),
               status: "unknown",
-              detail: `${rule.attest} (parity qa attest ${id} --by <quem> --note <o que foi verificado>)`,
+              detail: stale
+                ? `atestado de outro candidato; refaça qa attest (${id}: atestado para ${a.cand ?? "candidato não registrado"}, candidata atual ${siteKey(qa.candUrl) ?? "sem candUrl"}) (parity qa attest ${id} --by <quem> --note <o que foi verificado>)`
+                : `${rule.attest} (parity qa attest ${id} --by <quem> --note <o que foi verificado>)`,
             },
       );
       continue;

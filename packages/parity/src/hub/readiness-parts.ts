@@ -117,19 +117,40 @@ export function coverageItem(
   state: Record<string, any> | null,
   pages?: string[],
   /** Standalone QA: the pages come from qa.json, not from a migration plan, and only its runs count. */
-  standalone?: { plan: CoveragePlan; keep: (r: CoverageRun) => boolean },
+  standalone?: { plan: CoveragePlan; keep: (r: CoverageRun) => boolean; unresolved?: string[] },
 ): ReadinessItem {
   const label = pages ? "Páginas do marco comparadas nos dois lados" : "Páginas do plano comparadas nos dois lados";
   const c = loadCoverage(dir, output, standalone?.plan, standalone?.keep);
   const rows = pages ? c.pages.rows.filter((r) => pages.includes(r.path)) : c.pages.rows;
+  // Standalone: a milestone page the qa.json does not list (or a milestone entry that did not
+  // resolve) is not in the rows, and filtering it out would read the rest as the whole milestone.
+  // Name it; it can only make the item worse, never pass.
+  const missing = standalone
+    ? [
+        ...(pages ?? []).filter((p) => !c.pages.rows.some((r) => r.path === p)),
+        ...(standalone.unresolved ?? []),
+      ]
+    : [];
+  const missingText = missing.length
+    ? `${missing.length} página(s) do marco fora do qa.json (nunca comparadas): ${missing.slice(0, LISTED).join(", ")}${missing.length > LISTED ? `, e mais ${missing.length - LISTED}` : ""} (parity qa init --pages)`
+    : "";
+  const withMissing = (item: ReadinessItem): ReadinessItem =>
+    missing.length ? { ...item, status: "fail", detail: `${missingText} · ${item.detail}` } : item;
   if (!rows.length)
-    return { id: "coverage", label, status: "fail", detail: pages ? "nada comparado: nenhuma página do marco está no plano" : standalone
-        ? "nada comparado: o qa.json não lista páginas (parity qa init --pages)"
-        : "nada comparado: o plano não tem páginas (parity plan)" };
+    return withMissing({
+      id: "coverage",
+      label,
+      status: "fail",
+      detail: pages
+        ? "nada comparado: nenhuma página do marco está no plano"
+        : standalone
+          ? "nada comparado: o qa.json não lista páginas (parity qa init --pages)"
+          : "nada comparado: o plano não tem páginas (parity plan)",
+    });
   // Zero reports read is its own reading: "N pages never compared" would blame the pages for runs
   // the walk did not find. Still `fail`: nothing compared never opens the gate.
   if (!c.runs)
-    return { id: "coverage", label, status: "fail", detail: `nada comparado: nenhum relatório de run desta prod foi lido (${sourcesText(c, "em", true)})`, link: "coverage" };
+    return withMissing({ id: "coverage", label, status: "fail", detail: `nada comparado: nenhum relatório de run desta prod foi lido (${sourcesText(c, "em", true)})`, link: "coverage" });
   const covered = rows.filter((r) => r.state === "covered").length;
   const waived = rows.filter((r) => r.waived).length;
   const open = rows.filter((r) => r.state !== "covered" && !r.waived);
@@ -151,13 +172,13 @@ export function coverageItem(
     `de ${c.runs} relatório(s) de run (${sourcesText(c, "em")})`,
   ].filter(Boolean);
   const first = open[0];
-  return {
+  return withMissing({
     id: "coverage",
     label,
     status: open.length || routesFail ? "fail" : "pass",
     detail: parts.join(" · "),
     link: first ? `page:${first.path}` : "coverage",
-  };
+  });
 }
 
 

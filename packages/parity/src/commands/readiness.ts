@@ -10,14 +10,14 @@ import { readiness, readinessExit } from "../hub/readiness.ts";
  */
 export function readinessCommand(opts: { dir: string; output?: string; minIdentical?: number; json?: boolean; milestone?: string }): number {
   const dir = resolve(opts.dir);
-  let scope: { pages: string[]; flows: string[] } | undefined;
+  let scope: { pages: string[]; flows: string[]; unresolvedPages: string[] } | undefined;
   if (opts.milestone) {
     const m = loadMilestones(dir).milestones.find((x) => x.id === opts.milestone);
     if (!m) {
       console.error(`no milestone "${opts.milestone}" (see \`parity milestones\`)`);
       return 2;
     }
-    scope = { pages: m.resolved, flows: m.flows };
+    scope = { pages: m.resolved, flows: m.flows, unresolvedPages: m.missing };
   }
   const r = readiness(dir, { output: opts.output, minIdentical: opts.minIdentical, ...scope });
   if (opts.json) console.log(JSON.stringify(r));
