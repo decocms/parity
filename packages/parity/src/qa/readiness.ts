@@ -19,11 +19,11 @@ import { loadPlan } from "../migrate/plan.ts";
 import { scoreOfRecord } from "../migrate/score.ts";
 import { loadSiteIndex } from "../migrate/site-index.ts";
 import { discoverRuns } from "../storage/fs.ts";
-import { QA_FILE, siteKey } from "./contract.ts";
+import { QA_FILE, sameHost, siteKey } from "./contract.ts";
 import type { Standalone, StandaloneContext } from "./mode.ts";
 import { pickOutput } from "./output.ts";
 import { ITEM_IDS, type ItemId, type ItemRule, STORE_ONLY_ITEMS } from "./profiles.ts";
-import { type QaSite, belongsTo, covers, qaSite } from "./runs.ts";
+import { belongsTo, covers, findingsOf, isPaired, qaSite, type QaSite, unjudged } from "./runs.ts";
 
 /**
  * Readiness for QA of a site that has no `migration.json`: the same file-only judgement as
@@ -84,9 +84,6 @@ const HOT = new Set(["high", "critical"]);
 /** A finding that counts: not withheld as inconclusive, not accepted by the owner as-is. */
 const live = (i: RawRun) => !i.inconclusive && !i.accepted;
 
-/** A run with no verdict (killed mid-write) or an inconclusive one measured too little to say clean. */
-const unjudged = (r: RawRun) =>
-  !r.verdict || r.verdict.status === "inconclusive" || !Array.isArray(r.issues);
 
 function withCaveat(item: ReadinessItem, rule: ItemRule): ReadinessItem {
   return typeof rule === "object" && "on" in rule
@@ -175,7 +172,9 @@ function contractReadiness(dir: string, ctx: StandaloneContext, opts: ReadinessO
   const { qa, profile } = ctx;
   const site = qaSite(qa);
   const belongs = belongsTo(site);
-  const choice = opts.output ? { output: opts.output } : pickOutput(dir, belongs);
+  // An output the caller DEFAULTED (the hub always resolves one) is not a choice: pick the dir that
+  // holds this site's newest run, as the CLI does, so the hub and the CLI never read different runs.
+  const choice = opts.output && !opts.outputIsDefault ? { output: opts.output } : pickOutput(dir, belongs);
   const output = choice.output;
   const min = opts.minIdentical ?? 90;
   const { runs, others } = siteRuns(dir, output, belongs);
@@ -210,7 +209,8 @@ function contractReadiness(dir: string, ctx: StandaloneContext, opts: ReadinessO
           ignoreDeclared: true,
           standalone: { belongs, covers: (r) => covers(r, pages), prodHost: site.prodHost },
         });
-        const item = scoreReading(sor, qa.target, label);
+        // No closing measurement is ever declared in standalone QA: the caveat would read as a missed step.
+        const item = scoreReading(sor, qa.target, label, { standalone: true });
         return !sor.measured
           ? {
               ...item,
@@ -236,13 +236,16 @@ function contractReadiness(dir: string, ctx: StandaloneContext, opts: ReadinessO
           };
         // The newest run that compared the pages in scope: a clean run of OTHER pages says nothing
         // about these, however recent.
-        const last = full.find((x) => covers(x.r, scope));
+        // A profile that pairs with prod judges a paired run: a sweep of the candidate crawls the same
+        // pages and would otherwise stand in for the comparison.
+        const pool = profile.needsProd ? full.filter((x) => isPaired(x.r)) : full;
+        const last = pool.find((x) => covers(x.r, scope));
         if (!last)
           return {
             id,
             label,
             status: "unknown",
-            detail: `nenhum dos ${full.length} run(s) deste site comparou todas as ${scope.length} página(s) ${opts.pages ? "do marco" : "do qa.json"}: ${scope.slice(0, 5).join(", ")}`,
+            detail: `nenhum dos ${pool.length} run(s)${profile.needsProd ? " pareados" : ""} deste site comparou todas as ${scope.length} página(s) ${opts.pages ? "do marco" : "do qa.json"}: ${scope.slice(0, 5).join(", ")}${profile.needsProd ? " (rode parity run com --pages)" : ""}`,
           };
         if (unjudged(last.r))
           return {
@@ -258,7 +261,8 @@ function contractReadiness(dir: string, ctx: StandaloneContext, opts: ReadinessO
         // would let a milestone read clean over a finding nobody could attribute.
         const onPage = (i: RawRun) =>
           !opts.pages || typeof i.page !== "string" || inScope.has(normPath(i.page));
-        const hot = (last.r.issues as RawRun[]).filter(
+        const lastFindings = findingsOf(last.r) ?? [];
+        const hot = lastFindings.filter(
           (i) => live(i) && HOT.has(i.severity) && onPage(i),
         );
         const provisional = "leitura provisória: achados do run, não os cards do board";
@@ -280,7 +284,7 @@ function contractReadiness(dir: string, ctx: StandaloneContext, opts: ReadinessO
           status: hot.length ? "fail" : "pass",
           detail: hot.length
             ? `${hot.length} achado(s) alto/crítico no run ${last.id}: ${String(hot[0]?.summary).slice(0, 90)}${unplaced ? ` (${unplaced} sem página: contado no marco por precaução)` : ""} (${provisional})`
-            : `0 achados altos/críticos em ${last.r.issues.length} achados do run ${last.id} (${provisional})`,
+            : `0 achados altos/críticos em ${lastFindings.length} achados do run ${last.id} (${provisional})`,
           evidence: last.path,
           link: `run:${last.id}`,
         };
@@ -350,7 +354,8 @@ function contractReadiness(dir: string, ctx: StandaloneContext, opts: ReadinessO
             evidence: sweep.path,
             link: `run:${sweep.id}`,
           };
-        const found = (sweep.r.issues as RawRun[]).filter(
+        const sweepFindings = findingsOf(sweep.r) ?? [];
+        const found = sweepFindings.filter(
           (i) => live(i) && BLOCKING.has(i.severity),
         );
         return {
@@ -359,7 +364,7 @@ function contractReadiness(dir: string, ctx: StandaloneContext, opts: ReadinessO
           status: found.length ? "fail" : "pass",
           detail: found.length
             ? `${found.length} achado(s) do sweep ${sweep.id}: ${String(found[0]?.summary).slice(0, 80)}`
-            : `sweep ${sweep.id}, 0 achados medium ou acima (de ${sweep.r.issues.length})`,
+            : `sweep ${sweep.id}, 0 achados medium ou acima (de ${sweepFindings.length})`,
           evidence: sweep.path,
           link: `run:${sweep.id}`,
         };
@@ -405,7 +410,7 @@ function contractReadiness(dir: string, ctx: StandaloneContext, opts: ReadinessO
     if (typeof rule === "object" && "attest" in rule) {
       // No run can judge this item for this profile: only a person who did it by hand can.
       const a = qa.attestations?.[id];
-      const stale = a && a.cand !== siteKey(qa.candUrl);
+      const stale = a && !sameHost(a.cand, siteKey(qa.candUrl), site.strict);
       items.push(
         a && !stale
           ? {

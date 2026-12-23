@@ -1,6 +1,6 @@
 import type { RawRun } from "../hub/readiness-parts.ts";
 import { normPath } from "../migrate/coverage.ts";
-import { type QaContract, siteKey } from "./contract.ts";
+import { type QaContract, looseKey, sameHost, siteKey } from "./contract.ts";
 
 /**
  * Which run reports belong to the QA in `qa.json`. `parity-output/` is shared: a diagnostic run
@@ -13,12 +13,43 @@ export interface QaSite {
   /** `host[:port]` as `siteKey` writes it (qa/contract.ts): the port tells two local servers apart. */
   prodHost?: string;
   candHost?: string;
+  /** The contract pairs `www.x` with `x`: hosts must then match exactly (see `sameHost`). */
+  strict?: boolean;
 }
 
 export function qaSite(c: QaContract): QaSite {
   const prodHost = siteKey(c.prodUrl) ?? undefined;
   const candHost = siteKey(c.candUrl) ?? undefined;
-  return { ...(prodHost ? { prodHost } : {}), ...(candHost ? { candHost } : {}) };
+  const strict = Boolean(prodHost && candHost && looseKey(prodHost) === looseKey(candHost));
+  return { ...(prodHost ? { prodHost } : {}), ...(candHost ? { candHost } : {}), ...(strict ? { strict } : {}) };
+}
+
+/** A paired report (`parity run`): both sides named. Single-site reports (`e2e`, `sweep`) carry `url`. */
+export const isPaired = (r: RawRun): boolean => Boolean(str(r.prodUrl) && str(r.candUrl));
+
+/** A single-site report as `parity e2e` / `parity sweep` write it (`mode`, `url`, `allIssues`, `pages`). */
+export const isSingleSite = (r: RawRun): boolean => !str(r.prodUrl) && !str(r.candUrl) && Boolean(str(r.url));
+
+/**
+ * The findings of a report, whatever command wrote it: a paired run lists them in `issues`; `e2e` and
+ * `sweep` write `allIssues` (and no `issues`, no `verdict`). Null when the report holds no list.
+ */
+export function findingsOf(r: RawRun): RawRun[] | null {
+  if (isSingleSite(r)) return Array.isArray(r.allIssues) ? r.allIssues : null;
+  return Array.isArray(r.issues) ? r.issues : null;
+}
+
+/**
+ * A report that measured too little to call clean. Paired: no verdict, an inconclusive one, or no
+ * finding list. Single-site (no verdict exists there): no finding list, or no page captured at all
+ * (a run killed before its first capture lists nothing because it saw nothing).
+ */
+export function unjudged(r: RawRun): boolean {
+  if (isSingleSite(r)) {
+    const pages = Array.isArray(r.pages) ? r.pages : [];
+    return !Array.isArray(r.allIssues) || pages.length === 0;
+  }
+  return !r.verdict || r.verdict.status === "inconclusive" || !Array.isArray(r.issues);
 }
 
 const str = (v: unknown): string | undefined => (typeof v === "string" && v ? v : undefined);
@@ -39,28 +70,31 @@ export function belongsTo(site: QaSite): (r: RawRun) => boolean {
       // candidate, whatever qa.json names: it would pass the score with no candidate ever read.
       if (prod && cand && siteKey(prod) === siteKey(cand)) return false;
       if (!site.prodHost && !site.candHost) return false;
-      if (site.prodHost && siteKey(prod) !== site.prodHost) return false;
-      if (site.candHost && siteKey(cand) !== site.candHost) return false;
+      if (site.prodHost && !sameHost(siteKey(prod), site.prodHost, site.strict)) return false;
+      if (site.candHost && !sameHost(siteKey(cand), site.candHost, site.strict)) return false;
       return true;
     }
     const url = str(r.url);
-    return Boolean(url && site.candHost && siteKey(url) === site.candHost);
+    return Boolean(url && site.candHost && sameHost(siteKey(url), site.candHost, site.strict));
   };
 }
 
 /**
- * Every page path a report shows it visited: the paired pages, the flows' captures, and (single-site
- * `e2e`/`sweep` reports) the top-level `pages`, which hold the crawl's captures.
+ * Every page path a report shows it COMPARED. Paired runs: only the requested page pairs that were
+ * measured on both sides (`pagePairs[].match`) — a page a flow happened to open on one side was never
+ * compared, and counting it would let the score and `cards` pass over a page nobody paired. Single-
+ * site reports (`e2e`, `sweep`): the top-level `pages`, the captures of the one site they test.
  */
 function runPaths(r: RawRun): Set<string> {
   const out = new Set<string>();
   const add = (u: unknown) => {
     if (typeof u === "string" && u) out.add(normPath(u));
   };
-  for (const p of Array.isArray(r.pagePairs) ? r.pagePairs : []) add(p?.requested?.prod);
-  for (const f of Array.isArray(r.flowCaptures) ? r.flowCaptures : [])
-    for (const pg of Array.isArray(f?.pages) ? f.pages : []) add(pg?.url);
-  for (const pg of Array.isArray(r.pages) ? r.pages : []) add(pg?.url);
+  if (isSingleSite(r)) {
+    for (const pg of Array.isArray(r.pages) ? r.pages : []) add(pg?.url);
+    return out;
+  }
+  for (const p of Array.isArray(r.pagePairs) ? r.pagePairs : []) if (p?.match === true) add(p?.requested?.prod);
   return out;
 }
 

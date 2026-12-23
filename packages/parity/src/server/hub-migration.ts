@@ -120,7 +120,8 @@ export function localMigration(opts: LocalSource, version: string): Migration {
   };
   const output = opts.output ?? defaultOutput(opts.dir);
   const prodUrl = opts.prodUrl ?? readState()?.source?.prodUrl;
-  const ctx = { planDir: opts.dir, output, prodUrl, candUrl: opts.candUrl };
+  const outputIsDefault = opts.output === undefined;
+  const ctx = { planDir: opts.dir, output, outputIsDefault, prodUrl, candUrl: opts.candUrl };
   const cockpitCtx: CockpitContext = {
     planDir: opts.dir,
     output,
@@ -177,9 +178,9 @@ export function localMigration(opts: LocalSource, version: string): Migration {
       const r = Number(url.searchParams.get("round"));
       return sendJson(res, 200, timeReport(opts.dir, { round: url.searchParams.has("round") && Number.isInteger(r) ? r : undefined }));
     }
-    if (path === "/api/milestones" && req.method === "GET") return sendJson(res, 200, milestonesReport(opts.dir, { output }));
+    if (path === "/api/milestones" && req.method === "GET") return sendJson(res, 200, milestonesReport(opts.dir, { output, outputIsDefault }));
     if (path === "/api/capacity" && req.method === "GET") return sendJson(res, 200, capacityView(opts.dir));
-    if (path === "/api/readiness" && req.method === "GET") return sendJson(res, 200, readiness(opts.dir, { output }));
+    if (path === "/api/readiness" && req.method === "GET") return sendJson(res, 200, readiness(opts.dir, { output, outputIsDefault }));
     // The one owner-only write besides tasks: it moves the limit that stops the run, so it takes the
     // admin token (the one that launches), not the hub token every agent-facing surface holds.
     if (path === "/api/budget" && req.method === "POST") {

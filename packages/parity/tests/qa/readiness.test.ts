@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readinessCommand } from "../../src/commands/readiness.ts";
 import { loadMilestones } from "../../src/commands/milestones.ts";
+import { milestonesReport } from "../../src/hub/milestones.ts";
 import { readiness, readinessExit } from "../../src/hub/readiness.ts";
 import { standaloneGate } from "../../src/qa/readiness.ts";
 import { ITEM_IDS, PROFILES, type QaProfileId } from "../../src/qa/profiles.ts";
@@ -33,6 +34,15 @@ const ALL_FLOWS = [
   STEP("purchase-journey", "add-to-cart"),
   ...both("/"),
 ];
+type Capture = { side?: string; pages?: Array<{ url: string }> };
+/** The paths a fixture's captures show on both sides, as the `pagePairs` a paired run records. */
+const pairsOf = (caps: Capture[]) => {
+  const prod = new Set<string>();
+  const cand = new Set<string>();
+  for (const c of caps ?? [])
+    for (const pg of c.pages ?? []) (c.side === "prod" ? prod : c.side === "cand" ? cand : null)?.add(new URL(pg.url).pathname);
+  return [...prod].filter((p) => cand.has(p)).map((p) => ({ viewport: "desktop", requested: { prod: p, cand: p }, measured: { prod: p, cand: p }, match: true }));
+};
 const NOW = new Date("2026-12-17T00:00:00Z");
 
 describe("standalone readiness (qa.json)", () => {
@@ -51,12 +61,17 @@ describe("standalone readiness (qa.json)", () => {
       createdAt: "2026-12-01T00:00:00Z",
       ...over,
     });
+  /**
+   * A paired report, as `parity run` writes it. Its `pagePairs` (what was compared on BOTH sides)
+   * default to the paths the fixture's flow captures show on both sides; pass `pagePairs` to say
+   * otherwise. A page one side's flow merely opened is not a compared page.
+   */
   const report = (
     id: string,
     over: Record<string, unknown> = {},
     out = join(dir, "parity-output"),
-  ) =>
-    json(join(out, "runs", id, "report.json"), {
+  ) => {
+    const r: Record<string, unknown> = {
       timestamp: id,
       prodUrl: "https://prod.example",
       candUrl: "https://cand.example",
@@ -67,18 +82,36 @@ describe("standalone readiness (qa.json)", () => {
       checks: [{ name: "web-vitals", status: "pass", issues: [] }],
       flowCaptures: [STEP("login", "verify-account-area"), ...both("/")],
       ...over,
-    });
-  /** A single-site sweep report, as `parity sweep` writes it: `url`, no prodUrl/candUrl. */
-  const sweep = (id: string, over: Record<string, unknown> = {}) =>
-    report(id, {
-      prodUrl: undefined,
-      candUrl: undefined,
-      url: "https://cand.example",
-      mode: "sweep",
-      flows: ["adversarial"],
+    };
+    if (!("pagePairs" in over)) r.pagePairs = pairsOf(r.flowCaptures as Capture[]);
+    json(join(out, "runs", id, "report.json"), r);
+  };
+  /**
+   * A single-site report, exactly as `parity e2e` / `parity sweep` write it: `mode`, `url`, the
+   * crawl's `pages`, `allIssues` and `totals` — and NO `verdict`, NO `issues`, NO prodUrl/candUrl.
+   * (These fixtures used to extend the paired report, and hid that readiness read `issues`/`verdict`
+   * a single-site report never has.) `issues` in `over` is a shorthand for `allIssues`.
+   */
+  const single = (id: string, over: Record<string, unknown> = {}, out = join(dir, "parity-output")) => {
+    const { issues, prodUrl: _p, candUrl: _c, ...rest } = over;
+    const url = String(rest.url ?? "https://cand.example");
+    const allIssues = "allIssues" in rest ? rest.allIssues : (issues ?? []);
+    json(join(out, "runs", id, "report.json"), {
+      runId: id,
+      timestamp: id,
+      mode: "e2e",
+      url,
+      flows: [],
+      viewports: ["desktop"],
+      pages: [{ pageKey: "/::desktop", url: `${url.replace(/\/$/, "")}/`, status: 200, issues: [] }],
+      totals: { pages: 1, issues: Array.isArray(allIssues) ? allIssues.length : 0, critical: 0, high: 0, medium: 0, low: 0 },
       flowCaptures: [],
-      ...over,
+      ...rest,
+      allIssues,
     });
+  };
+  const sweep = (id: string, over: Record<string, unknown> = {}) =>
+    single(id, { mode: "sweep", flows: ["adversarial"], ...over });
   const read = (o = {}) => readiness(dir, { now: NOW, ...o });
 
   beforeEach(() => {
@@ -337,9 +370,10 @@ describe("standalone readiness (qa.json)", () => {
     // no sweep ran: unknown. (A migration with an empty queue reads "0 findings" here: no queue exists.)
     expect(get(read(), "qa-sweep")).toMatchObject({ status: "unknown" });
     // a sweep that never judged anything is not a clean one either
-    sweep("2026-12-11T00:00:00Z", { verdict: { status: "inconclusive", score: 0 } });
+    // (a sweep killed before its first capture: no page, so its empty list means "saw nothing")
+    sweep("2026-12-11T00:00:00Z", { pages: [] });
     expect(get(read(), "qa-sweep")?.status).toBe("unknown");
-    sweep("2026-12-12T00:00:00Z", { issues: undefined });
+    sweep("2026-12-12T00:00:00Z", { allIssues: undefined });
     expect(get(read(), "qa-sweep")?.status).toBe("unknown");
     // a sweep with a live finding fails; an inconclusive or accepted one does not count
     sweep("2026-12-13T00:00:00Z", {
@@ -460,11 +494,8 @@ describe("standalone readiness (qa.json)", () => {
       candUrl: "https://new.example",
       pages: undefined,
     });
-    report("2026-12-10T00:00:00Z", {
-      prodUrl: undefined,
-      candUrl: undefined,
+    single("2026-12-10T00:00:00Z", {
       url: "https://new.example",
-      mode: "e2e",
       flowCaptures: [STEP("login", "verify-account-area")],
     });
     const r = read();
@@ -488,7 +519,7 @@ describe("standalone readiness (qa.json)", () => {
       mode: "e2e",
       flowCaptures: ALL_FLOWS.slice(0, 3),
     };
-    report("2026-12-10T00:00:00Z", {
+    single("2026-12-10T00:00:00Z", {
       ...e2e,
       pages: [{ url: "https://new.example/obscure", status: 200 }],
     });
@@ -513,12 +544,12 @@ describe("standalone readiness (qa.json)", () => {
       mode: "e2e",
       flowCaptures: [],
     };
-    report("2026-12-10T00:00:00Z", {
+    single("2026-12-10T00:00:00Z", {
       ...e2e,
       pages: [{ url: "https://new.example/", status: 200 }],
     });
     expect(get(read(), "cards")?.status).toBe("unknown"); // /sobre never visited
-    report("2026-12-11T00:00:00Z", {
+    single("2026-12-11T00:00:00Z", {
       ...e2e,
       pages: [
         { url: "https://new.example/", status: 200 },
@@ -648,13 +679,93 @@ describe("standalone readiness (qa.json)", () => {
     it("a hand-edited duplicate page (/a and /a/) does not keep the score unknown forever", () => {
       qa({ pages: ["/", "/a", "/a/"] });
       report("2026-12-10T00:00:00Z", {
-        pagePairs: [{ requested: { prod: "/" } }, { requested: { prod: "/a" } }],
+        pagePairs: [
+          { viewport: "desktop", requested: { prod: "/", cand: "/" }, measured: { prod: "/", cand: "/" }, match: true },
+          { viewport: "desktop", requested: { prod: "/a", cand: "/a" }, measured: { prod: "/a", cand: "/a" }, match: true },
+        ],
         flowCaptures: [...both("/"), ...both("/a")],
       });
       const r = read();
       expect(get(r, "score")).toMatchObject({ status: "pass" });
       expect(get(r, "coverage")).toMatchObject({ status: "pass" });
       expect(get(r, "coverage")?.detail).toContain("2 de 2 páginas"); // two pages, not three
+    });
+  });
+
+  describe("review findings (real report shapes)", () => {
+    it("a real single-site sweep (allIssues, no verdict, no issues) is judged: clean passes, a finding fails", () => {
+      qa();
+      report("2026-12-10T00:00:00Z");
+      sweep("2026-12-11T00:00:00Z");
+      expect(get(read(), "qa-sweep")).toMatchObject({ status: "pass" });
+      sweep("2026-12-12T00:00:00Z", { allIssues: [{ id: "s", severity: "medium", summary: "search returns 500" }] });
+      expect(get(read(), "qa-sweep")).toMatchObject({ status: "fail" });
+      expect(get(read(), "qa-sweep")?.detail).toContain("search returns 500");
+    });
+
+    it("new-site cards read a real e2e report's allIssues", () => {
+      qa({ profile: "new-site", prodUrl: undefined, candUrl: "https://new.example", pages: ["/"] });
+      single("2026-12-10T00:00:00Z", { url: "https://new.example" });
+      expect(get(read(), "cards")?.status).toBe("pass");
+      single("2026-12-11T00:00:00Z", { url: "https://new.example", allIssues: [{ id: "x", severity: "high", summary: "checkout button missing" }] });
+      expect(get(read(), "cards")).toMatchObject({ status: "fail" });
+    });
+
+    it("FALSE PASS guard: a paired profile's cards never judge a candidate sweep, however recent", () => {
+      qa();
+      report("2026-12-10T00:00:00Z", { issues: [{ id: "h", severity: "high", summary: "header missing", page: "/::desktop" }] });
+      sweep("2026-12-11T00:00:00Z"); // clean, newer, crawled "/"
+      const c = get(read(), "cards");
+      expect(c?.status).toBe("fail");
+      expect(c?.detail).toContain("header missing");
+    });
+
+    it("FALSE PASS guard: a page only one side's flow opened was never compared (score and cards stay unknown)", () => {
+      qa({ pages: ["/", "/p/x"] });
+      report("2026-12-10T00:00:00Z", {
+        flowCaptures: [
+          ...both("/"),
+          { flow: "purchase-journey", side: "cand", viewport: "desktop", pages: [{ url: "https://cand.example/p/x", status: 200 }] },
+        ],
+      });
+      const r = read();
+      expect(get(r, "score")?.status).toBe("unknown");
+      expect(get(r, "cards")?.status).toBe("unknown");
+      // a pair requested but not measured on both sides (match: false) does not count either
+      report("2026-12-11T00:00:00Z", {
+        pagePairs: [
+          { viewport: "desktop", requested: { prod: "/", cand: "/" }, measured: { prod: "/", cand: "/" }, match: true },
+          { viewport: "desktop", requested: { prod: "/p/x", cand: "/p/x" }, measured: { prod: "/p/x", cand: null }, match: false },
+        ],
+      });
+      expect(get(read(), "score")?.status).toBe("unknown");
+    });
+
+    it("the hub's defaulted output does not hide this site's runs that live in the other dir", () => {
+      qa();
+      report("2026-12-10T00:00:00Z", {}, join(dir, "parity-output"));
+      // ../parity-output exists (another store's run): the hub's default would read it
+      report("2026-12-11T00:00:00Z", { prodUrl: "https://other.example", candUrl: "https://other-cand.example" }, join(tmp.path, "parity-output"));
+      const beside = join(tmp.path, "parity-output");
+      expect(get(read({ output: beside }), "score")?.status).toBe("unknown"); // the user chose it: honoured
+      const hub = read({ output: beside, outputIsDefault: true });
+      expect(get(hub, "score")?.status).toBe("pass");
+      expect(hub.standalone?.output).toContain(".parity");
+    });
+
+    it("www.store.com prod with a store.com candidate is a real pair, and its runs count", () => {
+      qa({ prodUrl: "https://www.store.example", candUrl: "https://store.example" });
+      report("2026-12-10T00:00:00Z", { prodUrl: "https://www.store.example", candUrl: "https://store.example" });
+      expect(get(read(), "score")?.status).toBe("pass");
+      // a run of the apex against itself is still prod against prod: read by nothing
+      report("2026-12-11T00:00:00Z", { prodUrl: "https://store.example", candUrl: "https://store.example", verdict: { status: "pass", score: 10 } });
+      expect(get(read(), "score")?.detail).toContain("95");
+    });
+
+    it("the standalone score does not carry the 'not a declared closing measurement' caveat", () => {
+      qa();
+      report("2026-12-10T00:00:00Z");
+      expect(get(read(), "score")?.detail).not.toContain("declarada");
     });
   });
 
@@ -712,12 +823,12 @@ describe("standalone readiness (qa.json)", () => {
         },
       ],
       [
-        "cand the same site as prod, spelled with www, case and a default port",
+        "cand the same site as prod, spelled with case and a default port",
         {
           version: 1,
           profile: "fresh-to-tanstack",
           prodUrl: "https://prod.example",
-          candUrl: "https://WWW.Prod.example:443/",
+          candUrl: "https://Prod.example:443/",
           createdAt: "2026-12-01T00:00:00Z",
         },
       ],
@@ -825,6 +936,47 @@ describe("standalone readiness (qa.json)", () => {
     } finally {
       log.mockRestore();
     }
+  });
+
+  it("FALSE PASS guard: a milestone target is never met with another store's runs", () => {
+    qa({ pages: ["/"] });
+    json(join(dir, "intake.json"), {
+      site: { prodUrl: "https://prod.example" },
+      scope: { milestones: [{ id: "m1", name: "home", pages: ["/"], flows: [], target: 90 }] },
+    });
+    // the shared output holds only another store's run, which compared "/" cleanly
+    report("2026-12-10T00:00:00Z", { prodUrl: "https://other.example", candUrl: "https://other-cand.example" });
+    const m = loadMilestones(dir).milestones[0];
+    expect(m?.attainment?.complete.measured).toBe(0);
+    expect(m?.attainment?.together.runId).toBeNull();
+    // this store's own run does count
+    report("2026-12-11T00:00:00Z");
+    expect(loadMilestones(dir).milestones[0]?.attainment?.complete.measured).toBe(1);
+  });
+
+  it("the hub's milestone reading fails over pages it could not resolve, as the CLI does", () => {
+    qa({ pages: ["/"] });
+    report("2026-12-10T00:00:00Z", { flowCaptures: both("/") });
+    json(join(dir, "intake.json"), {
+      site: { prodUrl: "https://prod.example" },
+      scope: { milestones: [{ id: "m1", name: "cart", pages: ["/", "/cart"], flows: [] }] },
+    });
+    const m = milestonesReport(dir).milestones[0];
+    expect(m?.missing).toContain("/cart");
+    expect(m?.readiness.fail).toBeGreaterThan(0); // coverage names /cart, never a clean subset
+    expect(m?.readiness.ready).toBe(false);
+  });
+
+  it("milestone entries are normalised like qa.json's pages (/sobre/ is /sobre)", () => {
+    qa({ pages: ["/sobre"] });
+    json(join(dir, "intake.json"), {
+      site: { prodUrl: "https://prod.example" },
+      scope: { milestones: [{ id: "m1", name: "sobre", pages: ["/sobre/"], flows: [] }] },
+    });
+    const r = loadMilestones(dir);
+    expect(r.milestones[0]?.resolved).toEqual(["/sobre"]);
+    expect(r.milestones[0]?.missing).toEqual([]);
+    expect(r.qaPages).toBe(1); // the CLI says what it resolved against, not "nothing resolves"
   });
 
   it("milestones resolve against qa.json's pages when there is no plan", () => {

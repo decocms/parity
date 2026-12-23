@@ -38,6 +38,8 @@ export interface ToolContext {
   planDir: string;
   /** Directory holding `runs/` — where `parity run` writes. */
   output: string;
+  /** `output` came from the default, not from `--output`: standalone QA readiness picks its own dir. */
+  outputIsDefault?: boolean;
   /** Candidate base URL, so worksheets and boards can build runnable commands. */
   candUrl?: string;
   /** Production base URL — the cockpit's HUB_CONTEXT tool reports it. */

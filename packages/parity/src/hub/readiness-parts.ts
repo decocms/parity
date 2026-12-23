@@ -206,9 +206,10 @@ export function siteIndexReading(plan: MigrationPlan | null, idx: SiteIndex | nu
 }
 
 /** The measured half of the score item: what the score of record says against `target`. */
-export function scoreReading(sor: ScoreOfRecord, target: number, label: string): ReadinessItem {
+export function scoreReading(sor: ScoreOfRecord, target: number, label: string, o: { standalone?: boolean } = {}): ReadinessItem {
   if (!sor.measured) return { id: "score", label, status: "unknown", detail: "nenhuma medição de fechamento ainda (nem run completo contra a prod do plano)" };
-  const which = sor.declared ? `run ${sor.runId}` : `run ${sor.runId}, não é uma medição de fechamento declarada`;
+  // Standalone QA declares no closing measurement: saying "not declared" there reads as a missed step.
+  const which = sor.declared || o.standalone ? `run ${sor.runId}` : `run ${sor.runId}, não é uma medição de fechamento declarada`;
   const at = { evidence: sor.path, link: `run:${sor.runId}` };
   if (sor.score === null) {
     const why = !sor.status

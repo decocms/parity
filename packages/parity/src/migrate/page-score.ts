@@ -29,9 +29,11 @@ export function pageScoresOfRecord(
   dir: string,
   output: string,
   paths: string[],
+  /** Standalone QA: only this QA's runs (it has no plan to take the prod host from). */
+  keep?: (r: RawRun) => boolean,
 ): Map<string, PageReading> {
   const out = new Map<string, PageReading>();
-  for (const { id, r, seen } of eligibleRuns(dir, output)) {
+  for (const { id, r, seen } of eligibleRuns(dir, output, keep)) {
     if (out.size === paths.length) break;
     for (const path of paths) {
       if (out.has(path) || seen.get(normPath(path))?.state !== "covered") continue;
@@ -55,10 +57,11 @@ export function togetherOfRecord(
   output: string,
   paths: string[],
   target: number,
+  keep?: (r: RawRun) => boolean,
 ): Together {
   const total = paths.length;
   if (total === 0) return { runId: null, atTarget: 0, total };
-  for (const { id, r, seen } of eligibleRuns(dir, output)) {
+  for (const { id, r, seen } of eligibleRuns(dir, output, keep)) {
     if (!paths.every((p) => seen.get(normPath(p))?.state === "covered")) continue;
     const atTarget = paths.filter((p) => (scoreIn(r, p) ?? -1) >= target).length;
     return { runId: id, atTarget, total };
@@ -67,7 +70,7 @@ export function togetherOfRecord(
 }
 
 /** Newest first: the paired runs against this store's prod that could have measured a page. */
-function* eligibleRuns(dir: string, output: string) {
+function* eligibleRuns(dir: string, output: string, keep?: (r: RawRun) => boolean) {
   const plan = loadPlan(dir);
   const prodHost = hostOf(plan?.url) ?? hostOf(loadSiteIndex(dir)?.prod);
   for (const { id, reportPath } of discoverRuns(dir, output)) {
@@ -79,6 +82,7 @@ function* eligibleRuns(dir: string, output: string) {
     }
     if (r.partial || !(r.verdict || r.candUrl) || (prodHost && hostOf(r.prodUrl) !== prodHost))
       continue;
+    if (keep && !keep(r)) continue;
     yield { id, r, seen: compared([{ id, ...r }]) };
   }
 }

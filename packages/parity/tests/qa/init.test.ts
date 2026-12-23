@@ -137,7 +137,7 @@ describe("parity qa init", () => {
     for (const cand of [
       "https://prod.example",
       "https://prod.example/shop",
-      "https://WWW.Prod.example",
+      "https://Prod.example",
       "https://prod.example:443",
       "http://prod.example:80",
     ]) {
@@ -147,6 +147,18 @@ describe("parity qa init", () => {
     expect(vi.mocked(console.log).mock.calls.flat().join("\n")).toContain(
       "is the same site as --url",
     );
+  });
+
+  it("accepts a www. prod with its apex as the candidate: two hosts", async () => {
+    expect(await init({ url: "https://www.prod.example", cand: "https://prod.example" })).toBe(0);
+    expect(existsSync(join(dir, "qa.json"))).toBe(true);
+  });
+
+  it("an address with no scheme is called invalid, not 'the same site'", async () => {
+    expect(await init({ url: "prod.example", cand: "preview.prod.example" })).toBe(2);
+    const out = [...vi.mocked(console.log).mock.calls.flat(), ...vi.mocked(console.error).mock.calls.flat()].join("\n");
+    expect(out).toContain("is not a URL");
+    expect(out).not.toContain("is the same site");
   });
 
   it("the --pages warning says what really happens per profile (new-site has no coverage item)", async () => {

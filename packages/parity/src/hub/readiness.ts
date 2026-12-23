@@ -76,6 +76,12 @@ export interface ReadinessOptions {
    * ignores this option.
    */
   unresolvedPages?: string[];
+  /**
+   * `output` was resolved by the caller (the hub always passes one), not chosen by the user. In
+   * standalone QA the reader then picks the dir holding this site's newest run, as the CLI does.
+   * A migration ignores this option.
+   */
+  outputIsDefault?: boolean;
 }
 
 export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {

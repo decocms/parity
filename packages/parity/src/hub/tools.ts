@@ -92,14 +92,14 @@ export function hubTools(ctx: ToolContext, via: "web" | "mcp"): ToolDef[] {
       description:
         "Go-live readiness from files on disk: each item pass | fail | unknown (never measured, NOT a pass) with its detail and evidence. `ready` only when every item passes. Read-only; there is deliberately no tool that changes the round budget.",
       inputSchema: NONE,
-      handler: () => json(readiness(dir, { output: ctx.output })),
+      handler: () => json(readiness(dir, { output: ctx.output, outputIsDefault: ctx.outputIsDefault })),
     },
     {
       name: "MILESTONES",
       description:
         "Each milestone resolved to plan pages (what could not be found is `missing`), its progress on the component ruler, readiness scoped to its pages and flows, and an ESTIMATE range from this migration's own measured agent times over this machine's slots. `estimate.status` is `none` (with a reason) when too few agent runs were timed: never a made-up number. A milestone with a `target` also has `attainment` (`pages[{path, score, runId, atTarget}]`, `complete`, `done`): a page not measured is `score: null` and never at target; `done` is the only verdict on the target.",
       inputSchema: NONE,
-      handler: () => json(milestonesReport(dir, { output: ctx.output })),
+      handler: () => json(milestonesReport(dir, { output: ctx.output, outputIsDefault: ctx.outputIsDefault })),
     },
     {
       name: "CAPACITY",

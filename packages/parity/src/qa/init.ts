@@ -149,6 +149,8 @@ export async function qaInitCommand(opts: QaInitOptions): Promise<number> {
   if (!profile.needsProd && !opts.cand)
     return fail(`${profile.id}: --cand <the site under test> is required`, opts.json);
 
+  for (const [flag, u] of [["--url", opts.url], ["--cand", opts.cand]] as const)
+    if (u && !siteKey(u)) return fail(`${flag} ${u} is not a URL: include the scheme, e.g. https://${u}`, opts.json);
   if (opts.url && opts.cand && siteKey(opts.url) === siteKey(opts.cand))
     return fail(
       `--cand ${opts.cand} is the same site as --url ${opts.url} (${siteKey(opts.url)}): the candidate must be another host or port, or a sweep of prod would pass as the candidate's QA`,

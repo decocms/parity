@@ -28,11 +28,27 @@ export function siteKey(u: string | undefined): string | null {
   try {
     if (!u) return null;
     const { hostname, port } = new URL(u);
-    const host = hostname.toLowerCase().replace(/^www\./, "");
+    // `www.` is kept: `www.store.com` and `store.com` are two hosts, and a candidate on the apex of a
+    // `www.` prod is a real setup. Matching a run to the contract forgives the difference
+    // (`sameHost`) unless the contract itself pairs exactly those two.
+    const host = hostname.toLowerCase();
     return port && port !== "80" && port !== "443" ? `${host}:${port}` : host;
   } catch {
     return null;
   }
+}
+
+/** `siteKey` without a leading `www.`: what two spellings of one site share. */
+export const looseKey = (k: string | null | undefined): string | null => (k ? k.replace(/^www\./, "") : null);
+
+/**
+ * Does a run's host stand for a contract host? A run typed `oficina.com` is the `www.oficina.com` of
+ * the contract, except when the contract pairs those two very hosts (prod on `www.`, candidate on the
+ * apex): then only the exact host tells the sides apart.
+ */
+export function sameHost(runKey: string | null | undefined, contractKey: string | null | undefined, strict = false): boolean {
+  if (!runKey || !contractKey) return false;
+  return strict ? runKey === contractKey : looseKey(runKey) === looseKey(contractKey);
 }
 
 const SITE_KINDS = ["commerce", "content"] as const;
