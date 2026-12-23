@@ -31,7 +31,7 @@ export function fontParity(ctx: CheckContext): CheckResult {
   const candAll = fontFiles(candHome);
   // A font host either side's site loads from is the site's own (its asset CDN,
   // Google Fonts from its CSS). A host only one side touches and that isn't
-  // same-site with that page is a widget: oficina.com's prod domain runs a
+  // same-site with that page is a widget: acme.com's prod domain runs a
   // third-party widget that pulls its own `0ecabae3741772cf-s.woff2`, which made
   // an identical deco site read as "cand loads fewer fonts (2 vs 4)".
   const sharedHosts = new Set(
@@ -141,7 +141,7 @@ const FONT_EXT_RE = /\.(woff2?|ttf|otf|eot)(\?|$)/i;
 interface FontFile {
   url: string;
   host: string;
-  /** File name minus extension and build hash — `NoeText-Book.3f9a1c.woff2` → `noetext-book`. */
+  /** File name minus extension and build hash — `BrandSerif-Book.3f9a1c.woff2` → `brandserif-book`. */
   face: string;
 }
 

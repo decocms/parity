@@ -357,7 +357,7 @@ function nameFromHtml(
   return t ? { name: t, source: "live:<title>" } : null;
 }
 
-/** Last resort: the registrable domain label, capitalised (www.technos.com.br → "Technos"). */
+/** Last resort: the registrable domain label, capitalised (www.acme.com.br → "Acme"). */
 export function nameFromDomain(url: string): string | null {
   try {
     const labels = new URL(url).hostname.replace(/^www\./, "").split(".");

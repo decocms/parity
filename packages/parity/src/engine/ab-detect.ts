@@ -137,7 +137,7 @@ export function groupVariants(
   }));
   const signalNote = signals.length ? ` (signals: ${signals.join(", ")})` : "";
   if (variants.length === 1) {
-    // Same structure, different buckets: the reserva case (#487) — a slide vs
+    // Same structure, different buckets: the split-test case (#487) — a slide vs
     // a fade over identical markup. Reporting "none" here would send QA back
     // into the A-vs-B argument this command exists to end.
     const differing = signals.filter((sig) => !inAll(sig));

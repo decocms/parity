@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 //
-// Purchase-journey calibration against a deco/VTEX storefront (oficina.com),
+// Purchase-journey calibration against a deco/VTEX storefront (acme.com),
 // where every step up to add-to-cart reported ok while nothing was selected
 // or added. Each fixture is the real markup pattern, with a false-positive
 // twin that must keep working.
@@ -41,7 +41,7 @@ function domPage(): Page {
   });
   return {
     locator: (sel: string) => many(() => Array.from(document.querySelectorAll(sel))),
-    url: () => "https://www.oficina.com/",
+    url: () => "https://www.acme.com/",
   } as unknown as Page;
 }
 
@@ -77,7 +77,7 @@ describe("readChoiceState — variant radio under/over its label", () => {
     });
   });
 
-  it("duplicate ids (oficina mobile renders the picker 3×) resolve to the copy next to the label", () => {
+  it("duplicate ids (store-d mobile renders the picker 3×) resolve to the copy next to the label", () => {
     const copy = `<div class="copy"><input type="radio" name="size" id="20041"><label for="20041">M</label></div>`;
     document.body.innerHTML = copy + copy + copy;
     const inputs = document.querySelectorAll<HTMLInputElement>("input");
@@ -151,7 +151,7 @@ describe("findCategoryUrl — footer links are not categories", () => {
 
   it("a learned `footer a[...]` selector no longer sends step 2 to /sobre", async () => {
     document.body.innerHTML = `
-      <header><a href="/">Oficina</a></header>
+      <header><a href="/">Acme</a></header>
       <footer><a href="/sobre">Sobre</a><a href="/prime">Prime</a></footer>`;
     const hit = await findCategoryUrl(
       domPage(),
@@ -171,22 +171,22 @@ describe("findCategoryUrl — footer links are not categories", () => {
       <header><nav><a href="/masculino/camisetas">Camisetas</a></nav></header>
       <footer><a href="/sobre">Sobre</a></footer>`;
     const hit = await findCategoryUrl(domPage(), ctx("footer a[href='/sobre']"));
-    expect(hit?.url).toBe("https://www.oficina.com/masculino/camisetas");
+    expect(hit?.url).toBe("https://www.acme.com/masculino/camisetas");
   });
 });
 
 describe("isCartMutationRequest", () => {
   const yes: Array<[string, string]> = [
-    ["POST", "https://www.oficina.com/live/invoke/vtex/actions/cart/addItems.ts"],
+    ["POST", "https://www.acme.com/live/invoke/vtex/actions/cart/addItems.ts"],
     ["POST", "https://loja.com/api/checkout/pub/orderForm/abc123/items"],
     ["POST", "https://loja.myshopify.com/cart/add.js"],
     ["POST", "https://loja.com/api/addToCart"],
   ];
   const no: Array<[string, string]> = [
     // Fired on every deco PDP load, before any click.
-    ["POST", "https://www.oficina.com/live/invoke/vtex/loaders/cart.ts"],
-    ["POST", "https://www.oficina.com/live/invoke/vtex/actions/cart/updateAttachment.ts"],
-    ["POST", "https://www.oficina.com/live/invoke/site/loaders/getAdditionalMinicartData.ts"],
+    ["POST", "https://www.acme.com/live/invoke/vtex/loaders/cart.ts"],
+    ["POST", "https://www.acme.com/live/invoke/vtex/actions/cart/updateAttachment.ts"],
+    ["POST", "https://www.acme.com/live/invoke/site/loaders/getAdditionalMinicartData.ts"],
     // Analytics carries the event name in the query, not the path.
     ["POST", "https://www.google.com/ccm/collect?en=add_to_cart&dl=x"],
     ["GET", "https://loja.com/api/checkout/pub/orderForm/abc123/items"],
@@ -202,7 +202,7 @@ describe("isCartMutationRequest", () => {
 });
 
 describe("isFloating — what dismissOverlays may press Escape on", () => {
-  it("an inline footer newsletter form is not an overlay (it closed oficina's cart drawer)", () => {
+  it("an inline footer newsletter form is not an overlay (it closed store-d's cart drawer)", () => {
     document.body.innerHTML = `<footer><div class="group/newsletter"><input name="email"></div></footer>`;
     expect(isFloating(document.querySelector("[class*='newsletter']")!)).toBe(false);
   });
@@ -230,14 +230,14 @@ describe("findProductUrl — a loose selector must not open a PLP as the PDP", (
   it("`a[href*=\"/p\"]` skips the menu link /roupas/polos for a real product card", async () => {
     document.body.innerHTML = `
       <nav><a href="/roupas/polos">Polos</a></nav>
-      <main><a href="/polo-pima-premium-rattan-0102756905/p">Polo Pima</a></main>`;
+      <main><a href="/polo-exemplo-azul-0100000001/p">Polo Exemplo</a></main>`;
     const hit = await findProductUrl(domPage(), ctx(`a[href*="/p"]`));
-    expect(hit?.url).toBe("https://www.oficina.com/polo-pima-premium-rattan-0102756905/p");
+    expect(hit?.url).toBe("https://www.acme.com/polo-exemplo-azul-0100000001/p");
   });
 
   it("false positive: a store whose product URLs follow no known shape still gets its first card", async () => {
     document.body.innerHTML = `<main><a class="card" href="/camiseta-basica-123.html">Camiseta</a></main>`;
     const hit = await findProductUrl(domPage(), ctx("main a.card"));
-    expect(hit?.url).toBe("https://www.oficina.com/camiseta-basica-123.html");
+    expect(hit?.url).toBe("https://www.acme.com/camiseta-basica-123.html");
   });
 });

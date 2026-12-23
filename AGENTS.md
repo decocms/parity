@@ -4,14 +4,24 @@ Guidance for AI coding agents working **on** this repo. (Guidance for agents
 *using* the CLI is `packages/parity/AGENTS.md`; guidance for agents *running a
 migration* is `skills/migration-orchestrator/SKILL.md`.)
 
-## This repo is public — read before you write
+## Treat this repository as public — read before you write
 
-Everything committed here is world-readable, including commit messages, issues
+Write everything here as if anyone can read it, including commit messages, issues
 and PR bodies.
 
-- **Fine:** technical findings on named client sites (that is what `docs/` is
-  for), already-public production URLs, public template repo names, measured
-  before/after numbers, fixture data derived from a public page.
+- **Do not write data that identifies a customer.** This rule applies to code,
+  comments, tests, fixtures, documents, screenshots, branch names, commit messages,
+  pull requests and their comments. Do not write a customer's name, organization or
+  site slug, domain, preview URL, repository, product, campaign path, user, email or
+  ID. Do not paste production content. Describe the shape of the problem ("a VTEX
+  store with its preview on its own domain"). Use placeholders: `acme`, `example.com`,
+  `example-store`, `org_example`; comments that compare several stores use `store-a`,
+  `store-b`. Before you copy a real page or payload into a fixture, replace each name
+  in it, also in encoded strings. If customer data is already in a commit or a pull
+  request, tell a human. The one exception is the case shown with the owner's approval
+  in `docs/plugin-tour/` (see its README).
+- **Fine:** technical findings without the site's name, public template repo names,
+  measured before/after numbers.
 - **Never:** contract values, prices, margins, deal terms or any commercial
   figure · revenue targets, business goals or internal roadmap commitments ·
   client-side people (names, titles, emails) · quotes from internal calls or
@@ -96,7 +106,9 @@ root/
 - **Vendorized knowledge** under `skills/knowledge/**` comes from upstream
   (`decocms/blocks`) via `scripts/sync-skills.ts`. Check drift with
   `bun run sync-skills:check`; `tanstack/hydration-fixes.md` and
-  `tanstack/navigation.md` are stubs managed by hand.
+  `tanstack/navigation.md` are stubs managed by hand. Upstream files can name
+  customers: after a sync, replace those names before you commit. Until the names are
+  removed upstream, `--check` reports these files as drift.
 - **`NEXT.md`** tracks known gaps. **`PLAN.md`** is the forward proposal —
   read it before proposing architecture, so you extend the plan instead of
   re-deriving it. **`docs/deco-migrate-boundary.md`** records why the one
@@ -191,8 +203,8 @@ root/
 - Output artifacts (commits, PRs, issues, code comments) are **English**.
   Interactive chat matches the user's language.
 - Nothing an agent writes into this repo — code, comment, commit, issue, PR —
-  carries a commercial value, a client-side person, or a quote from an internal
-  call. See the note at the top.
+  carries data that identifies a customer, a commercial value, a client-side person,
+  or a quote from an internal call. See the note at the top.
 
 ## Conventions
 

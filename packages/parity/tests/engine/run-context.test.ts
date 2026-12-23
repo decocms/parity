@@ -65,12 +65,12 @@ describe("detectRunCaveats (#292)", () => {
   it("flags paired pages that live at different paths", () => {
     const out = detectRunCaveats({
       ...clean,
-      prodPages: [page("https://prod.example/encimera-abc/p", "pdp")],
+      prodPages: [page("https://prod.example/cooktop-abc/p", "pdp")],
       candPages: [page("https://cand.example/geladeira-xyz/p", "pdp")],
     });
     expect(out.map((c) => c.id)).toEqual(["paths-differ"]);
     expect(out[0]?.summary).toContain("1 página");
-    expect(out[0]?.detail).toContain("/encimera-abc/p → /geladeira-xyz/p");
+    expect(out[0]?.detail).toContain("/cooktop-abc/p → /geladeira-xyz/p");
   });
 
   it("does not flag paired pages that share a path", () => {

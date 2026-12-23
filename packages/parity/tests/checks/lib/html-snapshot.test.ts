@@ -6,7 +6,7 @@ import { makePageCapture } from "../../helpers/make-page-capture.ts";
 import { mockFetch } from "../../helpers/mock-fetch.ts";
 
 /**
- * oficina, /roupas/camisetas-off mobile: cand's HTML snapshot came back "" while its screenshot
+ * store-d, /roupas/camisetas-off mobile: cand's HTML snapshot came back "" while its screenshot
  * showed the page fully rendered. Read as-is that was three `high` findings — "links 126→0",
  * "title/description/canonical differ", "canonical gone on cand".
  */
@@ -33,7 +33,7 @@ const HTML_CHECKS = [
   "seo-deep-audit",
 ];
 
-const URL = "https://www.oficina.com/roupas/camisetas-off";
+const URL = "https://www.acme.com/roupas/camisetas-off";
 const RICH = `<html lang="pt-BR"><head><title>Camisetas</title>
 <meta name="description" content="Camisetas off">
 <link rel="canonical" href="${URL}"><link rel="icon" href="/favicon.ico"></head>
@@ -44,8 +44,8 @@ const RICH = `<html lang="pt-BR"><head><title>Camisetas</title>
 const prod = () => makePageCapture({ url: URL, finalUrl: URL, side: "prod", html: RICH });
 const cand = (over = {}) =>
   makePageCapture({
-    url: URL.replace("www.oficina.com", "oficina-reserva.deco.site"),
-    finalUrl: URL.replace("www.oficina.com", "oficina-reserva.deco.site"),
+    url: URL.replace("www.acme.com", "acme-store.deco.site"),
+    finalUrl: URL.replace("www.acme.com", "acme-store.deco.site"),
     side: "cand",
     screenshotPath: "/tmp/plp-mobile-cand.png",
     ...over,

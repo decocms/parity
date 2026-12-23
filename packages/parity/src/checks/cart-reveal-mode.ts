@@ -9,7 +9,7 @@ import type { CheckContext } from "./index.ts";
  *   between prod and cand, but a status compare misses a class of real
  *   regression: the minicart trigger MARKUP differs between sides, so the
  *   site behaves differently for the user even when both step 7s
- *   complete. Classic example from the miess migration:
+ *   complete. Classic example from the store-a migration:
  *   - prod: minicart trigger requires HOVER and reveals an inline drawer
  *   - cand: minicart trigger is an `<a href="/checkout">` (click navigates)
  *   On cand, the user is yanked to checkout the moment they click the cart
@@ -27,7 +27,7 @@ import type { CheckContext } from "./index.ts";
  *     (issue #47): the heuristic classifier failed on one markup, so we
  *     can't tell if the user-visible UX actually diverges. Surfacing
  *     this as critical is a false positive — see issue #47 for the
- *     miess case where UX was identical but prod-side classification
+ *     store-a case where UX was identical but prod-side classification
  *     fell into the default bucket.
  */
 

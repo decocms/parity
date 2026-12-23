@@ -33,7 +33,7 @@ export async function plpPagination(ctx: CheckContext): Promise<CheckResult> {
   const start = Date.now();
   const issues: Issue[] = [];
   if (ctx.rc.profile === "content") {
-    // A content site has no listing to paginate; a URL shaped like one (/inspira on a blog) is not.
+    // A content site has no listing to paginate; a URL shaped like one (/lookbook on a blog) is not.
     return {
       name: "plp-pagination",
       status: "skipped",
@@ -143,7 +143,7 @@ export async function plpPagination(ctx: CheckContext): Promise<CheckResult> {
           ? "no product links in the fetched HTML (listing is client-rendered)"
           : `listing answered HTTP ${page1.status}`;
     } else if (page1.productPaths.length < MIN_LISTING_PRODUCTS) {
-      // A content page with a shelf is not a paginated listing: one product on /inspira (a blog
+      // A content page with a shelf is not a paginated listing: one product on /lookbook (a blog
       // home) was "page=2 shows the same 1 products", filed critical on both sides every round.
       unjudged[side] =
         `only ${page1.productPaths.length} product link(s) on page 1: a shelf, not a paginated listing`;

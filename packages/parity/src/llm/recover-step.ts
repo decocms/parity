@@ -62,7 +62,7 @@ export function compactHtmlForRecovery(html: string, maxChars = 12_000): string 
       }
     });
     // Keep only elements likely to be interactive or contain them. Added
-    // `[aria-label]` so static text-only elements (like Bagaggio's
+    // `[aria-label]` so static text-only elements (like store-b's
     // `[aria-label='Tamanho P - Disponível']` size buttons) survive even
     // when they don't carry a role/button tag explicitly.
     const allowed = $(

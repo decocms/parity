@@ -105,9 +105,7 @@ export async function checkCommand(opts: CheckCommandOptions): Promise<number> {
   const pagePath = (opts.page || "/").trim();
   if (/^[a-z][a-z0-9+.-]*:/i.test(pagePath)) {
     console.error(
-      chalk.red(
-        `--page deve ser um caminho relativo (e.g. "/bota-tudao-2025"), recebido: ${pagePath}`,
-      ),
+      chalk.red(`--page deve ser um caminho relativo (e.g. "/promo-2025"), recebido: ${pagePath}`),
     );
     return 2;
   }

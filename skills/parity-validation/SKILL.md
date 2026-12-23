@@ -103,7 +103,7 @@ site issue. File it on `decocms/parity` repo (not the migration target):
 ```
 # One entry per line; blank lines and # comments ignored
 /                         # same path both sides
-/encimera-gc60/p->/ar-condicionado-12k/p   # different PDPs
+/cooktop-60/p->/ar-condicionado-12k/p   # different PDPs
 ```
 
 Write the file to `.parity/pages.txt` in the target repo.

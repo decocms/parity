@@ -1,6 +1,6 @@
-# miess run — cache & render-location learnings
+# VTEX store run — cache & render-location learnings
 
-A post-migration performance run on `deco-sites/miess-01-tanstack` (VTEX,
+A post-migration performance run on one store (VTEX,
 TanStack/Deco target, already live on a candidate worker). Not a migration: the
 site was built and the score was at target. Everything below came from optimizing
 it, which is exactly the ground the `performance` phase stands on.
@@ -18,8 +18,8 @@ it, which is exactly the ground the `performance` phase stands on.
 | PDP 404 HTML | 1.24 MB | 299 KB |
 | 3 related shelves, cold isolate | 5.78 s | 1.09 s |
 
-10 PRs merged: framework `decocms/blocks` #506, #526, #527, #528, #529, #530;
-site `deco-sites/miess-01-tanstack` #189, #192, #193, #194.
+10 PRs merged: 6 in the framework, `decocms/blocks` #506, #526, #527, #528, #529, #530;
+4 in the site repo.
 
 ## What we learned, by theme
 

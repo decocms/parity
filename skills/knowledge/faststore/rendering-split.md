@@ -8,8 +8,8 @@ and you need to know whether it is a defect or the architecture.
 
 **CMS data renders SSR. Product and search data render CSR. No exceptions.**
 
-Where a personalised search vendor is in use (Synerise on the Fila/New
-Balance/Umbro line), its requests are keyed to the shopper's `clientUUID` and
+Where a personalised search vendor is in use (Synerise, on one
+multi-brand line), its requests are keyed to the shopper's `clientUUID` and
 are browser-only, so product cells **never** appear in server HTML. SSR carries
 CMS sections, metadata, JSON-LD and gallery chrome. Curated platform collections
 also fetch client-side.
@@ -43,7 +43,7 @@ Four rules, each of which fails silently rather than loudly:
 
 - **The CMS route groups stay siblings.** `(cms-prod)` and `(cms-draft)` must not
   nest. Nesting re-stubs `cookies()` and drafts silently bind nothing. Pin it
-  with a test — `test/cmsRouteGroups.test.ts` in the Fila record.
+  with a test — `test/cmsRouteGroups.test.ts` in the production record.
 - **`revalidate` and `dynamic` are declared once, in the group's `layout.tsx`,
   as literals.** Segment config folds down from layouts, and a route file cannot
   import the constant — a non-literal `revalidate` hard-fails the build.
@@ -52,7 +52,7 @@ Four rules, each of which fails silently rather than loudly:
   silently never happens — the build is green and every request is a miss.
 - **Any `searchParams` read forces dynamic rendering.** If a page number must
   survive into a statically rendered route, it rides in `params` via a middleware
-  rewrite (`app/(cms-prod)/%5Fplp/[page]/[...slug]` in the Fila/Umbro record),
+  rewrite (`app/(cms-prod)/%5Fplp/[page]/[...slug]` in the production record),
   not in the query string. Tracking params disqualify a request from the
   cacheable shape entirely, because the cached payload carries the query of
   whichever request warmed it.

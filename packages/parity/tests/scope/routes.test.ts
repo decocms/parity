@@ -13,19 +13,19 @@ import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 const tmpDir = () => makeTmpDir().path;
 
-const scope = { allow: ["/inspira", "/inspira/**"], deny: ["/inspira/draft/**"] };
+const scope = { allow: ["/lookbook", "/lookbook/**"], deny: ["/lookbook/draft/**"] };
 
 describe("inScope", () => {
   const cases: [string, boolean][] = [
-    ["/inspira", true],
-    ["/inspira/", true],
-    ["/inspira/blog/dicas", true],
-    ["https://loja.example.com/inspira/blog?x=1#h", true],
-    ["/inspirador", false], // prefix of a segment is not the subtree
-    ["/electrolux", false],
+    ["/lookbook", true],
+    ["/lookbook/", true],
+    ["/lookbook/blog/dicas", true],
+    ["https://loja.example.com/lookbook/blog?x=1#h", true],
+    ["/lookbooks", false], // prefix of a segment is not the subtree
+    ["/brand-x", false],
     ["/eletrodomesticos/fogao", false],
     ["/", false],
-    ["/inspira/draft/a", false], // deny beats allow
+    ["/lookbook/draft/a", false], // deny beats allow
     ["/account", false],
   ];
   it("has a floor", () => expect(cases.length).toBeGreaterThan(8));
@@ -42,21 +42,21 @@ describe("inScope", () => {
 
 describe("pairs and filtering", () => {
   it("a pair is filtered by its PROD path; cand follows it", () => {
-    const s = { allow: ["/ecoplus"], deny: [] };
-    const pairs = [{ prod: "/ecoplus", cand: "/inspira/ecoplus" }, { prod: "/inspira/x", cand: "/inspira/x" }];
-    expect(filterInScope(pairs, s, (p) => p.prod).kept.map((p) => p.cand)).toEqual(["/inspira/ecoplus"]);
+    const s = { allow: ["/outlet"], deny: [] };
+    const pairs = [{ prod: "/outlet", cand: "/lookbook/outlet" }, { prod: "/lookbook/x", cand: "/lookbook/x" }];
+    expect(filterInScope(pairs, s, (p) => p.prod).kept.map((p) => p.cand)).toEqual(["/lookbook/outlet"]);
   });
   it("filterInScope reports what it dropped; no scope drops nothing", () => {
-    const urls = ["/inspira/a", "/electrolux", "/inspira"];
+    const urls = ["/lookbook/a", "/brand-x", "/lookbook"];
     const r = filterInScope(urls, scope, (u) => u);
-    expect(r.kept).toEqual(["/inspira/a", "/inspira"]);
-    expect(r.dropped).toEqual(["/electrolux"]);
+    expect(r.kept).toEqual(["/lookbook/a", "/lookbook"]);
+    expect(r.dropped).toEqual(["/brand-x"]);
     expect(filterInScope(urls, null, (u) => u).dropped).toEqual([]);
   });
   it("preview splits plan pages and seen routes", () => {
-    const p = previewRoutes(scope, ["/inspira/x", "/electrolux"], ["/account", "/inspira/y", "/inspira/y/"]);
-    expect(p.plan).toEqual({ in: ["/inspira/x"], out: ["/electrolux"] });
-    expect(p.seen).toEqual({ in: ["/inspira/y"], out: ["/account"] });
+    const p = previewRoutes(scope, ["/lookbook/x", "/brand-x"], ["/account", "/lookbook/y", "/lookbook/y/"]);
+    expect(p.plan).toEqual({ in: ["/lookbook/x"], out: ["/brand-x"] });
+    expect(p.seen).toEqual({ in: ["/lookbook/y"], out: ["/account"] });
   });
 });
 
@@ -70,8 +70,8 @@ describe("routes.json resolution", () => {
   it.each([
     ["empty allow", '{"allow":[]}'],
     ["corrupt json", "{nope"],
-    ["pattern without slash", '{"allow":["inspira"]}'],
-    ["wrong type", '{"allow":"/inspira"}'],
+    ["pattern without slash", '{"allow":["lookbook"]}'],
+    ["wrong type", '{"allow":"/lookbook"}'],
   ])("%s is a visible error, not 'none' and not 'nothing allowed'", (_n, body) => {
     const d = tmpDir();
     writeFileSync(join(d, "routes.json"), body);
@@ -80,14 +80,14 @@ describe("routes.json resolution", () => {
   });
   it("write is validated, atomic and logs routes-changed {by, from, to}", () => {
     const d = tmpDir();
-    writeRoutesScope(d, { allow: ["/inspira", "/inspira/**"] }, "cli");
-    writeRoutesScope(d, { allow: ["/inspira/**"], deny: ["/inspira/x"] }, "hub");
-    expect(loadRoutesScope(d)?.deny).toEqual(["/inspira/x"]);
+    writeRoutesScope(d, { allow: ["/lookbook", "/lookbook/**"] }, "cli");
+    writeRoutesScope(d, { allow: ["/lookbook/**"], deny: ["/lookbook/x"] }, "hub");
+    expect(loadRoutesScope(d)?.deny).toEqual(["/lookbook/x"]);
     const ev = readFileSync(join(d, "events.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
     const changed = ev.filter((e) => e.type === "routes-changed");
     expect(changed).toHaveLength(2);
     expect(changed[0].from).toBeNull();
-    expect(changed[1]).toMatchObject({ by: "hub", from: { allow: ["/inspira", "/inspira/**"] } });
+    expect(changed[1]).toMatchObject({ by: "hub", from: { allow: ["/lookbook", "/lookbook/**"] } });
     expect(() => writeRoutesScope(d, { allow: [] }, "cli")).toThrow();
     expect(() => writeRoutesScope(d, { allow: ["nope"] }, "cli")).toThrow();
   });

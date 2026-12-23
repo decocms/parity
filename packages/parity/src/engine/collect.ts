@@ -1263,7 +1263,7 @@ async function readHtml(page: Page, capMs: number): Promise<string> {
  * skeleton wait + a 15s full-page screenshot) the budget is already spent and `remaining()`
  * bottoms out at 500ms — too short to serialize a big DOM. The race resolved "" on a page whose
  * screenshot showed it fully rendered, and every HTML check read that as a page with no links,
- * no title, no canonical (oficina, /roupas/camisetas-off mobile). The retry's fixed cap is paid
+ * no title, no canonical (store-d, /roupas/camisetas-off mobile). The retry's fixed cap is paid
  * for by the outer deadline's SAFETY_MARGIN_MS.
  */
 export async function snapshotHtml(page: Page, firstCapMs: number): Promise<string> {

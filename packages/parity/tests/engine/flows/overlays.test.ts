@@ -129,7 +129,7 @@ describe("dismissBlockingOverlay — structural detection (#146)", () => {
     expect(calls.closerClick).toBe(1);
   });
 
-  it("dismisses via an unnamed icon close control found by geometry (montecarlo case)", async () => {
+  it("dismisses via an unnamed icon close control found by geometry (store-c case)", async () => {
     // No named close button; the overlay's close is a bare <button><svg/></button>
     // that only structural geometry can locate.
     const { page } = fakePage({ closerVisible: false });

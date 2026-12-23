@@ -294,7 +294,7 @@ program
   )
   .option(
     "--pages <list>",
-    'Comma-separated paths to compare visually (overrides sitemap discovery). E.g. "/,/account,/p/some-product". Use "prod->cand" for a page that lives at DIFFERENT paths on each side (partial migration), e.g. "/encimera-gc60/p->/ar-condicionado-12k/p". Use this when you want deterministic coverage instead of sampled. Scopes the visual-diff + vitals-extra-pages passes ONLY — the flows crawl (--flows, default purchase-journey) discovers its own target pages independently and ignores this flag. To scope which page(s) a flow visits, use --flows to pick a lighter flow and/or set the matching *UrlHint (e.g. plpUrlHint) in .parityrc.json. Issue #178.',
+    'Comma-separated paths to compare visually (overrides sitemap discovery). E.g. "/,/account,/p/some-product". Use "prod->cand" for a page that lives at DIFFERENT paths on each side (partial migration), e.g. "/cooktop-60/p->/ar-condicionado-12k/p". Use this when you want deterministic coverage instead of sampled. Scopes the visual-diff + vitals-extra-pages passes ONLY — the flows crawl (--flows, default purchase-journey) discovers its own target pages independently and ignores this flag. To scope which page(s) a flow visits, use --flows to pick a lighter flow and/or set the matching *UrlHint (e.g. plpUrlHint) in .parityrc.json. Issue #178.',
   )
   .option(
     "--pages-file <path>",
@@ -436,7 +436,7 @@ program
   .description(
     "Single-site absolute audit. Runs console + vitals + network + images + SEO checks on ONE URL (no prod×cand comparison) and outputs a focused HTML report. Use for pre-launch or post-deploy 'what's broken right now' verification.",
   )
-  .requiredOption("--url <url>", "Base URL (e.g. https://miess-tanstack.deco-cx.workers.dev)")
+  .requiredOption("--url <url>", "Base URL (e.g. https://acme-tanstack.deco-cx.workers.dev)")
   .option("--viewport <viewport>", "mobile | desktop | tablet", "mobile")
   .option(
     "--pages <list>",
@@ -2441,7 +2441,7 @@ program
   .option("--prod <url>", "Production URL (base). Required by every check but content-freshness")
   .requiredOption("--cand <url>", "Candidate URL (base)")
   .option("--viewports <list>", "Comma-separated mobile,desktop,tablet", "mobile")
-  .option("--page <path>", "Pathname to capture (e.g. /bota-tudao-2025)", "/")
+  .option("--page <path>", "Pathname to capture (e.g. /promo-2025)", "/")
   .option("--repo <dir>", "content-freshness: target repo (read via git, never checked out)", ".")
   .option(
     "--ref <ref>",

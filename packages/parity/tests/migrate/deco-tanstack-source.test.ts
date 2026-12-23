@@ -207,7 +207,7 @@ describe("tanstackPinDrift", () => {
   };
   const built = { "@tanstack/react-router": "1.170.42", "@tanstack/react-start": "1.168.61" };
 
-  it("flags a router/start older than the binding is built against (haight: 1.166.x vs 8.22)", () => {
+  it("flags a router/start older than the binding is built against (1.166.x vs 8.22)", () => {
     const d = tanstackPinDrift(mk(built, { "@tanstack/react-router": "1.166.7", "@tanstack/react-start": "1.166.8" }));
     expect(d?.map((x) => `${x.name}@${x.builtAgainst}`)).toEqual([
       "@tanstack/react-router@1.170.42",

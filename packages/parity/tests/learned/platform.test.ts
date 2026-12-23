@@ -116,9 +116,9 @@ describe("detectPlatform — HTML heuristics", () => {
     // must NOT be mis-detected as vtex/vtex-fs.
     const html = `<html><body>
       ${'<div class="fs-16 vtex-thing"></div>'.repeat(8)}
-      <img src="/on/demandware.static/Sites-Sephora_BR-Site/-/default/logo.gif">
+      <img src="/on/demandware.static/Sites-Acme_BR-Site/-/default/logo.gif">
     </body></html>`;
-    expect(detectPlatform({ url: "https://www.sephora.com.br", html })).toBe("salesforce-commerce");
+    expect(detectPlatform({ url: "https://www.acme.com.br", html })).toBe("salesforce-commerce");
   });
 });
 
@@ -133,7 +133,7 @@ describe("detectSiteProfile (issue #409)", () => {
       <div data-deco data-section="x"></div>
     </body></html>`;
     expect(
-      detectSiteProfile({ url: "https://farmrio-tanstack.deco.site", html }),
+      detectSiteProfile({ url: "https://acme-tanstack.deco.site", html }),
     ).toBe("commerce");
   });
 
@@ -142,7 +142,7 @@ describe("detectSiteProfile (issue #409)", () => {
       <script src="https://store.vtexassets.com/arquivos/vtex.js"></script>
       <div data-deco data-section="x"></div>
     </body></html>`;
-    expect(detectSiteProfile({ url: "https://www.farmrio.com.br", html })).toBe("commerce");
+    expect(detectSiteProfile({ url: "https://www.acme.com.br", html })).toBe("commerce");
   });
 
   it("still classifies a genuine content site (no commerce marker) as content (#254/#255)", () => {

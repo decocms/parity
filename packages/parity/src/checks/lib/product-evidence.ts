@@ -16,7 +16,7 @@ const BUY_BUTTON_RE =
 /**
  * Whether the HTML is actually a product page. The URL shape alone is not
  * enough: `/p` ends a VTEX PDP, but it also ends a blog post on a deco site
- * (oficina's "The Oficina Post" lives at `/the-post/<slug>/p`) and every
+ * (store-d's "The Acme Journal" lives at `/the-journal/<slug>/p`) and every
  * PDP-only check then reports the post as a product that lost its gallery.
  * Any one signal suffices — JSON-LD Product, product microdata/OG, a deco or
  * VTEX product marker, or a price next to a buy button.

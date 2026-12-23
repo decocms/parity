@@ -14,8 +14,8 @@ describe("isLocalhost (issue #55: detect dev servers to skip networkidle)", () =
   });
 
   it.each([
-    "https://www.granado.com.br/",
-    "https://miess-tanstack.deco-cx.workers.dev/",
+    "https://www.acme.com.br/",
+    "https://acme-tanstack.deco-cx.workers.dev/",
     "https://example.com/",
     "https://localtest.example.com/",
     "https://localhost.example.com/",

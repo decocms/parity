@@ -49,7 +49,7 @@ export interface FindSourceResult {
 }
 
 /**
- * Brand slug from a production URL: `https://www.osklen.com.br/` → `osklen`,
+ * Brand slug from a production URL: `https://www.acme.com.br/` → `acme`,
  * `https://loja.acme.com.br` → `acme`. Returns null when the host carries no
  * usable label (an IP, `localhost`).
  */
@@ -65,7 +65,7 @@ export function slugFromUrl(url: string): string | null {
   return label ?? null;
 }
 
-/** Collapse to comparable form: `deco-sites/OsklenBR` → `osklenbr`. */
+/** Collapse to comparable form: `deco-sites/AcmeBR` → `acmebr`. */
 function norm(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]/g, "");
 }

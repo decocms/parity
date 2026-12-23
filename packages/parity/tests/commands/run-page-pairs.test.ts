@@ -20,7 +20,7 @@ import { makeRun } from "../helpers/make-run.ts";
  * Explicit prod->cand page pairs.
  *
  * A partially-migrated storefront usually has NO path parity: the reference PDP
- * on prod is a product the candidate hasn't ported yet, so `/encimera-gc60/p`
+ * on prod is a product the candidate hasn't ported yet, so `/cooktop-60/p`
  * has to be compared against `/ar-condicionado-12k/p`. Before pairs, every
  * check that calls `pairCaptures` keyed off the URL pathname, so those two
  * captures landed in different buckets and were reported as two orphans — no
@@ -37,8 +37,8 @@ describe("parsePagePair", () => {
   });
 
   it("splits an arrow entry into distinct prod and cand paths", () => {
-    expect(parsePagePair("/encimera-gc60/p->/ar-condicionado-12k/p")).toEqual({
-      prod: "/encimera-gc60/p",
+    expect(parsePagePair("/cooktop-60/p->/ar-condicionado-12k/p")).toEqual({
+      prod: "/cooktop-60/p",
       cand: "/ar-condicionado-12k/p",
     });
   });
@@ -74,14 +74,14 @@ function capture(url: string, pairKey?: string): PageCapture {
 
 describe("captureKey with an explicit pairKey", () => {
   it("falls back to the URL pathname when no pairKey is set", () => {
-    expect(captureKey(capture("https://prod.example.com/encimera-gc60/p"))).toBe(
-      "/encimera-gc60/p::mobile",
+    expect(captureKey(capture("https://prod.example.com/cooktop-60/p"))).toBe(
+      "/cooktop-60/p::mobile",
     );
   });
 
   it("makes two different paths pair when both carry the same pairKey", () => {
-    const prod = capture("https://prod.example.com/encimera-gc60/p", "/encimera-gc60/p");
-    const cand = capture("https://cand.example.com/ar-condicionado-12k/p", "/encimera-gc60/p");
+    const prod = capture("https://prod.example.com/cooktop-60/p", "/cooktop-60/p");
+    const cand = capture("https://cand.example.com/ar-condicionado-12k/p", "/cooktop-60/p");
     expect(captureKey(prod)).toBe(captureKey(cand));
   });
 

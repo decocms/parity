@@ -9,12 +9,12 @@ import { loadRoutesScope } from "../../src/scope/routes.ts";
 import { mockFetch } from "../helpers/mock-fetch.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
-const scope = { allow: ["/inspira", "/inspira/**"], deny: [] as string[] };
-// A blog under /inspira on a domain whose sitemap is mostly another stack's storefront.
+const scope = { allow: ["/lookbook", "/lookbook/**"], deny: [] as string[] };
+// A blog under /lookbook on a domain whose sitemap is mostly another stack's storefront.
 const sitemap = `<urlset>${[
-  "/inspira",
-  "/inspira/blog/dicas",
-  "/electrolux",
+  "/lookbook",
+  "/lookbook/blog/dicas",
+  "/brand-x",
   "/eletrodomesticos/fogao",
   "/cafeteira-x/p",
   "/account",
@@ -31,7 +31,7 @@ describe("sitemap choke point", () => {
     const all = await resolveSitemapUrls("https://x.com", undefined, { decoFallback: false });
     expect(all).toHaveLength(6);
     const scoped = await resolveSitemapUrls("https://x.com", undefined, { decoFallback: false, scope });
-    expect(scoped.map((u) => new URL(u).pathname)).toEqual(["/inspira", "/inspira/blog/dicas"]);
+    expect(scoped.map((u) => new URL(u).pathname)).toEqual(["/lookbook", "/lookbook/blog/dicas"]);
   });
 
   it("the visual sample never contains a storefront PLP/PDP, and no `/` home slot when / is out", async () => {
@@ -39,7 +39,7 @@ describe("sitemap choke point", () => {
     const sample = await discoverPagesFromSitemap("https://x.com", { sampleSize: 5, scope });
     const paths = sample.all.map((p) => p.path);
     expect(paths.length).toBeGreaterThan(0);
-    expect(paths.every((p) => p.startsWith("/inspira"))).toBe(true);
+    expect(paths.every((p) => p.startsWith("/lookbook"))).toBe(true);
     expect(paths).not.toContain("/");
   });
 
@@ -72,13 +72,13 @@ describe("parity routes", () => {
     const t = makeTmpDir();
     const un = quiet();
     try {
-      expect(routesSetCommand({ dir: t.path, allow: "/inspira,/inspira/**" })).toBe(0);
-      expect(routesAddCommand({ dir: t.path, pattern: "/inspira/draft/**", asDeny: true })).toBe(0);
-      expect(loadRoutesScope(t.path)?.deny).toEqual(["/inspira/draft/**"]);
+      expect(routesSetCommand({ dir: t.path, allow: "/lookbook,/lookbook/**" })).toBe(0);
+      expect(routesAddCommand({ dir: t.path, pattern: "/lookbook/draft/**", asDeny: true })).toBe(0);
+      expect(loadRoutesScope(t.path)?.deny).toEqual(["/lookbook/draft/**"]);
       expect(routesRemoveCommand({ dir: t.path, pattern: "/nope" })).toBe(2);
-      expect(routesRemoveCommand({ dir: t.path, pattern: "/inspira" })).toBe(0);
-      expect(routesRemoveCommand({ dir: t.path, pattern: "/inspira/**" })).toBe(2); // would empty allow
-      expect(loadRoutesScope(t.path)?.allow).toEqual(["/inspira/**"]);
+      expect(routesRemoveCommand({ dir: t.path, pattern: "/lookbook" })).toBe(0);
+      expect(routesRemoveCommand({ dir: t.path, pattern: "/lookbook/**" })).toBe(2); // would empty allow
+      expect(loadRoutesScope(t.path)?.allow).toEqual(["/lookbook/**"]);
       expect(routesSetCommand({ dir: t.path, allow: "" })).toBe(2);
       const events = readFileSync(join(t.path, "events.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
       expect(events.filter((e) => e.type === "routes-changed").length).toBe(3);
@@ -106,10 +106,10 @@ describe("parity routes", () => {
     try {
       require("node:fs").writeFileSync(
         join(t.path, "migration-plan.json"),
-        JSON.stringify({ pages: [{ path: "/inspira/a" }, { path: "/electrolux" }] }),
+        JSON.stringify({ pages: [{ path: "/lookbook/a" }, { path: "/brand-x" }] }),
       );
       const p = routesPreviewFor(t.path, scope);
-      expect(p.plan).toEqual({ in: ["/inspira/a"], out: ["/electrolux"] });
+      expect(p.plan).toEqual({ in: ["/lookbook/a"], out: ["/brand-x"] });
     } finally {
       t.cleanup();
     }

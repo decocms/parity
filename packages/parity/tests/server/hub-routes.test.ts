@@ -15,7 +15,7 @@ describe("hub: the route allow-list editor", () => {
     writeFileSync(join(dir, "migration.json"), JSON.stringify({ phase: "porting" }));
     writeFileSync(
       join(dir, "migration-plan.json"),
-      JSON.stringify({ pages: [{ path: "/inspira/a" }, { path: "/electrolux" }] }),
+      JSON.stringify({ pages: [{ path: "/lookbook/a" }, { path: "/brand-x" }] }),
     );
     const h = await startHub({ port: 0, token: TOKEN, uiDir: "", adminToken: ADMIN, migrations: [{ id: "alpha", dir }] });
     const call = (method: string, p: string, body?: unknown, admin?: string) =>
@@ -33,21 +33,21 @@ describe("hub: the route allow-list editor", () => {
       const none = await (await call("GET", "/api/routes")).json();
       expect(none).toMatchObject({ state: "none", canEdit: false });
 
-      const list = { allow: ["/inspira", "/inspira/**"] };
+      const list = { allow: ["/lookbook", "/lookbook/**"] };
       expect((await call("PUT", "/api/routes", list)).status).toBe(403);
       expect((await call("PUT", "/api/routes", list, "wrong")).status).toBe(403);
       expect(existsSync(join(dir, "routes.json"))).toBe(false);
 
       const ok = await call("PUT", "/api/routes", list, ADMIN);
       expect(ok.status).toBe(200);
-      expect((await ok.json()).preview.plan).toEqual({ in: ["/inspira/a"], out: ["/electrolux"] });
+      expect((await ok.json()).preview.plan).toEqual({ in: ["/lookbook/a"], out: ["/brand-x"] });
       const ev = readFileSync(join(dir, "events.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
       expect(ev.filter((e) => e.type === "routes-changed")).toEqual([
-        expect.objectContaining({ by: "hub", from: null, to: { allow: ["/inspira", "/inspira/**"], deny: [] } }),
+        expect.objectContaining({ by: "hub", from: null, to: { allow: ["/lookbook", "/lookbook/**"], deny: [] } }),
       ]);
 
       const read = await (await call("GET", "/api/routes", undefined, ADMIN)).json();
-      expect(read).toMatchObject({ state: "valid", canEdit: true, scope: { allow: ["/inspira", "/inspira/**"] } });
+      expect(read).toMatchObject({ state: "valid", canEdit: true, scope: { allow: ["/lookbook", "/lookbook/**"] } });
     } finally {
       await h.close();
       tmp.cleanup();
@@ -57,7 +57,7 @@ describe("hub: the route allow-list editor", () => {
   it("refuses an empty or malformed list (400) and never stores it", async () => {
     const { tmp, dir, h, call } = await setup();
     try {
-      for (const body of [{ allow: [] }, { allow: ["inspira"] }, { allow: "/x" }, { deny: ["/x"] }]) {
+      for (const body of [{ allow: [] }, { allow: ["lookbook"] }, { allow: "/x" }, { deny: ["/x"] }]) {
         expect((await call("PUT", "/api/routes", body, ADMIN)).status, JSON.stringify(body)).toBe(400);
       }
       expect(existsSync(join(dir, "routes.json"))).toBe(false);
@@ -83,9 +83,9 @@ describe("hub: the route allow-list editor", () => {
   it("preview of a draft needs only the hub token and writes nothing", async () => {
     const { tmp, dir, h, call } = await setup();
     try {
-      const r = await call("POST", "/api/routes/preview", { allow: ["/electrolux"] });
+      const r = await call("POST", "/api/routes/preview", { allow: ["/brand-x"] });
       expect(r.status).toBe(200);
-      expect((await r.json()).preview.plan).toEqual({ in: ["/electrolux"], out: ["/inspira/a"] });
+      expect((await r.json()).preview.plan).toEqual({ in: ["/brand-x"], out: ["/lookbook/a"] });
       expect(existsSync(join(dir, "routes.json"))).toBe(false);
     } finally {
       await h.close();

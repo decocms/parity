@@ -65,7 +65,7 @@ describe("purchaseJourneyFlow check", () => {
     expect(r.data?.comparedSteps).toBe(9);
   });
 
-  it("falha simétrica em open-minicart é inconclusiva, nunca pass (oficina: 18 steps, 0 falhas, PASS)", () => {
+  it("falha simétrica em open-minicart é inconclusiva, nunca pass (store-d: 18 steps, 0 falhas, PASS)", () => {
     // The real run: steps 1–6 ok on both sides (add-to-cart a false ok), then
     // open-minicart failed on both and the flow returned — go-checkout never ran.
     const stopped = journey({ "open-minicart": "failed" }).filter(

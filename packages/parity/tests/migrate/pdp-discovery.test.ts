@@ -18,10 +18,10 @@ describe("firstProductHref", () => {
     const html = `
       <a href="/maquiagem/">categoria</a>
       <a href="/logo.gif">logo</a>
-      <a href="/batom-vermelho-matte-P4501.html">produto</a>
+      <a href="/produto-exemplo-vermelho-P1234.html">produto</a>
     `;
-    expect(firstProductHref(html, "https://www.sephora.com.br", "salesforce-commerce")).toBe(
-      "https://www.sephora.com.br/batom-vermelho-matte-P4501.html",
+    expect(firstProductHref(html, "https://www.acme.com.br", "salesforce-commerce")).toBe(
+      "https://www.acme.com.br/produto-exemplo-vermelho-P1234.html",
     );
   });
 
@@ -36,10 +36,10 @@ describe("firstProductHref", () => {
     // The wishlist link appears first but must NOT be treated as a PDP.
     const html = `
       <a href="/on/demandware.store/Sites-X/pt_BR/Wishlist-Add?pid=745696&source=productdetail">wishlist</a>
-      <a href="/batom-vermelho-matte-P4501.html">produto</a>
+      <a href="/produto-exemplo-vermelho-P1234.html">produto</a>
     `;
     expect(firstProductHref(html, "https://loja.com", "salesforce-commerce")).toBe(
-      "https://loja.com/batom-vermelho-matte-P4501.html",
+      "https://loja.com/produto-exemplo-vermelho-P1234.html",
     );
   });
 

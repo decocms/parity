@@ -172,10 +172,10 @@ describe("studioConfigFromEnv", () => {
 
   it("respeita um endpoint org-scoped completo — a org vive na URL, não só no token", () => {
     const c = studioConfigFromEnv({
-      PARITY_STUDIO_URL: "https://studio.decocms.com/api/electrolux/mcp/self",
+      PARITY_STUDIO_URL: "https://studio.decocms.com/api/acme/mcp/self",
       PARITY_STUDIO_TOKEN: "y",
     } as NodeJS.ProcessEnv);
-    expect(c?.url).toBe("https://studio.decocms.com/api/electrolux/mcp/self");
+    expect(c?.url).toBe("https://studio.decocms.com/api/acme/mcp/self");
   });
 });
 
@@ -428,8 +428,8 @@ describe("mcpEndpoint", () => {
     ["https://studio.decocms.com", "https://studio.decocms.com/mcp/self"],
     ["https://studio.decocms.com/", "https://studio.decocms.com/mcp/self"],
     [
-      "https://studio.decocms.com/api/electrolux/mcp/self",
-      "https://studio.decocms.com/api/electrolux/mcp/self",
+      "https://studio.decocms.com/api/acme/mcp/self",
+      "https://studio.decocms.com/api/acme/mcp/self",
     ],
     ["https://studio.decocms.com/api/org/mcp/self/", "https://studio.decocms.com/api/org/mcp/self"],
   ])("%s -> %s", (input, expected) => {

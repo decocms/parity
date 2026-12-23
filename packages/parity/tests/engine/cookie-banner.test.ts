@@ -64,7 +64,7 @@ describe("acceptCookieBanner — text-only consent buttons (#172)", () => {
   it("clicks 'CONTINUAR E FECHAR' in a plain div banner that mentions cookies", async () => {
     const { page, clicked } = domPage(`
       <div id="app"><header><button id="cart">Carrinho</button></header>
-        <div class="fixed bottom-0"><p>Monte Carlo e os cookies: usamos cookies para melhorar sua experiência.</p>
+        <div class="fixed bottom-0"><p>Acme e os cookies: usamos cookies para melhorar sua experiência.</p>
           <div><button id="consent">CONTINUAR E FECHAR</button></div></div></div>`);
     expect(await acceptCookieBanner(page)).toBe(true);
     expect(clicked).toEqual(["consent"]);

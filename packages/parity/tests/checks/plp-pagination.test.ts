@@ -242,8 +242,8 @@ describe("plpPagination — fetch-based fallback (no step data)", () => {
     );
     const r = await plpPagination(
       makeContext({
-        prodFlows: [pjFlow("prod", "https://prod.example.com/inspira")],
-        candFlows: [pjFlow("cand", "https://cand.example.com/inspira")],
+        prodFlows: [pjFlow("prod", "https://prod.example.com/lookbook")],
+        candFlows: [pjFlow("cand", "https://cand.example.com/lookbook")],
       }),
     );
     expect(r.status).toBe("skipped");
@@ -502,7 +502,7 @@ describe("plpPagination on a content site", () => {
     const f = vi.fn(async () => new Response('<a href="/a/p">x</a>'));
     vi.stubGlobal("fetch", f);
     const page = (side: "prod" | "cand") =>
-      makePageCapture({ url: `https://${side}.example.com/inspira`, pairKey: "/inspira", side });
+      makePageCapture({ url: `https://${side}.example.com/lookbook`, pairKey: "/lookbook", side });
     const ctx = makeContext({ prodPages: [page("prod")], candPages: [page("cand")] });
     ctx.rc.profile = "content";
     const r = await plpPagination(ctx);

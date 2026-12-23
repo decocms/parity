@@ -15,5 +15,6 @@ Tick one — or add the `skip-docs` label to bypass.
 
 ## Checklist
 
+- [ ] No customer name, slug, domain or data in the code, the commits or this pull request (`AGENTS.md`)
 - [ ] `bun run check` (tsc) + `bun run lint` (biome) pass
 - [ ] Tests added/updated and `bun run test` passes

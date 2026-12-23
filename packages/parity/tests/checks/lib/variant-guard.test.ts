@@ -9,7 +9,7 @@ import { makeContext } from "../../helpers/make-context.ts";
 import { makePageCapture } from "../../helpers/make-page-capture.ts";
 
 /**
- * oficina: prod A/B-splits between the legacy Fresh build and the new TanStack
+ * store-d: prod A/B-splits between the legacy Fresh build and the new TanStack
  * one (`_deco_bucket`). A run drew Fresh on some prod pages and TanStack on
  * others, and every Fresh pair reported framework differences as regressions.
  */
@@ -34,7 +34,7 @@ const req = (i: number): NetworkEntry => ({
 const reqs = (n: number) => Array.from({ length: n }, (_, i) => req(i));
 
 function page(side: "prod" | "cand", path: string, stack: ServingStack, n: number): PageCapture {
-  const host = side === "prod" ? "https://www.oficina.com" : "https://oficina.deco.site";
+  const host = side === "prod" ? "https://www.acme.com" : "https://acme.deco.site";
   const html = stack === "fresh" ? FRESH_HTML : TANSTACK_HTML;
   return makePageCapture({
     url: `${host}${path}`,
@@ -76,8 +76,8 @@ describe("mixed prod variants", () => {
   it("adds a run caveat naming the split and how to pin it", () => {
     const { prodPages, candPages } = ctx();
     const caveats = detectRunCaveats({
-      prodUrl: "https://www.oficina.com",
-      candUrl: "https://oficina.deco.site",
+      prodUrl: "https://www.acme.com",
+      candUrl: "https://acme.deco.site",
       prodPages,
       candPages,
       llmEnabled: true,
@@ -122,8 +122,8 @@ describe("false-positive guard: one variant per side", () => {
     expect(raw.issues.length).toBeGreaterThan(0); // floor: there was something to keep
     expect({ ...guarded, durationMs: 0 }).toEqual({ ...raw, durationMs: 0 });
     const caveats = detectRunCaveats({
-      prodUrl: "https://www.oficina.com",
-      candUrl: "https://oficina.deco.site",
+      prodUrl: "https://www.acme.com",
+      candUrl: "https://acme.deco.site",
       prodPages: c.prodPages,
       candPages: c.candPages,
       llmEnabled: true,
@@ -134,8 +134,8 @@ describe("false-positive guard: one variant per side", () => {
 
   it("an unpinned prod carrying an A/B cookie gets an info caveat, not a warn", () => {
     const caveats = detectRunCaveats({
-      prodUrl: "https://www.oficina.com",
-      candUrl: "https://oficina.deco.site",
+      prodUrl: "https://www.acme.com",
+      candUrl: "https://acme.deco.site",
       prodPages: [page("prod", "/", "fresh", 1)],
       candPages: [page("cand", "/", "tanstack", 1)],
       llmEnabled: true,

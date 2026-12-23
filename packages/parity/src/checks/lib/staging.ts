@@ -6,7 +6,7 @@ import { pairCaptures } from "./pairing.ts";
 /**
  * "The candidate is the same site, served on a staging host."
  *
- * The motivating run compared www.oficina.com against oficina-reserva.deco.site — the deco site the
+ * The motivating run compared www.acme.com against acme-store.deco.site — the deco site the
  * production domain will point at. deco marks every non-production host `noindex, nofollow`, and
  * vendors (pixels, anti-fraud, session replay) only fire on the domain they are licensed for. So the
  * staging host reports `noindex` on every page and a dozen "missing" third parties, all of which
@@ -14,7 +14,7 @@ import { pairCaptures } from "./pairing.ts";
  * one run, burying everything real.
  *
  * The signal: the two sides live on different hosts AND most of the pages prod serves as indexable
- * are `noindex` on cand. Most, not every: on oficina one mobile `/logout` capture came back with a
+ * are `noindex` on cand. Most, not every: on store-d one mobile `/logout` capture came back with a
  * head but no robots tag while its desktop twin had it, and a flow that follows a link off-site
  * (a YouTube channel) pairs two pages that are neither side's site — "every" let either of those
  * turn eight expected noindex pages back into criticals. Most, not some: one noindexed page among

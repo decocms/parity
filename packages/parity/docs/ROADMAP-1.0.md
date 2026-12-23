@@ -33,7 +33,7 @@ com invalidação real.
 ### Achado do M6: run completo trava neste ambiente de dev, causa não isolada
 
 Rodando `parity run` completo (múltiplos viewports/sides concorrentes) contra
-o par de referência bagaggio (prod Fresh × cand TanStack) neste ambiente
+o par de referência store-b (prod Fresh × cand TanStack) neste ambiente
 sandboxed, o pipeline trava sem exceção na fase de collect, sem nem
 completar `launchBrowser()` pela segunda vez no processo (a primeira chamada,
 feita pela validação ao vivo de seletores do M4, sempre completa com
@@ -78,7 +78,7 @@ de reivindicar uma validação completa que não foi de fato alcançada.
 Varredura de todas as issues (abertas e fechadas) atrás de pistas de bugs e
 melhorias ainda não endereçadas:
 
-- **#54 (Bagaggio post-mortem)** — a fonte mais rica: 6 classes de bugs que o
+- **#54 (store-b post-mortem)** — a fonte mais rica: 6 classes de bugs que o
   parity não pegou. **M2.5 concluído**: flow `spa-navigation` (prioridade
   máxima segundo a própria issue) e check `serverfn-hover-flood`. Já coberto
   desde então: `picture-missing-dims` (CLS de `<img>` sem dims), classificação

@@ -17,7 +17,7 @@ export function htmlUnread(page: PageCapture): boolean {
  * Wrap a check that reads `PageCapture.html` so an unread snapshot is never judged.
  *
  * Read as-is, an empty cand snapshot is a page with 0 links, 0 buttons, no title and no
- * canonical: three `high` findings on a page whose screenshot shows it fully rendered (oficina,
+ * canonical: three `high` findings on a page whose screenshot shows it fully rendered (store-d,
  * /roupas/camisetas-off mobile). The guard sits here, once, rather than in each check, so a new
  * HTML check cannot forget it. A page key whose HTML was not read on either side is withheld
  * from the check on BOTH sides — judging the readable side alone is a one-sided verdict — and is

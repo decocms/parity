@@ -441,7 +441,7 @@ export async function openMinicart(
   const triggerHref = await trigger.locator.getAttribute("href").catch(() => null);
   const hrefHasCartTarget = !!triggerHref && /\/(checkout|cart|carrinho)/i.test(triggerHref);
 
-  // Strategy 1: hover FIRST on desktop (Miess prod opens drawer on hover).
+  // Strategy 1: hover FIRST on desktop (store-a prod opens drawer on hover).
   // Speculative — a hover-driven drawer opens quickly or not at all, so cap the
   // probe short and let the real click path (below) own the full reveal budget.
   if (ctx.viewport === "desktop") {

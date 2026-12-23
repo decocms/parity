@@ -43,7 +43,7 @@ call into: an override of a platform resolver replaces it entirely, so the
 platform's own fallback behaviour has to be reproduced by hand inside the
 override.
 
-In the Fila record this is how a product-name denylist works — `name` is
+In one production store this is how a product-name denylist works — `name` is
 rewritten only at the GraphQL layer, and both `StoreProduct.name` and
 `StoreProductGroup.name` had to be overridden, each reimplementing the platform's
 fallback chain. Two fields were deliberately **not** rewritten: `seo.title`

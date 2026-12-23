@@ -190,7 +190,7 @@ describe("pictureMissingDims — relative to prod", () => {
     });
 
   it("same gap on both sides → one low 'pre-existing in prod', never medium", () => {
-    // oficina: 21 <img>s without dims on cand's home, the same 21 on prod's.
+    // store-d: 21 <img>s without dims on cand's home, the same 21 on prod's.
     const files = Array.from({ length: 21 }, (_, i) => `b${i}.jpg`);
     const r = pictureMissingDims(
       ctx(pics(files, "https://cdn.vtex.com"), pics(files, "https://deco.site")),

@@ -610,9 +610,9 @@ const SEE_ALL = /ver tudo|ver todos|ver todas|see all|shop all|todos os produtos
 const CATEGORY_PREFER =
   /novidades|mais vendidos|new in|roupas|vestidos?|blusas?|saias?|shorts?|cal[cç]as?|macac|conjuntos?|moda praia|biqu[ií]nis?|mai[oô]s?|feminin|clothing|dress/i;
 const CATEGORY_DEMOTE =
-  /\betc\b|collab|acess[oó]ri|cal[cç]ados|bolsas?|beauty|casa|kids|infantil|\bpet\b|zee\.?dog|bazar|presente|\bgift\b/i;
+  /\betc\b|collab|acess[oó]ri|cal[cç]ados|bolsas?|beauty|casa|kids|infantil|\bpet\b|dog\b|bazar|presente|\bgift\b/i;
 
-/** Dismiss overlays AND accept the cookie banner (the FARM-navigation blocker). */
+/** Dismiss overlays AND accept the cookie banner (the store-g-navigation blocker). */
 async function dismissAll(page: import("playwright").Page, ctx: FlowContext): Promise<void> {
   await dismissOverlays(page, ctx).catch(() => undefined);
   await acceptCookieBanner(page, { loose: true });
@@ -1090,7 +1090,7 @@ async function onePass(
 }
 
 // Heuristic triggers that OPEN a size/variant selector (drawer/modal patterns
-// like FARM's "Selecione um tamanho"), so hidden size options become clickable.
+// like store-g's "Selecione um tamanho"), so hidden size options become clickable.
 // Kept text/aria-based (not site-specific ids) so it generalises across stores.
 const OPEN_VARIANT_SELECTORS = [
   'button:has-text("Selecione um tamanho")',
@@ -1103,7 +1103,7 @@ const OPEN_VARIANT_SELECTORS = [
 
 /**
  * Find a sibling *colourway* of the current product — a different colour of the
- * same style, which on many stores (FARM included) is a SEPARATE product page.
+ * same style, which on many stores (store-g included) is a SEPARATE product page.
  * Colourways share the product reference id in the slug (…-<ref>-<sku>/p) but
  * differ elsewhere. Switching to one is a real page navigation, which is exactly
  * where a SPA (TanStack) beats an MPA reload (Fresh) — the headline of the
@@ -1180,7 +1180,7 @@ async function clickDifferentSwatch(
  *   1. Inline swatches — COLOR first (changes the gallery), else SIZE; clicks a
  *      swatch that is NOT the pre-selected first one.
  *   2. Open a closed size/variant selector (drawer/modal trigger), then retry (1)
- *      — stores like FARM hide sizes behind "Selecione um tamanho".
+ *      — stores like store-g hide sizes behind "Selecione um tamanho".
  *   3. LLM fallback (budget-gated, same machinery `purchase-journey` uses): reads
  *      the DOM and clicks the right control on any custom markup, then retries (1).
  * Falls back to the generic `selectVariant` heuristic (variant rows / quantity).
@@ -1328,7 +1328,7 @@ async function pickBestPlp(
     }
   };
   // The LLM's semantic pick first, then header-nav category links, then a few
-  // common apparel-category slugs — many stores (FARM included) don't use `/c/`
+  // common apparel-category slugs — many stores (store-g included) don't use `/c/`
   // paths, so the header-nav selectors find nothing and we'd otherwise be stuck
   // with only the LLM's (often campaign) pick.
   push((await findCategoryUrl(page, ctx).catch(() => null))?.url);
@@ -1499,7 +1499,7 @@ async function plpCandidatePaths(
   const rank = (p: string) => (CATEGORY_PREFER.test(p) ? 0 : CATEGORY_DEMOTE.test(p) ? 2 : 1);
   // A pinned --plp wins outright; otherwise sort ALL candidates apparel-first so
   // a real clothing category (/novidades) beats an accessories sub-home
-  // (/farm-etc) even when the LLM's semantic pick was the latter.
+  // (/brand-etc) even when the LLM's semantic pick was the latter.
   if (ctx.rc.plpUrlHint) {
     const [hint, ...rest] = out;
     rest.sort((a, b) => rank(a) - rank(b));
@@ -1810,7 +1810,7 @@ export async function runSideBenchmark(opts: RunSideOptions): Promise<SideBenchm
  * not `some` (#408): the reported `ms` is the median across ALL samples,
  * including any that capped out, so one lucky pass among several timeouts must
  * not stamp the whole phase `ok: true` — that hid two of three timed-out
- * samples behind a single successful one in the farmrio.com.br incident.
+ * samples behind a single successful one in the acme.com.br incident.
  */
 export function aggregatePhase(step: string, samples: StepTiming[]): StepTiming {
   // Same `every` reasoning for prefetch: the median may be a cold sample, so one

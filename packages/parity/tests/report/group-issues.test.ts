@@ -4,7 +4,7 @@ import { makeIssue } from "../helpers/make-run.ts";
 
 describe("normalizeSummary", () => {
   it("strips paths, viewports and numbers so page variants collide", () => {
-    const a = normalizeSummary("Status divergente em /granado/aniversario::mobile: prod=200");
+    const a = normalizeSummary("Status divergente em /marca/aniversario::mobile: prod=200");
     const b = normalizeSummary("Status divergente em /outra/pagina::desktop: prod=404");
     expect(a).toBe(b);
   });

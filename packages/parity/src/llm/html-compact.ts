@@ -69,7 +69,7 @@ export function isSemanticClassToken(token: string): boolean {
  *   3. Strip URL-encoded JSON in data-event / data-track attrs (Deco
  *      sites embed product analytics blobs that can be 5-10kb each).
  *   4. Re-extract the shelf region using broader patterns (Deco TanStack
- *      uses `[data-product-list]`; Bagaggio carries `aria-label="view product"`
+ *      uses `[data-product-list]`; store-b carries `aria-label="view product"`
  *      on the actual product link).
  */
 export function compactHtmlForSelectors(html: string, maxChars = 30_000): string {
@@ -131,7 +131,7 @@ export function compactHtmlForSelectors(html: string, maxChars = 30_000): string
 
     // First "shelf"/product list-like region. Includes:
     // - explicit data attrs from VTEX / Deco classic
-    // - `data-product-list` from Deco TanStack (bagaggio pattern)
+    // - `data-product-list` from Deco TanStack (store-b pattern)
     // - any `<a aria-label="view product">` link's container
     const shelf = $(
       "[data-product-card], [data-deco='view-product'], [data-product-list], article a[href*='/p/'], article a[href*='/products/'], a[aria-label='view product']",

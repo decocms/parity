@@ -107,7 +107,7 @@ Every section must have ALL THREE or the CMS will silently drop it:
    - Run `node scripts/sort-cms-whitelists.mjs` to fix; it auto-sorts
    - Pre-push hook validates this — a malformed whitelist blocks the push
 
-## Hard rules (from the electrolux-poc AGENTS.md pattern)
+## Hard rules (from the AGENTS.md of one FastStore v4 store)
 
 - **Mobile-first CSS**: base = mobile, increments with `>=` breakpoints. No desktop-first.
 - **Only `--fs-*` tokens**: never hex/rgb/px in components. Check `docs/tokens.md`.

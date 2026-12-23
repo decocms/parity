@@ -30,7 +30,7 @@ Two image sources = `<picture>`, not a JS branch:
    `registerLayoutSections` caches by component name with no UA variation.
 2. **Hydration.** `useDevice` reads `RequestContext` (server-only, AsyncLocalStorage).
    The client re-render has no request, falls back to the default, and produces
-   different markup → React #418/#419 + layout shift. On casaevideo this single class
+   different markup → React #418/#419 + layout shift. On one store this single class
    of bug was CLS `1.04 → ~0.3`. A `Device.Provider` hardcoded to
    `value={{ isMobile: true }}` in `__root.tsx` is the same bug with the volume up:
    every visitor gets mobile.

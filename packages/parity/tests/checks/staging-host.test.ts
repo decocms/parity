@@ -13,8 +13,8 @@ import { makePageCapture } from "../helpers/make-page-capture.ts";
 import { mockFetch } from "../helpers/mock-fetch.ts";
 
 // The real case: the same deco site, prod on its domain, cand on the staging host it will point to.
-const PROD = "https://www.oficina.com";
-const STAGING = "https://oficina-reserva.deco.site";
+const PROD = "https://www.acme.com";
+const STAGING = "https://acme-store.deco.site";
 
 function html(opts: { robots?: string; canonical?: string; ogUrl?: string }): string {
   return `<!doctype html><html><head><title>T</title>
@@ -359,7 +359,7 @@ describe("html-structural-diff on a staging host", () => {
   });
 
   it("a script on prod's own domain loaded from cand is first-party, not a vendor", () => {
-    const own = '<script src="https://load.metricsvtex.oficina.com/x.js"></script>'.repeat(3);
+    const own = '<script src="https://load.metrics.acme.com/x.js"></script>'.repeat(3);
     const { prodPages, candPages } = pairWith(STAGING, "", own);
     const r = htmlStructuralDiff(makeContext({ prodPages, candPages }));
     expect(r.issues.find((i) => i.id.startsWith("html-structural:counts:"))?.summary).toMatch(

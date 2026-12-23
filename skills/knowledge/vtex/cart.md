@@ -12,7 +12,6 @@ const { cart, addItem, removeItem, updateItem } = useCart();
 
 Override by copying `.faststore/src/components/cart/CartSidebar.tsx` to
 `src/components/cart/CartSidebar.tsx`, then modify. Never edit the `.faststore/` copy.
-Reference visual: `loja.electrolux.com.br` CartSidebar.
 
 ## expectedOrderFormSections
 

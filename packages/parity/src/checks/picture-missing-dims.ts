@@ -6,7 +6,7 @@ import { captureKey } from "./lib/pairing.ts";
 /**
  * Picture-without-dimensions CLS detector (issue #54, Tier 0).
  *
- * Root cause from the bagaggio migration: components rendered
+ * Root cause from the store-b migration: components rendered
  *
  *   <Picture>
  *     <Source media="..." srcset="..."/>
@@ -19,7 +19,7 @@ import { captureKey } from "./lib/pairing.ts";
  * content shifted 100–300 px when each image finished decoding.
  *
  * The scan is static HTML, and the verdict is relative: prod is the baseline. Judged on cand
- * alone it filed 19 medium findings on a migration (oficina) whose prod ships the very same
+ * alone it filed 19 medium findings on a migration (store-d) whose prod ships the very same
  * <img>s without dimensions — a pre-existing gap, not a migration defect. Only what cand made
  * WORSE is medium; what prod shares is low "pre-existing — worth fixing" (the way
  * console-errors treats a shared error). No prod HTML to compare → inconclusive: a one-sided

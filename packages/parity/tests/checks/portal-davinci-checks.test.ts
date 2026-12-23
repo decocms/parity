@@ -81,46 +81,46 @@ describe("fontParity", () => {
     expect(r.status).toBe("pass");
   });
 
-  // oficina.com's prod domain points at the same deco site as cand, plus a
+  // acme.com's prod domain points at the same deco site as cand, plus a
   // third-party widget that only runs on the production domain and pulls its
   // own Next.js font file.
-  const OFICINA_PROD = "https://www.oficina.com/";
-  const OFICINA_CAND = "https://oficina-reserva.deco.site/";
+  const STORE_PROD = "https://www.acme.com/";
+  const STORE_CAND = "https://acme-store.deco.site/";
   const ownFonts = (origin: string, files: string[]) => [
     ...files.map((f) => fontReq(`${origin}fonts/${f}`)),
     fontReq("https://fonts.gstatic.com/s/publicsans/v14/ijwRs572Xtc6ZYQws9YVwnNGfJ4.woff2"),
   ];
-  const OFICINA_FILES = [
-    "NoeText-Book.woff2",
-    "NoeText-Italic.woff2",
-    "StelvioGrotesk-Regular.woff2",
+  const STORE_FILES = [
+    "BrandSerif-Book.woff2",
+    "BrandSerif-Italic.woff2",
+    "BrandGrotesk-Regular.woff2",
   ];
 
-  it("oficina: a prod-only third-party widget font is informational, not a missing weight", () => {
+  it("store-d: a prod-only third-party widget font is informational, not a missing weight", () => {
     const widget = fontReq(
       "https://widget.reviews-vendor.io/_next/static/media/0ecabae3741772cf-s.woff2",
     );
     const prodNet = [
-      ...ownFonts(OFICINA_PROD, OFICINA_FILES),
-      fontReq(`${OFICINA_PROD}fonts/NoeText-Book.woff2`), // preload + fetch of the same file
+      ...ownFonts(STORE_PROD, STORE_FILES),
+      fontReq(`${STORE_PROD}fonts/BrandSerif-Book.woff2`), // preload + fetch of the same file
       widget,
     ];
     const r = fontParity(
       makeContext({
         prodPages: [
           makePageCapture({
-            url: OFICINA_PROD,
-            finalUrl: OFICINA_PROD,
+            url: STORE_PROD,
+            finalUrl: STORE_PROD,
             side: "prod",
             network: prodNet,
           }),
         ],
         candPages: [
           makePageCapture({
-            url: OFICINA_CAND,
-            finalUrl: OFICINA_CAND,
+            url: STORE_CAND,
+            finalUrl: STORE_CAND,
             side: "cand",
-            network: ownFonts(OFICINA_CAND, OFICINA_FILES),
+            network: ownFonts(STORE_CAND, STORE_FILES),
           }),
         ],
       }),
@@ -134,24 +134,24 @@ describe("fontParity", () => {
       makeContext({
         prodPages: [
           makePageCapture({
-            url: OFICINA_PROD,
-            finalUrl: OFICINA_PROD,
+            url: STORE_PROD,
+            finalUrl: STORE_PROD,
             side: "prod",
-            network: ownFonts(OFICINA_PROD, OFICINA_FILES),
+            network: ownFonts(STORE_PROD, STORE_FILES),
           }),
         ],
         candPages: [
           makePageCapture({
-            url: OFICINA_CAND,
-            finalUrl: OFICINA_CAND,
+            url: STORE_CAND,
+            finalUrl: STORE_CAND,
             side: "cand",
-            network: ownFonts(OFICINA_CAND, ["NoeText-Book.woff2", "StelvioGrotesk-Regular.woff2"]),
+            network: ownFonts(STORE_CAND, ["BrandSerif-Book.woff2", "BrandGrotesk-Regular.woff2"]),
           }),
         ],
       }),
     );
     expect(r.issues.map((i) => i.id)).toEqual(["font:fewer-fonts"]);
-    expect(r.issues[0]?.details).toMatch(/noetext-italic/);
+    expect(r.issues[0]?.details).toMatch(/brandserif-italic/);
   });
 });
 

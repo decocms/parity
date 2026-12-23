@@ -524,9 +524,9 @@ describe("rendered scan", () => {
 describe("routes the run touched", () => {
   it("reads routes from prose and rejects paths that are not routes", () => {
     const got = routesFromText(
-      "fixed /centenario and `/stone`, then /s?q=relogio. See src/sections/X.tsx, /Users/x/y, a/b, https://h.test/zzz, /ajuda/*, /.parity/rounds/1.md, /deco/invoke, 1/2",
+      "fixed /landing-a and `/landing-b`, then /s?q=relogio. See src/sections/X.tsx, /Users/x/y, a/b, https://h.test/zzz, /ajuda/*, /.parity/rounds/1.md, /deco/invoke, 1/2",
     );
-    expect(got).toEqual(["/centenario", "/stone", "/s?q=relogio"]);
+    expect(got).toEqual(["/landing-a", "/landing-b", "/s?q=relogio"]);
   });
 
   it("skips platform roots and static files, keeps pages with a dot in the slug", () => {
@@ -546,22 +546,22 @@ describe("routes the run touched", () => {
           JSON.stringify({ type: "phase-change", data: { page: "/old-lp, then /trend" } }),
           "{ torn",
           JSON.stringify({ page: "none — all closed" }),
-          JSON.stringify({ page: "/centenario" }),
+          JSON.stringify({ page: "/landing-a" }),
         ].join("\n"),
       );
       mkdirSync(join(dir.path, "rounds"));
-      writeFileSync(join(dir.path, "rounds", "4.md"), "**Merged:** #22 /centenario duplicate-path, /pulsetech fixed");
+      writeFileSync(join(dir.path, "rounds", "4.md"), "**Merged:** #22 /landing-a duplicate-path, /landing-c fixed");
       mkdirSync(join(dir.path, "qa"));
-      writeFileSync(join(dir.path, "qa", "sweep-r6.json"), JSON.stringify({ issues: [{ page: "/catalogo-coringa" }] }));
+      writeFileSync(join(dir.path, "qa", "sweep-r6.json"), JSON.stringify({ issues: [{ page: "/landing-d" }] }));
       writeFileSync(
         join(dir.path, "cms-sweep-plan.json"),
         JSON.stringify({ groups: [{ routes: [{ path: "/relogio/feminino" }] }] }),
       );
       writeFileSync(join(dir.path, "migration.json"), JSON.stringify({ queue: [{ card: "home /black-friday shelf" }] }));
       const r = collectTouchedRoutes(dir.path);
-      expect(r.events).toEqual(["/centenario", "/old-lp", "/trend"]);
+      expect(r.events).toEqual(["/landing-a", "/old-lp", "/trend"]);
       expect(r.sweeps).toEqual(
-        expect.arrayContaining(["/centenario", "/pulsetech", "/catalogo-coringa", "/relogio/feminino"]),
+        expect.arrayContaining(["/landing-a", "/landing-c", "/landing-d", "/relogio/feminino"]),
       );
       expect(r.cards).toEqual(["/black-friday"]);
     } finally {
@@ -580,10 +580,10 @@ describe("routes the run touched", () => {
 
   it("tiers join the scan in order with per-source counts, deduped, within the bound", () => {
     const r = selectScanPages(
-      { plan: ["/"], golden: ["/g"], events: ["/centenario", "/"], sweeps: ["/centenario", "/cms-a"], cards: [], sitemap: ["/s1", "/s2"] },
+      { plan: ["/"], golden: ["/g"], events: ["/landing-a", "/"], sweeps: ["/landing-a", "/cms-a"], cards: [], sitemap: ["/s1", "/s2"] },
       5,
     );
-    expect(r.paths).toEqual(["/", "/g", "/centenario", "/cms-a", "/s1"]);
+    expect(r.paths).toEqual(["/", "/g", "/landing-a", "/cms-a", "/s1"]);
     expect(r.from).toEqual({ plan: 1, golden: 1, events: 1, sweeps: 1, cards: 0, sitemap: 1 });
   });
 
@@ -594,7 +594,7 @@ describe("routes the run touched", () => {
       const plan = mkPlan();
       plan.components.push(comp("Campaign", { liveType: "site/sections/Redesign/Campaign.tsx" }));
       savePlan(tmp.path, plan);
-      writeFileSync(join(tmp.path, "events.jsonl"), JSON.stringify({ page: "/centenario" }));
+      writeFileSync(join(tmp.path, "events.jsonl"), JSON.stringify({ page: "/landing-a" }));
       console.log = () => undefined;
       let out = "";
       console.log = (x: string) => {
@@ -608,12 +608,12 @@ describe("routes the run touched", () => {
           fetchHtml: async () => "<p></p>",
           renderHtml: async (p) => {
             rendered.push(p);
-            return p === "/centenario" ? '<i data-manifest-key="site/sections/Redesign/Campaign.tsx"></i>' : "<p></p>";
+            return p === "/landing-a" ? '<i data-manifest-key="site/sections/Redesign/Campaign.tsx"></i>' : "<p></p>";
           },
           compare: async () => res({}),
         },
       );
-      expect(rendered).toContain("/centenario");
+      expect(rendered).toContain("/landing-a");
       const j = JSON.parse(out);
       expect(j).toMatchObject({ locatedRenderedOnly: 1, audited: 1 });
       expect(j.scanFrom.events).toBe(1);

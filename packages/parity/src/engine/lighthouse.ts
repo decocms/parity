@@ -1,7 +1,7 @@
 // Reusable Lighthouse runner — a fresh `npx lighthouse` process per page with
 // real (not simulated) mobile throttling (Slow 4G + 4x CPU) via
 // `--throttling-method=devtools`. Used by `parity benchmark` for the cold
-// first-visit Web Vitals pass (originally extracted from the FARM Rio vitals
+// first-visit Web Vitals pass (originally extracted from the store-g vitals
 // spike, since removed).
 //
 // The hardening here is load-bearing and was earned against real failures:

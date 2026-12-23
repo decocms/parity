@@ -4,7 +4,7 @@ import {
   NoLoaderProbesError,
 } from "../../src/extract/loader-props.ts";
 
-// Shaped after a real montecarlo page block: sections carrying a `page` prop
+// Shaped after a real store-c page block: sections carrying a `page` prop
 // whose __resolveType is the PLP loader, plus a shelf loader elsewhere.
 const decofile = {
   "pages-Home-1": {

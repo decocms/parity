@@ -88,7 +88,7 @@ describe("aggregateTheme", () => {
   });
 
   it("skips translucent overlays; elects an opaque chromatic color as primary", () => {
-    // Reproduces Electrolux: a translucent gray overlay is the most frequent
+    // Reproduces store-h: a translucent gray overlay is the most frequent
     // interactive bg, but the opaque brand navy (from text/border) must win.
     const t = aggregateTheme(
       raw({

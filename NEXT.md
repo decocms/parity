@@ -160,7 +160,7 @@ Add a test that creates a temp dir with a minimal `deno.json` + `fresh.gen.ts` +
 
 ## 5. Real migration dry-run
 
-> **PARTIAL.** Real runs happened (VTEX IO → FastStore v4, #230; farmrio, #181 and §16). Not yet
+> **PARTIAL.** Real runs happened (VTEX IO → FastStore v4, #230; a deco/Fresh store, #181 and §16). Not yet
 > traced end to end: deco/Fresh → TanStack through `deco-migrate` + `/parity:migrate`, with
 > per-agent time/tokens — which is what §2's porter tiering is waiting on.
 
@@ -353,7 +353,7 @@ packages/parity` first, which is easy to forget.
 ## 16. `parity heatmap` — what the first real run left open
 
 The zero-tolerance gate and the `qa` agent shipped and were run against a live
-migration (farmrio prod × candidate). These are the findings that survived that
+migration (store-g prod × candidate). These are the findings that survived that
 run and the review that followed it, none of them blocking, all of them real.
 
 ### 16a. Shared `settlePage` — DONE
@@ -382,7 +382,7 @@ shared `settlePage`: the hook is what all seven call sites already invoke, so
 putting it there reached every one of them with no call-site change. That
 **inverts 16a's dependency** — 16a is now hygiene, not a prerequisite.
 
-Verified against farmrio: 3 Web Animations entries pinned to frame 0 and paused,
+Verified against store-g: 3 Web Animations entries pinned to frame 0 and paused,
 1 media element paused and rewound, and the element's computed styles identical
 across two reads 600ms apart.
 

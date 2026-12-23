@@ -13,15 +13,17 @@ that measures a migration, and the Claude Code plugin that runs one.
 
 ---
 
-## This repo is public
+## Treat this repository as public
 
-Anything committed here is world-readable, including commit messages, issues and
-PR descriptions.
+Write everything here as if anyone can read it, including commit messages, issues
+and PR descriptions.
 
-**Fine to write:** technical findings on named client sites (that is what
-[`docs/`](./docs/) is for), production URLs that are already public, public
-template repo names, measured before/after numbers, and check or fixture data
-derived from a public page.
+**Do not write data that identifies a customer:** names, domains, site slugs,
+repositories, products, users, emails or IDs. [`AGENTS.md`](./AGENTS.md) has the
+full rule and the placeholders to use.
+
+**Fine to write:** technical findings without the site's name, public template
+repo names, and measured before/after numbers.
 
 **Never write:** contract values, prices, margins, deal terms, renewal dates or
 any other commercial figure · revenue targets, business goals or internal
@@ -273,7 +275,7 @@ of erroring.
   [`PLAN.md`](./PLAN.md) is the forward proposal — what parity should become.
 - `docs/` holds per-migration post-mortems
   ([portal-davinci](./docs/portal-davinci-learnings.md),
-  [miess](./docs/miess-learnings.md)); they are where the transform catalogs and
+  [a VTEX store](./docs/vtex-performance-learnings.md)); they are where the transform catalogs and
   agent-family decisions came from.
 
 ## Known limits (as of v0.33.x)

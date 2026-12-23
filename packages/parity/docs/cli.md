@@ -340,7 +340,7 @@ deco sites, a `_deco_bucket` cookie). `parity run` opens many fresh contexts
 (flows per viewport, vitals pages, visual pass), so without a pin prod is a
 different reference page by page: a Fresh prod page against a TanStack cand
 reports "+3 scripts", a vitals swing and a different checkout, none of which is
-the migration. Seen on oficina.com: prod set `_deco_bucket=worker:50`, one
+the migration. Seen on acme.com: prod set `_deco_bucket=worker:50`, one
 browser drew Fresh 8 times in a row while a parity run the same day drew
 TanStack.
 
@@ -406,8 +406,8 @@ is a product the candidate hasn't ported yet. Both `--pages` and `--pages-file`
 accept an arrow to pin the two sides explicitly:
 
 ```bash
-parity run --prod https://www.electrolux.com.ec --cand http://localhost:3000 \
-  --pages "/,/encimeraagaselectroluxgc60m60cm/p->/ar-condicionado-split-inverter-12k-2003379/p"
+parity run --prod https://www.acme.com.ec --cand http://localhost:3000 \
+  --pages "/,/cooktop-60/p->/ar-condicionado-12k/p"
 ```
 
 `/` compares `/` on both sides; the second entry navigates prod and cand to
@@ -2729,7 +2729,7 @@ the candidate's own selector so the cand side resolves at all:
 
 ```bash
 parity section --all \
-  --prod https://www.electrolux.com.ec \
+  --prod https://www.acme.com.ec \
   --cand http://localhost:3000 \
   --selector '.vtex-store-components-3-x-container' \
   --cand-selector '[data-fs-product-shelf]'
@@ -2861,7 +2861,7 @@ emitting a **single self-contained HTML** report (PT/EN toggle, mobile/desktop t
 scrollable full-page prints, links to every tested page).
 
 ```bash
-parity benchmark --prod https://www.farmrio.com.br --cand https://farmrio-tanstack.deco.site
+parity benchmark --prod https://www.acme.com.br --cand https://acme-tanstack.deco.site
 parity benchmark --prod ... --cand ... --plp /novidades --viewports mobile,desktop --open
 ```
 
