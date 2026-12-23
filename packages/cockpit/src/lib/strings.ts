@@ -225,7 +225,7 @@ export const S = {
     seeComponents: "Ver componentes",
     seeScan: "Ver varredura",
     seePage: "Ver página",
-    seeCoverage: "Ver cobertura", seeChecklist: "Abrir roteiro",
+    seeCoverage: "Ver cobertura", seeChecklist: "Abrir checklist",
     answer: "Responder",
   },
   where: {

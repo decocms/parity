@@ -138,7 +138,7 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
   const openLink = (link: string) => {
     if (link.startsWith("card:")) setScreen("board", { lens: null }, `card=${encodeURIComponent(link.slice(5))}`);
     else if (link === "components") setScreen("board", { lens: "components", "comp.seen": null }, "");
-    else if (link === "scenarios") setScreen("scenarios", { tab: "device" }, "");
+    else if (link === "qa-checklist") setScreen("scenarios", { tab: "checklist" }, "");
     else if (link.startsWith("page:")) setScreen("board", { lens: "pages", sheet: link.slice(5) }, "");
     else if (link === "questions") document.getElementById("waiting-on-you")?.scrollIntoView();
     else if (link === "coverage") document.getElementById("coverage-list")?.scrollIntoView();
