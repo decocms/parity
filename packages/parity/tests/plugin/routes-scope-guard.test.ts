@@ -22,40 +22,40 @@ function mig(routes: string | null, phase = "porting") {
   return dir;
 }
 const nav = (url: string) => ({ tool_name: `${PW}browser_navigate`, tool_input: { url } });
-const scoped = JSON.stringify({ allow: ["/inspira", "/inspira/**"], deny: ["/inspira/draft/**"] });
+const scoped = JSON.stringify({ allow: ["/lookbook", "/lookbook/**"], deny: ["/lookbook/draft/**"] });
 
 describe("routes-scope-guard hook", () => {
   it("opt-in: no routes.json, or no active migration, allows everything", () => {
-    expect(run(nav("https://x.com/electrolux"), mig(null)).denied).toBe(false);
-    expect(run(nav("https://x.com/electrolux"), mig(scoped, "done")).denied).toBe(false);
-    expect(run(nav("https://x.com/electrolux"), mkdtempSync(join(tmpdir(), "parity-none-"))).denied).toBe(false);
+    expect(run(nav("https://x.com/brand-x"), mig(null)).denied).toBe(false);
+    expect(run(nav("https://x.com/brand-x"), mig(scoped, "done")).denied).toBe(false);
+    expect(run(nav("https://x.com/brand-x"), mkdtempSync(join(tmpdir(), "parity-none-"))).denied).toBe(false);
   });
   it("denies navigation outside the list, allows inside, allows about:blank", () => {
     const d = mig(scoped);
-    expect(run(nav("https://x.com/inspira/blog/a"), d).denied).toBe(false);
-    expect(run(nav("https://x.com/electrolux"), d).denied).toBe(true);
-    expect(run(nav("https://x.com/inspira/draft/z"), d).denied).toBe(true);
+    expect(run(nav("https://x.com/lookbook/blog/a"), d).denied).toBe(false);
+    expect(run(nav("https://x.com/brand-x"), d).denied).toBe(true);
+    expect(run(nav("https://x.com/lookbook/draft/z"), d).denied).toBe(true);
     expect(run(nav("about:blank"), d).denied).toBe(false);
     expect(run({ tool_name: `${PW}browser_tabs`, tool_input: { action: "new", url: "https://x.com/account" } }, d).denied).toBe(true);
   });
   it("denies a script that navigates; allows one that does not", () => {
     const d = mig(scoped);
     const code = (c: string) => ({ tool_name: `${PW}browser_run_code_unsafe`, tool_input: { code: c } });
-    expect(run(code("await page.goto('https://x.com/electrolux')"), d).denied).toBe(true);
+    expect(run(code("await page.goto('https://x.com/brand-x')"), d).denied).toBe(true);
     expect(run(code("return document.title"), d).denied).toBe(false);
   });
-  it.each([["empty allow", '{"allow":[]}'], ["corrupt", "{nope"], ["no slash", '{"allow":["inspira"]}']])(
+  it.each([["empty allow", '{"allow":[]}'], ["corrupt", "{nope"], ["no slash", '{"allow":["lookbook"]}']])(
     "%s routes.json is a visible deny, never open and never silent",
     (_n, body) => {
-      const r = run(nav("https://x.com/inspira"), mig(body));
+      const r = run(nav("https://x.com/lookbook"), mig(body));
       expect(r.denied).toBe(true);
       expect(r.out).toContain("invalid");
     },
   );
   it.each(PREFIXES)("%s: denies a navigation and a navigating script outside the list", (pw) => {
     const d = mig(scoped);
-    expect(run({ tool_name: `${pw}browser_navigate`, tool_input: { url: "https://x.com/electrolux" } }, d).denied).toBe(true);
-    expect(run({ tool_name: `${pw}browser_navigate`, tool_input: { url: "https://x.com/inspira/a" } }, d).denied).toBe(false);
+    expect(run({ tool_name: `${pw}browser_navigate`, tool_input: { url: "https://x.com/brand-x" } }, d).denied).toBe(true);
+    expect(run({ tool_name: `${pw}browser_navigate`, tool_input: { url: "https://x.com/lookbook/a" } }, d).denied).toBe(false);
     expect(run({ tool_name: `${pw}browser_run_code_unsafe`, tool_input: { code: "await page.goto('https://x.com/a')" } }, d).denied).toBe(true);
   });
   it("is wired in hooks.json for the playwright tools", () => {
@@ -71,8 +71,8 @@ describe("routes-scope-guard hook", () => {
   });
   it("its matcher agrees with src/scope/routes.ts over one table (floor 12)", async () => {
     const mod = await import(script);
-    const scope = { allow: ["/inspira", "/inspira/**", "/a/*/c"], deny: ["/inspira/draft/**"] };
-    const paths = ["/inspira", "/inspira/", "/inspira/x/y", "/inspirador", "/", "/electrolux", "/inspira/draft", "/inspira/draft/a", "/a/b/c", "/a/b/d/c", "https://h.com/inspira/q?x=1#h", "/account"];
+    const scope = { allow: ["/lookbook", "/lookbook/**", "/a/*/c"], deny: ["/lookbook/draft/**"] };
+    const paths = ["/lookbook", "/lookbook/", "/lookbook/x/y", "/lookbooks", "/", "/brand-x", "/lookbook/draft", "/lookbook/draft/a", "/a/b/c", "/a/b/d/c", "https://h.com/lookbook/q?x=1#h", "/account"];
     expect(paths.length).toBeGreaterThanOrEqual(12);
     for (const p of paths) expect(mod.inScope(p, scope), p).toBe(tsInScope(p, scope));
   });

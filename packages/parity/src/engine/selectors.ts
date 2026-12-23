@@ -22,7 +22,7 @@ export const DEFAULT_SELECTORS = {
     "[data-testid='product-card'] a",
     ".product-card a",
     // Deco TanStack PLP: <div data-product-list><div class="card"><a aria-label="view product" href=".../p">
-    // (Issue #102 — caught by live testing against bagaggio.)
+    // (Issue #102 — caught by live testing against store-b.)
     "[data-product-list] a[aria-label='view product']",
     "[data-product-list] a[href$='/p']",
     "[data-product-list] a[href*='/p?']",
@@ -41,7 +41,7 @@ export const DEFAULT_SELECTORS = {
     "[data-deco='add-to-cart']",
     "[data-buy-button]",
     "[data-testid='add-to-cart']",
-    // Lowercase variants (Deco TanStack stores like bagaggio render the
+    // Lowercase variants (Deco TanStack stores like store-b render the
     // CTA as lowercase "comprar"). Playwright's :has-text is a substring
     // match but in some cases the rendered text differs from the markup
     // via CSS text-transform — selecting against the literal markup text
@@ -58,7 +58,7 @@ export const DEFAULT_SELECTORS = {
   minicartTrigger: [
     "[data-minicart-trigger]",
     "[data-testid='minicart-trigger']",
-    // Bagaggio / Deco TanStack: the cart icon button has aria-label="Sacola"
+    // store-b / Deco TanStack: the cart icon button has aria-label="Sacola"
     "[aria-label='Sacola']",
     "[aria-label*='sacola' i]",
     "[aria-label*='carrinho' i]",
@@ -73,7 +73,7 @@ export const DEFAULT_SELECTORS = {
     "input[name='shipping-zipcode']",
     "input[name='zipcode']",
     "input[name='cep']",
-    // Bagaggio / Deco TanStack: <input id="postalCodeInput" name="postalCode" inputMode="numeric" maxLength="8">
+    // store-b / Deco TanStack: <input id="postalCodeInput" name="postalCode" inputMode="numeric" maxLength="8">
     "input[name='postalCode']",
     "#postalCodeInput",
     "input[inputMode='numeric'][maxLength='8']",
@@ -105,7 +105,7 @@ export const DEFAULT_SELECTORS = {
     "a:text-is('Finalizar')",
     "button:text-is('Finalizar')",
     // "Continuar" is too generic page-wide; inside an open cart drawer it is
-    // the checkout CTA (oficina's minicart).
+    // the checkout CTA (store-d's minicart).
     "aside button:has-text('Continuar')",
     "aside a:has-text('Continuar')",
     "[role='dialog'] button:has-text('Continuar')",
@@ -113,7 +113,7 @@ export const DEFAULT_SELECTORS = {
   sizeSwatch: [
     "[data-size]:not([disabled]):not([aria-disabled='true']):not(.unavailable):not(.sold-out)",
     "[data-variant-size]:not([disabled]):not([aria-disabled='true']):not(.unavailable)",
-    // Bagaggio / Deco TanStack: aria-label="Tamanho P - Disponível" / "Tamanho M - Disponível"
+    // store-b / Deco TanStack: aria-label="Tamanho P - Disponível" / "Tamanho M - Disponível"
     // The " - Disponível" suffix means the variant is in stock; sold-out
     // ones carry "Esgotado" or no suffix, so the substring filter dodges them.
     "[aria-label^='Tamanho ']:has-text('Disponível')",
@@ -123,14 +123,14 @@ export const DEFAULT_SELECTORS = {
     "button[aria-label*='size' i]:not([aria-disabled='true']):not([disabled])",
     // Radio pickers (deco Fresh: `<input type=radio name=size class="opacity-0
     // absolute peer">` + sibling `<label for>`). Target the input itself — it
-    // sits on top of the label, so a label click is intercepted (oficina).
+    // sits on top of the label, so a label click is intercepted (store-d).
     "input[type='radio'][name*='size' i]:not([disabled])",
     "input[type='radio'][name*='tamanho' i]:not([disabled])",
     "label:has(input[name*='size' i]:not([disabled])) ",
     "[data-testid='size-selector'] button:not([disabled]):not(.unavailable)",
     ".size-selector button:not([disabled]):not(.unavailable):not(.sold-out)",
     // Last resort, and a loose one: Tailwind's `size-5` puts "size" in half the
-    // classes on a page — on oficina this matched the wishlist heart.
+    // classes on a page — on store-d this matched the wishlist heart.
     "[class*='size'] button:not([disabled]):not(.unavailable):not([aria-label*='favorit' i]):not([aria-label*='wishlist' i])",
   ],
   colorSwatch: [
@@ -242,7 +242,7 @@ export const DEFAULT_SELECTORS = {
    * silently failed (the most common false-positive in journey runs).
    */
   cartOpenedIndicator: [
-    // Notification toast (Bagaggio / Deco TanStack uses aria-label="Fechar notificação")
+    // Notification toast (store-b / Deco TanStack uses aria-label="Fechar notificação")
     "[aria-label='Fechar notificação']:visible",
     "[aria-label*='notificação' i]:visible",
     "[role='status']:visible",
@@ -263,7 +263,7 @@ export const DEFAULT_SELECTORS = {
   // revealed (issue #149). Name-based patterns false-negative on utility-CSS
   // (Tailwind) + `data-qa-*` markup, so the data-attribute forms come first
   // and are the ones a project overrides in `.parityrc.json` (e.g. the
-  // montecarlo drawer is `<div data-qa-minicart class="flex flex-col …">`).
+  // store-c drawer is `<div data-qa-minicart class="flex flex-col …">`).
   minicartPanel: [
     "[data-qa-minicart]",
     "[data-minicart]",
@@ -275,7 +275,7 @@ export const DEFAULT_SELECTORS = {
     "[class*='cart-drawer' i]",
     "[class*='drawer-cart' i]",
     // deco Fresh drawers can be a bare `<aside>` portalled to <body>, with no
-    // attribute at all (oficina) — its heading text is the only handle.
+    // attribute at all (store-d) — its heading text is the only handle.
     "aside:has-text('Sacola')",
     "aside:has-text('Carrinho')",
   ],

@@ -243,7 +243,7 @@ describe("speedupHeadline", () => {
   });
 
   it("is NOT reliable when the prod side hit a cap — a bare multiplier would be a lie", () => {
-    // Mirrors the farmrio.com.br incident: prod's total is inflated by two
+    // Mirrors the acme.com.br incident: prod's total is inflated by two
     // 12s timeouts, which is exactly what made 7.8x print instead of ~1x.
     const prod = { totalMs: 48_056, inconclusive: true };
     const cand = { totalMs: 6_162, inconclusive: false };
@@ -333,7 +333,7 @@ describe("noiseWarning (#274)", () => {
     spread: { minMs: min, maxMs: max, samples },
   });
 
-  it("warns when prod's own spread is wider than the prod↔cand delta (the farmrio case)", () => {
+  it("warns when prod's own spread is wider than the prod↔cand delta (the store-g case)", () => {
     // prod 7.1s–12s across passes, median 7.3s; cand 6.8s → a 0.5s "win" inside ~4.8s of noise.
     const w = noiseWarning(step(7_300, 7_140, 11_960), step(6_780, 6_700, 6_900));
     expect(w).toEqual({ side: "prod", noiseMs: 4_820, deltaMs: 520 });

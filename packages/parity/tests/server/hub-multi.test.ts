@@ -214,9 +214,9 @@ describe("hub sources from flags and config", () => {
   afterEach(() => tmp.cleanup());
 
   it("one bare --dir is the default migration; several get ids from the repo above .parity", () => {
-    expect(sourcesFromDirs([join(tmp.path, "technos", ".parity")]).map((s) => s.id)).toEqual(["default"]);
-    const many = sourcesFromDirs([join(tmp.path, "technos", ".parity"), join(tmp.path, "Other Store", ".parity"), `x=${join(tmp.path, "technos", ".parity")}`]);
-    expect(many.map((s) => s.id)).toEqual(["technos", "other-store", "x"]);
+    expect(sourcesFromDirs([join(tmp.path, "acme", ".parity")]).map((s) => s.id)).toEqual(["default"]);
+    const many = sourcesFromDirs([join(tmp.path, "acme", ".parity"), join(tmp.path, "Other Store", ".parity"), `x=${join(tmp.path, "acme", ".parity")}`]);
+    expect(many.map((s) => s.id)).toEqual(["acme", "other-store", "x"]);
   });
   it("name=path names a migration even when alone, and ids never collide", () => {
     expect(sourcesFromDirs([`mine=${tmp.path}`])[0]).toMatchObject({ id: "mine", name: "mine" });

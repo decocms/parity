@@ -275,7 +275,7 @@ describe("brand name", () => {
   it("falls back to the capitalised registrable domain label", async () => {
     const b = await resolve(page(""));
     expect([b.name, b.provenance.name]).toEqual(["Acme-shop", "domain"]);
-    expect(nameFromDomain("https://www.technos.com.br/")).toBe("Technos");
+    expect(nameFromDomain("https://www.acme.com.br/")).toBe("Acme");
     expect(nameFromDomain("https://shop.example.co.uk/")).toBe("Example");
     expect(nameFromDomain("https://acme.com/")).toBe("Acme");
   });

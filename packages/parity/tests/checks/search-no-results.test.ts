@@ -102,7 +102,7 @@ describe("searchNoResults", () => {
   });
 
   it("single-site: medium (não critical) quando há 1-3 produtos (fuzzy fallback)", () => {
-    // Caso real Miess/VTEX Intelligent Search — retorna 1 produto fuzzy mesmo pra unicode.
+    // Caso real store-a/VTEX Intelligent Search — retorna 1 produto fuzzy mesmo pra unicode.
     const r = searchNoResults(
       makeContext({
         candFlows: [flow("cand", noResultsStep("cand", 1, false))],
@@ -113,7 +113,7 @@ describe("searchNoResults", () => {
   });
 
   it("single-site: NÃO marca crítico quando há produtos COM empty state visível (recommendations)", () => {
-    // Lojas reais (Miess, VTEX padrão) mostram 'sem resultados' + carousel de recomendações.
+    // Lojas reais (store-a, VTEX padrão) mostram 'sem resultados' + carousel de recomendações.
     const r = searchNoResults(
       makeContext({
         candFlows: [flow("cand", noResultsStep("cand", 12, true))],

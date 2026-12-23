@@ -80,7 +80,7 @@ describe("minicartPanel selector (#149)", () => {
 });
 
 describe("isCartUiVisible — reveal detection (#149)", () => {
-  it("a closed drawer parked off-screen is not revealed (oficina's bare <aside>)", async () => {
+  it("a closed drawer parked off-screen is not revealed (store-d's bare <aside>)", async () => {
     const sel = "aside:has-text('Sacola')";
     const page = fakePage({ visible: [sel], offScreen: [sel] });
     expect(await isCartUiVisible(page, ctxWith())).toBeNull();
@@ -88,7 +88,7 @@ describe("isCartUiVisible — reveal detection (#149)", () => {
     expect(await isCartUiVisible(fakePage({ visible: [sel] }), ctxWith())).toBe(sel);
   });
 
-  it("detects a data-qa/Tailwind drawer via the minicartPanel default (montecarlo case)", async () => {
+  it("detects a data-qa/Tailwind drawer via the minicartPanel default (store-c case)", async () => {
     // Drawer root is `<div data-qa-minicart class="flex flex-col ...">` — no
     // role=dialog, no `data-minicart`, no cart-ish class. The hardcoded list
     // can't match it; the `[data-qa-minicart]` default can.
@@ -114,7 +114,7 @@ describe("isCartUiVisible — reveal detection (#149)", () => {
 
 describe("isCartRevealed — title scoped to the panel (#149)", () => {
   it("finds the product title inside a data-qa panel scope", async () => {
-    const title = "Brinco Stud Summer Em Ouro Amarelo 18k";
+    const title = "Brinco Exemplo Em Ouro Amarelo 18k";
     const page = fakePage({ scopeText: { "[data-qa-minicart]": `Minha Sacola ${title}` } });
     const result = await isCartRevealed(page, title, ctxWith());
     expect(result).toBe("title-found:[data-qa-minicart]");
@@ -122,8 +122,8 @@ describe("isCartRevealed — title scoped to the panel (#149)", () => {
 });
 
 describe("waitForCartReveal — polling for a delayed reveal", () => {
-  it("catches a drawer that becomes visible after several polls (montecarlo timing)", async () => {
-    // The montecarlo drawer stays visibility:hidden for a while (CSS
+  it("catches a drawer that becomes visible after several polls (store-c timing)", async () => {
+    // The store-c drawer stays visibility:hidden for a while (CSS
     // allow-discrete transition + data-gated render) before revealing. A
     // one-shot snapshot would miss it; polling catches it.
     const page = fakePage({ revealAfter: { selector: "[data-qa-minicart]", polls: 3 } });
@@ -146,7 +146,7 @@ describe("waitForCartReveal — polling for a delayed reveal", () => {
 
   it("probes distinguish present-but-hidden from not-in-dom", async () => {
     // [data-qa-minicart] is present in the fake DOM (via scopeText) but not
-    // visible — mirrors the real montecarlo bug: the correct selector
+    // visible — mirrors the real store-c bug: the correct selector
     // matched a node that stayed hidden past the wait budget.
     const page = fakePage({ scopeText: { "[data-qa-minicart]": "" } });
     const { diagnostics } = await waitForCartReveal(page, null, ctxWith(), 30);

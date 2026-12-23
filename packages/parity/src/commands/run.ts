@@ -2349,7 +2349,7 @@ export interface PagePathPair {
  *
  * The arrow form exists because a partially-migrated site often has no path
  * parity: the reference PDP is a product the candidate hasn't ported, so
- * comparing `/encimera.../p` against `/ar-condicionado.../p` is the only way to
+ * comparing `/cooktop.../p` against `/ar-condicionado.../p` is the only way to
  * diff a PDP at all. `->` rather than `prod=…,cand=…` so the same syntax works
  * inside the comma-separated `--pages` list, not just one-per-line in a file.
  */

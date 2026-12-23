@@ -201,13 +201,13 @@ agora* and the run's state (the orchestrator itself may still be `rodando` below
 ## Several migrations
 
 ```bash
-parity hub --dir technos=/work/technos/target/.parity --dir /work/store-b/target/.parity --token $T
+parity hub --dir acme=/work/acme/target/.parity --dir /work/store-b/target/.parity --token $T
 parity hub --config ~/.config/parity/hub.json --token $T     # also the default when no --dir is given
 ```
 
 ```json
 [
-  { "id": "technos", "name": "Technos", "dir": "/work/technos/target/.parity", "candUrl": "http://localhost:4311" },
+  { "id": "acme", "name": "Acme", "dir": "/work/acme/target/.parity", "candUrl": "http://localhost:4311" },
   { "id": "sandbox", "name": "Store B (sandbox)", "url": "https://hub.example.net", "token": "<that hub's token>" }
 ]
 ```
@@ -345,7 +345,7 @@ for rounds with nobody aware. So the hub tells you in two places:
   on the next minute's poll.
 
 ```bash
-parity hub --dir inspira=~/migrations/inspira/target/.parity --notify-url "$SLACK_WEBHOOK" --public-url https://hub.example.com
+parity hub --dir lookbook=~/migrations/lookbook/target/.parity --notify-url "$SLACK_WEBHOOK" --public-url https://hub.example.com
 ```
 
 ### The parity bot in deco.chat

@@ -6,8 +6,8 @@ import { alertsFor, startNotifier, type Watched } from "../../src/hub/notify.ts"
 
 const link = (id: string) => `https://hub.example/m/${id}/`;
 const m = (questions: Watched["questions"], status = "running"): Watched => ({
-  id: "inspira",
-  name: "Inspira",
+  id: "lookbook",
+  name: "Lookbook",
   questions,
   runState: { status, reason: status === "stopped" ? "loop died" : undefined },
 });
@@ -20,7 +20,7 @@ describe("alertsFor", () => {
     expect(first.messages[0]).toContain("1 pergunta precisa de você");
     expect(first.messages[0]).toContain("[bloqueia] FAQ block changed upstream");
     expect(first.messages[0]).toContain("trava: go-live");
-    expect(first.messages[0]).toContain("https://hub.example/m/inspira/");
+    expect(first.messages[0]).toContain("https://hub.example/m/lookbook/");
     expect(alertsFor([m(q)], first.next, link).messages).toEqual([]);
   });
   it("an answered question is forgotten; a stop is announced on the transition only", () => {
@@ -66,6 +66,6 @@ describe("startNotifier", () => {
     expect(body.text).toContain("Deploy?");
     expect(body.content).toBe(body.text);
     await new Promise((r) => setTimeout(r, 10));
-    expect(JSON.parse(readFileSync(file, "utf8")).questions).toEqual(["inspira:q-1"]);
+    expect(JSON.parse(readFileSync(file, "utf8")).questions).toEqual(["lookbook:q-1"]);
   });
 });

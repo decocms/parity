@@ -50,7 +50,7 @@ function injectStyleScript(css: string): string {
  * those calls match the UA the browser will send for the same viewport.
  *
  * Why this matters: workers and CDNs frequently key their edge cache by
- * device-class derived from UA (e.g. miess-tanstack does
+ * device-class derived from UA (e.g. acme-tanstack does
  * `detectDevice(ua)` inside `buildSegment`). If a pre-flight fetch with a
  * desktop UA hits the worker before the mobile browser run, the desktop
  * cache segment gets populated, the mobile segment may remain cold, and

@@ -53,7 +53,7 @@ Sources surveyed: `decocms/skills` (86), `decocms/blocks .agents/skills/` (6),
 **Analytics/ClickHouse**: `clickhouse*`, `chdb*`, `deco-tool-clickhouse*` — infra monitoring, not migration.
 **Observability**: `victoria-metrics`, `sli-slo*`, `system-health*`, `peon-ping*` — ops, not migration.
 **Marketing**: `product-updates-*`, `deco-product-positioning`, `deco-brand-guidelines`, `deco-writing-style`, `deco-sales-pitch-*` — business content.
-**Customer-specific**: `customer-osklen`, `osklen-jira`, `onedollarstats`, `montecarlo` — private.
+**Customer-specific**: skills written for one customer, and `onedollarstats` — private.
 **Meta**: `template`, `find-skills`, `unslopify`, `html-slide-designer`, `people` — tooling meta.
 **Admin/Publish**: `decocms-admin-publishing`, `decocms-blog-posts`, `decocms-landing-pages`, `decocms-marketing-pages` — CMS authoring, not migration.
 **Deployment ops**: `deco-site-deployment`, `deco-site-scaling-tuning`, `deco-site-memory-debugging` — post-migration ops.

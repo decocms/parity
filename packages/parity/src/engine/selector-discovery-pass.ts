@@ -138,7 +138,7 @@ async function runLiveSelectorValidation(
         // Client-hydrated sites (TanStack/Deco, VTEX IO) render product
         // grids, buy buttons and galleries AFTER JS runs — probing at
         // `domcontentloaded` would see 0 elements and wrongly discard a
-        // perfectly good selector (observed on the montecarlo TanStack build,
+        // perfectly good selector (observed on the store-c TanStack build,
         // issue #141). Let the network settle so hydration completes before
         // we probe; bounded + best-effort so a chatty analytics page can't
         // stall the pass.

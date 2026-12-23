@@ -90,7 +90,7 @@ edit in Studio — visually identical to prod, but a CMS regression. Check
 `src/sections/<Path>.tsx` maps 1:1 to a real component with real `Props`,
 not a static re-skin of the capture.
 
-## Hard rules (carried from the Fila production record — see the template's CLAUDE.md for the full, load-bearing versions)
+## Hard rules (carried from a production record — see the template's CLAUDE.md for the full, load-bearing versions)
 
 - **Rendering golden rule: CMS data renders SSR; product/search data renders
   CSR.** Product cells never appear in server HTML when Synerise search is in

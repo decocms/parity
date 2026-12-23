@@ -28,11 +28,11 @@ function makeCheck(over: Partial<CheckResult> = {}): CheckResult {
 }
 
 /**
- * Issue mix shaped like the real granadobr migration run #1 (122 issues:
+ * Issue mix shaped like the real store-e migration run #1 (122 issues:
  * 18 critical / 50 high / 40 medium / 14 low) spread over 20 page-keys —
  * the workload where the old linear formula sat at score 0 for 15 runs.
  */
-function granadobrFixture(): { issues: Issue[]; pages: number } {
+function largeMigrationFixture(): { issues: Issue[]; pages: number } {
   const pages = Array.from({ length: 20 }, (_, i) => `/page-${i}::mobile`);
   const issues: Issue[] = [];
   const push = (severity: Issue["severity"], count: number) => {
@@ -71,7 +71,7 @@ describe("computeScore", () => {
   });
 
   it("score is non-decreasing as issues are fixed one at a time (monotonicity)", () => {
-    const { issues, pages } = granadobrFixture();
+    const { issues, pages } = largeMigrationFixture();
     let remaining = shuffled(issues);
     let prev = computeScore(remaining, { pagesAnalyzed: pages }).score;
     while (remaining.length > 0) {
@@ -84,13 +84,13 @@ describe("computeScore", () => {
   });
 
   it("real-world scale: mid-migration runs land in a useful mid-range, not 0", () => {
-    // granadobr run #1 (122 issues, 18 crit) — old formula: 0
-    const start = granadobrFixture();
+    // store-e run #1 (122 issues, 18 crit) — old formula: 0
+    const start = largeMigrationFixture();
     const startScore = computeScore(start.issues, { pagesAnalyzed: start.pages }).score;
     expect(startScore).toBeGreaterThanOrEqual(10);
     expect(startScore).toBeLessThanOrEqual(35);
 
-    // granadobr run #15 (~40 issues, 0 crit: 15H/18M/7L) — old formula: 0
+    // store-e run #15 (~40 issues, 0 crit: 15H/18M/7L) — old formula: 0
     const later: Issue[] = [];
     for (let i = 0; i < 15; i++)
       later.push(makeIssue({ id: `h${i}`, severity: "high", page: `/p${i % 20}::mobile` }));

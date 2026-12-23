@@ -203,7 +203,7 @@ export function screenshotPath(ctx: FlowContext, label: string): string {
  * Why it exists: purchase-journey walks home → PLP → PDP, and with
  * `--flows homepage,plp,pdp,purchase-journey` it re-ran a full `capturePage`
  * (scroll-to-load, full-page PNG, vitals, HTML) on pages those flows had just
- * captured — 150–186 s of a 190–230 s journey on oficina. Being pushed last,
+ * captured — 150–186 s of a 190–230 s journey on store-d. Being pushed last,
  * that second copy was also the one every last-wins check (`pairCaptures`)
  * judged. The journey now only navigates there, and checks read the dedicated
  * flow's capture.
@@ -346,7 +346,7 @@ export async function findCategoryUrl(
   const collect = (sels: string[]) =>
     collectCandidateLinks(page, sels, 12, { excludeWithin: NOT_A_CATEGORY_SCOPE });
   let candidates = await collect(selectors);
-  // Desktop headers can hide categories behind a hamburger too (oficina: the
+  // Desktop headers can hide categories behind a hamburger too (store-d: the
   // header holds only logo, search, account and cart). With the footer ruled
   // out, opening the menu is the only path left to a category — taken only
   // when nothing else matched, so headers with a visible nav are untouched.
@@ -387,7 +387,7 @@ async function firstVisibleHref(
   page: Page,
   selectors: string[],
 ): Promise<{ url: string; selector: string } | null> {
-  // A loose selector (LLM discovery proposed `a[href*="/p"]` on oficina) also
+  // A loose selector (LLM discovery proposed `a[href*="/p"]` on store-d) also
   // matches menu links like `/roupas/polos`, and the first visible one was a
   // PLP that step 3 then measured as a PDP. Prefer a match whose path looks
   // like a product, from any selector; with none, keep the old answer — the
@@ -1146,7 +1146,7 @@ async function blockerAtTarget(target: Locator): Promise<BlockerInfo | null> {
  * label/class/text looks close-like, then the one nearest the top-right (the
  * conventional close position). Catches unnamed close buttons (e.g. a bare
  * `<button><svg/></button>` with no aria-label) that name-based selectors
- * miss — the montecarlo DaisyUI drawer case. Returns viewport coords to click,
+ * miss — the store-c DaisyUI drawer case. Returns viewport coords to click,
  * or `null`. Issue #146.
  */
 async function findOverlayCloseControl(target: Locator): Promise<{ x: number; y: number } | null> {
@@ -1341,7 +1341,7 @@ const OVERLAY_PROBE_CAP_MS = 80;
  * True when `el` floats over the page: it or an ancestor is `position: fixed`
  * or a modal/dialog. Popups, toasts and consent banners are; an inline form in
  * the page flow is not. The walk stops below <body>: an open drawer's scroll
- * lock sets `position: fixed` on <body> itself (oficina), which would make
+ * lock sets `position: fixed` on <body> itself (store-d), which would make
  * every element on the page "float". Self-contained: runs inside the page.
  */
 export function isFloating(el: Element): boolean {
@@ -1396,7 +1396,7 @@ export async function dismissOverlays(page: Page, ctx: FlowContext): Promise<Ove
         ))
       )
         continue;
-      // Only something floating over the page is an overlay. oficina's footer
+      // Only something floating over the page is an overlay. store-d's footer
       // newsletter form (`group/newsletter`) matched `[class*='newsletter']`,
       // and the Escape pressed to "dismiss" it closed the open cart drawer
       // right before the checkout click. If the probe fails, keep the old

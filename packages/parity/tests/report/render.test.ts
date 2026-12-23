@@ -608,12 +608,12 @@ describe("renderHtmlReport — dashboard tiles", () => {
 
 describe("renderHtmlReport — dashboard counts agree", () => {
   /**
-   * The oficina shape: the heatmap matched every page, the visual module's score comes from
+   * The store-d shape: the heatmap matched every page, the visual module's score comes from
    * cookie/CEP CLS findings, and most SEO findings are inconclusive. Every number on the
    * dashboard has to count the same thing — live findings — or the reader gets "visual 63"
    * next to "10/10", "SEO 50" next to a tile of 6, "Critical" over zero critical findings.
    */
-  function oficinaLike(): Run {
+  function partialVisualRun(): Run {
     const iss = (check: string, n: number, over: Partial<Issue> = {}) =>
       Array.from({ length: n }, (_, k) =>
         makeIssue({ id: `${check}-${over.inconclusive ? "inc" : "live"}-${k}`, check, ...over }),
@@ -693,7 +693,7 @@ describe("renderHtmlReport — dashboard counts agree", () => {
   };
 
   it("tile, sidebar badge and breakdown count the same live findings", () => {
-    const run = oficinaLike();
+    const run = partialVisualRun();
     const html = renderHtmlReport(run, "/tmp/run");
     const rows = [...html.matchAll(/<div class="sb-weighed">([^<]*)<\/div>/g)].map((m) => m[1]!);
     // Floor: the breakdown has to have drawn module rows with findings, or the sum below
@@ -714,7 +714,7 @@ describe("renderHtmlReport — dashboard counts agree", () => {
   });
 
   it("the visual row says the heatmap matched and what else weighed; the tile reads matches", () => {
-    const html = renderHtmlReport(oficinaLike(), "/tmp/run");
+    const html = renderHtmlReport(partialVisualRun(), "/tmp/run");
     expect(html).toContain(
       '<div class="sb-weighed">visual parity 10/10 pages match · cookie-cep-modal-cls 2</div>',
     );
@@ -723,7 +723,7 @@ describe("renderHtmlReport — dashboard counts agree", () => {
   });
 
   it("an inconclusive critical is neither 'Critical' nor blocking", () => {
-    const run = oficinaLike();
+    const run = partialVisualRun();
     expect(run.verdict.critical).toBe(1);
     const html = renderHtmlReport(run, "/tmp/run");
     expect(html).not.toContain(">Critical<");

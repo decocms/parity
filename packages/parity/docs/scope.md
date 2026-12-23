@@ -6,7 +6,7 @@ that says which. Without it nothing changes; with it, **every command, check and
 the list**.
 
 ```json
-{ "allow": ["/inspira", "/inspira/**"], "deny": [], "updatedBy": "cli", "updatedAt": "…" }
+{ "allow": ["/lookbook", "/lookbook/**"], "deny": [], "updatedBy": "cli", "updatedAt": "…" }
 ```
 
 ## Rules
@@ -44,9 +44,9 @@ Pass `--routes <file|dir>` to use a list from elsewhere. The default is `<plan-d
 
 ```
 parity routes show [--preview] [--json] --dir <target>/.parity
-parity routes set --allow /inspira,/inspira/** [--deny /inspira/draft/**]
-parity routes add /inspira/blog/** [--deny]
-parity routes remove /inspira/blog/**
+parity routes set --allow /lookbook,/lookbook/** [--deny /lookbook/draft/**]
+parity routes add /lookbook/blog/** [--deny]
+parity routes remove /lookbook/blog/**
 ```
 
 `remove` refuses an unknown pattern and the last `allow` entry (delete the file to run unscoped).

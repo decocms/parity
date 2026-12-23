@@ -174,7 +174,7 @@ export const CAROUSEL_STABILIZER_INIT_SCRIPT = `
             // A CSS transition is a one-shot move to a state the DOM already
             // committed (a class/attribute flipped). Rewinding it to frame 0
             // freezes the UI in the state it is LEAVING: the purchase journey
-            // screenshots right after add-to-cart, and oficina's minicart
+            // screenshots right after add-to-cart, and store-d's minicart
             // drawer stayed parked off-screen for every later step. Finishing
             // is just as deterministic and shows the state the page is in.
             if (anims[a].transitionProperty !== undefined && typeof anims[a].finish === 'function') {
@@ -214,7 +214,7 @@ export const CAROUSEL_STABILIZER_INIT_SCRIPT = `
 
   // Undo layer 6 once the screenshot is taken. A flow keeps using the page
   // after its screenshot, and an animation left paused at frame 0 is UI that
-  // never arrives: oficina's minicart drawer, caught sliding in by the
+  // never arrives: store-d's minicart drawer, caught sliding in by the
   // add-to-cart shot, stayed parked off-screen and checkout was unreachable.
   // Finite animations jump to their end state; looping ones resume.
   window.__parityReleaseAnimations = function () {

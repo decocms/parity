@@ -101,7 +101,7 @@ export function RoutesSection() {
         <Patterns title="Negados (vencem os permitidos)" items={deny} onRemove={(p) => setDeny(deny.filter((x) => x !== p))} locked={locked} />
         {!locked && (
           <div className="flex flex-wrap items-center gap-2">
-            <input value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => e.key === "Enter" && add()} placeholder="/inspira/**" aria-label="Novo padrão" className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1.5 font-mono text-sm" />
+            <input value={draft} onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => e.key === "Enter" && add()} placeholder="/lookbook/**" aria-label="Novo padrão" className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1.5 font-mono text-sm" />
             <label className="flex items-center gap-1 text-xs"><input type="checkbox" checked={asDeny} onChange={(e) => setAsDeny(e.target.checked)} />negar</label>
             <Button variant="outline" size="sm" disabled={!draft.trim()} onClick={add}>Adicionar</Button>
           </div>

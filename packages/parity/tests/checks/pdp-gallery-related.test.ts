@@ -23,14 +23,13 @@ const PDP_NO_RELATED_HTML = `<html><head>${PRODUCT_LD}</head><body>
 
 const BAD_PDP_HTML = "<html><body>Just the title</body></html>";
 
-// oficina.com's blog ("The Oficina Post") lives at `/the-post/<slug>/p` — the
+// acme.com's blog ("The Acme Journal") lives at `/the-journal/<slug>/p` — the
 // VTEX PDP URL shape — and both sides render it identically: editorial sections,
 // no price, no buy button, no related-products shelf.
-const BLOG_POST_URL =
-  "https://www.oficina.com/the-post/bambu-o-material-que-dobra-mas-nao-quebra/p";
+const BLOG_POST_URL = "https://www.acme.com/the-journal/um-post-de-exemplo-com-slug-longo/p";
 const BLOG_POST_HTML = `<html><head><meta property="og:type" content="article"></head><body>
-  <article><h1>Bambu: o material que dobra mas não quebra</h1><p>…</p></article>
-  <section><h2>Mais histórias</h2><a href="/the-post/aviacao/p">Aviação</a></section>
+  <article><h1>Um post de exemplo</h1><p>…</p></article>
+  <section><h2>Mais histórias</h2><a href="/the-journal/exemplo/p">Exemplo</a></section>
 </body></html>`;
 
 describe("hasProductEvidence", () => {
@@ -107,9 +106,9 @@ describe("pdpGalleryRelated", () => {
     expect(r.issues.map((i) => i.id)).toEqual(["pdp-gallery:mobile:lost-related"]);
   });
 
-  it("oficina: post de blog em /p não é PDP — nada a reportar, nem contra a PDP real de prod", () => {
+  it("store-d: post de blog em /p não é PDP — nada a reportar, nem contra a PDP real de prod", () => {
     const prodPdp = makePageCapture({
-      url: "https://www.oficina.com/camiseta/p",
+      url: "https://www.acme.com/camiseta/p",
       html: FULL_PDP_HTML,
       side: "prod",
     });
@@ -121,7 +120,7 @@ describe("pdpGalleryRelated", () => {
         ],
         candPages: [
           makePageCapture({
-            url: BLOG_POST_URL.replace("www.oficina.com", "oficina-reserva.deco.site"),
+            url: BLOG_POST_URL.replace("www.acme.com", "acme-store.deco.site"),
             html: BLOG_POST_HTML,
             side: "cand",
           }),

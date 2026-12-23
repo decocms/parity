@@ -139,7 +139,7 @@ describe("callTool — Anthropic branch", () => {
   });
 
   it("routes selector-discovery feature to sonnet model by default (#102)", async () => {
-    // Selectors regressed against bagaggio when Haiku was the default —
+    // Selectors regressed against store-b when Haiku was the default —
     // sonnet is the safe baseline. Users can opt into Haiku with
     // `--llm-tier-default haiku`.
     mockCreate.mockResolvedValue({

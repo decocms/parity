@@ -6,7 +6,7 @@ import type { LocalSource, RemoteSource } from "./hub-migration.ts";
 /**
  * Which migrations a hub serves, from `--dir` flags and/or `~/.config/parity/hub.json`:
  *
- *   [{ "id": "technos", "name": "Technos", "dir": "/work/technos/target/.parity", "candUrl": "http://localhost:4311" },
+ *   [{ "id": "acme", "name": "Acme", "dir": "/work/acme/target/.parity", "candUrl": "http://localhost:4311" },
  *    { "id": "sandbox-2", "name": "Store B (sandbox)", "url": "https://hub.example.net", "token": "…" }]
  *
  * A remote's `token` is a credential for ANOTHER hub; it lives in this file (mode 0600 is the

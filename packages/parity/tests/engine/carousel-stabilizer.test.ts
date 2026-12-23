@@ -7,7 +7,7 @@ import {
 // We can't run the real init script outside a browser, but we CAN evaluate
 // it inside Node's vm by mocking the window/document just enough to confirm
 // it sets up the global without crashing. The actual carousel API hits are
-// covered by the integration smoke against miess in the PR description.
+// covered by the integration smoke against store-a in the PR description.
 
 function makeMockPage(evalResult: unknown): {
   evaluate: ReturnType<typeof vi.fn>;
@@ -169,7 +169,7 @@ describe("the hook also freezes what the library pokes cannot reach", () => {
   });
 
   it("finishes a CSS transition instead of rewinding it (a drawer sliding in stays open)", () => {
-    // oficina: the minicart drawer's slide-in was pinned at frame 0 by the
+    // store-d: the minicart drawer's slide-in was pinned at frame 0 by the
     // step-6 screenshot, so it sat off-screen and checkout was unreachable.
     let finished = 0;
     let paused = 0;

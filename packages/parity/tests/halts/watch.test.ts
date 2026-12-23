@@ -243,7 +243,7 @@ describe("parity watch: stuck agents", () => {
 
   it("opens a stuck halt naming the oldest agent in flight, and the next progress event closes it", () => {
     const s = setup();
-    append(s, ev(T0, "agent-start", { id: "a1", agent: "parity:runner", task: "Serve v8 build, probe centenario" }));
+    append(s, ev(T0, "agent-start", { id: "a1", agent: "parity:runner", task: "Serve v8 build, probe landing-a" }));
     run(s, deps({ at: T0 + 19 * MIN }));
     expect(openHalts(readEvents(s.dir))).toEqual([]); // under the threshold
     run(s, deps({ at: T0 + 21 * MIN }));

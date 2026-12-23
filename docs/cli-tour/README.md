@@ -3,7 +3,7 @@
 Apresentação navegável dos 27 comandos do CLI, das 14 fases da migração e dos
 gaps encontrados ao rodar o conjunto inteiro contra um site real.
 
-Par usado: **`www.farmrio.com.br`** (Fresh, produção) × **`farmrio-tanstack.deco.site`**
+Par usado: **`www.acme.com.br`** (Fresh, produção) × **`acme-tanstack.deco.site`**
 (TanStack, ainda não no ar). parity v0.33.0, 16/09/2026.
 
 > **Fotografia de 16/09/2026, não a referência do CLI.** O que este tour
@@ -50,8 +50,8 @@ coisas o arquivo passa de 1 GB e o browser não abre.
 ```bash
 cd packages/parity && bun install && bun run build
 
-PROD=https://www.farmrio.com.br
-CAND=https://farmrio-tanstack.deco.site
+PROD=https://www.acme.com.br
+CAND=https://acme-tanstack.deco.site
 P="node $PWD/dist/cli.js"
 TOUR=../../docs/cli-tour
 
@@ -64,7 +64,7 @@ $P vitals    --prod $PROD --cand $CAND --limit 6 --output $TOUR/runs/vitals
 $P cache     --prod $PROD --cand $CAND --pages 15 --output $TOUR/runs/cache
 $P cache-gap --url $CAND --pages 20 --output $TOUR/runs/cache-gap
 $P journey   --prod $PROD --cand $CAND --viewports mobile --output $TOUR/runs/journey
-$P audit     --url $CAND --pages "/,/farm,/farm-etc" --output $TOUR/runs/audit
+$P audit     --url $CAND --pages "/,/brand,/brand-etc" --output $TOUR/runs/audit
 $P migrate   --url $PROD --out $TOUR/runs/migrate --viewports mobile,desktop
 $P section   --prod $PROD --cand $CAND --selector header --output-html --screenshot \
              --computed-styles --heatmap --prompt --out-dir $TOUR/runs/section

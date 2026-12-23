@@ -60,8 +60,8 @@ describe("isKnownAsyncTrackingUrl", () => {
     expect(isKnownAsyncTrackingUrl("https://www.criteo.com/delivery/x")).toBe(true);
   });
   it("does NOT match first-party URLs (would mask real errors)", () => {
-    expect(isKnownAsyncTrackingUrl("https://www.miess.com.br/api/checkout")).toBe(false);
-    expect(isKnownAsyncTrackingUrl("https://lojabagaggio.deco.site/p/produto-x")).toBe(false);
+    expect(isKnownAsyncTrackingUrl("https://www.acme.com.br/api/checkout")).toBe(false);
+    expect(isKnownAsyncTrackingUrl("https://acme-store.deco.site/p/produto-x")).toBe(false);
   });
   it("does NOT match third-party SDKs that DO matter (checkout, payments)", () => {
     // We only allowlist fire-and-forget pixels. Checkout SDKs, payment
@@ -109,7 +109,7 @@ describe("attachCollectors — requestfailed filtering (issue #40)", () => {
     const state = attachCollectors(page as any);
     page.emit(
       "requestfailed",
-      makeFailedRequest("https://www.miess.com.br/api/x", "net::ERR_ABORTED"),
+      makeFailedRequest("https://www.acme.com.br/api/x", "net::ERR_ABORTED"),
     );
     expect(state.console).toHaveLength(0);
   });
@@ -142,7 +142,7 @@ describe("attachCollectors — requestfailed filtering (issue #40)", () => {
     const state = attachCollectors(page as any);
     page.emit(
       "requestfailed",
-      makeFailedRequest("https://www.miess.com.br/api/checkout", "net::ERR_CONNECTION_REFUSED"),
+      makeFailedRequest("https://www.acme.com.br/api/checkout", "net::ERR_CONNECTION_REFUSED"),
     );
     expect(state.console).toHaveLength(1);
     expect(state.console[0]?.text).toMatch(/checkout/);

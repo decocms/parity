@@ -15,7 +15,7 @@ import { STAGING_NOTE, isCandOnStagingHost, registrableDomain } from "./lib/stag
  * Browser messages that are never a site defect. "Transition was skipped" is the View Transitions
  * API aborting a transition because a navigation landed mid-animation — the harness navigates fast
  * and freezes animations for screenshots, so it fires on whichever side happens to animate. On
- * oficina it was one of the two "live highs", and a manual replay of the same steps on both hosts
+ * store-d it was one of the two "live highs", and a manual replay of the same steps on both hosts
  * logged nothing.
  */
 const BENIGN = [/\bTransition was (?:skipped|aborted)\b/i];
@@ -34,7 +34,7 @@ type Verdict = "confirmed" | "unconfirmed" | "shared" | "benign" | "staging";
  *
  * A cand-only error is `high` only when it is CONFIRMED: seen on cand in at least two independent
  * flows (separate browser sessions running different steps) and never on prod. Console errors are
- * timing-sensitive, and on oficina the only two highs fired on every page of cand's purchase
+ * timing-sensitive, and on store-d the only two highs fired on every page of cand's purchase
  * journey, on no page of the plp/pdp flows that load the very same URLs, and not at all in a manual
  * replay — a harness artefact. Viewports of the same flow do not count as independent: they replay
  * the same steps at the same speed. Hydration errors skip the bar: they come from the SSR output,

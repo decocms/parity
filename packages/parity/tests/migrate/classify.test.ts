@@ -5,7 +5,7 @@ import { classifyLiveStack, describeStack } from "../../src/migrate/sources/clas
 // 2026-08) — this suite is the calibration guard.
 
 describe("classifyLiveStack", () => {
-  it("miess → deco-fresh, no htmx (deco.cx + fresh + /live/invoke)", () => {
+  it("store-a → deco-fresh, no htmx (deco.cx + fresh + /live/invoke)", () => {
     const html = `<html><head><meta name="generator" content="deco.cx"></head>
       <body><script id="__FRSH_STATE"></script>
       <form action="/live/invoke/deco/actions/x.ts"></form></body></html>`;
@@ -15,12 +15,12 @@ describe("classifyLiveStack", () => {
     expect(s.evidence).toContain("deco.cx");
   });
 
-  it("farmrio → deco-fresh + htmx (deco + hx-* + htmx.org), commerce vtex", () => {
+  it("store-g → deco-fresh + htmx (deco + hx-* + htmx.org), commerce vtex", () => {
     const html = `<html><head><meta name="generator" content="deco.cx">
       <script src="https://cdn/htmx.org@1.9"></script></head>
       <body><script>window.__FRSH_STATE={}</script>
       <button hx-get="/live/invoke/x" hx-target="#c" hx-swap="outerHTML">go</button>
-      <img src="https://farmrio.vtexassets.com/x.jpg"></body></html>`;
+      <img src="https://acme.vtexassets.com/x.jpg"></body></html>`;
     const s = classifyLiveStack(html);
     expect(s.frontend).toBe("deco-fresh");
     expect(s.htmx).toBe(true);
@@ -28,9 +28,9 @@ describe("classifyLiveStack", () => {
     expect(describeStack(s)).toContain("deco-fresh + htmx");
   });
 
-  it("electrolux → vtex-io (__RUNTIME__ + render-runtime)", () => {
+  it("store-h → vtex-io (__RUNTIME__ + render-runtime)", () => {
     const html = `<html><body><div class="render-runtime"></div>
-      <script>window.__RUNTIME__={account:"electrolux"}</script>
+      <script>window.__RUNTIME__={account:"acme"}</script>
       <div class="vtex-store-components-3-x-container"></div></body></html>`;
     const s = classifyLiveStack(html);
     expect(s.frontend).toBe("vtex-io");
@@ -38,17 +38,17 @@ describe("classifyLiveStack", () => {
     expect(s.htmx).toBe(false);
   });
 
-  it("osklen → deco-fresh, no htmx, commerce vtex (deco on custom domain)", () => {
+  it("store-f → deco-fresh, no htmx, commerce vtex (deco on custom domain)", () => {
     const html = `<html><head><meta name="generator" content="Deco.cx"></head>
       <body><script id="__FRSH_STATE"></script>
-      <img src="https://osklen.vtexassets.com/x.png"></body></html>`;
+      <img src="https://acme.vtexassets.com/x.png"></body></html>`;
     const s = classifyLiveStack(html);
     expect(s.frontend).toBe("deco-fresh");
     expect(s.htmx).toBe(false);
     expect(s.commerce).toBe("vtex");
   });
 
-  it("newbalance → salesforce-commerce (demandware/cquotient cookies)", () => {
+  it("SFCC store → salesforce-commerce (demandware/cquotient cookies)", () => {
     const html = `<html><body><script src="https://cdn.cquotient.com/x.js"></script></body></html>`;
     const cookies = "dwac_0ed=abc; cqcid=xyz; dwanonymous_74=q";
     const s = classifyLiveStack(html, cookies);
@@ -64,7 +64,7 @@ describe("classifyLiveStack", () => {
   });
 
   it("island-<name>.js alone → deco-fresh (CDN stripped the /_frsh/ prefix)", () => {
-    // The osklenbr case: no deco.cx generator, no _frsh path, only the island
+    // The store-f case: no deco.cx generator, no _frsh path, only the island
     // bundle names. Reading this as `unknown` is what sent a whole run down the
     // screenshot path with the source repo one directory away.
     const html = `<html><body>

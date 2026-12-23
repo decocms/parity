@@ -7,7 +7,7 @@ import { DEFAULT_SERVERFN_FLOOD_BUDGET, evaluateHoverFloodBudget } from "./lib/s
  * `hover-preload-budget` data reader (issue #54, 3/D). TanStack's
  * `preload="intent"` fires a `_serverFn` request per hovered `<Link>` —
  * on a PLP with a handful of product cards this can flood the worker
- * (30+ concurrent requests observed in the Bagaggio migration). The data
+ * (30+ concurrent requests observed in the store-b migration). The data
  * is collected by a step folded into `flowPlp` (`hover-preload-budget`,
  * see `src/engine/flows/simple.ts`); this check just reads the recorded
  * count and applies the configurable budget.

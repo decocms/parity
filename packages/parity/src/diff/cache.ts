@@ -92,7 +92,7 @@ export function isThirdParty(url: string, baseHost: string | null): boolean {
     if (KNOWN_THIRD_PARTY_HOSTS.some((h) => u.hostname.endsWith(h))) return true;
     if (!baseHost) return false;
     // Hosts that aren't the base host AND aren't the asset CDN of the base host
-    // (e.g. assets.bagaggio.com.br for bagaggio.com.br) → third-party
+    // (e.g. assets.acme.com.br for acme.com.br) → third-party
     if (u.hostname === baseHost) return false;
     if (u.hostname.endsWith(`.${baseHost}`)) return false;
     // strip "www." for comparison

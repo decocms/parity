@@ -163,7 +163,7 @@ html[lang="pt-BR"] .en{display:none !important}
 <div class="wrap" style="max-width:1240px;margin:0 auto;padding:22px 5vw 0">
   <div class="callout" style="border-left-width:4px;margin:0">
     <span class="pt"><b>Isto é uma fotografia de 16 de setembro de 2026, não a referência do CLI.</b><br><br>
-    Este documento foi escrito rodando os 27 comandos contra a FARM, e o que ele encontrou virou as
+    Este documento foi escrito rodando os 27 comandos contra uma loja real, e o que ele encontrou virou as
     issues <b>#408 a #417</b> — <b>todas fechadas</b>. Ou seja: os bugs descritos na seção Gaps
     <b>não existem mais</b>, e os renomes que a seção Nomes <i>propõe</i> já aconteceram
     (<code>migrate</code> → <code>capture</code>, <code>cache-gap</code> → <code>cache probe</code>,
@@ -173,7 +173,7 @@ html[lang="pt-BR"] .en{display:none !important}
     reports embutidos. Para o estado atual do CLI, veja
     <code>packages/parity/docs/cli.md</code>.</span>
     <span class="en"><b>This is a snapshot of September 16 2026, not the CLI's reference.</b><br><br>
-    It was written by running all 27 commands against FARM, and what it found became issues
+    It was written by running all 27 commands against a real store, and what it found became issues
     <b>#408–#417</b> — <b>all closed</b>. The bugs described in the Gaps section <b>no longer exist</b>,
     and the renames the Names section <i>proposes</i> have already shipped
     (<code>migrate</code> → <code>capture</code>, <code>cache-gap</code> → <code>cache probe</code>,
@@ -193,12 +193,12 @@ html[lang="pt-BR"] .en{display:none !important}
   </h2>
   <p class="lede">
     <span class="pt">27 comandos, 14 fases, 13 agentes. Cada comando abaixo foi rodado de verdade
-    contra a FARM — produção <code>www.farmrio.com.br</code> contra o candidato TanStack
-    <code>farmrio-tanstack.deco.site</code>, que ainda não foi pro ar. Os reports são os arquivos
+    contra uma loja real — produção <code>www.acme.com.br</code> contra o candidato TanStack
+    <code>acme-tanstack.deco.site</code>, que ainda não foi pro ar. Os reports são os arquivos
     que o CLI cuspiu, sem edição.</span>
     <span class="en">27 commands, 14 phases, 13 agents. Every command below was actually run
-    against FARM — production <code>www.farmrio.com.br</code> versus the TanStack candidate
-    <code>farmrio-tanstack.deco.site</code>, not yet live. The reports are the files the CLI
+    against a real store — production <code>www.acme.com.br</code> versus the TanStack candidate
+    <code>acme-tanstack.deco.site</code>, not yet live. The reports are the files the CLI
     emitted, unedited.</span>
   </p>
   <div class="stats">
@@ -473,7 +473,7 @@ html[lang="pt-BR"] .en{display:none !important}
 <table class="det-tb"><thead><tr>
 <th><span class="pt">caminho</span><span class="en">path</span></th><th><span class="pt">o que tem dentro</span><span class="en">what's inside</span></th><th><span class="pt">quem lê</span><span class="en">who reads it</span></th><th class="c"><span class="pt">reusado</span><span class="en">reused</span></th>
 </tr></thead><tbody><tr><td><code>runs/&lt;id&gt;/report.html</code></td><td><span class="pt">Renderer claro, o <b>mesmo</b> do <code>e2e</code> (<code>audit-render.ts:16</code>). Issues agrupadas por severidade em <code>&lt;details&gt;</code>.</span><span class="en">Light renderer, the <b>same</b> one <code>e2e</code> uses (<code>audit-render.ts:16</code>). Issues grouped by severity in <code>&lt;details&gt;</code>.</span></td><td><span class="pt">humano</span><span class="en">human</span></td><td class="c"><span class="pt">—</span><span class="en">—</span></td></tr><tr><td><code>runs/&lt;id&gt;/screenshots/audit-&lt;rota&gt;-&lt;vp&gt;.png</code></td><td><span class="pt">Uma por página auditada. Aqui: 3 arquivos, 28 MB.</span><span class="en">One per audited page. Here: 3 files, 28 MB.</span></td><td><span class="pt">o report</span><span class="en">the report</span></td><td class="c"><span class="pt">—</span><span class="en">—</span></td></tr></tbody></table>
-<p class="det-p"><b><span class="pt">flags que importam</span><span class="en">flags that matter</span>:</b> <span class="pt"><code>--pages "/,/farm,/x"</code> · <code>--fail-on</code> controla o exit code · <code>--runs N</code> · <code>--viewport</code></span><span class="en"><code>--pages "/,/farm,/x"</code> · <code>--fail-on</code> drives the exit code · <code>--runs N</code> · <code>--viewport</code></span></p>
+<p class="det-p"><b><span class="pt">flags que importam</span><span class="en">flags that matter</span>:</b> <span class="pt"><code>--pages "/,/brand,/x"</code> · <code>--fail-on</code> controla o exit code · <code>--runs N</code> · <code>--viewport</code></span><span class="en"><code>--pages "/,/brand,/x"</code> · <code>--fail-on</code> drives the exit code · <code>--runs N</code> · <code>--viewport</code></span></p>
 <p class="det-p det-g"><b><span class="pt">pegadinha</span><span class="en">gotcha</span>:</b> <span class="pt">As issues de 404 saem como <i>"Failed to load resource: status 404"</i> <b>sem dizer qual recurso</b> — três issues idênticas neste run, e nenhuma acionável sem abrir o report.</span><span class="en">The 404 issues read <i>"Failed to load resource: status 404"</i> <b>without naming the resource</b> — three identical issues in this run, none actionable without opening the report.</span></p>
 </div></details>
     </div>
@@ -489,7 +489,7 @@ html[lang="pt-BR"] .en{display:none !important}
       <pre style="margin:10px 0 0"><code>parity migrate --url &lt;url&gt;</code></pre>
       <p class="what"><span class="pt">Captura em fases e retomável: tema + assets → sitemap classificado → componentes (+ árvore de blocos VTEX IO) → migration-plan.json, prompt de migração e mapa de componentes.</span><span class="en">Phased, resumable capture: theme + assets → classified sitemap → components (+ VTEX IO block tree) → migration-plan.json, migration prompt and component map.</span></p>
       <dl><dt><span class="pt">escreve</span><span class="en">writes</span></dt><dd>&lt;out&gt;/&lt;host&gt;/ — theme.json, sitemap.json, migration-plan.json, MIGRATION_PROMPT.md, report.html</dd></dl>
-      <div class="acts"><button class="btn" data-report="runs/migrate/www.farmrio.com.br/report.html" data-title="parity migrate"><span class="pt">ver report real</span><span class="en">open the real report</span></button></div>
+      <div class="acts"><button class="btn" data-report="runs/migrate/www.acme.com.br/report.html" data-title="parity migrate"><span class="pt">ver report real</span><span class="en">open the real report</span></button></div>
       <details class="det"><summary><span class="pt">detalhes — o que ele gera e quem consome</span><span class="en">details — what it produces and who consumes it</span></summary>
 <div class="det-body">
 <table class="det-tb"><thead><tr>
@@ -1264,11 +1264,11 @@ t=180s  node 247MB   chromium 7proc / <b>1328MB</b>   → SIGKILL</code></pre>
 
 <section style="border-bottom:none">
   <p class="muted" style="font-size:12.5px">
-    <span class="pt">Gerado em 16 de setembro de 2026 · parity v0.33.0 · prod <code>www.farmrio.com.br</code> ×
-    cand <code>farmrio-tanstack.deco.site</code> · LLM via OpenRouter (claude-sonnet-4.5).
+    <span class="pt">Gerado em 16 de setembro de 2026 · parity v0.33.0 · prod <code>www.acme.com.br</code> ×
+    cand <code>acme-tanstack.deco.site</code> · LLM via OpenRouter (claude-sonnet-4.5).
     Todo report ligado a partir desta página é o arquivo que o CLI escreveu, sem edição.</span>
-    <span class="en">Generated September 16, 2026 · parity v0.33.0 · prod <code>www.farmrio.com.br</code> ×
-    cand <code>farmrio-tanstack.deco.site</code> · LLM via OpenRouter (claude-sonnet-4.5).
+    <span class="en">Generated September 16, 2026 · parity v0.33.0 · prod <code>www.acme.com.br</code> ×
+    cand <code>acme-tanstack.deco.site</code> · LLM via OpenRouter (claude-sonnet-4.5).
     Every report linked from this page is the file the CLI wrote, unedited.</span>
   </p>
 </section>

@@ -132,7 +132,7 @@ export function aggregateTheme(raw: RawThemeSamples): ThemeBundle {
   // Primary: most frequent NON-neutral, OPAQUE color across ALL usages
   // (text/border/bg + interactive), not just interactive backgrounds — brands
   // often express their color as text/border (outlined CTAs), and a translucent
-  // hover overlay must never win primary (e.g. Electrolux's rgba(123,138,156,.24)).
+  // hover overlay must never win primary (e.g. store-h's rgba(123,138,156,.24)).
   const chromaticRanked = rank([
     ...raw.colors,
     ...raw.backgrounds,

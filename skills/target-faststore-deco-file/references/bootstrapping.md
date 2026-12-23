@@ -6,7 +6,7 @@ not the routing.
 ## Bootstrapping the target repo
 
 Scaffold by **copying the code** from **`deco-sites/faststore-next-template`**
-(the generic form of `deco-sites/faststore-fila`'s platform layer — same
+(the generic form of a production site's platform layer — same
 copy/re-init model as the other two targets). Clone it, copy the tree,
 re-init git, set the new remote. It ships: `src/app/` App Router structure,
 `src/sdk/gallery/` (PLP pagination + ISR, with its own boundary tests — don't
@@ -46,7 +46,7 @@ an all-or-nothing switch — `resolveProxyOrigin(pathname)` returns an origin
 for any path not yet migrated, and the request is proxied whole to the
 legacy VTEX IO origin. Start with everything proxied except the pages
 actually ported; shrink the proxied set as porting completes. This is how
-Fila validated in a WebOps staging environment before cutover — reuse the
+The first production site validated in a WebOps staging environment before cutover — reuse the
 mechanism, don't design a new one per migration.
 
 ## Bootstrapping a site's content (the part the template doesn't ship)

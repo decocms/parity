@@ -17,7 +17,7 @@ import {
 } from "../../src/engine/vitals-warm.ts";
 import { Run } from "../../src/types/schema.ts";
 
-const PROD = "https://www.oficina.com/";
+const PROD = "https://www.acme.com/";
 const SECRET = "worker:50-secret-token";
 
 const pin = () =>
@@ -29,7 +29,7 @@ describe("resolveSidePin", () => {
   it("merges rc and flags — a flag overrides the rc cookie of the same name — on the side's host at path /", () => {
     const p = pin();
     expect(p.cookies).toEqual([
-      { name: "_deco_bucket", value: SECRET, domain: "www.oficina.com", path: "/" },
+      { name: "_deco_bucket", value: SECRET, domain: "www.acme.com", path: "/" },
     ]);
     expect(p.headers).toEqual({ "X-Variant": SECRET });
   });

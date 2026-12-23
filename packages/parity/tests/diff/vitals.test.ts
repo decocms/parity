@@ -51,7 +51,7 @@ describe("diffVitals", () => {
     expect(d.lcp.passed).toBe(true);
   });
 
-  // Same-deployment noise measured on oficina.com vs oficina-reserva.deco.site
+  // Same-deployment noise measured on acme.com vs acme-store.deco.site
   // (see the comment on DEFAULT_THRESHOLDS): ratio breaches, none a regression.
   const base = { lcp: 1000, cls: 0, fcp: 500, ttfb: 100, inp: 50 };
   const noise: Array<[string, Partial<typeof base>, Partial<typeof base>]> = [

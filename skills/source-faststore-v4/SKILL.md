@@ -5,7 +5,7 @@ description: Source-side playbook for a FastStore v4 (Next.js on VTEX) productio
 
 # Source: FastStore v4 (Next.js on VTEX)
 
-Measured on a FastStore v4 → TanStack/Nuvemshop migration (usereserva.com).
+Measured on a FastStore v4 → TanStack/Nuvemshop migration.
 Every item below is a behaviour of the RUNNING store that its source tree does
 not state outright, so it is read from prod, not from the repo.
 

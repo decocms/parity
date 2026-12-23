@@ -21,7 +21,7 @@ import {
  * "did the container/pixel load at all", which already catches the most
  * common migration regression (the tag manager script itself never fires).
  *
- * Patterns are intentionally generic (not deco/Fila-specific) — vendor
+ * Patterns are intentionally generic (not site-specific) — vendor
  * beacon URLs are stable across sites using the same tool.
  */
 interface BeaconPattern {

@@ -89,7 +89,7 @@ describe("verdict() — cubic #2 fix", () => {
 });
 
 describe("SECTION_STYLE_KEYS contract", () => {
-  it("inclui as keys de visibilidade que o caso miess-01 motivou", () => {
+  it("inclui as keys de visibilidade que o caso store-a motivou", () => {
     // O reporter da issue #31 cita z-index, opacity, transform como
     // necessários pra detectar 'in DOM but invisible'. Esse teste pinba
     // a presença pra que ninguém remova sem perceber.

@@ -192,7 +192,7 @@ describe("sanitizeDetectedComponents", () => {
   }
 
   it("limpa uma captura live-only realista (27 → sem lixo, globais únicos)", () => {
-    // Nomes reais capturados de um site VTEX IO (www.electrolux.com.ec).
+    // Nomes reais capturados de um site VTEX IO (www.acme.com.ec).
     const raw = [
       "main-wrapper",
       "header",

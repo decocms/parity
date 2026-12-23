@@ -1043,7 +1043,7 @@ const CHECKOUT_URL = /\/(checkout|carrinho)(\/|$|\?)/i;
 
 /**
  * An embedded checkout: a visible iframe whose src is a checkout, mounted over
- * the store page while the top URL stays put. oficina's "Continuar" opens
+ * the store page while the top URL stays put. store-d's "Continuar" opens
  * `checkout.trinio.co/checkout/<id>` in SDK mode on the PDP URL, so the
  * `/checkout` URL test alone can never see that checkout was reached.
  */
@@ -1181,7 +1181,7 @@ export async function selectVariant(page: Page, ctx: FlowContext): Promise<Varia
 
   // 4) Quantity inputs — covers both single-SKU (one input) and "variant
   // table" layouts (N inputs, one per row, all starting at 0) used by stores
-  // like Miess that render the SKU picker as a list where each row has
+  // like store-a that render the SKU picker as a list where each row has
   // an `<input type='number' value='0'>` plus a separate `+` button.
   if (actions.length === 0) {
     await scrollPageInChunks(page);
@@ -1225,7 +1225,7 @@ export function readChoiceState(el: Element): {
     n && n.tagName === "INPUT" && /^(radio|checkbox)$/i.test((n as HTMLInputElement).type)
       ? (n as HTMLInputElement)
       : null;
-  // Ids are NOT unique on real PDPs: oficina's mobile layout renders the size
+  // Ids are NOT unique on real PDPs: store-d's mobile layout renders the size
   // picker three times, every copy with `id="20041"`. getElementById returns
   // the first (hidden) copy, so look outward from `el` for the nearest one.
   const near = (sel: string): Element | null => {
@@ -1324,7 +1324,7 @@ interface VariantIncrementResult {
 /**
  * Search the page for a quantity input that's currently at 0/empty, then
  * click the nearest `+` button. The `+` is usually NOT a direct sibling of
- * the input (Miess wraps each in its own flex container) so we walk the
+ * the input (store-a wraps each in its own flex container) so we walk the
  * input's ancestry to find a wrapping row that also contains the `+`.
  */
 async function findAndIncrementZeroQtyInput(
@@ -1399,7 +1399,7 @@ async function findAndIncrementZeroQtyInput(
 
 /**
  * Walk the input's ancestry looking for the closest container that ALSO
- * holds a button whose text is `+`. Handles the Miess layout where the `+`
+ * holds a button whose text is `+`. Handles the store-a layout where the `+`
  * is nested in a sibling div, not a direct sibling of the input.
  */
 async function findPlusButtonNear(input: Locator): Promise<Locator | null> {
@@ -1471,7 +1471,7 @@ function addToCartDrawerSelectors(ctx: FlowContext): string[] {
 
 /**
  * The drawer selectors already visible BEFORE the buy click. They cannot be
- * evidence of anything: on oficina the OneTrust consent banner is a visible
+ * evidence of anything: on store-d the OneTrust consent banner is a visible
  * `[role='dialog']` from page load, and "a dialog is visible" made add-to-cart
  * report ok on every run while nothing was ever added.
  */

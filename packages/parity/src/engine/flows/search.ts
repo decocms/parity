@@ -22,7 +22,7 @@ const NO_RESULTS_TEXT_PATTERNS: RegExp[] = [
   /nenhum (resultado|produto|item)/i,
   /n[aã]o encontramos/i,
   /n[aã]o foi(ram)? encontrad/i,
-  /n[aã]o encontrad/i, // covers "não encontrada", "não encontrado", and the Miess "BUSCA NÃO ENCONTRADA"
+  /n[aã]o encontrad/i, // covers "não encontrada", "não encontrado", and the store-a "BUSCA NÃO ENCONTRADA"
   /busca n[aã]o encontrada/i,
   /sem resultados/i,
   /no results/i,

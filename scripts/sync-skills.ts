@@ -8,6 +8,9 @@
  *
  * Only pulls the compact references that are stored verbatim here.
  * Large files (hydration-fixes, navigation) stay as stubs — pull manually.
+ *
+ * Upstream text can name customers. Replace those names before you commit a sync
+ * (see AGENTS.md); `--check` reports the edited files as drift until upstream is clean.
  */
 import { execSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";

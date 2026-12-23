@@ -60,3 +60,6 @@ docs/cli-tour/logs/
 docs/cli-tour/parity-cli-tour.html
 vtex-cms-output/
 .parity-corpus/
+
+# Wrangler local state (cache, account and request metadata)
+.wrangler/

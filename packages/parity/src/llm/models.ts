@@ -39,7 +39,7 @@ export type Provider = "anthropic" | "openrouter" | "claude-agent-sdk";
 /**
  * Default tier per feature. Selector-related features (discovery, recovery,
  * PLP/PDP matching) default to Sonnet because Haiku regressed real
- * purchase-journey runs against bagaggio in 0.11.x: Haiku-discovered
+ * purchase-journey runs against store-b in 0.11.x: Haiku-discovered
  * selectors didn't match the PLP markup and Haiku step-recovery couldn't
  * find a product card either, causing the journey to skip enter-pdp and
  * everything downstream. Lighter calls (search-terms) stay on Haiku.

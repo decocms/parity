@@ -125,7 +125,7 @@ function detectFromHtml(html: string): Platform {
     // static-asset host (`demandware.static`) and `/on/demandware.store/`
     // paths are unambiguous, whereas the generic `fs-`/`vtex-` substring
     // checks below can false-positive on a Demandware store that happens to
-    // use `fs-`/utility classes (issue #199: Sephora BR mis-detected as vtex).
+    // use `fs-`/utility classes (issue #199: an SFCC store mis-detected as vtex).
     if (html.includes("demandware.static") || html.includes("/on/demandware.store/")) {
       return "salesforce-commerce";
     }

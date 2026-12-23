@@ -19,8 +19,8 @@ export interface VitalsThresholds {
 }
 
 /**
- * Why a regression needs more than the ratio. Measured on www.oficina.com vs
- * oficina-reserva.deco.site — the SAME deployment — over 43 mobile page pairs
+ * Why a regression needs more than the ratio. Measured on www.acme.com vs
+ * acme-store.deco.site — the SAME deployment — over 43 mobile page pairs
  * from 13 runs (warmed, single-sample): the ratio-only check flagged 24/43
  * pairs as "cand regressed" and, re-scored with prod and cand swapped, 26/43
  * as "prod regressed". A detector that fires about equally both ways is

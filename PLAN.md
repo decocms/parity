@@ -3,8 +3,8 @@
 > Proposal, 2026-09-09. `NEXT.md` is the backlog of known gaps in what exists.
 > This file is the technical bar, what blocks it, and the build order.
 >
-> **This repo is public** — see the note in
-> [`README.md`](./README.md#this-repo-is-public) for what belongs here.
+> **Treat this repository as public** — see the note in
+> [`README.md`](./README.md#treat-this-repository-as-public) for what belongs here.
 
 ## 1. What this is
 
@@ -57,12 +57,12 @@ criticals, console/cache/e2e/network at 100, visual 92, PageSpeed mobile 87. Als
 and the site-profile problem (commerce-shaped checks firing on a site with no
 PDP).
 
-**miess** — VTEX + TanStack, post-migration perf pass
-([write-up](./docs/miess-learnings.md)). SPA navigation to PDP 9227ms → 659ms.
+**a VTEX store** — VTEX + TanStack, post-migration perf pass
+([write-up](./docs/vtex-performance-learnings.md)). SPA navigation to PDP 9227ms → 659ms.
 PLP HTML for crawlers 6024KB → 852KB. A shelf loader cache entry 991KB → 247KB.
 Measurement plus a transform catalog works when the target is a number.
 
-**osklen** — deco/Fresh → FastStore, commerce site. One page took days and
+**a fashion store** — deco/Fresh → FastStore, commerce site. One page took days and
 fourteen rounds of a human pasting screenshot pairs. The feedback the tool could
 not act on: the hover states differ, the top margin is wrong, the logo is not
 centred, "everything is a little off". Each of those is a missing instrument, not
@@ -575,7 +575,7 @@ diverge from. parity ships no kanban.
 
 **Arc 1 — instruments (≈2 weeks).** Box-tree diff. Source hunt with the honest
 fallback. Porter precedence rewrite. Per-migration telemetry written to the plan.
-Then re-run the osklen migration. Acceptance test: human touches per page, not
+Then re-run that FastStore migration. Acceptance test: human touches per page, not
 wall clock.
 
 **Arc 2 — unattended convergence (≈4 weeks).** States, motion, real matched CSS.
@@ -678,7 +678,7 @@ the kit.
 > pass · ⟨components reused from the library⟩ · ⟨time to first page at parity⟩
 
 Two are real today and cited (`docs/checks.md`,
-[`docs/miess-learnings.md`](./docs/miess-learnings.md)). Two do not exist yet. Ship whatever the Arc 1 re-run produces, including an
+[`docs/vtex-performance-learnings.md`](./docs/vtex-performance-learnings.md)). Two do not exist yet. Ship whatever the Arc 1 re-run produces, including an
 unflattering number; a figure nobody can back does more damage than a modest one.
 
 **How it works** — `PillarsBento`, eyebrow `What actually happens`

@@ -79,7 +79,7 @@ describe("cartRevealModeDivergence", () => {
     expect(r.issues).toHaveLength(0);
   });
 
-  it("CRITICAL quando prod=hover-drawer e cand=click-navigate-checkout (caso miess)", () => {
+  it("CRITICAL quando prod=hover-drawer e cand=click-navigate-checkout (caso store-a)", () => {
     const r = cartRevealModeDivergence(
       ctx(
         [flowWithStep7("prod", "mobile", "hover-drawer")],
@@ -144,7 +144,7 @@ describe("cartRevealModeDivergence", () => {
   });
 
   describe("issue #47: prod=unknown downgrades to medium + inconclusive", () => {
-    it("emite MEDIUM + inconclusive quando prod=unknown e cand=inline-notification (caso miess)", () => {
+    it("emite MEDIUM + inconclusive quando prod=unknown e cand=inline-notification (caso store-a)", () => {
       const r = cartRevealModeDivergence(
         ctx(
           [flowWithStep7("prod", "desktop", "unknown")],

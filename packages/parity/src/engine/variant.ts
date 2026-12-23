@@ -4,7 +4,7 @@ import { isExperimentName } from "./ab-detect.ts";
 /**
  * Which build served this page. A store mid-migration often A/B-tests the
  * legacy Fresh build against the new TanStack one on the production domain
- * (oficina: `_deco_bucket=worker:50`), so two captures of prod in the same run
+ * (store-d: `_deco_bucket=worker:50`), so two captures of prod in the same run
  * can come from different codebases. Compared against a TanStack candidate,
  * the Fresh pages report "+3 scripts", a vitals swing and a different checkout
  * — framework differences that read as migration regressions.
