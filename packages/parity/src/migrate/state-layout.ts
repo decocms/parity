@@ -144,6 +144,9 @@ export const PARITY_ENTRIES: readonly LayoutItem[] = [
   file("intake.json", "`parity migrate new` / the intake wizard", "parity state get intake.json --json", {
     noDuplicate: "the `intake` key of migration.json, which is a pointer only",
   }),
+  file("qa.json", "`parity qa init` and `parity qa attest`: the contract of a standalone QA (a dir with no migration.json)", "parity qa show --json", {
+    noDuplicate: "intake.json — a QA contract is never an intake block, so discovery cannot read it as a migration",
+  }),
   file("routes.json", "`parity routes set` (logs `routes-changed`)", "parity routes show --json", {
     noDuplicate: "migration.json scopePages / scope-style route lists",
   }),

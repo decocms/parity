@@ -1,0 +1,129 @@
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { z } from "zod";
+import { normPath } from "../migrate/coverage.ts";
+import { QA_PROFILE_IDS, qaProfile } from "./profiles.ts";
+
+/**
+ * `.parity/qa.json` — the contract of a QA that no migration orchestrates (`parity qa init`).
+ *
+ * Its own file, never a block of `intake.json`: discovery reads `intake.json` as a migration
+ * contract, and a QA dir must never be readable as one. So nothing here is shared with the intake
+ * schema, and `qa init` never reads, writes or overwrites an intake.
+ *
+ * Strict on purpose (unknown keys are errors): a hand-edited `kind` beside `profile`, or a typo'd
+ * `taget`, would otherwise be dropped in silence and the reading would quietly differ from what the
+ * owner wrote. A file that does not parse is surfaced by every reader as an error, never skipped.
+ */
+export const QA_FILE = "qa.json";
+
+/**
+ * The identity of a site for standalone QA: lowercase host AND port, with a leading `www.` and the
+ * default ports (80, 443) dropped, so `https://WWW.Shop.example:443/` and `https://shop.example` are
+ * one site while `localhost:3000` and `localhost:4000` are two. Deliberately not `hostOf` (migrate/
+ * coverage.ts, hostname only): a migration reads prod and cand by hostname, a local candidate on
+ * another port of the same machine is exactly what standalone QA has to tell apart.
+ */
+export function siteKey(u: string | undefined): string | null {
+  try {
+    if (!u) return null;
+    const { hostname, port } = new URL(u);
+    const host = hostname.toLowerCase().replace(/^www\./, "");
+    return port && port !== "80" && port !== "443" ? `${host}:${port}` : host;
+  } catch {
+    return null;
+  }
+}
+
+const SITE_KINDS = ["commerce", "content"] as const;
+
+/**
+ * Pages are compared by path, so `/a` and `/a/` are one page. Normalised and de-duplicated on read
+ * as well as on write: a hand-edited list with both would otherwise ask the score for two pages a
+ * run can only ever report as one, and the score item would stay `unknown` forever.
+ */
+export function normalizePages(pages: readonly string[]): string[] {
+  return [...new Set(pages.map((p) => normPath(p.trim())))];
+}
+
+const SiteAnswer = z.strictObject({
+  kind: z.enum(SITE_KINDS),
+  evidence: z.string().min(1),
+});
+
+const Attestation = z.strictObject({
+  by: z.string().trim().min(1).describe("Who checked it by hand."),
+  at: z.iso.datetime({ offset: true }),
+  note: z.string().trim().min(1).describe("What was checked, on which host, with which outcome."),
+});
+
+const QaContractSchema = z
+  .strictObject({
+    version: z.literal(1),
+    profile: z.enum(QA_PROFILE_IDS).describe("QA profile (src/qa/profiles.ts): the owner's answer, never inferred."),
+    prodUrl: z.url().optional().describe("The live site to pair with. Required unless the profile has no prod (new-site)."),
+    candUrl: z.url().optional().describe("The candidate under test. Required for new-site; when set, runs against another candidate are not read."),
+    site: SiteAnswer.optional().describe("Store versus content, as the OWNER stated it (`--site`). Only this drops the store-only items."),
+    siteSuggestion: SiteAnswer.optional().describe("What `qa init` read on the home page. A suggestion: readiness ignores it."),
+    pages: z
+      .array(z.string().startsWith("/"))
+      .optional()
+      .transform((p) => (p ? normalizePages(p) : p)),
+    target: z.number().min(0).max(100).optional().describe("Score the candidate must reach. No default: absent, the score item is `unknown`."),
+    attestations: z
+      .record(z.string(), Attestation)
+      .optional()
+      .describe("Human attestations, by readiness item id, for the items a profile marks `attest` (`parity qa attest`)."),
+    createdAt: z.iso.datetime({ offset: true }),
+  })
+  .superRefine((c, ctx) => {
+    const p = qaProfile(c.profile);
+    if (!p) return;
+    if (p.needsProd && !c.prodUrl)
+      ctx.addIssue({ code: "custom", path: ["prodUrl"], message: `required: profile ${p.id} compares against the live site` });
+    if (!p.needsProd && c.prodUrl)
+      ctx.addIssue({ code: "custom", path: ["prodUrl"], message: `profile ${p.id} has no live site to pair with` });
+    if (c.prodUrl && c.candUrl && siteKey(c.prodUrl) === siteKey(c.candUrl))
+      ctx.addIssue({
+        code: "custom",
+        path: ["candUrl"],
+        message: `is the same site as prodUrl (${siteKey(c.prodUrl)}): a candidate must be another host or port, or a sweep of prod would pass as the candidate's QA`,
+      });
+    if (!p.needsProd && !c.candUrl)
+      ctx.addIssue({ code: "custom", path: ["candUrl"], message: `required: profile ${p.id} has no other site to read` });
+    for (const id of Object.keys(c.attestations ?? {})) {
+      const rule = p.readiness[id as keyof typeof p.readiness];
+      if (!(typeof rule === "object" && "attest" in rule))
+        ctx.addIssue({ code: "custom", path: ["attestations", id], message: `profile ${p.id} does not take an attestation for ${id}: a run judges it` });
+    }
+  });
+export type QaContract = z.output<typeof QaContractSchema>;
+export type QaContractInput = z.input<typeof QaContractSchema>;
+
+export function parseQaContract(raw: unknown): { contract: QaContract; errors?: undefined } | { contract?: undefined; errors: string[] } {
+  const r = QaContractSchema.safeParse(raw);
+  if (r.success) return { contract: r.data };
+  return { errors: r.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`) };
+}
+
+export type QaRead =
+  | { state: "absent" }
+  | { state: "ok"; contract: QaContract; path: string }
+  /** `profile` is the raw value when the file named one, so a reader can still say which QA broke. */
+  | { state: "invalid"; errors: string[]; path: string; profile?: string };
+
+/** Read `<dir>/qa.json`. Absent and invalid are different answers: an invalid file is never "no QA". */
+export function readQaContract(dir: string): QaRead {
+  const path = join(dir, QA_FILE);
+  if (!existsSync(path)) return { state: "absent" };
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(path, "utf8"));
+  } catch (e) {
+    return { state: "invalid", path, errors: [`not JSON: ${(e as Error).message}`] };
+  }
+  const parsed = parseQaContract(raw);
+  if (parsed.contract) return { state: "ok", contract: parsed.contract, path };
+  const profile = raw && typeof raw === "object" && typeof (raw as { profile?: unknown }).profile === "string" ? (raw as { profile: string }).profile : undefined;
+  return { state: "invalid", path, errors: parsed.errors, ...(profile ? { profile } : {}) };
+}

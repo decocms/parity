@@ -1,16 +1,29 @@
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { type CoverageRow, loadCoverage, sourcesText } from "../migrate/coverage.ts";
+import { existsSync, readdirSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { loadPlan } from "../migrate/plan.ts";
-import { measureComponents, planRows } from "../migrate/progress.ts";
 import { loadSiteIndex } from "../migrate/site-index.ts";
-import { discoverRuns } from "../storage/fs.ts";
+import { standaloneContext } from "../qa/mode.ts";
+import { standaloneReadiness } from "../qa/readiness.ts";
 import { scoreOfRecord } from "../migrate/score.ts";
 import { llmFeatureHealth } from "../llm/usage.ts";
 import { defaultOutput, readEvents, readJson, readJsonl, readQuestions } from "./data.ts";
 import { manualReadinessItem } from "../qa/manual.ts";
 import { parseQueue } from "./queue.ts";
 import { queueOf } from "./queue-overlay.ts";
+import {
+  OPEN,
+  type ReadinessItem,
+  type ReadinessStatus,
+  componentsReading,
+  coverageItem,
+  evidenceShown,
+  flowReading,
+  journeyReading,
+  perfReading,
+  recentRuns,
+  scoreReading,
+  siteIndexReading,
+} from "./readiness-parts.ts";
 
 /**
  * Go-live readiness: every item is read from a file the run left on disk, never from an agent's
@@ -20,21 +33,31 @@ import { queueOf } from "./queue-overlay.ts";
  * - `ready` needs every item `pass`. Each item's detail carries the number it judged, so a pass
  *   that compared nothing cannot print as one.
  */
-export type ReadinessStatus = "pass" | "fail" | "unknown";
-export interface ReadinessItem {
-  id: string;
-  label: string;
-  status: ReadinessStatus;
-  detail: string;
-  /** A path the reader can open (report.json, a file in .parity). */
-  evidence?: string;
-  /** Where the cockpit sends the reader: `card:<id>`, `page:<path>`, `run:<id>`, `components`, `questions`. */
-  link?: string;
-}
 export interface Readiness {
   ready: boolean;
   checkedAt: string;
   items: ReadinessItem[];
+  /**
+   * Standalone QA only (`qa/readiness.ts`): the items the profile turned off, each with its reason.
+   * Absent in migration mode. An excluded item is never in `items` and never a pass.
+   */
+  excluded?: ExcludedItem[];
+  /** Standalone QA only: the profile and site kind this reading was judged under. */
+  standalone?: {
+    profile: string;
+    site?: string;
+    /** The parity output dir the runs were read from. */
+    output: string;
+    /** A second output dir that also holds this site's runs and was not read (`--output` picks one). */
+    alsoFound?: string;
+    /** Set when qa.json could not be read: nothing was judged, the one item says why. */
+    error?: string;
+  };
+}
+export interface ExcludedItem {
+  id: string;
+  label: string;
+  reason: string;
 }
 export interface ReadinessOptions {
   output?: string;
@@ -50,101 +73,12 @@ export interface ReadinessOptions {
   flows?: string[];
 }
 
-// biome-ignore lint/suspicious/noExplicitAny: report.json is read raw so an older CLI's report never throws here
-type RawRun = Record<string, any>;
-const OPEN = new Set(["todo", "in_progress", "in_review", "deferred"]);
-const DECIDED = new Set(["as-is", "upgrade", "skipped", "vanished"]);
-const PERF_CHECKS = ["web-vitals", "cache-coverage", "network-summary-delta"];
-
-/** The newest `max` run reports, wherever the orchestrator wrote them (`discoverRuns`), not only `<output>/runs`. */
-function recentRuns(dir: string, output: string, max = 20) {
-  const out: Array<{ id: string; path: string; r: RawRun }> = [];
-  for (const { id, reportPath } of discoverRuns(dir, output)) {
-    const r = readJson<RawRun>(reportPath);
-    if (r) out.push({ id, path: reportPath, r });
-    if (out.length >= max) break;
-  }
-  return out;
-}
-
-/** Newest run in which `pick` finds a reading; a run that did not exercise the flow is skipped, not read as a pass. */
-function newestReading<T>(runs: ReturnType<typeof recentRuns>, pick: (r: RawRun) => T | null) {
-  for (const run of runs) {
-    const v = pick(run.r);
-    if (v) return { run, v };
-  }
-  return null;
-}
-
-function flowStep(r: RawRun, flow: string, step: string): { status: string; note?: string } | null {
-  for (const f of r.flowCaptures ?? []) {
-    if (f.flow !== flow || f.side !== "cand") continue;
-    const s = (f.steps ?? []).find((x: { name: string }) => x.name === step);
-    if (s && s.status !== "skipped") return s;
-  }
-  return null;
-}
-
-const LISTED = 5;
-const gapWhy = (r: CoverageRow) =>
-  r.state === "unseen"
-    ? "nunca comparada"
-    : r.gap?.side
-      ? `só ${r.gap.side}`
-      : r.gap?.viewports?.length
-        ? `faltam viewports: ${r.gap.viewports.join(", ")}`
-        : "parcial";
-
-/**
- * Every plan page compared on both sides, on every viewport, in one run — or waived by the owner
- * with a reason. `fail`, not `unknown`, on an empty inventory: "nothing was compared" is the answer
- * a go-live gate is most tempted to read as clean, and the issue's rule is that it blocks.
- * Route coverage (site-index routes beyond the plan) is shown and blocks only when the migration
- * set `coverage.minRoutes` (a 0..1 ratio in migration.json): a crawl queues thousands of PDPs, and
- * requiring every one by default would make the gate unreachable rather than honest.
- */
-// biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
-function coverageItem(dir: string, output: string, state: Record<string, any> | null, pages?: string[]): ReadinessItem {
-  const label = pages ? "Páginas do marco comparadas nos dois lados" : "Páginas do plano comparadas nos dois lados";
-  const c = loadCoverage(dir, output);
-  const rows = pages ? c.pages.rows.filter((r) => pages.includes(r.path)) : c.pages.rows;
-  if (!rows.length)
-    return { id: "coverage", label, status: "fail", detail: pages ? "nada comparado: nenhuma página do marco está no plano" : "nada comparado: o plano não tem páginas (parity plan)" };
-  // Zero reports read is its own reading: "N pages never compared" would blame the pages for runs
-  // the walk did not find. Still `fail`: nothing compared never opens the gate.
-  if (!c.runs)
-    return { id: "coverage", label, status: "fail", detail: `nada comparado: nenhum relatório de run desta prod foi lido (${sourcesText(c, "em", true)})`, link: "coverage" };
-  const covered = rows.filter((r) => r.state === "covered").length;
-  const waived = rows.filter((r) => r.waived).length;
-  const open = rows.filter((r) => r.state !== "covered" && !r.waived);
-  const min = typeof state?.coverage?.minRoutes === "number" ? state.coverage.minRoutes : null;
-  const rt = c.routes;
-  const ratio = rt?.total ? rt.covered / rt.total : null;
-  const routeText = rt?.total
-    ? `rotas do mapa: ${rt.covered} de ${rt.total} comparadas${min !== null ? ` (mínimo ${Math.round(min * 100)}%)` : ""}`
-    : min !== null
-      ? `mínimo de rotas ${Math.round(min * 100)}% definido, mas nenhuma rota no mapa do site: nada comparado`
-      : "";
-  const routesFail = min !== null && (ratio === null || ratio < min);
-  const parts = [
-    open.length
-      ? `${open.length} de ${rows.length} página(s) sem cobertura: ${open.slice(0, LISTED).map((r) => `${r.path} (${gapWhy(r)})`).join(", ")}${open.length > LISTED ? `, e mais ${open.length - LISTED}` : ""}`
-      : `${covered} de ${rows.length} páginas cobertas nos dois lados`,
-    waived ? `${waived} dispensada(s) pelo dono` : "",
-    routeText,
-    `de ${c.runs} relatório(s) de run (${sourcesText(c, "em")})`,
-  ].filter(Boolean);
-  const first = open[0];
-  return {
-    id: "coverage",
-    label,
-    status: open.length || routesFail ? "fail" : "pass",
-    detail: parts.join(" · "),
-    link: first ? `page:${first.path}` : "coverage",
-  };
-}
-
 export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {
+  // Standalone QA: no migration.json, a qa.json (valid or not: an invalid one is reported, never
+  // skipped). A migration is never re-judged here, so everything below is exactly what it was
+  // before `qa/` existed.
+  const standalone = standaloneContext(dir);
+  if (standalone) return standaloneReadiness(dir, standalone, opts);
   const output = opts.output ?? defaultOutput(dir);
   const min = opts.minIdentical ?? 90;
   // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
@@ -167,19 +101,8 @@ export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {
   const label = siteWide("Score na meta");
   if (typeof target !== "number") {
     add({ id: "score", label, status: "unknown", detail: "parity.target não está no estado da migração" });
-  } else if (!sor.measured) {
-    add({ id: "score", label, status: "unknown", detail: "nenhuma medição de fechamento ainda (nem run completo contra a prod do plano)" });
   } else {
-    const which = sor.declared ? `run ${sor.runId}` : `run ${sor.runId}, não é uma medição de fechamento declarada`;
-    const at = { evidence: sor.path, link: `run:${sor.runId}` };
-    if (sor.score === null) {
-      const why = !sor.status
-        ? `a última medição (${which}) não terminou: o relatório não tem veredito`
-        : `a última medição (${which}) foi inconclusiva: não mediu o bastante`;
-      add({ id: "score", label, status: "unknown", detail: why, ...at });
-    } else {
-      add({ id: "score", label, status: sor.score >= target ? "pass" : "fail", detail: `${sor.score} de meta ${target} (${which})`, ...at });
-    }
+    add(scoreReading(sor, target, label));
   }
 
   // 2. open high/critical cards
@@ -192,47 +115,19 @@ export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {
   }
 
   // 3. login and 4. checkout-to-Pix on cand
-  const flowItem = (id: string, label: string, flow: string, step: string, never: string) => {
-    const hit = newestReading(full, (r) => flowStep(r, flow, step));
-    if (!hit) return add({ id, label, status: "unknown", detail: never });
-    const ok = hit.v.status === "ok";
-    add({ id, label, status: ok ? "pass" : "fail", detail: `${step} ${ok ? "ok" : "falhou"} na candidata (run ${hit.run.id})${hit.v.note && !ok ? `: ${hit.v.note}` : ""}`, evidence: hit.run.path, link: `run:${hit.run.id}` });
-  };
+  const flowItem = (id: string, label: string, flow: string, step: string, never: string) => add(flowReading(full, id, label, flow, step, never));
   const wants = (f: string) => !opts.flows || opts.flows.includes(f);
   if (wants("login")) flowItem("login", "Login funciona na candidata", "login", "verify-account-area", "o teste de login nunca rodou (rode parity run com o fluxo login e credenciais)");
   if (wants("checkout")) flowItem("checkout", "Checkout até o Pix funciona", "checkout", "select-payment", "o teste de checkout nunca rodou (parity sweep, fluxo checkout)");
   // Only a milestone names this one: every non-skipped step of the newest reading must be ok.
-  if (opts.flows?.includes("purchase-journey")) {
-    const hit = newestReading(full, (r) => {
-      const steps = (r.flowCaptures ?? []).filter((f: RawRun) => f.flow === "purchase-journey" && f.side === "cand").flatMap((f: RawRun) => f.steps ?? []).filter((x: RawRun) => x.status !== "skipped");
-      return steps.length ? steps : null;
-    });
-    const bad = hit?.v.find((x: RawRun) => x.status !== "ok");
-    add(!hit
-      ? { id: "purchase-journey", label: "Jornada de compra funciona na candidata", status: "unknown", detail: "a jornada de compra nunca rodou na candidata (parity run, fluxo purchase-journey)" }
-      : { id: "purchase-journey", label: "Jornada de compra funciona na candidata", status: bad ? "fail" : "pass", detail: bad ? `passo ${bad.name} falhou (run ${hit.run.id})` : `${hit.v.length} passos ok (run ${hit.run.id})`, evidence: hit.run.path, link: `run:${hit.run.id}` });
-  }
+  if (opts.flows?.includes("purchase-journey")) add(journeyReading(full));
 
   // 5. components verified identical
   const plan = loadPlan(dir);
-  const names = new Set((plan?.pages ?? []).filter((p) => !opts.pages || opts.pages.includes(p.path)).flatMap((p) => p.components ?? []));
-  const m = plan ? measureComponents(planRows(opts.pages ? { components: plan.components.filter((c) => names.has(c.name)), pages: plan.pages.filter((p) => opts.pages?.includes(p.path)) } : plan)) : null;
-  if (!m || m.identicalPct === null) {
-    add({ id: "components", label: `Componentes em uso idênticos (≥ ${min}%)`, status: "unknown", detail: m ? "nenhum componente em uso: sem régua" : "sem plano de migração", link: "components" });
-  } else {
-    add({ id: "components", label: `Componentes em uso idênticos (≥ ${min}%)`, status: m.identicalPct >= min ? "pass" : "fail", detail: `${m.segments.identical} de ${m.inUse} em uso medidos idênticos (${m.identicalPct}%)${m.inconclusive ? ` · ${m.inconclusive} inconclusivo(s): a medição rodou e não conseguiu comparar (veja a nota do componente)` : ""}`, link: "components" });
-  }
+  add(componentsReading(plan, opts.pages, min));
 
   // 6. site index complete, legacy candidates decided
-  const idx = loadSiteIndex(dir);
-  if (!idx) add({ id: "site-index", label: siteWide("Mapa do site completo e legados decididos"), status: "unknown", detail: "o crawl do site nunca rodou (parity site-index)", link: "components" });
-  else if (!idx.complete) {
-    add({ id: "site-index", label: siteWide("Mapa do site completo e legados decididos"), status: "fail", detail: `crawl incompleto: ${Object.keys(idx.pages).length} de ${idx.queue.length} páginas lidas`, link: "components" });
-  } else {
-    const status = new Map((plan?.components ?? []).map((c) => [c.name, c.status]));
-    const undecided = idx.legacyCandidates.filter((n) => !DECIDED.has(status.get(n) ?? ""));
-    add({ id: "site-index", label: siteWide("Mapa do site completo e legados decididos"), status: undecided.length ? "fail" : "pass", detail: undecided.length ? `${undecided.length} de ${idx.legacyCandidates.length} candidatos a legado sem decisão: ${undecided.slice(0, 3).join(", ")}` : `${idx.legacyCandidates.length} candidatos a legado, todos decididos`, link: "components" });
-  }
+  add(siteIndexReading(plan, loadSiteIndex(dir), siteWide("Mapa do site completo e legados decididos")));
 
   // 6b. coverage (#810): a score over a thin sample must not read as done.
   add(coverageItem(dir, output, state, opts.pages));
@@ -245,17 +140,8 @@ export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {
     : { id: "qa-sweep", label: siteWide("qa-sweep rodou sem achado aberto"), status: sweepOpen.length ? "fail" : "pass", detail: sweepOpen.length ? `${sweepOpen.length} achado(s) do sweep abertos: ${sweepOpen[0]?.title.slice(0, 80)}` : `sweep ${sweep.id}, 0 achados abertos`, evidence: sweep.path, link: sweepOpen[0] ? `card:${sweepOpen[0].id ?? sweepOpen[0].title}` : `run:${sweep.id}` });
 
   // 8. perf regressions: judged by the newest run that judged any perf check on a deployed cand
-  const perf = newestReading(full, (r) => {
-    const judged = (r.checks ?? []).filter((c: RawRun) => PERF_CHECKS.includes(c.name) && c.status !== "skipped");
-    return judged.length ? judged : null;
-  });
   const perfCards = queue.filter((c) => OPEN.has(c.status) && c.kind === "perf");
-  if (!perf && !perfCards.length) add({ id: "perf", label: siteWide("Sem regressão de performance aberta"), status: "unknown", detail: "performance não foi julgada (candidata local, ou nenhuma medição)" });
-  else {
-    const live = (perf?.v ?? []).flatMap((c: RawRun) => (c.issues ?? []).filter((i: RawRun) => !i.inconclusive));
-    const n = live.length + perfCards.length;
-    add({ id: "perf", label: siteWide("Sem regressão de performance aberta"), status: n ? "fail" : "pass", detail: n ? `${live.length} achado(s) no relatório, ${perfCards.length} card(s) perf abertos` : `${perf?.v.length} checks de perf julgados (run ${perf?.run.id}), 0 regressões`, evidence: perf?.run.path, link: perfCards[0] ? `card:${perfCards[0].id ?? perfCards[0].title}` : perf ? `run:${perf.run.id}` : undefined });
-  }
+  add(perfReading(full, perfCards, siteWide("Sem regressão de performance aberta")));
 
   // 9. parked questions
   const open = readQuestions(dir).filter((q) => q.status === "open");
@@ -311,12 +197,7 @@ export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {
 
   // Evidence is for a reader on another machine (the hub is remote): paths are shown from the target
   // repo's root, never as this host's absolute ones. One that escapes the repo keeps only its file name.
-  const root = dirname(resolve(dir));
-  const shown = (p: string) => {
-    if (!isAbsolute(p)) return p;
-    const rel = relative(root, p);
-    return rel.startsWith("..") || isAbsolute(rel) ? basename(p) : rel;
-  };
+  const shown = evidenceShown(dir);
   const shownItems = items.map((i) => (i.evidence ? { ...i, evidence: shown(i.evidence) } : i));
 
   return { ready: shownItems.every((i) => i.status === "pass"), checkedAt: (opts.now ?? new Date()).toISOString(), items: shownItems };
