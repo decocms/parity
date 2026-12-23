@@ -33,6 +33,7 @@
 | `parity ab-detect` | Is prod A/B-testing a component? N fresh sessions, a structural hash of `--selector` (or the page) per session, plus the experiment signals each saw. Exit 0 no A/B, 1 A/B detected or possible (same structure, differing signals), 2 inconclusive ([below](#prod-runs-an-ab-test-parity-ab-detect---prod-cookie-487)) |
 | `parity pair` | Given one element on one side (`--selector`, `--side prod\|cand`), find the same element on the other side — the cockpit's click-to-pair engine. Prints a reload-stable selector for both, the match method (text/image/position) and both boxes; exit 2 on no match or an ambiguous one (`--viewport`, `--json`) |
 | `parity ios` | Render in REAL Mobile Safari (Xcode iOS Simulator): one page (`--url`) or prod × cand (`--prod`/`--cand`, or `--task <dir>`) with a pixel diff; `--selector`/`--cand-selector` scroll the element into view first (`--device`, default "iPhone 17"). Boots the Simulator if needed and shuts down what it booted. Exit 2 when Xcode is missing or an element was not found — nothing measured, never a pass |
+| `parity scenarios` | The environment scenarios a run can be asked for (slow network, low power, in-app browsers, return visit, keyboard, accessibility tree) and the device-only ones that are a guided checklist (VoiceOver, iOS Low Power Mode). `--md` prints the table in [scenarios.md](./scenarios.md), `--json` the list |
 | `parity states` | Compare a component's interactive states: declared motion (transitions, animations, `@keyframes`) + hover effects, prod vs cand |
 | `parity bench` | Compare ONE component in isolation at a harness route, same props both sides |
 | `parity locate` | Where is this element on each side? Finds it by label or text, prints the node each side matched, refuses when either side is ambiguous (`--label`, `--viewports`); `--golden <dir>` reads prod's box tree from a recording |
@@ -329,6 +330,7 @@ alias in `requestedModel`.
 | `--json <path\|->` | Stream JSONL progress (one line per check/metadata) to a file or stdout (`-`) for agents/scripts |
 | `--pt` | Tell the LLM to respond in Brazilian Portuguese |
 | `--no-interactive` | Disable the interactive selector/module prompts that auto-fire in a TTY |
+| `--scenario <ids>` | Environment scenarios to compare under (`slow-3g`, `low-power`, `inapp-instagram`, `returning`… see [scenarios.md](./scenarios.md)). A separate pass over up to 5 pages (scenarios × viewports × 2 loads each) feeds the `scenarios` module only; the default run is untouched. Unknown or device-only ids exit 2; ignored with a note on a `--golden` run. Default: `.parityrc.json` `scenarios` |
 | `--prod-cookie <name=value>` / `--cand-cookie` | Cookie on every browser context and plain request of that side; repeatable. Pins the side to one A/B variant — see below |
 | `--prod-header <"Name: value">` / `--cand-header` | Request header on every request of that side (all origins); repeatable. The header twin of `--prod-cookie` |
 

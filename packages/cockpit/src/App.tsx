@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Activity, BarChart01, ClockRewind, Columns03, Grid01, MessageChatCircle, Moon01, RefreshCcw01, SwitchHorizontal01, Sun, Users01, Zap } from "@untitledui/icons";
+import { Activity, BarChart01, ClockRewind, Columns03, Grid01, MessageChatCircle, Moon01, RefreshCcw01, Signal01, SwitchHorizontal01, Sun, Users01, Zap } from "@untitledui/icons";
 import { ChatDrawer } from "./components/chat-drawer.tsx";
 import { SettingsPage } from "./components/hub-settings.tsx";
 import { usePoll } from "./components/hub-time.tsx";
@@ -22,6 +22,7 @@ import { SideBySide } from "./components/hub-side.tsx";
 import { flag, oneOf, readParam, text, withParam } from "./lib/url-state.ts";
 import { readStored, useStoredState, useUrlState } from "./lib/use-url-state.ts";
 import { TasksScreen } from "./components/hub-tasks.tsx";
+import { ScenariosScreen } from "./components/hub-scenarios.tsx";
 import {
   type HubEvent,
   type HubOverview,
@@ -60,6 +61,7 @@ const NAV = [
   { id: "sessions", group: "migration", label: S.nav.sessions, short: S.navShort.sessions, Icon: Users01 },
   { id: "board", group: "migration", label: S.nav.board, short: S.navShort.board, Icon: Columns03 },
   { id: "side", group: "migration", label: S.nav.side, short: S.navShort.side, Icon: SwitchHorizontal01 },
+  { id: "scenarios", group: "migration", label: S.nav.scenarios, short: S.navShort.scenarios, Icon: Signal01 },
   { id: "tasks", group: "migration", label: S.nav.tasks, short: S.navShort.tasks, Icon: Zap },
   { id: "activity", group: "migration", label: S.nav.activity, short: S.navShort.activity, Icon: Activity },
   { id: "usage", group: "system", label: S.nav.usage, short: S.navShort.usage, Icon: BarChart01 },
@@ -366,6 +368,7 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
           {screen === "side" && (
             <SideBySide runStatus={st} prodUrl={urls.prodUrl} candUrl={cand?.url ?? null} previews={previews} candId={cand?.id ?? null} onCand={setCandId} onRescan={() => void refresh()} pages={pages} page={page} onPage={(p) => { setFocus(null); setPage(p); }} focus={focus} library={library} onTaskCreated={() => void refresh()} onOpenTasks={() => setScreen("tasks")} />
           )}
+          {screen === "scenarios" && <ScenariosScreen />}
           {screen === "tasks" && <TasksScreen tasks={tasks} hub={hub} library={library} pages={pages} onCreated={() => void refresh()} />}
           {screen === "activity" && <ActivityScreen events={events} />}
           {screen === "sessions" && <SessionsScreen data={sessions} stream={stream} runStatus={st ?? "no-events"} />}
@@ -374,14 +377,14 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
         </div>
 
         {/* Phone: the screens are tabs along the bottom, where a thumb is. */}
-        <nav className="grid shrink-0 grid-cols-7 border-t border-border bg-background md:hidden" aria-label="screens">
+        <nav className="grid shrink-0 border-t border-border bg-background md:hidden" style={{ gridTemplateColumns: `repeat(${NAV.length}, minmax(0, 1fr))` }} aria-label="screens">
           {NAV.map(({ id, short, Icon }) => (
-            <button key={id} type="button" onClick={() => setScreen(id)} aria-current={screen === id ? "page" : undefined} className={`flex flex-col items-center gap-0.5 py-2 text-xs ${screen === id ? "text-foreground" : "text-muted-foreground"}`}>
+            <button key={id} type="button" onClick={() => setScreen(id)} aria-current={screen === id ? "page" : undefined} className={`flex min-w-0 flex-col items-center gap-0.5 py-2 text-[11px] ${screen === id ? "text-foreground" : "text-muted-foreground"}`}>
               <span className="relative">
                 <Icon className="size-4" />
                 {badges[id] ? <span className="absolute -top-1.5 -right-2.5 rounded-full bg-primary px-1 text-[10px] leading-4 text-primary-foreground">{badges[id]}</span> : null}
               </span>
-              {short}
+              <span className="w-full truncate px-0.5 text-center">{short}</span>
             </button>
           ))}
         </nav>

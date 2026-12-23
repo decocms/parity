@@ -31,6 +31,7 @@ export function makeContext(
     outDir?: string;
     visualProbes?: CheckContext["visualProbes"];
     scope?: CheckContext["scope"];
+    scenarioPages?: PageCapture[];
   } = {},
 ): CheckContext {
   return {
@@ -48,5 +49,6 @@ export function makeContext(
     outDir: over.outDir ?? "/tmp/parity-test",
     visualProbes: over.visualProbes,
     viewports: over.viewports ?? ["mobile"],
+    ...(over.scenarioPages ? { scenarioPages: over.scenarioPages } : {}),
   };
 }

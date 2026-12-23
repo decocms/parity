@@ -7,6 +7,7 @@ import type { Viewport } from "../types/schema.ts";
 import { CAROUSEL_STABILIZER_INIT_SCRIPT } from "./carousel-stabilizer.ts";
 import { sinkBrowser } from "./datalayer.ts";
 import { gateNavigations } from "./noise.ts";
+import { type Scenario, scenarioCdpCommands } from "./scenarios.ts";
 
 /**
  * Disable CSS animations + transitions to eliminate flake from in-flight motion
@@ -389,6 +390,11 @@ export interface ContextOptions {
    * captures — same layout/viewport, ~7× smaller images.
    */
   deviceScaleFactor?: number;
+  /**
+   * Environment scenario (`engine/scenarios.ts`): user agent, reduced motion, and the per-page CDP
+   * network/CPU/media emulation. Unset = today's context, unchanged.
+   */
+  scenario?: Scenario;
 }
 
 /**
@@ -428,6 +434,13 @@ export function contextPinHeaders(ctx: BrowserContext): Record<string, string> |
   return headersByContext.get(ctx);
 }
 
+const scenarioFailures = new WeakMap<BrowserContext, string>();
+
+/** Why the context's scenario emulation could not be applied, if it could not. */
+export function scenarioFailure(ctx: BrowserContext): string | undefined {
+  return scenarioFailures.get(ctx);
+}
+
 export async function newContext(browser: Browser, opts: ContextOptions): Promise<BrowserContext> {
   const baseContext = VIEWPORT_PRESETS[opts.viewport];
   const ctx = await browser.newContext({
@@ -443,6 +456,8 @@ export async function newContext(browser: Browser, opts: ContextOptions): Promis
     recordVideo: opts.recordVideo
       ? { dir: opts.recordVideo.dir, size: opts.viewportSize ?? sizeOf(baseContext) }
       : undefined,
+    ...(opts.scenario?.userAgent ? { userAgent: opts.scenario.userAgent } : {}),
+    ...(opts.scenario?.media?.reducedMotion ? { reducedMotion: "reduce" as const } : {}),
     bypassCSP: true,
     ignoreHTTPSErrors: true,
     extraHTTPHeaders:
@@ -470,9 +485,27 @@ export async function newContext(browser: Browser, opts: ContextOptions): Promis
     }) as BrowserContext["newPage"];
   }
 
+  const cdp = opts.scenario ? scenarioCdpCommands(opts.scenario) : [];
+  if (cdp.length) {
+    // Same choke point as the cache wrapper above (it composes: each wraps the previous). Unlike
+    // the cache, a scenario that silently failed to apply would report a slow-3g run measured at
+    // full speed, so a failure is recorded on the context and the capture marks itself unread.
+    const prevNewPage = ctx.newPage.bind(ctx);
+    ctx.newPage = (async () => {
+      const page = await prevNewPage();
+      try {
+        const session = await page.context().newCDPSession(page);
+        for (const c of cdp) await session.send(c.method as never, c.params as never);
+      } catch (err) {
+        scenarioFailures.set(ctx, (err as Error).message);
+      }
+      return page;
+    }) as BrowserContext["newPage"];
+  }
+
   // Disable animations on every page in this context — unless the caller is
-  // the one measuring them (see `keepMotion`).
-  if (!opts.keepMotion)
+  // the one measuring them (see `keepMotion`), or the scenario is about motion.
+  if (!opts.keepMotion && !opts.scenario?.keepMotion)
     await ctx.addInitScript({ content: injectStyleScript(DISABLE_ANIMATIONS_CSS) });
 
   if (opts.hideScrollbars) {

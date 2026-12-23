@@ -56,6 +56,7 @@ import { stateGetCommand, stateSetCommand } from "./commands/state.ts";
 import { coverageCommand, waiveCommand } from "./commands/coverage.ts";
 import { pluginDoctorCommand } from "./commands/doctor-plugin.ts";
 import { routesAddCommand, routesRemoveCommand, routesSetCommand, routesShowCommand } from "./commands/routes.ts";
+import { scenariosCommand } from "./commands/scenarios.ts";
 import { e2eCommand } from "./commands/e2e.ts";
 import { eventCommand } from "./commands/event.ts";
 import { execCommand } from "./commands/exec.ts";
@@ -228,6 +229,10 @@ program
   )
   .option("--viewports <list>", "Comma-separated viewports: mobile,desktop", "mobile,desktop")
   .option("--cep <cep>", "CEP for shipping calculation", "01310-100")
+  .option(
+    "--scenario <ids>",
+    "Environment scenarios to compare prod × cand under, comma-separated (slow-3g, low-power, inapp-instagram, returning… see `parity scenarios`). Each runs its own pass over up to 5 pages and feeds the `scenarios` module only; the default run is unchanged. Unknown or device-only ids exit 2. Default: .parityrc.json `scenarios`",
+  )
   .option(
     "--prod-cookie <name=value>",
     "Cookie set on every prod browser context and plain request; repeatable. Pins prod to one A/B variant (e.g. a Fresh-vs-TanStack bucket cookie) so the run does not compare whichever build each fresh context drew. Values are redacted in logs and report.json.",
@@ -2710,6 +2715,17 @@ program
         json: opts.json,
       }),
     );
+  });
+
+program
+  .command("scenarios")
+  .description(
+    "List the environment scenarios a run can be asked for (slow network, low power, in-app browsers, return visit, keyboard, accessibility tree) and the device-only ones that are a guided checklist. --md prints the docs table (docs/scenarios.md).",
+  )
+  .option("--md", "Print the Markdown table (the source of docs/scenarios.md)", false)
+  .option("--json", "Emit JSON", false)
+  .action((opts) => {
+    process.exit(scenariosCommand(opts));
   });
 
 program

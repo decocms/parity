@@ -1,3 +1,4 @@
+import { scenarioMatrix, scenarioShot } from "../hub/scenarios.ts";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -180,6 +181,12 @@ export function localMigration(opts: LocalSource, version: string): Migration {
     if (path === "/api/milestones" && req.method === "GET") return sendJson(res, 200, milestonesReport(opts.dir, { output }));
     if (path === "/api/capacity" && req.method === "GET") return sendJson(res, 200, capacityView(opts.dir));
     if (path === "/api/readiness" && req.method === "GET") return sendJson(res, 200, readiness(opts.dir, { output }));
+    if (path === "/api/scenarios" && req.method === "GET") return sendJson(res, 200, scenarioMatrix(opts.dir, output));
+    if (path === "/api/scenarios/shot" && (req.method === "GET" || req.method === "HEAD")) {
+      const buf = scenarioShot(opts.dir, output, url.searchParams.get("run") ?? "", url.searchParams.get("file") ?? "");
+      if (!buf) return sendJson(res, 404, { error: "no such scenario screenshot in that run" });
+      return void res.writeHead(200, { "content-type": "image/png", "cache-control": "private, max-age=300", "x-content-type-options": "nosniff" }).end(buf);
+    }
     // The one owner-only write besides tasks: it moves the limit that stops the run, so it takes the
     // admin token (the one that launches), not the hub token every agent-facing surface holds.
     if (path === "/api/budget" && req.method === "POST") {
