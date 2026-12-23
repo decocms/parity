@@ -57,7 +57,7 @@ import { coverageCommand, waiveCommand } from "./commands/coverage.ts";
 import { pluginDoctorCommand } from "./commands/doctor-plugin.ts";
 import { routesAddCommand, routesRemoveCommand, routesSetCommand, routesShowCommand } from "./commands/routes.ts";
 import { scenariosCommand } from "./commands/scenarios.ts";
-import { qaManualInitCommand, qaManualListCommand, qaManualRecordCommand } from "./commands/qa-manual.ts";
+import { qaChecklistInitCommand, qaChecklistListCommand, qaChecklistRecordCommand } from "./commands/qa-checklist.ts";
 import { e2eCommand } from "./commands/e2e.ts";
 import { eventCommand } from "./commands/event.ts";
 import { execCommand } from "./commands/exec.ts";
@@ -3619,41 +3619,45 @@ qa.addCommand(
     }),
 );
 
-const qaManual = new Command("manual").description(
-  "The device checklist: scenarios no emulator reproduces (VoiceOver, iOS Low Power Mode, a link tapped inside WhatsApp/Instagram/Facebook, Safari private mode), executed by a person on a real phone and attested with evidence in .parity/qa/manual.json. Once started it is a go-live item (`manual-scenarios`): unknown while a case is pending, fail on a failed case. See docs/scenarios.md.",
+const qaChecklist = new Command("checklist").description(
+  "The QA checklist (.parity/qa/checklist.json): every human-judged item of a site's QA, by section — pages, features, third parties, forms, routes and SEO, performance, security, and the device-only scenarios no emulator reproduces (VoiceOver, iOS Low Power Mode, a link tapped inside WhatsApp/Instagram/Facebook). Items backed by checks show the newest run's verdict as a suggestion, never as the status. Once started it is the go-live item `qa-checklist`: unknown while anything is open, fail on a failure. See docs/qa-checklist.md.",
 );
-qaManual.addCommand(
+qaChecklist.addCommand(
   new Command("init")
-    .description("Start the checklist from the templates, or add the template cases it lacks. Existing cases (status, note, evidence) are never touched.")
-    .option("--dir <dir>", "The migration's .parity/ directory", ".parity")
-    .option("--cand <url>", "Candidate base URL the case links open")
+    .description("Start the checklist from the templates, or add the template items it lacks. Existing items (status, note, evidence) are never touched; a qa/manual.json from an earlier version is read and carried over.")
+    .option("--dir <dir>", "The .parity/ directory", ".parity")
+    .option("--cand <url>", "Candidate base URL the item links open")
     .option("--prod <url>", "Production base URL, to compare against")
     .option("--home <path>", "Home path", "/")
     .option("--plp <path>", "A category (listing) path")
     .option("--pdp <path>", "A product path")
+    .option("--search <path>", "A search results path, e.g. /s?q=camiseta")
+    .option("--sections <list>", "Only these sections (pages,features,third-party,forms,seo,performance,security,device)")
     .option("--json", "Emit JSON", false)
-    .action((opts) => process.exit(qaManualInitCommand(opts))),
+    .action((opts) => process.exit(qaChecklistInitCommand(opts))),
 );
-qaManual.addCommand(
+qaChecklist.addCommand(
   new Command("list")
-    .description("Every case with its status and the link to open on the phone")
-    .option("--dir <dir>", "The migration's .parity/ directory", ".parity")
-    .option("--json", "Emit JSON", false)
-    .action((opts) => process.exit(qaManualListCommand(opts))),
+    .description("Every item by section with its status, the automated suggestion and the note")
+    .option("--dir <dir>", "The .parity/ directory", ".parity")
+    .option("--output <dir>", "Where runs live (default: <dir>/parity-output and ./parity-output)")
+    .option("--json", "Emit JSON (with each item's link and suggestion)", false)
+    .action((opts) => process.exit(qaChecklistListCommand(opts))),
 );
-qaManual.addCommand(
+qaChecklist.addCommand(
   new Command("record")
-    .description("Record a verdict on one case. fail and blocked need --note. --evidence copies photos/videos into .parity/qa/evidence/")
-    .argument("<id>", "Case id (see `parity qa manual list`)")
-    .requiredOption("--status <s>", "pending | pass | fail | blocked")
-    .option("--note <text>", "What happened, on which device (required for fail/blocked)")
+    .description("Record a verdict on one item. partial, fail and blocked need --note; an item that attests a readiness item needs --by and --note to be done. --evidence copies photos/videos into .parity/qa/evidence/")
+    .argument("<id>", "Item id (see `parity qa checklist list`)")
+    .requiredOption("--status <s>", "todo | partial | done | fail | blocked")
+    .option("--note <text>", "What happened, on which device or page (required unless done)")
     .option("--evidence <file>", "Photo or video, repeatable (png, jpg, webp, heic, mp4, mov; max 20 MB)", (v: string, prev: string[] = []) => [...prev, v])
-    .option("--by <name>", "Who executed it")
-    .option("--dir <dir>", "The migration's .parity/ directory", ".parity")
+    .option("--side <side>", "Which side the evidence shows: prod | cand | device")
+    .option("--by <name>", "Who checked it")
+    .option("--dir <dir>", "The .parity/ directory", ".parity")
     .option("--json", "Emit JSON", false)
-    .action((id, opts) => process.exit(qaManualRecordCommand(id, opts))),
+    .action((id, opts) => process.exit(qaChecklistRecordCommand(id, opts))),
 );
-qa.addCommand(qaManual);
+qa.addCommand(qaChecklist);
 
 qa.addCommand(
   new Command("init")

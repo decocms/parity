@@ -7,7 +7,7 @@ import { standaloneReadiness } from "../qa/readiness.ts";
 import { scoreOfRecord } from "../migrate/score.ts";
 import { llmFeatureHealth } from "../llm/usage.ts";
 import { defaultOutput, readEvents, readJson, readJsonl, readQuestions } from "./data.ts";
-import { manualReadinessItem } from "../qa/manual.ts";
+import { checklistReadinessItem } from "../qa/checklist.ts";
 import { parseQueue } from "./queue.ts";
 import { queueOf } from "./queue-overlay.ts";
 import {
@@ -146,9 +146,9 @@ export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {
   // 9. parked questions
   const open = readQuestions(dir).filter((q) => q.status === "open");
   add({ id: "questions", label: siteWide("Nenhuma pergunta parada"), status: open.length ? "fail" : "pass", detail: open.length ? `${open.length} pergunta(s) esperando você` : "0 perguntas abertas", link: "questions" });
-  // Device checklist (`parity qa manual`): opt-in, so absent until someone starts one; once started,
-  // pending cases keep it `unknown` and a failed one fails it (src/qa/manual.ts).
-  const manual = manualReadinessItem(dir);
+  // The QA checklist (`parity qa checklist`): opt-in, so absent until someone starts one; once
+  // started, open items keep it `unknown` and a failed one fails it (src/qa/checklist.ts).
+  const manual = checklistReadinessItem(dir);
   if (manual) add({ ...manual, label: siteWide(manual.label) });
   // Features do LLM que ficaram mudas: sem o ledger (nunca houve chamada) não há o que julgar, e o
   // item não aparece; com ele, uma sequência de `empty`/erro é falha, não "sem achado".

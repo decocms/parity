@@ -1,4 +1,4 @@
-import { manualReadinessItem } from "./manual.ts";
+import { checklistAttestation, checklistFile, checklistReadinessItem } from "./checklist.ts";
 import { join } from "node:path";
 import { readJson } from "../hub/data.ts";
 import type { ExcludedItem, Readiness, ReadinessOptions } from "../hub/readiness.ts";
@@ -390,7 +390,10 @@ function contractReadiness(dir: string, ctx: StandaloneContext, opts: ReadinessO
     if ((id === "login" || id === "checkout" || id === "purchase-journey") && !wants(id)) continue;
     if (typeof rule === "object" && "attest" in rule) {
       // No run can judge this item for this profile: only a person who did it by hand can.
-      const a = qa.attestations?.[id];
+      // `qa attest` (qa.json) or a done checklist item that attests it: one human record, two doors.
+      const fromQa = qa.attestations?.[id];
+      const fromChecklist = fromQa ? null : checklistAttestation(dir, id);
+      const a = fromQa ?? fromChecklist ?? undefined;
       items.push(
         a
           ? {
@@ -398,13 +401,13 @@ function contractReadiness(dir: string, ctx: StandaloneContext, opts: ReadinessO
               label: siteWide(LABELS[id]),
               status: "pass",
               detail: `atestado por ${a.by} em ${a.at.slice(0, 10)}: ${a.note} (atestado humano, não um run)`,
-              evidence: ctx.path,
+              evidence: fromChecklist ? checklistFile(dir) : ctx.path,
             }
           : {
               id,
               label: siteWide(LABELS[id]),
               status: "unknown",
-              detail: `${rule.attest} (parity qa attest ${id} --by <quem> --note <o que foi verificado>)`,
+              detail: `${rule.attest} (parity qa attest ${id} --by <quem> --note <o que foi verificado>, ou o item da checklist que atesta ${id})`,
             },
       );
       continue;
@@ -413,8 +416,8 @@ function contractReadiness(dir: string, ctx: StandaloneContext, opts: ReadinessO
     if (item) items.push(withCaveat(item, rule));
   }
 
-  // The human checklist (qa/manual.json): opt-in in both modes, same rule as the migration reader.
-  const manual = manualReadinessItem(dir);
+  // The QA checklist: opt-in in both modes, same rule as the migration reader.
+  const manual = checklistReadinessItem(dir);
   if (manual) items.push({ ...manual, label: siteWide(manual.label) });
 
   const shownItems = items.map((i) => (i.evidence ? { ...i, evidence: shown(i.evidence) } : i));

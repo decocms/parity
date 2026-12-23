@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
 import { type CellState, type ScenarioCell, type ScenarioMatrix, canShots, loadScenarios, scenarioShotUrl } from "../lib/hub.ts";
 import type { Tone } from "../lib/strings.ts";
-import { DeviceChecklist } from "./hub-device-checklist.tsx";
+import { QaChecklist } from "./hub-qa-checklist.tsx";
 import { Empty, Section, Skeleton, StatusChip } from "./hub-parts.tsx";
 
 /**
@@ -37,10 +37,10 @@ export function ScenariosScreen() {
   const [err, setErr] = useState<string | null>(null);
   const [sel, setSel] = useState<{ page: string; scenario: string } | null>(null);
   // The tab lives in the URL (`?tab=device`) like every other view state, so a link opens it.
-  const [tab, setTabState] = useState<"auto" | "device">(() => (new URLSearchParams(location.search).get("tab") === "device" ? "device" : "auto"));
-  const setTab = (t: "auto" | "device") => {
+  const [tab, setTabState] = useState<"auto" | "checklist">(() => (["checklist", "device"].includes(new URLSearchParams(location.search).get("tab") ?? "") ? "checklist" : "auto"));
+  const setTab = (t: "auto" | "checklist") => {
     const u = new URL(location.href);
-    if (t === "device") u.searchParams.set("tab", "device");
+    if (t === "checklist") u.searchParams.set("tab", "checklist");
     else u.searchParams.delete("tab");
     history.replaceState(history.state, "", u);
     setTabState(t);
@@ -79,7 +79,7 @@ export function ScenariosScreen() {
         {(
           [
             ["auto", "Automáticos"],
-            ["device", "No aparelho"],
+            ["checklist", "Checklist"],
           ] as const
         ).map(([id, label]) => (
           <button
@@ -95,8 +95,8 @@ export function ScenariosScreen() {
         ))}
       </div>
 
-      {tab === "device" ? (
-        <DeviceChecklist />
+      {tab === "checklist" ? (
+        <QaChecklist />
       ) : !m.run ? (
         <Section title="Nenhum run com cenários ainda">
           <div className="space-y-3 text-sm">
@@ -201,13 +201,13 @@ export function ScenariosScreen() {
         <Section
           title="Só no aparelho"
           right={
-            <button type="button" className="underline" onClick={() => setTab("device")}>
-              abrir o roteiro
+            <button type="button" className="underline" onClick={() => setTab("checklist")}>
+              abrir a checklist
             </button>
           }
         >
           <div className="space-y-2">
-            <p className="text-xs text-muted-foreground">Nenhum emulador reproduz estes: são executados num iPhone de verdade, na aba "No aparelho", com evidência.</p>
+            <p className="text-xs text-muted-foreground">Nenhum emulador reproduz estes: estão na Checklist, seção "No aparelho", para executar num celular de verdade com evidência.</p>
             <ul className="space-y-1 text-sm">
               {m.deviceOnly.map((s) => (
                 <li key={s.id} className="flex items-center gap-2">
