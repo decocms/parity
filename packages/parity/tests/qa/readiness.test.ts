@@ -5,6 +5,7 @@ import { readinessCommand } from "../../src/commands/readiness.ts";
 import { loadMilestones } from "../../src/commands/milestones.ts";
 import { milestonesReport } from "../../src/hub/milestones.ts";
 import { readiness, readinessExit } from "../../src/hub/readiness.ts";
+import { initChecklist, recordItem } from "../../src/qa/checklist.ts";
 import { standaloneGate } from "../../src/qa/readiness.ts";
 import { ITEM_IDS, PROFILES, type QaProfileId } from "../../src/qa/profiles.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
@@ -616,6 +617,24 @@ describe("standalone readiness (qa.json)", () => {
       expect(get(r, "checkout")?.status).toBe("unknown");
       expect(get(r, "checkout")?.detail).toContain("atestado de outro candidato");
       expect(r.ready).toBe(false);
+    });
+
+    it("a done checklist item that attests checkout is the same human record", () => {
+      qa({ profile: "platform-change" });
+      report("2026-12-10T00:00:00Z", { flowCaptures: ALL_FLOWS });
+      expect(get(read(), "checkout")?.status).toBe("unknown");
+      initChecklist(dir, { sections: ["features"] });
+      recordItem(dir, "feature-checkout", { status: "done", by: "qa owner", note: "order placed with Pix on cand.example" });
+      const c = get(read(), "checkout");
+      expect(c).toMatchObject({ status: "pass", evidence: ".parity/qa/checklist.json" });
+      expect(c?.detail).toContain("qa owner");
+      // The rest of the checklist is still open: its own item keeps the gate shut.
+      expect(get(read(), "qa-checklist")?.status).toBe("unknown");
+      // recorded against another candidate: the same rule as `qa attest`, never a pass
+      qa({ profile: "platform-change", candUrl: "https://other.example" });
+      const moved = get(read(), "checkout");
+      expect(moved?.status).toBe("unknown");
+      expect(moved?.detail).toContain("atestado de outro candidato");
     });
 
     it("an attestation for an item a run judges makes qa.json invalid, not a pass", () => {

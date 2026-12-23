@@ -219,10 +219,10 @@ The pages × environment scenarios of the newest run that captured any (`parity 
   nobody measured and never count as ok. **Só no aparelho** lists the device-only ones (VoiceOver,
   iOS Low Power Mode), which will become a guided checklist.
 - With no scenario run, the screen shows the command that produces one.
-- **No aparelho** (`?v=scenarios&tab=device`): the device checklist (`GET /api/qa/manual`). It shows
-  each case's steps, expected result, a QR code of its link and its evidence
-  (`GET /api/qa/manual/evidence?file=`, only files a case lists). Recording a result is a cockpit
-  write; on the hub the tab is read-only.
+- **Checklist** (`?v=scenarios&tab=checklist`): the QA checklist (`GET /api/qa/checklist`,
+  [qa-checklist.md](./qa-checklist.md)). It shows items by section with the automated suggestion,
+  device items with a QR code, and evidence (`GET /api/qa/checklist/evidence?file=`, only files an
+  item lists). Recording is a cockpit write; on the hub the tab is read-only.
 
 ## Several migrations
 
