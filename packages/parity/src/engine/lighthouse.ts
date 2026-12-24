@@ -161,6 +161,9 @@ export async function measureLighthouse(url: string, opts: LighthouseOptions): P
   return last;
 }
 
+/** cmd.exe command separators, redirections and quoting characters a URL must not carry into a shell line. */
+const WIN_SHELL_META = /[&|<>^"!()`\s]/;
+
 async function measureLighthouseOnce(
   url: string,
   opts: LighthouseOptions,
@@ -207,9 +210,17 @@ async function measureLighthouseOnce(
     "--quiet",
     "--max-wait-for-load=90000",
   ];
+  // The page URL comes from the site under test (links scraped off its pages, its
+  // sitemap), so it must reach `npx` as ONE argv element, never through a shell.
+  // Only Windows needs one (`npx` is `npx.cmd`); there cmd.exe re-parses the line,
+  // so a URL carrying its metacharacters is refused rather than spliced in.
+  const needsShell = process.platform === "win32";
+  if (needsShell && WIN_SHELL_META.test(url)) {
+    return { error: "url has characters that cannot be passed safely to lighthouse" };
+  }
   const { code, stderr } = await new Promise<{ code: number; stderr: string }>((resolve) => {
     const proc = spawn("npx", args, {
-      shell: true,
+      shell: needsShell,
       stdio: ["ignore", "ignore", "pipe"],
       env: { ...process.env, TEMP: runTemp, TMP: runTemp },
     });
