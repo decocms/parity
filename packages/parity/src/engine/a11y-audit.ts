@@ -2,6 +2,7 @@ import AxeBuilder from "@axe-core/playwright";
 import type { Page } from "playwright";
 import type { Issue } from "../types/schema.ts";
 import { launchBrowser, newContext } from "./browser.ts";
+import { withBrowserDeadline } from "./probe-deadline.ts";
 import { classifyPath } from "./sitemap-discover.ts";
 
 /**
@@ -41,38 +42,44 @@ async function scan(page: Page, url: string): Promise<A11yPageResult | null> {
 }
 
 /** Scan the home, `listingPath` and the first product linked from it. */
-export async function probeA11y(url: string, listingPath?: string): Promise<A11yPageResult[]> {
+export async function probeA11y(
+  url: string,
+  listingPath?: string,
+  opts: { deadlineMs?: number } = {},
+): Promise<A11yPageResult[]> {
   const browser = await launchBrowser({ headless: true });
   const out: A11yPageResult[] = [];
   try {
-    const ctx = await newContext(browser, { viewport: "desktop" });
-    const page = await ctx.newPage();
-    try {
-      for (const target of [url, listingPath ? new URL(listingPath, url).toString() : null]) {
-        if (!target) continue;
-        const r = await scan(page, target);
-        if (r) out.push(r);
+    return await withBrowserDeadline(browser, { label: "a11y", ms: opts.deadlineMs }, async () => {
+      const ctx = await newContext(browser, { viewport: "desktop" });
+      const page = await ctx.newPage();
+      try {
+        for (const target of [url, listingPath ? new URL(listingPath, url).toString() : null]) {
+          if (!target) continue;
+          const r = await scan(page, target);
+          if (r) out.push(r);
+        }
+        // The product: first PDP link on the listing (or the home) the shopper would click.
+        const pdp = await page
+          .evaluate(() =>
+            Array.from(document.querySelectorAll<HTMLAnchorElement>("a[href]")).map(
+              (a) => a.pathname,
+            ),
+          )
+          .then((paths) => paths.find((p) => classifyPath(p) === "pdp"))
+          .catch(() => undefined);
+        if (pdp) {
+          const r = await scan(page, new URL(pdp, url).toString());
+          if (r) out.push(r);
+        }
+      } finally {
+        await ctx.close().catch(() => undefined);
       }
-      // The product: first PDP link on the listing (or the home) the shopper would click.
-      const pdp = await page
-        .evaluate(() =>
-          Array.from(document.querySelectorAll<HTMLAnchorElement>("a[href]")).map(
-            (a) => a.pathname,
-          ),
-        )
-        .then((paths) => paths.find((p) => classifyPath(p) === "pdp"))
-        .catch(() => undefined);
-      if (pdp) {
-        const r = await scan(page, new URL(pdp, url).toString());
-        if (r) out.push(r);
-      }
-    } finally {
-      await ctx.close().catch(() => undefined);
-    }
+      return out;
+    });
   } finally {
     await browser.close().catch(() => undefined);
   }
-  return out;
 }
 
 const SEVERITY: Record<string, Issue["severity"]> = {

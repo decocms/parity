@@ -225,6 +225,12 @@ parity sweep file --board studio --yes   # when the dry run looks right
 A full sweep (two viewports, 150 pages, all flows) takes 20–60 minutes; the watchdog is derived
 from the flows plus ~8s per crawl page (`--timeout <min>` overrides).
 
+The watchdog covers the flows and the crawl. The probes that run after them (menu links, a11y,
+overlays; each in its own browser) have their own ceiling of 5 minutes apiece: a probe that has not
+finished by then has its browser closed and the report lists it as `sweep:probe-timeout:<probe>`,
+inconclusive ("not verified"), so a page that freezes the browser can no longer keep the sweep from
+exiting after the report is written.
+
 ## Docker
 
 ```sh

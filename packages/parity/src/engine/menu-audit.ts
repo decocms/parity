@@ -2,6 +2,7 @@ import { join } from "node:path";
 import type { Page } from "playwright";
 import type { Issue } from "../types/schema.ts";
 import { launchBrowser, newContext } from "./browser.ts";
+import { withBrowserDeadline } from "./probe-deadline.ts";
 import { isErrorPageText } from "./flows/sweep-probe.ts";
 import { MENU_JUNK, openMenu } from "./menu-links.ts";
 import { classifyPath } from "./sitemap-discover.ts";
@@ -182,55 +183,65 @@ import { type RoutesScope, filterInScope } from "../scope/routes.ts";
 
 export async function probeMenuLinks(
   url: string,
-  opts: { screenshotsDir?: string; routes?: RoutesScope | null } = {},
+  opts: { screenshotsDir?: string; routes?: RoutesScope | null; deadlineMs?: number } = {},
 ): Promise<MenuLinkVisit[]> {
   const origin = new URL(url).origin;
   const browser = await launchBrowser({ headless: true });
   const links = new Map<string, MenuLink>();
   try {
-    for (const menu of ["desktop", "mobile"] as const) {
-      const ctx = await newContext(browser, { viewport: menu });
-      const page = await ctx.newPage();
-      try {
-        await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => null);
-        await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
-        await page.waitForTimeout(1_500);
-        let found = await collectLinks(page, origin, "header a[href], nav a[href]");
-        if (menu === "mobile" && (await openMenu(page))) {
-          // The drawer usually lives outside <header>: take every link that became visible.
-          found = [
-            ...found,
-            ...(await collectLinks(
-              page,
-              origin,
-              "[role='dialog'] a[href], .drawer-side a[href], aside a[href], nav a[href]",
-            )),
-          ];
+    return await withBrowserDeadline(
+      browser,
+      { label: "menu-links", ms: opts.deadlineMs },
+      async () => {
+        for (const menu of ["desktop", "mobile"] as const) {
+          const ctx = await newContext(browser, { viewport: menu });
+          const page = await ctx.newPage();
+          try {
+            await page
+              .goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 })
+              .catch(() => null);
+            await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
+            await page.waitForTimeout(1_500);
+            let found = await collectLinks(page, origin, "header a[href], nav a[href]");
+            if (menu === "mobile" && (await openMenu(page))) {
+              // The drawer usually lives outside <header>: take every link that became visible.
+              found = [
+                ...found,
+                ...(await collectLinks(
+                  page,
+                  origin,
+                  "[role='dialog'] a[href], .drawer-side a[href], aside a[href], nav a[href]",
+                )),
+              ];
+            }
+            // The menu lists the whole storefront; only the allow-list's links are ever navigated.
+            for (const l of filterInScope(found, opts.routes, (x) => x.href).kept) {
+              const key = l.href.replace(/\/+$/, "");
+              if (!links.has(key)) links.set(key, { ...l, menu });
+            }
+          } finally {
+            await ctx.close().catch(() => undefined);
+          }
         }
-        // The menu lists the whole storefront; only the allow-list's links are ever navigated.
-        for (const l of filterInScope(found, opts.routes, (x) => x.href).kept) {
-          const key = l.href.replace(/\/+$/, "");
-          if (!links.has(key)) links.set(key, { ...l, menu });
+        const ctx = await newContext(browser, { viewport: "desktop" });
+        const page = await ctx.newPage();
+        const out: MenuLinkVisit[] = [];
+        try {
+          for (const link of [...links.values()].slice(0, MAX_LINKS)) {
+            const slug = new URL(link.href).pathname
+              .replace(/[^a-z0-9]+/gi, "-")
+              .replace(/^-|-$/g, "");
+            const shot = opts.screenshotsDir
+              ? join(opts.screenshotsDir, `menu-${slug || "root"}.jpg`)
+              : undefined;
+            out.push(await visit(page, link, shot));
+          }
+        } finally {
+          await ctx.close().catch(() => undefined);
         }
-      } finally {
-        await ctx.close().catch(() => undefined);
-      }
-    }
-    const ctx = await newContext(browser, { viewport: "desktop" });
-    const page = await ctx.newPage();
-    const out: MenuLinkVisit[] = [];
-    try {
-      for (const link of [...links.values()].slice(0, MAX_LINKS)) {
-        const slug = new URL(link.href).pathname.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "");
-        const shot = opts.screenshotsDir
-          ? join(opts.screenshotsDir, `menu-${slug || "root"}.jpg`)
-          : undefined;
-        out.push(await visit(page, link, shot));
-      }
-    } finally {
-      await ctx.close().catch(() => undefined);
-    }
-    return out;
+        return out;
+      },
+    );
   } finally {
     await browser.close().catch(() => undefined);
   }

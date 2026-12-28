@@ -35,6 +35,7 @@ import { STORE_PROBES } from "../engine/flows/adversarial.ts";
 import { menuLinkIssues, probeMenuLinks } from "../engine/menu-audit.ts";
 import { HAMBURGER_SELECTORS } from "../engine/menu-links.ts";
 import { politeFetch } from "../engine/noise.ts";
+import { ProbeTimeoutError } from "../engine/probe-deadline.ts";
 import { regressionIssues, runRegressionSpecs } from "../engine/regression-specs.ts";
 import { selectorsFor } from "../engine/selectors.ts";
 import { loadParityRc } from "../ignore/parser.ts";
@@ -398,26 +399,35 @@ async function addProbeFindings(
   store = true,
   routes?: RoutesScope | null,
 ): Promise<void> {
-  const probes = await probeOverlays(url, [
-    { label: "minicart", selectors: selectorsFor("minicartTrigger", { rc }) },
-    { label: "busca", selectors: selectorsFor("searchTrigger", { rc }) },
-    { label: "menu", selectors: HAMBURGER_SELECTORS },
-  ]).catch(() => []);
-  const menu = await probeMenuLinks(url, { screenshotsDir: join(runDir, "screenshots"), routes }).catch(
-    () => [],
+  // A probe that hit its deadline is not a probe that found nothing: it is listed as not verified.
+  const timeouts: ProbeTimeoutError[] = [];
+  const settle = <T>(p: Promise<T[]>): Promise<T[]> =>
+    p.catch((err) => {
+      if (err instanceof ProbeTimeoutError) timeouts.push(err);
+      return [];
+    });
+  const probes = await settle(
+    probeOverlays(url, [
+      { label: "minicart", selectors: selectorsFor("minicartTrigger", { rc }) },
+      { label: "busca", selectors: selectorsFor("searchTrigger", { rc }) },
+      { label: "menu", selectors: HAMBURGER_SELECTORS },
+    ]),
+  );
+  const menu = await settle(
+    probeMenuLinks(url, { screenshotsDir: join(runDir, "screenshots"), routes }),
   );
   // The evidence the sweeper judges "is this the right page for its label" from.
   writeFileSync(join(runDir, "menu-links.json"), `${JSON.stringify(menu, null, 2)}\n`, "utf8");
   const listing = menu.find((v) => v.listingUi && v.products > 0);
-  const a11y = await probeA11y(
-    url,
-    listing ? new URL(listing.link.href).pathname : undefined,
-  ).catch(() => []);
+  const a11y = await settle(
+    probeA11y(url, listing ? new URL(listing.link.href).pathname : undefined),
+  );
   const regression = specsRepo ? runRegressionSpecs(specsRepo, url) : null;
   const issues = [
     ...overlayIssues(probes),
     ...menuLinkIssues(menu, { store }),
     ...a11yIssues(a11y),
+    ...timeouts.map(probeTimeoutIssue),
     // --specs given but no tests/qa: say so, a missing suite is not a passing one.
     ...(specsRepo ? regressionIssues(regression) : []),
   ];
@@ -435,6 +445,24 @@ async function addProbeFindings(
   if (!json) {
     for (const i of issues) console.log(chalk[i.inconclusive ? "yellow" : "red"](`  ${i.summary}`));
   }
+}
+
+/**
+ * The report line for a probe that was stopped by its deadline (`engine/probe-deadline.ts`).
+ * Inconclusive on purpose: it says "not verified", never "found a defect" and never "clean". Pure,
+ * exported for the test.
+ */
+export function probeTimeoutIssue(err: ProbeTimeoutError): Issue {
+  return {
+    id: `sweep:probe-timeout:${err.label}`,
+    severity: "low",
+    category: "functional",
+    check: "sweep-probes",
+    summary: `Sonda ${err.label} encerrada após ${Math.round(err.ms / 1000)}s sem terminar: não verificado (uma página pode ter travado o navegador)`,
+    details:
+      "A sonda abre páginas em um navegador próprio, depois dos fluxos. Uma página cuja thread principal não responde trava `page.evaluate`/`mouse.wheel`; o navegador foi fechado à força para o sweep terminar. Os achados dessa sonda não existem neste run: rode-a de novo ou abra as páginas do menu à mão.",
+    inconclusive: true,
+  };
 }
 
 /**

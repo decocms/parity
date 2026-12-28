@@ -1,6 +1,7 @@
 import chalk from "chalk";
 import type { Page } from "playwright";
 import { launchBrowser, newContext } from "../engine/browser.ts";
+import { withBrowserDeadline } from "../engine/probe-deadline.ts";
 import type { Issue } from "../types/schema.ts";
 import { parseViewport } from "./section.ts";
 
@@ -364,7 +365,7 @@ export interface OverlayProbe {
 export async function probeOverlays(
   url: string,
   targets: OverlayTarget[],
-  opts: { viewport?: string; anchor?: string } = {},
+  opts: { viewport?: string; anchor?: string; deadlineMs?: number } = {},
 ): Promise<OverlayProbe[]> {
   const viewport = parseViewport(opts.viewport ?? "desktop");
   if (!viewport) return [];
@@ -372,53 +373,63 @@ export async function probeOverlays(
   const browser = await launchBrowser({ headless: true, showScrollbars: true });
   const out: OverlayProbe[] = [];
   try {
-    const ctx = await newContext(browser, { viewport });
-    const page = await ctx.newPage();
-    try {
-      for (const t of targets) {
-        await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => null);
-        await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
-        // Default selector lists are broad: `[aria-label*='cart']` also matches an add-to-cart
-        // button that opens nothing. A candidate that opened no overlay is the wrong element, not
-        // a verdict — try the next one (bounded: each try is a page load).
-        let best: { result: TriggerResult; gutterOpen: string | null } | undefined;
-        let tries = 0;
-        for (const sel of t.selectors) {
-          if (tries >= 4) break;
-          const n = await page
-            .locator(`${sel} >> visible=true`)
-            .count()
-            .catch(() => 0);
-          if (n === 0) continue;
-          tries++;
-          let gutterOpen: string | null = null;
-          const result = await measureTrigger(page, url, sel, {
-            anchor,
-            waitMs: 1_500,
-            settleMs: 400,
-            onOpen: async () => {
-              gutterOpen = await page
-                .evaluate(() => getComputedStyle(document.documentElement).scrollbarGutter)
-                .catch(() => null);
-            },
-          });
-          best = { result, gutterOpen };
-          const wrongElement =
-            result.status === "inconclusive" &&
-            /no overlay opened|could not be clicked|matched no visible/.test(result.reason ?? "");
-          if (!wrongElement) break;
+    return await withBrowserDeadline(
+      browser,
+      { label: "overlays", ms: opts.deadlineMs },
+      async () => {
+        const ctx = await newContext(browser, { viewport });
+        const page = await ctx.newPage();
+        try {
+          for (const t of targets) {
+            await page
+              .goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 })
+              .catch(() => null);
+            await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
+            // Default selector lists are broad: `[aria-label*='cart']` also matches an add-to-cart
+            // button that opens nothing. A candidate that opened no overlay is the wrong element, not
+            // a verdict — try the next one (bounded: each try is a page load).
+            let best: { result: TriggerResult; gutterOpen: string | null } | undefined;
+            let tries = 0;
+            for (const sel of t.selectors) {
+              if (tries >= 4) break;
+              const n = await page
+                .locator(`${sel} >> visible=true`)
+                .count()
+                .catch(() => 0);
+              if (n === 0) continue;
+              tries++;
+              let gutterOpen: string | null = null;
+              const result = await measureTrigger(page, url, sel, {
+                anchor,
+                waitMs: 1_500,
+                settleMs: 400,
+                onOpen: async () => {
+                  gutterOpen = await page
+                    .evaluate(() => getComputedStyle(document.documentElement).scrollbarGutter)
+                    .catch(() => null);
+                },
+              });
+              best = { result, gutterOpen };
+              const wrongElement =
+                result.status === "inconclusive" &&
+                /no overlay opened|could not be clicked|matched no visible/.test(
+                  result.reason ?? "",
+                );
+              if (!wrongElement) break;
+            }
+            if (!best) continue;
+            const { result, gutterOpen } = best;
+            out.push({ label: t.label, result, gutterOpen });
+          }
+        } finally {
+          await ctx.close().catch(() => undefined);
         }
-        if (!best) continue;
-        const { result, gutterOpen } = best;
-        out.push({ label: t.label, result, gutterOpen });
-      }
-    } finally {
-      await ctx.close().catch(() => undefined);
-    }
+        return out;
+      },
+    );
   } finally {
     await browser.close().catch(() => undefined);
   }
-  return out;
 }
 
 /** Probes → report issues. Pure, exported for the test. */
