@@ -103,7 +103,7 @@ export function standaloneGate(items: Array<Pick<ReadinessItem, "id" | "status">
 
 /** A host whose vitals say nothing about the site that ships: a dev server, a LAN box, a container. */
 const LOCAL =
-  /^(localhost|.+\.localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|\[::1\]|0\.0\.0\.0|host\.docker\.internal)$/;
+  /^(localhost|.+\.localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|\[::1?\]|\[f[cd][0-9a-f:]*\]|\[fe80[0-9a-f:]*\]|0\.0\.0\.0|169\.254\.\d+\.\d+|.+\.local|host\.docker\.internal)$/;
 
 const isLocal = (u: unknown): boolean => {
   try {
@@ -114,16 +114,36 @@ const isLocal = (u: unknown): boolean => {
 };
 
 /**
- * Did this single-site report measure the page's load? An LCP number on a captured page that
- * answered (2xx/3xx). Not "any number": the collector seeds `cls: 0` before anything is observed
- * (engine/collect.ts), so every capture carries a number, and counting it would pass perf on a
- * run whose LCP, FCP and TTFB never fired. An error page answers fast, and its vitals are not the site's.
+ * The candidate's own pages this single-site report measured the load of: an LCP number on a
+ * capture of the report's host (`finalUrl`, else `url`) that answered 2xx/3xx. Not "any number": the
+ * collector seeds `cls: 0` before anything is observed (engine/collect.ts), so every capture carries
+ * one, and counting it would pass perf on a run whose LCP, FCP and TTFB never fired. Not another
+ * host's page: flows leave the site (login on the platform's host, checkout on a `secure.`
+ * subdomain), and their LCP says nothing about the candidate. An error page answers fast, and its
+ * vitals are not the site's. `of` is every answering capture of the host, for the detail.
  */
-function measuredLoad(r: RawRun): boolean {
+function measuredLoad(r: RawRun): { measured: number; of: number } {
+  let host: string;
+  try {
+    host = new URL(String(r.url)).host;
+  } catch {
+    return { measured: 0, of: 0 };
+  }
+  const paths = new Map<string, boolean>();
   for (const f of Array.isArray(r.flowCaptures) ? r.flowCaptures : [])
-    for (const pg of Array.isArray(f?.pages) ? f.pages : [])
-      if (typeof pg?.status === "number" && pg.status >= 200 && pg.status < 400 && typeof pg?.vitals?.lcp === "number") return true;
-  return false;
+    for (const pg of Array.isArray(f?.pages) ? f.pages : []) {
+      if (!(typeof pg?.status === "number" && pg.status >= 200 && pg.status < 400)) continue;
+      let u: URL;
+      try {
+        u = new URL(String(pg.finalUrl || pg.url));
+      } catch {
+        continue;
+      }
+      if (u.host !== host) continue;
+      const key = normPath(u.href);
+      paths.set(key, Boolean(paths.get(key)) || typeof pg?.vitals?.lcp === "number");
+    }
+  return { measured: [...paths.values()].filter(Boolean).length, of: paths.size };
 }
 
 /**
@@ -146,8 +166,9 @@ function singleSitePerfReading(full: Runs, label: string): ReadinessItem {
   if (isLocal(hit.r.url))
     return unknown(`performance não foi julgada: o run ${hit.id} mediu ${String(hit.r.url)}, um host local (rode o e2e/sweep na candidata publicada)`, hit);
   if (unjudged(hit.r)) return unknown(`o run ${hit.id} não mediu o bastante: sem lista de achados ou sem página capturada`, hit);
-  if (!measuredLoad(hit.r))
-    return unknown(`performance não foi julgada: o run ${hit.id} não registrou LCP em nenhuma página que respondeu`, hit);
+  const load = measuredLoad(hit.r);
+  if (!load.measured)
+    return unknown(`performance não foi julgada: o run ${hit.id} não registrou LCP em nenhuma página de ${String(hit.r.url)} que respondeu`, hit);
   const bad = (findingsOf(hit.r) ?? []).filter((i) => live(i) && i.check === "audit-vitals");
   return {
     id: "perf",
@@ -155,7 +176,7 @@ function singleSitePerfReading(full: Runs, label: string): ReadinessItem {
     status: bad.length ? "fail" : "pass",
     detail: bad.length
       ? `${bad.length} métrica(s) fora da faixa "good" no run ${hit.id}: ${String(bad[0]?.summary).slice(0, 90)}`
-      : `Web Vitals medidos no run ${hit.id}, todos na faixa "good"`,
+      : `0 métricas fora da faixa "good" no run ${hit.id} (LCP medido em ${load.measured} de ${load.of} página(s) da candidata)`,
     evidence: hit.path,
     link: `run:${hit.id}`,
   };

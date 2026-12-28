@@ -780,15 +780,49 @@ describe("standalone readiness (qa.json)", () => {
         newSite();
         sweep("2026-12-10T00:00:00Z", { url: "https://new.example", flowCaptures: flowsWith(vitals), allIssues: undefined });
         expect(get(read(), "perf")?.status).toBe("unknown");
+        // what e2e writes for a page that answered 500: the capture, the page, and the navigation finding
         sweep("2026-12-11T00:00:00Z", {
           url: "https://new.example",
+          pages: [{ pageKey: "/::desktop", url: "https://new.example/", status: 500, issues: [] }],
+          allIssues: [{ id: "n", severity: "critical", check: "audit-navigation", category: "functional", summary: "Navigation respondeu HTTP 500" }],
           flowCaptures: [{ ...STEP("login", "verify-account-area"), viewport: "desktop", pages: [{ url: "https://new.example/", status: 500, vitals }] }],
         });
         expect(get(read(), "perf")?.status).toBe("unknown");
+        expect(get(read(), "perf")?.detail).toContain("não registrou LCP");
+      });
+
+      it("FALSE PASS guard: another host's LCP (a flow's login on the platform) never stands for the candidate", () => {
+        newSite();
+        sweep("2026-12-10T00:00:00Z", {
+          url: "https://new.example",
+          flowCaptures: [
+            { ...STEP("login", "verify-account-area"), viewport: "desktop", pages: [
+              { url: "https://new.example/", status: 200, vitals: { lcp: null, fcp: null, cls: 0, inp: null, ttfb: null } },
+              { url: "https://new.example/login", finalUrl: "https://accounts.platform.example/login", status: 200, vitals },
+            ] },
+          ],
+        });
+        expect(get(read(), "perf")?.status).toBe("unknown");
+        expect(get(read(), "perf")?.detail).toContain("não registrou LCP");
+      });
+
+      it("the pass says how many of the candidate's pages had an LCP", () => {
+        newSite();
+        sweep("2026-12-10T00:00:00Z", {
+          url: "https://new.example",
+          flowCaptures: [
+            { ...STEP("login", "verify-account-area"), viewport: "desktop", pages: [
+              { url: "https://new.example/", status: 200, vitals },
+              { url: "https://new.example/p/x", status: 200, vitals: { lcp: null, fcp: null, cls: 0, inp: null, ttfb: null } },
+            ] },
+          ],
+        });
+        expect(get(read(), "perf")).toMatchObject({ status: "pass" });
+        expect(get(read(), "perf")?.detail).toContain("1 de 2 página(s)");
       });
 
       it("vitals measured on a dev server or a LAN host are unknown, never a pass", () => {
-        for (const cand of ["http://localhost:3000", "http://192.168.0.12:3000", "http://store.localhost:3000"]) {
+        for (const cand of ["http://localhost:3000", "http://192.168.0.12:3000", "http://store.localhost:3000", "http://mybox.local:3000", "http://[fd12::1]:3000"]) {
           qa({ profile: "new-site", prodUrl: undefined, candUrl: cand, pages: ["/"] });
           sweep("2026-12-11T00:00:00Z", {
             url: cand,
