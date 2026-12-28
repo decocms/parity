@@ -43,6 +43,7 @@ import { getRunPaths, listRuns } from "../storage/fs.ts";
 import { type FlowName, Issue } from "../types/schema.ts";
 import { e2eCommand } from "./e2e.ts";
 import { overlayIssues, probeOverlays } from "./overlay.ts";
+import { interruptedFlows } from "../qa/runs.ts";
 
 export interface SweepCommandOptions {
   /** routes.json (or its directory); default ./.parity/routes.json when present. */
@@ -239,7 +240,7 @@ export async function sweepCommand(opts: SweepCommandOptions): Promise<number> {
     }
   }
   const cut = interruptionOf(readReport(done.reportJson));
-  const unfinished = await addProbeFindings(
+  await addProbeFindings(
     opts.url,
     done.runDir,
     done.reportJson,
@@ -255,7 +256,7 @@ export async function sweepCommand(opts: SweepCommandOptions): Promise<number> {
     if (trend) {
       console.log(
         chalk.dim(
-          `  trend vs ${trend.previousRunId}: ${trend.new} new · ${trend.recurring} recurring · ${trend.resolved} resolved`,
+          `  trend vs ${trend.previousRunId}: ${trend.new} new · ${trend.recurring} recurring · ${trend.incomplete ? `resolved: not comparable (${trend.incomplete})` : `${trend.resolved} resolved`}`,
         ),
       );
     } else {
@@ -296,15 +297,12 @@ export async function sweepCommand(opts: SweepCommandOptions): Promise<number> {
       /* optional */
     }
   }
-  const exit = sweepExitCode(code, cut, unfinished);
-  if (exit !== code) {
-    if (!opts.json)
-      console.log(
-        chalk.yellow(
-          `  sweep não terminou${cut ? ` (${cut})` : ""}${unfinished.length ? `; sondas sem resultado: ${unfinished.map((u) => `${u.probe} (${u.why})`).join(", ")}` : ""}: exit ${exit}, não é um sweep limpo`,
-        ),
-      );
-  }
+  const final = readReport(done.reportJson);
+  const exit = sweepExitCode(code, final);
+  if (exit !== code && !opts.json)
+    console.log(
+      chalk.yellow(`  sweep não terminou: ${interruptedFlows(final ?? {}).join(", ")}: exit ${exit}, não é um sweep limpo`),
+    );
   return exit;
 }
 
@@ -315,11 +313,14 @@ export function interruptionOf(report: Pick<RawSweepReport, "interrupted"> | nul
 
 /**
  * CI, `sweep schedule` and agents read the exit code: a sweep that did not finish (watchdog cut, a
- * probe without a result) and found nothing to fail on is "could not judge" (2), never clean (0).
+ * flow that timed out, a probe without a result) and found nothing to fail on is "could not judge"
+ * (2), never clean (0).
  * A failing code stands: what an unfinished sweep found is real. Pure, exported for the test.
  */
-export function sweepExitCode(code: number, interrupted: string | undefined, unfinished: readonly ProbeUnfinished[]): number {
-  return code === 0 && (interrupted || unfinished.length) ? 2 : code;
+export function sweepExitCode(code: number, report: Parameters<typeof interruptedFlows>[0] | null): number {
+  // The same rule readiness reads (`interruptedFlows`): a watchdog cut, a flow sealed by its own
+  // `flow-timeout`, a post-report probe without a result. One rule, so CI and readiness agree.
+  return code === 0 && report && interruptedFlows(report).length ? 2 : code;
 }
 
 /* ───────────────────────────── trend ───────────────────────────── */
@@ -406,11 +407,16 @@ export function annotateTrend(outputDir: string, runId: string): SweepRunInfo["t
   for (const issue of report.allIssues ?? []) {
     if (d.recurringIds.has(issue.id)) issue.recurring = true;
   }
+  // A cut run skips the crawl and every flow after the cut, and a flow that timed out finished
+  // nothing: last sweep's findings there were not looked for, so "resolved" cannot be counted.
+  // 0 (never an overclaim for a reader that ignores `incomplete`), with the reason beside it.
+  const flowsCut = interruptedFlows(report).filter((x) => !x.startsWith("sonda "));
   report.trend = {
     previousRunId: prev.runId,
     recurring: d.recurringIds.size,
-    resolved: d.resolved,
+    resolved: flowsCut.length ? 0 : d.resolved,
     new: d.new,
+    ...(flowsCut.length ? { incomplete: `sweep não terminou: ${flowsCut.join(", ")}` } : {}),
   };
   writeFileSync(paths.reportJson, `${JSON.stringify(report, null, 2)}\n`, "utf8");
   return report.trend;

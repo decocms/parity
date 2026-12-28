@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { interruptedFlows } from "../qa/runs.ts";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { allowsEverything, inScope, scopeOrExit } from "../scope/routes.ts";
@@ -564,8 +565,9 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
             : null;
   if (opts.open) await openReport(paths.reportHtml);
   if (worstSev && failOn.includes(worstSev as Issue["severity"])) return 1;
-  // Cut short with nothing failing is not clean: exit 2 ("could not judge"), as readiness does.
-  if (watchdogTimedOut) return 2;
+  // Cut short, or a flow sealed by its own timeout, with nothing failing is not clean: exit 2
+  // ("could not judge"), by the rule readiness reads (`interruptedFlows`).
+  if (interruptedFlows({ ...watchdogFields(watchdogTimedOut, E2E_TIMEOUT_MS), flowCaptures: allFlows }).length) return 2;
   return 0;
 }
 

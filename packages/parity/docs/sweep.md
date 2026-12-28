@@ -126,10 +126,15 @@ Every part of a sweep has an end, and one that ran it out is written down, never
 
 What reads these:
 
-- the exit code: an unfinished sweep with nothing to fail on exits **2** ("could not judge"),
+- the exit code: an unfinished sweep (a watchdog cut, a flow sealed by `flow-timeout`, a probe
+  without a result) with nothing to fail on exits **2** ("could not judge"),
   never 0; `parity e2e` does the same when its watchdog fires. A failing exit stands;
 - the board's summary card lists `run interrompido` and each `sonda sem resultado` as unverified;
-- the trend does not count last sweep's findings of an unfinished probe as resolved;
+- the trend does not count last sweep's findings of an unfinished probe as resolved, and a sweep
+  whose watchdog cut it or whose flow timed out counts nothing as resolved (`trend.incomplete`
+  says why, additive; `resolved` is 0);
+- `parity readiness` in a migration: with no open sweep card, `qa-sweep` is `unknown` on an
+  unfinished sweep (an empty queue means nothing was filed, not that nothing broke);
 - standalone `parity readiness`: with no medium-or-up finding, `qa-sweep` is `unknown`, naming what
   did not finish. A finding still fails it: what an unfinished sweep found is real. A flow that
   times out on every sweep of a site keeps `qa-sweep` unknown until it is fixed or dropped from

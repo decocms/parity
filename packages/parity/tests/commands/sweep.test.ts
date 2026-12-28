@@ -466,11 +466,51 @@ describe("an unfinished sweep is said everywhere it is read", () => {
 });
 
 describe("sweepExitCode", () => {
+  const TIMED_OUT = { flow: "adversarial", side: "cand", viewport: "desktop", pages: [], steps: [{ step: 0, name: "flow-timeout", status: "failed" }] };
   it("an unfinished sweep with nothing failing exits 2, never 0; a failing code stands; a finished clean one is 0", () => {
-    expect(sweepExitCode(0, undefined, [])).toBe(0);
-    expect(sweepExitCode(0, "watchdog", [])).toBe(2);
-    expect(sweepExitCode(0, undefined, [{ probe: "menuLinks", why: "timeout" }])).toBe(2);
-    expect(sweepExitCode(1, "watchdog", [{ probe: "a11y", why: "error" }])).toBe(1);
+    expect(sweepExitCode(0, { flowCaptures: [] })).toBe(0);
+    expect(sweepExitCode(0, null)).toBe(0);
+    expect(sweepExitCode(0, { interrupted: "watchdog" })).toBe(2);
+    expect(sweepExitCode(0, { probesUnfinished: [{ probe: "menuLinks", why: "timeout" }] })).toBe(2);
+    expect(sweepExitCode(1, { interrupted: "watchdog", probesUnfinished: [{ probe: "a11y", why: "error" }] })).toBe(1);
+  });
+
+  it("a flow sealed by its own flow-timeout exits 2 too: the exit code and readiness read one rule", () => {
+    expect(sweepExitCode(0, { flowCaptures: [TIMED_OUT] })).toBe(2);
+  });
+});
+
+describe("trend of a sweep that did not finish", () => {
+  const writeRun = (root: string, id: string, r: Record<string, unknown>) => {
+    const d = join(root, "runs", id);
+    mkdirSync(d, { recursive: true });
+    writeFileSync(join(d, "report.json"), JSON.stringify({ runId: id, mode: "sweep", url: "https://shop.example", timestamp: id, ...r }));
+  };
+
+  it("a cut run counts nothing as resolved, and says why (resolved 0, never an overclaim)", () => {
+    const tmp = makeTmpDir("sweep-trend-");
+    try {
+      writeRun(tmp.path, "2026-12-01T00-00-00-000Z", { allIssues: [issue("crawl-a", { check: "seo" }), issue("crawl-b", { check: "seo" })] });
+      writeRun(tmp.path, "2026-12-02T00-00-00-000Z", { allIssues: [], interrupted: "watchdog: cap de 2400s atingido" });
+      const t = annotateTrend(tmp.path, "2026-12-02T00-00-00-000Z");
+      expect(t?.resolved).toBe(0);
+      expect(t?.incomplete).toContain("watchdog");
+    } finally {
+      tmp.cleanup();
+    }
+  });
+
+  it("FALSE POSITIVE guard: a sweep that finished still counts what it resolved, with no `incomplete`", () => {
+    const tmp = makeTmpDir("sweep-trend-");
+    try {
+      writeRun(tmp.path, "2026-12-01T00-00-00-000Z", { allIssues: [issue("crawl-a", { check: "seo" })] });
+      writeRun(tmp.path, "2026-12-02T00-00-00-000Z", { allIssues: [] });
+      const t = annotateTrend(tmp.path, "2026-12-02T00-00-00-000Z");
+      expect(t?.resolved).toBe(1);
+      expect(t?.incomplete).toBeUndefined();
+    } finally {
+      tmp.cleanup();
+    }
   });
 });
 
@@ -486,6 +526,6 @@ describe("the watchdog's mark", () => {
     expect(interruptionOf({ ...watchdogFields(true, 60_000) })).toBe("watchdog: cap de 60s atingido");
     expect(interruptionOf({ ...watchdogFields(false, 60_000) })).toBeUndefined();
     expect(interruptionOf(null)).toBeUndefined();
-    expect(sweepExitCode(0, interruptionOf({ ...watchdogFields(true, 60_000) }), [])).toBe(2);
+    expect(sweepExitCode(0, { ...watchdogFields(true, 60_000) })).toBe(2);
   });
 });
