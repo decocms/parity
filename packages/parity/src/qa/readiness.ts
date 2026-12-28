@@ -275,7 +275,12 @@ function contractReadiness(dir: string, ctx: StandaloneContext, opts: ReadinessO
   const content = qa.site?.kind === "content";
   const contentWhy = `site de conteúdo: ${qa.site?.evidence ?? "declarado no qa.json"}`;
   /** What was looked for, so "nothing found" says where and what else was there. */
-  const nothing = `nenhum run deste site (${siteText(site)}) em ${output}${others ? `; ${others} run(s) de outros sites ignorado(s)` : ""}`;
+  // A run of this site that was cut short is still a run of this site: "none" would send the owner
+  // looking for a missing run when the fix is to run it again to the end.
+  const cutShort = runs.length - full.length;
+  const nothing = full.length || !cutShort
+    ? `nenhum run deste site (${siteText(site)}) em ${output}${others ? `; ${others} run(s) de outros sites ignorado(s)` : ""}`
+    : `nenhum run completo deste site (${siteText(site)}) em ${output}: ${cutShort} run(s) parcial(is) ignorado(s), interrompido(s) antes de terminar (rode de novo até o fim)${others ? `; ${others} run(s) de outros sites ignorado(s)` : ""}`;
 
   const items: ReadinessItem[] = [];
   const excluded: ExcludedItem[] = [];

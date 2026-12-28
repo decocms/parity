@@ -69,8 +69,9 @@ describe("mixed prod variants", () => {
   // prod: / Fresh, /roupas TanStack; cand TanStack everywhere. Every pair has a volume gap.
   const ctx = () =>
     makeContext({
-      prodPages: [page("prod", "/", "fresh", 20), page("prod", "/roupas", "tanstack", 20)],
-      candPages: [page("cand", "/", "tanstack", 5), page("cand", "/roupas", "tanstack", 5)],
+      // The candidate makes MORE requests: fewer is a note on any pair (network-summary.ts).
+      prodPages: [page("prod", "/", "fresh", 5), page("prod", "/roupas", "tanstack", 5)],
+      candPages: [page("cand", "/", "tanstack", 20), page("cand", "/roupas", "tanstack", 20)],
     });
 
   it("adds a run caveat naming the split and how to pin it", () => {
