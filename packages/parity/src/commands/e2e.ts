@@ -82,7 +82,7 @@ const SEVERITY_RANK: Record<Issue["severity"], number> = {
   low: 3,
 };
 
-const DEFAULT_E2E_FLOWS: FlowName[] = [
+export const DEFAULT_E2E_FLOWS: FlowName[] = [
   "homepage",
   "plp",
   "pdp",

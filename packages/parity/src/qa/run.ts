@@ -1,0 +1,392 @@
+import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import type { E2eCommandOptions } from "../commands/e2e.ts";
+import { printReadiness } from "../commands/readiness.ts";
+import type { RunOptions } from "../commands/run.ts";
+import type { SweepCommandOptions } from "../commands/sweep.ts";
+import { type Readiness, readiness, readinessExit } from "../hub/readiness.ts";
+import { type QaContract, normalizePages, siteKey } from "./contract.ts";
+import { type StandaloneContext, standaloneContext } from "./mode.ts";
+import { type ItemId, STORE_ONLY_ITEMS, type QaProfile } from "./profiles.ts";
+
+/**
+ * `parity qa run` — do the measuring a standalone QA needs, then judge it.
+ *
+ * It reads `qa.json`, runs what the profile says (`run` or `e2e`, then `sweep` when the profile has
+ * one), writes `<dir>/readiness.json` and exits with `readinessExit` of the SAME reading
+ * `parity readiness` gives: nothing in here decides pass or fail. The runners only leave reports on
+ * disk; readiness reads them back through the contract (`qa/runs.ts`), so everything that rejects a
+ * run there still holds: a run of another site, prod against itself, a run that compared too few
+ * pages. A step that did not produce its report leaves its item `unknown`, which is never a pass.
+ *
+ * The three runners are injected: the real ones launch browsers, and the point of this file is what
+ * it asks them for and what it does with the answer.
+ */
+
+export interface QaRunners {
+  run: (opts: RunOptions) => Promise<number>;
+  e2e: (opts: E2eCommandOptions) => Promise<number>;
+  sweep: (opts: SweepCommandOptions) => Promise<number>;
+}
+
+type QaStepName = "run" | "e2e" | "sweep";
+
+type QaStepPlan =
+  | { name: "run"; opts: RunOptions }
+  | { name: "e2e"; opts: E2eCommandOptions }
+  | { name: "sweep"; opts: SweepCommandOptions }
+  | { name: QaStepName; skipped: string };
+
+interface QaStepResult {
+  name: QaStepName;
+  /** The runner's own exit code. Informative only: readiness, not this, decides the verdict. */
+  code?: number;
+  skipped?: string;
+  /** The runner threw or never came back. The run's evidence for that step is whatever was on disk. */
+  error?: string;
+  seconds?: number;
+}
+
+/** The real runners. Loaded on use: they pull in the browser engine, which `--dry-run` and every error path must not pay for. */
+export async function defaultQaRunners(): Promise<QaRunners> {
+  const [{ runCommand }, { e2eCommand }, { sweepCommand }] = await Promise.all([
+    import("../commands/run.ts"),
+    import("../commands/e2e.ts"),
+    import("../commands/sweep.ts"),
+  ]);
+  return { run: runCommand, e2e: e2eCommand, sweep: sweepCommand };
+}
+
+const READINESS_FILE = "readiness.json";
+/** The schedule payload's `activeDeadlineSeconds` (commands/sweep.ts): a sweep is never longer. */
+const DEFAULT_SWEEP_TIMEOUT_MIN = 90;
+
+/**
+ * `--scope`: site PATHS and nothing else. The value ends up in `--pages` of a real run, which also
+ * understands `prod->cand` pairs, files and URLs; none of those is a scope, and a URL smuggled in
+ * here would point a run at another host. So it is an allow-list of characters, not a blocklist:
+ * a leading `/`, then path characters. No scheme, host, query, fragment, whitespace, `..` segment
+ * or `->` pair. Pure, exported for the test.
+ */
+export function parseScope(raw: string | undefined): { paths?: string[]; error?: string } {
+  if (raw === undefined) return {};
+  const bad = (why: string) => ({ error: `--scope ${JSON.stringify(raw)}: ${why}` });
+  if (raw.trim() === "") return bad("empty: pass site paths, e.g. /,/p/x");
+  const entries = raw.split(",").map((p) => p.trim());
+  for (const e of entries) {
+    if (e === "") return bad("has an empty entry");
+    if (!e.startsWith("/"))
+      return bad(`"${e}" is not a path (start with /; a URL or a file is not a scope)`);
+    if (e.startsWith("//")) return bad(`"${e}" starts with // (a host, not a path)`);
+    if (!/^\/[A-Za-z0-9\-._~%+@:=/]*$/.test(e))
+      return bad(`"${e}" has characters a path does not (no query, fragment, space, glob or ->)`);
+    if (e.split("/").some((seg) => seg === ".." || seg === "."))
+      return bad(`"${e}" has a . or .. segment`);
+  }
+  return { paths: normalizePages(entries) };
+}
+
+/** Does readiness judge `id` for this contract? (An excluded item needs no evidence run for it.) */
+function applies(qa: QaContract, profile: QaProfile, id: ItemId): boolean {
+  const rule = profile.readiness[id];
+  if (typeof rule === "object" && "off" in rule) return false;
+  if (qa.site?.kind === "content" && STORE_ONLY_ITEMS.includes(id)) return false;
+  return true;
+}
+
+/**
+ * The flows the profile's readiness needs captured, unless the profile names them (`cms-upgrade`).
+ * Derived from the items that apply, so a content site is not asked for a cart it does not have and
+ * a store always gets the purchase journey and login its readiness items read.
+ */
+export function flowsFor(qa: QaContract, profile: QaProfile): string[] {
+  if (profile.run.flows) return [...profile.run.flows];
+  const flows: string[] = [];
+  if (applies(qa, profile, "purchase-journey")) flows.push("purchase-journey");
+  if (applies(qa, profile, "login")) flows.push("login");
+  return flows.length ? flows : ["homepage"];
+}
+
+/**
+ * `parity e2e`'s own default list (commands/e2e.ts `DEFAULT_E2E_FLOWS`, kept equal by a test: that
+ * module launches browsers and is not imported here), which leaves `login` out as opt-in.
+ */
+export const E2E_DEFAULT_FLOWS = [
+  "homepage",
+  "plp",
+  "pdp",
+  "purchase-journey",
+  "search",
+  "cart-interactions",
+  "spa-navigation",
+] as const;
+
+/** e2e: the command's usual flows plus the `login` flow when readiness judges login; a content site gets the home. */
+export function e2eFlowsFor(qa: QaContract, profile: QaProfile): string[] {
+  if (profile.run.flows) return [...profile.run.flows];
+  if (qa.site?.kind === "content") return ["homepage"];
+  return [...E2E_DEFAULT_FLOWS, ...(applies(qa, profile, "login") ? ["login"] : [])];
+}
+
+export interface QaRunPlan {
+  steps: QaStepPlan[];
+  /** What the profile asks for that the command it maps to cannot express. Printed, never hidden. */
+  notApplied: string[];
+}
+
+/**
+ * What to run, as data. Pure: the only thing that reaches a runner is what is built here.
+ * `scope` is already validated (`parseScope`).
+ */
+export function planQaRun(
+  ctx: StandaloneContext,
+  o: { output: string; scope?: string[]; sweep?: boolean },
+): QaRunPlan {
+  const { qa, profile } = ctx;
+  const cand = qa.candUrl as string;
+  const flows = flowsFor(qa, profile).join(",");
+  const notApplied: string[] = [];
+  const steps: QaStepPlan[] = [];
+  const pages = o.scope ?? qa.pages;
+
+  if (profile.run.base === "run") {
+    if (profile.run.skipChecks?.length)
+      notApplied.push(
+        `profile ${profile.id} skips checks ${profile.run.skipChecks.join(", ")}: \`parity run\` skips whole modules only (--skip), so they still run`,
+      );
+    steps.push({
+      name: "run",
+      opts: {
+        prod: qa.prodUrl as string,
+        cand,
+        flows,
+        viewports: "mobile,desktop",
+        cep: "01310-100",
+        runs: "1",
+        output: o.output,
+        failOn: "critical",
+        open: false,
+        // Never ask a question in a run nobody is watching (`qa run` is for cron and agents).
+        interactive: false,
+        ...(profile.run.only ? { only: profile.run.only.join(",") } : {}),
+        ...(pages?.length ? { pages: pages.join(",") } : {}),
+        why: `parity qa run, profile ${profile.id}`,
+      },
+    });
+  } else {
+    if (o.scope)
+      throw new Error(
+        `--scope: profile ${profile.id} runs e2e, which tests one whole site and cannot be narrowed to pages`,
+      );
+    if (profile.run.only || profile.run.skipChecks?.length)
+      notApplied.push(
+        `profile ${profile.id} limits e2e to ${[...(profile.run.only ?? []), ...(profile.run.skipChecks ?? []).map((c) => `no ${c}`)].join(", ")}: \`parity e2e\` has no module selection, so every single-site check runs (a superset)`,
+      );
+    steps.push({
+      name: "e2e",
+      opts: {
+        url: cand,
+        flows: e2eFlowsFor(qa, profile).join(","),
+        viewports: "mobile,desktop",
+        cep: "01310-100",
+        output: o.output,
+        failOn: "critical,high",
+        open: false,
+      },
+    });
+  }
+
+  if (!profile.sweep) steps.push({ name: "sweep", skipped: `profile ${profile.id} has no sweep` });
+  else if (o.sweep === false) steps.push({ name: "sweep", skipped: "--no-sweep" });
+  else if (o.scope)
+    steps.push({
+      name: "sweep",
+      skipped: "--scope: a sweep crawls the whole site and cannot be narrowed to pages",
+    });
+  else
+    steps.push({
+      name: "sweep",
+      opts: {
+        url: cand,
+        viewports: "desktop,mobile",
+        output: o.output,
+        failOn: "critical,high",
+        // Never files cards: no `board`, no `yes`. Filing is `parity sweep file`, a person's call.
+      },
+    });
+  return { steps, notApplied };
+}
+
+export interface QaRunOptions {
+  dir: string;
+  /** Where the runners write and readiness reads. Default `<dir>/parity-output`. */
+  output?: string;
+  scope?: string;
+  /** `--no-sweep`. */
+  sweep?: boolean;
+  /** Print the plan and stop: no runner, no file. */
+  dryRun?: boolean;
+  json?: boolean;
+  /** Minutes before a sweep that never returns is given up on. */
+  sweepTimeoutMin?: number;
+  now?: Date;
+}
+
+const fail = (msg: string, json?: boolean): number => {
+  if (json) console.log(JSON.stringify({ error: msg }));
+  else console.error(`error: ${msg}`);
+  return 2;
+};
+
+/** Resolve after `ms` with a marker, without keeping the process alive for it. */
+function deadline(ms: number): { promise: Promise<"timeout">; cancel: () => void } {
+  let t: ReturnType<typeof setTimeout> | undefined;
+  const promise = new Promise<"timeout">((r) => {
+    t = setTimeout(() => r("timeout"), ms);
+    t.unref?.();
+  });
+  return { promise, cancel: () => clearTimeout(t) };
+}
+
+/** Write via a rename: a reader (the hub, an agent) never sees half of a readiness.json. */
+function writeAtomic(path: string, data: string): void {
+  const tmp = `${path}.${process.pid}.tmp`;
+  writeFileSync(tmp, data, "utf8");
+  renameSync(tmp, path);
+}
+
+export async function qaRunCommand(
+  opts: QaRunOptions,
+  runners: QaRunners | (() => Promise<QaRunners>),
+): Promise<number> {
+  const dir = resolve(opts.dir);
+  const standalone = standaloneContext(dir);
+  if (!standalone)
+    return fail(
+      existsSync(join(dir, "migration.json"))
+        ? `${dir} holds a migration (migration.json): \`qa run\` is for standalone QA. Use \`parity run\` and \`parity readiness\` here.`
+        : `no qa.json in ${dir}: start with \`parity qa init\``,
+      opts.json,
+    );
+  if (standalone.state === "invalid")
+    return fail(
+      `${standalone.path} is invalid, nothing was run: ${standalone.errors.slice(0, 5).join("; ")} (parity qa show lists every error)`,
+      opts.json,
+    );
+  const ctx = standalone.ctx;
+  const { qa } = ctx;
+  if (!qa.candUrl)
+    return fail(
+      "qa.json has no candUrl: a run must know which site is the candidate (parity qa init --cand <url> --force)",
+      opts.json,
+    );
+  // The contract schema already refuses this; checked again because this is the command that would
+  // spend an hour of browser time on a prod x prod "comparison" if a hand-built context slipped by.
+  if (qa.prodUrl && siteKey(qa.prodUrl) === siteKey(qa.candUrl))
+    return fail(
+      `candUrl is the same site as prodUrl (${siteKey(qa.prodUrl)}): a candidate must be another host or port`,
+      opts.json,
+    );
+  const scope = parseScope(opts.scope);
+  if (scope.error) return fail(scope.error, opts.json);
+
+  const output = resolve(opts.output ?? join(dir, "parity-output"));
+  let plan: QaRunPlan;
+  try {
+    plan = planQaRun(ctx, { output, scope: scope.paths, sweep: opts.sweep });
+  } catch (e) {
+    return fail((e as Error).message, opts.json);
+  }
+  if (opts.dryRun) {
+    if (opts.json) console.log(JSON.stringify({ dryRun: true, output, ...plan }));
+    else {
+      console.log(
+        `plan for profile ${ctx.profile.id} (nothing was run), runs written to ${output}:`,
+      );
+      for (const s of plan.steps)
+        console.log(
+          `  ${s.name.padEnd(6)} ${"skipped" in s ? `skipped: ${s.skipped}` : JSON.stringify(s.opts)}`,
+        );
+      for (const n of plan.notApplied) console.log(`  not applied: ${n}`);
+    }
+    return 0;
+  }
+
+  const r = typeof runners === "function" ? await runners() : runners;
+  mkdirSync(output, { recursive: true });
+  const startedAt = opts.now ?? new Date();
+  const results: QaStepResult[] = [];
+  if (!opts.json) for (const n of plan.notApplied) console.log(`not applied: ${n}`);
+  if (scope.paths && !opts.json)
+    console.log(
+      `scoped to ${scope.paths.join(", ")}: readiness only counts a run that compared every page in qa.json, so a narrower run informs but does not close the score`,
+    );
+
+  for (const step of plan.steps) {
+    if ("skipped" in step) {
+      results.push({ name: step.name, skipped: step.skipped });
+      if (!opts.json) console.log(`skip ${step.name}: ${step.skipped}`);
+      continue;
+    }
+    const t0 = Date.now();
+    if (!opts.json)
+      console.log(
+        `\n▶ qa run: ${step.name} ${"url" in step.opts ? step.opts.url : step.opts.cand}`,
+      );
+    const timeoutMs =
+      step.name === "sweep" ? (opts.sweepTimeoutMin ?? DEFAULT_SWEEP_TIMEOUT_MIN) * 60_000 : 0;
+    const cap = timeoutMs ? deadline(timeoutMs) : null;
+    try {
+      const work =
+        step.name === "run"
+          ? r.run(step.opts)
+          : step.name === "e2e"
+            ? r.e2e(step.opts)
+            : r.sweep(step.opts);
+      const code = cap ? await Promise.race([work, cap.promise]) : await work;
+      if (code === "timeout") {
+        // A sweep that wrote its report and then never returned (a probe stuck on a frozen page)
+        // is the case this guards; the report is already on disk, and readiness judges that.
+        // The abandoned promise is left behind: the process ends with this command.
+        results.push({
+          name: step.name,
+          error: `did not return in ${opts.sweepTimeoutMin ?? DEFAULT_SWEEP_TIMEOUT_MIN} min; abandoned, readiness reads what it left on disk`,
+          seconds: Math.round((Date.now() - t0) / 1000),
+        });
+      } else results.push({ name: step.name, code, seconds: Math.round((Date.now() - t0) / 1000) });
+    } catch (e) {
+      results.push({
+        name: step.name,
+        error: e instanceof Error ? e.message : String(e),
+        seconds: Math.round((Date.now() - t0) / 1000),
+      });
+      if (!opts.json) console.error(`${step.name} failed: ${results.at(-1)?.error}`);
+    } finally {
+      cap?.cancel();
+    }
+  }
+
+  // The same reading `parity readiness --dir <dir> --output <output>` gives, never a second judge.
+  const reading: Readiness = readiness(dir, { output, now: opts.now });
+  const snapshot = {
+    ...reading,
+    qaRun: {
+      startedAt: startedAt.toISOString(),
+      finishedAt: new Date().toISOString(),
+      output,
+      ...(scope.paths ? { scope: scope.paths } : {}),
+      steps: results,
+    },
+  };
+  writeAtomic(join(dir, READINESS_FILE), `${JSON.stringify(snapshot, null, 2)}\n`);
+  if (opts.json) console.log(JSON.stringify(snapshot));
+  else {
+    console.log("");
+    printReadiness(reading);
+    console.log(`\nreadiness.json written to ${join(dir, READINESS_FILE)}`);
+  }
+  const code = readinessExit(reading);
+  // A step that threw, or never came back, leaves the evidence it should have refreshed stale: a
+  // newer-looking pass from an earlier run must not become exit 0 on a day the run itself broke.
+  return code === 0 && results.some((s) => s.error) ? 2 : code;
+}

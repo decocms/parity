@@ -130,6 +130,7 @@ import { probeCommand } from "./commands/probe.ts";
 import { promptCommand } from "./commands/prompt.ts";
 import { qaFileCommand } from "./commands/qa.ts";
 import { qaAttestCommand, qaInitCommand, qaProfilesCommand, qaShowCommand } from "./qa/init.ts";
+import { defaultQaRunners, qaRunCommand } from "./qa/run.ts";
 import { QA_PROFILE_IDS } from "./qa/profiles.ts";
 import { replayCommand } from "./commands/replay.ts";
 import { reportCommand } from "./commands/report.ts";
@@ -3653,6 +3654,38 @@ qa.addCommand(
     .option("--json", "Emit one-line JSON", false)
     .action((opts) => {
       process.exit(qaShowCommand({ dir: opts.dir, json: opts.json }));
+    }),
+);
+qa.addCommand(
+  new Command("run")
+    .description(
+      "Measure and judge a standalone QA in one go. Reads <dir>/qa.json, runs what the profile says (`parity run` against the live site, or `parity e2e` for a new site; then `parity sweep` when the profile has one), writes <dir>/readiness.json and exits with the SAME code as `parity readiness` (0 ready, 1 something fails, 2 something could not be judged). It never decides pass or fail itself: the runs are judged by the readiness reader, so a run of another site, prod against itself, or a run that compared too few pages still counts for nothing, and an item no run covered stays `unknown`, never a pass. A step that throws or never returns leaves that evidence stale, so the exit is never 0 then. Never files board cards. See docs/qa-profiles.md.",
+    )
+    .option("--dir <path>", "The dir holding qa.json", ".parity")
+    .option("--output <dir>", "Where runs are written and read (default <dir>/parity-output)")
+    .option(
+      "--scope <paths>",
+      "Comma-separated site PATHS only, e.g. /,/p/x (no URL, host, query, glob, `a->b` pair or file): narrows the `run` to those pages. A narrower run informs but does not close the score, which needs every page in qa.json. Not for new-site (e2e) and skips the sweep, which crawls everything",
+    )
+    .option("--no-sweep", "Skip the sweep step (readiness then judges the sweep already on disk, if any)")
+    .option("--sweep-timeout <min>", "Give up waiting for a sweep that does not return after this many minutes", (v) => Number(v), 90)
+    .option("--dry-run", "Print what would run and stop: no browser, no file", false)
+    .option("--json", "Silence this command's own text and end with one line of JSON: the readiness reading plus `qaRun` (steps, scope, output). The runners it calls keep printing their own progress above it", false)
+    .action(async (opts) => {
+      process.exit(
+        await qaRunCommand(
+          {
+            dir: opts.dir,
+            output: opts.output,
+            scope: opts.scope,
+            sweep: opts.sweep,
+            sweepTimeoutMin: opts.sweepTimeout,
+            dryRun: opts.dryRun,
+            json: opts.json,
+          },
+          defaultQaRunners,
+        ),
+      );
     }),
 );
 qa.addCommand(
