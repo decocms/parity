@@ -759,18 +759,45 @@ describe("standalone readiness (qa.json)", () => {
         expect(get(read(), "perf")?.detail).toContain("LCP poor");
       });
 
-      it("EMPTY READ guard: no vitals measured, or measured on localhost, is unknown, never a pass", () => {
+      it("EMPTY READ guard: the collector's seed (cls: 0, nothing else) is no measurement, never a pass", () => {
         newSite();
-        sweep("2026-12-10T00:00:00Z", { url: "https://new.example", flowCaptures: flowsWith({ lcp: null, fcp: null, cls: null, inp: null, ttfb: null }) });
+        // exactly what engine/collect.ts leaves when no load metric fired: cls is seeded to 0
+        sweep("2026-12-10T00:00:00Z", { url: "https://new.example", flowCaptures: flowsWith({ lcp: null, fcp: null, cls: 0, inp: null, ttfb: null }) });
         expect(get(read(), "perf")?.status).toBe("unknown");
-        qa({ profile: "new-site", prodUrl: undefined, candUrl: "http://localhost:3000", pages: ["/"] });
+        expect(get(read(), "perf")?.detail).toContain("LCP");
+      });
+
+      it("EMPTY READ guard: an older clean run never stands in for a newer one that measured nothing", () => {
+        newSite();
+        sweep("2026-12-10T00:00:00Z", { url: "https://new.example", flowCaptures: flowsWith(vitals) });
+        expect(get(read(), "perf")?.status).toBe("pass");
+        sweep("2026-12-11T00:00:00Z", { url: "https://new.example", flowCaptures: flowsWith({ lcp: null, fcp: null, cls: 0, inp: null, ttfb: null }) });
+        expect(get(read(), "perf")?.status).toBe("unknown");
+        expect(get(read(), "perf")?.detail).toContain("2026-12-11");
+      });
+
+      it("EMPTY READ guard: a report with no finding list, or vitals of an error page, is unknown", () => {
+        newSite();
+        sweep("2026-12-10T00:00:00Z", { url: "https://new.example", flowCaptures: flowsWith(vitals), allIssues: undefined });
+        expect(get(read(), "perf")?.status).toBe("unknown");
         sweep("2026-12-11T00:00:00Z", {
-          url: "http://localhost:3000",
-          pages: [{ pageKey: "/::desktop", url: "http://localhost:3000/", status: 200, issues: [] }],
-          flowCaptures: flowsWith(vitals),
+          url: "https://new.example",
+          flowCaptures: [{ ...STEP("login", "verify-account-area"), viewport: "desktop", pages: [{ url: "https://new.example/", status: 500, vitals }] }],
         });
         expect(get(read(), "perf")?.status).toBe("unknown");
-        expect(get(read(), "perf")?.detail).toContain("localhost");
+      });
+
+      it("vitals measured on a dev server or a LAN host are unknown, never a pass", () => {
+        for (const cand of ["http://localhost:3000", "http://192.168.0.12:3000", "http://store.localhost:3000"]) {
+          qa({ profile: "new-site", prodUrl: undefined, candUrl: cand, pages: ["/"] });
+          sweep("2026-12-11T00:00:00Z", {
+            url: cand,
+            pages: [{ pageKey: "/::desktop", url: `${cand}/`, status: 200, issues: [] }],
+            flowCaptures: flowsWith(vitals),
+          });
+          expect(get(read(), "perf")?.status, cand).toBe("unknown");
+          expect(get(read(), "perf")?.detail, cand).toContain("host local");
+        }
       });
     });
 

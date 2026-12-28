@@ -101,39 +101,53 @@ export function standaloneGate(items: Array<Pick<ReadinessItem, "id" | "status">
   return items.every((i) => i.status === "pass") && has(RESULT_ITEMS) && has(FLOW_ITEMS);
 }
 
-const VITALS = ["lcp", "fcp", "cls", "inp", "ttfb"] as const;
-const LOCAL = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|0\.0\.0\.0)$/;
+/** A host whose vitals say nothing about the site that ships: a dev server, a LAN box, a container. */
+const LOCAL =
+  /^(localhost|.+\.localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|\[::1\]|0\.0\.0\.0|host\.docker\.internal)$/;
 
-/** Did this single-site report measure Web Vitals on a deployed site? A number on some captured page, off localhost. */
-function measuredVitals(r: RawRun): boolean {
-  if (!isSingleSite(r)) return false;
+const isLocal = (u: unknown): boolean => {
   try {
-    // A dev server renders client-side and unminified: its vitals say nothing about the site that ships.
-    if (LOCAL.test(new URL(String(r.url)).hostname)) return false;
+    return LOCAL.test(new URL(String(u)).hostname);
   } catch {
-    return false;
+    return true; // no readable host: nothing ties the numbers to a deployed site
   }
+};
+
+/**
+ * Did this single-site report measure the page's load? An LCP number on a captured page that
+ * answered (2xx/3xx). Not "any number": the collector seeds `cls: 0` before anything is observed
+ * (engine/collect.ts), so every capture carries a number, and counting it would pass perf on a
+ * run whose LCP, FCP and TTFB never fired. An error page answers fast, and its vitals are not the site's.
+ */
+function measuredLoad(r: RawRun): boolean {
   for (const f of Array.isArray(r.flowCaptures) ? r.flowCaptures : [])
     for (const pg of Array.isArray(f?.pages) ? f.pages : [])
-      if (VITALS.some((m) => typeof pg?.vitals?.[m] === "number")) return true;
+      if (typeof pg?.status === "number" && pg.status >= 200 && pg.status < 400 && typeof pg?.vitals?.lcp === "number") return true;
   return false;
 }
 
 /**
  * Perf of a site with no prod to compare against (`new-site`): `parity e2e` / `parity sweep` record
  * each page's Web Vitals on its flow captures and file what misses Core Web Vitals' "good" zone as
- * `audit-vitals` findings in `allIssues` (audit/vitals.ts). Judged only by a report that holds a
- * measured number: no finding in a report that measured nothing is no reading, never a pass.
+ * `audit-vitals` findings in `allIssues` (audit/vitals.ts). Read from the NEWEST single-site report
+ * only: when it measured nothing, an older clean one must not stand in for it. No finding in a
+ * report that measured nothing, or that has no finding list, is no reading, never a pass.
  */
 function singleSitePerfReading(full: Runs, label: string): ReadinessItem {
-  const hit = full.find((x) => measuredVitals(x.r));
-  if (!hit)
-    return {
-      id: "perf",
-      label,
-      status: "unknown",
-      detail: "performance não foi julgada: nenhum e2e/sweep da candidata publicada com Web Vitals medidos (localhost não conta)",
-    };
+  const unknown = (detail: string, at?: { id: string; path: string }): ReadinessItem => ({
+    id: "perf",
+    label,
+    status: "unknown",
+    detail,
+    ...(at ? { evidence: at.path, link: `run:${at.id}` } : {}),
+  });
+  const hit = full.find((x) => isSingleSite(x.r));
+  if (!hit) return unknown("performance não foi julgada: nenhum e2e/sweep da candidata rodou ainda");
+  if (isLocal(hit.r.url))
+    return unknown(`performance não foi julgada: o run ${hit.id} mediu ${String(hit.r.url)}, um host local (rode o e2e/sweep na candidata publicada)`, hit);
+  if (unjudged(hit.r)) return unknown(`o run ${hit.id} não mediu o bastante: sem lista de achados ou sem página capturada`, hit);
+  if (!measuredLoad(hit.r))
+    return unknown(`performance não foi julgada: o run ${hit.id} não registrou LCP em nenhuma página que respondeu`, hit);
   const bad = (findingsOf(hit.r) ?? []).filter((i) => live(i) && i.check === "audit-vitals");
   return {
     id: "perf",

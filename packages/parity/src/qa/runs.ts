@@ -85,8 +85,10 @@ export function belongsTo(site: QaSite): (r: RawRun) => boolean {
  * from the flows' captures or from `pagePairs`. Reading only `pagePairs` made the score and `cards`
  * blind to every `parity run` without `--pages` (it writes no `pagePairs`), while `coverage` read
  * the same run as covering the page: one reading said "compared", the other "never measured", and
- * a high finding on that page vanished into `unknown`. A page one flow opened on ONE side, or a pair
- * whose candidate answered with another page (`match: false`), stays `partial`: never compared.
+ * a high finding on that page vanished into `unknown`. A page one flow opened on ONE side stays
+ * `partial`: never compared. A pair whose candidate answered with another page (`match: false`) adds
+ * no candidate half, but a flow that captured the same path on both sides still can: that run is
+ * `inconclusive` (run.ts `verdictForPagePairs`), so the score reads null and `cards` reads it unjudged.
  * Single-site reports (`e2e`, `sweep`): the top-level `pages` that answered, the captures of the
  * one site they test.
  */
