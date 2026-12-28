@@ -23,7 +23,7 @@ import { QA_FILE, looseKey, sameHost, siteKey } from "./contract.ts";
 import type { Standalone, StandaloneContext } from "./mode.ts";
 import { pickOutput } from "./output.ts";
 import { ITEM_IDS, type ItemId, type ItemRule, STORE_ONLY_ITEMS } from "./profiles.ts";
-import { belongsTo, covers, findingsOf, isPaired, isSingleSite, qaSite, type QaSite, unjudged } from "./runs.ts";
+import { belongsTo, covers, findingsOf, interruptedFlows, isPaired, isSingleSite, qaSite, type QaSite, unjudged } from "./runs.ts";
 
 /**
  * Readiness for QA of a site that has no `migration.json`: the same file-only judgement as
@@ -421,7 +421,9 @@ function contractReadiness(dir: string, ctx: StandaloneContext, opts: ReadinessO
       }
       case "qa-sweep": {
         const label = siteWide(LABELS["qa-sweep"]);
-        const sweep = full.find(
+        // The NEWEST sweep, partial or not: skipping a cut-short one would hand the verdict to an
+        // older sweep, as if the latest had never run. A cut-short one is judged below.
+        const sweep = runs.find(
           (x) => (x.r.flows ?? []).includes("adversarial") || x.r.mode === "sweep",
         );
         if (!sweep)
@@ -448,6 +450,21 @@ function contractReadiness(dir: string, ctx: StandaloneContext, opts: ReadinessO
         const found = sweepFindings.filter(
           (i) => live(i) && BLOCKING.has(i.severity),
         );
+        // A finding is real whether or not the sweep finished; "nothing found" is not, when the
+        // watchdog cut the run, a flow (the adversarial probes, the journey) hit its own timeout, or
+        // a post-report probe did not finish.
+        // `partial` comes from a paired `parity run` whose flows include `adversarial` (it can stand
+        // as the sweep); e2e/sweep mark a watchdog cut as `interrupted`, read in `interruptedFlows`.
+        const cut = interruptedFlows(sweep.r);
+        if (!found.length && (sweep.r.partial || cut.length))
+          return {
+            id,
+            label,
+            status: "unknown",
+            detail: `o sweep ${sweep.id} não terminou${sweep.r.partial ? ` (${String(sweep.r.partialReason ?? "interrompido")})` : ""}${cut.length ? `: ${cut.join(", ")}` : ""}; 0 achados não quer dizer que nada quebrou (rode o sweep de novo)`,
+            evidence: sweep.path,
+            link: `run:${sweep.id}`,
+          };
         return {
           id,
           label,

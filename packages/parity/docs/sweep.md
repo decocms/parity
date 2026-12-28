@@ -109,6 +109,37 @@ listing with no product links an "empty category", while broken links, soft 404s
 the home are still reported. An unreachable home is treated as a store (nothing skipped), and an
 explicit `--flows` runs exactly what it names.
 
+## A sweep that did not finish says so
+
+Every part of a sweep has an end, and one that ran it out is written down, never read as clean:
+
+- the watchdog (`--timeout`) cuts the run: `report.json` gets `interrupted: "<reason>"`
+  (additive). Not `partial`: the flows that finished before the cut keep their results, so a
+  checkout that failed before the cut keeps failing instead of handing the verdict to an older run;
+- a flow hits its own deadline: its capture holds one failed `flow-timeout` step;
+- a probe that runs after the report (menu links, drawers, accessibility) runs out its deadline
+  (3, 10 and 4 minutes), throws, or is skipped because the watchdog already cut the run: it is
+  named in `probesUnfinished: [{ probe, why: "timeout" | "error" | "skipped" }]` (additive), and
+  the sweep moves on, so the command returns instead of hanging with its report on disk. A probe
+  abandoned at its deadline is not cancelled; its browser goes with the process on exit.
+- filing on the board (`--board`): each call to Studio is bounded (2 minutes, body included).
+
+What reads these:
+
+- the exit code: an unfinished sweep (a watchdog cut, a flow sealed by `flow-timeout`, a probe
+  without a result) with nothing to fail on exits **2** ("could not judge"),
+  never 0; `parity e2e` does the same when its watchdog fires. A failing exit stands;
+- the board's summary card lists `run interrompido` and each `sonda sem resultado` as unverified;
+- the trend does not count last sweep's findings of an unfinished probe as resolved, and a sweep
+  whose watchdog cut it or whose flow timed out counts nothing as resolved (`trend.incomplete`
+  says why, additive; `resolved` is 0);
+- `parity readiness` in a migration: with no open sweep card, `qa-sweep` is `unknown` on an
+  unfinished sweep (an empty queue means nothing was filed, not that nothing broke);
+- standalone `parity readiness`: with no medium-or-up finding, `qa-sweep` is `unknown`, naming what
+  did not finish. A finding still fails it: what an unfinished sweep found is real. A flow that
+  times out on every sweep of a site keeps `qa-sweep` unknown until it is fixed or dropped from
+  `--flows`: nothing ran it, so nothing can say it is clean.
+
 ## Setup per site
 
 Everything non-secret lives in `.parityrc.json` (committed to the store repo):

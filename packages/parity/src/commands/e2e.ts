@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { interruptedFlows } from "../qa/runs.ts";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { allowsEverything, inScope, scopeOrExit } from "../scope/routes.ts";
@@ -91,6 +92,17 @@ export const DEFAULT_E2E_FLOWS: FlowName[] = [
   "cart-interactions",
   "spa-navigation",
 ];
+
+/**
+ * What report.json says when the watchdog cut the run: its own field, `interrupted`. Not `partial`:
+ * for `parity run` that drops the whole report from every reader (`full` in readiness), and an
+ * e2e/sweep cut between flows still holds real results for the flows that finished (a checkout
+ * that failed before the cut must keep failing, not hand the item to yesterday's run).
+ * `qa/runs.ts` and `sweep.ts` read it as unfinished. Pure, exported for the test.
+ */
+export function watchdogFields(timedOut: boolean, timeoutMs: number): { interrupted?: string } {
+  return timedOut ? { interrupted: `watchdog: cap de ${Math.round(timeoutMs / 1000)}s atingido` } : {};
+}
 
 /** Grace period given to a graceful shutdown before the watchdog's SIGKILL fallback fires. */
 const WATCHDOG_GRACE_MS = 15_000;
@@ -494,6 +506,7 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
     runId,
     mode: opts.sweep ? "sweep" : "e2e",
     url: opts.url,
+    ...watchdogFields(watchdogTimedOut, E2E_TIMEOUT_MS),
     flows,
     viewports,
     cep: rc.cep,
@@ -552,6 +565,9 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
             : null;
   if (opts.open) await openReport(paths.reportHtml);
   if (worstSev && failOn.includes(worstSev as Issue["severity"])) return 1;
+  // Cut short, or a flow sealed by its own timeout, with nothing failing is not clean: exit 2
+  // ("could not judge"), by the rule readiness reads (`interruptedFlows`).
+  if (interruptedFlows({ ...watchdogFields(watchdogTimedOut, E2E_TIMEOUT_MS), flowCaptures: allFlows }).length) return 2;
   return 0;
 }
 

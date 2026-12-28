@@ -43,6 +43,9 @@ parity sweep --url <url> --json [--max-pages N] [--allow-order] [--repo R]
 ```
 
 Do NOT pass `--board` here: the agent pass comes first. Read `runId` from the JSON line.
+Exit 2 means the sweep did not finish (watchdog cut, or a post-report probe without a result):
+the JSON line is printed before the probes, so read `interrupted` and `probesUnfinished` from
+`parity-output/runs/<runId>/report.json` and say what did not finish. Never call such a sweep clean.
 
 ## Agent pass (unless `--no-agent`)
 

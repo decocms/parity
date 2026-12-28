@@ -4,6 +4,7 @@ import { loadPlan } from "../migrate/plan.ts";
 import { loadSiteIndex } from "../migrate/site-index.ts";
 import { standaloneContext } from "../qa/mode.ts";
 import { standaloneReadiness } from "../qa/readiness.ts";
+import { interruptedFlows } from "../qa/runs.ts";
 import { scoreOfRecord } from "../migrate/score.ts";
 import { llmFeatureHealth } from "../llm/usage.ts";
 import { defaultOutput, readEvents, readJson, readJsonl, readQuestions } from "./data.ts";
@@ -146,9 +147,14 @@ export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {
   // 7. qa-sweep (a run with the sweep-only `adversarial` flow) and its open findings
   const sweep = full.find((x) => (x.r.flows ?? []).includes("adversarial"));
   const sweepOpen = queue.filter((c) => OPEN.has(c.status) && /sweep/i.test(`${c.id ?? ""} ${c.from ?? ""}`));
+  // A sweep that did not finish (watchdog cut, a flow or probe that timed out) with no open card is
+  // no reading: its empty queue means "nothing filed", not "nothing broke". An open card still fails.
+  const sweepCut = sweep ? interruptedFlows(sweep.r) : [];
   add(!sweep
     ? { id: "qa-sweep", label: siteWide("qa-sweep rodou sem achado aberto"), status: "unknown", detail: "nenhum sweep rodou ainda" }
-    : { id: "qa-sweep", label: siteWide("qa-sweep rodou sem achado aberto"), status: sweepOpen.length ? "fail" : "pass", detail: sweepOpen.length ? `${sweepOpen.length} achado(s) do sweep abertos: ${sweepOpen[0]?.title.slice(0, 80)}` : `sweep ${sweep.id}, 0 achados abertos`, evidence: sweep.path, link: sweepOpen[0] ? `card:${sweepOpen[0].id ?? sweepOpen[0].title}` : `run:${sweep.id}` });
+    : !sweepOpen.length && sweepCut.length
+      ? { id: "qa-sweep", label: siteWide("qa-sweep rodou sem achado aberto"), status: "unknown", detail: `o sweep ${sweep.id} não terminou: ${sweepCut.join(", ")}; 0 cards abertos não quer dizer que nada quebrou (rode o sweep de novo)`, evidence: sweep.path, link: `run:${sweep.id}` }
+      : { id: "qa-sweep", label: siteWide("qa-sweep rodou sem achado aberto"), status: sweepOpen.length ? "fail" : "pass", detail: sweepOpen.length ? `${sweepOpen.length} achado(s) do sweep abertos: ${sweepOpen[0]?.title.slice(0, 80)}` : `sweep ${sweep.id}, 0 achados abertos`, evidence: sweep.path, link: sweepOpen[0] ? `card:${sweepOpen[0].id ?? sweepOpen[0].title}` : `run:${sweep.id}` });
 
   // 8. perf regressions: judged by the newest run that judged any perf check on a deployed cand
   const perfCards = queue.filter((c) => OPEN.has(c.status) && c.kind === "perf");

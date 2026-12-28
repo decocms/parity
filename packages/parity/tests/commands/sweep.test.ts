@@ -1,8 +1,9 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { STORE_PROBES, probeNames } from "../../src/engine/flows/adversarial.ts";
 import {
+  addProbeFindings,
   annotateTrend,
   applyCardReview,
   buildScheduleJob,
@@ -12,7 +13,11 @@ import {
   normalizeAgentIssue,
   selectSweepFlows,
   splitFlowsByProfile,
+  interruptionOf,
+  sweepExitCode,
+  withDeadline,
 } from "../../src/commands/sweep.ts";
+import { watchdogFields } from "../../src/commands/e2e.ts";
 import type { Issue } from "../../src/types/schema.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
@@ -345,5 +350,182 @@ describe("mergeIssues with repeated report ids", () => {
     );
     expect(merged).toHaveLength(1);
     expect(merged[0]?.summary).toBe("31.9MB");
+  });
+});
+
+describe("post-report probes have an end (the sweep that never exited)", () => {
+  const never = <T,>() => new Promise<T>(() => {});
+
+  it("withDeadline returns the value, and clears its timer so a finished probe holds nothing open", async () => {
+    vi.useFakeTimers();
+    try {
+      const r = await withDeadline(Promise.resolve([1]), 60_000, [] as number[]);
+      expect(r).toEqual({ value: [1], status: "ok" });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("withDeadline: a probe that never answers is late; one that throws is failed, never ok", async () => {
+    expect(await withDeadline(never<number[]>(), 20, [])).toEqual({ value: [], status: "late" });
+    expect(await withDeadline(Promise.reject(new Error("browser closed")), 1_000, [])).toEqual({ value: [], status: "failed" });
+  });
+
+  it("a probe stuck forever no longer keeps the sweep from returning: it is named in probesUnfinished", async () => {
+    const tmp = makeTmpDir("sweep-probes-");
+    try {
+      const runDir = join(tmp.path, "run");
+      mkdirSync(join(runDir, "screenshots"), { recursive: true });
+      const reportJson = join(runDir, "report.json");
+      writeFileSync(reportJson, JSON.stringify({ runId: "r", mode: "sweep", url: "https://shop.example", timestamp: "t", allIssues: [], totals: { issues: 0 } }));
+      const unfinished = await addProbeFindings("https://shop.example", runDir, reportJson, {} as never, true, undefined, true, null, {
+        probes: {
+          overlays: async () => [],
+          menuLinks: never,
+          a11y: async () => {
+            throw new Error("browser closed");
+          },
+        },
+        deadlines: { menuLinks: 30 },
+      });
+      const report = JSON.parse(readFileSync(reportJson, "utf8"));
+      const expected = [
+        { probe: "menuLinks", why: "timeout" },
+        { probe: "a11y", why: "error" },
+      ];
+      expect(report.probesUnfinished).toEqual(expected);
+      expect(unfinished).toEqual(expected);
+      // the evidence file is still written (empty), so the sweeper is not left reading a stale one
+      expect(JSON.parse(readFileSync(join(runDir, "menu-links.json"), "utf8"))).toEqual([]);
+    } finally {
+      tmp.cleanup();
+    }
+  });
+
+  it("FALSE POSITIVE guard: probes that finish leave the report without probesUnfinished", async () => {
+    const tmp = makeTmpDir("sweep-probes-");
+    try {
+      const runDir = join(tmp.path, "run");
+      mkdirSync(join(runDir, "screenshots"), { recursive: true });
+      const reportJson = join(runDir, "report.json");
+      writeFileSync(reportJson, JSON.stringify({ runId: "r", mode: "sweep", url: "https://shop.example", timestamp: "t", allIssues: [] }));
+      await addProbeFindings("https://shop.example", runDir, reportJson, {} as never, true, undefined, true, null, {
+        probes: { overlays: async () => [], menuLinks: async () => [], a11y: async () => [] },
+      });
+      expect(JSON.parse(readFileSync(reportJson, "utf8")).probesUnfinished).toBeUndefined();
+    } finally {
+      tmp.cleanup();
+    }
+  });
+});
+
+describe("an unfinished sweep is said everywhere it is read", () => {
+  it("a run its watchdog cut skips the probes, and says so, instead of spending more time", async () => {
+    const tmp = makeTmpDir("sweep-probes-");
+    try {
+      const runDir = join(tmp.path, "run");
+      mkdirSync(join(runDir, "screenshots"), { recursive: true });
+      const reportJson = join(runDir, "report.json");
+      writeFileSync(reportJson, JSON.stringify({ runId: "r", mode: "sweep", url: "https://shop.example", timestamp: "t", allIssues: [], interrupted: "watchdog" }));
+      let called = 0;
+      const probe = async () => {
+        called++;
+        return [];
+      };
+      const unfinished = await addProbeFindings("https://shop.example", runDir, reportJson, {} as never, true, undefined, true, null, {
+        probes: { overlays: probe, menuLinks: probe, a11y: probe },
+        skip: true,
+      });
+      expect(called).toBe(0);
+      expect(unfinished.map((u) => u.why)).toEqual(["skipped", "skipped", "skipped"]);
+    } finally {
+      tmp.cleanup();
+    }
+  });
+
+  it("the trend does not call last sweep's findings 'resolved' when the probe that files them did not finish", () => {
+    const tmp = makeTmpDir("sweep-trend-");
+    try {
+      const write = (id: string, r: Record<string, unknown>) => {
+        const d = join(tmp.path, "runs", id);
+        mkdirSync(d, { recursive: true });
+        writeFileSync(join(d, "report.json"), JSON.stringify({ runId: id, mode: "sweep", url: "https://shop.example", timestamp: id, ...r }));
+      };
+      write("2026-12-01T00-00-00-000Z", {
+        allIssues: [issue("sweep:menu:/x:broken", { check: "menu-links" }), issue("other", { check: "seo" })],
+      });
+      write("2026-12-02T00-00-00-000Z", { allIssues: [], probesUnfinished: [{ probe: "menuLinks", why: "timeout" }] });
+      const t = annotateTrend(tmp.path, "2026-12-02T00-00-00-000Z");
+      // `other` was looked for and is gone: resolved. The menu finding was not looked for: not counted.
+      expect(t?.resolved).toBe(1);
+    } finally {
+      tmp.cleanup();
+    }
+  });
+});
+
+describe("sweepExitCode", () => {
+  const TIMED_OUT = { flow: "adversarial", side: "cand", viewport: "desktop", pages: [], steps: [{ step: 0, name: "flow-timeout", status: "failed" }] };
+  it("an unfinished sweep with nothing failing exits 2, never 0; a failing code stands; a finished clean one is 0", () => {
+    expect(sweepExitCode(0, { flowCaptures: [] })).toBe(0);
+    expect(sweepExitCode(0, null)).toBe(0);
+    expect(sweepExitCode(0, { interrupted: "watchdog" })).toBe(2);
+    expect(sweepExitCode(0, { probesUnfinished: [{ probe: "menuLinks", why: "timeout" }] })).toBe(2);
+    expect(sweepExitCode(1, { interrupted: "watchdog", probesUnfinished: [{ probe: "a11y", why: "error" }] })).toBe(1);
+  });
+
+  it("a flow sealed by its own flow-timeout exits 2 too: the exit code and readiness read one rule", () => {
+    expect(sweepExitCode(0, { flowCaptures: [TIMED_OUT] })).toBe(2);
+  });
+});
+
+describe("trend of a sweep that did not finish", () => {
+  const writeRun = (root: string, id: string, r: Record<string, unknown>) => {
+    const d = join(root, "runs", id);
+    mkdirSync(d, { recursive: true });
+    writeFileSync(join(d, "report.json"), JSON.stringify({ runId: id, mode: "sweep", url: "https://shop.example", timestamp: id, ...r }));
+  };
+
+  it("a cut run counts nothing as resolved, and says why (resolved 0, never an overclaim)", () => {
+    const tmp = makeTmpDir("sweep-trend-");
+    try {
+      writeRun(tmp.path, "2026-12-01T00-00-00-000Z", { allIssues: [issue("crawl-a", { check: "seo" }), issue("crawl-b", { check: "seo" })] });
+      writeRun(tmp.path, "2026-12-02T00-00-00-000Z", { allIssues: [], interrupted: "watchdog: cap de 2400s atingido" });
+      const t = annotateTrend(tmp.path, "2026-12-02T00-00-00-000Z");
+      expect(t?.resolved).toBe(0);
+      expect(t?.incomplete).toContain("watchdog");
+    } finally {
+      tmp.cleanup();
+    }
+  });
+
+  it("FALSE POSITIVE guard: a sweep that finished still counts what it resolved, with no `incomplete`", () => {
+    const tmp = makeTmpDir("sweep-trend-");
+    try {
+      writeRun(tmp.path, "2026-12-01T00-00-00-000Z", { allIssues: [issue("crawl-a", { check: "seo" })] });
+      writeRun(tmp.path, "2026-12-02T00-00-00-000Z", { allIssues: [] });
+      const t = annotateTrend(tmp.path, "2026-12-02T00-00-00-000Z");
+      expect(t?.resolved).toBe(1);
+      expect(t?.incomplete).toBeUndefined();
+    } finally {
+      tmp.cleanup();
+    }
+  });
+});
+
+describe("the watchdog's mark", () => {
+  it("e2e marks a cut run `interrupted`, never `partial` (which would drop its finished flows from every reader)", () => {
+    expect(watchdogFields(false, 2_400_000)).toEqual({});
+    const f = watchdogFields(true, 2_400_000);
+    expect(f).toEqual({ interrupted: "watchdog: cap de 2400s atingido" });
+    expect(f).not.toHaveProperty("partial");
+  });
+
+  it("the sweep reads that mark back to skip its probes and exit 2", () => {
+    expect(interruptionOf({ ...watchdogFields(true, 60_000) })).toBe("watchdog: cap de 60s atingido");
+    expect(interruptionOf({ ...watchdogFields(false, 60_000) })).toBeUndefined();
+    expect(interruptionOf(null)).toBeUndefined();
+    expect(sweepExitCode(0, { ...watchdogFields(true, 60_000) })).toBe(2);
   });
 });
