@@ -310,6 +310,8 @@ export async function uploadToLibrary(
       method: "PUT",
       headers: { "content-type": contentType },
       body: readFileSync(localPath),
+      // Bounded like `callTool`: a storage that stops answering mid-upload must not hold the sweep.
+      signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
     });
     if (!res.ok) return null;
     return `${base}/fs/org/read?path=${encodeURIComponent(libraryPath)}`;
@@ -320,6 +322,9 @@ export async function uploadToLibrary(
 
 export type ToolCaller = <T>(cfg: StudioConfig, name: string, args: unknown) => Promise<T>;
 
+/** Ceiling on one MCP `tools/call`, response body included. */
+const CALL_TIMEOUT_MS = 120_000;
+
 /** Minimal MCP `tools/call` over StreamableHTTP. Throws with the server's message on failure. */
 export const callTool: ToolCaller = async <T>(
   cfg: StudioConfig,
@@ -328,6 +333,10 @@ export const callTool: ToolCaller = async <T>(
 ): Promise<T> => {
   const res = await fetch(cfg.url, {
     method: "POST",
+    // Bounded, body included (an event-stream that never closes would hold `res.text()` forever):
+    // `sweep --board` files after the report, and a call that never answers kept the command from
+    // returning. Generous: one call can create a card with its evidence.
+    signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
     headers: {
       "content-type": "application/json",
       // StreamableHTTP may answer with either; accept both and parse accordingly.

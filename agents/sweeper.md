@@ -107,7 +107,10 @@ agent with a browser and judgement can do:
    `[mobile]`, numbered `reproduction`, `details` with expected/actual). Take a screenshot into
    `<run_dir>/screenshots/sweeper-<slug>.png` and reference it in `evidence`.
 
-3. **Judge the menu.** `<run_dir>/menu-links.json` lists every header/drawer link the sweep
+3. **Judge the menu.** First read `probesUnfinished` in `<run_dir>/report.json`: if `menuLinks`
+   is there (timeout, error or skipped), `menu-links.json` is empty because the probe did not
+   finish, not because the menu has no links. Then open the menu yourself and judge what you see,
+   and say in `PARITY_RESULT` that the automated menu probe had no result. `<run_dir>/menu-links.json` lists every header/drawer link the sweep
    opened (desktop and mobile), each with its label, URL, final path, title, h1, breadcrumb,
    product count, the first product cards as rendered (names and prices) and a screenshot
    (`screenshot`). For each one, say what a shopper expects from the label and whether the page

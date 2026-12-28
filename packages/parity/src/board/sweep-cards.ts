@@ -93,8 +93,11 @@ export interface SweepRunInfo {
   trend?: {
     previousRunId: string;
     recurring: number;
+    /** 0 when `incomplete`: what this sweep did not look for is not "resolved". */
     resolved: number;
     new: number;
+    /** Set when this sweep did not finish (watchdog cut, a flow or probe that timed out): why. Additive. */
+    incomplete?: string;
   } | null;
   flows?: {
     flow: string;
@@ -334,7 +337,7 @@ export function summaryCardBody(
   }
   if (run.trend) {
     lines.push(
-      `Vs. sweep anterior (${run.trend.previousRunId}): ${run.trend.new} novo(s) · ${run.trend.recurring} recorrente(s) · ${run.trend.resolved} resolvido(s)`,
+      `Vs. sweep anterior (${run.trend.previousRunId}): ${run.trend.new} novo(s) · ${run.trend.recurring} recorrente(s) · ${run.trend.incomplete ? `resolvidos: não comparável (${run.trend.incomplete})` : `${run.trend.resolved} resolvido(s)`}`,
     );
   } else {
     lines.push("Primeiro sweep deste host — sem comparação mensal ainda.");

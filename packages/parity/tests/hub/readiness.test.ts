@@ -43,6 +43,52 @@ describe("readiness", () => {
   });
   afterEach(() => tmp.cleanup());
 
+  it("FALSE PASS guard: a checkout that failed in a sweep its watchdog cut keeps failing (no fallback to an older ok run)", () => {
+    json(join(dir, "migration.json"), { parity: { target: 97 }, queue: [] });
+    const sweepReport = (id: string, status: string, over: Record<string, unknown> = {}) =>
+      json(join(dir, "parity-output", "runs", id, "report.json"), {
+        runId: id,
+        timestamp: id,
+        mode: "sweep",
+        url: "https://cand.example",
+        flows: ["checkout", "adversarial"],
+        pages: [{ url: "https://cand.example/", status: 200, issues: [] }],
+        allIssues: [],
+        flowCaptures: [{ flow: "checkout", side: "cand", steps: [{ name: "select-payment", status }] }],
+        ...over,
+      });
+    sweepReport("2026-01-01T00-00-00-000Z", "ok");
+    expect(status(readiness(dir), "checkout")).toBe("pass");
+    // e2e.ts marks a watchdog cut as `interrupted`, never `partial`: the report stays readable
+    sweepReport("2026-01-02T00-00-00-000Z", "failed", { interrupted: "watchdog: cap de 2400s atingido" });
+    expect(status(readiness(dir), "checkout")).toBe("fail");
+  });
+
+  it("FALSE PASS guard: in a migration, a sweep that did not finish with no open card is unknown, not pass", () => {
+    json(join(dir, "migration.json"), { parity: { target: 97 }, queue: [] });
+    const sweepRun = (id: string, over: Record<string, unknown>) =>
+      json(join(dir, "parity-output", "runs", id, "report.json"), {
+        runId: id,
+        timestamp: id,
+        mode: "sweep",
+        url: "https://cand.example",
+        flows: ["adversarial"],
+        pages: [{ url: "https://cand.example/", status: 200, issues: [] }],
+        allIssues: [],
+        flowCaptures: [],
+        ...over,
+      });
+    sweepRun("2026-01-01T00-00-00-000Z", {});
+    expect(status(readiness(dir), "qa-sweep")).toBe("pass"); // a finished sweep, empty queue: as before
+    sweepRun("2026-01-02T00-00-00-000Z", { probesUnfinished: [{ probe: "menuLinks", why: "timeout" }] });
+    const item = readiness(dir).items.find((i) => i.id === "qa-sweep");
+    expect(item?.status).toBe("unknown");
+    expect(item?.detail).toContain("sonda menuLinks (timeout)");
+    // an open sweep card still fails it, finished or not
+    json(join(dir, "migration.json"), { parity: { target: 97 }, queue: [{ id: "c", title: "sweep: footer", status: "todo", severity: "medium", from: "sweep" }] });
+    expect(status(readiness(dir), "qa-sweep")).toBe("fail");
+  });
+
   it("a merge the route policy never judged shows as a failing item with the real note, and only then", () => {
     json(join(dir, "migration.json"), { parity: { target: 97 }, queue: [] });
     const log = (...e: object[]) => writeFileSync(join(dir, "events.jsonl"), e.map((x) => `${JSON.stringify({ ts: "2026-11-18T12:00:00Z", ...x })}\n`).join(""));
