@@ -494,12 +494,11 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
     runId,
     mode: opts.sweep ? "sweep" : "e2e",
     url: opts.url,
-    // The watchdog cut the run short: what follows is what was captured before it fired, so the
-    // report must say so, as `parity run` does. Without it a reader (readiness's qa-sweep) takes a
-    // sweep whose flows never finished for a complete one, and "no finding" for "nothing broke".
-    ...(watchdogTimedOut
-      ? { partial: true, partialReason: `watchdog: cap de ${Math.round(E2E_TIMEOUT_MS / 1000)}s atingido` }
-      : {}),
+    // The watchdog cut the run short: say so in its own field. Not `partial`: for `parity run` that
+    // drops the whole report from every reader (`full`), and an e2e/sweep cut between flows still
+    // holds real results for the flows that finished (a checkout that failed before the cut must
+    // keep failing, not hand the item to yesterday's run). `qa/runs.ts` reads this as unfinished.
+    ...(watchdogTimedOut ? { interrupted: `watchdog: cap de ${Math.round(E2E_TIMEOUT_MS / 1000)}s atingido` } : {}),
     flows,
     viewports,
     cep: rc.cep,
@@ -558,6 +557,8 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
             : null;
   if (opts.open) await openReport(paths.reportHtml);
   if (worstSev && failOn.includes(worstSev as Issue["severity"])) return 1;
+  // Cut short with nothing failing is not clean: exit 2 ("could not judge"), as readiness does.
+  if (watchdogTimedOut) return 2;
   return 0;
 }
 

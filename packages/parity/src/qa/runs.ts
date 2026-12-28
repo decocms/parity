@@ -54,8 +54,8 @@ export function unjudged(r: RawRun): boolean {
 
 /**
  * What a report started and did not finish: flows that hit their own deadline
- * (`engine/flows/index.ts` seals them with one failed `flow-timeout` step and nothing else) and the
- * sweep's post-report probes that ran out theirs. They ran, so they are not "never ran", and they
+ * (`engine/flows/index.ts` seals them with one failed `flow-timeout` step and nothing else), a run
+ * its watchdog cut, and the sweep's post-report probes that did not finish. They ran, so they are not "never ran", and they
  * finished nothing, so a report without findings from them is no evidence that the site is clean.
  */
 export function interruptedFlows(r: RawRun): string[] {
@@ -63,9 +63,11 @@ export function interruptedFlows(r: RawRun): string[] {
   for (const f of Array.isArray(r.flowCaptures) ? r.flowCaptures : [])
     if ((Array.isArray(f?.steps) ? f.steps : []).some((s: RawRun) => s?.name === "flow-timeout" && s?.status !== "ok"))
       out.add(String(f.flow));
-  // The sweep's post-report probes (menu links, overlays, a11y) run on a deadline and are named
-  // when they run it out (`addProbeFindings`): they did not finish either.
-  for (const p of Array.isArray(r.probesTimedOut) ? r.probesTimedOut : []) out.add(`sonda ${String(p)}`);
+  // The watchdog cut the run (e2e.ts `interrupted`): the flows after the cut never ran.
+  if (typeof r.interrupted === "string" && r.interrupted) out.add(`run interrompido (${r.interrupted})`);
+  // The sweep's post-report probes (menu links, overlays, a11y) that ran out their deadline, threw,
+  // or were skipped (`addProbeFindings` → `probesUnfinished`): they did not finish either.
+  for (const u of Array.isArray(r.probesUnfinished) ? r.probesUnfinished : []) out.add(`sonda ${String(u?.probe)} (${String(u?.why)})`);
   return [...out];
 }
 

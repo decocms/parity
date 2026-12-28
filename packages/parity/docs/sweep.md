@@ -113,16 +113,27 @@ explicit `--flows` runs exactly what it names.
 
 Every part of a sweep has an end, and one that ran it out is written down, never read as clean:
 
-- the watchdog (`--timeout`) cuts the run: `report.json` gets `partial: true` and a
-  `partialReason` (additive), as `parity run` writes;
+- the watchdog (`--timeout`) cuts the run: `report.json` gets `interrupted: "<reason>"`
+  (additive). Not `partial`: the flows that finished before the cut keep their results, so a
+  checkout that failed before the cut keeps failing instead of handing the verdict to an older run;
 - a flow hits its own deadline: its capture holds one failed `flow-timeout` step;
 - a probe that runs after the report (menu links, drawers, accessibility) runs out its deadline
-  (3, 10 and 4 minutes): it is named in `probesTimedOut[]` (additive), and the sweep moves on, so
-  the command always returns instead of hanging with its report on disk.
+  (3, 10 and 4 minutes), throws, or is skipped because the watchdog already cut the run: it is
+  named in `probesUnfinished: [{ probe, why: "timeout" | "error" | "skipped" }]` (additive), and
+  the sweep moves on, so the command returns instead of hanging with its report on disk. A probe
+  abandoned at its deadline is not cancelled; its browser goes with the process on exit.
+- filing on the board (`--board`): each call to Studio is bounded (2 minutes, body included).
 
-Standalone `parity readiness` reads any of these, with no medium-or-up finding, as an unfinished
-sweep (`qa-sweep` is `unknown`, naming what did not finish). A finding still fails it: what an
-unfinished sweep found is real.
+What reads these:
+
+- the exit code: an unfinished sweep with nothing to fail on exits **2** ("could not judge"),
+  never 0; `parity e2e` does the same when its watchdog fires. A failing exit stands;
+- the board's summary card lists `run interrompido` and each `sonda sem resultado` as unverified;
+- the trend does not count last sweep's findings of an unfinished probe as resolved;
+- standalone `parity readiness`: with no medium-or-up finding, `qa-sweep` is `unknown`, naming what
+  did not finish. A finding still fails it: what an unfinished sweep found is real. A flow that
+  times out on every sweep of a site keeps `qa-sweep` unknown until it is fixed or dropped from
+  `--flows`: nothing ran it, so nothing can say it is clean.
 
 ## Setup per site
 

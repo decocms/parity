@@ -700,10 +700,10 @@ describe("standalone readiness (qa.json)", () => {
       it("FALSE PASS guard: a post-report probe that ran out its deadline leaves the sweep unfinished", () => {
         qa();
         report("2026-12-10T00:00:00Z");
-        sweep("2026-12-11T00:00:00Z", { probesTimedOut: ["menuLinks"] });
+        sweep("2026-12-11T00:00:00Z", { probesUnfinished: [{ probe: "menuLinks", why: "timeout" }] });
         const s = get(read(), "qa-sweep");
         expect(s?.status).toBe("unknown");
-        expect(s?.detail).toContain("sonda menuLinks");
+        expect(s?.detail).toContain("sonda menuLinks (timeout)");
       });
 
       it("a finding still fails a sweep that did not finish: what it found is real", () => {
@@ -718,11 +718,22 @@ describe("standalone readiness (qa.json)", () => {
         report("2026-12-10T00:00:00Z");
         sweep("2026-12-11T00:00:00Z"); // clean and complete
         expect(get(read(), "qa-sweep")?.status).toBe("pass");
-        sweep("2026-12-12T00:00:00Z", { partial: true, partialReason: "watchdog: cap de 2400s atingido" });
+        // what e2e.ts writes when its watchdog fires
+        sweep("2026-12-12T00:00:00Z", { interrupted: "watchdog: cap de 2400s atingido" });
         const s = get(read(), "qa-sweep");
         expect(s?.status).toBe("unknown");
         expect(s?.detail).toContain("2026-12-12");
         expect(s?.detail).toContain("watchdog");
+      });
+
+      it("FALSE PASS guard: a checkout that failed in a sweep the watchdog cut keeps failing (no fallback to an older ok)", () => {
+        qa();
+        report("2026-12-10T00:00:00Z");
+        sweep("2026-12-11T00:00:00Z", { flowCaptures: [STEP("checkout", "select-payment", "ok")] });
+        expect(get(read(), "checkout")?.status).toBe("pass");
+        sweep("2026-12-12T00:00:00Z", { interrupted: "watchdog: cap de 2400s atingido", flowCaptures: [STEP("checkout", "select-payment", "failed")] });
+        expect(get(read(), "checkout")).toMatchObject({ status: "fail" });
+        expect(get(read(), "checkout")?.detail).toContain("2026-12-12");
       });
     });
 

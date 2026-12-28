@@ -238,7 +238,8 @@ export async function sweepCommand(opts: SweepCommandOptions): Promise<number> {
       writeFileSync(done.reportJson, `${JSON.stringify(rep, null, 2)}\n`, "utf8");
     }
   }
-  await addProbeFindings(
+  const cut = readReport(done.reportJson)?.interrupted;
+  const unfinished = await addProbeFindings(
     opts.url,
     done.runDir,
     done.reportJson,
@@ -247,6 +248,7 @@ export async function sweepCommand(opts: SweepCommandOptions): Promise<number> {
     opts.specs,
     skippedFlows.length === 0,
     sweepScope,
+    { skip: Boolean(cut) },
   );
   const trend = annotateTrend(opts.output, done.runId);
   if (!opts.json) {
@@ -294,7 +296,25 @@ export async function sweepCommand(opts: SweepCommandOptions): Promise<number> {
       /* optional */
     }
   }
-  return code;
+  const exit = sweepExitCode(code, cut, unfinished);
+  if (exit !== code) {
+    if (!opts.json)
+      console.log(
+        chalk.yellow(
+          `  sweep não terminou${cut ? ` (${cut})` : ""}${unfinished.length ? `; sondas sem resultado: ${unfinished.map((u) => `${u.probe} (${u.why})`).join(", ")}` : ""}: exit ${exit}, não é um sweep limpo`,
+        ),
+      );
+  }
+  return exit;
+}
+
+/**
+ * CI, `sweep schedule` and agents read the exit code: a sweep that did not finish (watchdog cut, a
+ * probe without a result) and found nothing to fail on is "could not judge" (2), never clean (0).
+ * A failing code stands: what an unfinished sweep found is real. Pure, exported for the test.
+ */
+export function sweepExitCode(code: number, interrupted: string | undefined, unfinished: readonly ProbeUnfinished[]): number {
+  return code === 0 && (interrupted || unfinished.length) ? 2 : code;
 }
 
 /* ───────────────────────────── trend ───────────────────────────── */
@@ -305,8 +325,10 @@ interface RawSweepReport {
   url: string;
   timestamp: string;
   allIssues?: Issue[];
-  /** Post-report probes that ran out their deadline (`addProbeFindings`): the sweep did not finish them. */
-  probesTimedOut?: string[];
+  /** Post-report probes the sweep did not finish (`addProbeFindings`): ran out their deadline, threw, or were skipped. */
+  probesUnfinished?: ProbeUnfinished[];
+  /** The watchdog cut the run (e2e.ts): the flows after the cut never ran. */
+  interrupted?: string;
   totals?: SweepRunInfo["totals"];
   crawl?: { visited: number; discovered: number; skippedByCap: number };
   flowChecks?: { name: string; status: string; summary: string }[];
@@ -369,7 +391,13 @@ export function annotateTrend(outputDir: string, runId: string): SweepRunInfo["t
     writeFileSync(paths.reportJson, `${JSON.stringify(report, null, 2)}\n`, "utf8");
     return null;
   }
-  const d = diffIssues(report.allIssues ?? [], prev.report.allIssues ?? []);
+  // A probe that did not finish this time filed nothing: its findings from last time are not
+  // "resolved", they were not looked for. Leave them out of the comparison.
+  const unlooked = new Set((report.probesUnfinished ?? []).map((u) => PROBE_CHECKS[u.probe]));
+  const d = diffIssues(
+    report.allIssues ?? [],
+    (prev.report.allIssues ?? []).filter((i) => !unlooked.has(i.check)),
+  );
   for (const issue of report.allIssues ?? []) {
     if (d.recurringIds.has(issue.id)) issue.recurring = true;
   }
@@ -402,29 +430,51 @@ const REAL_PROBES: SweepProbes = { overlays: probeOverlays, menuLinks: probeMenu
 export const PROBE_DEADLINE_MS = { overlays: 3 * 60_000, menuLinks: 10 * 60_000, a11y: 4 * 60_000 } as const;
 
 /**
- * `p`, or `fallback` once `ms` pass. The timer is cleared when `p` settles, so a probe that
- * finishes does not keep the process alive for the rest of its deadline. A probe that throws
- * settles as `fallback` too (as the `.catch(() => [])` it replaces did), without counting as late.
+ * `p`, or `fallback` once `ms` pass (`late`). A probe that throws settles as `fallback` too, marked
+ * `failed`: a browser that could not launch found nothing because it looked at nothing, and the old
+ * `.catch(() => [])` read that as a clean probe. The timer is cleared when `p` settles, so a probe
+ * that finishes does not keep the process alive for the rest of its deadline.
  */
-export async function withDeadline<T>(p: Promise<T>, ms: number, fallback: T): Promise<{ value: T; late: boolean }> {
+export async function withDeadline<T>(
+  p: Promise<T>,
+  ms: number,
+  fallback: T,
+): Promise<{ value: T; status: "ok" | "late" | "failed" }> {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<{ value: T; late: boolean }>((done) => {
-    timer = setTimeout(() => done({ value: fallback, late: true }), ms);
+  const late = new Promise<{ value: T; status: "late" }>((done) => {
+    timer = setTimeout(() => done({ value: fallback, status: "late" }), ms);
   });
   try {
-    return await Promise.race([p.then((value) => ({ value, late: false })).catch(() => ({ value: fallback, late: false })), late]);
+    return await Promise.race([
+      p.then((value) => ({ value, status: "ok" as const })).catch(() => ({ value: fallback, status: "failed" as const })),
+      late,
+    ]);
   } finally {
     clearTimeout(timer);
   }
 }
+
+/** A post-report probe that did not finish, and why. Written to report.json (`probesUnfinished`, additive). */
+export interface ProbeUnfinished {
+  probe: keyof SweepProbes;
+  why: "timeout" | "error" | "skipped";
+}
+
+/** The check ids each probe files (overlay.ts, menu-audit.ts, a11y-audit.ts). */
+const PROBE_CHECKS: Record<keyof SweepProbes, string> = {
+  overlays: "overlay-layout-shift",
+  menuLinks: "menu-links",
+  a11y: "a11y-axe",
+};
 
 /**
  * Probes that need their own browser, after the flows: every menu link opened and judged
  * (`menu-audit.ts`), drawers that shove the page sideways when they open (`probeOverlays`, real
  * scrollbars) and the accessibility pass. Appended to report.json so the trend, the board and the
  * sweeper see them like any other finding. The HTML report is already written and does not list
- * these. A probe that runs out its deadline is named in `probesTimedOut` (additive): readiness then
- * reads the sweep as unfinished, never as "nothing found".
+ * these. A probe that runs out its deadline, throws, or is skipped (the watchdog already cut the
+ * run) is named in `probesUnfinished` (additive): readiness, the trend and the board's summary card
+ * then read the sweep as unfinished, never as "nothing found". Returns that list.
  */
 export async function addProbeFindings(
   url: string,
@@ -435,33 +485,50 @@ export async function addProbeFindings(
   specsRepo?: string,
   store = true,
   routes?: RoutesScope | null,
-  deps: { probes?: SweepProbes; deadlines?: Partial<Record<keyof SweepProbes, number>> } = {},
-): Promise<void> {
+  deps: {
+    probes?: SweepProbes;
+    deadlines?: Partial<Record<keyof SweepProbes, number>>;
+    /** The run was cut by its watchdog: its time is spent, so the probes are skipped (and said so). */
+    skip?: boolean;
+  } = {},
+): Promise<ProbeUnfinished[]> {
   const run = deps.probes ?? REAL_PROBES;
   const ms = { ...PROBE_DEADLINE_MS, ...deps.deadlines };
-  const timedOut: string[] = [];
-  const bounded = async <T,>(name: keyof SweepProbes, p: Promise<T>, fallback: T): Promise<T> => {
-    const r = await withDeadline(p, ms[name], fallback);
-    if (r.late) {
-      timedOut.push(name);
-      if (!json) console.log(chalk.yellow(`  sonda ${name} não terminou em ${Math.round(ms[name] / 1000)}s: seguindo sem ela`));
+  const unfinished: ProbeUnfinished[] = [];
+  const bounded = async <T,>(name: keyof SweepProbes, start: () => Promise<T>, fallback: T): Promise<T> => {
+    if (deps.skip) {
+      unfinished.push({ probe: name, why: "skipped" });
+      return fallback;
+    }
+    const r = await withDeadline(start(), ms[name], fallback);
+    if (r.status !== "ok") {
+      unfinished.push({ probe: name, why: r.status === "late" ? "timeout" : "error" });
+      if (!json)
+        console.log(
+          chalk.yellow(
+            r.status === "late"
+              ? `  sonda ${name} não terminou em ${Math.round(ms[name] / 1000)}s: seguindo sem ela`
+              : `  sonda ${name} falhou: sem resultado dela`,
+          ),
+        );
     }
     return r.value;
   };
   const probes = await bounded(
     "overlays",
-    run.overlays(url, [
-      { label: "minicart", selectors: selectorsFor("minicartTrigger", { rc }) },
-      { label: "busca", selectors: selectorsFor("searchTrigger", { rc }) },
-      { label: "menu", selectors: HAMBURGER_SELECTORS },
-    ]),
+    () =>
+      run.overlays(url, [
+        { label: "minicart", selectors: selectorsFor("minicartTrigger", { rc }) },
+        { label: "busca", selectors: selectorsFor("searchTrigger", { rc }) },
+        { label: "menu", selectors: HAMBURGER_SELECTORS },
+      ]),
     [],
   );
-  const menu = await bounded("menuLinks", run.menuLinks(url, { screenshotsDir: join(runDir, "screenshots"), routes }), []);
+  const menu = await bounded("menuLinks", () => run.menuLinks(url, { screenshotsDir: join(runDir, "screenshots"), routes }), []);
   // The evidence the sweeper judges "is this the right page for its label" from.
   writeFileSync(join(runDir, "menu-links.json"), `${JSON.stringify(menu, null, 2)}\n`, "utf8");
   const listing = menu.find((v) => v.listingUi && v.products > 0);
-  const a11y = await bounded("a11y", run.a11y(url, listing ? new URL(listing.link.href).pathname : undefined), []);
+  const a11y = await bounded("a11y", () => run.a11y(url, listing ? new URL(listing.link.href).pathname : undefined), []);
   const regression = specsRepo ? runRegressionSpecs(specsRepo, url) : null;
   const issues = [
     ...overlayIssues(probes),
@@ -471,9 +538,9 @@ export async function addProbeFindings(
     ...(specsRepo ? regressionIssues(regression) : []),
   ];
   const report = readReport(reportJson);
-  if (!report || (!issues.length && !timedOut.length)) return;
+  if (!report || (!issues.length && !unfinished.length)) return unfinished;
   report.allIssues = [...(report.allIssues ?? []), ...issues];
-  if (timedOut.length) report.probesTimedOut = timedOut;
+  if (unfinished.length) report.probesUnfinished = unfinished;
   const t = report.totals as Record<string, number> | undefined;
   if (t) {
     for (const i of issues.filter((x) => !x.inconclusive)) {
@@ -485,6 +552,7 @@ export async function addProbeFindings(
   if (!json) {
     for (const i of issues) console.log(chalk[i.inconclusive ? "yellow" : "red"](`  ${i.summary}`));
   }
+  return unfinished;
 }
 
 /**
@@ -531,12 +599,17 @@ function readUnverified(reportJson: string): string[] {
   const report = readReport(reportJson);
   const sweep = report?.flowChecks?.find((c) => c.name === "sweep-flows");
   const m = sweep?.summary.match(/não verificada\(s\) — (.+)$/);
-  return m
-    ? m[1]!
-        .split(",")
-        .map((s) => s.trim())
-        .filter((s) => s && s !== "…")
-    : [];
+  return [
+    // What the run did not finish is unverified too: the board's summary card must not read complete.
+    ...(report?.interrupted ? [`run interrompido: ${report.interrupted}`] : []),
+    ...(report?.probesUnfinished ?? []).map((u) => `sonda sem resultado: ${u.probe} (${u.why})`),
+    ...(m
+      ? m[1]!
+          .split(",")
+          .map((s) => s.trim())
+          .filter((s) => s && s !== "…")
+      : []),
+  ];
 }
 
 /* ───────────────────────────── file ───────────────────────────── */

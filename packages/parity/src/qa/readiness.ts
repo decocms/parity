@@ -451,14 +451,15 @@ function contractReadiness(dir: string, ctx: StandaloneContext, opts: ReadinessO
           (i) => live(i) && BLOCKING.has(i.severity),
         );
         // A finding is real whether or not the sweep finished; "nothing found" is not, when the
-        // watchdog cut the run or a flow (the adversarial probes, the journey) hit its own timeout.
+        // watchdog cut the run, a flow (the adversarial probes, the journey) hit its own timeout, or
+        // a post-report probe did not finish.
         const cut = interruptedFlows(sweep.r);
         if (!found.length && (sweep.r.partial || cut.length))
           return {
             id,
             label,
             status: "unknown",
-            detail: `o sweep ${sweep.id} não terminou${sweep.r.partial ? ` (${String(sweep.r.partialReason ?? "interrompido")})` : ""}${cut.length ? `: interrompido por timeout: ${cut.join(", ")}` : ""}; 0 achados não quer dizer que nada quebrou (rode o sweep de novo)`,
+            detail: `o sweep ${sweep.id} não terminou${sweep.r.partial ? ` (${String(sweep.r.partialReason ?? "interrompido")})` : ""}${cut.length ? `: ${cut.join(", ")}` : ""}; 0 achados não quer dizer que nada quebrou (rode o sweep de novo)`,
             evidence: sweep.path,
             link: `run:${sweep.id}`,
           };
