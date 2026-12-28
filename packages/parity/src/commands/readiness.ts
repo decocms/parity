@@ -10,20 +10,27 @@ import { readiness, readinessExit } from "../hub/readiness.ts";
  */
 export function readinessCommand(opts: { dir: string; output?: string; minIdentical?: number; json?: boolean; milestone?: string }): number {
   const dir = resolve(opts.dir);
-  let scope: { pages: string[]; flows: string[] } | undefined;
+  let scope: { pages: string[]; flows: string[]; unresolvedPages: string[] } | undefined;
   if (opts.milestone) {
     const m = loadMilestones(dir).milestones.find((x) => x.id === opts.milestone);
     if (!m) {
       console.error(`no milestone "${opts.milestone}" (see \`parity milestones\`)`);
       return 2;
     }
-    scope = { pages: m.resolved, flows: m.flows };
+    scope = { pages: m.resolved, flows: m.flows, unresolvedPages: m.missing };
   }
   const r = readiness(dir, { output: opts.output, minIdentical: opts.minIdentical, ...scope });
   if (opts.json) console.log(JSON.stringify(r));
   else {
     const mark = { pass: chalk.green("pass"), fail: chalk.red("fail"), unknown: chalk.yellow("????") };
+    if (r.standalone?.error) console.log(chalk.red(`standalone QA: ${r.standalone.error} (parity qa show lists every error)`));
+    else if (r.standalone) {
+      console.log(chalk.dim(`standalone QA, profile ${r.standalone.profile}${r.standalone.site ? `, ${r.standalone.site} site` : ""}; runs read from ${r.standalone.output}`));
+      if (r.standalone.alsoFound) console.log(chalk.yellow(`also found runs in ${r.standalone.alsoFound}, not read: pass --output to choose`));
+    }
     for (const i of r.items) console.log(`${mark[i.status]}  ${i.label} — ${i.detail}`);
+    // Excluded items are not counted anywhere below: they are shown so "not judged" is never mistaken for "judged fine".
+    for (const x of r.excluded ?? []) console.log(`${chalk.dim("excl")}  ${chalk.dim(`${x.label} — fora da conta: ${x.reason}`)}`);
     const n = r.items.filter((i) => i.status === "pass").length;
     console.log(r.ready ? chalk.green(`\nready (${n}/${r.items.length})`) : chalk.red(`\nnot ready (${n}/${r.items.length} pass)`));
   }

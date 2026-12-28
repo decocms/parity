@@ -32,7 +32,7 @@ export function machineCapacity(dir: string, maxParallel?: number): CapacityRepo
  * report is computed WITHOUT transcripts: the estimate needs durations, not tokens, and this is
  * polled.
  */
-export function milestonesReport(dir: string, o: { output?: string; capacity?: CapacityReport } = {}) {
+export function milestonesReport(dir: string, o: { output?: string; outputIsDefault?: boolean; capacity?: CapacityReport } = {}) {
   const d = resolve(dir);
   const { source, milestones, plan: hasPlan } = loadMilestones(d, o.output);
   const plan = loadPlan(d);
@@ -51,7 +51,9 @@ export function milestonesReport(dir: string, o: { output?: string; capacity?: C
     active: typeof state?.activeMilestone === "string" ? (state.activeMilestone as string) : null,
     capacity: { slots: capacity.slots, limitedBy: capacity.limitedBy, unknown: capacity.unknown },
     milestones: milestones.map((m) => {
-      const r = readiness(d, { output: o.output, pages: m.resolved, flows: m.flows });
+      // `unresolvedPages`: what the milestone names but nothing resolved to, so the hub never reads a
+      // milestone clean over pages the CLI reports as never looked at.
+      const r = readiness(d, { output: o.output, outputIsDefault: o.outputIsDefault, pages: m.resolved, flows: m.flows, unresolvedPages: m.missing });
       const flowsStatus = Object.fromEntries(r.items.filter((i) => m.flows.includes(i.id) && i.status !== "unknown").map((i) => [i.id, i.status === "pass"]));
       const measure: MilestoneMeasure | null = plan ? measureMilestone(plan, m, flowsStatus) : null;
       const seg = measure?.components.segments;
