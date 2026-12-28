@@ -453,6 +453,8 @@ function contractReadiness(dir: string, ctx: StandaloneContext, opts: ReadinessO
         // A finding is real whether or not the sweep finished; "nothing found" is not, when the
         // watchdog cut the run, a flow (the adversarial probes, the journey) hit its own timeout, or
         // a post-report probe did not finish.
+        // `partial` comes from a paired `parity run` whose flows include `adversarial` (it can stand
+        // as the sweep); e2e/sweep mark a watchdog cut as `interrupted`, read in `interruptedFlows`.
         const cut = interruptedFlows(sweep.r);
         if (!found.length && (sweep.r.partial || cut.length))
           return {

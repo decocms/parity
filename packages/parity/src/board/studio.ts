@@ -310,6 +310,8 @@ export async function uploadToLibrary(
       method: "PUT",
       headers: { "content-type": contentType },
       body: readFileSync(localPath),
+      // Bounded like `callTool`: a storage that stops answering mid-upload must not hold the sweep.
+      signal: AbortSignal.timeout(CALL_TIMEOUT_MS),
     });
     if (!res.ok) return null;
     return `${base}/fs/org/read?path=${encodeURIComponent(libraryPath)}`;

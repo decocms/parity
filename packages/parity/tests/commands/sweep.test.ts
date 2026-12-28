@@ -13,9 +13,11 @@ import {
   normalizeAgentIssue,
   selectSweepFlows,
   splitFlowsByProfile,
+  interruptionOf,
   sweepExitCode,
   withDeadline,
 } from "../../src/commands/sweep.ts";
+import { watchdogFields } from "../../src/commands/e2e.ts";
 import type { Issue } from "../../src/types/schema.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
@@ -469,5 +471,21 @@ describe("sweepExitCode", () => {
     expect(sweepExitCode(0, "watchdog", [])).toBe(2);
     expect(sweepExitCode(0, undefined, [{ probe: "menuLinks", why: "timeout" }])).toBe(2);
     expect(sweepExitCode(1, "watchdog", [{ probe: "a11y", why: "error" }])).toBe(1);
+  });
+});
+
+describe("the watchdog's mark", () => {
+  it("e2e marks a cut run `interrupted`, never `partial` (which would drop its finished flows from every reader)", () => {
+    expect(watchdogFields(false, 2_400_000)).toEqual({});
+    const f = watchdogFields(true, 2_400_000);
+    expect(f).toEqual({ interrupted: "watchdog: cap de 2400s atingido" });
+    expect(f).not.toHaveProperty("partial");
+  });
+
+  it("the sweep reads that mark back to skip its probes and exit 2", () => {
+    expect(interruptionOf({ ...watchdogFields(true, 60_000) })).toBe("watchdog: cap de 60s atingido");
+    expect(interruptionOf({ ...watchdogFields(false, 60_000) })).toBeUndefined();
+    expect(interruptionOf(null)).toBeUndefined();
+    expect(sweepExitCode(0, interruptionOf({ ...watchdogFields(true, 60_000) }), [])).toBe(2);
   });
 });

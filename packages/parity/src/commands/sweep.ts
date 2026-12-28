@@ -238,7 +238,7 @@ export async function sweepCommand(opts: SweepCommandOptions): Promise<number> {
       writeFileSync(done.reportJson, `${JSON.stringify(rep, null, 2)}\n`, "utf8");
     }
   }
-  const cut = readReport(done.reportJson)?.interrupted;
+  const cut = interruptionOf(readReport(done.reportJson));
   const unfinished = await addProbeFindings(
     opts.url,
     done.runDir,
@@ -306,6 +306,11 @@ export async function sweepCommand(opts: SweepCommandOptions): Promise<number> {
       );
   }
   return exit;
+}
+
+/** The watchdog's mark on a report (`e2e.ts` `watchdogFields`), which skips the probes and sets exit 2. */
+export function interruptionOf(report: Pick<RawSweepReport, "interrupted"> | null): string | undefined {
+  return report?.interrupted || undefined;
 }
 
 /**

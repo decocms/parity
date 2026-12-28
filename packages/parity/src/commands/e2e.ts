@@ -92,6 +92,17 @@ const DEFAULT_E2E_FLOWS: FlowName[] = [
   "spa-navigation",
 ];
 
+/**
+ * What report.json says when the watchdog cut the run: its own field, `interrupted`. Not `partial`:
+ * for `parity run` that drops the whole report from every reader (`full` in readiness), and an
+ * e2e/sweep cut between flows still holds real results for the flows that finished (a checkout
+ * that failed before the cut must keep failing, not hand the item to yesterday's run).
+ * `qa/runs.ts` and `sweep.ts` read it as unfinished. Pure, exported for the test.
+ */
+export function watchdogFields(timedOut: boolean, timeoutMs: number): { interrupted?: string } {
+  return timedOut ? { interrupted: `watchdog: cap de ${Math.round(timeoutMs / 1000)}s atingido` } : {};
+}
+
 /** Grace period given to a graceful shutdown before the watchdog's SIGKILL fallback fires. */
 const WATCHDOG_GRACE_MS = 15_000;
 /** Slack added on top of the flows' own deadlines for selector discovery + report writing. */
@@ -494,11 +505,7 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
     runId,
     mode: opts.sweep ? "sweep" : "e2e",
     url: opts.url,
-    // The watchdog cut the run short: say so in its own field. Not `partial`: for `parity run` that
-    // drops the whole report from every reader (`full`), and an e2e/sweep cut between flows still
-    // holds real results for the flows that finished (a checkout that failed before the cut must
-    // keep failing, not hand the item to yesterday's run). `qa/runs.ts` reads this as unfinished.
-    ...(watchdogTimedOut ? { interrupted: `watchdog: cap de ${Math.round(E2E_TIMEOUT_MS / 1000)}s atingido` } : {}),
+    ...watchdogFields(watchdogTimedOut, E2E_TIMEOUT_MS),
     flows,
     viewports,
     cep: rc.cep,
