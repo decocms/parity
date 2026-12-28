@@ -3668,7 +3668,7 @@ qa.addCommand(
       "Comma-separated site PATHS only, e.g. /,/p/x (no URL, host, query, glob, `a->b` pair or file): narrows the `run` to those pages. A narrower run informs but does not close the score, which needs every page in qa.json. Not for new-site (e2e) and skips the sweep, which crawls everything",
     )
     .option("--no-sweep", "Skip the sweep step (readiness then judges the sweep already on disk, if any)")
-    .option("--sweep-timeout <min>", "Give up waiting for a sweep that does not return after this many minutes", (v) => Number(v), 90)
+    .option("--step-timeout <min>", "Give up waiting for a step (run, e2e or sweep) that does not return after this many minutes; the step is recorded as an error and what it left on disk is still judged", (v) => Number(v), 90)
     .option("--dry-run", "Print what would run and stop: no browser, no file", false)
     .option("--json", "Silence this command's own text and end with one line of JSON: the readiness reading plus `qaRun` (steps, scope, output). The runners it calls keep printing their own progress above it", false)
     .action(async (opts) => {
@@ -3679,7 +3679,7 @@ qa.addCommand(
             output: opts.output,
             scope: opts.scope,
             sweep: opts.sweep,
-            sweepTimeoutMin: opts.sweepTimeout,
+            stepTimeoutMin: opts.stepTimeout,
             dryRun: opts.dryRun,
             json: opts.json,
           },

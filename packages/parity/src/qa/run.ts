@@ -58,8 +58,11 @@ export async function defaultQaRunners(): Promise<QaRunners> {
 }
 
 const READINESS_FILE = "readiness.json";
-/** The schedule payload's `activeDeadlineSeconds` (commands/sweep.ts): a sweep is never longer. */
-const DEFAULT_SWEEP_TIMEOUT_MIN = 90;
+/**
+ * Per step. The schedule payload's `activeDeadlineSeconds` is 90 min (commands/sweep.ts): a sweep is
+ * never longer, and a `run` of a slow site is well under it.
+ */
+const DEFAULT_STEP_TIMEOUT_MIN = 90;
 
 /**
  * `--scope`: site PATHS and nothing else. The value ends up in `--pages` of a real run, which also
@@ -227,8 +230,8 @@ export interface QaRunOptions {
   /** Print the plan and stop: no runner, no file. */
   dryRun?: boolean;
   json?: boolean;
-  /** Minutes before a sweep that never returns is given up on. */
-  sweepTimeoutMin?: number;
+  /** Minutes before a step that never returns is given up on (each step, not the total). */
+  stepTimeoutMin?: number;
   now?: Date;
 }
 
@@ -333,9 +336,7 @@ export async function qaRunCommand(
       console.log(
         `\n▶ qa run: ${step.name} ${"url" in step.opts ? step.opts.url : step.opts.cand}`,
       );
-    const timeoutMs =
-      step.name === "sweep" ? (opts.sweepTimeoutMin ?? DEFAULT_SWEEP_TIMEOUT_MIN) * 60_000 : 0;
-    const cap = timeoutMs ? deadline(timeoutMs) : null;
+    const cap = deadline((opts.stepTimeoutMin ?? DEFAULT_STEP_TIMEOUT_MIN) * 60_000);
     try {
       const work =
         step.name === "run"
@@ -343,14 +344,16 @@ export async function qaRunCommand(
           : step.name === "e2e"
             ? r.e2e(step.opts)
             : r.sweep(step.opts);
-      const code = cap ? await Promise.race([work, cap.promise]) : await work;
+      const code = await Promise.race([work, cap.promise]);
       if (code === "timeout") {
-        // A sweep that wrote its report and then never returned (a probe stuck on a frozen page)
-        // is the case this guards; the report is already on disk, and readiness judges that.
-        // The abandoned promise is left behind: the process ends with this command.
+        // A step that wrote its report and then never returned (a sweep probe stuck on a frozen page
+        // today; a `run` that went idle with its browser gone, seen on a local fixture) is what this
+        // guards: the report is already on disk, and readiness judges that. The abandoned promise is
+        // left behind: the process ends with this command. The step is an error, so the exit is
+        // never 0 even when an older report would read as a pass.
         results.push({
           name: step.name,
-          error: `did not return in ${opts.sweepTimeoutMin ?? DEFAULT_SWEEP_TIMEOUT_MIN} min; abandoned, readiness reads what it left on disk`,
+          error: `did not return in ${opts.stepTimeoutMin ?? DEFAULT_STEP_TIMEOUT_MIN} min; abandoned, readiness reads what it left on disk`,
           seconds: Math.round((Date.now() - t0) / 1000),
         });
       } else results.push({ name: step.name, code, seconds: Math.round((Date.now() - t0) / 1000) });
@@ -362,7 +365,7 @@ export async function qaRunCommand(
       });
       if (!opts.json) console.error(`${step.name} failed: ${results.at(-1)?.error}`);
     } finally {
-      cap?.cancel();
+      cap.cancel();
     }
   }
 

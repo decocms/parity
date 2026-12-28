@@ -337,20 +337,36 @@ describe("parity qa run", () => {
       expect(code).not.toBe(0);
     });
 
-    it("a sweep that never returns is abandoned after --sweep-timeout, and readiness reads what it left", async () => {
+    it("a sweep that never returns is abandoned after --step-timeout, and readiness reads what it left", async () => {
       write();
       const { runners } = fake();
       (runners.sweep as ReturnType<typeof vi.fn>).mockImplementation(() => {
         land("2026-12-28T14-42-40-157Z", SWEEP()); // the report is written, then the process hangs
         return new Promise<number>(() => undefined);
       });
-      const code = await go({ sweepTimeoutMin: 0.0005 }, runners);
+      const code = await go({ stepTimeoutMin: 0.0005 }, runners);
       const sweepStep = readSnapshot().qaRun.steps.find(
         (s: { name: string }) => s.name === "sweep",
       );
       expect(sweepStep.error).toMatch(/did not return/);
       expect(code).not.toBe(0);
     });
+  });
+
+  it("a `run` that never returns is abandoned too, the sweep still runs, and the exit is never 0", async () => {
+    write();
+    const { runners } = fake();
+    (runners.run as ReturnType<typeof vi.fn>).mockImplementation(() => {
+      land("2026-12-28T14-53-10-714Z", PAIRED());
+      return new Promise<number>(() => undefined);
+    });
+    (runners.sweep as ReturnType<typeof vi.fn>).mockImplementation(async () => 0);
+    const code = await go({ stepTimeoutMin: 0.0005 }, runners);
+    const steps = readSnapshot().qaRun.steps;
+    expect(steps[0]).toMatchObject({ name: "run" });
+    expect(steps[0].error).toMatch(/did not return/);
+    expect(steps[1]).toMatchObject({ name: "sweep", code: 0 });
+    expect(code).not.toBe(0);
   });
 
   describe("A/A and candidate == prod stay rejected", () => {
