@@ -1,5 +1,5 @@
 import type { RawRun } from "../hub/readiness-parts.ts";
-import { normPath } from "../migrate/coverage.ts";
+import { compared, normPath } from "../migrate/coverage.ts";
 import { type QaContract, looseKey, sameHost, siteKey } from "./contract.ts";
 
 /**
@@ -80,25 +80,30 @@ export function belongsTo(site: QaSite): (r: RawRun) => boolean {
 }
 
 /**
- * Every page path a report shows it COMPARED. Paired runs: only the requested page pairs that were
- * measured on both sides (`pagePairs[].match`) — a page a flow happened to open on one side was never
- * compared, and counting it would let the score and `cards` pass over a page nobody paired. Single-
- * site reports (`e2e`, `sweep`): the top-level `pages`, the captures of the one site they test.
+ * Every page path a report shows it COMPARED. Paired runs: what the `coverage` item reads as
+ * `covered` (`compared`, migrate/coverage.ts): both sides captured on every viewport of the run,
+ * from the flows' captures or from `pagePairs`. Reading only `pagePairs` made the score and `cards`
+ * blind to every `parity run` without `--pages` (it writes no `pagePairs`), while `coverage` read
+ * the same run as covering the page: one reading said "compared", the other "never measured", and
+ * a high finding on that page vanished into `unknown`. A page one flow opened on ONE side, or a pair
+ * whose candidate answered with another page (`match: false`), stays `partial`: never compared.
+ * Single-site reports (`e2e`, `sweep`): the top-level `pages` that answered, the captures of the
+ * one site they test.
  */
 function runPaths(r: RawRun): Set<string> {
   const out = new Set<string>();
-  const add = (u: unknown) => {
-    if (typeof u === "string" && u) out.add(normPath(u));
-  };
   if (isSingleSite(r)) {
-    for (const pg of Array.isArray(r.pages) ? r.pages : []) add(pg?.url);
+    for (const pg of Array.isArray(r.pages) ? r.pages : []) {
+      // status 0 is a page that never answered: not a capture (as `compared` reads it).
+      if (typeof pg?.url === "string" && pg.url && typeof pg.status === "number" && pg.status > 0) out.add(normPath(pg.url));
+    }
     return out;
   }
-  for (const p of Array.isArray(r.pagePairs) ? r.pagePairs : []) if (p?.match === true) add(p?.requested?.prod);
+  for (const [path, hit] of compared([{ id: "", ...r }])) if (hit.state === "covered") out.add(path);
   return out;
 }
 
-/** Did the run visit every one of `pages`? An empty list asks nothing, so any run covers it. */
+/** Did the run compare every one of `pages`? An empty list asks nothing, so any run covers it. */
 export function covers(r: RawRun, pages: readonly string[]): boolean {
   if (!pages.length) return true;
   const seen = runPaths(r);

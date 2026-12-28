@@ -23,7 +23,7 @@ import { QA_FILE, sameHost, siteKey } from "./contract.ts";
 import type { Standalone, StandaloneContext } from "./mode.ts";
 import { pickOutput } from "./output.ts";
 import { ITEM_IDS, type ItemId, type ItemRule, STORE_ONLY_ITEMS } from "./profiles.ts";
-import { belongsTo, covers, findingsOf, isPaired, qaSite, type QaSite, unjudged } from "./runs.ts";
+import { belongsTo, covers, findingsOf, isPaired, isSingleSite, qaSite, type QaSite, unjudged } from "./runs.ts";
 
 /**
  * Readiness for QA of a site that has no `migration.json`: the same file-only judgement as
@@ -99,6 +99,52 @@ export function standaloneGate(items: Array<Pick<ReadinessItem, "id" | "status">
   const has = (ids: readonly ItemId[]) =>
     items.some((i) => (ids as readonly string[]).includes(i.id));
   return items.every((i) => i.status === "pass") && has(RESULT_ITEMS) && has(FLOW_ITEMS);
+}
+
+const VITALS = ["lcp", "fcp", "cls", "inp", "ttfb"] as const;
+const LOCAL = /^(localhost|127\.\d+\.\d+\.\d+|\[::1\]|0\.0\.0\.0)$/;
+
+/** Did this single-site report measure Web Vitals on a deployed site? A number on some captured page, off localhost. */
+function measuredVitals(r: RawRun): boolean {
+  if (!isSingleSite(r)) return false;
+  try {
+    // A dev server renders client-side and unminified: its vitals say nothing about the site that ships.
+    if (LOCAL.test(new URL(String(r.url)).hostname)) return false;
+  } catch {
+    return false;
+  }
+  for (const f of Array.isArray(r.flowCaptures) ? r.flowCaptures : [])
+    for (const pg of Array.isArray(f?.pages) ? f.pages : [])
+      if (VITALS.some((m) => typeof pg?.vitals?.[m] === "number")) return true;
+  return false;
+}
+
+/**
+ * Perf of a site with no prod to compare against (`new-site`): `parity e2e` / `parity sweep` record
+ * each page's Web Vitals on its flow captures and file what misses Core Web Vitals' "good" zone as
+ * `audit-vitals` findings in `allIssues` (audit/vitals.ts). Judged only by a report that holds a
+ * measured number: no finding in a report that measured nothing is no reading, never a pass.
+ */
+function singleSitePerfReading(full: Runs, label: string): ReadinessItem {
+  const hit = full.find((x) => measuredVitals(x.r));
+  if (!hit)
+    return {
+      id: "perf",
+      label,
+      status: "unknown",
+      detail: "performance não foi julgada: nenhum e2e/sweep da candidata publicada com Web Vitals medidos (localhost não conta)",
+    };
+  const bad = (findingsOf(hit.r) ?? []).filter((i) => live(i) && i.check === "audit-vitals");
+  return {
+    id: "perf",
+    label,
+    status: bad.length ? "fail" : "pass",
+    detail: bad.length
+      ? `${bad.length} métrica(s) fora da faixa "good" no run ${hit.id}: ${String(bad[0]?.summary).slice(0, 90)}`
+      : `Web Vitals medidos no run ${hit.id}, todos na faixa "good"`,
+    evidence: hit.path,
+    link: `run:${hit.id}`,
+  };
 }
 
 const MAX_RUNS = 20;
@@ -370,9 +416,12 @@ function contractReadiness(dir: string, ctx: StandaloneContext, opts: ReadinessO
         };
       }
       case "perf":
-        return full.length
+        if (!full.length) return { id, label: siteWide(LABELS.perf), status: "unknown", detail: nothing };
+        // A profile with no prod judges one site: its reports carry no paired perf `checks`, so the
+        // paired reader would leave perf `unknown` forever and the profile could never be ready.
+        return profile.needsProd
           ? perfReading(full, [], siteWide(LABELS.perf))
-          : { id, label: siteWide(LABELS.perf), status: "unknown", detail: nothing };
+          : singleSitePerfReading(full, siteWide(LABELS.perf));
       case "components":
         return componentsReading(loadPlan(dir), opts.pages, min);
       case "site-index":

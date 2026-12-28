@@ -34,15 +34,6 @@ const ALL_FLOWS = [
   STEP("purchase-journey", "add-to-cart"),
   ...both("/"),
 ];
-type Capture = { side?: string; pages?: Array<{ url: string }> };
-/** The paths a fixture's captures show on both sides, as the `pagePairs` a paired run records. */
-const pairsOf = (caps: Capture[]) => {
-  const prod = new Set<string>();
-  const cand = new Set<string>();
-  for (const c of caps ?? [])
-    for (const pg of c.pages ?? []) (c.side === "prod" ? prod : c.side === "cand" ? cand : null)?.add(new URL(pg.url).pathname);
-  return [...prod].filter((p) => cand.has(p)).map((p) => ({ viewport: "desktop", requested: { prod: p, cand: p }, measured: { prod: p, cand: p }, match: true }));
-};
 const NOW = new Date("2026-12-17T00:00:00Z");
 
 describe("standalone readiness (qa.json)", () => {
@@ -62,9 +53,10 @@ describe("standalone readiness (qa.json)", () => {
       ...over,
     });
   /**
-   * A paired report, as `parity run` writes it. Its `pagePairs` (what was compared on BOTH sides)
-   * default to the paths the fixture's flow captures show on both sides; pass `pagePairs` to say
-   * otherwise. A page one side's flow merely opened is not a compared page.
+   * A paired report, as `parity run` writes it WITHOUT `--pages`: the flows' captures and no
+   * `pagePairs` (run.ts writes those only for explicit pages). Pass `pagePairs` to model a `--pages`
+   * run. (This fixture used to derive `pagePairs` from the captures, a shape no plain `parity run`
+   * writes, and hid that readiness ignored every run without `--pages`.)
    */
   const report = (
     id: string,
@@ -83,7 +75,6 @@ describe("standalone readiness (qa.json)", () => {
       flowCaptures: [STEP("login", "verify-account-area"), ...both("/")],
       ...over,
     };
-    if (!("pagePairs" in over)) r.pagePairs = pairsOf(r.flowCaptures as Capture[]);
     json(join(out, "runs", id, "report.json"), r);
   };
   /**
@@ -709,6 +700,104 @@ describe("standalone readiness (qa.json)", () => {
       expect(get(read(), "cards")?.status).toBe("pass");
       single("2026-12-11T00:00:00Z", { url: "https://new.example", allIssues: [{ id: "x", severity: "high", summary: "checkout button missing" }] });
       expect(get(read(), "cards")).toMatchObject({ status: "fail" });
+    });
+
+    it("a plain `parity run` (no --pages, so no pagePairs) is read by score and cards as coverage reads it", () => {
+      qa({ pages: ["/"] });
+      // exactly what `parity run --prod --cand` writes: homepage captured on both sides, no pagePairs
+      report("2026-12-10T00:00:00Z", {
+        flows: ["homepage"],
+        issues: [{ id: "h", severity: "high", summary: "hero missing on cand", page: "/" }],
+        flowCaptures: both("/").map((c) => ({ ...c, flow: "homepage" })),
+      });
+      const r = read();
+      expect(get(r, "coverage")?.status).toBe("pass");
+      // the same run: measured, so the score is the run's, and the high finding fails cards
+      expect(get(r, "score")).toMatchObject({ status: "pass" });
+      expect(get(r, "score")?.detail).toContain("95 de meta 90");
+      expect(get(r, "cards")).toMatchObject({ status: "fail" });
+      expect(get(r, "cards")?.detail).toContain("hero missing on cand");
+      expect(readinessExit(r)).toBe(1);
+    });
+
+    it("a page captured on every side but not on every viewport of the run is not compared", () => {
+      qa({ pages: ["/"] });
+      report("2026-12-10T00:00:00Z", { viewports: ["desktop", "mobile"], flowCaptures: both("/") });
+      expect(get(read(), "score")?.status).toBe("unknown");
+      expect(get(read(), "cards")?.status).toBe("unknown");
+    });
+
+    describe("new-site perf: judged from the single-site report's own Web Vitals", () => {
+      const vitals = { lcp: 1800, fcp: 900, cls: 0.02, inp: null, ttfb: 300 };
+      const flowsWith = (v: unknown) => [
+        { ...STEP("login", "verify-account-area"), viewport: "desktop", pages: [{ url: "https://new.example/", status: 200, vitals: v }] },
+        { ...STEP("checkout", "select-payment"), viewport: "desktop", pages: [] },
+        { ...STEP("purchase-journey", "add-to-cart"), viewport: "desktop", pages: [] },
+      ];
+      const newSite = () => qa({ profile: "new-site", prodUrl: undefined, candUrl: "https://new.example", pages: ["/"] });
+
+      it("clean vitals pass, and the profile can be ready", () => {
+        newSite();
+        sweep("2026-12-10T00:00:00Z", { url: "https://new.example", flowCaptures: flowsWith(vitals) });
+        const r = read();
+        expect(get(r, "perf")).toMatchObject({ status: "pass" });
+        expect(r.items.filter((i) => i.status !== "pass")).toEqual([]);
+        expect(r.ready).toBe(true);
+      });
+
+      it("an audit-vitals finding fails; an inconclusive one does not", () => {
+        newSite();
+        sweep("2026-12-10T00:00:00Z", {
+          url: "https://new.example",
+          flowCaptures: flowsWith({ ...vitals, lcp: 5200 }),
+          allIssues: [
+            { id: "v", severity: "high", check: "audit-vitals", category: "performance", summary: "LCP poor em /: 5.2s" },
+            { id: "w", severity: "medium", check: "audit-vitals", category: "performance", summary: "maybe", inconclusive: true },
+          ],
+        });
+        expect(get(read(), "perf")).toMatchObject({ status: "fail" });
+        expect(get(read(), "perf")?.detail).toContain("LCP poor");
+      });
+
+      it("EMPTY READ guard: no vitals measured, or measured on localhost, is unknown, never a pass", () => {
+        newSite();
+        sweep("2026-12-10T00:00:00Z", { url: "https://new.example", flowCaptures: flowsWith({ lcp: null, fcp: null, cls: null, inp: null, ttfb: null }) });
+        expect(get(read(), "perf")?.status).toBe("unknown");
+        qa({ profile: "new-site", prodUrl: undefined, candUrl: "http://localhost:3000", pages: ["/"] });
+        sweep("2026-12-11T00:00:00Z", {
+          url: "http://localhost:3000",
+          pages: [{ pageKey: "/::desktop", url: "http://localhost:3000/", status: 200, issues: [] }],
+          flowCaptures: flowsWith(vitals),
+        });
+        expect(get(read(), "perf")?.status).toBe("unknown");
+        expect(get(read(), "perf")?.detail).toContain("localhost");
+      });
+    });
+
+    it("every profile can reach ready on report shapes its commands really write", () => {
+      expect(PROFILES.length).toBe(5); // a floor: the loop must check something
+      for (const p of PROFILES) {
+        tmp.cleanup();
+        tmp = makeTmpDir("qa-readiness-");
+        dir = join(tmp.path, ".parity");
+        mkdirSync(dir, { recursive: true });
+        const attest = { checkout: { by: "qa owner", at: "2026-12-12T10:00:00Z", note: "order placed with Pix on the candidate", cand: "new.example" } };
+        if (p.needsProd) {
+          qa({ profile: p.id, candUrl: "https://new.example", ...(p.readiness.checkout && typeof p.readiness.checkout === "object" && "attest" in p.readiness.checkout ? { attestations: attest } : {}) });
+          report("2026-12-10T00:00:00Z", { candUrl: "https://new.example", flowCaptures: [...ALL_FLOWS.slice(0, 3), ...both("/", "prod.example", "new.example")] });
+        } else {
+          qa({ profile: p.id, prodUrl: undefined, candUrl: "https://new.example" });
+        }
+        const flows = [
+          { ...STEP("login", "verify-account-area"), viewport: "desktop", pages: [{ url: "https://new.example/", status: 200, vitals: { lcp: 1800, fcp: 900, cls: 0.02, inp: null, ttfb: 300 } }] },
+          { ...STEP("checkout", "select-payment"), viewport: "desktop", pages: [] },
+          { ...STEP("purchase-journey", "add-to-cart"), viewport: "desktop", pages: [] },
+        ];
+        sweep("2026-12-11T00:00:00Z", { url: "https://new.example", flowCaptures: flows });
+        const r = read();
+        expect(r.items.filter((i) => i.status !== "pass"), p.id).toEqual([]);
+        expect(r.ready, p.id).toBe(true);
+      }
     });
 
     it("FALSE PASS guard: a paired profile's cards never judge a candidate sweep, however recent", () => {
