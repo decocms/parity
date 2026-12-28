@@ -806,7 +806,7 @@ describe("standalone readiness (qa.json)", () => {
         expect(get(read(), "perf")?.detail).toContain("não registrou LCP");
       });
 
-      it("the pass says how many of the candidate's pages had an LCP", () => {
+      it("a candidate page with no LCP keeps perf unknown: the count decides, it is not decoration", () => {
         newSite();
         sweep("2026-12-10T00:00:00Z", {
           url: "https://new.example",
@@ -817,8 +817,23 @@ describe("standalone readiness (qa.json)", () => {
             ] },
           ],
         });
-        expect(get(read(), "perf")).toMatchObject({ status: "pass" });
+        expect(get(read(), "perf")).toMatchObject({ status: "unknown" });
         expect(get(read(), "perf")?.detail).toContain("1 de 2 página(s)");
+        expect(get(read(), "perf")?.detail).toContain("/p/x");
+      });
+
+      it("an apex candidate that redirects to www is one site: its pages count", () => {
+        newSite();
+        sweep("2026-12-10T00:00:00Z", {
+          url: "https://new.example",
+          flowCaptures: [
+            { ...STEP("login", "verify-account-area"), viewport: "desktop", pages: [
+              { url: "https://new.example/", finalUrl: "https://www.new.example/", status: 200, vitals },
+            ] },
+          ],
+        });
+        expect(get(read(), "perf")).toMatchObject({ status: "pass" });
+        expect(get(read(), "perf")?.detail).toContain("1 de 1 página(s)");
       });
 
       it("vitals measured on a dev server or a LAN host are unknown, never a pass", () => {

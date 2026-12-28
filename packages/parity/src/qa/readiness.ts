@@ -19,7 +19,7 @@ import { loadPlan } from "../migrate/plan.ts";
 import { scoreOfRecord } from "../migrate/score.ts";
 import { loadSiteIndex } from "../migrate/site-index.ts";
 import { discoverRuns } from "../storage/fs.ts";
-import { QA_FILE, sameHost, siteKey } from "./contract.ts";
+import { QA_FILE, looseKey, sameHost, siteKey } from "./contract.ts";
 import type { Standalone, StandaloneContext } from "./mode.ts";
 import { pickOutput } from "./output.ts";
 import { ITEM_IDS, type ItemId, type ItemRule, STORE_ONLY_ITEMS } from "./profiles.ts";
@@ -122,12 +122,12 @@ const isLocal = (u: unknown): boolean => {
  * subdomain), and their LCP says nothing about the candidate. An error page answers fast, and its
  * vitals are not the site's. `of` is every answering capture of the host, for the detail.
  */
-function measuredLoad(r: RawRun): { measured: number; of: number } {
+function measuredLoad(r: RawRun): { measured: number; of: number; missing: string[] } {
   let host: string;
   try {
     host = new URL(String(r.url)).host;
   } catch {
-    return { measured: 0, of: 0 };
+    return { measured: 0, of: 0, missing: [] };
   }
   const paths = new Map<string, boolean>();
   for (const f of Array.isArray(r.flowCaptures) ? r.flowCaptures : [])
@@ -139,11 +139,13 @@ function measuredLoad(r: RawRun): { measured: number; of: number } {
       } catch {
         continue;
       }
-      if (u.host !== host) continue;
+      // `www.new.example` is the `new.example` of the report: an apex that redirects to www is one site.
+      if (looseKey(u.host) !== looseKey(host)) continue;
       const key = normPath(u.href);
       paths.set(key, Boolean(paths.get(key)) || typeof pg?.vitals?.lcp === "number");
     }
-  return { measured: [...paths.values()].filter(Boolean).length, of: paths.size };
+  const missing = [...paths].filter(([, lcp]) => !lcp).map(([path]) => path);
+  return { measured: paths.size - missing.length, of: paths.size, missing };
 }
 
 /**
@@ -170,13 +172,20 @@ function singleSitePerfReading(full: Runs, label: string): ReadinessItem {
   if (!load.measured)
     return unknown(`performance não foi julgada: o run ${hit.id} não registrou LCP em nenhuma página de ${String(hit.r.url)} que respondeu`, hit);
   const bad = (findingsOf(hit.r) ?? []).filter((i) => live(i) && i.check === "audit-vitals");
+  // The count is the verdict's, not decoration: a page of the candidate whose load never fired an
+  // LCP was not judged, and "the others were fine" is no reading of it. A finding still fails.
+  if (!bad.length && load.missing.length)
+    return unknown(
+      `LCP medido em ${load.measured} de ${load.of} página(s) da candidata no run ${hit.id}; sem LCP: ${load.missing.slice(0, 5).join(", ")}${load.missing.length > 5 ? `, e mais ${load.missing.length - 5}` : ""}`,
+      hit,
+    );
   return {
     id: "perf",
     label,
     status: bad.length ? "fail" : "pass",
     detail: bad.length
       ? `${bad.length} métrica(s) fora da faixa "good" no run ${hit.id}: ${String(bad[0]?.summary).slice(0, 90)}`
-      : `0 métricas fora da faixa "good" no run ${hit.id} (LCP medido em ${load.measured} de ${load.of} página(s) da candidata)`,
+      : `0 métricas fora da faixa "good" no run ${hit.id} (LCP medido em ${load.of} de ${load.of} página(s) da candidata)`,
     evidence: hit.path,
     link: `run:${hit.id}`,
   };
