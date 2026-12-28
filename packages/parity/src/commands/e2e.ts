@@ -494,6 +494,12 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
     runId,
     mode: opts.sweep ? "sweep" : "e2e",
     url: opts.url,
+    // The watchdog cut the run short: what follows is what was captured before it fired, so the
+    // report must say so, as `parity run` does. Without it a reader (readiness's qa-sweep) takes a
+    // sweep whose flows never finished for a complete one, and "no finding" for "nothing broke".
+    ...(watchdogTimedOut
+      ? { partial: true, partialReason: `watchdog: cap de ${Math.round(E2E_TIMEOUT_MS / 1000)}s atingido` }
+      : {}),
     flows,
     viewports,
     cep: rc.cep,

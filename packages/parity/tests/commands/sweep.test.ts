@@ -1,8 +1,9 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { STORE_PROBES, probeNames } from "../../src/engine/flows/adversarial.ts";
 import {
+  addProbeFindings,
   annotateTrend,
   applyCardReview,
   buildScheduleJob,
@@ -12,6 +13,7 @@ import {
   normalizeAgentIssue,
   selectSweepFlows,
   splitFlowsByProfile,
+  withDeadline,
 } from "../../src/commands/sweep.ts";
 import type { Issue } from "../../src/types/schema.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
@@ -345,5 +347,61 @@ describe("mergeIssues with repeated report ids", () => {
     );
     expect(merged).toHaveLength(1);
     expect(merged[0]?.summary).toBe("31.9MB");
+  });
+});
+
+describe("post-report probes have an end (the sweep that never exited)", () => {
+  const never = <T,>() => new Promise<T>(() => {});
+
+  it("withDeadline returns the value, and clears its timer so a finished probe holds nothing open", async () => {
+    vi.useFakeTimers();
+    try {
+      const r = await withDeadline(Promise.resolve([1]), 60_000, [] as number[]);
+      expect(r).toEqual({ value: [1], late: false });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("withDeadline: a probe that never answers yields the fallback, marked late; one that throws is not late", async () => {
+    expect(await withDeadline(never<number[]>(), 20, [])).toEqual({ value: [], late: true });
+    expect(await withDeadline(Promise.reject(new Error("browser closed")), 1_000, [])).toEqual({ value: [], late: false });
+  });
+
+  it("a probe stuck forever no longer keeps the sweep from returning: it is named in probesTimedOut", async () => {
+    const tmp = makeTmpDir("sweep-probes-");
+    try {
+      const runDir = join(tmp.path, "run");
+      mkdirSync(join(runDir, "screenshots"), { recursive: true });
+      const reportJson = join(runDir, "report.json");
+      writeFileSync(reportJson, JSON.stringify({ runId: "r", mode: "sweep", url: "https://shop.example", timestamp: "t", allIssues: [], totals: { issues: 0 } }));
+      await addProbeFindings("https://shop.example", runDir, reportJson, {} as never, true, undefined, true, null, {
+        probes: { overlays: async () => [], menuLinks: never, a11y: async () => [] },
+        deadlines: { menuLinks: 30 },
+      });
+      const report = JSON.parse(readFileSync(reportJson, "utf8"));
+      expect(report.probesTimedOut).toEqual(["menuLinks"]);
+      // the evidence file is still written (empty), so the sweeper is not left reading a stale one
+      expect(JSON.parse(readFileSync(join(runDir, "menu-links.json"), "utf8"))).toEqual([]);
+    } finally {
+      tmp.cleanup();
+    }
+  });
+
+  it("FALSE POSITIVE guard: probes that finish leave the report without probesTimedOut", async () => {
+    const tmp = makeTmpDir("sweep-probes-");
+    try {
+      const runDir = join(tmp.path, "run");
+      mkdirSync(join(runDir, "screenshots"), { recursive: true });
+      const reportJson = join(runDir, "report.json");
+      writeFileSync(reportJson, JSON.stringify({ runId: "r", mode: "sweep", url: "https://shop.example", timestamp: "t", allIssues: [] }));
+      await addProbeFindings("https://shop.example", runDir, reportJson, {} as never, true, undefined, true, null, {
+        probes: { overlays: async () => [], menuLinks: async () => [], a11y: async () => [] },
+      });
+      expect(JSON.parse(readFileSync(reportJson, "utf8")).probesTimedOut).toBeUndefined();
+    } finally {
+      tmp.cleanup();
+    }
   });
 });

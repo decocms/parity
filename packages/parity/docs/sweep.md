@@ -109,6 +109,21 @@ listing with no product links an "empty category", while broken links, soft 404s
 the home are still reported. An unreachable home is treated as a store (nothing skipped), and an
 explicit `--flows` runs exactly what it names.
 
+## A sweep that did not finish says so
+
+Every part of a sweep has an end, and one that ran it out is written down, never read as clean:
+
+- the watchdog (`--timeout`) cuts the run: `report.json` gets `partial: true` and a
+  `partialReason` (additive), as `parity run` writes;
+- a flow hits its own deadline: its capture holds one failed `flow-timeout` step;
+- a probe that runs after the report (menu links, drawers, accessibility) runs out its deadline
+  (3, 10 and 4 minutes): it is named in `probesTimedOut[]` (additive), and the sweep moves on, so
+  the command always returns instead of hanging with its report on disk.
+
+Standalone `parity readiness` reads any of these, with no medium-or-up finding, as an unfinished
+sweep (`qa-sweep` is `unknown`, naming what did not finish). A finding still fails it: what an
+unfinished sweep found is real.
+
 ## Setup per site
 
 Everything non-secret lives in `.parityrc.json` (committed to the store repo):

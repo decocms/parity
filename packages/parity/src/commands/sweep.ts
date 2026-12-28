@@ -305,6 +305,8 @@ interface RawSweepReport {
   url: string;
   timestamp: string;
   allIssues?: Issue[];
+  /** Post-report probes that ran out their deadline (`addProbeFindings`): the sweep did not finish them. */
+  probesTimedOut?: string[];
   totals?: SweepRunInfo["totals"];
   crawl?: { visited: number; discovered: number; skippedByCap: number };
   flowChecks?: { name: string; status: string; summary: string }[];
@@ -381,14 +383,50 @@ export function annotateTrend(outputDir: string, runId: string): SweepRunInfo["t
   return report.trend;
 }
 
+/** The probes `addProbeFindings` runs, injectable so a test can stand in for a probe that never answers. */
+export interface SweepProbes {
+  overlays: typeof probeOverlays;
+  menuLinks: typeof probeMenuLinks;
+  a11y: typeof probeA11y;
+}
+const REAL_PROBES: SweepProbes = { overlays: probeOverlays, menuLinks: probeMenuLinks, a11y: probeA11y };
+
+/**
+ * How long each post-report probe may take. They run AFTER report.json is written, each in its own
+ * browser, and nothing bounded them: one Playwright call left waiting on a browser that was already
+ * gone (seen on a real sweep: no child process, no socket, 0% CPU, the event loop idle in kevent)
+ * kept `sweepCommand` from ever returning, so the CLI never reached its `process.exit` and the
+ * sweep hung with its report on disk. A CI job or an agent waiting on it hangs with it. Generous
+ * on purpose (the menu probe opens up to 40 links); the point is that there is an end.
+ */
+export const PROBE_DEADLINE_MS = { overlays: 3 * 60_000, menuLinks: 10 * 60_000, a11y: 4 * 60_000 } as const;
+
+/**
+ * `p`, or `fallback` once `ms` pass. The timer is cleared when `p` settles, so a probe that
+ * finishes does not keep the process alive for the rest of its deadline. A probe that throws
+ * settles as `fallback` too (as the `.catch(() => [])` it replaces did), without counting as late.
+ */
+export async function withDeadline<T>(p: Promise<T>, ms: number, fallback: T): Promise<{ value: T; late: boolean }> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<{ value: T; late: boolean }>((done) => {
+    timer = setTimeout(() => done({ value: fallback, late: true }), ms);
+  });
+  try {
+    return await Promise.race([p.then((value) => ({ value, late: false })).catch(() => ({ value: fallback, late: false })), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Probes that need their own browser, after the flows: every menu link opened and judged
- * (`menu-audit.ts`), and drawers that shove the page sideways when they open. Runs after the flows, in its own browser
- * with real scrollbars (see `probeOverlays`), and appends to report.json so the trend, the board
- * and the sweeper see it like any other finding. The HTML report is already written and does not
- * list these.
+ * (`menu-audit.ts`), drawers that shove the page sideways when they open (`probeOverlays`, real
+ * scrollbars) and the accessibility pass. Appended to report.json so the trend, the board and the
+ * sweeper see them like any other finding. The HTML report is already written and does not list
+ * these. A probe that runs out its deadline is named in `probesTimedOut` (additive): readiness then
+ * reads the sweep as unfinished, never as "nothing found".
  */
-async function addProbeFindings(
+export async function addProbeFindings(
   url: string,
   runDir: string,
   reportJson: string,
@@ -397,22 +435,33 @@ async function addProbeFindings(
   specsRepo?: string,
   store = true,
   routes?: RoutesScope | null,
+  deps: { probes?: SweepProbes; deadlines?: Partial<Record<keyof SweepProbes, number>> } = {},
 ): Promise<void> {
-  const probes = await probeOverlays(url, [
-    { label: "minicart", selectors: selectorsFor("minicartTrigger", { rc }) },
-    { label: "busca", selectors: selectorsFor("searchTrigger", { rc }) },
-    { label: "menu", selectors: HAMBURGER_SELECTORS },
-  ]).catch(() => []);
-  const menu = await probeMenuLinks(url, { screenshotsDir: join(runDir, "screenshots"), routes }).catch(
-    () => [],
+  const run = deps.probes ?? REAL_PROBES;
+  const ms = { ...PROBE_DEADLINE_MS, ...deps.deadlines };
+  const timedOut: string[] = [];
+  const bounded = async <T,>(name: keyof SweepProbes, p: Promise<T>, fallback: T): Promise<T> => {
+    const r = await withDeadline(p, ms[name], fallback);
+    if (r.late) {
+      timedOut.push(name);
+      if (!json) console.log(chalk.yellow(`  sonda ${name} não terminou em ${Math.round(ms[name] / 1000)}s: seguindo sem ela`));
+    }
+    return r.value;
+  };
+  const probes = await bounded(
+    "overlays",
+    run.overlays(url, [
+      { label: "minicart", selectors: selectorsFor("minicartTrigger", { rc }) },
+      { label: "busca", selectors: selectorsFor("searchTrigger", { rc }) },
+      { label: "menu", selectors: HAMBURGER_SELECTORS },
+    ]),
+    [],
   );
+  const menu = await bounded("menuLinks", run.menuLinks(url, { screenshotsDir: join(runDir, "screenshots"), routes }), []);
   // The evidence the sweeper judges "is this the right page for its label" from.
   writeFileSync(join(runDir, "menu-links.json"), `${JSON.stringify(menu, null, 2)}\n`, "utf8");
   const listing = menu.find((v) => v.listingUi && v.products > 0);
-  const a11y = await probeA11y(
-    url,
-    listing ? new URL(listing.link.href).pathname : undefined,
-  ).catch(() => []);
+  const a11y = await bounded("a11y", run.a11y(url, listing ? new URL(listing.link.href).pathname : undefined), []);
   const regression = specsRepo ? runRegressionSpecs(specsRepo, url) : null;
   const issues = [
     ...overlayIssues(probes),
@@ -422,8 +471,9 @@ async function addProbeFindings(
     ...(specsRepo ? regressionIssues(regression) : []),
   ];
   const report = readReport(reportJson);
-  if (!report || !issues.length) return;
+  if (!report || (!issues.length && !timedOut.length)) return;
   report.allIssues = [...(report.allIssues ?? []), ...issues];
+  if (timedOut.length) report.probesTimedOut = timedOut;
   const t = report.totals as Record<string, number> | undefined;
   if (t) {
     for (const i of issues.filter((x) => !x.inconclusive)) {
