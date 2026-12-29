@@ -98,12 +98,37 @@ describe("hub: the capabilities editor", () => {
     const change = { enabled: { perf: false }, reason: "x" };
     for (const res of [await call("PUT", "/m/store-a/api/capabilities", change, ADMIN), await call("POST", "/m/store-a/api/capabilities/preview", change)]) {
       expect(res.status).toBe(409);
+      expect(res.body.error).toContain("Fix or remove the file first");
       expect(JSON.stringify(res.body)).not.toContain(tmp.path);
     }
     expect(readFileSync(file("store-a"), "utf8")).toBe('{"enabled":{"checkout":true}}');
     const ready = (await call("GET", "/m/store-a/api/readiness")).body;
     expect(ready).toMatchObject({ ready: false, items: [{ id: "capabilities", status: "unknown" }] });
     expect(JSON.stringify(ready)).not.toContain(tmp.path);
+  });
+
+  it.each(["intake.json", "migration.json"])("an unreadable %s is never offered for removal: it holds the migration's record", async (name) => {
+    writeFileSync(join(dir("store-a"), name), "{ not json");
+    expect((await call("GET", "/m/store-a/api/capabilities")).body).toMatchObject({ state: "invalid", file: name });
+    const change = { enabled: { perf: false }, reason: "x" };
+    for (const res of [await call("PUT", "/m/store-a/api/capabilities", change, ADMIN), await call("POST", "/m/store-a/api/capabilities/preview", change)]) {
+      expect(res.status).toBe(409);
+      expect(res.body.error).toContain(`${name} is invalid`);
+      expect(res.body.error).not.toMatch(/remove|delete/i);
+    }
+  });
+
+  it("says it can be edited only where its preview and save answer: never through another hub", async () => {
+    const central = await startHub({ port: 0, token: TOKEN, uiDir: "", adminToken: ADMIN, migrations: [{ id: "far", url: `${h.url}/m/store-a`, token: TOKEN }, { id: "near", dir: dir("store-b") }] });
+    try {
+      const read = async (id: string) => (await fetch(`${central.url}/m/${id}/api/capabilities`, { headers: { authorization: `Bearer ${TOKEN}` } })).json();
+      expect(await read("near")).toMatchObject({ state: "none", canEdit: true });
+      expect(await read("far")).toMatchObject({ state: "none", siteProfile: "commerce", canEdit: false });
+      const preview = await fetch(`${central.url}/m/far/api/capabilities/preview`, { method: "POST", headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" }, body: '{"enabled":{"perf":true}}' });
+      expect(preview.status).toBe(404);
+    } finally {
+      await central.close();
+    }
   });
 
   it("go-live lists what is off as excluded with its reason, never among the judged items", async () => {

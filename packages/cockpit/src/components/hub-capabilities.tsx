@@ -5,9 +5,9 @@
  * - só se salva o que já foi visto na prévia: qualquer edição descarta a prévia anterior;
  * - salvar exige o token de admin (o mesmo que lança migrações).
  */
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
-import { type CapabilitiesPreview, type CapabilitiesView, type CapabilityAffected, type CapabilityRow, canShots, loadCapabilities, previewCapabilities, saveCapabilities } from "../lib/hub.ts";
+import { type CapabilitiesPreview, type CapabilitiesView, type CapabilityAffected, type CapabilityRow, loadCapabilities, previewCapabilities, saveCapabilities } from "../lib/hub.ts";
 import { capabilityOrigin } from "../lib/readiness.ts";
 import { Section, Skeleton, StatusChip } from "./hub-parts.tsx";
 
@@ -60,6 +60,8 @@ export function CapabilitiesSection() {
   const [admin, setAdmin] = useState("");
   const [preview, setPreview] = useState<CapabilitiesPreview | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  // Bumped by every edit: a preview answered after one describes another draft.
+  const edits = useRef(0);
 
   const reload = () => void loadCapabilities().then(setV);
   useEffect(reload, []);
@@ -72,12 +74,12 @@ export function CapabilitiesSection() {
         <p role="alert" className="text-sm text-tone-bad">
           <StatusChip tone="bad">arquivo inválido</StatusChip> <code>{v.file}</code>: {v.reason}
         </p>
-        <p className="mt-2 text-xs text-muted-foreground">Não é "tudo ligado": enquanto isso os comandos recusam rodar. Corrija ou apague o arquivo na máquina da migração; a tela nunca o substitui.</p>
+        <p className="mt-2 text-xs text-muted-foreground">Não é "tudo ligado": enquanto isso os comandos recusam rodar. {v.file === "capabilities.json" ? "Corrija ou apague o arquivo" : "Corrija o arquivo, sem apagar (ele guarda o registro da migração),"} na máquina da migração; a tela nunca o substitui.</p>
       </Section>
     );
   }
-  const locked = !canShots();
-  const edited = () => { setPreview(null); setMsg(null); };
+  const locked = !v.canEdit;
+  const edited = () => { edits.current++; setPreview(null); setMsg(null); };
   const toggle = (c: CapabilityRow) => {
     edited();
     // O rascunho guarda só o que difere do estado atual: é exatamente o que será enviado.
@@ -87,7 +89,9 @@ export function CapabilitiesSection() {
   const dirty = Object.keys(draft).length > 0;
   const needsReason = Object.values(draft).includes(false) && !reason.trim();
   async function show() {
+    const at = edits.current;
     const r = await previewCapabilities(draft, reason);
+    if (at !== edits.current) return;
     if ("error" in r) return setMsg(r.error);
     setMsg(null);
     setPreview(r);
@@ -107,7 +111,7 @@ export function CapabilitiesSection() {
       <ul className="divide-y divide-border">
         {v.capabilities.map((c) => <Row key={c.id} c={c} on={draft[c.id] ?? c.enabled} siteProfile={v.siteProfile} locked={locked} onToggle={() => toggle(c)} />)}
       </ul>
-      {locked && <p className="text-xs text-muted-foreground">Somente leitura aqui: edite no hub, pelo navegador, ou com <code>parity capabilities enable|disable</code>.</p>}
+      {locked && <p className="text-xs text-muted-foreground">Somente leitura aqui: edite no hub da máquina da migração, pelo navegador, ou com <code>parity capabilities enable|disable</code>.</p>}
       {dirty && (
         <div className="mt-3 space-y-3">
           <div className="flex flex-wrap items-center gap-2">

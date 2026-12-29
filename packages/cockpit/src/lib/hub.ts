@@ -863,7 +863,8 @@ export interface CapabilityRow {
 }
 export type CapabilitiesView =
   | { state: "invalid"; file: string; reason: string }
-  | { state: "none" | "valid"; inForce: boolean; siteProfile: string | null; updatedBy?: string; updatedAt?: string; capabilities: CapabilityRow[] };
+  /** `canEdit`: absent inside a host, false on a remote migration; neither can send the change. */
+  | { state: "none" | "valid"; canEdit?: boolean; inForce: boolean; siteProfile: string | null; updatedBy?: string; updatedAt?: string; capabilities: CapabilityRow[] };
 export interface CapabilityAffected {
   kind: "check" | "flow" | "agent" | "readiness";
   name: string;
