@@ -276,6 +276,29 @@ describe("plpPagination — fetch-based fallback (no step data)", () => {
       expect(prod?.summary).toContain("prod only");
     });
 
+    it("a different non-200 on each side is not 'the same': prod 404 with a candidate 500 still fails, high", async () => {
+      stub((h, n) => (n === "3" ? (h === "cand.example.com" ? 500 : 404) : 200));
+      const r = await run();
+      expect(r.status).toBe("fail");
+      expect(r.issues.find((i) => i.id === "plp-pagination:cand:page3:status-500")).toMatchObject({ severity: "high" });
+      expect(r.issues.find((i) => i.id === "plp-pagination:cand:page3:status-500")?.inconclusive).toBeUndefined();
+    });
+
+    it("EMPTY READ guard: page 2 served by neither side compared nothing: skipped, never a pass", async () => {
+      stub((_h, n) => (n === "1" ? 200 : 404));
+      const r = await run();
+      expect(r.issues.filter((i) => !i.inconclusive)).toEqual([]);
+      expect(r.status).toBe("skipped");
+      expect(r.summary).toContain("nothing compared");
+    });
+
+    it("page 2 failing differently on each side still fails on the candidate", async () => {
+      stub((h, n) => (n === "1" ? 200 : h === "cand.example.com" ? 500 : 404));
+      const r = await run();
+      expect(r.status).toBe("fail");
+      expect(r.issues.some((i) => i.id === "plp-pagination:cand:page2:status-500" && !i.inconclusive)).toBe(true);
+    });
+
     it("a 404 on the candidate alone still fails, high", async () => {
       stub((h, n) => (h === "cand.example.com" && n === "3" ? 404 : 200));
       const r = await run();

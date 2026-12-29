@@ -8,6 +8,7 @@ import { type Readiness, readiness, readinessExit } from "../hub/readiness.ts";
 import { type QaContract, normalizePages, siteKey } from "./contract.ts";
 import { type StandaloneContext, standaloneContext } from "./mode.ts";
 import { type ItemId, STORE_ONLY_ITEMS, type QaProfile } from "./profiles.ts";
+import { listRuns } from "../storage/fs.ts";
 
 /**
  * `parity qa run` — do the measuring a standalone QA needs, then judge it.
@@ -143,7 +144,7 @@ export interface QaRunPlan {
  */
 export function planQaRun(
   ctx: StandaloneContext,
-  o: { output: string; scope?: string[]; sweep?: boolean },
+  o: { output: string; scope?: string[]; sweep?: boolean; dir?: string; stepTimeoutMin?: number },
 ): QaRunPlan {
   const { qa, profile } = ctx;
   const cand = qa.candUrl as string;
@@ -151,6 +152,14 @@ export function planQaRun(
   const notApplied: string[] = [];
   const steps: QaStepPlan[] = [];
   const pages = o.scope ?? qa.pages;
+  // Everything a runner would otherwise read from the CWD's `.parity/` (its plan, whose decisions
+  // mark findings `accepted`; its routes.json; its recorded site profile) is this QA's dir instead:
+  // `qa run --dir /tmp/qa-x` started inside another migration's repo must not judge this candidate
+  // with that migration's plan and routes. A dir with no routes.json means no scope.
+  const local = o.dir ? { routes: o.dir } : {};
+  // The owner's answer on store versus content (qa.json `site`), never a re-detection from the home
+  // page: a headless store read as content would lose the e2e module.
+  const siteProfile = qa.site ? { profile: qa.site.kind } : {};
 
   if (profile.run.base === "run") {
     if (profile.run.skipChecks?.length)
@@ -173,6 +182,12 @@ export function planQaRun(
         interactive: false,
         ...(profile.run.only ? { only: profile.run.only.join(",") } : {}),
         ...(pages?.length ? { pages: pages.join(",") } : {}),
+        ...(o.dir ? { planDir: o.dir } : {}),
+        ...local,
+        ...siteProfile,
+        // The run's own watchdog (default 30 min) exits the whole process: give it the step's budget,
+        // so a long `run` is not killed by its own cap long before `--step-timeout`.
+        timeout: o.stepTimeoutMin ?? DEFAULT_STEP_TIMEOUT_MIN,
         why: `parity qa run, profile ${profile.id}`,
       },
     });
@@ -195,6 +210,8 @@ export function planQaRun(
         output: o.output,
         failOn: "critical,high",
         open: false,
+        ...local,
+        ...siteProfile,
       },
     });
   }
@@ -214,9 +231,18 @@ export function planQaRun(
         viewports: "desktop,mobile",
         output: o.output,
         failOn: "critical,high",
+        ...local,
         // Never files cards: no `board`, no `yes`. Filing is `parity sweep file`, a person's call.
       },
     });
+  if (applies(qa, profile, "checkout") && !(typeof profile.readiness.checkout === "object" && "attest" in profile.readiness.checkout))
+    notApplied.push(
+      "checkout: the sweep runs the checkout flow only with `checkout.enabled` in .parityrc.json; without it the checkout item stays unknown (never a pass)",
+    );
+  if (profile.run.base === "run" && profile.run.only && !profile.run.flows)
+    notApplied.push(
+      `profile ${profile.id} limits modules (${profile.run.only.join(", ")}): the run captures only the flows readiness reads (${flows}), so checks that need other flows have less to judge`,
+    );
   return { steps, notApplied };
 }
 
@@ -241,12 +267,16 @@ const fail = (msg: string, json?: boolean): number => {
   return 2;
 };
 
-/** Resolve after `ms` with a marker, without keeping the process alive for it. */
+/**
+ * Resolve after `ms` with a marker. NOT `unref`'d: a step left hanging with no live handle of its own
+ * (an idle run whose browser is gone) would otherwise let the event loop drain, and the process
+ * would end with exit 0 and no readiness.json, leaving the previous run's on disk. The timer keeps
+ * it alive until the step returns or the deadline marks it abandoned.
+ */
 function deadline(ms: number): { promise: Promise<"timeout">; cancel: () => void } {
   let t: ReturnType<typeof setTimeout> | undefined;
   const promise = new Promise<"timeout">((r) => {
     t = setTimeout(() => r("timeout"), ms);
-    t.unref?.();
   });
   return { promise, cancel: () => clearTimeout(t) };
 }
@@ -292,11 +322,15 @@ export async function qaRunCommand(
     );
   const scope = parseScope(opts.scope);
   if (scope.error) return fail(scope.error, opts.json);
+  // `--step-timeout abc`, 0 or a negative would fire every deadline at once: each step "abandoned"
+  // the moment it starts, all of them running at the same time, nothing measured.
+  if (opts.stepTimeoutMin !== undefined && !(Number.isFinite(opts.stepTimeoutMin) && opts.stepTimeoutMin > 0))
+    return fail(`--step-timeout ${String(opts.stepTimeoutMin)}: minutes, a number above 0`, opts.json);
 
   const output = resolve(opts.output ?? join(dir, "parity-output"));
   let plan: QaRunPlan;
   try {
-    plan = planQaRun(ctx, { output, scope: scope.paths, sweep: opts.sweep });
+    plan = planQaRun(ctx, { output, scope: scope.paths, sweep: opts.sweep, dir, stepTimeoutMin: opts.stepTimeoutMin });
   } catch (e) {
     return fail((e as Error).message, opts.json);
   }
@@ -318,6 +352,32 @@ export async function qaRunCommand(
   const r = typeof runners === "function" ? await runners() : runners;
   mkdirSync(output, { recursive: true });
   const startedAt = opts.now ?? new Date();
+  // Until this command writes its verdict, readiness.json says a run is under way, never the last
+  // run's `ready`: the runners' own watchdogs can end the process (`run` exits 130 at its cap, the
+  // e2e/sweep watchdog SIGKILLs its pid, which is this one), and a reader must not find yesterday's
+  // pass behind a run that died. The same goes for the exit code if the process ends on its own.
+  writeAtomic(
+    join(dir, READINESS_FILE),
+    `${JSON.stringify(
+      {
+        ready: false,
+        checkedAt: startedAt.toISOString(),
+        items: [
+          {
+            id: "qa-run",
+            label: "qa run terminou",
+            status: "unknown",
+            detail: `parity qa run começou em ${startedAt.toISOString()} e não escreveu o veredito: ainda rodando, ou interrompido (rode de novo)`,
+          },
+        ],
+        qaRun: { startedAt: startedAt.toISOString(), output, state: "running" },
+      },
+      null,
+      2,
+    )}\n`,
+  );
+  const exitCodeBefore = process.exitCode;
+  process.exitCode = 2;
   const results: QaStepResult[] = [];
   if (!opts.json) for (const n of plan.notApplied) console.log(`not applied: ${n}`);
   if (scope.paths && !opts.json)
@@ -336,6 +396,7 @@ export async function qaRunCommand(
       console.log(
         `\n▶ qa run: ${step.name} ${"url" in step.opts ? step.opts.url : step.opts.cand}`,
       );
+    const before = new Set(listRuns(output).map((x) => x.id));
     const cap = deadline((opts.stepTimeoutMin ?? DEFAULT_STEP_TIMEOUT_MIN) * 60_000);
     try {
       const work =
@@ -356,6 +417,17 @@ export async function qaRunCommand(
           error: `did not return in ${opts.stepTimeoutMin ?? DEFAULT_STEP_TIMEOUT_MIN} min; abandoned, readiness reads what it left on disk`,
           seconds: Math.round((Date.now() - t0) / 1000),
         });
+      } else if (!listRuns(output).some((x) => !before.has(x.id))) {
+        // The real runners fail by RETURNING (pre-flight, bad config, "no capture completed": exit 2
+        // and no report). Readiness would then read the last report on disk, a day-old pass, as
+        // today's: the step is an error, so neither the exit nor readiness.json says ready.
+        results.push({
+          name: step.name,
+          code,
+          error: `returned ${code} and left no new report in ${output}: nothing was measured by this step; what readiness reads for it is older`,
+          seconds: Math.round((Date.now() - t0) / 1000),
+        });
+        if (!opts.json) console.error(`${step.name}: ${results.at(-1)?.error}`);
       } else results.push({ name: step.name, code, seconds: Math.round((Date.now() - t0) / 1000) });
     } catch (e) {
       results.push({
@@ -371,9 +443,14 @@ export async function qaRunCommand(
 
   // The same reading `parity readiness --dir <dir> --output <output>` gives, never a second judge.
   const reading: Readiness = readiness(dir, { output, now: opts.now });
+  const broken = results.filter((x) => x.error).map((x) => x.name);
   const snapshot = {
     ...reading,
+    // A step that measured nothing leaves older evidence in its items: the reading cannot be `ready`.
+    ready: reading.ready && !broken.length,
     qaRun: {
+      state: broken.length ? "incomplete" : "done",
+      ...(broken.length ? { incomplete: `passo(s) sem medição nova: ${broken.join(", ")}` } : {}),
       startedAt: startedAt.toISOString(),
       finishedAt: new Date().toISOString(),
       output,
@@ -389,7 +466,8 @@ export async function qaRunCommand(
     console.log(`\nreadiness.json written to ${join(dir, READINESS_FILE)}`);
   }
   const code = readinessExit(reading);
-  // A step that threw, or never came back, leaves the evidence it should have refreshed stale: a
-  // newer-looking pass from an earlier run must not become exit 0 on a day the run itself broke.
-  return code === 0 && results.some((s) => s.error) ? 2 : code;
+  process.exitCode = exitCodeBefore;
+  // A step that threw, never came back, or returned without a new report leaves the evidence it
+  // should have refreshed stale: an older pass must not become exit 0 on a day the run itself broke.
+  return code === 0 && broken.length ? 2 : code;
 }
