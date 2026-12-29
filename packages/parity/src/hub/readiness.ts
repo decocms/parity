@@ -8,7 +8,7 @@ import { interruptedFlows } from "../qa/runs.ts";
 import { scoreOfRecord } from "../migrate/score.ts";
 import { llmFeatureHealth } from "../llm/usage.ts";
 import { defaultOutput, readEvents, readJson, readJsonl, readQuestions } from "./data.ts";
-import { checklistReadinessItem } from "../qa/checklist.ts";
+import { checklistReadinessItem, cutoverReadinessItem } from "../qa/checklist.ts";
 import { parseQueue } from "./queue.ts";
 import { queueOf } from "./queue-overlay.ts";
 import {
@@ -43,6 +43,11 @@ export interface Readiness {
    * Absent in migration mode. An excluded item is never in `items` and never a pass.
    */
   excluded?: ExcludedItem[];
+  /**
+   * What can only be verified while the site switches over (the checklist's `cutover` section).
+   * Reported apart and never part of `ready`, unless asked with `cutover: true`: then it is an item.
+   */
+  cutover?: Pick<ReadinessItem, "status" | "detail">;
   /** Standalone QA only: the profile and site kind this reading was judged under. */
   standalone?: {
     profile: string;
@@ -65,6 +70,8 @@ export interface ReadinessOptions {
   /** Verified-identical share of in-use components required. Default 90. */
   minIdentical?: number;
   now?: Date;
+  /** Judge the cutover items too: the gate for `done`, not for entering go-live. */
+  cutover?: boolean;
   /**
    * Scope to a milestone: plan page PATHS and flow names. Judged scoped: components on those
    * pages, open cards filed on them, the named flows. Everything else stays and is marked
@@ -87,6 +94,15 @@ export interface ReadinessOptions {
 }
 
 export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {
+  const r = judged(dir, opts);
+  const cutover = cutoverReadinessItem(dir);
+  if (!cutover) return r;
+  if (!opts.cutover) return { ...r, cutover: { status: cutover.status, detail: cutover.detail } };
+  const item = { ...cutover, evidence: cutover.evidence && evidenceShown(dir)(cutover.evidence) };
+  return { ...r, ready: r.ready && cutover.status === "pass", items: [...r.items, item] };
+}
+
+function judged(dir: string, opts: ReadinessOptions): Readiness {
   // Standalone QA: no migration.json, a qa.json (valid or not: an invalid one is reported, never
   // skipped). A migration is never re-judged here, so everything below is exactly what it was
   // before `qa/` existed.

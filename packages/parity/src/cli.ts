@@ -55,9 +55,10 @@ import { goldenReplaceCommand } from "./commands/golden.ts";
 import { stateGetCommand, stateSetCommand } from "./commands/state.ts";
 import { coverageCommand, waiveCommand } from "./commands/coverage.ts";
 import { pluginDoctorCommand } from "./commands/doctor-plugin.ts";
+import { capabilitiesSetCommand, capabilitiesShowCommand, capabilitiesToggleCommand } from "./commands/capabilities.ts";
 import { routesAddCommand, routesRemoveCommand, routesSetCommand, routesShowCommand } from "./commands/routes.ts";
 import { scenariosCommand } from "./commands/scenarios.ts";
-import { qaChecklistInitCommand, qaChecklistListCommand, qaChecklistRecordCommand } from "./commands/qa-checklist.ts";
+import { qaChecklistAddCommand, qaChecklistInitCommand, qaChecklistListCommand, qaChecklistRecordCommand } from "./commands/qa-checklist.ts";
 import { e2eCommand } from "./commands/e2e.ts";
 import { eventCommand } from "./commands/event.ts";
 import { execCommand } from "./commands/exec.ts";
@@ -2944,6 +2945,37 @@ program
       }),
   );
 
+const capabilities = program
+  .command("capabilities")
+  .description(
+    "What this migration turns on and off (.parity/capabilities.json): purchase-journey, catalog, cms-content, login, perf, browser-sweep. Without the file the defaults come from siteProfile and the intake (a content site starts without purchase-journey, catalog and login). An invalid file or an unknown capability is exit 2, never 'all on'. Every edit logs a capabilities-changed event. The registry is recorded and shown; checks and dispatch do not read it yet. See docs/capabilities.md.",
+  )
+  // Without this the parent takes a subcommand's --dir and the edit lands in ./.parity instead.
+  .enablePositionalOptions()
+  .option("--dir <path>", "The migration's .parity directory", ".parity")
+  .option("--json", "Emit one-line JSON, with the checks and agents each capability owns", false)
+  .action((opts) => process.exit(capabilitiesShowCommand(opts)));
+const capabilitiesEdit = (cmd: Command) =>
+  cmd
+    .option("--reason <why>", "Shown wherever the capability is reported as excluded (required to turn one off)")
+    .option("--dir <path>", "The migration's .parity directory", ".parity")
+    .option("--by <who>", "Recorded in capabilities-changed (default: $PARITY_AGENT or cli)");
+capabilities.addCommand(
+  capabilitiesEdit(new Command("enable").description("Turn capabilities on").argument("<capability...>")).action((ids, opts) =>
+    process.exit(capabilitiesToggleCommand(ids, true, opts)),
+  ),
+);
+capabilities.addCommand(
+  capabilitiesEdit(new Command("disable").description("Turn capabilities off; needs --reason").argument("<capability...>")).action(
+    (ids, opts) => process.exit(capabilitiesToggleCommand(ids, false, opts)),
+  ),
+);
+capabilities.addCommand(
+  capabilitiesEdit(
+    new Command("set").description("Decide all of them at once: the named ones on, every other one off").argument("<capability...>"),
+  ).action((ids, opts) => process.exit(capabilitiesSetCommand(ids, opts))),
+);
+
 program
   .command("coverage")
   .description(
@@ -2978,10 +3010,11 @@ program
   .option("--output <path>", "Parity output dir holding runs/ (default: <dir>/parity-output; standalone QA also looks at the parity-output next to <dir>)")
   .option("--min-identical <pct>", "Share of in-use components that must be measured identical", "90")
   .option("--milestone <id>", "Judge only a milestone's pages and flows (see `parity milestones`); site-wide items stay and are marked")
+  .option("--cutover", "Also judge the checklist's `cutover` items, which can only be verified while the site switches over. The gate for calling a migration done; without it they are shown and do not count", false)
   .option("--json", "Emit one-line JSON", false)
   .action((opts) => {
     process.exit(
-      readinessCommand({ dir: opts.dir, output: opts.output, minIdentical: Number(opts.minIdentical), json: opts.json, milestone: opts.milestone }),
+      readinessCommand({ dir: opts.dir, output: opts.output, minIdentical: Number(opts.minIdentical), json: opts.json, milestone: opts.milestone, cutover: opts.cutover }),
     );
   });
 
@@ -3636,6 +3669,18 @@ qaChecklist.addCommand(
     .option("--sections <list>", "Only these sections (pages,features,third-party,forms,seo,performance,security,device)")
     .option("--json", "Emit JSON", false)
     .action((opts) => process.exit(qaChecklistInitCommand(opts))),
+);
+qaChecklist.addCommand(
+  new Command("add")
+    .description("Add one item the templates do not have. --section cutover holds what can only be verified while the site switches over: it does not count for `parity readiness`, only for `parity readiness --cutover`. Refuses an id already in use")
+    .argument("<id>", "Item id: lowercase letters, digits and dashes")
+    .requiredOption("--section <s>", "pages | features | third-party | forms | seo | performance | security | device | cutover | custom")
+    .requiredOption("--label <text>", "What to verify")
+    .option("--detail <text>", "How to verify it, and what to expect")
+    .option("--path <path>", "Candidate path the item opens")
+    .option("--dir <dir>", "The .parity/ directory", ".parity")
+    .option("--json", "Emit JSON", false)
+    .action((id, opts) => process.exit(qaChecklistAddCommand(id, opts))),
 );
 qaChecklist.addCommand(
   new Command("list")

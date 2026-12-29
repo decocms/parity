@@ -194,6 +194,18 @@
     {
       "pattern": "\\.(pid|log)$",
       "home": "jobs/<name>.pid / jobs/<name>.log"
+    },
+    {
+      "pattern": "^go-?live-?(notes?|checklist)$",
+      "home": "the `cutover` section of qa/checklist.json (`parity qa checklist add <id> --section cutover --label <what to verify>`, gated by `parity readiness --cutover`)"
+    },
+    {
+      "pattern": "^routing-?conflicts?$",
+      "home": "a parked question (`parity question add`), then `state.decisions` once the owner answers (`parity state append decisions`)"
+    },
+    {
+      "pattern": "^lock-?files?(-?rules?)?$",
+      "home": "`conventions.rules`, which porter and fixer receive verbatim"
     }
   ]
 }
