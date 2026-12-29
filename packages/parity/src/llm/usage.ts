@@ -52,19 +52,23 @@ export interface UsageLine extends UsageTokens {
   /** Nth dispatch of a producer on the same card/page (hooks/emit-agent-lifecycle.mjs); absent when unknown. */
   attempt?: number;
   turns?: number;
+  /** The Agent SDK session, for a dispatch the hub ran: a resumed one reports the session's total. */
+  sessionId?: string;
   /** Tokens per model when a dispatch used more than one, so cost can be applied at read time. */
-  models?: Record<
-    string,
-    {
-      input: number;
-      output: number;
-      cacheRead: number;
-      cacheWrite: number;
-      /** Of `cacheWrite`, the 1-hour part; absent when the transcript did not split the writes. */
-      cacheWrite1h?: number;
-    }
-  >;
+  models?: ModelTokens;
 }
+
+export type ModelTokens = Record<
+  string,
+  {
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+    /** Of `cacheWrite`, the 1-hour part; absent when the transcript did not split the writes. */
+    cacheWrite1h?: number;
+  }
+>;
 
 const scope = new AsyncLocalStorage<UsageTokens & { served?: string; failure?: string }>();
 
@@ -167,6 +171,64 @@ export async function recordUsage<T>(
       }
     }
   }
+}
+
+/**
+ * What a dispatch spent, given what its session reports. The SDK's `modelUsage` on a resumed session
+ * starts from the total its transcript saved, so the earlier dispatches of the session, which are in
+ * the ledger already, come off it. A total smaller than they are was not carried over: it stands.
+ */
+export function sinceResume(
+  total: ModelTokens,
+  ledger: Array<Partial<UsageLine>>,
+  sessionId: string | undefined,
+): ModelTokens {
+  const out = structuredClone(total);
+  if (!sessionId) return out;
+  for (const l of uniqueAgents(ledger)) {
+    if (l.kind !== "agent" || l.sessionId !== sessionId) continue;
+    for (const [model, before] of Object.entries(l.models ?? {})) {
+      const now = out[model];
+      if (!now) return total;
+      for (const k of ["input", "output", "cacheRead", "cacheWrite"] as const) {
+        now[k] -= before[k];
+        if (now[k] < 0) return total;
+      }
+      if (now.cacheWrite1h !== undefined) {
+        // One of the two did not split its writes: what is left has no split either.
+        if (before.cacheWrite1h === undefined && before.cacheWrite) now.cacheWrite1h = undefined;
+        else now.cacheWrite1h = Math.max(0, now.cacheWrite1h - (before.cacheWrite1h ?? 0));
+      }
+    }
+  }
+  return out;
+}
+
+/** One dispatch's line. Tokens only: cost is applied when the ledger is read (`priceLines`). Throws when the disk does. */
+export function appendAgentUsage(
+  dir: string,
+  line: Omit<UsageLine, keyof UsageTokens | "kind" | "model"> & { models: ModelTokens },
+): UsageLine {
+  const used = Object.entries(line.models).filter(
+    ([, t]) => t.input + t.output + t.cacheRead + t.cacheWrite > 0,
+  );
+  const sum = (k: "input" | "output" | "cacheRead" | "cacheWrite") =>
+    used.length ? used.reduce((n, [, t]) => n + t[k], 0) : null;
+  const full: UsageLine = {
+    ...line,
+    kind: "agent",
+    // The model that wrote the most is the dispatch's; `models` keeps the split for pricing.
+    model: used.sort((a, b) => b[1].output - a[1].output)[0]?.[0] ?? line.requestedModel ?? "unknown",
+    input: sum("input"),
+    output: sum("output"),
+    cacheRead: sum("cacheRead"),
+    cacheWrite: sum("cacheWrite"),
+    costUsd: null,
+    models: Object.fromEntries(used),
+    ...(used.length ? {} : { usage: "unreported" as const }),
+  };
+  appendFileSync(join(dir, "llm-usage.jsonl"), `${JSON.stringify(full)}\n`);
+  return full;
 }
 
 export interface UsageBucket {

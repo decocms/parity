@@ -1,0 +1,763 @@
+/**
+ * One agent, one task, one worktree, over the Claude Agent SDK (#905). It runs what it is told: what
+ * comes next is the router's decision, and nothing here loops.
+ *
+ * What holds for every dispatch, whatever happens to it:
+ *   - `done` needs a success result message. An empty stream is `lost`, never a pass.
+ *   - Every message reaches the step ledger, and the ledger is closed.
+ *   - Work that did not finish is committed and pushed to the task's own branch, and the session id is
+ *     recorded, so a later dispatch can go on (`resume`). A SIGKILL is the exception: the work is then
+ *     only on this machine's disk, and an unmatched `agent-start` is what says so.
+ */
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import type {
+  EffortLevel,
+  HookCallback,
+  Options,
+  SDKMessage,
+  SDKResultMessage,
+} from "@anthropic-ai/claude-agent-sdk";
+import { hubConfig, report } from "../../../../hooks/lib/hub-lease.mjs";
+import { GATES, result as parityResult, verdictOf } from "../../../../hooks/lib/parity-result.mjs";
+import { brief } from "../../../../hooks/lib/redact.mjs";
+import { parseResetMs } from "../../../../hooks/lib/token-pool.mjs";
+import { emitEvent } from "../events.ts";
+import { closeReasons, startHalt } from "../halts.ts";
+import { DEAD_TEXT, LIMIT_TEXT, leaseCredential } from "../llm/providers/claude-agent-sdk.ts";
+import { type ModelTokens, appendAgentUsage, priceLines, sinceResume } from "../llm/usage.ts";
+import { resolveRoutesScope } from "../scope/routes.ts";
+import { openSteps } from "../steps/ledger.ts";
+import { readJson, readJsonl } from "./data.ts";
+import { type RepoFacts, type Wip, repoFacts, saveWip } from "./dispatch-git.ts";
+import { LAYER, type Policy, type Verdict, judge } from "./dispatch-policy.ts";
+
+export interface DispatchInput {
+  /** The migration's `.parity/`. */
+  dir: string;
+  /** A file name in agents/, without `.md`. */
+  agent: string;
+  prompt: string;
+  /** The task's worktree, already on the task's branch. */
+  cwd: string;
+  /** No default: an agent without a ceiling is a decision somebody has to make. */
+  maxTurns: number;
+  maxBudgetUsd: number;
+  /** The session of an earlier dispatch of this task (`DispatchResult.sessionId`), on the machine and in the worktree it ran in. */
+  resume?: string;
+  /** Over the agent's front matter. */
+  model?: string;
+  effort?: EffortLevel;
+  /** What it works on, as the events and the usage ledger name it. A batch joins its cards with "+". */
+  task?: {
+    phase?: string;
+    round?: number;
+    page?: string;
+    component?: string;
+    card?: string;
+    attempt?: number;
+  };
+  /** Extra variables for the agent's process (a `GH_TOKEN` scoped to its repo). Nothing else is inherited but `INHERITED`. */
+  env?: Record<string, string>;
+  /** External servers. The name decides the tool names, so it must be the one in the front matter (`plugin_parity_context7`). */
+  mcpServers?: Options["mcpServers"];
+  signal?: AbortSignal;
+}
+
+type DispatchStatus = "done" | "failed" | "limited" | "parked" | "aborted" | "lost";
+
+export interface DispatchResult {
+  status: DispatchStatus;
+  dispatchId: string;
+  /** Pass it back as `resume`. Null when no session began. */
+  sessionId: string | null;
+  /** Why it is not `done`. */
+  reason?: string;
+  /** `limited`: which ceiling. Its own two can be raised; `usage` is the account's, until `resetAt` when the SDK said it. */
+  limit?: "budget" | "turns" | "usage";
+  resetAt?: string;
+  /** `parked`: the question the owner has to answer. */
+  questionId?: string;
+  /** The agent's own verdict (PARITY_RESULT). Undefined on a `done` dispatch = it reported none, which is not success. */
+  ok?: boolean;
+  /** Its last message. */
+  text?: string;
+  turns?: number;
+  /** Priced from tokens; null = not measured or no price. A floor when `costPartial`. */
+  costUsd: number | null;
+  costPartial?: boolean;
+  /** What happened to unfinished work; absent when `done`. */
+  wip?: Wip;
+  /** Steps the ledger could not write. */
+  stepsLost: number;
+}
+
+type Sdk = Pick<
+  typeof import("@anthropic-ai/claude-agent-sdk"),
+  "query" | "createSdkMcpServer" | "tool"
+>;
+export interface DispatchDeps {
+  sdk?: Sdk;
+  agentsDir?: string;
+  /** How long an aborted query may take to end before it is left behind. */
+  abortGraceMs?: number;
+}
+
+// ---- the agent's definition -----------------------------------------------------------------------
+
+interface AgentFile {
+  description: string;
+  model?: string;
+  effort?: EffortLevel;
+  tools: string[];
+  prompt: string;
+}
+
+/** The checkout's agents/, from `src/hub/` and from the bundled `dist/`. Shipping them in the npm package is #907. */
+const AGENT_DIRS = ["../../../../agents", "../../../agents"].map((d) =>
+  resolve(dirname(fileURLToPath(import.meta.url)), d),
+);
+
+export function loadAgent(name: string, agentsDir?: string): AgentFile {
+  if (!/^[a-z][a-z-]*$/.test(name)) throw new Error(`"${name}" is not an agent name`);
+  const looked = (agentsDir ? [agentsDir] : AGENT_DIRS).map((d) => join(d, `${name}.md`));
+  const file = looked.find((f) => existsSync(f));
+  if (!file)
+    throw new Error(
+      `no definition for agent "${name}": looked for ${looked.join(" and ")}. The hub's dispatch needs a parity checkout (the npm package does not carry agents/ yet).`,
+    );
+  const [, head, prompt] =
+    /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(readFileSync(file, "utf8")) ?? [];
+  const field = (k: string) => new RegExp(`^${k}:\\s*(.+)$`, "m").exec(head ?? "")?.[1]?.trim();
+  const tools = /^\[(.*)\]$/
+    .exec(field("tools") ?? "")?.[1]
+    ?.split(",")
+    .map((t) => t.trim())
+    .filter(Boolean);
+  // Without a list the SDK would hand over every tool it has.
+  if (!prompt?.trim() || !tools?.length)
+    throw new Error(`${file} has no prompt or no \`tools: [...]\` list in its front matter`);
+  return {
+    description: field("description")?.replace(/^"|"$/g, "") ?? name,
+    model: field("model"),
+    effort: field("effort") as EffortLevel | undefined,
+    tools,
+    prompt: prompt.trim(),
+  };
+}
+
+// ---- its environment ------------------------------------------------------------------------------
+
+/** What a process needs to run at all. Everything else in the hub's environment stays in the hub. */
+const INHERITED =
+  /^(PATH|HOME|USER|LOGNAME|SHELL|LANG|LC_\w+|TZ|TERM|SSH_AUTH_SOCK|XDG_\w+|CLAUDE_CONFIG_DIR|PLAYWRIGHT_BROWSERS_PATH|NODE_EXTRA_CA_CERTS|SSL_CERT_(FILE|DIR)|(HTTPS?|NO|https?|no)_(PROXY|proxy))$/;
+/** The process's own Claude credential, used only when the hub leased none. */
+const CREDENTIAL = /^(ANTHROPIC_(API_KEY|AUTH_TOKEN|BASE_URL)|CLAUDE_CODE_OAUTH_TOKEN)$/;
+
+function agentEnv(
+  input: DispatchInput,
+  scratch: string,
+  leased: Record<string, string | undefined> | undefined,
+): Record<string, string | undefined> {
+  const pick = (re: RegExp) =>
+    Object.fromEntries(Object.entries(process.env).filter(([k]) => re.test(k)));
+  return {
+    ...pick(INHERITED),
+    ...(leased ?? pick(CREDENTIAL)),
+    TMPDIR: scratch,
+    PARITY_AGENT: input.agent,
+    // The agent reads pages nobody vetted: the model credential must not be in the shell it opens.
+    CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1",
+    // `settingSources: []` does not cover the memory of earlier sessions in this directory.
+    CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+    // The agent, its runner, and no deeper.
+    CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: "1",
+    ...input.env,
+  };
+}
+
+/** The prompts in agents/ were written for the plugin, where the agent makes its own worktree. */
+const houseRules = (repo: RepoFacts) => `
+## This dispatch
+
+You are already in your own git worktree, \`${repo.root}\`${repo.branch ? `, on the branch \`${repo.branch}\`` : ""}. This replaces any step above that creates a worktree or a branch: stay on this one.
+- ${repo.pushTo.length ? `Push only with \`git push ${repo.pushTo[0]} HEAD:refs/heads/${repo.branch}\`.` : "This task pushes nothing."} Never merge.
+- Write inside the worktree. Temporary files go under \`$TMPDIR\`.
+- Write commands out in full. One the policy cannot read (a program name in a variable, a script piped into a shell) is refused.
+- When a tool call is refused, the reason is the answer. Do not look for another way to the same action: say in your reply what you needed.`;
+
+// ---- shutdown -------------------------------------------------------------------------------------
+
+/** The session of the process that dispatches: the readers of `events.jsonl` take a new one for a restart, so agents in parallel share it. */
+const HUB_SESSION = `hub-${randomUUID()}`;
+const ACTIVE = new Map<string, { abort: (why: string) => void; ended: Promise<unknown> }>();
+
+/** Stop every dispatch of this process and wait until each one saved its work. For the hub's own shutdown. */
+export async function stopDispatches(why: string): Promise<void> {
+  const all = [...ACTIVE.values()];
+  for (const d of all) d.abort(why);
+  await Promise.allSettled(all.map((d) => d.ended));
+}
+
+let alone = false;
+const onSignal = (signal: NodeJS.Signals) => {
+  void stopDispatches(`the process got ${signal}`).then(() => {
+    // Our listener took away the default (die); with nobody else listening, give it back.
+    if (alone) process.kill(process.pid, signal);
+  });
+};
+function track(id: string, entry: { abort: (why: string) => void; ended: Promise<unknown> }) {
+  if (ACTIVE.size === 0) {
+    alone = process.listenerCount("SIGTERM") + process.listenerCount("SIGINT") === 0;
+    process.on("SIGTERM", onSignal);
+    process.on("SIGINT", onSignal);
+  }
+  ACTIVE.set(id, entry);
+}
+function untrack(id: string) {
+  ACTIVE.delete(id);
+  if (ACTIVE.size) return;
+  process.off("SIGTERM", onSignal);
+  process.off("SIGINT", onSignal);
+}
+
+// ---- the dispatch ---------------------------------------------------------------------------------
+
+/** Throws only on a call that could not start (no such agent, not a worktree, no ceiling); from then on every end is a result. */
+export async function dispatch(
+  input: DispatchInput,
+  deps: DispatchDeps = {},
+): Promise<DispatchResult> {
+  for (const k of ["maxTurns", "maxBudgetUsd"] as const)
+    if (!(Number.isFinite(input[k]) && input[k] > 0))
+      throw new Error(`${k} must be a positive number`);
+  const def = loadAgent(input.agent, deps.agentsDir);
+  const runner = def.tools.includes("Agent") ? loadAgent("runner", deps.agentsDir) : null;
+  // #903 (c) goes here: an agent, or a tool of `def.tools`, whose capability is off is refused before anything starts.
+  const dir = resolve(input.dir);
+  const state = readJson<{ target?: { branch?: unknown } }>(join(dir, "migration.json"));
+  const base = state?.target?.branch;
+  const repo = await repoFacts(input.cwd, typeof base === "string" ? base : undefined);
+
+  const id = `d-${randomUUID()}`;
+  const controller = new AbortController();
+  const abort = (why: string) => controller.abort(new Error(why));
+  const onAbort = () =>
+    abort(String((input.signal?.reason as Error)?.message ?? input.signal?.reason ?? "aborted"));
+  if (input.signal?.aborted) onAbort();
+  else input.signal?.addEventListener("abort", onAbort, { once: true });
+  const ended = run(input, deps, { id, dir, def, runner, repo, controller });
+  track(id, { abort, ended });
+  try {
+    return await ended;
+  } finally {
+    untrack(id);
+    input.signal?.removeEventListener("abort", onAbort);
+  }
+}
+
+interface Context {
+  id: string;
+  dir: string;
+  def: AgentFile;
+  runner: AgentFile | null;
+  repo: RepoFacts;
+  controller: AbortController;
+}
+
+/** What the stream said, as far as it got. */
+interface Heard {
+  sessionId: string | null;
+  result: SDKResultMessage | null;
+  thrown?: string;
+  /** The account's limit, while the last word about it is a refusal. */
+  usageLimit: { resetAt?: number } | null;
+  parked?: string;
+  text?: string;
+  tokens: Map<string, { model: string; usage: RawUsage }>;
+}
+interface RawUsage {
+  input_tokens?: number | null;
+  output_tokens?: number | null;
+  cache_read_input_tokens?: number | null;
+  cache_creation_input_tokens?: number | null;
+}
+
+async function run(input: DispatchInput, deps: DispatchDeps, x: Context): Promise<DispatchResult> {
+  const { id, dir, def, repo, controller } = x;
+  const startedAt = Date.now();
+  const agent = `parity:${input.agent}`;
+  const model = input.model ?? def.model;
+  const task = input.task ?? {};
+  const steps = openSteps(dir, id);
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), "parity-dispatch-")));
+  const heard: Heard = { sessionId: null, result: null, usageLimit: null, tokens: new Map() };
+  let out: DispatchResult = {
+    status: "lost",
+    dispatchId: id,
+    sessionId: null,
+    costUsd: null,
+    stepsLost: 0,
+  };
+  let label: string | undefined;
+  try {
+    emitEvent(dir, "agent-start", {
+      agent,
+      id,
+      task: brief(input.prompt, 120),
+      ...task,
+      worktree: repo.root,
+      model,
+      session: HUB_SESSION,
+      source: "dispatch",
+    });
+    const account = await leaseCredential(model, input.agent);
+    if (account && "refused" in account) {
+      // Fail closed: never fall back to another credential.
+      out = { ...out, status: account.unreachable ? "failed" : "limited", reason: account.refused };
+      if (!account.unreachable)
+        out = {
+          ...out,
+          limit: "usage",
+          ...(account.earliestAt ? { resetAt: account.earliestAt } : {}),
+        };
+    } else {
+      label = account?.label;
+      try {
+        await consume(
+          input,
+          deps,
+          x,
+          { steps, scratch, model, env: agentEnv(input, scratch, account?.env) },
+          heard,
+        );
+      } catch (e) {
+        heard.thrown = (e as Error).message || String(e);
+      }
+      out = { ...out, ...outcome(heard, controller.signal) };
+    }
+    if (out.status !== "done")
+      out.wip = await saveWip(
+        repo,
+        `wip(${input.agent}): ${out.status} — ${brief(out.reason ?? "no reason given", 60)}\n\nDispatch ${id}, stopped before it finished.`,
+      );
+    out = {
+      ...out,
+      ...spent(dir, input, heard, { id, agent, model, ms: Date.now() - startedAt, out }),
+    };
+  } catch (e) {
+    // A bug in the closing steps must not turn into a dispatch nobody closed.
+    out = { ...out, status: "failed", reason: `dispatch: ${(e as Error).message}` };
+  }
+  try {
+    const said = parityResult(out.text);
+    // The triager and the card reviewer report counts and no verdict: having reported is their `ok`.
+    if (out.status === "done") out.ok = said.ok ?? ("ok" in said ? true : undefined);
+    // After the usage line: whoever collects tokens at a stop then finds this dispatch counted.
+    emitEvent(dir, "agent-stop", {
+      agent,
+      id,
+      round: task.round,
+      card: task.card,
+      ok: out.status === "done" ? out.ok : false,
+      signal:
+        out.status === "done" ? said.signal : `${out.status}: ${brief(out.reason ?? "", 140)}`,
+      probeGap: said.probeGap,
+      durationMs: Date.now() - startedAt,
+      status: out.status,
+      reason: out.reason && brief(out.reason, 300),
+      limit: out.limit,
+      resetAt: out.resetAt,
+      sessionId: out.sessionId,
+      questionId: out.questionId,
+      wip: out.wip && {
+        sha: out.wip.sha,
+        pushed: out.wip.pushed,
+        left: out.wip.left.length,
+        problem: out.wip.problem && brief(out.wip.problem, 200),
+      },
+      source: "dispatch",
+    });
+    const verdict =
+      out.status === "done" && GATES.has(input.agent) ? verdictOf(out.text) : undefined;
+    if (verdict)
+      emitEvent(dir, "review-verdict", {
+        ...task,
+        verdict: verdict.approved ? "approve" : "changes",
+        by: input.agent,
+        reasons: verdict.reasons,
+        detail: verdict.detail,
+        id,
+      });
+    if (out.limit === "usage")
+      startHalt(dir, "usage-limit", {
+        detail: `dispatch ${id}`,
+        resetAt: out.resetAt ? Date.parse(out.resetAt) : undefined,
+      });
+    else if (out.status === "done") closeReasons(dir, ["usage-limit"], `dispatch ${id} ran`);
+    await tellHub(label, out, heard);
+  } catch (e) {
+    console.error(`[dispatch] ${id}: its end was not fully recorded: ${(e as Error).message}`);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+    out.stepsLost = (await steps.close()).lost;
+  }
+  return out;
+}
+
+async function consume(
+  input: DispatchInput,
+  deps: DispatchDeps,
+  { id, dir, def, runner, repo, controller }: Context,
+  o: {
+    steps: ReturnType<typeof openSteps>;
+    scratch: string;
+    model?: string;
+    env: Record<string, string | undefined>;
+  },
+  heard: Heard,
+): Promise<void> {
+  controller.signal.throwIfAborted();
+  const sdk = deps.sdk ?? (await import("@anthropic-ai/claude-agent-sdk"));
+  const { steps } = o;
+  const policy: Policy = {
+    agent: input.agent,
+    tools: { [input.agent]: def.tools, ...(runner ? { runner: runner.tools } : {}) },
+    worktree: repo.root,
+    scratch: o.scratch,
+    dir: existsSync(dir) ? realpathSync(dir) : dir,
+    branch: repo.branch,
+    pushTo: repo.pushTo,
+    aliases: repo.aliases,
+    routes: { state: "none" },
+  };
+  /** Where the agent's shell was at its last call: `canUseTool` is not told. */
+  let cwd: string = repo.root;
+  const verdictOn = (
+    tool: string,
+    args: Record<string, unknown>,
+    caller?: string,
+  ): Verdict | null => {
+    if (heard.parked)
+      return {
+        action: "owner-only",
+        reason: `this task is parked until the owner answers ${heard.parked}. Stop here.`,
+      };
+    try {
+      // Read each time: the owner may narrow the scope while an agent runs.
+      return judge(tool, args, { ...policy, routes: resolveRoutesScope(dir) }, { caller, cwd });
+    } catch (e) {
+      return {
+        action: "unreadable",
+        reason: `the policy failed on this call (${(e as Error).message}), so it is refused.`,
+      };
+    }
+  };
+  const denied = (
+    toolName: string,
+    reason: string,
+    toolUseId?: string,
+    agentId?: string,
+    type?: string,
+  ) =>
+    steps.record({
+      type: "permission-denied",
+      toolName,
+      reason,
+      toolUseId,
+      parentAgent: agentId ? { id: agentId, type: type ?? null, toolUseId: null } : null,
+    });
+
+  const guard: HookCallback = async (call, toolUseId) => {
+    if (call.hook_event_name !== "PreToolUse") return {};
+    if (!call.agent_id && call.cwd) cwd = call.cwd;
+    const v = verdictOn(
+      call.tool_name,
+      (call.tool_input ?? {}) as Record<string, unknown>,
+      call.agent_type,
+    );
+    if (!v) return {};
+    // The SDK reports the denials of its rules and modes, and none of a hook's.
+    denied(call.tool_name, `${v.action}: ${v.reason}`, toolUseId, call.agent_id, call.agent_type);
+    const unasked =
+      LAYER[v.action] === "approval" ? " It needs the owner, and nobody can be asked yet." : "";
+    return {
+      hookSpecificOutput: {
+        hookEventName: "PreToolUse",
+        permissionDecision: "deny",
+        permissionDecisionReason: `parity policy (${v.action}): ${v.reason}${unasked}`,
+      },
+    };
+  };
+
+  // Judged again: were the hook not to run, this is still not a yes to everything. A call of a
+  // subagent carries no agent name here, and the only subagent there is is the runner.
+  const canUseTool: Options["canUseTool"] = async (toolName, args, call) => {
+    const v = verdictOn(toolName, args, call.agentID ? "runner" : undefined);
+    if (!v) return { behavior: "allow", updatedInput: args };
+    denied(toolName, `${v.action}: ${v.reason}`, call.toolUseID, call.agentID);
+    return { behavior: "deny", message: v.reason };
+  };
+
+  const asSubagent = runner && {
+    description: runner.description,
+    prompt: `${runner.prompt}\n${houseRules(repo)}`,
+    tools: runner.tools,
+    model: runner.model,
+  };
+  const stderr: string[] = [];
+  const stream = sdk.query({
+    prompt: input.prompt,
+    options: {
+      abortController: controller,
+      cwd: repo.root,
+      env: o.env,
+      systemPrompt: `${def.prompt}\n${houseRules(repo)}`,
+      model: o.model,
+      effort: input.effort ?? def.effort,
+      maxTurns: input.maxTurns,
+      maxBudgetUsd: input.maxBudgetUsd,
+      resume: input.resume,
+      // `tools` is what removes a tool. `allowedTools` only skips the question, and before `canUseTool`
+      // is asked, so it stays unset: a tool named there would escape the approvals.
+      tools: def.tools.filter((t) => !t.startsWith("mcp__")),
+      // The prompts say `parity:runner`, its name in the plugin.
+      agents: asSubagent ? { runner: asSubagent, "parity:runner": asSubagent } : {},
+      permissionMode: "default",
+      canUseTool,
+      // Without `block`, a hook that throws lets the call through.
+      hooks: { PreToolUse: [{ hooks: [guard], onFailure: "block", timeout: 60 }] },
+      // Nobody's settings, hooks, CLAUDE.md or MCP servers: the same dispatch is the same on every machine.
+      settingSources: [],
+      strictMcpConfig: true,
+      mcpServers: input.mcpServers,
+      // The prompt quotes findings and page text: an `@path` or a `/name` in it is not a command.
+      verbatimPrompts: true,
+      // A subagent's own text belongs in the ledger too.
+      forwardSubagentText: true,
+      stderr: (s) => {
+        stderr.push(s);
+        if (stderr.length > 20) stderr.shift();
+      },
+    },
+  });
+
+  // An abort that the query ignores must not hold the shutdown: past the grace it is left behind.
+  let grace: NodeJS.Timeout | undefined;
+  const hung = new Promise<never>((_, reject) => {
+    controller.signal.addEventListener(
+      "abort",
+      () => {
+        grace = setTimeout(
+          () => reject(new Error("the query did not end after the abort")),
+          deps.abortGraceMs ?? 10_000,
+        );
+      },
+      { once: true },
+    );
+  });
+  hung.catch(() => {});
+  try {
+    const messages = stream[Symbol.asyncIterator]();
+    for (;;) {
+      const next = await Promise.race([messages.next(), hung]);
+      if (next.done) break;
+      steps.message(next.value);
+      listen(next.value, heard);
+    }
+  } catch (e) {
+    const tail = stderr.join("").trim().slice(-500);
+    throw new Error(`${(e as Error).message}${tail ? ` — ${tail}` : ""}`);
+  } finally {
+    clearTimeout(grace);
+    stream.close?.();
+  }
+}
+
+function listen(m: SDKMessage, heard: Heard): void {
+  if ("session_id" in m && typeof m.session_id === "string" && m.session_id)
+    heard.sessionId = m.session_id;
+  if (m.type === "result") {
+    heard.result = m; // the latest: a background task that ends later brings another turn and another result
+    if (m.subtype === "success") heard.text = m.result;
+  } else if (m.type === "rate_limit_event") {
+    const { status, resetsAt } = m.rate_limit_info;
+    heard.usageLimit =
+      status === "rejected" ? { ...(resetsAt ? { resetAt: resetsAt * 1000 } : {}) } : null;
+  } else if (m.type === "assistant") {
+    if (m.error === "rate_limit") heard.usageLimit ??= {};
+    // One API message arrives as several SDK messages, a block each, with the same usage.
+    if (m.message?.id && m.message.usage)
+      heard.tokens.set(m.message.id, { model: m.message.model, usage: m.message.usage });
+  }
+}
+
+function outcome(
+  heard: Heard,
+  signal: AbortSignal,
+): Partial<DispatchResult> & { status: DispatchStatus } {
+  const { result: r, sessionId, text } = heard;
+  const base = {
+    sessionId,
+    ...(text !== undefined ? { text } : {}),
+    ...(r ? { turns: r.num_turns } : {}),
+  };
+  if (heard.parked)
+    return {
+      ...base,
+      status: "parked",
+      questionId: heard.parked,
+      reason: `waits for the owner to answer ${heard.parked}`,
+    };
+  // A turn can also end "successfully" because a hook or a limit stopped it.
+  const finished = !r?.terminal_reason || r.terminal_reason === "completed";
+  if (r?.subtype === "success" && !r.is_error && finished) return { ...base, status: "done" };
+  if (signal.aborted)
+    return {
+      ...base,
+      status: "aborted",
+      reason: String((signal.reason as Error)?.message ?? signal.reason),
+    };
+  if (r?.subtype === "error_max_budget_usd" || r?.terminal_reason === "budget_exhausted")
+    return { ...base, status: "limited", limit: "budget", reason: "the dispatch spent its budget" };
+  if (r?.subtype === "error_max_turns" || r?.terminal_reason === "max_turns")
+    return {
+      ...base,
+      status: "limited",
+      limit: "turns",
+      reason: "the dispatch used all its turns",
+    };
+
+  const said = r ? (r.subtype === "success" ? r.result : r.errors.join("; ")) : heard.thrown;
+  const words =
+    said || (r ? `${r.subtype}${r.terminal_reason ? ` (${r.terminal_reason})` : ""}` : "");
+  if (
+    heard.usageLimit ||
+    /^(five_hour_line_reached|blocking_limit)$/.test(r?.terminal_reason ?? "") ||
+    LIMIT_TEXT.test(words)
+  ) {
+    const at = heard.usageLimit?.resetAt ?? parseResetMs(words, Date.now());
+    return {
+      ...base,
+      status: "limited",
+      limit: "usage",
+      reason: words || "the account reached its usage limit",
+      ...(at ? { resetAt: new Date(at).toISOString() } : {}),
+    };
+  }
+  if (r || heard.thrown) return { ...base, status: "failed", reason: words };
+  return { ...base, status: "lost", reason: "the stream ended without a result message" };
+}
+
+/** Its one line in the usage ledger. The router's ceilings are the caller's; this only counts. */
+function spent(
+  dir: string,
+  input: DispatchInput,
+  heard: Heard,
+  o: { id: string; agent: string; model?: string; ms: number; out: DispatchResult },
+): Pick<DispatchResult, "costUsd" | "costPartial"> {
+  if (!heard.sessionId && !heard.result) return { costUsd: null }; // no process ever answered
+  let models: ModelTokens = {};
+  for (const [key, u] of Object.entries(heard.result?.modelUsage ?? {})) {
+    const split =
+      (u.cacheCreationEphemeral5mInputTokens ?? 0) + (u.cacheCreationEphemeral1hInputTokens ?? 0);
+    models[u.canonicalModel ?? key.replace(/\[.*\]$/, "")] = {
+      input: u.inputTokens,
+      output: u.outputTokens,
+      cacheRead: u.cacheReadInputTokens,
+      cacheWrite: u.cacheCreationInputTokens,
+      // Only a full split: a partial one would price the rest as 5-minute and call it exact.
+      ...(split === u.cacheCreationInputTokens
+        ? { cacheWrite1h: u.cacheCreationEphemeral1hInputTokens ?? 0 }
+        : {}),
+    };
+  }
+  let floor = false;
+  if (Object.values(models).some((t) => t.input + t.output + t.cacheRead + t.cacheWrite > 0))
+    models = sinceResume(models, readJsonl(join(dir, "llm-usage.jsonl")), input.resume);
+  else {
+    // Cut before its result: what the messages said is a floor, and a floor is better than "nothing".
+    floor = heard.tokens.size > 0;
+    models = {};
+    for (const { model, usage } of heard.tokens.values()) {
+      models[model] ??= { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+      const t = models[model];
+      t.input += usage.input_tokens ?? 0;
+      t.output += usage.output_tokens ?? 0;
+      t.cacheRead += usage.cache_read_input_tokens ?? 0;
+      t.cacheWrite += usage.cache_creation_input_tokens ?? 0;
+    }
+  }
+  const { attempt, phase, round, page, card, component } = input.task ?? {};
+  try {
+    const line = appendAgentUsage(dir, {
+      ts: new Date().toISOString(),
+      feature: `agent:${o.agent}`,
+      provider: "claude-agent-sdk",
+      requestedModel: o.model,
+      ms: o.ms,
+      outcome: o.out.status === "done" ? "ok" : "error",
+      ...(o.out.status === "done"
+        ? {}
+        : { error: brief(`${o.out.status}: ${o.out.reason ?? ""}`, 200) }),
+      ...(floor ? { costPartial: true } : {}),
+      agent: o.agent,
+      phase,
+      round,
+      page,
+      card: card ?? component,
+      attempt,
+      dispatchId: o.id,
+      sessionId: heard.sessionId ?? undefined,
+      turns: heard.result?.num_turns,
+      models,
+    });
+    const priced = priceLines([line]).lines[0];
+    return {
+      costUsd: priced?.costUsd ?? null,
+      ...(priced?.costPartial ? { costPartial: true } : {}),
+    };
+  } catch (e) {
+    console.error(`[dispatch] ${o.id}: usage not recorded: ${(e as Error).message}`);
+    return { costUsd: null };
+  }
+}
+
+/** The account pool learns from every process that used one of its accounts. */
+async function tellHub(
+  label: string | undefined,
+  out: DispatchResult,
+  heard: Heard,
+): Promise<void> {
+  const cfg = hubConfig();
+  if (!label || !cfg) return;
+  const used = Object.values(heard.result?.modelUsage ?? {});
+  const sum = (k: "inputTokens" | "outputTokens" | "cacheCreationInputTokens") =>
+    used.reduce((n, u) => n + u[k], 0);
+  try {
+    if (out.limit === "usage")
+      await report(cfg, {
+        label,
+        event: "limited",
+        ...(out.resetAt ? { resetAt: out.resetAt } : {}),
+      });
+    else if (out.status === "failed" && DEAD_TEXT.test(out.reason ?? ""))
+      await report(cfg, { label, event: "failed" });
+    else
+      await report(cfg, {
+        label,
+        event: "ok",
+        model: Object.keys(heard.result?.modelUsage ?? {})[0],
+        usage: {
+          input: sum("inputTokens"),
+          output: sum("outputTokens"),
+          cacheWrite: sum("cacheCreationInputTokens"),
+        },
+      });
+  } catch {
+    /* the dispatch already happened; a report the hub missed is no reason to fail it */
+  }
+}

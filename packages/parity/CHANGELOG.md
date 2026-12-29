@@ -22,6 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   dispatch is its first writer. The SDK is pinned to 0.3.358. The shared redaction now also covers
   quoted JSON values, prefixed names (`DB_PASSWORD`), `Basic` credentials, cookies, passwords in URLs
   and PEM keys. See `docs/migrate.md`.
+* **`dispatch()`: the hub can run one agent over the Claude Agent SDK (#905).** One agent, one task, one
+  worktree, with a turn limit and a budget. A hook refuses a push outside the task's branch, a merge,
+  a write outside the worktree, navigation outside the route scope, a CMS publish and a deploy;
+  unfinished work is committed and pushed to the task's branch and can be
+  resumed. Library only: no command or screen calls it yet. The plugin's guards moved to `hooks/lib/`
+  so both use one copy. See `docs/migrate.md`.
 * **Hub settings redone on the design system, and four ways to add a Claude account.** `/settings` is now
   three tabs (Contas do Claude, Máquinas, Hub) built from `@decocms/ui` (surfaces, dialogs, sheets,
   confirmations instead of `window.confirm`/`prompt`), with the admin token behind a lock in the header.
