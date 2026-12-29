@@ -26,20 +26,63 @@ const URL_PASSWORD = /(:\/\/[^\s:/@"']{0,200}:)[^\s/@"']+@/g;
 
 const NAMES =
   "token|secret|password|passwd|passphrase|api[_-]?key|access[_-]?key|private[_-]?key|authorization|cookie";
-// What follows the name: `KEY`, `_PROD`, … then the quotes of a JSON key (escaped when the JSON is
-// itself inside a string), then the value: an escaped or plain quoted string WHOLE (it may hold
-// spaces; with no closing quote, to the end), an auth scheme with its credential, cookie pairs, or a word.
+// A quoted string WHOLE (it may hold spaces; with no closing quote, to the end), its quotes escaped
+// when the JSON is itself inside a string. The closing one is `\\"` and not `\\+"`: on a long run of
+// backslashes that `+` rescans the run from every position.
+const QUOTED = String.raw`\\+"[\s\S]*?(?:\\"|$)|"[^"\\]*(?:\\[\s\S][^"\\]*)*"?|'[^'\n]*'?`;
+// What follows the name: `KEY`, `_PROD`, … then the quotes of a JSON key (escaped or not), then the
+// value: a quoted string, an auth scheme with its credential, cookie pairs, or a word.
 const KEYED = new RegExp(
   `(${NAMES})((?:key|[_-][\\w-]{0,40})?\\\\*["']?\\s*[:=]\\s*)` +
-    `(?:\\\\+"[\\s\\S]*?(?:\\\\+"|$)|"[^"\\\\]*(?:\\\\[\\s\\S][^"\\\\]*)*"?|'[^'\\n]*'?|` +
-    `(?:(?:Basic|Bearer|Digest|Token)\\s+)?(?:[^\\s;"']+;[ \\t]*)*[^\\s"']+)`,
+    `(?:${QUOTED}|(?:(?:Basic|Bearer|Digest|Token)\\s+)?(?:[^\\s;"']+;[ \\t]*)*[^\\s"']+)`,
   "gi",
 );
+
+// The forms with no `:` or `=` between the name and the value.
+/** Between a flag and its argument: blanks, or a line continued with a backslash. */
+const GAP = String.raw`(?:[ \t]|\\+\s)+`;
+/** A value the shell fills in (`$VAR`, `${VAR}`, `$(cmd)`) is not the secret. */
+const SHELL_VAR = String.raw`\$(?:\(|(?:\w+|\{\w+\})(?![^\s"'\\;|&)]))`;
+// `--admin-token v`. The name has to END the flag, or `--token-limit 5` would lose its number; and
+// what follows has to be an argument: not another flag, an operator, or a `<placeholder>`.
+const FLAG = new RegExp(
+  String.raw`((?<![\w-])(?!--?no-)--?[\w-]{0,60}?(?:${NAMES})(?:[_-]?key)?${GAP})` +
+    String.raw`(?!--|-\w(?:\s|$)|\\+\s|[|&;<>)]|(?:\\*")?${SHELL_VAR})(?:${QUOTED}|[^\s"']+)`,
+  "gi",
+);
+// `-u user:v`, also `-sSu`, `-uuser:v`, `--proxy-user`. The user and the quotes stay.
+const CURL_USER = new RegExp(
+  String.raw`((?<![\w-])(?:-[a-z]{0,10}u${GAP}|-u|--(?:proxy-)?user(?:${GAP}|=)))(?:` +
+    String.raw`(\\+"[^\s:"\\]{0,200}:)(?!\\*"|${SHELL_VAR})[\s\S]*?(?=\\"|$)|` +
+    String.raw`("[^:"]{0,200}:)(?!"|${SHELL_VAR})[^"\\]*(?:\\[\s\S][^"\\]*)*|` +
+    String.raw`('[^:'\n]{0,200}:)[^'\n]+|` +
+    String.raw`([^\s:"']{0,200}:)(?!${SHELL_VAR})[^\s"']+)`,
+  "gi",
+);
+// `"name":"DB_PASSWORD","value":"v"`: an env list a command printed. No brace may stand between the
+// two, so the value is the same object's.
+const PAIR = new RegExp(
+  String.raw`("(?:name|key)\\*"\s*:\s*\\*"[^"\\]{0,200}?(?:${NAMES}|credential)[^"\\]{0,200}\\*"\s*,` +
+    String.raw`[^{}]{0,300}?"value\\*"\s*:\s*)(?:${QUOTED}|[\w.+-]+)`,
+  "gi",
+);
+
+/** `-u a:b` is a user and a password only to curl; to `sort` or `docker run` it is something else. */
+function redactCurlUser(text) {
+  const at = text.search(/\bcurl\b/i);
+  // ponytail: everything after the first `curl` counts as its arguments. Telling where the command
+  // ends needs a shell parser, and a wrong guess (an `&` inside a quoted URL) would show the password.
+  return at < 0
+    ? text
+    : text.slice(0, at) + text.slice(at).replace(CURL_USER, "$1$2$3$4$5[redacted]");
+}
 
 export function redact(text) {
   let out = String(text ?? "");
   // Names first: a pattern that eats half of a quoted value would leave the other half behind.
-  out = out.replace(KEYED, "$1$2[redacted]").replace(URL_PASSWORD, "$1[redacted]@");
+  out = redactCurlUser(out.replace(PAIR, "$1[redacted]").replace(FLAG, "$1[redacted]"))
+    .replace(KEYED, "$1$2[redacted]")
+    .replace(URL_PASSWORD, "$1[redacted]@");
   for (const re of PATTERNS) out = out.replace(re, "[redacted]");
   return out.replace(LONG_RUN, mixed);
 }
