@@ -21,7 +21,7 @@ before and after · **(d)** findings and labels report facts · **(e)** platform
 | Surface | Total | agnostic | adapter | fix |
 | --- | --- | --- | --- | --- |
 | CLI commands (top level) | 89 | 52 | 5 | 32 |
-| Checks | 56 | 38 | 0 | 18 |
+| Checks | 56 | 37 | 0 | 19 |
 | Hub and MCP tools | 37 | 30 | 7 | 0 |
 | LLM calls | 9 | 0 | 0 | 9 |
 | Prompts and playbooks written for an agent | 9 | 0 | 2 | 7 |
@@ -76,14 +76,14 @@ and holds no judgement: the test of (b) should exempt it by name.
 
 | Text | Where | Class | Slice | Note |
 | --- | --- | --- | --- | --- |
-| `MIGRATION_PROMPT.md` | `migrate/prompt.ts:20` | fix | b, c | "How to work" assumes Tailwind, a minicart and home → PLP → PDP. |
+| `MIGRATION_PROMPT.md` | `migrate/prompt.ts:19` | fix | b, c | "How to work" assumes Tailwind, a minicart and home → PLP → PDP. |
 | Source playbooks (6) | `migrate/sources/{deco-fresh,deco-tanstack,vtex-io,wake,figma,live-only}.ts` | adapter | b | Already chosen by the source. Only the text has to leave the code; `skills/source-*` covers four of the six stacks. |
 | Target playbooks (3) | `migrate/targets/{faststore-v4,faststore-next,tanstack-deco}.ts` | adapter | b | Same, chosen by `--target`. |
 | `parity prompt` | `report/prompt-builder.ts:45` | fix | b, c | States prod is Deno Fresh and cand is TanStack on Workers, then lists deco/VTEX causes. |
-| Visual Diff prompt | `report/visual-prompt-builder.ts:185` | fix | b, c | Point 5 gives `registerSections()` as the usual cause. |
+| Visual Diff prompt | `report/visual-prompt-builder.ts:187` | fix | b, c | Point 5 gives `registerSections()` as the usual cause. |
 | Section fix request | `diff/section-bundle.ts:184` | fix | b | Role and closing instructions around measured data. No stack. |
 | Local and remote worker | `commands/workers.ts:58` | fix | b | Work rules, no stack. |
-| Cockpit task, and its continuation | `server/cockpit-tasks.ts:407`, `:613` | fix | b | Work rules, no stack. Loads the plugin's orchestrator skill, so #907 needs it moved. |
+| Cockpit task, and its continuation | `server/cockpit-tasks.ts:407`, `:615` | fix | b | Work rules, no stack. Loads the plugin's orchestrator skill, so #907 needs it moved. |
 | Hub general chat | `hub/general-chat.ts:60` | fix | b | Work rules, no stack. |
 
 `task/wake.ts:38` and `intake/launch.ts:164` type a slash command into a session. That is a control, not a prompt;
@@ -109,13 +109,13 @@ One row per top-level command, covering its subcommands. When a problem lives in
 | `run` | fix | (d) help and report labels call prod Fresh, cand TanStack: `cli.ts:222,224`, `report/render.ts:882,1312`. (e) VTEX/deco/FastStore defaults on every site: `engine/selectors.ts:478`. More via checks. |
 | `audit` | fix | (d) Finding text gives deco and Cloudflare causes/fixes on any site: `audit/console.ts:107` (`useDevice()`), `audit/vitals.ts:84`. All `HINTS` are diagnosis, so belong in a skill. |
 | `e2e` | fix | (d) Same hints as `audit` (`audit/console.ts:107`, `audit/vitals.ts:84`). (e) Mixed-stack default selectors (`engine/selectors.ts:478`). Default flows assume a store unless the profile is configured. |
-| `sweep` | fix | (e) Checkout flow only drives VTEX checkout ids: `engine/flows/checkout.ts:228-555`. (d) VTEX fixes in findings: `engine/flows/account-`area.ts:134`,232`, `engine/flows/adversarial.ts:380,487`. Also inherits the `e2e` items. |
+| `sweep` | fix | (e) Checkout flow only drives VTEX checkout ids: `engine/flows/checkout.ts:228-555`. (d) VTEX fixes in findings: `engine/flows/account-area.ts:134,232`, `engine/flows/adversarial.ts:380,487`. Also inherits the `e2e` items. |
 | `baseline` | agnostic | — |
 | `replay` | agnostic | Only via checks. |
 | `accept` | agnostic | — |
 | `list` | agnostic | — |
 | `queue` | agnostic | Migration queue state plus GitHub PRs. |
-| `plan` | fix | Only `plan audit`: (e) it locates sections by deco's `data-manifest-key` on prod (`commands/plan-`audit.ts:152`,177`) and derives keys from `sections/` paths (`migrate/site-`index.ts`:99`). Other subcommands are agnostic. |
+| `plan` | fix | Only `plan audit`: (e) it locates sections by deco's `data-manifest-key` on prod (`commands/plan-audit.ts:152,177`) and derives keys from `sections/` paths (`migrate/site-index.ts:99`). Other subcommands are agnostic. |
 | `studio` | agnostic | deco Studio task board: our service, not a site stack. |
 | `cms` | adapter | VTEX Content Platform, by design. Chosen by calling the command; the tree comes from `@decocms/vtex-cms`. |
 | `catalog` | adapter | Commerce catalogs. Source (VTEX) and target (Nuvemshop) are modules chosen by `--from` and `--to`; assets go through a deco TanStack sink. |
@@ -132,24 +132,24 @@ One row per top-level command, covering its subcommands. When a problem lives in
 | `loop` | agnostic | — |
 | `budget` | agnostic | — |
 | `watch` | agnostic | Watches Claude Code sessions; no site stack. |
-| `workers` | fix | (b) Agent instructions are hard-coded: `workerPrompt` and `remoteWorkerPrompt`, `commands/workers.ts:58-79`. No stack assumption. |
-| `site` | fix | (e) `site index` reads sections only from `data-manifest-key`/`data-section` (`commands/plan-`audit.ts`:702`) and derives deco keys from file paths (`migrate/site-`index.ts`:99`). Other stacks depend on captured selectors. |
+| `workers` | fix | (b) Agent instructions are hard-coded: `workerPrompt` and `remoteWorkerPrompt`, `commands/workers.ts:58-77`. No stack assumption. |
+| `site` | fix | (e) `site index` reads sections only from `data-manifest-key`/`data-section` (`commands/plan-audit.ts:702`) and derives deco keys from file paths (`migrate/site-index.ts:99`). Other stacks depend on captured selectors. |
 | `task` | agnostic | Wakes an idle session by typing `/parity:resume` (`task/wake.ts:38`): a control command, not a prompt. |
 | `chat` | agnostic | deco.chat thread: our service. |
 | `card` | agnostic | — |
 | `route` | fix | (e) Minor. `route check` hard-codes TanStack, Cloudflare and VTEX tokens among generic ones: `commands/route.ts:28,30,31,32` (`createServerFn`, `wrangler`, `VtexIdclientAutCookie`, `orderform`). |
 | `design` | adapter | Figma as the design source, chosen by calling the command with a `.fig` or `--remote`. Not a site stack. |
 | `intake` | fix | (d) Borderline. `detect` identifies the stack by evidence, but then suggests `tanstack-deco` for every other known platform: `intake/detect.ts:161`. That is a recommendation, not a fact. |
-| `report` | fix | (d) Fixed Fresh/TanStack labels: `report/render.ts:882,1312`. (c) The Visual Diff prompt names deco's `registerSections()` as the usual cause: `report/visual-`prompt-builder.ts`:199`. |
+| `report` | fix | (d) Fixed Fresh/TanStack labels: `report/render.ts:882,1312`. (c) The Visual Diff prompt names deco's `registerSections()` as the usual cause: `report/visual-prompt-builder.ts:199`. |
 | `compare` | agnostic | Deprecated alias of `baseline diff`. |
 | `pr` | fix | (e) Inherited from `run`: mixed-stack default selectors (`engine/selectors.ts:478`). `commands/pr.ts` names no stack, but always requests the purchase journey. |
 | `cache` | fix | (d) Report says prod is Fresh: `report/render.ts:1312`. (e) First-party CDN hosts are a fixed VTEX/deco list: `diff/cache.ts:111-115`. |
-| `cache-gap` | fix | (e) Reads only the deco worker's `x-cache*` headers (`diff/cache-`probe.ts:61`-79`) and probes `/deco/invoke` (`commands/cache-`gap.ts`:720`). (d) Skip reason asserts deco v8 on any 404 (`:685-689`). |
+| `cache-gap` | fix | (e) Reads only the deco worker's `x-cache*` headers (`diff/cache-probe.ts:60-81`) and probes `/deco/invoke` (`commands/cache-gap.ts:720`). (d) Skip reason asserts deco v8 on any 404 (`:685-689`). |
 | `loadtest` | fix | (e) Minor. Cache state comes only from the deco worker's `x-cache` values or `cf-cache-status` (`commands/loadtest.ts:112-124`); other CDNs read as unknown, not as a miss. |
 | `vitals` | fix | (d) Its HTML report always labels prod Fresh and cand TanStack: `report/render.ts:882`. |
 | `journey` | fix | (d) Fixed Fresh/TanStack labels: `commands/journey.ts:559-560`; VTEX quirk in help: `cli.ts:2236`. (e) Default selectors (`engine/selectors.ts:478`). Store-only by design. |
 | `benchmark` | fix | (d) Fresh/TanStack in help (`cli.ts:2256,2263-2264`), console (`commands/benchmark.ts:88-89,315`) and throughout `report/benchmark-html.ts` (e.g. `:228-229,393-394,671-673`). (e) Default selectors. |
-| `prompt` | fix | (c) States that prod is Fresh and cand TanStack on Workers (`report/prompt-`builder.ts:47`-48`) and lists deco/VTEX causes (`:89-96`), on any run. |
+| `prompt` | fix | (c) States that prod is Fresh and cand TanStack on Workers (`report/prompt-builder.ts:47-48`) and lists deco/VTEX causes (`:89-96`), on any run. |
 | `explain` | fix | (c) Inline prompt says every issue is from a deco migration: `commands/explain.ts:34`. Its system prompt is in `llm/`. |
 | `summary` | agnostic | — |
 | `css-trace` | fix | (d) Help says the diff is "between Fresh and TanStack sides" (`cli.ts:2356`). The code is plain CDP and works on any pair. |
@@ -159,21 +159,21 @@ One row per top-level command, covering its subcommands. When a problem lives in
 | `check` | agnostic | Stack content only via checks. `content-freshness` is a deco-only case (`.deco/blocks`, `/.decofile`) chosen by name; its `--repo`/`--ref` options sit on the generic command. |
 | `ab-detect` | agnostic | — |
 | `heatmap` | agnostic | Box labels come from one shared list with stack attributes (`engine/box-tree.ts:76`); additive, with a structural fallback. Slice (e) candidate. |
-| `section` | fix | (b) `--prompt`/`--all` writes agent instructions built in code (`diff/section-bundle.ts:184`-189 and the closing "What I want you to do"). `--llm-summary` also says Fresh to TanStack, via llm. |
+| `section` | fix | (b) `--prompt`/`--all` writes agent instructions built in code (`diff/section-bundle.ts:184-189` and the closing "What I want you to do"). `--llm-summary` also says Fresh to TanStack, via llm. |
 | `scenarios` | agnostic | Conditions only; some reasons mention cart and CEP (assumes a Brazilian store). |
 | `ios` | agnostic | — |
 | `pair` | agnostic | — |
 | `cockpit` | fix | (b) Launches a headless agent with an orchestration prompt written in code (`server/cockpit-tasks.ts:407`, delivery rules in `deliveryRule`). Workflow judgement, not stack text. |
-| `hub` | fix | (b) General chat system prompt written in code (`hub/general-chat.ts:60`-71). Workflow instructions, not stack text. |
+| `hub` | fix | (b) General chat system prompt written in code (`hub/general-chat.ts:60-71`). Workflow instructions, not stack text. |
 | `mcp` | agnostic | Tool descriptions carry some workflow rules, e.g. settle globals first (`mcp/tools.ts:142`) and who may set `as-is` (`mcp/tools.ts:211`). Could move to a skill; no stack assumed. |
 | `routes` | agnostic | — |
 | `coverage` | agnostic | — |
-| `readiness` | agnostic | Assumes a store in migration mode: login, purchase journey and "Checkout até o Pix" (`hub/readiness.ts:133`-134). Standalone QA applies the `qa` profile, so its VTEX checkout text shows here too. |
+| `readiness` | agnostic | Assumes a store in migration mode: login, purchase journey and "Checkout até o Pix" (`hub/readiness.ts:133-134`). Standalone QA applies the `qa` profile, so its VTEX checkout text shows here too. |
 | `doctor` | agnostic | — |
 | `golden` | agnostic | — |
 | `state` | agnostic | — |
 | `deps` | adapter | deco TanStack: compares TanStack pins with the installed `@decocms/tanstack`. Not selected by an argument; it reads `--dir` and exits 2 when the packages are absent. The generic name hides this. |
-| `milestones` | agnostic | Assumes a store when none are declared: the default is home, plp, pdp, cart, checkout (`migrate/milestones.ts:23`-25). |
+| `milestones` | agnostic | Assumes a store when none are declared: the default is home, plp, pdp, cart, checkout (`migrate/milestones.ts:23-25`). |
 | `drift` | fix | (e) Always excludes `.deco` from the diff, whatever the source stack (`commands/drift.ts:21`, used at :299 and :310); help states it as general. Harmless on repos without that folder. |
 | `browser` | agnostic | — |
 | `deco` | adapter | deco CMS content, v7 source to v8 target; chosen by the command name plus `--into`/`--source`. |
@@ -192,7 +192,7 @@ One row per top-level command, covering its subcommands. When a problem lives in
 | `stress` | agnostic | — |
 | `fix` | fix | (b) Deprecated alias of `section --all`; same prompt bundle (`diff/section-bundle.ts:184`). |
 | `extract` | fix | (e) Section units and names come from hard-coded `data-deco-section` and `data-manifest-key` (`extract/detect-components.ts:466`, :509), beside generic heuristics. Default roles assume a store. |
-| `capture` | fix | (b) Writes an agent prompt built in code (`migrate/prompt.ts:20`-60). (e) Any VTEX IO page gets a FastStore block map whatever `--target` says (`commands/migrate.ts:596`); same detection as `extract`. |
+| `capture` | fix | (b) Writes an agent prompt built in code (`migrate/prompt.ts:19-59`). (e) Any VTEX IO page gets a FastStore block map whatever `--target` says (`commands/migrate.ts:596`); same detection as `extract`. |
 | `migrate` | fix | Deprecated alias of `capture`, same items. Subcommand `new` differs: it launches a session from an intake and types `/parity:migrate`; no stack assumed there. |
 | `learned` | agnostic | Stats per detected platform; `validate` uses LLM selector discovery, via llm. |
 
@@ -203,19 +203,19 @@ In a note, a line number with no file is in the check's own file.
 | Check | Class | Note |
 | --- | --- | --- |
 | `http-status-parity` | agnostic | Compares HTTP status per captured page. |
-| `console-errors-baseline` | fix | (e), minor. `diff/console.ts:34` minified React codes and :44 deco crash strings (`Section "X" crashed`, `SectionErrorBoundary`) sit in the generic classifier. Silent elsewhere, but only React/deco sites get precise classes. |
+| `console-errors-baseline` | fix | (e), minor. `diff/console.ts:34` minified React codes and `diff/console.ts:44` deco crash strings (`Section "X" crashed`, `SectionErrorBoundary`) sit in the generic classifier. Silent elsewhere, but only React/deco sites get precise classes. |
 | `html-structural-diff` | agnostic | Sections come from the generic `data-section` attribute. Issue ids and field names say `deco`, and the text mentions "bundling da nova stack" without naming one. |
 | `meta-seo-parity` | agnostic | Standard meta tags only. |
 | `visual-regression-keyframes` | fix | (d) `checks/visual-regression.ts:575` says missing sections are "usually missing from registerSections() in `src/setup.ts`, or the CMS is not resolving those keys": a deco-on-TanStack cause, printed for any site with `data-section`. |
 | `purchase-journey-flow` | agnostic | Store check, runs only when the flow ran. Selectors come from the engine (see `engine/selectors.ts`). One text guesses that the client never hydrated. |
-| `network-summary-delta` | fix | (d+e) `checks/network-summary.ts:69`-78 reports "Deco section renderizada em prod ausente em cand"; `diff/network.ts:58`-59 counts `/_loader/` and `/deco/render` for every site. Silent without `x-deco-section`. |
+| `network-summary-delta` | fix | (d+e) `checks/network-summary.ts:69-78` reports "Deco section renderizada em prod ausente em cand"; `diff/network.ts:58-59` counts `/_loader/` and `/deco/render` for every site. Silent without `x-deco-section`. |
 | `web-vitals-mobile` | agnostic | Standard metrics. Passes through the Fresh/TanStack variant guard, which is neutral on other stacks. |
 | `image-loading-health` | agnostic | Standard image state. |
 | `banner-aspect-ratio` | agnostic | Banner chosen by width or by `data-section` name. |
-| `cart-reveal-mode-divergence` | fix | (d) `checks/cart-reveal-mode.ts:192`-195 lists "Causas comuns de divergência em migração Deco Fresh→TanStack" in every finding, whatever the stacks are. |
+| `cart-reveal-mode-divergence` | fix | (d) `checks/cart-reveal-mode.ts:192-195` lists "Causas comuns de divergência em migração Deco Fresh→TanStack" in every finding, whatever the stacks are. |
 | `lazy-section-presence` | fix | (d+e) `checks/lazy-sections.ts:8` only knows `/deco/render` and `/_loader`; :65-66 and :85-93 give deco advice. A deco check with no detection gate: elsewhere it compares nothing, yet :128-133 returns `pass` with all pairs judged. |
 | `seo-deep-audit` | agnostic | Turns the deco sitemap fallback off (:512, :686). Product JSON-LD is judged only when prod has it. |
-| `cache-coverage` | fix | (e) `diff/cache.ts:110`-115 treats only VTEX and deco CDN hosts as first-party; other platforms' CDNs count as third-party and drop out. :139-140 hardcode `/_loader/` and `/deco/render`. |
+| `cache-coverage` | fix | (e) `diff/cache.ts:110-115` treats only VTEX and deco CDN hosts as first-party; other platforms' CDNs count as third-party and drop out. `diff/cache.ts:139-140` hardcode `/_loader/` and `/deco/render`. |
 | `search-presence` | agnostic | Skips without the search flow. If the flow runs on a content site with no search, single-site mode reports high. |
 | `search-autocomplete` | agnostic | Skips without the search flow. |
 | `search-results` | agnostic | Skips without the search flow. |
@@ -226,21 +226,21 @@ In a note, a line number with no file is in the check's own file.
 | `click-blocker-parity` | fix | (d), minor and borderline. `checks/click-blocker-parity.ts:165` gives as "Typical cause" a drawer that "a signal kept closed in the source" mounts open: Preact-signals vocabulary. The measurement is neutral. |
 | `fixed-style-parity` | fix | (d) `checks/fixed-style-parity.ts:413` says "Tailwind v3 -> v4 renames ... are the usual cause" on every finding, with no check that either side uses Tailwind. |
 | `first-viewport-ssr` | agnostic | Names no stack, but :220 prescribes a fix (lazy section, eager, fallback) in deco terms. Sections need `data-manifest-key`; other sites are judged by landmarks only (`engine/first-viewport-probe.ts:50`). |
-| `pdp-gallery-related` | fix | (e) `checks/pdp-gallery-related.ts:9`-10 mix VTEX IO and FastStore markup into generic patterns; `lib/product-evidence.ts:4`,9,10 do too. Single-site :47-53 raises critical when a gallery merely has other class names. |
+| `pdp-gallery-related` | fix | (e) `checks/pdp-gallery-related.ts:9-10` mix VTEX IO and FastStore markup into generic patterns; `checks/lib/product-evidence.ts:4,9,10` do too. Single-site :47-53 raises critical when a gallery merely has other class names. |
 | `footer-links-health` | agnostic | Link status only. |
 | `login-flow` | agnostic | Text is neutral; the expected platform login comes from the declared target (:170). Mode detection only knows VTEX (`engine/login/mode.ts`), so other hosted logins read as site-code or unknown. |
-| `sweep-flows` | fix | (d) Prints the probes' `suggestedFix` (:102). Stack-specific texts to change: `engine/flows/account-area.ts:134`,:232 (VTEX cookie, VTEX ID) and `engine/flows/adversarial.ts:380`,:487 (orderForm). |
+| `sweep-flows` | fix | (d) Prints the probes' `suggestedFix` (:102). Stack-specific texts to change: `engine/flows/account-area.ts:134,232` (VTEX cookie, VTEX ID) and `engine/flows/adversarial.ts:380,487` (orderForm). |
 | `picture-missing-dims` | agnostic | Selects the standard `picture` element; the text writes it `<Picture>`, like a component name. |
-| `plp-pagination` | fix | (e) `checks/plp-pagination.ts:351`,:363 recognise products only by `/p` and `/products/` hrefs, and :389 assumes `?page=N`. Other URL shapes read as no products. Skips on content profile. |
+| `plp-pagination` | fix | (e) `checks/plp-pagination.ts:351,363` recognise products only by `/p` and `/products/` hrefs, and :389 assumes `?page=N`. Other URL shapes read as no products. Skips on content profile. |
 | `pdp-breadcrumbs` | fix | (e) `checks/pdp-breadcrumbs.ts:7` recognises a PDP only by `/p` or `/product(s)/`. Other shapes such as `/produto/` or `/produtos/` are not checked. |
-| `plp-sorting` | fix | (e) `checks/plp-sorting.ts:222` tries three platform sort params, one of them VTEX `orderBy=OrderByPriceASC`, on every site; `lib/plp-sort-order.ts:25`,31 assume `/p` or `/products/`. (d), minor: :105 guesses "dropped in the migration". |
+| `plp-sorting` | fix | (e) `checks/plp-sorting.ts:222` tries three platform sort params, one of them VTEX `orderBy=OrderByPriceASC`, on every site; `checks/lib/plp-sort-order.ts:25,31` assume `/p` or `/products/`. (d), minor: :105 guesses "dropped in the migration". |
 | `plp-controls` | agnostic | Drives visible filter and sort controls. The PDP path pattern is in `engine/flows/plp-controls.ts:479`. |
 | `datalayer-diff` | agnostic | GA4 event vocabulary; skips when no events. |
-| `spa-navigation-flow` | fix | (d) `checks/spa-navigation-flow.ts:113`-114 blames "site-globals/sections carregados apenas no primeiro render", a deco cause. Its section signal comes from deco markers in `engine/flows/spa-navigation.ts:63`,:195,:199. |
-| `serverfn-hover-flood` | fix | (d+e) `checks/serverfn-hover-flood.ts:56`-57 blames TanStack Start `preload="intent"`; `lib/serverfn-flood.ts:13` defaults to `_serverFn` everywhere, so other stacks count zero and pass. Pattern is overridable in rc, not by detection. |
+| `spa-navigation-flow` | fix | (d) `checks/spa-navigation-flow.ts:113-114` blames "site-globals/sections carregados apenas no primeiro render", a deco cause. Its section signal comes from deco markers in `engine/flows/spa-navigation.ts:63,195,199`. |
+| `serverfn-hover-flood` | fix | (d+e) `checks/serverfn-hover-flood.ts:56-57` blames TanStack Start `preload="intent"`; `checks/lib/serverfn-flood.ts:13` defaults to `_serverFn` everywhere, so other stacks count zero and pass. Pattern is overridable in rc, not by detection. |
 | `serverfn-error-body` | fix | (e) Text is factual, but the calls it reads are chosen by `engine/error-body.ts:16` (`/deco/invoke`, `/live/invoke`, `/_serverFn`, `/api/`). GraphQL or other endpoints are unread, and that still passes. |
 | `favicon-parity` | agnostic | Standard icon links. |
-| `font-parity` | fix | (e) `checks/font-parity.ts:137`-138 is one fixed list of VTEX, deco and Shopify asset hosts applied to every site. (d), minor: :59 says "Verifique o app.css". |
+| `font-parity` | fix | (e) `checks/font-parity.ts:137-138` is one fixed list of VTEX, deco and Shopify asset hosts applied to every site. (d), minor: :59 says "Verifique o app.css". |
 | `content-structure` | agnostic | Editorial pages; skips otherwise. |
 | `ssr-no-js` | fix | (d) `checks/ssr-no-js.ts:57` tells every site to use `export const neverDefer = true` or a LoadingFallback, which exist only in deco. |
 | `nav-links-health` | agnostic | Link status only. |
@@ -248,7 +248,7 @@ In a note, a line number with no file is in the check's own file.
 | `url-compat-sweep` | agnostic | Turns the deco sitemap fallback off (:37). |
 | `third-party-scripts-parity` | agnostic | Vendor list is analytics and marketing vendors, not site stacks. |
 | `analytics-beacon-parity` | agnostic | Same: analytics vendors only. |
-| `section-order-parity` | agnostic | Uses `data-section`. When a side has none it skips the pair (:35) and still returns pass, so on many sites it passes having compared nothing. |
+| `section-order-parity` | fix | (d) or (e). Uses `data-section`. When a side has none it skips the pair (:35) and still returns pass, so on many sites it passes having compared nothing. |
 | `link-target-content` | agnostic | :187 gives generic advice about the data source. |
 | `missing-cta` | agnostic | Unsure: :17-18 and :79-87 read visibility from Tailwind/Bootstrap utility classes in static HTML, so other CSS conventions are not understood. Button words are Portuguese and English. |
 | `checkout-panels` | agnostic | Parsing is by label, but amounts are read only as `R$` (:22). Its input exists only where the VTEX-shaped checkout flow succeeds (`engine/flows/checkout.ts`). |
@@ -286,7 +286,7 @@ could be missing here.
 | `engine/login/session.ts` | fix | (e) :29 checks the session at VTEX `/api/sessions`; elsewhere it is undefined, so :185 reports that no session opened and account creation always fails. :62 matches `vtexid` responses. |
 | `engine/flows/account-area.ts` | fix | (d) :134 names the `VtexIdclientAutCookie` cookie and :232 "logout do VTEX ID" as the fix. (e) :41 a VTEX logout URL in the generic selector list. |
 | `engine/flows/adversarial.ts` | fix | (d) :380 and :487 tell any store to fix its "orderForm" handling. (e), minor: :599 `?skuId=` and :603 `/p` probe URLs are VTEX/deco shapes. Store probes are dropped on content profile. |
-| `engine/flows/checkout.ts` | fix | (e) A VTEX checkout driver with no platform gate, only `checkout.enabled`: :228, :236-239, :289, :358, :423, :433, :481. Elsewhere it ends inconclusive; (d) :247 then says "não é o VTEX padrão?". Should be a VTEX adapter. |
+| `engine/flows/checkout.ts` | fix | (e) A VTEX checkout driver with no platform gate, only `checkout.enabled`: :228, :236-239, :290, :358, :423, :433, :481. Elsewhere it ends inconclusive; (d) :247 then says "não é o VTEX padrão?". Should be a VTEX adapter. |
 | `engine/flows/checkout-panels.ts` | agnostic | Reads visible text, no selectors. Amounts are recognised only as `R$` (:24), labels mostly in Portuguese. |
 | `engine/flows/cart-interactions.ts` | adapter | Generic flow holding one VTEX probe (seller code), gated by detected platform `vtex` or `vtex-fs` (:775). Other platforms record a skipped note. |
 | `engine/flows/cart-helpers.ts` | fix | (e) VTEX `orderForm` calls (:35, :394, :904), VTEX markup (:622-623, :631-636) and FastStore attributes (:637-638) are in generic lists. Generic cart paths are also present, so other stores partly work. |
@@ -296,7 +296,7 @@ could be missing here.
 | `engine/flows/plp-controls.ts` | fix | (e) :479 recognises product links only by `/p` or `/product(s)/`. |
 | `engine/flows/purchase-journey.ts` | fix | (e), minor. :1338-1339 look for deco `data-manifest-key` product sections first, then fall back to `main`. |
 | `engine/flows/spa-navigation.ts` | fix | (e) :63, :195 and :199 count sections through deco attributes, URLs and the `x-deco-section` header. Without them both counts are 0 and :469 reports section parity as ok, having compared nothing. |
-| `diff/cache-probe.ts` | adapter | Reads the deco worker's cache headers (:64-79). Used by `cache-gap`; not chosen by detection, but absent headers give `unknown`, not a verdict. |
+| `diff/cache-probe.ts` | adapter | Reads the deco worker's cache headers (:60-81). Used by `cache-gap`; not chosen by detection, but absent headers give `unknown`, not a verdict. |
 | `diff/cache.ts` | fix | (e) :110-115 VTEX and deco CDN hosts are first-party for every site, other platforms' are not; :139-140 `/_loader/` and `/deco/render` count as API. |
 | `diff/console.ts` | fix | (e), minor. :34 React error codes and :44 deco section-crash strings in the generic console classifier. |
 | `diff/network.ts` | fix | (e) :58-59 count `/_loader/` and `/deco/render` calls, and :56 deco section headers, inside the generic summary. |
