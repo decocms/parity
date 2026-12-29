@@ -257,7 +257,7 @@ describe("cutover items", () => {
   const gate = () => readiness(dir, { cutover: true });
   const gateItem = () => gate().items.find((i) => i.id === "cutover");
 
-  it("go-live notes still in migration.json block the --cutover gate until they are moved", () => {
+  it("go-live notes still in migration.json block the --cutover gate", () => {
     for (const s of [{ goLiveNotes: ["check the tag"] }, { "go-live-checklist": { tag: "check" } }, { golivenote: "check the tag" }]) {
       state(JSON.stringify({ phase: "go-live", ...s }));
       expect(gateItem()?.status, JSON.stringify(s)).toBe("unknown");
@@ -269,8 +269,30 @@ describe("cutover items", () => {
       expect(readiness(dir)).not.toHaveProperty("cutoverNote");
       expect(readiness(dir).items.map((i) => i.id)).not.toContain("cutover");
     }
+  });
+
+  it("moving one note does not open the gate for the ones left behind", () => {
+    state(JSON.stringify({ goLiveNotes: ["tag", "dns", "redirects"], golivechecklist: { waf: "check" } }));
+    expect(gateItem()?.detail).toContain("4 nota(s)");
     addItem(dir, note);
+    expect(gateItem()?.detail).toContain("faltam"); // the checklist's own reading is still shown
     recordItem(dir, note.id, { status: "done" });
+    expect(gateItem()?.status).toBe("unknown");
+    expect(gateItem()?.detail).toContain("4 nota(s)");
+    expect(gateItem()?.detail).toContain("apague a chave");
+    expect(gate().ready).toBe(false);
+    expect(gate().items.filter((i) => i.id === "cutover")).toHaveLength(1);
+    // Without the flag the checklist reading is shown as before.
+    expect(readiness(dir).cutover?.status).toBe("pass");
+
+    recordItem(dir, note.id, { status: "fail", note: "wrong host" });
+    expect(gateItem()?.status).toBe("fail"); // leftover notes never soften a failure
+    expect(gateItem()?.detail).toContain("4 nota(s)");
+
+    recordItem(dir, note.id, { status: "done" });
+    state('{"goLiveNotes": ["tag"');
+    expect(gateItem()?.status).toBe("unknown");
+    state("{}");
     expect(gateItem()?.status).toBe("pass");
   });
 

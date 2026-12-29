@@ -101,7 +101,11 @@ export interface ReadinessOptions {
 
 export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {
   const r = judged(dir, opts);
-  const cutover = cutoverReadinessItem(dir) ?? (opts.cutover ? unmovedNotesItem(dir) : null);
+  const noted = cutoverReadinessItem(dir);
+  const unmoved = opts.cutover ? unmovedNotesItem(dir) : null;
+  // Both are read: one note moved and done says nothing about the ones left in migration.json. A
+  // checklist failure stays a failure; anything else waits for the notes.
+  const cutover = noted && unmoved ? { ...(noted.status === "fail" ? noted : unmoved), detail: `${noted.detail}; ${unmoved.detail}` } : (noted ?? unmoved);
   if (!cutover) return opts.cutover ? { ...r, cutoverNote: "nenhum item da virada foi anotado: nada foi conferido aqui" } : r;
   if (!opts.cutover) return { ...r, cutover: { status: cutover.status, detail: cutover.detail } };
   const item = { ...cutover, evidence: cutover.evidence && evidenceShown(dir)(cutover.evidence) };
@@ -120,11 +124,13 @@ function unmovedNotesItem(dir: string): ReadinessItem | null {
   const state = readJson<unknown>(file);
   if (!state || typeof state !== "object" || Array.isArray(state)) return item("migration.json ilegível: não dá para saber se há notas de go-live nele");
   const name = new RegExp(GO_LIVE_NOTES.pattern, "i");
-  const keys = Object.entries(state)
-    .filter(([k, v]) => name.test(k) && (typeof v === "string" ? v.trim() !== "" : Object.keys(v ?? {}).length > 0))
-    .map(([k]) => k);
-  if (!keys.length) return null;
-  return item(`notas de go-live ainda em migration.json (${keys.join(", ")}): mova cada uma com \`parity qa checklist add <id> --section cutover --label <o que verificar>\``);
+  const left = Object.entries(state)
+    .filter(([k]) => name.test(k))
+    .map(([k, v]) => ({ k, n: typeof v === "string" ? Number(v.trim() !== "") : Object.keys(v ?? {}).length }))
+    .filter(({ n }) => n > 0);
+  if (!left.length) return null;
+  const total = left.reduce((sum, { n }) => sum + n, 0);
+  return item(`${total} nota(s) de go-live ainda em migration.json (${left.map(({ k }) => k).join(", ")}): mova cada uma com \`parity qa checklist add <id> --section cutover --label <o que verificar>\` e, depois de mover todas, apague a chave`);
 }
 
 function judged(dir: string, opts: ReadinessOptions): Readiness {

@@ -3010,7 +3010,7 @@ program
   .option("--output <path>", "Parity output dir holding runs/ (default: <dir>/parity-output; standalone QA also looks at the parity-output next to <dir>)")
   .option("--min-identical <pct>", "Share of in-use components that must be measured identical", "90")
   .option("--milestone <id>", "Judge only a milestone's pages and flows (see `parity milestones`); site-wide items stay and are marked")
-  .option("--cutover", "Also judge the checklist's `cutover` items, which can only be verified while the site switches over. The gate for calling a migration done; without it they are shown and do not count", false)
+  .option("--cutover", "Also judge the checklist's `cutover` items, which can only be verified while the site switches over. The gate for calling a migration done; without it they are shown and do not count. Go-live notes left in migration.json, or one that cannot be read, keep the item unknown (exit 2) until every note is moved and the key deleted; with nothing noted anywhere, a note (`cutoverNote` in --json) says so. See docs/qa-checklist.md", false)
   .option("--json", "Emit one-line JSON", false)
   .action((opts) => {
     process.exit(
