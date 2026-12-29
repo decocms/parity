@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   anyone else needs a written agreement. The last MIT version is **0.35.228** (`@decocms/catalog`:
   **0.1.3**), and every version up to it stays MIT. The minor bump means a `^0.35` range does not
   move to the new license on its own.
+* **Reports, console output and `--help` call the two sides prod and cand** (`run`, `vitals`, `cache`, `journey`,
+  `benchmark`, `css-trace`), no longer "Fresh" and "TanStack", which was wrong on any other migration.
+  No stored key or value changed. (#916)
 
 ### Added
 
