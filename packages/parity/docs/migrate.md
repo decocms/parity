@@ -766,10 +766,30 @@ learned-selectors.json
 | --- | --- | --- |
 | `migration-plan.json` | 8 KB | **yes** — decisions + progress |
 | `migration.json` (orchestrator state) | small | no — phase/round/budget, machine-local, conflicts on every run |
+| `steps/<dispatchId>.jsonl` | grows | no — what agents read and ran in the target; see below |
 | `manifest.json` | 7.1 MB | no — regenerable capture |
 | `capture.json` | 7.0 MB | no — regenerable capture |
 | `report.html` | 4.0 MB | no — regenerable, screenshots inlined |
 | `learned-selectors.json`, `.parity-cache/` | — | no — caches |
+
+### The step ledger (`.parity/steps/`)
+
+One file per dispatch run over the Claude Agent SDK, one JSON line per step: text, reasoning, tool
+start and end, permissions, API retries, rate limits, compaction, subagents, router decisions and the
+result with its cost. `events.jsonl` keeps the milestones of the run; this is what an agent did
+between two of them. The writer and the reader are `packages/parity/src/steps/ledger.ts`; no command
+or hub screen reads it yet.
+
+- **Identity.** Every step has `dispatchId`, a `seq` that only grows inside the dispatch (also after a
+  restart), `toolUseId` and `parentAgent` (null on the main thread).
+- **Secrets** are redacted before the write, and only then is a field over 64 KB cut. `truncated` names
+  each cut field with its original size. Redaction prefers too much: a long hash or id in a command is
+  replaced too.
+- **Gaps are reported.** A failed write is queued and retried in order. What is given up becomes a
+  `steps-lost {dispatchId, count}` line in the ledger and in `events.jsonl`; a corrupt or torn line and
+  a jump in `seq` are reported as gaps by the reader. A message type the SDK adds later is an `unknown`
+  step.
+- **Never committed.** The rule above covers it, and the directory carries its own `.gitignore`.
 
 ### Re-capturing does not revert decisions
 

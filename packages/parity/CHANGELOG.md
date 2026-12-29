@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Step ledger: every step of an SDK dispatch is recorded (#904).** `.parity/steps/<dispatchId>.jsonl`
+  holds what an agent did, step by step, mapped from the Claude Agent SDK stream: redacted before the
+  write, numbered per dispatch, with every loss reported as a gap. Library only for now; the hub's
+  dispatch is its first writer. The SDK is pinned to 0.3.358. The shared redaction now also covers
+  quoted JSON values, prefixed names (`DB_PASSWORD`), `Basic` credentials, cookies, passwords in URLs
+  and PEM keys. See `docs/migrate.md`.
 * **Hub settings redone on the design system, and four ways to add a Claude account.** `/settings` is now
   three tabs (Contas do Claude, Máquinas, Hub) built from `@decocms/ui` (surfaces, dialogs, sheets,
   confirmations instead of `window.confirm`/`prompt`), with the admin token behind a lock in the header.
