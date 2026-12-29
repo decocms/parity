@@ -24,8 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and PEM keys. See `docs/migrate.md`.
 * **`dispatch()`: the hub can run one agent over the Claude Agent SDK (#905).** One agent, one task, one
   worktree, with a turn limit and a budget. A hook refuses a push outside the task's branch, a merge,
-  a write outside the worktree, navigation outside the route scope, a CMS publish and a deploy;
-  unfinished work is committed and pushed to the task's branch and can be
+  a write outside the worktree and navigation outside the route scope; a CMS publish and a deploy
+  wait for the owner's answer; unfinished work is committed and pushed to the task's branch and can be
   resumed. Library only: no command or screen calls it yet. The plugin's guards moved to `hooks/lib/`
   so both use one copy. See `docs/migrate.md`.
 * **Hub settings redone on the design system, and four ways to add a Claude account.** `/settings` is now

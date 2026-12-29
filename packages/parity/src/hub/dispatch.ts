@@ -32,8 +32,10 @@ import { type ModelTokens, appendAgentUsage, priceLines, sinceResume } from "../
 import { resolveRoutesScope } from "../scope/routes.ts";
 import { openSteps } from "../steps/ledger.ts";
 import { readJson, readJsonl } from "./data.ts";
+import { type ApprovalAnswer, askOwner } from "./dispatch-approval.ts";
 import { type RepoFacts, type Wip, repoFacts, saveWip } from "./dispatch-git.ts";
 import { LAYER, type Policy, type Verdict, judge } from "./dispatch-policy.ts";
+import { dispatchTools } from "./dispatch-tools.ts";
 
 export interface DispatchInput {
   /** The migration's `.parity/`. */
@@ -480,26 +482,71 @@ async function consume(
       call.agent_type,
     );
     if (!v) return {};
+    const never = LAYER[v.action] === "never";
     // The SDK reports the denials of its rules and modes, and none of a hook's.
-    denied(call.tool_name, `${v.action}: ${v.reason}`, toolUseId, call.agent_id, call.agent_type);
-    const unasked =
-      LAYER[v.action] === "approval" ? " It needs the owner, and nobody can be asked yet." : "";
+    if (never)
+      denied(call.tool_name, `${v.action}: ${v.reason}`, toolUseId, call.agent_id, call.agent_type);
     return {
       hookSpecificOutput: {
         hookEventName: "PreToolUse",
-        permissionDecision: "deny",
-        permissionDecisionReason: `parity policy (${v.action}): ${v.reason}${unasked}`,
+        permissionDecision: never ? "deny" : "ask",
+        permissionDecisionReason: `parity policy (${v.action}): ${v.reason}`,
       },
     };
   };
 
-  // Judged again: were the hook not to run, this is still not a yes to everything. A call of a
-  // subagent carries no agent name here, and the only subagent there is is the runner.
   const canUseTool: Options["canUseTool"] = async (toolName, args, call) => {
+    const parentAgent = call.agentID ? { id: call.agentID, type: null, toolUseId: null } : null;
+    // Judged again: were the hook not to run, this is still not a yes to everything. A call of a
+    // subagent carries no agent name here, and the only subagent there is is the runner.
     const v = verdictOn(toolName, args, call.agentID ? "runner" : undefined);
     if (!v) return { behavior: "allow", updatedInput: args };
-    denied(toolName, `${v.action}: ${v.reason}`, call.toolUseID, call.agentID);
-    return { behavior: "deny", message: v.reason };
+    if (LAYER[v.action] === "never") {
+      denied(toolName, `${v.action}: ${v.reason}`, call.toolUseID, call.agentID);
+      return { behavior: "deny", message: v.reason };
+    }
+    const at = { toolName, toolUseId: call.toolUseID, parentAgent };
+    steps.record({
+      ...at,
+      type: "permission-requested",
+      input: args,
+      reason: `${v.action}: ${v.reason}`,
+    });
+    let a: ApprovalAnswer;
+    try {
+      a = askOwner(dir, {
+        verdict: v,
+        tool: toolName,
+        input: args,
+        agent: input.agent,
+        task: repo.branch ?? repo.root,
+        phase: input.task?.phase,
+        blocks: input.task?.card ?? input.task?.page ?? id,
+      });
+    } catch (e) {
+      a = {
+        state: "refused",
+        reason: `the question could not be written (${(e as Error).message})`,
+      };
+    }
+    const resolved = (outcome: "allow" | "deny" | "parked", reason: string, by?: string) =>
+      steps.record({ ...at, type: "permission-resolved", outcome, reason, by });
+    if (a.state === "approved") {
+      resolved("allow", a.id, a.by);
+      return { behavior: "allow", updatedInput: args };
+    }
+    if (a.state === "parked") {
+      heard.parked = a.id;
+      resolved("parked", a.id);
+      return {
+        behavior: "deny",
+        interrupt: true,
+        message: `Parked: the owner has to answer ${a.id}. The task continues after that.`,
+      };
+    }
+    const reason = a.state === "denied" ? `the owner answered "${a.answer}" (${a.id})` : a.reason;
+    resolved("deny", reason, a.state === "denied" ? a.by : undefined);
+    return { behavior: "deny", message: `Not approved: ${reason}` };
   };
 
   const asSubagent = runner && {
@@ -533,7 +580,7 @@ async function consume(
       // Nobody's settings, hooks, CLAUDE.md or MCP servers: the same dispatch is the same on every machine.
       settingSources: [],
       strictMcpConfig: true,
-      mcpServers: input.mcpServers,
+      mcpServers: { ...input.mcpServers, parity: dispatchTools(sdk, dir) },
       // The prompt quotes findings and page text: an `@path` or a `/name` in it is not a command.
       verbatimPrompts: true,
       // A subagent's own text belongs in the ledger too.
