@@ -182,17 +182,19 @@ function buildPrComment(run: Run, opts: PrCommandOptions): string {
 /** The PR comment's per-module table. Exported so the `—` rule for uncounted modules is testable. */
 export function moduleTableLines(run: Run): string[] {
   const lines: string[] = [];
-  if (run.moduleVerdicts && run.moduleVerdicts.length > 0) {
+  const notMeasured = run.verdict.modulesNotMeasured ?? [];
+  if (run.moduleVerdicts?.length || notMeasured.length > 0) {
     lines.push("### Modules");
     lines.push("");
     lines.push("| Module | Score | Status | Judgements (checks × units) |");
     lines.push("| --- | --- | --- | --- |");
-    for (const mv of run.moduleVerdicts) {
+    for (const mv of run.moduleVerdicts ?? []) {
       const statusEmoji = mv.status === "pass" ? "✅" : mv.status === "warn" ? "⚠" : "❌";
       // `—` when no check in the module counts; never `0/0`.
       const compared = describeModuleCounts(mv.counts, mv.checksCounting, mv.checksRun) ?? "—";
       lines.push(`| ${mv.module} | ${mv.score}/100 | ${statusEmoji} ${mv.status} | ${compared} |`);
     }
+    for (const mod of notMeasured) lines.push(`| ${mod} | — | not measured | — |`);
     lines.push("");
   }
   return lines;
