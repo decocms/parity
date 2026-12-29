@@ -782,9 +782,9 @@ or hub screen reads it yet.
 
 - **Identity.** Every step has `dispatchId`, a `seq` that only grows inside the dispatch (also after a
   restart), `toolUseId` and `parentAgent` (null on the main thread).
-- **Secrets** are redacted before the write, and only then is a field over 64 KB cut. `truncated` names
-  each cut field with its original size. Redaction prefers too much: a long hash or id in a command is
-  replaced too.
+- **Secrets** are redacted before the write, and only then is a field cut to 64 K
+  characters (counted after redaction). `truncated` names each cut field with its original size in
+  bytes. Redaction prefers too much: a long hash or id in a command is replaced too.
 - **Gaps are reported.** A failed write is queued and retried in order. What is given up becomes a
   `steps-lost {dispatchId, count}` line in the ledger and in `events.jsonl`; a corrupt or torn line and
   a jump in `seq` are reported as gaps by the reader. A message type the SDK adds later is an `unknown`

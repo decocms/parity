@@ -290,10 +290,13 @@ describe("secrets and size", () => {
     "aHVudGVyMg",
     "s3cr3tpw",
     "482913",
+    "flagword",
+    "curlword",
+    "pairword",
   ];
 
   it("no secret of a tool input or output reaches the disk", async () => {
-    expect(SECRETS).toHaveLength(6);
+    expect(SECRETS).toHaveLength(9);
     const rec = openSteps(dir, "d-1");
     rec.message({
       type: "assistant",
@@ -304,7 +307,7 @@ describe("secrets and size", () => {
             id: "toolu_1",
             name: "Bash",
             input: {
-              command: `curl -H 'Authorization: Basic ${SECRETS[3]}' https://acme:${SECRETS[4]}@example.com`,
+              command: `curl -H 'Authorization: Basic ${SECRETS[3]}' https://acme:${SECRETS[4]}@example.com -u acme:${SECRETS[7]} && tool --admin-token ${SECRETS[6]}`,
               env: [{ name: "DB_PASSWORD", value: SECRETS[2] }],
               nested: { credentials: { deep: [{ code: Number(SECRETS[5]) }] } },
               max_tokens: 4096,
@@ -323,7 +326,7 @@ describe("secrets and size", () => {
             content: [
               {
                 type: "text",
-                text: `{"password": "${SECRETS[0]}", "other": 1}\nkey ${SECRETS[1]}`,
+                text: `{"password": "${SECRETS[0]}", "other": 1}\nkey ${SECRETS[1]}\n${JSON.stringify([{ name: "DB_PASSWORD", value: SECRETS[8] }])}`,
               },
             ],
           },
