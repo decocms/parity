@@ -38,7 +38,6 @@ export function serverfnErrorBody(ctx: CheckContext): CheckResult {
 
   const cand = collect(ctx.candPages, ctx.candFlows);
   const prod = collect(ctx.prodPages, ctx.prodFlows);
-  // Pages exist but none recorded a request: the side was not read, which is not "no errors".
   if (cand.calls === 0) {
     return {
       name: "serverfn-error-body",
@@ -49,6 +48,7 @@ export function serverfnErrorBody(ctx: CheckContext): CheckResult {
       issues: [],
     };
   }
+  // Pages exist but none recorded a request: the side was not read, which is not "no errors".
   const prodUnread = !single && prod.requests === 0;
 
   for (const [key, message] of cand.errors) {

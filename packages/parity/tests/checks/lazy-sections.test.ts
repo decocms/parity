@@ -411,6 +411,19 @@ describe("lazySectionPresence", () => {
       }
     });
 
+    it("an expected v8 difference is a compared page, not a hole in the coverage", () => {
+      const plain = (side: "prod" | "cand") =>
+        makePageCapture({ url: "https://x.com/plain", side, network: [] });
+      const r = lazySectionPresence(
+        makeContext({
+          prodPages: [...prod(), plain("prod")],
+          candPages: [...cand(), plain("cand")],
+          rc: { candMajor: 8 },
+        }),
+      );
+      expect(r).toMatchObject({ status: "warn", compared: 1, inconclusive: 1 });
+    });
+
     it("floor: the same pages with an unknown candidate major still fail", () => {
       const r = lazySectionPresence(
         makeContext({ prodPages: prod(), candPages: cand("<html></html>") }),

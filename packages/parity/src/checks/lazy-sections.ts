@@ -158,6 +158,9 @@ export function lazySectionPresence(ctx: CheckContext): CheckResult {
       judged: pairs.map((p) => p.key).filter((k) => !unjudged.includes(k)),
       unjudged,
       issues,
+      // The page was compared and v8 rendering it in the SSR is the expected answer. Filed as "could
+      // not judge", a v8 candidate would read as zero pages compared: a hole in the run's coverage.
+      informational: (i) => i.id.startsWith("lazy:v8-no-async:"),
     }),
   };
 }
