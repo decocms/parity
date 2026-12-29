@@ -53,7 +53,7 @@ platform", and must not silence the listing and product page checks.
 
 The registry is in force when there is a `capabilities.json`, or when `migration.json` records a
 `siteProfile`. Without either, a run is exactly what it is outside a migration. `run` reads it from
-`--plan-dir`, `e2e` and `sweep` from where `--routes` points, all of them from `./.parity` otherwise.
+`--plan-dir`, `e2e` and `sweep` from where `--routes` points, `qa run` from `--dir`, all of them from `./.parity` otherwise.
 
 - **Checks** do not run. Each stays in `report.json` as `status: "skipped"` with
   `excluded: { capability, reason }`, and the terminal and HTML reports list it as excluded with the
@@ -77,6 +77,13 @@ The registry is in force when there is a `capabilities.json`, or when `migration
 | `--only` with an off check, or a module with nothing left | exit 2 | excluded; exit 2 when nothing asked is left |
 | `parity check <name>` | exit 2 | exit 2 |
 | `--profile commerce` with `purchase-journey` or `catalog` off | exit 2 | exit 2 |
+
+Only what someone typed is refused. `parity qa run` works out the profile, flows and modules from
+`qa.json`, so an off capability narrows its run: the flows are dropped, a sweep whose `browser-sweep` is
+off is skipped, and the plan (`--dry-run` too) says which and why.
+
+The default `sweep` of a content site skips the store flows, except those of a capability turned on in
+`capabilities.json`.
 
 A default is dropped instead of refused because the standard recipes name `plp,pdp` on every site.
 

@@ -1,9 +1,11 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ALL_CHECKS_BY_NAME, runAllChecks } from "../../src/checks/index.ts";
+import * as e2e from "../../src/commands/e2e.ts";
 import { offRequests, withoutOffFlows } from "../../src/commands/run.ts";
+import { sweepCommand } from "../../src/commands/sweep.ts";
 import { planGoldenRun } from "../../src/engine/golden.ts";
 import { scoreChecks } from "../../src/engine/score-run.ts";
 import { milestonesReport } from "../../src/hub/milestones.ts";
@@ -235,6 +237,49 @@ describe("the commands", () => {
     expect(r.stdout + r.stderr).toContain(says);
     expect(r.status).toBe(2);
   }, 30_000);
+
+  // `qa run` derives profile, flows and modules from qa.json: nobody typed them, so an off capability
+  // narrows the run instead of refusing it. Nothing listens on these ports: `run` stops at pre-flight.
+  const REFUSED = "A flag never turns it back on";
+  const qa = (profile: string) => ({
+    version: 1, profile, candUrl: "http://127.0.0.1:2", site: { kind: "commerce", evidence: "x" }, pages: ["/"], target: 90, createdAt: "2026-12-01T00:00:00Z",
+    ...(profile === "new-site" ? {} : { prodUrl: "http://127.0.0.1:1" }),
+  });
+  it.each([
+    ["login", "fresh-to-tanstack", "capabilities: flows homepage,plp,pdp,purchase-journey (was purchase-journey,login)"],
+    ["purchase-journey", "platform-change", "capabilities: flows homepage,plp,pdp,login (was purchase-journey,login)"],
+    ["catalog", "fresh-to-tanstack", "capability off: catalog"],
+    ["catalog", "cms-upgrade", "capabilities: flows homepage (was homepage,plp,pdp)"],
+    ["login", "new-site", "flow login excluded: login is off (r)"],
+  ])("qa run is not refused with %s off (%s)", (id, profile, says) => {
+    const r = cli({ ...off(id), "qa.json": qa(profile) }, "qa", "run", "--no-sweep");
+    expect(r.stdout + r.stderr).toContain(says);
+    expect(r.stdout + r.stderr).not.toContain(REFUSED);
+  }, 30_000);
+  it("qa run with an invalid registry runs nothing", () => {
+    const r = cli({ ...broken, "qa.json": qa("fresh-to-tanstack") }, "qa", "run", "--json");
+    expect(JSON.parse(r.stdout).error).toContain("capabilities.json is invalid");
+    expect(r.status).toBe(2);
+  }, 30_000);
+});
+
+describe("the default sweep", () => {
+  const flowsOf = async (files: Record<string, unknown>) => {
+    const run = vi.spyOn(e2e, "e2eCommand").mockResolvedValue(2);
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      // The home is never fetched: the profile is recorded in the same dir as the registry.
+      await sweepCommand({ url: "http://127.0.0.1:1", routes: dirWith(files), viewports: "mobile", output: makeTmpDir().path });
+      return run.mock.calls[0]?.[0].flows.split(",");
+    } finally {
+      vi.restoreAllMocks();
+    }
+  };
+  it("runs on a content site the store flows the file turned on, and only those", async () => {
+    expect(await flowsOf(CONTENT)).toEqual(["homepage", "spa-navigation", "adversarial"]);
+    const login = { ...CONTENT, "capabilities.json": { enabled: { login: true, perf: false } } };
+    expect(await flowsOf(login)).toEqual(["homepage", "spa-navigation", "login", "account-area", "adversarial"]);
+  });
 });
 
 describe("readiness", () => {

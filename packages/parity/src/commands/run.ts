@@ -151,6 +151,11 @@ export interface RunOptions {
   flows: string;
   /** `--flows`/`--flow` was typed; a typed default is indistinguishable from the value alone. */
   flowsGiven?: boolean;
+  /**
+   * The profile, flows and modules were worked out by a caller (`qa run`, from qa.json), not typed.
+   * What the capability registry turned off is then dropped out loud, as a default is, never refused.
+   */
+  derived?: boolean;
   viewports: string;
   cep: string;
   /** `--scenario a,b` — environment scenarios (engine/scenarios.ts). Default: `.parityrc.json` `scenarios`. */
@@ -761,11 +766,13 @@ async function runCommandInner(
   const parityDir = resolve(opts.planDir ?? ".parity");
   const capabilitiesOff = capabilitiesOffOrExit(parityDir);
   const flowsGiven = rawOpts.flowsGiven ?? (rawOpts.flows ?? "purchase-journey") !== "purchase-journey";
-  const refused = offRequests(capabilitiesOff, {
-    profile: rawOpts.profile,
-    flows: flowsGiven ? parseFlowsOption(rawOpts.flows).flows : [],
-    only: rawOpts.only,
-  });
+  const refused = rawOpts.derived
+    ? []
+    : offRequests(capabilitiesOff, {
+        profile: rawOpts.profile,
+        flows: flowsGiven ? parseFlowsOption(rawOpts.flows).flows : [],
+        only: rawOpts.only,
+      });
   if (refused.length > 0) {
     for (const m of refused) console.error(chalk.red(`  ✖ ${m}`));
     return 2;

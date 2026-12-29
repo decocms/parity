@@ -21,7 +21,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { type RoutesScope, scopeOrExit } from "../scope/routes.ts";
-import { capabilitiesDir, capabilitiesOffOrExit, offMessage, offOwner } from "../scope/capabilities.ts";
+import { capabilitiesDir, capabilitiesOffOrExit, flowsTurnedOn, offMessage, offOwner } from "../scope/capabilities.ts";
 import chalk from "chalk";
 import { z } from "zod";
 import { STUDIO_LOGIN_HINT, studioConfigFromEnv } from "../board/studio.ts";
@@ -130,19 +130,22 @@ export interface SkippedFlow {
  * Drop the store flows on a site with no commerce marker, and say which and why. A content portal
  * has no cart to fill: running the journey there produced a third of a sweep's cards as "not
  * applicable". The skip is RETURNED, not just dropped, so the report can carry it — a flow that did
- * not run must read as skipped, never as a pass. Pure, exported for the test.
+ * not run must read as skipped, never as a pass. `turnedOn` holds the flows a decision in
+ * capabilities.json asks for: that beats the profile, as it does in `run` and readiness.
+ * Pure, exported for the test.
  */
 export function splitFlowsByProfile(
   flows: string[],
   profile: SiteProfile,
   evidence = "no commerce backend or storefront platform signal in the home HTML",
+  turnedOn: ReadonlySet<string> = new Set(),
 ): { run: string[]; skipped: SkippedFlow[] } {
   if (profile !== "content") return { run: flows, skipped: [] };
   const run: string[] = [];
   const skipped: SkippedFlow[] = [];
   const reason = `site profile is content (${evidence}); no store to exercise`;
   for (const f of flows) {
-    if (STORE_FLOWS.has(f as FlowName)) skipped.push({ flow: f, reason });
+    if (STORE_FLOWS.has(f as FlowName) && !turnedOn.has(f)) skipped.push({ flow: f, reason });
     else run.push(f);
   }
   // The adversarial flow stays (search, newsletter and the malformed path apply anywhere) but its
@@ -174,7 +177,8 @@ export async function sweepCommand(opts: SweepCommandOptions): Promise<number> {
   const rc = loadParityRc();
   if (opts.loginEmail) process.env.PARITY_LOGIN_EMAIL = opts.loginEmail;
   if (opts.loginPassword) process.env.PARITY_LOGIN_PASSWORD = opts.loginPassword;
-  const off = capabilitiesOffOrExit(capabilitiesDir(opts.routes));
+  const dir = capabilitiesDir(opts.routes);
+  const off = capabilitiesOffOrExit(dir);
   if (off["browser-sweep"]) {
     console.error(chalk.red(`  ✖ ${offMessage("parity sweep", { capability: "browser-sweep", ...off["browser-sweep"] })}`));
     return 2;
@@ -188,12 +192,14 @@ export async function sweepCommand(opts: SweepCommandOptions): Promise<number> {
   if (!flows) {
     // A recorded decision beats detection (same order as `run`): detection reads the page shell, and
     // a content site inside a store's header/footer reads as commerce.
-    const recorded = recordedProfile(resolve(".parity"));
+    // Read from the same dir as the registry, whose defaults come from this very record.
+    const recorded = recordedProfile(resolve(dir));
     profile = recorded ?? (await sweepSiteProfile(opts.url));
     const split = splitFlowsByProfile(
       selectSweepFlows(rc, process.env, { skipAdversarial: opts.skipAdversarial }),
       profile,
       recorded ? "recorded in .parity/migration.json siteProfile" : undefined,
+      flowsTurnedOn(dir),
     );
     const owned = (f: string) => offOwner(off, "flows", f);
     flows = split.run.filter((f) => !owned(f)).join(",");
