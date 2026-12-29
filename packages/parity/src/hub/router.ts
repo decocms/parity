@@ -196,7 +196,23 @@ export function route(state: RouterState, results: RouterResults): Decision {
   const running = (r: RouterRun) => r.outcome === undefined && now - r.startMs <= AGENT_STALE_MS;
   const live = runs.filter(running);
   const onPage = (r: RouterRun) => r.page === undefined || normPath(r.page) === page;
-  const liveHere = live.filter(onPage);
+  const component = (name: string | undefined) =>
+    name ? plan.components.find((c) => key(c.name) === key(name)) : undefined;
+  // A card names a path or a page kind; with neither, the pages that show its component own it.
+  const belongs = (c: QueueCard, p: MigrationPlan["pages"][number]) =>
+    c.page !== undefined
+      ? normPath(c.page) === normPath(p.path) || c.page === p.kind
+      : (p.components ?? []).some((n) => c.component !== undefined && key(n) === key(c.component));
+  const hasPr = (c: RouterCard) =>
+    !!c.pr && !c.prClosed && (c.mergedAtMs === undefined || c.status === "done");
+  // A card can be on several pages, and its PR can carry another page's card: the run that works on
+  // it then has the page of the loop that started it, and it is work on this page all the same.
+  const mine = state.cards.filter((c) => belongs(c, row));
+  const prsHere = new Set(mine.flatMap((c) => (c.status !== "done" && hasPr(c) ? [c.pr] : [])));
+  const cardsHere = new Set(
+    [...mine, ...state.cards.filter((c) => c.pr && prsHere.has(c.pr))].map(idOf),
+  );
+  const liveHere = live.filter((r) => onPage(r) || r.cards.some((id) => cardsHere.has(id)));
   const round = Math.max(state.round, ...runs.filter(onPage).map((r) => r.round ?? 0));
   const tokens = budgetVerdict(state.tokenLimit, results.tokensUsed);
 
@@ -335,13 +351,6 @@ export function route(state: RouterState, results: RouterResults): Decision {
   if (liveHere.some((r) => r.step === "measure")) return waitForRuns("the page is being measured");
 
   // ---- the page's cards ---------------------------------------------------------------------
-  const component = (name: string | undefined) =>
-    name ? plan.components.find((c) => key(c.name) === key(name)) : undefined;
-  // A card names a path or a page kind; with neither, the pages that show its component own it.
-  const belongs = (c: QueueCard, p: MigrationPlan["pages"][number]) =>
-    c.page !== undefined
-      ? normPath(c.page) === normPath(p.path) || c.page === p.kind
-      : (p.components ?? []).some((n) => c.component !== undefined && key(n) === key(c.component));
   const byPriority = (cards: RouterCard[]) =>
     sorted(
       cards,
@@ -369,8 +378,6 @@ export function route(state: RouterState, results: RouterResults): Decision {
   const writerOf = (cards: RouterCard[]) => routeOf(cards).find((s) => WRITERS.has(s)) ?? "fixer";
   const merged = (c: RouterCard) =>
     c.status === "done" || runsOf(c).some((r) => r.step === "merge" && r.outcome === "ok");
-  const hasPr = (c: RouterCard) =>
-    !!c.pr && !c.prClosed && (c.mergedAtMs === undefined || c.status === "done");
   // A CMS write has no PR; for every other writer the PR is the proof, whatever its last line said.
   const cmsWrite = (c: RouterCard) =>
     runsOf(c).find((r) => r.step === "cms-writer" && r.outcome === "ok");
@@ -541,8 +548,14 @@ export function route(state: RouterState, results: RouterResults): Decision {
   const advance = (cards: RouterCard[], carried: RouterCard[]): Step | null => {
     const lead = cards[0] as RouterCard;
     const pr = hasPr(lead) ? lead.pr : undefined;
-    const own = runs.filter((r) => carried.some((c) => runsOf(c).includes(r)));
-    if (own.some(running)) return null;
+    // Asked of every live run, not of `own`: a "retry" does not stop what is already running.
+    if (live.some((r) => carried.some((c) => r.cards.includes(idOf(c))))) return null;
+    // The cards share their runs, so a "retry" of one starts the count again for all: the others may
+    // be deferred or still waiting for their own answer, and would keep the old count alive for ever.
+    const since = latest(cards.map(sinceOf));
+    const own = runs.filter(
+      (r) => r.startMs >= since && carried.some((c) => runsOf(c).includes(r)),
+    );
     const writes = own.filter(
       (r) =>
         WRITERS.has(r.step) &&

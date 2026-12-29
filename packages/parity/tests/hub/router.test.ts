@@ -750,6 +750,95 @@ describe("what must hold", () => {
     expect(line(go({ cards, runs }))).toBe("park card C");
   });
 
+  it("a retry of one card of a PR starts the count again for the runs its cards share", () => {
+    const both = { cards: ["a", "b"] };
+    const cards = [card("a", { pr: "7" }), card("b", { pr: "7" })];
+    const runs = [
+      run("f1", "fixer", 1, "ok", both),
+      run("b1", "build", 3, "ok", both),
+      run("r1", "reviewer", 5, "changes", both),
+      run("f2", "fixer", 7, "ok", both),
+      run("b2", "build", 9, "ok", both),
+      run("r2", "reviewer", 11, "changes", both),
+    ];
+    const retry = answered("card a", "retry", 20);
+    expect(line(go({ cards, runs }))).toBe("park card a");
+    for (const b of [answered("card b", "defer", 21), parked("card b")])
+      expect(line(go({ cards, runs, questions: [retry, b] }))).toBe("run build [a] #1");
+    const questions = [retry, answered("card b", "defer", 21)];
+    // An approval on record is older than the rework, and the retry does not bring it back.
+    const recorded = cards.map((c) => ({ ...c, recorded: ["build", "reviewer", "qa"] }));
+    expect(line(go({ cards: recorded, runs, questions }))).toBe("run build [a] #1");
+    // The new count is a count: two more refusals and it is asked again.
+    const again = [
+      run("b3", "build", 22, "changes", { cards: ["a"] }),
+      run("f3", "fixer", 24, "ok", { cards: ["a"] }),
+      run("b4", "build", 26, "changes", { cards: ["a"] }),
+    ];
+    expect(line(go({ cards, runs: [...runs, ...again], questions }))).toBe("park card a");
+    // What was running when the person answered is still running.
+    const busy = [...runs, run("q1", "qa", 19, undefined, both)];
+    expect(line(go({ cards, runs: busy, questions }))).toBe("wait agents [q1]");
+  });
+
+  it("waits for work on its card that another page's loop started, until that run is dead", () => {
+    const shows = (...components: string[]) => ({
+      ...plan(),
+      pages: plan().pages.map((p) => ({ ...p, components })),
+    });
+    const S = card("S", { page: undefined });
+    const X = card("X", { page: "/p", component: "Buy" });
+    const situations: Array<[string, Partial<RouterState>, Partial<RouterResults>, string]> = [
+      ["below target", {}, {}, "dispatch triager [] r0 #1"],
+      [
+        "rounds spent",
+        { round: 2, runs: [filed(2, 1)] },
+        { reading: { score: 80, runId: "r", atMs: min(5) } },
+        "stop budget",
+      ],
+      ["old reading", { runs: [filed(0, 1)] }, {}, "run measure [] #1"],
+      ["tokens spent", { tokenLimit: 1 }, { tokensUsed: 1 }, "park budget.tokens 1"],
+    ];
+    const works: Array<[string, RouterCard[], string]> = [
+      ["fixer", [S], "S"],
+      ["reviewer", [{ ...S, pr: "7" }], "S"],
+      // The run names only the other card of the PR, and that one is not on this page.
+      [
+        "reviewer",
+        [
+          { ...S, pr: "7" },
+          { ...X, pr: "7" },
+        ],
+        "X",
+      ],
+    ];
+    expect([situations.length, works.length]).toEqual([4, 3]);
+    for (const [name, s, r, without] of situations) {
+      expect([name, line(go({ ...s, plan: shows("Shelf") }, r))]).toEqual([name, without]);
+      for (const [step, cards, id] of works) {
+        const at = (now: number, outcome?: RouterRun["outcome"]) => {
+          const x = run("x1", step, 59, outcome, { cards: [id], page: "/p" });
+          const runs = [...(s.runs ?? []), x];
+          return line(go({ ...s, plan: shows("Shelf"), cards, runs, now: min(now) }, r));
+        };
+        expect([name, step, id, at(60)]).toEqual([name, step, id, "wait agents [x1]"]);
+        // Dead by the log, or past the stale bound: it holds nothing any more.
+        expect(at(61, "lost")).not.toMatch(/^wait/);
+        expect(at(240)).not.toMatch(/^wait/);
+      }
+    }
+    const from = (id: string) => [run("x1", "fixer", 59, undefined, { cards: [id], page: "/p" })];
+    // The page's other cards still start.
+    const H = card("H", { component: "Hero" });
+    expect(line(go({ plan: shows("Shelf", "Hero"), cards: [S, H], runs: from("S") }))).toBe(
+      "dispatch fixer [H] r0 #1",
+    );
+    // Work on a card of the other page alone holds nothing here.
+    expect(line(go({ plan: shows("Shelf"), cards: [X], runs: from("X") }))).toBe(
+      "dispatch triager [] r0 #1",
+    );
+  });
+
   it("sends an inconclusive deterministic check to qa, and never merges on it", () => {
     const cards = [card("A", { route: LIGHT, pr: "9" })];
     const runs = [
