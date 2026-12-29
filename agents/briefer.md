@@ -10,7 +10,8 @@ tools: [Read, Grep, Glob, Write, Agent]
 You receive: `note` (the reviewer's words, any language), `page`, `viewport`,
 `prod_url`, `cand_url`, `context` (path to a `context.json` measured in the live
 cockpit panes at the moment of the click), `shots` (prod/cand element
-screenshots, may be missing), `target_dir`, and `out` (where to write the brief).
+screenshots, may be missing), `target_dir`, and `out` (where to write the brief;
+when it is missing, `<target_dir>/.parity/briefs/<section>.md`).
 
 <!-- before-you-start:begin -->
 ## Before you start

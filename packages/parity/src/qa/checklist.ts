@@ -28,7 +28,7 @@ export const ITEM_STATUSES = ["todo", "partial", "done", "fail", "blocked"] as c
 export type ItemStatus = (typeof ITEM_STATUSES)[number];
 const NEEDS_NOTE: ReadonlySet<ItemStatus> = new Set(["partial", "fail", "blocked"]);
 
-export const SECTIONS = ["pages", "features", "third-party", "forms", "seo", "performance", "security", "device", "custom"] as const;
+export const SECTIONS = ["pages", "features", "third-party", "forms", "seo", "performance", "security", "device", "cutover", "custom"] as const;
 export type Section = (typeof SECTIONS)[number];
 export const SECTION_LABEL: Record<Section, string> = {
   pages: "Páginas",
@@ -39,6 +39,7 @@ export const SECTION_LABEL: Record<Section, string> = {
   performance: "Performance",
   security: "Segurança",
   device: "No aparelho",
+  cutover: "Na virada",
   custom: "Outros",
 };
 
@@ -283,6 +284,23 @@ export function initChecklist(dir: string, opts: InitOptions = {}): { added: str
   return { added, kept: [...have], checklist: current };
 }
 
+/**
+ * Add one item a template cannot know about: a go-live note, a form this site has. Refuses an id
+ * already in use, so it can never replace a person's verdict.
+ */
+export function addItem(dir: string, input: Pick<ChecklistItem, "id" | "section" | "label" | "detail" | "path">): ChecklistItem {
+  if (!/^[a-z0-9][a-z0-9-]*$/.test(input.id)) throw new Error(`id "${input.id}": lowercase letters, digits and dashes only`);
+  if (!input.label.trim()) throw new Error("an item needs a label: what to verify");
+  const read = readChecklist(dir);
+  if (read.state === "invalid") throw new Error(`${read.reason} (fix or move it; it is never overwritten)`);
+  const checklist: Checklist = read.state === "ok" ? read.checklist : { version: 1, items: [] };
+  if (checklist.items.some((i) => i.id === input.id)) throw new Error(`"${input.id}" is already in the checklist`);
+  const item = Item.parse(input);
+  checklist.items.push(item);
+  writeChecklist(dir, checklist);
+  return item;
+}
+
 /** The link a person opens for an item, with the arrival params of its in-app scenario. */
 export function itemUrl(i: Pick<ChecklistItem, "path" | "linkScenario">, base: string | undefined): string | null {
   if (!base || !i.path) return null;
@@ -435,7 +453,7 @@ export function checklistView(dir: string, opts: { cand?: string; output?: strin
 }
 
 export interface ChecklistReadinessItem {
-  id: "qa-checklist";
+  id: "qa-checklist" | "cutover";
   label: string;
   status: "pass" | "fail" | "unknown";
   detail: string;
@@ -443,14 +461,37 @@ export interface ChecklistReadinessItem {
   link?: string;
 }
 
-/** The go-live item, or null when no checklist was ever started (opt-in, see the header). */
+/**
+ * The go-live item, or null when no checklist was ever started (opt-in, see the header).
+ *
+ * `cutover` items are left out: they can only be verified while the site switches over, and the loop
+ * leaves for go-live on this reading, so counting them here would keep it from ever getting there.
+ * They have their own gate, `cutoverReadinessItem`.
+ */
 export function checklistReadinessItem(dir: string): ChecklistReadinessItem | null {
   const read = readChecklist(dir);
   const base = { id: "qa-checklist" as const, label: "Checklist de QA executada", evidence: checklistFile(dir), link: "qa-checklist" };
   if (read.state === "none") return null;
   if (read.state === "invalid") return { ...base, status: "unknown", detail: `checklist inválida: ${read.reason}` };
-  const items = read.checklist.items;
-  if (items.length === 0) return { ...base, status: "unknown", detail: "a checklist não tem itens" };
+  const items = read.checklist.items.filter((i) => i.section !== "cutover");
+  if (items.length === 0) {
+    if (read.checklist.items.length) return null; // only cutover notes: nobody started a QA checklist
+    return { ...base, status: "unknown", detail: "a checklist não tem itens" };
+  }
+  return judge(items, base);
+}
+
+/** What must hold at the cutover (`parity readiness --cutover`), or null when nothing was noted. */
+export function cutoverReadinessItem(dir: string): ChecklistReadinessItem | null {
+  const read = readChecklist(dir);
+  const base = { id: "cutover" as const, label: "Itens da virada verificados", evidence: checklistFile(dir), link: "qa-checklist" };
+  if (read.state === "none") return null;
+  if (read.state === "invalid") return { ...base, status: "unknown", detail: `checklist inválida: ${read.reason}` };
+  const items = read.checklist.items.filter((i) => i.section === "cutover");
+  return items.length ? judge(items, base) : null;
+}
+
+function judge(items: ChecklistItem[], base: Pick<ChecklistReadinessItem, "id" | "label" | "evidence" | "link">): ChecklistReadinessItem {
   const by = (s: ItemStatus) => items.filter((i) => i.status === s);
   const fail = by("fail");
   if (fail.length) return { ...base, status: "fail", detail: `${fail.length} de ${items.length} item(ns) falharam: ${fail.map((i) => i.label).slice(0, 3).join(", ")}` };
