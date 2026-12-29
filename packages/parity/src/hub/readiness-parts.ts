@@ -27,7 +27,17 @@ export interface ReadinessItem {
 // biome-ignore lint/suspicious/noExplicitAny: report.json is read raw so an older CLI's report never throws here
 export type RawRun = Record<string, any>;
 export const OPEN = new Set(["todo", "in_progress", "in_review", "deferred"]);
-const PERF_CHECKS = ["web-vitals", "cache-coverage", "network-summary-delta"];
+const PERF_CHECKS = ["cache-coverage", "network-summary-delta"];
+/** The Core Web Vitals checks: `web-vitals-mobile` / `web-vitals-desktop` (checks/web-vitals.ts). */
+const isVitals = (name: unknown) => typeof name === "string" && (name === "web-vitals" || name.startsWith("web-vitals-"));
+const isPerfCheck = (c: RawRun) => isVitals(c.name) || PERF_CHECKS.includes(c.name);
+/**
+ * A check that judged something: not skipped, and not one that counted and compared nothing
+ * (`compared: 0`, "nothing compared": `checks/lib/counts.ts`). ABSENT counts mean the check does not
+ * count (cache-coverage), which is not "nothing compared".
+ */
+const judgedCheck = (c: RawRun) => c.status !== "skipped" && c.compared !== 0;
+const whyNot = (c: RawRun) => `${c.name}${c.summary ? ` (${String(c.summary).slice(0, 60)})` : ""}`;
 
 export type Runs = Array<{ id: string; path: string; r: RawRun }>;
 
@@ -104,16 +114,34 @@ export function journeyReading(full: Runs): ReadinessItem {
     : { id: "purchase-journey", label: "Jornada de compra funciona na candidata", status: bad ? "fail" : "pass", detail: bad ? `passo ${bad.name} falhou (run ${hit.run.id})` : `${hit.v.length} passos ok (run ${hit.run.id})`, evidence: hit.run.path, link: `run:${hit.run.id}` };
 }
 
-/** Perf regressions: judged by the newest run that judged any perf check on a deployed cand, plus open perf cards. */
+/**
+ * Perf regressions: judged by the newest run that judged any perf check on a deployed cand, plus open
+ * perf cards. A skipped check, or one that compared nothing, is not a judgement and never counts as one.
+ * A pass needs the Core Web Vitals judged: the request/cache checks say the candidate is no heavier, not
+ * that it is no slower, so a run whose vitals check judged nothing is `unknown`, however clean the rest.
+ * A live finding still fails without it.
+ */
 export function perfReading(full: Runs, perfCards: Array<{ id?: string; title: string }>, label: string): ReadinessItem {
+  const perfOf = (r: RawRun): RawRun[] => (r.checks ?? []).filter(isPerfCheck);
   const perf = newestReading(full, (r) => {
-    const judged = (r.checks ?? []).filter((c: RawRun) => PERF_CHECKS.includes(c.name) && c.status !== "skipped");
+    const judged = perfOf(r).filter(judgedCheck);
     return judged.length ? judged : null;
   });
-  if (!perf && !perfCards.length) return { id: "perf", label, status: "unknown", detail: "performance não foi julgada (candidata local, ou nenhuma medição)" };
+  if (!perf && !perfCards.length) {
+    const seen = newestReading(full, (r) => (perfOf(r).length ? perfOf(r) : null));
+    return { id: "perf", label, status: "unknown", detail: seen ? `performance não foi julgada: nenhum check de perf julgou algo no run ${seen.run.id} (pulados: ${seen.v.map(whyNot).join("; ")})` : "performance não foi julgada (candidata local, ou nenhuma medição)", evidence: seen?.run.path, link: seen ? `run:${seen.run.id}` : undefined };
+  }
   const live = (perf?.v ?? []).flatMap((c: RawRun) => (c.issues ?? []).filter((i: RawRun) => !i.inconclusive));
   const n = live.length + perfCards.length;
-  return { id: "perf", label, status: n ? "fail" : "pass", detail: n ? `${live.length} achado(s) no relatório, ${perfCards.length} card(s) perf abertos` : `${perf?.v.length} checks de perf julgados (run ${perf?.run.id}), 0 regressões`, evidence: perf?.run.path, link: perfCards[0] ? `card:${perfCards[0].id ?? perfCards[0].title}` : perf ? `run:${perf.run.id}` : undefined };
+  const evidence = perf?.run.path;
+  const link = perfCards[0] ? `card:${perfCards[0].id ?? perfCards[0].title}` : perf ? `run:${perf.run.id}` : undefined;
+  if (n) return { id: "perf", label, status: "fail", detail: `${live.length} achado(s) no relatório, ${perfCards.length} card(s) perf abertos`, evidence, link };
+  const judgedNames = (perf?.v ?? []).map((c: RawRun) => c.name).join(", ");
+  const skipped = perf ? perfOf(perf.run.r).filter((c) => !judgedCheck(c)) : [];
+  const skippedText = skipped.length ? `; não julgados: ${skipped.map(whyNot).join("; ")}` : "";
+  if (!perf?.v.some((c: RawRun) => isVitals(c.name)))
+    return { id: "perf", label, status: "unknown", detail: `os Web Vitals não foram julgados no run ${perf?.run.id}: julgados ${judgedNames}${skippedText}; sem vitals, os outros checks limpos não provam que a candidata não ficou mais lenta`, evidence, link };
+  return { id: "perf", label, status: "pass", detail: `${perf.v.length} checks de perf julgados (run ${perf.run.id}), 0 regressões${skipped.length ? ` · julgados: ${judgedNames}${skippedText}` : ""}`, evidence, link };
 }
 
 const LISTED = 5;
@@ -241,7 +269,22 @@ export function scoreReading(sor: ScoreOfRecord, target: number, label: string, 
       : `a última medição (${which}) foi inconclusiva: não mediu o bastante`;
     return { id: "score", label, status: "unknown", detail: why, ...at };
   }
-  return { id: "score", label, status: sor.score >= target ? "pass" : "fail", detail: `${sor.score} de meta ${target} (${which})`, ...at };
+  const base = `${sor.score} de meta ${target} (${which})`;
+  const band = sor.band;
+  const flips = band?.flipping ?? [];
+  // The run's own band: a check that reports differently across runs makes the score move without
+  // the code moving, and the run says "read this score as ±spread" (diff/score-band.ts). A pass
+  // inside that margin is not a clean pass: it is unknown, and the margin is named. A spread with no
+  // flipping check is genuine movement between runs (progress): shown, never a block.
+  if (band && band.priorRuns > 0 && (flips.length || band.spread >= 3)) {
+    const names = flips.map((f) => `${f.name} (${f.statuses.join("/")})`).join(", ");
+    const margin = Math.max(band.spread, 1);
+    const note = `${flips.length ? `instável: leia como ±${margin}` : `spread ${band.spread} nos últimos ${band.priorRuns + 1} runs comparáveis`}${names ? `; oscilam entre runs: ${names}` : ""}`;
+    if (flips.length && sor.score >= target && sor.score - margin < target)
+      return { id: "score", label, status: "unknown", detail: `${base} · ${note}: ${sor.score - margin} a ${sor.score + margin} cruza a meta, o pass não é firme (estabilize os checks que oscilam, \`parity variance\`, e rode de novo)`, ...at };
+    return { id: "score", label, status: sor.score >= target ? "pass" : "fail", detail: `${base} · ${note}`, ...at };
+  }
+  return { id: "score", label, status: sor.score >= target ? "pass" : "fail", detail: base, ...at };
 }
 
 /**

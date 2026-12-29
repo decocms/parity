@@ -707,6 +707,15 @@ open high/critical cards, login and checkout-to-Pix on the candidate, components
 (default 90% of in-use), site index complete with legacy candidates decided, **coverage**, qa-sweep
 with no open finding, no open perf regression, no parked question, drift report newer than the last
 measurement.
+**Perf and score stability** (shared by the migration and the standalone QA reader): `perf` counts only
+checks that judged something. A check that was skipped, or that counted and compared nothing
+(`compared: 0`, "nothing compared"), is listed as not judged and never as a pass. A pass needs the Core
+Web Vitals check (`web-vitals-mobile` / `-desktop`) judged; with only the request and cache checks judged it is
+`unknown`, and a live finding or an open perf card still `fail`s. When a run published a `scoreBand` whose
+checks flip across runs, the `score` item names the band; a score at or above the target whose
+`score − spread` falls below it is `unknown` ("read this score as ±N"), not a pass. A spread with no
+flipping check is shown and does not block. `inconclusive` runs are not comparable runs: they do not enter the
+band or the previous-run delta. A report written before this keeps the band it was written with: run again.
 **The score of record** (#816, `src/migrate/score.ts`) is the one number every surface shows: the
 readiness item, `RUN_OVERVIEW.scoreOfRecord` (additive; `{measured, score, status, runId, path,
 declared, caveat}` or `{measured: false, reason}`), `coverage.score` / `coverage.scoreRun`, the

@@ -151,7 +151,7 @@ export function findPreviousRun(
  * The most recent comparable runs, newest first.
  *
  * Same comparability rules as {@link findPreviousRun} — same host pair, same
- * score version, same module set — because a spread computed across runs that
+ * score version, same module set, and a verdict that measured something (not `inconclusive`) — because a spread computed across runs that
  * measured different things is a number that means nothing while looking
  * authoritative.
  *
@@ -183,10 +183,13 @@ export function findComparableRuns(
         prodUrl?: string;
         candUrl?: string;
         partial?: boolean;
-        verdict?: { score?: number; scoreVersion?: number; modulesRun?: string[] };
+        verdict?: { status?: string; score?: number; scoreVersion?: number; modulesRun?: string[] };
       };
       if (raw.partial) continue;
       if (typeof raw.verdict?.score !== "number") continue;
+      // An inconclusive verdict carries a 0 that is "not measured", not a score: counted, it makes a
+      // 93 read as a spread of 93 (a smoke run that only captured the homepage) and a bogus delta.
+      if (raw.verdict.status === "inconclusive") continue;
       if (opts.scoreVersion !== undefined && raw.verdict.scoreVersion !== opts.scoreVersion)
         continue;
       if (hostOf(raw.prodUrl ?? "") !== prodHost || hostOf(raw.candUrl ?? "") !== candHost)
