@@ -89,6 +89,16 @@ describe("readiness", () => {
     expect(status(readiness(dir), "qa-sweep")).toBe("fail");
   });
 
+  it("in a migration, a checkout that ran with every step skipped says so; still unknown (only the detail changed)", () => {
+    json(join(dir, "migration.json"), { parity: { target: 97 }, queue: [] });
+    run(dir, "2026-01-01T00-00-00-000Z", {
+      flowCaptures: [{ flow: "checkout", side: "cand", steps: [{ name: "seed-cart", status: "skipped", note: "no product in stock" }] }],
+    });
+    const c = readiness(dir).items.find((i) => i.id === "checkout");
+    expect(c?.status).toBe("unknown");
+    expect(c?.detail).toContain("todos os passos foram pulados");
+  });
+
   it("a merge the route policy never judged shows as a failing item with the real note, and only then", () => {
     json(join(dir, "migration.json"), { parity: { target: 97 }, queue: [] });
     const log = (...e: object[]) => writeFileSync(join(dir, "events.jsonl"), e.map((x) => `${JSON.stringify({ ts: "2026-11-18T12:00:00Z", ...x })}\n`).join(""));

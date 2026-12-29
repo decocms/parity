@@ -147,6 +147,9 @@ export const PARITY_ENTRIES: readonly LayoutItem[] = [
   file("qa.json", "`parity qa init` and `parity qa attest`: the contract of a standalone QA (a dir with no migration.json)", "parity qa show --json", {
     noDuplicate: "intake.json — a QA contract is never an intake block, so discovery cannot read it as a migration",
   }),
+  file("readiness.json", "`parity qa run`: a snapshot of the readiness it ended on, plus which steps ran (`parity readiness` re-judges from the runs, never from this file)", "parity readiness --dir <dir> --json", {
+    noDuplicate: "the readiness reading itself: nothing decides from this file, it is a record of one `qa run`",
+  }),
   file("routes.json", "`parity routes set` (logs `routes-changed`)", "parity routes show --json", {
     noDuplicate: "migration.json scopePages / scope-style route lists",
   }),

@@ -167,7 +167,8 @@ describe("network-summary-delta, unbounded pair", () => {
     expect([r.compared, r.passed, r.inconclusive]).toEqual([0, 0, 1]);
   });
   it("false positive: the same delta on a bounded pair is still a (medium) finding", () => {
-    const r = networkSummaryDelta(ctx({ network: req(100) }, { network: req(40) }));
+    // An increase: a candidate making fewer requests is a note on any pair (network-summary.ts).
+    const r = networkSummaryDelta(ctx({ network: req(40) }, { network: req(100) }));
     const v = r.issues.find((i) => i.id.startsWith("network:volume:"));
     expect(v?.inconclusive).toBeUndefined();
     expect(v?.severity).toBe("medium");

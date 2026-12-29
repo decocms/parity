@@ -60,10 +60,34 @@ function flowStep(r: RawRun, flow: string, step: string): { status: string; note
   return null;
 }
 
+/** A candidate capture of `flow` whose steps were all skipped: its first step, or null. */
+function skippedRun(r: RawRun, flow: string): { name?: string; note?: string } | null {
+  for (const f of r.flowCaptures ?? []) {
+    if (f.flow !== flow || f.side !== "cand") continue;
+    const steps = (f.steps ?? []) as Array<{ name?: string; status?: string; note?: string }>;
+    if (steps.length && steps.every((x) => x.status === "skipped")) return { name: steps[0]?.name, note: steps[0]?.note };
+  }
+  return null;
+}
+
 /** login / checkout-to-Pix: one named step of one flow, on the candidate, in the newest run that exercised it. */
 export function flowReading(full: Runs, id: string, label: string, flow: string, step: string, never: string): ReadinessItem {
   const hit = newestReading(full, (r) => flowStep(r, flow, step));
-  if (!hit) return { id, label, status: "unknown", detail: never };
+  if (!hit) {
+    // "Never ran" is wrong when the flow ran and skipped every step (no product in stock, a cart
+    // that never seeded): the owner would rerun it unchanged. Say what it skipped. Still unknown.
+    const ran = newestReading(full, (r) => skippedRun(r, flow));
+    if (ran)
+      return {
+        id,
+        label,
+        status: "unknown",
+        detail: `o fluxo ${flow} rodou na candidata (run ${ran.run.id}), mas todos os passos foram pulados${ran.v.name ? ` (primeiro: ${ran.v.name}${ran.v.note ? `: ${String(ran.v.note).slice(0, 80)}` : ""})` : ""}: ${step} não foi testado`,
+        evidence: ran.run.path,
+        link: `run:${ran.run.id}`,
+      };
+    return { id, label, status: "unknown", detail: never };
+  }
   const ok = hit.v.status === "ok";
   return { id, label, status: ok ? "pass" : "fail", detail: `${step} ${ok ? "ok" : "falhou"} na candidata (run ${hit.run.id})${hit.v.note && !ok ? `: ${hit.v.note}` : ""}`, evidence: hit.run.path, link: `run:${hit.run.id}` };
 }

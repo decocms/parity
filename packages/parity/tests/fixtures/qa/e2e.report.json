@@ -1,0 +1,1206 @@
+{
+  "runId": "2026-12-28T15-13-52-839Z",
+  "mode": "e2e",
+  "url": "https://cand.example",
+  "flows": [
+    "homepage"
+  ],
+  "viewports": [
+    "desktop"
+  ],
+  "cep": "01310-100",
+  "timestamp": "2026-12-28T15:13:52.855Z",
+  "durationMs": 23707,
+  "pages": [
+    {
+      "pageKey": "/::desktop",
+      "url": "https://cand.example",
+      "finalUrl": "https://cand.example/",
+      "viewport": "desktop",
+      "status": 200,
+      "durationMs": 13814,
+      "issues": [
+        {
+          "id": "audit:seo:title-short:/::desktop",
+          "severity": "medium",
+          "category": "seo",
+          "page": "/::desktop",
+          "check": "audit-seo",
+          "summary": "<title> muito curto: \"/\" (1 chars)",
+          "details": "T\u00edtulos < 10 chars perdem oportunidade de incluir palavras-chave + branding."
+        },
+        {
+          "id": "audit:seo:description-missing:/::desktop",
+          "severity": "medium",
+          "category": "seo",
+          "page": "/::desktop",
+          "check": "audit-seo",
+          "summary": "<meta name=\"description\"> ausente",
+          "details": "Sem description o Google gera um snippet autom\u00e1tico do conte\u00fado, geralmente menos atrativo. A\u00e7\u00e3o: adicionar description \u00fanica (50-160 chars) por rota."
+        },
+        {
+          "id": "audit:seo:canonical-missing:/::desktop",
+          "severity": "medium",
+          "category": "seo",
+          "page": "/::desktop",
+          "check": "audit-seo",
+          "summary": "<link rel=\"canonical\"> ausente",
+          "details": "Sem canonical, o Google decide sozinho qual URL \u00e9 can\u00f4nica (especialmente problem\u00e1tico em sites com filtros / query strings). A\u00e7\u00e3o: emitir <link rel=\"canonical\" href=\"...\"> apontando pra URL \"limpa\" desta p\u00e1gina."
+        },
+        {
+          "id": "audit:seo:og-image-missing:/::desktop",
+          "severity": "medium",
+          "category": "seo",
+          "page": "/::desktop",
+          "check": "audit-seo",
+          "summary": "<meta property=\"og:image\"> ausente",
+          "details": "Sem og:image, links compartilhados no WhatsApp/Twitter/Facebook aparecem sem preview visual \u2014 CTR cai drasticamente. A\u00e7\u00e3o: adicionar imagem 1200\u00d7630 com <meta property=\"og:image\" content=\"...\">."
+        },
+        {
+          "id": "audit:seo:jsonld-missing:/::desktop",
+          "severity": "low",
+          "category": "seo",
+          "page": "/::desktop",
+          "check": "audit-seo",
+          "summary": "Sem structured data (JSON-LD) \u2014 perde oportunidade de rich results",
+          "details": "P\u00e1ginas com JSON-LD (Product, BreadcrumbList, Organization, FAQPage) eleg\u00edveis a rich results no Google ganham CTR. A\u00e7\u00e3o: adicionar <script type=\"application/ld+json\"> com schema relevante pro tipo da p\u00e1gina (Product pra PDP, ItemList pra PLP, Article pra blog)."
+        }
+      ],
+      "byCategory": {
+        "seo": 5
+      },
+      "bySeverity": {
+        "medium": 4,
+        "low": 1
+      }
+    }
+  ],
+  "allIssues": [
+    {
+      "id": "ssr:blank",
+      "severity": "critical",
+      "category": "functional",
+      "check": "ssr-no-js",
+      "summary": "SSR do candidato rende s\u00f3 22 chars de texto \u2014 p\u00e1gina em branco sem JS (CLS alto, SEO/acessibilidade quebrados)",
+      "details": "Todo o conte\u00fado carrega client-side. Marque se\u00e7\u00f5es above-the-fold com `export const neverDefer = true` ou adicione LoadingFallback.\n\nO SSR do prod n\u00e3o p\u00f4de ser baixado para compara\u00e7\u00e3o \u2014 n\u00e3o d\u00e1 para saber se ele tamb\u00e9m adia o conte\u00fado.\n\n\u26a0 Medido contra um dev server, onde v\u00e1rias frameworks renderizam client-side por padr\u00e3o. Reconfirme num build de produ\u00e7\u00e3o antes de tratar isto como defeito.",
+      "inconclusive": true
+    },
+    {
+      "id": "audit:seo:title-short:/::desktop",
+      "severity": "medium",
+      "category": "seo",
+      "page": "/::desktop",
+      "check": "audit-seo",
+      "summary": "<title> muito curto: \"/\" (1 chars)",
+      "details": "T\u00edtulos < 10 chars perdem oportunidade de incluir palavras-chave + branding."
+    },
+    {
+      "id": "audit:seo:description-missing:/::desktop",
+      "severity": "medium",
+      "category": "seo",
+      "page": "/::desktop",
+      "check": "audit-seo",
+      "summary": "<meta name=\"description\"> ausente",
+      "details": "Sem description o Google gera um snippet autom\u00e1tico do conte\u00fado, geralmente menos atrativo. A\u00e7\u00e3o: adicionar description \u00fanica (50-160 chars) por rota."
+    },
+    {
+      "id": "audit:seo:canonical-missing:/::desktop",
+      "severity": "medium",
+      "category": "seo",
+      "page": "/::desktop",
+      "check": "audit-seo",
+      "summary": "<link rel=\"canonical\"> ausente",
+      "details": "Sem canonical, o Google decide sozinho qual URL \u00e9 can\u00f4nica (especialmente problem\u00e1tico em sites com filtros / query strings). A\u00e7\u00e3o: emitir <link rel=\"canonical\" href=\"...\"> apontando pra URL \"limpa\" desta p\u00e1gina."
+    },
+    {
+      "id": "audit:seo:og-image-missing:/::desktop",
+      "severity": "medium",
+      "category": "seo",
+      "page": "/::desktop",
+      "check": "audit-seo",
+      "summary": "<meta property=\"og:image\"> ausente",
+      "details": "Sem og:image, links compartilhados no WhatsApp/Twitter/Facebook aparecem sem preview visual \u2014 CTR cai drasticamente. A\u00e7\u00e3o: adicionar imagem 1200\u00d7630 com <meta property=\"og:image\" content=\"...\">."
+    },
+    {
+      "id": "favicon:none",
+      "severity": "medium",
+      "category": "seo",
+      "check": "favicon-parity",
+      "summary": "Nenhum favicon nem webmanifest no candidato"
+    },
+    {
+      "id": "audit:seo:jsonld-missing:/::desktop",
+      "severity": "low",
+      "category": "seo",
+      "page": "/::desktop",
+      "check": "audit-seo",
+      "summary": "Sem structured data (JSON-LD) \u2014 perde oportunidade de rich results",
+      "details": "P\u00e1ginas com JSON-LD (Product, BreadcrumbList, Organization, FAQPage) eleg\u00edveis a rich results no Google ganham CTR. A\u00e7\u00e3o: adicionar <script type=\"application/ld+json\"> com schema relevante pro tipo da p\u00e1gina (Product pra PDP, ItemList pra PLP, Article pra blog)."
+    },
+    {
+      "id": "plp-pagination:cand:unjudged",
+      "severity": "low",
+      "inconclusive": true,
+      "category": "functional",
+      "check": "plp-pagination",
+      "page": "/c/shoes::mobile",
+      "summary": "[cand] pagination not judged: only 1 product link(s) on page 1: a shelf, not a paginated listing \u2014 the ?page=N probe had nothing to compare",
+      "details": "Pagination is judged from the product links in the server HTML of page 1, 2 and 3. Without them on a side, \"no overlap\" and \"counts match\" prove nothing."
+    },
+    {
+      "category": "functional",
+      "check": "plp-sorting",
+      "page": "/c/shoes::mobile",
+      "id": "plp-sorting:prod:unjudged",
+      "severity": "low",
+      "inconclusive": true,
+      "summary": "[prod] sort not judged: no listing URL found \u2014 plp-sorting did not compare this listing",
+      "details": "Sort order is read from the product links in the server HTML. Without them on a side there is nothing to compare, and \"could not tell\" is not \"consistent\". PLP: (none)"
+    },
+    {
+      "category": "functional",
+      "check": "plp-sorting",
+      "page": "/c/shoes::mobile",
+      "id": "plp-sorting:cand:unjudged",
+      "severity": "low",
+      "inconclusive": true,
+      "summary": "[cand] sort not judged: no sort variant answered 200 with product links \u2014 plp-sorting did not compare this listing",
+      "details": "Sort order is read from the product links in the server HTML. Without them on a side there is nothing to compare, and \"could not tell\" is not \"consistent\". PLP: https://cand.example/c/shoes"
+    }
+  ],
+  "totals": {
+    "pages": 1,
+    "issues": 10,
+    "critical": 1,
+    "high": 0,
+    "medium": 5,
+    "low": 4
+  },
+  "flowCaptures": [
+    {
+      "flow": "homepage",
+      "side": "cand",
+      "viewport": "desktop",
+      "pages": [
+        {
+          "url": "https://cand.example",
+          "finalUrl": "https://cand.example/",
+          "status": 200,
+          "viewport": "desktop",
+          "side": "cand",
+          "durationMs": 13814,
+          "vitals": {
+            "lcp": 208,
+            "cls": 0,
+            "fcp": 208,
+            "ttfb": 45.80000000447035,
+            "inp": null
+          },
+          "vitalsFullPage": {
+            "lcp": 208,
+            "cls": 0,
+            "fcp": 208,
+            "ttfb": 45.80000000447035,
+            "inp": null
+          },
+          "console": [],
+          "network": [
+            {
+              "url": "https://cand.example/",
+              "method": "GET",
+              "status": 200,
+              "resourceType": "document",
+              "fromCache": false,
+              "bytes": 209,
+              "durationMs": null,
+              "startMs": 18.219,
+              "endMs": null,
+              "cacheControl": null,
+              "serverTiming": null,
+              "decoSection": null
+            }
+          ],
+          "screenshotPath": "out3/runs/2026-12-28T15-13-52-839Z/screenshots/home-desktop-cand.png",
+          "xRobotsTag": null,
+          "redirectChain": [],
+          "clickProbe": {
+            "viewportWidth": 1440,
+            "viewportHeight": 900,
+            "points": [
+              {
+                "x": 144,
+                "y": 90,
+                "hit": "main",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 432,
+                "y": 90,
+                "hit": "main",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 720,
+                "y": 90,
+                "hit": "main",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 1008,
+                "y": 90,
+                "hit": "main",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 1296,
+                "y": 90,
+                "hit": "main",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 144,
+                "y": 270,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 432,
+                "y": 270,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 720,
+                "y": 270,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 1008,
+                "y": 270,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 1296,
+                "y": 270,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 144,
+                "y": 450,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 432,
+                "y": 450,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 720,
+                "y": 450,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 1008,
+                "y": 450,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 1296,
+                "y": 450,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 144,
+                "y": 630,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 432,
+                "y": 630,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 720,
+                "y": 630,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 1008,
+                "y": 630,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 1296,
+                "y": 630,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 144,
+                "y": 810,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 432,
+                "y": 810,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 720,
+                "y": 810,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 1008,
+                "y": 810,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 1296,
+                "y": 810,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              }
+            ]
+          },
+          "fixedElements": {
+            "viewportWidth": 1440,
+            "viewportHeight": 900,
+            "elements": [],
+            "truncated": false
+          },
+          "fontFaces": {
+            "elements": [
+              {
+                "role": "heading",
+                "tag": "h1",
+                "text": "/",
+                "declared": "Times",
+                "weight": "700",
+                "style": "normal",
+                "face": {
+                  "family": "Times",
+                  "kind": "system"
+                }
+              },
+              {
+                "role": "body",
+                "tag": "body",
+                "text": "Home Shoes About/hello",
+                "declared": "Times",
+                "weight": "400",
+                "style": "normal",
+                "face": {
+                  "family": "Times",
+                  "kind": "system"
+                }
+              }
+            ],
+            "loadedFamilies": []
+          },
+          "firstViewport": {
+            "viewportWidth": 1440,
+            "viewportHeight": 900,
+            "serverChars": 209,
+            "sections": [
+              {
+                "name": "header",
+                "keys": [],
+                "landmark": "header",
+                "share": 0.02,
+                "final": {
+                  "text": 16,
+                  "links": 3,
+                  "images": 0,
+                  "inputs": 0
+                },
+                "server": {
+                  "text": 16,
+                  "links": 3,
+                  "images": 0,
+                  "inputs": 0
+                }
+              },
+              {
+                "name": "main",
+                "keys": [],
+                "landmark": "main",
+                "share": 0.084,
+                "final": {
+                  "text": 7,
+                  "links": 0,
+                  "images": 0,
+                  "inputs": 0
+                },
+                "server": {
+                  "text": 7,
+                  "links": 0,
+                  "images": 0,
+                  "inputs": 0
+                }
+              }
+            ]
+          },
+          "scrollGrowth": {
+            "grew": false,
+            "initialHeight": 900,
+            "finalHeight": 900,
+            "steps": 4,
+            "growthEvents": 0,
+            "interactiveAtStop": 3,
+            "stoppedBy": "end"
+          },
+          "timings": {
+            "stages": {
+              "warm": 17,
+              "goto": 593,
+              "load": 207,
+              "networkidle": 752,
+              "settle": 2682,
+              "probes": 1479,
+              "scroll": 5548,
+              "postScroll": 927,
+              "carousel": 41,
+              "skeletonFinal": 61,
+              "screenshot": 907,
+              "html": 189,
+              "flush": 1
+            },
+            "scroll": {
+              "steps": 4,
+              "durationMs": 5547,
+              "skeletonWaitMs": 0,
+              "skeletonWaitSteps": 0,
+              "skeletonCapHits": 0,
+              "skeletonGaveUp": 0
+            },
+            "concurrentAtStart": 1
+          },
+          "variant": {
+            "stack": "unknown",
+            "signals": []
+          }
+        }
+      ],
+      "steps": [],
+      "totalDurationMs": 15511
+    }
+  ],
+  "flowChecks": [
+    {
+      "name": "http-status-parity",
+      "status": "skipped",
+      "severity": "critical",
+      "durationMs": 0,
+      "summary": "comparativo desabilitado: rodando em single-site (sem baseline prod)",
+      "issues": [],
+      "data": {
+        "pairs": 0,
+        "orphansProd": 0,
+        "orphansCand": 0
+      }
+    },
+    {
+      "name": "console-errors-baseline",
+      "status": "pass",
+      "severity": "critical",
+      "durationMs": 3,
+      "summary": "0 novo(s) erro(s) de console em cand n\u00e3o presentes em prod",
+      "issues": []
+    },
+    {
+      "name": "html-structural-diff",
+      "status": "pass",
+      "severity": "high",
+      "durationMs": 0,
+      "summary": "0 diverg\u00eancia(s) estrutural(is) detectada(s)",
+      "issues": [],
+      "unit": "page-pair",
+      "compared": 0,
+      "passed": 0,
+      "inconclusive": 0
+    },
+    {
+      "name": "meta-seo-parity",
+      "status": "pass",
+      "severity": "high",
+      "durationMs": 0,
+      "summary": "0 p\u00e1gina(s) com diverg\u00eancia de meta/SEO",
+      "issues": []
+    },
+    {
+      "name": "visual-regression-keyframes",
+      "status": "skipped",
+      "severity": "high",
+      "durationMs": 0,
+      "summary": "visual pass did not run \u2014 no page was compared",
+      "issues": []
+    },
+    {
+      "name": "purchase-journey-flow",
+      "status": "skipped",
+      "severity": "critical",
+      "durationMs": 0,
+      "summary": "purchase-journey n\u00e3o estava no escopo do run (sem captura de flow)",
+      "issues": [],
+      "data": {
+        "totalSteps": 0,
+        "failedSteps": 0,
+        "asymmetricSkips": 0,
+        "comparedSteps": 0
+      }
+    },
+    {
+      "name": "network-summary-delta",
+      "status": "pass",
+      "severity": "medium",
+      "durationMs": 18,
+      "summary": "0 diverg\u00eancia(s) de network",
+      "issues": [],
+      "unit": "page-pair",
+      "compared": 0,
+      "passed": 0,
+      "inconclusive": 0
+    },
+    {
+      "name": "web-vitals-mobile",
+      "status": "pass",
+      "severity": "high",
+      "durationMs": 0,
+      "summary": "0 p\u00e1gina(s) mobile, 0 regress\u00e3o(\u00f5es)",
+      "issues": [],
+      "unit": "page-pair",
+      "compared": 0,
+      "passed": 0,
+      "inconclusive": 0
+    },
+    {
+      "name": "image-loading-health",
+      "status": "pass",
+      "severity": "medium",
+      "durationMs": 0,
+      "summary": "0 problema(s) de imagem detectado(s)",
+      "issues": [],
+      "unit": "page-pair",
+      "compared": 0,
+      "passed": 0,
+      "inconclusive": 0
+    },
+    {
+      "name": "banner-aspect-ratio",
+      "status": "pass",
+      "severity": "medium",
+      "durationMs": 0,
+      "summary": "0 p\u00e1gina(s) analisada(s), 0 com diferen\u00e7a de aspect ratio em banner",
+      "issues": [],
+      "unit": "page-pair",
+      "compared": 0,
+      "passed": 0,
+      "inconclusive": 0,
+      "data": {
+        "pagesChecked": 0,
+        "pagesWithIssues": 0
+      }
+    },
+    {
+      "name": "cart-reveal-mode-divergence",
+      "status": "skipped",
+      "severity": "low",
+      "durationMs": 0,
+      "summary": "purchase-journey n\u00e3o rodou ou step 7 n\u00e3o classificou cart reveal mode",
+      "issues": [],
+      "data": {
+        "viewportsChecked": 0,
+        "viewportsDivergent": 0,
+        "viewportsInconclusive": 0
+      }
+    },
+    {
+      "name": "lazy-section-presence",
+      "status": "pass",
+      "severity": "high",
+      "durationMs": 0,
+      "summary": "0 diverg\u00eancia(s) de lazy sections",
+      "issues": [],
+      "unit": "page-pair",
+      "compared": 0,
+      "passed": 0,
+      "inconclusive": 0
+    },
+    {
+      "name": "seo-deep-audit",
+      "status": "skipped",
+      "severity": "high",
+      "durationMs": 0,
+      "summary": "Nenhum par de p\u00e1ginas para auditar",
+      "issues": []
+    },
+    {
+      "name": "cache-coverage",
+      "status": "pass",
+      "severity": "high",
+      "durationMs": 16,
+      "summary": "Cache hit rate cand: 0% \u00b7 0 oportunidade(s) (0 KB)",
+      "issues": [],
+      "data": {
+        "hitRate": 0,
+        "totalRequests": 1,
+        "totalBytes": 209,
+        "opportunityCount": 0,
+        "opportunityBytes": 0,
+        "byCategory": {
+          "document": {
+            "count": 1,
+            "bytes": 209,
+            "hitRate": 0
+          },
+          "static-asset": {
+            "count": 0,
+            "bytes": 0,
+            "hitRate": 0
+          },
+          "image": {
+            "count": 0,
+            "bytes": 0,
+            "hitRate": 0
+          },
+          "font": {
+            "count": 0,
+            "bytes": 0,
+            "hitRate": 0
+          },
+          "api": {
+            "count": 0,
+            "bytes": 0,
+            "hitRate": 0
+          },
+          "third-party": {
+            "count": 0,
+            "bytes": 0,
+            "hitRate": 0
+          },
+          "other": {
+            "count": 0,
+            "bytes": 0,
+            "hitRate": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "search-presence",
+      "status": "skipped",
+      "severity": "high",
+      "durationMs": 1,
+      "summary": "search flow n\u00e3o estava no escopo do run",
+      "issues": []
+    },
+    {
+      "name": "search-autocomplete",
+      "status": "skipped",
+      "severity": "medium",
+      "durationMs": 0,
+      "summary": "search flow n\u00e3o estava no escopo do run",
+      "issues": []
+    },
+    {
+      "name": "search-results",
+      "status": "skipped",
+      "severity": "high",
+      "durationMs": 0,
+      "summary": "search flow n\u00e3o estava no escopo do run",
+      "issues": []
+    },
+    {
+      "name": "search-no-results",
+      "status": "skipped",
+      "severity": "high",
+      "durationMs": 0,
+      "summary": "search flow n\u00e3o estava no escopo do run",
+      "issues": []
+    },
+    {
+      "name": "cart-interactions-flow",
+      "status": "skipped",
+      "severity": "critical",
+      "durationMs": 1,
+      "summary": "cart-interactions flow n\u00e3o estava no escopo do run",
+      "issues": []
+    },
+    {
+      "name": "not-found-parity",
+      "status": "skipped",
+      "severity": "high",
+      "durationMs": 1,
+      "summary": "Nenhuma captura de URL de teste 404 \u2014 flow n\u00e3o capturou /this-page-... (configurar rc.notFound.testUrl)",
+      "issues": []
+    },
+    {
+      "name": "cookie-cep-modal-cls",
+      "status": "pass",
+      "severity": "high",
+      "durationMs": 0,
+      "summary": "0 issue(s)",
+      "issues": []
+    },
+    {
+      "name": "click-blocker-parity",
+      "status": "skipped",
+      "severity": "high",
+      "durationMs": 0,
+      "summary": "nothing compared: no prod x cand page pairs",
+      "issues": [],
+      "unit": "page-pair",
+      "compared": 0,
+      "passed": 0,
+      "inconclusive": 0,
+      "data": {
+        "pairs": 0,
+        "compared": 0,
+        "withoutProbe": 0
+      }
+    },
+    {
+      "name": "fixed-style-parity",
+      "status": "skipped",
+      "severity": "medium",
+      "durationMs": 6,
+      "summary": "nothing compared: no prod x cand page pairs",
+      "issues": [],
+      "unit": "page-pair",
+      "compared": 0,
+      "passed": 0,
+      "inconclusive": 0,
+      "data": {
+        "pairs": 0,
+        "compared": 0,
+        "notJudged": 0
+      }
+    },
+    {
+      "name": "first-viewport-ssr",
+      "status": "skipped",
+      "severity": "high",
+      "durationMs": 0,
+      "summary": "nothing compared: no prod x cand page pairs",
+      "issues": [],
+      "unit": "page-pair",
+      "compared": 0,
+      "passed": 0,
+      "inconclusive": 0,
+      "data": {
+        "pairs": 0,
+        "compared": 0,
+        "withoutProbe": 0
+      }
+    },
+    {
+      "name": "pdp-gallery-related",
+      "status": "skipped",
+      "severity": "high",
+      "durationMs": 2,
+      "summary": "Nenhuma PDP (com evid\u00eancia de produto) capturada no run",
+      "issues": []
+    },
+    {
+      "name": "footer-links-health",
+      "status": "pass",
+      "severity": "high",
+      "durationMs": 17,
+      "summary": "0 issue(s) \u2014 mode: single-site",
+      "issues": []
+    },
+    {
+      "name": "login-flow",
+      "status": "skipped",
+      "severity": "critical",
+      "durationMs": 0,
+      "summary": "login flow n\u00e3o estava no escopo do run (rc.login.enabled=false ou credenciais ausentes)",
+      "issues": []
+    },
+    {
+      "name": "picture-missing-dims",
+      "status": "pass",
+      "severity": "medium",
+      "durationMs": 7,
+      "summary": "1 p\u00e1gina(s) sem <Picture><img/> sem dimens\u00f5es",
+      "issues": [],
+      "data": {
+        "pagesScanned": 1,
+        "pagesWithOffenders": 0
+      }
+    },
+    {
+      "name": "plp-pagination",
+      "status": "skipped",
+      "severity": "high",
+      "durationMs": 1662,
+      "summary": "nothing compared: [cand] pagination not judged: only 1 product link(s) on page 1: a shelf, not a paginated listing \u2014 the ?page=N probe had nothing to compare",
+      "issues": [
+        {
+          "id": "plp-pagination:cand:unjudged",
+          "severity": "low",
+          "inconclusive": true,
+          "category": "functional",
+          "check": "plp-pagination",
+          "page": "/c/shoes::mobile",
+          "summary": "[cand] pagination not judged: only 1 product link(s) on page 1: a shelf, not a paginated listing \u2014 the ?page=N probe had nothing to compare",
+          "details": "Pagination is judged from the product links in the server HTML of page 1, 2 and 3. Without them on a side, \"no overlap\" and \"counts match\" prove nothing."
+        }
+      ],
+      "data": {
+        "cand_page_counts": {
+          "page1": {
+            "status": 200,
+            "products": 1
+          }
+        }
+      }
+    },
+    {
+      "name": "pdp-breadcrumbs",
+      "status": "skipped",
+      "severity": "medium",
+      "durationMs": 0,
+      "summary": "Nenhuma captura de PDP no run",
+      "issues": []
+    },
+    {
+      "name": "plp-sorting",
+      "status": "skipped",
+      "severity": "medium",
+      "durationMs": 110,
+      "summary": "nothing compared: no plp/purchase-journey flow was requested and the discovered listing is not readable from server HTML (prod: not judged; cand: not judged)",
+      "issues": [
+        {
+          "category": "functional",
+          "check": "plp-sorting",
+          "page": "/c/shoes::mobile",
+          "id": "plp-sorting:prod:unjudged",
+          "severity": "low",
+          "inconclusive": true,
+          "summary": "[prod] sort not judged: no listing URL found \u2014 plp-sorting did not compare this listing",
+          "details": "Sort order is read from the product links in the server HTML. Without them on a side there is nothing to compare, and \"could not tell\" is not \"consistent\". PLP: (none)"
+        },
+        {
+          "category": "functional",
+          "check": "plp-sorting",
+          "page": "/c/shoes::mobile",
+          "id": "plp-sorting:cand:unjudged",
+          "severity": "low",
+          "inconclusive": true,
+          "summary": "[cand] sort not judged: no sort variant answered 200 with product links \u2014 plp-sorting did not compare this listing",
+          "details": "Sort order is read from the product links in the server HTML. Without them on a side there is nothing to compare, and \"could not tell\" is not \"consistent\". PLP: https://cand.example/c/shoes"
+        }
+      ],
+      "data": {
+        "prod_sort_applied": null,
+        "prod_sort_detail": {
+          "unjudged": "no listing URL found"
+        },
+        "cand_sort_applied": null,
+        "cand_sort_detail": {
+          "unjudged": "no sort variant answered 200 with product links"
+        }
+      }
+    },
+    {
+      "name": "plp-controls",
+      "status": "skipped",
+      "severity": "high",
+      "durationMs": 0,
+      "summary": "the plp flow was not part of this run, so no listing control was pressed",
+      "issues": []
+    },
+    {
+      "name": "datalayer-diff",
+      "severity": "high",
+      "durationMs": 0,
+      "issues": [],
+      "status": "skipped",
+      "summary": "needs a prod and a cand flow capture to compare"
+    },
+    {
+      "name": "spa-navigation-flow",
+      "status": "skipped",
+      "severity": "critical",
+      "durationMs": 0,
+      "summary": "spa-navigation flow n\u00e3o estava no escopo do run",
+      "issues": []
+    },
+    {
+      "name": "serverfn-hover-flood",
+      "status": "skipped",
+      "severity": "high",
+      "durationMs": 0,
+      "summary": "plp flow n\u00e3o estava no escopo do run",
+      "issues": []
+    },
+    {
+      "name": "serverfn-error-body",
+      "status": "pass",
+      "severity": "high",
+      "durationMs": 4,
+      "summary": "0 chamada(s) com erro dentro de 2xx \u2014 mode: single-site",
+      "issues": []
+    },
+    {
+      "name": "favicon-parity",
+      "status": "warn",
+      "severity": "high",
+      "durationMs": 5,
+      "summary": "1 issue(s) de favicon/manifest \u2014 mode: single-site",
+      "issues": [
+        {
+          "id": "favicon:none",
+          "severity": "medium",
+          "category": "seo",
+          "check": "favicon-parity",
+          "summary": "Nenhum favicon nem webmanifest no candidato"
+        }
+      ]
+    },
+    {
+      "name": "font-parity",
+      "status": "skipped",
+      "severity": "high",
+      "durationMs": 0,
+      "summary": "Falta captura de home em um dos lados \u2014 compara\u00e7\u00e3o de fontes desabilitada",
+      "issues": []
+    },
+    {
+      "name": "content-structure",
+      "status": "skipped",
+      "severity": "medium",
+      "durationMs": 0,
+      "summary": "Nenhuma p\u00e1gina editorial capturada nos dois lados \u2014 compara\u00e7\u00e3o de estrutura desabilitada",
+      "issues": []
+    },
+    {
+      "name": "ssr-no-js",
+      "status": "warn",
+      "severity": "critical",
+      "durationMs": 44,
+      "summary": "SSR do candidato rende s\u00f3 22 chars de texto \u2014 p\u00e1gina em branco sem JS (CLS alto, SEO/acessibilidade quebrados)",
+      "issues": [
+        {
+          "id": "ssr:blank",
+          "severity": "critical",
+          "category": "functional",
+          "check": "ssr-no-js",
+          "summary": "SSR do candidato rende s\u00f3 22 chars de texto \u2014 p\u00e1gina em branco sem JS (CLS alto, SEO/acessibilidade quebrados)",
+          "details": "Todo o conte\u00fado carrega client-side. Marque se\u00e7\u00f5es above-the-fold com `export const neverDefer = true` ou adicione LoadingFallback.\n\nO SSR do prod n\u00e3o p\u00f4de ser baixado para compara\u00e7\u00e3o \u2014 n\u00e3o d\u00e1 para saber se ele tamb\u00e9m adia o conte\u00fado.\n\n\u26a0 Medido contra um dev server, onde v\u00e1rias frameworks renderizam client-side por padr\u00e3o. Reconfirme num build de produ\u00e7\u00e3o antes de tratar isto como defeito.",
+          "inconclusive": true
+        }
+      ]
+    },
+    {
+      "name": "nav-links-health",
+      "status": "pass",
+      "severity": "high",
+      "durationMs": 14,
+      "summary": "0 issue(s) de navega\u00e7\u00e3o",
+      "issues": []
+    },
+    {
+      "name": "redirects-parity",
+      "status": "skipped",
+      "severity": "high",
+      "durationMs": 0,
+      "summary": "sem baseline prod \u2014 nada para comparar (single-site)",
+      "issues": []
+    },
+    {
+      "name": "url-compat-sweep",
+      "status": "skipped",
+      "severity": "high",
+      "durationMs": 0,
+      "summary": "sem p\u00e1ginas nos dois lados \u2014 nada a varrer",
+      "issues": []
+    },
+    {
+      "name": "third-party-scripts-parity",
+      "status": "skipped",
+      "severity": "high",
+      "durationMs": 0,
+      "summary": "sem baseline prod \u2014 nada para comparar (single-site)",
+      "issues": []
+    },
+    {
+      "name": "analytics-beacon-parity",
+      "status": "skipped",
+      "severity": "high",
+      "durationMs": 1,
+      "summary": "sem baseline prod \u2014 nada para comparar (single-site)",
+      "issues": []
+    },
+    {
+      "name": "section-order-parity",
+      "status": "skipped",
+      "severity": "medium",
+      "durationMs": 0,
+      "summary": "sem baseline prod \u2014 nada para comparar (single-site)",
+      "issues": []
+    },
+    {
+      "name": "sweep-flows",
+      "status": "skipped",
+      "severity": "high",
+      "durationMs": 0,
+      "summary": "nenhum flow de sweep no escopo do run",
+      "issues": []
+    },
+    {
+      "name": "link-target-content",
+      "status": "skipped",
+      "severity": "high",
+      "durationMs": 0,
+      "summary": "Sem captura de home nos dois lados: nada a comparar",
+      "issues": []
+    },
+    {
+      "name": "missing-cta",
+      "status": "warn",
+      "severity": "high",
+      "durationMs": 0,
+      "summary": "0 CTA(s) de prod sem equivalente em cand, 0 p\u00e1gina(s) comparada(s)",
+      "issues": [],
+      "unit": "page-pair",
+      "compared": 0,
+      "passed": 0,
+      "inconclusive": 0
+    },
+    {
+      "name": "checkout-panels",
+      "status": "skipped",
+      "severity": "high",
+      "durationMs": 0,
+      "summary": "checkout n\u00e3o estava no escopo do run (sem captura de flow)",
+      "issues": []
+    },
+    {
+      "name": "a11y-structure",
+      "status": "skipped",
+      "severity": "medium",
+      "durationMs": 1,
+      "summary": "Nenhuma p\u00e1gina pareada \u2014 estrutura de acessibilidade n\u00e3o comparada",
+      "issues": []
+    }
+  ]
+}

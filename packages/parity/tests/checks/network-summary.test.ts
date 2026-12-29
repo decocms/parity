@@ -32,11 +32,27 @@ describe("networkSummaryDelta", () => {
     expect(r.status).toBe("pass");
   });
 
-  it("flags volume divergence beyond threshold", () => {
-    const prodRequests = Array.from({ length: 100 }, (_, i) =>
-      net({ url: `https://x.com/p${i}.js` }),
+  it("FALSE POSITIVE guard: a candidate making far fewer requests is a note (low, inconclusive), never a live regression", () => {
+    // the live shape that read as a perf regression: prod=574, cand=302 (Δ -47%)
+    const prodRequests = Array.from({ length: 574 }, (_, i) => net({ url: `https://x.com/p${i}.js` }));
+    const candRequests = Array.from({ length: 302 }, (_, i) => net({ url: `https://x.com/c${i}.js` }));
+    const r = networkSummaryDelta(
+      makeContext({
+        prodPages: [makePageCapture({ url: "https://x.com/", side: "prod", network: prodRequests })],
+        candPages: [makePageCapture({ url: "https://x.com/", side: "cand", network: candRequests })],
+      }),
     );
-    const candRequests: NetworkEntry[] = [net({ url: "https://x.com/c.js" })];
+    const volume = r.issues.find((i) => i.id.includes("network:volume"));
+    expect(volume).toMatchObject({ severity: "low", inconclusive: true });
+    expect(volume?.details).toContain("menos requests");
+    expect(r.issues.filter((i) => !i.inconclusive)).toEqual([]);
+  });
+
+  it("flags volume divergence beyond threshold when the candidate makes more requests", () => {
+    const prodRequests: NetworkEntry[] = [net({ url: "https://x.com/p.js" })];
+    const candRequests = Array.from({ length: 100 }, (_, i) =>
+      net({ url: `https://x.com/c${i}.js` }),
+    );
     const r = networkSummaryDelta(
       makeContext({
         prodPages: [
@@ -48,7 +64,9 @@ describe("networkSummaryDelta", () => {
       }),
     );
     expect(r.status).toBe("warn");
-    expect(r.issues.find((i) => i.id.includes("network:volume"))).toBeDefined();
+    const volume = r.issues.find((i) => i.id.includes("network:volume"));
+    expect(volume).toMatchObject({ severity: "medium" });
+    expect(volume?.inconclusive).toBeUndefined();
   });
 
   it("flags decoSection present in prod but missing in cand as high", () => {

@@ -235,6 +235,79 @@ describe("plpPagination — fetch-based fallback (no step data)", () => {
     expect(r.summary).not.toContain("working on both sides");
   });
 
+  describe("a non-200 on ?page=N is judged against prod", () => {
+    // page N answers `status(host, n)`; every answered page lists two products unique to it.
+    const stub = (status: (host: string, n: string) => number) =>
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async (url: string) => {
+          const u = new URL(url);
+          const n = u.searchParams.get("page") ?? "1";
+          const code = status(u.hostname, n);
+          return new Response(code === 200 ? `<a href="/a-${n}/p">x</a><a href="/b-${n}/p">x</a>` : "not found", { status: code });
+        }),
+      );
+    const run = () =>
+      plpPagination(
+        makeContext({
+          prodFlows: [pjFlow("prod", "https://prod.example.com/categoria")],
+          candFlows: [pjFlow("cand", "https://cand.example.com/categoria")],
+        }),
+      );
+
+    it("FALSE POSITIVE guard: the same 404 on both sides (a category with two pages) is a note, and the summary says so", async () => {
+      stub((_h, n) => (n === "3" ? 404 : 200));
+      const r = await run();
+      expect(r.issues.filter((i) => !i.inconclusive)).toEqual([]);
+      const notes = r.issues.filter((i) => i.id.includes(":page3:status-404"));
+      expect(notes).toHaveLength(2);
+      expect(notes.every((i) => i.severity === "low" && i.summary.includes("prod does the same"))).toBe(true);
+      expect(r.status).toBe("pass");
+      expect(r.summary).toContain("prod does the same");
+      expect(r.summary).not.toContain("working on both sides");
+    });
+
+    it("FALSE POSITIVE guard: a 404 on prod alone is about the reference, never a defect of the candidate", async () => {
+      stub((h, n) => (h === "prod.example.com" && n === "3" ? 404 : 200));
+      const r = await run();
+      expect(r.issues.filter((i) => !i.inconclusive)).toEqual([]);
+      const prod = r.issues.find((i) => i.id === "plp-pagination:prod:page3:status-404");
+      expect(prod).toMatchObject({ severity: "low", inconclusive: true });
+      expect(prod?.summary).toContain("prod only");
+    });
+
+    it("a different non-200 on each side is not 'the same': prod 404 with a candidate 500 still fails, high", async () => {
+      stub((h, n) => (n === "3" ? (h === "cand.example.com" ? 500 : 404) : 200));
+      const r = await run();
+      expect(r.status).toBe("fail");
+      expect(r.issues.find((i) => i.id === "plp-pagination:cand:page3:status-500")).toMatchObject({ severity: "high" });
+      expect(r.issues.find((i) => i.id === "plp-pagination:cand:page3:status-500")?.inconclusive).toBeUndefined();
+    });
+
+    it("EMPTY READ guard: page 2 served by neither side compared nothing: skipped, never a pass", async () => {
+      stub((_h, n) => (n === "1" ? 200 : 404));
+      const r = await run();
+      expect(r.issues.filter((i) => !i.inconclusive)).toEqual([]);
+      expect(r.status).toBe("skipped");
+      expect(r.summary).toContain("nothing compared");
+    });
+
+    it("page 2 failing differently on each side still fails on the candidate", async () => {
+      stub((h, n) => (n === "1" ? 200 : h === "cand.example.com" ? 500 : 404));
+      const r = await run();
+      expect(r.status).toBe("fail");
+      expect(r.issues.some((i) => i.id === "plp-pagination:cand:page2:status-500" && !i.inconclusive)).toBe(true);
+    });
+
+    it("a 404 on the candidate alone still fails, high", async () => {
+      stub((h, n) => (h === "cand.example.com" && n === "3" ? 404 : 200));
+      const r = await run();
+      expect(r.status).toBe("fail");
+      expect(r.issues.find((i) => i.id === "plp-pagination:cand:page3:status-404")).toMatchObject({ severity: "high" });
+      expect(r.issues.find((i) => i.id === "plp-pagination:cand:page3:status-404")?.inconclusive).toBeUndefined();
+    });
+  });
+
   it("one product link on page 1 is a shelf on a content page, not a listing", async () => {
     vi.stubGlobal(
       "fetch",

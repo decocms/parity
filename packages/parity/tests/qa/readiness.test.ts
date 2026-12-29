@@ -684,6 +684,31 @@ describe("standalone readiness (qa.json)", () => {
   });
 
   describe("review findings (real report shapes)", () => {
+    it("the only run of the site was cut short: the items say so, not 'no run of this site'", () => {
+      qa();
+      report("2026-12-10T00:00:00Z", { partial: true, verdict: { status: "inconclusive", score: 0 } });
+      const login = get(read(), "login");
+      expect(login?.status).toBe("unknown");
+      expect(login?.detail).toContain("1 run(s) parcial(is) ignorado(s)");
+      expect(login?.detail).not.toContain("nenhum run deste site");
+    });
+
+    it("a checkout that ran with every step skipped says what it skipped, not 'never ran' (still unknown)", () => {
+      qa();
+      report("2026-12-10T00:00:00Z");
+      sweep("2026-12-11T00:00:00Z", {
+        flowCaptures: [{ flow: "checkout", side: "cand", viewport: "desktop", steps: [
+          { name: "seed-cart", status: "skipped", note: "no product in stock" },
+          { name: "select-payment", status: "skipped" },
+        ] }],
+      });
+      const c = get(read(), "checkout");
+      expect(c?.status).toBe("unknown");
+      expect(c?.detail).toContain("todos os passos foram pulados");
+      expect(c?.detail).toContain("seed-cart: no product in stock");
+      expect(c?.detail).not.toContain("nunca rodou");
+    });
+
     describe("qa-sweep: a sweep that did not finish never reads clean", () => {
       // exactly what engine/flows/index.ts seals a flow with when it hits its deadline
       const TIMED_OUT = { flow: "adversarial", side: "cand", viewport: "desktop", pages: [], steps: [{ step: 0, name: "flow-timeout", status: "failed" }] };

@@ -241,6 +241,35 @@ export async function plpPagination(ctx: CheckContext): Promise<CheckResult> {
     }
   }
 
+  // The same non-200 on both sides for a page is the site's (a category with fewer pages answers
+  // 404 for `?page=3` on prod too): kept as a note, it cannot fail the candidate. Seen live as two
+  // `high` findings, one of them filed on prod's URL, counted against a candidate that matched prod.
+  // The SAME code, not any non-200: prod 404 with a candidate 500 is the candidate breaking, and it
+  // stays a live finding.
+  const page2Unanswered: Issue[] = [];
+  for (const n of [2, 3]) {
+    const prod = issues.find((i) => i.id.startsWith(`plp-pagination:prod:page${n}:status-`));
+    const cand = issues.find((i) => i.id.startsWith(`plp-pagination:cand:page${n}:status-`));
+    if (!prod || !cand) continue;
+    // Whatever the codes, a page 2 neither side served compared no product: that is "nothing
+    // compared", never a pass (it goes to `notJudged` below).
+    if (n === 2) page2Unanswered.push(prod, cand);
+    if (prod.id.split(":status-")[1] !== cand.id.split(":status-")[1]) continue;
+    for (const i of [prod, cand]) {
+      i.inconclusive = true;
+      i.severity = "low";
+      i.summary += " — prod does the same";
+    }
+  }
+  // What is left on prod's side alone is about the reference, not the candidate (which then does
+  // better): recorded, never a defect of the site under test.
+  for (const i of issues) {
+    if (!i.id.startsWith("plp-pagination:prod:") || i.inconclusive) continue;
+    i.inconclusive = true;
+    i.severity = "low";
+    i.summary += " — prod only: the reference, not the candidate";
+  }
+
   // A side with no links is judged only if it still raised a finding (its page=N was a non-200).
   for (const side of ["prod", "cand"] as const) {
     const why = unjudged[side];
@@ -260,10 +289,16 @@ export async function plpPagination(ctx: CheckContext): Promise<CheckResult> {
   const live = issues.filter((i) => !i.inconclusive);
   // "prod does the same" compared nothing that could pass: neither side paginates by ?page=N.
   const notJudged = issues.filter(
-    (i) => i.id.endsWith(":unjudged") || (i.inconclusive && i.id.endsWith("-identical")),
+    (i) =>
+      i.id.endsWith(":unjudged") ||
+      (i.inconclusive && i.id.endsWith("-identical")) ||
+      (i.inconclusive && page2Unanswered.includes(i)),
   );
   const status: CheckResult["status"] =
     live.length > 0 ? "fail" : notJudged.length > 0 ? "skipped" : "pass";
+  // Notes that did not stop the comparison (the same non-200 on both sides, a prod-only finding):
+  // the summary names them instead of claiming everything worked.
+  const notes = issues.filter((i) => i.inconclusive && !notJudged.includes(i));
 
   return {
     name: "plp-pagination",
@@ -275,7 +310,9 @@ export async function plpPagination(ctx: CheckContext): Promise<CheckResult> {
         ? `${live.length} pagination issue(s) — see details`
         : notJudged.length > 0
           ? `nothing compared: ${notJudged.map((i) => i.summary).join("; ")}`
-          : "PLP pagination working on both sides (tested page=2 + page=3)",
+          : notes.length > 0
+            ? `no pagination regression vs prod; notes: ${notes.map((i) => i.summary).join("; ")}`
+            : "PLP pagination working on both sides (tested page=2 + page=3)",
     issues,
     data,
   };

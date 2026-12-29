@@ -1,0 +1,2000 @@
+{
+  "schemaVersion": "0.1",
+  "id": "2026-12-28T14-53-10-714Z",
+  "timestamp": "2026-12-28T14:53:10.718Z",
+  "prodUrl": "https://prod.example",
+  "candUrl": "https://cand.example",
+  "flows": [
+    "homepage"
+  ],
+  "viewports": [
+    "desktop"
+  ],
+  "cep": "",
+  "durationMs": 33334,
+  "verdict": {
+    "status": "warn",
+    "score": 98,
+    "scoreVersion": 3,
+    "pagesAnalyzed": 1,
+    "critical": 0,
+    "high": 0,
+    "medium": 1,
+    "low": 2,
+    "checksRun": 33,
+    "checksPassed": 23,
+    "checksFailed": 0,
+    "checksSkipped": 8,
+    "checksJudged": 24,
+    "notJudgedInScope": [
+      "first-viewport-ssr",
+      "missing-cta"
+    ],
+    "modulesRun": [
+      "cache",
+      "console",
+      "html",
+      "network",
+      "seo",
+      "visual",
+      "vitals"
+    ],
+    "modulesSkipped": [
+      {
+        "module": "e2e",
+        "reason": "profile: content \u2192 e2e module dropped (commerce purchase-journey/cart make no sense on a content site); pass --profile commerce to force"
+      }
+    ]
+  },
+  "scoreBand": {
+    "scores": [
+      98
+    ],
+    "spread": 0,
+    "priorRuns": 0,
+    "flipping": [],
+    "worthShowing": false
+  },
+  "topIssues": [
+    {
+      "id": "seo:sitemap-absent",
+      "severity": "medium",
+      "category": "seo",
+      "check": "seo-deep-audit",
+      "summary": "Nenhum dos lados serve /sitemap.xml \u2014 lacuna de SEO",
+      "details": "Nem prod nem cand respondem em /sitemap.xml. Crawlers dependem de descoberta por links (menos confi\u00e1vel para p\u00e1ginas profundas). Publique um sitemap.xml no cand e declare-o no robots.txt \u2014 a migra\u00e7\u00e3o \u00e9 a hora de corrigir."
+    },
+    {
+      "id": "first-viewport:no-probe:/::desktop",
+      "severity": "low",
+      "inconclusive": true,
+      "category": "performance",
+      "page": "/::desktop",
+      "check": "first-viewport-ssr",
+      "summary": "/::desktop: first-viewport probe unavailable (no judgeable section in cand's first viewport) \u2014 not compared by first-viewport-ssr",
+      "details": "Without server HTML and judgeable first-viewport sections on both sides there is nothing to compare, and absence is not evidence that the server rendered them. Re-capture with a current parity."
+    },
+    {
+      "id": "seo:llms-txt-absent",
+      "severity": "low",
+      "category": "seo",
+      "check": "seo-deep-audit",
+      "summary": "Nenhum dos lados serve /llms.txt \u2014 oportunidade de SEO para IA",
+      "details": "llms.txt orienta crawlers de LLM sobre o conte\u00fado do site (https://llmstxt.org). Public\u00e1-lo no cand melhora a descoberta por assistentes de IA \u2014 a migra\u00e7\u00e3o \u00e9 a hora de adicionar."
+    }
+  ],
+  "issues": [
+    {
+      "id": "seo:sitemap-absent",
+      "severity": "medium",
+      "category": "seo",
+      "check": "seo-deep-audit",
+      "summary": "Nenhum dos lados serve /sitemap.xml \u2014 lacuna de SEO",
+      "details": "Nem prod nem cand respondem em /sitemap.xml. Crawlers dependem de descoberta por links (menos confi\u00e1vel para p\u00e1ginas profundas). Publique um sitemap.xml no cand e declare-o no robots.txt \u2014 a migra\u00e7\u00e3o \u00e9 a hora de corrigir."
+    },
+    {
+      "id": "seo:llms-txt-absent",
+      "severity": "low",
+      "category": "seo",
+      "check": "seo-deep-audit",
+      "summary": "Nenhum dos lados serve /llms.txt \u2014 oportunidade de SEO para IA",
+      "details": "llms.txt orienta crawlers de LLM sobre o conte\u00fado do site (https://llmstxt.org). Public\u00e1-lo no cand melhora a descoberta por assistentes de IA \u2014 a migra\u00e7\u00e3o \u00e9 a hora de adicionar."
+    },
+    {
+      "id": "first-viewport:no-probe:/::desktop",
+      "severity": "low",
+      "inconclusive": true,
+      "category": "performance",
+      "page": "/::desktop",
+      "check": "first-viewport-ssr",
+      "summary": "/::desktop: first-viewport probe unavailable (no judgeable section in cand's first viewport) \u2014 not compared by first-viewport-ssr",
+      "details": "Without server HTML and judgeable first-viewport sections on both sides there is nothing to compare, and absence is not evidence that the server rendered them. Re-capture with a current parity."
+    }
+  ],
+  "checks": [
+    {
+      "name": "http-status-parity",
+      "status": "pass",
+      "severity": "critical",
+      "durationMs": 3,
+      "summary": "1 pares verificados, 0 diverg\u00eancia(s)",
+      "issues": [],
+      "unit": "page-pair",
+      "compared": 1,
+      "passed": 1,
+      "inconclusive": 0,
+      "data": {
+        "pairs": 1,
+        "uncaptured": 0,
+        "orphansProd": 0,
+        "orphansCand": 0
+      },
+      "syncMs": 3
+    },
+    {
+      "name": "console-errors-baseline",
+      "status": "pass",
+      "severity": "critical",
+      "durationMs": 1,
+      "summary": "0 novo(s) erro(s) de console em cand n\u00e3o presentes em prod",
+      "issues": [],
+      "syncMs": 2
+    },
+    {
+      "name": "html-structural-diff",
+      "status": "pass",
+      "severity": "high",
+      "durationMs": 33,
+      "summary": "0 diverg\u00eancia(s) estrutural(is) detectada(s)",
+      "issues": [],
+      "unit": "page-pair",
+      "compared": 1,
+      "passed": 1,
+      "inconclusive": 0,
+      "syncMs": 35
+    },
+    {
+      "name": "meta-seo-parity",
+      "status": "pass",
+      "severity": "high",
+      "durationMs": 9,
+      "summary": "0 p\u00e1gina(s) com diverg\u00eancia de meta/SEO",
+      "issues": [],
+      "syncMs": 10
+    },
+    {
+      "name": "visual-regression-keyframes",
+      "status": "pass",
+      "severity": "high",
+      "durationMs": 730,
+      "summary": "1 page pair(s) compared (heatmap): 1 identical, 0 differ, 0 inconclusive",
+      "issues": [],
+      "unit": "page-pair",
+      "compared": 1,
+      "passed": 1,
+      "inconclusive": 0,
+      "data": {
+        "visualDiff": {
+          "results": [
+            {
+              "pageKey": "/::desktop",
+              "pagePath": "/",
+              "pageLabel": "Home \u00b7 desktop",
+              "viewport": "desktop",
+              "prodUrl": "https://prod.example/",
+              "candUrl": "https://cand.example/",
+              "prodScreenshotPath": "out/runs/2026-12-28T14-53-10-714Z/screenshots/visual-_-desktop-prod.png",
+              "candScreenshotPath": "out/runs/2026-12-28T14-53-10-714Z/screenshots/visual-_-desktop-cand.png",
+              "heatmapPath": "/private/tmp/claude-501/s/743538423399/scratchpad/fx/cap/out/runs/2026-12-28T14-53-10-714Z/screenshots/heatmap-56d0a58d-desktop-diff.png",
+              "pctDiff": 0,
+              "verdict": "pass",
+              "prodSections": [],
+              "candSections": [],
+              "sectionsOnlyInProd": [],
+              "sectionsOnlyInCand": [],
+              "differences": [],
+              "llmCalled": false,
+              "engine": "heatmap",
+              "findings": [],
+              "diffPixels": 0,
+              "noiseFloorPixels": 0,
+              "maskedCoverage": 0
+            }
+          ],
+          "pagesChecked": 1,
+          "pagesWithDiffs": 0,
+          "pagesPassed": 1,
+          "pagesFailed": 0,
+          "llmCallsUsed": 0,
+          "parityOk": true,
+          "pagesFromCache": 0
+        }
+      },
+      "syncMs": 734
+    },
+    {
+      "name": "network-summary-delta",
+      "status": "pass",
+      "severity": "medium",
+      "durationMs": 5,
+      "summary": "0 diverg\u00eancia(s) de network",
+      "issues": [],
+      "unit": "page-pair",
+      "compared": 1,
+      "passed": 1,
+      "inconclusive": 0,
+      "syncMs": 6
+    },
+    {
+      "name": "web-vitals-mobile",
+      "status": "skipped",
+      "severity": "high",
+      "durationMs": 1,
+      "summary": "nothing compared: no page-pair to judge",
+      "issues": [],
+      "unit": "page-pair",
+      "compared": 0,
+      "passed": 0,
+      "inconclusive": 0,
+      "syncMs": 1
+    },
+    {
+      "name": "image-loading-health",
+      "status": "pass",
+      "severity": "medium",
+      "durationMs": 7,
+      "summary": "0 problema(s) de imagem detectado(s)",
+      "issues": [],
+      "unit": "page-pair",
+      "compared": 1,
+      "passed": 1,
+      "inconclusive": 0,
+      "syncMs": 7
+    },
+    {
+      "name": "banner-aspect-ratio",
+      "status": "pass",
+      "severity": "medium",
+      "durationMs": 6,
+      "summary": "1 p\u00e1gina(s) analisada(s), 0 com diferen\u00e7a de aspect ratio em banner",
+      "issues": [],
+      "unit": "page-pair",
+      "compared": 1,
+      "passed": 1,
+      "inconclusive": 0,
+      "data": {
+        "pagesChecked": 1,
+        "pagesWithIssues": 0
+      },
+      "syncMs": 7
+    },
+    {
+      "name": "lazy-section-presence",
+      "status": "pass",
+      "severity": "high",
+      "durationMs": 1,
+      "summary": "0 diverg\u00eancia(s) de lazy sections",
+      "issues": [],
+      "unit": "page-pair",
+      "compared": 1,
+      "passed": 1,
+      "inconclusive": 0,
+      "syncMs": 1
+    },
+    {
+      "name": "seo-deep-audit",
+      "status": "warn",
+      "severity": "high",
+      "durationMs": 179,
+      "summary": "2 diverg\u00eancia(s) de SEO em 1 p\u00e1gina(s)",
+      "issues": [
+        {
+          "id": "seo:sitemap-absent",
+          "severity": "medium",
+          "category": "seo",
+          "check": "seo-deep-audit",
+          "summary": "Nenhum dos lados serve /sitemap.xml \u2014 lacuna de SEO",
+          "details": "Nem prod nem cand respondem em /sitemap.xml. Crawlers dependem de descoberta por links (menos confi\u00e1vel para p\u00e1ginas profundas). Publique um sitemap.xml no cand e declare-o no robots.txt \u2014 a migra\u00e7\u00e3o \u00e9 a hora de corrigir."
+        },
+        {
+          "id": "seo:llms-txt-absent",
+          "severity": "low",
+          "category": "seo",
+          "check": "seo-deep-audit",
+          "summary": "Nenhum dos lados serve /llms.txt \u2014 oportunidade de SEO para IA",
+          "details": "llms.txt orienta crawlers de LLM sobre o conte\u00fado do site (https://llmstxt.org). Public\u00e1-lo no cand melhora a descoberta por assistentes de IA \u2014 a migra\u00e7\u00e3o \u00e9 a hora de adicionar."
+        }
+      ],
+      "data": {
+        "pages": 1,
+        "seo": {
+          "pages": [
+            {
+              "pageKey": "/::desktop",
+              "pageLabel": "Home \u00b7 desktop",
+              "prodTitle": "/",
+              "candTitle": "/",
+              "prodDescription": null,
+              "candDescription": null,
+              "prodCanonical": null,
+              "candCanonical": null,
+              "prodRobots": null,
+              "candRobots": null,
+              "prodXRobotsTag": null,
+              "candXRobotsTag": null,
+              "prodJsonLdTypes": [],
+              "candJsonLdTypes": [],
+              "maxSeverity": null,
+              "issueCount": 0
+            }
+          ],
+          "robotsTxt": {
+            "prodPresent": false,
+            "candPresent": false,
+            "prodSitemaps": [],
+            "candSitemaps": [],
+            "uaDiffCount": 0,
+            "raw": {
+              "prod": null,
+              "cand": null
+            }
+          },
+          "sitemap": {
+            "prodPresent": false,
+            "candPresent": false,
+            "prodCount": 0,
+            "candCount": 0,
+            "countDelta": 0,
+            "countPct": 0,
+            "onlyProdSample": [],
+            "onlyCandSample": []
+          },
+          "issues": [
+            {
+              "id": "seo:sitemap-absent",
+              "severity": "medium",
+              "category": "seo",
+              "check": "seo-deep-audit",
+              "summary": "Nenhum dos lados serve /sitemap.xml \u2014 lacuna de SEO",
+              "details": "Nem prod nem cand respondem em /sitemap.xml. Crawlers dependem de descoberta por links (menos confi\u00e1vel para p\u00e1ginas profundas). Publique um sitemap.xml no cand e declare-o no robots.txt \u2014 a migra\u00e7\u00e3o \u00e9 a hora de corrigir."
+            },
+            {
+              "id": "seo:llms-txt-absent",
+              "severity": "low",
+              "category": "seo",
+              "check": "seo-deep-audit",
+              "summary": "Nenhum dos lados serve /llms.txt \u2014 oportunidade de SEO para IA",
+              "details": "llms.txt orienta crawlers de LLM sobre o conte\u00fado do site (https://llmstxt.org). Public\u00e1-lo no cand melhora a descoberta por assistentes de IA \u2014 a migra\u00e7\u00e3o \u00e9 a hora de adicionar."
+            }
+          ],
+          "pagesWithIssues": 0
+        }
+      },
+      "syncMs": 29
+    },
+    {
+      "name": "cache-coverage",
+      "status": "pass",
+      "severity": "high",
+      "durationMs": 1,
+      "summary": "Cache hit rate cand: 0% \u00b7 0 oportunidade(s) (0 KB)",
+      "issues": [],
+      "data": {
+        "hitRate": 0,
+        "prodHitRate": 0,
+        "totalRequests": 2,
+        "totalBytes": 418,
+        "opportunityCount": 0,
+        "opportunityBytes": 0,
+        "byCategory": {
+          "document": {
+            "count": 2,
+            "bytes": 418,
+            "hitRate": 0
+          },
+          "static-asset": {
+            "count": 0,
+            "bytes": 0,
+            "hitRate": 0
+          },
+          "image": {
+            "count": 0,
+            "bytes": 0,
+            "hitRate": 0
+          },
+          "font": {
+            "count": 0,
+            "bytes": 0,
+            "hitRate": 0
+          },
+          "api": {
+            "count": 0,
+            "bytes": 0,
+            "hitRate": 0
+          },
+          "third-party": {
+            "count": 0,
+            "bytes": 0,
+            "hitRate": 0
+          },
+          "other": {
+            "count": 0,
+            "bytes": 0,
+            "hitRate": 0
+          }
+        }
+      },
+      "syncMs": 2
+    },
+    {
+      "name": "not-found-parity",
+      "status": "skipped",
+      "severity": "high",
+      "durationMs": 1,
+      "summary": "Nenhuma captura de URL de teste 404 \u2014 flow n\u00e3o capturou /this-page-... (configurar rc.notFound.testUrl)",
+      "issues": [],
+      "syncMs": 1
+    },
+    {
+      "name": "cookie-cep-modal-cls",
+      "status": "pass",
+      "severity": "high",
+      "durationMs": 1,
+      "summary": "0 issue(s)",
+      "issues": [],
+      "syncMs": 1
+    },
+    {
+      "name": "click-blocker-parity",
+      "status": "pass",
+      "severity": "high",
+      "durationMs": 1,
+      "summary": "1 page pair(s) compared, 0 click-blocking finding(s)",
+      "issues": [],
+      "unit": "page-pair",
+      "compared": 1,
+      "passed": 1,
+      "inconclusive": 0,
+      "data": {
+        "pairs": 1,
+        "compared": 1,
+        "withoutProbe": 0
+      },
+      "syncMs": 1
+    },
+    {
+      "name": "fixed-style-parity",
+      "status": "skipped",
+      "severity": "medium",
+      "durationMs": 1,
+      "summary": "nothing compared: no fixed/sticky elements on either side of any page pair",
+      "issues": [],
+      "unit": "page-pair",
+      "compared": 0,
+      "passed": 0,
+      "inconclusive": 0,
+      "data": {
+        "pairs": 1,
+        "compared": 0,
+        "notJudged": 0
+      },
+      "syncMs": 1
+    },
+    {
+      "name": "first-viewport-ssr",
+      "status": "skipped",
+      "severity": "high",
+      "durationMs": 1,
+      "summary": "nothing compared: 1 of 1 page pair(s) had no judgeable first-viewport probe",
+      "issues": [
+        {
+          "id": "first-viewport:no-probe:/::desktop",
+          "severity": "low",
+          "inconclusive": true,
+          "category": "performance",
+          "page": "/::desktop",
+          "check": "first-viewport-ssr",
+          "summary": "/::desktop: first-viewport probe unavailable (no judgeable section in cand's first viewport) \u2014 not compared by first-viewport-ssr",
+          "details": "Without server HTML and judgeable first-viewport sections on both sides there is nothing to compare, and absence is not evidence that the server rendered them. Re-capture with a current parity."
+        }
+      ],
+      "unit": "page-pair",
+      "compared": 0,
+      "passed": 0,
+      "inconclusive": 1,
+      "data": {
+        "pairs": 1,
+        "compared": 0,
+        "withoutProbe": 1
+      },
+      "syncMs": 0
+    },
+    {
+      "name": "footer-links-health",
+      "status": "pass",
+      "severity": "high",
+      "durationMs": 47,
+      "summary": "0 issue(s) \u2014 mode: comparative",
+      "issues": [],
+      "syncMs": 5
+    },
+    {
+      "name": "picture-missing-dims",
+      "status": "pass",
+      "severity": "medium",
+      "durationMs": 2,
+      "summary": "1 p\u00e1gina(s) sem <Picture><img/> sem dimens\u00f5es",
+      "issues": [],
+      "data": {
+        "pagesScanned": 1,
+        "pagesWithOffenders": 0
+      },
+      "syncMs": 3
+    },
+    {
+      "name": "plp-pagination",
+      "status": "skipped",
+      "severity": "medium",
+      "durationMs": 3,
+      "summary": "content site (profile: content): no product listing to paginate",
+      "issues": [],
+      "syncMs": 3
+    },
+    {
+      "name": "favicon-parity",
+      "status": "pass",
+      "severity": "high",
+      "durationMs": 1,
+      "summary": "0 issue(s) de favicon/manifest \u2014 mode: comparative",
+      "issues": [],
+      "syncMs": 2
+    },
+    {
+      "name": "font-parity",
+      "status": "pass",
+      "severity": "high",
+      "durationMs": 1,
+      "summary": "0 issue(s) de fonte (prod=0 cand=0 arquivos do pr\u00f3prio site; 2 face(s) renderizada(s) comparada(s))",
+      "data": {
+        "thirdPartyFonts": {
+          "prod": [],
+          "cand": []
+        },
+        "facesCompared": 2
+      },
+      "issues": [],
+      "syncMs": 1
+    },
+    {
+      "name": "content-structure",
+      "status": "skipped",
+      "severity": "medium",
+      "durationMs": 1,
+      "summary": "Nenhuma p\u00e1gina editorial capturada nos dois lados \u2014 compara\u00e7\u00e3o de estrutura desabilitada",
+      "issues": [],
+      "syncMs": 1
+    },
+    {
+      "name": "ssr-no-js",
+      "status": "pass",
+      "severity": "critical",
+      "durationMs": 54,
+      "summary": "SSR igual ao prod \u2014 ambos adiam o conte\u00fado (22 vs 22 chars sem JS)",
+      "issues": [],
+      "syncMs": 1
+    },
+    {
+      "name": "nav-links-health",
+      "status": "pass",
+      "severity": "high",
+      "durationMs": 52,
+      "summary": "0 issue(s) de navega\u00e7\u00e3o",
+      "issues": [],
+      "syncMs": 4
+    },
+    {
+      "name": "redirects-parity",
+      "status": "skipped",
+      "severity": "high",
+      "durationMs": 1,
+      "summary": "prod n\u00e3o redirecionou nenhuma das p\u00e1ginas capturadas \u2014 nada a validar",
+      "issues": [],
+      "syncMs": 1
+    },
+    {
+      "name": "url-compat-sweep",
+      "status": "skipped",
+      "severity": "high",
+      "durationMs": 40,
+      "summary": "sitemap de prod vazio ou ausente \u2014 nada a varrer",
+      "issues": [],
+      "syncMs": 1
+    },
+    {
+      "name": "third-party-scripts-parity",
+      "status": "pass",
+      "severity": "high",
+      "durationMs": 1,
+      "summary": "0 diverg\u00eancia(s) de terceiros em 1 p\u00e1gina(s)",
+      "issues": [],
+      "syncMs": 1
+    },
+    {
+      "name": "analytics-beacon-parity",
+      "status": "pass",
+      "severity": "high",
+      "durationMs": 1,
+      "summary": "Nenhum beacon de analytics conhecido observado em nenhum dos lados \u2014 nada a validar (ou o site usa uma ferramenta fora da lista de padr\u00f5es)",
+      "issues": [],
+      "syncMs": 1
+    },
+    {
+      "name": "section-order-parity",
+      "status": "pass",
+      "severity": "medium",
+      "durationMs": 6,
+      "summary": "Ordem das se\u00e7\u00f5es consistente entre prod e cand",
+      "issues": [],
+      "syncMs": 6
+    },
+    {
+      "name": "link-target-content",
+      "status": "pass",
+      "severity": "high",
+      "durationMs": 35,
+      "summary": "2/2 alvo(s) de footer/nav comparado(s), 0 com perda de conte\u00fado",
+      "issues": [],
+      "unit": "link-target",
+      "compared": 2,
+      "passed": 2,
+      "inconclusive": 0,
+      "syncMs": 4
+    },
+    {
+      "name": "missing-cta",
+      "status": "warn",
+      "severity": "high",
+      "durationMs": 4,
+      "summary": "0 CTA(s) de prod sem equivalente em cand, 0 p\u00e1gina(s) comparada(s)",
+      "issues": [],
+      "unit": "page-pair",
+      "compared": 0,
+      "passed": 0,
+      "inconclusive": 1,
+      "syncMs": 4
+    },
+    {
+      "name": "a11y-structure",
+      "status": "pass",
+      "severity": "medium",
+      "durationMs": 9,
+      "summary": "0 diferen\u00e7a(s) de estrutura de acessibilidade, 1 p\u00e1gina(s) comparada(s)",
+      "issues": [],
+      "unit": "page-pair",
+      "compared": 1,
+      "passed": 1,
+      "inconclusive": 0,
+      "syncMs": 10
+    }
+  ],
+  "flowCaptures": [
+    {
+      "flow": "homepage",
+      "side": "prod",
+      "viewport": "desktop",
+      "pages": [
+        {
+          "url": "https://prod.example",
+          "finalUrl": "https://prod.example/",
+          "status": 200,
+          "viewport": "desktop",
+          "side": "prod",
+          "durationMs": 10367,
+          "vitals": {
+            "lcp": 40,
+            "cls": 0,
+            "fcp": 40,
+            "ttfb": 3.7999999970197678,
+            "inp": null
+          },
+          "vitalsFullPage": {
+            "lcp": 40,
+            "cls": 0,
+            "fcp": 40,
+            "ttfb": 3.7999999970197678,
+            "inp": null
+          },
+          "console": [],
+          "network": [
+            {
+              "url": "https://prod.example/",
+              "method": "GET",
+              "status": 200,
+              "resourceType": "document",
+              "fromCache": false,
+              "bytes": 209,
+              "durationMs": null,
+              "startMs": 0.767,
+              "endMs": null,
+              "cacheControl": null,
+              "serverTiming": null,
+              "decoSection": null
+            }
+          ],
+          "screenshotPath": "out/runs/2026-12-28T14-53-10-714Z/screenshots/home-desktop-prod.png",
+          "xRobotsTag": null,
+          "redirectChain": [],
+          "clickProbe": {
+            "viewportWidth": 1440,
+            "viewportHeight": 900,
+            "points": [
+              {
+                "x": 144,
+                "y": 90,
+                "hit": "main",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 432,
+                "y": 90,
+                "hit": "main",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 720,
+                "y": 90,
+                "hit": "main",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 1008,
+                "y": 90,
+                "hit": "main",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 1296,
+                "y": 90,
+                "hit": "main",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 144,
+                "y": 270,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 432,
+                "y": 270,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 720,
+                "y": 270,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 1008,
+                "y": 270,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 1296,
+                "y": 270,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 144,
+                "y": 450,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 432,
+                "y": 450,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 720,
+                "y": 450,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 1008,
+                "y": 450,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 1296,
+                "y": 450,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 144,
+                "y": 630,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 432,
+                "y": 630,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 720,
+                "y": 630,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 1008,
+                "y": 630,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 1296,
+                "y": 630,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 144,
+                "y": 810,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 432,
+                "y": 810,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 720,
+                "y": 810,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 1008,
+                "y": 810,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 1296,
+                "y": 810,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              }
+            ]
+          },
+          "fixedElements": {
+            "viewportWidth": 1440,
+            "viewportHeight": 900,
+            "elements": [],
+            "truncated": false
+          },
+          "fontFaces": {
+            "elements": [
+              {
+                "role": "heading",
+                "tag": "h1",
+                "text": "/",
+                "declared": "Times",
+                "weight": "700",
+                "style": "normal",
+                "face": {
+                  "family": "Times",
+                  "kind": "system"
+                }
+              },
+              {
+                "role": "body",
+                "tag": "body",
+                "text": "Home Shoes About/hello",
+                "declared": "Times",
+                "weight": "400",
+                "style": "normal",
+                "face": {
+                  "family": "Times",
+                  "kind": "system"
+                }
+              }
+            ],
+            "loadedFamilies": []
+          },
+          "firstViewport": {
+            "viewportWidth": 1440,
+            "viewportHeight": 900,
+            "serverChars": 209,
+            "sections": [
+              {
+                "name": "header",
+                "keys": [],
+                "landmark": "header",
+                "share": 0.02,
+                "final": {
+                  "text": 16,
+                  "links": 3,
+                  "images": 0,
+                  "inputs": 0
+                },
+                "server": {
+                  "text": 16,
+                  "links": 3,
+                  "images": 0,
+                  "inputs": 0
+                }
+              },
+              {
+                "name": "main",
+                "keys": [],
+                "landmark": "main",
+                "share": 0.084,
+                "final": {
+                  "text": 7,
+                  "links": 0,
+                  "images": 0,
+                  "inputs": 0
+                },
+                "server": {
+                  "text": 7,
+                  "links": 0,
+                  "images": 0,
+                  "inputs": 0
+                }
+              }
+            ]
+          },
+          "scrollGrowth": {
+            "grew": false,
+            "initialHeight": 900,
+            "finalHeight": 900,
+            "steps": 4,
+            "growthEvents": 0,
+            "interactiveAtStop": 3,
+            "stoppedBy": "end"
+          },
+          "timings": {
+            "stages": {
+              "warm": 1050,
+              "goto": 44,
+              "load": 23,
+              "networkidle": 470,
+              "settle": 2005,
+              "probes": 362,
+              "scroll": 5389,
+              "postScroll": 840,
+              "carousel": 98,
+              "skeletonFinal": 15,
+              "screenshot": 911,
+              "html": 56,
+              "flush": 0
+            },
+            "scroll": {
+              "steps": 4,
+              "durationMs": 5357,
+              "skeletonWaitMs": 0,
+              "skeletonWaitSteps": 0,
+              "skeletonCapHits": 0,
+              "skeletonGaveUp": 0
+            },
+            "concurrentAtStart": 1
+          },
+          "variant": {
+            "stack": "unknown",
+            "signals": [
+              "cookie:_abtest"
+            ]
+          }
+        }
+      ],
+      "steps": [],
+      "totalDurationMs": 12224
+    },
+    {
+      "flow": "homepage",
+      "side": "cand",
+      "viewport": "desktop",
+      "pages": [
+        {
+          "url": "https://cand.example",
+          "finalUrl": "https://cand.example/",
+          "status": 200,
+          "viewport": "desktop",
+          "side": "cand",
+          "durationMs": 10289,
+          "vitals": {
+            "lcp": 32,
+            "cls": 0,
+            "fcp": 32,
+            "ttfb": 4.899999998509884,
+            "inp": null
+          },
+          "vitalsFullPage": {
+            "lcp": 32,
+            "cls": 0,
+            "fcp": 32,
+            "ttfb": 4.899999998509884,
+            "inp": null
+          },
+          "console": [],
+          "network": [
+            {
+              "url": "https://cand.example/",
+              "method": "GET",
+              "status": 200,
+              "resourceType": "document",
+              "fromCache": false,
+              "bytes": 209,
+              "durationMs": null,
+              "startMs": 1.044,
+              "endMs": null,
+              "cacheControl": null,
+              "serverTiming": null,
+              "decoSection": null
+            }
+          ],
+          "screenshotPath": "out/runs/2026-12-28T14-53-10-714Z/screenshots/home-desktop-cand.png",
+          "xRobotsTag": null,
+          "redirectChain": [],
+          "clickProbe": {
+            "viewportWidth": 1440,
+            "viewportHeight": 900,
+            "points": [
+              {
+                "x": 144,
+                "y": 90,
+                "hit": "main",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 432,
+                "y": 90,
+                "hit": "main",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 720,
+                "y": 90,
+                "hit": "main",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 1008,
+                "y": 90,
+                "hit": "main",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 1296,
+                "y": 90,
+                "hit": "main",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 144,
+                "y": 270,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 432,
+                "y": 270,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 720,
+                "y": 270,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 1008,
+                "y": 270,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 1296,
+                "y": 270,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 144,
+                "y": 450,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 432,
+                "y": 450,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 720,
+                "y": 450,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 1008,
+                "y": 450,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 1296,
+                "y": 450,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 144,
+                "y": 630,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 432,
+                "y": 630,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 720,
+                "y": 630,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 1008,
+                "y": 630,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 1296,
+                "y": 630,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 144,
+                "y": 810,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 432,
+                "y": 810,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 720,
+                "y": 810,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 1008,
+                "y": 810,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              },
+              {
+                "x": 1296,
+                "y": 810,
+                "hit": "html",
+                "pointerEvents": "auto",
+                "paints": false,
+                "overlay": null,
+                "under": null,
+                "underInteractive": null
+              }
+            ]
+          },
+          "fixedElements": {
+            "viewportWidth": 1440,
+            "viewportHeight": 900,
+            "elements": [],
+            "truncated": false
+          },
+          "fontFaces": {
+            "elements": [
+              {
+                "role": "heading",
+                "tag": "h1",
+                "text": "/",
+                "declared": "Times",
+                "weight": "700",
+                "style": "normal",
+                "face": {
+                  "family": "Times",
+                  "kind": "system"
+                }
+              },
+              {
+                "role": "body",
+                "tag": "body",
+                "text": "Home Shoes About/hello",
+                "declared": "Times",
+                "weight": "400",
+                "style": "normal",
+                "face": {
+                  "family": "Times",
+                  "kind": "system"
+                }
+              }
+            ],
+            "loadedFamilies": []
+          },
+          "firstViewport": {
+            "viewportWidth": 1440,
+            "viewportHeight": 900,
+            "serverChars": 209,
+            "sections": [
+              {
+                "name": "header",
+                "keys": [],
+                "landmark": "header",
+                "share": 0.02,
+                "final": {
+                  "text": 16,
+                  "links": 3,
+                  "images": 0,
+                  "inputs": 0
+                },
+                "server": {
+                  "text": 16,
+                  "links": 3,
+                  "images": 0,
+                  "inputs": 0
+                }
+              },
+              {
+                "name": "main",
+                "keys": [],
+                "landmark": "main",
+                "share": 0.084,
+                "final": {
+                  "text": 7,
+                  "links": 0,
+                  "images": 0,
+                  "inputs": 0
+                },
+                "server": {
+                  "text": 7,
+                  "links": 0,
+                  "images": 0,
+                  "inputs": 0
+                }
+              }
+            ]
+          },
+          "scrollGrowth": {
+            "grew": false,
+            "initialHeight": 900,
+            "finalHeight": 900,
+            "steps": 4,
+            "growthEvents": 0,
+            "interactiveAtStop": 3,
+            "stoppedBy": "end"
+          },
+          "timings": {
+            "stages": {
+              "warm": 1068,
+              "goto": 60,
+              "load": 1,
+              "networkidle": 492,
+              "settle": 2001,
+              "probes": 367,
+              "scroll": 5414,
+              "postScroll": 815,
+              "carousel": 63,
+              "skeletonFinal": 15,
+              "screenshot": 917,
+              "html": 58,
+              "flush": 7
+            },
+            "scroll": {
+              "steps": 4,
+              "durationMs": 5414,
+              "skeletonWaitMs": 0,
+              "skeletonWaitSteps": 0,
+              "skeletonCapHits": 0,
+              "skeletonGaveUp": 0
+            },
+            "concurrentAtStart": 2
+          },
+          "variant": {
+            "stack": "unknown",
+            "signals": [
+              "cookie:_abtest"
+            ]
+          }
+        }
+      ],
+      "steps": [],
+      "totalDurationMs": 12181
+    }
+  ],
+  "visualDiff": {
+    "results": [
+      {
+        "pageKey": "/::desktop",
+        "pagePath": "/",
+        "pageLabel": "Home \u00b7 desktop",
+        "viewport": "desktop",
+        "prodUrl": "https://prod.example/",
+        "candUrl": "https://cand.example/",
+        "prodScreenshotPath": "out/runs/2026-12-28T14-53-10-714Z/screenshots/visual-_-desktop-prod.png",
+        "candScreenshotPath": "out/runs/2026-12-28T14-53-10-714Z/screenshots/visual-_-desktop-cand.png",
+        "heatmapPath": "/private/tmp/claude-501/s/743538423399/scratchpad/fx/cap/out/runs/2026-12-28T14-53-10-714Z/screenshots/heatmap-56d0a58d-desktop-diff.png",
+        "pctDiff": 0,
+        "verdict": "pass",
+        "prodSections": [],
+        "candSections": [],
+        "sectionsOnlyInProd": [],
+        "sectionsOnlyInCand": [],
+        "differences": [],
+        "llmCalled": false,
+        "engine": "heatmap",
+        "findings": [],
+        "diffPixels": 0,
+        "noiseFloorPixels": 0,
+        "maskedCoverage": 0
+      }
+    ],
+    "pagesChecked": 1,
+    "pagesWithDiffs": 0,
+    "pagesPassed": 1,
+    "pagesFailed": 0,
+    "llmCallsUsed": 0,
+    "parityOk": true,
+    "pagesFromCache": 0
+  },
+  "seo": {
+    "pages": [
+      {
+        "pageKey": "/::desktop",
+        "pageLabel": "Home \u00b7 desktop",
+        "prodTitle": "/",
+        "candTitle": "/",
+        "prodDescription": null,
+        "candDescription": null,
+        "prodCanonical": null,
+        "candCanonical": null,
+        "prodRobots": null,
+        "candRobots": null,
+        "prodXRobotsTag": null,
+        "candXRobotsTag": null,
+        "prodJsonLdTypes": [],
+        "candJsonLdTypes": [],
+        "maxSeverity": null,
+        "issueCount": 0
+      }
+    ],
+    "robotsTxt": {
+      "prodPresent": false,
+      "candPresent": false,
+      "prodSitemaps": [],
+      "candSitemaps": [],
+      "uaDiffCount": 0,
+      "raw": {
+        "prod": null,
+        "cand": null
+      }
+    },
+    "sitemap": {
+      "prodPresent": false,
+      "candPresent": false,
+      "prodCount": 0,
+      "candCount": 0,
+      "countDelta": 0,
+      "countPct": 0,
+      "onlyProdSample": [],
+      "onlyCandSample": []
+    },
+    "issues": [
+      {
+        "id": "seo:sitemap-absent",
+        "severity": "medium",
+        "category": "seo",
+        "check": "seo-deep-audit",
+        "summary": "Nenhum dos lados serve /sitemap.xml \u2014 lacuna de SEO",
+        "details": "Nem prod nem cand respondem em /sitemap.xml. Crawlers dependem de descoberta por links (menos confi\u00e1vel para p\u00e1ginas profundas). Publique um sitemap.xml no cand e declare-o no robots.txt \u2014 a migra\u00e7\u00e3o \u00e9 a hora de corrigir."
+      },
+      {
+        "id": "seo:llms-txt-absent",
+        "severity": "low",
+        "category": "seo",
+        "check": "seo-deep-audit",
+        "summary": "Nenhum dos lados serve /llms.txt \u2014 oportunidade de SEO para IA",
+        "details": "llms.txt orienta crawlers de LLM sobre o conte\u00fado do site (https://llmstxt.org). Public\u00e1-lo no cand melhora a descoberta por assistentes de IA \u2014 a migra\u00e7\u00e3o \u00e9 a hora de adicionar."
+      }
+    ],
+    "pagesWithIssues": 0
+  },
+  "timings": {
+    "totalMs": 33319.120625,
+    "phases": [
+      {
+        "phase": "collect",
+        "durationMs": 13350.247833
+      },
+      {
+        "phase": "visual-diff",
+        "durationMs": 18078.300334000003
+      },
+      {
+        "phase": "cand-health",
+        "durationMs": 44.45387499999924
+      },
+      {
+        "phase": "checks",
+        "durationMs": 1017.9597920000015
+      },
+      {
+        "phase": "prime-cand",
+        "durationMs": 680
+      },
+      {
+        "phase": "report",
+        "durationMs": 34.41020900000149
+      }
+    ],
+    "captures": [
+      {
+        "pass": "flow",
+        "side": "prod",
+        "viewport": "desktop",
+        "path": "/",
+        "durationMs": 10367,
+        "timings": {
+          "stages": {
+            "warm": 1050,
+            "goto": 44,
+            "load": 23,
+            "networkidle": 470,
+            "settle": 2005,
+            "probes": 362,
+            "scroll": 5389,
+            "postScroll": 840,
+            "carousel": 98,
+            "skeletonFinal": 15,
+            "screenshot": 911,
+            "html": 56,
+            "flush": 0
+          },
+          "scroll": {
+            "steps": 4,
+            "durationMs": 5357,
+            "skeletonWaitMs": 0,
+            "skeletonWaitSteps": 0,
+            "skeletonCapHits": 0,
+            "skeletonGaveUp": 0
+          },
+          "concurrentAtStart": 1
+        }
+      },
+      {
+        "pass": "flow",
+        "side": "cand",
+        "viewport": "desktop",
+        "path": "/",
+        "durationMs": 10289,
+        "timings": {
+          "stages": {
+            "warm": 1068,
+            "goto": 60,
+            "load": 1,
+            "networkidle": 492,
+            "settle": 2001,
+            "probes": 367,
+            "scroll": 5414,
+            "postScroll": 815,
+            "carousel": 63,
+            "skeletonFinal": 15,
+            "screenshot": 917,
+            "html": 58,
+            "flush": 7
+          },
+          "scroll": {
+            "steps": 4,
+            "durationMs": 5414,
+            "skeletonWaitMs": 0,
+            "skeletonWaitSteps": 0,
+            "skeletonCapHits": 0,
+            "skeletonGaveUp": 0
+          },
+          "concurrentAtStart": 2
+        }
+      },
+      {
+        "pass": "visual",
+        "side": "cand",
+        "viewport": "desktop",
+        "path": "/",
+        "durationMs": 12566,
+        "timings": {
+          "stages": {
+            "warm": 1426,
+            "goto": 109,
+            "load": 1,
+            "networkidle": 500,
+            "settle": 4014,
+            "probes": 980,
+            "scroll": 5369,
+            "postScroll": 815,
+            "carousel": 76,
+            "skeletonFinal": 8,
+            "screenshot": 642,
+            "html": 14,
+            "flush": 0,
+            "boxTree": 195
+          },
+          "scroll": {
+            "steps": 4,
+            "durationMs": 5369,
+            "skeletonWaitMs": 1,
+            "skeletonWaitSteps": 1,
+            "skeletonCapHits": 0,
+            "skeletonGaveUp": 0
+          },
+          "concurrentAtStart": 1
+        }
+      },
+      {
+        "pass": "visual",
+        "side": "prod",
+        "viewport": "desktop",
+        "path": "/",
+        "durationMs": 12557,
+        "timings": {
+          "stages": {
+            "warm": 1451,
+            "goto": 85,
+            "load": 2,
+            "networkidle": 493,
+            "settle": 4019,
+            "probes": 979,
+            "scroll": 5357,
+            "postScroll": 820,
+            "carousel": 76,
+            "skeletonFinal": 10,
+            "screenshot": 643,
+            "html": 13,
+            "flush": 0,
+            "boxTree": 827
+          },
+          "scroll": {
+            "steps": 4,
+            "durationMs": 5356,
+            "skeletonWaitMs": 1,
+            "skeletonWaitSteps": 1,
+            "skeletonCapHits": 0,
+            "skeletonGaveUp": 0
+          },
+          "concurrentAtStart": 2
+        }
+      }
+    ]
+  },
+  "vitalsWarmup": {
+    "enabled": true,
+    "loadsPerPage": 1,
+    "pages": 4,
+    "loads": 4,
+    "failed": 0,
+    "totalMs": 4994
+  },
+  "candPrime": {
+    "attempted": 1,
+    "failedUrls": [],
+    "totalMs": 680,
+    "retried": 0,
+    "recovered": 0
+  },
+  "moduleVerdicts": [
+    {
+      "module": "cache",
+      "score": 100,
+      "status": "pass",
+      "critical": 0,
+      "high": 0,
+      "medium": 0,
+      "low": 0,
+      "checksRun": 1,
+      "pagesAnalyzed": 1,
+      "uncappedScore": 100
+    },
+    {
+      "module": "console",
+      "score": 100,
+      "status": "pass",
+      "critical": 0,
+      "high": 0,
+      "medium": 0,
+      "low": 0,
+      "checksRun": 1,
+      "pagesAnalyzed": 1,
+      "uncappedScore": 100
+    },
+    {
+      "module": "html",
+      "score": 100,
+      "status": "warn",
+      "critical": 0,
+      "high": 0,
+      "medium": 0,
+      "low": 1,
+      "checksRun": 11,
+      "pagesAnalyzed": 1,
+      "uncappedScore": 100,
+      "counts": [
+        {
+          "unit": "page-pair",
+          "compared": 4,
+          "passed": 4,
+          "inconclusive": 2,
+          "checks": 6
+        }
+      ],
+      "checksCounting": 6
+    },
+    {
+      "module": "network",
+      "score": 100,
+      "status": "pass",
+      "critical": 0,
+      "high": 0,
+      "medium": 0,
+      "low": 0,
+      "checksRun": 3,
+      "pagesAnalyzed": 1,
+      "uncappedScore": 100,
+      "counts": [
+        {
+          "unit": "page-pair",
+          "compared": 1,
+          "passed": 1,
+          "inconclusive": 0,
+          "checks": 1
+        }
+      ],
+      "checksCounting": 1
+    },
+    {
+      "module": "seo",
+      "score": 89,
+      "status": "warn",
+      "critical": 0,
+      "high": 0,
+      "medium": 1,
+      "low": 1,
+      "checksRun": 11,
+      "pagesAnalyzed": 1,
+      "uncappedScore": 89,
+      "counts": [
+        {
+          "unit": "page-pair",
+          "compared": 1,
+          "passed": 1,
+          "inconclusive": 0,
+          "checks": 1
+        },
+        {
+          "unit": "link-target",
+          "compared": 2,
+          "passed": 2,
+          "inconclusive": 0,
+          "checks": 1
+        }
+      ],
+      "checksCounting": 2
+    },
+    {
+      "module": "visual",
+      "score": 100,
+      "status": "pass",
+      "critical": 0,
+      "high": 0,
+      "medium": 0,
+      "low": 0,
+      "checksRun": 5,
+      "pagesAnalyzed": 1,
+      "uncappedScore": 100,
+      "counts": [
+        {
+          "unit": "page-pair",
+          "compared": 3,
+          "passed": 3,
+          "inconclusive": 0,
+          "checks": 4
+        }
+      ],
+      "checksCounting": 4
+    },
+    {
+      "module": "vitals",
+      "score": 100,
+      "status": "pass",
+      "critical": 0,
+      "high": 0,
+      "medium": 0,
+      "low": 0,
+      "checksRun": 1,
+      "pagesAnalyzed": 1,
+      "uncappedScore": 100,
+      "counts": [
+        {
+          "unit": "page-pair",
+          "compared": 0,
+          "passed": 0,
+          "inconclusive": 0,
+          "checks": 1
+        }
+      ],
+      "checksCounting": 1
+    }
+  ],
+  "caveats": [
+    {
+      "id": "cand-local-build",
+      "level": "info",
+      "summary": "Candidato servido localmente, sem sinais de dev server",
+      "detail": "Nenhum marcador de dev server (HMR, m\u00f3dulos sem bundle) nas capturas: cache, volume de requests e vitals foram julgados como num host remoto. Se este local \u00e9 na verdade um dev server, os n\u00fameros de performance n\u00e3o s\u00e3o representativos."
+    },
+    {
+      "id": "prod-dev-server",
+      "level": "warn",
+      "summary": "Refer\u00eancia (prod) medida num dev server",
+      "detail": "O lado de refer\u00eancia tamb\u00e9m \u00e9 local, ent\u00e3o a compara\u00e7\u00e3o mede duas m\u00e1quinas de desenvolvimento \u2014 \u00fatil para regress\u00e3o relativa, n\u00e3o para n\u00fameros absolutos."
+    },
+    {
+      "id": "prod-ab-unpinned",
+      "level": "info",
+      "summary": "prod sets A/B cookie(s) _abtest and no variant was pinned",
+      "detail": "Every page here came from one build, but which one was the bucket each fresh context drew. If prod is splitting traffic between builds, pin the reference with --prod-cookie/--prod-header."
+    },
+    {
+      "id": "checks-skipped",
+      "level": "info",
+      "summary": "8 de 33 checks pulados",
+      "detail": "Um check pulado n\u00e3o \u00e9 um check que passou. Veja `checks[]` no report.json para quais e por qu\u00ea."
+    }
+  ],
+  "candHealth": {
+    "degraded": false,
+    "baselined": 1,
+    "captures": 0,
+    "evidence": []
+  },
+  "pagePairs": [
+    {
+      "viewport": "desktop",
+      "requested": {
+        "prod": "/",
+        "cand": "/"
+      },
+      "measured": {
+        "prod": "https://prod.example/",
+        "cand": "https://cand.example/"
+      },
+      "match": true
+    }
+  ]
+}
