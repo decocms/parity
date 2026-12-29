@@ -178,11 +178,11 @@ describe("discoverRoutesFromLinks — no sitemap", () => {
 
 describe("decidePageKind", () => {
   it("content profile: a blog listing and an about page are NOT a plp, and the decision says why", () => {
-    for (const path of ["/blog", "/sobre", "/vestidos"]) {
+    for (const path of ["/blog", "/sobre", "/lookbook", "/vestidos"]) {
       const d = decidePageKind(path, "content", "no commerce signal");
       expect(d.kind).toBe("other");
     }
-    expect(decidePageKind("/blog", "content", "no commerce signal").evidence).toMatch(
+    expect(decidePageKind("/lookbook", "content", "no commerce signal").evidence).toMatch(
       /reads as plp.*profile is content.*no commerce signal/,
     );
     // a slug ending in digits reads as a pdp by shape; same rule

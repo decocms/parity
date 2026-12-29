@@ -2,8 +2,8 @@
  * Platform-aware first-product-href detection for `parity migrate`'s
  * `pdp-auto` discovery.
  *
- * The shared `firstProductHrefFromPlpHtml` only knows VTEX (`/p`) and Shopify
- * (`/products/`) URL shapes, so on other platforms (e.g. Salesforce Commerce
+ * The shared `firstProductHrefFromPlpHtml` only knows the generic product URL
+ * shapes (`productPathShape`), so on other platforms (e.g. Salesforce Commerce
  * Cloud, whose product URLs end in `-<pid>.html` or carry `?pid=`) `pdp-auto`
  * finds nothing. This adds platform-specific patterns and falls back to the
  * shared heuristic. Pure + unit-tested; the shared function is untouched so
@@ -55,6 +55,6 @@ export function firstProductHref(
       if (url) return url;
     }
   }
-  // Fall back to the shared VTEX/Shopify heuristic (covers unknown platforms).
+  // Fall back to the shared heuristic (covers unknown platforms).
   return firstProductHrefFromPlpHtml(html, baseUrl);
 }

@@ -6,6 +6,7 @@ import { sortRootCauseOf } from "./lib/plp-controls.ts";
 import {
   discoverSortQueries,
   extractOrderedProductHrefs,
+  noProductLinksWhy,
   sortOrderChanged,
 } from "./lib/plp-sort-order.ts";
 import { probeTimeoutMs } from "./lib/probe-timeout.ts";
@@ -193,7 +194,7 @@ async function judgeSide(plp: string): Promise<SideVerdict> {
   if (base.hrefs.length === 0)
     return {
       kind: "unjudged",
-      why: "no product links in the fetched HTML (listing is client-rendered)",
+      why: noProductLinksWhy(base.html),
     };
 
   const fromPage = new Set(discoverSortQueries(base.html, plp));
