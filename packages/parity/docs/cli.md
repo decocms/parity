@@ -713,10 +713,14 @@ parity run --prod https://blog.example.com --cand https://cand.example.com --pro
   frontend that shows a real commerce marker (e.g. `vtexassets`) is `commerce`
   regardless of what host it's on — a deco storefront on a `.deco.site` host
   in front of VTEX is commerce, not content (issue #409). Only when no
-  backend signal is found does it fall back to the platform: a bare framework
-  (`deco`) or an unrecognized stack (`custom`) with no commerce marker
-  defaults to `content`. A failed fetch falls back to `commerce` (unchanged
-  behavior). Explicit `--profile`/`--only`/`--skip` always win.
+  backend signal is found does it fall back to the platform. A bare framework
+  (`deco`) or an unrecognized stack (printed as `unknown`, stored as `custom`)
+  does not decide: the page is `commerce` when it has a link to its own cart or
+  checkout, a cart button, or a product with a buy button, and `content` when it
+  has text and none of those. A price in the text, Product JSON-LD alone or a link
+  to another site's cart is not a store. A failed fetch or a page with no readable
+  text (an empty client-rendered shell) is `commerce`. The run prints the profile
+  and the signal behind it. Explicit `--profile`/`--only`/`--skip` always win.
 - **Dropped modules are recorded, not silent** — when the auto-detected
   `content` profile drops the `e2e` module, the CLI prints a visible
   `INCONCLUSIVE:` line (not a dim/grey log), and `report.json`'s

@@ -1,5 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { detectPlatform, detectSiteProfile, profileForPlatform } from "../../src/learned/platform.ts";
+import {
+  detectPlatform,
+  detectSiteProfile,
+  profileForPlatform,
+  siteProfileWithEvidence,
+} from "../../src/learned/platform.ts";
+import { LearnedSelectors, getLearnedSelectors } from "../../src/learned/repo.ts";
+import { detectFromPage } from "../../src/intake/detect.ts";
+
+const body = (inner: string) => `<html><body>${inner}</body></html>`;
 
 describe("profileForPlatform", () => {
   it("maps commerce platforms to the commerce profile", () => {
@@ -15,9 +24,9 @@ describe("profileForPlatform", () => {
     }
   });
 
-  it("maps deco/custom (framework or unknown, no commerce signal) to content", () => {
-    expect(profileForPlatform("deco")).toBe("content");
-    expect(profileForPlatform("custom")).toBe("content");
+  it("does not decide for a framework (deco) or an unknown platform (custom)", () => {
+    expect(profileForPlatform("deco")).toBeNull();
+    expect(profileForPlatform("custom")).toBeNull();
   });
 });
 
@@ -81,9 +90,20 @@ describe("detectPlatform — HTML heuristics", () => {
     expect(detectPlatform({ url: "https://www.x.com", html })).toBe("vtex");
   });
 
-  it("detects VTEX FastStore from fs-* class density", () => {
-    const html = `<html><body>${'<div class="fs-foo"></div>'.repeat(6)}</body></html>`;
+  it("detects VTEX FastStore from data-fs-* attributes, and agrees with the intake", () => {
+    const html = body('<div data-fs-button="true"></div>'.repeat(6));
     expect(detectPlatform({ url: "https://www.x.com", html })).toBe("vtex-fs");
+    expect(detectFromPage("https://www.x.com", html).platform).toBe("faststore");
+  });
+
+  it("Bootstrap's fs-* font-size classes are not FastStore (#916)", () => {
+    const html = body('<p class="fs-5 mb-3">Text</p>'.repeat(20));
+    expect(detectPlatform({ url: "https://www.x.com", html })).toBe("custom");
+    expect(detectSiteProfile({ url: "https://www.x.com", html })).toBe("content");
+    expect(detectFromPage("https://www.x.com", html)).toMatchObject({
+      platform: "unknown",
+      commerce: "unknown",
+    });
   });
 
   it("detects Shopify from shopify-checkout meta", () => {
@@ -91,9 +111,24 @@ describe("detectPlatform — HTML heuristics", () => {
     expect(detectPlatform({ url: "https://www.x.com", html })).toBe("shopify");
   });
 
-  it("detects Deco from data-section/data-deco markers", () => {
-    const html = `<html><body>${'<div data-section="x"></div>'.repeat(4)}</body></html>`;
-    expect(detectPlatform({ url: "https://www.x.com", html })).toBe("deco");
+  it.each([
+    ["data-section holding a section path", '<div data-section="Images/Carousel.tsx"></div>'.repeat(4)],
+    ["data-deco", '<div data-deco="view-product"></div>'.repeat(4)],
+    [
+      "bare data-section next to the Fresh runtime",
+      `<script src="/_frsh/js/main.js"></script>${'<div data-section="Hero"></div>'.repeat(4)}`,
+    ],
+    [
+      "bare data-section next to data-manifest-key",
+      `<section data-manifest-key="site/sections/Hero.tsx"></section>${'<div data-section="Hero"></div>'.repeat(4)}`,
+    ],
+  ])("detects Deco from %s", (_name, inner) => {
+    expect(detectPlatform({ url: "https://www.x.com", html: body(inner) })).toBe("deco");
+  });
+
+  it("a scroll-spy's data-section attributes are not Deco (#916)", () => {
+    const html = body('<section data-section="about">About us</section>'.repeat(6));
+    expect(detectPlatform({ url: "https://www.x.com", html })).toBe("custom");
   });
 
   it("detects Nuvemshop from script src", () => {
@@ -152,8 +187,57 @@ describe("detectSiteProfile (issue #409)", () => {
     expect(detectSiteProfile({ url: "https://blog.example.com", html })).toBe("content");
   });
 
-  it("falls back to profileForPlatform(detectPlatform(...)) when there is no HTML", () => {
+  it("without HTML: a known platform's host decides, an unknown one is not evidence of content", () => {
     expect(detectSiteProfile({ url: "https://store.myvtex.com" })).toBe("commerce");
-    expect(detectSiteProfile({ url: "https://www.example.com" })).toBe("content");
+    expect(detectSiteProfile({ url: "https://www.example.com" })).toBe("commerce");
+    expect(detectSiteProfile({ url: "https://www.example.com", html: "" })).toBe("commerce");
+  });
+
+  it("a client-rendered shell with nothing to read is not evidence of content", () => {
+    const html = body('<noscript>Enable JavaScript</noscript><div id="root"></div><script>go()</script>');
+    expect(detectSiteProfile({ url: "https://www.example.com", html })).toBe("commerce");
+  });
+});
+
+describe("a store on a platform we do not know (#916)", () => {
+  const url = "https://www.example.com/";
+  const product = `<script type="application/ld+json">{"@type":"Product","name":"Mug","offers":{"price":"10"}}</script>`;
+
+  it("cart and product markup: platform stays unknown, profile is commerce, evidence names the signal", () => {
+    const html = body(`<header><a href="/cart">Cart</a></header>${product}<h2>Mug</h2>`);
+    expect(detectPlatform({ url, html })).toBe("custom");
+    expect(detectFromPage(url, html).commerce).toBe("unknown");
+    const r = siteProfileWithEvidence({ url, html });
+    expect(r.profile).toBe("commerce");
+    expect(r.evidence).toMatch(/platform unknown.*\/cart/);
+  });
+
+  it("keeps the `custom` key, so an existing learned-selectors.json still applies", () => {
+    const entry = { selector: ".buy", confirmedHosts: ["example.com"], successRate: 1, totalAttempts: 1, lastValidated: new Date().toISOString() };
+    const lib = LearnedSelectors.parse({ schemaVersion: "0.1", platforms: { custom: { buyButton: [entry] } } });
+    const platform = detectPlatform({ url, html: body('<a href="/cart">Cart</a>') });
+    expect(getLearnedSelectors(lib, platform, "buyButton").map((e) => e.selector)).toEqual([".buy"]);
+  });
+
+  it.each([
+    ["localised cart link", '<a href="/pt-br/carrinho/">Ver</a>'],
+    ["absolute link, apex vs www", '<a href="https://example.com/checkout">Pay</a>'],
+    ["cart drawer button", '<button aria-label="Abrir sacola"></button> Loja'],
+    ["add-to-cart form", '<form action="/cart/add"><button>+</button></form>'],
+    ["price and buy button", "<span>R$ 10</span><button>Comprar</button>"],
+  ])("commerce from: %s", (_name, inner) => {
+    expect(detectSiteProfile({ url, html: body(inner) })).toBe("commerce");
+  });
+
+  // False positives: a content site must not be measured with the purchase journey (#254/#255).
+  it.each([
+    ["a price in the text", "<article><p>The ticket costs R$ 50,00 or $10.</p></article>"],
+    ["a link to someone else's cart", '<p>Buy it <a href="https://shop.example.org/cart">here</a></p>'],
+    ["an article and a tag about carts", '<a href="/blog/cart-tips">Cart tips</a><a href="/tag/checkout">x</a>'],
+    ["a word that starts like cart", '<button aria-label="Cartão de visita">Cartão</button><a href="/cartoons">x</a>'],
+    ["a product review with structured data", `${product}<article>Our review of the mug.</article>`],
+    ["Bootstrap with a price", '<p class="fs-5">Plans from $10</p>'.repeat(8)],
+  ])("content despite: %s", (_name, inner) => {
+    expect(detectSiteProfile({ url, html: body(inner) })).toBe("content");
   });
 });

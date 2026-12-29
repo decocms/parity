@@ -19,9 +19,8 @@ import * as cheerio from "cheerio";
 import type { Page } from "playwright";
 import { type ParsedRobots, parseRobots } from "../diff/robots.ts";
 import { type PageKind, classifyPath } from "../engine/sitemap-discover.ts";
-import { type SiteProfile, detectPlatform, detectSiteProfile } from "../learned/platform.ts";
+import type { SiteProfile } from "../learned/platform.ts";
 import { browserFetchText } from "./browser-fetch.ts";
-import { classifyLiveStack } from "./sources/classify.ts";
 
 export interface LinkRef {
   /** Pathname only: query strings are pagination/tracking variants of the same route. */
@@ -261,23 +260,6 @@ export function decidePageKind(
     kind: shaped,
     evidence: `URL shape reads as ${shaped}${shaped === "other" || shaped === "home" ? "" : `; site profile ${profile} (${profileEvidence})`}`,
   };
-}
-
-/** Profile of the site and the signal behind it, for the plan. */
-export function siteProfileWithEvidence(
-  url: string,
-  html: string,
-): { profile: SiteProfile; evidence: string } {
-  const profile = detectSiteProfile({ url, html });
-  const stack = classifyLiveStack(html);
-  const platform = detectPlatform({ url, html });
-  const evidence =
-    profile === "commerce"
-      ? stack.commerce !== "unknown"
-        ? `commerce backend: ${stack.commerce}`
-        : `commerce platform: ${platform}`
-      : "no commerce backend or storefront platform signal in the home HTML";
-  return { profile, evidence };
 }
 
 /** Template or placeholder syntax: what a script's string literal looks like when scraped as an href. */

@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { parseRobots } from "../../src/diff/robots.ts";
+import { siteProfileWithEvidence } from "../../src/learned/platform.ts";
 
 const fetchText = vi.fn<(page: unknown, url: string) => Promise<string | null>>();
 vi.mock("../../src/migrate/browser-fetch.ts", () => ({
@@ -12,7 +13,6 @@ const {
   extractSameOriginLinks,
   groupTemplates,
   isDisallowedByRobots,
-  siteProfileWithEvidence,
   templateOf,
 } = await import("../../src/migrate/routes.ts");
 
@@ -209,16 +209,16 @@ describe("decidePageKind", () => {
 
 describe("siteProfileWithEvidence", () => {
   it("a htmx/deco page with no commerce backend is content; a vtex asset host makes it commerce", () => {
-    const content = siteProfileWithEvidence(
-      "https://blog.example/",
-      `<html><body hx-boost="true"><script src="/live/invoke"></script><p>hi</p></body></html>`,
-    );
+    const content = siteProfileWithEvidence({
+      url: "https://blog.example/",
+      html: `<html><body hx-boost="true"><script src="/live/invoke"></script><p>hi</p></body></html>`,
+    });
     expect(content.profile).toBe("content");
     expect(content.evidence).toMatch(/no commerce/);
-    const commerce = siteProfileWithEvidence(
-      "https://shop.example/",
-      `<html><body><img src="https://store.vtexassets.com/arquivos/x.png"></body></html>`,
-    );
+    const commerce = siteProfileWithEvidence({
+      url: "https://shop.example/",
+      html: `<html><body><img src="https://store.vtexassets.com/arquivos/x.png"></body></html>`,
+    });
     expect(commerce.profile).toBe("commerce");
     expect(commerce.evidence).toMatch(/vtex/);
   });

@@ -14,6 +14,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   **0.1.3**), and every version up to it stays MIT. The minor bump means a `^0.35` range does not
   move to the new license on its own.
 
+### Fixed
+
+* **Platform detection no longer guesses (#916).** Bootstrap's `fs-5` classes read as VTEX FastStore
+  (now: `data-fs-*` attributes, the rule `parity intake detect` uses), and any page with four
+  `data-section` attributes read as deco (now it also needs a deco-only marker). A platform we do not
+  know no longer means "content site": a home with its own cart, checkout or buy button is `commerce`,
+  so **a store on an unknown platform now gets the purchase journey and the PLP/PDP checks it was
+  silently missing**; pass `--profile content` to keep them off. `run` prints the profile with its
+  signal, and an unknown platform is printed as `unknown`. `learned-selectors.json` keys are unchanged;
+  a site whose platform changes reads the entries of its new key.
+
 ### Added
 
 * **Hub settings redone on the design system, and four ways to add a Claude account.** `/settings` is now
