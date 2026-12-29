@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Prices for `claude-opus-5-6` and `claude-sonnet-5-6`** in the default price table (list prices of
+  2026-12-29), so `parity usage` and `parity agents` no longer report their dispatches as unpriced.
 * **Hub settings redone on the design system, and four ways to add a Claude account.** `/settings` is now
   three tabs (Contas do Claude, Máquinas, Hub) built from `@decocms/ui` (surfaces, dialogs, sheets,
   confirmations instead of `window.confirm`/`prompt`), with the admin token behind a lock in the header.
