@@ -60,6 +60,7 @@ import { routesAddCommand, routesRemoveCommand, routesSetCommand, routesShowComm
 import { scenariosCommand } from "./commands/scenarios.ts";
 import { qaChecklistAddCommand, qaChecklistInitCommand, qaChecklistListCommand, qaChecklistRecordCommand } from "./commands/qa-checklist.ts";
 import { e2eCommand } from "./commands/e2e.ts";
+import { evalScoreCommand } from "./commands/eval.ts";
 import { eventCommand } from "./commands/event.ts";
 import { execCommand } from "./commands/exec.ts";
 import { knowledgeGapCommand, knowledgeGapsCommand } from "./commands/knowledge.ts";
@@ -3385,6 +3386,28 @@ program
   .option("--json", "JSON instead of compact text", false)
   .action(async (opts) => {
     process.exit(await inventoryCommand(opts));
+  });
+
+const evalCmd = program
+  .command("eval")
+  .description(
+    "Measure two agents on the same fixed tasks. `score` judges one finished commit. It does not run an agent or call a model. See docs/eval.md.",
+  );
+
+evalCmd
+  .command("score")
+  .description(
+    "Score one finished commit: check it out in a clean directory, build and serve it, run `parity run --golden` against the task's frozen production, check that it does not proxy, embed or paste production, and run the task's acceptance command. Appends one line to --results. Exits 0 pass, 1 fail, 2 inconclusive (golden missing or changed, acceptance skipped, nothing measured).",
+  )
+  .argument("<task>", "Task file (JSON). It can be outside the repository; its directory is the parity config")
+  .requiredOption("--commit <sha>", "Full SHA of the commit to score")
+  .requiredOption("--side <name>", "Who produced the commit: plugin, hub, reference, start")
+  .option("--repo <url|path>", "Where to fetch the commit from (default: the task's repo)")
+  .option("--metrics <file>", "JSON with what the agent's run took: costUsd, wallSeconds, firstPassApproval, dispatches")
+  .option("--results <file>", "Results file, appended to", "./parity-output/eval/results.jsonl")
+  .option("--json", "Print the result line instead of text", false)
+  .action(async (task: string, opts) => {
+    process.exit(await evalScoreCommand({ ...opts, task }));
   });
 
 program
