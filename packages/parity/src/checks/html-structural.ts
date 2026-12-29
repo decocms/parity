@@ -112,7 +112,7 @@ export function htmlStructuralDiff(ctx: CheckContext): CheckResult {
     // defers everything (Lazy), cand SSRs; carousels clone slides for the
     // infinite loop; dynamic content (map markers, geocoding) inflates one
     // side. Reporting a raw img-count delta as `high` is a false-positive
-    // (portal-davinci: "imgs 80→25" while the settled DOM had cand > prod).
+    // (a content site: "imgs 80→25" while the settled DOM had cand > prod).
     // Keep structural counts high; demote imgs to informational (#252).
     const NOISY = new Set(["imgs"]);
     // A <script> DROP is the same kind of noise: the new stack bundles what the old one shipped as

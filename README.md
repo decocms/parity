@@ -274,7 +274,7 @@ of erroring.
 - [`NEXT.md`](./NEXT.md) tracks known gaps in the plugin layer.
   [`PLAN.md`](./PLAN.md) is the forward proposal — what parity should become.
 - `docs/` holds per-migration post-mortems
-  ([portal-davinci](./docs/portal-davinci-learnings.md),
+  ([a content site](./docs/content-site-learnings.md),
   [a VTEX store](./docs/vtex-performance-learnings.md)); they are where the transform catalogs and
   agent-family decisions came from.
 
