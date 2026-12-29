@@ -2,6 +2,7 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { loadPlan } from "../migrate/plan.ts";
 import { loadSiteIndex } from "../migrate/site-index.ts";
+import { GO_LIVE_NOTES } from "../migrate/state-layout.ts";
 import { standaloneContext } from "../qa/mode.ts";
 import { standaloneReadiness } from "../qa/readiness.ts";
 import { interruptedFlows } from "../qa/runs.ts";
@@ -48,6 +49,11 @@ export interface Readiness {
    * Reported apart and never part of `ready`, unless asked with `cutover: true`: then it is an item.
    */
   cutover?: Pick<ReadinessItem, "status" | "detail">;
+  /**
+   * Only with `cutover: true` and nothing to judge: says that no cutover item was noted, so a gate
+   * that compared nothing does not read as one that passed. Never part of `ready`.
+   */
+  cutoverNote?: string;
   /** Standalone QA only: the profile and site kind this reading was judged under. */
   standalone?: {
     profile: string;
@@ -95,11 +101,30 @@ export interface ReadinessOptions {
 
 export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {
   const r = judged(dir, opts);
-  const cutover = cutoverReadinessItem(dir);
-  if (!cutover) return r;
+  const cutover = cutoverReadinessItem(dir) ?? (opts.cutover ? unmovedNotesItem(dir) : null);
+  if (!cutover) return opts.cutover ? { ...r, cutoverNote: "nenhum item da virada foi anotado: nada foi conferido aqui" } : r;
   if (!opts.cutover) return { ...r, cutover: { status: cutover.status, detail: cutover.detail } };
   const item = { ...cutover, evidence: cutover.evidence && evidenceShown(dir)(cutover.evidence) };
   return { ...r, ready: r.ready && cutover.status === "pass", items: [...r.items, item] };
+}
+
+/**
+ * Go-live notes that never reached the checklist: older runs kept them in migration.json, under a key
+ * nothing reads. Without this the gate for `done` passes over them. A migration.json that does not
+ * parse may hold them too, so it is `unknown`, not "no notes".
+ */
+function unmovedNotesItem(dir: string): ReadinessItem | null {
+  const file = join(dir, "migration.json");
+  if (!existsSync(file)) return null;
+  const item = (detail: string): ReadinessItem => ({ id: "cutover", label: "Itens da virada verificados", status: "unknown", detail, evidence: file });
+  const state = readJson<unknown>(file);
+  if (!state || typeof state !== "object" || Array.isArray(state)) return item("migration.json ilegível: não dá para saber se há notas de go-live nele");
+  const name = new RegExp(GO_LIVE_NOTES.pattern, "i");
+  const keys = Object.entries(state)
+    .filter(([k, v]) => name.test(k) && (typeof v === "string" ? v.trim() !== "" : Object.keys(v ?? {}).length > 0))
+    .map(([k]) => k);
+  if (!keys.length) return null;
+  return item(`notas de go-live ainda em migration.json (${keys.join(", ")}): mova cada uma com \`parity qa checklist add <id> --section cutover --label <o que verificar>\``);
 }
 
 function judged(dir: string, opts: ReadinessOptions): Readiness {

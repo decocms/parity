@@ -91,6 +91,10 @@ parity qa checklist add canonical-prefix --section cutover \
   migration from ever reaching go-live.
 - `parity readiness --cutover` judges them: exit 0 needs every one `done`. It is the gate for calling
   the migration done.
+- With no cutover item, `--cutover` looks for go-live notes left in `migration.json` (`goLiveNotes` and
+  similar keys). If there are any, or if the file cannot be read, the `cutover` item is `unknown` and
+  blocks until the notes are moved here. If there are none, the exit code does not change, and the text
+  and `cutoverNote` in `--json` say that nothing was noted.
 - A checklist with only cutover items does not start the `qa-checklist` item.
 
 ## Cockpit
