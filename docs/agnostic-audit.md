@@ -11,7 +11,7 @@ detection or by the user, never assumed.
 | --- | --- |
 | `agnostic` | Nothing to change for #916. |
 | `adapter` | Platform-specific on purpose, and chosen. |
-| `fix` | Names a stack, or holds a prompt or a diagnosis, where it should not. The slice says which. |
+| `fix` | Names a stack, or holds a prompt or a diagnosis, where it should not, or passes having compared nothing because its stack's markers are absent. The slice says which. |
 
 Slices: **(b)** move a prompt out of the code, text unchanged · **(c)** make a prompt's text agnostic, measured
 before and after · **(d)** findings and labels report facts · **(e)** platform signals move behind an adapter.
@@ -226,7 +226,7 @@ In a note, a line number with no file is in the check's own file.
 | `click-blocker-parity` | fix | (d), minor and borderline. `checks/click-blocker-parity.ts:165` gives as "Typical cause" a drawer that "a signal kept closed in the source" mounts open: Preact-signals vocabulary. The measurement is neutral. |
 | `fixed-style-parity` | fix | (d) `checks/fixed-style-parity.ts:413` says "Tailwind v3 -> v4 renames ... are the usual cause" on every finding, with no check that either side uses Tailwind. |
 | `first-viewport-ssr` | agnostic | Names no stack, but :220 prescribes a fix (lazy section, eager, fallback) in deco terms. Sections need `data-manifest-key`; other sites are judged by landmarks only (`engine/first-viewport-probe.ts:50`). |
-| `pdp-gallery-related` | fix | (e) `checks/pdp-gallery-related.ts:9-10` mix VTEX IO and FastStore markup into generic patterns; `checks/lib/product-evidence.ts:4,9,10` do too. Single-site :47-53 raises critical when a gallery merely has other class names. |
+| `pdp-gallery-related` | fix | (e) `checks/pdp-gallery-related.ts:9-10` mix VTEX IO and FastStore markup into generic patterns; `checks/lib/product-evidence.ts:4,9,10` hold a fixed product URL shape, a deco marker and a VTEX marker. Single-site :47-53 raises critical when a gallery merely has other class names. |
 | `footer-links-health` | agnostic | Link status only. |
 | `login-flow` | agnostic | Text is neutral; the expected platform login comes from the declared target (:170). Mode detection only knows VTEX (`engine/login/mode.ts`), so other hosted logins read as site-code or unknown. |
 | `sweep-flows` | fix | (d) Prints the probes' `suggestedFix` (:102). Stack-specific texts to change: `engine/flows/account-area.ts:134,232` (VTEX cookie, VTEX ID) and `engine/flows/adversarial.ts:380,487` (orderForm). |
