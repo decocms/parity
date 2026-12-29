@@ -32,8 +32,8 @@ most of the table.
 
 ## What to fix first
 
-1. **The platform detector, before anything is chosen by it** (`learned/platform.ts`). Bootstrap's `fs-5` classes
-   can match as FastStore (`:136`), and a store it does not recognise gets the content profile (`:41`), which drops
+1. **The platform detector, before anything is chosen by it** (`learned/platform.ts`). Six elements with
+   Bootstrap's `fs-5` class read as FastStore (`:136`, confirmed by running it), and a store it does not recognise gets the content profile (`:41`), which drops
    its store probes. First step of (e).
 2. **One selector list for every site** (`engine/selectors.ts:478`). It mixes deco, FastStore and VTEX. It reaches
    `run`, `e2e`, `sweep`, `pr`, `journey` and `benchmark`. `selectorsFor` already receives the platform.
