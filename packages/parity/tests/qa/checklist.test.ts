@@ -7,6 +7,7 @@ import { readiness } from "../../src/hub/readiness.ts";
 import {
   SECTIONS,
   TEMPLATES,
+  addItem,
   checklistAttestation,
   checklistEvidence,
   checklistFile,
@@ -219,5 +220,39 @@ describe("readiness item", () => {
 
   it("the section list is the one the UI groups by", () => {
     expect(SECTIONS.length).toBeGreaterThanOrEqual(8);
+  });
+});
+
+describe("cutover items", () => {
+  const note = { id: "canonical-prefix", section: "cutover" as const, label: "canonical uses the public domain" };
+
+  it("an open one is shown and does not count, but fails the --cutover gate until it is done", () => {
+    addItem(dir, note);
+    expect(items()).toHaveLength(1); // floor: there is an open item to ignore
+    const plain = readiness(dir);
+    expect(plain.cutover?.status).toBe("unknown");
+    expect(plain.items.map((i) => i.id)).not.toContain("cutover");
+    expect(checklistReadinessItem(dir)).toBeNull(); // only notes: no QA checklist was started
+
+    const gate = readiness(dir, { cutover: true });
+    expect(gate.items.find((i) => i.id === "cutover")?.status).toBe("unknown");
+    expect(gate.ready).toBe(false);
+
+    recordItem(dir, note.id, { status: "done" });
+    expect(readiness(dir, { cutover: true }).items.find((i) => i.id === "cutover")?.status).toBe("pass");
+  });
+
+  it("does not hide an open QA item beside it", () => {
+    initChecklist(dir, { sections: ["forms"] });
+    addItem(dir, note);
+    recordItem(dir, note.id, { status: "done" });
+    expect(checklistReadinessItem(dir)?.status).toBe("unknown");
+  });
+
+  it("add refuses an id in use, so a verdict is never replaced", () => {
+    addItem(dir, note);
+    recordItem(dir, note.id, { status: "fail", note: "wrong host" });
+    expect(() => addItem(dir, note)).toThrow(/already/);
+    expect(items()[0]?.status).toBe("fail");
   });
 });

@@ -33,6 +33,7 @@ parity qa checklist record feature-checkout --dir .parity --status done \
 | Rotas e SEO | meta/canonical, redirects, sitemap e robots |
 | Performance | Core Web Vitals, cache na borda |
 | Segurança | revisão de segurança |
+| Na virada (`cutover`) | none: added with `parity qa checklist add` |
 | No aparelho | VoiceOver (PDP, menu), Modo Pouca Energia, 3G no iPhone, link no WhatsApp/Instagram/Facebook, Safari anônimo |
 
 Each item can carry:
@@ -75,6 +76,22 @@ Each item can carry:
   - `pass` only when every item is `done`.
 - **An empty checklist** is `unknown`.
 - **Modes:** it appears in both the migration and the standalone (`qa.json`) readiness.
+
+## Cutover items
+
+Some things can only be verified while the site switches over: third-party tags on the real domain,
+a health probe path, the canonical prefix. Note each one in the `cutover` section:
+
+```bash
+parity qa checklist add canonical-prefix --section cutover \
+  --label "canonical and og:url use the public domain" --dir .parity
+```
+
+- They do **not** count for `parity readiness`, which shows them as a note. Counting them would keep a
+  migration from ever reaching go-live.
+- `parity readiness --cutover` judges them: exit 0 needs every one `done`. It is the gate for calling
+  the migration done.
+- A checklist with only cutover items does not start the `qa-checklist` item.
 
 ## Cockpit
 
