@@ -50,8 +50,8 @@ migration cheaper than the one before it.
 
 Measured from three completed runs.
 
-**portal-davinci** — deco/Fresh → TanStack, content site
-([write-up](./docs/portal-davinci-learnings.md)). Finished: build green, 0 real
+**A content site** — deco/Fresh → TanStack, no commerce
+([write-up](./docs/content-site-learnings.md)). Finished: build green, 0 real
 criticals, console/cache/e2e/network at 100, visual 92, PageSpeed mobile 87. Also
 26 gaps filed. Produced the perf transform catalog, the `perf-optimizer` agent,
 and the site-profile problem (commerce-shaped checks firing on a site with no

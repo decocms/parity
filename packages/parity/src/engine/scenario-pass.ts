@@ -76,7 +76,7 @@ export async function captureScenarioTask(
       const warm = await ctx.newPage();
       try {
         // `domcontentloaded`, then a bounded wait for `load`: a store's third-party tags can hold
-        // `load` for minutes (oficina.com prod never fired it in 45 s), and what this visit needs is
+        // `load` for minutes (one real prod never fired it in 45 s), and what this visit needs is
         // the site's own scripts writing storage, not every pixel beacon.
         await warm.goto(requestedUrl, { waitUntil: "domcontentloaded", timeout: 60_000 });
         await warm.waitForLoadState("load", { timeout: 10_000 }).catch(() => undefined);

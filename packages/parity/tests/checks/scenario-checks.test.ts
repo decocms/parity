@@ -44,7 +44,7 @@ describe("scenarios module", () => {
     }
   });
 
-  it("requested but never captured is a warn naming the scenario, not 'not requested' (seen on oficina.com)", async () => {
+  it("requested but never captured is a warn naming the scenario, not 'not requested' (seen on a real store)", async () => {
     // returning was asked for; every prod capture timed out, so only cand captures exist.
     const onlyCand = pair("returning").filter((p) => p.side === "cand");
     const c = { ...makeContext({ scenarioPages: onlyCand }), scenarioRequested: ["returning", "slow-3g"] };

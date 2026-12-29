@@ -6,7 +6,7 @@ import type { CheckContext } from "./index.ts";
  * Font parity. A migration can declare the right family in CSS
  * (`--font-sans: 'Lato'`) but ship no `@font-face`/`@import`, so the browser
  * silently falls back to `system-ui`. Screenshots barely move (visual score
- * stayed 92 on portal-davinci) but the brand breaks. We can't read the computed
+ * stayed 92 on a content site) but the brand breaks. We can't read the computed
  * style here (captures don't store it), but the fallback has a reliable
  * fingerprint: prod loads custom font files and the candidate loads none.
  */
