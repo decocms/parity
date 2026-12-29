@@ -26,6 +26,7 @@ export function sectionOrderParity(ctx: CheckContext): CheckResult {
 
   const { pairs } = pairCaptures(ctx.prodPages, ctx.candPages);
   const issues: Issue[] = [];
+  let compared = 0;
 
   for (const pair of pairs) {
     if (!pair.prod.html || !pair.cand.html) continue;
@@ -40,6 +41,7 @@ export function sectionOrderParity(ctx: CheckContext): CheckResult {
       prodOrder.every((s) => candOrder.includes(s));
     if (!sameSet) continue; // presence issue, not ours
 
+    compared++;
     const sameOrder = prodOrder.every((s, i) => s === candOrder[i]);
     if (sameOrder) continue;
 
@@ -58,15 +60,24 @@ export function sectionOrderParity(ctx: CheckContext): CheckResult {
     });
   }
 
+  if (compared === 0) {
+    return skip(
+      start,
+      `nothing compared: no page pair renders the same [data-section] set on both sides (${pairs.length} page pair(s))`,
+    );
+  }
+
+  const partial =
+    compared < pairs.length ? ` — ${compared} of ${pairs.length} page pair(s) compared` : "";
   return {
     name: "section-order-parity",
     status: issues.length > 0 ? "warn" : "pass",
     severity: "medium",
     durationMs: Date.now() - start,
     summary:
-      issues.length > 0
+      (issues.length > 0
         ? `${issues.length} página(s) com seções reordenadas`
-        : "Ordem das seções consistente entre prod e cand",
+        : "Ordem das seções consistente entre prod e cand") + partial,
     issues,
   };
 }

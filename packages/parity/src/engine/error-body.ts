@@ -84,6 +84,8 @@ export function invokeKeyOf(url: string, postData: string | null): string {
 export async function errorBodyOf(
   resp: Response,
   pageOrigin: string,
+  /** Called once a body was read and parsed: tells "read, no error" from "never read" (both null). */
+  onRead?: () => void,
 ): Promise<ErrorBodyHit | null> {
   const req = resp.request();
   const type = req.resourceType();
@@ -113,6 +115,7 @@ export async function errorBodyOf(
   } catch {
     return null;
   }
+  onRead?.();
   const message = findErrorBody(json);
   return message ? { key: invokeKeyOf(resp.url(), req.postData()), message } : null;
 }
@@ -120,9 +123,12 @@ export async function errorBodyOf(
 /** Listener for flow steps that fire requests after `capturePage` has already flushed its collectors. */
 export function watchErrorBodies(page: Page): {
   hits: () => Promise<ErrorBodyHit[]>;
+  /** Bodies read so far, error or not. Await `hits()` first: reads settle there. */
+  readCount: () => number;
   stop: () => void;
 } {
   const pending: Promise<ErrorBodyHit | null>[] = [];
+  let read = 0;
   const onResponse = (r: Response) => {
     let origin: string;
     try {
@@ -130,11 +136,12 @@ export function watchErrorBodies(page: Page): {
     } catch {
       return;
     }
-    pending.push(errorBodyOf(r, origin).catch(() => null));
+    pending.push(errorBodyOf(r, origin, () => read++).catch(() => null));
   };
   page.on("response", onResponse);
   return {
     hits: async () => (await Promise.all(pending)).filter((h): h is ErrorBodyHit => h !== null),
+    readCount: () => read,
     stop: () => page.off("response", onResponse),
   };
 }
