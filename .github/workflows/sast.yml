@@ -3,7 +3,7 @@ name: SAST
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, v1]
 
 concurrency:
   group: sast-${{ github.ref }}
