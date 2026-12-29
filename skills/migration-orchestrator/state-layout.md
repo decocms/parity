@@ -111,6 +111,8 @@ read whole — not with `cat`, not with the Read tool.
 | `hunt/` | — (not read by agents) | hunter agent hand-off artifacts (known.json, coverage.json, round-*.json, evidence): read only the path a report hands back |  |
 | `cards/` ⚠ grows | `parity card ls` | `parity card` |  |
 | `runs/` | `parity summary --json` | `parity run --output .parity/runs` |  |
+| `briefs/` | — (not read by agents) | `briefer`: <section>.md, one brief per section; `porter`/`fixer` read only the path their dispatch hands them |  |
+| `migrate/` | — (not read by agents) | `parity capture --out <target>/.parity/migrate`: <host>/ capture output; bring its plan in with `parity plan merge`, then read it with `parity plan status --json` |  |
 | `spill/` ⚠ grows | — (not read by agents) | the output-spill hook |  |
 | `jobs/` ⚠ grows | — (not read by agents) | runner (<name>.log/.pid) and the cockpit; background jobs — pid and log files live here, never loose in .parity/ |  |
 | `tasks/` ⚠ grows | — (not read by agents) | the cockpit task launcher |  |

@@ -58,7 +58,7 @@ import { pluginDoctorCommand } from "./commands/doctor-plugin.ts";
 import { capabilitiesSetCommand, capabilitiesShowCommand, capabilitiesToggleCommand } from "./commands/capabilities.ts";
 import { routesAddCommand, routesRemoveCommand, routesSetCommand, routesShowCommand } from "./commands/routes.ts";
 import { scenariosCommand } from "./commands/scenarios.ts";
-import { qaChecklistInitCommand, qaChecklistListCommand, qaChecklistRecordCommand } from "./commands/qa-checklist.ts";
+import { qaChecklistAddCommand, qaChecklistInitCommand, qaChecklistListCommand, qaChecklistRecordCommand } from "./commands/qa-checklist.ts";
 import { e2eCommand } from "./commands/e2e.ts";
 import { eventCommand } from "./commands/event.ts";
 import { execCommand } from "./commands/exec.ts";
@@ -3010,10 +3010,11 @@ program
   .option("--output <path>", "Parity output dir holding runs/ (default: <dir>/parity-output; standalone QA also looks at the parity-output next to <dir>)")
   .option("--min-identical <pct>", "Share of in-use components that must be measured identical", "90")
   .option("--milestone <id>", "Judge only a milestone's pages and flows (see `parity milestones`); site-wide items stay and are marked")
+  .option("--cutover", "Also judge the checklist's `cutover` items, which can only be verified while the site switches over. The gate for calling a migration done; without it they are shown and do not count", false)
   .option("--json", "Emit one-line JSON", false)
   .action((opts) => {
     process.exit(
-      readinessCommand({ dir: opts.dir, output: opts.output, minIdentical: Number(opts.minIdentical), json: opts.json, milestone: opts.milestone }),
+      readinessCommand({ dir: opts.dir, output: opts.output, minIdentical: Number(opts.minIdentical), json: opts.json, milestone: opts.milestone, cutover: opts.cutover }),
     );
   });
 
@@ -3668,6 +3669,18 @@ qaChecklist.addCommand(
     .option("--sections <list>", "Only these sections (pages,features,third-party,forms,seo,performance,security,device)")
     .option("--json", "Emit JSON", false)
     .action((opts) => process.exit(qaChecklistInitCommand(opts))),
+);
+qaChecklist.addCommand(
+  new Command("add")
+    .description("Add one item the templates do not have. --section cutover holds what can only be verified while the site switches over: it does not count for `parity readiness`, only for `parity readiness --cutover`. Refuses an id already in use")
+    .argument("<id>", "Item id: lowercase letters, digits and dashes")
+    .requiredOption("--section <s>", "pages | features | third-party | forms | seo | performance | security | device | cutover | custom")
+    .requiredOption("--label <text>", "What to verify")
+    .option("--detail <text>", "How to verify it, and what to expect")
+    .option("--path <path>", "Candidate path the item opens")
+    .option("--dir <dir>", "The .parity/ directory", ".parity")
+    .option("--json", "Emit JSON", false)
+    .action((id, opts) => process.exit(qaChecklistAddCommand(id, opts))),
 );
 qaChecklist.addCommand(
   new Command("list")

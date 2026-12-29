@@ -176,6 +176,19 @@ describe("parity doctor", () => {
     expect(r.findings[0]?.message).toMatch(/pointer/);
   });
 
+  it("the keys and dirs a real migration grew have a home (#885)", () => {
+    const strays = { goLiveNotes: /cutover/, routingConflicts: /parity question add/, lockfiles: /conventions\.rules/ };
+    const dir = mkParity({ phase: "go-live", ...Object.fromEntries(Object.keys(strays).map((k) => [k, []])) }, (d) => {
+      mkdirSync(join(d, "briefs"));
+      mkdirSync(join(d, "migrate", "www.example.com"), { recursive: true });
+    });
+    const r = auditStateLayout(dir);
+    if ("error" in r) throw new Error(r.error);
+    expect(r.checked.entries).toBe(3); // floor: migration.json and both dirs were looked at
+    expect(r.findings.map((f) => f.name).sort()).toEqual(Object.keys(strays).sort());
+    for (const [k, home] of Object.entries(strays)) expect(r.findings.find((f) => f.name === k)?.home, k).toMatch(home);
+  });
+
   it("nothing to check is an error, never a clean pass", () => {
     const dir = tmp("parity-doctor-empty-");
     expect(auditStateLayout(dir)).toHaveProperty("error");

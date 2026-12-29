@@ -6,6 +6,7 @@ import {
   SECTIONS,
   SECTION_LABEL,
   type Section,
+  addItem,
   checklistFile,
   initChecklist,
   itemUrl,
@@ -50,6 +51,25 @@ export function qaChecklistInitCommand(opts: {
     console.log(`  ${r.added.length} item(ns) novo(s)${r.added.length ? `: ${r.added.join(", ")}` : ""}`);
     if (r.kept.length) console.log(chalk.dim(`  ${r.kept.length} item(ns) já existentes mantidos como estavam`));
     if (!opts.pdp || !opts.plp) console.log(chalk.yellow("  sem --plp/--pdp: os itens dessas páginas abrem a home; passe os paths para apontar para a página certa"));
+    return 0;
+  } catch (err) {
+    console.error(chalk.red(`  ✖ ${(err as Error).message}`));
+    return 2;
+  }
+}
+
+/** `parity qa checklist add <id>` — one item no template knows about. */
+export function qaChecklistAddCommand(
+  id: string,
+  opts: { dir: string; section: string; label: string; detail?: string; path?: string; json?: boolean },
+): number {
+  if (!SECTIONS.includes(opts.section as Section)) {
+    console.error(chalk.red(`  ✖ --section: ${SECTIONS.join(" | ")}`));
+    return 2;
+  }
+  try {
+    const i = addItem(opts.dir, { id, section: opts.section as Section, label: opts.label, detail: opts.detail, path: opts.path });
+    console.log(opts.json ? JSON.stringify(i) : `  ${i.id}: ${i.status} (${SECTION_LABEL[i.section]})`);
     return 0;
   } catch (err) {
     console.error(chalk.red(`  ✖ ${(err as Error).message}`));
