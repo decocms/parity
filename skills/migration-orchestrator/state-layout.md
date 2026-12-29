@@ -69,6 +69,7 @@ read whole — not with `cat`, not with the Read tool.
 | `qa.json` | `parity qa show --json` | `parity qa init` and `parity qa attest`: the contract of a standalone QA (a dir with no migration.json) | intake.json — a QA contract is never an intake block, so discovery cannot read it as a migration |
 | `readiness.json` | `parity readiness --dir <dir> --json` | `parity qa run`: a snapshot of the readiness it ended on, plus which steps ran (`parity readiness` re-judges from the runs, never from this file) | the readiness reading itself: nothing decides from this file, it is a record of one `qa run` |
 | `routes.json` | `parity routes show --json` | `parity routes set` (logs `routes-changed`) | migration.json scopePages / scope-style route lists |
+| `capabilities.json` | `parity capabilities --json` | `parity capabilities set|enable|disable` (logs `capabilities-changed`) | a capabilities key in migration.json |
 | `events.jsonl` ⚠ grows | `parity state get events.jsonl --type <type> --since 6h --limit 50 --json` | `parity event`, the hooks |  |
 | `questions.jsonl` | `parity question list --json` | `parity question add|answer` |  |
 | `feedback.jsonl` ⚠ grows | `parity feedback list --json` | `parity feedback record` |  |
