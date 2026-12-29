@@ -20,10 +20,81 @@ describe("redact", () => {
     "=".repeat(200),
   ])("leaves %s alone", (text) => expect(redact(text)).toBe(text));
 
-  it("is linear on a long run: a tool's output must not block the process", () => {
+  // Joined from pieces: the secret scan of CI reads this file too.
+  const PW = ["hun", "ter2"].join("");
+  it.each([
+    [`tool --password ${PW} --json`, "tool --password [redacted] --json"],
+    [`tool --admin-token "${PW} two" x`, "tool --admin-token [redacted] x"],
+    [`tool -token '${PW} two' x`, "tool -token [redacted] x"],
+    [`tool --secret-key \\\n  ${PW}\nnext`, "tool --secret-key \\\n  [redacted]\nnext"],
+    [`{"command":"t --api-key \\"${PW} two\\" x"}`, '{"command":"t --api-key [redacted] x"}'],
+    // In single quotes a `$` is a character of the password, not a variable.
+    [`tool --password '$${PW}'`, "tool --password [redacted]"],
+    [`tool --password "$${PW}!x"`, "tool --password [redacted]"],
+    [`curl -u acme:${PW} https://example.com`, "curl -u acme:[redacted] https://example.com"],
+    [`curl -sSu 'acme:${PW} two' x`, "curl -sSu 'acme:[redacted]' x"],
+    [
+      `curl "/x?a=1&b=2" \\\n  --user "acme:${PW}" x`,
+      'curl "/x?a=1&b=2" \\\n  --user "acme:[redacted]" x',
+    ],
+    [`{"c":"curl --user=\\"acme:${PW} two\\" x"}`, '{"c":"curl --user=\\"acme:[redacted]\\" x"}'],
+    [`curl -uacme:${PW} x`, "curl -uacme:[redacted] x"],
+    [
+      `[{"name":"DB_PASSWORD","value":"${PW} two"},{"name":"A","value":"b"}]`,
+      '[{"name":"DB_PASSWORD","value":[redacted]},{"name":"A","value":"b"}]',
+    ],
+    [
+      `{"Key": "API_TOKEN",\n  "type": "plain",\n  "Value": 482913}`,
+      '{"Key": "API_TOKEN",\n  "type": "plain",\n  "Value": [redacted]}',
+    ],
+    [
+      `{\\"name\\":\\"db_credentials\\",\\"value\\":\\"${PW} two\\"}`,
+      '{\\"name\\":\\"db_credentials\\",\\"value\\":[redacted]}',
+    ],
+  ])("hides the secret of %s", (input, output) => expect(redact(input)).toBe(output));
+
+  it.each([
+    "parity run --token-limit 5",
+    "tool --max-tokens 4096",
+    'git commit -m "token bucket"',
+    "sort -u file:1",
+    "docker run -u 1000:1000 example/curl",
+    "git push -u origin main",
+    'curl -u "$API_USER:$API_PASS" https://example.com',
+    "curl -u acme:${API_PASS} https://example.com",
+    "curl --user $CREDS https://example.com:8080/a",
+    'tool --password "$DB_PASSWORD" x',
+    "tool --token $(gh auth token) x",
+    "gh auth login --with-token < file.txt",
+    "docker login --password-stdin example.com",
+    "psql --no-password shop",
+    "tool --password -h example.com",
+    "tool --token --json",
+    '[{"name":"color","value":"red"},{"name":"token","type":"x"},{"name":"a","value":"b"}]',
+    '{"name":"DB_PASSWORD","valueFrom":{"key":"x"}}',
+  ])("leaves the command %s alone", (text) => expect(redact(text)).toBe(text));
+
+  it.each([
+    "A",
+    "-",
+    "\\",
+    " ",
+    "--token ",
+    "--token \\",
+    "curl -u ",
+    'curl -u "a',
+    'curl -u \\"a:',
+    '"name":"token",',
+    '"name":"token","value":\\"',
+  ])("is linear on a long run of %j: a tool's output must not block the process", (piece) => {
+    const long = piece.repeat(Math.ceil(2_000_000 / piece.length));
     const t = Date.now();
-    redact("A".repeat(2_000_000));
-    expect(Date.now() - t).toBeLessThan(2000);
+    redact(long);
+    // After an opening, the run is the middle of a value.
+    redact(`curl -u \\"a:${long}`);
+    redact(`password=\\"${long}`);
+    redact(`"name":"token","x":"${long}`);
+    expect(Date.now() - t).toBeLessThan(4000);
   });
 
   it("keeps a path readable, but not a secret inside one", () => {

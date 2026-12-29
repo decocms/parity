@@ -34,12 +34,12 @@ export interface Step {
   type: string;
   toolUseId: string | null;
   parentAgent: StepAgent | null;
-  /** field → its original size in bytes, for each field that was cut to `FIELD_CAP`. */
+  /** field → its original size in bytes, for each field cut to `FIELD_CAP` (characters, not bytes). */
   truncated?: Record<string, number>;
   [field: string]: unknown;
 }
 
-/** Characters kept of any one field (an input, an output, a text). */
+/** Characters kept of any one field (an input, an output, a text), counted after redaction. */
 export const FIELD_CAP = 64 * 1024;
 const MAX_QUEUE_CHARS = 16 * 1024 * 1024;
 const RETRY_MS = 1000;
