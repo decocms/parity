@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { E2eCommandOptions } from "../commands/e2e.ts";
 import { printReadiness } from "../commands/readiness.ts";
@@ -187,7 +187,9 @@ export function planQaRun(
         ...siteProfile,
         // The run's own watchdog (default 30 min) exits the whole process: give it the step's budget,
         // so a long `run` is not killed by its own cap long before `--step-timeout`.
-        timeout: o.stepTimeoutMin ?? DEFAULT_STEP_TIMEOUT_MIN,
+        // 90% of it: the two firing together would let the step move on to the sweep and then have
+        // the run's watchdog exit the process in the middle of it.
+        timeout: Math.max(1, Math.floor((o.stepTimeoutMin ?? DEFAULT_STEP_TIMEOUT_MIN) * 0.9)),
         why: `parity qa run, profile ${profile.id}`,
       },
     });
@@ -279,6 +281,24 @@ function deadline(ms: number): { promise: Promise<"timeout">; cancel: () => void
     t = setTimeout(() => r("timeout"), ms);
   });
   return { promise, cancel: () => clearTimeout(t) };
+}
+
+/**
+ * The run ids in `output` that hold a readable report.json. Not `listRuns` alone: the real runners
+ * create the run directory first and can fail after it (e2e "no capture completed", run's catch-all
+ * when the browser will not start), leaving an empty directory that is not a measurement.
+ */
+function reportedRuns(output: string): Set<string> {
+  const ids = new Set<string>();
+  for (const x of listRuns(output)) {
+    try {
+      JSON.parse(readFileSync(x.reportPath, "utf8"));
+      ids.add(x.id);
+    } catch {
+      /* no report, or a torn one: nothing measured there */
+    }
+  }
+  return ids;
 }
 
 /** Write via a rename: a reader (the hub, an agent) never sees half of a readiness.json. */
@@ -378,6 +398,8 @@ export async function qaRunCommand(
   );
   const exitCodeBefore = process.exitCode;
   process.exitCode = 2;
+  // Every report this command's steps wrote. A `pass` whose evidence is another run is older evidence.
+  const startRuns = reportedRuns(output);
   const results: QaStepResult[] = [];
   if (!opts.json) for (const n of plan.notApplied) console.log(`not applied: ${n}`);
   if (scope.paths && !opts.json)
@@ -396,7 +418,7 @@ export async function qaRunCommand(
       console.log(
         `\n▶ qa run: ${step.name} ${"url" in step.opts ? step.opts.url : step.opts.cand}`,
       );
-    const before = new Set(listRuns(output).map((x) => x.id));
+    const before = reportedRuns(output);
     const cap = deadline((opts.stepTimeoutMin ?? DEFAULT_STEP_TIMEOUT_MIN) * 60_000);
     try {
       const work =
@@ -417,7 +439,7 @@ export async function qaRunCommand(
           error: `did not return in ${opts.stepTimeoutMin ?? DEFAULT_STEP_TIMEOUT_MIN} min; abandoned, readiness reads what it left on disk`,
           seconds: Math.round((Date.now() - t0) / 1000),
         });
-      } else if (!listRuns(output).some((x) => !before.has(x.id))) {
+      } else if (![...reportedRuns(output)].some((id) => !before.has(id))) {
         // The real runners fail by RETURNING (pre-flight, bad config, "no capture completed": exit 2
         // and no report). Readiness would then read the last report on disk, a day-old pass, as
         // today's: the step is an error, so neither the exit nor readiness.json says ready.
@@ -443,7 +465,17 @@ export async function qaRunCommand(
 
   // The same reading `parity readiness --dir <dir> --output <output>` gives, never a second judge.
   const reading: Readiness = readiness(dir, { output, now: opts.now });
-  const broken = results.filter((x) => x.error).map((x) => x.name);
+  const fresh = new Set([...reportedRuns(output)].filter((id) => !startRuns.has(id)));
+  // A step can be fresh and still leave an item reading an older run: a run that did not compare
+  // every qa.json page is skipped by `cards`/`score`, which then pick last week's. A `pass` that
+  // points at a run this command did not write is not today's measurement.
+  const stalePasses = reading.items
+    .filter((i) => i.status === "pass" && i.link?.startsWith("run:") && !fresh.has(i.link.slice(4)))
+    .map((i) => `${i.id} (run ${i.link?.slice(4)})`);
+  const broken = [
+    ...results.filter((x) => x.error).map((x) => x.name),
+    ...(stalePasses.length ? [`itens lidos de runs anteriores: ${stalePasses.join(", ")}`] : []),
+  ];
   const snapshot = {
     ...reading,
     // A step that measured nothing leaves older evidence in its items: the reading cannot be `ready`.

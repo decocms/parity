@@ -77,6 +77,48 @@ describe("qa run never reads older evidence as today's", () => {
     expect(s.qaRun.steps[0].error).toContain("no new report");
   });
 
+  it("FALSE PASS guard: a runner that creates its run directory and fails before the report measured nothing either", async () => {
+    land("2026-12-01T00-00-00-000Z");
+    const emptyDir = (id: string) => mkdirSync(join(output, "runs", id), { recursive: true });
+    const runners: QaRunners = {
+      run: vi.fn(async () => {
+        emptyDir("2026-12-29T00-01-00-000Z"); // run.ts creates it, then its catch-all returns 2
+        return 2;
+      }),
+      e2e: vi.fn(async () => 2),
+      sweep: vi.fn(async () => {
+        emptyDir("2026-12-29T00-02-00-000Z"); // e2e.ts: "nenhuma captura completada"
+        return 2;
+      }),
+    };
+    expect(await go(runners)).toBe(2);
+    expect(snap()).toMatchObject({ ready: false, qaRun: { state: "incomplete" } });
+  });
+
+  it("FALSE PASS guard: a pass that reads a run this command did not write is older evidence (incomplete, never exit 0)", async () => {
+    land("2026-12-01T00-00-00-000Z");
+    const readinessMod = await import("../../src/hub/readiness.ts");
+    vi.mocked(readinessMod.readiness).mockReturnValueOnce({
+      ...READY,
+      items: [{ id: "cards", label: "Achados", status: "pass", detail: "0 altos (run old)", link: "run:2026-12-01T00-00-00-000Z" }],
+    });
+    const runners: QaRunners = {
+      run: vi.fn(async () => {
+        land("2026-12-29T00-01-00-000Z"); // fresh, but it did not compare every page: cards read the old one
+        return 0;
+      }),
+      e2e: vi.fn(async () => 0),
+      sweep: vi.fn(async () => {
+        land("2026-12-29T00-02-00-000Z");
+        return 0;
+      }),
+    };
+    expect(await go(runners)).toBe(2);
+    const s = snap();
+    expect(s.ready).toBe(false);
+    expect(s.qaRun.incomplete).toContain("cards (run 2026-12-01T00-00-00-000Z)");
+  });
+
   it("FALSE POSITIVE guard: steps that land a new report keep the reading's verdict (ready, exit 0)", async () => {
     const runners: QaRunners = {
       run: vi.fn(async () => {
@@ -144,7 +186,7 @@ describe("qa run never reads older evidence as today's", () => {
     const plan = planQaRun(st.ctx, { output, dir, stepTimeoutMin: 90 });
     const run = plan.steps.find((s) => s.name === "run");
     const sweep = plan.steps.find((s) => s.name === "sweep");
-    expect(run && "opts" in run ? run.opts : null).toMatchObject({ planDir: dir, routes: dir, profile: "commerce", timeout: 90 });
+    expect(run && "opts" in run ? run.opts : null).toMatchObject({ planDir: dir, routes: dir, profile: "commerce", timeout: 81 });
     expect(sweep && "opts" in sweep ? sweep.opts : null).toMatchObject({ routes: dir });
   });
 });
