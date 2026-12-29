@@ -47,6 +47,7 @@ import { StatusChip } from "./hub-parts.tsx";
 import { AgentAvatar, agentName } from "./agent-avatar.tsx";
 import { PERSONAS } from "../lib/personas.ts";
 import { AddAccountDialog, Pick } from "./hub-add-account.tsx";
+import { signedIn } from "../lib/session.ts";
 
 const TONE = { active: "ok", idle: "neutral", parked: "neutral", limited: "warn" } as const;
 type Msg = { ok: boolean; text: string } | null;
@@ -380,7 +381,8 @@ export function AccountsTab({ s, admin, onUnlock }: { s: AccountsState; admin: s
       <Button disabled={!hubEditable} onClick={() => { if (canWrite) return setAdding(true); setWantAdd(true); onUnlock(); }}>
         <Plus className="size-4" />Adicionar conta
       </Button>
-      {!hubEditable && <p className="text-meta">Este hub não tem token de admin: defina PARITY_HUB_ADMIN_TOKEN (ou adminToken em hub-settings.json) e reinicie para adicionar contas.</p>}
+      {!hubEditable && signedIn() && <p className="text-meta">Só administradores mudam as contas.</p>}
+      {!hubEditable && !signedIn() && <p className="text-meta">Este hub não tem token de admin: defina PARITY_HUB_ADMIN_TOKEN (ou adminToken em hub-settings.json) e reinicie para adicionar contas.</p>}
     </div>
   );
   return (
