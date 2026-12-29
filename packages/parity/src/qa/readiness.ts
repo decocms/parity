@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { readJson } from "../hub/data.ts";
+import { manualReadinessItem } from "./manual.ts";
 import type { ExcludedItem, Readiness, ReadinessOptions } from "../hub/readiness.ts";
 import {
   type RawRun,
@@ -549,6 +550,10 @@ function contractReadiness(dir: string, ctx: StandaloneContext, opts: ReadinessO
     const item = read(id);
     if (item) items.push(withCaveat(item, rule));
   }
+
+  // The human checklist (qa/manual.json): opt-in in both modes, same rule as the migration reader.
+  const manual = manualReadinessItem(dir);
+  if (manual) items.push({ ...manual, label: siteWide(manual.label) });
 
   const shownItems = items.map((i) => (i.evidence ? { ...i, evidence: shown(i.evidence) } : i));
   return {

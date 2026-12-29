@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
 import { type CellState, type ScenarioCell, type ScenarioMatrix, canShots, loadScenarios, scenarioShotUrl } from "../lib/hub.ts";
 import type { Tone } from "../lib/strings.ts";
+import { DeviceChecklist } from "./hub-device-checklist.tsx";
 import { Empty, Section, Skeleton, StatusChip } from "./hub-parts.tsx";
 
 /**
@@ -35,6 +36,15 @@ export function ScenariosScreen() {
   const [m, setM] = useState<ScenarioMatrix | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [sel, setSel] = useState<{ page: string; scenario: string } | null>(null);
+  // The tab lives in the URL (`?tab=device`) like every other view state, so a link opens it.
+  const [tab, setTabState] = useState<"auto" | "device">(() => (new URLSearchParams(location.search).get("tab") === "device" ? "device" : "auto"));
+  const setTab = (t: "auto" | "device") => {
+    const u = new URL(location.href);
+    if (t === "device") u.searchParams.set("tab", "device");
+    else u.searchParams.delete("tab");
+    history.replaceState(history.state, "", u);
+    setTabState(t);
+  };
   const load = useCallback(() => {
     loadScenarios()
       .then((x) => {
@@ -65,7 +75,29 @@ export function ScenariosScreen() {
         </Button>
       </header>
 
-      {!m.run ? (
+      <div role="tablist" aria-label="Tipo de cenário" className="inline-flex rounded-lg border border-border p-0.5">
+        {(
+          [
+            ["auto", "Automáticos"],
+            ["device", "No aparelho"],
+          ] as const
+        ).map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={tab === id}
+            onClick={() => setTab(id)}
+            className={`rounded-md px-3 py-1 text-sm ${tab === id ? "bg-accent text-foreground" : "text-muted-foreground"}`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
+      {tab === "device" ? (
+        <DeviceChecklist />
+      ) : !m.run ? (
         <Section title="Nenhum run com cenários ainda">
           <div className="space-y-3 text-sm">
             <p className="text-muted-foreground">Nenhum run desta migração capturou um cenário. Rode, gravando dentro do <code>.parity</code>:</p>
@@ -148,6 +180,7 @@ export function ScenariosScreen() {
         </>
       )}
 
+      {tab === "auto" && (
       <div className="grid gap-4 md:grid-cols-2">
         <Section title="Ainda não rodados" right={<span>{m.notRun.length}</span>}>
           {m.notRun.length === 0 ? (
@@ -165,9 +198,16 @@ export function ScenariosScreen() {
             </div>
           )}
         </Section>
-        <Section title="Só no aparelho" right={<span>roteiro guiado · em breve</span>}>
+        <Section
+          title="Só no aparelho"
+          right={
+            <button type="button" className="underline" onClick={() => setTab("device")}>
+              abrir o roteiro
+            </button>
+          }
+        >
           <div className="space-y-2">
-            <p className="text-xs text-muted-foreground">Nenhum emulador reproduz estes. Vão virar um roteiro passo a passo no iPhone, com evidência.</p>
+            <p className="text-xs text-muted-foreground">Nenhum emulador reproduz estes: são executados num iPhone de verdade, na aba "No aparelho", com evidência.</p>
             <ul className="space-y-1 text-sm">
               {m.deviceOnly.map((s) => (
                 <li key={s.id} className="flex items-center gap-2">
@@ -179,6 +219,7 @@ export function ScenariosScreen() {
           </div>
         </Section>
       </div>
+      )}
     </div>
   );
 }
