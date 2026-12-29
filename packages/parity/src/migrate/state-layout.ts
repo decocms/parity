@@ -153,6 +153,9 @@ export const PARITY_ENTRIES: readonly LayoutItem[] = [
   file("routes.json", "`parity routes set` (logs `routes-changed`)", "parity routes show --json", {
     noDuplicate: "migration.json scopePages / scope-style route lists",
   }),
+  file("capabilities.json", "`parity capabilities set|enable|disable` (logs `capabilities-changed`)", "parity capabilities --json", {
+    noDuplicate: "a capabilities key in migration.json",
+  }),
   file("events.jsonl", "`parity event`, the hooks", "parity state get events.jsonl --type <type> --since 6h --limit 50 --json", { neverReadWhole: true }),
   file("questions.jsonl", "`parity question add|answer`", "parity question list --json"),
   file("feedback.jsonl", "`parity feedback record`", "parity feedback list --json", { neverReadWhole: true }),
