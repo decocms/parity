@@ -2278,7 +2278,7 @@ program
   )
   .option(
     "--journey <type>",
-    "Journey shape: commerce (home→PLP→PDP→variant) | content (home→page A→page B, for blog/custom sites with no PLP/PDP). Auto-detected from the platform when omitted. Issue #251.",
+    "Journey shape: commerce (home→PLP→PDP→variant) | content (home→page A→page B, for blog/custom sites with no PLP/PDP). Auto-detected from the prod home page when omitted. Issue #251.",
   )
   .option(
     "--pages <paths>",

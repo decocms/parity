@@ -78,11 +78,17 @@ export function detectSiteProfile(input: PlatformDetectionInput): SiteProfile {
   return siteProfileWithEvidence(input).profile;
 }
 
-// Anchored at the root (after an optional locale): `/tag/checkout` and `/blog/cart` are articles.
-// `basket` is left out on purpose, it is a section of sports sites.
-const CART_PATH = /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:(?:shopping-)?cart|carrinho|sacola|carrito|checkout)(?:\/|$)/i;
+// Anchored at the root (after an optional locale and store folder): `/tag/checkout` and `/blog/cart`
+// are articles. The extensions are server pages, so `/cart.js` is not a cart. `basket` is left out on
+// purpose, it is a section of sports sites.
+const CART_PATH =
+  /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:(?:loja|shop|store)\/)?(?:(?:shopping-)?cart|carrinho|sacola|carrito|checkout)(?:\.(?:php|aspx?|jsp|html?))?(?:\/|$)/i;
 // `\b` is ASCII-only: it would find "cart" in "Cartão".
 const CART_WORD = /(?<!\p{L})(?:mini-?cart|cart|carrinho|sacola|carrito)(?!\p{L})/iu;
+// Visible text must be the control's WHOLE label ("Carrinho (0)", "Open cart"): prose, a share link
+// and a file name ("Cart abandonment report", "Share Shopping cart tips", "cart.js") hold the word too.
+const CART_LABEL =
+  /^\d*\s*(?:(?:open|view|show|toggle|my|your|the|shopping|abrir|ver|mostrar|meu|minha|seu|sua|mi|tu|o|a)\s+)*(?:mini-?cart|cart|carrinho|sacola|carrito)(?:\s+de\s+compras?)?[\s,:(]*(?:\d+\s*(?:items?|itens)?)?\)?$/iu;
 
 /**
  * What only a store has, on any platform: a way into its own cart, or a buy button on a product.
@@ -91,19 +97,31 @@ const CART_WORD = /(?<!\p{L})(?:mini-?cart|cart|carrinho|sacola|carrito)(?!\p{L}
  */
 function storeSignal($: cheerio.CheerioAPI, html: string, url: string): string | null {
   const host = (u: URL) => u.hostname.replace(/^www\./, "");
-  for (const el of $("a[href], form[action]").toArray()) {
+  // A link or button inside a code sample is the sample, not a control of this site.
+  const controls = (selector: string) => $(selector).not("pre *, code *").toArray();
+  for (const el of controls("a[href], form[action]")) {
     try {
       const target = new URL($(el).attr("href") ?? $(el).attr("action") ?? "", url);
-      if (host(target) === host(new URL(url)) && CART_PATH.test(target.pathname))
-        return `cart link ${target.pathname}`;
+      if (host(target) !== host(new URL(url))) continue;
+      if (CART_PATH.test(target.pathname)) return `cart link ${target.pathname}`;
+      // OpenCart: `/index.php?route=checkout/cart` is the page `checkout/cart` of that folder.
+      const route = target.searchParams.get("route");
+      if (route && CART_PATH.test(target.pathname.replace(/index\.php$/, "") + route))
+        return `cart link ${target.pathname}?route=${route}`;
     } catch {
       /* not a URL */
     }
   }
-  for (const el of $("button, [role='button']").toArray()) {
+  for (const el of controls("button, [role='button']")) {
     const label = ["aria-label", "id", "class", "data-testid"].map((a) => $(el).attr(a) ?? "").join(" ");
     if (CART_WORD.test(label)) return "cart button";
+    // An article about carts shows one, and a tab or filter can be named after one.
+    if (CART_LABEL.test($(el).text().trim()) && !$(el).is("[role='tab'], article *")) return "cart button";
   }
+  // An anchor that goes nowhere is a button. `#shopping-cart` goes somewhere: a table of contents.
+  for (const el of controls("a[aria-label]"))
+    if (/^(?:#|javascript:.*)?$/i.test($(el).attr("href") ?? "") && CART_LABEL.test($(el).attr("aria-label")?.trim() ?? ""))
+      return "cart button";
   return BUY_BUTTON_RE.test(html) && hasProductEvidence(html) ? "product with a buy button" : null;
 }
 

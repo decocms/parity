@@ -22,7 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   know no longer means "content site": a home with its own cart, checkout or buy button is `commerce`,
   so **a store on an unknown platform now gets the purchase journey and the PLP/PDP checks it was
   silently missing**; pass `--profile content` to keep them off. `run` prints the profile with its
-  signal, and an unknown platform is printed as `unknown`. `learned-selectors.json` keys are unchanged;
+  signal, `benchmark` does the same for its journey, and an unknown platform is printed as `unknown`. `learned-selectors.json` keys are unchanged;
   a site whose platform changes reads the entries of its new key.
 
 ### Added

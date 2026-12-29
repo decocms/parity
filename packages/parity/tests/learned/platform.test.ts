@@ -229,6 +229,24 @@ describe("a store on a platform we do not know (#916)", () => {
     expect(detectSiteProfile({ url, html: body(inner) })).toBe("commerce");
   });
 
+  it.each([
+    ['<a href="/cart.php">Ver</a>', "cart link /cart.php"],
+    ['<a href="/carrinho.aspx">Ver</a>', "cart link /carrinho.aspx"],
+    ['<a href="/checkout.html">Ver</a>', "cart link /checkout.html"],
+    ['<a href="/index.php?route=checkout/cart">Ver</a>', "cart link /index.php?route=checkout/cart"],
+    ['<a href="/loja/index.php?route=checkout%2Fcart&language=pt-br">Ver</a>', "cart link /loja/index.php?route=checkout/cart"],
+    ['<a href="/loja/carrinho">Ver</a>', "cart link /loja/carrinho"],
+    ['<a href="/pt/shop/cart/">Ver</a>', "cart link /pt/shop/cart/"],
+    ["<button>Carrinho (0)</button>", "cart button"],
+    ["<button>Cart</button>", "cart button"],
+    ["<button><svg></svg>\n <span>Minha sacola</span><span>2</span></button>", "cart button"],
+    ['<p>Mugs</p><a href="#" class="cart-toggle" aria-label="Open cart"></a>', "cart button"],
+    ['<p>Mugs</p><a href="javascript:void(0)" aria-label="Carrinho de compras, 3 itens"></a>', "cart button"],
+  ])("commerce from a server-rendered cart: %s", (inner, signal) => {
+    const r = siteProfileWithEvidence({ url, html: body(`<h1>Mugs</h1>${inner}`) });
+    expect(r).toEqual({ profile: "commerce", evidence: `platform unknown, store signal in the home HTML: ${signal}` });
+  });
+
   // False positives: a content site must not be measured with the purchase journey (#254/#255).
   it.each([
     ["a price in the text", "<article><p>The ticket costs R$ 50,00 or $10.</p></article>"],
@@ -237,6 +255,17 @@ describe("a store on a platform we do not know (#916)", () => {
     ["a word that starts like cart", '<button aria-label="Cartão de visita">Cartão</button><a href="/cartoons">x</a>'],
     ["a product review with structured data", `${product}<article>Our review of the mug.</article>`],
     ["Bootstrap with a price", '<p class="fs-5">Plans from $10</p>'.repeat(8)],
+    // One beside each form of cart the detector accepts.
+    ["articles and files named after a cart", '<a href="/blog/cart">x</a><a href="/blog/cart.html">x</a><a href="/2024/05/shopping-cart.html">x</a><a href="/cart.js">x</a><a href="/cart.php-tutorial">x</a>'],
+    ["a shop section with an article about carts", '<a href="/shop/cart-tips">x</a><a href="/loja/cartoons">x</a><a href="/news/shop/cart">x</a>'],
+    ["a `route` parameter that is not a store's", '<a href="/index.php?route=blog/cart">x</a><a href="/docs/index.php?route=checkout/cart">x</a><a href="/docs?route=checkout/cart">x</a>'],
+    ["another host's cart, in every form", '<a href="https://shop.example.org/cart.php">x</a><a href="https://shop.example.org/index.php?route=checkout/cart">x</a><a href="https://shop.example.org/shop/cart" aria-label="Open cart">x</a>'],
+    ["a donation page that pays on another host", '<h1>Donate</h1><a href="https://pay.example.org/checkout">Donate $10</a><form action="https://pay.example.org/checkout.php"><button>Donate</button></form>'],
+    ["a blog post titled Shopping cart", '<nav><a href="#shopping-cart">Shopping cart</a></nav><article><h1 id="shopping-cart">Shopping cart</h1><a href="#" aria-label="Share Shopping cart on social media">Share</a><button>Read more about the shopping cart</button></article>'],
+    ["a cart button shown inside an article", "<article><p>The button we tested:</p><button>Cart</button></article>"],
+    ["a cart in a code sample", '<p>Docs</p><pre><code>&lt;button&gt;Cart&lt;/button&gt; &lt;a href="/cart"&gt;</code></pre><pre><a href="/cart.php">/cart.php</a><button aria-label="Copy cart">Cart</button></pre><button>cart.js</button><button role="tab">Cart</button>'],
+    ["a filter by the word", '<a href="#" class="filter" data-filter="cart">Cart</a>'],
+    ["buttons whose text only contains the word", "<button>Cartão</button><button>Cart abandonment report</button><button>Golf cart rental</button>"],
   ])("content despite: %s", (_name, inner) => {
     expect(detectSiteProfile({ url, html: body(inner) })).toBe("content");
   });
