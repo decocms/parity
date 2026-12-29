@@ -4,7 +4,8 @@ import type { EvalResult } from "./results.ts";
  * Reads `results.jsonl` and says what two sides did on the same tasks. The rule was fixed before
  * the first run (#911): the challenger wins only when quality did not drop AND it is equal or
  * better on cost, wall time, first-pass approval and dispatches. A difference smaller than the
- * spread between repeats is a tie, and a metric without data is `inconclusive`, never a tie.
+ * spread between repeats is a tie, except in the share of runs that reach the target, where any
+ * difference counts. A metric without data is `inconclusive`, never a tie.
  */
 
 export interface Stat {
@@ -50,13 +51,50 @@ type Metric = keyof typeof METRICS;
 const statOf = (metric: Metric, rs: EvalResult[]) =>
   stat(rs.map(METRICS[metric].of).filter((v) => v !== undefined));
 
+/**
+ * What a side is compared by; null = it cannot be. A run without the value may be the one that would
+ * change the answer, so one is enough. Not for the score of a FAILED run: a broken build has none,
+ * and `reached` already counts that run against its side.
+ */
+function comparable(metric: Metric, rs: EvalResult[]): Stat | null {
+  const missing = rs.filter((r) => METRICS[metric].of(r) === undefined);
+  if (rs.length === 0 || missing.some((r) => metric !== "score" || r.outcome !== "fail"))
+    return null;
+  // An inconclusive run may have reached the target, so its pages can be neither counted nor left out.
+  if (metric === "cost") return comparable("reached", rs) && costPerPage(rs);
+  // The share, not a median: the median of 0/1 hides every failure up to half of the runs. No
+  // spread, so one run fewer is worse and one more is better, by the same rule.
+  if (metric === "reached") return { n: rs.length, median: passedOf(rs) / rs.length, spread: 0 };
+  return statOf(metric, rs);
+}
+
+const passedOf = (rs: EvalResult[]) => rs.filter((r) => r.outcome === "pass").length;
+
+/**
+ * What ALL the runs cost, failed ones included, over the pages of the runs that passed. It is one
+ * number per side; its spread is the spread of a run's cost, on the same scale. Infinite when no
+ * page reached the target: that side paid and got nothing. Every cost must be known.
+ */
+function costPerPage(rs: EvalResult[]): Stat {
+  const costs = rs.map((r) => r.metrics.costUsd ?? 0);
+  const pages = rs.filter((r) => r.outcome === "pass").reduce((n, r) => n + r.pages, 0);
+  if (pages === 0) return { n: rs.length, median: Number.POSITIVE_INFINITY, spread: 0 };
+  return {
+    n: rs.length,
+    median: costs.reduce((n, c) => n + c, 0) / pages,
+    spread: ((stat(costs)?.spread ?? 0) * rs.length) / pages,
+  };
+}
+
 export type Comparison = "better" | "worse" | "tie" | "inconclusive";
 
 /** Two repeats at least: the spread of one run is 0, and would turn any noise into a win. */
 export function compareStat(base: Stat | null, chal: Stat | null, higher: boolean): Comparison {
   if (!base || !chal || base.n < 2 || chal.n < 2) return "inconclusive";
   const diff = chal.median - base.median;
-  if (diff === 0 || Math.abs(diff) < Math.max(base.spread, chal.spread)) return "tie";
+  if (Number.isNaN(diff)) return "inconclusive"; // neither side has a cost per page
+  // The floor is for sums of equal costs that differ in the last bit.
+  if (Math.abs(diff) < Math.max(base.spread, chal.spread, 1e-9)) return "tie";
   return diff > 0 === higher ? "better" : "worse";
 }
 
@@ -69,10 +107,7 @@ interface Row {
   inconclusive: number;
   score: Stat | null;
   wallSeconds: Stat | null;
-  /**
-   * What ALL the side's runs cost, failed ones included, over the pages of the runs that passed.
-   * Null when a run's cost is missing (the sum would be too low) or no page reached the target.
-   */
+  /** Null when a run has no cost or is inconclusive, or when no page reached the target. */
   costPerPage: number | null;
   costNote?: string;
 }
@@ -86,7 +121,15 @@ interface EvalReport {
   rows: Row[];
   /** Every run that is not a pass, so none disappears into an average. */
   notPassed: EvalResult[];
-  comparisons: Array<{ task: string; metrics: Record<string, Comparison>; note?: string }>;
+  /** Lines of a commit that was scored again later; only the last one counts. */
+  replaced: Array<{ run: EvalResult; metricsDiffer: boolean }>;
+  comparisons: Array<{
+    task: string;
+    metrics: Record<string, Comparison>;
+    /** Which runs had no value for a metric, for the reader of the decision. */
+    missing: string[];
+    note?: string;
+  }>;
   decision: { result: "wins" | "does not win" | "tie" | "inconclusive"; why: string };
   unreadable: number;
 }
@@ -94,28 +137,50 @@ interface EvalReport {
 function rowOf(task: string, side: string, rs: EvalResult[]): Row {
   const count = (o: EvalResult["outcome"]) => rs.filter((r) => r.outcome === o).length;
   const unpriced = rs.filter((r) => r.metrics.costUsd === undefined).length;
-  const pages = rs.filter((r) => r.outcome === "pass").reduce((n, r) => n + r.pages, 0);
+  const cost = costPerPage(rs).median;
   let costNote: string | undefined;
   if (unpriced > 0) costNote = `cost missing on ${unpriced} of ${rs.length} runs`;
-  else if (pages === 0) costNote = "no page reached the target";
+  else if (count("inconclusive") > 0)
+    costNote = `${count("inconclusive")} of ${rs.length} runs inconclusive`;
+  else if (cost === Number.POSITIVE_INFINITY) costNote = "no page reached the target";
   return {
     task,
     side,
     runs: rs.length,
-    passed: count("pass"),
+    passed: passedOf(rs),
     failed: count("fail"),
     inconclusive: count("inconclusive"),
     score: statOf("score", rs),
     wallSeconds: statOf("wall time", rs),
-    costPerPage: costNote ? null : rs.reduce((n, r) => n + (r.metrics.costUsd ?? 0), 0) / pages,
+    costPerPage: costNote ? null : cost,
     ...(costNote ? { costNote } : {}),
   };
 }
 
+/**
+ * One agent run counts once. The results carry no run id, so a run is its task, side and commit, and
+ * the last line in the file wins. Two agent runs can share a commit: both committed nothing, so both
+ * are scored on the start. Merging them would hide a failure. Their metrics tell them apart, since one
+ * run has one cost and one duration, and `decide` then refuses to answer.
+ */
+function onePerRun(lines: EvalResult[]): Pick<EvalReport, "replaced"> & { results: EvalResult[] } {
+  const last = new Map<string, EvalResult>();
+  const key = (r: EvalResult) => JSON.stringify([r.task, r.side, r.commit]);
+  for (const r of lines) last.set(key(r), r);
+  const replaced = lines.flatMap((run) => {
+    const kept = last.get(key(run)) as EvalResult;
+    const [a, b] = [JSON.stringify(run.metrics), JSON.stringify(kept.metrics)];
+    const metricsDiffer = a !== b && a !== "{}" && b !== "{}"; // "{}": scored without --metrics
+    return kept === run ? [] : [{ run, metricsDiffer }];
+  });
+  return { results: [...last.values()], replaced };
+}
+
 export function buildReport(
-  { results, unreadable }: { results: EvalResult[]; unreadable: number },
+  { results: lines, unreadable }: { results: EvalResult[]; unreadable: number },
   sides: Sides,
 ): EvalReport {
+  const { results, replaced } = onePerRun(lines);
   const tasks = [...new Set(results.map((r) => r.task))].sort();
   const names = [...new Set(results.map((r) => r.side))].sort();
   const of = (task: string, side: string) =>
@@ -133,10 +198,16 @@ export function buildReport(
       metrics[m] =
         rulers.size > 1
           ? "inconclusive"
-          : compareStat(statOf(m, base), statOf(m, chal), METRICS[m].higher);
+          : compareStat(comparable(m, base), comparable(m, chal), METRICS[m].higher);
+    const missing = (Object.keys(METRICS) as Metric[]).flatMap((m) =>
+      [base, chal].flatMap((rs) => {
+        const n = rs.filter((r) => METRICS[m].of(r) === undefined).length;
+        return n > 0 ? [`${m} missing on ${n} of ${rs.length} ${rs[0]?.side} runs on ${task}`] : [];
+      }),
+    );
     const note =
       "scored with different parity versions, goldens or task files: score them again together";
-    return { task, metrics, ...(rulers.size > 1 ? { note } : {}) };
+    return { task, metrics, missing, ...(rulers.size > 1 ? { note } : {}) };
   });
 
   return {
@@ -144,8 +215,9 @@ export function buildReport(
       names.filter((s) => of(t, s).length > 0).map((s) => rowOf(t, s, of(t, s))),
     ),
     notPassed: results.filter((r) => r.outcome !== "pass"),
+    replaced,
     comparisons,
-    decision: decide(comparisons, sides, unreadable),
+    decision: decide(comparisons, sides, unreadable, replaced),
     unreadable,
   };
 }
@@ -155,6 +227,7 @@ function decide(
   comparisons: EvalReport["comparisons"],
   { baseline, challenger }: Sides,
   unreadable: number,
+  replaced: EvalReport["replaced"],
 ): EvalReport["decision"] {
   const list = (v: Comparison) =>
     comparisons
@@ -164,16 +237,35 @@ function decide(
           .map((m) => `${m} on ${c.task}`),
       )
       .join(", ");
+  const missing = comparisons.flatMap((c) => c.missing).join(", ");
+  const but = missing ? ` (${missing})` : "";
   if (unreadable > 0)
     return { result: "inconclusive", why: `${unreadable} unreadable line(s) in the results file` };
+  const unclear = replaced
+    .filter((x) => x.metricsDiffer && [baseline, challenger].includes(x.run.side))
+    .map(({ run: r }) => `${r.task} ${r.side} ${r.commit.slice(0, 8)}`);
+  if (unclear.length > 0)
+    return {
+      result: "inconclusive",
+      why: `one commit with different metrics may be two agent runs: ${unclear.join(", ")}`,
+    };
   if (comparisons.length === 0) return { result: "inconclusive", why: "no results" };
   if (list("worse"))
-    return { result: "does not win", why: `${challenger} is worse: ${list("worse")}` };
+    return { result: "does not win", why: `${challenger} is worse: ${list("worse")}${but}` };
   if (list("inconclusive"))
-    return { result: "inconclusive", why: `not enough comparable data: ${list("inconclusive")}` };
+    return {
+      result: "inconclusive",
+      why: `not enough comparable data: ${list("inconclusive")}${but}`,
+    };
   if (!list("better"))
-    return { result: "tie", why: `no difference larger than the spread, against ${baseline}` };
-  return { result: "wins", why: `${challenger} is better: ${list("better")}; worse on nothing` };
+    return {
+      result: "tie",
+      why: `no difference larger than the spread, against ${baseline}${but}`,
+    };
+  return {
+    result: "wins",
+    why: `${challenger} is better: ${list("better")}; worse on nothing${but}`,
+  };
 }
 
 const num = (n: number) => String(Math.round(n * 100) / 100);
@@ -198,6 +290,11 @@ export function formatReport(r: EvalReport, sides: Sides): string {
   for (const n of r.notPassed)
     out.push(
       `- ${n.task} ${n.side} ${n.commit.slice(0, 8)}: ${n.outcome}: ${n.reasons.join("; ")}`,
+    );
+  if (r.replaced.length > 0) out.push("", "Scored again, so not counted:");
+  for (const { run: n, metricsDiffer } of r.replaced)
+    out.push(
+      `- ${n.task} ${n.side} ${n.commit.slice(0, 8)} of ${n.ts}: ${n.outcome}, score ${n.score ?? "none"}${metricsDiffer ? " (its metrics differ)" : ""}`,
     );
   out.push("", `${sides.challenger} against ${sides.baseline}:`);
   for (const c of r.comparisons) {

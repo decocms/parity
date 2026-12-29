@@ -54,7 +54,8 @@ error.
 To get the golden's `sha256`, put any value there and run `score` once: the message has the real one.
 
 **Set `targetScore` from a calibration.** Score the start and the reference commit a few times each
-(`--side start`, `--side reference`) and put the target between them. The absolute value of a score
+(`--side start`, `--side reference`) and put the target between them. Read the scores of the repeats from
+the results file: `report` counts a commit once, however many times it was scored. The absolute value of a score
 says little: on a small fixture page, an almost empty candidate scored 90 and a correct one 98. If the
 two commits do not come out clearly apart, the score cannot judge the task: use `acceptance`, or
 another task.
@@ -140,16 +141,32 @@ evidence.
 
 `parity eval report` prints, per task and side: runs, passes, failures, inconclusive runs, median and
 spread (max minus min) of the score and the wall time, and the cost per page that reached the target,
-which is the cost of **all** runs, failed ones included, over the pages of the runs that passed. If the
-cost of one run is missing, there is no figure. Every run that did not pass is listed with its reason.
+which is the cost of **all** runs, failed ones included, over the pages of the runs that passed. If one
+run has no cost, or is inconclusive (it may have reached the target), there is no figure. Every run that
+did not pass is listed with its reason.
 
 The rule, fixed before the first run: the challenger wins only if quality (score, share of runs that
 reach the target) does not drop **and** it is equal or better on cost, wall time, first-pass approval
-and dispatches. It is applied per task, on medians. The cost compared is the cost per run, because
-that is the one that has a spread between repeats.
+and dispatches. It is applied per task.
 
-- A difference smaller than the larger spread of the two sides is a **tie**.
-- Fewer than 2 measured repeats on a side is **inconclusive**, because one run has no spread.
+- **Share that reaches the target**: the share of runs that passed. Any difference counts, one run
+  included, in both directions. A challenger that reaches the target less often never wins.
+- **Cost**: the cost per page that reached the target, as in the table. Its spread is the spread of the
+  cost per run, scaled to the same unit. A side where no run passed has no such page, so it is worse than
+  a side that has one.
+- **The others** are compared by median.
+- A difference smaller than the larger spread of the two sides is a **tie**, except in the share.
+- Fewer than 2 repeats on a side is **inconclusive**, because one run has no spread.
+- **A run without a value makes that metric inconclusive**, because it may be the run that changes the
+  answer: a missing cost, or an `inconclusive` run for the share and for the cost per page. The exception is the score of a failed
+  run, such as a broken build: the share already counts that run. The decision names what was missing.
+- **One agent run counts once.** A run is its task, side and commit. When a commit is scored again, the
+  last line in the file is used and the replaced ones are listed. Give `--metrics` each time, because the
+  metrics of a replaced line are not kept.
+- **Two agent runs can end in the same commit**, for example when both committed nothing. If two lines of
+  one commit have different metrics, the decision is inconclusive, because merging them could hide a
+  failure. Without metrics nothing tells them apart, so make each run end in a commit of its own
+  (`git commit --allow-empty`).
 - Results scored with a different parity version, golden or task file are not compared.
 - A score the guard rejected is not used, and its run counts as one that did not reach the target.
 - An unreadable line in the results file makes the decision inconclusive: it may be a lost failure.

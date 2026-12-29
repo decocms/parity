@@ -6,11 +6,13 @@ import { type EvalResult, appendResult, readResults } from "../../src/eval/resul
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 const SIDES = { baseline: "plugin", challenger: "hub" };
+let commits = 0;
+/** Each result is another agent run, so another commit, unless the test says otherwise. */
 const result = (over: Partial<EvalResult> = {}): EvalResult => ({
   ts: "2026-01-01T00:00:00Z",
   task: "home",
   side: "plugin",
-  commit: "a".repeat(40),
+  commit: String(++commits).padStart(40, "0"),
   outcome: "pass",
   reasons: [],
   score: 90,
@@ -51,6 +53,127 @@ describe("stat and compareStat", () => {
   });
 });
 
+/** `passed` of `n` runs reach the target, on one page each. */
+const runs = (side: string, passed: number, n: number, costUsd = 10) =>
+  Array.from({ length: n }, (_, i) =>
+    result({ side, pages: 1, outcome: i < passed ? "pass" : "fail", ...metrics({ costUsd }) }),
+  );
+
+describe("the share of runs that reach the target", () => {
+  it.each([
+    [5, 3, 5, "worse"],
+    [3, 2, 3, "worse"],
+    [2, 1, 3, "worse"],
+    [3, 5, 5, "better"],
+    [2, 3, 3, "better"],
+    [1, 2, 3, "better"],
+    [2, 2, 3, "tie"],
+  ])("plugin %i, hub %i, of %i runs: %s", (plugin, hub, n, verdict) => {
+    const r = report([...runs("plugin", plugin, n), ...runs("hub", hub, n)]);
+    expect(r.comparisons[0]?.metrics.reached).toBe(verdict);
+  });
+
+  it("a cheaper run does not win when the page that reached the target costs more", () => {
+    const r = report([...runs("plugin", 5, 5), ...runs("hub", 3, 5, 9)]); // $10 against $15
+    expect(r.comparisons[0]?.metrics).toMatchObject({ reached: "worse", cost: "worse" });
+    expect(r.decision.result).toBe("does not win");
+  });
+
+  it("the spread of the cost is on the same scale as the cost", () => {
+    // $10 a page against $12, and the hub's runs differ by $4: noise.
+    const hub = [10, 14].map((c) => result({ side: "hub", pages: 1, ...metrics({ costUsd: c }) }));
+    const r = report([...runs("plugin", 2, 2), ...hub]);
+    expect(r.comparisons[0]?.metrics.cost).toBe("tie");
+  });
+
+  it("a side that never reached the target has no cost to win with", () => {
+    const cost = (plugin: number, hub: number) =>
+      report([...runs("plugin", plugin, 2), ...runs("hub", hub, 2, 1)]).comparisons[0]?.metrics
+        .cost;
+    expect(cost(2, 0)).toBe("worse");
+    expect(cost(0, 2)).toBe("better");
+    expect(cost(0, 0)).toBe("inconclusive");
+  });
+});
+
+describe("a commit scored again", () => {
+  const twice = (over: Partial<EvalResult>) => {
+    const r = result(over);
+    return [r, { ...r, ts: "2026-01-02T00:00:00Z" }];
+  };
+
+  it("is one run, not two repeats, and its cost counts once", () => {
+    const r = report([...twice({}), ...twice({ side: "hub", ...metrics({ costUsd: 5 }) })]);
+    expect(r.decision.result).toBe("inconclusive");
+    expect(r.rows.map((x) => [x.side, x.runs, x.costPerPage])).toEqual([
+      ["hub", 1, 2.5],
+      ["plugin", 1, 5],
+    ]);
+  });
+
+  it("keeps the latest line and lists the replaced one", () => {
+    const old = both(metrics({ costUsd: 5 })).map((x) => ({ ...x, parityVersion: "0" }));
+    expect(report([...old, result()]).decision.result).toBe("inconclusive");
+    const r = report([...old, ...old.map((x) => ({ ...x, parityVersion: "1" }))]);
+    expect(r.decision.result).toBe("wins");
+    expect(r.replaced.map((x) => x.run)).toEqual(old);
+    expect(formatReport(r, SIDES)).toContain("Scored again, so not counted:");
+  });
+
+  it("two agent runs that both committed nothing do not become one failure", () => {
+    // 2 of 4 against 3 of 5 is worse, but merged it would read as 2 of 3, better.
+    const stuck = result({ side: "hub", outcome: "fail", pages: 1 });
+    const hub = [...runs("hub", 2, 2), stuck, { ...stuck, ...metrics({ costUsd: 7 }) }];
+    const r = report([...runs("plugin", 3, 5), ...hub]);
+    expect(r.decision.result).toBe("inconclusive");
+    expect(r.decision.why).toContain("may be two agent runs");
+    expect(formatReport(r, SIDES)).toContain("its metrics differ");
+  });
+
+  it("scoring again to add the metrics that were missing is still one run", () => {
+    const all = both(metrics({ costUsd: 5 }));
+    const r = report([...all.map((x) => ({ ...x, metrics: {} })), ...all]);
+    expect(r.decision.result).toBe("wins");
+  });
+
+  it("the same commit on the other side or another task is another run", () => {
+    const r = result();
+    expect(report([r, { ...r, side: "hub" }, { ...r, task: "plp" }]).replaced).toEqual([]);
+  });
+});
+
+describe("runs without a value", () => {
+  it("a cost missing on one run of three is not a better cost", () => {
+    const hub = runs("hub", 3, 3, 5);
+    const r = report([...runs("plugin", 3, 3), ...hub.slice(1), { ...hub[0]!, metrics: {} }]);
+    expect(r.comparisons[0]?.metrics.cost).toBe("inconclusive");
+    expect(r.decision.result).toBe("inconclusive");
+    expect(r.decision.why).toContain("cost missing on 1 of 3 hub runs on home");
+  });
+
+  it("inconclusive runs do not leave a win to the others", () => {
+    const hub = runs("hub", 5, 5, 5).map((x, i) =>
+      i < 3 ? { ...x, outcome: "inconclusive" as const, score: null } : x,
+    );
+    const r = report([...runs("plugin", 5, 5), ...hub]);
+    expect(r.decision.result).toBe("inconclusive");
+    expect(r.decision.why).toContain("reached missing on 3 of 5 hub runs on home");
+    // $25 over the 2 pages known to have passed would read as "worse".
+    expect(r.comparisons[0]?.metrics.cost).toBe("inconclusive");
+    expect(r.rows[0]).toMatchObject({ side: "hub", costNote: "3 of 5 runs inconclusive" });
+  });
+
+  it("a failed run without a score still lets the rest decide, and the decision says so", () => {
+    const plugin = runs("plugin", 2, 3).map((x) =>
+      x.outcome === "fail" ? { ...x, score: null } : x,
+    );
+    const r = report([...plugin, ...runs("hub", 3, 3)]);
+    expect(r.comparisons[0]?.metrics.score).toBe("tie");
+    expect(r.decision.result).toBe("wins");
+    expect(r.decision.why).toContain("score missing on 1 of 3 plugin runs on home");
+  });
+});
+
 describe("buildReport", () => {
   it("wins when it is better on something and worse on nothing", () => {
     expect(report(both(metrics({ costUsd: 5 }))).decision.result).toBe("wins");
@@ -71,7 +194,7 @@ describe("buildReport", () => {
     const d = report(both({ metrics: { costUsd: 5, wallSeconds: 600, firstPassApproval: 0.5 } }));
     expect(d.decision).toEqual({
       result: "inconclusive",
-      why: "not enough comparable data: dispatches on home",
+      why: "not enough comparable data: dispatches on home (dispatches missing on 2 of 2 hub runs on home)",
     });
     expect(report(both(metrics({ costUsd: 5 })), 1).decision.result).toBe("inconclusive");
   });
@@ -97,6 +220,11 @@ describe("buildReport", () => {
     // $20 over the 2 pages of the run that passed, not $10.
     expect(r.rows[0]).toMatchObject({ runs: 2, passed: 1, failed: 1, costPerPage: 10 });
     expect(formatReport(r, SIDES)).toContain("fail: score 40 is under the target 80");
+  });
+
+  it("equal costs that add up differently in floating point tie", () => {
+    const r = report([...runs("plugin", 3, 3, 0.1), ...runs("hub", 5, 5, 0.1)]);
+    expect(r.comparisons[0]?.metrics.cost).toBe("tie");
   });
 
   it("an unknown cost is not zero", () => {
