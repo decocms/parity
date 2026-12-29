@@ -22,6 +22,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the shared token and the admin token open nothing (MCP clients and `parity chat say` included) and the side by
   side is off, because the compared sites would run with the person's session. See `docs/hub.md`, "Sign in with
   Studio".
+* **Hub: every migration belongs to one organization (`orgId` in `hub.json`), and `--sign-in-org` takes
+  several.** Each organization sees only its own migrations; another's answers the same 404 as one that does not
+  exist. A launched migration gets the launcher's active organization; **with sign-in on, a migration without an
+  `orgId` is visible to nobody**, so add it to the entries you already have. Launching, the general chat and the
+  Claude accounts are the operators' (`--admins`) until organizations have their own machines. Without sign-in
+  nothing changes. The MCP tool `RUN_REPORT` no longer accepts a run id with a path in it.
 * **Hub settings redone on the design system, and four ways to add a Claude account.** `/settings` is now
   three tabs (Contas do Claude, Máquinas, Hub) built from `@decocms/ui` (surfaces, dialogs, sheets,
   confirmations instead of `window.confirm`/`prompt`), with the admin token behind a lock in the header.

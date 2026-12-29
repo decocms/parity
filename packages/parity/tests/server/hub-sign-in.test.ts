@@ -1,8 +1,19 @@
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { request } from "node:http";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { signEvent } from "../../src/hub/chat-bot.ts";
 import { OWNER_WRITE_TOOLS, hubTools } from "../../src/hub/tools.ts";
+import { parkQuestion } from "../../src/questions.ts";
+import { loadHubConfig } from "../../src/server/hub-config.ts";
 import { isAdminRole, secureOrigin } from "../../src/server/hub-sign-in.ts";
 import { isHubCookie, isLoopback } from "../../src/server/hub-util.ts";
 import { type HubOptions, startHub } from "../../src/server/hub.ts";
@@ -79,7 +90,7 @@ describe("hub: sign in with Studio", () => {
       token: TOKEN,
       adminToken: ADMIN,
       uiDir: join(tmp.path, "ui"),
-      migrations: [{ id: "alpha", dir }],
+      migrations: [{ id: "alpha", dir, orgId: "org_example" }],
       chatDir: join(tmp.path, "chat"),
       chatStateFile: join(tmp.path, "chat.json"),
       notifyFile: join(tmp.path, "notified.json"),
@@ -138,6 +149,7 @@ describe("hub: sign in with Studio", () => {
         name: "Ana",
         email: "ana@example.com",
         org: { id: "org_example", slug: "acme", name: "Acme" },
+        orgs: [{ id: "org_example", slug: "acme", name: "Acme" }],
         admin: true,
         operator: true,
       },
@@ -555,6 +567,7 @@ describe("hub: sign in with Studio", () => {
   const patterns = [
     ...source.matchAll(/\/(?:\\.|[^/\n])+\/\.(?:exec|test)\((?:path|rest)\)|path\.match\(/g),
   ];
+  const PATTERNS = 23;
   const sampled = [
     "/api/claude-accounts/lease",
     "/api/claude-accounts/report",
@@ -596,6 +609,7 @@ describe("hub: sign in with Studio", () => {
     "/auth/callback": "the way in",
     "/auth/session": "says who is signed in; without a session, only that nobody is",
     "/auth/logout": "the way out; does nothing without a session",
+    "/auth/org": "checks the session itself (tested below)",
     "/auth/": "404",
     "/api/claude-accounts/lease": "a machine's own credential",
     "/api/claude-accounts/report": "a machine's own credential",
@@ -606,7 +620,7 @@ describe("hub: sign in with Studio", () => {
 
   it("no route answers without a session, whatever old credential comes with the request", async () => {
     expect(literal.size).toBeGreaterThanOrEqual(65);
-    expect(patterns.length).toBe(21);
+    expect(patterns.length).toBe(PATTERNS);
     expect(routes.length).toBeGreaterThanOrEqual(90);
     await start();
     const { createHash } = await import("node:crypto");
@@ -661,6 +675,495 @@ describe("hub: sign in with Studio", () => {
     expect(walked).toBeGreaterThanOrEqual(240);
   });
 
+  // ---- organizations -----------------------------------------------------------------------------
+  const A = { id: "org_example", slug: "acme", name: "Acme" };
+  const B = { id: "org_b", slug: "store-b", name: "Store B" };
+  const SECRET = "only-store-b-knows";
+  const BOTH = "org_example,org_b";
+  /** `alpha` is A's, `zebra` is B's (and full of SECRET), `ghost` and the remote `far` have no owner. */
+  const several = () => {
+    const make = (name: string, mark: string) => {
+      const d = join(tmp.path, name, ".parity");
+      mkdirSync(join(d, "rounds"), { recursive: true });
+      mkdirSync(join(d, "hub-shots"), { recursive: true });
+      const run = join(tmp.path, name, "parity-output", "runs", "run-1");
+      mkdirSync(run, { recursive: true });
+      writeFileSync(join(run, "report.json"), JSON.stringify({ id: mark }));
+      // The agent can write this file, and it comes with a clone: its orgId is worth nothing.
+      writeFileSync(
+        join(d, "migration.json"),
+        JSON.stringify({
+          phase: mark,
+          orgId: A.id,
+          source: { prodUrl: `https://${mark}.example.com` },
+        }),
+      );
+      writeFileSync(join(d, "events.jsonl"), `${event(mark)}\n`);
+      writeFileSync(join(d, "rounds", "1.md"), mark);
+      writeFileSync(join(d, "hub-shots", "s-abc.png"), mark);
+      parkQuestion(d, {
+        kind: "judgement",
+        question: `which ${mark}?`,
+        applied: "x",
+        blocks: "cart",
+        phase: "fix",
+      });
+      return d;
+    };
+    writeFileSync(
+      join(dir, "migration.json"),
+      JSON.stringify({
+        phase: "own-of-alpha",
+        orgId: B.id,
+        source: { prodUrl: "https://own-of-alpha.example.com" },
+      }),
+    );
+    parkQuestion(dir, {
+      kind: "judgement",
+      question: "which own-of-alpha?",
+      applied: "x",
+      blocks: "cart",
+      phase: "fix",
+    });
+    return [
+      { id: "alpha", name: "Alpha", dir, orgId: A.id },
+      { id: "zebra", name: `Zebra ${SECRET}`, dir: make(SECRET, SECRET), orgId: B.id },
+      { id: "oldz", name: SECRET, dir: make(`${SECRET}-2`, SECRET), orgId: B.id, archived: true },
+      { id: "ghost", name: "Ghost", dir: make("ghost", `${SECRET}-ghost`) },
+      { id: "far", name: SECRET, url: "http://127.0.0.1:9" },
+    ];
+  };
+  const event = (type: string) => JSON.stringify({ ts: "2026-01-01T00:00:00Z", type });
+  const FORGED = {
+    query: `orgId=${B.id}&org=${B.id}&migration=zebra`,
+    headers: { "x-org-id": B.id, "x-orgid": B.id, "x-parity-org": B.id },
+    body: { orgId: B.id, org: B.id, migration: "zebra", person: { org: B } },
+  };
+  /** Each kind of person in A: Studio's organizations list and the hub's `--admins`. */
+  const PEOPLE = {
+    member: [[A], ["user_boss"]],
+    admin: [[{ ...A, role: "admin" }], ["user_boss"]],
+    operator: [[A], ["user_ana"]],
+  } as const;
+  /** node:http and not fetch, which opens a connection per request here: thousands of them exhaust the machine's ports. */
+  const ask = (method: string, path: string) =>
+    new Promise<{ status?: number; headers: string; body: string }>((done, fail) => {
+      const body = method === "GET" || method === "HEAD" ? "" : JSON.stringify(FORGED.body);
+      const req = request(`${hub.url}${path}?${FORGED.query}`, {
+        method,
+        headers: {
+          cookie: [...b.jar].map(([k, v]) => `${k}=${v}`).join("; "),
+          origin: hub.url,
+          "content-type": "application/json",
+          "content-length": body.length,
+          ...FORGED.headers,
+        },
+      });
+      req.on("error", fail).on("response", async (r) => {
+        const { date: _, ...rest } = r.headers;
+        const a = { status: r.statusCode, headers: JSON.stringify(rest), body: "" };
+        if (rest["content-type"]?.includes("event-stream")) req.on("error", () => {}).destroy();
+        else for await (const c of r) a.body += c;
+        done(a);
+      });
+      req.end(body);
+    });
+
+  for (const [who, [orgs, admins]] of Object.entries(PEOPLE)) {
+    it(`another organization's migration is one that does not exist, on every route (${who} of A)`, async () => {
+      expect(literal.size).toBeGreaterThanOrEqual(65);
+      expect(patterns.length).toBe(PATTERNS);
+      expect(routes.length).toBeGreaterThanOrEqual(90);
+      await start({ migrations: several() }, { org: BOTH, admins: [...admins] });
+      studio.orgs = [...orgs];
+      await b.signIn();
+      expect((await b.go("/m/alpha/api/hub")).status).toBe(200); // the prefix itself works
+      let walked = 0;
+      for (const route of ["", ...routes]) {
+        for (const method of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]) {
+          const none = await ask(method, `/m/nope${route}`);
+          // deco.chat's door is before the sign-in and does not look at the id; still the same answer for both.
+          if (route !== "/api/chat/bot") expect(none.status, `${method} ${route}`).toBe(404);
+          for (const id of ["zebra", "oldz", "ghost", "far"]) {
+            if (id !== "zebra" && method !== "GET") continue;
+            expect(await ask(method, `/m/${id}${route}`), `${method} /m/${id}${route}`).toEqual(
+              none,
+            );
+            walked++;
+          }
+        }
+      }
+      expect(walked).toBeGreaterThanOrEqual(90 * 9);
+    }, 60_000);
+
+    it(`no unscoped route says anything of another organization, whatever the request claims (${who} of A)`, async () => {
+      await start({ migrations: several() }, { org: BOTH, admins: [...admins] });
+      studio.orgs = [...orgs];
+      await b.signIn();
+      let walked = 0;
+      let own = 0;
+      for (const prefix of ["", "/m/alpha"]) {
+        for (const route of routes) {
+          if (EXEMPT[route]) continue;
+          for (const method of ["GET", "POST", "PUT", "DELETE"]) {
+            const r = await ask(method, `${prefix}${route}`);
+            walked++;
+            const text = r.headers + r.body;
+            expect(text, `${method} ${prefix}${route}`).not.toContain(SECRET);
+            if (text.includes("own-of-alpha")) own++;
+          }
+        }
+      }
+      expect(walked).toBeGreaterThanOrEqual(640);
+      expect(own).toBeGreaterThanOrEqual(10); // it was reading a migration, not refusals only
+      const cards = JSON.parse((await ask("GET", "/api/migrations")).body) as Array<{ id: string }>;
+      expect(cards.map((c) => c.id)).toEqual(["alpha"]);
+      const all = await (await b.go("/api/migrations?archived=1")).json();
+      expect(all.map((c: { id: string }) => c.id)).toEqual(["alpha"]);
+      expect(await (await b.go("/api/migrations/archived")).json()).toEqual({ count: 0 });
+    }, 60_000);
+  }
+
+  it("a migration named in a body or a last path segment is looked up in the same view", async () => {
+    await start({ migrations: several() }, { org: BOTH });
+    await b.signIn();
+    const tool = async (name: string, args: unknown) =>
+      (
+        await b.write("/mcp", "POST", {
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name, arguments: args },
+        })
+      ).text();
+    expect(await tool("MIGRATIONS_LIST", {})).toContain("own-of-alpha");
+    expect(await tool("MIGRATIONS_LIST", {})).not.toContain(SECRET);
+    // A's only one, so it needs no id although the hub holds more.
+    expect(await tool("MIGRATION_STATE", {})).toContain("own-of-alpha");
+    for (const id of ["zebra", "oldz", "ghost", "far"]) {
+      const as = (s: string) => s.replaceAll(id, "nope");
+      expect(as(await tool("MIGRATION_STATE", { migration: id })), id).toBe(
+        await tool("MIGRATION_STATE", { migration: "nope" }),
+      );
+      const put = async (x: string) =>
+        (await b.write(`/api/hub-chat/${x}`, "PUT", { mention: ["ana"] })).text();
+      expect(as(await put(id)), id).toBe(await put("nope"));
+    }
+    expect((await b.write("/api/hub-chat/alpha", "PUT", { mention: ["ana"] })).status).toBe(200);
+    // A run id is a name, not a path into the neighbour's reports.
+    const up = `../../${SECRET}/parity-output/runs/run-1`;
+    for (const text of [
+      await tool("RUN_REPORT", { runId: up }),
+      await (await b.write("/api/tool/RUN_REPORT", "POST", { runId: up })).text(),
+    ])
+      expect(text).toContain(`Run not found: ${up}`);
+  });
+
+  it("A's event stream never carries an event of B, and switching organization cuts it", async () => {
+    const all = several();
+    await start({ migrations: all }, { org: BOTH });
+    studio.orgs = [B, A]; // Studio's order does not matter: the hub's does
+    await b.signIn();
+    expect((await b.session()).person).toMatchObject({ org: A, orgs: [A, B] });
+    const streams = await Promise.all(["/events", "/m/alpha/api/stream"].map((p) => b.go(p)));
+    const got = ["", ""];
+    const over = streams.map(async (s, i) => {
+      try {
+        for await (const c of s.body as unknown as AsyncIterable<Uint8Array>)
+          got[i] += Buffer.from(c).toString();
+        return "ended";
+      } catch {
+        return "cut";
+      }
+    });
+    appendFileSync(join((all[1] as { dir: string }).dir, "events.jsonl"), `${event(SECRET)}\n`);
+    await new Promise((r) => setTimeout(r, 50));
+    appendFileSync(join(dir, "events.jsonl"), `${event("after-b")}\n`);
+    await vi.waitFor(() => {
+      for (const g of got) expect(g).toContain("after-b");
+    }, 5_000);
+    for (const g of got) expect(g).not.toContain(SECRET);
+
+    expect((await b.go("/auth/org", { method: "POST", body: `{"org":"${B.id}"}` })).status).toBe(
+      403,
+    ); // no Origin
+    const unknown = [];
+    for (const org of ["org_nowhere", "", null, { id: B.id }, [B.id]]) {
+      const r = await b.write("/auth/org", "POST", { org });
+      unknown.push([r.status, await r.text()]);
+    }
+    expect(unknown).toEqual(Array(5).fill([404, '{"error":"not found"}']));
+    expect((await new Browser(hub.url).write("/auth/org", "POST", { org: B.id })).status).toBe(401);
+    expect((await b.session()).person.org).toEqual(A);
+
+    expect((await b.write("/auth/org", "POST", { org: B.id })).status).toBe(200);
+    expect(await Promise.all(over)).toEqual(["cut", "cut"]);
+    expect((await b.session()).person).toMatchObject({ org: B, orgs: [A, B] });
+    expect((await b.go("/m/alpha/api/hub")).status).toBe(404);
+    expect(await (await b.go("/m/zebra/api/hub")).text()).toContain(SECRET);
+    const [z] = await (await b.go("/api/migrations/archived")).json().then((j) => [j.count]);
+    expect(z).toBe(1);
+  });
+
+  it("the role is the active organization's, and an organization that was not offered cannot be entered", async () => {
+    await start({ migrations: several() }, { org: BOTH, admins: [] });
+    studio.orgs = [
+      { ...A, role: "admin" },
+      { ...B, role: "member" },
+    ];
+    await b.signIn();
+    expect((await b.session()).person.admin).toBe(true);
+    await b.write("/auth/org", "POST", { org: B.id });
+    expect((await b.session()).person.admin).toBe(false);
+    expect((await b.write("/m/zebra/api/budget")).status).toBe(403);
+    // Someone in A only, on a hub that serves both.
+    studio.orgs = [A];
+    await b.signIn();
+    expect((await b.session()).person.orgs).toEqual([A]);
+    expect((await b.write("/auth/org", "POST", { org: B.id })).status).toBe(404);
+  });
+
+  it("removed from the active organization mid-session: out within 5 minutes, never moved to the other", async () => {
+    await start({ migrations: several() }, { org: BOTH });
+    studio.orgs = [A, B];
+    await b.signIn();
+    // From the other one: the session goes on, and that door closes.
+    studio.orgs = [A];
+    clock += 5 * MIN;
+    expect((await b.go("/m/alpha/api/hub")).status).toBe(200);
+    expect((await b.write("/auth/org", "POST", { org: B.id })).status).toBe(404);
+    studio.orgs = [B];
+    clock += 5 * MIN;
+    for (const p of ["/m/alpha/api/hub", "/m/zebra/api/hub", "/api/migrations"]) {
+      const r = await b.go(p);
+      expect([r.status, (await r.json()).code], p).toEqual([403, "not-member"]);
+    }
+    expect((await b.write("/auth/org", "POST", { org: B.id })).status).toBe(401);
+    await b.signIn();
+    expect((await b.session()).person.org).toEqual(B);
+    expect((await b.go("/m/alpha/api/hub")).status).toBe(404);
+  });
+
+  it("a launched migration belongs to the session's organization, whatever the request says", async () => {
+    const configPath = join(tmp.path, "hub.json");
+    const launch = async (slug: string) => {
+      const r = await b.go(`/api/intake/launch?${FORGED.query}`, {
+        method: "POST",
+        headers: { origin: hub.url, "content-type": "application/json", ...FORGED.headers },
+        body: JSON.stringify({
+          ...FORGED.body,
+          name: slug,
+          intake: {
+            ...FORGED.body,
+            kind: "framework",
+            site: { prodUrl: "https://shop.example.com", brand: "Shop", orgId: B.id },
+          },
+        }),
+      });
+      expect(r.status, await r.clone().text()).toBe(200);
+      return (await r.json()).id;
+    };
+    const options: Partial<HubOptions> = {
+      configPath,
+      launcher: async (o) => {
+        const targetDir = join(tmp.path, "launched", o.name as string);
+        mkdirSync(join(targetDir, ".parity"), { recursive: true });
+        writeFileSync(
+          join(targetDir, ".parity", "migration.json"),
+          JSON.stringify({ orgId: B.id }),
+        );
+        return {
+          plan: {
+            slug: o.name as string,
+            dir: "",
+            session: "s",
+            sourceDir: "",
+            targetDir,
+            intake: o.intake as never,
+            steps: [],
+          },
+          migrate: "sent",
+        };
+      },
+    };
+    await start({ ...options, migrations: several() }, { org: BOTH });
+    await b.signIn();
+    expect(await launch("shop")).toBe("shop");
+    // A name another organization has is not refused (that would tell) and never answers with its id.
+    expect(await launch("zebra")).toBe("zebra-2");
+    const ids = async () =>
+      (await (await b.go("/api/migrations")).json()).map((c: { id: string }) => c.id).sort();
+    expect(await ids()).toEqual(["alpha", "shop", "zebra-2"]);
+    const saved = loadHubConfig(configPath);
+    expect(saved.map((s) => [s.id, s.orgId])).toEqual([
+      ["shop", A.id],
+      ["zebra-2", A.id],
+    ]);
+    // After a restart the owner is the config's, and the other organization still sees none of it.
+    await hub.close();
+    await start({ ...options, migrations: saved }, { org: BOTH });
+    await b.signIn();
+    expect(await ids()).toEqual(["shop", "zebra-2"]);
+    studio.orgs = [B];
+    await b.signIn();
+    expect(await ids()).toEqual([]);
+  });
+
+  it("what is one for the whole hub is the operator's, and the general chat is off with several organizations", async () => {
+    const WHOLE = [
+      "GET /api/chat",
+      "POST /api/chat",
+      "GET /api/hub-accounts",
+      "POST /api/hub-accounts/machines",
+      "GET /api/intake/sites",
+      "GET /api/intake/capabilities",
+      "POST /api/intake/draft",
+      "POST /api/intake/design",
+      "POST /api/intake/launch",
+    ];
+    const settings = async () => (await b.go("/api/hub-settings")).json();
+    const given = { prodUrl: `https://${SECRET}.example.com`, chatRoom: SECRET };
+    await start({ migrations: several(), ...given }, { org: BOTH, admins: ["user_boss"] });
+    studio.orgs = [{ ...A, role: "owner" }];
+    await b.signIn();
+    for (const at of [...WHOLE, "GET /m/alpha/api/chat"]) {
+      const [method, path] = at.split(" ") as [string, string];
+      const r = await ask(method, path);
+      expect([r.status, JSON.parse(r.body).code], at).toEqual([403, "operator"]);
+    }
+    expect((await b.go("/api/capacity")).status).toBe(200); // A has one migration: this is its own
+    const theirs = await settings();
+    expect(theirs.unowned).toBeUndefined();
+    expect(theirs.keys.find((k: { key: string }) => k.key === "prodUrl")).toMatchObject({
+      set: true,
+    });
+    expect(JSON.stringify(theirs)).not.toContain(SECRET);
+    // An organization with nothing yet: the machine at the hub's own directory is not theirs to read.
+    await hub.close();
+    await start({ migrations: several().slice(1), ...given }, { org: BOTH, admins: ["user_boss"] });
+    await b.signIn();
+    expect(await (await b.go("/api/migrations")).json()).toEqual([]);
+    expect((await b.go("/api/capacity")).status).toBe(403);
+
+    studio.user = { ...studio.user, sub: "user_boss" };
+    await b.signIn();
+    expect((await b.go("/api/capacity")).status).toBe(200);
+    expect((await settings()).unowned).toEqual(["ghost", "far"]);
+    expect((await b.go("/api/hub-accounts")).status).toBe(200);
+    const chat = await b.go("/api/chat");
+    expect([chat.status, (await chat.json()).code]).toEqual([403, "chat"]);
+    for (const t of ["test-notify", "test-chat"]) {
+      const r = await b.write(`/api/hub-settings/${t}`);
+      expect([r.status, (await r.json()).error]).toEqual([
+        409,
+        expect.stringContaining("mais de uma organização"),
+      ]);
+    }
+    await hub.close();
+    await start({ migrations: several() }, { admins: ["user_boss"] });
+    await b.signIn();
+    expect((await b.go("/api/chat")).status).toBe(200);
+    // On for one organization, and told only of that one's migrations.
+    vi.stubEnv("PARITY_CLAUDE_BIN", "true");
+    expect((await b.write("/api/chat", "POST", { text: "oi" })).status).toBe(200);
+    vi.unstubAllEnvs();
+    const told = readFileSync(join(tmp.path, "chat", "system.txt"), "utf8");
+    expect(told).toContain("id alpha");
+    expect(told).not.toContain(SECRET);
+    await vi.waitFor(() => expect(existsSync(join(tmp.path, "chat", "exit"))).toBe(true));
+  });
+
+  it("a remote hub's migration has the owner this hub's config gives it, or none", async () => {
+    const file = join(tmp.path, "hub.json");
+    const url = "http://127.0.0.1:9";
+    writeFileSync(
+      file,
+      JSON.stringify([
+        { id: "r1", url, orgId: A.id },
+        { id: "r2", url, orgId: B.id },
+        { id: "r3", url },
+      ]),
+    );
+    await start({ migrations: loadHubConfig(file) }, { org: BOTH });
+    await b.signIn();
+    const cards = await (await b.go("/api/migrations")).json();
+    expect(cards.map((c: { id: string }) => c.id)).toEqual(["r1"]);
+  });
+
+  it("the webhook, the chat room and the default URLs reach one organization's migrations, and none when there are several", async () => {
+    const posted: string[] = [];
+    const said: string[] = [];
+    const chat = {
+      chatUrl: "https://chat.example.com",
+      chatRoom: "room",
+      chatBotId: "bot",
+      chatBotToken: "bot-token-1",
+      chatSigningSecret: "signing-secret",
+    };
+    const options: Partial<HubOptions> = {
+      ...chat,
+      migrations: several(),
+      notifyUrl: "https://hooks.example.com/x",
+      candUrl: "https://default-cand.example.com",
+      notifyPost: async (_url, body) => Boolean(posted.push(body)),
+      chatFetch: async (_url, init) => {
+        said.push(init.body);
+        return {
+          status: 200,
+          headers: { get: () => null },
+          json: async () => ({ ok: true, id: said.length, thread: "th" }),
+        };
+      },
+    };
+    const mention = async (id: string) => {
+      const body = JSON.stringify({
+        event_id: id,
+        type: "message",
+        message: { id: 900, text: "@parity oi", from: { kind: "person", name: "Ana" } },
+      });
+      const ts = String(Math.floor(Date.now() / 1000));
+      const r = await fetch(`${hub.url}/api/chat/bot`, {
+        method: "POST",
+        headers: {
+          "x-deco-timestamp": ts,
+          "x-deco-signature": signEvent(chat.chatSigningSecret, ts, body),
+        },
+        body,
+      });
+      expect(r.status).toBe(200);
+      await vi.waitFor(() => expect(said.join()).toMatch(/Não sei de qual|Não há migrações/));
+    };
+    const say = async (d: string) =>
+      (await b.write("/api/chat/say", "POST", { dir: d, text: "oi" })).status;
+    await start(options);
+    await mention("e1");
+    await vi.waitFor(() => expect(posted.join()).toContain("own-of-alpha"));
+    expect(said.join()).toContain("Alpha");
+    expect(`${posted}${said}`).not.toContain(SECRET);
+    await b.signIn();
+    expect((await (await b.go("/api/context")).json()).candUrl).toBe(options.candUrl);
+    expect(await say(join(tmp.path, SECRET, ".parity"))).toBe(404);
+    expect(await say(dir)).not.toBe(404);
+
+    await hub.close();
+    posted.length = 0;
+    said.length = 0;
+    for (const f of ["notified.json", "chat.json"]) rmSync(join(tmp.path, f), { force: true });
+    await start(options, { org: BOTH });
+    await mention("e2");
+    await b.signIn();
+    expect((await (await b.go("/api/context")).json()).candUrl).toBeNull();
+    expect(await say(dir)).toBe(404);
+    expect(said.join()).toContain("Não há migrações");
+    expect(posted).toEqual([]);
+  });
+
+  it("refuses an empty organization list and one directory with two owners", async () => {
+    await expect(start({}, { org: " , " })).rejects.toThrow("at least one organization");
+    const twice = [A.id, B.id].map((orgId, i) => ({ id: `m${i}`, dir, orgId }));
+    await expect(start({ migrations: twice })).rejects.toThrow("belongs to one organization");
+  });
+
   it("every tool is classified: a new one that writes must join OWNER_WRITE_TOOLS", () => {
     const names = hubTools({ planDir: dir, output: dir }, "web")
       .filter((t) => !t.writes)
@@ -675,6 +1178,24 @@ describe("hub: sign in with Studio", () => {
 });
 
 describe("hub without sign-in", () => {
+  it("an orgId in the config changes nothing: everything is served, owned or not", async () => {
+    const tmp = makeTmpDir("hub-no-sign-in-");
+    const migrations = [{ id: "a", orgId: "org_a" }, { id: "b", orgId: "org_b" }, { id: "c" }].map(
+      (m) => ({ ...m, dir: tmp.path }),
+    );
+    const h = await startHub({ port: 0, uiDir: "", migrations });
+    try {
+      const cards = await (await fetch(`${h.url}/api/migrations`)).json();
+      expect(cards.map((c: { id: string }) => c.id).sort()).toEqual(["a", "b", "c"]);
+      for (const { id } of migrations)
+        expect((await fetch(`${h.url}/m/${id}/api/hub`)).status).toBe(200);
+      expect((await (await fetch(`${h.url}/api/hub-settings`)).json()).unowned).toBeUndefined();
+    } finally {
+      await h.close();
+      tmp.cleanup();
+    }
+  });
+
   it("is what it was: open on loopback, and it says there is no sign-in", async () => {
     const tmp = makeTmpDir("hub-no-sign-in-");
     const h = await startHub({ port: 0, uiDir: "", dir: tmp.path });

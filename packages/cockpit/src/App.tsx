@@ -466,7 +466,8 @@ function Routed() {
   }, [root]);
   // A blank page for the seconds the list takes read as a broken hub.
   if (list === "loading" || root) return <p className="p-6 text-sm text-muted-foreground">{S.loading}</p>;
-  if (multi && !scoped) return <HomeScreen initial={list} />;
+  // An organization with no migration yet gets the empty grid: there is no run at `/` to open.
+  if (!scoped && Array.isArray(list) && list.length !== 1) return <HomeScreen initial={list} />;
   return <RunApp migrations={multi && scoped ? list : null} />;
 }
 

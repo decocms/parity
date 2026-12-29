@@ -117,7 +117,7 @@ export function HomeScreen({ initial, onPick }: { initial: MigrationCard[]; onPi
         <div className="ml-auto"><MachineChips /></div>
         <a href="/settings" className="rounded-lg border border-border px-3 py-1.5 text-xs font-semibold">{S.header.settings}</a>
         <a href="/chat" className="rounded-lg border border-border px-3 py-1.5 text-xs font-semibold">{S.chat.link}</a>
-        {(!signedIn() || me()?.admin) && <a href="/new" className="rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground">{S.home.newRun}</a>}
+        {(!signedIn() || me()?.operator) && <a href="/new" className="rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground">{S.home.newRun}</a>}
       </header>
       <div className="mx-auto w-full max-w-6xl p-3 sm:p-4">
       {(nArchived ?? 0) > 0 && (
