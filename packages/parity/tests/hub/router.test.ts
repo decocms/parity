@@ -1,0 +1,979 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { type CapacityInputs, decideCapacity } from "../../src/commands/capacity.ts";
+import { loadRouterInput } from "../../src/hub/router-input.ts";
+import {
+  type Decision,
+  type RouterCard,
+  type RouterResults,
+  type RouterRun,
+  type RouterState,
+  route,
+} from "../../src/hub/router.ts";
+import { claimRow } from "../../src/migrate/plan.ts";
+import type { MigrationPlan, PlanComponent } from "../../src/migrate/plan.ts";
+import { resolveCapabilities } from "../../src/scope/capabilities.ts";
+import { makeTmpDir } from "../helpers/tmp-dir.ts";
+
+const T0 = Date.parse("2026-02-01T10:00:00Z");
+const min = (n: number) => T0 + n * 60_000;
+const roomy: CapacityInputs = {
+  cores: 16,
+  load1: 1,
+  availableGB: 40,
+  swapUsedGB: 0,
+  swapTotalGB: 0,
+  freeDiskGB: 500,
+};
+
+const comp = (name: string, extra: Partial<PlanComponent> = {}): PlanComponent => ({
+  name,
+  role: "x",
+  scope: "page",
+  origin: "live-only",
+  status: "done",
+  file: `src/${name}.tsx`,
+  ...extra,
+});
+const plan = (): MigrationPlan =>
+  ({
+    url: "https://shop.example.com",
+    timestamp: "2026-01-01T00:00:00.000Z",
+    source: { kind: "live-only", label: "Live only", dir: null, notes: [] },
+    target: { name: "faststore-v4" },
+    pages: [
+      { path: "/", kind: "home", status: "code", components: ["Hero", "Shelf", "Footer"] },
+      { path: "/p", kind: "pdp", status: "pending", components: ["Buy"] },
+    ],
+    components: [comp("Hero"), comp("Shelf"), comp("Footer", { status: "as-is" }), comp("Buy")],
+  }) as unknown as MigrationPlan;
+
+const steps = (...s: string[]) => s.map((step) => ({ step }));
+const LIGHT = steps("fixer", "gate", "deterministic", "merge");
+const LOGIC = steps("fixer", "build", "reviewer", "qa", "merge");
+const card = (id: string, extra: Partial<RouterCard> = {}): RouterCard => ({
+  id,
+  title: `card ${id}`,
+  status: "todo",
+  severity: "high",
+  page: "/",
+  component: "Shelf",
+  round: 0,
+  route: LOGIC,
+  recorded: [],
+  ...extra,
+});
+/** A finished (or, with no outcome, running) step. */
+const run = (
+  id: string,
+  step: string,
+  at: number,
+  outcome?: RouterRun["outcome"],
+  extra: Partial<RouterRun> = {},
+): RouterRun => ({
+  id,
+  step,
+  cards: [],
+  page: "/",
+  round: 0,
+  startMs: min(at),
+  ...(outcome ? { stopMs: min(at + 1), outcome } : {}),
+  ...extra,
+});
+
+const OFF = makeTmpDir("router-none-");
+afterAll(() => OFF.cleanup());
+const base = (extra: Partial<RouterState> = {}): RouterState => ({
+  now: min(60),
+  page: "/",
+  worker: "hub",
+  round: 0,
+  fixRounds: 3,
+  tokenLimit: null,
+  maxParallel: 5,
+  target: 90,
+  confirmed: true,
+  delegated: true,
+  stackPrs: false,
+  fixMode: "plugin",
+  optimizeRound: null,
+  plan: plan(),
+  cards: [],
+  runs: [],
+  questions: [],
+  decisions: [],
+  routes: { state: "none" },
+  capabilities: resolveCapabilities(OFF.path),
+  ...extra,
+});
+const measured = (extra: Partial<RouterResults> = {}): RouterResults => ({
+  reading: { score: 71, runId: "run-1", atMs: min(0) },
+  stagnation: { verdict: "inconclusive", reason: "no round filed yet", rounds: [] },
+  capacity: decideCapacity(roomy),
+  tokensUsed: null,
+  ...extra,
+});
+const answered = (blocks: string, answer: string, at: number) => ({
+  id: `q-router-${at}`,
+  ts: new Date(min(at)).toISOString(),
+  status: "answered",
+  blocks,
+  answer,
+});
+const parked = (blocks: string) => ({
+  id: "q-router-1",
+  ts: new Date(min(1)).toISOString(),
+  status: "open",
+  blocks,
+});
+
+/** One line per decision: what is asserted of the sequence. */
+function line(d: Decision): string {
+  if (d.do === "dispatch")
+    return `dispatch ${d.agent} [${d.cards.join(" ")}] r${d.round} #${d.attempt}`;
+  if (d.do === "run") return `run ${d.step} [${d.cards.join(" ")}] #${d.attempt}`;
+  if (d.do === "wait") return `wait ${d.for} [${d.on.join(" ")}]`;
+  if (d.do === "park") return `park ${d.question.blocks}`;
+  return `stop ${d.why}`;
+}
+
+/** Every unordered array in another order; a card's `route` is the one order that means something. */
+function shuffled<T>(value: T, seed: number): T {
+  let s = seed;
+  const rnd = () => {
+    s = (s * 1103515245 + 12345) % 2147483648;
+    return s / 2147483648;
+  };
+  const walk = (v: unknown, name = ""): unknown => {
+    if (Array.isArray(v)) {
+      const out = v.map((x) => walk(x));
+      if (name !== "route")
+        for (let i = out.length - 1; i > 0; i--) {
+          const j = Math.floor(rnd() * (i + 1));
+          [out[i], out[j]] = [out[j], out[i]];
+        }
+      return out;
+    }
+    return v && typeof v === "object"
+      ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, walk(x, k)]))
+      : v;
+  };
+  return walk(value) as T;
+}
+
+/**
+ * One page, one round, recorded by hand: what the caller had written down before each question, and
+ * the answer. The recording never looks at the router's decision, so a wrong one cannot be echoed back.
+ */
+function recording(): Array<{ state: RouterState; results: RouterResults; expected: string }> {
+  const out: Array<{ state: RouterState; results: RouterResults; expected: string }> = [];
+  let t = 0;
+  let runs: RouterRun[] = [];
+  let cards: RouterCard[] = [];
+  let reading: RouterResults["reading"] = null;
+  const ask = (expected: string) => {
+    t += 2;
+    out.push({
+      state: structuredClone(base({ now: min(t), cards, runs })),
+      results: measured({ reading }),
+      expected,
+    });
+  };
+  const start = (id: string, step: string, ids: string[] = []) => {
+    runs = [...runs, run(id, step, t, undefined, { cards: ids })];
+  };
+  const end = (
+    id: string,
+    outcome: RouterRun["outcome"] = "ok",
+    extra: Partial<RouterRun> = {},
+  ) => {
+    runs = runs.map((r) => (r.id === id ? { ...r, stopMs: min(t), outcome, ...extra } : r));
+  };
+  const did = (
+    id: string,
+    step: string,
+    ids: string[],
+    outcome: RouterRun["outcome"] = "ok",
+    extra: Partial<RouterRun> = {},
+  ) => {
+    start(id, step, ids);
+    end(id, outcome, extra);
+  };
+  const set = (ids: string[], patch: Partial<RouterCard>) => {
+    cards = cards.map((c) => (ids.includes(c.id as string) ? { ...c, ...patch } : c));
+  };
+
+  ask("run measure [] #1");
+  start("m1", "measure");
+  ask("wait agents [m1]");
+  end("m1");
+  reading = { score: 71, runId: "run-1", atMs: runs[0]?.startMs as number };
+  ask("dispatch triager [] r0 #1");
+  start("t1", "triager");
+  ask("wait agents [t1]");
+  end("t1");
+  ask("dispatch card-reviewer [] r0 #1");
+  did("cr1", "card-reviewer", []);
+  ask("run file-findings [] #1");
+  did("ff1", "file-findings", []);
+  cards = [
+    card("A", { component: "Hero", route: LIGHT, severity: "high" }),
+    card("B", { component: "Hero", route: LIGHT, severity: "low" }),
+    card("C", { severity: "medium" }),
+    card("D", { component: "Footer" }),
+    card("E", { status: "deferred", reason: "polish, not this stage" }),
+  ];
+  ask("dispatch fixer [A B] r0 #1");
+  start("f1", "fixer", ["A", "B"]);
+  ask("dispatch fixer [C] r0 #1");
+  start("f2", "fixer", ["C"]);
+  ask("wait agents [f1 f2]");
+  end("f1");
+  set(["A", "B"], { pr: "11", status: "in_review" });
+  ask("run gate [A B] #1");
+  did("g1", "gate", ["A", "B"]);
+  ask("run deterministic [A B] #1");
+  did("d1", "deterministic", ["A", "B"]);
+  ask("run route-check [A B] #1");
+  did("rc1", "route-check", ["A", "B"]);
+  ask("run merge [A B] #1");
+  did("mg1", "merge", ["A", "B"]);
+  set(["A", "B"], { status: "done", mergedAtMs: min(t) });
+  end("f2", "failed");
+  ask("dispatch fixer [C] r0 #2");
+  did("f3", "fixer", ["C"]);
+  set(["C"], { pr: "12", status: "in_review" });
+  ask("run build [C] #1");
+  did("b1", "build", ["C"]);
+  ask("dispatch reviewer [C] r0 #1");
+  did("rv1", "reviewer", ["C"], "changes");
+  ask("dispatch fixer [C] r0 #1");
+  did("f4", "fixer", ["C"]);
+  ask("run build [C] #1");
+  did("b2", "build", ["C"]);
+  ask("dispatch reviewer [C] r0 #1");
+  did("rv2", "reviewer", ["C"]);
+  ask("dispatch qa [C] r0 #1");
+  did("qa1", "qa", ["C"]);
+  ask("run route-check [C] #1");
+  did("rc2", "route-check", ["C"], "changes", { missing: ["security"] });
+  ask("dispatch security [C] r0 #1");
+  did("s1", "security", ["C"]);
+  ask("run route-check [C] #1");
+  did("rc3", "route-check", ["C"]);
+  ask("run merge [C] #1");
+  did("mg2", "merge", ["C"]);
+  set(["C"], { status: "done", mergedAtMs: min(t) });
+  ask("run measure [] #1");
+  start("m2", "measure");
+  end("m2", "inconclusive");
+  reading = { score: null, runId: "run-2", atMs: min(t) };
+  ask("run measure [] #2");
+  did("m3", "measure", []);
+  reading = { score: 93, runId: "run-3", atMs: min(t) };
+  ask("stop target");
+  return out;
+}
+
+describe("replay", () => {
+  const log = recording();
+  const play = (seed?: number) =>
+    log.map((e) =>
+      seed === undefined
+        ? route(e.state, e.results)
+        : route(shuffled(e.state, seed), shuffled(e.results, seed)),
+    );
+
+  it("gives exactly the recorded sequence", () => {
+    expect(log).toHaveLength(27);
+    expect(play().map(line)).toEqual(log.map((e) => e.expected));
+  });
+
+  it("gives the same decisions, reasons and facts a second time and with every input array shuffled", () => {
+    expect(log).toHaveLength(27);
+    const first = play();
+    expect(play()).toEqual(first);
+    // The shuffle has to move something, or this test proves nothing.
+    const moved = log.filter(
+      (e) => JSON.stringify(shuffled(e.state, 7)) !== JSON.stringify(e.state),
+    );
+    expect(moved).toHaveLength(27);
+    for (const seed of [1, 7, 42, 99]) expect(play(seed)).toEqual(first);
+  });
+
+  it("gives every decision a reason and the facts behind it, and never changes its input", () => {
+    expect(log).toHaveLength(27);
+    for (const e of log) {
+      const before = structuredClone(e);
+      const d = route(e.state, e.results);
+      expect(d.reason).not.toBe("");
+      expect(d.facts).toMatchObject({ page: "/", round: 0, target: 90 });
+      expect(e).toEqual(before);
+    }
+  });
+
+  it("returns what it will not do, up to the end", () => {
+    const last = route(log.at(-1)!.state, log.at(-1)!.results);
+    expect(last.deferred.filter((d) => d.kind === "card")).toEqual([
+      { kind: "card", id: "D", reason: "Footer is as-is in the plan" },
+      { kind: "card", id: "E", reason: "polish, not this stage" },
+    ]);
+    // At target is about the score; the page's unverified rows are still named.
+    expect(last.deferred.filter((d) => d.kind === "component").map((d) => d.id)).toEqual([
+      "Hero",
+      "Shelf",
+    ]);
+  });
+});
+
+describe("a caller that carries every decision out", () => {
+  /** Runs the loop to its end with outcomes drawn from `pick`; the decisions, in order. */
+  function drive(
+    pick: (step: string) => RouterRun["outcome"],
+    score: (n: number) => number | null,
+  ): string[] {
+    const s = base({ fixRounds: 3, cards: [] });
+    let reading: RouterResults["reading"] = null;
+    const seen: string[] = [];
+    for (let t = 1; t < 400; t += 2) {
+      s.now = min(t);
+      const d = route(structuredClone(s), measured({ reading }));
+      seen.push(line(d));
+      if (d.do === "stop" || d.do === "wait") return seen;
+      if (d.do === "park") {
+        s.questions.push({
+          ...d.question,
+          id: `q-${t}`,
+          ts: new Date(min(t)).toISOString(),
+          status: "open",
+        });
+        continue;
+      }
+      const step = d.do === "dispatch" ? d.agent : d.step;
+      const outcome = pick(step);
+      s.round = d.round;
+      s.runs.push(
+        run(`x${t}`, step, t, outcome, {
+          cards: d.cards,
+          round: d.round,
+          ...(outcome === "changes" && step === "route-check" ? { missing: ["qa"] } : {}),
+        }),
+      );
+      const mine = s.cards.filter((c) => d.cards.includes(c.id as string));
+      if (outcome !== "ok") continue;
+      if (step === "measure") reading = { score: score(seen.length), runId: `m${t}`, atMs: min(t) };
+      if (step === "file-findings")
+        for (const n of ["a", "b", "c"])
+          s.cards.push(
+            card(`${n}${d.round}`, {
+              round: d.round,
+              component: `Part-${n}`,
+              route: n === "a" ? LIGHT : LOGIC,
+            }),
+          );
+      if (step === "fixer") for (const c of mine) c.pr = c.pr ?? String(100 + s.cards.indexOf(c));
+      if (step === "merge")
+        for (const c of mine) Object.assign(c, { status: "done", mergedAtMs: min(t + 1) });
+    }
+    return seen;
+  }
+
+  it("ends, whatever fails", () => {
+    const outcomes = ["changes", "inconclusive", "failed", "lost", "unreported"] as const;
+    expect(outcomes).toHaveLength(5);
+    // Every step fails the same way: nothing is ever measured, so nothing is ever dispatched.
+    for (const o of outcomes)
+      expect(
+        drive(
+          () => o,
+          () => 50,
+        ),
+      ).toEqual([
+        "run measure [] #1",
+        "run measure [] #2",
+        "park page /: measurement",
+        "stop nothing-measured",
+      ]);
+    // Measurement and triage work and one other step never does: the cards are parked, the rounds run out.
+    const others = [
+      "fixer",
+      "gate",
+      "deterministic",
+      "build",
+      "reviewer",
+      "qa",
+      "route-check",
+      "merge",
+    ];
+    expect(others).toHaveLength(8);
+    for (const bad of others)
+      for (const o of outcomes) {
+        const seen = drive(
+          (step) => (step === bad ? o : "ok"),
+          () => 50,
+        );
+        expect([bad, o, seen.at(-1)]).toEqual([bad, o, "stop budget"]);
+      }
+    // And with luck: 200 runs of mixed outcomes.
+    const ends = new Set<string | undefined>();
+    for (let seed = 1; seed <= 200; seed++) {
+      let n = seed;
+      const rnd = () => {
+        n = (n * 1103515245 + 12345) % 2147483648;
+        return n / 2147483648;
+      };
+      const seen = drive(
+        () => (rnd() < 0.75 ? "ok" : outcomes[Math.floor(rnd() * outcomes.length)]),
+        () => (rnd() < 0.1 ? null : 40 + rnd() * 55),
+      );
+      expect(seen.length).toBeLessThan(199);
+      expect(seen.at(-1)).toMatch(/^(stop|wait answer)/);
+      ends.add(seen.at(-1));
+    }
+    expect([...ends]).toContain("stop target");
+    expect([...ends]).toContain("stop budget");
+  });
+
+  it("merges every card it fixed when nothing fails", () => {
+    const seen = drive(
+      () => "ok",
+      () => 50,
+    );
+    expect(seen.filter((l) => l.startsWith("run merge"))).toHaveLength(9);
+    expect(seen.filter((l) => l.startsWith("dispatch triager"))).toEqual([
+      "dispatch triager [] r0 #1",
+      "dispatch triager [] r1 #1",
+      "dispatch triager [] r2 #1",
+    ]);
+    expect(seen.at(-1)).toBe("stop budget");
+  });
+});
+
+const filed = (round: number, at: number) =>
+  run(`ff${round}`, "file-findings", at, "ok", { round });
+const stagnant: RouterResults["stagnation"] = {
+  verdict: "stagnant",
+  reason: "2 rounds without a new finding",
+  rounds: [],
+};
+
+describe("stop reasons", () => {
+  const cases: Array<[string, Partial<RouterState>, Partial<RouterResults>, string]> = [
+    [
+      "the target is reached",
+      {},
+      { reading: { score: 90, runId: "r", atMs: min(0) } },
+      "stop target",
+    ],
+    [
+      "one point under the target goes on",
+      {},
+      { reading: { score: 89, runId: "r", atMs: min(0) } },
+      "dispatch triager [] r0 #1",
+    ],
+    [
+      "the last round is spent",
+      { round: 2, runs: [filed(2, 1)] },
+      { reading: { score: 80, runId: "r", atMs: min(5) } },
+      "stop budget",
+    ],
+    [
+      "a round is left",
+      { round: 1, runs: [filed(1, 1)] },
+      { reading: { score: 80, runId: "r", atMs: min(5) } },
+      "dispatch triager [] r2 #1",
+    ],
+    [
+      "the last round is spent and the owner decides",
+      { delegated: false, round: 2, runs: [filed(2, 1)] },
+      { reading: { score: 80, runId: "r", atMs: min(5) } },
+      "park page /: budget.fixRounds 3",
+    ],
+    [
+      "…once asked, it stops",
+      {
+        delegated: false,
+        round: 2,
+        runs: [filed(2, 1)],
+        questions: [parked("page /: budget.fixRounds 3")],
+      },
+      { reading: { score: 80, runId: "r", atMs: min(5) } },
+      "stop budget",
+    ],
+    [
+      "the tokens are spent: only the owner raises them",
+      { tokenLimit: 100 },
+      { tokensUsed: 100 },
+      "park budget.tokens 100",
+    ],
+    [
+      "…once asked, it stops",
+      { tokenLimit: 100, questions: [parked("budget.tokens 100")] },
+      { tokensUsed: 100 },
+      "stop budget",
+    ],
+    [
+      "…but the work in flight finishes",
+      { tokenLimit: 100, runs: [run("f", "fixer", 59)] },
+      { tokensUsed: 100 },
+      "wait agents [f]",
+    ],
+    [
+      "tokens that were not measured are not spent",
+      { tokenLimit: 100 },
+      { tokensUsed: null },
+      "dispatch triager [] r0 #1",
+    ],
+    ["the loop is stagnant", {}, { stagnation: stagnant }, "stop stagnant"],
+    [
+      "stagnant, and the owner said go on",
+      { delegated: false, questions: [answered("page /: stagnant at round 0", "retry", 2)] },
+      { stagnation: stagnant },
+      "dispatch triager [] r0 #1",
+    ],
+    [
+      "two measurements measured nothing",
+      { runs: [run("m1", "measure", 1, "inconclusive"), run("m2", "measure", 3, "failed")] },
+      { reading: null },
+      "park page /: measurement",
+    ],
+    [
+      "…once asked, it stops",
+      {
+        runs: [run("m1", "measure", 1, "inconclusive"), run("m2", "measure", 3, "failed")],
+        questions: [parked("page /: measurement")],
+      },
+      { reading: null },
+      "stop nothing-measured",
+    ],
+    [
+      "…and a retry starts the count again",
+      {
+        runs: [run("m1", "measure", 1, "inconclusive"), run("m2", "measure", 3, "failed")],
+        questions: [answered("page /: measurement", "retry", 9)],
+      },
+      { reading: null },
+      "run measure [] #1",
+    ],
+    [
+      "the owner skipped the page",
+      {
+        plan: { ...plan(), pages: plan().pages.map((p) => ({ ...p, status: "skipped" as const })) },
+      },
+      {},
+      "stop owner",
+    ],
+  ];
+  it("covers every reason", () => {
+    expect(cases).toHaveLength(16);
+    const whys = cases.flatMap(([, , , e]) => (e.startsWith("stop") ? [e.slice(5)] : []));
+    expect([...new Set(whys)].sort()).toEqual([
+      "budget",
+      "nothing-measured",
+      "owner",
+      "stagnant",
+      "target",
+    ]);
+  });
+  it.each(cases)("%s", (_, s, r, expected) => {
+    expect(line(route(base(s), measured(r)))).toBe(expected);
+  });
+});
+
+describe("what must hold", () => {
+  const go = (s: Partial<RouterState>, r: Partial<RouterResults> = {}) =>
+    route(base(s), measured(r));
+
+  it("never reads a measurement that measured nothing as the target reached", () => {
+    expect(line(go({ target: 0 }, { reading: { score: null, runId: "r", atMs: min(5) } }))).toBe(
+      "run measure [] #2",
+    );
+    expect(line(go({ target: 0 }, { reading: null }))).toBe("run measure [] #1");
+  });
+
+  it("does not judge a page by a score older than the last merge, another page's included", () => {
+    const other = card("X", { page: "/p", component: "Buy", status: "done", mergedAtMs: min(10) });
+    expect(line(go({ cards: [other] }, { reading: { score: 99, runId: "r", atMs: min(5) } }))).toBe(
+      "run measure [] #1",
+    );
+    expect(
+      line(go({ cards: [other] }, { reading: { score: 99, runId: "r", atMs: min(11) } })),
+    ).toBe("stop target");
+  });
+
+  it("retries a failed, lost or silent dispatch once, then parks the card and goes on with the rest", () => {
+    const one = [run("f1", "fixer", 1, "lost", { cards: ["C"] })];
+    const again = go({ cards: [card("C")], runs: one });
+    expect(line(again)).toBe("dispatch fixer [C] r0 #2");
+    expect(again).toMatchObject({ refs: ["card:C", "dispatch:f1"] });
+    const two = [...one, run("f2", "fixer", 3, "unreported", { cards: ["C"] })];
+    expect(line(go({ cards: [card("C")], runs: two }))).toBe("park card C");
+    const next = go({
+      cards: [card("C"), card("H", { component: "Hero" })],
+      runs: two,
+      questions: [parked("card C")],
+    });
+    expect(line(next)).toBe("dispatch fixer [H] r0 #1");
+    expect(next.deferred).toEqual([
+      { kind: "card", id: "C", reason: "waiting for the answer to q-router-1" },
+    ]);
+    expect(
+      line(go({ cards: [card("C")], runs: two, questions: [answered("card C", "retry", 9)] })),
+    ).toBe("dispatch fixer [C] r0 #1");
+  });
+
+  it("takes a dispatch nobody stopped for lost only past the stale bound", () => {
+    const s = { cards: [card("C")], runs: [run("f1", "fixer", 0, undefined, { cards: ["C"] })] };
+    expect(line(go({ ...s, now: min(179) }))).toBe("wait agents [f1]");
+    expect(line(go({ ...s, now: min(181) }))).toBe("dispatch fixer [C] r0 #2");
+  });
+
+  it("retries triage once, then asks and waits", () => {
+    const failed = [run("t1", "triager", 1, "failed"), run("t2", "triager", 3, "failed")];
+    expect(line(go({ runs: failed.slice(0, 1) }))).toBe("dispatch triager [] r0 #2");
+    expect(line(go({ runs: failed }))).toBe("park page /: triage of round 0");
+    expect(line(go({ runs: failed, questions: [parked("page /: triage of round 0")] }))).toBe(
+      "wait answer [q-router-1]",
+    );
+  });
+
+  it("never dispatches an accepted finding, however it was accepted", () => {
+    const cases: Array<Partial<RouterState>> = [
+      { cards: [card("F", { component: "Footer" })] }, // the plan row is as-is
+      { cards: [card("C")], decisions: [{ surface: "shelf", decision: "as-is" }] },
+      { cards: [card("C")], questions: [answered("card C", "as-is", 2)] },
+      // A PR that is still open does not bring it back.
+      {
+        cards: [card("C", { pr: "9", status: "in_review" })],
+        decisions: [{ surface: "C", decision: "as-is: within budget" }],
+      },
+    ];
+    expect(cases).toHaveLength(4);
+    for (const s of cases) {
+      const d = go(s);
+      expect(line(d)).toBe("dispatch triager [] r0 #1");
+      expect(d.deferred).toHaveLength(1);
+    }
+    // Another page's decision, and a coverage waiver, accept nothing here.
+    expect(
+      line(
+        go({
+          cards: [card("C")],
+          decisions: [
+            { surface: "Shelf", decision: "as-is", page: "/p" },
+            { surface: "C", decision: "waive" },
+          ],
+        }),
+      ),
+    ).toBe("dispatch fixer [C] r0 #1");
+  });
+
+  it("does not rework an accepted card because its PR also carries another", () => {
+    const cards = [card("C", { pr: "9" }), card("D", { pr: "9" })];
+    const runs = [
+      run("f", "fixer", 1, "ok", { cards: ["C", "D"] }),
+      run("b", "build", 3, "changes", { cards: ["C", "D"] }),
+    ];
+    expect(line(go({ cards, runs, questions: [answered("card D", "as-is", 4)] }))).toBe(
+      "dispatch fixer [C] r0 #1",
+    );
+  });
+
+  it("never runs two writers on one component, one file or one page-level target", () => {
+    const busy = [run("f1", "fixer", 59, undefined, { cards: ["Z"], page: "/p" })];
+    const z = card("Z", { page: "/p", component: "shelf" });
+    expect(line(go({ cards: [z, card("C")], runs: busy }))).toBe("wait agents [f1]");
+    const sameFile = {
+      ...plan(),
+      components: [
+        comp("Hero", { file: "src/All.tsx" }),
+        comp("Shelf"),
+        comp("Footer"),
+        comp("Buy", { file: "src/All.tsx" }),
+      ],
+    };
+    const buy = card("Z", { page: "/p", component: "Buy" });
+    expect(
+      line(go({ plan: sameFile, cards: [buy, card("H", { component: "Hero" })], runs: busy })),
+    ).toBe("wait agents [f1]");
+    // Different component and file: they may run together.
+    expect(line(go({ cards: [buy, card("H", { component: "Hero" })], runs: busy }))).toBe(
+      "dispatch fixer [H] r0 #1",
+    );
+    // A writer that names no target could be anywhere.
+    expect(
+      line(go({ cards: [card("C")], runs: [run("f1", "porter", 59, undefined, { page: "/p" })] })),
+    ).toBe("wait agents [f1]");
+  });
+
+  it("admits a second agent only with room, and the first without asking", () => {
+    const full = decideCapacity({ ...roomy, availableGB: 1 });
+    const blind = decideCapacity({ ...roomy, load1: null });
+    const cards = [card("C"), card("H", { component: "Hero" })];
+    const runs = [run("f1", "fixer", 59, undefined, { cards: ["C"] })];
+    expect(line(go({ cards }, { capacity: full }))).toBe("dispatch fixer [C] r0 #1");
+    expect(line(go({ cards, runs }))).toBe("dispatch fixer [H] r0 #1");
+    expect(line(go({ cards, runs }, { capacity: full }))).toBe("wait capacity [f1]");
+    expect(line(go({ cards, runs }, { capacity: blind }))).toBe("wait capacity [f1]");
+    expect(line(go({ cards, runs, maxParallel: 1 }))).toBe("wait capacity [f1]");
+  });
+
+  it("caps a round at 5 cards, names the rest, and gives them the next round even at target", () => {
+    const cards = ["1", "2", "3", "4", "5", "6"].map((n) =>
+      card(`K${n}`, { component: `Part${n}`, status: "done", mergedAtMs: min(3) }),
+    );
+    cards[5] = card("K6", { component: "Part6" });
+    const runs = [
+      filed(0, 0),
+      ...cards
+        .slice(0, 5)
+        .map((c, i) => run(`f${i}`, "fixer", 1, "ok", { cards: [c.id as string] })),
+    ];
+    const d = go({ cards, runs }, { reading: { score: 95, runId: "r", atMs: min(5) } });
+    expect(line(d)).toBe("dispatch triager [] r1 #1");
+    expect(d.deferred.map((x) => x.id)).toEqual(["K6"]);
+    expect(
+      line(go({ cards, runs, round: 1 }, { reading: { score: 95, runId: "r", atMs: min(5) } })),
+    ).toBe("dispatch fixer [K6] r1 #1");
+  });
+
+  it("escalates a card a gate sent back twice", () => {
+    const cards = [card("C", { pr: "9" })];
+    const runs = [
+      run("f1", "fixer", 1, "ok", { cards: ["C"] }),
+      run("b1", "build", 3, "changes", { cards: ["C"] }),
+      run("f2", "fixer", 5, "ok", { cards: ["C"] }),
+      run("b2", "build", 7, "changes", { cards: ["C"] }),
+    ];
+    expect(line(go({ cards, runs: runs.slice(0, 2) }))).toBe("dispatch fixer [C] r0 #1");
+    expect(line(go({ cards, runs }))).toBe("park card C");
+  });
+
+  it("sends an inconclusive deterministic check to qa, and never merges on it", () => {
+    const cards = [card("A", { route: LIGHT, pr: "9" })];
+    const runs = [
+      run("f", "fixer", 1, "ok", { cards: ["A"] }),
+      run("g", "gate", 3, "ok", { cards: ["A"] }),
+      run("d", "deterministic", 5, "inconclusive", { cards: ["A"] }),
+    ];
+    expect(line(go({ cards, runs }))).toBe("dispatch qa [A] r0 #1");
+  });
+
+  it("trusts state.gates for one change, and not after a rework", () => {
+    const cards = [card("C", { pr: "9", recorded: ["build", "reviewer", "qa"] })];
+    const f1 = run("f1", "fixer", 1, "ok", { cards: ["C"] });
+    expect(line(go({ cards, runs: [f1] }))).toBe("run route-check [C] #1");
+    expect(line(go({ cards, runs: [f1, run("f2", "fixer", 5, "ok", { cards: ["C"] })] }))).toBe(
+      "run build [C] #1",
+    );
+  });
+
+  it("dispatches nothing to an agent whose capability is off, and says which", () => {
+    const capabilities = resolveCapabilities(OFF.path);
+    if (capabilities.state === "invalid") throw new Error("fixture");
+    capabilities.capabilities.perf = { enabled: false, source: "file", reason: "not this phase" };
+    const d = go({
+      capabilities,
+      cards: [
+        card("P", {
+          kind: "perf",
+          route: steps("perf-optimizer", "benchmark", "reviewer", "merge"),
+        }),
+      ],
+    });
+    expect(line(d)).toBe("dispatch triager [] r0 #1");
+    expect(d.deferred).toEqual([
+      { kind: "card", id: "P", reason: "perf-optimizer is off: capability perf (not this phase)" },
+    ]);
+  });
+
+  it("names a card no page owns, and leaves another page's to that page", () => {
+    const d = go({
+      cards: [card("L", { page: undefined, component: "Nowhere" }), card("X", { page: "/p" })],
+    });
+    expect(d.deferred.map((x) => x.id)).toEqual(["L"]);
+  });
+
+  it("refuses to start outside its contract", () => {
+    const cases: Array<[Partial<RouterState>, string]> = [
+      [{ confirmed: false }, "run contract"],
+      [{ stackPrs: true }, "stack mode"],
+      [{ fixMode: "board" }, "fix mode"],
+      [{ target: null }, "score target"],
+      [{ fixRounds: null }, "round budget"],
+      [{ routes: { state: "invalid", reason: "x", file: "routes.json" } }, "routes.json"],
+      [
+        { capabilities: { state: "invalid", reason: "x", file: "capabilities.json" } },
+        "capabilities.json",
+      ],
+      [
+        {
+          routes: { state: "valid", scope: { allow: ["/blog/**"], deny: [] }, file: "routes.json" },
+        },
+        "route scope",
+      ],
+    ];
+    expect(cases).toHaveLength(8);
+    for (const [s, what] of cases) {
+      expect(line(go(s))).toBe(`park page /: ${what}`);
+      expect(line(go({ ...s, questions: [parked(`page /: ${what}`)] }))).toBe(
+        "wait answer [q-router-1]",
+      );
+    }
+  });
+
+  it("waits for another worker's live lease, not for its own or an expired one", () => {
+    const p = plan();
+    claimRow(p, "/", "worker-2", min(59));
+    expect(line(go({ plan: p }))).toBe("wait lease [worker-2]");
+    expect(line(go({ plan: p, worker: "worker-2" }))).toBe("dispatch triager [] r0 #1");
+    expect(line(go({ plan: p, now: min(62) }))).toBe("dispatch triager [] r0 #1");
+  });
+});
+
+describe("loadRouterInput", () => {
+  let tmp: ReturnType<typeof makeTmpDir>;
+  beforeEach(() => {
+    tmp = makeTmpDir("router-");
+  });
+  afterEach(() => tmp.cleanup());
+  const put = (name: string, v: unknown) =>
+    writeFileSync(join(tmp.path, name), typeof v === "string" ? v : JSON.stringify(v));
+  const iso = (n: number) => new Date(min(n)).toISOString();
+  const log = (events: unknown[]) =>
+    put("events.jsonl", `${events.map((e) => JSON.stringify(e)).join("\n")}\n`);
+  const load = () =>
+    loadRouterInput(tmp.path, "/", {
+      now: min(60),
+      worker: "hub",
+      output: join(tmp.path, "out"),
+      capacity: decideCapacity(roomy),
+    });
+  const STATE = {
+    phase: "fix",
+    round: 1,
+    autonomy: { mode: "autonomous", confirmedAt: iso(0), decisions: "delegated" },
+    budget: { fixRounds: 4, tokens: 1000, maxParallel: 2 },
+    parity: { target: 97 },
+    decisions: [{ surface: "Hero", decision: "as-is" }],
+    gates: { 9: { steps: { build: "passed" } } },
+    queue: [
+      {
+        id: "C-1",
+        title: "shelf order",
+        status: "todo",
+        severity: "high",
+        page: "/",
+        component: "Shelf",
+        round: 1,
+        route: LOGIC,
+      },
+    ],
+  };
+
+  it("reads the recorded state, and a gate's rejection is a verdict, not a dead dispatch", () => {
+    put("migration-plan.json", plan());
+    put("migration.json", STATE);
+    put("queue-sync.json", { cards: { "C-1": { pr: "9", status: "in_review", prState: "open" } } });
+    log([
+      { ts: iso(1), type: "findings-filed", source: "triage", round: 1, created: 1 },
+      {
+        ts: iso(2),
+        type: "agent-start",
+        agent: "parity:fixer",
+        id: "f1",
+        card: "C-1",
+        page: "/",
+        round: 1,
+      },
+      { ts: iso(3), type: "agent-stop", agent: "parity:fixer", id: "f1", ok: true },
+      {
+        ts: iso(4),
+        type: "agent-start",
+        agent: "parity:reviewer",
+        id: "r1",
+        card: "C-1",
+        page: "/",
+        round: 1,
+      },
+      { ts: iso(5), type: "agent-stop", agent: "parity:reviewer", id: "r1", ok: false },
+      {
+        ts: iso(5),
+        type: "review-verdict",
+        by: "reviewer",
+        id: "r1",
+        card: "C-1",
+        verdict: "changes",
+      },
+      { ts: iso(6), type: "budget-usage", used: 400 },
+    ]);
+    const { state, results } = load();
+    expect(state).toMatchObject({
+      round: 1,
+      fixRounds: 4,
+      tokenLimit: 1000,
+      maxParallel: 2,
+      target: 97,
+      confirmed: true,
+      delegated: true,
+    });
+    expect(state.cards).toMatchObject([
+      { id: "C-1", pr: "9", status: "in_review", recorded: ["build"] },
+    ]);
+    expect(state.runs.map((r) => [r.step, r.outcome])).toEqual([
+      ["fixer", "ok"],
+      ["reviewer", "changes"],
+      ["file-findings", "ok"],
+    ]);
+    expect(results).toMatchObject({ reading: null, tokensUsed: 400 });
+    expect(line(route(state, results))).toBe("dispatch fixer [C-1] r1 #1");
+  });
+
+  it("takes the page's score from the newest run that compared it", () => {
+    put("migration-plan.json", plan());
+    put("migration.json", { ...STATE, queue: [] });
+    log([{ ts: iso(1), type: "findings-filed", source: "triage", round: 1, created: 0 }]);
+    const pages = ["prod", "cand"].map((side) => ({
+      side,
+      viewport: "mobile",
+      pages: [{ url: `https://${side}.example.com/`, status: 200 }],
+    }));
+    const report = (status: string) => ({
+      timestamp: iso(5),
+      prodUrl: "https://shop.example.com",
+      candUrl: "https://cand.example.com",
+      viewports: ["mobile"],
+      flowCaptures: pages,
+      issues: [],
+      verdict: { status, score: 100 },
+    });
+    mkdirSync(join(tmp.path, "runs", "r-1"), { recursive: true });
+    put("runs/r-1/report.json", report("pass"));
+    const ok = load();
+    expect(ok.results.reading).toEqual({ score: 100, runId: "r-1", atMs: min(5) });
+    expect(line(route(ok.state, ok.results))).toBe("stop target");
+    // The same 100 on a run that could not judge is not a score.
+    put("runs/r-1/report.json", report("inconclusive"));
+    const none = load();
+    expect(none.results.reading).toMatchObject({ score: null });
+    expect(line(route(none.state, none.results))).toBe("run measure [] #2");
+  });
+
+  it("throws on what it cannot read", () => {
+    expect(load).toThrow(/migration\.json/);
+    put("migration.json", STATE);
+    expect(load).toThrow(/migration-plan/);
+    put("migration-plan.json", { ...plan(), pages: [] });
+    expect(load).toThrow(/no page/);
+  });
+
+  it("does not fall back from a milestone target that is not a score", () => {
+    put("migration-plan.json", plan());
+    put("migration.json", {
+      ...STATE,
+      milestones: [{ id: "m", name: "M", pages: ["/"], flows: [], target: "97" }],
+    });
+    expect(load().state.target).toBeNull();
+  });
+});
