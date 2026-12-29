@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **Reports, console output and `--help` call the two sides prod and cand** (`run`, `vitals`, `cache`, `journey`,
   `benchmark`, `css-trace`), no longer "Fresh" and "TanStack", which was wrong on any other migration.
   No stored key or value changed. (#916)
+* **Findings report what was measured, not one stack's usual cause.** Causes and fixes for deco, TanStack, VTEX,
+  React and Tailwind left the text of the checks, `audit`, `e2e` and `sweep`. A few stay where the page's own
+  markers prove the stack. The rest is kept in `skills/finding-causes/`, one file per stack, which **no command
+  loads yet**. Ids and summaries did not change, and a `parity accept --match` rule written on a removed
+  sentence still accepts its finding. (#916)
 
 ### Added
 
