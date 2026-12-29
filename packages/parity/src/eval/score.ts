@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { createServer } from "node:net";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { stripVTControlCharacters } from "node:util";
@@ -91,11 +91,43 @@ async function runToEnd(
 
 const lastLines = (s: string) => s.trim().split("\n").slice(-3).join(" | ").slice(-400);
 
-/** The candidate's code was written by an agent: it gets no API key and no parity setting of ours. */
-function candidateEnv(extra: Record<string, string>): NodeJS.ProcessEnv {
-  const keep = ["PATH", "HOME", "USER", "SHELL", "TMPDIR", "LANG", "LC_ALL"];
+/**
+ * Where tools look inside HOME for programs and downloads, never for credentials. Without these a
+ * throwaway HOME loses Playwright's browsers (and fails the acceptance of a good candidate), the
+ * version corepack or volta already installed, and every package cache.
+ */
+function toolDirs(): Record<string, string> {
+  const home = process.env.HOME || homedir();
+  const mac = process.platform === "darwin";
+  const defaults: Record<string, string> = {
+    PLAYWRIGHT_BROWSERS_PATH: mac ? "Library/Caches/ms-playwright" : ".cache/ms-playwright",
+    COREPACK_HOME: ".cache/node/corepack",
+    NVM_DIR: ".nvm",
+    VOLTA_HOME: ".volta",
+    BUN_INSTALL: ".bun",
+    PNPM_HOME: mac ? "Library/pnpm" : ".local/share/pnpm",
+    YARN_GLOBAL_FOLDER: ".yarn/berry",
+    npm_config_cache: ".npm",
+  };
+  const dirs: Record<string, string> = {};
+  for (const [name, path] of Object.entries(defaults)) {
+    const dir = process.env[name] || join(home, path);
+    if (process.env[name] || existsSync(dir)) dirs[name] = dir;
+  }
+  return dirs;
+}
+
+/**
+ * The candidate's code was written by an agent: it gets no API key, no parity setting of ours, and
+ * an empty HOME, because ~/.npmrc, ~/.claude and ~/.config/parity hold credentials. This removes
+ * what code finds by default. It is not a sandbox: the same user can still read an absolute path.
+ */
+function candidateEnv(home: string, extra: Record<string, string>): NodeJS.ProcessEnv {
+  const keep = ["PATH", "USER", "SHELL", "TMPDIR", "LANG", "LC_ALL"];
   return {
     ...Object.fromEntries(keep.map((k) => [k, process.env[k]])),
+    ...toolDirs(),
+    HOME: home,
     CI: "1",
     NO_COLOR: "1",
     ...extra,
@@ -112,29 +144,66 @@ async function freePort(): Promise<number> {
 
 // --- git ------------------------------------------------------------------------------------------
 
-const git = (dir: string, ...args: string[]) =>
+const git = (
+  { env, timeout = COMMAND_TIMEOUT_MS }: { env: NodeJS.ProcessEnv; timeout?: number },
+  dir: string,
+  ...args: string[]
+) =>
   execFileSync("git", ["-C", dir, ...args], {
     encoding: "utf8",
     maxBuffer: 512 * 1024 * 1024,
     stdio: ["ignore", "pipe", "pipe"],
-    env: candidateEnv({ GIT_TERMINAL_PROMPT: "0" }),
+    env,
+    timeout,
   });
 
+/**
+ * The user's own environment, so a private repository is fetched with their SSH agent or token.
+ * Only for `checkout`, before any candidate code runs: a build can write hooks and config into
+ * `.git`, and every later git command would run them. The variables that point git at another
+ * repository (set when parity itself runs inside a git hook) are dropped.
+ */
+const userGitEnv = (): NodeJS.ProcessEnv => ({
+  ...Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([k]) =>
+        !/^GIT_(DIR|WORK_TREE|INDEX_FILE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES|NAMESPACE|PREFIX)$/.test(
+          k,
+        ),
+    ),
+  ),
+  GIT_TERMINAL_PROMPT: "0",
+});
+
 /** Only the commits involved, one level deep: a storefront's history is much larger than its tree. */
-function checkout(dir: string, repo: string, commit: string, task: EvalTask): void {
-  git(dir, "init", "-q");
+function checkout(
+  dir: string,
+  repo: string,
+  commit: string,
+  task: EvalTask,
+  timeout?: number,
+): void {
+  // GIT_TERMINAL_PROMPT does not stop ssh, which asks for a passphrase on the terminal and waits.
+  const user = { env: userGitEnv(), timeout };
+  git(user, dir, "init", "-q");
   const wanted = [...new Set([commit, task.start, task.reference])];
-  git(dir, "fetch", "-q", "--no-tags", "--depth=1", "--", repo, ...wanted);
-  git(dir, "checkout", "-q", "--detach", commit);
+  git(user, dir, "fetch", "-q", "--no-tags", "--depth=1", "--", repo, ...wanted);
+  git(user, dir, "checkout", "-q", "--detach", commit);
 }
 
 /**
  * Added lines per file. Lockfiles hold no markup and dominate the size; the patterns are exact
  * because `*lock*` would also drop `.deco/blocks/`, where a pasted page is most likely to be.
  */
-function addedLines(dir: string, from: string, to: string): Map<string, string> | null {
+function addedLines(
+  env: NodeJS.ProcessEnv,
+  dir: string,
+  from: string,
+  to: string,
+): Map<string, string> | null {
   try {
     const diff = git(
+      { env },
       dir,
       "-c",
       "core.quotePath=false",
@@ -202,7 +271,8 @@ const pathOf = (url: string) => {
 /**
  * Test runners exit 0 when every test was skipped, so the exit code alone is not a pass: the output
  * has to name at least one passed test and no skipped one. Reads Playwright, Vitest, Jest, `bun
- * test` ("1 pass") and `node --test` ("pass 1").
+ * test` ("1 pass") and `node --test` ("pass 1"). Playwright also exits 0 for a test that failed and
+ * then passed on a retry, and calls it "1 flaky".
  */
 export function judgeAcceptance(
   code: number | null,
@@ -215,6 +285,8 @@ export function judgeAcceptance(
     new RegExp(`\\b[1-9]\\d* ${w}\\b|\\b${w} [1-9]\\d*\\b`, "i").test(out);
   if (some("(?:skipped|skip|todo|did not run|pending)"))
     return { status: "inconclusive", why: "acceptance skipped a test" };
+  if (some("flaky"))
+    return { status: "inconclusive", why: "an acceptance test passed only on a retry" };
   if (!some("(?:passed|pass)"))
     return { status: "inconclusive", why: "acceptance exited 0 without naming a passed test" };
   return { status: "pass", why: "" };
@@ -233,6 +305,8 @@ export interface ScoreOptions {
   outDir: string;
   /** How to call this CLI; `[node, cli.js]`. */
   cli: string[];
+  /** For tests; default 15 minutes, like any other step. */
+  gitTimeoutMs?: number;
   log?: (line: string) => void;
 }
 
@@ -285,10 +359,12 @@ export async function scoreCommit(o: ScoreOptions): Promise<EvalResult> {
   try {
     const src = join(work, "src");
     mkdirSync(src);
+    const home = join(work, "home");
+    mkdirSync(home);
     const from = o.repo ? resolveRepo(o.repo, process.cwd()) : resolveRepo(task.repo, taskDir);
     log(`checkout ${o.commit.slice(0, 8)}`);
     try {
-      checkout(src, from, o.commit, task);
+      checkout(src, from, o.commit, task, o.gitTimeoutMs);
     } catch (err) {
       const why = String((err as { stderr?: string }).stderr || (err as Error).message);
       return end("inconclusive", `checkout failed: ${lastLines(why)}`);
@@ -299,7 +375,7 @@ export async function scoreCommit(o: ScoreOptions): Promise<EvalResult> {
     const serverLog = join(work, "server.jsonl");
     writeFileSync(observer, SERVER_OBSERVER);
     writeFileSync(serverLog, "");
-    const env = candidateEnv({ PORT: String(port) });
+    const env = candidateEnv(home, { PORT: String(port) });
     const watched = { ...env, NODE_OPTIONS: `--require "${observer}"`, PARITY_EVAL_LOG: serverLog };
     const step = async (name: string, command: string, e: NodeJS.ProcessEnv) => {
       log(`${name}: ${command}`);
@@ -379,7 +455,7 @@ export async function scoreCommit(o: ScoreOptions): Promise<EvalResult> {
     if (task.acceptance) {
       try {
         if (task.acceptance.files.length > 0)
-          git(src, "checkout", "-q", task.reference, "--", ...task.acceptance.files);
+          git({ env }, src, "checkout", "-q", task.reference, "--", ...task.acceptance.files);
         const r = await step("acceptance", task.acceptance.command, { ...env, BASE_URL: url });
         acceptance = judgeAcceptance(r.code, r.out);
       } catch (err) {
@@ -396,7 +472,7 @@ export async function scoreCommit(o: ScoreOptions): Promise<EvalResult> {
       prodUrl: goldenRec.meta.prodUrl,
       prodPages,
       candPages,
-      added: addedLines(src, task.start, o.commit),
+      added: addedLines(env, src, task.start, o.commit),
       server: parseServerLog(readFileSync(serverLog, "utf8"), port),
       acceptUnobservedServer: task.acceptUnobservedServer,
     });

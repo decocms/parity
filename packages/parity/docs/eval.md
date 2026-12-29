@@ -26,7 +26,7 @@ error.
 | `prompt`, `models`, `budgetUsd` | What the agent gets. Stored for the side that runs it; `score` does not read them |
 | `targetScore` | Score to reach. Optional when `acceptance` decides |
 | `serve` | `{ install?, build?, start }`, shell commands run in the checkout. `start` must listen on `$PORT` |
-| `acceptance` | Optional `{ command, files? }`. `command` runs while the candidate is served, with `$BASE_URL`. `files` are first restored from `reference`, so the agent's copy of the test decides nothing |
+| `acceptance` | Optional `{ command, files? }`. `command` runs while the candidate is served, with `$BASE_URL`. `files` are first restored from `reference`. [List every file that shapes the run](#the-acceptance-command) |
 | `acceptUnobservedServer` | Default `false`. See [the guard](#the-authenticity-guard) |
 
 ```json
@@ -43,7 +43,10 @@ error.
   "budgetUsd": 25,
   "targetScore": 95,
   "serve": { "install": "npm ci", "build": "npm run build", "start": "npm run preview -- --port $PORT" },
-  "acceptance": { "command": "npx playwright test home.spec.ts", "files": ["home.spec.ts"] }
+  "acceptance": {
+    "command": "npx playwright test home.spec.ts --config playwright.config.ts --retries 0",
+    "files": ["home.spec.ts", "playwright.config.ts"]
+  }
 }
 ```
 
@@ -55,12 +58,23 @@ says little: on a small fixture page, an almost empty candidate scored 90 and a 
 two commits do not come out clearly apart, the score cannot judge the task: use `acceptance`, or
 another task.
 
+### The acceptance command
+
+Only what is in `files` comes from the reference. Everything else is the candidate's, and it can decide
+the result: a runner config sets `retries`, `testDir` and `globalSetup`, and a test imports helpers. List
+the test, the runner's config and every local file they load. Name the config in the command, so another
+config file in the commit is not picked up, and call the runner directly instead of a `package.json`
+script. The installed runner still comes from the candidate's `package.json` and lockfile.
+
+A skipped test, or one that Playwright calls `flaky` (it failed, then passed on a retry), is
+`inconclusive`. Other runners may retry without saying so in their summary: turn retries off there.
+
 ## What `score` does
 
 1. Checks that the golden exists and its hash is the pinned one.
-2. Fetches the commit into a new temporary directory. The agent's working tree is never read.
-3. Installs, builds and serves it on a free port. These processes get a minimal environment, without
-   your API keys. **They still run the candidate's code on your machine**; this is not a sandbox.
+2. Fetches the commit into a new temporary directory, with your git credentials (SSH agent, token). The
+   agent's working tree is never read. A fetch that takes more than 15 minutes is stopped.
+3. Installs, builds and serves it on a free port, in [an environment of its own](#what-the-candidate-can-see).
 4. Runs `parity run --golden` on it, with no model call and no learning. It runs from the task file's
    directory, so a `.parityignore` there applies and one in the candidate's commit does not.
 5. Runs the acceptance command.
@@ -72,12 +86,27 @@ another task.
 | --- | --- | --- |
 | 0 | `pass` | Score at or over the target, acceptance passed, guard passed |
 | 1 | `fail` | Under the target, acceptance failed, the guard found production, the build failed, or the server exited |
-| 2 | `inconclusive` | Golden missing or changed, install failed, the server never answered, a page was not captured, `parity run` judged too little, acceptance skipped a test or named no passed one, the guard could not look |
+| 2 | `inconclusive` | Golden missing or changed, install failed, the server never answered, a page was not captured, `parity run` judged too little, acceptance skipped a test, passed one only on a retry or named no passed one, the guard could not look |
 
 A failure wins over `inconclusive`. When nothing was scored, `score` is `null`, never 0.
 
 `--metrics <file>` adds what only the agent's runner knows, all optional: `costUsd`, `wallSeconds`,
 `firstPassApproval` (0 to 1), `dispatches`. An absent value is "not measured", never zero.
+
+## What the candidate can see
+
+Install, build, serve and acceptance run with an empty `HOME`, deleted afterwards, and a short list of
+variables. No API key, token, SSH agent or parity setting is in it, and `~/.npmrc`, `~/.claude`,
+`~/.config` and `~/.gitconfig` are not found. An install that needs a private registry or your npm
+settings therefore fails, and the score is `inconclusive`.
+
+The directories where tools keep programs and downloads stay reachable, through the variables the tools
+read: `PLAYWRIGHT_BROWSERS_PATH`, `COREPACK_HOME`, `NVM_DIR`, `VOLTA_HOME`, `BUN_INSTALL`, `PNPM_HOME`,
+`YARN_GLOBAL_FOLDER` and `npm_config_cache`. Your value is used when it is set, otherwise the default
+directory when it exists. In a command write `. "$NVM_DIR/nvm.sh"`, not `~/.nvm`.
+
+**This is not a sandbox.** The code runs as your user with the network open, and can still read your files
+by their absolute path. Score commits you do not trust in a container or a virtual machine.
 
 ## The authenticity guard
 
@@ -100,6 +129,7 @@ evidence.
   under `vite preview` or `wrangler dev`), its requests are not observed and the result is
   `inconclusive`. `"acceptUnobservedServer": true` accepts that for the task: the other signals still
   apply and each result carries the note.
+- The server writes the log the hook feeds, so a candidate made to deceive can forge it.
 - Production's HTML rewritten as JSX (`className`) is not recognized.
 - A candidate that is itself a Fresh app cannot be scored against a Fresh production.
 - A page whose production content is a raw HTML block from the CMS can fail honestly committed content.
