@@ -147,6 +147,11 @@ function renderDashboard(run: Run): string {
       ${excludedLines(run.checks)
         .map((l) => `<div class="verdict-sub">Excluded, not judged: ${esc(l)}</div>`)
         .join("")}
+      ${
+        v.modulesNotMeasured?.length
+          ? `<div class="verdict-sub">Modules not measured (out of the score): ${esc(v.modulesNotMeasured.join(", "))}</div>`
+          : ""
+      }
       <div class="verdict-meta">
         <span><strong>${v.checksPassed}</strong> checks pass</span>
         <span><strong>${v.checksFailed}</strong> fail</span>
