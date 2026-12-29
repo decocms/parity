@@ -9,7 +9,7 @@ import {
   startReindex,
 } from "./cockpit-actions.ts";
 import { waiveCoverage } from "../migrate/coverage.ts";
-import { EVIDENCE_MAX_BYTES, MANUAL_STATUSES, type ManualStatus, recordManual } from "../qa/manual.ts";
+import { EVIDENCE_MAX_BYTES, ITEM_STATUSES, type ItemStatus, recordItem } from "../qa/checklist.ts";
 import type { CockpitContext } from "./cockpit-api.ts";
 import { detectSettings, getSettings, saveSettings } from "./cockpit-settings.ts";
 import {
@@ -49,7 +49,7 @@ export async function cockpitWriteRoute(
     await tasks(req, res, path, ctx);
     return true;
   }
-  if (path === "/api/qa/manual/record" && req.method === "POST") {
+  if (path === "/api/qa/checklist/record" && req.method === "POST") {
     await manualRecord(req, res, ctx);
     return true;
   }
@@ -330,8 +330,8 @@ function targetDirOf(planDir: string): string {
 }
 
 /**
- * `POST /api/qa/manual/record` `{ id, status, note?, by?, evidence?: [{ name, data (base64) }] }` —
- * a person's verdict on a device-checklist case, photos included. Its own body reader: the plan
+ * `POST /api/qa/checklist/record` `{ id, status, note?, by?, evidence?: [{ name, data (base64), side? }] }` —
+ * a person's verdict on a QA checklist item, photos included. Its own body reader: the plan
  * writes cap JSON at 64 KB and a phone photo is megabytes. Same origin and content-type rules.
  */
 async function manualRecord(req: IncomingMessage, res: ServerResponse, ctx: CockpitContext): Promise<void> {
@@ -354,16 +354,20 @@ async function manualRecord(req: IncomingMessage, res: ServerResponse, ctx: Cock
     return json(res, 400, { error: "invalid JSON" });
   }
   const id = typeof body.id === "string" ? body.id : "";
-  const status = body.status as ManualStatus;
-  if (!id || !MANUAL_STATUSES.includes(status)) return json(res, 400, { error: `id and status (${MANUAL_STATUSES.join(", ")}) are required` });
+  const status = body.status as ItemStatus;
+  if (!id || !ITEM_STATUSES.includes(status)) return json(res, 400, { error: `id and status (${ITEM_STATUSES.join(", ")}) are required` });
   const files = Array.isArray(body.evidence) ? (body.evidence as Array<Record<string, unknown>>) : [];
   if (files.length > 3) return json(res, 400, { error: "at most 3 files per record" });
   try {
-    const c = recordManual(ctx.planDir, id, {
+    const c = recordItem(ctx.planDir, id, {
       status,
       note: typeof body.note === "string" ? body.note : undefined,
       by: typeof body.by === "string" ? body.by : "cockpit",
-      evidence: files.map((f) => ({ name: String(f.name ?? ""), bytes: Buffer.from(String(f.data ?? ""), "base64") })),
+      evidence: files.map((f) => ({
+        name: String(f.name ?? ""),
+        bytes: Buffer.from(String(f.data ?? ""), "base64"),
+        ...(f.side === "prod" || f.side === "cand" || f.side === "device" ? { side: f.side } : {}),
+      })),
     });
     return json(res, 200, c);
   } catch (err) {

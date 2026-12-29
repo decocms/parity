@@ -53,7 +53,9 @@ export function parseCssColor(input: string | null | undefined): ParsedColor | n
   const [body = "", alphaRaw] = (m[2] as string).split("/").map((x) => x.trim());
   // Legacy comma syntax carries alpha as a 4th comma part, modern syntax after `/`.
   const parts = body.split(/[\s,]+/).filter(Boolean);
-  let alphaStr = alphaRaw;
+  // Typed wide: `parts.pop()` is `string | undefined`, and the cockpit compiles this file too
+  // (through `qa/checklist.ts`) with `noUncheckedIndexedAccess`.
+  let alphaStr: string | undefined = alphaRaw;
   if (
     alphaStr === undefined &&
     (fn === "rgba" || fn === "rgb" || fn === "hsla") &&

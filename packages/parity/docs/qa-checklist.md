@@ -1,0 +1,93 @@
+# `parity qa checklist` — what a person checks, in one place
+
+A site's QA has two halves. Runs measure what a browser can (`parity run`, `sweep`,
+`--scenario`). People check the rest:
+- the features a client cares about;
+- the third parties;
+- where a form's data lands;
+- what VoiceOver says;
+- whether a link opened from WhatsApp lands on the product.
+
+Until now that second half lived in spreadsheets and in a QA page hand-built per project. The
+checklist puts it next to the first half, in `.parity/qa/checklist.json`. It works with or without
+a migration, from the CLI or the cockpit.
+
+```bash
+parity qa checklist init --dir .parity --cand https://cand.example.com --prod https://www.example.com \
+  --plp /roupas/camisetas --pdp /camiseta-x/p --search "/s?q=camiseta"
+parity qa checklist list --dir .parity                  # by section, with the automated suggestion
+parity qa checklist record page-pdp --dir .parity --status partial \
+  --note "simulador de frete sem a aba retirar na loja" --evidence frete.png --side cand
+parity qa checklist record feature-checkout --dir .parity --status done \
+  --by "QA" --note "compra até o Pix em produção, pedido cancelado"
+```
+
+## Sections and items
+
+| Section | Starting items |
+| --- | --- |
+| Páginas | home, PLP, PDP, busca, carrinho, 404 |
+| Features | header, footer, minicart, login, regionalização, compra completa |
+| Terceiros | tracking e tags, scripts de terceiros |
+| Formulários | newsletter, fale conosco |
+| Rotas e SEO | meta/canonical, redirects, sitemap e robots |
+| Performance | Core Web Vitals, cache na borda |
+| Segurança | revisão de segurança |
+| No aparelho | VoiceOver (PDP, menu), Modo Pouca Energia, 3G no iPhone, link no WhatsApp/Instagram/Facebook, Safari anônimo |
+
+Each item can carry:
+- the detail to look at, and a list;
+- products to test it with;
+- for a form, where the data lands in prod and in the candidate;
+- the path it opens;
+- photos or videos marked as prod, candidate or device.
+
+`--sections device` starts with only some sections; a later `init` adds the rest.
+
+## Rules
+
+- **A person's verdict is never overwritten.** `init` adds the items a checklist lacks and leaves
+  every existing one as it was. An invalid file is refused, never replaced.
+- **Anything short of `done` says why.** `partial`, `fail` and `blocked` need `--note`.
+- **An automated check only suggests.** An item `backedBy` checks (`page-404` ← `not-found-parity`,
+  `seo-redirects` ← `redirects-parity` …) shows what the newest run of those checks said:
+  - `ok` only when they all ran and passed;
+  - `com achados` on any fail or warn;
+  - `não medido` when none ran.
+  The status stays what a person recorded.
+- **One human record for go-live.** `feature-checkout` attests the `checkout` readiness item. When
+  a QA profile ([qa-profiles.md](./qa-profiles.md)) marks `checkout` as needing a human
+  attestation, a `done` on that item (with `--by` and `--note`) is that attestation, same as
+  `parity qa attest checkout`.
+- **Evidence** (png, jpg, webp, heic, mp4, mov; up to 20 MB) goes to `.parity/qa/evidence/`. Only
+  files an item lists are ever served.
+- **The device checklist of the previous version** (`qa/manual.json`) is read as the "No aparelho"
+  section with every verdict kept, and written to `checklist.json` on the next change. The old
+  file is never deleted.
+
+## Go-live item `qa-checklist`
+
+- **Opt-in:** absent until a checklist exists, so no migration or QA gains a blocker it never asked
+  for.
+- **Once started:**
+  - `unknown` while anything is `todo`, `partial` or `blocked`;
+  - `fail` on any failed item;
+  - `pass` only when every item is `done`.
+- **An empty checklist** is `unknown`.
+- **Modes:** it appears in both the migration and the standalone (`qa.json`) readiness.
+
+## Cockpit
+
+Cenários › **Checklist**:
+- items by section, each with its progress and a filter by status;
+- the automated suggestion beside each item;
+- each item shows:
+  - steps and expected result;
+  - products to test;
+  - where a form saves;
+  - its evidence, labelled prod / candidate / device;
+  - links to the candidate and the same page on prod.
+- **Device items** add a QR code and "copy link to send in the app".
+- **Record form:** result, a note when required, photos straight from the camera with the side
+  they show. It is a cockpit write (`POST /api/qa/checklist/record`); on the hub the tab is
+  read-only.

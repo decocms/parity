@@ -24,8 +24,8 @@ describe("readiness grouping", () => {
     expect(readinessAction(item("coverage", "fail", "page:/p/sku"))).toEqual({ label: "Ver página", link: "page:/p/sku" });
     expect(readinessAction(item("coverage", "fail", "coverage"))?.label).toBe("Ver cobertura");
   });
-  it("the device-checklist item opens the checklist tab", () => {
-    expect(readinessAction(item("manual-scenarios", "fail", "scenarios"))).toEqual({ label: "Abrir roteiro", link: "scenarios" });
+  it("the QA checklist item opens the checklist tab", () => {
+    expect(readinessAction(item("qa-checklist", "fail", "qa-checklist"))).toEqual({ label: "Abrir checklist", link: "qa-checklist" });
   });
   it("a link to a report the hub does not render gets no button", () => {
     expect(readinessAction(item("score", "pass", "run:2"))).toBeNull();
