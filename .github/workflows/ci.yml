@@ -52,6 +52,11 @@ jobs:
       - name: Plugin references resolve
         run: bun run check-refs
 
+      # A script and not a vitest file: a pull request runs only the tests its diff touches, and
+      # nothing imports LICENSE.
+      - name: Published packages carry the license
+        run: bun run check-license
+
       # Real-browser fixtures (section-capture-obscured) launch Chromium; the
       # runner image does not ship Playwright's build. Installing beats
       # skipping: a skipped fixture is a guard that stops guarding unseen.

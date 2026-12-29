@@ -1,9 +1,9 @@
 {
   "name": "@decocms/catalog",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Move a product catalog between commerce platforms: independent source and target modules joined by a canonical model, idempotent plans, a resumable load, rollback.",
   "type": "module",
-  "license": "MIT",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/decocms/parity.git",
@@ -24,7 +24,7 @@
       "default": "./dist/index.js"
     }
   },
-  "files": ["dist", "src", "README.md", "LICENSE"],
+  "files": ["dist", "src", "README.md", "LICENSE", "NOTICE"],
   "scripts": {
     "build": "bun build src/cli.ts src/index.ts --target=node --outdir=dist --external chalk --external commander && chmod +x dist/cli.js",
     "check": "tsc --noEmit",

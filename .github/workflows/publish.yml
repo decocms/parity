@@ -160,6 +160,10 @@ jobs:
           echo "::error::bun install failed 3 times"
           exit 1
 
+      # A published version keeps its license for good, and this workflow does not wait for CI.
+      - name: Published packages carry the license
+        run: bun run check-license
+
       # catalog goes first: parity's published package.json depends on it by version, so that
       # version has to exist on npm before parity's does. Same version rule as parity's (see the
       # header) — the helper is shared so the two can never disagree about it.

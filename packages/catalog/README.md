@@ -177,3 +177,8 @@ Still planned for 40k+ catalogs:
 - price-range bisection to get past the 2500-offset cap of the search API;
 - a two-pass load: skeleton first, the rest of the images after;
 - an adaptive rate limiter.
+
+## License
+
+[PolyForm Noncommercial 1.0.0](./LICENSE). Commercial use needs a written agreement with deco: see
+[Can I use this?](https://github.com/decocms/parity#can-i-use-this)
