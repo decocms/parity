@@ -931,4 +931,4 @@ Measure with `parity probe` (run `parity probe --help` first), verify with `pari
   so a briefer hop per dispatch would add a model call and a file round-trip to every card
   and buy nothing. `briefer` stays for a reviewer's free-text note from the cockpit, where
   the job is measuring `context.json` and finding the file, which you do not do; pass its
-  `out` path as the card's `Findings`.
+  `out` path (`<target.dir>/.parity/briefs/<section>.md`) as the card's `Findings`.

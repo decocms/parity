@@ -201,6 +201,8 @@ export const PARITY_ENTRIES: readonly LayoutItem[] = [
   internal("hunt/", "hunter agent hand-off artifacts (known.json, coverage.json, round-*.json, evidence): read only the path a report hands back"),
   file("cards/", "`parity card`", "parity card ls", { neverReadWhole: true }),
   file("runs/", "`parity run --output .parity/runs`", "parity summary --json"),
+  internal("briefs/", "`briefer`: <section>.md, one brief per section; `porter`/`fixer` read only the path their dispatch hands them"),
+  internal("migrate/", "`parity capture --out <target>/.parity/migrate`: <host>/ capture output; bring its plan in with `parity plan merge`, then read it with `parity plan status --json`"),
   internal("spill/", "the output-spill hook", { neverReadWhole: true }),
   internal("jobs/", "runner (<name>.log/.pid) and the cockpit; background jobs — pid and log files live here, never loose in .parity/", { neverReadWhole: true }),
   internal("tasks/", "the cockpit task launcher", { neverReadWhole: true }),
@@ -236,6 +238,9 @@ export const MISPLACED: readonly { pattern: string; home: string }[] = [
   { pattern: "^migration-plan.+\\.json$", home: "migration-plan.json (merge with `parity plan merge`)" },
   { pattern: "\\.local\\.json$", home: "the file it shadows (the registered one is the only copy)" },
   { pattern: "\\.(pid|log)$", home: "jobs/<name>.pid / jobs/<name>.log" },
+  { pattern: "^go-?live-?(notes?|checklist)$", home: "the `cutover` section of qa/checklist.json (`parity qa checklist add <id> --section cutover --label <what to verify>`, gated by `parity readiness --cutover`)" },
+  { pattern: "^routing-?conflicts?$", home: "a parked question (`parity question add`), then `state.decisions` once the owner answers (`parity state append decisions`)" },
+  { pattern: "^lock-?files?(-?rules?)?$", home: "`conventions.rules`, which porter and fixer receive verbatim" },
 ];
 
 export function misplacedHome(name: string): string | null {
