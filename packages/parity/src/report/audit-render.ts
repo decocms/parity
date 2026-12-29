@@ -18,8 +18,10 @@ export function renderAuditHtmlReport(input: {
   url: string;
   generatedAt: string;
   durationMs: number;
+  /** What the migration turned off, one line each (`excludedLines`). */
+  excluded?: string[];
 }): string {
-  const { result, url, generatedAt, durationMs } = input;
+  const { result, url, generatedAt, durationMs, excluded = [] } = input;
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -51,6 +53,7 @@ export function renderAuditHtmlReport(input: {
 
   <section class="container">
     ${renderDashboard(result)}
+    ${excluded.map((l) => `<p class="hero-meta">Excluded, not judged: ${htmlEscape(l)}</p>`).join("")}
 
     <h2>Issues by severity</h2>
     ${renderIssuesBySeverity(result.allIssues)}

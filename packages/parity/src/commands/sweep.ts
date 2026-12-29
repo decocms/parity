@@ -21,6 +21,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { type RoutesScope, scopeOrExit } from "../scope/routes.ts";
+import { capabilitiesDir, capabilitiesOffOrExit, offMessage, offOwner } from "../scope/capabilities.ts";
 import chalk from "chalk";
 import { z } from "zod";
 import { STUDIO_LOGIN_HINT, studioConfigFromEnv } from "../board/studio.ts";
@@ -173,11 +174,17 @@ export async function sweepCommand(opts: SweepCommandOptions): Promise<number> {
   const rc = loadParityRc();
   if (opts.loginEmail) process.env.PARITY_LOGIN_EMAIL = opts.loginEmail;
   if (opts.loginPassword) process.env.PARITY_LOGIN_PASSWORD = opts.loginPassword;
+  const off = capabilitiesOffOrExit(capabilitiesDir(opts.routes));
+  if (off["browser-sweep"]) {
+    console.error(chalk.red(`  ✖ ${offMessage("parity sweep", { capability: "browser-sweep", ...off["browser-sweep"] })}`));
+    return 2;
+  }
   // An explicit --flows is the operator's call and runs as given; the default list is trimmed to
   // what the site can exercise.
   let skippedFlows: SkippedFlow[] = [];
   let flows = opts.flows?.trim() ?? "";
   let profile: SiteProfile | undefined;
+  let store = true;
   if (!flows) {
     // A recorded decision beats detection (same order as `run`): detection reads the page shell, and
     // a content site inside a store's header/footer reads as commerce.
@@ -188,8 +195,17 @@ export async function sweepCommand(opts: SweepCommandOptions): Promise<number> {
       profile,
       recorded ? "recorded in .parity/migration.json siteProfile" : undefined,
     );
-    flows = split.run.join(",");
-    skippedFlows = split.skipped;
+    const owned = (f: string) => offOwner(off, "flows", f);
+    flows = split.run.filter((f) => !owned(f)).join(",");
+    skippedFlows = [
+      ...split.skipped,
+      ...split.run.flatMap((flow) => {
+        const o = owned(flow);
+        return o ? [{ flow, reason: `capability ${o.capability} is off (${o.reason})` }] : [];
+      }),
+    ];
+    // A store with only its login off is still a store: its other probes stay.
+    store = split.skipped.length === 0 && !off["purchase-journey"];
     for (const f of skippedFlows) console.log(chalk.yellow(`  pulado: ${f.flow} — ${f.reason}`));
   }
 
@@ -247,7 +263,7 @@ export async function sweepCommand(opts: SweepCommandOptions): Promise<number> {
     rc,
     opts.json,
     opts.specs,
-    skippedFlows.length === 0,
+    store,
     sweepScope,
     { skip: Boolean(cut) },
   );

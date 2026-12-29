@@ -3,12 +3,13 @@ import { join } from "node:path";
 import { loadPlan } from "../migrate/plan.ts";
 import { loadSiteIndex } from "../migrate/site-index.ts";
 import { standaloneContext } from "../qa/mode.ts";
-import { standaloneReadiness } from "../qa/readiness.ts";
+import { standaloneGate, standaloneReadiness } from "../qa/readiness.ts";
 import { interruptedFlows } from "../qa/runs.ts";
 import { scoreOfRecord } from "../migrate/score.ts";
 import { llmFeatureHealth } from "../llm/usage.ts";
 import { defaultOutput, readEvents, readJson, readJsonl, readQuestions } from "./data.ts";
 import { checklistReadinessItem, cutoverReadinessItem } from "../qa/checklist.ts";
+import { type Capability, capabilitiesOff } from "../scope/capabilities.ts";
 import { parseQueue } from "./queue.ts";
 import { queueOf } from "./queue-overlay.ts";
 import {
@@ -39,8 +40,8 @@ export interface Readiness {
   checkedAt: string;
   items: ReadinessItem[];
   /**
-   * Standalone QA only (`qa/readiness.ts`): the items the profile turned off, each with its reason.
-   * Absent in migration mode. An excluded item is never in `items` and never a pass.
+   * The items the QA profile (standalone, `qa/readiness.ts`) or the capability registry turned off,
+   * each with its reason. Absent in a migration with nothing off. An excluded item is never in `items` and never a pass.
    */
   excluded?: ExcludedItem[];
   /**
@@ -94,12 +95,46 @@ export interface ReadinessOptions {
 }
 
 export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {
-  const r = judged(dir, opts);
+  const r = withoutOffCapabilities(dir, () => judged(dir, opts), opts.now);
   const cutover = cutoverReadinessItem(dir);
   if (!cutover) return r;
   if (!opts.cutover) return { ...r, cutover: { status: cutover.status, detail: cutover.detail } };
   const item = { ...cutover, evidence: cutover.evidence && evidenceShown(dir)(cutover.evidence) };
   return { ...r, ready: r.ready && cutover.status === "pass", items: [...r.items, item] };
+}
+
+/** What each capability answers for. An item not here is judged whatever the registry says. */
+const ITEM_CAPABILITY: Partial<Record<string, Capability>> = {
+  login: "login",
+  checkout: "purchase-journey",
+  "purchase-journey": "purchase-journey",
+  "qa-sweep": "browser-sweep",
+  perf: "perf",
+};
+
+/** Move the items of a capability that is off to `excluded`: they neither pass nor hold `ready` back. */
+function withoutOffCapabilities(dir: string, judge: () => Readiness, now = new Date()): Readiness {
+  let off: ReturnType<typeof capabilitiesOff>;
+  try {
+    off = capabilitiesOff(dir);
+  } catch (e) {
+    // What applies is not known, so nothing can be judged: one `unknown` item, as for a broken qa.json.
+    const item: ReadinessItem = { id: "capabilities", label: "Registro de capacidades legível", status: "unknown", detail: (e as Error).message };
+    return { ready: false, checkedAt: now.toISOString(), items: [item] };
+  }
+  const r = judge();
+  const reasonOf = (i: ReadinessItem) => {
+    const c = ITEM_CAPABILITY[i.id];
+    return c && off[c] && `capacidade ${c} desligada: ${off[c].reason}`;
+  };
+  const excluded = r.items.flatMap((i) => {
+    const reason = reasonOf(i);
+    return reason ? [{ id: i.id, label: i.label, reason }] : [];
+  });
+  if (!excluded.length) return r;
+  const items = r.items.filter((i) => !reasonOf(i));
+  const ready = r.standalone ? standaloneGate(items) : items.every((i) => i.status === "pass");
+  return { ...r, ready, items, excluded: [...(r.excluded ?? []), ...excluded] };
 }
 
 function judged(dir: string, opts: ReadinessOptions): Readiness {

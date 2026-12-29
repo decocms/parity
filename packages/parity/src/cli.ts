@@ -432,7 +432,9 @@ program
     "--profile <type>",
     "Site profile: commerce | content. Scopes modules/flows/CEP. `content` (blog/custom site with no storefront) drops the e2e purchase journey, scopes flows to the homepage, and skips CEP. Auto-detected from the platform when omitted. Issues #254/#255.",
   )
-  .action(async (opts) => {
+  .action(async (opts, cmd: Command) => {
+    // `--flows purchase-journey` equals the default: only commander knows whether it was typed.
+    opts.flowsGiven = opts.flow !== undefined || cmd.getOptionValueSource("flows") === "cli";
     // --flow is just sugar for --flows with a single value
     if (opts.flow) {
       opts.flows = opts.flow;
@@ -2948,7 +2950,7 @@ program
 const capabilities = program
   .command("capabilities")
   .description(
-    "What this migration turns on and off (.parity/capabilities.json): purchase-journey, catalog, cms-content, login, perf, browser-sweep. Without the file the defaults come from siteProfile and the intake (a content site starts without purchase-journey, catalog and login). An invalid file or an unknown capability is exit 2, never 'all on'. Every edit logs a capabilities-changed event. The registry is recorded and shown; checks and dispatch do not read it yet. See docs/capabilities.md.",
+    "What this migration turns on and off (.parity/capabilities.json): purchase-journey, catalog, cms-content, login, perf, browser-sweep. Without the file the defaults come from siteProfile and the intake (a content site starts without purchase-journey, catalog and login). An invalid file or an unknown capability is exit 2, never 'all on'. Every edit logs a capabilities-changed event. `run`, `e2e`, `sweep`, `check` and `readiness` obey it and report what is off as excluded, never as a pass; agent dispatch does not read it yet. See docs/capabilities.md.",
   )
   // Without this the parent takes a subcommand's --dir and the edit lands in ./.parity instead.
   .enablePositionalOptions()

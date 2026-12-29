@@ -1,6 +1,7 @@
 import { copyFileSync, existsSync, mkdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import { ALL_CHECKS_BY_NAME } from "../checks/index.ts";
+import { type CapabilitiesOff, offOwner } from "../scope/capabilities.ts";
 import type { CaptureResult } from "../commands/heatmap.ts";
 import { type Platform, detectPlatform } from "../learned/platform.ts";
 import {
@@ -78,6 +79,8 @@ export interface GoldenPlanInput {
   viewports: Viewport[];
   /** Checks this run will execute (`--only`/`--skip`); undefined = all of them. */
   checkNames?: ReadonlySet<string>;
+  /** Capabilities this run leaves out: their checks need nothing from the golden. */
+  capabilitiesOff?: CapabilitiesOff;
   flows: string[];
   /** `--pages` / `--pages-file`, already parsed; null when not given. */
   explicitPages: GoldenPagePair[] | null;
@@ -136,10 +139,14 @@ export function planGoldenRun(rec: LoadedRecording, input: GoldenPlanInput): Gol
   // fetch.json only holds the requests of the checks that ran at recording time, and a golden run
   // serves prod-origin requests ONLY from it: a wider selection would turn every uncovered check
   // into a "stale" one.
-  if (rec.meta.checkNames) {
-    const recorded = new Set(rec.meta.checkNames);
-    const wanted = input.checkNames ?? new Set(Object.keys(ALL_CHECKS_BY_NAME));
-    const uncovered = [...wanted].filter((n) => !recorded.has(n)).sort();
+  const recordedOff = rec.ctx.capabilitiesOff ?? {};
+  if (rec.meta.checkNames || Object.keys(recordedOff).length > 0) {
+    const all = Object.keys(ALL_CHECKS_BY_NAME);
+    const recorded = new Set((rec.meta.checkNames ?? all).filter((n) => !offOwner(recordedOff, "checks", n)));
+    const wanted = input.checkNames ?? new Set(all);
+    const uncovered = [...wanted]
+      .filter((n) => !recorded.has(n) && !offOwner(input.capabilitiesOff, "checks", n))
+      .sort();
     if (uncovered.length > 0) {
       errors.push(
         `the golden was recorded with a check selection that does not cover ${uncovered.length} check(s) this run executes (${uncovered.join(", ")}); narrow --only/--skip or record a new golden`,

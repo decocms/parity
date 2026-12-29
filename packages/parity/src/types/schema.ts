@@ -798,6 +798,12 @@ export const CheckResult = z.object({
   inconclusive: z.number().int().nonnegative().optional(),
   /** What one unit is: `page-pair` | `flow-step` | ... A free string so a newer unit still parses here. */
   unit: z.string().optional(),
+  /**
+   * Left out because the migration turned `capability` off (`.parity/capabilities.json`). The check
+   * did not run: `status` is `skipped`, and it counts in no verdict, score or total. With `part`, the
+   * check ran and only that part was left out, so the rest of the result counts as usual.
+   */
+  excluded: z.object({ capability: z.string(), reason: z.string(), part: z.string().optional() }).optional(),
 });
 export type CheckResult = z.infer<typeof CheckResult>;
 
