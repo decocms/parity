@@ -58,7 +58,7 @@ function readFileValues(file: string | undefined): Partial<Record<SettingKey, st
 }
 
 /** tmp + rename, mode 0600 from the first byte: a reader never sees a half-written file, or a world-readable one. */
-export function writeSettingsFile(file: string, values: Partial<Record<SettingKey, string>>): void {
+export function writeSettingsFile(file: string, values: Record<string, string | undefined>): void {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
   const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
   writeFileSync(tmp, `${JSON.stringify(values, null, 2)}\n`, { mode: 0o600 });

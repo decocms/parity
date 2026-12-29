@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Hub: people sign in with deco Studio (`parity hub --sign-in-org <id> --admins <list>`), off by default.**
+  Only members of that one organization get in; membership is confirmed again within 5 minutes, and access
+  stops when Studio cannot confirm it. Admins are the people the operator names; everyone else reads. With it on,
+  the shared token and the admin token open nothing (MCP clients and `parity chat say` included) and the side by
+  side is off, because the compared sites would run with the person's session. See `docs/hub.md`, "Sign in with
+  Studio".
 * **Hub settings redone on the design system, and four ways to add a Claude account.** `/settings` is now
   three tabs (Contas do Claude, Máquinas, Hub) built from `@decocms/ui` (surfaces, dialogs, sheets,
   confirmations instead of `window.confirm`/`prompt`), with the admin token behind a lock in the header.
@@ -200,6 +206,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **Hub: a host name that starts with `127.` is no longer taken for loopback.** `127.example.com` passed the
+  `Host` check that guards a hub without a token against DNS rebinding.
 * **A capture no longer waits out skeleton placeholders that never clear.** The autoscroll waited up
   to 1.5 s per step for any placeholder in the document, and the screenshot wait 5 s: a page with a
   few permanent placeholders (an image overlay) paid the whole cap on every step of every capture
