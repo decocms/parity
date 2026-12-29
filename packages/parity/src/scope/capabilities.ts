@@ -1,5 +1,5 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { z } from "zod";
 import { emitEvent } from "../events.ts";
 import { recordedProfile } from "../learned/platform.ts";
@@ -7,7 +7,7 @@ import type { CheckResult, FlowName } from "../types/schema.ts";
 
 /**
  * What a migration turns on and off (`<dir>/.parity/capabilities.json`): the ONE registry, and the
- * one map from a capability to the checks, flows and agents it owns. A flow is listed only when no
+ * one map from a capability to the checks, flows, agents and readiness items it owns. A flow is listed only when no
  * baseline check needs it (`search` is not: `search-presence` reads it).
  *
  * Same contract as `routes.json`: opt-in, one reader (`parity capabilities --json`), one writer
@@ -24,6 +24,7 @@ export const CAPABILITIES = {
     checks: ["purchase-journey-flow", "cart-reveal-mode-divergence", "cart-interactions-flow", "checkout-panels"],
     flows: ["purchase-journey", "cart-interactions", "checkout"],
     agents: [],
+    readiness: ["checkout", "purchase-journey"],
   },
   catalog: {
     description: "product search, listing and product pages, and moving the product catalog",
@@ -39,15 +40,21 @@ export const CAPABILITIES = {
     ],
     flows: ["plp", "pdp"],
     agents: ["catalog-migrator"],
+    readiness: [],
   },
-  "cms-content": { description: "writing content to the target CMS", checks: [], flows: [], agents: ["cms-writer"] },
-  login: { description: "sign-in and the account area", checks: ["login-flow"], flows: ["login", "account-area"], agents: [] },
-  perf: { description: "Web Vitals and performance work", checks: ["web-vitals-mobile"], flows: [], agents: ["perf-optimizer"] },
-  "browser-sweep": { description: "the `parity sweep` probes", checks: ["sweep-flows"], flows: ["adversarial"], agents: ["sweeper"] },
+  "cms-content": { description: "writing content to the target CMS", checks: [], flows: [], agents: ["cms-writer"], readiness: [] },
+  login: { description: "sign-in and the account area", checks: ["login-flow"], flows: ["login", "account-area"], agents: [], readiness: ["login"] },
+  perf: { description: "Web Vitals and performance work", checks: ["web-vitals-mobile"], flows: [], agents: ["perf-optimizer"], readiness: ["perf"] },
+  "browser-sweep": { description: "the `parity sweep` probes", checks: ["sweep-flows"], flows: ["adversarial"], agents: ["sweeper"], readiness: ["qa-sweep"] },
 } as const satisfies Record<
   string,
-  { description: string; checks: readonly string[]; flows: readonly FlowName[]; agents: readonly string[] }
+  { description: string; checks: readonly string[]; flows: readonly FlowName[]; agents: readonly string[]; readiness: readonly string[] }
 >;
+
+/** A baseline check that keeps running without the part that belongs to a capability that is off. */
+export const PARTIAL_CHECKS = {
+  "purchase-journey": { check: "datalayer-diff", part: "e-commerce events" },
+} as const;
 
 export type Capability = keyof typeof CAPABILITIES;
 const IDS = Object.keys(CAPABILITIES) as [Capability, ...Capability[]];
@@ -134,6 +141,7 @@ const FileSchema = z.object({
   updatedAt: z.string().optional(),
 });
 type CapabilitiesFile = z.infer<typeof FileSchema>;
+type Off = Partial<Record<Capability, string>>;
 
 interface CapabilityState {
   enabled: boolean;
@@ -143,8 +151,13 @@ interface CapabilityState {
   reason?: string;
 }
 
+interface Resolved {
+  state: "none" | "valid";
+  capabilities: Record<Capability, CapabilityState>;
+  file?: CapabilitiesFile;
+}
 export type CapabilitiesResolution =
-  | { state: "none" | "valid"; capabilities: Record<Capability, CapabilityState>; file?: CapabilitiesFile }
+  | Resolved
   | { state: "invalid"; file: string; reason: string };
 
 class InvalidFile extends Error {
@@ -170,17 +183,36 @@ function readJson(file: string): unknown {
  * `scope.catalog: false` is NOT read: it means "do not move the catalog between platforms", which
  * most stores answer, and it must not silence the listing and product page checks.
  */
-function offByDefault(dir: string): Partial<Record<Capability, string>> {
+function offByDefault(dir: string): Off {
   // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
   const state = readJson(join(dir, "migration.json")) as any;
   // biome-ignore lint/suspicious/noExplicitAny: read raw so an older intake never throws here
   const intake = readJson(join(dir, "intake.json")) as any;
-  const off: Partial<Record<Capability, string>> = {};
+  const off: Off = {};
   if ((state?.accounts?.loginTest ?? intake?.accounts?.loginTest) === "none") off.login = "intake: accounts.loginTest is none";
   if (intake?.scope?.cmsContent === false) off["cms-content"] = "intake: scope.cmsContent is false";
   if (state?.siteProfile === "content")
     for (const c of ["purchase-journey", "catalog", "login"] as const) off[c] = "siteProfile: content";
   return off;
+}
+
+function resolved(file: CapabilitiesFile | undefined, off: Off): Resolved {
+  const capabilities = Object.fromEntries(
+    IDS.map((id): [Capability, CapabilityState] => {
+      const decided = file?.enabled[id];
+      const reason = decided === undefined ? off[id] : file?.reasons[id];
+      return [
+        id,
+        {
+          enabled: decided ?? !(id in off),
+          source: decided === undefined ? "default" : "file",
+          // A hand-edited file can turn something off without saying why; say that, never nothing.
+          ...(reason ? { reason } : decided === false ? { reason: `no reason recorded in ${FILE}` } : {}),
+        },
+      ];
+    }),
+  ) as Record<Capability, CapabilityState>;
+  return { state: file ? "valid" : "none", capabilities, ...(file ? { file } : {}) };
 }
 
 /** The single reader. `none` = no file, so every value is a default. */
@@ -193,24 +225,7 @@ export function resolveCapabilities(dir: string): CapabilitiesResolution {
       const reason = parsed.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; ");
       return { state: "invalid", file: path, reason: `${reason} (capabilities: ${IDS.join(", ")})` };
     }
-    const file = parsed?.data;
-    const off = offByDefault(dir);
-    const capabilities = Object.fromEntries(
-      IDS.map((id): [Capability, CapabilityState] => {
-        const decided = file?.enabled[id];
-        const reason = decided === undefined ? off[id] : file?.reasons[id];
-        return [
-          id,
-          {
-            enabled: decided ?? !(id in off),
-            source: decided === undefined ? "default" : "file",
-            // A hand-edited file can turn something off without saying why; say that, never nothing.
-            ...(reason ? { reason } : decided === false ? { reason: `no reason recorded in ${FILE}` } : {}),
-          },
-        ];
-      }),
-    ) as Record<Capability, CapabilityState>;
-    return { state: file ? "valid" : "none", capabilities, ...(file ? { file } : {}) };
+    return resolved(parsed?.data, offByDefault(dir));
   } catch (e) {
     if (e instanceof InvalidFile) return { state: "invalid", file: e.file, reason: e.reason };
     throw e;
@@ -218,11 +233,12 @@ export function resolveCapabilities(dir: string): CapabilitiesResolution {
 }
 
 /**
- * The single write path (CLI and hub): validates, writes atomically, logs
- * `capabilities-changed {by, from, to}`. Throws on an unknown capability, on turning one off with
- * no reason, and on an invalid registry (it is fixed or removed by a person, never replaced).
+ * What the registry becomes with `change` applied; nothing is written. The one validation behind the
+ * writer and the preview, so a preview can never accept what the save refuses. Throws on an unknown
+ * capability, on turning one off with no reason, and on an invalid registry (it is fixed or removed
+ * by a person, never replaced).
  */
-export function writeCapabilities(dir: string, change: Record<string, boolean>, opts: { by: string; reason?: string }): void {
+function applyChange(dir: string, change: Record<string, boolean>, opts: { by: string; reason?: string }) {
   const unknown = Object.keys(change).filter((c) => !Object.hasOwn(CAPABILITIES, c));
   if (unknown.length) throw new Error(`unknown capability ${unknown.join(", ")} (capabilities: ${IDS.join(", ")})`);
   if (!Object.keys(change).length) throw new Error(`name at least one capability (${IDS.join(", ")})`);
@@ -248,6 +264,15 @@ export function writeCapabilities(dir: string, change: Record<string, boolean>, 
     updatedBy: opts.by,
     updatedAt: new Date().toISOString(),
   };
+  return { before, next };
+}
+
+/**
+ * The single write path (CLI and hub): validates (`applyChange`), writes atomically, logs
+ * `capabilities-changed {by, from, to}`.
+ */
+export function writeCapabilities(dir: string, change: Record<string, boolean>, opts: { by: string; reason?: string }): void {
+  const { before, next } = applyChange(dir, change, opts);
   mkdirSync(dir, { recursive: true });
   const path = join(dir, FILE);
   const tmp = `${path}.${process.pid}.tmp`;
@@ -269,13 +294,75 @@ export type CapabilitiesOff = Partial<Record<Capability, { reason: string; sourc
 export function capabilitiesOff(dir: string): CapabilitiesOff {
   const r = resolveCapabilities(dir);
   if (r.state === "invalid") throw new InvalidFile(r.file, r.reason);
-  if (r.state === "none" && !recordedProfile(dir)) return {};
-  return Object.fromEntries(
+  return inForce(dir, r) ? offIn(r) : {};
+}
+
+const inForce = (dir: string, r: Resolved): boolean => r.state === "valid" || recordedProfile(dir) !== null;
+
+const offIn = (r: Resolved): CapabilitiesOff =>
+  Object.fromEntries(
     IDS.filter((id) => !r.capabilities[id].enabled).map((id) => {
       const { reason = "no reason recorded", source } = r.capabilities[id];
       return [id, { reason, source }];
     }),
   );
+
+/**
+ * What the hub shows (`GET /api/capabilities`, MCP `CAPABILITIES`). `inForce: false` = a run ignores
+ * the states below and does everything. The invalid file is named, not located: this leaves the machine.
+ */
+export function capabilitiesView(dir: string) {
+  const r = resolveCapabilities(dir);
+  if (r.state === "invalid") return { state: r.state, file: basename(r.file), reason: r.reason };
+  return {
+    state: r.state,
+    inForce: inForce(dir, r),
+    siteProfile: recordedProfile(dir),
+    updatedBy: r.file?.updatedBy,
+    updatedAt: r.file?.updatedAt,
+    capabilities: IDS.map((id) => ({ id, ...r.capabilities[id], ...CAPABILITIES[id] })),
+  };
+}
+
+interface Affected {
+  kind: "check" | "flow" | "agent" | "readiness";
+  name: string;
+  capability: Capability;
+  reason: string;
+  /** The check still runs; only this part of it stops. */
+  part?: string;
+}
+
+const affectedBy = (off: CapabilitiesOff): Affected[] =>
+  IDS.flatMap((capability) => {
+    const o = off[capability];
+    if (!o) return [];
+    const c = CAPABILITIES[capability];
+    const of = (kind: Affected["kind"], names: readonly string[]) => names.map((name) => ({ kind, name, capability, reason: o.reason }));
+    const partial = capability === "purchase-journey" ? PARTIAL_CHECKS[capability] : undefined;
+    return [
+      ...of("check", c.checks),
+      ...(partial ? of("check", [partial.check]).map((a) => ({ ...a, part: partial.part })) : []),
+      ...of("flow", c.flows),
+      ...of("agent", c.agents),
+      ...of("readiness", c.readiness),
+    ];
+  });
+
+/**
+ * What saving `change` would stop and bring back, against what a run in `dir` does TODAY. Not just
+ * the changed capabilities: the first save puts the registry in force, so defaults a run was
+ * ignoring (an intake with no recorded `siteProfile`) start to count too. Writes nothing; throws
+ * exactly when `writeCapabilities` would.
+ */
+export function previewCapabilities(dir: string, change: Record<string, boolean>, reason?: string): { stops: Affected[]; starts: Affected[] } {
+  const { next } = applyChange(dir, change, { by: "preview", reason });
+  const was = capabilitiesOff(dir);
+  const will = offIn(resolved(next, offByDefault(dir)));
+  return {
+    stops: affectedBy(will).filter((a) => !was[a.capability]),
+    starts: affectedBy(was).filter((a) => !will[a.capability]),
+  };
 }
 
 /** The migration a single-site command belongs to: where its `--routes` points, else the cwd's `.parity`. */
@@ -293,8 +380,8 @@ export function capabilitiesOffOrExit(dir: string): CapabilitiesOff {
   }
 }
 
-/** The capability that turned this check or flow off, or undefined when it applies. */
-export function offOwner(off: CapabilitiesOff | undefined, kind: "checks" | "flows", name: string) {
+/** The capability that turned this check, flow, agent or readiness item off, or undefined when it applies. */
+export function offOwner(off: CapabilitiesOff | undefined, kind: "checks" | "flows" | "agents" | "readiness", name: string) {
   for (const id of IDS) {
     const state = off?.[id];
     if (state && (CAPABILITIES[id][kind] as readonly string[]).includes(name)) return { capability: id, ...state };

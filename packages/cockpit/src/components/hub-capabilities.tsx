@@ -1,0 +1,133 @@
+/**
+ * Capacidades (`.parity/capabilities.json`): o que esta migração liga e desliga. Regras da tela:
+ * - arquivo inválido = erro visível e nada editável, nunca "tudo ligado";
+ * - cada estado diz de onde veio (arquivo, padrão do perfil ou do intake, sem registro);
+ * - só se salva o que já foi visto na prévia: qualquer edição descarta a prévia anterior;
+ * - salvar exige o token de admin (o mesmo que lança migrações).
+ */
+import { useEffect, useState } from "react";
+import { Button } from "@ui/components/button.tsx";
+import { type CapabilitiesPreview, type CapabilitiesView, type CapabilityAffected, type CapabilityRow, canShots, loadCapabilities, previewCapabilities, saveCapabilities } from "../lib/hub.ts";
+import { capabilityOrigin } from "../lib/readiness.ts";
+import { Section, Skeleton, StatusChip } from "./hub-parts.tsx";
+
+const TITLE = "Capacidades da migração";
+const KINDS: Array<[CapabilityAffected["kind"], string]> = [
+  ["check", "Checks"],
+  ["flow", "Fluxos"],
+  // Tirar o aviso quando o dispatch passar a recusar o agente (#903 parte c).
+  ["agent", "Agentes (o dispatch ainda não recusa: hoje é só registro)"],
+  ["readiness", "Itens do go-live"],
+];
+
+function Affected({ title, items }: { title: string; items: CapabilityAffected[] }) {
+  if (!items.length) return null;
+  const reasons = [...new Map(items.map((i) => [i.capability, i.reason]))];
+  return (
+    <div className="space-y-1 text-xs">
+      <div className="font-medium">{title} · {items.length}</div>
+      {KINDS.map(([kind, label]) => {
+        const of = items.filter((i) => i.kind === kind);
+        return of.length > 0 && (
+          <div key={kind}>
+            <span className="text-muted-foreground">{label}: </span>
+            <span className="font-mono">{of.map((i) => (i.part ? `${i.name} (só ${i.part})` : i.name)).join(", ")}</span>
+          </div>
+        );
+      })}
+      {reasons.map(([c, why]) => <div key={c} className="text-muted-foreground"><span className="font-mono">{c}</span>: {why}</div>)}
+    </div>
+  );
+}
+
+function Row({ c, on, siteProfile, locked, onToggle }: { c: CapabilityRow; on: boolean; siteProfile: string | null; locked: boolean; onToggle: () => void }) {
+  return (
+    <li className="flex items-start gap-3 py-2.5 text-sm">
+      <input type="checkbox" className="mt-1" checked={on} disabled={locked} onChange={onToggle} aria-label={`${c.id} ligada`} />
+      <div className="min-w-0 flex-1">
+        <div><b className="font-mono text-xs">{c.id}</b> <span className="text-muted-foreground">{c.description}</span></div>
+        <div className="text-xs text-muted-foreground">{capabilityOrigin(c, siteProfile)}</div>
+      </div>
+      <StatusChip tone={on !== c.enabled ? "warn" : c.enabled ? "ok" : "neutral"}>{on !== c.enabled ? (on ? "vai ligar" : "vai desligar") : c.enabled ? "ligada" : "desligada"}</StatusChip>
+    </li>
+  );
+}
+
+export function CapabilitiesSection() {
+  const [v, setV] = useState<CapabilitiesView | null | undefined>(undefined);
+  const [draft, setDraft] = useState<Record<string, boolean>>({});
+  const [reason, setReason] = useState("");
+  const [admin, setAdmin] = useState("");
+  const [preview, setPreview] = useState<CapabilitiesPreview | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+
+  const reload = () => void loadCapabilities().then(setV);
+  useEffect(reload, []);
+
+  if (v === undefined) return <Section title={TITLE}><Skeleton className="h-16" /></Section>;
+  if (v === null) return <Section title={TITLE}><p role="alert" className="text-sm text-tone-bad">Não deu para ler as capacidades agora: o estado é desconhecido, não "tudo ligado".</p></Section>;
+  if (v.state === "invalid") {
+    return (
+      <Section title={TITLE} id="capabilities">
+        <p role="alert" className="text-sm text-tone-bad">
+          <StatusChip tone="bad">arquivo inválido</StatusChip> <code>{v.file}</code>: {v.reason}
+        </p>
+        <p className="mt-2 text-xs text-muted-foreground">Não é "tudo ligado": enquanto isso os comandos recusam rodar. Corrija ou apague o arquivo na máquina da migração; a tela nunca o substitui.</p>
+      </Section>
+    );
+  }
+  const locked = !canShots();
+  const edited = () => { setPreview(null); setMsg(null); };
+  const toggle = (c: CapabilityRow) => {
+    edited();
+    // O rascunho guarda só o que difere do estado atual: é exatamente o que será enviado.
+    const { [c.id]: pending, ...rest } = draft;
+    setDraft(pending === undefined ? { ...draft, [c.id]: !c.enabled } : rest);
+  };
+  const dirty = Object.keys(draft).length > 0;
+  const needsReason = Object.values(draft).includes(false) && !reason.trim();
+  async function show() {
+    const r = await previewCapabilities(draft, reason);
+    if ("error" in r) return setMsg(r.error);
+    setMsg(null);
+    setPreview(r);
+  }
+  async function save() {
+    const r = await saveCapabilities(admin, draft, reason);
+    if ("error" in r) return setMsg(r.error);
+    setDraft({});
+    setReason("");
+    edited();
+    reload();
+  }
+  const cls = "rounded-md border border-border bg-background px-2 py-1.5 text-sm";
+  return (
+    <Section title={TITLE} id="capabilities" right={v.updatedBy ? `última mudança: ${v.updatedBy}${v.updatedAt ? `, ${new Date(v.updatedAt).toLocaleString("pt-BR")}` : ""}` : undefined}>
+      {!v.inForce && <p className="text-xs text-muted-foreground">Sem <code>capabilities.json</code> e sem perfil do site registrado: hoje nada é desligado, mesmo o que aparece desligado abaixo. Salvar uma decisão faz a lista inteira valer.</p>}
+      <ul className="divide-y divide-border">
+        {v.capabilities.map((c) => <Row key={c.id} c={c} on={draft[c.id] ?? c.enabled} siteProfile={v.siteProfile} locked={locked} onToggle={() => toggle(c)} />)}
+      </ul>
+      {locked && <p className="text-xs text-muted-foreground">Somente leitura aqui: edite no hub, pelo navegador, ou com <code>parity capabilities enable|disable</code>.</p>}
+      {dirty && (
+        <div className="mt-3 space-y-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <input value={reason} onChange={(e) => { edited(); setReason(e.target.value); }} placeholder="Motivo (obrigatório para desligar)" aria-label="Motivo" className={`min-w-0 flex-1 ${cls}`} />
+            <Button variant="outline" size="sm" disabled={needsReason} onClick={show}>Ver o que muda</Button>
+          </div>
+          {preview && (
+            <div className="space-y-3 rounded-md border border-border p-2" aria-label="Prévia">
+              <Affected title="Deixa de rodar" items={preview.stops} />
+              <Affected title="Volta a rodar" items={preview.starts} />
+              {preview.stops.length + preview.starts.length === 0 && <p className="text-xs">Nada muda no que roda hoje: só a decisão fica registrada.</p>}
+              <div className="flex flex-wrap items-center gap-2">
+                <input type="password" value={admin} onChange={(e) => setAdmin(e.target.value)} autoComplete="off" placeholder="Token de admin" aria-label="Token de admin" className={cls} />
+                <Button variant="brand" size="sm" disabled={!admin} onClick={save}>Salvar</Button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+      {msg && <p role="alert" className="mt-2 text-xs text-tone-bad">{msg}</p>}
+    </Section>
+  );
+}

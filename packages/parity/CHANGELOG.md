@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Capabilities in the hub.** The overview shows what the migration turns on and off, where each state
+  comes from, and what a change stops (checks, flows, agents, go-live items, each with its reason)
+  before it is saved. Saving needs the admin token and logs `capabilities-changed {by: "hub"}`; an
+  invalid file is an error, never "all on". Go-live lists excluded items with their reason, apart from
+  what passed. New: `GET|PUT /api/capabilities`, `POST /api/capabilities/preview`, MCP `CAPABILITIES`.
 * **Hub settings redone on the design system, and four ways to add a Claude account.** `/settings` is now
   three tabs (Contas do Claude, Máquinas, Hub) built from `@decocms/ui` (surfaces, dialogs, sheets,
   confirmations instead of `window.confirm`/`prompt`), with the admin token behind a lock in the header.

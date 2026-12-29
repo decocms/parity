@@ -27,6 +27,7 @@ describe("cockpit bridge source", () => {
       ["/api/time", "TIME"],
       ["/api/time?round=2", "TIME"],
       ["/api/milestones", "MILESTONES"],
+      ["/api/capabilities", "CAPABILITIES"],
       ["/api/capacity", "CAPACITY"],
       ["/api/sessions", "SESSIONS"],
       ["/api/usage", "LLM_USAGE"],

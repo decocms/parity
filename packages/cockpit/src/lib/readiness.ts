@@ -1,5 +1,5 @@
 /** Go-live readiness grouped by what the owner can do about it. Pure: the grouping is what is tested. */
-import type { Readiness, ReadinessItem } from "./hub.ts";
+import type { CapabilityRow, Readiness, ReadinessItem } from "./hub.ts";
 import { S } from "./strings.ts";
 
 export interface ReadinessGroups {
@@ -32,3 +32,10 @@ export function readinessAction(i: ReadinessItem): { label: string; link: string
 }
 
 export const readinessSummary = (r: Readiness) => S.ready.summary(r.items.filter((i) => i.status === "pass").length, r.items.length);
+
+/** Where a capability's state comes from: a decision, a recorded answer, the profile, or nothing at all. */
+export function capabilityOrigin(c: Pick<CapabilityRow, "source" | "reason">, siteProfile: string | null): string {
+  if (c.source === "file") return `arquivo${c.reason ? `: ${c.reason}` : ""}`;
+  if (c.reason) return `padrão (${c.reason})`;
+  return siteProfile ? `padrão do perfil do site (siteProfile: ${siteProfile})` : "sem registro: ligada por padrão";
+}

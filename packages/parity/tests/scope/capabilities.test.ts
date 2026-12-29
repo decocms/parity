@@ -2,7 +2,7 @@ import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ALL_CHECKS_BY_NAME } from "../../src/checks/index.ts";
-import { BASELINE, CAPABILITIES, type Capability, resolveCapabilities, writeCapabilities } from "../../src/scope/capabilities.ts";
+import { BASELINE, CAPABILITIES, type Capability, capabilitiesOff, offOwner, resolveCapabilities, writeCapabilities } from "../../src/scope/capabilities.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 const COMMERCE: Capability[] = ["purchase-journey", "catalog", "login"];
@@ -101,5 +101,14 @@ describe("writer", () => {
     expect(() => writeCapabilities(dir, { perf: false }, { by: "t" })).toThrow(/reason/);
     expect(() => writeCapabilities(dir, { checkout: true }, { by: "t" })).toThrow(/unknown capability checkout/);
     expect(resolveCapabilities(dir).state).toBe("none");
+  });
+});
+
+describe("offOwner for agents (what a dispatcher asks)", () => {
+  it("names the capability and reason of an agent that is off, and nothing for the others", () => {
+    const off = capabilitiesOff(dirWith({ "migration.json": { siteProfile: "content" } }));
+    expect(offOwner(off, "agents", "catalog-migrator")).toEqual({ capability: "catalog", reason: "siteProfile: content", source: "default" });
+    expect(offOwner(off, "agents", "cms-writer")).toBeUndefined();
+    expect(offOwner(off, "agents", "fixer")).toBeUndefined();
   });
 });

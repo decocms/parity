@@ -104,6 +104,8 @@ export function routeToTool(path: string): { name: string; args: Record<string, 
       return { name: "COMPONENTS", args: {} };
     case "/api/readiness":
       return { name: "READINESS", args: {} };
+    case "/api/capabilities":
+      return { name: "CAPABILITIES", args: {} };
     case "/api/time":
       return { name: "TIME", args: u.searchParams.has("round") ? { round: Number(u.searchParams.get("round")) } : {} };
     case "/api/sessions":

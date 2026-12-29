@@ -18,6 +18,7 @@ import { capacityView, milestonesReport } from "../hub/milestones.ts";
 import { readiness } from "../hub/readiness.ts";
 import { routesPreviewFor } from "../commands/routes.ts";
 import { loadCoverage } from "../migrate/coverage.ts";
+import { capabilitiesView, previewCapabilities, writeCapabilities } from "../scope/capabilities.ts";
 import { resolveRoutesScope, writeRoutesScope } from "../scope/routes.ts";
 import { readTasks } from "../task/inbox.ts";
 import { wakeSession } from "../task/wake.ts";
@@ -248,6 +249,38 @@ export function localMigration(opts: LocalSource, version: string): Migration {
       try {
         const scope = writeRoutesScope(opts.dir, { allow, deny }, "hub");
         return sendJson(res, 200, { ok: true, scope, preview: routesPreviewFor(opts.dir, scope) });
+      } catch (e) {
+        return sendJson(res, 400, { error: (e as Error).message });
+      }
+    }
+    // What the migration turns on and off (`.parity/capabilities.json`): same shape and same gate as
+    // the route list. The body is a CHANGE (`{enabled: {<cap>: bool}, reason?}`), so a stale screen
+    // never overwrites a decision it did not touch.
+    if (path === "/api/capabilities" && req.method === "GET") return sendJson(res, 200, capabilitiesView(opts.dir));
+    if ((path === "/api/capabilities" && req.method === "PUT") || (path === "/api/capabilities/preview" && req.method === "POST")) {
+      const preview = path === "/api/capabilities/preview";
+      if (!preview && !admin) return sendJson(res, 403, { error: "the admin token is required to change the capabilities (x-parity-admin)" });
+      if (!/^application\/json/i.test(req.headers["content-type"] ?? "")) {
+        return sendJson(res, 415, { error: "content-type must be application/json" });
+      }
+      let body: { enabled?: unknown; reason?: unknown } | null;
+      try {
+        body = JSON.parse((await readBody(req)) || "{}");
+      } catch {
+        return sendJson(res, 400, { error: "invalid JSON" });
+      }
+      const change = body?.enabled;
+      if (!change || typeof change !== "object" || Array.isArray(change) || !Object.values(change).every((v) => typeof v === "boolean")) {
+        return sendJson(res, 400, { error: "enabled must map capabilities to true or false" });
+      }
+      if (body?.reason !== undefined && typeof body.reason !== "string") return sendJson(res, 400, { error: "reason must be text" });
+      const now = capabilitiesView(opts.dir);
+      if (now.state === "invalid") return sendJson(res, 409, { error: `${now.file} is invalid: ${now.reason}. Fix or remove the file first` });
+      try {
+        const p = previewCapabilities(opts.dir, change as Record<string, boolean>, body?.reason);
+        if (preview) return sendJson(res, 200, p);
+        writeCapabilities(opts.dir, change as Record<string, boolean>, { by: "hub", reason: body?.reason });
+        return sendJson(res, 200, { ok: true, ...p });
       } catch (e) {
         return sendJson(res, 400, { error: (e as Error).message });
       }

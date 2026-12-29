@@ -11,6 +11,7 @@ import { readiness } from "./readiness.ts";
 import { sessionsView } from "./sessions.ts";
 import { unpublishedRead } from "./unpublished.ts";
 import { summarizeUsage } from "../llm/usage.ts";
+import { capabilitiesView } from "../scope/capabilities.ts";
 import {
   addTask,
   cards,
@@ -93,6 +94,13 @@ export function hubTools(ctx: ToolContext, via: "web" | "mcp"): ToolDef[] {
         "Go-live readiness from files on disk: each item pass | fail | unknown (never measured, NOT a pass) with its detail and evidence. `ready` only when every item passes. Read-only; there is deliberately no tool that changes the round budget.",
       inputSchema: NONE,
       handler: () => json(readiness(dir, { output: ctx.output, outputIsDefault: ctx.outputIsDefault })),
+    },
+    {
+      name: "CAPABILITIES",
+      description:
+        "What this migration turns on and off (capabilities.json): each capability with its state, where it comes from (`source` file | default) and the checks, flows, agents and readiness items it owns. `state: invalid` means nothing is known, NOT all on; `inForce: false` means a run ignores it. Read-only: changing it takes the owner's admin token, over HTTP.",
+      inputSchema: NONE,
+      handler: () => json(capabilitiesView(dir)),
     },
     {
       name: "MILESTONES",
