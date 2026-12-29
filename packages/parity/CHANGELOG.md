@@ -16,11 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-* **`parity eval score`: score a finished commit on a fixed task.** A task
+* **`parity eval score` and `parity eval report`: measure two agents on the same fixed tasks.** A task
   file pins the start, the reference, the pages and a frozen production. `score` checks a finished
   commit out in a clean directory, builds and serves it, runs `parity run --golden` with the task's own
   parity config, runs the acceptance test taken from the reference, and fails a candidate that proxies,
-  embeds or pastes production. It runs no agent and calls no model. See `docs/eval.md`.
+  embeds or pastes production. `report` gives median, spread and cost per page that reached the target,
+  and decides: a difference smaller than the spread is a tie, missing data is `inconclusive`. Neither
+  runs an agent or calls a model. See `docs/eval.md`.
 * **Prices for `claude-opus-5-6` and `claude-sonnet-5-6`** in the default price table (list prices of
   2026-12-29), so `parity usage` and `parity agents` no longer report their dispatches as unpriced.
 * **Hub settings redone on the design system, and four ways to add a Claude account.** `/settings` is now

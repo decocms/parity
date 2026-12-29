@@ -2,10 +2,11 @@
 
 `parity eval` answers "is side B better than side A" with numbers: same tasks, same starting commit,
 repeated runs. It does not run an agent and does not call a model. It scores commits that already
-exist and appends each score to a results file.
+exist and compares the scores.
 
 ```bash
 parity eval score ./tasks/home/task.json --commit <40-char sha> --side plugin --metrics ./run.json
+parity eval report --baseline plugin --challenger hub
 ```
 
 It is not `parity bench` (one component in isolation) or `parity benchmark` (user navigation timing).
@@ -104,3 +105,23 @@ evidence.
 - A candidate that is itself a Fresh app cannot be scored against a Fresh production.
 - A page whose production content is a raw HTML block from the CMS can fail honestly committed content.
   The evidence names the file, so look before you trust it.
+
+## The report and the decision
+
+`parity eval report` prints, per task and side: runs, passes, failures, inconclusive runs, median and
+spread (max minus min) of the score and the wall time, and the cost per page that reached the target,
+which is the cost of **all** runs, failed ones included, over the pages of the runs that passed. If the
+cost of one run is missing, there is no figure. Every run that did not pass is listed with its reason.
+
+The rule, fixed before the first run: the challenger wins only if quality (score, share of runs that
+reach the target) does not drop **and** it is equal or better on cost, wall time, first-pass approval
+and dispatches. It is applied per task, on medians. The cost compared is the cost per run, because
+that is the one that has a spread between repeats.
+
+- A difference smaller than the larger spread of the two sides is a **tie**.
+- Fewer than 2 measured repeats on a side is **inconclusive**, because one run has no spread.
+- Results scored with a different parity version, golden or task file are not compared.
+- A score the guard rejected is not used, and its run counts as one that did not reach the target.
+- An unreadable line in the results file makes the decision inconclusive: it may be a lost failure.
+
+Exit 0 when there is a decision (`wins`, `does not win`, `tie`), 2 when it is `inconclusive`.
