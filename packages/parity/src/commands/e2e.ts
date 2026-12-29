@@ -38,6 +38,8 @@ export interface E2eCommandOptions {
   /** Site profile decided by the caller (e.g. `sweep`); beats `.parityrc.json` `profile`. */
   profile?: "commerce" | "content";
   flows: string;
+  /** `flows` was worked out by a caller, not typed: same meaning as `RunOptions.derived`. */
+  derived?: boolean;
   viewports: string;
   cep: string;
   /** Add-to-cart confirmation deadline in ms (overrides rc.addToCartConfirmMs). Issue #143. */
@@ -171,7 +173,7 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
     // Same rule as `run` (`offRequests`): naming what a decision turned off is an error, a default is
     // dropped out loud, and a request with nothing left is not a run.
     const refused = offFlows.filter(
-      (x) => opts.flows?.trim() && (x.owner.source === "file" || offFlows.length === flows.length),
+      (x) => !opts.derived && opts.flows?.trim() && (x.owner.source === "file" || offFlows.length === flows.length),
     );
     for (const x of refused) console.error(chalk.red(`  ✖ ${offMessage(`flow ${x.flow}`, x.owner)}`));
     if (refused.length > 0) return 2;
