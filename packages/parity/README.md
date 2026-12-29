@@ -164,4 +164,5 @@ Tests: `bun run test` (vitest). Typecheck: `bun run check`. Build: `bun run buil
 
 ## License
 
-MIT
+[PolyForm Noncommercial 1.0.0](./LICENSE). Commercial use needs a written agreement with deco: see
+[Can I use this?](https://github.com/decocms/parity#can-i-use-this)
