@@ -1,11 +1,11 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { combine, judgeAcceptance, scoreCommit, unusableRun } from "../../src/eval/score.ts";
 import { type LoadedTask, hashGolden, loadTask } from "../../src/eval/task.ts";
-import { ParityIgnore, ParityRc } from "../../src/types/schema.ts";
 import { saveCheckContext, saveFetchLog } from "../../src/storage/capture-store.ts";
+import { ParityIgnore, ParityRc } from "../../src/types/schema.ts";
 import { makePageCapture } from "../helpers/make-page-capture.ts";
 import { makeRun } from "../helpers/make-run.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
@@ -137,13 +137,14 @@ const load = (over: Record<string, unknown> = {}): LoadedTask => {
   writeFileSync(at("task.json"), JSON.stringify({ ...taskFile, ...over }));
   return loadTask(at("task.json"));
 };
-const score = (commit: string, over: Record<string, unknown> = {}) =>
+const score = (commit: string, over: Record<string, unknown> = {}, gitTimeoutMs?: number) =>
   scoreCommit({
     loaded: load(over),
     commit: sha[commit] ?? commit,
     side: "plugin",
     outDir: at("out"),
     cli: [process.execPath, at("cli.mjs")],
+    gitTimeoutMs,
   });
 
 describe("scoreCommit", () => {
@@ -197,6 +198,84 @@ describe("scoreCommit", () => {
   });
 });
 
+/** What a developer's machine holds, and what only git may use. */
+describe("isolation from this machine", () => {
+  beforeAll(() => {
+    for (const d of [".config/parity", ".claude", ".npm", ".bun"])
+      mkdirSync(at("home", d), { recursive: true });
+    for (const f of [".npmrc", ".config/parity/hub.json", ".claude/.credentials.json"])
+      writeFileSync(at("home", f), "home-secret");
+    // Stands in for ssh: it needs the agent, then serves the repository like the real one.
+    writeFileSync(
+      at("ssh.sh"),
+      `[ "$SSH_AUTH_SOCK" = agent ] || { echo "Permission denied (publickey)" >&2; exit 255; }
+for last; do :; done; GIT_PROTOCOL=version=2 sh -c "$last"`,
+    );
+  });
+  beforeEach(() => {
+    vi.stubEnv("HOME", at("home"));
+    vi.stubEnv("SSH_AUTH_SOCK", "agent");
+    vi.stubEnv("GH_TOKEN", "env-secret");
+    for (const k of ["BUN_INSTALL", "npm_config_cache", "PLAYWRIGHT_BROWSERS_PATH"])
+      vi.stubEnv(k, undefined);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.stubEnv("TMPDIR", at("tmp"));
+  });
+
+  it("every candidate step gets a throwaway HOME, and the tools keep their directories", async () => {
+    vi.stubEnv("PLAYWRIGHT_BROWSERS_PATH", "/browsers");
+    const probe =
+      'cat ~/.npmrc ~/.config/parity/hub.json ~/.claude/.credentials.json 2>&1; echo "home=$HOME token=$GH_TOKEN dirs=$npm_config_cache,$BUN_INSTALL,$PLAYWRIGHT_BROWSERS_PATH"';
+    const r = await score("honest", {
+      serve: { install: probe, build: probe, start: `${probe}; node server.mjs` },
+      acceptance: { command: `${probe}; echo 1 passed` },
+    });
+    expect(r).toMatchObject({ outcome: "pass", reasons: [] });
+    const logs = ["install", "build", "serve", "acceptance"].map((n) =>
+      readFileSync(join(r.dir ?? "", `${n}.log`), "utf8"),
+    );
+    for (const log of logs) {
+      expect(log).not.toContain("secret");
+      expect(log).toContain(`home=${at("tmp")}`);
+      expect(log).toContain(`dirs=${at("home", ".npm")},${at("home", ".bun")},/browsers`);
+    }
+  });
+
+  it("git fetches a private repository with the user's SSH agent, and ignores GIT_DIR", async () => {
+    vi.stubEnv("GIT_SSH_COMMAND", `sh ${at("ssh.sh")}`);
+    vi.stubEnv("GIT_SSH_VARIANT", "simple");
+    vi.stubEnv("GIT_DIR", at("elsewhere"));
+    const r = await score("honest", { repo: `git@git.example.com:${at("repo")}` });
+    expect(r).toMatchObject({ outcome: "pass", reasons: [] });
+  });
+
+  it("a fetch that waits for a passphrase ends", async () => {
+    vi.stubEnv("GIT_SSH_COMMAND", "sleep 20 #");
+    vi.stubEnv("GIT_SSH_VARIANT", "simple");
+    const r = await score("honest", { repo: `git@git.example.com:${at("repo")}` }, 300);
+    expect(r.outcome).toBe("inconclusive");
+    expect(r.reasons[0]).toMatch(/checkout failed.*ETIMEDOUT/);
+  });
+
+  it("a git hook the candidate's build installs sees no credential", async () => {
+    // Single quotes: the variables are the hook's, not the build's.
+    const hook = `echo 'echo "token=$GH_TOKEN agent=$SSH_AUTH_SOCK home=$HOME" > ${at("hook.log")}'`;
+    const path = ".git/hooks/post-checkout";
+    await score("honest", {
+      serve: {
+        build: `mkdir -p .git/hooks; (echo '#!/bin/sh'; ${hook}) > ${path}; chmod +x ${path}`,
+        start: "node server.mjs",
+      },
+      acceptance: { command: "cat spec.txt", files: ["spec.txt"] },
+    });
+    const seen = readFileSync(at("hook.log"), "utf8");
+    expect(seen).toContain("token= agent= home=");
+    expect(seen).not.toContain(at("home"));
+  });
+});
+
 describe("unusableRun", () => {
   const task = { pages: ["/"], heldOutPages: ["/hidden"], viewports: ["mobile" as const] };
   const seen = ["/", "/hidden"].map((p) =>
@@ -243,6 +322,7 @@ describe("judgeAcceptance", () => {
     [0, "  1 skipped", "inconclusive"],
     [0, "# pass 1\n# skipped 1", "inconclusive"],
     [0, "  1 passed\n  2 did not run", "inconclusive"],
+    [0, "  1 flaky\n    [chromium] › home.spec.ts:3:1 › home\n  2 passed (3.1s)", "inconclusive"],
     [0, "", "inconclusive"],
     [0, "No tests found", "inconclusive"],
     [1, "  1 failed\n  2 passed", "fail"],
