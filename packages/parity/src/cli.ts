@@ -55,6 +55,7 @@ import { goldenReplaceCommand } from "./commands/golden.ts";
 import { stateGetCommand, stateSetCommand } from "./commands/state.ts";
 import { coverageCommand, waiveCommand } from "./commands/coverage.ts";
 import { pluginDoctorCommand } from "./commands/doctor-plugin.ts";
+import { capabilitiesSetCommand, capabilitiesShowCommand, capabilitiesToggleCommand } from "./commands/capabilities.ts";
 import { routesAddCommand, routesRemoveCommand, routesSetCommand, routesShowCommand } from "./commands/routes.ts";
 import { scenariosCommand } from "./commands/scenarios.ts";
 import { qaChecklistInitCommand, qaChecklistListCommand, qaChecklistRecordCommand } from "./commands/qa-checklist.ts";
@@ -2943,6 +2944,37 @@ program
         process.exit(routesRemoveCommand({ dir: opts.dir, pattern, by: opts.by }));
       }),
   );
+
+const capabilities = program
+  .command("capabilities")
+  .description(
+    "What this migration turns on and off (.parity/capabilities.json): purchase-journey, catalog, cms-content, login, perf, browser-sweep. Without the file the defaults come from siteProfile and the intake (a content site starts without purchase-journey, catalog and login). An invalid file or an unknown capability is exit 2, never 'all on'. Every edit logs a capabilities-changed event. The registry is recorded and shown; checks and dispatch do not read it yet. See docs/capabilities.md.",
+  )
+  // Without this the parent takes a subcommand's --dir and the edit lands in ./.parity instead.
+  .enablePositionalOptions()
+  .option("--dir <path>", "The migration's .parity directory", ".parity")
+  .option("--json", "Emit one-line JSON, with the checks and agents each capability owns", false)
+  .action((opts) => process.exit(capabilitiesShowCommand(opts)));
+const capabilitiesEdit = (cmd: Command) =>
+  cmd
+    .option("--reason <why>", "Shown wherever the capability is reported as excluded (required to turn one off)")
+    .option("--dir <path>", "The migration's .parity directory", ".parity")
+    .option("--by <who>", "Recorded in capabilities-changed (default: $PARITY_AGENT or cli)");
+capabilities.addCommand(
+  capabilitiesEdit(new Command("enable").description("Turn capabilities on").argument("<capability...>")).action((ids, opts) =>
+    process.exit(capabilitiesToggleCommand(ids, true, opts)),
+  ),
+);
+capabilities.addCommand(
+  capabilitiesEdit(new Command("disable").description("Turn capabilities off; needs --reason").argument("<capability...>")).action(
+    (ids, opts) => process.exit(capabilitiesToggleCommand(ids, false, opts)),
+  ),
+);
+capabilities.addCommand(
+  capabilitiesEdit(
+    new Command("set").description("Decide all of them at once: the named ones on, every other one off").argument("<capability...>"),
+  ).action((ids, opts) => process.exit(capabilitiesSetCommand(ids, opts))),
+);
 
 program
   .command("coverage")
