@@ -420,6 +420,35 @@ export const PageCapture = z.object({
    */
   pairKey: z.string().optional(),
   /**
+   * Environment scenario this capture ran under (`engine/scenarios.ts`: `slow-3g`,
+   * `inapp-instagram`…). Unset = the default run, and then the pairing key is exactly what it
+   * was before scenarios existed. Part of `captureKey`, so the same page under two scenarios
+   * never pairs across them.
+   */
+  scenario: z.string().optional(),
+  /**
+   * What the scenario pass read beyond the capture itself (`engine/scenario-pass.ts`). Only the
+   * field the scenario is about is set: arrival params for in-app, running animations for a
+   * reduced-motion scenario, storage keys across two visits for `returning`, page errors after
+   * the network was cut for `offline-after-load`. `error` = the probe could not read, which a
+   * check treats as inconclusive, never as "nothing found".
+   */
+  scenarioProbe: z
+    .object({
+      requestedUrl: z.string().optional(),
+      keptParams: z.array(z.string()).optional(),
+      droppedParams: z.array(z.string()).optional(),
+      motion: z
+        .object({ running: z.number(), infinite: z.number(), samples: z.array(z.string()) })
+        .optional(),
+      storage: z
+        .object({ firstVisit: z.array(z.string()), returning: z.array(z.string()) })
+        .optional(),
+      offlineErrors: z.array(z.string()).optional(),
+      error: z.string().optional(),
+    })
+    .optional(),
+  /**
    * Which capture pass of `parity run` produced this page: `extra` (the extra-vitals pass, which
    * captures with `skipScreenshot`, so `screenshotPath` names a file that was never written) or
    * `visual` (the visual-diff pass). Absent = captured by a flow. `--golden` reads it to know
@@ -510,6 +539,8 @@ export const StepCapture = z.object({
   name: z.string(),
   side: Side,
   viewport: Viewport,
+  /** Scenario the step ran under; never folded into `name`, which is what checks pair steps by. */
+  scenario: z.string().optional(),
   status: z.enum(["ok", "skipped", "failed"]),
   durationMs: z.number(),
   url: z.string().optional(),
@@ -672,6 +703,8 @@ export const FlowCapture = z.object({
   flow: FlowName,
   side: Side,
   viewport: Viewport,
+  /** Scenario the flow ran under (`engine/scenarios.ts`); unset = the default run. */
+  scenario: z.string().optional(),
   pages: z.array(PageCapture),
   steps: z.array(StepCapture).optional(),
   totalDurationMs: z.number(),
@@ -1170,6 +1203,29 @@ export const Run = z.object({
   topIssues: z.array(Issue),
   issues: z.array(Issue),
   checks: z.array(CheckResult),
+  /**
+   * `--scenario`: which environment scenarios this run captured and one row per capture
+   * (scenario × page × viewport × side). Additive; absent on a run with no scenario. What the
+   * cockpit's scenario matrix reads; the findings themselves are in `issues`.
+   */
+  scenarioRun: z
+    .object({
+      requested: z.array(z.string()),
+      captures: z.array(
+        z.object({
+          scenario: z.string(),
+          key: z.string(),
+          viewport: Viewport,
+          side: Side,
+          status: z.number(),
+          finalUrl: z.string(),
+          screenshotPath: z.string(),
+          error: z.string().optional(),
+        }),
+      ),
+      skippedReason: z.string().optional(),
+    })
+    .optional(),
   flowCaptures: z.array(FlowCapture),
   visualDiff: VisualDiffSummary.optional(),
   seo: SeoSummary.optional(),
@@ -1378,6 +1434,12 @@ export const ParityRc = z.object({
         .optional(),
     })
     .optional(),
+  /**
+   * Environment scenarios to run besides the default (`engine/scenarios.ts`, `parity scenarios`).
+   * The file form of `--scenario`. An unknown or device-only id is an error at run time, never
+   * dropped.
+   */
+  scenarios: z.array(z.string()).optional(),
   plpUrlHint: z.string().optional(),
   /**
    * The candidate's deco major, when it is known and the page HTML does not say so

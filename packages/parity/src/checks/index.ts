@@ -9,6 +9,11 @@ import type {
   Viewport,
 } from "../types/schema.ts";
 import { a11yStructure as a11yStructureRaw } from "./a11y-structure.ts";
+import { inappArrival } from "./inapp-arrival.ts";
+import { reducedMotionRespect } from "./reduced-motion-respect.ts";
+import { returningVisit } from "./returning-visit.ts";
+import { scenarioPageHealth } from "./scenario-page-health.ts";
+import { slowNetworkUx } from "./slow-network-ux.ts";
 import { analyticsBeaconParity as analyticsBeaconParityRaw } from "./analytics-beacon-parity.ts";
 import { bannerAspectRatio as bannerAspectRatioRaw } from "./banner-aspect-ratio.ts";
 import { cacheCoverage } from "./cache-coverage.ts";
@@ -143,6 +148,14 @@ export interface CheckContext {
    * follow links or the sitemap narrow their URL set with it; `withRouteScope` bounds the captures.
    */
   scope?: RoutesScope | null;
+  /**
+   * Captures of the `--scenario` pass (both sides, each with `scenario` set). Read only by the
+   * `scenarios` module: kept out of `prodPages`/`candPages` so a slow-3g capture never reaches a
+   * base check. Undefined when no scenario was requested.
+   */
+  scenarioPages?: PageCapture[];
+  /** Scenario ids the run asked for (`--scenario`), so a check can tell "not asked" from "asked, nothing captured". */
+  scenarioRequested?: string[];
 }
 
 export type Check = (ctx: CheckContext) => Promise<CheckResult> | CheckResult;
@@ -204,6 +217,12 @@ export const ALL_CHECKS: Check[] = [
   missingCta,
   checkoutPanels,
   a11yStructure,
+  // Environment scenarios (`--scenario`): read only `scenarioPages`, skipped without them
+  scenarioPageHealth,
+  inappArrival,
+  slowNetworkUx,
+  reducedMotionRespect,
+  returningVisit,
 ];
 
 /**
@@ -267,6 +286,11 @@ export const ALL_CHECKS_BY_NAME: Record<string, Check> = {
   "missing-cta": missingCta,
   "checkout-panels": checkoutPanels,
   "a11y-structure": a11yStructure,
+  "scenario-page-health": scenarioPageHealth,
+  "inapp-arrival": inappArrival,
+  "slow-network-ux": slowNetworkUx,
+  "reduced-motion-respect": reducedMotionRespect,
+  "returning-visit": returningVisit,
 };
 
 /**

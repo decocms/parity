@@ -22,6 +22,9 @@ import { MODULES, type ModuleName, resolveSelection } from "../checks/modules.ts
 import { allowsEverything, filterInScope, inScope, scopeOrExit } from "../scope/routes.ts";
 import { resolveSitemapUrls } from "../diff/sitemap.ts";
 import { launchBrowser, newContext, stopTracing, userAgentFor } from "../engine/browser.ts";
+import { captureScenarioTask, planScenarioTasks, SCENARIO_MAX_PAGES } from "../engine/scenario-pass.ts";
+import { resolveScenarios } from "../engine/scenarios.ts";
+import { captureKey } from "../checks/lib/pairing.ts";
 import { capturePage, installVitalsCollector, newVitalsContext } from "../engine/collect.ts";
 import { runFlow } from "../engine/flows.ts";
 import { promptForModuleSelection } from "../engine/interactive-module-prompt.ts";
@@ -140,6 +143,8 @@ export interface RunOptions {
   flows: string;
   viewports: string;
   cep: string;
+  /** `--scenario a,b` — environment scenarios (engine/scenarios.ts). Default: `.parityrc.json` `scenarios`. */
+  scenario?: string;
   /** `--prod-cookie name=value`, repeatable — pins prod to one A/B variant (see engine/side-pin.ts). */
   prodCookie?: string[];
   candCookie?: string[];
@@ -905,6 +910,14 @@ async function runCommandInner(
   if (typeof opts.addToCartTimeout === "number" && Number.isFinite(opts.addToCartTimeout)) {
     rc.addToCartConfirmMs = opts.addToCartTimeout;
   }
+  // Resolved before any browser starts: a typo or a device-only id must cost nothing and say why.
+  const scenarioIds = opts.scenario !== undefined ? opts.scenario.split(",") : (rc.scenarios ?? []);
+  const scenarioRes = resolveScenarios(scenarioIds);
+  if (!scenarioRes.ok) {
+    console.error(chalk.red(`\n  ✖ --scenario: ${scenarioRes.reason}\n`));
+    return 2;
+  }
+  const scenarios = scenarioRes.scenarios;
   const ignore = loadParityIgnore();
   // Plan decisions (#541). An explicit --plan-dir that holds no plan is an error worth saying; the
   // implicit ./.parity simply may not exist (a plain `parity run` outside a migration).
@@ -1641,6 +1654,8 @@ async function runCommandInner(
     const visualPagesLimit = resolveVisualPagesLimit(opts, explicitPaths?.length ?? null);
     // Heatmap probes of each visual-pass capture, for the visual check.
     const visualProbes = new Map<string, CaptureResult>();
+    // The pages the scenario pass revisits: the visual pass's own sample when it ran.
+    let scenarioPaths: PagePathPair[] = explicitPaths ?? [];
     if (browser && visualPagesLimit > 0) {
       currentPhase = "visual-diff";
       const visualSpinnerBaseText = explicitPaths
@@ -1658,6 +1673,7 @@ async function runCommandInner(
             : (await discoverPagesFromSitemap(opts.prod, { sampleSize: visualPagesLimit, scope: routesScope })).all.map(
                 (p) => ({ prod: p.path, cand: p.path }),
               ));
+        scenarioPaths = visualPaths;
         if (routesScope && visualPaths.length === 0) {
           visualSpinner.fail("routes scope removed every candidate page");
           console.error(chalk.red("\n  ✖ no page of the sitemap is inside routes.json: nothing to compare (this is not a pass). Pass --pages or widen the allow-list.\n"));
@@ -1838,6 +1854,77 @@ async function runCommandInner(
       for (const [k, v] of merged.visualProbes ?? []) visualProbes.set(k, v);
     }
 
+    // Scenario pass (`--scenario`). After the golden merge: a golden stands in for prod, and prod
+    // was never captured under any scenario, so there is nothing to pair a scenario cand with.
+    const scenarioPages: PageCapture[] = [];
+    let scenarioRun: Run["scenarioRun"];
+    if (scenarios.length > 0) {
+      const requested = scenarios.map((s) => s.id);
+      if (goldenRec) {
+        scenarioRun = { requested, captures: [], skippedReason: "golden run: prod comes from a recording and was never captured under a scenario" };
+        console.log(chalk.yellow(`  ! --scenario ignored on a golden run (${scenarioRun.skippedReason})`));
+      } else if (!browser) {
+        scenarioRun = { requested, captures: [], skippedReason: "no browser" };
+      } else {
+        currentPhase = "scenarios";
+        const targets = scenarioPaths.length ? scenarioPaths : [{ prod: "/", cand: "/" }];
+        if (targets.length > SCENARIO_MAX_PAGES) {
+          console.log(chalk.dim(`  scenarios: first ${SCENARIO_MAX_PAGES} of ${targets.length} pages (each page costs scenarios × viewports × 2 loads)`));
+        }
+        const tasks = planScenarioTasks(scenarios, targets, viewports, liveSides);
+        const scenarioSpinner = ora(`Cenários: ${tasks.length} captura(s) (${requested.join(", ")})…`).start();
+        let done = 0;
+        const errors: Map<(typeof tasks)[number], string> = new Map();
+        await runCapturePool(tasks, opts.cand, async (task) => {
+          try {
+            scenarioPages.push(
+              await captureScenarioTask(browser!, task, {
+                baseUrl: task.side === "prod" ? opts.prod : opts.cand,
+                screenshotsDir: paths.screenshotsDir,
+                contextExtras: pinContext(task.side),
+              }),
+            );
+          } catch (err) {
+            // Said out loud in scenarioRun, never dropped: a capture that threw is a hole in the matrix.
+            errors.set(task, (err as Error).message.slice(0, 200));
+          } finally {
+            done++;
+            scenarioSpinner.text = `[cenários] ${done}/${tasks.length} (${task.scenario.id} ${task.path})`;
+          }
+        });
+        scenarioRun = {
+          requested,
+          captures: [
+            ...scenarioPages.map((p) => ({
+              scenario: p.scenario as string,
+              key: captureKey(p),
+              viewport: p.viewport,
+              side: p.side,
+              status: p.status,
+              finalUrl: p.finalUrl,
+              screenshotPath: p.screenshotPath,
+              ...(p.scenarioProbe?.error ? { error: p.scenarioProbe.error } : {}),
+            })),
+            ...[...errors].map(([t, error]) => ({
+              scenario: t.scenario.id,
+              key: `${t.pairKey}::${t.viewport}::${t.scenario.id}`,
+              viewport: t.viewport,
+              side: t.side,
+              status: 0,
+              finalUrl: "",
+              screenshotPath: "",
+              error,
+            })),
+          ],
+        };
+        const failed = errors.size;
+        (failed ? scenarioSpinner.warn.bind(scenarioSpinner) : scenarioSpinner.succeed.bind(scenarioSpinner))(
+          `Cenários: ${scenarioPages.length} captura(s)${failed ? `, ${failed} falharam` : ""}`,
+        );
+        stampPhase("scenarios");
+      }
+    }
+
     currentPhase = "checks";
     setSpinnerLabel("Rodando checks…");
     spinner.start();
@@ -1856,6 +1943,7 @@ async function runCommandInner(
       viewports,
       candIsProduction: opts.candIsProduction,
       scope: routesScope,
+      ...(scenarios.length > 0 ? { scenarioPages, scenarioRequested: scenarios.map((s) => s.id) } : {}),
     };
     // Did the local candidate degrade during the passes? One sequential re-request of every primed
     // URL, then mark the captures that carry their own evidence. Before the recording is saved, so
@@ -2097,6 +2185,7 @@ async function runCommandInner(
       issues: allIssues,
       checks,
       flowCaptures: allFlowCaptures,
+      ...(scenarioRun ? { scenarioRun } : {}),
       visualDiff,
       seo,
       baseline: baselineSection,

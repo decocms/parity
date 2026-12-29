@@ -17,9 +17,11 @@ import type { ChatItem, SessionChat } from "../../../parity/src/hub/chat.ts";
 import type { UsageSummary } from "../../../parity/src/llm/usage.ts";
 import type { AgentsReport } from "../../../parity/src/timeline/agents.ts";
 import type { Coverage, CoverageRow } from "../../../parity/src/migrate/coverage.ts";
+import type { CellState, ScenarioCell, ScenarioMatrix } from "../../../parity/src/hub/scenarios.ts";
 import type { LoopView } from "./loop.ts";
 
 export type { LostCause, Unpublished };
+export type { CellState, ScenarioCell, ScenarioMatrix };
 export type { AgentsReport, ChatItem, ComponentMeasure, Coverage, CoverageRow, SessionChat, SessionEntry, SessionsView, UsageSummary };
 
 /** Kept for the screens that build a URL themselves (shots, links): the http scope prefix. */
@@ -259,6 +261,10 @@ export async function setComponentStatus(name: string, status: string, note?: st
 }
 /** `GET /api/coverage`: the ledger with its rows (src/migrate/coverage.ts). */
 export const loadCoverage = () => get<Coverage>("/api/coverage");
+export const loadScenarios = () => get<ScenarioMatrix>("/api/scenarios");
+/** A scenario capture's screenshot, by the run and the file name the matrix gave. */
+export const scenarioShotUrl = (run: string, file: string) =>
+  `${base()}/api/scenarios/shot?run=${encodeURIComponent(run)}&file=${encodeURIComponent(file)}`;
 
 /** Owner waiver of an uncovered page (`POST /api/coverage/waive`, cockpit only): same function as `parity coverage waive`. */
 export async function waiveCoveragePage(path: string, reason: string): Promise<{ ok: true } | { error: string }> {
