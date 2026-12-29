@@ -33,4 +33,13 @@ describe("redact", () => {
       file_path: "/tmp/[redacted]/x",
     });
   });
+
+  it("keeps the name of a token count, and still hides a secret used as a key", () => {
+    const usage = {
+      cacheCreationEphemeral5mInputTokens: 0,
+      cacheCreationEphemeral1hInputTokens: 8067,
+    };
+    expect(redactValue(usage)).toEqual(usage);
+    expect(redactValue({ ["a1".repeat(20)]: 1 })).toEqual({ "[redacted]": 1 });
+  });
 });

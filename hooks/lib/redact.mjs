@@ -67,7 +67,8 @@ export function redactValue(value, name = "", secret = false) {
   const label = [value.name, value.key].find((v) => typeof v === "string") ?? "";
   return Object.fromEntries(
     Object.entries(value).map(([k, v]) => [
-      redact(k),
+      // A count's name (`cacheCreationEphemeral1hInputTokens`) is long and mixed enough to read as a random run.
+      isCount(k, v) ? k : redact(k),
       redactValue(v, k, hide || (k === "value" && SECRET_NAME.test(label))),
     ]),
   );
