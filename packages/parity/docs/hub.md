@@ -818,12 +818,13 @@ open under the previous one are cut. `GET /auth/session` lists them in `person.o
 switcher yet (#909, slice e). A person removed from the active organization is signed out, even while in
 another one; signing in again lands there.
 
-**What is one for the whole hub**, until each organization has its own machine and credentials (#909, slice d):
+**What is one for the whole hub**, until each organization has its own machine (#909, slice d):
 
 | | With sign-in |
 |---|---|
-| New migration (`/new`, drafts, `.fig` upload, launch), Claude accounts and machines | Operators only |
-| General chat | Operators only; off with several organizations |
+| New migration (`/new`, drafts, `.fig` upload, launch) | Operators only. The launched agent runs on the [organization's Claude credential](#claude-credentials-per-organization) and does not start without one |
+| The hub's own Claude accounts, and the machines that lease them | Operators only, and never used for what the hub starts for an organization |
+| General chat | Operators only, on the organization's Claude credential; off with several organizations |
 | Notification webhook, deco.chat room, default `--prod` / `--cand` | Reach that organization's migrations; with several organizations, none |
 | `GET /api/capacity` outside a migration | Operators only. Inside one, it is the load of the machine, which every organization shares |
 | `GET /api/hub-settings` | Others see which keys are set, not their values |
@@ -840,7 +841,8 @@ seconds more), and when Studio does not answer, access is suspended until it doe
 enforces SSO is missing from Studio's list until the person has signed in through it, so it reads as "not a
 member". A session lasts at most 7 days; sessions live in memory, so a restart asks people to sign in again.
 
-**Roles.** An *admin* saves the route list, raises the budget, answers questions and sends tasks. Everyone else
+**Roles.** An *admin* saves the route list, raises the budget, answers questions, sends tasks and manages the
+organization's Claude credentials. Everyone else
 is a *member*: reads and follows. The role is the one in the active organization.
 Studio does not send the person's role today, so the admins are the ones in `--admins`. If the
 organizations list starts to carry a `role`, `owner` and `admin` count as admin (alone or in a
@@ -872,6 +874,54 @@ random id, new at each sign-in; the hub keeps only its hash. Studio's tokens sta
 disk, in a log or in a browser, and never accepted as a login (they do not say which app they were made for).
 Every write needs the hub's own `Origin`. The only answers without a session are the app's shell and bundle,
 `/manifest.webmanifest`, `/auth/*` and the two machine doors.
+
+### Claude credentials per organization
+
+With sign-in on, each organization brings its own Claude credential, under Configurações › Contas do Claude. An
+admin of the active organization adds, checks and removes; a member sees the names and no control.
+
+- **API key only.** Signing in with a subscription (Pro, Max, Team) is refused by the server for an organization,
+  the operator's own included, and stays off unless Anthropic approves that use in writing. Without sign-in, all
+  the ways in [Claude accounts](#claude-accounts-settings-contas-do-claude) work as before.
+- **The organization is the session's.** Nothing in a request is read as one. A name that belongs to another
+  organization answers the same 404 as one that was never used, and is free to use here.
+- **Accounts from before stay the operator's.** They are not shown to an organization, and what the hub starts
+  for an organization never runs on one.
+- **"Verificar" costs nothing**: it lists models (`GET /v1/models`) and runs none. `401` marks the key as refused
+  and it is not handed out again until a check passes. Any other failure decides nothing. A key nobody checked is used.
+- To change a key, remove it and add the new one. With several, the first in name order that is not refused is used.
+
+Routes: `GET` / `POST /api/org-accounts` (`{label, token}`), `POST /api/org-accounts/probe/<label>`,
+`DELETE /api/org-accounts/accounts/<label>`. They are 404 on a hub without sign-in.
+
+**What runs on it.** Launching a migration and the general chat, the two agents the hub starts today. Without a
+valid key they are refused (409), saying what is missing: the machine's own login is never the fallback. In a
+launched session Claude Code may ask once whether to use the key it found (the launch then answers
+`dialog-open`): in Claude Code's documented order of credentials, the session runs on that key whatever the answer. **Not covered:** an agent somebody starts by
+hand on the machine, and a machine that leases from the hub, use the operator's accounts as before. The key must
+be given to tmux over stdin, which needs tmux 3.2 or later.
+
+**At rest.** `claude-accounts/.orgs/<sha256 of the organization id>/`, the layout in
+[What is stored](#what-is-stored-and-where), with each key encrypted (AES-256-GCM; the organization id and the
+name are authenticated with it, so a value moved to another record does not open). The encryption key is:
+
+- `PARITY_HUB_CREDENTIALS_KEY`, 32 bytes in hex or base64 (`openssl rand -hex 32`), never a passphrase. The hub
+  removes it from its environment at start, so what it launches does not inherit it; or
+- without the variable, `~/.config/parity/hub-credentials.key` (0600), made the first time it is needed.
+
+A key that is lost, wrong or readable by other users blocks every credential, and no new one is made in its
+place: put the right one back. If it is gone for good, delete `.orgs/` and have each organization add its key again.
+**Keep the two apart in backups**: whoever has the file and `.orgs/` has the credentials.
+
+**What this does not protect from.** Code that runs as the hub's own user reads the key file, or the hub's memory.
+Today the agents of every organization run as that user, on one machine, so an agent of one organization can reach
+the credential of another; the variable makes that harder, not impossible. Organizations that do not trust each
+other need separate machines until slice d. Removing a key here does not stop an agent that already has it:
+revoke it in the Anthropic Console.
+
+**Not covered yet:** git, CMS and commerce credentials. Those are still the machine's, shared by every organization.
+
+### Two hubs on one host
 
 Two hubs on one host share cookies, because cookies ignore the port. A hub never forwards another's to a
 proxied site, but a site proxied by an open hub on `127.0.0.1` runs on the same host as a signed-in one

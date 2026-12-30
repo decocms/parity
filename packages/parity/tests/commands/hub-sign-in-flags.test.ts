@@ -19,4 +19,10 @@ describe("parity hub: half a sign-in configuration", () => {
       err.mock.calls.map((c) => String(c[0])).filter((m) => m.includes("--sign-in-org")),
     ).toHaveLength(4);
   });
+  it("drops the credentials key from its environment, which every agent it starts inherits", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubEnv("PARITY_HUB_CREDENTIALS_KEY", "ab".repeat(32));
+    expect(await hubCommand({ dir: ["/no/such/dir"] })).toBe(2);
+    expect(process.env.PARITY_HUB_CREDENTIALS_KEY).toBeUndefined();
+  });
 });

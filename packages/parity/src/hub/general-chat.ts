@@ -85,7 +85,7 @@ export function generalChat(root: string) {
     return { items: items.slice(-MAX_ITEMS), running: running(s), ...(error ? { error } : {}) };
   }
 
-  function send(text: string, migrations: ChatMigration[]): { ok: true } | { ok: false; error: string; status: number } {
+  function send(text: string, migrations: ChatMigration[], env: Record<string, string | undefined> = {}): { ok: true } | { ok: false; error: string; status: number } {
     if (!text.trim()) return { ok: false, error: "empty message", status: 400 };
     mkdirSync(root, { recursive: true });
     const prev = read(file);
@@ -117,7 +117,7 @@ export function generalChat(root: string) {
     // Gone before the child exists: a stale exit file would read as "this turn already ended".
     rmSync(exitFile, { force: true });
     const sh = `${args.join(" ")} >> ${q(stream)} 2> ${q(stderr)}; echo $? > ${q(exitFile)}`;
-    const child = spawn("sh", ["-c", sh], { cwd: homedir(), detached: true, stdio: "ignore", env: process.env });
+    const child = spawn("sh", ["-c", sh], { cwd: homedir(), detached: true, stdio: "ignore", env: { ...process.env, ...env } });
     child.unref();
     writeFileSync(file, `${JSON.stringify({ ...s, started: true, pid: child.pid }, null, 2)}\n`);
     return { ok: true };

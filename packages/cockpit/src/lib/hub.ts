@@ -960,12 +960,14 @@ export interface AccountsView {
   credential?: string;
   error?: string;
 }
-export const loadAccounts = () => get<AccountsView>("/api/hub-accounts");
+/** The hub's own pool (its operator's), or the active organization's credentials: same shapes, separate routes. */
+export type AccountsBase = "/api/hub-accounts" | "/api/org-accounts";
+export const loadAccounts = (base: AccountsBase = "/api/hub-accounts") => get<AccountsView>(base);
 
 /** A write needs the admin token. The error text comes from the server and never carries a submitted value. */
-export async function accountsCall<T = AccountsView>(admin: string, method: "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T | { error: string }> {
+export async function accountsCall<T = AccountsView>(admin: string, method: "POST" | "PUT" | "DELETE", path: string, body?: unknown, base: AccountsBase = "/api/hub-accounts"): Promise<T | { error: string }> {
   try {
-    const r = await fetch(`/api/hub-accounts${path}`, { method, headers: { "content-type": "application/json", "x-parity-admin": admin }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const r = await fetch(`${base}${path}`, { method, headers: { "content-type": "application/json", "x-parity-admin": admin }, body: body === undefined ? undefined : JSON.stringify(body) });
     const j = (await r.json().catch(() => ({}))) as T & { error?: string };
     return r.ok ? j : { error: j.error ?? `HTTP ${r.status}` };
   } catch (e) {
