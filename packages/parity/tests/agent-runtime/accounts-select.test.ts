@@ -1,9 +1,9 @@
 import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 
-const root = resolve(__dirname, "..", "..", "..", "..");
-const acc = await import(resolve(root, "hooks", "lib", "accounts.mjs"));
-const pool = await import(resolve(root, "hooks", "lib", "token-pool.mjs"));
+const dir = resolve(__dirname, "..", "..", "src", "agent-runtime");
+const acc = await import(resolve(dir, "accounts.mjs"));
+const pool = await import(resolve(dir, "token-pool.mjs"));
 
 const H = 3_600_000;
 // Wed 2026-03-04 12:00 UTC

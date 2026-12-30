@@ -24,7 +24,7 @@ import {
   validToken,
   writeMeta,
   writeToken,
-} from "../../../../hooks/lib/accounts.mjs";
+} from "../agent-runtime/accounts.mjs";
 import {
   DEFAULT_WINDOW_MS,
   clearLimit,
@@ -34,7 +34,7 @@ import {
   repoint,
   tokenOf,
   tripAccount,
-} from "../../../../hooks/lib/token-pool.mjs";
+} from "../agent-runtime/token-pool.mjs";
 import { type CredentialBox, CredentialLocked, credentialBox } from "./credential-box.ts";
 import { type ChildEnv, TOOLS, TOOL_KINDS, type ToolKind, readTool, toolsEnv } from "./org-tools.ts";
 
@@ -43,8 +43,8 @@ import { type ChildEnv, TOOLS, TOOL_KINDS, type ToolKind, readTool, toolsEnv } f
  * serves many machines). Same approach as hub-settings.ts: files in the hub's own state dir, mode
  * 0600, tmp + rename; a token is WRITE-ONLY.
  *
- *   <dir>/<label>          one token per file (the layout hooks/lib/token-pool.mjs reads)
- *   <dir>/.accounts.json   metadata, no secrets (hooks/lib/accounts.mjs documents the format)
+ *   <dir>/<label>          one token per file (the layout agent-runtime/token-pool.mjs reads)
+ *   <dir>/.accounts.json   metadata, no secrets (agent-runtime/accounts.mjs documents the format)
  *   <dir>/.limits.json     observed limits, shared by every machine that reports
  *   <dir>/.machines.json   the machines: name, SHA-256 of the credential, last seen, revoked
  *   <dir>/.usage.jsonl     usage reported per account and machine (an estimate's only input)

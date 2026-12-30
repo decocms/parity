@@ -21,7 +21,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { redact, redactValue } from "../../../../hooks/lib/redact.mjs";
+import { redact, redactValue } from "../agent-runtime/redact.mjs";
 import { emitEvent } from "../events.ts";
 import { type CallerStep, type SdkStep, type StepAgent, mapMessage } from "./map.ts";
 

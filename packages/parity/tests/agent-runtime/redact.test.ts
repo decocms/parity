@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { redact, redactValue } from "../../../../hooks/lib/redact.mjs";
+import { redact, redactValue } from "../../src/agent-runtime/redact.mjs";
 
 describe("redact", () => {
   it.each([

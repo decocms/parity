@@ -19,9 +19,9 @@ import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { bare, delegationReason } from "../../../../hooks/lib/delegation.mjs";
-import { routesReason } from "../../../../hooks/lib/routes-scope.mjs";
-import { blocksForever, deployReason, killReason } from "../../../../hooks/lib/shell-guard.mjs";
+import { bare, delegationReason } from "../agent-runtime/delegation.mjs";
+import { routesReason } from "../agent-runtime/routes-scope.mjs";
+import { blocksForever, deployReason, killReason } from "../agent-runtime/shell-guard.mjs";
 import type { RoutesResolution } from "../scope/routes.ts";
 import { type ShellCommand, type Word, parseShell } from "./dispatch-shell.ts";
 

@@ -1,7 +1,7 @@
 /**
  * Credentials out of transcript text before it leaves the machine: a hub can be reached from a phone,
  * and a transcript quotes whatever a command printed. Shapes and names, not knowledge: a secret with
- * neither a known prefix nor a telling name beside it passes. `hooks/lib/redact.mjs` also drops every long
+ * neither a known prefix nor a telling name beside it passes. `agent-runtime/redact.mjs` also drops every long
  * run of letters and digits: right for a one-line summary, but here it would take the paths and commit SHAs
  * out of the output a person opened to read.
  */

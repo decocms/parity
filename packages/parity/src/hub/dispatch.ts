@@ -21,10 +21,10 @@ import type {
   SDKMessage,
   SDKResultMessage,
 } from "@anthropic-ai/claude-agent-sdk";
-import { hubConfig, report } from "../../../../hooks/lib/hub-lease.mjs";
-import { GATES, result as parityResult, verdictOf } from "../../../../hooks/lib/parity-result.mjs";
-import { brief } from "../../../../hooks/lib/redact.mjs";
-import { parseResetMs } from "../../../../hooks/lib/token-pool.mjs";
+import { hubConfig, report } from "../agent-runtime/hub-lease.mjs";
+import { GATES, result as parityResult, verdictOf } from "../agent-runtime/parity-result.mjs";
+import { brief } from "../agent-runtime/redact.mjs";
+import { parseResetMs } from "../agent-runtime/token-pool.mjs";
 import { emitEvent } from "../events.ts";
 import { closeReasons, startHalt } from "../halts.ts";
 import { DEAD_TEXT, LIMIT_TEXT, leaseCredential } from "../llm/providers/claude-agent-sdk.ts";

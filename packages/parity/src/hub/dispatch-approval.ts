@@ -16,7 +16,7 @@
  * `approval-resolved` line) is taken as the owner's.
  */
 import { createHash } from "node:crypto";
-import { redact, redactValue } from "../../../../hooks/lib/redact.mjs";
+import { redact, redactValue } from "../agent-runtime/redact.mjs";
 import { emitEvent } from "../events.ts";
 import { approvalPrefix, isYes, parkQuestion, readQuestions } from "../questions.ts";
 import { type ApprovalVerifier, approvalContent } from "./approval-seal.ts";
