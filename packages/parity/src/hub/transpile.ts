@@ -31,6 +31,7 @@ import { contractGate } from "./contract.ts";
 import { readEvents, readJson } from "./data.ts";
 import { said } from "./target-repo.ts";
 import { runProcess } from "./worker.ts";
+import { siteSlug } from "./workflows.ts";
 
 export { transpilerFor };
 
@@ -39,8 +40,16 @@ type Json = Record<string, any>;
 
 /** `deco-migrate` installs the scaffold's dependencies: minutes, not seconds. */
 const COMMAND_TIMEOUT_MS = 30 * 60_000;
-/** Read by `deco-migrate` to call `SITE_CREATE` (`phases/workflows.md`, "For deco-fresh"). */
-const CONTROL_PLANE_VARS = ["DECO_CONTROL_PLANE_TOKEN", "DECO_ORG"];
+/**
+ * Read by `deco-migrate` to write to deco's production platform (`deco-migrate --help`): the control plane's
+ * `SITE_CREATE` (`phases/workflows.md`, "For deco-fresh") and the site's analytics provider in Supabase.
+ */
+const CONTROL_PLANE_VARS = [
+  "DECO_CONTROL_PLANE_TOKEN",
+  "DECO_ORG",
+  "DECO_CONTROL_PLANE_URL",
+  "SUPABASE_ACCESS_TOKEN",
+];
 
 type Run = (
   argv: string[],
@@ -177,6 +186,10 @@ export async function runTranspile(
     return fail(
       `the target already has ported work, which a run would overwrite: ${ported.slice(0, 5).join(", ")}`,
     );
+  // `deco-migrate` names the site after its directory when `deno.json` has no `name` (most deco sites have none):
+  // the worker, its account, `generate --site`. A worktree called `tree` would name every one of them `tree`.
+  const site = siteSlug(state);
+  if (typeof site !== "string") return fail(`${site.reason}: ${transpiler.name} names the site`);
   // An earlier run that put its output in a PR into the default branch, which a person has since merged.
   // The waits after the one that pushed (the merge question still open) carry no count: the pushing one does.
   const inPr =
@@ -191,6 +204,7 @@ export async function runTranspile(
       env: deps.env,
       run: deps.run,
       signal,
+      name: site,
       pr: {
         head: "parity/transpile",
         phase: "transpile",

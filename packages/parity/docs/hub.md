@@ -500,8 +500,11 @@ the migration's cut: a branch with no code yet (a README, a licence, git files) 
 `source.snapshot.sha` from `source.repo` as its own commit, never the working tree, the history or any
 `.env*`. It refuses: a run already recorded, a plan with ported rows (`partial`, `done`, `vanished`
 components; `code`, `done` pages), a branch that is already the target's tree, a branch that has other code,
-and `target.dir` being the source repository. The command runs without `DECO_CONTROL_PLANE_TOKEN` and
-`DECO_ORG`, so it never creates the site. Its output must be the target's tree, change something and carry no
+and `target.dir` being the source repository. The command runs without `DECO_CONTROL_PLANE_TOKEN`, `DECO_ORG`,
+`DECO_CONTROL_PLANE_URL` and `SUPABASE_ACCESS_TOKEN`, so it never creates the site nor writes its analytics
+settings. `deco-migrate` names the site after its directory when `deno.json` has no `name`, so the worktree is
+named after the site's slug (`target.site`, or the one `create-site:<slug>` the contract authorises), and with
+none the step fails. Its output must be the target's tree, change something and carry no
 `node_modules/`; it is one commit, pushed with the source's. Each run ends with a
 `transpile-end {status, pair, reason?, transpiler?, commit?, produced?, next?, questionId?}` event; `waiting`
 means its output is in a PR into the default branch, and the run after the merge ends `transpiled`.

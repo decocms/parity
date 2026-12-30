@@ -48,6 +48,8 @@ export interface BranchTreeOptions {
   env: NodeJS.ProcessEnv;
   run?: Run;
   signal: AbortSignal;
+  /** The worktree directory's name, for a tool that names what it writes after it. Absent: `tree`. */
+  name?: string;
   /**
    * When the migration branch is the default branch: the step's own branch, its phase, what it publishes (as a
    * sentence's subject: "the template copy") and the PR's text.
@@ -110,7 +112,7 @@ export async function onMigrationBranch<R>(
   if (fetched.exit !== 0)
     return { status: "failed", reason: `git fetch origin failed: ${said(fetched)}` };
   const work0 = mkdtempSync(join(tmpdir(), "parity-branch-"));
-  const path = join(work0, "tree");
+  const path = join(work0, o.name && /^[\w][\w.-]*$/.test(o.name) ? o.name : "tree");
   try {
     const added = await git(
       "worktree",

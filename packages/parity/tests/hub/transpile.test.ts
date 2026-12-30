@@ -1,5 +1,5 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readEvents } from "../../src/hub/data.ts";
 import { lastTranspile, runTranspile, transpilerFor } from "../../src/hub/transpile.ts";
@@ -56,6 +56,7 @@ function setup(over: Record<string, unknown> = {}, target: Record<string, unknow
         repo: "acme/acme-tanstack",
         branch: BRANCH,
         defaultBranch: "main",
+        site: "acme",
         ...target,
       },
       ...over,
@@ -121,7 +122,13 @@ describe("the transpiler step", () => {
     const t = transpiler();
     const before = tip();
     const local = git(r.work, "rev-parse", "HEAD");
-    const out = await run(t, { ...ENV, DECO_CONTROL_PLANE_TOKEN: "x", DECO_ORG: "acme" });
+    const out = await run(t, {
+      ...ENV,
+      DECO_CONTROL_PLANE_TOKEN: "x",
+      DECO_ORG: "acme",
+      DECO_CONTROL_PLANE_URL: "https://control-plane.example.com",
+      SUPABASE_ACCESS_TOKEN: "y",
+    });
     expect(out).toMatchObject({
       status: "transpiled",
       pair: "deco-fresh → tanstack-deco",
@@ -132,8 +139,10 @@ describe("the transpiler step", () => {
       "npx -y -p @decocms/blocks-cli deco-migrate --verbose",
       "bun run generate",
     ]);
-    // In a worktree of the migration branch, never the checkout.
+    // In a worktree of the migration branch, never the checkout, named after the site: deco-migrate names
+    // the site after its directory.
     expect(t.calls.every((c) => c.cwd !== r.work && c.cwd === t.calls[0]?.cwd)).toBe(true);
+    expect(basename(t.calls[0]?.cwd ?? "")).toBe("acme");
     expect(t.calls[0]?.env).toEqual(ENV);
     expect(git(r.remote, "rev-parse", `${BRANCH}~1`)).toBe(before);
     expect(out.status === "transpiled" && out.commit).toBe(tip());
@@ -210,6 +219,16 @@ describe("the transpiler step", () => {
     });
     expect(t.calls).toHaveLength(0);
     expect(tip()).toBe(before);
+  });
+
+  it("does not run without the site's slug, which it names the site with", async () => {
+    setup({}, { site: undefined });
+    const t = transpiler();
+    expect(await run(t)).toMatchObject({
+      status: "failed",
+      reason: expect.stringContaining("deco-migrate names the site"),
+    });
+    expect(t.calls).toHaveLength(0);
   });
 
   it("a pair without one goes to porting, and says so", async () => {

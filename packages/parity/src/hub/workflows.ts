@@ -173,7 +173,7 @@ export function targetCheckout(
 }
 
 /** The site's slug: recorded, or the one site the owner authorised by name. Never derived from a host or a folder. */
-function siteSlug(state: Json): string | { reason: string } {
+export function siteSlug(state: Json): string | { reason: string } {
   const recorded: unknown = state.target?.site;
   const authorised = ((state.autonomy?.authorized ?? []) as unknown[])
     .map((a) => /^create-site:(.+)$/.exec(String(a))?.[1])
