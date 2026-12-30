@@ -73,7 +73,7 @@ describe("auditVitals", () => {
     expect(r).toHaveLength(0);
   });
 
-  it("inclui hint detalhado pra cada métrica", () => {
+  it("reports the value and the ranges, not a guessed cause (#916)", () => {
     const r = auditVitals("/::mobile", {
       lcp: 5000,
       cls: null,
@@ -81,6 +81,7 @@ describe("auditVitals", () => {
       inp: null,
       ttfb: null,
     });
-    expect(r[0]?.details).toMatch(/priority\+preload|hero image/i);
+    expect(r[0]?.details).toContain("Valor medido: 5000ms");
+    expect(r[0]?.details).not.toMatch(/causas|ações/i);
   });
 });

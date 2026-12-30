@@ -1,10 +1,10 @@
 import { join } from "node:path";
 import type { Page } from "playwright";
+import { productPathShape } from "../checks/lib/product-evidence.ts";
 import type { Issue } from "../types/schema.ts";
 import { launchBrowser, newContext } from "./browser.ts";
 import { isErrorPageText } from "./flows/sweep-probe.ts";
 import { MENU_JUNK, openMenu } from "./menu-links.ts";
-import { classifyPath } from "./sitemap-discover.ts";
 
 /**
  * Every link in the store's menu, desktop and mobile, opened and judged.
@@ -83,7 +83,26 @@ async function collectLinks(page: Page, origin: string, scope: string): Promise<
     .filter((l) => new URL(l.href).pathname !== "/") as MenuLink[];
 }
 
-async function visit(page: Page, link: MenuLink, shotPath?: string): Promise<MenuLinkVisit> {
+/**
+ * The links of a menu destination that are products. A path whose shape is only ambiguous
+ * (`/produtos/camisas`) is not one when the menu itself links to it: that is a category, and
+ * counting it hid an empty listing behind the store's own menu. Pure, exported for the test.
+ */
+export function productPathsOnPage(paths: string[], menuPaths: Set<string>): Set<string> {
+  return new Set(
+    paths.filter((p) => {
+      const shape = productPathShape(p);
+      return shape === "product" || (shape !== null && !menuPaths.has(p.replace(/\/+$/, "")));
+    }),
+  );
+}
+
+async function visit(
+  page: Page,
+  link: MenuLink,
+  menuPaths: Set<string>,
+  shotPath?: string,
+): Promise<MenuLinkVisit> {
   const res = await page
     .goto(link.href, { waitUntil: "domcontentloaded", timeout: 30_000 })
     .catch(() => null);
@@ -123,14 +142,15 @@ async function visit(page: Page, link: MenuLink, shotPath?: string): Promise<Men
           return (c.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
         })(),
         textLength: text.length,
-        cards: Array.from(document.querySelectorAll<HTMLAnchorElement>("a[href]"))
-          .filter((a) => /\/p(\/|$|\?)|\/products?\/|\/produto/.test(a.pathname))
-          .map((a) => {
-            const card = a.closest("article, li, [class*='card' i], [class*='product' i]") ?? a;
-            return (card as HTMLElement).innerText.replace(/\s+/g, " ").trim().slice(0, 160);
-          })
-          .filter((t, i, all) => t && all.indexOf(t) === i)
-          .slice(0, 8),
+        // Every link's card; which ones are products is decided outside the page, by the same rule
+        // that counts them.
+        cards: Array.from(document.querySelectorAll<HTMLAnchorElement>("a[href]")).map((a) => {
+          const card = a.closest("article, li, [class*='card' i], [class*='product' i]") ?? a;
+          return {
+            path: a.pathname,
+            text: (card as HTMLElement).innerText.replace(/\s+/g, " ").trim().slice(0, 160),
+          };
+        }),
       };
     })
     .catch(() => null);
@@ -142,7 +162,8 @@ async function visit(page: Page, link: MenuLink, shotPath?: string): Promise<Men
       .then(() => shotPath)
       .catch(() => undefined);
   }
-  const pdps = new Set((info?.hrefs ?? []).filter((p) => classifyPath(p) === "pdp"));
+  const pdps = productPathsOnPage(info?.hrefs ?? [], menuPaths);
+  const cards = (info?.cards ?? []).filter((c) => c.text && pdps.has(c.path)).map((c) => c.text);
   return {
     link,
     status: res?.status() ?? 0,
@@ -161,7 +182,7 @@ async function visit(page: Page, link: MenuLink, shotPath?: string): Promise<Men
     softNotFound: info ? isNotFoundText(info.content) : false,
     listingUi: info?.listingUi ?? false,
     textLength: info?.textLength ?? 0,
-    cards: info?.cards ?? [],
+    cards: [...new Set(cards)].slice(0, 8),
     ...(screenshot ? { screenshot } : {}),
   };
 }
@@ -218,6 +239,9 @@ export async function probeMenuLinks(
     }
     const ctx = await newContext(browser, { viewport: "desktop" });
     const page = await ctx.newPage();
+    const menuPaths = new Set(
+      [...links.values()].map((l) => new URL(l.href).pathname.replace(/\/+$/, "")),
+    );
     const out: MenuLinkVisit[] = [];
     try {
       for (const link of [...links.values()].slice(0, MAX_LINKS)) {
@@ -225,7 +249,7 @@ export async function probeMenuLinks(
         const shot = opts.screenshotsDir
           ? join(opts.screenshotsDir, `menu-${slug || "root"}.jpg`)
           : undefined;
-        out.push(await visit(page, link, shot));
+        out.push(await visit(page, link, menuPaths, shot));
       }
     } finally {
       await ctx.close().catch(() => undefined);
@@ -247,6 +271,9 @@ export function menuLinkIssues(
   opts: { store?: boolean } = {},
 ): Issue[] {
   const store = opts.store ?? true;
+  // Not one product link in the whole menu says as much about our URL rule as about the store: its
+  // products may have a shape we do not know, and then every category would be filed as empty.
+  const productsSeen = visits.some((v) => v.products > 0);
   const issues: Issue[] = [];
   for (const v of visits) {
     const path = new URL(v.link.href).pathname;
@@ -284,7 +311,7 @@ export function menuLinkIssues(
         id: `sweep:menu:${path}:soft-404`,
         severity: "high",
         summary: `${tag} Link do menu "${label}" abre a página "não encontrada" (HTTP 200) — ${path}`,
-        details: `Esperado: a página de "${label}". Observado: o conteúdo da página é a mensagem de página não encontrada, servida com HTTP 200 (soft 404). A rota não existe no CMS/roteador ou a página foi removida, e o link do menu ficou.`,
+        details: `Esperado: a página de "${label}". Observado: o conteúdo da página é a mensagem de página não encontrada, servida com HTTP 200 (soft 404).`,
       });
       continue;
     }
@@ -300,13 +327,25 @@ export function menuLinkIssues(
     }
     const institutional = MENU_JUNK.test(`${label} ${path}`);
     if (institutional) continue;
+    if (store && v.listingUi && v.products === 0 && !productsSeen) {
+      issues.push({
+        ...base,
+        id: `sweep:menu:${path}:empty`,
+        severity: "low",
+        inconclusive: true,
+        summary: `${tag} Categoria do menu "${label}": nenhum link de produto reconhecido (${path}), nem em outro item do menu — não dá para dizer se está vazia`,
+        details:
+          "Nenhuma página do menu teve link com formato de URL de produto conhecido. Ou a loja usa outro formato, ou nenhuma listagem carrega produtos: confira uma categoria no navegador.",
+      });
+      continue;
+    }
     if (store && v.listingUi && v.products === 0) {
       issues.push({
         ...base,
         id: `sweep:menu:${path}:empty`,
         severity: "high",
         summary: `${tag} Categoria do menu "${label}" abre sem nenhum produto (${path})`,
-        details: `Esperado: produtos de "${label}". Observado: a página tem filtros/ordenação mas nenhum link de produto, mesmo após rolar. Causas comuns: coleção vazia no catálogo, query/coleção errada no CMS, ou o loader da listagem falhando.`,
+        details: `Esperado: produtos de "${label}". Observado: a página tem filtros/ordenação mas nenhum link de produto, mesmo após rolar.`,
       });
     }
   }

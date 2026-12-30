@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 export default defineConfig({
   // The package's `exports` point at `dist/` for node; tests should not need a build first.
@@ -12,6 +12,8 @@ export default defineConfig({
     include: ["src/**/*.test.ts", "tests/**/*.test.ts"],
     exclude: ["node_modules", "dist", "tests/e2e/**"],
     setupFiles: ["./tests/setup.ts"],
+    // Skills are read from disk, not imported, so `--changed` (PR CI) would skip their tests.
+    forceRerunTriggers: [...configDefaults.forceRerunTriggers, "**/skills/**/*.md"],
     testTimeout: 10_000,
     hookTimeout: 10_000,
     coverage: {

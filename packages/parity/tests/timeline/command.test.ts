@@ -88,10 +88,7 @@ describe("registration and consumers", () => {
   });
 
   it("the cockpit feed renders any event type, with no closed per-type table to miss one", () => {
-    const src = readFileSync(
-      join(__dirname, "../../../cockpit/src/components/hub-activity.tsx"),
-      "utf8",
-    );
+    const src = readFileSync(join(__dirname, "../../../cockpit/src/lib/activity.ts"), "utf8");
     expect(src).toContain("{e.type}");
     expect(src).not.toMatch(/META\[/);
   });

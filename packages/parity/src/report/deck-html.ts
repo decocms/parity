@@ -289,7 +289,7 @@ export function renderDeckHtml(model: DeckModel, lang: DeckLang = "en", brand?: 
   const moduleRows = model.modules
     .map(
       (m) =>
-        `<tr><td>${esc(m.module)}</td><td><b class="num">${m.score}</b></td><td><span class="pill pill-${
+        `<tr><td>${esc(m.module)}</td><td><b class="num">${m.score ?? "—"}</b></td><td><span class="pill pill-${
           m.tone === "good"
             ? "good"
             : m.tone === "warn"

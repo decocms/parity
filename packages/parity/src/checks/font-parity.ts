@@ -56,7 +56,7 @@ export function fontParity(ctx: CheckContext): CheckResult {
           .slice(0, 5)
           .map((f) => f.url)
           .join("\n") || "—"
-      }\n\nDica: falta @font-face/@import para a família declarada. Verifique o app.css.`,
+      }`,
     });
   } else if (prodFonts.total > candFonts.total) {
     // Still a count, not a name match: a re-platform renames font files

@@ -61,8 +61,10 @@ export const FAIL_SCORE_CAP = 79;
 /**
  * Bumped when the formula changes — fences cross-version score deltas.
  * v3: the cap binds on `capTriggers`, no longer on every FAIL status.
+ * v4: a module that measured nothing (`moduleMeasuredNothing`) is out of the average; it used to
+ *     enter it as a 100. `scenarios` is that module on every run without `--scenario`.
  */
-export const SCORE_VERSION = 3;
+export const SCORE_VERSION = 4;
 
 /**
  * What holds a score at `FAIL_SCORE_CAP`. Empty → the score is the formula, whatever the status.
@@ -180,6 +182,17 @@ export function coverage(checks: CheckResult[]): { judged: number; notJudgedInSc
   return { judged, notJudgedInScope };
 }
 
+/**
+ * `measuredNothing` one level down, on the same `coverage` the run's own verdict uses: no check of
+ * the module judged anything. A check that failed (it may have thrown, which carries no units) or a
+ * finding that weighs is evidence whatever the counts say, so those modules keep their score.
+ */
+function moduleMeasuredNothing(checks: CheckResult[], totalPenalty: number): boolean {
+  return (
+    coverage(checks).judged === 0 && totalPenalty === 0 && !checks.some((c) => c.status === "fail")
+  );
+}
+
 function lacksCoverage(checks: CheckResult[], cov: ReturnType<typeof coverage>): boolean {
   return (
     cov.notJudgedInScope.length > 0 || cov.judged < Math.min(MIN_JUDGED, Math.max(1, checks.length))
@@ -267,7 +280,9 @@ export interface ModuleVerdict {
  * for each module that has at least one check present in `checks` — a
  * module with zero checks present is simply ABSENT from the result (not a
  * zero-score entry), which is what makes the composite "reflect only what
- * ran". Issues are attributed via `issue.check` (every check consistently
+ * ran". A module whose checks ran but measured nothing is left out the same way
+ * (its 100 would be the empty read rendered as a pass) and is named in
+ * `verdict.modulesNotMeasured` instead. Issues are attributed via `issue.check` (every check consistently
  * sets this to its own name — verified across all check modules), falling
  * back to `moduleOfCheck` on the owning `CheckResult.name` for checks with
  * no issues at all (so an all-pass module still shows up).
@@ -300,7 +315,8 @@ export function computeModuleVerdicts(checks: CheckResult[], issues: Issue[]): M
 
     const counted = sumByUnit(modChecks);
     const pagesAnalyzed = derivePagesAnalyzed(modChecks, modIssues);
-    const uncappedScore = computeScore(modIssues, { pagesAnalyzed }).score;
+    const { score: uncappedScore, totalPenalty } = computeScore(modIssues, { pagesAnalyzed });
+    if (moduleMeasuredNothing(modChecks, totalPenalty)) continue;
     let score = uncappedScore;
 
     const status: ModuleVerdict["status"] =
@@ -377,6 +393,11 @@ export function computeCompositeVerdict(
   const nothingMeasured = weightSum === 0 || measuredNothing(checks);
   let score = nothingMeasured ? 0 : Math.round(weightedScoreSum / weightSum);
 
+  const scored = new Set<string>(moduleVerdicts.map((mv) => mv.module));
+  const modulesNotMeasured = [...new Set(checks.map((c) => moduleOfCheck(c.name)))]
+    .filter((mod): mod is ModuleName => mod !== undefined && !scored.has(mod))
+    .sort();
+
   const cov = coverage(checks);
   const status: Verdict["status"] = nothingMeasured
     ? "inconclusive"
@@ -409,6 +430,7 @@ export function computeCompositeVerdict(
     checksJudged: cov.judged,
     notJudgedInScope: cov.notJudgedInScope,
     modulesRun: moduleVerdicts.map((mv) => mv.module).sort(),
+    ...(modulesNotMeasured.length > 0 ? { modulesNotMeasured } : {}),
   };
 }
 

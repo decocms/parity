@@ -3,6 +3,7 @@ import { basename, dirname, join, relative } from "node:path";
 import type { ComputedStylesNotFound, ComputedStylesResult } from "../engine/computed-styles.ts";
 import { SECTION_STYLE_KEYS } from "../engine/computed-styles.ts";
 import type { CssSource } from "../engine/css-source-resolver.ts";
+import { skillPart } from "../llm/skill.ts";
 import type { HeatmapAnalysis } from "./heatmap-regions.ts";
 
 /**
@@ -183,20 +184,13 @@ function renderMarkdownBundle(input: BundleInputs, deltas: StyleDelta[]): string
   // Section heading + opinionated framing.
   md(`# Pixel-perfect fix request: \`${input.selector}\``);
   md("");
-  md('You are reviewing a migrated page. The **"prod"** version is the');
-  md('source of truth. The **"cand"** version has divergences that need');
-  md("to be fixed. Your job is to identify the smallest possible change");
-  md("to make `cand` match `prod` for this section.");
+  md(skillPart("section-fix", "role"));
   md("");
   md("## Section identification");
   if (input.candSelector && input.candSelector !== input.selector) {
     md(`- **Selector (prod)**: \`${input.selector}\``);
     md(`- **Selector (cand)**: \`${input.candSelector}\``);
-    md(
-      "  (the two sides were matched by DIFFERENT selectors — the candidate is a " +
-        "port, so class names/attributes are expected to differ. Compare rendered " +
-        "output and computed styles, NOT selector or class names.)",
-    );
+    md(skillPart("section-fix", "different-selectors"));
   } else {
     md(`- **Selector**: \`${input.selector}\``);
   }
@@ -286,20 +280,7 @@ function renderMarkdownBundle(input: BundleInputs, deltas: StyleDelta[]): string
   }
 
   // Closing instruction — the opinionated part
-  md("## What I want you to do");
-  md("");
-  md("**Step 1: confirm understanding (this turn).** In ONE paragraph,");
-  md("summarize what you see:");
-  md("- What is the most visible difference in the heatmap?");
-  md("- Which CSS property is most likely responsible?");
-  md("- Which file/component would you edit?");
-  md("");
-  md("Do **NOT** write code yet. Just confirm what you understood.");
-  md("");
-  md("**Step 2 (next turn, after I confirm).** I will ask you to write");
-  md("the patch. Plan to make the smallest change possible. Reuse");
-  md("existing utilities/classes when the diff suggests it; avoid net-new");
-  md("CSS rules unless absolutely needed.");
+  md(skillPart("section-fix", "request"));
   md("");
 
   return lines.join("\n");

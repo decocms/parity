@@ -28,6 +28,7 @@ import { parseResetMs } from "../../../../hooks/lib/token-pool.mjs";
 import { emitEvent } from "../events.ts";
 import { closeReasons, startHalt } from "../halts.ts";
 import { DEAD_TEXT, LIMIT_TEXT, leaseCredential } from "../llm/providers/claude-agent-sdk.ts";
+import { skillPart } from "../llm/skill.ts";
 import { type ModelTokens, appendAgentUsage, priceLines, sinceResume } from "../llm/usage.ts";
 import { resolveRoutesScope } from "../scope/routes.ts";
 import { openSteps } from "../steps/ledger.ts";
@@ -182,14 +183,14 @@ function agentEnv(
 }
 
 /** The prompts in agents/ were written for the plugin, where the agent makes its own worktree. */
-const houseRules = (repo: RepoFacts) => `
-## This dispatch
-
-You are already in your own git worktree, \`${repo.root}\`${repo.branch ? `, on the branch \`${repo.branch}\`` : ""}. This replaces any step above that creates a worktree or a branch: stay on this one.
-- ${repo.pushTo.length ? `Push only with \`git push ${repo.pushTo[0]} HEAD:refs/heads/${repo.branch}\`.` : "This task pushes nothing."} Never merge.
-- Write inside the worktree. Temporary files go under \`$TMPDIR\`.
-- Write commands out in full. One the policy cannot read (a program name in a variable, a script piped into a shell) is refused.
-- When a tool call is refused, the reason is the answer. Do not look for another way to the same action: say in your reply what you needed.`;
+const houseRules = (repo: RepoFacts) =>
+  skillPart("dispatch", "house-rules", {
+    root: repo.root,
+    onBranch: repo.branch ? `, on the branch \`${repo.branch}\`` : "",
+    push: repo.pushTo.length
+      ? `Push only with \`git push ${repo.pushTo[0]} HEAD:refs/heads/${repo.branch}\`.`
+      : "This task pushes nothing.",
+  });
 
 // ---- shutdown -------------------------------------------------------------------------------------
 
@@ -556,7 +557,7 @@ async function consume(
 
   const asSubagent = runner && {
     description: runner.description,
-    prompt: `${runner.prompt}\n${houseRules(repo)}`,
+    prompt: [runner.prompt, houseRules(repo)].join("\n\n"),
     tools: runner.tools,
     model: runner.model,
   };
@@ -567,7 +568,7 @@ async function consume(
       abortController: controller,
       cwd: repo.root,
       env: o.env,
-      systemPrompt: `${def.prompt}\n${houseRules(repo)}`,
+      systemPrompt: [def.prompt, houseRules(repo)].join("\n\n"),
       model: o.model,
       effort: input.effort ?? def.effort,
       maxTurns: input.maxTurns,

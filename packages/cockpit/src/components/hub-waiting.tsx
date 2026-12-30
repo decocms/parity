@@ -2,7 +2,8 @@ import { useState } from "react";
 import { Button } from "@ui/components/button.tsx";
 import { type Question, tool } from "../lib/hub.ts";
 import { S } from "../lib/strings.ts";
-import { Empty, Section } from "./hub-parts.tsx";
+import { readOnly } from "../lib/session.ts";
+import { Empty, ReadOnlyNote, Section } from "./hub-parts.tsx";
 
 /** One open question with its own Responder button: the options open in place, nothing navigates away. */
 export function QuestionCard({ q, onAnswered }: { q: Question; onAnswered: () => void }) {
@@ -31,10 +32,10 @@ export function QuestionCard({ q, onAnswered }: { q: Question; onAnswered: () =>
           {q.applied && <p className="text-xs text-muted-foreground">{S.waiting.ranWith} {q.applied}</p>}
           <div className="flex flex-wrap gap-1.5">
             {(q.options ?? []).map((o) => (
-              <Button key={o} variant="outline" size="sm" data-tap className="h-auto min-h-8 whitespace-normal py-1.5 text-left" onClick={() => void answer(o)}>{o}</Button>
+              <Button key={o} variant="outline" size="sm" data-tap className="h-auto min-h-8 whitespace-normal py-1.5 text-left" disabled={readOnly()} onClick={() => void answer(o)}>{o}</Button>
             ))}
           </div>
-          <div className="flex items-end gap-2">
+          {readOnly() ? <ReadOnlyNote /> : <div className="flex items-end gap-2">
             <textarea
               value={text}
               onChange={(x) => setText(x.target.value)}
@@ -50,7 +51,7 @@ export function QuestionCard({ q, onAnswered }: { q: Question; onAnswered: () =>
               className="min-w-0 flex-1 resize-none rounded-md border border-border bg-transparent px-2 py-1.5 text-sm outline-none placeholder:text-muted-foreground focus:border-foreground/30"
             />
             <Button size="sm" data-tap disabled={!text.trim()} onClick={() => void answer(text.trim())}>{S.waiting.send}</Button>
-          </div>
+          </div>}
           {err && <p className="text-xs text-tone-bad">{err}</p>}
         </div>
       )}

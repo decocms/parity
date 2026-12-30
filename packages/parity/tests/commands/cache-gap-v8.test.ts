@@ -61,7 +61,9 @@ describe("cacheGapCommand — deco v8 candidate has no /deco/invoke", () => {
     expect(posts).toEqual([]);
     const a = artifact();
     expect(a.loaders).toEqual([]);
-    expect(a.loadersSkipped).toMatch(/404.*v8/);
+    expect(a.loadersSkipped).toMatch(/404.*no \/deco\/invoke/);
+    // A 404 says there is no invoke surface, not which framework answered.
+    expect(a.loadersSkipped).not.toMatch(/v8/);
   });
 
   it("explicit --cand-major 8 skips without probing /deco/meta", async () => {
