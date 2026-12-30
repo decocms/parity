@@ -469,6 +469,18 @@ a `workflows-end {status, reason?, removed?, identity?, commit?, hosting?, produ
 `findPreview({dir, pr})` reads the PR's comments for the `deco-hosting` bot's preview URL: `found`, or
 `not-there` with what was read, never a pass (`preview-check` event).
 
+### The transpiler
+
+`runTranspile` (`src/hub/transpile.ts`) runs the pair's mechanical transpiler, where the target adapter
+declares one (today `deco-fresh` → `tanstack-deco`: `deco-migrate`, then `bun run generate`), once, in the
+target checkout. A pair without one ends `none` with `next: "porting"`. It refuses: a run already recorded, a
+plan with ported rows (`partial`, `done`, `vanished` components; `code`, `done` pages), a dirty checkout (and
+names the commit an earlier unfinished run started from), a checkout that is already the target's tree or is
+not the source kind's, and `target.dir` being the source repository. The command runs without
+`DECO_CONTROL_PLANE_TOKEN` and `DECO_ORG`, so it never creates the site. Its output must be the target's tree,
+change something and carry no `node_modules/`; it is one local commit, never pushed. Each run ends with a
+`transpile-end {status, pair, reason?, transpiler?, commit?, produced?, next?}` event.
+
 ### A Figma file as the source
 
 **Design (Figma file)** is on the Site step (for a migration with no live site) and on Kind and code. Pick a

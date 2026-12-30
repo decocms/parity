@@ -44,6 +44,11 @@ export interface Target {
   frameworkMajor?: number;
   /** What the hub's `workflows` step does for this target (`hub/workflows.ts`). Absent: it has nothing to do. */
   workflows?: TargetWorkflows;
+  /**
+   * A mechanical transpiler from a source kind to this target (`phases/transpile.md`), run once in the target
+   * checkout by the hub's transpile step. A source with no entry goes straight to porting.
+   */
+  transpilers?: Record<string, Transpiler>;
 }
 
 export interface TargetWorkflows {
@@ -58,6 +63,13 @@ export interface TargetWorkflows {
   };
   /** Hosted by the `deployer` agent on the deco control plane, when `target.hosting` says so. */
   hostedBy?: "deployer";
+}
+
+export interface Transpiler {
+  /** What the event and the commit call it. */
+  name: string;
+  /** Run in order, in the target checkout; the first that fails ends the step. */
+  commands: string[][];
 }
 
 /**
@@ -116,6 +128,7 @@ const TANSTACK_DECO: Target = {
   bootstrap: {
     template: "deco-sites/storefront-tanstack",
     themeAt: "src/styles/starter-theme.css",
+  },
   // The deco control plane deploys these sites: its webhook builds each push, its builder runs `wrangler deploy`
   // with the site's own resources. A deploy workflow would deploy the same worker a second way.
   workflows: {
@@ -123,6 +136,16 @@ const TANSTACK_DECO: Target = {
     forbidden: ["deploy.yml", "preview.yml", "sync-secrets.yml"],
     identity: { file: "wrangler.jsonc", set: setWorkerIdentity },
     hostedBy: "deployer",
+  },
+  transpilers: {
+    // `generate` is part of it: typecheck against stale `.deco/*.gen.*` reads like a transform bug.
+    "deco-fresh": {
+      name: "deco-migrate",
+      commands: [
+        ["npx", "-y", "-p", "@decocms/blocks-cli", "deco-migrate", "--verbose"],
+        ["bun", "run", "generate"],
+      ],
+    },
   },
 };
 

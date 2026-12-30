@@ -70,6 +70,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   moves), in one local commit, then hosts the site through `deployer` as `target.hosting` says. The create runs
   only under a `create-site:<slug>` grant or the owner's approve; every other answer parks its question or
   fails, and an unknown one is never `hosted`. `findPreview` reads the PR's `deco-hosting` comment.
+* **The transpiler in the hub (#966 f).** `runTranspile` runs `deco-migrate` once in the target checkout of a
+  `deco-fresh` → `tanstack-deco` migration and commits what it produced; any other pair goes to porting, and the
+  event says so. It refuses a second run, ported work, a dirty checkout and the source repository itself.
 
 ### Security
 
