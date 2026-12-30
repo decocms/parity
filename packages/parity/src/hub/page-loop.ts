@@ -18,6 +18,7 @@ import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { queueSync } from "../commands/queue.ts";
 import { emitEvent } from "../events.ts";
+import { normPath } from "../migrate/coverage.ts";
 import {
   CLAIM_RENEW_MS,
   CLAIM_TTL_MS,
@@ -28,7 +29,7 @@ import {
   releaseRow,
   savePlan,
 } from "../migrate/plan.ts";
-import { type ParkInput, parkQuestion, readQuestions } from "../questions.ts";
+import { type ParkInput, type Question, parkQuestion, readQuestions } from "../questions.ts";
 import type { OrgCredential } from "../server/hub-accounts.ts";
 import { openSteps } from "../steps/ledger.ts";
 import { readEvents, readJson } from "./data.ts";
@@ -64,6 +65,7 @@ import {
   type RouterRun,
   type RouterState,
   WRITERS,
+  belongs,
   hasPr,
   idOf,
   route,
@@ -457,17 +459,32 @@ export async function runPageLoop(
   // ---- the loop -------------------------------------------------------------------------------------
   /**
    * The same decision on the same record would be carried out for ever: its last ending was written in a way
-   * the router does not read. Its own runs are left out, because they are what did not count.
+   * the router does not read. Its own runs are left out, because they are what did not count, and so is the
+   * work on other pages: the hub's log moves all the time, and would make every repetition look new.
    */
   const asked = new Set<string>();
   const repeats = (d: Action, s: ReturnType<typeof load>): boolean => {
     const own = (r: RouterRun) => r.step === stepOf(d) && r.cards.join() === d.cards.join();
+    const path = normPath(o.page);
+    const row = s.state.plan.pages.find((p) => normPath(p.path) === path);
+    // The decision's cards too: a PR can carry another page's.
+    const cards = s.state.cards.filter(
+      (c) => (row && belongs(c, row)) || d.cards.includes(idOf(c)),
+    );
+    const ids = new Set(cards.map(idOf));
+    const here = (x: { page?: string; cards?: string[] }) =>
+      (x.page !== undefined && normPath(x.page) === path) || !!x.cards?.some((c) => ids.has(c));
+    /** `card C-1`, `page /: measurement`: what a question with no fields of its own is about. */
+    const names = (q: Question) =>
+      (q.blocks ?? "").split(/[\s,;]+/).some((w) => ids.has(w) || w.replace(/:$/, "") === path);
     const k = JSON.stringify([
       nameOf(d),
       d.refs,
-      s.state.cards.map((c) => [idOf(c), c.status, c.pr, c.mergedAtMs, c.recorded]),
-      s.state.questions.map((q) => [q.id, q.status]),
-      s.state.runs.filter((r) => !own(r)).map((r) => [r.id, r.outcome]),
+      // A merge on another page is news to one decision, the measurement, and this is where that one says so.
+      d.facts.changedAt,
+      cards.map((c) => [idOf(c), c.status, c.pr, c.mergedAtMs, c.recorded]),
+      s.state.questions.filter((q) => here(q) || names(q)).map((q) => [q.id, q.status]),
+      s.state.runs.filter((r) => here(r) && !own(r)).map((r) => [r.id, r.outcome]),
       s.results.reading,
     ]);
     if (asked.has(k)) return true;

@@ -427,6 +427,77 @@ describe("how it ends", () => {
     expect(readQuestions(s.dir)).toHaveLength(1);
   });
 
+  /** A hub where something of `page` happens before every look at the record, and this page's endings get lost. */
+  const busy = (page: string): NonNullable<PageLoopDeps["input"]> => {
+    let n = 0;
+    const real = s.deps.input as NonNullable<PageLoopDeps["input"]>;
+    return (...a) => {
+      const got = real(...a);
+      const id = `X-${++n}`;
+      const runs = got.state.runs.filter((r) => !r.outcome);
+      runs.push({ id, step: "qa", cards: [id], page, startMs: 1, stopMs: 2, outcome: "ok" });
+      const cards = [
+        ...got.state.cards,
+        { id, title: id, page, status: "done" as const, recorded: [] },
+      ];
+      const ts = new Date().toISOString();
+      const asked = { id: `q-${id}`, ts, status: "answered", blocks: `card ${id}`, answer: "done" };
+      const questions = [...got.state.questions, asked as (typeof got.state.questions)[number]];
+      return { ...got, state: { ...got.state, runs, cards, questions } };
+    };
+  };
+
+  it("sees that it repeats itself while another page moves, and not while its own does", async () => {
+    s = site({}, ["/", "/p"]);
+    s.commands.run = [() => ({ exit: 0 })];
+    const out = await loop({ input: busy("/p") });
+    expect(out).toMatchObject({ end: "stuck", decisions: { length: 2 } });
+    s.cleanup();
+    s = site({}, ["/", "/p"]);
+    let runs = 0;
+    s.commands.run = [
+      () => {
+        // By then the page has had three times the news that ends the other loop.
+        if (++runs === 6) s.report(100);
+        return { exit: 0 };
+      },
+    ];
+    const input = busy("/");
+    await loop({
+      input: (...a) => (runs < 6 ? input : (s.deps.input as typeof input))(...a),
+    });
+    expect(runs).toBe(6);
+  });
+
+  it("takes a merge on another page for a reason to measure again", async () => {
+    s = site({}, ["/", "/p"]);
+    const real = s.deps.input as NonNullable<PageLoopDeps["input"]>;
+    let mergedAtMs = 0;
+    let runs = 0;
+    s.commands.run = [
+      () => {
+        if (++runs === 2) s.report(100);
+        else mergedAtMs = Date.now() + 1;
+        return { exit: 1 };
+      },
+    ];
+    const input: typeof real = (...a) => {
+      const got = real(...a);
+      const x = {
+        id: "X",
+        title: "X",
+        page: "/p",
+        status: "done" as const,
+        recorded: [],
+        mergedAtMs,
+      };
+      return mergedAtMs ? { ...got, state: { ...got.state, cards: [x] } } : got;
+    };
+    const out = await loop({ input });
+    expect(short(out.decisions)).toEqual(["measure [] r0 #1", "measure [] r0 #1"]);
+    expect(out).toMatchObject({ end: "stop", why: "target" });
+  });
+
   it("waits for the person when every card is parked, without paying for another triage", async () => {
     s = site();
     s.agents.fixer = [() => 'PARITY_RESULT: {"ok": false, "signal": "not reproduced"}'];

@@ -177,6 +177,12 @@ export function sorted<T>(xs: T[], ...keys: Array<(x: T) => string | number>): T
   });
 }
 
+/** A card names a path or a page kind; with neither, the pages that show its component own it. */
+export const belongs = (c: QueueCard, p: MigrationPlan["pages"][number]) =>
+  c.page !== undefined
+    ? normPath(c.page) === normPath(p.path) || c.page === p.kind
+    : (p.components ?? []).some((n) => c.component !== undefined && key(n) === key(c.component));
+
 export function route(state: RouterState, results: RouterResults): Decision {
   const { plan, now } = state;
   const { reading, capacity, stagnation } = results;
@@ -201,11 +207,6 @@ export function route(state: RouterState, results: RouterResults): Decision {
   const onPage = (r: RouterRun) => r.page === undefined || normPath(r.page) === page;
   const component = (name: string | undefined) =>
     name ? plan.components.find((c) => key(c.name) === key(name)) : undefined;
-  // A card names a path or a page kind; with neither, the pages that show its component own it.
-  const belongs = (c: QueueCard, p: MigrationPlan["pages"][number]) =>
-    c.page !== undefined
-      ? normPath(c.page) === normPath(p.path) || c.page === p.kind
-      : (p.components ?? []).some((n) => c.component !== undefined && key(n) === key(c.component));
   // A card can be on several pages, and its PR can carry another page's card: the run that works on
   // it then has the page of the loop that started it, and it is work on this page all the same.
   const mine = state.cards.filter((c) => belongs(c, row));
