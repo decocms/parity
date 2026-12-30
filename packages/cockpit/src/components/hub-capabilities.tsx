@@ -16,7 +16,8 @@ const TITLE = "Capacidades da migração";
 const KINDS: Array<[CapabilityAffected["kind"], string]> = [
   ["check", "Checks"],
   ["flow", "Fluxos"],
-  ["agent", "Agentes"],
+  // Only the hub's dispatch() obeys the registry: the plugin's orchestrator does not read it yet.
+  ["agent", "Agentes (no dispatch do hub; o do plugin ainda não lê)"],
   ["readiness", "Itens do go-live"],
 ];
 
