@@ -51,6 +51,17 @@ it("parks the task until the owner answers, and nothing runs in the meantime", a
   const [q] = readQuestions(r.dir);
   expect(q).toMatchObject({ id: out.questionId, status: "open", kind: "hard-stop", blocks: "7" });
   expect(q?.question).toContain(DEPLOY);
+  // What the screen draws, and the step it opens.
+  expect(q?.approval).toMatchObject({
+    action: "deploy",
+    tool: "Bash",
+    cwd: "",
+    input: { command: DEPLOY },
+    agent: "fixer",
+    task: r.branch,
+    dispatchId: out.dispatchId,
+    toolUseId: "toolu_x",
+  });
   expect(steps(out).map((s) => s.type)).toEqual([
     "permission-requested",
     "permission-resolved",

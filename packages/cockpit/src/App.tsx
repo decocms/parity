@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Activity, BarChart01, ClockRewind, Columns03, Grid01, MessageChatCircle, Moon01, RefreshCcw01, Signal01, SwitchHorizontal01, Sun, Users01, Zap } from "@untitledui/icons";
+import { Activity, BarChart01, CheckCircle, ClockRewind, Columns03, Grid01, MessageChatCircle, Moon01, RefreshCcw01, Signal01, SwitchHorizontal01, Sun, Users01, Zap } from "@untitledui/icons";
 import { AuthGate } from "./components/auth-gate.tsx";
 import { mayOperate } from "./lib/session.ts";
 import { ChatDrawer } from "./components/chat-drawer.tsx";
@@ -10,6 +10,7 @@ import { MachineChips } from "./components/hub-machine.tsx";
 import { Button } from "@ui/components/button.tsx";
 import { TooltipProvider } from "@ui/components/tooltip.tsx";
 import { ActivityScreen, HunterPanel } from "./components/hub-activity.tsx";
+import { ApprovalsScreen, pendingApprovals } from "./components/hub-approvals.tsx";
 import { BoardScreen } from "./components/hub-board.tsx";
 import { HomeScreen } from "./components/hub-home.tsx";
 import { Wizard } from "./components/hub-wizard.tsx";
@@ -61,6 +62,7 @@ import {
 const NAV = [
   { id: "overview", group: "migration", label: S.nav.overview, short: S.navShort.overview, Icon: Grid01 },
   { id: "sessions", group: "migration", label: S.nav.sessions, short: S.navShort.sessions, Icon: Users01 },
+  { id: "approvals", group: "migration", label: S.nav.approvals, short: S.navShort.approvals, Icon: CheckCircle },
   { id: "board", group: "migration", label: S.nav.board, short: S.navShort.board, Icon: Columns03 },
   { id: "side", group: "migration", label: S.nav.side, short: S.navShort.side, Icon: SwitchHorizontal01 },
   { id: "scenarios", group: "migration", label: S.nav.scenarios, short: S.navShort.scenarios, Icon: Signal01 },
@@ -239,6 +241,7 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
   // Live counts on the nav: subagents in flight (Sessions) and questions waiting on the owner (Overview).
   const badges: Partial<Record<Screen, number>> = {
     sessions: sessions?.running ?? 0,
+    approvals: pendingApprovals(questions),
     overview: questions.filter((q) => q.status === "open").length,
   };
   // The owner has to KNOW the run needs them: a badge on one nav item went unnoticed for rounds.
@@ -381,6 +384,8 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
           {screen === "tasks" && <TasksScreen tasks={tasks} hub={hub} library={library} pages={pages} onCreated={() => void refresh()} />}
           {screen === "activity" && <ActivityScreen events={events} read={eventsRead}><HunterPanel /></ActivityScreen>}
           {screen === "sessions" && <SessionsScreen data={sessions} failed={sessionsFailed} stream={stream} runStatus={st ?? "no-events"} />}
+          {/* `refresh` makes a new list each time: that is this screen's beat. */}
+          {screen === "approvals" && <ApprovalsScreen beat={questions} onAnswered={() => void refresh()} onStep={(step) => setScreen("sessions", step)} />}
           {screen === "usage" && <UsageScreen usage={usage} agents={agents} />}
         </main>
         </div>

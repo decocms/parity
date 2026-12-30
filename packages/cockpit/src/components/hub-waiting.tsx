@@ -13,7 +13,7 @@ export function QuestionCard({ q, onAnswered }: { q: Question; onAnswered: () =>
   // The options are the run's guesses; a real answer is often none of them ("port these 3, skip
   // the rest"), so free text goes through the same ANSWER_QUESTION line `/parity:decide` writes.
   const answer = async (a: string) => {
-    const r = await tool<object>("ANSWER_QUESTION", { id: q.id, answer: a });
+    const r = await tool<object>("ANSWER_QUESTION", { id: q.id, answer: a, revision: q.revision });
     if (r && typeof r === "object" && "error" in r) return setErr(String(r.error));
     setText("");
     onAnswered();

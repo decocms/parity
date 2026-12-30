@@ -160,7 +160,7 @@ function renderQuestions(qs) {
     (q.options || []).forEach(function (o) { var b = h("button", "alt", o.length > 40 ? o.slice(0, 40) + "…" : o); b.onclick = function () { input.value = o; }; row.appendChild(b); });
     var send = h("button", "", "Answer"), msg = h("span", "t");
     send.onclick = function () {
-      call("ANSWER_QUESTION", { id: q.id, answer: input.value }).then(function () { msg.textContent = "sent"; refresh(); }, function (e) { msg.textContent = e.message; msg.className = "err"; });
+      call("ANSWER_QUESTION", { id: q.id, answer: input.value, revision: q.revision }).then(function () { msg.textContent = "sent"; refresh(); }, function (e) { msg.textContent = e.message; msg.className = "err"; });
     };
     d.append(input, row, h("div", "row"), send, msg);
     return d;

@@ -151,6 +151,19 @@ export interface StepList {
  * ponytail: parses the whole file on every call; keep a byte offset per cursor if a poll gets slow.
  */
 export function readSteps(dir: string, dispatchId: string, since = 0): StepList {
+  const { steps, gaps, ...rest } = readWholeSteps(dir, dispatchId);
+  return {
+    ...rest,
+    steps: steps.filter((s) => s.seq > since).map(summarize),
+    gaps: gaps.filter((g) => g.afterSeq >= since),
+  };
+}
+
+/** Every step with its payload, for a reader that shows what the agent said and ran. */
+export function readWholeSteps(
+  dir: string,
+  dispatchId: string,
+): Omit<StepList, "steps"> & { steps: Step[] } {
   const file = stepsFile(dir, dispatchId);
   let status: StepList["status"] = "ok";
   let text = "";
@@ -163,12 +176,7 @@ export function readSteps(dir: string, dispatchId: string, since = 0): StepList 
   // Given up, and the disk has not taken even the marker that says so.
   const unwritten = OPEN.get(file)?.unwrittenLoss ?? 0;
   if (unwritten) gaps.push({ afterSeq: lastSeq, count: unwritten, reason: "steps-lost" });
-  return {
-    status,
-    steps: steps.filter((s) => s.seq > since).map(summarize),
-    gaps: gaps.filter((g) => g.afterSeq >= since),
-    lastSeq,
-  };
+  return { status, steps, gaps, lastSeq };
 }
 
 /** One whole step, or null when the ledger has no step with that number. */

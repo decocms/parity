@@ -13,8 +13,9 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { signEvent } from "../../src/hub/chat-bot.ts";
+import { askOwner } from "../../src/hub/dispatch-approval.ts";
 import { OWNER_WRITE_TOOLS, hubTools } from "../../src/hub/tools.ts";
-import { parkQuestion } from "../../src/questions.ts";
+import { parkQuestion, readQuestions } from "../../src/questions.ts";
 import { loadHubConfig } from "../../src/server/hub-config.ts";
 import { isAdminRole, secureOrigin } from "../../src/server/hub-sign-in.ts";
 import { isHubCookie, isLoopback } from "../../src/server/hub-util.ts";
@@ -809,6 +810,51 @@ describe("hub: sign in with Studio", () => {
       });
       req.end(body);
     });
+
+  it("an approval: a member reads it, the server refuses their answer, an admin's carries their name, another organization's is a 404", async () => {
+    await start({ migrations: several() }, { org: BOTH, admins: ["user_boss"] });
+    const ask = (d: string) =>
+      askOwner(d, {
+        verdict: { action: "deploy", reason: "a deploy" },
+        tool: "Bash",
+        cwd: "",
+        input: { command: "wrangler deploy" },
+        agent: "fixer",
+        task: "fix/7",
+        blocks: "7",
+      }) as { id: string };
+    const { id } = ask(dir);
+    const theirs = join(tmp.path, SECRET, ".parity");
+    ask(theirs);
+    studio.orgs = [A];
+    await b.signIn();
+    b.page = A.id;
+    const view = await (await b.go("/m/alpha/api/approvals")).json();
+    expect(view.items).toMatchObject([{ id, status: "pending" }]);
+    const { revision } = view.items[0];
+    const send = (body: object, at = "alpha") =>
+      b.write(`/m/${at}/api/tool/ANSWER_QUESTION`, "POST", body);
+    const no = await send({ id, answer: "approve", revision });
+    expect([no.status, (await no.json()).code]).toEqual([403, "role"]);
+    expect(readQuestions(dir).find((q) => q.id === id)?.status).toBe("open");
+
+    studio.orgs = [{ ...A, role: "admin" }];
+    await b.signIn();
+    expect((await b.go("/m/zebra/api/approvals")).status).toBe(404);
+    expect((await send({ id, answer: "approve", revision }, "zebra")).status).toBe(404);
+    expect(readQuestions(theirs).filter((q) => q.status !== "open")).toEqual([]);
+
+    // Two at once: one is recorded, the other is told, and both then read the same decision.
+    const both = await Promise.all(
+      ["approve", "deny"].map(async (answer) => (await send({ id, answer, revision })).json()),
+    );
+    expect(both.filter((r) => r.isError)).toHaveLength(1);
+    expect(both.find((r) => r.isError).content[0].text).toContain("already answered");
+    const after = await (await b.go("/m/alpha/api/approvals")).json();
+    expect(after.items).toMatchObject([
+      { id, decision: { by: "person", name: "ana@example.com", via: "hub" } },
+    ]);
+  });
 
   for (const [who, [orgs, admins]] of Object.entries(PEOPLE)) {
     it(`another organization's migration is one that does not exist, on every route (${who} of A)`, async () => {

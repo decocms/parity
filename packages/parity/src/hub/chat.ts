@@ -28,6 +28,7 @@ import { basename, dirname, join, sep } from "node:path";
 import type { MigrationEvent } from "../events.ts";
 import type { InboxItem } from "../task/inbox.ts";
 import { pairRuns } from "../timeline/compute.ts";
+import { type Step, type StepGap, readWholeSteps } from "../steps/ledger.ts";
 import { redactSecrets, secretName } from "./redact.ts";
 
 export interface ChatItem {
@@ -166,6 +167,47 @@ export function chatPath(
   return { path: null, reason: fresh.length ? "ambiguous" : "starting" };
 }
 
+/** An agent the hub ran itself has no transcript in the log: what it did is in its step ledger. */
+const dispatched = (events: MigrationEvent[], key: string) =>
+  events.some((e) => e.type === "agent-start" && e.id === key && e.source === "dispatch");
+
+const cutNote = (s: Step, field: string) =>
+  s.truncated?.[field] ? `\n[cut: ${s.truncated[field]} bytes in all]` : "";
+
+/** What a step is in a conversation; the ones that are not part of it make nothing. */
+function stepItems(s: Step): ChatItem[] {
+  const item = (kind: ChatItem["kind"], text: string): ChatItem[] => [
+    { id: `step:${s.seq}`, ts: s.ts, kind, text: clip(text), ...(str(s.toolUseId) ? { callId: str(s.toolUseId) } : {}) },
+  ];
+  // Its runner's steps are in the same file, and they are not this agent's words.
+  if (s.parentAgent) return [];
+  if (s.type === "text" && str(s.text)) return item("assistant", s.text as string);
+  if (s.type === "prompt" && str(s.text)) return item(s.synthetic ? "meta" : "user", s.text as string);
+  if (s.type === "tool-start")
+    return item("tool", toolText(String(s.toolName), (typeof s.input === "object" && s.input ? s.input : { description: s.input }) as Record<string, unknown>));
+  if (s.type === "tool-end")
+    return s.isError ? item("error", resultText(s.output) || "tool error") : item("result", "");
+  return [];
+}
+
+/** The ledger's steps before `end`, last first, as `linesBack` gives a transcript's lines. */
+function* stepsBack(steps: Step[], gaps: StepGap[], end: number): Generator<{ at: number; items: ChatItem[] }> {
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const s = steps[i] as Step;
+    if (s.seq >= end) continue;
+    const lost = gaps
+      .filter((g) => g.afterSeq < s.seq && g.afterSeq >= (steps[i - 1]?.seq ?? 0))
+      .reduce((n, g) => n + g.count, 0);
+    yield {
+      at: i === 0 ? 0 : s.seq,
+      items: [
+        ...(lost ? [{ id: `gap:${s.seq}`, ts: s.ts, kind: "meta" as const, text: `[${lost} step(s) lost here]` }] : []),
+        ...stepItems(s),
+      ],
+    };
+  }
+}
+
 /** The lines of `path` before byte `end`, last first, each with the byte it starts at. Bytes, not
  *  characters, until a line is whole: a chunk may end inside one. */
 function* linesBack(path: string, end: number): Generator<{ at: number; text: string }> {
@@ -294,7 +336,20 @@ function inputText(input: unknown): string {
 }
 
 /** One call of the session and its result, in full. Null when the transcript has neither. */
-export function sessionCall(events: MigrationEvent[], key: string, id: string): SessionCall | null {
+export function sessionCall(events: MigrationEvent[], key: string, id: string, dir?: string): SessionCall | null {
+  if (dir && id && dispatched(events, key)) {
+    const steps = readWholeSteps(dir, key).steps.filter((s) => s.toolUseId === id);
+    // The request holds the input too: the call's own step may be one that was lost.
+    const asked = steps.find((s) => s.type === "tool-start") ?? steps.find((s) => s.type === "permission-requested");
+    const end = steps.find((s) => s.type === "tool-end");
+    if (!asked && !end) return null;
+    return {
+      id,
+      input: asked ? inputText(asked.input ?? {}) + cutNote(asked, "input") : null,
+      output: end ? redactSecrets(resultText(end.output)) + cutNote(end, "output") : null,
+      error: end?.isError === true,
+    };
+  }
   const { path } = chatPath(events, key);
   if (!path || !id) return null;
   const out: SessionCall = { id, input: null, output: null, error: false };
@@ -336,8 +391,11 @@ export class BadCursor extends Error {}
  * orchestrator's changes when its session does), and the time that splits the owner's messages, which are in
  * another file, between the two pages.
  */
-export function sessionChat(events: MigrationEvent[], key: string, inbox: InboxItem[] = [], before?: string): SessionChat {
-  const { path, reason } = chatPath(events, key);
+export function sessionChat(events: MigrationEvent[], key: string, inbox: InboxItem[] = [], before?: string, dir?: string): SessionChat {
+  const ledger = dir && dispatched(events, key) ? readWholeSteps(dir, key) : null;
+  const { path, reason } = ledger
+    ? { path: join(dir as string, "steps", `${key}.jsonl`), reason: ledger.status === "unreadable" ? "unreadable" : "no-transcript" }
+    : chatPath(events, key);
   const mine = ownerItems(events, inbox, key);
   const none = (why: string): SessionChat => ({
     path: null,
@@ -347,21 +405,21 @@ export function sessionChat(events: MigrationEvent[], key: string, inbox: InboxI
     older: null,
     models: [],
   });
-  if (!path || !existsSync(path)) return none(reason ?? "no-transcript");
+  if (!path || !existsSync(path) || (ledger && ledger.status !== "ok")) return none(reason ?? "no-transcript");
   const name = basename(path, ".jsonl");
   const cursor = before === undefined ? null : /^(\d+):([^:]+):(.*)$/.exec(before);
   let at: number;
   const lines: ChatItem[][] = [];
   try {
-    const size = statSync(path).size;
+    const size = ledger ? ledger.lastSeq + 1 : statSync(path).size;
     const end = cursor ? Number(cursor[1]) : size;
     if (before !== undefined && (cursor?.[2] !== name || end > size))
       throw new BadCursor("`before` is not a cursor of this conversation");
     at = end;
     let n = 0;
-    for (const l of linesBack(path, end)) {
+    for (const l of ledger ? stepsBack(ledger.steps, ledger.gaps, end) : linesBack(path, end)) {
       at = l.at;
-      const got = parseLine(l.text, l.at);
+      const got = "items" in l ? l.items : parseLine(l.text, l.at);
       if (got.length) lines.push(got);
       n += got.filter((i) => i.kind !== "result").length;
       if (n >= MAX_ITEMS || (n > 0 && end - at >= PAGE_BYTES)) break;
@@ -382,6 +440,6 @@ export function sessionChat(events: MigrationEvent[], key: string, inbox: InboxI
     items,
     truncated: at > 0,
     older: at > 0 ? `${at}:${name}:${from}` : null,
-    models: [...new Set(items.map((i) => i.model).filter((x): x is string => !!x))],
+    models: [...new Set([...(ledger?.steps ?? []).map((s) => (s.type === "session" ? str(s.model) : undefined)), ...items.map((i) => i.model)].filter((x): x is string => !!x))],
   };
 }

@@ -54,6 +54,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Approvals screen in the cockpit and the MCP App (#906).** What an agent may not do without your yes, pending
+  and decided: the risk, the call as it would run, who decided (a person or a delegation) and a link to the step
+  that asked. An answer counts only for the content that was on screen, the first of two wins, and with sign-in it
+  is recorded under the person's e-mail. The conversation of an agent the hub ran is now readable in Sessões, from
+  its step ledger. New: `GET /api/approvals`, MCP `APPROVALS`, `revision` on `QUESTIONS` and `ANSWER_QUESTION`.
+  **Through the hub, answering a `q-approval-*` question without its `revision` is refused.**
 * **Step ledger: every step of an SDK dispatch is recorded (#904).** `.parity/steps/<dispatchId>.jsonl`
   holds what an agent did, step by step, mapped from the Claude Agent SDK stream: redacted before the
   write, numbered per dispatch, with every loss reported as a gap. Library only for now; the hub's
