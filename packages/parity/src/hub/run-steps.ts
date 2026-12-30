@@ -22,6 +22,8 @@ import type { RunLoopDeps } from "./run-loop.ts";
 import { STEP_ENDS, type StepId } from "./run-router.ts";
 import { runTargetRepo, targetPreflight } from "./target-repo.ts";
 import { runTemplateBootstrap } from "./template-bootstrap.ts";
+import { runTranspile } from "./transpile.ts";
+import { runWorkflows } from "./workflows.ts";
 
 export interface RunAccess {
   credential?: () => OrgCredential;
@@ -107,6 +109,14 @@ export function runSteps(dir: string, a: RunAccess): Pick<RunLoopDeps, "steps" |
             emitEvent(dir, "verify-round-end", { key, reason: (e as Error).message });
           }
         }),
+      workflows: (signal) =>
+        withEnv("workflows", (env) =>
+          runWorkflows(
+            { dir, credential: a.credential, tools: a.tools, approvals: a.approvals, signal },
+            { env },
+          ),
+        ),
+      transpile: (signal) => withEnv("transpile", (env) => runTranspile({ dir, signal }, { env })),
     },
     preflight: (signal) =>
       withGitAccess(a.git, async () => {

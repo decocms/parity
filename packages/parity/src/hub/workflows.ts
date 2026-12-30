@@ -28,10 +28,10 @@ import { writeStateAtomic } from "../migrate/state-file.ts";
 import { type Target, detectTarget, getTarget } from "../migrate/targets/index.ts";
 import { workerResources } from "../migrate/targets/tanstack-deco.ts";
 import { isYes, parkQuestion, readQuestions } from "../questions.ts";
+import { type BranchTree, branchTarget, onMigrationBranch } from "./branch-tree.ts";
 import { contractGate } from "./contract.ts";
 import { readJson } from "./data.ts";
 import { withWriteLock } from "./dir-lock.ts";
-import { git as localGit } from "./dispatch-git.ts";
 import {
   type DispatchDeps,
   type DispatchInput,
@@ -39,6 +39,7 @@ import {
   dispatch,
 } from "./dispatch.ts";
 import { gitChildEnv } from "./org-git.ts";
+import { type Run, said } from "./target-repo.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
 type Json = Record<string, any>;
@@ -98,8 +99,6 @@ export function readDeployerAnswer(
   return { answer: r.data };
 }
 
-type Git = (cwd: string, args: string[]) => Promise<{ ok: boolean; out: string; err: string }>;
-
 export type WorkflowsOutcome =
   | {
       status: "done";
@@ -126,8 +125,9 @@ export interface WorkflowsOptions {
 
 export interface WorkflowsDeps extends DispatchDeps {
   dispatch?: (input: DispatchInput, deps: DispatchDeps) => Promise<DispatchResult>;
-  /** Local git only (status, rm, add, commit): never a remote. */
-  git?: Git;
+  /** The environment of every `git` and `gh` call: the organization's credential, from the caller. */
+  env: NodeJS.ProcessEnv;
+  run?: Run;
 }
 
 const isDir = (p: string) => {
@@ -153,8 +153,10 @@ function readIntake(dir: string) {
 export function targetCheckout(
   state: Json,
   intakeTarget: string | undefined,
+  /** The worktree of the migration branch; absent = `target.dir`. */
+  at?: string,
 ): { dir: string; target: Target } | { reason: string } {
-  const dir: unknown = state.target?.dir;
+  const dir: unknown = at ?? state.target?.dir;
   if (typeof dir !== "string" || !isDir(dir))
     return { reason: `no target checkout to work in (target.dir: ${String(dir ?? "none")})` };
   const id: string | undefined = state.target?.platform ?? state.target?.name ?? intakeTarget;
@@ -171,7 +173,7 @@ export function targetCheckout(
 }
 
 /** The site's slug: recorded, or the one site the owner authorised by name. Never derived from a host or a folder. */
-function siteSlug(state: Json): string | { reason: string } {
+export function siteSlug(state: Json): string | { reason: string } {
   const recorded: unknown = state.target?.site;
   const authorised = ((state.autonomy?.authorized ?? []) as unknown[])
     .map((a) => /^create-site:(.+)$/.exec(String(a))?.[1])
@@ -208,10 +210,9 @@ export function lastWorkflows(
 
 export async function runWorkflows(
   o: WorkflowsOptions,
-  deps: WorkflowsDeps = {},
+  deps: WorkflowsDeps,
 ): Promise<WorkflowsOutcome> {
   const dir = resolve(o.dir);
-  const git = deps.git ?? ((cwd, args) => localGit(cwd, args, 60_000));
   const dispatchIds: string[] = [];
   const end = (out: WorkflowsOutcome): WorkflowsOutcome => {
     const { status, ...rest } = out;
@@ -225,266 +226,309 @@ export async function runWorkflows(
   const state = readJson<Json>(join(dir, "migration.json"));
   if (!state) return fail(`cannot read ${join(dir, "migration.json")}`);
   const intake = readIntake(dir);
-  const co = targetCheckout(state, intake?.target?.id);
-  if ("reason" in co) return fail(co.reason);
-  const wf = co.target.workflows;
-  if (!wf)
-    return end({ status: "done", removed: [], identity: "none", hosting: "none", dispatchIds });
-  if (!wf.detect(co.dir))
-    return fail(
-      `${co.dir} is not a ${co.target.id} tree yet: a source with a transpiler gets its tree from it (phases/transpile.md)`,
-    );
+  const bt = branchTarget(state.target);
+  if ("reason" in bt) return fail(bt.reason);
+  const branch = bt.branch;
   const site = siteSlug(state);
   if (typeof site !== "string") return fail(site.reason);
-  const status = await git(co.dir, ["status", "--porcelain"]);
-  if (!status.ok) return fail(`git status failed in ${co.dir}: ${status.err}`);
-  if (status.out)
-    return fail(`the checkout at ${co.dir} has uncommitted changes: refusing to commit over them`);
+  const out = await onMigrationBranch<WorkflowsOutcome>(
+    {
+      dir,
+      target: bt,
+      env: deps.env,
+      run: deps.run,
+      signal: o.signal ?? new AbortController().signal,
+      pr: {
+        head: "parity/workflows",
+        phase: "workflows",
+        what: "the deploy workflows' removal and the worker's identity",
+        title: "chore: remove deploy workflows, give the worker its own identity",
+        body: "The deco control plane deploys on push (parity, workflows).",
+      },
+    },
+    (tree) => onTree(tree, state, intake, site),
+  );
+  // The helper's own waiting (a merge question open since an earlier run) dispatched nothing.
+  return end(out.status === "waiting" && !("dispatchIds" in out) ? { ...out, dispatchIds } : out);
 
-  // ---- the files: no judgement, one local commit -------------------------------------------------
-  const removed: string[] = [];
-  for (const name of wf.forbidden) {
-    const rel = `.github/workflows/${name}`;
-    if (!existsSync(join(co.dir, rel))) continue;
-    const rm = await git(co.dir, ["rm", "-q", "--", rel]);
-    if (!rm.ok) return fail(`git rm ${rel} failed: ${rm.err}`);
-    removed.push(name);
-  }
-  let identity: "set" | "kept" | "none" = "none";
-  if (wf.identity) {
-    const path = join(co.dir, wf.identity.file);
-    let text: string;
-    try {
-      text = readFileSync(path, "utf8");
-    } catch (e) {
-      return fail(`cannot read ${wf.identity.file}: ${(e as Error).message}`);
-    }
-    const set = wf.identity.set(text, site);
-    if ("error" in set) return fail(set.error);
-    identity = set.changed ? "set" : "kept";
-    if (set.changed) {
-      writeFileSync(path, set.text);
-      const add = await git(co.dir, ["add", "--", wf.identity.file]);
-      if (!add.ok) return fail(`git add ${wf.identity.file} failed: ${add.err}`);
-    }
-  }
-  let commit: string | undefined;
-  if (removed.length || identity === "set") {
-    const msg = [
-      removed.length
-        ? "chore: remove deploy workflows, give the worker its own identity"
-        : "chore: give the worker its own identity",
-      "",
-      ...(removed.length
-        ? [`The deco control plane deploys on push; removed: ${removed.join(", ")}.`]
-        : []),
-      ...(identity === "set"
-        ? [`${wf.identity?.file}: name and DECO_SITE_NAME are now ${site}.`]
-        : []),
-    ].join("\n");
-    const c = await git(co.dir, ["commit", "-q", "-m", msg]);
-    if (!c.ok) return fail(`git commit failed: ${c.err}`);
-    commit = (await git(co.dir, ["rev-parse", "HEAD"])).out || undefined;
-  }
-  const files = { removed, identity, ...(commit ? { commit } : {}) };
-
-  // ---- hosting: when the contract said, by the deployer --------------------------------------------
-  if (!wf.hostedBy) return end({ status: "done", ...files, hosting: "none", dispatchIds });
-  const hosting: unknown = state.target?.hosting ?? intake?.target?.hosting;
-  if (hosting === "end") {
-    emitEvent(dir, "decision", {
-      surface: "hosting",
-      decision: "end",
-      why: "per the run contract",
+  async function onTree(
+    tree: BranchTree,
+    state: Json,
+    intake: ReturnType<typeof readIntake>,
+    site: string,
+  ): Promise<WorkflowsOutcome> {
+    const failed = (reason: string): WorkflowsOutcome => ({
+      status: "failed",
+      reason,
+      ...(dispatchIds.length ? { dispatchIds } : {}),
     });
-    return end({ status: "done", ...files, hosting: "end", dispatchIds });
-  }
-  if (typeof state.target?.productionUrl === "string" && state.target.productionUrl)
-    return end({
+    const co = targetCheckout(state, intake?.target?.id, tree.path);
+    if ("reason" in co) return failed(co.reason);
+    const wf = co.target.workflows;
+    if (!wf) return { status: "done", removed: [], identity: "none", hosting: "none", dispatchIds };
+    if (!wf.detect(co.dir))
+      return failed(
+        `${branch} is not a ${co.target.id} tree yet: a source with a transpiler gets its tree from it (phases/transpile.md)`,
+      );
+    const git = tree.git;
+
+    // ---- the files: no judgement, one commit ------------------------------------------------------
+    const removed: string[] = [];
+    for (const name of wf.forbidden) {
+      const rel = `.github/workflows/${name}`;
+      if (!existsSync(join(co.dir, rel))) continue;
+      const rm = await git("rm", "-q", "--", rel);
+      if (rm.exit !== 0) return failed(`git rm ${rel} failed: ${said(rm)}`);
+      removed.push(name);
+    }
+    let identity: "set" | "kept" | "none" = "none";
+    if (wf.identity) {
+      const path = join(co.dir, wf.identity.file);
+      let text: string;
+      try {
+        text = readFileSync(path, "utf8");
+      } catch (e) {
+        return failed(`cannot read ${wf.identity.file}: ${(e as Error).message}`);
+      }
+      const set = wf.identity.set(text, site);
+      if ("error" in set) return failed(set.error);
+      identity = set.changed ? "set" : "kept";
+      if (set.changed) {
+        writeFileSync(path, set.text);
+        const add = await git("add", "--", wf.identity.file);
+        if (add.exit !== 0) return failed(`git add ${wf.identity.file} failed: ${said(add)}`);
+      }
+    }
+    let commit: string | undefined;
+    if (removed.length || identity === "set") {
+      const msg = [
+        removed.length
+          ? "chore: remove deploy workflows, give the worker its own identity"
+          : "chore: give the worker its own identity",
+        "",
+        ...(removed.length
+          ? [`The deco control plane deploys on push; removed: ${removed.join(", ")}.`]
+          : []),
+        ...(identity === "set"
+          ? [`${wf.identity?.file}: name and DECO_SITE_NAME are now ${site}.`]
+          : []),
+      ].join("\n");
+      const c = await git("-c", "commit.gpgsign=false", "commit", "--no-verify", "-q", "-m", msg);
+      if (c.exit !== 0) return failed(`git commit failed: ${said(c)}`);
+      commit = (await git("rev-parse", "HEAD")).out.trim() || undefined;
+    }
+    // Before the deployer: the control plane builds what is on GitHub, never this worktree. On the default
+    // branch this is a PR, and hosting waits for a person to merge it.
+    const pub = await tree.publish();
+    if (pub.status !== "pushed") return { ...pub, dispatchIds };
+    const files = { removed, identity, ...(commit ? { commit } : {}) };
+
+    // ---- hosting: when the contract said, by the deployer --------------------------------------------
+    if (!wf.hostedBy) return { status: "done", ...files, hosting: "none", dispatchIds };
+    const hosting: unknown = state.target?.hosting ?? intake?.target?.hosting;
+    if (hosting === "end") {
+      emitEvent(dir, "decision", {
+        surface: "hosting",
+        decision: "end",
+        why: "per the run contract",
+      });
+      return { status: "done", ...files, hosting: "end", dispatchIds };
+    }
+    if (typeof state.target?.productionUrl === "string" && state.target.productionUrl)
+      return {
+        status: "done",
+        ...files,
+        hosting: "kept",
+        productionUrl: state.target.productionUrl,
+        dispatchIds,
+      };
+    const questions = readQuestions(dir);
+    const open = questions.find(
+      (q) => (q.blocks === BLOCKS || q.blocks === createSite(site)) && q.status === "open",
+    );
+    if (open)
+      return {
+        status: "waiting",
+        reason: `the hosting question ${open.id} is still open`,
+        questionId: open.id,
+        dispatchIds,
+      };
+    const last = questions
+      .filter((q) => q.blocks === BLOCKS || q.blocks === createSite(site))
+      .at(-1);
+    if (last?.answer?.trim().toLowerCase() === "stop")
+      return failed(`${last.id} was answered "stop": hosting is left to a person`);
+    // The contract's grant by name, or the owner's own "approve" to the question this step parked for this site.
+    const authorised =
+      (hosting === "start" &&
+        ((state.autonomy?.authorized ?? []) as unknown[]).includes(`create-site:${site}`)) ||
+      isYes(questions.filter((q) => q.blocks === createSite(site)).at(-1)?.answer);
+
+    const before = wf.identity
+      ? workerResources(readFileSync(join(co.dir, wf.identity.file), "utf8"))
+      : null;
+    const ask = async (approved: boolean): Promise<DeployerAnswer | { reason: string }> => {
+      let res: DispatchResult;
+      try {
+        res = await (deps.dispatch ?? dispatch)(
+          {
+            dir,
+            agent: "deployer",
+            prompt: skillPart("dispatch", "hosting", {
+              site,
+              repo: state.target?.repo ?? "none",
+              org: state.board?.org ?? intake?.board?.org ?? "none",
+              targetDir: co.dir,
+              approved: String(approved),
+            }),
+            cwd: co.dir,
+            ...DEPLOYER_LIMITS,
+            task: { phase: "workflows" },
+            credential: o.credential,
+            tools: o.tools,
+            approvals: o.approvals,
+            signal: o.signal,
+          },
+          { sdk: deps.sdk, agentsDir: deps.agentsDir, abortGraceMs: deps.abortGraceMs },
+        );
+      } catch (e) {
+        return { reason: `deployer could not be dispatched: ${(e as Error).message}` };
+      }
+      dispatchIds.push(res.dispatchId);
+      if (res.status !== "done")
+        return { reason: `deployer ${res.status}: ${res.reason ?? "no reason given"}` };
+      const read = readDeployerAnswer(res.text);
+      if ("reason" in read) return read;
+      if (read.answer.site !== site)
+        return { reason: `deployer answered about the site ${read.answer.site}, not ${site}` };
+      return read.answer;
+    };
+
+    let a = await ask(false);
+    if ("reason" in a) return failed(a.reason);
+    if (a.status === "needs_approval" && authorised) {
+      a = await ask(true);
+      if ("reason" in a) return failed(a.reason);
+      if (a.status === "needs_approval")
+        return failed("deployer asked for approval again with approved: true");
+    }
+    const details =
+      a.details === undefined || a.details === null
+        ? ""
+        : ` (${JSON.stringify(a.details).slice(0, 600)})`;
+    const park = (
+      kind: "credential" | "hard-stop",
+      question: string,
+      options: string[],
+      blocks = BLOCKS,
+    ): WorkflowsOutcome => {
+      const q = parkQuestion(dir, {
+        kind,
+        phase: "workflows",
+        question,
+        options,
+        applied: "blocked",
+        blocks,
+      });
+      if (!q.ok) return failed(`the hosting question could not be parked: ${q.error}`);
+      return {
+        status: "waiting",
+        reason: `deployer: ${a.status}`,
+        questionId: q.value.id,
+        dispatchIds,
+      };
+    };
+    switch (a.status) {
+      case "not_connected":
+        return park(
+          "credential",
+          'The hub cannot reach the deco control plane: connect it with a Studio login, then answer "retry".',
+          ["retry", "stop"],
+        );
+      case "no_org":
+        return park(
+          "credential",
+          `The control-plane login has no verified org${details}. Which org owns the site ${site}? It may need a deco admin to add the login.`,
+          ["retry", "stop"],
+        );
+      case "needs_approval":
+        return park(
+          "hard-stop",
+          `Create the site ${site} on the deco control plane? It writes to deco's production platform${hosting === "start" ? "" : ", and the run contract never said when the site is created (target.hosting)"}. Arguments: ${details || "none given"}.`,
+          ["approve", "stop"],
+          createSite(site),
+        );
+      case "app_not_installed":
+        return park(
+          "hard-stop",
+          `Install the deco-hosting GitHub App on ${state.target?.repo ?? "the target repository"}${details}, then answer "retry".`,
+          ["retry", "stop"],
+        );
+      case "name_taken":
+        return park(
+          "hard-stop",
+          `The site name ${site} belongs to another org, usually the legacy site being migrated${details}. Give the name to use, or have a deco admin move the site.`,
+          ["retry", "stop"],
+        );
+      case "preflight_failed":
+        return failed(
+          `the control plane's preflight failed: hand these checks to builder${details}`,
+        );
+      case "error":
+        return failed(`deployer: error${details}`);
+    }
+    // hosted
+    if (!a.productionUrl) return failed("deployer says hosted with no production URL");
+    if (a.productionUrl === state.source?.prodUrl)
+      return failed(
+        `deployer's production URL ${a.productionUrl} is the source's own production URL`,
+      );
+    let hostedCommit: string | undefined;
+    if (wf.identity) {
+      const now = readFileSync(join(co.dir, wf.identity.file), "utf8");
+      if (
+        workerResources(now) !== before &&
+        !(a.wranglerEdited && kvIdOnly(before, workerResources(now)))
+      )
+        return failed(
+          `${wf.identity.file} changed beyond the KV namespace id during hosting: not committed`,
+        );
+      if (a.wranglerEdited) {
+        const add = await git("add", "--", wf.identity.file);
+        const c =
+          add.exit === 0
+            ? await git(
+                ...["-c", "commit.gpgsign=false", "commit", "--no-verify", "-q", "-m"],
+                "chore: the site's KV namespace id, from the control plane",
+              )
+            : add;
+        if (c.exit !== 0)
+          return failed(`committing the deployer's ${wf.identity.file} edit failed: ${said(c)}`);
+        hostedCommit = (await git("rev-parse", "HEAD")).out.trim() || undefined;
+        const kv = await tree.publish();
+        if (kv.status !== "pushed") return { ...kv, dispatchIds };
+      }
+    }
+    let kept: string | undefined;
+    withWriteLock(dir, () => {
+      const s = readJson<Json>(join(dir, "migration.json"));
+      if (!s) return;
+      if (s.target?.productionUrl) kept = s.target.productionUrl;
+      else {
+        s.target = { ...s.target, productionUrl: a.productionUrl };
+        writeStateAtomic(dir, s);
+      }
+    });
+    if (!kept) emitEvent(dir, "state-set", { key: "target", by: "workflows" });
+    return {
       status: "done",
       ...files,
-      hosting: "kept",
-      productionUrl: state.target.productionUrl,
+      ...(hostedCommit ? { commit: hostedCommit } : {}),
+      hosting: kept ? "kept" : "hosted",
+      productionUrl: kept ?? a.productionUrl,
       dispatchIds,
-    });
-  const questions = readQuestions(dir);
-  const open = questions.find(
-    (q) => (q.blocks === BLOCKS || q.blocks === createSite(site)) && q.status === "open",
-  );
-  if (open)
-    return end({
-      status: "waiting",
-      reason: `the hosting question ${open.id} is still open`,
-      questionId: open.id,
-      dispatchIds,
-    });
-  const last = questions.filter((q) => q.blocks === BLOCKS || q.blocks === createSite(site)).at(-1);
-  if (last?.answer?.trim().toLowerCase() === "stop")
-    return fail(`${last.id} was answered "stop": hosting is left to a person`);
-  // The contract's grant by name, or the owner's own "approve" to the question this step parked for this site.
-  const authorised =
-    (hosting === "start" &&
-      ((state.autonomy?.authorized ?? []) as unknown[]).includes(`create-site:${site}`)) ||
-    isYes(questions.filter((q) => q.blocks === createSite(site)).at(-1)?.answer);
-
-  const before = wf.identity
-    ? workerResources(readFileSync(join(co.dir, wf.identity.file), "utf8"))
-    : null;
-  const ask = async (approved: boolean): Promise<DeployerAnswer | { reason: string }> => {
-    let res: DispatchResult;
-    try {
-      res = await (deps.dispatch ?? dispatch)(
-        {
-          dir,
-          agent: "deployer",
-          prompt: skillPart("dispatch", "hosting", {
-            site,
-            repo: state.target?.repo ?? "none",
-            org: state.board?.org ?? intake?.board?.org ?? "none",
-            targetDir: co.dir,
-            approved: String(approved),
-          }),
-          cwd: co.dir,
-          ...DEPLOYER_LIMITS,
-          task: { phase: "workflows" },
-          credential: o.credential,
-          tools: o.tools,
-          approvals: o.approvals,
-          signal: o.signal,
-        },
-        { sdk: deps.sdk, agentsDir: deps.agentsDir, abortGraceMs: deps.abortGraceMs },
-      );
-    } catch (e) {
-      return { reason: `deployer could not be dispatched: ${(e as Error).message}` };
-    }
-    dispatchIds.push(res.dispatchId);
-    if (res.status !== "done")
-      return { reason: `deployer ${res.status}: ${res.reason ?? "no reason given"}` };
-    const read = readDeployerAnswer(res.text);
-    if ("reason" in read) return read;
-    if (read.answer.site !== site)
-      return { reason: `deployer answered about the site ${read.answer.site}, not ${site}` };
-    return read.answer;
-  };
-
-  let a = await ask(false);
-  if ("reason" in a) return fail(a.reason);
-  if (a.status === "needs_approval" && authorised) {
-    a = await ask(true);
-    if ("reason" in a) return fail(a.reason);
-    if (a.status === "needs_approval")
-      return fail("deployer asked for approval again with approved: true");
+    };
   }
-  const details =
-    a.details === undefined || a.details === null
-      ? ""
-      : ` (${JSON.stringify(a.details).slice(0, 600)})`;
-  const park = (
-    kind: "credential" | "hard-stop",
-    question: string,
-    options: string[],
-    blocks = BLOCKS,
-  ) => {
-    const q = parkQuestion(dir, {
-      kind,
-      phase: "workflows",
-      question,
-      options,
-      applied: "blocked",
-      blocks,
-    });
-    if (!q.ok) return fail(`the hosting question could not be parked: ${q.error}`);
-    return end({
-      status: "waiting",
-      reason: `deployer: ${a.status}`,
-      questionId: q.value.id,
-      dispatchIds,
-    });
-  };
-  switch (a.status) {
-    case "not_connected":
-      return park(
-        "credential",
-        'The hub cannot reach the deco control plane: connect it with a Studio login, then answer "retry".',
-        ["retry", "stop"],
-      );
-    case "no_org":
-      return park(
-        "credential",
-        `The control-plane login has no verified org${details}. Which org owns the site ${site}? It may need a deco admin to add the login.`,
-        ["retry", "stop"],
-      );
-    case "needs_approval":
-      return park(
-        "hard-stop",
-        `Create the site ${site} on the deco control plane? It writes to deco's production platform${hosting === "start" ? "" : ", and the run contract never said when the site is created (target.hosting)"}. Arguments: ${details || "none given"}.`,
-        ["approve", "stop"],
-        createSite(site),
-      );
-    case "app_not_installed":
-      return park(
-        "hard-stop",
-        `Install the deco-hosting GitHub App on ${state.target?.repo ?? "the target repository"}${details}, then answer "retry".`,
-        ["retry", "stop"],
-      );
-    case "name_taken":
-      return park(
-        "hard-stop",
-        `The site name ${site} belongs to another org, usually the legacy site being migrated${details}. Give the name to use, or have a deco admin move the site.`,
-        ["retry", "stop"],
-      );
-    case "preflight_failed":
-      return fail(`the control plane's preflight failed: hand these checks to builder${details}`);
-    case "error":
-      return fail(`deployer: error${details}`);
-  }
-  // hosted
-  if (!a.productionUrl) return fail("deployer says hosted with no production URL");
-  if (a.productionUrl === state.source?.prodUrl)
-    return fail(`deployer's production URL ${a.productionUrl} is the source's own production URL`);
-  let hostedCommit: string | undefined;
-  if (wf.identity) {
-    const now = readFileSync(join(co.dir, wf.identity.file), "utf8");
-    if (
-      workerResources(now) !== before &&
-      !(a.wranglerEdited && kvIdOnly(before, workerResources(now)))
-    )
-      return fail(
-        `${wf.identity.file} changed beyond the KV namespace id during hosting: not committed`,
-      );
-    if (a.wranglerEdited) {
-      const add = await git(co.dir, ["add", "--", wf.identity.file]);
-      const c = add.ok
-        ? await git(co.dir, [
-            "commit",
-            "-q",
-            "-m",
-            "chore: the site's KV namespace id, from the control plane",
-          ])
-        : add;
-      if (!c.ok) return fail(`committing the deployer's ${wf.identity.file} edit failed: ${c.err}`);
-      hostedCommit = (await git(co.dir, ["rev-parse", "HEAD"])).out || undefined;
-    }
-  }
-  let kept: string | undefined;
-  withWriteLock(dir, () => {
-    const s = readJson<Json>(join(dir, "migration.json"));
-    if (!s) return;
-    if (s.target?.productionUrl) kept = s.target.productionUrl;
-    else {
-      s.target = { ...s.target, productionUrl: a.productionUrl };
-      writeStateAtomic(dir, s);
-    }
-  });
-  if (!kept) emitEvent(dir, "state-set", { key: "target", by: "workflows" });
-  return end({
-    status: "done",
-    ...files,
-    ...(hostedCommit ? { commit: hostedCommit } : {}),
-    hosting: kept ? "kept" : "hosted",
-    productionUrl: kept ?? a.productionUrl,
-    dispatchIds,
-  });
 }
 
 /** Only `kv_namespaces[].id` differs: the one write `agents/deployer.md` allows, from `SITE_CREATE`. */

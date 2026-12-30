@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { emitEvent } from "../../src/events.ts";
 import { runConventions } from "../../src/hub/conventions.ts";
 import { readEvents } from "../../src/hub/data.ts";
 import type { DispatchInput, DispatchResult } from "../../src/hub/dispatch.ts";
@@ -112,5 +113,9 @@ describe("the target's conventions", () => {
     setState({ source: { kind: "deco-fresh" } });
     expect((await run(s)).status).toBe("skipped");
     expect(s.dispatch).not.toHaveBeenCalled();
+    // In migrate-script, once the transpiler wrote the target's tree, it reads it.
+    emitEvent(r.dir, "transpile-end", { status: "transpiled", commit: "abc" });
+    expect((await run(s)).status).toBe("recorded");
+    expect(s.dispatch).toHaveBeenCalledTimes(1);
   });
 });

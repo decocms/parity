@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emitEvent } from "../../src/events.ts";
 import { readJsonl } from "../../src/hub/data.ts";
@@ -468,10 +469,27 @@ describe("phases of steps", () => {
     const conventions = vi.fn(async () =>
       emitEvent(s.dir, "conventions-end", { status: "recorded" }),
     );
-    const more = await run({
-      steps: { discovery, plan, "target-repo": target, template, conventions },
+    const workflows = vi.fn(async () => emitEvent(s.dir, "workflows-end", { status: "done" }));
+    const transpile = vi.fn(async () =>
+      emitEvent(s.dir, "transpile-end", { status: "none", next: "porting" }),
+    );
+    const porting = vi.fn(async () => {
+      emitEvent(s.dir, "porting-start", { id: "p1" });
+      emitEvent(s.dir, "porting-end", { id: "p1", end: "stop", why: "owner", reason: "no" });
     });
-    // No end on record is no discovery: it runs again, then each phase of steps in turn, up to one by hand.
+    const more = await run({
+      steps: {
+        discovery,
+        plan,
+        "target-repo": target,
+        template,
+        conventions,
+        workflows,
+        transpile,
+        porting,
+      },
+    });
+    // No end on record is no discovery: it runs again, then each phase of steps in turn, up to the porting.
     expect(more.decisions).toEqual([
       "discovery #1",
       "phase reconcile",
@@ -482,12 +500,16 @@ describe("phases of steps", () => {
       "template #1",
       "conventions #1",
       "phase workflows",
-      "park run: phase workflows",
+      "workflows #1",
+      "phase transpile",
+      "transpile #1",
+      "phase porting",
+      "porting #1",
     ]);
     same(more.decisions);
-    const steps = [discovery, plan, target, template, conventions];
-    expect(steps.map((f) => f.mock.calls.length)).toEqual([1, 1, 1, 1, 1]);
-    expect(state().phase).toBe("workflows");
+    const steps = [discovery, plan, target, template, conventions, workflows, transpile];
+    expect(steps.map((f) => f.mock.calls.length)).toEqual([1, 1, 1, 1, 1, 1, 1]);
+    expect(state().phase).toBe("porting");
   });
 
   it("ports after the preflight, builds green in its own phase, then asks which side of the fork follows", async () => {
@@ -497,6 +519,8 @@ describe("phases of steps", () => {
     const porting = vi.fn(async () => {
       const id = `porting-${++n}`;
       emitEvent(s.dir, "porting-start", { id });
+      // The phase moves later than its porting started, as in any real one: by the clock, not in the same tick.
+      await delay(5);
       emitEvent(s.dir, "porting-end", { id, end: "stop", why: "ported", reason: "built" });
     });
     const refused = await run({ steps: { porting }, preflight: async () => "branch protected" });
@@ -657,6 +681,7 @@ describe("the whole run", () => {
       const p = JSON.parse(readFileSync(join(s.dir, "migration-plan.json"), "utf8"));
       p.components[0].status = "done";
       s.put("migration-plan.json", p);
+      await delay(5);
       emitEvent(s.dir, "porting-end", { id, end: "stop", why: "ported", reason: "built" });
     };
     let loops = 0;
@@ -694,14 +719,14 @@ describe("the whole run", () => {
       "target-repo": end("target-repo-end", "ready"),
       template: end("template-end", "bootstrapped"),
       conventions: end("conventions-end", "recorded"),
+      workflows: end("workflows-end", "done"),
+      transpile: end("transpile-end", "none"),
       porting,
       verification,
       "nav-strategy": end("nav-strategy-end", "decided"),
     };
     // What a person answers for each phase the hub still has no code for, and for the fork after the build.
     const person: Record<string, string> = {
-      "run: phase workflows": "transpile",
-      "run: phase transpile": "porting",
       "run: phase build-green": "content",
       "run: phase content": "nav-strategy",
     };
@@ -719,7 +744,7 @@ describe("the whole run", () => {
     expect(decisions).toEqual([
       ...["discovery #1", "phase reconcile", "plan #1", "phase repo-setup", "target-repo #1"],
       ...["phase template-bootstrap", "template #1", "conventions #1", "phase workflows"],
-      ...["park run: phase workflows", "phase transpile", "park run: phase transpile"],
+      ...["workflows #1", "phase transpile", "transpile #1"],
       ...["phase porting", "porting #1", "phase build-green", "porting #1"],
       ...["park run: phase build-green", "phase content", "park run: phase content"],
       ...["phase nav-strategy", "nav-strategy #1", "phase triage"],

@@ -1,0 +1,164 @@
+/**
+ * The migration branch as the steps that write code see it (#966): a worktree of `origin/<target.branch>`, and one
+ * way to publish what was committed there. Shared by `template-bootstrap`, `workflows` and the transpiler, because
+ * every later task (a porter, a fixer) is cut from `origin/<target.branch>`: work a step leaves in the local
+ * checkout never reaches them.
+ *
+ * What holds:
+ *   - The checkout's working tree is never touched: the worktree is detached, of its own, and removed at the end,
+ *     whatever happened. A killed step leaves a worktree directory to delete, never a dirty checkout.
+ *   - `publish` is a plain push: it fast-forwards the branch, and is refused if someone moved it meanwhile. Nothing
+ *     here forces a push.
+ *   - When the migration branch is the default branch, `publish` pushes to a branch of the step's own, opens a PR
+ *     into it and parks a question: the hub merges nothing. While that question is open, the step does not start.
+ */
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { parkQuestion, readQuestions } from "../questions.ts";
+import { type Run, type Tools, said, tools } from "./target-repo.ts";
+import { runProcess } from "./worker.ts";
+
+export interface BranchTarget {
+  repo: string;
+  /** The local checkout whose `origin` is `repo`: worktrees are added from it. */
+  dir: string;
+  branch: string;
+  defaultBranch: string;
+}
+
+/** The `target.*` keys a step on the migration branch needs, or why they are not all there. */
+export function branchTarget(t: unknown): BranchTarget | { reason: string } {
+  const x = (t ?? {}) as Record<string, unknown>;
+  const ok = (["repo", "dir", "branch", "defaultBranch"] as const).every(
+    (k) => typeof x[k] === "string" && x[k],
+  );
+  return ok
+    ? (x as unknown as BranchTarget)
+    : {
+        reason:
+          "target.repo, target.dir, target.branch and target.defaultBranch are not all recorded: repo-setup records them",
+      };
+}
+
+export interface BranchTreeOptions {
+  /** The migration's `.parity/`, where the merge question is parked. */
+  dir: string;
+  target: BranchTarget;
+  env: NodeJS.ProcessEnv;
+  run?: Run;
+  signal: AbortSignal;
+  /** The worktree directory's name, for a tool that names what it writes after it. Absent: `tree`. */
+  name?: string;
+  /**
+   * When the migration branch is the default branch: the step's own branch, its phase, what it publishes (as a
+   * sentence's subject: "the template copy") and the PR's text.
+   */
+  pr: { head: string; phase: string; what: string; title: string; body: string };
+}
+
+export type Waiting = { status: "waiting"; reason: string; questionId: string };
+export type Failed = { status: "failed"; reason: string };
+/** `pushed`: the branch moved to the worktree's HEAD; false = nothing was committed since the last publish. */
+export type Published = { status: "pushed"; pushed: boolean; head: string } | Waiting | Failed;
+
+export interface BranchTree {
+  /** The worktree's path. */
+  path: string;
+  /** `git` in the worktree, with the caller's credential. */
+  git: Tools["git"];
+  gh: Tools["gh"];
+  /** Any other command, in the worktree, with the caller's credential. */
+  run: (argv: string[]) => ReturnType<Run>;
+  /** The commit the worktree was cut at: `origin/<branch>` when the step started. */
+  base: string;
+  publish: () => Promise<Published>;
+}
+
+/** What a repository holds before anyone wrote code in it: `gh repo create --add-readme` and git's own files. */
+const NOT_CODE =
+  /^(readme|license|licence|copying)(\..*)?$|^\.git(ignore|attributes|hub)$|^\.parity$/i;
+
+/** The top-level names of a branch that are code: a step that scaffolds never writes over one. */
+export const codeIn = (lsTree: string): string[] =>
+  lsTree
+    .split("\n")
+    .map((f) => f.trim())
+    .filter((f) => f && !NOT_CODE.test(f));
+
+const mergeBlocks = (pr: BranchTreeOptions["pr"]) => `${pr.phase}: merge ${pr.head}`;
+
+/**
+ * Runs `work` in a worktree of the migration branch. The step decides when to publish: before a dispatch that needs
+ * what it committed on GitHub, or at its end. What it never published is dropped with the worktree.
+ */
+export async function onMigrationBranch<R>(
+  o: BranchTreeOptions,
+  work: (tree: BranchTree) => Promise<R>,
+): Promise<R | Waiting | Failed> {
+  const t = o.target;
+  const viaPr = t.branch === t.defaultBranch;
+  const blocks = mergeBlocks(o.pr);
+  const open = readQuestions(o.dir).find((q) => q.blocks === blocks && q.status === "open");
+  const waiting = (questionId: string): Waiting => ({
+    status: "waiting",
+    reason: `${o.pr.what} waits in a PR into ${t.branch} for a person to merge it`,
+    questionId,
+  });
+  if (viaPr && open) return waiting(open.id);
+  const run: Run = o.run ?? ((argv, x) => runProcess(argv, x));
+  const { git, gh } = tools(t.dir, { env: o.env, run }, o.signal);
+  const fetched = await git("fetch", "-q", "origin");
+  if (fetched.exit !== 0)
+    return { status: "failed", reason: `git fetch origin failed: ${said(fetched)}` };
+  const work0 = mkdtempSync(join(tmpdir(), "parity-branch-"));
+  const path = join(work0, o.name && /^[\w][\w.-]*$/.test(o.name) ? o.name : "tree");
+  try {
+    const added = await git(
+      "worktree",
+      "add",
+      "-q",
+      "--detach",
+      path,
+      `refs/remotes/origin/${t.branch}`,
+    );
+    if (added.exit !== 0)
+      return { status: "failed", reason: `no worktree of ${t.branch}: ${said(added)}` };
+    const w = tools(path, { env: o.env, run }, o.signal);
+    const head = async () => (await w.git("rev-parse", "HEAD")).out.trim();
+    const base = await head();
+    let published = base;
+    const publish = async (): Promise<Published> => {
+      const now = await head();
+      if (now === published) return { status: "pushed", pushed: false, head: now };
+      const to = viaPr ? o.pr.head : t.branch;
+      // A plain push: a fast-forward over what the step started from, never over anyone's later work.
+      const pushed = await w.git("push", "-q", "origin", `HEAD:refs/heads/${to}`);
+      if (pushed.exit !== 0)
+        return { status: "failed", reason: `git push to ${to} failed: ${said(pushed)}` };
+      published = now;
+      if (!viaPr) return { status: "pushed", pushed: true, head: now };
+      const pr = await gh(
+        ...["pr", "create", "--repo", t.repo, "--base", t.branch, "--head", o.pr.head],
+        ...["--title", o.pr.title, "--body", o.pr.body],
+      );
+      if (pr.exit !== 0) return { status: "failed", reason: `gh pr create failed: ${said(pr)}` };
+      const q = parkQuestion(o.dir, {
+        kind: "hard-stop",
+        phase: o.pr.phase,
+        question: `${o.pr.what[0]?.toUpperCase()}${o.pr.what.slice(1)} is in ${pr.out.trim() || `a PR from ${o.pr.head}`} into ${t.branch}, the default branch. Merge it, then answer "done".`,
+        options: ["done"],
+        applied: "blocked",
+        blocks,
+      });
+      if (!q.ok)
+        return { status: "failed", reason: `the question could not be parked: ${q.error}` };
+      return waiting(q.value.id);
+    };
+    const inTree = (argv: string[]) => run(argv, { cwd: path, env: o.env, signal: o.signal });
+    return await work({ path, git: w.git, gh: w.gh, run: inTree, base, publish });
+  } finally {
+    await git("worktree", "remove", "--force", path);
+    rmSync(work0, { recursive: true, force: true });
+  }
+}

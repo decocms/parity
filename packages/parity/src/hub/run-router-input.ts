@@ -162,6 +162,12 @@ export function loadRunInput(dirIn: string, o: { now: number; self?: string }): 
           }
         : null;
     })(),
+    pair: {
+      source: typeof state.source?.kind === "string" ? state.source.kind : null,
+      // As the transpiler step reads it.
+      target:
+        [state.target?.platform, state.target?.name].find((v) => typeof v === "string") ?? null,
+    },
     measured,
     leaseHeldBy: leaseHolder(dir, o.self),
   };

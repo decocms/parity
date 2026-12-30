@@ -81,6 +81,7 @@ const base = (extra: Partial<RunState> = {}): RunState => ({
   stackPrs: false,
   verification: null,
   roundStart: null,
+  pair: { source: null, target: null },
   measured: measuredAt100(),
   leaseHeldBy: null,
   ...extra,
@@ -167,6 +168,10 @@ describe("every phase has an answer", () => {
       "nav-strategy": "nav-strategy #1",
       porting: "porting #1",
       "build-green": "porting #1",
+      workflows: "workflows #1",
+      // A pair nobody recorded runs the pick, which fails with the reason: never "no transpiler".
+      transpile: "transpile #1",
+      "migrate-script": "transpile #1",
     };
     let asked = 0;
     for (const phase of phases) {
@@ -330,6 +335,73 @@ describe("the setup steps after discovery", () => {
     ).toBe("step phase → workflows");
   });
 
+  it("a pair with a transpiler runs it before workflows and conventions, in migrate-script", () => {
+    const pair = { source: "deco-fresh", target: "tanstack-deco" };
+    const seq: string[] = [];
+    let steps: Partial<RunState["steps"]> = {};
+    let at = 5;
+    let phaseAtMs = min(0);
+    // Each decision carried out as the run loop does: a step ends done, a phase change moves on, later.
+    for (let phase = "template-bootstrap"; seq.length < 12; ) {
+      const d = runRoute(base({ phase, phaseAtMs, pair, steps }));
+      seq.push(`${phase}: ${line(d)}`);
+      if (d.do === "run") steps = { ...steps, [d.step]: [end(at++, "done")] };
+      else if (d.do === "step" && d.step === "phase") {
+        if (d.to === "build-green") break;
+        phase = d.to;
+        phaseAtMs = min(at++);
+      } else break;
+    }
+    expect(seq).toEqual([
+      "template-bootstrap: template #1",
+      "template-bootstrap: conventions #1",
+      "template-bootstrap: step phase → workflows",
+      "workflows: step phase → transpile",
+      "transpile: step phase → migrate-script",
+      "migrate-script: transpile #1",
+      "migrate-script: conventions #1",
+      "migrate-script: workflows #1",
+      "migrate-script: step phase → build-green",
+    ]);
+    const d = runRoute(base({ phase: "workflows", pair }));
+    expect(d.reason).toBe(
+      "deco-fresh → tanstack-deco has a transpiler: workflows runs after it, in migrate-script",
+    );
+    expect(runRoute(base({ phase: "transpile", pair })).reason).toContain("deco-migrate");
+  });
+
+  it("a pair without one runs workflows, records the pick, and goes to porting", () => {
+    const pair = { source: "vtex-io", target: "tanstack-deco" };
+    expect(next({ phase: "workflows", pair })).toBe("workflows #1");
+    expect(next({ phase: "workflows", pair, steps: { workflows: [end(5, "done")] } })).toBe(
+      "step phase → transpile",
+    );
+    expect(next({ phase: "transpile", pair })).toBe("transpile #1");
+    expect(next({ phase: "transpile", pair, steps: { transpile: [end(5, "done")] } })).toBe(
+      "step phase → porting",
+    );
+    // A failed pick is never porting: twice, then a person.
+    const two = { transpile: [end(5, "failed"), end(6, "failed")] };
+    expect(next({ phase: "transpile", pair, steps: two })).toBe("park run: transpile");
+  });
+
+  it("never runs a transpiler that went through again, back in migrate-script", () => {
+    const pair = { source: "deco-fresh", target: "tanstack-deco" };
+    const steps = { transpile: [end(5, "done")], conventions: [end(6, "done")] };
+    expect(next({ phase: "migrate-script", phaseAtMs: min(10), pair, steps })).toBe(
+      "conventions #1",
+    );
+    // A failure from an earlier visit is not this one's.
+    expect(
+      next({
+        phase: "migrate-script",
+        phaseAtMs: min(10),
+        pair,
+        steps: { transpile: [end(5, "failed")] },
+      }),
+    ).toBe("transpile #1");
+  });
+
   it("does not take a plan from before the run came back to reconcile", () => {
     expect(
       next({ phase: "reconcile", phaseAtMs: min(10), steps: { plan: [end(5, "done")] } }),
@@ -432,28 +504,26 @@ describe("porting and the green build", () => {
 });
 
 describe("a phase done by a person", () => {
-  const blocks = "run: phase transpile";
+  const blocks = "run: phase content";
   it("waits for the answer, then goes where it names", () => {
-    expect(next({ phase: "transpile", questions: [q("q-1", blocks, 5)] })).toBe(
-      "wait answer [q-1]",
+    expect(next({ phase: "content", questions: [q("q-1", blocks, 5)] })).toBe("wait answer [q-1]");
+    const d = runRoute(
+      base({ phase: "content", questions: [q("q-1", blocks, 5, "nav-strategy")] }),
     );
-    const d = runRoute(base({ phase: "transpile", questions: [q("q-1", blocks, 5, "porting")] }));
-    expect(line(d)).toBe("step phase → porting");
+    expect(line(d)).toBe("step phase → nav-strategy");
     expect(d.reason).toContain("q-1");
   });
 
   it("asks again when the answer names no next phase, and stops on a stop", () => {
-    const d = runRoute(base({ phase: "transpile", questions: [q("q-1", blocks, 5, "yes")] }));
+    const d = runRoute(base({ phase: "content", questions: [q("q-1", blocks, 5, "yes")] }));
     expect(line(d)).toBe(`park ${blocks}`);
     expect(d.reason).toContain('"yes"');
-    expect(next({ phase: "transpile", questions: [q("q-1", blocks, 5, "stop")] })).toBe(
-      "stop owner",
-    );
+    expect(next({ phase: "content", questions: [q("q-1", blocks, 5, "stop")] })).toBe("stop owner");
   });
 
   it("does not take an answer given before the run entered the phase again", () => {
-    const old = [q("q-1", blocks, 5, "porting")];
-    expect(next({ phase: "transpile", phaseAtMs: min(10), questions: old })).toBe(`park ${blocks}`);
+    const old = [q("q-1", blocks, 5, "nav-strategy")];
+    expect(next({ phase: "content", phaseAtMs: min(10), questions: old })).toBe(`park ${blocks}`);
   });
 });
 
