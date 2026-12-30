@@ -333,8 +333,9 @@ the instructions in `skills/dispatch/SKILL.md` (part `discovery`) and checks its
   does not exist or is a target, a search that looked nowhere, a content scope with no milestone), and
   nothing is written;
 - the source gate is the owner's: a repository found where the form said there is no code, or no source
-  found where the form said nothing, is parked as a hard stop (`discovery: source`) and the run waits.
-  The answer settles the next discovery: `use it`, the absolute path of a checkout on this machine, or `live-only`.
+  found where the form said nothing, or one only scout named, is parked as a hard stop (`discovery: source`) and
+  the run waits, without a second scout while the question is open. The answer settles the next discovery: the
+  absolute path of a checkout on this machine, or `live-only`. The production address is only ever the owner's.
 
 Each run ends with a `discovery-end {status, reason?, recorded?, kept?, question?, dispatch}` event (`question`: the one a `waiting` discovery parked, which the run loop waits for). The run loop calls it in the `discovery` phase ([migrate.md](migrate.md#a-whole-migrations-loop-srchubrun-loopts)).
 

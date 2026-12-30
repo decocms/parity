@@ -147,7 +147,7 @@ describe("discovery in the hub", () => {
       "later",
       "--allow-empty",
     );
-    const out = await run(scout(answer({ routes: { allow: ["/**"] } }, { kind: "vtex-io" })));
+    const out = await run(scout(answer({ routes: { allow: ["/other/**"] } }, { kind: "vtex-io" })));
     expect(out).toMatchObject({
       status: "discovered",
       kept: expect.arrayContaining([
@@ -210,7 +210,12 @@ describe("discovery in the hub", () => {
       /searched nowhere/,
     ],
     ["a kind with no evidence", () => scout(answer({}, { evidence: [] })), /no evidence/],
-    ["the whole domain as a route list", () => scout(answer({ routes: { allow: [] } })), /routes/],
+    ["an empty route list", () => scout(answer({ routes: { allow: [] } })), /routes/],
+    [
+      "the whole domain as a route list",
+      () => scout(answer({ routes: { allow: ["/**"] } })),
+      /whole domain/,
+    ],
     [
       "a content scope with no milestone",
       () => scout(answer({ siteProfile: "content" })),
@@ -236,7 +241,7 @@ describe("discovery in the hub", () => {
       });
     },
   );
-  it("has its table of empty answers", () => expect(EMPTY.length).toBe(11));
+  it("has its table of empty answers", () => expect(EMPTY.length).toBe(12));
 
   it("the source gate stays the owner's: a repo found when they said there is no code is parked", async () => {
     setup(undefined, {
@@ -255,6 +260,7 @@ describe("discovery in the hub", () => {
     const ends = readEvents(r.dir).filter((e) => e.type === "discovery-end");
     expect(ends.at(-1)).toMatchObject({ status: "waiting", question: q?.id });
     // A live-only store scout found nothing for is the owner's word, recorded as such.
+    rmSync(join(r.dir, "questions.jsonl"));
     setup(undefined, {
       site: { prodUrl: "https://www.example.com" },
       source: { codeAccess: "none" },
@@ -280,20 +286,64 @@ describe("discovery in the hub", () => {
       rmSync(join(r.dir, "questions.jsonl"), { force: true });
       const first = await run(scout(answer()));
       if (first.status !== "waiting") throw new Error(`expected a question, got ${first.status}`);
-      expect(readQuestions(r.dir).at(-1)?.options).toEqual(["use it", "live-only"]);
+      expect(readQuestions(r.dir).at(-1)?.options).toEqual([source, "live-only"]);
       expect(answerQuestion(r.dir, first.questionId, reply, { by: "owner" }).ok).toBe(true);
       return run(scout(answer()));
     };
-    expect((await ask("use it")).status).toBe("discovered");
-    expect(state().source).toMatchObject({ confirmed: "repo", repo: source, kind: "deco-fresh" });
     expect((await ask(source)).status).toBe("discovered");
-    expect(state().source).toMatchObject({ confirmed: "repo", repo: source });
+    expect(state().source).toMatchObject({ confirmed: "repo", repo: source, kind: "deco-fresh" });
     expect((await ask("live-only")).status).toBe("discovered");
     expect(state().source).toMatchObject({ confirmed: "live-only", kind: "live-only" });
     expect(state().source.repo).toBeUndefined();
     // A directory that is not there settles nothing: asked again, never guessed.
     expect((await ask(join(source, "gone"))).status).toBe("waiting");
     expect(state().source).toBeUndefined();
+  });
+
+  it("a repository only scout named is offered to the owner, never confirmed, and asked once", async () => {
+    setup(undefined, { site: { prodUrl: "https://www.example.com" } });
+    const sdk = scout(answer());
+    const first = await run(sdk);
+    expect(first).toMatchObject({ status: "waiting", reason: expect.stringContaining(source) });
+    expect(state().source).toBeUndefined();
+    const again = await run(scout(answer()));
+    expect(again).toMatchObject({
+      status: "waiting",
+      questionId: first.status === "waiting" && first.questionId,
+    });
+    expect(again).not.toHaveProperty("dispatchId");
+    expect(readQuestions(r.dir)).toHaveLength(1);
+  });
+
+  it("never offers the migration's own checkout as its source", async () => {
+    setup(
+      { phase: "discovery", autonomy: CONFIRMED, target: { dir: source } },
+      { site: { prodUrl: "https://www.example.com" } },
+    );
+    expect((await run(scout(answer()))).status).toBe("waiting");
+    expect(readQuestions(r.dir).at(-1)?.options).toEqual(["live-only"]);
+  });
+
+  it("a source checkout that is not there is a failure before any dispatch, and records nothing", async () => {
+    setup(undefined, {
+      site: { prodUrl: "https://www.example.com" },
+      source: { codeAccess: "repo", repo: "acme/store", dir: join(source, "gone") },
+    });
+    const out = await run(scout(answer()));
+    expect(out).toMatchObject({
+      status: "failed",
+      reason: expect.stringContaining("does not exist"),
+    });
+    expect(out).not.toHaveProperty("dispatchId");
+    expect(state().source).toBeUndefined();
+  });
+
+  it("scout's production address is never recorded: a design with no legacy site has none", async () => {
+    setup(undefined, { site: {}, source: { design: { file: "/tmp/store.fig", mode: "new-site" } } });
+    const out = await run(scout(answer({}, { dir: null, prodUrl: "http://169.254.169.254/" })));
+    expect(out).toMatchObject({ status: "discovered" });
+    expect(state().source).toMatchObject({ confirmed: "design" });
+    expect(state().source.prodUrl).toBeUndefined();
   });
 
   it("reads only the last result line, and refuses a relative directory", () => {
