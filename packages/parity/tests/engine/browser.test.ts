@@ -189,7 +189,7 @@ describe("browser.close() has an end (the run that never returned)", () => {
     await expect(b.close()).rejects.toThrow("target closed");
   });
 
-  it("every browser launchBrowser hands out carries the bound close (finishBrowser is its only wrapping)", async () => {
+  it("finishBrowser applies the bound close (launchBrowser's path is tested in browser-shared.test.ts)", async () => {
     const { finishBrowser } = await import("../../src/engine/browser.ts");
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const b = await finishBrowser(fakeBrowser(() => new Promise<void>(() => {})), 20);
