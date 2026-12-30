@@ -64,7 +64,8 @@ function report(
   });
   const id = `r-${++runs}`;
   put(`runs/${id}/report.json`, {
-    ...{ timestamp: new Date().toISOString(), viewports: ["mobile"], issues, checks },
+    // Never two in one millisecond: the newest reading of a page is picked by time.
+    ...{ timestamp: new Date(Date.now() + runs).toISOString(), viewports: ["mobile"], issues, checks },
     ...{ prodUrl: "https://shop.example.com", candUrl: "https://cand.example.com" },
     ...{ flowCaptures: [side("prod"), side("cand")], verdict: { status: "pass", score: 98 } },
   });

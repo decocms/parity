@@ -192,7 +192,7 @@ function readRecord(file: string): any {
  * `scope.catalog: false` is NOT read: it means "do not move the catalog between platforms", which
  * most stores answer, and it must not silence the listing and product page checks.
  */
-function offByDefault(dir: string): Off {
+function offByDefault(dir: string, content = false): Off {
   const stateFile = join(dir, "migration.json");
   const state = readRecord(stateFile);
   const intake = readRecord(join(dir, "intake.json"));
@@ -202,8 +202,8 @@ function offByDefault(dir: string): Off {
   const off: Off = {};
   if ((state?.accounts?.loginTest ?? intake?.accounts?.loginTest) === "none") off.login = "intake: accounts.loginTest is none";
   if (intake?.scope?.cmsContent === false) off["cms-content"] = "intake: scope.cmsContent is false";
-  if (state?.siteProfile === "content")
-    for (const c of ["purchase-journey", "catalog", "login"] as const) off[c] = "siteProfile: content";
+  if (content || state?.siteProfile === "content")
+    for (const c of ["purchase-journey", "catalog", "login"] as const) off[c] = content ? "site kind: content" : "siteProfile: content";
   return off;
 }
 
@@ -226,8 +226,8 @@ function resolved(file: CapabilitiesFile | undefined, off: Off): Resolved {
   return { state: file ? "valid" : "none", capabilities, ...(file ? { file } : {}) };
 }
 
-/** The single reader. `none` = no file, so every value is a default. */
-export function resolveCapabilities(dir: string): CapabilitiesResolution {
+/** The single reader. `none` = no file, so every value is a default. `content`: the caller knows the site is, whatever is recorded. */
+export function resolveCapabilities(dir: string, content = false): CapabilitiesResolution {
   const path = join(dir, FILE);
   try {
     const raw = readJson(path);
@@ -236,7 +236,7 @@ export function resolveCapabilities(dir: string): CapabilitiesResolution {
       const reason = parsed.error.issues.map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`).join("; ");
       return { state: "invalid", file: path, reason: `${reason} (capabilities: ${IDS.join(", ")})` };
     }
-    return resolved(parsed?.data, offByDefault(dir));
+    return resolved(parsed?.data, offByDefault(dir, content));
   } catch (e) {
     if (e instanceof InvalidFile) return { state: "invalid", file: e.file, reason: e.reason };
     throw e;
@@ -302,8 +302,8 @@ export type CapabilitiesOff = Partial<Record<Capability, { reason: string; sourc
  * and no recorded `siteProfile`, i.e. outside a migration or before discovery decided. Throws on an
  * invalid registry.
  */
-export function capabilitiesOff(dir: string): CapabilitiesOff {
-  const r = resolveCapabilities(dir);
+export function capabilitiesOff(dir: string, content = false): CapabilitiesOff {
+  const r = resolveCapabilities(dir, content);
   if (r.state === "invalid") throw new InvalidFile(r.file, r.reason);
   return inForce(dir, r) ? offIn(r) : {};
 }
@@ -400,10 +400,14 @@ export function offOwner(off: CapabilitiesOff | undefined, kind: "checks" | "flo
   return undefined;
 }
 
-/** The checks and flows someone turned ON in the file, whatever the site is. A default "on" is not a decision. */
+/**
+ * The checks and flows someone turned ON in the file, whatever the site is. A default "on" is not a decision.
+ * `browser-sweep` says that the sweep runs, not that the site sells: its one check carries every sweep finding,
+ * so counting it here filed all the store findings of a content site.
+ */
 export function turnedOn(dir: string): { checks: ReadonlySet<string>; flows: ReadonlySet<string> } {
   const r = resolveCapabilities(dir);
-  const on = r.state === "valid" ? IDS.filter((id) => r.file?.enabled[id]) : [];
+  const on = r.state === "valid" ? IDS.filter((id) => id !== "browser-sweep" && r.file?.enabled[id]) : [];
   return {
     checks: new Set(on.flatMap((id) => [...CAPABILITIES[id].checks])),
     flows: new Set(on.flatMap((id) => [...CAPABILITIES[id].flows])),

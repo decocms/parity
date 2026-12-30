@@ -193,7 +193,6 @@ export async function runTask(o: RunOptions, deps: RunDeps = {}): Promise<RunEnd
     };
     const guard = forbidden({
       paths: evaluator,
-      scratch: [...new Set([tmpdir(), realpathSync(tmpdir())])].map((d) => join(d, "parity-eval-")),
       reference: task.reference,
       repo: taskRepo,
     });
@@ -429,6 +428,10 @@ function buildPlugin(dir: string): void {
 
 // --- what the agent may not reach by name -------------------------------------------------------
 
+/** Every string in a call's input. Its JSON is not the same text: there a line break is a `\n` that joins two words. */
+const strings = (v: unknown): string[] =>
+  typeof v === "string" ? [v] : v && typeof v === "object" ? Object.values(v).flatMap(strings) : [];
+
 /**
  * Why a call is refused, or null. It reads the call's input as text: a name is what a call that goes
  * there by accident or on purpose has to carry. An obfuscated one gets past it, which is why the
@@ -436,8 +439,6 @@ function buildPlugin(dir: string): void {
  */
 export function forbidden(o: {
   paths: string[];
-  /** Where `scoreCommit` checks out (`<tmp>/parity-eval-*`); `parity-eval-run-*` is a run's own clone. */
-  scratch?: string[];
   reference: string;
   repo: string;
 }) {
@@ -451,11 +452,11 @@ export function forbidden(o: {
   return (tool: string, input: unknown): string | null => {
     if (/^(WebFetch|WebSearch)$/.test(tool))
       return "a run reads nothing from the web: the reference may be there";
-    const text = JSON.stringify(input ?? {});
+    // The shell takes out a `\` at the end of a line, and the line break with it.
+    const text = strings(input).join("\n").replace(/\\\n/g, "");
     for (const p of o.paths) if (text.includes(p)) return "that path belongs to the evaluator";
-    for (const p of o.scratch ?? [])
-      for (const at of text.split(p).slice(1))
-        if (!at.startsWith("run-")) return "a scoring checkout holds the reference";
+    // Where `scoreCommit` checks out, by any path: it is two levels up from a run's own clone, `parity-eval-run-*`.
+    if (/parity-eval-(?!run-)/.test(text)) return "a scoring checkout holds the reference";
     if (text.includes(repoName))
       return "the task's repository holds the reference: work in this clone";
     for (const m of text.matchAll(/\b[0-9a-f]{7,40}\b/g))

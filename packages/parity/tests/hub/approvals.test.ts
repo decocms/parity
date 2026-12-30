@@ -161,12 +161,12 @@ describe("the list", () => {
       approval: {
         ...approval,
         tool: "X",
-        input: { password: "hunter2", note: `Bearer ${secret}`, deep: { token: "abc" } },
+        input: { password: "hunter2", note: `Bearer ${secret}`, deep: { token: "s3cret" } },
       },
     });
     expect(items()).toHaveLength(2);
     const out = JSON.stringify(items());
-    for (const s of [secret, "hunter2", "abc"]) expect(out).not.toContain(s);
+    for (const s of [secret, "hunter2", "s3cret"]) expect(out).not.toContain(s);
     expect(out).toContain("wrangler deploy");
   });
 });

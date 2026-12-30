@@ -245,7 +245,8 @@ export async function runVerification(o: VerifyOptions, deps: VerifyDeps): Promi
   const signal = o.signal ?? new AbortController().signal;
   const devServer = /^https?:\/\/(localhost|127\.|0\.0\.0\.0)/.test(cand);
   const measured = await step("measure", async () => {
-    const since = Date.now();
+    // By id, not by time: a run that ended just before this one started is not this one's report.
+    const before = new Set(discoverRuns(dir, output).map((x) => x.id));
     const r = await deps.parity(
       [
         ...["run", "--cand", cand, "--pages", rec.pages.join(","), "--flows", flows.join(",") || "none"],
@@ -255,9 +256,9 @@ export async function runVerification(o: VerifyOptions, deps: VerifyDeps): Promi
       ],
       signal,
     );
-    // Exit 1 is a page below its threshold: a reading. What counts is a report newer than the start.
+    // Exit 1 is a page below its threshold: a reading. What counts is a report that was not there.
     const run = discoverRuns(dir, output)
-      .filter((x) => Date.parse(x.timestamp) >= since - 1000)
+      .filter((x) => !before.has(x.id))
       .sort((a, b) => b.timestamp.localeCompare(a.timestamp))[0];
     const report = run && readJson<Json>(run.reportPath);
     if (!run || !report)

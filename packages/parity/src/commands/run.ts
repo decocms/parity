@@ -22,12 +22,14 @@ import { MODULES, type ModuleName, resolveSelection } from "../checks/modules.ts
 import { allowsEverything, filterInScope, inScope, scopeOrExit } from "../scope/routes.ts";
 import {
   type CapabilitiesOff,
+  capabilitiesOff as capabilitiesOffIn,
   capabilitiesOffOrExit,
   excludedLines,
   isExcluded,
   offMessage,
   offOwner,
   profileRefusals,
+  turnedOn,
 } from "../scope/capabilities.ts";
 import { resolveSitemapUrls } from "../diff/sitemap.ts";
 import { launchBrowser, newContext, stopTracing, userAgentFor } from "../engine/browser.ts";
@@ -761,7 +763,7 @@ async function runCommandInner(
   // --- Capabilities (`.parity/capabilities.json`, else the migration's recorded siteProfile) ---
   // Before the prompt and the preset's own `--only`: only what the USER named can contradict it.
   const parityDir = resolve(opts.planDir ?? ".parity");
-  const capabilitiesOff = capabilitiesOffOrExit(parityDir);
+  let capabilitiesOff = capabilitiesOffOrExit(parityDir);
   const flowsGiven = rawOpts.flowsGiven ?? (rawOpts.flows ?? "purchase-journey") !== "purchase-journey";
   const refused = rawOpts.derived
     ? []
@@ -774,8 +776,11 @@ async function runCommandInner(
     for (const m of refused) console.error(chalk.red(`  ✖ ${m}`));
     return 2;
   }
-  for (const [id, o] of Object.entries(capabilitiesOff))
-    console.log(chalk.yellow(`  capability off: ${id} (${o.reason}); its checks are excluded, not passed`));
+  const sayOff = (off: CapabilitiesOff) => {
+    for (const [id, o] of Object.entries(off))
+      console.log(chalk.yellow(`  capability off: ${id} (${o.reason}); its checks are excluded, not passed`));
+  };
+  sayOff(capabilitiesOff);
 
   // M3 module selection (docs/ROADMAP-1.0.md phase A): resolve --only/--skip
   // into a concrete module/check/flow set. When neither flag (nor --preset,
@@ -839,7 +844,14 @@ async function runCommandInner(
   const isContentProfile = profile === "content";
   // A migration that recorded `content` is narrowed by its capabilities, check by check. The block
   // below drops the whole e2e module, and stays for a content site nobody recorded.
-  const contentByRegistry = isContentProfile && recordedProfile(parityDir) === "content";
+  let contentByRegistry = isContentProfile && recordedProfile(parityDir) === "content";
+  // A store capability turned on in the file beats the kind, wherever the kind came from: the others go off, not the module.
+  if (isContentProfile && !contentByRegistry && turnedOn(parityDir).flows.size > 0) {
+    contentByRegistry = true;
+    const said = capabilitiesOff;
+    capabilitiesOff = capabilitiesOffIn(parityDir, true);
+    sayOff(Object.fromEntries(Object.entries(capabilitiesOff).filter(([id]) => !Object.hasOwn(said, id))));
+  }
   let moduleDropReason: string | undefined;
   if (isContentProfile && !contentByRegistry && !opts.only && !opts.skip) {
     opts.only = "seo,visual,vitals,cache,console,html,network";
