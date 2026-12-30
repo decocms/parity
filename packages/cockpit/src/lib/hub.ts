@@ -938,6 +938,13 @@ async function scopeCall<T>(path: string, body: unknown, admin?: string): Promis
 export type { ContractItem };
 export type ContractRead = ContractView & { canConfirm: boolean };
 export const loadContract = () => get<ContractRead>("/api/contract");
+export function showContractValue({ value: v, from }: Pick<ContractItem, "value" | "from">): string {
+  // Um nulo registrado é resposta: só os dois limites de PR o aceitam, e ali é "sem limite".
+  if (v === null || v === undefined) return from === "unset" ? "padrão da execução" : "sem limite";
+  if (typeof v === "string") return v;
+  if (Array.isArray(v) && v.every((x) => typeof x === "string")) return v.length ? v.join(", ") : "nenhum";
+  return JSON.stringify(v);
+}
 /** The owner's one confirmation of what the screen showed (`revision`); with sign-in the session is the owner. */
 export async function confirmContract(admin: string, revision: string): Promise<ContractRead | { error: string }> {
   try {

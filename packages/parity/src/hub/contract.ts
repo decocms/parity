@@ -45,11 +45,17 @@ export const DEFAULT_HARD_STOPS = [
   "missing-credential",
 ];
 
+/** The two items where a recorded null is an answer ("no limit"), not a missing one. */
+const NO_LIMIT = new Set(["max-pr-files", "max-pr-lines"]);
+
 export interface ContractItem {
   /** The contract item, as `parity intake gaps` names it where it has a name there. */
   item: string;
   group: "source" | "scope" | "budget" | "autonomy";
-  /** null = not set, and nothing documents a default: the run's own default applies. */
+  /**
+   * null with `from: "unset"` = not set, and nothing documents a default: the run's own default applies.
+   * null from anywhere else = "no limit" (the two PR limits, `NO_LIMIT`).
+   */
   value: unknown;
   from: "state" | "qa" | "intake" | "default" | "unset";
 }
@@ -101,7 +107,7 @@ export function contractView(dir: string): ContractView {
     items.push({
       group,
       item,
-      ...(fromState !== undefined && fromState !== null
+      ...(fromState !== undefined && (fromState !== null || NO_LIMIT.has(item))
         ? { value: fromState, from: "state" as const }
         : fromIntake !== undefined
           ? { value: fromIntake, from: "intake" as const }
@@ -116,12 +122,23 @@ export function contractView(dir: string): ContractView {
     : src?.codeAccess === "none"
       ? "live-only"
       : (src?.dir ?? src?.repo);
+  add("source", "kind", state.kind, i.kind);
   add("source", "prod-url", state.source?.prodUrl, i.site.prodUrl);
   add("source", "source", state.source?.confirmed ?? state.source?.repo, sourceOfIntake);
+  if (src?.design) add("source", "design-mode", undefined, src.design.mode);
   add("source", "target", state.target?.platform, i.target?.id);
   add("source", "target-repo", state.target?.repo, i.target?.repo);
+  add("source", "target-commerce", state.target?.commerce, i.target?.commerce);
+  if (!intakeGaps(i).notApplicable.includes("hosting"))
+    add("source", "hosting", state.target?.hosting, i.target?.hosting, "start");
+  if ((state.kind ?? i.kind) === "framework-upgrade") {
+    add("source", "framework", state.framework, src?.framework);
+    add("source", "upgrade-vtex-invoke", undefined, i.upgrade?.vtexInvoke, "v8");
+    add("source", "upgrade-content", undefined, i.upgrade?.content, "hosted");
+  }
 
   add("scope", "stage", state.stage, i.scope?.stage, "pages");
+  add("scope", "pages", undefined, i.scope?.pages);
   const ms = loadMilestones(dir);
   items.push({
     group: "scope",
@@ -144,6 +161,11 @@ export function contractView(dir: string): ContractView {
   });
   add("scope", "pr-mode", state.budget?.stackPrs, i.scope?.prMode && i.scope.prMode === "stack");
   add("scope", "fix-mode", state.qa?.fixMode, i.scope?.fixMode);
+  add("scope", "cms-content", undefined, i.scope?.cmsContent);
+  add("scope", "catalog", undefined, i.scope?.catalog);
+  add("scope", "board", state.board?.destination, i.board?.destination, "terminal");
+  add("scope", "board-org", state.board?.org, i.board?.org);
+  add("scope", "login-test", state.accounts?.loginTest, i.accounts?.loginTest);
 
   const b: Json = state.budget ?? {};
   add("budget", "fix-rounds", b.fixRounds, i.budget?.fixRounds);
@@ -153,6 +175,7 @@ export function contractView(dir: string): ContractView {
   add("budget", "max-pr-lines", b.maxPrLines, i.budget?.maxPrLines, 800);
 
   const ia = i.autonomy;
+  add("autonomy", "mode", a.mode, ia?.mode, "autonomous");
   add("autonomy", "decisions", a.decisions, ia?.decisions, "owner");
   add("autonomy", "on-doubt", a.onDoubt, ia?.onDoubt, "conservative");
   add("autonomy", "hard-stops", a.hardStops, ia?.hardStops, DEFAULT_HARD_STOPS);
@@ -161,12 +184,12 @@ export function contractView(dir: string): ContractView {
   add("autonomy", "measured-at", a.contract?.measuredAt, ia?.measuredAt);
   add("autonomy", "out-of-bounds", a.contract?.outOfBounds, ia?.outOfBounds, []);
   add("autonomy", "hunt-minutes", a.contract?.huntMinutes, ia?.huntMinutes, 30);
+  add("autonomy", "context-restart", a.contextRestart, ia?.contextRestart);
 
   const confirmedAt = typeof a.confirmedAt === "string" && a.confirmedAt ? a.confirmedAt : null;
+  // Only the exact word lets a run go on without a person, as in `contractGate`.
   const mode: ContractView["mode"] =
-    (confirmedAt ? a.mode : (ia?.mode ?? "autonomous")) === "supervised"
-      ? "supervised"
-      : "autonomous";
+    items.find((x) => x.item === "mode")?.value === "autonomous" ? "autonomous" : "supervised";
   const open: string[] = [];
   if (!intake) open.push(intakeView.state === "absent" ? "intake" : "intake (invalid)");
   else {
@@ -184,8 +207,9 @@ export function contractView(dir: string): ContractView {
   }
   if (routes.state === "invalid") open.push("routes (invalid)");
 
+  // The whole intake too: the run reads it after the confirmation, also the fields no item shows (`notes`).
   const revision = createHash("sha256")
-    .update(JSON.stringify([items, open, mode]))
+    .update(JSON.stringify([items, open, mode, intake]))
     .digest("hex")
     .slice(0, 16);
   return {
