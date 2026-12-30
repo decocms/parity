@@ -136,6 +136,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **A round's verification no longer loses its hunt or sticks on perf (#990 review).** Hunt drafts that
+  `parity qa file` could not file leave no `hunt-end`: the next call files the same file without dispatching
+  `hunter` again, and the round is `ask`, never `advance`, until they are filed. A run stopped before the
+  hunter was dispatched writes nothing, so the resume hunts. A closing run of a hosted candidate with no perf
+  reading is no longer kept as the round's measurement: it is measured again on the next call.
 * **`parity eval run` runs the plugin commit it records.** A `dist/` built at another commit, or an
   untracked file in the plugin checkout, made `sideVersion` name a plugin that did not run. The build now
   records its commit in `dist/build-commit`, and a run refuses a build of another commit and an untracked

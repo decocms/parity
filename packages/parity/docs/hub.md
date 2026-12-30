@@ -417,7 +417,8 @@ every page of the active milestone (or of the plan, with none) it runs:
 - the closing `parity run` with the flows `purchase-journey,plp,pdp,search`, against the golden when there
   is one. A flow a capability turned off is left out and listed as `excluded` with its reason, never passed.
   The run is declared the round's measurement (`source-run {source: "measure", runId}`) only when it compared
-  every page on both sides;
+  every page on both sides and, on a hosted candidate with the perf capability on, judged a perf check (a
+  run with no perf reading is measured again on the next call, never reused);
 - `parity plan audit` on the components of those pages (`qa/plan-audit-round-<n>.json`);
 - readiness scoped to the milestone, judged on the round's items (cards, flows, components, coverage); the
   go-live items (qa-sweep, drift, the site index...) wait for go-live;
@@ -440,7 +441,10 @@ measured, nothing to work on, or the fix-round budget spent).
   checked in code: `clean` having tested nothing, `findings` with no draft, or its own `inconclusive` is
   `inconclusive`. Its drafts on a plan page are filed like the triager's (`parity qa file --source hunt`,
   then the queue); one on no plan page is listed, not filed. Killed after it started, it is not dispatched
-  again in that round: what it wrote is filed. It ends in a `hunt-end` event.
+  again in that round: what it wrote is filed. It ends in a `hunt-end` event, with two exceptions that leave
+  none, so the next call takes the hunt up: a run stopped before the hunter was dispatched (the resume hunts),
+  and drafts `parity qa file` could not file (`hunt-unfiled`; the next call files the same file again, the
+  hunter is not dispatched twice, and the round is never `advance` until they are filed).
 - One `round-summary` event per round, written from these records without a model: score and run, the
   sources that ran and what each found, the audit and hunt counts, the cards opened, what was deferred, the
   next step and a few plain sentences.

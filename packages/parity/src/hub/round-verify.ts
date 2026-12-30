@@ -128,11 +128,14 @@ export function lastVerification(events: Ev[], key?: string): VerifyRecord | nul
 export function nextAfterVerification(
   measured: VerifyRecord,
   /** The round's hunt (`round-hunt.ts`): its cards send their pages back too. */
-  hunt?: { cards: string[]; cardPages: string[] } | null,
+  hunt?: { cards: string[]; cardPages: string[]; pending?: string } | null,
 ):
   | { do: "advance"; reason: string }
   | { do: "round"; round: number; pages: string[]; reason: string }
   | { do: "ask"; reason: string } {
+  // Not ended (stopped before it started, or its findings not filed yet): the round is not done either.
+  if (hunt?.pending)
+    return { do: "ask", reason: `round ${measured.round}'s hunt has not ended: ${hunt.pending}` };
   const v = hunt?.cards.length
     ? {
         ...measured,
@@ -289,6 +292,25 @@ export async function runVerification(o: VerifyOptions, deps: VerifyDeps): Promi
           reason: `run ${run.id} did not compare ${missed.join(", ")} on both sides`,
         },
       };
+    // Judged here, not after the step: a run with no perf reading saved as `ok` would be reused by every retry
+    // and the round could never leave `inconclusive`. A dev server is never timed (said below, it does not
+    // hold the round); with the perf capability off nothing is asked of the run.
+    const perfJudged =
+      (Array.isArray(report.checks) ? report.checks : []).some(
+        (c: Json) => isPerf(c?.name) && c.status !== "inconclusive" && c.status !== "skipped",
+      ) ||
+      (Array.isArray(report.issues) ? report.issues : []).some(
+        (i: Json) => isPerf(i?.check) && !i.inconclusive,
+      );
+    if (!off.perf && !devServer && !perfJudged)
+      return {
+        ok: false,
+        data: {
+          runId: run.id,
+          what: "perf",
+          reason: `the closing run ${run.id} judged no web-vitals, cache-coverage or network-summary-delta`,
+        },
+      };
     // Declared once, as the round's closing run: readiness and every screen read the score from it.
     emitEvent(dir, "source-run", {
       ...{ round, source: "measure", runId: run.id },
@@ -296,7 +318,8 @@ export async function runVerification(o: VerifyOptions, deps: VerifyDeps): Promi
     });
     return { ok: true, data: { runId: run.id, score: verdict.score } };
   });
-  if (!measured.runId || measured.reason) return not("measure", String(measured.reason));
+  if (!measured.runId || measured.reason)
+    return not(String(measured.what ?? "measure"), String(measured.reason));
   rec.runId = measured.runId as string;
   rec.score = measured.score as number;
   const readings = pageScoresOfRecord(dir, output, rec.pages);
@@ -406,7 +429,8 @@ export async function runVerification(o: VerifyOptions, deps: VerifyDeps): Promi
       (c: Json) => isPerf(c?.name) && c.status !== "inconclusive" && c.status !== "skipped",
     );
     // A dev server is never timed, and a run hosted only at go-live measures one all along: said in the summary
-    // (`phases/parity.md`), it does not hold the round. On a hosted candidate, no reading is a hole in this round.
+    // (`phases/parity.md`), it does not hold the round. On a hosted candidate, no reading is a hole in this round
+    // (the measure step refuses such a run; this still catches one it kept while the perf capability was off).
     if (!judged && !perf.length && devServer)
       rec.unfiled.push({ what: "perf", reason: "not judged: the candidate is a dev server" });
     else if (!judged && !perf.length)

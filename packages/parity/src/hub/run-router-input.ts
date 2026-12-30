@@ -194,7 +194,14 @@ function verificationOf(
     const next = starts[i + 1];
     const within = (e: Ev) => at(e) > at(s) && (!next || at(e) < at(next));
     const empty = ends.find((e) => e.status === "inconclusive" && within(e));
-    const error = events.find((e) => e.type === "verify-round-end" && e.key === key && within(e));
+    // A hunt whose findings could not be filed (`round-hunt.ts`) ends the try with its reason: the person asked
+    // after two of them answers "retry", and the next try files them again.
+    const error = events.find(
+      (e) =>
+        ((e.type === "verify-round-end" && e.key === key) ||
+          (e.type === "hunt-unfiled" && e.key === `r${round}`)) &&
+        within(e),
+    );
     const said =
       empty &&
       strip(empty)
