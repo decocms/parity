@@ -6,7 +6,7 @@ import { readEvents } from "../../src/hub/data.ts";
 import type { Run } from "../../src/hub/target-repo.ts";
 import { BOOTSTRAP_BRANCH, runTemplateBootstrap } from "../../src/hub/template-bootstrap.ts";
 import { runProcess } from "../../src/hub/worker.ts";
-import { readQuestions } from "../../src/questions.ts";
+import { answerQuestion, readQuestions } from "../../src/questions.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 import { git } from "./dispatch.rig.ts";
 
@@ -60,13 +60,17 @@ const state = () => JSON.parse(readFileSync(join(dir, "migration.json"), "utf8")
 const ENV = { ...process.env, GH_TOKEN: "org-token" };
 
 /** Real git on the local remote; `gh` faked; the template's tree written by the injected clone. */
-function deps() {
+function deps(over: { template?: string; prs?: string; create?: number } = {}) {
   const gh: string[] = [];
   const envs: NodeJS.ProcessEnv[] = [];
   const run: Run = async (argv, o) => {
     envs.push(o.env);
     if (argv[0] !== "gh") return runProcess(argv, o);
     gh.push(argv.join(" "));
+    if (argv[1] === "api")
+      return { exit: over.template ? 1 : 0, out: "abc\n", err: over.template ?? "" };
+    if (argv[2] === "list") return { exit: 0, out: over.prs ?? "[]", err: "" };
+    if (over.create) return { exit: over.create, out: "", err: "HTTP 502" };
     return { exit: 0, out: "https://github.com/acme/store/pull/1\n", err: "" };
   };
   const clone = vi.fn(async (_template: string, into: string): Promise<string | null> => {
@@ -116,7 +120,7 @@ describe("template-bootstrap", () => {
     expect(out.status === "bootstrapped" && out.commit).toBe(git(remote, "rev-parse", BRANCH));
     expect(state().conventions).toEqual({ packageManager: "bun" });
     expect(worktrees()).toBe(1);
-    expect(f.gh).toEqual([]);
+    expect(f.gh).toEqual(["gh api repos/deco-sites/storefront-tanstack/commits/HEAD --jq .sha"]);
     expect(f.envs.length).toBeGreaterThan(0);
     expect(f.envs.every((e) => e === ENV)).toBe(true);
     expect(
@@ -150,13 +154,97 @@ describe("template-bootstrap", () => {
     expect(git(remote, "rev-parse", "main")).toBe(main);
     expect(files(BOOTSTRAP_BRANCH)).toContain("package.json");
     expect(f.gh.filter((c) => c.startsWith("gh pr create")).length).toBe(1);
-    expect(f.gh[0]).toContain("--base main");
+    expect(f.gh.at(-1)).toContain("--base main");
     const q = readQuestions(dir);
     expect(q).toMatchObject([{ status: "open", phase: "template-bootstrap" }]);
     // Asked again while the question is open: the same question, no second copy.
     const again = await runTemplateBootstrap({ dir }, f.deps);
     expect(again).toMatchObject({ status: "waiting", questionId: q[0]?.id });
     expect(f.clone).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["nothing there", "gh: Not Found (HTTP 404)", "read access to the contents of"],
+    [
+      "a token that may not",
+      "gh: Resource not accessible (HTTP 403)",
+      "read access to the contents of",
+    ],
+    ["a rate limit", "gh: API rate limit exceeded (HTTP 403)", "cannot be told"],
+    ["no network", "error connecting to api.github.com", "cannot be told"],
+  ])("says which access to grant when the template is not readable (%s)", async (_, err, why) => {
+    const f = deps({ template: err });
+    const out = await runTemplateBootstrap({ dir }, f.deps);
+    expect(out).toMatchObject({ status: "failed", reason: expect.stringContaining(why) });
+    expect(out.status === "failed" && out.reason).toContain("deco-sites/storefront-tanstack");
+    expect(f.clone).not.toHaveBeenCalled();
+  });
+
+  describe("a second attempt when the migration lands on the default branch", () => {
+    const tip = () => git(remote, "rev-parse", BOOTSTRAP_BRANCH);
+    /** A first attempt that pushed its copy and died before its PR; main moved since. */
+    beforeEach(async () => {
+      setState({ branch: "main" });
+      expect((await runTemplateBootstrap({ dir }, deps({ create: 1 }).deps)).status).toBe("failed");
+      expect(readQuestions(dir)).toEqual([]);
+      writeFileSync(join(work, "LICENSE"), "x\n");
+      git(work, "add", "LICENSE");
+      git(work, "commit", "-qm", "licence");
+      git(work, "push", "-q", "origin", "HEAD:main");
+    });
+
+    it("replaces the step's own branch when no PR is open from it, and touches no other", async () => {
+      const [left, main, other] = [
+        tip(),
+        git(remote, "rev-parse", "main"),
+        git(remote, "rev-parse", BRANCH),
+      ];
+      // A fork's branch of the same name is not the step's.
+      const prs = JSON.stringify([
+        { url: "https://github.com/acme/store/pull/9", isCrossRepository: true },
+      ]);
+      const f = deps({ prs });
+      expect((await runTemplateBootstrap({ dir }, f.deps)).status).toBe("waiting");
+      expect(tip()).not.toBe(left);
+      expect(git(remote, "rev-parse", `${BOOTSTRAP_BRANCH}~1`)).toBe(main);
+      expect(git(remote, "rev-parse", "main")).toBe(main);
+      expect(git(remote, "rev-parse", BRANCH)).toBe(other);
+      expect(f.gh.filter((c) => c.startsWith("gh pr create")).length).toBe(1);
+      expect(readQuestions(dir)[0]?.question).toContain("/pull/1 ");
+    });
+
+    it("waits on the PR open from it, and pushes nothing", async () => {
+      const left = tip();
+      const url = "https://github.com/acme/store/pull/7";
+      const f = deps({ prs: JSON.stringify([{ url, isCrossRepository: false }]) });
+      expect((await runTemplateBootstrap({ dir }, f.deps)).status).toBe("waiting");
+      expect(readQuestions(dir)[0]?.question).toContain(url);
+      expect(tip()).toBe(left);
+      expect(f.gh.some((c) => c.startsWith("gh pr create"))).toBe(false);
+      // Answered without a merge: asked again, never a failure.
+      answerQuestion(dir, String(readQuestions(dir)[0]?.id), "done");
+      expect((await runTemplateBootstrap({ dir }, f.deps)).status).toBe("waiting");
+      expect(readQuestions(dir)[1]).toMatchObject({ status: "open" });
+    });
+
+    it("replaces nothing when the open PRs cannot be read, or the branch moved after it was", async () => {
+      const left = tip();
+      expect(await runTemplateBootstrap({ dir }, deps({ prs: "" }).deps)).toMatchObject({
+        ...{ status: "failed", reason: expect.stringContaining("cannot be read") },
+      });
+      expect(tip()).toBe(left);
+      const f = deps();
+      const run: Run = async (argv, o) => {
+        const r = await f.deps.run(argv, o);
+        // Somebody pushes to it right after the step read it.
+        if (argv[2] === "list") git(remote, "update-ref", `refs/heads/${BOOTSTRAP_BRANCH}`, "main");
+        return r;
+      };
+      expect(await runTemplateBootstrap({ dir }, { ...f.deps, run })).toMatchObject({
+        ...{ status: "failed", reason: expect.stringContaining("git push") },
+      });
+      expect(tip()).toBe(git(remote, "rev-parse", "main"));
+    });
   });
 
   it("fails with its reason, and writes nothing, on what it cannot do", async () => {
@@ -187,5 +275,13 @@ describe("template-bootstrap", () => {
     const f = deps();
     expect((await runTemplateBootstrap({ dir }, f.deps)).status).toBe("skipped");
     expect(f.clone).not.toHaveBeenCalled();
+    // To a target it does not write, the template is copied as for any other source: here its capture is missing.
+    setState(
+      { platform: "faststore-v4" },
+      { source: { prodUrl: "https://shop.example.com", kind: "deco-fresh" } },
+    );
+    expect(await runTemplateBootstrap({ dir }, f.deps)).toMatchObject({
+      ...{ status: "failed", reason: expect.stringContaining("no starter theme") },
+    });
   });
 });

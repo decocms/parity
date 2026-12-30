@@ -118,4 +118,12 @@ describe("the target's conventions", () => {
     expect((await run(s)).status).toBe("recorded");
     expect(s.dispatch).toHaveBeenCalledTimes(1);
   });
+
+  it("reads a deco-fresh source's target at once when the pair has no transpiler: nothing runs it again", async () => {
+    setState({
+      source: { kind: "deco-fresh" },
+      target: { platform: "faststore-v4", repo: "acme/store", dir: r.work, branch: "trunk" },
+    });
+    expect((await run(scout(result()))).status).toBe("recorded");
+  });
 });

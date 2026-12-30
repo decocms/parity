@@ -1013,9 +1013,11 @@ asks again. One answer at a time: run a page's loop, move the phase, park a ques
   `bootstrap.themeAt`), commits, and fast-forwards `target.branch` with a plain push; then it records
   `conventions.packageManager` from the template's lockfile. It never writes the default branch: when
   `target.branch` is the default branch it pushes `parity/template-bootstrap`, opens a PR into it and waits for a
-  person to merge it. A branch that already holds code (anything but a README, a licence, `.github`, git files)
-  is `adopted` as it is, and the end says what it found. A `deco-fresh` source is `skipped`: `deco-migrate`
-  scaffolds it. Then the phase's second step, `runConventions` (`src/hub/conventions.ts`,
+  person to merge it. Some templates are private repositories: the GitHub credential the run uses (the
+  organization's, or the machine's login without sign-in) needs read access to the template's contents, checked
+  before the copy, and the failure names the repository to grant. A branch that already holds code (anything but a README, a licence, `.github`, git files)
+  is `adopted` as it is, and the end says what it found. A pair with a transpiler (`deco-fresh` →
+  `tanstack-deco`) is `skipped`: `deco-migrate` scaffolds it. Then the phase's second step, `runConventions` (`src/hub/conventions.ts`,
   `conventions-end`): `scout` with `find-conventions` on a worktree of `target.branch`, its answer read with zod
   (files read, `rules`, `gates`, `packageManager`), recorded only where nothing is. No file, no rule or no gate
   is a failure. With both steps through, the phase moves to `workflows`.
@@ -1025,7 +1027,7 @@ asks again. One answer at a time: run a page's loop, move the phase, park a ques
   on the pair (`transpilerFor` in `src/migrate/targets/index.ts`). A pair without a transpiler goes `workflows`
   → `transpile` (which records `none`) → `porting`. A pair with one (`deco-fresh` → `tanstack-deco`) has no
   target tree before the transpiler ran, so its `workflows` and `transpile` visits run no step, and
-  `migrate-script` runs the transpiler, then `conventions` (skipped in `template-bootstrap` for that source),
+  `migrate-script` runs the transpiler, then `conventions` (skipped in `template-bootstrap` for that pair),
   then `workflows`, then moves to `build-green`. A pair nobody recorded runs the pick, which fails with the reason
   instead of going to porting. A transpiler that went through is never run again, even when the run comes back to
   `migrate-script`.

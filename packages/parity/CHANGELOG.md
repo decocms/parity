@@ -73,7 +73,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **Template bootstrap in the hub (#966 d).** `template-bootstrap` copies the target's template and its starter
   theme as the first commit of the migration branch, from each target's adapter (`bootstrap` in
   `migrate/targets/index.ts`). Never on the default branch (a PR a person merges when the migration lands
-  there), never over a branch that has code: that one is adopted as it is, and the event says so.
+  there), never over a branch that has code: that one is adopted as it is, and the event says so. A template the
+  run's GitHub credential cannot read fails with the access to grant.
 * **The target's conventions in the hub (#966 d).** After the template, `scout` with `find-conventions` records
   `conventions.rules` and `conventions.gates`, the ones every porter and fixer is briefed with. An empty answer
   is a failure with its reason.
@@ -114,7 +115,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **Steps that write code share the migration branch (#966).** `template-bootstrap`, `workflows` and the
   transpiler work in a worktree of `origin/<target.branch>` and publish with one plain push, or a PR a person
   merges when the migration branch is the default one (`src/hub/branch-tree.ts`). Every porter is cut from that
-  branch, so what they wrote now reaches it; a killed step leaves a worktree, never a dirty checkout.
+  branch, so what they wrote now reaches it; a killed step leaves a worktree, never a dirty checkout. A second
+  attempt waits on the PR still open from the step's own branch, or replaces that branch, instead of failing.
 
 ### Security
 

@@ -476,8 +476,10 @@ Like `template-bootstrap`, both this step and the transpiler work in a worktree 
 (`src/hub/branch-tree.ts`), removed at the end, and leave the checkout alone. What they commit goes out in one
 plain push, a fast-forward of the migration branch. When the migration branch is the default branch, it goes to
 a branch of the step's own (`parity/workflows`, `parity/transpile`) with a PR into it, and the step waits on a
-`<phase>: merge <branch>` question until a person merged it: the hub merges nothing. A killed step leaves a
-worktree to delete, never a dirty checkout, and the next run starts over.
+`<phase>: merge <branch>` question until a person merged it: the hub merges nothing. When an earlier attempt left
+that branch behind, the step waits on the PR open from it, or, with none open, replaces that one branch
+(`--force-with-lease` on the commit just read); no other branch is ever forced. A killed step leaves a worktree to
+delete, never a dirty checkout, and the next run starts over.
 
 Hosting follows `target.hosting`: `end` records a decision and dispatches nothing; `start` dispatches
 `deployer` (part `hosting` of `skills/dispatch/SKILL.md`) with `approved: false`, and again with

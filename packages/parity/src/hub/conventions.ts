@@ -5,8 +5,8 @@
  *
  * What holds:
  *   - It runs once the target has code: the second step of `template-bootstrap`, after the template copy or the
- *     adoption of a branch that already had code. A `deco-fresh` source has none until `migrate-script`, where
- *     it runs again after the transpiler.
+ *     adoption of a branch that already had code. A pair with a transpiler (`deco-fresh` →
+ *     `tanstack-deco`) has none until `migrate-script`, where it runs again after it.
  *   - An empty answer is a failure with its reason: no file read, no rule, or no gate. A brief with no gates
  *     lets a port that breaks the target's build through.
  *   - Scout reads a worktree of the migration branch as origin has it, removed at the end: the checkout may be
@@ -20,6 +20,7 @@ import { z } from "zod";
 import { emitEvent } from "../events.ts";
 import { skillPart } from "../llm/skill.ts";
 import { writeStateAtomic } from "../migrate/state-file.ts";
+import { transpilerFor } from "../migrate/targets/index.ts";
 import { contractGate } from "./contract.ts";
 import { readEvents, readJson } from "./data.ts";
 import { withWriteLock } from "./dir-lock.ts";
@@ -91,14 +92,16 @@ export async function runConventions(
     return end({ status: "failed", reason: `cannot read ${join(dir, "migration.json")}` });
   if (state.conventions?.rules?.length && state.conventions?.gates?.length)
     return end({ status: "recorded", recorded: [], kept: ["rules", "gates"] });
-  // In `template-bootstrap` the branch has no code yet; in `migrate-script`, after the transpiler, it has.
+  // With a transpiler for the pair, the branch has no code yet in `template-bootstrap`; in `migrate-script`, after
+  // it ran, it has. A pair with none never reaches that phase, so a skip here would be the last word.
   if (
-    state.source?.kind === "deco-fresh" &&
+    "transpiler" in
+      transpilerFor(state.source?.kind, state.target?.platform ?? state.target?.name) &&
     !readEvents(dir).some((e) => e.type === "transpile-end" && e.status === "transpiled")
   )
     return end({
       status: "skipped",
-      reason: "the source is deco-fresh: the target has no code until migrate-script",
+      reason: `the source is ${state.source.kind}: the target has no code until migrate-script`,
     });
   const t: Json = state.target ?? {};
   if (!t.repo || !t.dir || !t.branch)
