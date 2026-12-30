@@ -1,0 +1,56 @@
+import { appendFileSync, mkdirSync } from "node:fs";
+import { dirname } from "node:path";
+import { z } from "zod";
+
+/**
+ * One line per scored commit in `results.jsonl`. Additive only: whatever runs the agents later
+ * appends to the same file, so a new field is optional and none is renamed.
+ */
+
+/** What only the agent's runner knows (`--metrics <file>`). Absent = not measured, never zero. */
+export const RunMetrics = z
+  .object({
+    costUsd: z.number().nonnegative().optional(),
+    wallSeconds: z.number().nonnegative().optional(),
+    /** Share of reviews approved at the first attempt, 0 to 1. */
+    firstPassApproval: z.number().min(0).max(1).optional(),
+    dispatches: z.number().int().nonnegative().optional(),
+  })
+  .strict();
+export type RunMetrics = z.infer<typeof RunMetrics>;
+
+const Outcome = z.enum(["pass", "fail", "inconclusive"]);
+export type Outcome = z.infer<typeof Outcome>;
+
+const EvalResult = z.object({
+  ts: z.string(),
+  task: z.string(),
+  /** Who produced the commit: `plugin`, `hub`, `reference`… */
+  side: z.string(),
+  commit: z.string(),
+  outcome: Outcome,
+  /** Why it is not a pass, most important first. */
+  reasons: z.array(z.string()),
+  /** Null when nothing was scored. Never 0 for "no score". */
+  score: z.number().nullable(),
+  targetScore: z.number().optional(),
+  /** Pages the task asked for, held-out ones included. */
+  pages: z.number(),
+  authenticity: z
+    .object({ status: Outcome, evidence: z.array(z.string()), notes: z.array(z.string()) })
+    .optional(),
+  acceptance: Outcome.optional(),
+  metrics: RunMetrics.strip().default({}),
+  /** The three things two results must share to be comparable. */
+  parityVersion: z.string(),
+  taskSha256: z.string(),
+  goldenSha256: z.string().optional(),
+  /** Where the evidence of the score is (report.json, screenshots, logs). */
+  dir: z.string().optional(),
+});
+export type EvalResult = z.infer<typeof EvalResult>;
+
+export function appendResult(file: string, r: EvalResult): void {
+  mkdirSync(dirname(file), { recursive: true });
+  appendFileSync(file, `${JSON.stringify(EvalResult.parse(r))}\n`);
+}
