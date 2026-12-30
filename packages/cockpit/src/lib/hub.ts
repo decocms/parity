@@ -32,6 +32,8 @@ const get = <T>(path: string) => source().json<T>(path);
 
 /** Shots are images the hub serves over HTTP; a host view cannot load them (no network), so it shows none. */
 export const canShots = () => source().kind === "http";
+/** Drawn inside an MCP host: no network, no admin token, and only the tools of `routeToTool`. */
+export const inHost = () => source().kind === "mcp-bridge";
 
 export interface HubEvent {
   ts: string;
@@ -324,7 +326,7 @@ export const siteLink = (url: string) => `${base()}/proxy?url=${encodeURICompone
 
 export const loadHub = () => get<HubOverview>("/api/hub");
 export const loadPlanOverview = () => get<PlanOverview>("/api/overview");
-export const loadComponents = async () => (await get<LibComponent[]>("/api/components")) ?? [];
+export const loadComponents = () => get<LibComponent[]>("/api/components");
 /** `GET /api/time` (src/timeline/time.ts). Only the fields the panel reads. */
 export type HaltReason = "usage-limit" | "auth" | "machine-down" | "waiting-owner" | "ci" | "crash" | "stuck" | "unknown";
 export type TimeReport =

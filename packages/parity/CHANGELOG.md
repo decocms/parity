@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Pages, Rounds and Go-live in the MCP App,** drawn with the browser's own components. Go-live is read-only
+  there and says where the owner changes each thing. A failed read of the readiness list, the coverage, the
+  routes or the time now says so, in the browser too, where it stayed on "reading" for ever; and with no run
+  measured the readiness headline reads "Ainda não: nada foi medido". Links of the go-live list open their
+  screen in the App, and a card opened there can be closed. See `docs/hub.md`.
 * **The MCP App can read what the browser cockpit reads.** Every read route of the hub now has a tool
   behind it or a reason in one list, and a test fails on a route that has neither. New app-only tools
   (`visibility: ["app"]`): `NEW_SINCE`, `SESSION_CHAT`, `COVERAGE`, `SCENARIOS`, `QA_CHECKLIST`,

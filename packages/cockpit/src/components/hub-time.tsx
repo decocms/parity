@@ -1,20 +1,27 @@
-import { useEffect, useState } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 import { type HubOverview, type MilestoneView, type MilestonesReport, type TimeReport, loadCapacity, loadMilestones, loadTime } from "../lib/hub.ts";
 import { REASON_LABEL, attainmentView, capacityText, estimateText, fmtDur, timelineSegments } from "../lib/time.ts";
 import { S } from "../lib/strings.ts";
-import { Section, SplitBar, StatusChip, Tip } from "./hub-parts.tsx";
+import { ReadFailed, Section, SplitBar, StatusChip, Tip } from "./hub-parts.tsx";
+
+/**
+ * Changes each time the MCP App's own polling lets the panels read; null in the browser. There a panel
+ * reads when it opens and on this, so a hidden view asks for nothing and no panel keeps a timer.
+ */
+export const HostReads = createContext<number | null>(null);
 
 /** Poll one read route; `undefined` until it first answers, `null` when it answered with nothing (a failed read, or a host that has no such route). */
 export function usePoll<T>(load: () => Promise<T | null>, key: unknown, everyMs = 30000): T | null | undefined {
   const [v, setV] = useState<T | null | undefined>(undefined);
+  const host = useContext(HostReads);
   useEffect(() => {
     let live = true;
     const go = () => void load().then((x) => live && setV(x));
     go();
-    const t = setInterval(go, everyMs);
+    const t = host === null ? setInterval(go, everyMs) : undefined;
     return () => { live = false; clearInterval(t); };
     // biome-ignore lint/correctness/useExhaustiveDependencies: `key` is the refresh trigger, `load` is stable
-  }, [key]);
+  }, [key, host]);
   return v;
 }
 
@@ -26,7 +33,8 @@ const Stat = ({ label, value, sub }: { label: string; value: string; sub?: strin
   </div>
 );
 
-export function TimeBody({ t, hub }: { t: TimeReport | null; hub: HubOverview | null }) {
+export function TimeBody({ t, hub }: { t: TimeReport | null | undefined; hub: HubOverview | null }) {
+  if (t === null) return <ReadFailed />;
   if (!t) return <p className="text-sm text-muted-foreground">Lendo o tempo…</p>;
   if (t.noData) return <p className="text-sm text-muted-foreground">Sem dados de tempo: {t.reason}.</p>;
   const reasons = Object.entries(t.haltMs.byReason).sort((a, b) => (b[1] ?? 0) - (a[1] ?? 0));
@@ -93,7 +101,7 @@ export function TimePanel({ hub }: { hub: HubOverview | null }) {
   const t = usePoll(loadTime, hub?.summaries.length);
   return (
     <Section title={S.section.time} right={t && !t.noData ? `${fmtDur(t.activeMs)} efetivas de ${fmtDur(t.wallMs)}` : undefined}>
-      <TimeBody t={t ?? null} hub={hub} />
+      <TimeBody t={t} hub={hub} />
     </Section>
   );
 }

@@ -215,6 +215,8 @@ export const S = {
     title: "Pronto para ir ao ar?",
     yes: "Pronto",
     no: "Ainda não",
+    nothing: "Ainda não: nada foi medido",
+    inBrowser: "no cockpit do navegador",
     reading: "Lendo as evidências…",
     summary: (pass: number, total: number) => `${pass} de ${total} itens ok`,
     blocking: "Bloqueando",
@@ -227,6 +229,20 @@ export const S = {
     seePage: "Ver página",
     seeCoverage: "Ver cobertura", seeChecklist: "Abrir checklist",
     answer: "Responder",
+  },
+  read: {
+    failed: "Não foi possível ler. Isso não quer dizer que não há nada, nem que está tudo certo.",
+  },
+  pages: {
+    none: "Ainda não há plano: as páginas aparecem quando ele for criado.",
+    openInBrowser: "abrir a página no navegador",
+    sideInBrowser: "O lado a lado fica no cockpit do navegador.",
+  },
+  /** Said in the MCP App, where what only the owner may change is read-only. */
+  ownerOnly: {
+    budget: "O orçamento é aumentado no cockpit do navegador, com o token de admin.",
+    waive: "Dispensar uma página é feito no parity cockpit da máquina da migração, ou com parity coverage waive.",
+    routes: "Somente leitura aqui: a lista é alterada no cockpit do navegador, com o token de admin. Na linha de comando:",
   },
   where: {
     setupDone: "Setup pronto",

@@ -2,11 +2,20 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
 import { TooltipProvider } from "@ui/components/tooltip.tsx";
 import { BoardScreen } from "./components/hub-board.tsx";
+import { CoverageSection } from "./components/hub-coverage.tsx";
+import { ScoreChart, roundScores } from "./components/hub-dashboard.tsx";
+import { GoLive } from "./components/hub-golive.tsx";
 import { HomeScreen } from "./components/hub-home.tsx";
-import { StatusDot, Empty } from "./components/hub-parts.tsx";
-import { OverviewScreen } from "./components/hub-overview.tsx";
+import { StatusDot, Empty, ReadFailed, Section, Skeleton } from "./components/hub-parts.tsx";
+import { OverviewScreen, RoundCard } from "./components/hub-overview.tsx";
+import { PagesScreen } from "./components/hub-pages.tsx";
+import { RoutesSection } from "./components/hub-routes.tsx";
+import { HostReads, TimePanel } from "./components/hub-time.tsx";
+import { WhereSection } from "./components/hub-verdict.tsx";
 import { QuestionCard } from "./components/hub-waiting.tsx";
 import { TasksScreen } from "./components/hub-tasks.tsx";
+import { type AppTarget, FAILED, LOADING, appTarget, readsOf } from "./lib/app-screens.ts";
+import { S } from "./lib/strings.ts";
 import {
   type EventCursor,
   type HubEvent,
@@ -31,6 +40,9 @@ type Bridge = { rpc: (m: string, p: unknown) => Promise<unknown> };
 const SCREENS = [
   ["overview", "Overview"],
   ["board", "Board"],
+  ["pages", "Pages"],
+  ["rounds", "Rounds"],
+  ["golive", "Go-live"],
   ["tasks", "Tasks"],
   ["waiting", "Waiting on you"],
 ] as const;
@@ -64,6 +76,20 @@ function Waiting({ questions, onAnswered }: { questions: Question[]; onAnswered:
   );
 }
 
+/** The rounds as the browser's overview draws them. */
+function Rounds({ hub }: { hub: HubOverview }) {
+  return (
+    <>
+      <WhereSection hub={hub} />
+      <Section title={S.section.scores}><ScoreChart pts={roundScores(hub)} /></Section>
+      <Section title={S.section.rounds} right={`${hub.summaries.length}`}>
+        {hub.summaries.length ? <div className="space-y-2">{hub.summaries.map((r) => <RoundCard key={r.round} s={r} />)}</div> : <Empty>{S.empty.noRound}</Empty>}
+      </Section>
+      <TimePanel hub={hub} />
+    </>
+  );
+}
+
 function Run({ bridge, onBack }: { bridge: Bridge; onBack?: () => void }) {
   const [screen, setScreen] = useState<Screen>("overview");
   const [hub, setHub] = useState<HubOverview | null>(null);
@@ -74,6 +100,12 @@ function Run({ bridge, onBack }: { bridge: Bridge; onBack?: () => void }) {
   const [questions, setQuestions] = useState<Question[]>([]);
   const [urls, setUrls] = useState<{ prodUrl: string | null; candUrl: string | null }>({ prodUrl: null, candUrl: null });
 
+  // When the polling below last let the open screen's panels read (HostReads), so they need no timer.
+  const [panelsAt, setPanelsAt] = useState(0);
+  const [answered, setAnswered] = useState(LOADING);
+  // What a link asked its screen to open on; the nav opens a screen on nothing.
+  const [start, setStart] = useState<AppTarget | null>(null);
+
   const [logError, setLogError] = useState(false);
   const cursor = useRef<EventCursor | undefined>(undefined);
   const running = useRef(false);
@@ -83,9 +115,13 @@ function Run({ bridge, onBack }: { bridge: Bridge; onBack?: () => void }) {
     setHub(h);
     running.current = (h?.agents.length ?? 0) > 0;
     setPlan(p);
-    setLibrary(lib);
+    setLibrary(lib ?? []);
+    setAnswered(readsOf(h, p, lib));
     setTasks(t);
     setQuestions(q);
+    // Readiness, coverage and time walk the run files: about every 30 s, not on every burst of events.
+    const now = Date.now();
+    setPanelsAt((at) => (now - at > 25_000 ? now : at));
   }, []);
   useEffect(() => {
     void loadContext().then((c) => c && setUrls({ prodUrl: c.prodUrl, candUrl: c.candUrl }));
@@ -129,14 +165,26 @@ function Run({ bridge, onBack }: { bridge: Bridge; onBack?: () => void }) {
   }, [refresh]);
 
   // Iframes of external sites do not belong in a host view: pages open in the browser instead.
+  const origin = urls.candUrl ?? urls.prodUrl;
   const openPage = (p: string) => {
-    const origin = urls.candUrl ?? urls.prodUrl;
     if (origin) void bridge.rpc("ui/open-link", { url: new URL(p, origin).href }).catch(() => {});
   };
+  const openLink = (link: string) => {
+    // The list is below, on both screens that link to it.
+    if (link === "coverage") return document.getElementById("coverage-list")?.scrollIntoView();
+    const to = appTarget(link);
+    if (!to) return;
+    if (to.card) location.hash = `card=${encodeURIComponent(to.card)}`;
+    setStart(to);
+    setScreen(to.screen);
+  };
+  // The rounds and the pages' statuses are folded from the event log: without it "none yet" would be a guess.
+  const at = logError ? FAILED : answered;
   const st = hub?.runState.status ?? "no-events";
   const openQs = questions.filter((q) => q.status === "open").length;
   return (
     <TooltipProvider delayDuration={0}>
+      <HostReads.Provider value={panelsAt}>
       <div className="flex h-[720px] w-full flex-col overflow-hidden bg-background text-foreground">
         <header className="flex h-11 shrink-0 items-center gap-3 border-b border-border px-3">
           {onBack && <button type="button" onClick={onBack} className="text-xs text-muted-foreground hover:text-foreground">← all</button>}
@@ -145,9 +193,9 @@ function Run({ bridge, onBack }: { bridge: Bridge; onBack?: () => void }) {
             <StatusDot status={st} active={(hub?.agents.length ?? 0) > 0} size="size-1.5" />
             {logError ? "could not read the event log" : hub ? st : "…"}
           </span>
-          <nav className="ml-auto flex gap-0.5 rounded-lg bg-muted p-[3px]" aria-label="screens">
+          <nav className="ml-auto flex min-w-0 gap-0.5 overflow-x-auto [scrollbar-width:none] rounded-lg bg-muted p-[3px]" aria-label="screens">
             {SCREENS.map(([id, label]) => (
-              <button key={id} type="button" onClick={() => setScreen(id)} data-active={screen === id} className="rounded-md px-2.5 py-1 text-xs text-muted-foreground data-[active=true]:bg-background data-[active=true]:text-foreground data-[active=true]:shadow-sm">
+              <button key={id} type="button" onClick={() => { setStart(null); setScreen(id); }} data-active={screen === id} className="whitespace-nowrap rounded-md px-2.5 py-1 text-xs text-muted-foreground data-[active=true]:bg-background data-[active=true]:text-foreground data-[active=true]:shadow-sm">
                 {label}
                 {id === "waiting" && openQs > 0 && <span className="ml-1 rounded-full bg-warning/20 px-1.5 text-xs text-tone-warn">{openQs}</span>}
               </button>
@@ -155,9 +203,21 @@ function Run({ bridge, onBack }: { bridge: Bridge; onBack?: () => void }) {
           </nav>
         </header>
         <main className="flex min-h-0 flex-1 flex-col overflow-auto">
-          {screen === "overview" && <OverviewScreen hub={hub} plan={plan} library={library} events={events} questions={questions} onRefresh={refresh} />}
+          {screen === "overview" && <OverviewScreen hub={hub} plan={plan} library={library} events={events} questions={questions} onRefresh={refresh} onOpen={openLink} />}
           {screen === "board" && (
-            <BoardScreen plan={plan} library={library} events={events} tasks={tasks} pages={plan?.pages.map((p) => p.path) ?? []} urls={urls} onOpenPage={openPage} onChanged={() => void refresh()} onSide={(c) => openPage(c.pages[0] ?? "/")} />
+            <BoardScreen hub={hub} start={start?.lens} read={at.plan} plan={plan} library={library} events={events} tasks={tasks} pages={plan?.pages.map((p) => p.path) ?? []} urls={urls} onOpenPage={openPage} onChanged={() => void refresh()} onSide={(c) => openPage(c.pages[0] ?? "/")} />
+          )}
+          {screen === "pages" && <PagesScreen plan={plan} library={library} events={events} hub={hub} read={at.plan} start={start?.sheet} onOpen={origin ? openPage : undefined} />}
+          {(screen === "rounds" || screen === "golive") && (
+            <div className="mx-auto w-full max-w-5xl space-y-3 p-3">
+              {at.run === "loading" ? <Skeleton className="h-40" /> : !hub || at.run === "failed" ? <ReadFailed /> : screen === "rounds" ? <Rounds hub={hub} /> : (
+                <>
+                  <GoLive hub={hub} onOpen={openLink} />
+                  <CoverageSection hub={hub} onOpen={openLink} />
+                  <RoutesSection />
+                </>
+              )}
+            </div>
           )}
           {screen === "tasks" && (
             <TasksScreen tasks={tasks} hub={hub} library={library} pages={plan?.pages.map((p) => p.path) ?? []} onCreated={() => void refresh()} />
@@ -165,6 +225,7 @@ function Run({ bridge, onBack }: { bridge: Bridge; onBack?: () => void }) {
           {screen === "waiting" && <Waiting questions={questions} onAnswered={() => void refresh()} />}
         </main>
       </div>
+      </HostReads.Provider>
     </TooltipProvider>
   );
 }

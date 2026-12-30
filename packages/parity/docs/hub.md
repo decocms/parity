@@ -909,6 +909,18 @@ Four screens: Overview, Board, Tasks (with a "send to the run" box, `TASK_ADD`) 
 you (`ANSWER_QUESTION`, an option or free text). There is no side-by-side: pages open in the
 browser through `ui/open-link`. Screenshots are not available (no network for images).
 
+Three more are made of the browser's own components:
+
+- **Pages:** each page of the plan with its gate, and its worksheet of components.
+- **Rounds:** where the run is, the score per round, each round's summary with its full file, and the time.
+- **Go-live:** the readiness list, the coverage list and the route scope. It is read-only: waiving a page,
+  editing the routes and raising the budget need the owner, so the App shows the state and says where it is changed.
+
+In all three, "nothing yet", "nothing measured" and "could not read" are different screens, and a read that
+failed replaces what was there: a go-live list from an earlier read could still say *Pronto*. Without the
+event log none of the three is drawn, because they are folded from it. A panel reads when its screen opens and
+then about every 30 s on the App's polling (`HostReads`), never on a timer of its own.
+
 A host's sandbox gives the view no network, so the cockpit's data layer (`lib/api.ts`) has two
 sources: `http` (the browser, fetches the hub) and `mcp-bridge` (here: each read route becomes a
 `tools/call` over the host's postMessage JSON-RPC bridge, e.g. `/api/hub` -> `RUN_OVERVIEW`,
