@@ -2,6 +2,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { MigrationEvent } from "../events.ts";
+import { skillPart } from "../llm/skill.ts";
 import { UNTRUSTED_DATA_RULE, wrapUntrusted } from "../llm/untrusted.ts";
 import type { MigrationPlan } from "../migrate/plan.ts";
 import { key } from "../migrate/plan.ts";
@@ -140,12 +141,12 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
       ? [
           "",
           "## The measurement",
-          `Page ${d.page} is at ${d.facts.score}, and that is the score held against the target ${d.facts.target}. The one in \`run\` is the whole run's: both are right.`,
-          ...(d.agent === "triager"
-            ? [
-                "It is all here: there is no command to run for it. Every issue in `issues_of_this_page` costs the page score, in any stage: file a finding with the issue's id in its `details`, or say in `deferred` why not.",
-              ]
-            : []),
+          skillPart("dispatch", "measured-page", {
+            page: d.page,
+            score: String(d.facts.score),
+            target: String(d.facts.target),
+          }),
+          ...(d.agent === "triager" ? [skillPart("dispatch", "measured-triage")] : []),
           UNTRUSTED_DATA_RULE,
           // The page's own issues first: `run` is about every page of the run, and is what a cut may take.
           wrapUntrusted(
