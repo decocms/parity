@@ -3,6 +3,7 @@ import { type IncomingMessage, type ServerResponse, createServer } from "node:ht
 import type { AddressInfo } from "node:net";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import { withStaleBanner } from "../report/evidence-version.ts";
+import { isHubCookie } from "./hub-util.ts";
 
 const MIME: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -35,6 +36,9 @@ const STRIPPED_RESPONSE_HEADERS = new Set([
   "strict-transport-security",
   "frame-options",
 ]);
+
+/** On the panes' own origin: a site's CORS grants, or an order to wipe the origin's cookies, are not for ours. */
+const STRIPPED_ON_PANE = /^(?:access-control-|clear-site-data$|service-worker-allowed$)/;
 
 const STRIPPED_REQUEST_HEADERS = new Set([
   "host",
@@ -212,6 +216,8 @@ export async function proxyRequest(
     /** The page's subresources go through the hub under this path (`/m/<id>/p/<scheme>/<host>`):
      *  base href, root-relative URLs, CSS `url()` and the shim all point at it. See `viewerReachable`. */
     assetPrefix?: string;
+    /** Served on the panes' own origin, framed by the cockpit at this other one (hub-compare.ts). */
+    cockpit?: string;
   } = {},
 ): Promise<void> {
   let target: URL;
@@ -316,7 +322,7 @@ export async function proxyRequest(
   res.statusCode = upstream.status;
   upstream.headers.forEach((value, key) => {
     const lk = key.toLowerCase();
-    if (STRIPPED_RESPONSE_HEADERS.has(lk)) return;
+    if (STRIPPED_RESPONSE_HEADERS.has(lk) || (opts.cockpit && STRIPPED_ON_PANE.test(lk))) return;
     if (lk === "set-cookie") return; // relayed below, and only under an asset prefix
     try {
       res.setHeader(key, value);
@@ -327,15 +333,18 @@ export async function proxyRequest(
   res.setHeader("cache-control", "no-store");
   // The page runs on the hub's origin, so its cookies have to live there too: scoped to this origin's
   // prefix (prod's and the candidate's must not collide), no Domain (it names the upstream), no Secure
-  // (the hub may be plain http), and SameSite=None — which needs Secure — becomes Lax.
+  // (the hub may be plain http), and SameSite=None — which needs Secure — becomes Lax. On the panes' own
+  // origin the frame may be cross-site, where only `None; Secure` is kept (loopback http counts as secure).
   if (opts.assetPrefix) {
-    const cookies = upstream.headers.getSetCookie().map((c) =>
+    const pane = /^(?:samesite|partitioned)\b/i;
+    const relayed = upstream.headers.getSetCookie().filter((c) => !opts.cockpit || !isHubCookie(c.trim()));
+    const cookies = relayed.map((c) =>
       c
         .split(";")
         .map((a) => a.trim())
-        .filter((a) => !/^(domain|secure|path)\b/i.test(a))
+        .filter((a, i) => !/^(domain|secure|path)\b/i.test(a) && !(opts.cockpit && i && pane.test(a)))
         .map((a) => (/^samesite=none$/i.test(a) ? "SameSite=Lax" : a))
-        .concat(`Path=${opts.assetPrefix}/`)
+        .concat(`Path=${opts.assetPrefix}/`, ...(opts.cockpit ? [PANE_COOKIE] : []))
         .join("; "),
     );
     if (cookies.length) res.setHeader("set-cookie", cookies);
@@ -357,7 +366,7 @@ export async function proxyRequest(
     }
     const pfx = opts.assetPrefix;
     const baseHref = pfx ? pfx + landed.pathname + landed.search : target.toString();
-    const baseTag = `<base href="${escapeAttr(baseHref)}">${originShim(pfx ? landed : target, opts.proxyBase ?? "", pfx)}${
+    const baseTag = `<base href="${escapeAttr(baseHref)}">${opts.cockpit ? paneShim(opts.cockpit) : ""}${originShim(pfx ? landed : target, opts.proxyBase ?? "", pfx)}${
       opts.scrollTo ? scrollToShim(opts.scrollTo) : ""
     }`;
     let html = pfx ? rewriteHtmlUrls(buf, pfx, landed) : buf;
@@ -442,6 +451,29 @@ var F=window.fetch;if(F)window.fetch=function(i,n){return F.call(this,typeof i==
 if(P){var A=Element.prototype.setAttribute;Element.prototype.setAttribute=function(n,v){if(typeof v==="string"&&/^(xlink:)?(href|src)$/i.test(n)&&v.charAt(0)==="/"&&v.charAt(1)!=="/"&&v.indexOf(P+"/")!==0)v=P+v;return A.call(this,n,v)}}
 var X=XMLHttpRequest.prototype.open;XMLHttpRequest.prototype.open=function(m,u){arguments[1]=r(String(u));return X.apply(this,arguments)};
 document.addEventListener("click",function(e){if(e.defaultPrevented||e.button!==0||e.metaKey||e.ctrlKey||e.shiftKey)return;var a=e.target&&e.target.closest&&e.target.closest("a[href]");if(!a||a.target==="_blank")return;var h=a.href;if(!/^https?:/.test(h)||h.split("#")[0]===document.baseURI.split("#")[0]||h.split("#")[0]===location.href.split("#")[0])return;if(P){var q=new URL(h);if(q.origin===L&&q.pathname.indexOf(P+"/")===0)h=O+q.pathname.slice(P.length)+q.search+q.hash}e.preventDefault();location.href="${pb}/proxy?url="+encodeURIComponent(h)+(V?"&viewport="+V:"")})})()</script>`;
+}
+
+const PANE_COOKIE = "Secure; SameSite=None; Partitioned";
+
+/**
+ * A page on the panes' own origin. The cockpit cannot reach into it, so what it did by hand goes by message:
+ * the synced scroll and "show me this selector", each side checking the other's window and origin. Nothing
+ * here is trusted by the cockpit: the site's scripts share this window and can send the same messages.
+ *
+ * Its script cookies lose `Domain`: a tag that writes to the highest domain it can (analytics do) would reach
+ * the panes of other migrations, and the hub's host. The rest is what a cross-site frame needs to keep them.
+ */
+export function paneShim(cockpit: string): string {
+  return `<script>(function(){var H=${JSON.stringify(cockpit)};
+try{var C=Object.getOwnPropertyDescriptor(Document.prototype,"cookie");Object.defineProperty(document,"cookie",{configurable:true,get:function(){return C.get.call(document)},set:function(v){C.set.call(document,String(v).replace(/;\\s*(?:domain|samesite|secure|partitioned)\\b[^;]*/gi,"")+"; ${PANE_COOKIE}")}});Object.defineProperty(window,"cookieStore",{value:undefined})}catch(e){}
+if(window===top||parent!==top)return;
+function say(m){parent.postMessage(m,H)}
+try{history.scrollRestoration="manual"}catch(e){}
+addEventListener("scroll",function(){say({parity:"scroll",top:scrollY,left:scrollX})},{passive:true});
+addEventListener("load",function(){say({parity:"ready"})});
+addEventListener("message",function(e){if(e.source!==parent||e.origin!==H)return;var d=e.data||{};
+if(d.parity==="scroll")scrollTo({top:+d.top||0,left:+d.left||0,behavior:"instant"});
+if(d.parity==="focus"){var t=null;try{t=document.querySelector(d.selector)}catch(x){}if(!t)return;var r=t.getBoundingClientRect(),o=t.style.outline;scrollTo({top:Math.max(0,scrollY+r.top-Math.max(0,(innerHeight-r.height)/2)),behavior:"instant"});t.style.outline="2px solid #A595FF";t.style.outlineOffset="-1px";setTimeout(function(){t.style.outline=o},1200)}})})()</script>`;
 }
 
 /**

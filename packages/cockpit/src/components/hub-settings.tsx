@@ -12,10 +12,11 @@ import { S } from "../lib/strings.ts";
 import { StatusChip } from "./hub-parts.tsx";
 import { MachineChips } from "./hub-machine.tsx";
 import { AccountsTab, MachinesTab, OrgAccounts, useAccounts } from "./hub-accounts.tsx";
+import { ORG_CLAUDE, ORG_TOOLS } from "../lib/accounts.ts";
 
 // The admin token lives for the tab only, as in the chat: whoever holds it can change how the hub is reached.
 const KEY = "parity-admin";
-const TABS = ["contas", "maquinas", "hub"] as const;
+const TABS = ["contas", "credenciais", "maquinas", "hub"] as const;
 type Tab = (typeof TABS)[number];
 
 function Row({ meta, view, admin, canWrite, onChanged, onAdmin }: {
@@ -209,14 +210,21 @@ export function SettingsPage() {
           <Tabs value={tab} onValueChange={pick} className="min-w-0 gap-5">
             <TabsList>
               <TabsTrigger value="contas">Contas do Claude</TabsTrigger>
+              {signedIn() && <TabsTrigger value="credenciais">Credenciais</TabsTrigger>}
               <TabsTrigger value="maquinas">Máquinas</TabsTrigger>
               <TabsTrigger value="hub">Hub</TabsTrigger>
             </TabsList>
             <TabsContent value="contas" className="grid min-w-0 gap-8">
-              {signedIn() && <OrgAccounts admin={admin} />}
+              {signedIn() && <OrgAccounts admin={admin} text={ORG_CLAUDE} />}
               {signedIn() && mayOperate() && <h2 className="-mb-4 text-sm font-medium">Contas do hub, de quem opera</h2>}
               {mayOperate() && <AccountsTab s={accounts} admin={admin} onUnlock={() => setUnlockOpen(true)} />}
             </TabsContent>
+            {signedIn() && (
+              <TabsContent value="credenciais" className="grid min-w-0 gap-8">
+                <p className="text-meta">Guardadas para as migrações desta organização. Os agentes ainda não as usam: até lá, seguem com os logins da máquina do hub.</p>
+                {ORG_TOOLS.map((t) => <OrgAccounts key={t.base} admin={admin} text={t} />)}
+              </TabsContent>
+            )}
             <TabsContent value="maquinas" className="min-w-0"><MachinesTab s={accounts} /></TabsContent>
             <TabsContent value="hub" className="grid min-w-0 gap-3">
               {view.chat?.error && <p role="alert" className="surface p-3 text-sm text-tone-bad" data-testid="chat-error">O parity bot está com erro: o deco.chat recusou o último post (HTTP {view.chat.error.status}, {new Date(view.chat.error.at).toLocaleString("pt-BR")}). Confira a sala, o id e o token do bot; ele tenta de novo a cada 10 minutos.</p>}

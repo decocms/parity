@@ -98,6 +98,8 @@ interface Org extends OrgRef {
   role?: string;
 }
 interface Session extends Tokens {
+  /** Replaced when the person switches organization: what was handed out under the previous one is dead, also after they come back. */
+  seat: symbol;
   identity: Identity;
   orgs: Org[];
   person: Person;
@@ -110,6 +112,13 @@ interface Session extends Tokens {
   /** Answers still being written, the event stream above all: they stop when the access does. */
   open: Set<ServerResponse>;
 }
+
+/** A session as the panes' origin may refer to it (hub-compare.ts): the hash it is stored under, never the id. */
+export interface Held {
+  key: string;
+  seat: symbol;
+}
+export type SignIn = ReturnType<typeof createSignIn>;
 
 const random = () => randomBytes(32).toString("base64url");
 const hash = (s: string) => createHash("sha256").update(s).digest("base64url");
@@ -137,8 +146,8 @@ export function secureOrigin(raw: string, what: string): string {
   return u.origin;
 }
 
-/** `base` is the hub's public origin, known only once it listens. */
-export function createSignIn(cfg: SignInOptions, base: () => string) {
+/** `base` is the hub's public origin, known only once it listens. `about`: what else the app is told with who is there. */
+export function createSignIn(cfg: SignInOptions, base: () => string, about: Record<string, unknown> = {}) {
   const now = cfg.now ?? Date.now;
   const issuer = secureOrigin(cfg.studioUrl ?? DEFAULT_STUDIO_URL, "the Studio URL");
   const served = [...new Set(cfg.org.split(",").map((o) => o.trim()))].filter(Boolean);
@@ -380,10 +389,10 @@ export function createSignIn(cfg: SignInOptions, base: () => string) {
     const c = cookieOf(req, cookieName("session"));
     return c ? hash(c) : undefined;
   };
-  async function check(
-    req: IncomingMessage,
+  const check = (req: IncomingMessage) => look(keyOf(req));
+  async function look(
+    key: string | undefined,
   ): Promise<{ person: Person; session: Session } | { why: Denied }> {
-    const key = keyOf(req);
     const session = key && sessions.get(key);
     if (!session) return { why: key ? "ended" : "none" };
     const why = await confirm(session);
@@ -516,6 +525,7 @@ export function createSignIn(cfg: SignInOptions, base: () => string) {
       const sid = random(); // always a new id: one the browser arrived with is never adopted
       sessions.set(hash(sid), {
         ...t,
+        seat: Symbol(),
         identity,
         orgs,
         person,
@@ -545,13 +555,27 @@ export function createSignIn(cfg: SignInOptions, base: () => string) {
     const person = typeof org === "string" ? personOf(s.identity, s.orgs, org) : null;
     // One this hub serves and one that does not exist are the same answer.
     if (!person) return sendJson(res, 404, { error: "not found" });
-    if (person.org.id !== s.person.org.id) for (const r of s.open) r.destroy();
+    if (person.org.id !== s.person.org.id) {
+      s.seat = Symbol();
+      for (const r of s.open) r.destroy();
+    }
     s.person = person;
     return sendJson(res, 200, { signIn: true, person });
   }
 
   return {
     check,
+    /** The session behind `req`, for something that must end when it does. */
+    hold(req: IncomingMessage): Held | null {
+      const key = keyOf(req);
+      const s = key && sessions.get(key);
+      return s ? { key, seat: s.seat } : null;
+    },
+    /** Who that is now, with the same membership check as any request. null: over, or in another organization since. */
+    async held(h: Held) {
+      const c = await look(h.key);
+      return "why" in c || c.session.seat !== h.seat ? null : c;
+    },
     /** The organizations this hub serves. */
     orgs: served,
     /** A write must come from the hub's own page: the cookie alone does not say who asked. Browsers send Origin on every one. */
@@ -573,7 +597,7 @@ export function createSignIn(cfg: SignInOptions, base: () => string) {
         return sendJson(
           res,
           200,
-          "why" in c ? { signIn: true, why: c.why } : { signIn: true, person: c.person },
+          "why" in c ? { signIn: true, why: c.why } : { signIn: true, person: c.person, ...about },
         );
       }
       if (req.method === "POST" && req.headers.origin !== base())

@@ -6,8 +6,8 @@ import { Input } from "@ui/components/input.tsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@ui/components/select.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@ui/components/tabs.tsx";
 import { useCopy } from "@ui/hooks/use-copy.ts";
-import { type AccountsBase, type AccountsView, accountsCall } from "../lib/hub.ts";
-import { planOptions } from "../lib/accounts.ts";
+import { type AccountsView, accountsCall } from "../lib/hub.ts";
+import { type OrgCredentialText, ORG_CLAUDE, planOptions } from "../lib/accounts.ts";
 
 /** The DS select for a short fixed list. */
 export function Pick({ value, onChange, options, label, className = "w-full" }: { value: string; onChange: (v: string) => void; options: Array<{ value: string; label: string }>; label: string; className?: string }) {
@@ -33,22 +33,22 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 
 /**
  * "Adicionar conta": four ways in, one form shape. The secret (token, key, code) is cleared after
- * every send, success or not; nothing here ever reads one back from the hub. An organization (`base`)
- * has one way, the API key: the hub refuses the others, so the dialog does not offer them.
+ * every send, success or not; nothing here ever reads one back from the hub. An organization (`org`)
+ * has one way, pasting the key or token: the hub refuses the others, so the dialog does not offer them.
  */
-export function AddAccountDialog({ open, onOpenChange, admin, plans, onAdded, base }: {
+export function AddAccountDialog({ open, onOpenChange, admin, plans, onAdded, org }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   admin: string;
   plans: string[];
   onAdded: (v: AccountsView, label: string) => void;
-  base?: AccountsBase;
+  org?: OrgCredentialText;
 }) {
-  const org = base === "/api/org-accounts";
   const [way, setWay] = useState<Way>(org ? "apiKey" : "login");
   const [label, setLabel] = useState("");
   const [plan, setPlan] = useState("other");
   const [secret, setSecret] = useState("");
+  const [extra, setExtra] = useState<Record<string, string>>({});
   const [login, setLogin] = useState<Login>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -56,6 +56,7 @@ export function AddAccountDialog({ open, onOpenChange, admin, plans, onAdded, ba
 
   const reset = () => {
     setSecret("");
+    setExtra({});
     setLogin(null);
     setError("");
     setBusy(false);
@@ -98,9 +99,9 @@ export function AddAccountDialog({ open, onOpenChange, admin, plans, onAdded, ba
       return done(r);
     }
     if (way === "import") return done(await accountsCall(admin, "POST", "/import", fields));
-    if (!secret.trim()) return (setBusy(false), setError(way === "apiKey" ? "Cole a API key." : "Cole o token."));
-    const body = way === "apiKey" ? { label: fields.label, token: secret.trim(), source: "apiKey" } : { ...fields, token: secret.trim(), source: "token" };
-    done(await accountsCall(admin, "POST", "", body, base));
+    if (!secret.trim()) return (setBusy(false), setError(way === "apiKey" && (org ?? ORG_CLAUDE).unit === "API key" ? "Cole a API key." : "Cole o token."));
+    const body = way === "apiKey" ? { ...extra, label: fields.label, token: secret.trim(), source: "apiKey" } : { ...fields, token: secret.trim(), source: "token" };
+    done(await accountsCall(admin, "POST", "", body, org?.base));
   };
 
   const primary = way === "login" ? (login ? "Concluir login" : "Gerar link de login") : way === "import" ? "Importar" : "Adicionar";
@@ -108,7 +109,7 @@ export function AddAccountDialog({ open, onOpenChange, admin, plans, onAdded, ba
     <Dialog open={open} onOpenChange={close}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>{org ? "Adicionar API key" : "Adicionar conta"}</DialogTitle>
+          <DialogTitle>{org ? `Adicionar ${org.unit}${org.base === ORG_CLAUDE.base ? "" : ` · ${org.title}`}` : "Adicionar conta"}</DialogTitle>
         </DialogHeader>
         <form className="grid min-w-0 gap-4" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
           <Tabs value={way} className="gap-4" onValueChange={(v) => { if (login) void accountsCall(admin, "DELETE", `/login/${login.id}`); reset(); setWay(v as Way); }}>
@@ -157,11 +158,16 @@ export function AddAccountDialog({ open, onOpenChange, admin, plans, onAdded, ba
               </Field>
               <p className="text-meta mt-1.5">O de <code>claude setup-token</code>, rodado em qualquer computador.</p>
             </TabsContent>
-            <TabsContent value="apiKey">
-              <Field label="API key">
-                <Input type="password" value={secret} onChange={(e) => setSecret(e.target.value)} placeholder="sk-ant-api03-…" autoComplete="off" className="font-mono" disabled={busy} />
+            <TabsContent value="apiKey" className="grid gap-3">
+              {org?.fields.map((f) => (
+                <Field key={f.key} label={f.label}>
+                  <Input value={extra[f.key] ?? ""} onChange={(e) => setExtra((p) => ({ ...p, [f.key]: e.target.value }))} placeholder={f.placeholder} autoComplete="off" disabled={busy} />
+                </Field>
+              ))}
+              <Field label={org?.unit === "token" ? "Token" : "API key"}>
+                <Input type="password" value={secret} onChange={(e) => setSecret(e.target.value)} placeholder={(org ?? ORG_CLAUDE).placeholder} autoComplete="off" className="font-mono" disabled={busy} />
               </Field>
-              <p className="text-meta mt-1.5">Cobrada por uso, sem janela de 5h.</p>
+              <p className="text-meta -mt-1.5">{(org ?? ORG_CLAUDE).hint}</p>
             </TabsContent>
             <TabsContent value="import">
               <p className="text-meta">Usa o login do Claude Code do computador onde o hub roda. Essa credencial vence em horas e o hub não a renova: para uma conta fixa, use Login.</p>
@@ -173,7 +179,7 @@ export function AddAccountDialog({ open, onOpenChange, admin, plans, onAdded, ba
             <Button type="button" variant="ghost" onClick={() => close(false)}>Cancelar</Button>
             <Button type="submit" disabled={busy}>{busy ? "Aguarde…" : primary}</Button>
           </div>
-          <p className="text-meta">{org ? "A chave fica cifrada no hub e nunca mais aparece." : "O segredo fica só no hub (arquivo 0600) e nunca mais aparece."}</p>
+          <p className="text-meta">{org ? "Fica cifrada no hub e nunca mais aparece." : "O segredo fica só no hub (arquivo 0600) e nunca mais aparece."}</p>
         </form>
       </DialogContent>
     </Dialog>
