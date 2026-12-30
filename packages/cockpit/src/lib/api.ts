@@ -25,7 +25,7 @@ export interface Source {
   /**
    * Live events after `since` (the last `seq` the caller holds; the stream replays anything past it,
    * so nothing between the backfill and the stream opening is lost). The bridge has no stream
-   * (returns a no-op): the app polls `/api/events`.
+   * (returns a no-op): the app polls `loadNewEvents` (lib/hub.ts).
    */
   subscribe(
     onEvent: (e: { ts: string; type: string; seq?: number; [k: string]: unknown }) => void,
@@ -127,15 +127,65 @@ export function routeToTool(path: string): { name: string; args: Record<string, 
     case "/api/card":
       return { name: "COMPONENT_CARD", args: { name: u.searchParams.get("name") ?? "" } };
     case "/api/events":
-      // The backfill the board folds its state from: EVENTS_TAIL caps at 500, noise included.
-      return { name: "EVENTS_TAIL", args: { limit: 500, all: true }, unwrap: (v) => (v as { events?: unknown[] }).events ?? [] };
+      return { name: "NEW_SINCE", args: {}, unwrap: (v) => (v as { items?: unknown[] }).items ?? null };
+    case "/api/sessions/chat":
+      return { name: "SESSION_CHAT", args: { key: u.searchParams.get("key") ?? "" } };
+    case "/api/coverage":
+      return { name: "COVERAGE", args: {} };
+    case "/api/scenarios":
+      return { name: "SCENARIOS", args: {} };
+    case "/api/qa/checklist":
+      return { name: "QA_CHECKLIST", args: {} };
+    case "/api/agents":
+      return { name: "AGENTS_REPORT", args: {} };
+    case "/api/routes":
+      return { name: "ROUTES_SCOPE", args: {} };
     case "/api/migrations":
-      // With several migrations RUN_OVERVIEW (no `migration`) answers with the list; with one, the overview.
-      return { name: "RUN_OVERVIEW", args: {}, unwrap: (v) => ((v as { migrations?: unknown }).migrations ?? null) };
+      // `?archived=1` is the browser home's (see BROWSER_ONLY); the tool lists what the hub shows by default.
+      return u.searchParams.has("archived") ? null : { name: "MIGRATIONS_LIST", args: {} };
   }
   const round = /^\/api\/rounds\/(.+)$/.exec(u.pathname);
   return round ? { name: "ROUNDS", args: { name: decodeURIComponent(round[1] as string) } } : null;
 }
+
+const LEGACY = "only the pre-React page of `parity cockpit` reads it, on loopback";
+const IMAGE = "a binary image: a view in a host has no network and gets JSON";
+const SIDE = "side by side: it opens in the browser";
+const SETTINGS = "hub settings and accounts: they are managed with the admin token, which no tool carries";
+/**
+ * Every other read route of the server, and why no tool answers it. With `routeToTool` this is the whole
+ * list: tests/server/hub-reads.test.ts finds the routes in the server's source and fails on one that is in
+ * neither. A key that ends in "/" covers what is under it.
+ */
+export const BROWSER_ONLY: Record<string, string> = {
+  "/api/stream": "an open SSE stream: NEW_SINCE reads the same log by the same cursor",
+  "/api/previews": SIDE,
+  "/api/embeddable": SIDE,
+  "/api/design/pages": `${SIDE} (a model has DESIGN_PAGES)`,
+  "/api/design/frame": IMAGE,
+  "/api/scenarios/shot": IMAGE,
+  "/api/qa/checklist/evidence": IMAGE,
+  "/api/plan/component/shot": IMAGE,
+  "/api/plan/component": LEGACY,
+  "/api/state": LEGACY,
+  "/api/plan": LEGACY,
+  "/api/board": LEGACY,
+  "/api/page": LEGACY,
+  "/api/runs": LEGACY,
+  "/api/run": LEGACY,
+  "/api/bench": LEGACY,
+  "/api/bench/result": LEGACY,
+  "/api/tasks": LEGACY,
+  "/api/tasks/": LEGACY,
+  "/api/settings": LEGACY,
+  "/api/jobs/": LEGACY,
+  "/api/migrations/archived": "archived migrations are listed and opened from the browser's home",
+  "/api/hub-settings": SETTINGS,
+  "/api/hub-chat": SETTINGS,
+  "/api/hub-accounts": SETTINGS,
+  "/api/chat": "the general chat runs an agent on the hub's machine, with the admin token; a host has its own conversation",
+  "/api/intake/": "the new-migration wizard: launching takes the admin token",
+};
 
 /**
  * @param rpc one JSON-RPC request through the host (`createBridge().rpc`)

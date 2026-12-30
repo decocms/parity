@@ -6,7 +6,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { NODE_ID, clampScale, designOf, renderCached } from "../design/open.ts";
 import { componentCard, warmCardPr, warmQueuePrs } from "../hub/card.ts";
-import { defaultOutput, eventsBackfill, hubOverview, readEvents, readJsonl, requestBudget, roundText } from "../hub/data.ts";
+import { defaultOutput, hubOverview, newSince, readEvents, readJsonl, requestBudget, roundText } from "../hub/data.ts";
 import { sessionsView } from "../hub/sessions.ts";
 import { unpublishedRead } from "../hub/unpublished.ts";
 import { sessionChat } from "../hub/chat.ts";
@@ -16,9 +16,9 @@ import { agentsReport } from "../timeline/agents.ts";
 import { timeReport } from "../commands/time.ts";
 import { capacityView, milestonesReport } from "../hub/milestones.ts";
 import { readiness } from "../hub/readiness.ts";
-import { routesPreviewFor } from "../commands/routes.ts";
+import { routesPreviewFor, routesScopeView } from "../commands/routes.ts";
 import { loadCoverage } from "../migrate/coverage.ts";
-import { resolveRoutesScope, writeRoutesScope } from "../scope/routes.ts";
+import { writeRoutesScope } from "../scope/routes.ts";
 import { readTasks } from "../task/inbox.ts";
 import { wakeSession } from "../task/wake.ts";
 import { SHOT_VIEWPORTS, type ShotViewport, shootPair } from "../hub/shot.ts";
@@ -219,13 +219,7 @@ export function localMigration(opts: LocalSource, version: string): Migration {
     // token (the one that launches), same as the budget. One writer (`writeRoutesScope`) logs
     // `routes-changed {by: "hub", from, to}`.
     if (path === "/api/routes" && req.method === "GET") {
-      const r = resolveRoutesScope(opts.dir);
-      return sendJson(res, 200, {
-        state: r.state,
-        ...(r.state === "valid" ? { scope: r.scope, preview: routesPreviewFor(opts.dir, r.scope) } : {}),
-        ...(r.state === "invalid" ? { reason: r.reason } : {}),
-        canEdit: Boolean(admin),
-      });
+      return sendJson(res, 200, { ...routesScopeView(opts.dir), canEdit: Boolean(admin) });
     }
     if ((path === "/api/routes" && (req.method === "PUT" || req.method === "POST")) || (path === "/api/routes/preview" && req.method === "POST")) {
       const preview = path === "/api/routes/preview";
@@ -421,7 +415,7 @@ export function localMigration(opts: LocalSource, version: string): Migration {
       case "/api/hub":
         return { status: 200, body: hubOverview(opts.dir, output) };
       case "/api/events":
-        return { status: 200, body: eventsBackfill(opts.dir) };
+        return { status: 200, body: newSince(opts.dir).items };
       case "/api/sessions":
         return { status: 200, body: sessionsView(readEvents(opts.dir), Date.now(), unpublishedRead(opts.dir)) };
       case "/api/sessions/chat":

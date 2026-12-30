@@ -983,8 +983,34 @@ browser through `ui/open-link`. Screenshots are not available (no network for im
 A host's sandbox gives the view no network, so the cockpit's data layer (`lib/api.ts`) has two
 sources: `http` (the browser, fetches the hub) and `mcp-bridge` (here: each read route becomes a
 `tools/call` over the host's postMessage JSON-RPC bridge, e.g. `/api/hub` -> `RUN_OVERVIEW`,
-`/api/events` -> `EVENTS_TAIL`). SSE has no equivalent, so the app polls every 10 s. Forms are
-avoided on purpose: the sandbox has no `allow-forms` and a blocked submit does nothing.
+`/api/events` -> `NEW_SINCE`). Forms are avoided on purpose: the sandbox has no `allow-forms` and a
+blocked submit does nothing.
+
+**Every read route is accounted for.** `routeToTool` in `lib/api.ts` names the tool behind a route, and
+`BROWSER_ONLY` beside it lists every other one with its reason (side by side, images, settings and
+accounts, the wizard, what only the legacy page reads). `tests/server/hub-reads.test.ts` takes the routes
+from the server's source, fails on one that is in neither, and compares each tool's answer with its
+route's. Two fields are the route's alone: `writes` in `/api/context`, and `uncollected` in `/api/usage`
+(the route first files finished dispatches into the ledger; `LLM_USAGE` only reads it).
+
+These tools exist for the App and declare `_meta.ui.visibility: ["app"]`, so a host with MCP Apps keeps
+them out of the model's list: `NEW_SINCE`, `SESSION_CHAT`, `COVERAGE`, `SCENARIOS`, `QA_CHECKLIST`,
+`AGENTS_REPORT`, `ROUTES_SCOPE`. A client that does not know the extension lists them like any other;
+they only read.
+
+**What is new: `NEW_SINCE {since?, mark?, limit?}`.** The cursor is the stream's `seq`, the line number
+in `events.jsonl`. Without `since` it answers the newest 3000 events. It always returns `next` and `mark`
+(a fingerprint of that line); send both back, as `since` and `mark`, to get exactly the lines after them:
+
+- `more: true`: the page (`limit` lines, 500 by default, 1000 at most) ended before the log did. Ask again at once.
+- `reset: true`: the log was truncated or replaced, so the cursor means nothing in it. `items` start from
+  its first line and replace what the caller holds. `mark` is what tells a replaced log that has already
+  grown past the cursor; without it only a shorter log is noticed.
+- `skipped`: lines in the page that are not events. They keep their number.
+- A log that cannot be read is an error, never an empty list. One that nobody has written yet is empty.
+
+The App asks for it every 3 s while an agent runs, every 10 s when none does, and not at all while its
+page is hidden. It reads the views again when there is something new, and every 30 s for what changes without an event.
 
 `resources/read ui://parity/hub` returns it as `text/html;profile=mcp-app`;
 `RUN_OVERVIEW` carries `_meta.ui.resourceUri` (and the legacy `ui/resourceUri`). The view does

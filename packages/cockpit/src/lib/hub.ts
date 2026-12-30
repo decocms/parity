@@ -506,6 +506,32 @@ export async function raiseBudget(admin: string, fixRounds: number, reason: stri
   }
 }
 export const loadEvents = async () => (await get<HubEvent[]>("/api/events")) ?? [];
+
+/** Where a poller stands in the event log (NEW_SINCE in packages/parity/src/hub/tools.ts). */
+export interface EventCursor {
+  next: number;
+  mark: string | null;
+}
+/**
+ * Everything after `cursor`; with none, the backfill. `replace`: these items take the place of what the
+ * caller holds. Null = it could not be read, which is not "nothing new": keep the cursor and try again.
+ */
+export async function loadNewEvents(cursor?: EventCursor): Promise<{ items: HubEvent[]; cursor: EventCursor; replace: boolean } | null> {
+  let at = cursor;
+  let replace = !cursor;
+  let items: HubEvent[] = [];
+  for (;;) {
+    const r = await tool<EventCursor & { items: HubEvent[]; reset: boolean; more: boolean }>("NEW_SINCE", at ? { since: at.next, ...(at.mark ? { mark: at.mark } : {}) } : {});
+    if ("error" in r) return null;
+    if (r.reset) {
+      replace = true;
+      items = [];
+    }
+    items.push(...r.items);
+    at = { next: r.next, mark: r.mark };
+    if (!r.more) return { items, cursor: at, replace };
+  }
+}
 export const loadRoundText = (name: string) => source().text(`/api/rounds/${encodeURIComponent(name)}`);
 
 /** Live events: SSE over http; a no-op in a host, where the app polls instead. */

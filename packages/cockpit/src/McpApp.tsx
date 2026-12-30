@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
 import { TooltipProvider } from "@ui/components/tooltip.tsx";
 import { BoardScreen } from "./components/hub-board.tsx";
@@ -8,6 +8,7 @@ import { OverviewScreen } from "./components/hub-overview.tsx";
 import { QuestionCard } from "./components/hub-waiting.tsx";
 import { TasksScreen } from "./components/hub-tasks.tsx";
 import {
+  type EventCursor,
   type HubEvent,
   type HubOverview,
   type LibComponent,
@@ -17,9 +18,9 @@ import {
   type Question,
   loadComponents,
   loadContext,
-  loadEvents,
   loadHub,
   loadMigrations,
+  loadNewEvents,
   loadPlanOverview,
   loadQuestions,
   loadTasks,
@@ -73,21 +74,58 @@ function Run({ bridge, onBack }: { bridge: Bridge; onBack?: () => void }) {
   const [questions, setQuestions] = useState<Question[]>([]);
   const [urls, setUrls] = useState<{ prodUrl: string | null; candUrl: string | null }>({ prodUrl: null, candUrl: null });
 
-  // Polling stands in for SSE: one round of tool calls every 10 s, events included.
+  const [logError, setLogError] = useState(false);
+  const cursor = useRef<EventCursor | undefined>(undefined);
+  const running = useRef(false);
+
   const refresh = useCallback(async () => {
-    const [h, p, lib, t, q, ev] = await Promise.all([loadHub(), loadPlanOverview(), loadComponents(), loadTasks(), loadQuestions(), loadEvents()]);
+    const [h, p, lib, t, q] = await Promise.all([loadHub(), loadPlanOverview(), loadComponents(), loadTasks(), loadQuestions()]);
     setHub(h);
+    running.current = (h?.agents.length ?? 0) > 0;
     setPlan(p);
     setLibrary(lib);
     setTasks(t);
     setQuestions(q);
-    setEvents(ev);
   }, []);
   useEffect(() => {
     void loadContext().then((c) => c && setUrls({ prodUrl: c.prodUrl, candUrl: c.candUrl }));
-    void refresh();
-    const poll = setInterval(refresh, 10_000);
-    return () => clearInterval(poll);
+  }, []);
+
+  // Polling stands in for SSE. A tick asks only for the events after the cursor; the views are read
+  // again when there are some, and every 30 s for what changes without an event.
+  useEffect(() => {
+    let turn = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let viewsAt = 0;
+    const tick = async () => {
+      clearTimeout(timer);
+      const mine = ++turn; // a newer tick, or the unmount, makes this one's answer void
+      if (document.hidden) return; // visibilitychange starts it again
+      timer = setTimeout(tick, 60_000); // a host that never answers one call must not end the polling
+      const r = await loadNewEvents(cursor.current);
+      if (mine !== turn) return;
+      setLogError(!r);
+      if (r) {
+        cursor.current = r.cursor;
+        if (r.replace) setEvents(r.items.slice(-4000));
+        else if (r.items.length) setEvents((prev) => [...prev, ...r.items].slice(-4000));
+      }
+      if (!r || r.replace || r.items.length || Date.now() - viewsAt >= 30_000) {
+        viewsAt = Date.now();
+        await refresh();
+        if (mine !== turn) return;
+      }
+      clearTimeout(timer);
+      timer = setTimeout(tick, running.current ? 3_000 : 10_000);
+    };
+    const onVisibility = () => void tick();
+    void tick();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      turn++;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
   }, [refresh]);
 
   // Iframes of external sites do not belong in a host view: pages open in the browser instead.
@@ -105,7 +143,7 @@ function Run({ bridge, onBack }: { bridge: Bridge; onBack?: () => void }) {
           <span className="font-semibold tracking-tight">parity</span>
           <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <StatusDot status={st} active={(hub?.agents.length ?? 0) > 0} size="size-1.5" />
-            {hub ? st : "…"}
+            {logError ? "could not read the event log" : hub ? st : "…"}
           </span>
           <nav className="ml-auto flex gap-0.5 rounded-lg bg-muted p-[3px]" aria-label="screens">
             {SCREENS.map(([id, label]) => (
