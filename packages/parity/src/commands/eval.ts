@@ -47,6 +47,10 @@ export async function evalScoreCommand(o: EvalScoreOptions): Promise<number> {
       `${r.outcome}: ${r.task} ${r.commit.slice(0, 8)}, score ${r.score ?? "none"}${target}`,
     );
     for (const why of [...r.reasons, ...(r.authenticity?.notes ?? [])]) console.log(`  - ${why}`);
+    if (r.retry)
+      console.log(
+        `  - scored twice: ${r.retry.reason} (first score ${r.retry.first.score ?? "none"})`,
+      );
     if (r.dir) console.log(`  evidence: ${r.dir}`);
   }
   return r.outcome === "pass" ? 0 : r.outcome === "fail" ? 1 : 2;

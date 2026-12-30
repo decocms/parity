@@ -120,6 +120,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   embeds or pastes production. `report` gives median, spread and cost per page that reached the target,
   and decides: a difference smaller than the spread is a tie, missing data is `inconclusive`. Neither
   runs an agent or calls a model. See `docs/eval.md`.
+* **`parity eval score` scores a commit once more when its server answered 5xx.** The same build runs on a
+  fresh server. A second clean attempt is the result; a second 5xx is a `fail` that names the requests. Both
+  scores stay in the result (`retry`, `serverErrors`), a 5xx that production gives too does not count, and
+  `parity eval report` shows how many results needed a retry.
 * **Prices for `claude-opus-5-6` and `claude-sonnet-5-6`** in the default price table (list prices of
   2026-12-29), so `parity usage` and `parity agents` no longer report their dispatches as unpriced.
 * **Claude accounts managed from the hub (`/settings`, "Contas do Claude").** The hub keeps the accounts

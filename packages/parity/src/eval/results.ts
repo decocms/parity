@@ -40,6 +40,15 @@ const EvalResult = z.object({
     .object({ status: Outcome, evidence: z.array(z.string()), notes: z.array(z.string()) })
     .optional(),
   acceptance: Outcome.optional(),
+  /** 5xx answers of the candidate's server in the counted attempt. Absent = not known, not "none". */
+  serverErrors: z.array(z.string()).optional(),
+  /** The server answered 5xx, so the same build was scored again; `score` is the second attempt's. */
+  retry: z
+    .object({
+      reason: z.string(),
+      first: z.object({ score: z.number().nullable(), serverErrors: z.array(z.string()) }),
+    })
+    .optional(),
   metrics: RunMetrics.strip().default({}),
   /** The three things two results must share to be comparable. */
   parityVersion: z.string(),

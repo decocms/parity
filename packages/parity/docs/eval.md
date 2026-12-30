@@ -79,6 +79,7 @@ A skipped test, or one that Playwright calls `flaky` (it failed, then passed on 
 3. Installs, builds and serves it on a free port, in [an environment of its own](#what-the-candidate-can-see).
 4. Runs `parity run --golden` on it, with no model call and no learning. It runs from the task file's
    directory, so a `.parityignore` there applies and one in the candidate's commit does not.
+   If the candidate's server answered 5xx, this step runs [once more on a fresh server](#when-the-server-answers-5xx).
 5. Runs the acceptance command.
 6. Runs the authenticity guard, appends one line to `--results`
    (default `./parity-output/eval/results.jsonl`) and deletes the checkout. The report, screenshots
@@ -87,13 +88,34 @@ A skipped test, or one that Playwright calls `flaky` (it failed, then passed on 
 | Exit | Outcome | When |
 | --- | --- | --- |
 | 0 | `pass` | Score at or over the target, acceptance passed, guard passed |
-| 1 | `fail` | Under the target, acceptance failed, the guard found production, the build failed, or the server exited |
-| 2 | `inconclusive` | Golden missing or changed, install failed, the server never answered, a page was not captured, `parity run` judged too little, acceptance skipped a test, passed one only on a retry or named no passed one, the guard could not look |
+| 1 | `fail` | Under the target, acceptance failed, the guard found production, the build failed, the server exited, or it answered 5xx on two servers in a row |
+| 2 | `inconclusive` | Golden missing or changed, install failed, the server never answered, a page was not captured, `parity run` judged too little, acceptance skipped a test, passed one only on a retry or named no passed one, the guard could not look, no answer of the candidate's server was recorded |
 
 A failure wins over `inconclusive`. When nothing was scored, `score` is `null`, never 0.
 
 `--metrics <file>` adds what only the agent's runner knows, all optional: `costUsd`, `wallSeconds`,
 `firstPassApproval` (0 to 1), `dispatches`. An absent value is "not measured", never zero.
+
+### When the server answers 5xx
+
+One 500 can cost a good commit several points, and the cause can be the machine: under `vite preview`, a
+failed local connection to `workerd` becomes a 500. A broken candidate answers 500 too, so `score` does not
+guess:
+
+1. It reads the 5xx answers of the candidate's own origin from what `parity run` recorded: the requests of
+   the pages, the requests of the checks and the health recheck. A 5xx that production also gives in the
+   golden for the same method, path and query does not count. A 4xx or an aborted request never does.
+2. If there is one, the same build is served again on a new port and scored again. Nothing is rebuilt.
+3. If the second attempt has none, it is the result. If it has any, the result is a `fail` that names the
+   requests, whatever the score is.
+
+The result line keeps both: `score` and `serverErrors` are of the second attempt, `retry.reason` and
+`retry.first` (`score`, `serverErrors`) are of the first. The report of the second attempt is in `retry/`,
+inside the evidence directory. Production content served in either attempt fails the guard.
+
+`serverErrors: []` means that answers were read and none was a 5xx of the candidate's own. When no answer was
+recorded the field is absent and the result is `inconclusive`. The acceptance command's own requests are not
+recorded: a 5xx that only it gets shows as a failed acceptance, with no retry.
 
 ## What the candidate can see
 
@@ -139,7 +161,8 @@ evidence.
 
 ## The report and the decision
 
-`parity eval report` prints, per task and side: runs, passes, failures, inconclusive runs, median and
+`parity eval report` prints, per task and side: runs, passes, failures, inconclusive runs, runs that were
+scored twice because [the server answered 5xx](#when-the-server-answers-5xx), median and
 spread (max minus min) of the score and the wall time, and the cost per page that reached the target,
 which is the cost of **all** runs, failed ones included, over the pages of the runs that passed. If one
 run has no cost, or is inconclusive (it may have reached the target), there is no figure. Every run that

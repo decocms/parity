@@ -105,6 +105,8 @@ interface Row {
   passed: number;
   failed: number;
   inconclusive: number;
+  /** Scored a second time because the server answered 5xx, whatever the outcome. */
+  retried: number;
   score: Stat | null;
   wallSeconds: Stat | null;
   /** Null when a run has no cost or is inconclusive, or when no page reached the target. */
@@ -150,6 +152,7 @@ function rowOf(task: string, side: string, rs: EvalResult[]): Row {
     passed: passedOf(rs),
     failed: count("fail"),
     inconclusive: count("inconclusive"),
+    retried: rs.filter((r) => r.retry).length,
     score: statOf("score", rs),
     wallSeconds: statOf("wall time", rs),
     costPerPage: costNote ? null : cost,
@@ -276,14 +279,15 @@ const show = (s: Stat | null, unit = "") =>
 
 export function formatReport(r: EvalReport, sides: Sides): string {
   const cells = (c: Array<string | number>) => `| ${c.join(" | ")} |`;
-  const head = ["Task", "Side", "Runs", "Pass", "Fail", "Inconclusive", "Score", "Wall time"];
+  const counted = ["Runs", "Pass", "Fail", "Inconclusive", "Retried"];
+  const head = ["Task", "Side", ...counted, "Score", "Wall time"];
   const out = [
     cells([...head, "Cost per page that reached the target"]),
     cells([...head, ""].map(() => "---")),
   ];
   for (const x of r.rows) {
     const cost = x.costPerPage === null ? `not known: ${x.costNote}` : `$${num(x.costPerPage)}`;
-    const counts = [x.runs, x.passed, x.failed, x.inconclusive];
+    const counts = [x.runs, x.passed, x.failed, x.inconclusive, x.retried];
     out.push(cells([x.task, x.side, ...counts, show(x.score), show(x.wallSeconds, "s"), cost]));
   }
   if (r.notPassed.length > 0) out.push("", "Runs that did not pass:");
