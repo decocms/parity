@@ -152,7 +152,7 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
     setPreviews(pv?.previews ?? []);
     setHub(h);
     setPlan(p);
-    setLibrary(lib);
+    setLibrary(lib ?? []);
     setTasks(t);
     setQuestions(q);
   }, []);

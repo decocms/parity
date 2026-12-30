@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ReadinessItem } from "../../../cockpit/src/lib/hub.ts";
-import { groupReadiness, readinessAction } from "../../../cockpit/src/lib/readiness.ts";
+import { groupReadiness, readinessAction, readinessHead } from "../../../cockpit/src/lib/readiness.ts";
 
 const item = (id: string, status: ReadinessItem["status"], link?: string): ReadinessItem => ({ id, label: id, status, detail: "", link });
 
@@ -29,5 +29,22 @@ describe("readiness grouping", () => {
   });
   it("a link to a report the hub does not render gets no button", () => {
     expect(readinessAction(item("score", "pass", "run:2"))).toBeNull();
+  });
+});
+
+describe("the go-live headline", () => {
+  const of = (ready: boolean, ...items: ReadinessItem[]) => ({ ready, checkedAt: "", items });
+  it("an empty answer is never ready, whatever its flag says", () => {
+    expect(readinessHead(of(true))).toEqual({ tone: "neutral", label: "Ainda não: nada foi medido" });
+  });
+  it("no run measured is not the same as not ready", () => {
+    const r = of(false, item("score", "unknown"), item("questions", "pass"));
+    expect(readinessHead(r, 0).tone).toBe("neutral");
+    expect(readinessHead(r, 3)).toEqual({ tone: "bad", label: "Ainda não" });
+    // An older hub does not say how many runs there are: that is not "none".
+    expect(readinessHead(r).tone).toBe("bad");
+  });
+  it("says ready only when the hub does", () => {
+    expect(readinessHead(of(true, item("score", "pass")), 1)).toEqual({ tone: "ok", label: "Pronto" });
   });
 });

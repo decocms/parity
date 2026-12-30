@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Button } from "@ui/components/button.tsx";
-import { type HubOverview, type Readiness, type ReadinessItem, loadReadiness, raiseBudget } from "../lib/hub.ts";
-import { groupReadiness, readinessAction, readinessSummary } from "../lib/readiness.ts";
+import { type HubOverview, type ReadinessItem, inHost, loadReadiness, raiseBudget } from "../lib/hub.ts";
+import { appTarget } from "../lib/app-screens.ts";
+import { groupReadiness, readinessAction, readinessHead, readinessSummary } from "../lib/readiness.ts";
 import { adminSeed, signedIn } from "../lib/session.ts";
 import { S, type Tone } from "../lib/strings.ts";
-import { Section, Skeleton, StatusChip } from "./hub-parts.tsx";
+import { ReadFailed, Section, Skeleton, StatusChip } from "./hub-parts.tsx";
+import { usePoll } from "./hub-time.tsx";
 
 export function BudgetDialog({ used, total, onClose, onDone }: { used: number; total: number; onClose: () => void; onDone: () => void }) {
   const [n, setN] = useState(String(total + 3));
@@ -46,9 +48,11 @@ function Row({ i, onOpen, tone }: { i: ReadinessItem; onOpen?: (link: string) =>
         <div className={`font-medium ${tone === "ok" ? "text-muted-foreground" : ""}`}>{i.label}</div>
         <div className="text-xs text-muted-foreground">{i.detail}</div>
       </div>
-      {act && tone !== "ok" && (
+      {act && tone !== "ok" && (inHost() && !appTarget(act.link) ? (
+        <span className="shrink-0 text-xs text-muted-foreground">{act.label}: {S.ready.inBrowser}</span>
+      ) : (
         <Button variant="outline" size="sm" data-tap className="shrink-0" onClick={() => onOpen?.(act.link)} title={i.evidence}>{act.label}</Button>
-      )}
+      ))}
     </li>
   );
 }
@@ -64,20 +68,14 @@ function GroupHead({ tone, label, n, note }: { tone: Tone; label: string; n: num
 
 /** The go-live checklist, grouped by what the owner can do: blocking (with its action), never measured, ok (collapsed). */
 export function GoLive({ hub, onOpen }: { hub: HubOverview; onOpen?: (link: string) => void }) {
-  const [r, setR] = useState<Readiness | null>(null);
-  useEffect(() => {
-    let live = true;
-    const load = () => void loadReadiness().then((x) => live && setR(x));
-    load();
-    const t = setInterval(load, 30000);
-    return () => { live = false; clearInterval(t); };
-  }, [hub.summaries.length, hub.state?.phase]);
+  const r = usePoll(loadReadiness, `${hub.summaries.length}|${hub.state?.phase}`);
   const g = r ? groupReadiness(r.items) : null;
+  const head = r ? readinessHead(r, hub.coverage?.runs) : null;
   return (
     <Section title={S.ready.title} right={r ? readinessSummary(r) : undefined}>
-      {!r || !g ? <div aria-busy aria-label={S.ready.reading} className="space-y-2"><Skeleton className="h-10" /><Skeleton className="h-10" /><Skeleton className="h-10" /></div> : (
+      {r === null ? <ReadFailed /> : !r || !g || !head ? <div aria-busy aria-label={S.ready.reading} className="space-y-2"><Skeleton className="h-10" /><Skeleton className="h-10" /><Skeleton className="h-10" /></div> : (
         <>
-          <StatusChip tone={r.ready ? "ok" : "bad"} className="mb-3">{r.ready ? S.ready.yes : S.ready.no}</StatusChip>
+          <StatusChip tone={head.tone} className="mb-3">{head.label}</StatusChip>
           {g.blocking.length > 0 && (
             <>
               <GroupHead tone="bad" label={S.ready.blocking} n={g.blocking.length} />

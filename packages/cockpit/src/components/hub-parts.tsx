@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { RoundStep, PhaseStep } from "../lib/hub.ts";
-import { type Tone } from "../lib/strings.ts";
+import { S, type Tone } from "../lib/strings.ts";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui/components/tooltip.tsx";
 
 // Whole class names, so Tailwind sees them. Text uses the `tone-*` pair (styles.css), measured at
@@ -133,6 +133,9 @@ export function Section({ title, right, children, id }: { title: string; right?:
 }
 
 export const Empty = ({ children }: { children: ReactNode }) => <p className="py-6 text-center text-sm text-muted-foreground">{children}</p>;
+
+/** A read that failed. Never `Empty`: "there is nothing" is a reading, and this is the lack of one. */
+export const ReadFailed = () => <p role="alert" className="py-6 text-center text-sm text-tone-bad">{S.read.failed}</p>;
 
 const reduced = () => typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
