@@ -2,7 +2,12 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { AGENT_CREDENTIALS, credentialsOf } from "../../src/hub/agent-grants.ts";
+import {
+  AGENT_CREDENTIALS,
+  MCP_SERVERS,
+  credentialsOf,
+  serversOf,
+} from "../../src/hub/agent-grants.ts";
 import { type DispatchInput, dispatch, loadAgent } from "../../src/hub/dispatch.ts";
 import { AGENT_LIMITS } from "../../src/hub/page-loop-steps.ts";
 import { type TaskResult, localWorker } from "../../src/hub/worker.ts";
@@ -34,6 +39,69 @@ describe("which credentials an agent is given", () => {
     for (const a of ["fixer", "reviewer", "qa", "security"])
       expect(credentialsOf(a), a).toEqual(["github"]);
     expect(Object.keys(AGENT_LIMITS).filter((a) => !AGENTS.includes(a))).toEqual([]);
+  });
+});
+
+describe("the MCP servers of an agent's front matter", () => {
+  const CONTEXT7 = "plugin_parity_context7";
+  let r: ReturnType<typeof rig>;
+  beforeEach(() => {
+    vi.stubEnv("PARITY_HUB_URL", "");
+    r = rig();
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    r.cleanup();
+  });
+  const init = (...mcp_servers: Array<{ name: string; status: string }>) =>
+    ({ ...INIT, mcp_servers }) as unknown as SDKMessage;
+  const stop = async (agent: string, first: SDKMessage) => {
+    const sdk = fakeSdk([first, success()]);
+    const out = await dispatch(r.input({ agent }), sdk.deps);
+    // Down or not, the agent runs.
+    expect(out.status).toBe("done");
+    return { options: sdk.seen[0]?.options, down: r.events("agent-stop").at(-1)?.mcpDown };
+  };
+
+  it("are the plugin's, and go only to the agents that name them", () => {
+    const plugin = JSON.parse(
+      readFileSync(join(import.meta.dirname, "../../../../.mcp.json"), "utf8"),
+    ).mcpServers;
+    expect(Object.keys(MCP_SERVERS)).toEqual([CONTEXT7]);
+    for (const [name, server] of Object.entries(MCP_SERVERS))
+      expect(server).toEqual(plugin[name.replace("plugin_parity_", "")]);
+    const named = AGENTS.filter((a) => Object.keys(serversOf(loadAgent(a).tools).servers).length);
+    expect(AGENTS.length).toBeGreaterThan(15);
+    expect(named.length).toBeGreaterThan(10);
+    for (const a of AGENTS)
+      expect(named.includes(a), a).toBe(loadAgent(a).tools.some((t) => t.includes(CONTEXT7)));
+    // The names the hub has no address for: said, never dropped.
+    expect(AGENTS.filter((a) => serversOf(loadAgent(a).tools).missing.length)).toEqual([
+      "deployer",
+      "sweeper",
+    ]);
+  });
+  it("are passed to the dispatch, and a connected one leaves nothing to say", async () => {
+    const up = await stop("fixer", init({ name: CONTEXT7, status: "connected" }));
+    expect(Object.keys(up.options?.mcpServers ?? {})).toEqual([CONTEXT7, "parity"]);
+    expect(up.options?.mcpServers?.[CONTEXT7]).toEqual({
+      ...{ type: "http", url: "https://mcp.context7.com/mcp", alwaysLoad: true },
+    });
+    expect(up.options?.strictMcpConfig).toBe(true);
+    expect(up.down).toBeUndefined();
+    const none = await stop("card-reviewer", init());
+    expect(Object.keys(none.options?.mcpServers ?? {})).toEqual(["parity"]);
+    expect(none.down).toBeUndefined();
+  });
+  it("one that did not answer or has no address is in the record", async () => {
+    for (const status of ["failed", "needs-auth", "pending"])
+      expect((await stop("fixer", init({ name: CONTEXT7, status }))).down).toEqual({
+        [CONTEXT7]: status,
+      });
+    expect((await stop("fixer", init())).down).toEqual({ [CONTEXT7]: "not reported" });
+    expect((await stop("deployer", init())).down).toEqual({
+      "plugin_parity_deco-control-plane": "not configured",
+    });
   });
 });
 

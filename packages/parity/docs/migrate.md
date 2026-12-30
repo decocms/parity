@@ -804,6 +804,10 @@ the plugin-relative paths in it resolve from the target's worktree.
   (both required), an explicit environment (no `GITHUB_TOKEN` or other secret of the hub unless the
   caller passes it), no user or project settings, and the hub's `MILESTONES`, `READINESS`, `ROUTES` and
   `STATE_GET` as in-process tools.
+- **Which MCP servers.** Those its front matter names and `MCP_SERVERS` in `src/hub/agent-grants.ts` has: today
+  Context7, for library documentation. A server is one line there. The control plane and Playwright are not in it, so
+  `deployer` and `sweeper` have no use in a dispatch yet. The agent runs without a server that is not configured or did
+  not connect by its first turn, and `mcpDown` in its `agent-stop` says which and why (`pending` = no answer yet).
 - **What it may not do.** The table `LAYER` in `src/hub/dispatch-policy.ts` gives each action one owner.
   A `PreToolUse` hook refuses, for the agent and its subagents: a push to anything but the task's own
   branch, a merge, a write outside the worktree (its `$TMPDIR` and the agents' output directories under
