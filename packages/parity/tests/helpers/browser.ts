@@ -3,6 +3,8 @@ export class Browser {
   jar = new Map<string, string>();
   setCookies: string[] = [];
   received = "";
+  /** The organization the open page was loaded in, which it says with every call of its own. */
+  page: string | undefined;
   constructor(readonly origin: string) {}
   async go(path: string, init: RequestInit & { headers?: Record<string, string> } = {}) {
     const url = new URL(path, this.origin);
@@ -28,12 +30,22 @@ export class Browser {
     }
     return r;
   }
-  write(path: string, method = "POST", body: unknown = {}) {
-    return this.go(path, {
+  async write(path: string, method = "POST", body: unknown = {}) {
+    const r = await this.go(path, {
       method,
-      headers: { origin: this.origin, "content-type": "application/json" },
+      headers: {
+        origin: this.origin,
+        "content-type": "application/json",
+        ...(this.page ? { "x-parity-page-org": this.page } : {}),
+      },
       body: JSON.stringify(body),
     });
+    if (path === "/auth/org" && r.ok) await this.open();
+    return r;
+  }
+  /** Loads the app: from here on the page belongs to the session's organization. */
+  async open() {
+    this.page = (await this.session()).person?.org.id;
   }
   /** /auth/login, then Studio, and the callback URL it sends back; not opened yet. */
   async askStudio(ret = "/"): Promise<string> {
@@ -42,7 +54,9 @@ export class Browser {
     return b.headers.get("location") as string;
   }
   async signIn(ret?: string) {
-    return (await this.go(await this.askStudio(ret))).headers.get("location");
+    const to = (await this.go(await this.askStudio(ret))).headers.get("location");
+    await this.open();
+    return to;
   }
   session = async () => (await this.go("/auth/session")).json();
 }

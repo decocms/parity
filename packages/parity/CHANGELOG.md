@@ -47,6 +47,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Cockpit: the active organization is on every screen, and people in several switch it there.** A switch reloads
+  every open tab from `/`, and the hub refuses (`409`) a call from a page that was opened in another organization, so
+  a forgotten tab cannot write into the wrong migration. Members see the reason in place of controls the hub would
+  refuse, operators see the migrations that have no `orgId`, and the MCP App says when the hub refuses it instead of
+  opening empty (a poll that only fails keeps the last data on screen and says so). Without sign-in nothing changes, except that headers wrap on a phone. See `docs/hub.md`, "Sign in
+  with Studio".
 * **Claude credentials per organization (#909, part d).** With sign-in on, an admin adds, checks and removes the
   API keys of the active organization under Configurações › Contas do Claude. They are encrypted at rest
   (`PARITY_HUB_CREDENTIALS_KEY`, or a 0600 key file made on first use) and never shown again. Subscription sign-in is

@@ -181,6 +181,8 @@ export function localMigration(opts: LocalSource, version: string): Migration {
     admin = false,
     by = "hub",
   ): Promise<void> => {
+    // Signed in, the same unscoped address is another organization's after a switch: the browser must not answer for it.
+    const cached = (s: number) => (by === "hub" ? `private, max-age=${s}` : "no-store");
     if (opts.writes) {
       if (path === "/legacy" && (req.method === "GET" || req.method === "HEAD")) {
         return send(res, 200, COCKPIT_HTML, "text/html", { "content-security-policy": LEGACY_CSP });
@@ -200,12 +202,12 @@ export function localMigration(opts: LocalSource, version: string): Migration {
       const e = checklistEvidence(opts.dir, url.searchParams.get("file") ?? "");
       if (!e) return sendJson(res, 404, { error: "no such evidence on any item" });
       const type: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", heic: "image/heic", mp4: "video/mp4", mov: "video/quicktime" };
-      return void res.writeHead(200, { "content-type": type[e.ext] ?? "application/octet-stream", "cache-control": "private, max-age=300", "x-content-type-options": "nosniff" }).end(e.bytes);
+      return void res.writeHead(200, { "content-type": type[e.ext] ?? "application/octet-stream", "cache-control": cached(300), "x-content-type-options": "nosniff" }).end(e.bytes);
     }
     if (path === "/api/scenarios/shot" && (req.method === "GET" || req.method === "HEAD")) {
       const buf = scenarioShot(opts.dir, output, url.searchParams.get("run") ?? "", url.searchParams.get("file") ?? "");
       if (!buf) return sendJson(res, 404, { error: "no such scenario screenshot in that run" });
-      return void res.writeHead(200, { "content-type": "image/png", "cache-control": "private, max-age=300", "x-content-type-options": "nosniff" }).end(buf);
+      return void res.writeHead(200, { "content-type": "image/png", "cache-control": cached(300), "x-content-type-options": "nosniff" }).end(buf);
     }
     // The one owner-only write besides tasks: it moves the limit that stops the run, so it takes the
     // admin token (the one that launches), not the hub token every agent-facing surface holds.
@@ -257,7 +259,7 @@ export function localMigration(opts: LocalSource, version: string): Migration {
         return sendJson(res, 400, { error: (e as Error).message });
       }
     }
-    if (req.method === "GET" && path.startsWith("/api/design/")) return design(res, path, url.searchParams);
+    if (req.method === "GET" && path.startsWith("/api/design/")) return design(res, path, url.searchParams, cached(60));
     if (req.method === "GET" || req.method === "HEAD") {
       // The one read that may wait on GitHub (bounded): the card's PR state.
       if (path === "/api/card") await warmCardPr(opts.dir, url.searchParams.get("name") ?? "");
@@ -369,7 +371,7 @@ export function localMigration(opts: LocalSource, version: string): Migration {
    * The design panel: `/api/design/pages` and `/api/design/frame?node=&scale=` (a cached PNG).
    * `node` is checked against a strict pattern before it touches a file name; `scale` is clamped.
    */
-  async function design(res: ServerResponse, path: string, params: URLSearchParams) {
+  async function design(res: ServerResponse, path: string, params: URLSearchParams, cache: string) {
     try {
       const d = await designOf(opts.dir);
       if (!d) return sendJson(res, 404, { error: "this migration has no design file" });
@@ -382,7 +384,7 @@ export function localMigration(opts: LocalSource, version: string): Migration {
         // per file in designOf); several large designs on one hub are bounded only by its heap.
         const r = await renderCached(opts.dir, d, node, { scale: clampScale(params.get("scale")), maxSide: 4096 });
         return void res
-          .writeHead(200, { "content-type": "image/png", "cache-control": "private, max-age=60", "x-content-type-options": "nosniff", "x-parity-scale": String(r.scale) })
+          .writeHead(200, { "content-type": "image/png", "cache-control": cache, "x-content-type-options": "nosniff", "x-parity-scale": String(r.scale) })
           .end(Buffer.from(r.png));
       }
       return sendJson(res, 404, { error: "not found" });
