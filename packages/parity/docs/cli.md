@@ -703,11 +703,27 @@ parity run --prod https://blog.example.com --cand https://cand.example.com --pro
   plp/pdp), and skips CEP. Every scope decision is printed, never silent.
 - **`content` also skips `plp-pagination`**: on a content site, a URL shaped like a listing is
   not a listing.
-- **Recorded by the migration** — when `--profile` is omitted and `.parity/migration.json` (or
-  `--plan-dir`'s) has `siteProfile: "content" | "commerce"`, that decision is used and detection
-  is skipped. `parity migrate`'s plan capture reads it too, so page kinds follow it. Detection
-  reads the page shell, and a blog served inside a store's header and footer reads as `commerce`.
-- **Auto-detection** — when `--profile` is omitted and nothing is recorded, the profile is derived from
+- **One resolution for `run`, `e2e` and `sweep`** — the three commands (and the board filing,
+  `sweep file` / `qa file`) decide store versus content the same way, answers first:
+  1. `--profile` on the command line (`--site` on `qa file`);
+  2. `qa.json` `site` in the `.parity` dir (`--plan-dir` for `run`) — the owner's `parity qa init --site`;
+  3. `.parityrc.json` `profile` — read from the file, never from an rc a run already rewrote;
+  4. `.parity/migration.json` `siteProfile` — the migration's recorded decision. `parity migrate`'s
+     plan capture reads it too, so page kinds follow it.
+
+  Only when nobody answered does a reading decide: a `--golden` recording's resolved profile, then
+  detection (below), then `commerce`. Detection never overrides an answer, whichever way it reads:
+  it reads the page shell, and a blog served inside a store's header and footer reads as
+  `commerce` while a headless store can read as `content`. The decision is printed
+  (`site kind: content (qa.json: …)`) and written to `report.json` as `siteKind: { kind, source,
+  evidence }` (additive; `source` is `flag`, `qa.json`, `parityrc`, `migration.json`, `golden`,
+  `detected` or `default`). A `--profile` that is neither kind, or a `qa.json` that does not parse,
+  exits 2: either may hold the owner's answer, and falling through to detection would let a
+  reading decide in its place.
+- **`e2e` has the same kind** — on `content` the default flow list loses the store flows (listed in
+  `report.json` `flowsSkipped[]`), the adversarial flow drops its store probes and `plp-pagination`
+  skips; an explicit `--flows` runs as given.
+- **Auto-detection** — when nobody answered, the profile is derived from
   the prod home page's HTML and platform. The commerce **backend** is checked
   first (the same live-stack classifier `capture` uses): a deco/custom
   frontend that shows a real commerce marker (e.g. `vtexassets`) is `commerce`

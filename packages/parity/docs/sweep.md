@@ -18,12 +18,12 @@ regression spec. It runs in two modes:
 | **Monthly sweep** (`/parity:sweep`) | `parity sweep` + `sweeper` on the live store | `parity sweep file` (adds the summary card and the month trend) | the board's Super Agent |
 | **Migration** (`/parity:migrate`) | the `triager`, a failed pixel gate, and a final sweep of the candidate before go-live | `parity qa file` (no summary card); the final sweep uses `parity sweep file` | the plugin's `fixer` behind its gates, or — orchestrator-only mode — the board's Super Agent |
 
-`parity qa file --issues <file.json> --url <site> [--repo owner/name] [--min-severity S] [--json] [--yes] [--dir .parity --round N --source S]`
+`parity qa file --issues <file.json> --url <site> [--repo owner/name] [--min-severity S] [--json] [--yes] [--site commerce|content] [--dir .parity --round N --source S]`
 files any `Issue[]` (or `{issues}`) through the same core as `sweep file`: `card-review.json` next
 to the file applies, duplicates are grouped (findings sharing a `rootCause` are one card across
 checks and sources), a finding with no evidence file on disk and no `verify` command (or citing
 evidence not on disk) is held as `unproven` with its reason, evidence is uploaded, regression specs are embedded,
-and a finding with an open card updates it instead of opening another. The dry run also prints a
+and a finding with an open card updates it instead of opening another. On a content site (`--site content`, or the answer in `qa.json` / `.parityrc.json` / `migration.json`) store-only findings are not filed, each listed with its reason (see [Content sites](#content-sites-no-store-flows-no-store-cards)). The dry run also prints a
 `warning:` per card whose summary is under 3 words, only a check id, bare jargon or over ~90 chars
 (`warnings` in `--json`); filing is never blocked. Dry run unless `--yes`;
 `--json` includes each card's body, which is what `card-reviewer` reads. The migration's final
@@ -98,16 +98,40 @@ This is the answer to selector discovery being imperfect on real stores: a miss 
 When the "não verificado" list names the same probe across several sites, that is a default
 selector to add, not a bug to file.
 
-## Content sites: no store flows
+## Content sites: no store flows, no store cards
 
-The default flow list is trimmed to what the site can exercise. When the home shows no commerce
-backend or storefront platform signal (the same `content` profile `parity migrate` uses), the
-store flows (`plp`, `pdp`, `purchase-journey`, `search`, `cart-interactions`, `login`,
-`account-area`, `checkout`) are **skipped, each with its reason**: printed as `pulado: <flow>`,
-and written to `report.json` as `flowsSkipped[]` (additive). The menu audit stops calling a
-listing with no product links an "empty category", while broken links, soft 404s and redirects to
-the home are still reported. An unreachable home is treated as a store (nothing skipped), and an
-explicit `--flows` runs exactly what it names.
+Store versus content is resolved once, the way `parity run` and `parity e2e` resolve it (see
+[`cli.md`](./cli.md#site-profile---profile-commerce-vs-content)): `--profile`, then `qa.json`
+`site`, then `.parityrc.json` `profile`, then `.parity/migration.json` `siteProfile`, and only
+when nobody answered, detection on the home (no commerce backend or storefront platform signal =
+`content`). The decision and its source are printed (`site kind: …`) and written to `report.json`
+as `siteKind` (additive). Detection never overrides an answer. An unreachable home with no answer
+is treated as a store (nothing skipped).
+
+On `content`:
+
+- the default flow list loses the store flows (`plp`, `pdp`, `purchase-journey`, `search`,
+  `cart-interactions`, `login`, `account-area`, `checkout`), **each with its reason**: printed as
+  `pulado: <flow>`, and written to `report.json` as `flowsSkipped[]` (additive). An explicit
+  `--flows` runs exactly what it names;
+- with or without `--flows`, the adversarial flow drops its store probes (`STORE_PROBES`: cart,
+  PLP paging, PDP, `pdp-nonexistent`, `checkout-direct`, CEP), listed in `flowsSkipped[]` as
+  `adversarial/<probe>`; the menu audit stops calling a listing with no product links an "empty
+  category" (broken links, soft 404s and redirects to the home are still reported); the minicart
+  drawer is not probed;
+- **the filing files no store cards.** `parity sweep file` (and `parity qa file`) leave out every
+  finding of a store-only check: the `e2e` module's checks except `spa-navigation-flow`,
+  `serverfn-*` and `datalayer-diff`, plus `plp-pagination`; the sweep findings of the
+  `account-area` and `checkout` flows and of the adversarial store probes; the menu's empty
+  category and the minicart drawer. The list is derived from `MODULES.e2e` (`src/checks/modules.ts`),
+  `STORE_FLOWS` and `STORE_PROBES`, not kept by hand. Each one left out is printed as
+  `not filed <id> — <reason>`, listed in `--json` as `storeFindingsSkipped[]`, and on the summary
+  card under "Fora do escopo". A store keeps every finding.
+
+The filing uses the kind the run recorded (`siteKind`), unless `sweep file --profile` says
+otherwise, or the run's kind was only detected and an answer (`qa.json`, `.parityrc.json`,
+`migration.json`) is readable where the filing runs. `qa file` has no report: it filters only on an
+answer (`--site`, or those files in `--dir`); with no answer nothing is filtered.
 
 ## A sweep that did not finish says so
 

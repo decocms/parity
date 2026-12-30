@@ -1174,6 +1174,29 @@ export const ExpectedDivergence = z
   });
 export type ExpectedDivergence = z.infer<typeof ExpectedDivergence>;
 
+/**
+ * Where a run's store-versus-content answer came from (`src/qa/site-kind.ts` `resolveSiteKind`),
+ * in the order they are consulted. The first four are somebody's answer; `golden`, `detected` and
+ * `default` are readings, and a reading never overrides an answer.
+ */
+export const SITE_KIND_SOURCES = [
+  "flag",
+  "qa.json",
+  "parityrc",
+  "migration.json",
+  "golden",
+  "detected",
+  "default",
+] as const;
+
+/** The store-versus-content decision a run was measured under, with who decided it. Additive. */
+export const SiteKindRecord = z.object({
+  kind: z.enum(["commerce", "content"]),
+  source: z.enum(SITE_KIND_SOURCES),
+  evidence: z.string(),
+});
+export type SiteKindRecord = z.infer<typeof SiteKindRecord>;
+
 export const Run = z.object({
   schemaVersion: z.literal("0.1"),
   id: z.string(),
@@ -1369,6 +1392,8 @@ export const Run = z.object({
    * scoring. Optional so older reports still validate.
    */
   selectionReason: z.string().optional(),
+  /** Store versus content, and which source decided it (`resolveSiteKind`). Absent on older reports. */
+  siteKind: SiteKindRecord.optional(),
   /**
    * Per-module score breakdown (M3 phase B — adaptive scoring), populated
    * whenever at least one check mapped to a module. Absent on legacy

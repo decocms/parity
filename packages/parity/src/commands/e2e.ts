@@ -15,7 +15,9 @@ import { type CrawlOptions, type CrawlSummary, crawlSite } from "../engine/crawl
 import { FLOW_DEADLINE_MS, runFlow } from "../engine/flows.ts";
 import { fetchHomeHtml, runSelectorDiscoveryPass } from "../engine/selector-discovery-pass.ts";
 import { loadParityIgnore, loadParityRc } from "../ignore/parser.ts";
-import { type Platform, detectPlatform } from "../learned/platform.ts";
+import { type Platform, detectPlatform, detectSiteProfile } from "../learned/platform.ts";
+import { type SiteKind, describeSiteKind, detectionEvidence, resolveSiteKind } from "../qa/site-kind.ts";
+import { type SkippedFlow, splitFlowsByProfile } from "../board/store-findings.ts";
 import { promoteStepsFromFlow } from "../learned/promote.ts";
 import { loadLearned, saveLearned } from "../learned/repo.ts";
 import { isLlmAvailable } from "../llm/client.ts";
@@ -34,8 +36,12 @@ export interface E2eCommandOptions {
   /** routes.json (or its directory); default ./.parity/routes.json when present. */
   routes?: string;
   url: string;
-  /** Site profile decided by the caller (e.g. `sweep`); beats `.parityrc.json` `profile`. */
-  profile?: "commerce" | "content";
+  /** `--profile commerce|content`: the owner's answer on this command line (`resolveSiteKind`). */
+  profile?: string;
+  /** A kind the caller already resolved (`sweep`): used as is, nothing is re-read or re-detected. */
+  siteKind?: SiteKind;
+  /** The `.parity` dir holding `qa.json` / `migration.json`. Default `./.parity` (`parity qa run` passes its QA dir). */
+  dir?: string;
   flows: string;
   viewports: string;
   cep: string;
@@ -185,7 +191,33 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
 
   const rc = loadParityRc();
   rc.cep = opts.cep || rc.cep;
-  if (opts.profile) rc.profile = opts.profile;
+  const primaryViewport = viewports[0] ?? "mobile";
+  // Read before the kind: detection needs it, and platform detection below reuses it.
+  const homeHtml = await fetchHomeHtml(opts.url, primaryViewport);
+  // Store versus content (`resolveSiteKind`). `e2e` used to have no answer at all: rc.profile was
+  // whatever .parityrc.json said, so a portal ran its purchase journey and the adversarial flow's
+  // cart and checkout probes, and every one of them was a store card on its board.
+  const resolved = await resolveSiteKind({
+    decided: opts.siteKind,
+    flag: opts.profile,
+    dir: opts.dir,
+    rcProfile: rc.profile,
+    detect: async () => {
+      if (!homeHtml) return null;
+      const kind = detectSiteProfile({ url: opts.url, html: homeHtml });
+      return { kind, evidence: detectionEvidence(kind) };
+    },
+  });
+  if (!resolved.ok) {
+    console.error(chalk.red(resolved.error));
+    return 2;
+  }
+  const site = resolved.site;
+  // Every check and flow reads the kind from rc (plp-pagination, the adversarial store probes).
+  rc.profile = site.kind;
+  const trimmed = e2eFlowsForKind(flows, { explicit: opts.flows, sweep: Boolean(opts.sweep) }, site);
+  flows = trimmed.flows;
+  const flowsSkipped = trimmed.skipped;
   // --add-to-cart-timeout overrides .parityrc.json addToCartConfirmMs (#143).
   if (typeof opts.addToCartTimeout === "number" && Number.isFinite(opts.addToCartTimeout)) {
     rc.addToCartConfirmMs = opts.addToCartTimeout;
@@ -208,7 +240,6 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
   const learned = loadLearned();
   const learnedBefore = JSON.stringify(learned);
   const host = hostOf(opts.url);
-  const primaryViewport = viewports[0] ?? "mobile";
 
   const failOn = (opts.failOn || "critical,high")
     .split(",")
@@ -222,7 +253,9 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
   if (!opts.json) {
     console.log(chalk.bold(`\n  parity ${opts.sweep ? "sweep" : "e2e"} ${runId}`));
     console.log(chalk.dim(`  url:       ${opts.url}`));
+    console.log(chalk.dim(`  site kind: ${describeSiteKind(site)}`));
     console.log(chalk.dim(`  flows:     ${flows.join(", ")}`));
+    for (const f of flowsSkipped) console.log(chalk.yellow(`  pulado: ${f.flow} — ${f.reason}`));
     console.log(chalk.dim(`  viewports: ${viewports.join(", ")}`));
     console.log(chalk.dim(`  cep:       ${rc.cep}\n`));
   }
@@ -233,7 +266,6 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
   // undefined platform means they never apply). This is the core of #141:
   // give `e2e` the same selector automation the comparison mode has.
   let platform: Platform = "custom";
-  const homeHtml = await fetchHomeHtml(opts.url, primaryViewport);
   if (homeHtml) {
     platform = detectPlatform({ url: opts.url, html: homeHtml });
     if (platform !== "custom" && !opts.json) {
@@ -508,6 +540,9 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
     url: opts.url,
     ...watchdogFields(watchdogTimedOut, E2E_TIMEOUT_MS),
     flows,
+    // Additive: which kind the run was measured under and who decided it; the filing reads it back.
+    siteKind: site,
+    ...(flowsSkipped.length ? { flowsSkipped } : {}),
     viewports,
     cep: rc.cep,
     timestamp: new Date(startedAt).toISOString(),
@@ -610,6 +645,22 @@ function parseViewports(raw: string): Viewport[] {
     .map((s) => s.trim())
     .filter(Boolean);
   return list.filter((v): v is Viewport => v === "mobile" || v === "desktop" || v === "tablet");
+}
+
+/**
+ * The flows `e2e` runs for a site kind. The default list is trimmed to what the site can exercise
+ * and the cut is returned for report.json `flowsSkipped`; an explicit `--flows` is the operator's
+ * call and runs as given, and a sweep plans its own list (`planSweepFlows`) and passes it in.
+ * Pure, exported for the test.
+ */
+export function e2eFlowsForKind(
+  flows: FlowName[],
+  o: { explicit?: string; sweep: boolean },
+  site: SiteKind,
+): { flows: FlowName[]; skipped: SkippedFlow[] } {
+  if (o.sweep || o.explicit?.trim()) return { flows, skipped: [] };
+  const split = splitFlowsByProfile(flows, site.kind, `${site.source}: ${site.evidence}`);
+  return { flows: split.run as FlowName[], skipped: split.skipped };
 }
 
 function parseFlows(raw: string | undefined): FlowName[] {

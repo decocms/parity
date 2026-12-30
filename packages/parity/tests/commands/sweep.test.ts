@@ -11,6 +11,7 @@ import {
   mergeIssues,
   missedFloors,
   normalizeAgentIssue,
+  planSweepFlows,
   selectSweepFlows,
   splitFlowsByProfile,
   interruptionOf,
@@ -87,6 +88,34 @@ describe("splitFlowsByProfile", () => {
 
   it("FALSE POSITIVE: a store keeps every flow and reports no skip", () => {
     expect(splitFlowsByProfile(all, "commerce")).toEqual({ run: all, skipped: [] });
+  });
+});
+
+describe("planSweepFlows: the site kind decides the menu audit and the probes, --flows or not", () => {
+  const all = () => selectSweepFlows({ checkout: { enabled: true } }, {});
+  const content = { kind: "content", source: "qa.json", evidence: "qa.json site: owner" } as const;
+  const store = { kind: "commerce", source: "detected", evidence: "vtexassets" } as const;
+
+  it("explicit --flows on a content site: runs as given, but the menu audit is not a store's and the store probes are listed", () => {
+    const p = planSweepFlows("homepage,adversarial", content, all);
+    expect(p.flows).toBe("homepage,adversarial");
+    // Was `true` whenever --flows was given: a portal's specialty lists were filed as empty categories.
+    expect(p.store).toBe(false);
+    expect(STORE_PROBES.size).toBeGreaterThan(5);
+    for (const probe of STORE_PROBES)
+      expect(p.skipped.find((s) => s.flow === `adversarial/${probe}`)?.reason).toMatch(/content \(qa\.json: /);
+  });
+
+  it("default flows on a content site: store flows skipped with the deciding source in the reason", () => {
+    const p = planSweepFlows(undefined, content, all);
+    expect(p.store).toBe(false);
+    expect(p.flows.split(",")).not.toContain("checkout");
+    expect(p.skipped.find((s) => s.flow === "checkout")?.reason).toMatch(/qa\.json/);
+  });
+
+  it("FALSE POSITIVE: a store runs every flow, keeps every probe and judges the menu as a store's", () => {
+    expect(planSweepFlows(undefined, store, all)).toEqual({ flows: all().join(","), skipped: [], store: true });
+    expect(planSweepFlows("homepage,adversarial", store, all)).toEqual({ flows: "homepage,adversarial", skipped: [], store: true });
   });
 });
 

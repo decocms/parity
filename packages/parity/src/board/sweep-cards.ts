@@ -88,6 +88,8 @@ export interface SweepRunInfo {
   crawl?: { visited: number; discovered: number; skippedByCap: number };
   /** `flow/probe` names the probes could not verify. */
   unverified?: string[];
+  /** Store findings a content site does not file (`splitStoreFindings`), one line each with its reason. */
+  outOfScope?: string[];
   /** What produced the findings, for the card footer. Default "parity sweep". */
   source?: string;
   trend?: {
@@ -356,6 +358,14 @@ export function summaryCardBody(
       ...run.unverified.slice(0, 15).map((u) => `- ${u}`),
     );
     if (run.unverified.length > 15) lines.push(`- … +${run.unverified.length - 15}`);
+  }
+  if (run.outOfScope?.length) {
+    lines.push(
+      "",
+      "## Fora do escopo (site de conteúdo: achados de loja não viram card)",
+      ...run.outOfScope.slice(0, 15).map((u) => `- ${u}`),
+    );
+    if (run.outOfScope.length > 15) lines.push(`- … +${run.outOfScope.length - 15}`);
   }
   if (run.reportHtml) lines.push("", `Relatório: ${run.reportHtml}`);
   return lines.join("\n");
