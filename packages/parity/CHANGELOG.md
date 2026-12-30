@@ -42,7 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **The round's verification in the hub (#965 f).** `runVerification` runs the closing measurement with the
   flows the capabilities allow, the plan audit, the milestone's readiness and the perf regression against the
   last closing run, and ends in one `verify-end` record: passed, failed (pages below target, cards filed for
-  the perf findings), or inconclusive (what was not measured). A flow turned off is `excluded`, never passed.
+  the perf findings), or inconclusive (what was not measured). A page below target fails the round also when the
+  closing run has no perf reading. A flow turned off is `excluded`, never passed.
   Killed midway, it goes on from its record without filing a card twice.
 * **The round's hunt and summary in the hub (#965 f).** `verifyRound` then dispatches `hunter` once per round
   with a deadline (`autonomy.contract.huntMinutes`; 0 = off, said in the summary), checks its answer in code
@@ -87,11 +88,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `scope.navigation` (`as-source` | `decide`) and `scope.rendering` (`as-source` | `free`), both `as-source` by
   default. With it, `nav-strategy` measures production with real clicks (new command `parity nav-modes`) and records
   what each route does, from the plan step on, so the first porters know it; a route nothing could tell is asked,
-  never guessed. Links that go the other way, in either
+  never guessed, and each question lists every route its answer decides. Links that go the other way, in either
   direction, become cards. `decide` keeps the agent's choice.
 * **And the source's rendering (#999).** The capture records on each plan component whether production sends its
   content in the server's HTML or loads it later (`rendering`: `server` | `deferred` | `mixed` | `unknown`). With
-  `as-source`, porters and fixers get the recorded navigation and rendering, with the rule to keep them.
+  `as-source`, porters and fixers get the recorded navigation and rendering, with the rule to keep them. A
+  section's link that is also in the menu does not make a section loaded later read as the server's, here or in
+  `server-html-parity`.
 * **New check `server-html-parity` (#999).** Compares the HTML the two servers sent, before JavaScript: elements,
   order, classes, attributes and text. What frameworks add is taken out by listed rules, with their counts in the
   report. A section on the server on one side only is a finding while the contract keeps the source's rendering; a

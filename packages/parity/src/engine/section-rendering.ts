@@ -8,12 +8,15 @@
  * targets of its links, the addresses of its images. Script, style, noscript and template are skipped, so a
  * serialized state payload never reads as rendered HTML. The raw response is parsed by the page's own `DOMParser`,
  * which runs nothing.
+ *
+ * A fragment the page also has outside the section (a link of the menu) proves nothing by being somewhere in the
+ * response: it counts when the response has it in the section's own place, and otherwise it is left out.
  */
 import type { Page, Response } from "playwright";
 import type { SectionRendering } from "../types/migrate.ts";
 import { rawResponse } from "./first-viewport-probe.ts";
 
-/** Shipped as source text, for the reason in `first-viewport-probe.ts`. Returns `[found, total]` per selector. */
+/** Shipped as source text, for the reason in `first-viewport-probe.ts`. Returns `[found, total, leftOut]` per selector. */
 export const SECTION_RENDERING_SOURCE = `(function (arg) {
   var SKIP = { SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, TEMPLATE: 1 };
   function squash(s) { return (s || '').replace(/\\s+/g, ' ').trim(); }
@@ -21,12 +24,12 @@ export const SECTION_RENDERING_SOURCE = `(function (arg) {
     try { var u = new URL(v, location.href); return /^http/.test(u.protocol) ? u.host + u.pathname + u.search : null; }
     catch (e) { return null; }
   }
-  function read(root) {
+  function read(root, except) {
     var texts = [], refs = {};
     (function walk(n) {
       for (var c = n.firstChild; c; c = c.nextSibling) {
         if (c.nodeType === 3) { var t = squash(c.nodeValue); if (t) texts.push(t); continue; }
-        if (c.nodeType !== 1 || SKIP[c.tagName]) continue;
+        if (c.nodeType !== 1 || c === except || SKIP[c.tagName]) continue;
         var urls = [];
         if (c.tagName === 'A') urls = [c.getAttribute('href')];
         // A lazy image is in the response under data-src: the same picture, not a deferred one.
@@ -44,30 +47,44 @@ export const SECTION_RENDERING_SOURCE = `(function (arg) {
     })(root);
     return { texts: texts, refs: refs };
   }
-  var raw = read(new DOMParser().parseFromString(arg.raw, 'text/html').body);
-  var rawText = raw.texts.join(' ');
-  var rawRefs = {};
-  Object.keys(raw.refs).forEach(function (k) { raw.refs[k].forEach(function (u) { rawRefs[u] = 1; }); });
+  // Looks a fragment up in a part of a page: a text, or the addresses of a link or an image.
+  function holds(root, except) {
+    var part = read(root, except), text = part.texts.join(' '), refs = {};
+    Object.keys(part.refs).forEach(function (k) { part.refs[k].forEach(function (u) { refs[u] = 1; }); });
+    return function (f) { return typeof f === 'string' ? text.indexOf(f) >= 0 : f.some(function (u) { return refs[u]; }); };
+  }
+  function find(root, selector) { try { return root.querySelector(selector); } catch (e) { return null; } }
+  var raw = new DOMParser().parseFromString(arg.raw, 'text/html');
+  var inResponse = holds(raw.body);
   return arg.selectors.map(function (selector) {
-    var el = null;
-    try { el = document.querySelector(selector); } catch (e) {}
-    if (!el) return [0, 0];
+    var el = find(document, selector);
+    if (!el) return [0, 0, 0];
     var own = read(el);
     // Shorter ones ("10", "Buy") are found in any page.
     var texts = own.texts.filter(function (t, i, all) { return t.length > 3 && all.indexOf(t) === i; });
-    var refs = Object.keys(own.refs);
-    var found = texts.filter(function (t) { return rawText.indexOf(t) >= 0; }).length +
-      refs.filter(function (k) { return own.refs[k].some(function (u) { return rawRefs[u]; }); }).length;
-    return [found, texts.length + refs.length];
+    var place = find(raw, selector);
+    var inPlace = place ? holds(place) : function () { return false; };
+    var elsewhere = holds(document.body, el);
+    var found = 0, total = 0, leftOut = 0;
+    texts.concat(Object.keys(own.refs).map(function (k) { return own.refs[k]; })).forEach(function (f) {
+      if (!inResponse(f)) total++;
+      // The place can be off (a script put an element before it): what only this section has is its own anyway.
+      else if (inPlace(f) || !elsewhere(f)) { total++; found++; }
+      else leftOut++;
+    });
+    return [found, total, leftOut];
   });
 })`;
 
+export type RenderingCounts = [found: number, total: number, leftOut: number];
+
 /**
- * The verdict of one section. Prices, stock and the menu's shared links differ between the response and the screen
- * on any real page, so neither end asks for all or nothing; what lies between is `unknown`, not the nearer of the two.
+ * The verdict of one section. Prices and stock differ between the response and the screen on any real page, so
+ * neither end asks for all or nothing; what lies between is `unknown`, not the nearer of the two. So is a section of
+ * which more was left out than could be looked up: its heading alone says nothing of its content.
  */
-export function renderingOf([found, total]: [number, number]): SectionRendering {
-  if (total < 2) return "unknown";
+export function renderingOf([found, total, leftOut]: RenderingCounts): SectionRendering {
+  if (total < 2 || leftOut > total) return "unknown";
   const share = found / total;
   return share >= 0.8 ? "server" : share <= 0.2 ? "deferred" : "unknown";
 }
@@ -82,8 +99,8 @@ export async function readSectionRendering(
   const arg = JSON.stringify({ raw, selectors });
   const counts = raw
     ? ((await page.evaluate(`${SECTION_RENDERING_SOURCE}(${arg})`).catch(() => null)) as
-        | [number, number][]
+        | RenderingCounts[]
         | null)
     : null;
-  return selectors.map((_, i) => renderingOf(counts?.[i] ?? [0, 0]));
+  return selectors.map((_, i) => renderingOf(counts?.[i] ?? [0, 0, 0]));
 }

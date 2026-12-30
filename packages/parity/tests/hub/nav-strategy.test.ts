@@ -3,8 +3,9 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readEvents } from "../../src/hub/data.ts";
 import type { DispatchInput, DispatchResult } from "../../src/hub/dispatch.ts";
+import { sourceModes } from "../../src/hub/nav-source.ts";
 import { runNavStrategy } from "../../src/hub/nav-strategy.ts";
-import { answerQuestion, readQuestions } from "../../src/questions.ts";
+import { answerQuestion, parkQuestion, readQuestions } from "../../src/questions.ts";
 import { git, rig } from "./dispatch.rig.ts";
 
 const HEADER = "src/components/Header.tsx";
@@ -352,17 +353,89 @@ describe("the nav-strategy phase, keeping the source's navigation", () => {
     expect(nav()).toEqual(NONE);
     const qs = () => readQuestions(r.dir);
     expect(qs().length).toBe(1);
-    expect(qs()[0]?.question).toContain("/blog (clicked /blog)");
+    expect(qs()[0]).toMatchObject({ routes: ["/", "/blog"] });
+    expect(qs()[0]?.question).toContain("/, /blog.");
     const say = (text: string) =>
       answerQuestion(r.dir, qs().at(-1)?.id as string, text, { by: "owner", via: "cli" });
-    // An answer that leaves one out is asked again, not guessed.
+    // An answer that leaves one out is asked again, not guessed, and only for that one.
     say("/=reload");
     expect((await run(a)).status).toBe("waiting");
     expect(qs().length).toBe(2);
-    say("/=reload, /blog=reload");
+    expect(qs()[1]).toMatchObject({ routes: ["/blog"] });
+    say("/blog=reload");
     const out = await run(agent(answer({ nothingToChange: "the anchors are right" })));
     expect(out).toMatchObject({ status: "decided", spa: 0, reload: 2 });
     expect(a.measured.length).toBe(1);
+  });
+
+  /** Asked until there is a mode for every route; `answers` are the owner's, in order. */
+  async function asking(paths: string[], answers: string[]) {
+    const a = agent("", 0, { routes: paths.map((p) => reading(p, null)) });
+    const o = {
+      ...{ dir: r.dir, prodUrl: "https://shop.example.com" },
+      pages: paths.map((path) => ({ path, kind: "other" })) as never,
+      signal: new AbortController().signal,
+    };
+    for (const text of answers) {
+      const m = await sourceModes(o, a.deps);
+      if ("modes" in m) return m;
+      const q = readQuestions(r.dir).at(-1);
+      expect(q?.question?.length).toBeLessThanOrEqual(2_000);
+      answerQuestion(r.dir, String(q?.id), text, { by: "owner", via: "cli" });
+    }
+    return sourceModes(o, a.deps);
+  }
+
+  it.each([
+    [
+      ["/a=spa", "/b=reload"],
+      ["spa", "reload"],
+    ],
+    [
+      ["/a=spa", "reload"],
+      ["spa", "reload"],
+    ],
+    // What is written out again is a correction.
+    [
+      ["/a=spa", "/a=reload, /b=spa"],
+      ["reload", "spa"],
+    ],
+  ])("keeps what each answer said (%j)", async (answers, modes) => {
+    const m = await asking(["/a", "/b"], answers);
+    expect(m).toMatchObject({ modes: modes.map((mode) => ({ mode })) });
+    expect(readQuestions(r.dir).length).toBe(2);
+  });
+
+  it("one word decides only the routes its question listed, and the rest are asked next", async () => {
+    const paths = Array.from(
+      { length: 40 },
+      (_, i) => `/department-${i}/${"category-".repeat(6)}${i}`,
+    );
+    expect(await asking(paths, ["reload"])).toHaveProperty("waiting");
+    const [one, two] = readQuestions(r.dir);
+    const listed = one?.routes ?? [];
+    expect(listed.length).toBeGreaterThan(5);
+    expect(listed.length).toBeLessThan(40);
+    for (const p of listed) expect(one?.question).toContain(p);
+    expect(one?.question).toContain(`${40 - listed.length} more route(s)`);
+    expect(two?.routes?.[0]).toBe(paths[listed.length]);
+    // The first answer was complete for what it was asked.
+    expect(two?.question).not.toContain("does not say it");
+    const all = (await asking(paths, ["spa", "spa", "spa"])) as { modes: { mode: string }[] };
+    expect(all.modes.map((x) => x.mode)).toEqual(
+      paths.map((_, i) => (i < listed.length ? "reload" : "spa")),
+    );
+  });
+
+  it("reads a question from before the routes were kept by the ones it showed", async () => {
+    parkQuestion(r.dir, {
+      ...{ kind: "judgement", phase: "nav-strategy", applied: "blocked" },
+      blocks: "nav-strategy: unmeasured routes",
+      question: "Nobody could measure it: /a (no link). Answer",
+    });
+    answerQuestion(r.dir, String(readQuestions(r.dir)[0]?.id), "spa", { by: "o", via: "cli" });
+    expect(await asking(["/a", "/a/b"], [])).toHaveProperty("waiting");
+    expect(readQuestions(r.dir)[1]).toMatchObject({ routes: ["/a/b"] });
   });
 
   it("does not measure what the owner recorded, and fails when production was not measured", async () => {

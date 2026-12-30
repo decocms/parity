@@ -75,6 +75,30 @@ describe("a section on the server on one side only", () => {
     expect(ids(r)[0]).toBe("prod-only:Shelf");
   });
 
+  describe("when the menu has the section's links too", () => {
+    const LINKS = `<a href="/shoes">Shoes</a><a href="/bags">Bags and more</a>`;
+    const tiles = (extra: string) =>
+      `<section class="tiles"><h2>Shop by category</h2>${LINKS}${extra}</section>`;
+    const OWN = "<p>New this week</p><p>Made to last</p><p>For every day</p>";
+    const moved = (r: ReturnType<typeof check>) => ids(r).filter((x) => x.includes("-only:"));
+    const all = HEADER + tiles(OWN) + FAQ;
+
+    it("is still found: the menu's copy is not the section's", () => {
+      const r = check({ raw: all }, { raw: LAZY, live: all });
+      expect(moved(r)).toEqual(["prod-only:Shop by category"]);
+      expect(r.issues[0]?.details).toContain("4 more were not counted");
+    });
+
+    it("is not said when the server sent it, or when little but the menu's links is left to tell", () => {
+      expect(moved(check({ raw: all }, { raw: all }))).toEqual([]);
+      const few = HEADER + tiles("<p>New this week</p><p>Made to last</p>") + FAQ;
+      expect(moved(check({ raw: few }, { raw: LAZY, live: few }))).toEqual([]);
+      // The links came with the server and some of the words later: not a section that moved.
+      const late = all.replace(OWN, "").replace("Shop by category", "Wait for it");
+      expect(moved(check({ raw: all }, { raw: late, live: all }))).toEqual([]);
+    });
+  });
+
   it("is not said of a section the other side does not have at all: that is not about where it renders", () => {
     const r = check({ raw: PAGE }, { raw: HEADER + FAQ });
     expect(ids(r)).toEqual(["differs:/"].map(() => expect.stringMatching(/^differs:/)));

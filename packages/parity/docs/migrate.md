@@ -503,7 +503,9 @@ capture:
 - `rendering` — `{ mode, pages? }`: whether the section's content is in the HTML prod's server sends (`server`), arrives
   later (`deferred`), or could not be told (`unknown`). Read by looking up the section's final text, link targets and
   images in the raw navigation response: at least 80% found is `server`, at most 20% is `deferred`, and what lies
-  between, or fewer than two of them, is `unknown`. `mixed` = not the same on every page, listed in `pages`. Absent =
+  between, or fewer than two of them, is `unknown`. What the page has outside the section too (a link of the menu)
+  counts only when the response has it in the section's own place; when more is left out than looked up, the
+  section is `unknown`. `mixed` = not the same on every page, listed in `pages`. Absent =
   captured before this existed. While the run contract keeps the source's rendering (`rendering: "as-source"`, the
   default), the porter and the fixer get it with the rule to keep it, and the recorded `navigation` of every route.
 - `reference` — `{ url, selector, note }` when this component is **not** measured
@@ -1034,7 +1036,8 @@ asks again. One answer at a time: run a page's loop, move the phase, park a ques
 - **Navigation strategy.** `nav-strategy` runs `runNavStrategy` (`src/hub/nav-strategy.ts`, `nav-strategy-end`):
   by default (`autonomy.contract.navigation: "as-source"`) each route keeps what production does. `parity nav-modes`
   measures it (`qa/nav-strategy/measured.json`), what the owner recorded wins, and a route nothing could tell is
-  asked in one parked question (`spa`, `reload`, or `/a=spa, /b=reload`), never guessed. The plan step already takes
+  asked in one parked question (`spa`, `reload`, or `/a=spa, /b=reload`), never guessed. One word covers the routes
+  that question lists (`routes`); the ones left, or too many to list, are asked next, and every answer is kept. The plan step already takes
   this measurement and records it, so the first porters have it: a route with a reading is not clicked again here,
   and a failed measurement does not fail the plan (`plan-end` carries `navigation {recorded, left, reason?}`).
   `spa-strategist` is then

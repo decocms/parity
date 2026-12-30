@@ -90,7 +90,7 @@ export function serverHtmlParity(ctx: CheckContext): CheckResult {
         severity,
         page: pair.key,
         summary: `${s.name} is in ${on}'s server HTML and only arrives later on ${other}`,
-        details: `[${pair.viewport}] ${pair[other].url}: of the ${s.total} texts and links ${on}'s server sends for it, ${s.inServerHtml} are in ${other}'s server HTML and ${s.inRenderedPage} in ${other}'s page once it ran. Not sent, for example: ${s.missing
+        details: `[${pair.viewport}] ${pair[other].url}: of the ${s.total} texts and links ${on}'s server sends for it, ${s.inServerHtml} are in ${other}'s server HTML and ${s.inRenderedPage} in ${other}'s page once it ran${s.shared ? ` (${s.shared} more were not counted: ${other} has them in another place too)` : ""}. Not sent, for example: ${s.missing
           .slice(0, 5)
           .map((x) => JSON.stringify(x.slice(0, 80)))
           .join(", ")}.`,
