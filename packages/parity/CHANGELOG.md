@@ -30,7 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   so both use one copy. See `docs/migrate.md`.
 * **The local worker: a task on a branch, in its own git worktree (#905).** One worktree per isolation
   key, one task at a time in it, work saved to the branch, and a worktree removed only when what it
-  holds is on a remote. Library only. See `docs/migrate.md`.
+  holds is on a remote. A build runs with an empty `HOME` and its own package cache. Library only. See `docs/migrate.md`.
 * **Hub settings redone on the design system, and four ways to add a Claude account.** `/settings` is now
   three tabs (Contas do Claude, Máquinas, Hub) built from `@decocms/ui` (surfaces, dialogs, sheets,
   confirmations instead of `window.confirm`/`prompt`), with the admin token behind a lock in the header.
