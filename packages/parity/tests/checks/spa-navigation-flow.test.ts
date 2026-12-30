@@ -118,6 +118,38 @@ describe("spaNavigationFlow", () => {
       }),
     );
     expect(r.issues.length).toBe(0);
+    expect(r.status).toBe("skipped");
+  });
+
+  it("no section marker on either render: skipped, even with a clean SPA navigation", () => {
+    const steps = (side: "prod" | "cand") => [
+      step("navigate-via-spa", "ok", side, { detail: { hydrationErrorCount: 0 } }),
+      step("verify-section-parity", "skipped", side),
+    ];
+    const r = spaNavigationFlow(
+      makeContext({
+        prodFlows: [flow("prod", steps("prod"))],
+        candFlows: [flow("cand", steps("cand"))],
+      }),
+    );
+    expect(r.status).toBe("skipped");
+    expect(r.summary).toMatch(/^nothing compared/);
+  });
+
+  it("sections compared on one viewport only: still a pass, and says how many", () => {
+    const r = spaNavigationFlow(
+      makeContext({
+        viewports: ["mobile", "desktop"],
+        candFlows: [
+          flow("cand", [step("verify-section-parity", "ok", "cand")]),
+          {
+            ...flow("cand", [step("verify-section-parity", "skipped", "cand")]),
+            viewport: "desktop",
+          },
+        ],
+      }),
+    );
     expect(r.status).toBe("pass");
+    expect(r.summary).toMatch(/1 of 2 viewport/);
   });
 });

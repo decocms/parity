@@ -23,6 +23,7 @@ import { DEFAULT_MILESTONE } from "../../../parity/src/migrate/milestones.ts";
 import { type Form, KIND_LABEL, RECOMMENDED, buildIntake, contractWords, emptyForm, stepProblem } from "../lib/wizard.ts";
 import { Section, hscroll } from "./hub-parts.tsx";
 import { CapacityLine } from "./hub-time.tsx";
+import { adminSeed, signedIn } from "../lib/session.ts";
 
 const STEPS = ["Site", "Kind and code", "Target", "Scope", "Budget and autonomy", "Review"] as const;
 const INPUT = "h-9 w-full rounded-lg border border-input bg-background px-2.5 text-sm outline-none focus:ring-2 focus:ring-ring/20";
@@ -65,9 +66,9 @@ function DesignUpload({ f, set, caps }: { f: Form; set: (p: Partial<Form>) => vo
   return (
     <div className="space-y-3 rounded-xl border border-border bg-card p-3">
       {!can && <p className="text-xs text-muted-foreground">Uploading is off on this hub (no admin token configured).</p>}
-      <Field label="Admin token" hint="Uploading writes a file on the hub host, so it takes the same admin token as launching.">
+      {!signedIn() && <Field label="Admin token" hint="Uploading writes a file on the hub host, so it takes the same admin token as launching.">
         <input type="password" value={f.adminToken} onChange={(e) => set({ adminToken: e.target.value })} className={INPUT} aria-label="Admin token for the upload" autoComplete="off" />
-      </Field>
+      </Field>}
       <label className="flex items-start gap-2 text-sm">
         <input type="checkbox" className="mt-1" checked={f.designPublish} disabled={!caps?.design?.publish} onChange={(e) => set({ designPublish: e.target.checked })} />
         <span>Also publish to the remote figma-file<span className="block text-xs text-muted-foreground">{caps?.design?.publish ? "Agents can then read it through the hosted figma-file MCP. Tick before choosing the file." : "Off: the hub host has no PARITY_FIGMA_MCP_TOKEN."}</span></span>
@@ -331,7 +332,7 @@ function ReviewStep({ f, set, targets, caps }: { f: Form; set: (p: Partial<Form>
         <div className="space-y-3">
           <CapacityLine />
           <Field label="Your name (confirms the contract above)"><input value={who} onChange={(e) => setWho(e.target.value)} className={INPUT} aria-label="Your name" /></Field>
-          {caps?.launch ? (
+          {caps?.launch ? !signedIn() && (
             <Field label="Admin token" hint="Launching starts a Claude Code session on the hub host; the hub token alone cannot."><input type="password" value={admin} onChange={(e) => setAdmin(e.target.value)} className={INPUT} aria-label="Admin token" autoComplete="off" /></Field>
           ) : <p className="text-xs text-muted-foreground">Launching is off on this hub (no admin token configured). You can still save a draft.</p>}
           <div className="flex flex-wrap gap-2">
@@ -347,7 +348,7 @@ function ReviewStep({ f, set, targets, caps }: { f: Form; set: (p: Partial<Form>
 
 export function Wizard() {
   const [step, setStep] = useState(0);
-  const [f, setF] = useState<Form>(emptyForm);
+  const [f, setF] = useState<Form>(() => ({ ...emptyForm(), adminToken: adminSeed() }));
   const [targets, setTargets] = useState<TargetInfo[]>([]);
   const [caps, setCaps] = useState<Capabilities | null>(null);
   const set = (p: Partial<Form>) => setF((x) => ({ ...x, ...p }));

@@ -209,7 +209,7 @@ function renderStep(
   };
 
   // Pagination broken down PER PAGE and PER TECHNOLOGY: each scroll (#1, #2…)
-  // shows Fresh vs TanStack side by side, so you see which page loaded faster on
+  // shows prod vs cand side by side, so you see which page loaded faster on
   // each stack. Bars share one scale across all pages for honest comparison.
   const subSteps = (() => {
     if (step.step !== "pagination") return "";
@@ -225,8 +225,8 @@ function renderStep(
         `<div class="subrow"><span class="subrow-who">${who}</span><div class="bar-track"><div class="bar-fill" style="width:${(ms / m) * 100}%;background:${color}"></div></div><span class="bar-val">${fmtMs(ms)}</span></div>`;
       return `<div class="subpage">
         <div class="subpage-label">${L(`Página ${i + 1}`, `Page ${i + 1}`, lang)}${note ? ` <span class="subpage-note">${esc(note)}</span>` : ""}</div>
-        ${bar2(pp, "Fresh", DECK.faint)}
-        ${bar2(cp, "TanStack", DECK.soft)}
+        ${bar2(pp, "prod", DECK.faint)}
+        ${bar2(cp, "cand", DECK.soft)}
       </div>`;
     }).join("");
     return `<div class="subbars">${rows}</div>`;
@@ -240,15 +240,15 @@ function renderStep(
   const failNote = (candFailed ? candStep?.note : prodStep?.note) ?? "";
   const delta = failed
     ? `<div class="step-delta"><strong style="color:${DECK.bad}">⚠ ${L("erro", "error", lang)}</strong>
-         <span class="step-delta-sub">${L(candFailed ? "TanStack falhou" : "Fresh falhou", candFailed ? "TanStack failed" : "Fresh failed", lang)}</span></div>`
+         <span class="step-delta-sub">${L(candFailed ? "cand falhou" : "prod falhou", candFailed ? "cand failed" : "prod failed", lang)}</span></div>`
     : `<div class="step-delta" style="color:${tone}"><strong>${pctChange(p, c)}</strong>
-         <span class="step-delta-sub">${L("vs. Fresh", "vs. Fresh", lang)}</span></div>`;
+         <span class="step-delta-sub">${L("vs. prod", "vs. prod", lang)}</span></div>`;
 
   // #259: a hover that never produced a `Sec-Purpose: prefetch` request means the
   // bar is a cold navigation. Say so, or it reads as the prefetch-enabled number.
   const coldSides = [
-    prodStep?.prefetched === false ? "Fresh" : "",
-    candStep?.prefetched === false ? "TanStack" : "",
+    prodStep?.prefetched === false ? "prod" : "",
+    candStep?.prefetched === false ? "cand" : "",
   ]
     .filter(Boolean)
     .join(" + ");
@@ -260,7 +260,7 @@ function renderStep(
       )}</div>`
     : "";
 
-  const noiseWho = noise?.side === "cand" ? "TanStack" : "Fresh";
+  const noiseWho = noise?.side ?? "prod";
   const noiseNote = noise
     ? `<div class="step-note step-note-noise">~ ${L(
         `${noiseWho} variou ${fmtMs(noise.noiseMs)} entre as passadas; uma diferença de ${fmtMs(noise.deltaMs)} está dentro desse ruído — não dá para atribuir.`,
@@ -276,16 +276,16 @@ function renderStep(
       ${delta}
     </div>
     <div class="step-bars">
-      ${bar(p, "Fresh", prodFailed ? DECK.bad : DECK.faint, prodStep)}
-      ${bar(c, "TanStack", candFailed ? DECK.bad : DECK.soft, candStep)}
+      ${bar(p, "prod", prodFailed ? DECK.bad : DECK.faint, prodStep)}
+      ${bar(c, "cand", candFailed ? DECK.bad : DECK.soft, candStep)}
       ${subSteps}
     </div>
     ${failed ? `<div class="step-note step-note-err">⚠ ${L(failNote, failNote, lang)}</div>` : candStep?.note ? `<div class="step-note">${L(candStep.note, candStep.note, lang)}</div>` : ""}
     ${coldNote}
     ${noiseNote}
     <div class="step-shots">
-      ${figure(shotKey ? prod.screenshots[shotKey] : undefined, "Fresh", prodFailed ? DECK.bad : DECK.faint, prodStep?.url, scroll)}
-      ${figure(shotKey ? cand.screenshots[shotKey] : undefined, "TanStack", candFailed ? DECK.bad : DECK.soft, candStep?.url, scroll)}
+      ${figure(shotKey ? prod.screenshots[shotKey] : undefined, "prod", prodFailed ? DECK.bad : DECK.faint, prodStep?.url, scroll)}
+      ${figure(shotKey ? cand.screenshots[shotKey] : undefined, "cand", candFailed ? DECK.bad : DECK.soft, candStep?.url, scroll)}
     </div>
   </section>`;
 }
@@ -323,7 +323,7 @@ function renderVitals(prod: SideBenchmark, cand: SideBenchmark, lang: string): s
   <div class="vitals">
     <div class="eyebrow">${L("MÉTRICAS DE LABORATÓRIO", "LAB METRICS", lang)}</div>
     <h2>Web Vitals (Lighthouse ${ff})</h2>
-    <p class="annotation">${L("Primeira visita fria — Fresh → TanStack por página. Distinto dos tempos de navegação aquecida acima.", "Cold first visit — Fresh → TanStack per page. Distinct from the warm navigation timings above.", lang)}</p>
+    <p class="annotation">${L("Primeira visita fria — prod → cand por página. Distinto dos tempos de navegação aquecida acima.", "Cold first visit — prod → cand per page. Distinct from the warm navigation timings above.", lang)}</p>
     <table>
       <thead><tr><th></th><th>LCP</th><th>FCP</th><th>TTFB</th><th>TBT</th><th>CLS</th></tr></thead>
       <tbody>${rows}</tbody>
@@ -353,7 +353,7 @@ function renderViewport(report: BenchmarkReport, viewport: string, lang: string)
       return `<div class="tile">
         <span class="tile-val" style="color:${tone}">${fmtMs(cs.ms)}</span>
         <span class="tile-label">${L(label.pt, label.en, lang)}</span>
-        <span class="tile-sub">${L(`antes (Fresh): ${fmtMs(p)}`, `before (Fresh): ${fmtMs(p)}`, lang)} · <b style="color:${tone}">${pctChange(p, cs.ms)}</b></span>
+        <span class="tile-sub">${L(`antes (prod): ${fmtMs(p)}`, `before (prod): ${fmtMs(p)}`, lang)} · <b style="color:${tone}">${pctChange(p, cs.ms)}</b></span>
       </div>`;
     })
     .join("");
@@ -367,9 +367,9 @@ function renderViewport(report: BenchmarkReport, viewport: string, lang: string)
       <div class="hero-nums">
         <div class="eyebrow">${L("TEMPO TOTAL DA JORNADA", "TOTAL JOURNEY TIME", lang)}</div>
         <div class="hero-total">
-          <div class="ht-side"><span class="ht-num" style="color:${DECK.faint}">${fmtMs(prod.totalMs)}</span><span class="ht-cap">Fresh</span></div>
+          <div class="ht-side"><span class="ht-num" style="color:${DECK.faint}">${fmtMs(prod.totalMs)}</span><span class="ht-cap">prod</span></div>
           <span class="ht-arrow">→</span>
-          <div class="ht-side"><span class="ht-num" style="color:${DECK.soft}">${fmtMs(cand.totalMs)}</span><span class="ht-cap">TanStack</span></div>
+          <div class="ht-side"><span class="ht-num" style="color:${DECK.soft}">${fmtMs(cand.totalMs)}</span><span class="ht-cap">cand</span></div>
         </div>
         <div class="hero-speedup">${
           head.reliable
@@ -377,7 +377,7 @@ function renderViewport(report: BenchmarkReport, viewport: string, lang: string)
             : `<span class="hs-inconclusive" style="color:${DECK.bad}">⚠ ${L("inconclusivo", "inconclusive", lang)}</span> ${L("— passo(s) capado(s)/com erro, ver aviso abaixo", "— capped/failed step(s), see warning below", lang)}`
         }</div>
       </div>
-      ${figure(cand.screenshots.home, "TanStack", DECK.soft, cand.base, true)}
+      ${figure(cand.screenshots.home, "cand", DECK.soft, cand.base, true)}
     </div>
 
     <div class="eyebrow section-eyebrow">${L("OS CINCO PASSOS, LADO A LADO", "THE FIVE STEPS, SIDE BY SIDE", lang)}</div>
@@ -390,8 +390,8 @@ function renderViewport(report: BenchmarkReport, viewport: string, lang: string)
             lang,
           )
         : L(
-            "Faixas = mín–máx entre as passadas medidas. Só compare números deste mesmo relatório: entre execuções diferentes o Fresh chega a variar 2×.",
-            "Ranges = min–max across the measured passes. Only compare numbers within this report: between separate runs Fresh varies by up to 2×.",
+            "Faixas = mín–máx entre as passadas medidas. Só compare números deste mesmo relatório: entre execuções diferentes o mesmo site chega a variar 2×.",
+            "Ranges = min–max across the measured passes. Only compare numbers within this report: between separate runs the same site varies by up to 2×.",
             lang,
           )
     }</p>
@@ -411,7 +411,7 @@ function failureBanner(report: BenchmarkReport, lang: string): string {
       // Skip the intentional "not applicable" variant (ms 0 but ok).
       if (step.ok === false) {
         const label = STEP_LABELS[step.step] ?? { pt: step.step, en: step.step };
-        const who = s.side === "cand" ? "TanStack" : "Fresh";
+        const who = s.side;
         fails.push(`${who} · ${lang === "en" ? label.en : label.pt}: ${step.note ?? "erro"}`);
       }
     }
@@ -432,7 +432,7 @@ function methodologyModal(report: BenchmarkReport, lang: string): string {
     <h3>1. Batedor (uma vez)</h3>
     <p>Um explorador valida, no navegador, uma categoria (PLP) e um produto (PDP) que <b>funcionam nos DOIS sites</b> — renderizam produto de verdade, sem página de erro. As MESMAS páginas são usadas nos dois lados.</p>
     <h3>2. Visitante recorrente (aquecimento)</h3>
-    <p>Cada lado roda o fluxo <code>${report.warmupRuns}×</code> antes de medir, aquecendo a borda (Cloudflare) <b>e o cache do navegador</b> — no mesmo contexto. Assim o bundle JS do SPA e os assets já estão em cache na hora de medir, como um cliente que já visitou antes.</p>
+    <p>Cada lado roda o fluxo <code>${report.warmupRuns}×</code> antes de medir, aquecendo a borda <b>e o cache do navegador</b> — no mesmo contexto. Assim o bundle JS do SPA e os assets já estão em cache na hora de medir, como um cliente que já visitou antes.</p>
     <h3>3. Medição — por TEMPO, não pelo HAR</h3>
     <p>Medimos <b>tempo de relógio (wall-clock)</b>, não o waterfall do HAR. Para cada navegação, o cronômetro começa <b>no clique</b> e para <b>quando a primeira imagem de produto da página de destino renderiza</b> (decodificada, ≥120px). É o tempo que o usuário realmente percebe.</p>
     <ul>
@@ -449,7 +449,7 @@ function methodologyModal(report: BenchmarkReport, lang: string): string {
     <h3>1. Scout (once)</h3>
     <p>An explorer validates, in the browser, a category (PLP) and a product (PDP) that <b>work on BOTH sites</b> — they render a real product, no error page. The SAME pages are used on both sides.</p>
     <h3>2. Returning visitor (warmup)</h3>
-    <p>Each side runs the flow <code>${report.warmupRuns}×</code> before measuring, warming the edge (Cloudflare) <b>and the browser cache</b> in the same context. So the SPA's JS bundle and assets are already cached at measure time, like a shopper who has visited before.</p>
+    <p>Each side runs the flow <code>${report.warmupRuns}×</code> before measuring, warming the edge <b>and the browser cache</b> in the same context. So the SPA's JS bundle and assets are already cached at measure time, like a shopper who has visited before.</p>
     <h3>3. Measurement — by TIME, not the HAR</h3>
     <p>We measure <b>wall-clock time</b>, not the HAR waterfall. For each navigation the clock starts <b>at the click</b> and stops <b>when the first product image of the destination renders</b> (decoded, ≥120px) — the time a user actually perceives.</p>
     <ul>
@@ -668,9 +668,9 @@ ${report.favicon ? `<link rel="icon" href="${esc(report.favicon)}"/>` : ""}
     <h1>${L("A navegação, medida passo a passo — antes e depois.", "The journey, measured step by step — before and after.", lang)}</h1>
     <div class="kicker">${L("Home → listagem → paginação → produto → variante. Cache aquecido e prefetch por hover nos dois sites.", "Home → listing → pagination → product → variant. Warm cache and hover-prefetch on both sites.", lang)}</div>
     <div class="sites">
-      <span>${L("Antes", "Before", lang)}: <b>${esc(domainOf(report.prodUrl))}</b> (Fresh)</span>
+      <span>${L("Antes", "Before", lang)}: <b>${esc(domainOf(report.prodUrl))}</b> (prod)</span>
       <span>·</span>
-      <span>${L("Depois", "After", lang)}: <b>${esc(domainOf(report.candUrl))}</b> (TanStack)</span>
+      <span>${L("Depois", "After", lang)}: <b>${esc(domainOf(report.candUrl))}</b> (cand)</span>
     </div>
   </header>
 
@@ -683,15 +683,15 @@ ${report.favicon ? `<link rel="icon" href="${esc(report.favicon)}"/>` : ""}
   <div class="method">
     <b>${L("Metodologia", "Methodology", lang)}.</b>
     ${L(
-      `Um explorador ("batedor") valida, nos DOIS sites, uma categoria (PLP) e um produto (PDP) que realmente funcionam (renderizam produto, sem erro) e fixa as MESMAS páginas para ambos. Depois, no cenário do VISITANTE RECORRENTE, cada lado aquece ${report.warmupRuns}× a borda (Cloudflare) E o cache do navegador (então o bundle JS do SPA e os assets já ficam em cache, como quem já visitou antes) e então medimos ${report.measuredRuns}× (mediana) a navegação real: home → menu hambúrguer → PLP → paginação → produto → produto→produto (SPA na shelf) → variante. Cada tempo é medido até um sinal de conteúdo real (a imagem do produto renderizar), não até "networkidle" (os trackers do Fresh nunca ficam ociosos). Web Vitals via Lighthouse.`,
-      `A scout validates, on BOTH sites, a category (PLP) and a product (PDP) that actually work (render a product, no error) and pins the SAME pages for both. Then, in the RETURNING-VISITOR scenario, each side warms the edge (Cloudflare) AND the browser cache ${report.warmupRuns}× (so the SPA's JS bundle and assets are already cached, like someone who has visited before) and we measure ${report.measuredRuns}× (median) the real navigation: home → hamburger menu → PLP → pagination → product → product→product (SPA shelf hop) → variant. Each timing is measured to a real content signal (the product image rendering), not to "networkidle" (Fresh's trackers never go idle). Web Vitals via Lighthouse.`,
+      `Um explorador ("batedor") valida, nos DOIS sites, uma categoria (PLP) e um produto (PDP) que realmente funcionam (renderizam produto, sem erro) e fixa as MESMAS páginas para ambos. Depois, no cenário do VISITANTE RECORRENTE, cada lado aquece ${report.warmupRuns}× a borda E o cache do navegador (então o bundle JS do SPA e os assets já ficam em cache, como quem já visitou antes) e então medimos ${report.measuredRuns}× (mediana) a navegação real: home → menu hambúrguer → PLP → paginação → produto → produto→produto (SPA na shelf) → variante. Cada tempo é medido até um sinal de conteúdo real (a imagem do produto renderizar), não até "networkidle" (trackers de terceiros podem nunca ficar ociosos). Web Vitals via Lighthouse.`,
+      `A scout validates, on BOTH sites, a category (PLP) and a product (PDP) that actually work (render a product, no error) and pins the SAME pages for both. Then, in the RETURNING-VISITOR scenario, each side warms the edge AND the browser cache ${report.warmupRuns}× (so the SPA's JS bundle and assets are already cached, like someone who has visited before) and we measure ${report.measuredRuns}× (median) the real navigation: home → hamburger menu → PLP → pagination → product → product→product (SPA shelf hop) → variant. Each timing is measured to a real content signal (the product image rendering), not to "networkidle" (third-party trackers may never go idle). Web Vitals via Lighthouse.`,
       lang,
     )}
     <br/><br/>
     <b>${L("Passo SPA (shelf)", "SPA step (shelf)", lang)}:</b>
     ${L(
-      "na PDP, com cache quente e prefetch, clicamos num produto da prateleira de recomendados — uma navegação produto→produto que sempre existe. É o teste de SPA mais confiável: no TanStack é navegação SPA (instantânea), no Fresh é recarregar a página inteira.",
-      "on the PDP, with a warm cache and prefetch, we click a product in the recommendation shelf — a product→product navigation that always exists. It's the most reliable SPA test: on TanStack it's an instant SPA navigation, on Fresh it's a full page reload.",
+      "na PDP, com cache quente e prefetch, clicamos num produto da prateleira de recomendados — uma navegação produto→produto que sempre existe. É o teste de SPA mais confiável: um site com navegação SPA troca só o conteúdo, um site sem ela recarrega a página inteira.",
+      "on the PDP, with a warm cache and prefetch, we click a product in the recommendation shelf — a product→product navigation that always exists. It's the most reliable SPA test: a site with SPA navigation swaps only the content, a site without it reloads the whole page.",
       lang,
     )}
     <br/><br/>

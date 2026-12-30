@@ -174,3 +174,41 @@ describe("design source", () => {
     await expect(launchMigration(opts({ intake: di(file) }), fake({ existing: [file] }).exec)).rejects.toThrow("import the design");
   });
 });
+
+describe("a launch on a given credential", () => {
+  const KEY = "sk-ant-api03-RECOGNIZABLE";
+  const env = { ANTHROPIC_API_KEY: KEY, CLAUDE_CODE_OAUTH_TOKEN: undefined, PARITY_HUB_URL: undefined };
+
+  it("hands it to tmux over stdin: never in a command, the plan or the disk", async () => {
+    const { exec, calls } = fake();
+    const inputs: string[] = [];
+    const spy: Exec = { ...exec, run: (cmd, cwd, input) => {
+      if (input) inputs.push(input);
+      return exec.run(cmd, cwd);
+    } };
+    const r = await launchMigration(opts({ env }), spy);
+    expect(r.migrate).toBe("sent");
+    expect(calls).toContainEqual(["tmux", "start-server", ";", "source-file", "-"]);
+    expect(calls.some((c) => c[1] === "new-session")).toBe(false);
+    expect(inputs).toHaveLength(1);
+    expect(inputs[0]).toMatch(new RegExp(`^new-session -e ANTHROPIC_API_KEY=${KEY} -d -s migration-acme-store -c `));
+    // What would win over the key is unset, and the machine's own login cannot be the answer to a prompt.
+    expect(inputs[0]).toContain("env -u CLAUDE_CODE_OAUTH_TOKEN -u PARITY_HUB_URL claude");
+    expect(inputs[0]).toContain("apiKeyHelper");
+    expect(JSON.stringify([calls, r.plan])).not.toContain(KEY);
+    expect(readFileSync(join(r.plan.targetDir, ".parity", "intake.json"), "utf8")).not.toContain(KEY);
+  });
+
+  it("a refused session says so without it", async () => {
+    const { exec } = fake();
+    const no: Exec = { ...exec, run: (cmd, cwd) => (cmd[1] === "start-server" ? { status: 1, stdout: "" } : exec.run(cmd, cwd)) };
+    const e = await launchMigration(opts({ env }), no).catch((x: Error) => x);
+    expect((e as Error).message).toContain("start the tmux session failed");
+    expect((e as Error).message).not.toContain(KEY);
+  });
+
+  it("without one, the command is the one it always was", () => {
+    const p = planLaunch(opts(), fake().exec);
+    expect(JSON.stringify(p.steps)).not.toMatch(/apiKeyHelper|"env/);
+  });
+});

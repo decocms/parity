@@ -11,6 +11,7 @@
  */
 
 import { recountPassed } from "../checks/lib/counts.ts";
+import { retiredCauseOf } from "../checks/lib/stack-causes.ts";
 import { MODULES, moduleOfCheck } from "../checks/modules.ts";
 import type { MigrationPlan } from "../migrate/plan.ts";
 import type { CheckResult, ExpectedDivergence, Issue } from "../types/schema.ts";
@@ -37,7 +38,7 @@ function namesComponent(rule: ExpectedDivergence, issue: Issue): boolean {
   const name = (rule.match ?? "").trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   if (!name) return false;
   return new RegExp(`(?<![\\p{L}\\p{N}])${name}(?![\\p{L}\\p{N}])`, "iu").test(
-    `${issue.summary}\n${issue.details ?? ""}`,
+    `${issue.summary}\n${issue.details ?? ""}\n${retiredCauseOf(issue)}`,
   );
 }
 
@@ -150,7 +151,10 @@ function ruleMatches(rule: ExpectedDivergence, issue: Issue): boolean {
   if (rule.check && rule.check !== issue.check && moduleOfCheck(issue.check) !== rule.check)
     return false;
   if (rule.page && rule.page !== issue.page) return false;
-  if (rule.match?.trim() && !matchExpectedDivergence([issue.summary, issue.details], [rule]))
+  if (
+    rule.match?.trim() &&
+    !matchExpectedDivergence([issue.summary, issue.details, retiredCauseOf(issue)], [rule])
+  )
     return false;
   return true;
 }

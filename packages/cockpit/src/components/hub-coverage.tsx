@@ -6,11 +6,12 @@
  * - the waive control renders only when `/api/context` says `writes` (the loopback cockpit). On the
  *   hub the route does not exist, so a button there could only fail.
  */
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
-import { type Coverage, type CoverageRow, type HubOverview, contextOnce, loadCoverage, waiveCoveragePage } from "../lib/hub.ts";
+import { type Coverage, type CoverageRow, type HubOverview, contextOnce, inHost, loadCoverage, waiveCoveragePage } from "../lib/hub.ts";
 import { S } from "../lib/strings.ts";
-import { Empty, Section, Skeleton, SplitBar, StatusChip } from "./hub-parts.tsx";
+import { Empty, ReadFailed, Section, Skeleton, SplitBar, StatusChip } from "./hub-parts.tsx";
+import { HostReads } from "./hub-time.tsx";
 
 const LISTED = 50;
 
@@ -56,12 +57,13 @@ function WaiveForm({ path, onDone }: { path: string; onDone: () => void }) {
 
 /** The ledger's rows: uncovered pages (click → page worksheet), waived pages, site-index routes never compared. */
 export function CoverageSection({ hub, onOpen }: { hub: HubOverview; onOpen?: (link: string) => void }) {
-  const [c, setC] = useState<Coverage | null>(null);
+  const [c, setC] = useState<Coverage | null | undefined>(undefined);
   const [writes, setWrites] = useState(false);
   const [tick, setTick] = useState(0);
+  const host = useContext(HostReads);
   const p = hub.coverage?.pages;
   // Re-read when the polled counts move, or after a waiver: the rows are not polled on their own.
-  const key = `${p?.covered}|${p?.partial}|${p?.unseen}|${p?.waived}|${hub.coverage?.runs}|${tick}`;
+  const key = `${p?.covered}|${p?.partial}|${p?.unseen}|${p?.waived}|${hub.coverage?.runs}|${tick}|${host}`;
   // biome-ignore lint/correctness/useExhaustiveDependencies: key is the trigger
   useEffect(() => {
     void loadCoverage().then(setC);
@@ -74,7 +76,9 @@ export function CoverageSection({ hub, onOpen }: { hub: HubOverview; onOpen?: (l
   const right = c && !c.inconclusive ? `${c.pages.covered} de ${c.pages.total} páginas · ${c.runs} run(s)` : undefined;
   return (
     <Section title={`${S.tile.coverage}: a próxima fila`} right={right} id="coverage-list">
-      {!c ? (
+      {c === null ? (
+        <ReadFailed />
+      ) : !c ? (
         <div aria-busy aria-label={S.ready.reading} className="space-y-2"><Skeleton className="h-10" /><Skeleton className="h-10" /></div>
       ) : c.inconclusive ? (
         <>
@@ -122,6 +126,8 @@ function CoverageRows({ c, score, scoreRun, writes, onOpen, onWaived }: { c: Cov
       ) : (
         c.pages.total > 0 && <p className="text-sm text-tone-ok">Todas as páginas do plano foram comparadas nos dois lados{waived.length ? ", ou dispensadas" : ""}.</p>
       )}
+
+      {inHost() && open.length > 0 && <p className="text-xs text-muted-foreground">{S.ownerOnly.waive}</p>}
 
       {waived.length > 0 && (
         <div>

@@ -139,6 +139,15 @@ export function computeSectionParityRegression(input: SectionParityInput): Secti
   };
 }
 
+/**
+ * Zero markers on both renders is not "equal": the page carries nothing this step can count (another
+ * stack, or a DOM read that failed), so nothing was compared.
+ */
+export function sectionParityStatus(r: SectionParityResult): StepCapture["status"] {
+  if (r.f5Signal === 0 && r.spaSignal === 0) return "skipped";
+  return r.regression ? "failed" : "ok";
+}
+
 async function countSectionMarkerNodes(page: Page): Promise<number> {
   return withCap(
     page
@@ -466,10 +475,12 @@ export async function flowSpaNavigation(ctx: FlowContext): Promise<FlowResult> {
       spaDomCount,
     });
 
-    const step3Status: StepCapture["status"] = parity.regression ? "failed" : "ok";
+    const step3Status: StepCapture["status"] = sectionParityStatus(parity);
     const step3Note = parity.regression
       ? `SPA-nav render mostrou menos sections que F5 do mesmo destino (${parity.signalSource}: ${parity.spaSignal} < ${parity.f5Signal})`
-      : undefined;
+      : step3Status === "skipped"
+        ? "nothing compared: no section marker on the SPA render or on the F5 render"
+        : undefined;
     steps.push({
       step: 3,
       name: "verify-section-parity",
@@ -488,7 +499,9 @@ export async function flowSpaNavigation(ctx: FlowContext): Promise<FlowResult> {
       },
       actionDescription: parity.regression
         ? `Regressão de sections detectada — ${step3Note}`
-        : `Paridade de sections OK (${parity.signalSource}: spa=${parity.spaSignal}, f5=${parity.f5Signal})`,
+        : step3Status === "skipped"
+          ? "Paridade de sections não verificada: nenhum marcador de section nos dois renders"
+          : `Paridade de sections OK (${parity.signalSource}: spa=${parity.spaSignal}, f5=${parity.f5Signal})`,
     });
     reportEnd(3, "verify-section-parity", step3Status, Date.now() - t3, step3Note);
 

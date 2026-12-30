@@ -6,6 +6,7 @@
  */
 
 import { componentDirName } from "../extract/naming.ts";
+import { skillPart } from "../llm/skill.ts";
 import type { MigrationBundle } from "../types/migrate.ts";
 
 export function buildMigrationPrompt(
@@ -18,9 +19,7 @@ export function buildMigrationPrompt(
 
   md(`# Migration prompt: ${bundle.url}`);
   md("");
-  md("You are migrating this storefront to a new framework. This folder is an");
-  md("AI-ready snapshot of the live site — theme, page structure, and per-component");
-  md("detail (suggested Tailwind classes, interaction hints, e2e selectors).");
+  md(skillPart("migration-prompt", "intro"));
   md("");
   md(`- **Source platform**: ${bundle.platform}`);
   md(`- **Captured**: ${bundle.timestamp} (${bundle.viewport})`);
@@ -28,9 +27,7 @@ export function buildMigrationPrompt(
   md("");
   const partial = bundle.pages.filter((p) => p.deferral && !p.deferral.complete);
   if (partial.length) {
-    md("> **Partial inventory.** Deferred sections on these pages could not be resolved, so the");
-    md("> component list below is missing whatever they hold (selectors are in");
-    md("> `migration-plan.json` → `pages[].deferral.unresolved`):");
+    md(skillPart("migration-prompt", "partial-inventory"));
     for (const p of partial) md(`> - \`${p.path}\`: ${p.deferral!.unresolved.length} unresolved`);
     md("");
   }
@@ -48,15 +45,7 @@ export function buildMigrationPrompt(
     md("");
   }
 
-  md("## How to work");
-  md("");
-  md("1. Read `index.md` for the theme tokens and the component map.");
-  md("2. Start with **global** components (header/footer/minicart) — they appear on");
-  md("   every page — then do page components per page kind (home → PLP → PDP).");
-  md("3. For each component, open its `components/<folder>/README.md`: use the");
-  md("   suggested Tailwind classes as the styling source of truth, keep the raw HTML");
-  md("   only as a structure reference, and wire the listed e2e selectors.");
-  md("4. Apply the theme tokens once, globally, then reference them (`bg-primary`).");
+  md(skillPart("migration-prompt", "how-to-work"));
   md("");
 
   const globals = bundle.components.filter((c) => c.scope === "global");

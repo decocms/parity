@@ -116,7 +116,8 @@ things to port).
 ### Page kinds and the site profile
 
 `classifyPath` reads URL shape, and a single-segment slug fits a store
-department as well as an "about" or "blog" page. A storefront kind (`plp`,
+department as well as a content page (only the obvious ones, such as `/about` and
+`/blog`, are `other` by name). A storefront kind (`plp`,
 `pdp`) is only assigned when the site profile (the one `parity run` uses:
 `commerce` / `content`, from the commerce backend and platform signals in the
 home HTML) is `commerce`. On a `content` site those pages are `other`, and the

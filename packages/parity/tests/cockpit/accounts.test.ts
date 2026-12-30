@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ESTIMATE_NOTE, MARGIN_NOTE, PLAN_LABEL, ROUTING_NOTE, agoText, buildWindow, daysText, capText, expiresText, lastUsedText, parseCap, etaText, listText, parseList, scopeText, stateText, usageText, windowText } from "../../../cockpit/src/lib/accounts.ts";
+import { ESTIMATE_NOTE, MARGIN_NOTE, PLAN_LABEL, ROUTING_NOTE, agoText, buildWindow, daysText, capText, expiresText, keyText, lastUsedText, parseCap, etaText, listText, parseList, scopeText, stateText, usageText, windowText } from "../../../cockpit/src/lib/accounts.ts";
 import type { AccountUsage } from "../../../cockpit/src/lib/hub.ts";
 
 const usage = (over: Partial<AccountUsage> = {}): AccountUsage => ({
@@ -25,6 +25,14 @@ describe("accounts screen logic", () => {
     expect(MARGIN_NOTE).toMatch(/Desligada por padrão/);
     expect(scopeText({})).toBe("contas: todas · papéis: todos");
     expect(scopeText({ labels: ["acct-a"], roles: ["other"] })).toBe("contas: acct-a · papéis: other");
+  });
+
+  it("an API key nobody checked is not shown as accepted", () => {
+    const now = Date.parse("2026-01-01T00:10:00Z");
+    const live = { at: "2026-01-01T00:00:00Z", invalid: false, fresh: true, status: null, claim: null, h5: null, d7: null };
+    expect(keyText({ live: null }, now)).toBe("não verificada");
+    expect(keyText({ live }, now)).toBe("aceita pela Anthropic há 10 min");
+    expect(keyText({ live: { ...live, invalid: true } }, now)).toBe("recusada pela Anthropic há 10 min");
   });
 
   it("marks every number as an estimate and never invents one for a plan with no allowance", () => {

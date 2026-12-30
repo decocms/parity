@@ -159,6 +159,8 @@ export function detectFromPage(
   } else if (platform !== "unknown") {
     suggestedKind = "storefront-replatform";
     suggestedTarget = "tanstack-deco";
+    // Nothing on the page points at a target: say it is a default, or it reads as a finding.
+    note = "The suggested target is parity's default for a hosted storefront, not something read from the site.";
     if (platform === "vtex-io") alternativeTargets = ["faststore-v4"];
   }
   const out: ReturnType<typeof detectFromPage> = {

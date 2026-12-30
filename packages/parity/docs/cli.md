@@ -70,7 +70,7 @@
 | `parity mcp` | Expose the migration over MCP on stdio — state, board, worksheet, run verdicts ([`mcp.md`](./mcp.md)) |
 | `parity catalog` | Move a product catalog between platforms: `--from <source> --to <target>` (VTEX → Nuvemshop today), idempotent plan, resumable load, rollback, storefront assets. Same tree as the standalone `catalog` bin — reference: [`packages/catalog/README.md`](../../catalog/README.md) |
 | `parity cockpit` | The hub's React app on loopback with the writes on: component status and as-is / upgrade decisions, headless tasks, settings, PRs; the pre-React page at `/legacy` ([`cockpit.md`](./cockpit.md)) |
-| `parity hub` | The running migration on a phone and over MCP: run state with a stopped/stale alert, agents, live events, rounds, hunter findings, queue, parked questions (answerable) and owner tasks (sent to `inbox.jsonl`). `--dir`, `--host` (non-loopback requires `--token`/`PARITY_HUB_TOKEN`), `--port 4400`; `/mcp` is Streamable HTTP with the MCP App `ui://parity/hub` ([`hub.md`](./hub.md)) |
+| `parity hub` | The running migration on a phone and over MCP: run state with a stopped/stale alert, agents, live events, rounds, hunter findings, queue, parked questions (answerable) and owner tasks (sent to `inbox.jsonl`). `--dir`, `--host` (non-loopback requires `--token`/`PARITY_HUB_TOKEN`), `--port 4400`; `--sign-in-org`/`--admins`/`--studio-url` make people sign in with deco Studio instead of the token, each organization seeing only its own migrations; `/mcp` is Streamable HTTP with the MCP App `ui://parity/hub` ([`hub.md`](./hub.md)) |
 | `parity intake validate\|schema\|targets\|detect\|gaps` | The migration intake ([below](#parity-intake--the-answers-up-front)) |
 | `parity design import\|pages\|inspect\|search\|tokens\|render\|assets\|diff\|changes\|plan` | A Figma `.fig` as the design source: read it, render nodes, export assets, judge a candidate against a frame (exit 0 identical / 1 differs / 2 inconclusive, with the vertical offsets and the layers holding the error when it differs), list what a newer file changed (`changes`); `--remote` reads a hosted figma-file MCP ([`design.md`](./design.md)) |
 | `parity migrate new --intake <file>` | Start a migration from an intake: folders, clones, tmux session, `/parity:migrate` ([below](#starting-a-migration-from-an-intake)) |
@@ -230,7 +230,8 @@ compared" (`compared: 0` — e.g. `plp-sorting` on a client-rendered listing; na
 `notJudgedInScope` and printed beside the verdict) or (b) fewer than `MIN_JUDGED` (3, or the number
 of checks that ran if smaller) checks judged anything. A flow or module nobody asked for
 (`--flows none`: "não estava no escopo do run") carries no counts and stays neutral, so the
-per-fix loop is unaffected. A real fail or warn still wins over this.
+per-fix loop is unaffected. A real fail or warn still wins over this. When every module measured
+nothing the run is `inconclusive` too, even if a check that compared nothing said `warn`.
 
 A partial run that *did* execute some checks still reports on what it measured — that is what the
 `partial-run` caveat is for. `inconclusive` is strictly the nothing-at-all case, plus one sibling:
@@ -330,7 +331,7 @@ alias in `requestedModel`.
 | `--pages-file <path>` | Same as `--pages`, read from a text file (one entry per line, `#` comments). Overrides `--pages` when both are set |
 | `--no-warm` | Don't warm each side's URL before measuring vitals. By default every vitals-measured page (flow pages, `--vitals-pages`, visual-diff captures) is loaded once on **both** sides first, in a throwaway page with the measurement's device and cookies (its own context, so the measured load still has a cold browser cache), so a cold edge/loader/deferred-section cache on whichever side hit the route first isn't reported as a `web-vitals-mobile` or `cookie-cep-modal-cls` regression. Adds roughly one page load per measured page. Ignored under `--bypass-cache`, which measures cold on purpose. `report.json` records it under `vitalsWarmup` (`enabled`, `skippedReason`, `loadsPerPage`, `pages`, `loads`, `failed`, `totalMs`) |
 | `--no-prime-cand` | Don't prime a local dev candidate. When `--cand` is a localhost URL (a Vite-style server that compiles each route and its client modules on first request), `parity run` requests each distinct candidate URL once, **one at a time**, in a real page, with a 90s per-URL cap and no measurement, before each capture pass: `/` before the flows, the extra-vitals pages before that pass, the visual-diff pages (explicit, golden or sitemap-sampled) before that pass. Each URL is primed once per run. Pages a flow discovers on its own (PLP/PDP links) are not primed. Never applies to prod or a non-local candidate. A URL that never answers is recorded and the run continues. Separate from `--no-warm` because it is cand-only, measures nothing, and still runs under `--bypass-cache` (a compile cache is not an HTTP cache). Its cost is its own `prime-cand` line in the timing summary; `report.json.candPrime` records `attempted`, `failedUrls`, `totalMs`, `retried`, `recovered`. Also, for a local candidate, a visual or extra-vitals capture that never answered (status 0 / navigation timeout) is retried **once**, sequentially, after the pass's parallel batch (`PageCapture.retried: true`); a 404/500, prod and remote candidates are never retried, and `--no-prime-cand` does not turn the retry off. If more than a quarter of the warm-up + priming loads (at least two) never answer, the run prints a warning and adds the `cand-cold` run caveat. A local candidate also gets fewer simultaneous captures (2 contexts in the extra-vitals and visual passes, prod keeps 4) and its link/SSR probes wait 60s instead of aborting at 8-15s: an aborted request is what wedges a dev server mid-run (see the `cand-degraded` caveat). `--no-prime-cand` turns off the degradation watch too, since its baseline is the priming |
-| `--accept-prod-quirks` | Demote prod-side cart-empty journey failures (VTEX session quirk) from failed to skipped — see issue #12 |
+| `--accept-prod-quirks` | Demote prod-side cart-empty journey failures (the session loses the cart between pages) from failed to skipped — see issue #12 |
 | `--cand-is-production` | Cand is the final production domain. Turns off staging detection — by default a cand on another host that is `noindex` on every page prod indexes, or a cand on a local dev host (`localhost`, `127.0.0.0/8`, `[::1]`, `*.localhost`) with a non-local prod, is treated as a staging host: noindex/nofollow, third-party origins missing on cand and third-party request failures on cand become `inconclusive`, and `caveats` gets `cand-staging-host` |
 | `--record <dir>` | Save the exact input the checks ran on into `<dir>` (new or empty — refused otherwise, before any capture): captures with full page HTML, the resolved config, the visual pass's probes, every screenshot they reference, and the live `fetch` calls the checks made. Does not change the run's result or exit code; if saving fails it warns and the run continues. Layout and caveats in [reports.md](reports.md#--record-a-replayable-copy-of-what-the-checks-saw). **Contains full HTML and screenshots of both sites — never commit it** |
 | `--golden <dir>` | Use the **prod half** of a `--record` recording as the reference and capture only cand; `--prod` becomes optional (it defaults to the recording's). Validated before any browser work, exit 2 on each failure. Details, and what is and is not read from prod, in [`parity run --golden`](#parity-run---golden--capture-only-cand) |
@@ -630,7 +631,10 @@ carries the full breakdown under `moduleVerdicts` (one entry per module:
 `uncappedScore` — the score before the cap at 79, which since score v3 binds
 only on a live critical finding or a check that failed without a finding, not
 on every FAIL), and the
-top-level `verdict.modulesRun` lists which modules contributed. The CLI
+top-level `verdict.modulesRun` lists which modules contributed. A module whose checks ran but
+**measured nothing** (all `skipped`, or nothing compared) is out of the score: it has no
+`moduleVerdicts` entry and is named in `verdict.modulesNotMeasured`
+([`reports.md`](./reports.md#modules-that-measured-nothing-score-v4)). The CLI
 summary prints a `modules: e2e 72 · seo 91 → composite 78` line (followed by one `html 14/15 page-pair judgements · 3 inconclusive (3 of 8 checks count)` line per module that has counts, judgements summed over checks rather than distinct pages, and a `no counts yet: …` line for the rest; see [`reports.md`](./reports.md#compared--passed-counts)), `parity pr`'s
 markdown comment gets a `### Modules` table, and the HTML report's dashboard
 shows a **Why NN?** table — each module's weight and the points it takes off
@@ -2864,7 +2868,7 @@ Exit codes as `e2e`. Env: `PARITY_LOGIN_EMAIL`/`PASSWORD`, optional `PARITY_CHEC
 
 ## `parity benchmark` — User Navigation Benchmark
 
-A client-facing before/after story for a Fresh→TanStack migration. It simulates a
+A client-facing before/after story for a migration. It simulates a
 real returning visitor and times each step of a shopping journey on **both** sites,
 emitting a **single self-contained HTML** report (PT/EN toggle, mobile/desktop tabs,
 scrollable full-page prints, links to every tested page).
@@ -2938,7 +2942,7 @@ out, instead of passing the goto off as a click time.
 
 | Flag | What it does |
 | --- | --- |
-| `--prod <url>` / `--cand <url>` | Fresh ("before") and TanStack ("after") URLs (required) |
+| `--prod <url>` / `--cand <url>` | Production ("before") and candidate ("after") URLs (required) |
 | `--viewports <list>` | `mobile,desktop` (default) — pick one or both |
 | `--warmup-runs <n>` | Warmup passes before measuring (default 2) |
 | `--measured-runs <n>` | Measured passes per side, reported as the median (default 3) |
