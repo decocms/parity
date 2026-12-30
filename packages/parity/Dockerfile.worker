@@ -1,0 +1,41 @@
+# The migration worker image (#920): Studio's sandbox image plus what a parity worker needs, so a
+# sandbox does not spend its first minutes on setup. `Dockerfile`, next to it, is the sweep image: its
+# entrypoint is `parity`, and a sandbox needs the daemon as the command.
+#
+#   docker build -t parity-worker:local -f packages/parity/Dockerfile.worker .
+#
+# The base already carries the daemon (its CMD), the `sandbox` user, git, Node, bun, npm, Corepack and
+# Chromium's system libraries. The tag says what the digest is; the digest is what is pulled. Bump both.
+FROM ghcr.io/decocms/studio/studio-sandbox-go:1.122.3@sha256:6abf816064415c27873784f430c9901dd16e7596c43081b597b20d6227a95100 AS base
+
+FROM base AS build
+USER root
+ENV PARITY_SKIP_PLAYWRIGHT_INSTALL=1
+WORKDIR /opt/parity
+COPY . .
+# Built from this checkout, not from npm: the image and the CLI are then the same commit, and bun.lock
+# pins every dependency, the Agent SDK and Playwright included. The second install starts from nothing
+# because `--production` leaves the dev dependencies that are already there.
+RUN bun install --frozen-lockfile \
+  && bun run --filter='./packages/catalog' build \
+  && bun run --filter='./packages/parity' build \
+  && rm -rf node_modules packages/*/node_modules \
+  && bun install --production --frozen-lockfile --filter='./packages/parity'
+
+FROM base
+USER root
+# Everything is under /opt or /usr/local: a sandbox mounts /app, /tmp and /home/sandbox empty over the
+# image, and the rest is read-only.
+COPY --from=build /opt/parity /opt/parity
+# PARITY_SKIP_PLAYWRIGHT_INSTALL: with a read-only root a missing browser can only be an error.
+# COREPACK_DEFAULT_TO_LATEST: the base prepares pnpm and yarn in root's home, which `sandbox` does not
+# see, so Corepack would fetch whatever is latest that day. With 0 it uses the versions it ships with.
+ENV PARITY_SKIP_PLAYWRIGHT_INSTALL=1 \
+    COREPACK_DEFAULT_TO_LATEST=0
+# The base's Chromium is Debian's, not the build parity's Playwright drives. Playwright's CLI runs under
+# bun because before 1.60 it hangs while extracting on this Node (microsoft/playwright#40724), and its
+# cleanup is off so that the browser the base installed for its own tools stays.
+RUN ln -s /opt/parity/packages/parity/dist/cli.js /usr/local/bin/parity \
+  && PLAYWRIGHT_SKIP_BROWSER_GC=1 \
+       bun /opt/parity/packages/parity/node_modules/playwright/cli.js install chromium
+USER sandbox
