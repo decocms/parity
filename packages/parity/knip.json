@@ -5,6 +5,7 @@
     "scripts/postbuild.ts",
     "scripts/regen-report.ts",
     "scripts/vitals-swap.ts",
+    "scripts/pack-smoke.ts",
     "tests/**/*.test.ts",
     "vitest.config.ts"
   ],
