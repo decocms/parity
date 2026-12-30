@@ -64,7 +64,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (`PARITY_HUB_CREDENTIALS_KEY`, or a 0600 key file made on first use) and never shown again. Subscription sign-in is
   refused for organizations. **With sign-in on, launching a migration and the general chat now run on the
   organization's key and are refused without one**; they used the machine's own login. A hub without sign-in
-  is unchanged. Git, CMS and commerce credentials are not covered yet. See `docs/hub.md`.
+  is unchanged. See `docs/hub.md`.
+* **GitHub, VTEX CMS and Nuvemshop credentials per organization (#909, part d).** Under Configurações › Credenciais,
+  with the same rules and the same encryption as the Claude keys. **Agents do not use them yet**: they keep the hub
+  machine's logins until the dispatch is wired to them. See `docs/hub.md`.
 * **The migration timeline, in the browser's Activity screen and in the MCP App.** Items are grouped by day, and
   what arrives while you read further down waits behind a counter instead of moving the list. "Nothing happened
   yet", "nothing matches this filter" and "could not read" are different screens. In a host that offers them, the
@@ -88,7 +91,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   Only members of that one organization get in; membership is confirmed again within 5 minutes, and access
   stops when Studio cannot confirm it. Admins are the people the operator names; everyone else reads. With it on,
   the shared token and the admin token open nothing (MCP clients and `parity chat say` included) and the side by
-  side is off, because the compared sites would run with the person's session. See `docs/hub.md`, "Sign in with
+  side is off unless it has an address of its own, because the compared sites would run with the person's session. See `docs/hub.md`, "Sign in with
   Studio".
 * **Hub: every migration belongs to one organization (`orgId` in `hub.json`), and `--sign-in-org` takes
   several.** Each organization sees only its own migrations; another's answers the same 404 as one that does not
@@ -96,6 +99,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `orgId` is visible to nobody**, so add it to the entries you already have. Launching, the general chat and the
   Claude accounts are the operators' (`--admins`) until organizations have their own machines. Without sign-in
   nothing changes. The MCP tool `RUN_REPORT` no longer accepts a run id with a path in it.
+* **Hub: the side by side works with sign-in, from an address of its own (`--compare-url`,
+  `PARITY_HUB_COMPARE_URL`).** The compared sites are served on another hostname that never receives the session
+  and answers no hub route, behind a one-use grant tied to the session, its organization and the migration.
+  `https://*.compare.example.net` gives each migration its own host, and is required with several organizations.
+  An address that would share the hub's cookies refuses to start. *Annotate* stays off with sign-in. Without the
+  flag the side by side stays refused, as before; without sign-in nothing changes. See `docs/hub.md`, "The side
+  by side with sign-in".
 * **Hub settings redone on the design system, and four ways to add a Claude account.** `/settings` is now
   three tabs (Contas do Claude, Máquinas, Hub) built from `@decocms/ui` (surfaces, dialogs, sheets,
   confirmations instead of `window.confirm`/`prompt`), with the admin token behind a lock in the header.
