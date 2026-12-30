@@ -1,13 +1,17 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest";
-import { SECTION_RENDERING_SOURCE, renderingOf } from "../../src/engine/section-rendering.ts";
+import {
+  type RenderingCounts,
+  SECTION_RENDERING_SOURCE,
+  renderingOf,
+} from "../../src/engine/section-rendering.ts";
 
 /** The exact text shipped to the page, on a DOM. */
 function read(final: string, raw: string, selector = "#s") {
   document.body.innerHTML = final;
   const fn = new Function(`return ${SECTION_RENDERING_SOURCE}`)() as (a: unknown) => unknown;
   const arg = { raw: `<!doctype html><html><body>${raw}</body></html>`, selectors: [selector] };
-  return renderingOf((fn(arg) as [number, number][])[0] as [number, number]);
+  return renderingOf((fn(arg) as RenderingCounts[])[0] as RenderingCounts);
 }
 
 const CARDS = (n: number) =>
@@ -32,6 +36,29 @@ describe("where a section's content comes from", () => {
     ["other sections share its links to the menu", `<nav><a href="/p/0">Menu entry</a></nav>`],
   ])("is later when %s", (_, raw) => {
     expect(read(section(CARDS(6)), raw)).toBe("deferred");
+  });
+
+  describe("when the menu has the section's links too", () => {
+    const LINKS = `<a href="/shoes">Shoes</a><a href="/bags">Bags and more</a>`;
+    const MENU = `<header>${LINKS}</header>`;
+    const tiles = (body: string) => `<section id="s">${body}</section>`;
+
+    it("a section filled later is never the server's", () => {
+      expect(read(MENU + tiles(LINKS), MENU + tiles(""))).toBe("unknown");
+      // Its heading was sent, its content was not: the menu does not make up for it.
+      const h2 = "<h2>Shop by category</h2><p>All of them</p>";
+      expect(read(MENU + tiles(h2 + LINKS), MENU + tiles(h2))).toBe("unknown");
+      // What only it has still tells.
+      expect(read(MENU + section(CARDS(6) + LINKS), MENU + tiles(""))).toBe("deferred");
+    });
+
+    it("a section the server sent stays the server's", () => {
+      expect(read(MENU + tiles(LINKS), MENU + tiles(LINKS))).toBe("server");
+      // Under a selector that finds nothing in the response: a script put a banner before the section.
+      const sent = section(CARDS(6) + LINKS);
+      const screen = `${MENU}<section>Cookies?</section>${sent}`;
+      expect(read(screen, MENU + sent, "section:nth-of-type(2)")).toBe("server");
+    });
   });
 
   // What differs between the response and the screen on a section the server did render.

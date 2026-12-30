@@ -60,6 +60,8 @@ const ParkLine = z.object({
   /** A route step a person carries out for the hub: the answer is that step's outcome (`hub/router-input.ts`). */
   step: z.string().optional(),
   cards: z.array(z.string()).optional(),
+  /** The routes it was asked about: what a one-word answer covers (`hub/nav-source.ts`). */
+  routes: z.array(z.string()).optional(),
   page: z.string().optional(),
   round: z.number().optional(),
   approval: ApprovalCall.optional(),
@@ -89,6 +91,7 @@ export interface Question {
   blocks?: string;
   step?: string;
   cards?: string[];
+  routes?: string[];
   page?: string;
   round?: number;
   approval?: ApprovalCall;
@@ -148,6 +151,7 @@ export interface ParkInput {
   blocks: string;
   step?: string;
   cards?: string[];
+  routes?: string[];
   page?: string;
   round?: number;
   approval?: ApprovalCall;

@@ -241,21 +241,24 @@ function sectionsOf(
   });
 }
 
-/** What a reader finds in a stretch of page: its texts, and where its links go. */
-function contentOf(tokens: Token[]): Set<string> {
-  const out = new Set<string>();
+/** What a reader finds in a stretch of page: its texts, and where its links go, with how many times each. */
+function contentOf(tokens: Token[]): Map<string, number> {
+  const out = new Map<string, number>();
+  const add = (x: string) => out.set(x, (out.get(x) ?? 0) + 1);
   for (const t of tokens) {
-    if (t.text && t.text.length > 3) out.add(t.text);
-    if (t.attrs.alt && t.attrs.alt.length > 3) out.add(t.attrs.alt);
-    if (t.tag === "a" && t.attrs.href && t.attrs.href !== "/") out.add(t.attrs.href);
+    if (t.text && t.text.length > 3) add(t.text);
+    if (t.attrs.alt && t.attrs.alt.length > 3) add(t.attrs.alt);
+    if (t.tag === "a" && t.attrs.href && t.attrs.href !== "/") add(t.attrs.href);
   }
   return out;
 }
 
 export interface OneSided {
   name: string;
-  /** Texts and links the section has, and how many of them the other side holds. */
+  /** Texts and links of the section that tell something, and how many of them the other side holds. */
   total: number;
+  /** The ones left out: the other server sent them, but fewer times than its page ends up showing them. */
+  shared: number;
   inServerHtml: number;
   inRenderedPage: number;
   missing: string[];
@@ -265,6 +268,9 @@ export interface OneSided {
  * Sections `from` sends that the other side only has once its page has run. Looked up by content, not by position
  * or key: two stacks seldom mark their sections alike. The rendered page is what makes it a statement about WHERE
  * the section renders: content the other side does not have at all is another check's finding.
+ *
+ * A link the other server sent once and its page shows twice may be the menu's, with the section's own arriving
+ * later: it is no sign of either, and a section with more of those than of the rest is not judged.
  */
 export function onlyOnServerOf(
   from: ServerDoc,
@@ -275,13 +281,15 @@ export function onlyOnServerOf(
   const raw = contentOf(other.tokens);
   const live = contentOf(otherRendered.tokens);
   return from.sections.flatMap((s) => {
-    const own = [...contentOf(from.tokens.slice(s.from, s.to))];
-    if (own.length < t.min) return [];
+    const all = [...contentOf(from.tokens.slice(s.from, s.to)).keys()];
+    const own = all.filter((x) => !raw.has(x) || (raw.get(x) ?? 0) >= (live.get(x) ?? 0));
+    const shared = all.length - own.length;
+    if (own.length < t.min || shared > own.length) return [];
     const missing = own.filter((x) => !raw.has(x));
     const inServerHtml = own.length - missing.length;
     const inRenderedPage = own.filter((x) => live.has(x)).length;
     if (inServerHtml / own.length > t.absent || inRenderedPage / own.length < t.present) return [];
-    return [{ name: s.name, total: own.length, inServerHtml, inRenderedPage, missing }];
+    return [{ name: s.name, total: own.length, shared, inServerHtml, inRenderedPage, missing }];
   });
 }
 
