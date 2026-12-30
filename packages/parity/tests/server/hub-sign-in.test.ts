@@ -390,6 +390,44 @@ describe("hub: sign in with Studio", () => {
     }
   });
 
+  it("only an owner of the organization confirms the run contract, as themselves (#966 a)", async () => {
+    writeFileSync(
+      join(dir, "intake.json"),
+      JSON.stringify({
+        site: { prodUrl: "https://www.example.com" },
+        source: { codeAccess: "none" },
+        target: { id: "tanstack-deco" },
+      }),
+    );
+    await start({}, { admins: [] });
+    await b.signIn();
+    expect((await b.session()).person).toMatchObject({ admin: false });
+    const shown = await (await b.go("/api/contract")).json();
+    expect(shown).toMatchObject({ state: "unconfirmed", open: [], canConfirm: false });
+    const no = await b.write("/api/contract/confirm", "POST", { revision: shown.revision });
+    expect([no.status, (await no.json()).code]).toEqual([403, "role"]);
+    // The admin token is not a way around the role.
+    const token = await b.go("/api/contract/confirm", {
+      method: "POST",
+      headers: { origin: hub.url, "content-type": "application/json", "x-parity-admin": ADMIN },
+      body: JSON.stringify({ revision: shown.revision }),
+    });
+    expect(token.status).toBe(403);
+    expect(JSON.parse(readFileSync(join(dir, "migration.json"), "utf8")).autonomy).toBeUndefined();
+
+    studio.orgs = [{ id: "org_example", slug: "acme", name: "Acme", role: "owner" }];
+    await b.signIn();
+    const yes = await b.write("/api/contract/confirm", "POST", { revision: shown.revision });
+    expect(yes.status).toBe(200);
+    expect(JSON.parse(readFileSync(join(dir, "migration.json"), "utf8")).autonomy).toMatchObject({
+      mode: "autonomous",
+      confirmedBy: { who: "ana@example.com" },
+    });
+    expect(
+      (await b.write("/api/contract/confirm", "POST", { revision: shown.revision })).status,
+    ).toBe(409);
+  });
+
   it("a member reads and follows; an admin writes, as themselves; only the operator changes the hub", async () => {
     await start({}, { admins: ["user_boss"] });
     await b.signIn();

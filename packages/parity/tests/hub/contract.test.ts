@@ -1,0 +1,190 @@
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { stateSetCommand } from "../../src/commands/state.ts";
+import { confirmContract, contractGate, contractView } from "../../src/hub/contract.ts";
+import { readEvents } from "../../src/hub/data.ts";
+import { makeTmpDir } from "../helpers/tmp-dir.ts";
+
+const INTAKE = {
+  site: { prodUrl: "https://www.example.com" },
+  kind: "framework",
+  source: { codeAccess: "repo", repo: "acme/store" },
+  target: { id: "tanstack-deco" },
+  scope: { stage: "pages", prMode: "stack" },
+  budget: { fixRounds: 4 },
+};
+
+const dirs: Array<() => void> = [];
+afterEach(() => {
+  for (const c of dirs.splice(0)) c();
+  vi.unstubAllEnvs();
+});
+
+function setup(state: Record<string, unknown> = { phase: "discovery" }, intake: unknown = INTAKE) {
+  // null: no intake.json at all.
+  const tmp = makeTmpDir("contract-");
+  dirs.push(tmp.cleanup);
+  const dir = join(tmp.path, ".parity");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(join(dir, "migration.json"), JSON.stringify(state));
+  if (intake !== null) writeFileSync(join(dir, "intake.json"), JSON.stringify(intake));
+  return dir;
+}
+const state = (dir: string) => JSON.parse(readFileSync(join(dir, "migration.json"), "utf8"));
+const item = (dir: string, name: string) => contractView(dir).items.find((i) => i.item === name);
+
+describe("the run contract", () => {
+  it("shows scope, budget and autonomy from the intake, with the documented defaults where it is silent", () => {
+    const dir = setup();
+    const v = contractView(dir);
+    expect(v.items.length).toBeGreaterThanOrEqual(20);
+    expect(v).toMatchObject({
+      state: "unconfirmed",
+      mode: "autonomous",
+      open: [],
+      intake: { state: "valid" },
+    });
+    expect(item(dir, "fix-rounds")).toMatchObject({ value: 4, from: "intake" });
+    expect(item(dir, "pr-mode")).toMatchObject({ value: true, from: "intake" });
+    expect(item(dir, "max-pr-files")).toMatchObject({ value: 25, from: "default" });
+    // A grant is never the default: an owner who said nothing decides for themselves.
+    expect(item(dir, "decisions")).toMatchObject({ value: "owner", from: "default" });
+    expect(item(dir, "routes")).toMatchObject({ value: "whole site" });
+    expect(item(dir, "milestones")?.value).toEqual([expect.objectContaining({ id: "purchase" })]);
+  });
+
+  it("one confirmation records it where the plugin and the run router read it", () => {
+    const dir = setup();
+    expect(contractGate(dir)).toMatch(/not confirmed/);
+    const r = confirmContract(dir, {
+      revision: contractView(dir).revision,
+      by: "ana@example.com",
+      now: () => new Date("2026-12-30T10:00:00Z"),
+    });
+    expect(r.ok).toBe(true);
+    const s = state(dir);
+    expect(s.autonomy).toMatchObject({
+      mode: "autonomous",
+      confirmedAt: "2026-12-30T10:00:00.000Z",
+      confirmedBy: { who: "ana@example.com", at: "2026-12-30T10:00:00.000Z" },
+      decisions: "owner",
+      onDoubt: "conservative",
+      authorized: [],
+      contract: { huntMinutes: 30, outOfBounds: [] },
+    });
+    expect(s.budget).toMatchObject({ fixRounds: 4, stackPrs: true, maxPrFiles: 25 });
+    expect(s.stage).toBe("pages");
+    expect(s.intake.confirmedBy.who).toBe("ana@example.com");
+    expect(s.phase).toBe("discovery");
+    expect(contractGate(dir)).toBeNull();
+    // The readers' own rule (router-input.ts, the run router's input, hooks/autonomy-loop.mjs).
+    expect(s.autonomy.mode === "autonomous" && !!s.autonomy.confirmedAt).toBe(true);
+    const ev = readEvents(dir);
+    expect(ev.filter((e) => e.type === "contract-confirmed")).toEqual([
+      expect.objectContaining({ by: "ana@example.com", mode: "autonomous", decisions: "owner" }),
+    ]);
+    expect(ev.filter((e) => e.type === "state-set").map((e) => e.key)).toContain("autonomy");
+    // Once: a second confirmation does not move the first.
+    const again = confirmContract(dir, {
+      revision: contractView(dir).revision,
+      by: "bo@example.com",
+    });
+    expect(again).toMatchObject({
+      ok: false,
+      status: 409,
+      error: expect.stringContaining("already confirmed"),
+    });
+    expect(state(dir).autonomy.confirmedBy.who).toBe("ana@example.com");
+  });
+
+  it("confirms only what was shown", () => {
+    const dir = setup();
+    const shown = contractView(dir).revision;
+    writeFileSync(
+      join(dir, "intake.json"),
+      JSON.stringify({ ...INTAKE, budget: { fixRounds: 9 } }),
+    );
+    expect(confirmContract(dir, { revision: shown, by: "ana" })).toMatchObject({
+      ok: false,
+      status: 409,
+      error: expect.stringContaining("changed"),
+    });
+    expect(confirmContract(dir, { revision: undefined, by: "ana" })).toMatchObject({
+      ok: false,
+      status: 400,
+    });
+    expect(state(dir).autonomy).toBeUndefined();
+  });
+
+  it("keeps what the state already holds: confirming never overwrites a recorded decision", () => {
+    const dir = setup({
+      phase: "discovery",
+      budget: { fixRounds: 7, tokens: 5_000_000 },
+      autonomy: { decisions: "delegated", contextRestart: { mode: "off" } },
+    });
+    expect(item(dir, "fix-rounds")).toMatchObject({ value: 7, from: "state" });
+    expect(confirmContract(dir, { revision: contractView(dir).revision, by: "ana" }).ok).toBe(true);
+    const s = state(dir);
+    expect(s.budget).toMatchObject({ fixRounds: 7, tokens: 5_000_000, stackPrs: true });
+    expect(s.autonomy).toMatchObject({ decisions: "delegated", contextRestart: { mode: "off" } });
+  });
+
+  it("a hole is not a default: no intake, or a source nobody settled, cannot be confirmed", () => {
+    const none = setup({ phase: "discovery" }, null);
+    expect(contractView(none).open).toEqual(["intake"]);
+    const bad = setup({ phase: "discovery" }, { site: {} });
+    expect(contractView(bad)).toMatchObject({
+      intake: { state: "invalid" },
+      open: ["intake (invalid)"],
+    });
+    // `live-only` is the owner's own words: an intake that says nothing about the source asks it.
+    const silent = setup({ phase: "discovery" }, { ...INTAKE, source: undefined });
+    const v = contractView(silent);
+    expect(v.open).toEqual(["source"]);
+    expect(confirmContract(silent, { revision: v.revision, by: "ana" })).toMatchObject({
+      ok: false,
+      error: expect.stringContaining("source"),
+    });
+    expect(state(silent).autonomy).toBeUndefined();
+    // Settled on record (by discovery, or by the owner), it is no longer open.
+    writeFileSync(
+      join(silent, "migration.json"),
+      JSON.stringify({ source: { confirmed: "repo", repo: "/src" } }),
+    );
+    expect(contractView(silent).open).toEqual([]);
+  });
+
+  it("an unreadable state is refused, never replaced by a fresh one", () => {
+    const dir = setup();
+    const revision = contractView(dir).revision;
+    writeFileSync(join(dir, "migration.json"), "{ torn");
+    expect(confirmContract(dir, { revision, by: "ana" })).toMatchObject({ ok: false, status: 409 });
+    expect(readFileSync(join(dir, "migration.json"), "utf8")).toBe("{ torn");
+  });
+
+  it("a supervised contract never lets the run go on by itself", () => {
+    const dir = setup({ phase: "discovery" }, { ...INTAKE, autonomy: { mode: "supervised" } });
+    expect(confirmContract(dir, { revision: contractView(dir).revision, by: "ana" }).ok).toBe(true);
+    expect(state(dir).autonomy.mode).toBe("supervised");
+    expect(contractGate(dir)).toMatch(/supervised/);
+  });
+
+  it("an agent cannot write it through `parity state`, in any form", () => {
+    const dir = setup();
+    vi.stubEnv("PARITY_AGENT", "runner");
+    const err = vi.spyOn(console, "error").mockImplementation(() => {});
+    const file = join(dir, "..", "a.json");
+    writeFileSync(
+      file,
+      JSON.stringify({ autonomy: { mode: "autonomous", confirmedAt: "2026-01-01T00:00:00Z" } }),
+    );
+    expect(stateSetCommand({ dir, merge: true, file })).not.toBe(0);
+    expect(stateSetCommand({ dir, key: "autonomy", json: '{"confirmedAt":"x"}' })).not.toBe(0);
+    expect(state(dir).autonomy).toBeUndefined();
+    // Any other key is still the runner's to write.
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    expect(stateSetCommand({ dir, key: "stage", json: '"pages"' })).toBe(0);
+    err.mockRestore();
+  });
+});

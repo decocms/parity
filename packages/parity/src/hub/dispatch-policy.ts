@@ -623,6 +623,14 @@ function program(words: Word[], c: ShellCommand, x: Ctx): undefined {
     )
   )
     refuse("owner-only", "answering a question is the owner's decision.");
+  // The hub's door for the run contract.
+  if (
+    /^(curl|wget|node|bun|deno|python[\d.]*|perl|ruby)$/.test(name) &&
+    /\/api\/contract\/confirm/.test(
+      [...argv, c.stdin?.text ?? "", argv.some((a) => a.endsWith("@-")) ? x.all : ""].join("\n"),
+    )
+  )
+    refuse("owner-only", "confirming the run contract is the owner's decision.");
   // `node dist/cli.js question answer`: the CLI under another name.
   if (/^(node|bun|deno|npx|bunx|pnpx|npm|pnpm|yarn|tsx)$/.test(name)) ownerCommand(args);
   if (name === "git") return git(args, x);
@@ -699,6 +707,17 @@ function ownerCommand(args: Word[]): undefined {
     refuse(
       "owner-only",
       `\`parity ${ws[at]?.text} ${ws[at + 1]?.text}\` is the owner's decision. Say what you need in your reply.`,
+    );
+  // The run contract (#966 a) is `autonomy` in migration.json, which `parity state` also writes: confirming
+  // it, or widening what it authorises, is the owner's. A value it cannot read (`--file`) is the CLI's to
+  // refuse: `parity state` writes no `autonomy` with PARITY_AGENT set (`commands/state.ts`).
+  const st = ws.findIndex(
+    (w, i) => w.text === "state" && /^(set|merge|append)$/.test(ws[i + 1]?.text ?? ""),
+  );
+  if (st >= 0 && ws.slice(st + 2).some((w) => w.dynamic || /autonomy/.test(w.text)))
+    refuse(
+      "owner-only",
+      "the run contract (`autonomy`) is confirmed by the owner in the hub. Say what you need in your reply.",
     );
 }
 

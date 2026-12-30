@@ -203,6 +203,12 @@ export function stateSetCommand(opts: StateSetOptions): number {
         } Registered keys: ${STATE_KEY_NAMES.join(", ")}.`,
       );
     }
+    // The run contract is the owner's, confirmed in the hub (#966 a): a dispatched agent runs with PARITY_AGENT
+    // set, and this is the one form of the write the dispatch policy cannot read (`--file`).
+    if (key === "autonomy" && process.env.PARITY_AGENT)
+      return fail(
+        `parity state: an agent (${process.env.PARITY_AGENT}) does not write the run contract (autonomy): the owner confirms it in the hub`,
+      );
     const prev = state[key];
     let next: unknown = v;
     if (opts.append) {
