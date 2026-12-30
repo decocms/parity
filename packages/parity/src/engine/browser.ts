@@ -122,7 +122,44 @@ export interface LaunchOptions {
  * `sinkBrowser`). `tests/engine/sink-choke-point.test.ts` fails on any other launch in `src/`.
  */
 export async function launchBrowser(opts: LaunchOptions = {}): Promise<Browser> {
-  return sinkBrowser(gateNavigations(await launchRawBrowser(opts)));
+  return finishBrowser(await launchRawBrowser(opts));
+}
+
+/** What `launchBrowser` wraps a raw browser in. Exported so the wrapping is tested without a launch. */
+export async function finishBrowser(raw: Browser, closeMs = CLOSE_DEADLINE_MS): Promise<Browser> {
+  return boundClose(await sinkBrowser(gateNavigations(raw)), closeMs);
+}
+
+/**
+ * How long `browser.close()` may take. Seen on real runs under bun: Chromium exits by itself
+ * (exitCode 0), and Playwright's close then waits on a temp-dir cleanup that never resolves, so
+ * every `finally { await browser.close() }` hangs with no browser left (no child process, 0% CPU).
+ * `parity run` wrote its report and never returned; a `qa run` sat on it until its step deadline;
+ * the sweep's probes hung the same way (#900 bounds those, this bounds the cause). Generous: a
+ * healthy close takes well under a second.
+ */
+export const CLOSE_DEADLINE_MS = 15_000;
+
+/**
+ * `browser.close()` that returns within `ms`. A close that fails still rejects (callers decide); one
+ * that never settles is given up on, said out loud, and the browser is left to die with the process.
+ * The timer is cleared when the close settles, so a healthy close holds nothing open.
+ */
+export function boundClose(browser: Browser, ms = CLOSE_DEADLINE_MS): Browser {
+  const raw = browser.close.bind(browser);
+  browser.close = (async (o?: Parameters<Browser["close"]>[0]) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<"late">((done) => {
+      timer = setTimeout(() => done("late"), ms);
+    });
+    try {
+      const r = await Promise.race([raw(o).then(() => "closed" as const), late]);
+      if (r === "late") console.warn(`  ⚠  browser.close() did not return in ${Math.round(ms / 1000)}s: moving on without it`);
+    } finally {
+      clearTimeout(timer);
+    }
+  }) as Browser["close"];
+  return browser;
 }
 
 /**

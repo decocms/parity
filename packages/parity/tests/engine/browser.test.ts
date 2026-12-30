@@ -153,3 +153,47 @@ describe("newContext / animation freeze (#467)", () => {
     expect(freezeScripts(m)).toHaveLength(0);
   });
 });
+
+describe("browser.close() has an end (the run that never returned)", () => {
+  const fakeBrowser = (close: () => Promise<void>) =>
+    ({ close, newContext: vi.fn(), newPage: vi.fn() }) as unknown as Browser;
+
+  it("a close that never settles returns within the deadline, said out loud", async () => {
+    const { boundClose } = await import("../../src/engine/browser.ts");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const b = boundClose(fakeBrowser(() => new Promise<void>(() => {})), 20);
+    await expect(b.close()).resolves.toBeUndefined();
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("did not return"));
+    warn.mockRestore();
+  });
+
+  it("FALSE POSITIVE guard: a healthy close resolves, warns nothing and leaves no timer behind", async () => {
+    const { boundClose } = await import("../../src/engine/browser.ts");
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const raw = vi.fn(async () => {});
+      await boundClose(fakeBrowser(raw), 15_000).close();
+      expect(raw).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(warn).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      warn.mockRestore();
+    }
+  });
+
+  it("a close that fails still rejects: the caller decides, nothing is swallowed here", async () => {
+    const { boundClose } = await import("../../src/engine/browser.ts");
+    const b = boundClose(fakeBrowser(() => Promise.reject(new Error("target closed"))), 1_000);
+    await expect(b.close()).rejects.toThrow("target closed");
+  });
+
+  it("every browser launchBrowser hands out carries the bound close (finishBrowser is its only wrapping)", async () => {
+    const { finishBrowser } = await import("../../src/engine/browser.ts");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const b = await finishBrowser(fakeBrowser(() => new Promise<void>(() => {})), 20);
+    await expect(b.close()).resolves.toBeUndefined();
+    warn.mockRestore();
+  });
+});

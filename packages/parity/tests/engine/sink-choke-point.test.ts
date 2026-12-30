@@ -26,7 +26,9 @@ describe("the analytics sink has one choke point: launchBrowser", () => {
     expect(launches.map((f) => f.rel)).toEqual(["engine/browser.ts"]);
     // ...and inside it, the only launch is wrapped by sinkBrowser.
     const b = files.find((f) => f.rel === "engine/browser.ts")?.text ?? "";
-    expect(b).toMatch(/return sinkBrowser\(gateNavigations\(await launchRawBrowser\(opts\)\)\)/);
+    // launchBrowser hands out only finishBrowser(raw), and finishBrowser is where the sink goes on.
+    expect(b).toMatch(/return finishBrowser\(await launchRawBrowser\(opts\)\)/);
+    expect(b).toMatch(/return boundClose\(await sinkBrowser\(gateNavigations\(raw\)\), closeMs\)/);
     expect(b.match(/chromium\.launch\(/g)).toHaveLength(1);
   });
 
