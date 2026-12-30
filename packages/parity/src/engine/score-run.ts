@@ -2,6 +2,7 @@ import { pairCaptures } from "../checks/lib/pairing.ts";
 import { moduleOfCheck } from "../checks/modules.ts";
 import { applyAcceptedFindings, withoutAccepted } from "../diff/expected-divergence.ts";
 import type { CheckResult, ExpectedDivergence, Issue, ParityIgnore, PageCapture } from "../types/schema.ts";
+import { isExcluded } from "../scope/capabilities.ts";
 import { computeCompositeVerdict, computeModuleVerdicts, computeVerdict } from "./verdict.ts";
 
 /**
@@ -9,16 +10,19 @@ import { computeCompositeVerdict, computeModuleVerdicts, computeVerdict } from "
  * One function, not two copies: a replay whose score is assembled differently from the run it
  * replays makes every `expected.json` comparison a statement about the copy.
  *
- * Mutates `checks` (applyAcceptedFindings tags accepted issues in place), exactly as `run` always
+ * Mutates `results` (applyAcceptedFindings tags accepted issues in place), exactly as `run` always
  * did. What this deliberately leaves to `run`: the explicit `--pages` override
  * (`verdictForPagePairs`), which needs the run's requested paths — a recording does not hold them.
  */
 export function scoreChecks(
-  checks: CheckResult[],
+  results: CheckResult[],
   ignore: Pick<ParityIgnore, "expectedDivergences">,
   pages: { prodPages: PageCapture[]; candPages: PageCapture[] },
   planRules: ExpectedDivergence[] = [],
 ) {
+  // An excluded check was never a unit of this run: left in, a module the run turned off
+  // would be reported as `modulesNotMeasured`, a gap instead of a choice.
+  const checks = results.filter((c) => !isExcluded(c));
   const allIssues = checks.flatMap((c) => c.issues);
   // User-accepted (as-is) findings stay in the report, tagged; everything that measures remaining
   // work — top issues, headline verdict, --fail-on — reads `remainingChecks` instead (#481).

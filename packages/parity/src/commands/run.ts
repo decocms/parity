@@ -20,6 +20,14 @@ import type { ExpectedDivergence } from "../types/schema.ts";
 import { computeScoreBand, formatScoreBand, scoreBandCaveat } from "../diff/score-band.ts";
 import { MODULES, type ModuleName, resolveSelection } from "../checks/modules.ts";
 import { allowsEverything, filterInScope, inScope, scopeOrExit } from "../scope/routes.ts";
+import {
+  type CapabilitiesOff,
+  capabilitiesOffOrExit,
+  excludedLines,
+  isExcluded,
+  offMessage,
+  offOwner,
+} from "../scope/capabilities.ts";
 import { resolveSitemapUrls } from "../diff/sitemap.ts";
 import { launchBrowser, newContext, stopTracing, userAgentFor } from "../engine/browser.ts";
 import { captureScenarioTask, planScenarioTasks, SCENARIO_MAX_PAGES } from "../engine/scenario-pass.ts";
@@ -141,6 +149,13 @@ export interface RunOptions {
   prod: string;
   cand: string;
   flows: string;
+  /** `--flows`/`--flow` was typed; a typed default is indistinguishable from the value alone. */
+  flowsGiven?: boolean;
+  /**
+   * The profile, flows and modules were worked out by a caller (`qa run`, from qa.json), not typed.
+   * What the capability registry turned off is then dropped out loud, as a default is, never refused.
+   */
+  derived?: boolean;
   viewports: string;
   cep: string;
   /** `--scenario a,b` — environment scenarios (engine/scenarios.ts). Default: `.parityrc.json` `scenarios`. */
@@ -414,6 +429,54 @@ export function resolveScopedFlows(args: {
 }
 
 /**
+ * What the user named that the capability registry turned off, as messages; any one stops the run.
+ * A flag may only narrow. A flow or module turned off by a decision in capabilities.json is an error.
+ * One that is off only by default (`siteProfile: content`) is dropped out loud instead, because
+ * the standard recipes name `plp,pdp` on every site; it is an error only when nothing asked is left.
+ */
+export function offRequests(
+  off: CapabilitiesOff,
+  asked: { profile?: string; flows?: readonly string[]; only?: string },
+): string[] {
+  const out: string[] = [];
+  if (asked.profile === "commerce")
+    for (const capability of ["purchase-journey", "catalog"] as const) {
+      const o = off[capability];
+      if (o) out.push(offMessage("--profile commerce", { capability, ...o }));
+    }
+  for (const f of asked.flows ?? []) {
+    const o = offOwner(off, "flows", f);
+    if (o?.source === "file") out.push(offMessage(`flow ${f}`, o));
+  }
+  const entries = (asked.only ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+  const dead = entries.flatMap((entry) => {
+    const names = entry.startsWith("check:")
+      ? [entry.slice("check:".length).trim()]
+      : Object.hasOwn(MODULES, entry)
+        ? MODULES[entry as ModuleName].checks
+        : [];
+    const owners = names.flatMap((n) => offOwner(off, "checks", n) ?? []);
+    const first = owners[0];
+    return first && owners.length === names.length ? [{ entry, first }] : [];
+  });
+  for (const { entry, first } of dead)
+    if (first.source === "file" || dead.length === entries.length) out.push(offMessage(`--only ${entry}`, first));
+  return out;
+}
+
+/**
+ * The flows left once the ones owned by an off capability are gone; the SAME array when none is.
+ * Never nothing: baseline checks still need pages. The home stands in, and for the purchase journey,
+ * which visited them, also a listing and a product page (when `catalog` is on).
+ */
+export function withoutOffFlows(flows: FlowName[], off: CapabilitiesOff): FlowName[] {
+  const applies = (f: FlowName) => !offOwner(off, "flows", f);
+  if (flows.every(applies)) return flows;
+  const standIn: FlowName[] = flows.includes("purchase-journey") ? ["homepage", "plp", "pdp"] : ["homepage"];
+  return [...new Set([...standIn, ...flows])].filter(applies);
+}
+
+/**
  * Issue #178 (problem 2): `--pages`/`--pages-file` only scope the
  * visual-diff and vitals-extra-pages capture passes (see
  * `resolveExplicitPages` below, used for `visualPathsLimit`/`visualPaths`).
@@ -603,12 +666,12 @@ const SCORE_BAND_RUNS = 4;
 function readRunChecks(reportPath: string): Array<{ name: string; status: CheckResult["status"] }> {
   try {
     const raw = JSON.parse(readFileSync(reportPath, "utf8")) as {
-      checks?: Array<{ name?: string; status?: string }>;
+      checks?: Array<{ name?: string; status?: string; excluded?: CheckResult["excluded"] }>;
     };
     return (raw.checks ?? [])
       .filter(
         (c): c is { name: string; status: CheckResult["status"] } =>
-          typeof c.name === "string" && typeof c.status === "string",
+          typeof c.name === "string" && typeof c.status === "string" && !isExcluded(c),
       )
       .map((c) => ({ name: c.name, status: c.status }));
   } catch {
@@ -698,6 +761,25 @@ async function runCommandInner(
   // Read AFTER --llm flags are applied: --llm none disables the LLM even when
   // the env has a key. The visual pass no longer depends on it (heatmap engine).
   const llmStillAvailable = isLlmAvailable();
+  // --- Capabilities (`.parity/capabilities.json`, else the migration's recorded siteProfile) ---
+  // Before the prompt and the preset's own `--only`: only what the USER named can contradict it.
+  const parityDir = resolve(opts.planDir ?? ".parity");
+  const capabilitiesOff = capabilitiesOffOrExit(parityDir);
+  const flowsGiven = rawOpts.flowsGiven ?? (rawOpts.flows ?? "purchase-journey") !== "purchase-journey";
+  const refused = rawOpts.derived
+    ? []
+    : offRequests(capabilitiesOff, {
+        profile: rawOpts.profile,
+        flows: flowsGiven ? parseFlowsOption(rawOpts.flows).flows : [],
+        only: rawOpts.only,
+      });
+  if (refused.length > 0) {
+    for (const m of refused) console.error(chalk.red(`  ✖ ${m}`));
+    return 2;
+  }
+  for (const [id, o] of Object.entries(capabilitiesOff))
+    console.log(chalk.yellow(`  capability off: ${id} (${o.reason}); its checks are excluded, not passed`));
+
   // M3 module selection (docs/ROADMAP-1.0.md phase A): resolve --only/--skip
   // into a concrete module/check/flow set. When neither flag (nor --preset,
   // which may set --only itself) is given in a TTY, nudge the dev with an
@@ -731,7 +813,7 @@ async function runCommandInner(
   // A failed fetch defaults to `commerce` — the safe, unchanged behavior.
   let earlyProdHtml: string | null = null;
   let profile: SiteProfile;
-  const recorded = recordedProfile(resolve(opts.planDir ?? ".parity"));
+  const recorded = recordedProfile(parityDir);
   if (opts.profile === "commerce" || opts.profile === "content") {
     profile = opts.profile;
   } else if (recorded) {
@@ -748,8 +830,11 @@ async function runCommandInner(
     console.log(chalk.dim(`  profile: ${profile} (${detected.evidence})`));
   }
   const isContentProfile = profile === "content";
+  // A migration that recorded `content` is narrowed by its capabilities, check by check. The block
+  // below drops the whole e2e module, and stays for a content site nobody recorded.
+  const contentByRegistry = isContentProfile && recorded === "content";
   let moduleDropReason: string | undefined;
-  if (isContentProfile && !opts.only && !opts.skip) {
+  if (isContentProfile && !contentByRegistry && !opts.only && !opts.skip) {
     opts.only = "seo,visual,vitals,cache,console,html,network";
     moduleDropReason =
       "profile: content → e2e module dropped (commerce purchase-journey/cart make no sense on a content site); pass --profile commerce to force";
@@ -809,7 +894,7 @@ async function runCommandInner(
 
   // Content profile: PLP/PDP don't exist — scope flows to the homepage (plus
   // any content route the user asked for explicitly), never plp/pdp (#255).
-  if (isContentProfile && !flowsSkipped) {
+  if (isContentProfile && !contentByRegistry && !flowsSkipped) {
     const before = flows.join(",");
     flows = flows.filter((f) => f !== "plp" && f !== "pdp");
     if (!flows.includes("homepage")) flows.unshift("homepage");
@@ -820,6 +905,12 @@ async function runCommandInner(
         ),
       );
     }
+  }
+
+  const applicable = withoutOffFlows(flows, capabilitiesOff);
+  if (applicable !== flows) {
+    console.log(chalk.dim(`  capabilities: flows ${applicable.join(",")} (was ${flows.join(",")})`));
+    flows = applicable;
   }
 
   // A route scope: flows find their own pages by clicking from the home (nav, categories, PDP
@@ -873,6 +964,7 @@ async function runCommandInner(
         prod: userProd,
         viewports,
         checkNames: hasSelection ? selection.checkNames : undefined,
+        capabilitiesOff,
         flows,
         explicitPages: explicitForGolden,
         visualPagesLimit: resolveVisualPagesLimit(opts, explicitForGolden?.length ?? null),
@@ -1941,6 +2033,7 @@ async function runCommandInner(
       viewports,
       candIsProduction: opts.candIsProduction,
       scope: routesScope,
+      ...(Object.keys(capabilitiesOff).length > 0 ? { capabilitiesOff } : {}),
       ...(scenarios.length > 0 ? { scenarioPages, scenarioRequested: scenarios.map((s) => s.id) } : {}),
     };
     // Did the local candidate degrade during the passes? One sequential re-request of every primed
@@ -2101,7 +2194,7 @@ async function runCommandInner(
       SCORE_BAND_RUNS,
     );
     const scoreBand = computeScoreBand(
-      { verdict, checks },
+      { verdict, checks: checks.filter((c) => !isExcluded(c)) },
       bandRuns.map((r) => ({
         score: r.score,
         checks: readRunChecks(r.reportPath),
@@ -2397,7 +2490,7 @@ function buildPartialRun(args: {
   timings?: Run["timings"];
 }): Run {
   const allIssues = args.checks.flatMap((c) => c.issues);
-  const verdict = computeVerdict(args.checks, allIssues);
+  const verdict = computeVerdict(args.checks.filter((c) => !isExcluded(c)), allIssues);
   return {
     schemaVersion: "0.1",
     id: args.runId,
@@ -2901,6 +2994,7 @@ function printSummary(
       `     ${chalk.yellow("⚠")} in scope but nothing compared: ${verdict.notJudgedInScope.join(", ")}`,
     );
   }
+  for (const line of excludedLines(run.checks)) console.log(`     ${chalk.dim(`excluded: ${line}`)}`);
   for (const e of run.acceptedFindings?.stale ?? []) {
     console.log(
       `     ${chalk.yellow("⚠")} stale acceptance (matched nothing — \`parity accept remove\`): ${[e.check, e.id, e.page, e.match].filter(Boolean).join(" · ")} — ${e.note}`,
