@@ -40,8 +40,20 @@ check() {
 
 sandbox_user() {
   [ "$(id -un):$(id -u)" = sandbox:1000 ]
-  if touch /opt/parity/.write-test 2>/dev/null; then
-    echo "the worker can write to its own tools" >&2
+  tools_read_only /opt/parity
+  tools_read_only /opt/corepack
+}
+
+# Owner and mode, not a write: on a read-only root every write fails, whoever owns the file.
+tools_read_only() {
+  seen=$(find "$1" -type f | wc -l)
+  writable=$(find "$1" \( -user "$(id -un)" -o -group "$(id -gn)" -perm -020 -o ! -type l -perm -002 \) -print)
+  echo "$1: $((seen)) files"
+  # A tree that is not there, or is empty, has nothing writable in it either.
+  [ "$seen" -gt 0 ]
+  if [ -n "$writable" ]; then
+    echo "the worker can write to its own tools:" >&2
+    head -n 5 <<< "$writable" >&2
     return 1
   fi
 }
@@ -111,6 +123,15 @@ package_manager() {
   grep -F "dep loaded" out.txt > /dev/null
 }
 
+# The run has Corepack's network off, so the checks above prove that the image carries its versions. A
+# project may pin another, and that one is downloaded: only here is the network on.
+pinned_version() {
+  mkdir "$work/pinned"
+  cd "$work/pinned"
+  echo '{"name":"pinned","version":"1.0.0","packageManager":"pnpm@9.15.0"}' > package.json
+  [ "$(COREPACK_ENABLE_NETWORK=1 pnpm --version)" = 9.15.0 ]
+}
+
 # The handshake between the SDK and the CLI binary it ships. The prompt never yields a message, so
 # nothing is sent to a model and no credential is needed.
 agent_sdk_starts() {
@@ -134,9 +155,10 @@ check "git commits in a worktree" commits_in_a_worktree
 check "npm installs and runs" package_manager npm
 check "pnpm installs and runs" package_manager pnpm
 check "yarn installs and runs" package_manager yarn
+check "a project gets the pnpm version it pins" pinned_version
 check "the Agent SDK starts its CLI" agent_sdk_starts
 
 # The workflow looks for this exact line: a script that stopped early, or was empty, does not print it.
 current="count"
-[ "$ran" -eq 10 ]
-echo "worker smoke: 10 of 10 checks passed"
+[ "$ran" -eq 11 ]
+echo "worker smoke: 11 of 11 checks passed"

@@ -15,12 +15,14 @@ WORKDIR /opt/parity
 COPY . .
 # Built from this checkout, not from npm: the image and the CLI are then the same commit, and bun.lock
 # pins every dependency, the Agent SDK and Playwright included. The second install starts from nothing
-# because `--production` leaves the dev dependencies that are already there.
+# because `--production` leaves the dev dependencies that are already there. The chmod is for packages
+# whose files bun leaves writable by everyone: the worker must not be able to change its own tools.
 RUN bun install --frozen-lockfile \
   && bun run --filter='./packages/catalog' build \
   && bun run --filter='./packages/parity' build \
   && rm -rf node_modules packages/*/node_modules \
-  && bun install --production --frozen-lockfile --filter='./packages/parity'
+  && bun install --production --frozen-lockfile --filter='./packages/parity' \
+  && chmod -R go-w /opt/parity
 
 FROM base
 USER root
@@ -28,10 +30,19 @@ USER root
 # image, and the rest is read-only.
 COPY --from=build /opt/parity /opt/parity
 # PARITY_SKIP_PLAYWRIGHT_INSTALL: with a read-only root a missing browser can only be an error.
-# COREPACK_DEFAULT_TO_LATEST: the base prepares pnpm and yarn in root's home, which `sandbox` does not
-# see, so Corepack would fetch whatever is latest that day. With 0 it uses the versions it ships with.
+# COREPACK_DEFAULT_TO_LATEST: with 0, a project that pins nothing gets the versions Corepack ships with,
+# not whatever is latest that day.
 ENV PARITY_SKIP_PLAYWRIGHT_INSTALL=1 \
     COREPACK_DEFAULT_TO_LATEST=0
+# The base prepares pnpm and yarn in root's home, which `sandbox` does not see. These are the versions its
+# Corepack (0.35.0) ships with: bump them with the base. The smoke test runs them without Corepack's network,
+# so it fails when they are not the same. scripts/corepack-shim.sh says why COREPACK_HOME is not set for good.
+RUN COREPACK_HOME=/opt/corepack corepack install -g pnpm@11.1.2 yarn@1.22.22 \
+  && ln -s "$(dirname "$(readlink -f "$(command -v corepack)")")" /opt/corepack/dist \
+  && for tool in corepack pnpm pnpx yarn yarnpkg; do \
+       ln -sf /opt/parity/packages/parity/scripts/corepack-shim.sh "$(command -v "$tool")" || exit 1; \
+     done \
+  && chmod -R go-w /opt/corepack
 # The base's Chromium is Debian's, not the build parity's Playwright drives. Playwright's CLI runs under
 # bun because before 1.60 it hangs while extracting on this Node (microsoft/playwright#40724), and its
 # cleanup is off so that the browser the base installed for its own tools stays.

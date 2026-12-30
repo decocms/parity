@@ -100,7 +100,8 @@ jobs:
 
       # The conditions of a sandbox: the image's own user and command, no capabilities, a read-only root,
       # and /app, /tmp and /home/sandbox mounted empty over the image. The token is a dummy the daemon
-      # needs to start.
+      # needs to start. Corepack's network is off here only, not in the image: pnpm and yarn must come from
+      # the image, while a target that pins another version still downloads it.
       - name: Smoke test
         run: |
           mount=exec,mode=0755,uid=1000,gid=1000
@@ -108,10 +109,10 @@ jobs:
             --read-only --cap-drop ALL --security-opt no-new-privileges \
             --tmpfs "/app:$mount,size=4g" --tmpfs "/tmp:$mount,size=4g" --tmpfs "/home/sandbox:$mount,size=5g" \
             -e DAEMON_TOKEN="$(printf 't%.0s' {1..32})" -e DAEMON_BOOT_ID=smoke -e DAEMON_NO_AUTOSTART=1 \
-            -e APP_ROOT=/app -e PROXY_PORT=9000 \
+            -e APP_ROOT=/app -e PROXY_PORT=9000 -e COREPACK_ENABLE_NETWORK=0 \
             "$IMAGE"
           docker exec worker bash /opt/parity/packages/parity/scripts/worker-smoke.sh "$PARITY_VERSION" | tee smoke.log
-          grep -Fx "worker smoke: 10 of 10 checks passed" smoke.log
+          grep -Fx "worker smoke: 11 of 11 checks passed" smoke.log
 
       - name: Daemon log
         if: failure()
