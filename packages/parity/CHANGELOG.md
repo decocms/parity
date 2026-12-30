@@ -95,6 +95,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   full reload per route in scope, code checks that none is missing, unknown or outside the scope, and the decision
   goes on the page's row of `migration-plan.json` (`navigation`), never over a recorded one. Plain `<a>` links to
   SPA routes, and a catch-all that answers 200, become cards on the pages that show them.
+  A second visit keeps the findings of the cards still open and never puts a file on two of them, and a second,
+  different question for the owner is parked instead of failing the phase.
 * **Workflows and previews in the hub (#966 e).** `runWorkflows` removes the deploy workflows a target must not
   have and gives the worker its own identity (`name`, `DECO_SITE_NAME`; nothing else in `wrangler.jsonc`
   moves), in one commit on the migration branch, then hosts the site through `deployer` as `target.hosting` says. The create runs

@@ -200,6 +200,80 @@ describe("the nav-strategy phase, with navigation: decide", () => {
     expect(a.seen[0]?.prompt).toContain('"answer":"keep it"');
   });
 
+  it("parks a different question too, gives the agent every answer, and stops at the limit", async () => {
+    const ask = (blocked: string) => agent(result({ routes: [], links: [], blocked }));
+    const qs = () => readQuestions(r.dir);
+    const say = (text: string) =>
+      answerQuestion(r.dir, qs().at(-1)?.id as string, text, { by: "owner", via: "cli" });
+    expect((await run(ask("Keep the map page?"))).status).toBe("waiting");
+    say("yes");
+    const second = await run(ask("Keep the store locator form?"));
+    expect(second).toMatchObject({ status: "waiting", questionId: qs()[1]?.id });
+    say("no");
+    // Either of them again, however it is spaced, is not a new question.
+    expect((await run(ask("keep the  map page"))).status).toBe("failed");
+    const a = ask("Question 3?");
+    expect((await run(a)).status).toBe("waiting");
+    expect(a.seen[0]?.prompt).toContain('"answer":"yes"');
+    expect(a.seen[0]?.prompt).toContain('"answer":"no"');
+    say("3");
+    for (const n of [4, 5]) {
+      expect((await run(ask(`Question ${n}?`))).status).toBe("waiting");
+      say(String(n));
+    }
+    expect(await run(ask("Question 6?"))).toMatchObject({
+      ...{ status: "failed", reason: expect.stringContaining("migration-plan.json") },
+    });
+    expect(qs().length).toBe(5);
+  });
+
+  it("a second visit keeps the open cards' findings, and puts no file on two of them", async () => {
+    const CARD = "src/components/Card.tsx";
+    const FOOTER = "src/components/Footer.tsx";
+    commit({ [CARD]: '<a href="/sobre">x</a>\n', [FOOTER]: '<a href="/sobre">x</a>\n' });
+    expect(await run(agent(result()))).toMatchObject({ cards: ["nav:links:/"] });
+    const pages = json("migration-plan.json").pages;
+    setPlan([...pages, { path: "/sobre", kind: "other" }]);
+    const a = agent(
+      result({
+        routes: [...ROUTES, { path: "/sobre", mode: "spa", reason: "content" }],
+        links: [
+          { file: HEADER, to: ["/sobre"], page: "/sobre" },
+          { file: CARD, to: ["/sobre"], page: "/" },
+          { file: FOOTER, to: ["/sobre"], page: "/sobre" },
+        ],
+      }),
+    );
+    expect(await run(a)).toMatchObject({ status: "decided", cards: ["nav:links:/sobre"] });
+    const queue = json("migration.json").queue as Array<{ id: string; findings: string }>;
+    expect(queue.map((c) => c.id)).toEqual(["nav:links:/", "nav:links:/sobre"]);
+    const details = queue.map((c) => {
+      const [file, id] = c.findings.split(/#(.*)/s) as [string, string];
+      return json(file).issues.find((i: { id: string }) => i.id === id)?.details as string;
+    });
+    // The first card keeps its file with the new route, and takes the other file of its page.
+    expect(details[0]).toContain(`- ${HEADER}: /blog, /sobre`);
+    expect(details[0]).toContain(`- ${CARD}: /sobre`);
+    expect(details[1]).toContain(`- ${FOOTER}: /sobre`);
+    expect(details[1]).not.toContain(HEADER);
+  });
+
+  it("a card that is done holds no file: the next visit files it again", async () => {
+    await run(agent(result()));
+    const state = json("migration.json");
+    state.queue[0].status = "done";
+    put(join(r.dir, "migration.json"), { ...state, round: 1 });
+    setPlan([...json("migration-plan.json").pages, { path: "/sobre", kind: "other" }]);
+    const routes = [...ROUTES, { path: "/sobre", mode: "spa", reason: "content" }];
+    const links = [{ file: HEADER, to: ["/sobre"], page: "/" }];
+    expect(await run(agent(result({ routes, links })))).toMatchObject({
+      cards: ["nav:links:/@r1"],
+    });
+    const [only, ...rest] = json("qa/nav-strategy/findings.json").issues;
+    expect(rest).toEqual([]);
+    expect(only.details).toContain(`- ${HEADER}: /sobre`);
+  });
+
   it("skips a single route, but not one page that stands for a template, and fails on none", async () => {
     const a = agent(result());
     setPlan([{ path: "/", kind: "home" }]);

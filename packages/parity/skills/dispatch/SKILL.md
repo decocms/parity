@@ -137,7 +137,7 @@ Decide, for each route below, whether links to it make a client-side transition 
 - platform: {{platform}}
 - site profile (`commerce` or `content`): {{siteProfile}}
 - prod_url: {{prodUrl}}
-- what the owner answered to your earlier question: {{owner}}
+- what the owner answered to your earlier questions (do not ask one of them again): {{owner}}
 
 `routes`, one per line. A route with a `template` stands for every page of that template. One with `decided` is settled: repeat its mode.
 

@@ -1043,7 +1043,10 @@ asks again. One answer at a time: run a page's loop, move the phase, park a ques
   {mode, reason}` on the page's row of `migration-plan.json`; a row that has one keeps it, and a re-capture carries
   it. The files whose links have to change become one card per page that shows them, and a catch-all
   that answers 200 becomes one too (`qa/nav-strategy/findings.json`, `parity qa file`), so the candidate URL has to
-  be recorded. The page loops fix them. A choice the agent leaves to the owner is parked once. A plan with one
+  be recorded. The page loops fix them. A later visit (the plan grew) keeps the findings of the cards still open in
+  that file; a file one of them holds stays on that card, with the new routes added. A choice the agent leaves to
+  the owner is parked, each one once and five at most, and the agent gets every answer; the same question again is
+  a failure. A plan with one
   route is `skipped`. Then the phase moves to `triage`.
 - **Preflight.** Before a page loop (or a step) writes to the target, the loop asks `targetPreflight`: a run that
   would write to an unprotected default branch, or that cannot tell, parks `run: preflight` and waits; it is
