@@ -5,6 +5,8 @@ import { useDetailsDismiss } from "./hub-parts.tsx";
 import { S } from "../lib/strings.ts";
 
 const POLL_MS = 15_000;
+/** Until the first answer there is nothing on screen to keep. */
+const RETRY_MS = 2_000;
 
 /** Nothing of the hub renders without a session, and what was on screen goes away with it. A hub without sign-in passes straight through. */
 export function AuthGate({ children }: { children: ReactNode }) {
@@ -14,6 +16,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
     let busy = false;
     let again = false;
     let left = false;
+    let answered = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
     const look = async () => {
       // Asked while an answer is on its way: that answer may be from before what made us ask.
       again = busy;
@@ -33,8 +37,10 @@ export function AuthGate({ children }: { children: ReactNode }) {
         return location.replace("/");
       }
       if (next?.person) had.current = true;
-      // No answer from the hub itself is not a lost session: keep what is there.
-      setS((prev) => next ?? prev ?? { signIn: false });
+      // No answer from the hub itself is not a lost session: keep what is there, the loading line included.
+      if (next) setS(next);
+      else if (!answered) retry = setTimeout(look, RETRY_MS);
+      answered ||= next !== null;
     };
     void look();
     const t = setInterval(look, POLL_MS);
@@ -44,12 +50,13 @@ export function AuthGate({ children }: { children: ReactNode }) {
     // Back can bring a whole page back from memory, with what it showed and no request made.
     const back = (e: PageTransitionEvent) => {
       if (!e.persisted) return;
-      left = false;
+      left = answered = false;
       void look();
     };
     addEventListener("pageshow", back);
     return () => {
       clearInterval(t);
+      clearTimeout(retry);
       removeEventListener(AUTH_EVENT, look);
       removeEventListener("pageshow", back);
       others.close();
