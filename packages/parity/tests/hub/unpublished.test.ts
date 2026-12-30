@@ -195,6 +195,10 @@ describe("unpublished work in the agents' worktrees", () => {
     const real = execFileSync("which", ["git"]).toString().trim();
     writeFileSync(join(bin, "git"), `#!/bin/sh\necho "$@" >> "${log}"\nexec "${real}" "$@"\n`);
     chmodSync(join(bin, "git"), 0o755);
+    // macOS checks an executable the first time it runs, one at a time for the whole machine (about 300 ms each):
+    // behind ten others it passes the reader's 3 s limit, and the worktree reads as torn. Paid here, with no limit.
+    execFileSync(join(bin, "git"), ["--version"]);
+    rmSync(log);
     const path = process.env.PATH;
     process.env.PATH = `${bin}:${path}`;
     try {
