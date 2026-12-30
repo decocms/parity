@@ -7,6 +7,7 @@
  * only when `/api/context` says `writes`.
  */
 import type { ApprovalItem, ApprovalsView } from "../../../parity/src/hub/approvals.ts";
+import type { ContractItem, ContractView } from "../../../parity/src/hub/contract.ts";
 import { type StreamStatus, httpBase, source } from "./api.ts";
 import { canCompare, signedIn } from "./session.ts";
 
@@ -932,6 +933,25 @@ async function scopeCall<T>(path: string, body: unknown, admin?: string): Promis
     return { error: (e as Error).message };
   }
 }
+/** `GET /api/contract` (packages/parity/src/hub/contract.ts). */
+export type { ContractItem };
+export type ContractRead = ContractView & { canConfirm: boolean };
+export const loadContract = () => get<ContractRead>("/api/contract");
+/** The owner's one confirmation of what the screen showed (`revision`); with sign-in the session is the owner. */
+export async function confirmContract(admin: string, revision: string): Promise<ContractRead | { error: string }> {
+  try {
+    const r = await hubFetch(`${base()}/api/contract/confirm`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...(admin && admin !== "session" ? { "x-parity-admin": admin } : {}) },
+      body: JSON.stringify({ revision }),
+    });
+    const j = await r.json().catch(() => ({}));
+    return r.ok ? j : { error: j?.error ?? `HTTP ${r.status}` };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
 /** What a DRAFT list would keep and drop (hub token only, writes nothing). */
 export const previewRoutes = (allow: string[], deny: string[]) => scopeCall<{ preview?: RoutesPreview }>("/api/routes/preview", { allow, deny });
 /** Owner-only save: the admin token rides in a header a cross-site page cannot send. */

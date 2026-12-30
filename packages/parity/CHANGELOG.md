@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+* **The run contract in the hub (#966 a).** `GET /api/contract` shows what the migration will run (source,
+  scope, routes, milestones, budget, autonomy) and what still needs the owner; `POST /api/contract/confirm`
+  records the one confirmation in `autonomy.confirmedAt` / `autonomy.mode`, the fields the plugin and the run
+  router already read. Only the owner confirms: the admin token, or with sign-in an owner or admin of the
+  organization. An agent cannot: the dispatch policy refuses it, and `parity state` refuses `autonomy` from a
+  dispatched agent. The cockpit shows it as "Contrato da execução".
+
 ### Security
 
 * **LLM calls through the Claude Agent SDK no longer have tools.** They were meant to run with none, but

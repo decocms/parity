@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { NODE_ID, clampScale, designOf, renderCached } from "../design/open.ts";
 import type { ApprovalSeal } from "../hub/approval-seal.ts";
 import { approvalsView } from "../hub/approvals.ts";
+import { confirmContract, contractView } from "../hub/contract.ts";
 import { componentCard, warmCardPr, warmQueuePrs } from "../hub/card.ts";
 import { defaultOutput, hubOverview, newSince, readEventsOrThrow, readJsonl, requestBudget, roundText } from "../hub/data.ts";
 import { sessionsView } from "../hub/sessions.ts";
@@ -233,6 +234,28 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
       const r = requestBudget(opts.dir, body.fixRounds, body.reason, "hub");
       if (!r.ok) return sendJson(res, 400, { error: r.error });
       return sendJson(res, 200, { ok: true, id: r.id, fixRounds: r.fixRounds, wake: wakeSession(opts.dir) });
+    }
+    // The run contract (#966 a): read with the hub token like every read; confirmed once, by the owner. With
+    // sign-in `admin` is a person with the organization's owner or admin role, and `by` is who they are;
+    // without it, the admin token. `canConfirm` is about the path, as for the route list: a hub that
+    // proxies this one forwards no change.
+    if (path === "/api/contract" && req.method === "GET") {
+      return sendJson(res, 200, { ...contractView(opts.dir), canConfirm: mayAdmin && !req.headers[VIA_HUB] });
+    }
+    if (path === "/api/contract/confirm" && req.method === "POST") {
+      if (!admin) return sendJson(res, 403, { error: "only the owner confirms the run contract (the admin token, x-parity-admin)" });
+      if (!/^application\/json/i.test(req.headers["content-type"] ?? "")) {
+        return sendJson(res, 415, { error: "content-type must be application/json" });
+      }
+      let body: { revision?: unknown };
+      try {
+        body = JSON.parse((await readBody(req)) || "{}");
+      } catch {
+        return sendJson(res, 400, { error: "invalid JSON" });
+      }
+      const r = confirmContract(opts.dir, { revision: body?.revision, by: by === "hub" ? "hub admin token" : by });
+      if (!r.ok) return sendJson(res, r.status, { error: r.error });
+      return sendJson(res, 200, { ok: true, ...r.view, canConfirm: false });
     }
     // The route allow-list (`.parity/routes.json`). Reading it, and previewing a DRAFT of it, take the
     // hub token like every read; saving it moves what every agent may visit, so it takes the admin
