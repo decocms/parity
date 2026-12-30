@@ -269,12 +269,6 @@ export const TOLERANCES = {
       basis: "assumed",
       note: "Distinct texts (4 characters or more) and link targets a section needs before it is judged. With one or two, a single shared word decides.",
     },
-    smallShare: {
-      value: 0.02,
-      unit: "ratio (0-1)",
-      basis: "assumed",
-      note: "Differences on at most this share of a page's nodes are low instead of medium: what two requests of one page can differ by (a product that sold out, a rotated banner) is of that size, and from one request per side it cannot be told from a small defect. Still reported.",
-    },
   },
 
   fixedStyle: {

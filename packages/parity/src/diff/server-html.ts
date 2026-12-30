@@ -290,6 +290,11 @@ export type DiffKind = (typeof DIFF_KINDS)[number];
 export interface ServerHtmlDiff {
   /** Tokens on the larger side. */
   nodes: number;
+  /**
+   * How much of prod's HTML is the same on cand, 0 to 100: its elements and texts found equal and in order. Rounded
+   * down, so 100 is all of them. With `unaligned` the order was not looked at, so it is the most it can be.
+   */
+  samePct: number;
   counts: Record<DiffKind, number>;
   examples: Record<DiffKind, string[]>;
   /** The two are too far apart to be lined up: nothing was counted, and that is not "no difference". */
@@ -304,9 +309,13 @@ const show = (t: Token) =>
     ? JSON.stringify(t.text.slice(0, 80))
     : `<${[t.tag, ...t.classes.slice(0, 4)].join(".")}>`;
 
+/** The end of an element is not a second node; its place can still be the only difference (a wrapper moved). */
+const real = (ts: Token[]) => ts.filter((t) => !t.tag.startsWith("/"));
+
 export function diffServerHtml(prod: ServerDoc, cand: ServerDoc): ServerHtmlDiff {
   const out: ServerHtmlDiff = {
     nodes: Math.max(prod.tokens.length, cand.tokens.length),
+    samePct: 0,
     counts: { elements: 0, order: 0, classes: 0, attributes: 0, text: 0 },
     examples: { elements: [], order: [], classes: [], attributes: [], text: [] },
   };
@@ -318,7 +327,19 @@ export function diffServerHtml(prod: ServerDoc, cand: ServerDoc): ServerHtmlDiff
     comparator: (a, b) => a.key === b.key,
     maxEditLength: MAX_EDITS,
   });
-  if (!parts) return { ...out, unaligned: true };
+  const pct = (same: Token[]) =>
+    Math.floor((100 * real(same).length) / Math.max(1, real(prod.tokens).length));
+  if (!parts) {
+    const spare = new Map<string, number>();
+    for (const t of cand.tokens) spare.set(t.key, (spare.get(t.key) ?? 0) + 1);
+    const anywhere = prod.tokens.filter((t) => {
+      const n = spare.get(t.key) ?? 0;
+      spare.set(t.key, n - 1);
+      return n > 0;
+    });
+    return { ...out, samePct: pct(anywhere), unaligned: true };
+  }
+  out.samePct = pct(parts.flatMap((p) => (p.added || p.removed ? [] : p.value)));
 
   const only: Record<"prod" | "cand", Token[]> = { prod: [], cand: [] };
   const settle = (gone: Token[], came: Token[]) => {
@@ -366,8 +387,6 @@ export function diffServerHtml(prod: ServerDoc, cand: ServerDoc): ServerHtmlDiff
       came = [];
     }
   }
-  // The end of an element is not a second difference, except that its place can be the only one (a wrapper moved).
-  const real = (ts: Token[]) => ts.filter((t) => !t.tag.startsWith("/"));
   const left = real(only.cand);
   for (const p of real(only.prod)) {
     const same = left.findIndex((c) => c.key === p.key);

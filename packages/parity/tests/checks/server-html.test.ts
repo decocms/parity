@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { serverHtmlParity } from "../../src/checks/server-html.ts";
 import { SERVER_HTML_RULES } from "../../src/diff/server-html.ts";
+import { scoreChecks } from "../../src/engine/score-run.ts";
 import { keepsRendering } from "../../src/hub/contract.ts";
 import {
   loadCheckContext,
@@ -11,7 +12,7 @@ import {
   saveFetchLog,
 } from "../../src/storage/capture-store.ts";
 import { writeRunReportJson } from "../../src/storage/fs.ts";
-import type { FlowCapture, PageCapture } from "../../src/types/schema.ts";
+import type { CheckResult, FlowCapture, PageCapture } from "../../src/types/schema.ts";
 import { makeContext } from "../helpers/make-context.ts";
 import { makePairedPages } from "../helpers/make-page-capture.ts";
 
@@ -133,17 +134,6 @@ describe("what the framework adds is not a difference", () => {
     const b = `<a href="https://candidate.example.com/x" disabled="disabled" style="top:0;color:red;" class="a b">Read more</a>`;
     expect(check({ raw: PAGE + a }, { raw: PAGE + b }).issues).toEqual([]);
   });
-
-  it("a product that sold out between the two requests is low, not medium", () => {
-    // A real page has hundreds of nodes; the share is what is judged.
-    const long = `<div class="text">${"<p>Some text of the page</p>".repeat(200)}</div>`;
-    const out = PAGE.replace(
-      '<button class="buy" type="button">Buy',
-      '<button class="off" type="button" disabled>Sold out',
-    );
-    const r = check({ raw: PAGE + long }, { raw: out + long });
-    expect(r.issues.map((i) => i.severity)).toEqual(["low"]);
-  });
 });
 
 describe("what is a difference", () => {
@@ -169,20 +159,83 @@ describe("what is a difference", () => {
   it("two pages too far apart to line up are said to be, never equal", () => {
     const many = (tag: string) => `<${tag}>x</${tag}>`.repeat(3_000);
     const r = check({ raw: many("p") }, { raw: many("b") });
+    expect(r.issues[0]?.summary).toContain("at most 50% of prod's");
     expect(r.issues[0]?.summary).toContain("too different to be lined up");
-    expect(r.issues[0]?.severity).toBe("medium");
+    expect(r.issues[0]?.inconclusive).toBe(true);
   });
 });
 
 describe("when it judges", () => {
   const LAZY = `${HEADER}<div class="skeleton"></div>${FAQ}`;
 
-  it("without a contract that keeps the rendering it reports the same and fails nothing", () => {
+  /** The headline verdict of a run, with this check in it or not, beside checks that all pass. */
+  const verdict = (...of: CheckResult[]) => {
+    const { prod, cand } = makePairedPages({});
+    const clean = [
+      "html-structural-diff",
+      "font-parity",
+      "meta-seo-parity",
+      "http-status-parity",
+    ].map(
+      (name): CheckResult => ({
+        ...{ name, status: "pass", severity: "high", durationMs: 1, summary: "", issues: [] },
+        ...{ compared: 1, passed: 1, inconclusive: 0 },
+      }),
+    );
+    const pages = { prodPages: [prod], candPages: [cand] };
+    const v = scoreChecks([...clean, ...of], {}, pages).verdict;
+    return { status: v.status, score: v.score };
+  };
+  /** The same page from another framework: other wrappers, tags and classes, everything on the server. */
+  const OTHER_STACK = PAGE.replaceAll('class="', 'class="tw-')
+    .replaceAll("<ul>", '<ul role="list"><div class="grid">')
+    .replaceAll("</ul>", "</div></ul>")
+    .replaceAll("<h3>", '<h3 class="t"><b>')
+    .replaceAll("</h3>", "</b></h3>");
+
+  it("a correct port to another framework costs no score and does not fail", () => {
+    const r = check({ raw: PAGE }, { raw: OTHER_STACK });
+    expect(ids(r)).toHaveLength(1);
+    expect(r.issues[0]?.id).toContain("server-html:differs:");
+    expect(r).toMatchObject({ status: "pass", compared: 1, passed: 1, inconclusive: 0 });
+    expect(r.summary).toContain("1 page(s) whose HTML differs otherwise (for information)");
+    expect(verdict()).toEqual({ status: "pass", score: 100 });
+    expect(verdict(r)).toEqual(verdict());
+    // The floor of the two above: the scoring does see this check.
+    expect(verdict(check({ raw: PAGE }, { raw: LAZY, live: PAGE }))).toMatchObject({
+      status: "fail",
+    });
+  });
+
+  it("a plain run reports the same and does not change the verdict", () => {
     const r = check({ raw: PAGE }, { raw: LAZY, live: PAGE }, false);
     expect(ids(r)[0]).toBe("prod-only:Best sellers");
     expect(r.issues.length).toBe(2);
-    expect(r.issues.every((i) => i.inconclusive)).toBe(true);
-    expect(r.status).toBe("warn");
+    expect(r.issues.every((i) => i.inconclusive && i.severity === "low")).toBe(true);
+    expect(r.status).toBe("pass");
+    expect(verdict(r)).toEqual(verdict());
+    // Nor does one with no server HTML, as a recording from before it existed.
+    const none = check({ raw: PAGE }, {}, false);
+    expect(none.status).toBe("skipped");
+    expect(verdict(none)).toEqual(verdict());
+  });
+
+  it("with the contract, a page whose sections could not be judged does not read as right", () => {
+    const r = check({ raw: PAGE }, { raw: PAGE, over: { html: "" } });
+    expect(r).toMatchObject({ status: "warn", compared: 0, inconclusive: 1 });
+    expect(r.issues[0]?.id).toContain("sections-not-judged");
+  });
+
+  it("says how much of prod's HTML is the same, 0 to 100, on every page compared", () => {
+    const pct = (cand: string) =>
+      (check({ raw: PAGE }, { raw: cand }).data?.pages as Array<{ samePct: number }>)[0]?.samePct;
+    expect(pct(PAGE)).toBe(100);
+    // One node of many is not rounded up to all of them.
+    expect(pct(PAGE.replace("Questions", "Answers"))).toBe(98);
+    expect(pct("<i>nothing alike</i>")).toBe(0);
+    const other = pct(OTHER_STACK) as number;
+    expect(other).toBeGreaterThan(20);
+    expect(other).toBeLessThan(90);
   });
 
   it("against a dev server it is inconclusive", () => {
