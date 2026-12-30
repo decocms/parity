@@ -991,6 +991,49 @@ describe("a page whose open cards all wait for a person", () => {
     expect(line(go({ runs: stuck.runs }))).toBe("run measure [] #1");
   });
 
+  it("triages an unchanged page again only once when nothing was filed, then names what no card does", () => {
+    const issue = (id: string, cards: string[] = []) => ({ id, summary: `about ${id}`, cards });
+    const at = (n: number, issues = [issue("nav")]) => ({
+      reading: { score: 71, runId: "r", atMs: min(n), issues },
+    });
+    const once = { round: 0, runs: [filed(0, 2)] };
+    const twice = { round: 1, runs: [filed(0, 2), filed(1, 6)] };
+    expect(line(go(once, at(5)))).toBe("dispatch triager [] r1 #1");
+    const ask = go(twice, at(5));
+    expect(line(ask)).toBe("park page /: empty triage of round 1");
+    expect(ask.do === "park" && ask.question.question).toContain("nav (about nav)");
+    // An unread list is not an empty one, and neither is a reason to go round again.
+    expect(line(go(twice))).toBe(line(ask));
+    expect(
+      line(go({ ...twice, questions: [parked("page /: empty triage of round 1")] }, at(5))),
+    ).toBe("wait answer [q-router-1]");
+    const retry = {
+      ...twice,
+      questions: [answered("page /: empty triage of round 1", "retry", 7)],
+    };
+    expect(line(go(retry, at(8)))).toBe("dispatch triager [] r2 #1");
+    // The page changed since, or it is at its target: neither is an empty round.
+    const moved = card("X", { page: "/p", component: "Buy", status: "done", mergedAtMs: min(10) });
+    expect(line(go({ ...twice, cards: [moved] }, at(5)))).toBe("run measure [] #1");
+    expect(line(go(twice, { reading: { score: 95, runId: "r", atMs: min(8) } }))).toBe(
+      "stop target",
+    );
+    // With an accepted card: it answers for the issue it names, and for no other.
+    const cards = [card("C")];
+    const questions = [answered("card C", "as-is", 3)];
+    const named = go({ ...once, cards, questions }, at(5, [issue("nav", ["C"])]));
+    expect(line(named)).toBe("stop owner");
+    expect(named.reason).not.toContain("no open card names");
+    const other = go({ ...once, cards, questions }, at(5));
+    expect(line(other)).toBe("stop owner");
+    expect(other.reason).toContain("no open card names: nav (about nav)");
+    // Round 1 looked again and filed nothing for it.
+    const later = [filed(0, 2), filed(1, 6), filed(2, 9)];
+    expect(line(go({ ...twice, cards, questions, runs: later }, at(5)))).toBe(
+      "park page /: empty triage of round 2",
+    );
+  });
+
   it("goes on when there is something new to learn or to do", () => {
     const again = (s: Partial<RouterState>, r: Partial<RouterResults> = {}) =>
       line(go({ ...stuck, questions: both, ...s }, r));

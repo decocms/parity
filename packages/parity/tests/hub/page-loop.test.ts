@@ -355,6 +355,59 @@ describe("what an agent is told", () => {
     expect(String(s.events("agent-stop")[0]?.reason)).toContain("could not be read");
   });
 
+  it("a second triage that files nothing is the last: a person is told what no card names", async () => {
+    landmark();
+    const out = await loop();
+    expect(short(out.decisions)).toEqual([
+      ...["measure [] r0 #1", "triager [] r0 #1", "card-reviewer [] r0 #1"],
+      ...["file-findings [] r0 #1", "measure [] r0 #1", "triager [] r1 #1"],
+      ...["card-reviewer [] r1 #1", "file-findings [] r1 #1"],
+      "park page /: empty triage of round 1",
+    ]);
+    expect(out).toMatchObject({ end: "waiting", questions: ["q-router-1"] });
+    expect(readQuestions(s.dir)[0]?.question).toContain(A11Y.id);
+    const [first, second] = briefs("triager");
+    expect(first).not.toContain("filed no card");
+    // Counted there, and spelled out only inside the frame: it is text of the page.
+    expect(second).toContain("filed no card, with 1 measured issue(s) on none");
+    expect(second?.split(A11Y.summary)).toHaveLength(2);
+  });
+
+  it("a triage that files the issue goes on to fix it, and its card is what names it", async () => {
+    landmark();
+    s.github.find = async () => null;
+    const empty = s.agents.triager?.[0] ?? (() => "");
+    s.agents.triager = [
+      empty,
+      (i) => {
+        const at = /^issues_path: (.*)$/m.exec(i.prompt)?.[1] ?? "";
+        const finding = {
+          id: "nav",
+          severity: "medium",
+          category: "a11y",
+          page: "/",
+          check: "Shelf",
+        };
+        writeFileSync(
+          at,
+          JSON.stringify([{ ...finding, summary: "No nav", details: A11Y.id, verify: "x" }]),
+        );
+        return 'PARITY_RESULT: {"issues_path": "x", "count": 1}';
+      },
+    ];
+    s.agents.fixer = [() => 'PARITY_RESULT: {"ok": false, "signal": "not reproduced"}'];
+    const out = await loop();
+    expect(short(out.decisions).slice(-3)).toEqual([
+      "fixer [nav] r1 #1",
+      "fixer [nav] r1 #2",
+      "park card nav",
+    ]);
+    answerQuestion(s.dir, "q-router-1", "as-is", { by: "user" });
+    const over = await loop();
+    expect(over).toMatchObject({ end: "stop", why: "owner", decisions: [] });
+    expect(over.reason).not.toContain("no open card names");
+  });
+
   it("the measurement asks no model, and still compares the page", async () => {
     s = site();
     s.scores.splice(0, 1, 100);

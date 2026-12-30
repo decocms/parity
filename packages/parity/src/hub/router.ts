@@ -34,7 +34,8 @@ const MAX_ATTEMPTS = 2;
 const MAX_GATE_CYCLES = 2;
 /** triage-fix.md, merge mode: "up to 5 per round". */
 const MAX_CARDS_PER_ROUND = 5;
-/** Issues of the measurement in one decision's facts. */
+/** Issues of the measurement in one sentence, and in one decision's facts. The rest are counted. */
+const MAX_NAMED = 5;
 const MAX_LISTED = 20;
 
 /** The steps that produce the change; every other step of a route judges it. */
@@ -798,18 +799,47 @@ export function route(state: RouterState, results: RouterResults): Decision {
       facts: {},
     });
   }
-  // Every one of them is decided: there is nobody left to ask, and nothing left to do on this page.
-  if (asTriaged && reading.score !== null && left.length && left.every(heldBack)) {
-    const decided = left.map((c) => `${idOf(c)} (${heldBack(c)})`).join(", ");
-    return say({
-      do: "stop",
-      why: "owner",
-      reason: `the target ${state.target} was not reached: the page is at ${reading.score}, nothing changed since the last triage, and its open cards are settled: ${decided}`,
-      facts: { settled: left.map(idOf) },
-    });
-  }
   // What the measurement lists and no open card names. A merged card does not count: the issue outlived it.
   const bare = (reading?.issues ?? []).filter((i) => !left.some((c) => i.cards.includes(idOf(c))));
+  const bareSaid = bare.length
+    ? `the measurement lists ${bare.length} issue(s) that no open card names: ${bare
+        .slice(0, MAX_NAMED)
+        .map((i) => `${i.id} (${i.summary})`)
+        .join("; ")}${bare.length > MAX_NAMED ? "; and more" : ""}`
+    : "";
+  // A triage that put nothing on the queue found nothing to do, or did not look: the two read the same.
+  const lastFiled = filed.at(-1);
+  const empties = filed.filter(
+    (r) => r.startMs > candidateAt && !mine.some((c) => c.round === r.round),
+  );
+  const empty = lastFiled !== undefined && empties.includes(lastFiled);
+  // Nobody is left to ask about a card. Either the cards are the whole story, and the page stays as it is, or
+  // something was never put on one: that gets one more triage, and then a person.
+  if (asTriaged && reading.score !== null && left.every(heldBack)) {
+    const short = `the target ${state.target} was not reached: the page is at ${reading.score}`;
+    if (left.length && !(empty && bare.length)) {
+      const decided = left.map((c) => `${idOf(c)} (${heldBack(c)})`).join(", ");
+      return say({
+        do: "stop",
+        why: "owner",
+        reason: `${short}, nothing changed since the last triage, and its open cards are settled: ${decided}${bareSaid && `; ${bareSaid}`}`,
+        facts: { settled: left.map(idOf), issues: bare.slice(0, MAX_LISTED) },
+      });
+    }
+    // Named by its round: after a "retry", one more empty triage asks again.
+    const blocks = `page ${page}: empty triage of round ${lastFiled?.round}`;
+    if (empty && empties.length >= MAX_ATTEMPTS && retriedAt(blocks) === NEVER) {
+      const why = `${short}, and ${empties.length} triages of the unchanged page filed no card`;
+      const spent = (lastFiled.round ?? round) + 1 >= (state.fixRounds as number);
+      return ask(
+        blocks,
+        `${why}; ${bareSaid || "the measurement lists no issue on it either"}. Put what is missing on a card, or triage it again?${spent ? ` The ${state.fixRounds} fix rounds are spent: a retry needs a higher budget.fixRounds.` : ""}`,
+        why,
+        undefined,
+        { triages: empties.map((r) => r.id), issues: bare.slice(0, MAX_LISTED) },
+      );
+    }
+  }
   const changedAt = latest([candidateAt, ...filed.map((r) => r.stopMs)]);
   const fresh = reading && reading.atMs >= changedAt ? reading : null;
   if (fresh?.score == null) {
@@ -916,7 +946,7 @@ export function route(state: RouterState, results: RouterResults): Decision {
     };
     const reason =
       fresh.score < target
-        ? `${fresh.score} is below the target ${target}`
+        ? `${fresh.score} is below the target ${target}${empty ? `, and the last triage of this same page filed no card, with ${bare.length} measured issue(s) on none` : ""}`
         : `${waiting} cards had no room in round ${round}`;
     const issues = bare.slice(0, MAX_LISTED);
     const extra = { next, stagnation: stagnation.verdict, issues };

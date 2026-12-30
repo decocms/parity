@@ -873,6 +873,10 @@ end. A second loop on the same page waits for the first.
 - **What the triager is told.** The loop runs `parity summary` itself and puts the answer in the brief, with the
   page's own issues and its score (the run's score is about every page). It is framed as data. A summary that
   cannot be read is a failed step: no triager is sent without one.
+- **A page that did not change.** It is triaged again once when the last triage filed no card; after a second empty
+  one the loop asks a person, and the question names the measured issues that no open card names. When its cards
+  are all accepted or deferred, the loop stops and names them, with the issues they do not cover. A card covers an
+  issue when its finding quotes the issue's id.
 - **How it ends.** `stop` (the router's reason), `waiting` (a question is open), `paused` (the usage limit, a
   shutdown, a lost lease), `stuck` (the same decision came again with nothing changed: it parks
   `page <path>: loop`; the answer `retry` lets the next start go on, and any other keeps it stopped), `failed`. After any of them the next start reads the record and goes on. A pause does
