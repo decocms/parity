@@ -250,6 +250,28 @@ describe("the local worker", () => {
     expect(git(at, "symbolic-ref", "--short", "HEAD")).toBe("parity/other");
   });
 
+  // `refs/remotes/origin/HEAD` is git's copy from the clone: older git writes none when the remote was
+  // empty, newer git writes it on a fetch only when it is missing. `never` makes both behave the same.
+  it("starts from the default the remote has now, not the clone's copy of it", async () => {
+    git(r.work, "config", "remote.origin.followRemoteHEAD", "never");
+    git(r.work, "update-ref", "-d", "--no-deref", "refs/remotes/origin/HEAD");
+    let files: string[] = [];
+    const see = make(async (i) => {
+      files = readdirSync(i.cwd);
+      return done();
+    });
+    expect((await see.run(task(), lease())).status).toBe("done");
+    expect(files).toContain("a.txt");
+
+    git(r.work, "switch", "-qc", "next");
+    commit(r.work, "next.txt");
+    push(r.work, "next");
+    git(r.remote, "symbolic-ref", "HEAD", "refs/heads/next");
+    git(r.work, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk");
+    expect((await see.run(task({ branch: "parity/other" }), lease())).status).toBe("done");
+    expect(files).toContain("next.txt");
+  });
+
   it("runs work with one isolation key one at a time, whoever asks", async () => {
     const busy = new Map<string, number>();
     let most = 0;

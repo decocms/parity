@@ -24,6 +24,7 @@ import {
   git,
   githubEnv,
   pushableTo,
+  remoteDefault,
   repoFacts,
   saveWip,
   targetBranch,
@@ -257,12 +258,8 @@ export function localWorker(o: LocalWorkerOptions): Worker {
   async function prepare(path: string, t: WorkerTask): Promise<void> {
     await must(repoDir, ["fetch", "-q", "origin"], 120_000);
     const target = targetBranch(dir);
-    const base =
-      target ??
-      (await must(repoDir, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])).replace(
-        /^origin\//,
-        "",
-      );
+    const base = target ?? (await remoteDefault(repoDir, "origin"));
+    if (!base) throw new Error("origin's default branch cannot be read, so there is no base");
     // Asked before it works, with the answer that decides its push at the end.
     if (t.write && !(t.branch && (await pushableTo(repoDir, t.branch, target)).length))
       throw new Error(
