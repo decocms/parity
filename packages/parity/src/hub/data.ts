@@ -808,7 +808,7 @@ export const dirExists = (dir: string) => existsSync(dir) && statSync(dir).isDir
  * The migration spine, in the orchestrator's order (SKILL.md "phase router"). A step can stand
  * for several phases that are one stretch of work to a reader: `transpile` is part of the port.
  */
-const PHASE_STEPS: Array<{ id: string; label: string; members: string[] }> = [
+export const PHASE_STEPS: Array<{ id: string; label: string; members: string[] }> = [
   { id: "discovery", label: "discovery", members: ["discovery"] },
   { id: "reconcile", label: "reconcile", members: ["reconcile", "client-notes"] },
   { id: "repo-setup", label: "repo-setup", members: ["repo-setup"] },
