@@ -432,7 +432,12 @@ describe("phases of steps", () => {
     const plan = vi.fn(async () => emitEvent(s.dir, "plan-end", { status: "planned" }));
     const target = vi.fn(async () => emitEvent(s.dir, "target-repo-end", { status: "ready" }));
     const template = vi.fn(async () => emitEvent(s.dir, "template-end", { status: "adopted" }));
-    const more = await run({ steps: { discovery, plan, "target-repo": target, template } });
+    const conventions = vi.fn(async () =>
+      emitEvent(s.dir, "conventions-end", { status: "recorded" }),
+    );
+    const more = await run({
+      steps: { discovery, plan, "target-repo": target, template, conventions },
+    });
     // No end on record is no discovery: it runs again, then each phase of steps in turn, up to one by hand.
     expect(more.decisions).toEqual([
       "discovery #1",
@@ -442,13 +447,13 @@ describe("phases of steps", () => {
       "target-repo #1",
       "phase template-bootstrap",
       "template #1",
+      "conventions #1",
       "phase workflows",
       "park run: phase workflows",
     ]);
     same(more.decisions);
-    expect([discovery, plan, target, template].map((f) => f.mock.calls.length)).toEqual([
-      1, 1, 1, 1,
-    ]);
+    const steps = [discovery, plan, target, template, conventions];
+    expect(steps.map((f) => f.mock.calls.length)).toEqual([1, 1, 1, 1, 1]);
     expect(state().phase).toBe("workflows");
   });
 

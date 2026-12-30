@@ -9,8 +9,11 @@ Not a registered skill — no always-on cost.
 (`packages/parity/src/hub/template-bootstrap.ts`): the template and the starter theme of the
 target's adapter (`bootstrap` in `src/migrate/targets/index.ts`) land as the first commit of
 `target.branch`, never on the default branch (when the migration lands there, as a PR a person
-merges), and never over a branch that already has code, which is adopted as it is. The steps
-below are what a plugin session does by hand.
+merges), and never over a branch that already has code, which is adopted as it is. Then
+`runConventions` (`packages/parity/src/hub/conventions.ts`) asks `scout` for `find-conventions`
+on that branch and records `conventions.rules` and `conventions.gates`; an empty answer fails.
+The steps below are what a plugin session does by hand: there, ask `scout` for
+`find-conventions` (`skills/migration-discovery/SKILL.md`) right after the copy.
 
 **Skip this whole phase in reconcile-only mode** (the target the user pointed at
 is already a scaffolded `faststore-v4`/`tanstack-deco` repo — see `reconcile`).

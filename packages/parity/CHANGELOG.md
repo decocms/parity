@@ -61,6 +61,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   theme as the first commit of the migration branch, from each target's adapter (`bootstrap` in
   `migrate/targets/index.ts`). Never on the default branch (a PR a person merges when the migration lands
   there), never over a branch that has code: that one is adopted as it is, and the event says so.
+* **The target's conventions in the hub (#966 d).** After the template, `scout` with `find-conventions` records
+  `conventions.rules` and `conventions.gates`, the ones every porter and fixer is briefed with. An empty answer
+  is a failure with its reason.
 
 ### Security
 

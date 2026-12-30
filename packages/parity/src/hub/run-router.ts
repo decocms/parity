@@ -46,6 +46,8 @@ export const STEP_ENDS = {
   "target-repo": { event: "target-repo-end", done: ["ready"] },
   /** `runTemplateBootstrap` (`template-bootstrap.ts`): the template and the starter theme, or why none. */
   template: { event: "template-end", done: ["bootstrapped", "adopted", "skipped"] },
+  /** `runConventions` (`conventions.ts`): scout's `find-conventions`, `conventions.rules` and `gates`. */
+  conventions: { event: "conventions-end", done: ["recorded", "skipped"] },
 } as const satisfies Record<string, { event: string; done: readonly string[] }>;
 export type StepId = keyof typeof STEP_ENDS;
 
@@ -265,7 +267,7 @@ const BY_STEPS: Record<string, { steps: StepId[]; next: (s: RunState) => string 
     // `framework-upgrade.md`: an upgrade in place has a scaffold already, and goes there instead.
     next: (s) => (s.kind === "framework-upgrade" ? "framework-upgrade" : "template-bootstrap"),
   },
-  "template-bootstrap": { steps: ["template"], next: () => "workflows" },
+  "template-bootstrap": { steps: ["template", "conventions"], next: () => "workflows" },
 };
 /** Where a step's own question waits when its end names none (a discovery from before it recorded the id). */
 const PARKS: Partial<Record<StepId, string>> = { discovery: "discovery: source" };

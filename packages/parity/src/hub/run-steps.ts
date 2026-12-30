@@ -6,6 +6,7 @@
 import { emitEvent } from "../events.ts";
 import type { OrgCredential, OrgTools } from "../server/hub-accounts.ts";
 import type { ApprovalVerifier } from "./approval-seal.ts";
+import { runConventions } from "./conventions.ts";
 import { runDiscovery } from "./discovery.ts";
 import { type GitAccess, gitChildEnv, withGitAccess } from "./org-git.ts";
 import { parityProcess } from "./page-loop.ts";
@@ -57,6 +58,13 @@ export function runSteps(dir: string, a: RunAccess): Pick<RunLoopDeps, "steps" |
         withEnv("target-repo", (env) => runTargetRepo({ dir, signal }, { env })),
       template: (signal) =>
         withEnv("template", (env) => runTemplateBootstrap({ dir, signal }, { env })),
+      conventions: (signal) =>
+        withEnv("conventions", (env) =>
+          runConventions(
+            { dir, credential: a.credential, tools: a.tools, approvals: a.approvals, signal },
+            { env },
+          ),
+        ),
     },
     preflight: (signal) =>
       withGitAccess(a.git, async () => {

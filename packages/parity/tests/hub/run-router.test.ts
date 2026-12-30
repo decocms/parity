@@ -291,6 +291,17 @@ describe("the setup steps after discovery", () => {
     expect(next({ phase: "reconcile", steps: two })).toBe("park run: plan");
   });
 
+  it("bootstraps the template, then reads the conventions, and only then moves to workflows", () => {
+    const copied = { template: [end(5, "done")] };
+    expect(next({ phase: "template-bootstrap", steps: copied })).toBe("conventions #1");
+    expect(
+      next({ phase: "template-bootstrap", steps: { ...copied, conventions: [end(6, "failed")] } }),
+    ).toBe("conventions #2");
+    expect(
+      next({ phase: "template-bootstrap", steps: { ...copied, conventions: [end(6, "done")] } }),
+    ).toBe("step phase → workflows");
+  });
+
   it("does not take a plan from before the run came back to reconcile", () => {
     expect(
       next({ phase: "reconcile", phaseAtMs: min(10), steps: { plan: [end(5, "done")] } }),

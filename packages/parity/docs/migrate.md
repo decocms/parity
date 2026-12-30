@@ -986,7 +986,10 @@ asks again. One answer at a time: run a page's loop, move the phase, park a ques
   `target.branch` is the default branch it pushes `parity/template-bootstrap`, opens a PR into it and waits for a
   person to merge it. A branch that already holds code (anything but a README, a licence, `.github`, git files)
   is `adopted` as it is, and the end says what it found. A `deco-fresh` source is `skipped`: `deco-migrate`
-  scaffolds it. `bootstrapped`, `adopted` and `skipped` move the phase to `workflows`.
+  scaffolds it. Then the phase's second step, `runConventions` (`src/hub/conventions.ts`,
+  `conventions-end`): `scout` with `find-conventions` on a worktree of `target.branch`, its answer read with zod
+  (files read, `rules`, `gates`, `packageManager`), recorded only where nothing is. No file, no rule or no gate
+  is a failure. With both steps through, the phase moves to `workflows`.
 - **Preflight.** Before a page loop (or a step) writes to the target, the loop asks `targetPreflight`: a run that
   would write to an unprotected default branch, or that cannot tell, parks `run: preflight` and waits; it is
   asked again at the next write, and never passes on a refusal.
