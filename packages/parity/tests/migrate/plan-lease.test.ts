@@ -83,17 +83,18 @@ describe("plan row lease", () => {
     expect(plan.pages.find((p) => p.path === "/b")?.claim?.by).toBe("w2");
   });
 
-  it("a re-capture keeps what closed a page, so its done stays the run loop's and can be reopened", () => {
+  it("a re-capture keeps how a page is navigated and what closed it, so its done stays the run loop's and can be reopened", () => {
     const prev = makePlan();
     const closed = {
       ...{ score: 97, target: 95, run: "r-1", measuredAt: "2026-12-01T12:00:00.000Z" },
       ...{ loop: "loop-1", by: "run-1", at: "2026-12-01T12:01:00.000Z", from: "code" as const },
     };
-    (prev.pages[0] as (typeof prev.pages)[number]).closed = closed;
+    const navigation = { mode: "reload" as const, reason: "fresh SSR" };
+    Object.assign(prev.pages[0] as object, { closed, navigation });
     const fresh = makePlan();
     for (const p of fresh.pages) p.status = "pending";
     const { plan } = mergePlanDecisions(fresh, prev);
-    expect(plan.pages[0]).toMatchObject({ path: "/", status: "done", closed });
+    expect(plan.pages[0]).toMatchObject({ path: "/", status: "done", closed, navigation });
   });
 });
 

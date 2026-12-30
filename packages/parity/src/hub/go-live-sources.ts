@@ -143,7 +143,14 @@ export async function runGoLiveSources(
     ...over,
   });
   const file = (source: GoLiveSource, issues: Issue[]) =>
-    fileFindings({ dir, round, source, issues, cand: cand as string, state }, deps, signal);
+    fileFindings(
+      {
+        ...{ dir, round, source, issues, cand: cand as string, state },
+        folder: `golive-r${round}-${source}`,
+      },
+      deps,
+      signal,
+    );
 
   const SOURCES: Record<GoLiveSource, () => Promise<SourceReading>> = {
     // ---- source drift: what the source shipped since the cut (or the last reconciliation) -----------
@@ -369,11 +376,13 @@ export async function runGoLiveSources(
 }
 
 /** Through the triager's path: `parity qa file` behind the proof gate, then the queue (`addCards`). */
-async function fileFindings(
+export async function fileFindings(
   x: {
     dir: string;
     round: number;
-    source: GoLiveSource;
+    source: GoLiveSource | "nav-strategy";
+    /** Under `qa/`: where the findings are kept, for the agent that fixes them. */
+    folder: string;
     issues: Issue[];
     cand: string;
     state: Json;
@@ -381,7 +390,7 @@ async function fileFindings(
   deps: GoLiveSourcesDeps,
   signal: AbortSignal,
 ): Promise<{ cards: string[]; cardPages: string[] } | { reason: string }> {
-  const path = join(x.dir, "qa", `golive-r${x.round}-${x.source}`, "findings.json");
+  const path = join(x.dir, "qa", x.folder, "findings.json");
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, JSON.stringify({ issues: x.issues }));
   const r = await deps.parity(

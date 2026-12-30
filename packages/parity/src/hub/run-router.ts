@@ -48,6 +48,8 @@ export const STEP_ENDS = {
   template: { event: "template-end", done: ["bootstrapped", "adopted", "skipped"] },
   /** `runConventions` (`conventions.ts`): scout's `find-conventions`, `conventions.rules` and `gates`. */
   conventions: { event: "conventions-end", done: ["recorded", "skipped"] },
+  /** `runNavStrategy` (`nav-strategy.ts`): SPA or full reload per route, and the cards of what must change. */
+  "nav-strategy": { event: "nav-strategy-end", done: ["decided", "skipped"] },
 } as const satisfies Record<string, { event: string; done: readonly string[] }>;
 export type StepId = keyof typeof STEP_ENDS;
 
@@ -220,12 +222,6 @@ const BY_HAND: Record<string, { file: string; todo: string; next: string[]; issu
     todo: "move the product catalog to the target's commerce backend",
     next: ["porting"],
   },
-  "nav-strategy": {
-    file: "porting.md",
-    todo: "decide SPA or full-reload navigation per route",
-    next: ["triage"],
-    issue: "#967",
-  },
   "stack-review": {
     file: "triage-fix.md",
     todo: "review the stacked PRs and land the stack (the hub merges nothing)",
@@ -268,6 +264,7 @@ const BY_STEPS: Record<string, { steps: StepId[]; next: (s: RunState) => string 
     next: (s) => (s.kind === "framework-upgrade" ? "framework-upgrade" : "template-bootstrap"),
   },
   "template-bootstrap": { steps: ["template", "conventions"], next: () => "workflows" },
+  "nav-strategy": { steps: ["nav-strategy"], next: () => "triage" },
 };
 /** Where a step's own question waits when its end names none (a discovery from before it recorded the id). */
 const PARKS: Partial<Record<StepId, string>> = { discovery: "discovery: source" };

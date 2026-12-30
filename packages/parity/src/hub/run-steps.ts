@@ -8,6 +8,7 @@ import type { OrgCredential, OrgTools } from "../server/hub-accounts.ts";
 import type { ApprovalVerifier } from "./approval-seal.ts";
 import { runConventions } from "./conventions.ts";
 import { runDiscovery } from "./discovery.ts";
+import { runNavStrategy } from "./nav-strategy.ts";
 import { type GitAccess, gitChildEnv, withGitAccess } from "./org-git.ts";
 import { parityProcess } from "./page-loop.ts";
 import { runPlan } from "./plan-step.ts";
@@ -63,6 +64,13 @@ export function runSteps(dir: string, a: RunAccess): Pick<RunLoopDeps, "steps" |
           runConventions(
             { dir, credential: a.credential, tools: a.tools, approvals: a.approvals, signal },
             { env },
+          ),
+        ),
+      "nav-strategy": (signal) =>
+        withEnv("nav-strategy", (env) =>
+          runNavStrategy(
+            { dir, credential: a.credential, tools: a.tools, approvals: a.approvals, signal },
+            { env, parity: parityProcess(dir, a.credential) },
           ),
         ),
     },

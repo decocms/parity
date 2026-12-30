@@ -128,3 +128,39 @@ Every page is closed and the go-live sources found nothing left to fix. This is 
 - gates (target repo): {{gates}}
 
 Skip what you cannot attribute to our own code, and say so under `skipped`. Changing nothing is a valid answer: an empty `applied` is better than a transform you cannot tie to an opportunity below.
+
+<!-- part: nav-strategy -->
+## Navigation strategy
+
+Decide, for each route below, whether links to it make a client-side transition (`spa`) or a full reload (`reload`), with the heuristics of your agent file. The current directory is the migration's target, at the head of its migration branch. You read; you write nothing.
+
+- platform: {{platform}}
+- site profile (`commerce` or `content`): {{siteProfile}}
+- prod_url: {{prodUrl}}
+- what the owner answered to your earlier question: {{owner}}
+
+`routes`, one per line. A route with a `template` stands for every page of that template. One with `decided` is settled: repeat its mode.
+
+{{routes}}
+
+The target's files that hold a plain `<a>`, one per line:
+
+{{anchors}}
+
+Do this:
+1. `routes`: every route above, once, with its path exactly as written, and no other path.
+2. `links`: from the files above, only those with an internal link to a `spa` route. `file` exactly as written, `to` the routes above it leads to (a link built from data, such as a product's URL, leads to the route that stands for its template), and `page` one route above whose page shows the file: for the header and the footer, the home. Leave out files whose links are all external, `#anchor`, downloads, or to `reload` routes.
+3. `nothingToChange`: when `links` is empty, why. Otherwise null.
+4. `soft404`: when the catch-all route (such as `src/routes/$.tsx`) answers a page that does not exist with HTTP 200, its `file` and `why`. Otherwise null.
+5. `blocked`: only for a choice the playbooks leave to the owner, as `<question | options | what it blocks>`. Otherwise null. Which mode a route gets is yours to decide.
+
+End your reply with this one line, and nothing after it:
+
+PARITY_RESULT: {"refsUsed": [], "routes": [{"path": "/blog", "mode": "spa|reload", "reason": "<why>"}], "links": [{"file": "src/components/Header.tsx", "to": ["/blog"], "page": "/"}], "nothingToChange": null, "soft404": null, "blocked": null}
+
+<!-- part: nav-links -->
+Replace the plain `<a>` with the target's own client-side link component, only in these files and only for links to the routes named next to each:
+
+{{files}}
+
+Leave external links, `#anchor` jumps, downloads and links to any other route as `<a>`. Each route's decision is `navigation` on its row in `migration-plan.json`. Use the link component and the way of passing parameters the target already uses; keep the classes, the `aria-*` attributes and the click handlers.
