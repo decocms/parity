@@ -379,6 +379,7 @@ export const S = {
     refused: "O hub não respondeu a este aplicativo",
     refusedText: "Pode ser uma falha passageira. Se o hub usa login com o Studio, ele só atende pelo navegador: abra o endereço do hub e entre por lá.",
     retry: "Tentar de novo",
+    stale: "A última atualização falhou; mostrando o que foi lido antes.",
   },
   unowned: {
     title: (n: number) => (n > 1 ? `${n} migrações sem organização` : "Uma migração sem organização"),

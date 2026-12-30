@@ -841,7 +841,9 @@ the Claude accounts say that they are the operators'.
 
 **The MCP App** (`ui://parity/hub`) reaches the hub through its host's MCP client, which has no browser session, so
 with sign-in on every call is refused and the App says so instead of opening empty. A call that does carry a
-session gets the same view as the web: the tools see the active organization's migrations only.
+session gets the same view as the web: the tools see the active organization's migrations only. A poll that only
+fails (a timeout, a restart) keeps the last data on screen and says that the refresh failed; the App leaves the screen
+when the first load fails, when the hub refuses, or when the session no longer sees that migration.
 
 **What is one for the whole hub**, until each organization has its own machine and credentials (#909, slice d):
 

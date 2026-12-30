@@ -152,9 +152,9 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
     setPreviews(pv?.previews ?? []);
     setHub(h);
     setPlan(p);
-    setLibrary(lib);
-    setTasks(t);
-    setQuestions(q);
+    setLibrary(lib ?? []);
+    setTasks(t ?? []);
+    setQuestions(q ?? []);
   }, []);
 
   // The Agentes table reads both logs whole: only fetched (and re-fetched on the poll) while the

@@ -325,8 +325,23 @@ export const defaultPreview = (list: Preview[]): Preview | undefined => list.fin
 export const siteLink = (url: string) => (signedIn() ? url : `${base()}/proxy?url=${encodeURIComponent(url)}`);
 
 export const loadHub = () => get<HubOverview>("/api/hub");
+/**
+ * Whether a failed tool call was the hub saying no, from the text a host passes on: MCP clients put the HTTP
+ * status and the hub's body in it, and a tool names the migration this session cannot see. "Studio did not
+ * answer" (`unreachable`, a 503) and any wording not known here are failures, not refusals.
+ */
+export const isRefusal = (error: string): boolean =>
+  /\bunauthori[sz]ed\b|\bforbidden\b|\b(?:HTTP|status|code)\b\D{0,12}\b(?:401|403|409)\b|\bcode\W{1,8}(?:none|ended|not-member|org-changed|role|origin)\b|^no migration "/i.test(error) ||
+  // A host may pass on only the body's `error`: the hub's words (hub-sign-in.ts DENIED_TEXT; hub.ts for the 409 and the role).
+  /entre com o Studio|sua sessão terminou|não faz parte de uma organização|aberta em outra organização|só administradores/.test(error);
+/** The overview for the MCP App's polling. Null = this read failed, which says nothing about the ones before it. */
+export async function pollHub(): Promise<HubOverview | "refused" | null> {
+  const r = await tool<HubOverview>("RUN_OVERVIEW");
+  return "error" in r ? (isRefusal(r.error) ? "refused" : null) : r;
+}
 export const loadPlanOverview = () => get<PlanOverview>("/api/overview");
-export const loadComponents = async () => (await get<LibComponent[]>("/api/components")) ?? [];
+/** This one, the tasks and the questions: null = the read failed, never an empty list. */
+export const loadComponents = () => get<LibComponent[]>("/api/components");
 /** `GET /api/time` (src/timeline/time.ts). Only the fields the panel reads. */
 export type HaltReason = "usage-limit" | "auth" | "machine-down" | "waiting-owner" | "ci" | "crash" | "stuck" | "unknown";
 export type TimeReport =
@@ -537,12 +552,12 @@ export async function tool<T = unknown>(name: string, args: Record<string, unkno
 
 export const loadTasks = async () => {
   const r = await tool<OwnerTask[]>("TASK_LIST");
-  return Array.isArray(r) ? r : [];
+  return Array.isArray(r) ? r : null;
 };
 export const loadQuestions = async () => {
   const r = await tool<Question[] | { questions?: Question[] }>("QUESTIONS");
-  const list = Array.isArray(r) ? r : "questions" in (r as object) ? (r as { questions?: Question[] }).questions : [];
-  return list ?? [];
+  const list = Array.isArray(r) ? r : "questions" in (r as object) ? (r as { questions?: Question[] }).questions : null;
+  return list ?? null;
 };
 
 export interface TaskInput {

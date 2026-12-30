@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
 import { TooltipProvider } from "@ui/components/tooltip.tsx";
 import { BoardScreen } from "./components/hub-board.tsx";
@@ -19,10 +19,10 @@ import {
   loadContext,
   loadEvents,
   loadHub,
-  loadMigrations,
   loadPlanOverview,
   loadQuestions,
   loadTasks,
+  pollHub,
   tool,
 } from "./lib/hub.ts";
 import { S } from "./lib/strings.ts";
@@ -74,17 +74,24 @@ function Run({ bridge, onBack, onRefused }: { bridge: Bridge; onBack?: () => voi
   const [questions, setQuestions] = useState<Question[]>([]);
   const [urls, setUrls] = useState<{ prodUrl: string | null; candUrl: string | null }>({ prodUrl: null, candUrl: null });
 
+  const [stale, setStale] = useState(false);
+  const held = useRef({ hub: false, plan: false });
+
   // Polling stands in for SSE: one round of tool calls every 10 s, events included.
   const refresh = useCallback(async () => {
-    const [h, p, lib, t, q, ev] = await Promise.all([loadHub(), loadPlanOverview(), loadComponents(), loadTasks(), loadQuestions(), loadEvents()]);
-    // Every read of this app goes through the host: with no overview, the rest is not there either.
-    if (!h) return onRefused();
-    setHub(h);
-    setPlan(p);
-    setLibrary(lib);
-    setTasks(t);
-    setQuestions(q);
-    setEvents(ev);
+    const [h, p, lib, t, q, ev] = await Promise.all([pollHub(), loadPlanOverview(), loadComponents(), loadTasks(), loadQuestions(), loadEvents()]);
+    // Nothing to keep yet, or the hub said no: this screen has no business staying up.
+    if (h === "refused" || (!h && !held.current.hub)) return onRefused();
+    // Any other failed read keeps what is on screen (and what is being typed in it) and says so. A run
+    // without a plan has no plan overview to read, so that one only counts as failed once there was one.
+    setStale(!h || !lib || !t || !q || (!p && held.current.plan));
+    held.current = { hub: true, plan: held.current.plan || !!p };
+    if (h) setHub(h);
+    if (p) setPlan(p);
+    if (lib) setLibrary(lib);
+    if (t) setTasks(t);
+    if (q) setQuestions(q);
+    if (ev.length) setEvents(ev); // the log only grows: nothing where there was something is a failed read
   }, [onRefused]);
   useEffect(() => {
     void loadContext().then((c) => c && setUrls({ prodUrl: c.prodUrl, candUrl: c.candUrl }));
@@ -119,6 +126,7 @@ function Run({ bridge, onBack, onRefused }: { bridge: Bridge; onBack?: () => voi
             ))}
           </nav>
         </header>
+        {stale && <p role="status" className="shrink-0 border-b border-border px-3 py-1 text-xs text-tone-bad">{S.mcp.stale}</p>}
         <main className="flex min-h-0 flex-1 flex-col overflow-auto">
           {screen === "overview" && <OverviewScreen hub={hub} plan={plan} library={library} events={events} questions={questions} onRefresh={refresh} />}
           {screen === "board" && (
@@ -136,15 +144,27 @@ function Run({ bridge, onBack, onRefused }: { bridge: Bridge; onBack?: () => voi
 
 export function McpApp({ bridge, onMigration }: { bridge: Bridge; onMigration: (id: string | null) => void }) {
   // With several migrations the first call answers with the list; one tap chooses, then every call is scoped.
-  const [list, setList] = useState<MigrationCard[] | null | "loading" | "refused">("loading");
+  const [list, setList] = useState<MigrationCard[] | "loading" | "refused">("loading");
   const [picked, setPicked] = useState<string | null>(null);
   const load = useCallback(async () => {
-    // With one migration there is no list either: the overview tells that from a refusal.
-    const l = await loadMigrations();
-    setList(l ?? ((await loadHub()) ? null : "refused"));
-  }, []);
+    const l = await tool<MigrationCard[]>("MIGRATIONS_LIST");
+    if (!Array.isArray(l)) return setList("refused");
+    // A single one is named too: unnamed, "the only migration" becomes another organization's when the session moves.
+    if (l.length === 1) {
+      onMigration(l[0]!.id);
+      // Listed is not readable (a remote that is down): straight to its screen, that would bounce back here for ever.
+      if (!(await loadHub())) return setList("refused");
+    }
+    setList(l);
+  }, [onMigration]);
   useEffect(() => void load(), [load]);
-  const refused = useCallback(() => setList("refused"), []);
+  const refused = useCallback(() => {
+    // The choice goes too: it may be of a migration this session no longer sees.
+    onMigration(null);
+    setPicked(null);
+    setList("refused");
+    void load();
+  }, [onMigration, load]);
   useEffect(() => {
     if (list !== "refused") return;
     const t = setInterval(load, 10_000);
@@ -164,6 +184,6 @@ export function McpApp({ bridge, onMigration }: { bridge: Bridge; onMigration: (
     onMigration(id);
     setPicked(id);
   };
-  if (Array.isArray(list) && list.length !== 1 && !picked) return <div className="p-3"><HomeScreen initial={list} onPick={pick} /></div>;
-  return <Run bridge={bridge} onRefused={refused} onBack={Array.isArray(list) && list.length > 1 ? () => pick(null) : undefined} />;
+  if (list.length !== 1 && !picked) return <div className="p-3"><HomeScreen initial={list} onPick={pick} /></div>;
+  return <Run bridge={bridge} onRefused={refused} onBack={list.length > 1 ? () => pick(null) : undefined} />;
 }
