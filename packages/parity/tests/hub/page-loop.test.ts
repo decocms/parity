@@ -425,6 +425,18 @@ describe("how it ends", () => {
     // It does not start over until somebody answered.
     expect(await loop({ input })).toMatchObject({ end: "waiting", decisions: [] });
     expect(readQuestions(s.dir)).toHaveLength(1);
+    // "stop" is an answer: nothing starts, and the way to go on is asked for, once.
+    answerQuestion(s.dir, "q-router-1", "stop", { by: "user" });
+    const stopped = { end: "stop", why: "owner", decisions: [], questions: ["q-router-2"] };
+    expect(await loop({ input })).toMatchObject({
+      ...stopped,
+      reason: 'q-router-1 was answered "stop"',
+    });
+    expect(await loop({ input })).toMatchObject({ end: "waiting", decisions: [] });
+    expect(readQuestions(s.dir)).toHaveLength(2);
+    // And "retry" is the other one.
+    answerQuestion(s.dir, "q-router-2", "retry", { by: "user" });
+    expect((await loop({ input })).decisions).toHaveLength(2);
   });
 
   /** A hub where something of `page` happens before every look at the record, and this page's endings get lost. */

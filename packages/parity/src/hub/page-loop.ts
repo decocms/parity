@@ -496,9 +496,21 @@ export async function runPageLoop(
   try {
     emitEvent(dir, "page-loop-start", { page: o.page, id: loopId, by: worker });
     closeLost(dir, o.page);
-    const old = readQuestions(dir).find((q) => q.status === "open" && q.blocks === stuckOn);
-    if (old) finish({ end: "waiting", reason: `${old.id} is open: ${old.question}` });
-    else {
+    const old = readQuestions(dir)
+      .filter((q) => q.blocks === stuckOn)
+      .at(-1);
+    if (old?.status === "open")
+      finish({ end: "waiting", reason: `${old.id} is open: ${old.question}` });
+    // As in the router: only a "retry" goes on. An answer cannot be changed, so the way back is a new question.
+    else if (old && old.answer?.trim().toLowerCase() !== "retry") {
+      const reason = `${old.id} was answered "${old.answer}"`;
+      ask({
+        ...{ kind: "hard-stop", phase: "router", options: ["retry", "stop"], applied: "blocked" },
+        blocks: stuckOn,
+        question: `The loop of page ${o.page} was started again, and it stays stopped because ${reason}. Go on with it?`,
+      });
+      finish({ end: "stop", why: "owner", reason });
+    } else {
       await deps.github.sync();
       await link(load().state);
     }

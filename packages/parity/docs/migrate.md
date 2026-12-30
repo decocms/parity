@@ -872,7 +872,7 @@ end. A second loop on the same page waits for the first.
   waited for: the step counts as refused, and the writer gets the deploy's log URL.
 - **How it ends.** `stop` (the router's reason), `waiting` (a question is open), `paused` (the usage limit, a
   shutdown, a lost lease), `stuck` (the same decision came again with nothing changed: it parks
-  `page <path>: loop`), `failed`. After any of them the next start reads the record and goes on. A pause does
+  `page <path>: loop`; the answer `retry` lets the next start go on, and any other keeps it stopped), `failed`. After any of them the next start reads the record and goes on. A pause does
   not count as an attempt.
 - **Whose Claude account.** A migration with an `orgId` in `~/.config/parity/hub.json` runs on its organization's
   key, from the hub's store, and stops before it claims the page when there is none. So does any migration while
