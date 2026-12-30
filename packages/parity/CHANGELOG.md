@@ -83,6 +83,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the chat's polls either, and one organization's cached PR states are never served to another. Nothing changes
   without sign-in.
 
+* **The go-live steps in the hub (#965 g).** `runGoLiveSources` runs source drift, the benchmark and the QA sweep
+  and files what they find; `runPerfOptimization` dispatches `perf-optimizer` once and measures its PR itself;
+  `runGoLive` checks `parity readiness --cutover`, opens the go-live PR and parks one question each for the
+  deploy, Actions and DNS. The hub merges and deploys nothing. The run loop does not call them yet.
 * **The hub's gate compares a page's height with production's recording.** Without it, a fix that brought a page
   back to production's height was refused as a page cut short.
 * **LLM calls through the Claude Agent SDK no longer have tools.** They were meant to run with none, but
