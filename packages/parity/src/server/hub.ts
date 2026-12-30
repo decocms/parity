@@ -876,16 +876,18 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     if (!isAdmin(req)) return sendJson(res, 403, { error: "só administradores fazem isto: sua conta acompanha a migração" });
     const src = viewOf(req).local.find((s) => s.id === mig.id);
     if (!src) return sendJson(res, 409, { error: "a page loop runs only on a migration on this machine" });
-    let page: unknown;
+    let asked: unknown;
     try {
-      page = (JSON.parse((await readBody(req)) || "{}") as { page?: unknown }).page;
+      asked = (JSON.parse((await readBody(req)) || "{}") as { page?: unknown }).page;
     } catch {
       return sendJson(res, 400, { error: "invalid JSON" });
     }
-    if (typeof page !== "string" || !page.trim()) return sendJson(res, 400, { error: "page is required: a path of the plan, like /" });
+    if (typeof asked !== "string" || !asked.trim()) return sendJson(res, 400, { error: "page is required: a path of the plan, like /" });
     const dir = resolve(src.dir);
     const plan = loadPlan(dir);
-    if (!plan || !findPage(plan, page)) return sendJson(res, 404, { error: `the plan has no page ${page}` });
+    // The row's own path from here on: `findPage` ignores slashes, so `/x` and `/x/` would be two loops of one page.
+    const page = plan && findPage(plan, asked)?.path;
+    if (!page) return sendJson(res, 404, { error: `the plan has no page ${asked}` });
     const key = JSON.stringify([dir, page]);
     if (loops.has(key)) return sendJson(res, 409, { error: `a loop of ${page} already runs in this hub` });
     const credential = () => orgAccounts.credentialFor(src.orgId);
