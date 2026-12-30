@@ -1265,17 +1265,26 @@ describe("standalone readiness (qa.json)", () => {
     const verdict = (score: number) => ({ ...real().verdict, status: "pass", score });
     const flipping = [{ name: "http-status-parity", statuses: ["fail", "pass"] }];
 
-    it("score: a pass that the run's own instability band can overturn is unknown, not a clean pass", () => {
+    it("score: the run's band is shown, never a verdict (an old report's band inflated by a 0 does not block a 93)", () => {
       qa({ target: 80 });
       put("2026-12-10T00:00:00Z", real({
         verdict: verdict(93),
         scoreBand: { scores: [93, 0], spread: 93, priorRuns: 1, flipping, worthShowing: true },
       }));
       const item = get(read(), "score");
-      expect(item?.status).toBe("unknown");
+      expect(item?.status).toBe("pass");
       expect(item?.detail).toContain("±93");
       expect(item?.detail).toContain("93 de meta 80");
       expect(item?.detail).toContain("http-status-parity");
+    });
+
+    it("FALSE BLOCK guard: a migration converging (80, 86, 91 -> 97 vs 95, a check fixed fail -> pass) closes as a pass", () => {
+      qa({ target: 95 });
+      put("2026-12-10T00:00:00Z", real({
+        verdict: verdict(97),
+        scoreBand: { scores: [97, 91, 86, 80], spread: 17, priorRuns: 3, flipping: [{ name: "dom-structure", statuses: ["fail", "pass"] }], worthShowing: true },
+      }));
+      expect(get(read(), "score")).toMatchObject({ status: "pass" });
     });
 
     it("score: an unstable band that stays above the target is a pass that says so in the detail", () => {
@@ -1336,6 +1345,30 @@ describe("standalone readiness (qa.json)", () => {
       expect(item?.status).toBe("pass");
       expect(item?.detail).toContain("julgados: network-summary-delta, web-vitals-mobile");
       expect(item?.detail).toContain("não julgados: cache-coverage");
+    });
+
+    it("perf: a newer run that judged only requests/cache does not hide an older clean vitals reading", () => {
+      qa();
+      const vitalsOk = { name: "web-vitals-mobile", status: "pass", compared: 3, passed: 3, issues: [] };
+      const base = real();
+      put("2026-12-09T00:00:00Z", real({ checks: [...base.checks.filter((c: { name: string }) => !c.name.startsWith("web-vitals")), vitalsOk] }));
+      put("2026-12-10T00:00:00Z", real()); // vitals skipped here; network + cache judged
+      const item = get(read(), "perf");
+      expect(item?.status).toBe("pass");
+      expect(item?.detail).toContain("Web Vitals do run 2026-12-09T00:00:00Z");
+    });
+
+    it("perf: vitals measured on a local candidate are not the site that ships: unknown", () => {
+      qa({ candUrl: "http://localhost:3000" });
+      const vitalsOk = { name: "web-vitals-mobile", status: "pass", compared: 3, passed: 3, issues: [] };
+      const base = real();
+      put("2026-12-10T00:00:00Z", real({
+        candUrl: "http://localhost:3000",
+        checks: [...base.checks.filter((c: { name: string }) => !c.name.startsWith("web-vitals")), vitalsOk],
+      }));
+      const item = get(read(), "perf");
+      expect(item?.status).toBe("unknown");
+      expect(item?.detail).toContain("candidata local");
     });
 
     it("perf: a vitals regression still fails", () => {

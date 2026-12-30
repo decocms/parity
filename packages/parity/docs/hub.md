@@ -710,12 +710,16 @@ measurement.
 **Perf and score stability** (shared by the migration and the standalone QA reader): `perf` counts only
 checks that judged something. A check that was skipped, or that counted and compared nothing
 (`compared: 0`, "nothing compared"), is listed as not judged and never as a pass. A pass needs the Core
-Web Vitals check (`web-vitals-mobile` / `-desktop`) judged; with only the request and cache checks judged it is
-`unknown`, and a live finding or an open perf card still `fail`s. When a run published a `scoreBand` whose
-checks flip across runs, the `score` item names the band; a score at or above the target whose
-`score − spread` falls below it is `unknown` ("read this score as ±N"), not a pass. A spread with no
-flipping check is shown and does not block. `inconclusive` runs are not comparable runs: they do not enter the
-band or the previous-run delta. A report written before this keeps the band it was written with: run again.
+Web Vitals check (`web-vitals-mobile` / `-desktop`) judged on a deployed candidate, read from the newest run that
+judged it (a newer run that only judged requests/cache does not hide it); vitals measured on a local or LAN
+candidate do not count. With no such reading the item is `unknown`, and a live finding (from the newest run that
+judged any perf check) or an open perf card still `fail`s. This changes the migration reader too: before, perf
+passed on the request and cache checks alone, because the vitals check (named `web-vitals-mobile` since it
+split per viewport) was never matched. When a run published a `scoreBand`, the `score` item names it (and the
+checks that changed between runs); it is information, never a verdict, because the band cannot tell a fix
+(fail → pass while a migration converges, or skipped → pass after a `--flows none` loop) from a flake.
+`inconclusive` runs are not comparable runs: they do not enter the band or the previous-run delta (a smoke run
+scored 0 once made a 93 read as ±93). A report written before this keeps the band it was written with.
 **The score of record** (#816, `src/migrate/score.ts`) is the one number every surface shows: the
 readiness item, `RUN_OVERVIEW.scoreOfRecord` (additive; `{measured, score, status, runId, path,
 declared, caveat}` or `{measured: false, reason}`), `coverage.score` / `coverage.scoreRun`, the

@@ -99,6 +99,19 @@ describe("readiness", () => {
     expect(c?.detail).toContain("todos os passos foram pulados");
   });
 
+  it("migration perf with the real check names: a run judging only requests/cache is unknown; a judged web-vitals-mobile passes", () => {
+    json(join(dir, "migration.json"), { parity: { target: 97 }, queue: [] });
+    const checks = (vitals: Record<string, unknown>) => [
+      { name: "network-summary-delta", status: "pass", compared: 2, passed: 2, issues: [] },
+      { name: "cache-coverage", status: "pass", issues: [] },
+      { name: "web-vitals-mobile", ...vitals, issues: [] },
+    ];
+    run(dir, "2026-01-01T00-00-00-000Z", { checks: checks({ status: "skipped", summary: "nothing compared" }) });
+    expect(status(readiness(dir), "perf")).toBe("unknown");
+    run(dir, "2026-01-02T00-00-00-000Z", { checks: checks({ status: "pass", compared: 2, passed: 2 }) });
+    expect(status(readiness(dir), "perf")).toBe("pass");
+  });
+
   it("a merge the route policy never judged shows as a failing item with the real note, and only then", () => {
     json(join(dir, "migration.json"), { parity: { target: 97 }, queue: [] });
     const log = (...e: object[]) => writeFileSync(join(dir, "events.jsonl"), e.map((x) => `${JSON.stringify({ ts: "2026-11-18T12:00:00Z", ...x })}\n`).join(""));

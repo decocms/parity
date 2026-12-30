@@ -37,6 +37,15 @@ const isPerfCheck = (c: RawRun) => isVitals(c.name) || PERF_CHECKS.includes(c.na
  * count (cache-coverage), which is not "nothing compared".
  */
 const judgedCheck = (c: RawRun) => c.status !== "skipped" && c.compared !== 0;
+/** A candidate on this machine or the LAN: its vitals measure a dev server, not the site that ships. */
+const LOCAL_HOST = /^(localhost|.+\.localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|\[::1?\]|0\.0\.0\.0|.+\.local|host\.docker\.internal)$/;
+const isLocalHost = (u: unknown): boolean => {
+  try {
+    return typeof u === "string" && LOCAL_HOST.test(new URL(u).hostname);
+  } catch {
+    return false;
+  }
+};
 const whyNot = (c: RawRun) => `${c.name}${c.summary ? ` (${String(c.summary).slice(0, 60)})` : ""}`;
 
 export type Runs = Array<{ id: string; path: string; r: RawRun }>;
@@ -123,6 +132,8 @@ export function journeyReading(full: Runs): ReadinessItem {
  */
 export function perfReading(full: Runs, perfCards: Array<{ id?: string; title: string }>, label: string): ReadinessItem {
   const perfOf = (r: RawRun): RawRun[] => (r.checks ?? []).filter(isPerfCheck);
+  // Findings come from the newest run that judged ANY perf check: a regression there fails, whatever
+  // older runs said.
   const perf = newestReading(full, (r) => {
     const judged = perfOf(r).filter(judgedCheck);
     return judged.length ? judged : null;
@@ -136,12 +147,24 @@ export function perfReading(full: Runs, perfCards: Array<{ id?: string; title: s
   const evidence = perf?.run.path;
   const link = perfCards[0] ? `card:${perfCards[0].id ?? perfCards[0].title}` : perf ? `run:${perf.run.id}` : undefined;
   if (n) return { id: "perf", label, status: "fail", detail: `${live.length} achado(s) no relatório, ${perfCards.length} card(s) perf abertos`, evidence, link };
+  // A pass needs the Core Web Vitals judged on a deployed candidate, read from the newest run that
+  // judged them (a newer run that only judged requests/cache does not hide an older clean vitals
+  // reading). Request and cache checks say the candidate is no heavier, not that it is no slower; a
+  // dev server's timings say nothing about the site that ships.
+  const vitals = newestReading(full, (r) => {
+    if (isLocalHost(r.candUrl)) return null;
+    const judged = perfOf(r).filter((c) => isVitals(c.name) && judgedCheck(c));
+    return judged.length ? judged : null;
+  });
   const judgedNames = (perf?.v ?? []).map((c: RawRun) => c.name).join(", ");
   const skipped = perf ? perfOf(perf.run.r).filter((c) => !judgedCheck(c)) : [];
   const skippedText = skipped.length ? `; não julgados: ${skipped.map(whyNot).join("; ")}` : "";
-  if (!perf?.v.some((c: RawRun) => isVitals(c.name)))
-    return { id: "perf", label, status: "unknown", detail: `os Web Vitals não foram julgados no run ${perf?.run.id}: julgados ${judgedNames}${skippedText}; sem vitals, os outros checks limpos não provam que a candidata não ficou mais lenta`, evidence, link };
-  return { id: "perf", label, status: "pass", detail: `${perf.v.length} checks de perf julgados (run ${perf.run.id}), 0 regressões${skipped.length ? ` · julgados: ${judgedNames}${skippedText}` : ""}`, evidence, link };
+  if (!vitals) {
+    const local = perf && isLocalHost(perf.run.r.candUrl);
+    return { id: "perf", label, status: "unknown", detail: local ? `os Web Vitals do run ${perf?.run.id} foram medidos numa candidata local (${String(perf?.run.r.candUrl)}): não dizem nada do site publicado` : `os Web Vitals não foram julgados em nenhum run (o mais novo com perf, ${perf?.run.id}: julgados ${judgedNames}${skippedText}); sem vitals, os outros checks limpos não provam que a candidata não ficou mais lenta`, evidence, link };
+  }
+  const same = vitals.run.id === perf?.run.id;
+  return { id: "perf", label, status: "pass", detail: `${perf?.v.length} checks de perf julgados (run ${perf?.run.id}), 0 regressões${same ? "" : ` · Web Vitals do run ${vitals.run.id}`}${skipped.length ? ` · julgados: ${judgedNames}${skippedText}` : ""}`, evidence, link };
 }
 
 const LISTED = 5;
@@ -272,16 +295,15 @@ export function scoreReading(sor: ScoreOfRecord, target: number, label: string, 
   const base = `${sor.score} de meta ${target} (${which})`;
   const band = sor.band;
   const flips = band?.flipping ?? [];
-  // The run's own band: a check that reports differently across runs makes the score move without
-  // the code moving, and the run says "read this score as ±spread" (diff/score-band.ts). A pass
-  // inside that margin is not a clean pass: it is unknown, and the margin is named. A spread with no
-  // flipping check is genuine movement between runs (progress): shown, never a block.
+  // The run's own band (diff/score-band.ts) is shown, never a verdict. It cannot tell a fix from a
+  // flake: a check that went fail -> pass while the migration converged, or skipped -> pass after a
+  // `--flows none` fix loop, counts as "flipping", and `spread` mixes progress with noise, so a
+  // closing run 97 vs a target of 95 after 80/86/91 would read as "unstable" and never close. The
+  // false pass that motivated reading it (a band inflated by an inconclusive run scored 0) is fixed
+  // where the band is built: storage/fs.ts no longer counts inconclusive runs as comparable.
   if (band && band.priorRuns > 0 && (flips.length || band.spread >= 3)) {
     const names = flips.map((f) => `${f.name} (${f.statuses.join("/")})`).join(", ");
-    const margin = Math.max(band.spread, 1);
-    const note = `${flips.length ? `instável: leia como ±${margin}` : `spread ${band.spread} nos últimos ${band.priorRuns + 1} runs comparáveis`}${names ? `; oscilam entre runs: ${names}` : ""}`;
-    if (flips.length && sor.score >= target && sor.score - margin < target)
-      return { id: "score", label, status: "unknown", detail: `${base} · ${note}: ${sor.score - margin} a ${sor.score + margin} cruza a meta, o pass não é firme (estabilize os checks que oscilam, \`parity variance\`, e rode de novo)`, ...at };
+    const note = `${flips.length ? `o run se lê como ±${Math.max(band.spread, 1)}` : `spread ${band.spread} nos últimos ${band.priorRuns + 1} runs comparáveis`}${names ? `; mudaram entre runs: ${names}` : ""}`;
     return { id: "score", label, status: sor.score >= target ? "pass" : "fail", detail: `${base} · ${note}`, ...at };
   }
   return { id: "score", label, status: sor.score >= target ? "pass" : "fail", detail: base, ...at };
