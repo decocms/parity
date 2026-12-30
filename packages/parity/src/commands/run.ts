@@ -2958,6 +2958,11 @@ function printSummary(
       );
     }
   }
+  if (verdict.modulesNotMeasured?.length) {
+    console.log(
+      `     ${chalk.dim(`modules not measured (out of the score): ${verdict.modulesNotMeasured.join(", ")}`)}`,
+    );
+  }
   if (run.visualDiff) {
     const vd = run.visualDiff;
     const parityIcon = vd.parityOk ? chalk.green("✔") : chalk.red("✖");

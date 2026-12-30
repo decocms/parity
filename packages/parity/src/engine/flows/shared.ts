@@ -4,6 +4,7 @@ import type { LearnedSelectors } from "../../learned/repo.ts";
 import { pickCategoryLink } from "../../llm/pick-plp.ts";
 import { suggestRecovery } from "../../llm/recover-step.ts";
 import { captureKey } from "../../checks/lib/pairing.ts";
+import { productPathShape } from "../../checks/lib/product-evidence.ts";
 import type {
   FlowName,
   PageCapture,
@@ -367,19 +368,6 @@ export async function findProductUrl(
   return await firstVisibleHref(page, selFor(ctx, "productCard"));
 }
 
-/**
- * A path that reads as a product page: VTEX/deco `…/p`, `/products/…`
- * (Shopify), `/produto/…`. Not exhaustive on purpose — it only ranks
- * candidates, it never rejects one.
- */
-export function looksLikeProductPath(url: string): boolean {
-  try {
-    return /\/p\/?$|\/products?\/|\/produto\//i.test(new URL(url).pathname);
-  } catch {
-    return false;
-  }
-}
-
 /** How many visible matches per selector are read when ranking product links. */
 const MAX_PRODUCT_LINKS = 30;
 
@@ -406,7 +394,7 @@ async function firstVisibleHref(
         } catch {
           continue;
         }
-        if (looksLikeProductPath(url)) return { url, selector: sel };
+        if (productPathShape(url) === "product") return { url, selector: sel };
         fallback ??= { url, selector: sel };
       }
     } catch {
