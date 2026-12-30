@@ -107,13 +107,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   order, classes, attributes and text. What frameworks add is taken out by listed rules, with their counts in the
   report. A section on the server on one side only is a finding while the contract keeps the source's rendering; a
   plain `parity run` only reports it. Every other difference is for information and costs no score, with one number
-  per page: how much of prod's HTML is the same on cand (`samePct`, 0 to 100).
+  per page: how much of prod's HTML is the same on cand (`samePct`, 0 to 100). A section only partly sent, or made
+  mostly of the menu's links, is reported as not settled, once per page, and that page does not pass as judged.
 * **Navigation strategy in the hub (#967 c).** `nav-strategy` is a step of the run: `spa-strategist` decides SPA or
   full reload per route in scope, code checks that none is missing, unknown or outside the scope, and the decision
   goes on the page's row of `migration-plan.json` (`navigation`), never over a recorded one. Plain `<a>` links to
   SPA routes, and a catch-all that answers 200, become cards on the pages that show them.
   A second visit keeps the findings of the cards still open and never puts a file on two of them, and a second,
-  different question for the owner is parked instead of failing the phase.
+  different question for the owner is parked instead of failing the phase. A route added to the plan with its mode
+  already recorded still has its links looked at.
 * **Workflows and previews in the hub (#966 e).** `runWorkflows` removes the deploy workflows a target must not
   have and gives the worker its own identity (`name`, `DECO_SITE_NAME`; nothing else in `wrangler.jsonc`
   moves), in one commit on the migration branch, then hosts the site through `deployer` as `target.hosting` says. The create runs

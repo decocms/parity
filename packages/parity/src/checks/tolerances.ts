@@ -263,6 +263,12 @@ export const TOLERANCES = {
       basis: "assumed",
       note: "The same section must have at least this share of its texts and links in the other side's rendered page; below it the content is missing or different there, which says nothing about where it renders. Not calibrated against real storefronts.",
     },
+    sentShare: {
+      value: 0.8,
+      unit: "ratio (0-1)",
+      basis: "assumed",
+      note: "A section counts as sent by the other server when at most the rest of it (a fifth of its texts and links) arrives there later; between this and absentShare nobody can say where it renders, and it is reported as not settled. The mirror of absentShare: the fifth that a shared link may add to a section that was not sent is what a stock label, a greeting or one card of a shelf may take from one that was. Prices are not in it (numbers are not compared), nor is content that differs between visits (only what arrives later counts). Not calibrated against real storefronts.",
+    },
     minContent: {
       value: 3,
       unit: "count",

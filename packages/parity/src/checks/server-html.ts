@@ -5,6 +5,7 @@ import {
   SERVER_HTML_RULES,
   type ServerDoc,
   type ServerHtmlRule,
+  type Unsettled,
   diffServerHtml,
   onlyOnServerOf,
   readServerHtml,
@@ -20,6 +21,9 @@ const T = TOLERANCES.serverHtml;
 const NAME = "server-html-parity";
 const DIFFERS = "server-html:differs:";
 const MOVED = /^server-html:(prod|cand)-only:/;
+const UNSETTLED = "server-html:sections-unsettled:";
+/** Sections named in one finding: a large page can have dozens. */
+const NAMED = 10;
 
 /**
  * Did both servers send the same HTML (#999 d)? Compared from the navigation responses' own bytes
@@ -32,6 +36,9 @@ const MOVED = /^server-html:(prod|cand)-only:/;
  * What costs score is only WHERE a section renders, and only with `ctx.keepRendering` (a migration whose contract
  * keeps the source's rendering): a section that one side sends and the other renders later is `high` when cand lost
  * it from the server, `medium` when cand moved it there. In a plain run nobody asked for that: a note.
+ *
+ * A section partly sent, or made mostly of links the menu has too, is neither: one `sections-unsettled` finding per
+ * page names them, inconclusive, and the page does not count as judged. A note in a plain run.
  *
  * Every other difference is a note always, with its counts, examples and `samePct`. Two frameworks never send the
  * same nodes, so as a finding it would sit on every page of a correct port and no fixer could close it.
@@ -80,6 +87,7 @@ export function serverHtmlParity(ctx: CheckContext): CheckResult {
       absent: T.absentShare.value,
       present: T.presentShare.value,
       min: T.minContent.value,
+      sent: T.sentShare.value,
     };
     const section = (s: OneSided, on: "prod" | "cand", severity: Issue["severity"]) => {
       const other = on === "prod" ? "cand" : "prod";
@@ -109,10 +117,33 @@ export function serverHtmlParity(ctx: CheckContext): CheckResult {
         page: pair.key,
         summary: `${pair.key}: no rendered page on a side, so where its sections render was not judged`,
       });
+    const unsettled: string[] = [];
+    const unsure = (s: Unsettled, on: "prod" | "cand") =>
+      unsettled.push(
+        `- ${s.name} (${s.later} of ${s.total} texts and links in ${on}'s server HTML arrive later on ${on === "prod" ? "cand" : "prod"})`,
+      );
     if (canTell) {
-      for (const s of onlyOnServerOf(prod, cand, rendered("cand"), t)) section(s, "prod", "high");
-      for (const s of onlyOnServerOf(cand, prod, rendered("prod"), t)) section(s, "cand", "medium");
+      const onProd = onlyOnServerOf(prod, cand, rendered("cand"), t);
+      const onCand = onlyOnServerOf(cand, prod, rendered("prod"), t);
+      for (const s of onProd.moved) section(s, "prod", "high");
+      for (const s of onCand.moved) section(s, "cand", "medium");
+      for (const s of onProd.unsettled) unsure(s, "prod");
+      for (const s of onCand.unsettled) unsure(s, "cand");
     }
+    if (unsettled.length)
+      issues.push({
+        ...common,
+        id: `${UNSETTLED}${pair.key}`,
+        severity: "low",
+        inconclusive: true,
+        page: pair.key,
+        summary: `${pair.key}: where ${unsettled.length} section(s) render was not settled: one server sends them, the other sends a part and the rest arrives later`,
+        details: [
+          `[${pair.viewport}] Look at them by hand, in the two servers' HTML:`,
+          ...unsettled.slice(0, NAMED),
+          ...(unsettled.length > NAMED ? [`- and ${unsettled.length - NAMED} more`] : []),
+        ].join("\n"),
+      });
 
     const diff = diffServerHtml(prod, cand);
     const differing = DIFF_KINDS.reduce((n, k) => n + diff.counts[k], 0);
@@ -149,7 +180,10 @@ export function serverHtmlParity(ctx: CheckContext): CheckResult {
       page: pair.key,
       samePct: diff.samePct,
       nodes: { prod: prod.tokens.length, cand: cand.tokens.length },
-      sections: { prod: prod.sections.length, cand: cand.sections.length, judged: canTell },
+      sections: {
+        ...{ prod: prod.sections.length, cand: cand.sections.length },
+        ...{ judged: canTell && !unsettled.length, unsettled: unsettled.length },
+      },
       ...(diff.unaligned ? { unaligned: true } : { differences: diff.counts }),
     });
   }
@@ -157,8 +191,10 @@ export function serverHtmlParity(ctx: CheckContext): CheckResult {
   const live = issues.filter((i) => !i.inconclusive);
   const compared = judged.length;
   const moved = issues.filter((i) => MOVED.test(i.id)).length;
+  const unsure = issues.filter((i) => i.id.startsWith(UNSETTLED)).length;
   const differ = issues.filter((i) => i.id.startsWith(DIFFERS)).length;
-  const informational = (i: Issue) => i.id.startsWith(DIFFERS) || (!keep && MOVED.test(i.id));
+  const informational = (i: Issue) =>
+    i.id.startsWith(DIFFERS) || (!keep && (MOVED.test(i.id) || i.id.startsWith(UNSETTLED)));
   // With the contract, a page nobody could judge must not read as one that is right.
   const open = keep && issues.some((i) => i.inconclusive && !informational(i));
   return {
@@ -175,7 +211,7 @@ export function serverHtmlParity(ctx: CheckContext): CheckResult {
     summary:
       compared === 0
         ? `nothing compared: ${pairs.length ? `no server HTML on a side of ${pairs.length} page pair(s)` : "no prod x cand page pairs"}`
-        : `${compared} page pair(s) compared: ${moved} section(s) on the server on one side only${keep ? "" : " (for information)"}, ${differ} page(s) whose HTML differs otherwise (for information)${unjudged.length ? `, ${unjudged.length} not compared` : ""}`,
+        : `${compared} page pair(s) compared: ${moved} section(s) on the server on one side only${keep ? "" : " (for information)"}${unsure ? `, ${unsure} page(s) with sections not settled` : ""}, ${differ} page(s) whose HTML differs otherwise (for information)${unjudged.length ? `, ${unjudged.length} not compared` : ""}`,
     issues,
     // Units nobody asked to have judged: counted as a gap, they would take the verdict of a plain run with them.
     ...(keep || compared
