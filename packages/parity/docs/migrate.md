@@ -906,6 +906,32 @@ end. A second loop on the same page waits for the first.
   provisional until measured (#911).
 - **Not the sign-off.** Its measurement walks no flow. Run the full `parity run` before go-live.
 
+### A whole migration's loop (`src/hub/run-loop.ts`)
+
+```bash
+parity loop run               # what the run router would do next; starts nothing
+parity loop run --run         # do it, page after page
+```
+
+Experimental, and nothing starts it on its own. It holds the run's lease (`.parity/run-loop.lock`, for as long
+as its process lives), asks `runRoute()` (`src/hub/run-router.ts`), carries the answer out, writes it down and
+asks again. One answer at a time: run a page's loop, move the phase, park a question, wait, or stop.
+
+- **Pages.** In the loop phases (`triage`, `fix`, `parity`), one page at a time: the active milestone's pages,
+  then the other milestones', then the rest of the plan by kind (`home`, `plp`, `pdp`, the rest). A page is
+  closed when its loop stopped at its target, or the plan says `done` or `skipped`. A page whose loop ended on a
+  question waits for that answer while the next page runs. Two failed loops of one page in a row ask a person.
+  An empty plan, or one wholly outside the routes, is a question and never a finished run.
+- **Phases with no code yet.** Discovery, setup, porting, the round's verification and go-live are parked as a
+  hard-stop naming the phase and its file under `skills/migration-orchestrator/phases/`. The person does the
+  work and answers with the next phase (where the phase machine forks, both are offered); the loop then writes
+  `phase` and a `phase-change`. An answer from before the run entered the phase does not count.
+- **The record is the state.** The page loops' `page-loop-start` / `page-loop-end`, the questions and the
+  phase are all it reads, so a killed loop goes on where its record stops. The same decision on an unchanged
+  record is not carried out again: the loop parks `run: loop` and ends `stuck`.
+- **What it does not do yet.** Merge (a person, as in the page loop), restart itself after a usage limit
+  (#965 d), or start from the hub's launch (#965 e).
+
 ### Re-capturing does not revert decisions
 
 `buildMigrationPlan` writes every row `pending`, because the capture is all it knows. Running

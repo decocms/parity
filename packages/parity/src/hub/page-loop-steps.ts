@@ -59,9 +59,10 @@ export const branchFor = (cards: RouterCard[]) =>
   `parity/${slugOf(cards.map((c) => `${idOf(c)}${c.mergedAtMs ? `@${c.mergedAtMs}` : ""}`).join("+"))}`;
 
 const prodOf = (x: StepContext): string | undefined => x.state.source?.prodUrl ?? x.plan.url;
-/** The candidate the page is measured on, as `previews.ts` reads it. */
-const candOf = (x: StepContext): string | undefined =>
-  x.state.parity?.mainReference?.preview ?? x.state.parity?.preview ?? x.state.golden?.candUrl;
+/** The candidate a page is measured on, as `previews.ts` reads it. */
+export const candidateOf = (state: Json): string | undefined =>
+  state.parity?.mainReference?.preview ?? state.parity?.preview ?? state.golden?.candUrl;
+const candOf = (x: StepContext) => candidateOf(x.state);
 const at = (base: string, page: string) => new URL(page, base).href;
 
 /**
