@@ -95,4 +95,39 @@ describe("hub: the run contract (#966 a)", () => {
       tmp.cleanup();
     }
   });
+
+  it("is read-only through another hub, which forwards no confirmation and no run loop", async () => {
+    const { tmp, h, call, autonomy } = await setup(ADMIN);
+    const central = await startHub({
+      port: 0,
+      token: TOKEN,
+      uiDir: "",
+      adminToken: ADMIN,
+      migrations: [{ id: "far", url: `${h.url}/m/alpha`, token: TOKEN }],
+      settingsFile: join(tmp.path, "central-settings.json"),
+    });
+    const far = (p: string, init: RequestInit = {}) =>
+      fetch(`${central.url}/m/far${p}`, {
+        ...init,
+        headers: {
+          authorization: `Bearer ${TOKEN}`,
+          "content-type": "application/json",
+          "x-parity-admin": ADMIN,
+        },
+      });
+    try {
+      expect(await (await call("GET", "/api/contract")).json()).toMatchObject({ canConfirm: true });
+      const v = await (await far("/api/contract")).json();
+      expect(v).toMatchObject({ state: "unconfirmed", canConfirm: false });
+      const body = JSON.stringify({ revision: v.revision });
+      expect((await far("/api/contract/confirm", { method: "POST", body })).status).toBe(404);
+      expect(autonomy()).toBeUndefined();
+      // The run loop needs no header: its state is not forwarded at all, so the screen has no button to draw.
+      expect((await far("/api/loop/run")).status).toBe(409);
+    } finally {
+      await central.close();
+      await h.close();
+      tmp.cleanup();
+    }
+  });
 });

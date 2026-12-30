@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { showContractValue as show } from "../../../cockpit/src/lib/hub.ts";
 import { stateSetCommand } from "../../src/commands/state.ts";
 import { confirmContract, contractGate, contractView } from "../../src/hub/contract.ts";
 import { readEvents } from "../../src/hub/data.ts";
@@ -168,6 +169,67 @@ describe("the run contract", () => {
     expect(confirmContract(dir, { revision: contractView(dir).revision, by: "ana" }).ok).toBe(true);
     expect(state(dir).autonomy.mode).toBe("supervised");
     expect(contractGate(dir)).toMatch(/supervised/);
+  });
+
+  it("shows the mode with its origin before the confirmation, and a recorded one wins", () => {
+    const silent = setup();
+    expect(item(silent, "mode")).toMatchObject({ value: "autonomous", from: "default" });
+    for (const intake of [INTAKE, { ...INTAKE, autonomy: { mode: "autonomous" } }]) {
+      const dir = setup({ phase: "discovery", autonomy: { mode: "supervised" } }, intake);
+      expect(item(dir, "mode")).toMatchObject({ value: "supervised", from: "state" });
+      const { revision } = contractView(dir);
+      expect(confirmContract(dir, { revision, by: "ana" }).ok).toBe(true);
+      expect(state(dir).autonomy.mode).toBe("supervised");
+      expect(contractGate(dir)).toMatch(/supervised/);
+    }
+  });
+
+  // [what the intake says, the item that shows it]. `notes` has no item: only the revision covers it.
+  it.each<[Record<string, unknown>, string | null, unknown]>([
+    [{ kind: "storefront-replatform" }, "kind", "storefront-replatform"],
+    [{ target: { ...INTAKE.target, commerce: "nuvemshop" } }, "target-commerce", "nuvemshop"],
+    [{ target: { ...INTAKE.target, hosting: "end" } }, "hosting", "end"],
+    [{ scope: { ...INTAKE.scope, pages: ["/", "/cart"] } }, "pages", ["/", "/cart"]],
+    [{ scope: { ...INTAKE.scope, cmsContent: false } }, "cms-content", false],
+    [{ scope: { ...INTAKE.scope, catalog: true } }, "catalog", true],
+    [{ board: { destination: "studio" } }, "board", "studio"],
+    [{ board: { org: "acme" } }, "board-org", "acme"],
+    [{ accounts: { loginTest: "create" } }, "login-test", "create"],
+    [{ autonomy: { contextRestart: { mode: "off" } } }, "context-restart", { mode: "off" }],
+    [{ kind: "framework-upgrade", upgrade: { content: "bundled" } }, "upgrade-content", "bundled"],
+    [{ source: { design: { file: "/a.fig", mode: "redesign" } } }, "design-mode", "redesign"],
+    [{ notes: "ship the blog first" }, null, null],
+  ])(
+    "an intake that now says %j is shown, and refuses the revision read before it",
+    (change, name, value) => {
+      const dir = setup();
+      const shown = contractView(dir).revision;
+      writeFileSync(join(dir, "intake.json"), JSON.stringify({ ...INTAKE, ...change }));
+      if (name) expect(item(dir, name)).toMatchObject({ value, from: "intake" });
+      expect(confirmContract(dir, { revision: shown, by: "ana" })).toMatchObject({
+        ok: false,
+        status: 409,
+        error: expect.stringContaining("changed"),
+      });
+    },
+  );
+
+  it("a recorded null on a PR limit is no limit: shown so, and kept", () => {
+    const dir = setup({
+      phase: "discovery",
+      budget: { maxPrFiles: null, maxPrLines: null, tokens: null },
+    });
+    for (const name of ["max-pr-files", "max-pr-lines"]) {
+      const x = item(dir, name);
+      expect(x).toMatchObject({ value: null, from: "state" });
+      expect(x && show(x)).toBe("sem limite");
+    }
+    // Any other null is still "not set".
+    const tokens = item(dir, "tokens");
+    expect(tokens).toMatchObject({ value: null, from: "unset" });
+    expect(tokens && show(tokens)).toBe("padrão da execução");
+    expect(confirmContract(dir, { revision: contractView(dir).revision, by: "ana" }).ok).toBe(true);
+    expect(state(dir).budget).toMatchObject({ maxPrFiles: null, maxPrLines: null });
   });
 
   it("an agent cannot write it through `parity state`, in any form", () => {

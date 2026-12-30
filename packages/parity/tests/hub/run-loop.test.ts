@@ -24,6 +24,20 @@ vi.mock("../../src/hub/run-router.ts", async (real) => {
   return { ...router, runRoute };
 });
 
+/** Makes opening the step ledger throw, once. */
+const ledger = vi.hoisted(() => ({ broken: false }));
+vi.mock("../../src/steps/ledger.ts", async (real) => {
+  const steps = await real<typeof import("../../src/steps/ledger.ts")>();
+  const openSteps: typeof steps.openSteps = (...a) => {
+    if (ledger.broken) {
+      ledger.broken = false;
+      throw new Error("no ledger");
+    }
+    return steps.openSteps(...a);
+  };
+  return { ...steps, openSteps };
+});
+
 let s: ReturnType<typeof site>;
 beforeEach(() => {
   vi.stubEnv("PARITY_HUB_URL", "");
@@ -480,5 +494,15 @@ describe("what it never does", () => {
       "close /",
       "park run: verification",
     ]);
+  });
+});
+
+describe("the lease", () => {
+  it("is free after a failure right after it was claimed: the next start in this process runs", async () => {
+    twoPages();
+    ledger.broken = true;
+    expect(await run()).toMatchObject({ end: "failed", reason: "no ledger", decisions: [] });
+    expect(() => readFileSync(runLease(s.dir))).toThrow();
+    expect((await run({ page: async () => Promise.reject(new Error("ran")) })).reason).toBe("ran");
   });
 });

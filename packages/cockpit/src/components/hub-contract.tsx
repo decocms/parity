@@ -8,19 +8,12 @@
  */
 import { useEffect, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
-import { type ContractItem, type ContractRead, confirmContract, inHost, loadContract } from "../lib/hub.ts";
+import { type ContractItem, type ContractRead, confirmContract, inHost, loadContract, showContractValue } from "../lib/hub.ts";
 import { adminSeed, signedIn } from "../lib/session.ts";
 import { ReadFailed, Section, Skeleton, StatusChip } from "./hub-parts.tsx";
 
 const GROUP: Record<ContractItem["group"], string> = { source: "Origem e destino", scope: "Escopo", budget: "Orçamento", autonomy: "Autonomia" };
 const FROM: Record<ContractItem["from"], string> = { state: "registrado", qa: "do perfil de QA", intake: "do formulário", default: "padrão", unset: "não definido" };
-
-function show(v: unknown): string {
-  if (v === null || v === undefined) return "padrão da execução";
-  if (typeof v === "string") return v;
-  if (Array.isArray(v) && v.every((x) => typeof x === "string")) return v.length ? v.join(", ") : "nenhum";
-  return JSON.stringify(v);
-}
 
 export function ContractSection() {
   const [v, setV] = useState<ContractRead | null | undefined>(undefined);
@@ -72,7 +65,7 @@ export function ContractSection() {
               {v.items.filter((i) => i.group === g).map((i) => (
                 <div key={i.item} className="contents">
                   <dt className="font-mono text-xs text-muted-foreground">{i.item}</dt>
-                  <dd className="min-w-0 break-words">{show(i.value)} <span className="text-xs text-muted-foreground">· {FROM[i.from]}</span></dd>
+                  <dd className="min-w-0 break-words">{showContractValue(i)} <span className="text-xs text-muted-foreground">· {FROM[i.from]}</span></dd>
                 </div>
               ))}
             </dl>

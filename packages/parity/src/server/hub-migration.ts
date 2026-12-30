@@ -679,7 +679,7 @@ export function remoteMigration(src: RemoteSource): Migration {
     // Only these headers go upstream: never the browser's cookie or Origin, and the remote's
     // token is added here, on this side.
     const headers: Record<string, string> = { ...auth };
-    if (path === "/api/capabilities" || path === "/api/routes") headers[VIA_HUB] = "1";
+    if (path === "/api/capabilities" || path === "/api/routes" || path === "/api/contract") headers[VIA_HUB] = "1";
     if (write) headers["content-type"] = "application/json";
     const ctl = new AbortController();
     res.on("close", () => ctl.abort());
