@@ -951,7 +951,41 @@ the credential of another; the variable makes that harder, not impossible. Organ
 other need separate machines until slice d. Removing a key here does not stop an agent that already has it:
 revoke it in the Anthropic Console.
 
-**Not covered yet:** git, CMS and commerce credentials. Those are still the machine's, shared by every organization.
+### Git, CMS and commerce credentials per organization
+
+Under Configurações › Credenciais, with the same rules as the Claude keys: an admin adds, checks and removes, a
+member sees names and kinds, a value never comes back, and another organization's answers 404. Same encryption key
+and same blocking. They are stored in `.orgs/<sha256 of the organization id>/.<kind>/`, and the kind is authenticated
+too, so a value moved to another kind does not open.
+
+**No agent uses them yet.** They are stored and checked, and the function that hands them out exists, but nothing
+calls it. Until it is wired into the dispatch, agents keep the hub machine's own logins, shared by every organization.
+
+| Kind | Add with | Reaches a child as | Read by | "Verificar" (a GET; `401` = refused) |
+|---|---|---|---|---|
+| `github` | `token` | `GH_TOKEN`, and `git` over https through `gh` | `gh`, `git` | `api.github.com/rate_limit` |
+| `vtex-cms` | `token`, `account`, `store` | `VTEX_CMS_TOKEN`, `VTEX_CMS_ACCOUNT`, `VTEX_CMS_STORE` | `parity cms` | the account's list of CMS stores |
+| `nuvemshop` | `token`, `store` | `NUVEMSHOP_ADMIN_TOKEN`, `NUVEMSHOP_STORE_ID` | `parity catalog` | the store's own record |
+
+There is no kind for Shopify or for VTEX app keys: nothing in parity reads one. The account and the store are sealed
+with the token and are not shown. A VTEX token lasts about a day and the hub does not renew it: its expiry is shown,
+and an expired one is not handed out.
+
+Routes: those of the Claude keys with the kind after the prefix, `/api/org-accounts/<kind>`, without `login` and `import`.
+
+**For who wires it.** `createOrgAccounts(...).toolsFor(org, { github: true, "vtex-cms": "store-a" })` returns `{ env }`
+for a child process, or `{ error }` naming everything that is missing. `true` means the only one of that kind: with
+several it is an error, because choosing would write to the wrong store. The organization is the migration's
+`orgId`, never something a request says. Entries that are `undefined` must be *removed* from the child's environment.
+That environment:
+
+- drops the machine's variables for all three kinds, the ones not asked for included;
+- keeps `git` from the machine's credential helpers and SSH keys: GitHub remotes go over https with the
+  organization's token, and any other SSH remote fails.
+
+It is only the environment. `gh`, `vtex-cms` and git (`~/.netrc`) also keep logins in files, and a child asked to work
+without one of these tools can still read them; `vtex-cms` also takes the commit author from there unless given
+`--author`. That ends when each organization has its own machine.
 
 ### Two hubs on one host
 
