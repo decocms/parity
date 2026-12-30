@@ -134,7 +134,7 @@ export const MODULES: Record<ModuleName, ModuleDef> = {
   html: {
     name: "html",
     description:
-      "HTML structure — structural diff, lazy sections, first-viewport content in the server response, image loading health, missing picture dimensions, editorial content structure, accessibility structure (headings, landmarks, dialogs)",
+      "HTML structure — structural diff, lazy sections, first-viewport content in the server response, the two servers' HTML, image loading health, missing picture dimensions, editorial content structure, accessibility structure (headings, landmarks, dialogs)",
     checks: [
       "html-structural-diff",
       "lazy-section-presence",
@@ -143,6 +143,7 @@ export const MODULES: Record<ModuleName, ModuleDef> = {
       "font-parity",
       "ssr-no-js",
       "first-viewport-ssr",
+      "server-html-parity",
       "section-order-parity",
       "content-structure",
       "missing-cta",

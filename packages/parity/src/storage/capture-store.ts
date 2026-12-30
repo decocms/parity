@@ -107,6 +107,8 @@ const RecordedContext = z.object({
   ignore: ParityIgnore,
   viewports: z.array(Viewport),
   candIsProduction: z.boolean().optional(),
+  /** The contract kept the source's rendering: without it a replay reports what the run failed. */
+  keepRendering: z.boolean().optional(),
   /** Capabilities that were off: without them a replay would judge what the run left out. */
   capabilitiesOff: z
     .record(z.string(), z.object({ reason: z.string(), source: z.enum(["file", "default"]) }))
@@ -237,6 +239,7 @@ export function saveCheckContext(dir: string, ctx: CheckContext, meta: RecordMet
     ignore: ctx.ignore,
     viewports: ctx.viewports,
     ...(ctx.candIsProduction !== undefined ? { candIsProduction: ctx.candIsProduction } : {}),
+    ...(ctx.keepRendering ? { keepRendering: true } : {}),
     ...(ctx.capabilitiesOff ? { capabilitiesOff: ctx.capabilitiesOff } : {}),
     ...(ctx.visualProbes
       ? {
@@ -316,6 +319,7 @@ export function loadCheckContext(dir: string): LoadedRecording {
       ignore: r.ignore,
       viewports: r.viewports,
       ...(r.candIsProduction !== undefined ? { candIsProduction: r.candIsProduction } : {}),
+      ...(r.keepRendering ? { keepRendering: true } : {}),
       ...(r.capabilitiesOff ? { capabilitiesOff: r.capabilitiesOff } : {}),
       visualProbes: r.visualProbes
         ? new Map(

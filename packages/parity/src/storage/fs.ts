@@ -51,7 +51,7 @@ export function runPathsFor(runDir: string): RunPaths {
 }
 
 /**
- * Drops `pages[].html` before serialization. The raw HTML is only needed
+ * Drops `pages[].html` and `pages[].serverHtml` before serialization. The raw HTML is only needed
  * while checks run against the in-memory report object (html-structural,
  * meta-seo, image-health, …); nothing reads it back from report.json
  * afterwards, and it was ~88 MB / 95% of a full run's file (issue #411).
@@ -66,7 +66,7 @@ function stripCaptureHtml<T extends { flowCaptures?: FlowCapture[] }>(run: T): T
     ...run,
     flowCaptures: run.flowCaptures.map((flow) => ({
       ...flow,
-      pages: flow.pages.map(({ html: _html, ...page }) => page),
+      pages: flow.pages.map(({ html: _html, serverHtml: _serverHtml, ...page }) => page),
     })),
   };
 }

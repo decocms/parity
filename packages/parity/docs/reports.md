@@ -465,6 +465,10 @@ recordings from before it existed, when the navigation response body could not b
 to another document, e.g. after a client-side redirect), and when the probe threw.
 `first-viewport-ssr` reads absence as "cannot judge" (inconclusive), never as "server-rendered".
 
+`pages[].serverHtml` is the navigation response's own body, which `server-html-parity` compares. Like `html` it is in
+memory while checks run and in `--record` recordings, never in `report.json`. A recording from before it existed has
+none: the check says nothing was compared.
+
 `{ viewportWidth, viewportHeight, serverChars, sections[] }`. Each section (outermost
 `data-manifest-key` element, else a landmark; at most `TOLERANCES.firstViewportSsr.maxSections`,
 in-viewport ones first) records `name`, `keys` (identity for pairing across sides), `landmark`,

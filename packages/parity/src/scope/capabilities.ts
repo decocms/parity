@@ -84,6 +84,7 @@ export const BASELINE: { checks: readonly string[]; agents: readonly string[] } 
     "click-blocker-parity",
     "fixed-style-parity",
     "first-viewport-ssr",
+    "server-html-parity",
     "footer-links-health",
     "picture-missing-dims",
     // page_view and friends matter on any site; only its e-commerce events belong to `purchase-journey`.

@@ -238,6 +238,12 @@ export const runSettings = (state: Json | null | undefined) => {
   };
 };
 
+/** For a measurement (`parity run`): a directory with no migration asked for nothing. */
+export const keepsRendering = (dir: string) => {
+  const state = readJson<Json>(join(dir, "migration.json"));
+  return !!state && runSettings(state).rendering === "as-source";
+};
+
 /**
  * Why a run may not start by itself, or null. The gate the run loop's start asks (#965 e): only a
  * confirmed contract lets the hub go on without a person, and a supervised one never does.
