@@ -243,6 +243,8 @@ export const S = {
     blocking: "Bloqueando",
     unmeasured: "Sem medição",
     unmeasuredNote: "nunca rodou, não é falha",
+    excluded: "Fora da conta",
+    excludedNote: "desligado nesta migração: não foi verificado",
     ok: "ok",
     seeCards: "Ver cards",
     seeComponents: "Ver componentes",

@@ -32,6 +32,7 @@ const serverRoutes = [
 /** They take a POST (or PUT) and nothing else; the GET test below holds this list to that. */
 const WRITES = [
   "/api/budget",
+  "/api/capabilities/preview",
   "/api/chat/bot",
   "/api/chat/say",
   "/api/claude-accounts/",
@@ -215,6 +216,7 @@ describe("the tool answers what the route answers", () => {
   /** One request per route with a tool, and something of the fixture its body must carry: two empty answers are equal too. */
   const SAMPLES: Record<string, string> = {
     "/api/agents": "porter",
+    "/api/capabilities": "purchase-journey",
     "/api/capacity": "slots",
     "/api/card?name=Header": "Header",
     "/api/components": "Header",
@@ -239,6 +241,8 @@ describe("the tool answers what the route answers", () => {
   const ROUTE_ONLY: Record<string, string[]> = {
     // `parity cockpit`'s switch for write controls: none renders in a host.
     "/api/context": ["writes"],
+    // Whether this address takes the admin token: a change is a PUT, and no tool carries one.
+    "/api/capabilities": ["canEdit"],
     // The route first files finished dispatches into the ledger and counts the rest; the tool only reads it.
     "/api/usage": ["uncollected"],
   };

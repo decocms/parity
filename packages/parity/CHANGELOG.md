@@ -74,6 +74,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   App also has a fullscreen button and "Perguntar sobre isto" on an event or a card, which puts it, redacted and
   marked as untrusted data, in the conversation's context without making the model act. The handshake now sends
   `appInfo`, without which a host on the official SDK refuses it. See `docs/hub.md`.
+* **Capabilities in the hub.** The overview shows what the migration turns on and off, where each state
+  comes from, and what a change stops (checks, flows, agents, go-live items, each with its reason)
+  before it is saved. Saving needs the admin token and logs `capabilities-changed {by: "hub"}`; an
+  invalid file is an error, never "all on". Go-live lists excluded items with their reason, apart from
+  what passed. New: `GET|PUT /api/capabilities`, `POST /api/capabilities/preview`, MCP `CAPABILITIES`.
 * **Pages, Rounds and Go-live in the MCP App,** drawn with the browser's own components. Go-live is read-only
   there and says where the owner changes each thing. A failed read of the readiness list, the coverage, the
   routes or the time now says so, in the browser too, where it stayed on "reading" for ever; and with no run

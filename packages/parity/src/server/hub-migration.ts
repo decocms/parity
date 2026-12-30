@@ -18,6 +18,7 @@ import { capacityView, milestonesReport } from "../hub/milestones.ts";
 import { readiness } from "../hub/readiness.ts";
 import { routesPreviewFor, routesScopeView } from "../commands/routes.ts";
 import { loadCoverage } from "../migrate/coverage.ts";
+import { capabilitiesView, previewCapabilities, writeCapabilities } from "../scope/capabilities.ts";
 import { writeRoutesScope } from "../scope/routes.ts";
 import { readTasks } from "../task/inbox.ts";
 import { wakeSession } from "../task/wake.ts";
@@ -257,6 +258,43 @@ export function localMigration(opts: LocalSource, version: string): Migration {
       try {
         const scope = writeRoutesScope(opts.dir, { allow, deny }, by);
         return sendJson(res, 200, { ok: true, scope, preview: routesPreviewFor(opts.dir, scope) });
+      } catch (e) {
+        return sendJson(res, 400, { error: (e as Error).message });
+      }
+    }
+    // What the migration turns on and off (`.parity/capabilities.json`): same shape and same gate as
+    // the route list. The body is a CHANGE (`{enabled: {<cap>: bool}, reason?}`), so a stale screen
+    // never overwrites a decision it did not touch.
+    // `canEdit` is about the path, not the token: a hub that proxies this one forwards no change.
+    if (path === "/api/capabilities" && req.method === "GET") return sendJson(res, 200, { ...capabilitiesView(opts.dir), canEdit: !req.headers[VIA_HUB] });
+    if ((path === "/api/capabilities" && req.method === "PUT") || (path === "/api/capabilities/preview" && req.method === "POST")) {
+      const preview = path === "/api/capabilities/preview";
+      if (!preview && !admin) return sendJson(res, 403, { error: "the admin token is required to change the capabilities (x-parity-admin)" });
+      if (!/^application\/json/i.test(req.headers["content-type"] ?? "")) {
+        return sendJson(res, 415, { error: "content-type must be application/json" });
+      }
+      let body: { enabled?: unknown; reason?: unknown } | null;
+      try {
+        body = JSON.parse((await readBody(req)) || "{}");
+      } catch {
+        return sendJson(res, 400, { error: "invalid JSON" });
+      }
+      const change = body?.enabled;
+      if (!change || typeof change !== "object" || Array.isArray(change) || !Object.values(change).every((v) => typeof v === "boolean")) {
+        return sendJson(res, 400, { error: "enabled must map capabilities to true or false" });
+      }
+      if (body?.reason !== undefined && typeof body.reason !== "string") return sendJson(res, 400, { error: "reason must be text" });
+      const now = capabilitiesView(opts.dir);
+      if (now.state === "invalid") {
+        // The defaults come from migration.json and intake.json: those hold the migration's record.
+        const fix = now.file === "capabilities.json" ? "Fix or remove the file first" : "Fix the file first and keep it: it holds the migration's record";
+        return sendJson(res, 409, { error: `${now.file} is invalid: ${now.reason}. ${fix}` });
+      }
+      try {
+        const p = previewCapabilities(opts.dir, change as Record<string, boolean>, body?.reason);
+        if (preview) return sendJson(res, 200, p);
+        writeCapabilities(opts.dir, change as Record<string, boolean>, { by, reason: body?.reason });
+        return sendJson(res, 200, { ok: true, ...p });
       } catch (e) {
         return sendJson(res, 400, { error: (e as Error).message });
       }
@@ -550,6 +588,9 @@ export function localMigration(opts: LocalSource, version: string): Migration {
 /** What a remote hub may be asked, by this hub, on a browser's behalf. Anything else is a 404 here. */
 const REMOTE_GET = /^\/(?:api\/[\w./%-]+|events|proxy|p\/https?\/[\w.:-]+(?:\/.*)?|hub-shots\/s-[\w-]+\.png)$/;
 
+/** Tells a remote hub that the reader is behind this one, where only `write` below gets through. */
+const VIA_HUB = "x-parity-via-hub";
+
 const TIMEOUT_MS = 6000;
 
 export function remoteMigration(src: RemoteSource): Migration {
@@ -592,6 +633,7 @@ export function remoteMigration(src: RemoteSource): Migration {
     // Only these headers go upstream: never the browser's cookie or Origin, and the remote's
     // token is added here, on this side.
     const headers: Record<string, string> = { ...auth };
+    if (path === "/api/capabilities") headers[VIA_HUB] = "1";
     if (write) headers["content-type"] = "application/json";
     const ctl = new AbortController();
     res.on("close", () => ctl.abort());
