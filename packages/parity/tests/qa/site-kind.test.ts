@@ -45,7 +45,7 @@ describe("resolveSiteKind: one store/content answer for run, e2e and sweep", () 
     expect(detect).not.toHaveBeenCalled();
   });
 
-  it("walks the order: flag, qa.json, .parityrc.json, migration.json, golden, detection, default", async () => {
+  it("walks the order: flag, qa.json, migration.json, .parityrc.json, golden, detection, default", async () => {
     const detect = async () => ({ kind: "content" as const, evidence: "no signal" });
     const step = async (i: Parameters<typeof resolveSiteKind>[0]) => {
       const r = await resolveSiteKind(i);
@@ -59,8 +59,15 @@ describe("resolveSiteKind: one store/content answer for run, e2e and sweep", () 
     ).toBe("flag");
     expect(await step({ dir, rcProfile: "commerce", golden: "content", detect })).toBe("qa.json");
     writeQa();
-    expect(await step({ dir, rcProfile: "content", golden: "commerce", detect })).toBe("parityrc");
-    expect(await step({ dir, golden: "content", detect })).toBe("migration.json");
+    // The migration's discovery decision beats a .parityrc.json in the target repo.
+    expect(await step({ dir, rcProfile: "content", golden: "commerce", detect })).toBe(
+      "migration.json",
+    );
+    const noMigration = join(tmp.path, "no-migration");
+    mkdirSync(noMigration);
+    expect(await step({ dir: noMigration, rcProfile: "content", golden: "commerce", detect })).toBe(
+      "parityrc",
+    );
     const empty = join(tmp.path, "empty");
     mkdirSync(empty);
     expect(await step({ dir: empty, golden: "content", detect })).toBe("golden");
@@ -134,6 +141,16 @@ describe("filingSiteKind: the kind a board filing acts on", () => {
     expect(r.ok && r.site).toBe(answered);
     const f = filingSiteKind({ dir, flag: "commerce", recorded: answered });
     expect(f.ok && f.site).toMatchObject({ kind: "commerce", source: "flag" });
+  });
+
+  it("an answer read now with higher precedence beats a lower-precedence answer the run recorded", () => {
+    writeFileSync(
+      join(dir, "qa.json"),
+      JSON.stringify({ ...QA({ kind: "commerce", evidence: "owner" }) }),
+    );
+    const rcAnswer: SiteKindRecord = { kind: "content", source: "parityrc", evidence: "rc" };
+    const r = filingSiteKind({ dir, recorded: rcAnswer });
+    expect(r.ok && r.site).toMatchObject({ kind: "commerce", source: "qa.json" });
   });
 
   it("no report and nobody answered: no kind at all, so nothing will be filtered", () => {

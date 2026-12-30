@@ -26,7 +26,7 @@ const { qaFileCommand } = await import("../../src/commands/qa.ts");
 
 const FIXTURE = join(__dirname, "../fixtures/qa/content-portal.sweep.report.json");
 const RUN_ID = "2026-12-29T09-00-00-000Z";
-const STORE_FINDINGS = 12;
+const STORE_FINDINGS = 11;
 
 interface FilingJson {
   siteKind?: SiteKindRecord;
@@ -103,9 +103,25 @@ describe("a content site files no store cards", () => {
       expect(s.reason).toMatch(/^site kind is content \(qa\.json: .+\); .+/);
   });
 
-  it("the run recorded a detected content kind and nobody answered otherwise: filtered, and the summary card says so", async () => {
+  it("false-positive guard: a DETECTED content kind drops nothing; the store cards are filed with a note", async () => {
+    // A headless store misread as content: the store findings left are the ones that contradict the
+    // detection (an explicit --flows, the sweeper's own), exactly the broken add-to-cart card.
     const report = writeReport({
       siteKind: { kind: "content", source: "detected", evidence: "no commerce signal" },
+    });
+    const f = (await fileSweep()) as FilingJson & { siteKindNote?: string };
+    expect(f.storeFindingsSkipped).toEqual([]);
+    expect(storeCards(f, report.allIssues)).toHaveLength(STORE_FINDINGS);
+    expect(f.siteKindNote).toMatch(/detected as content.+filed anyway/);
+  });
+
+  it("the run recorded an ANSWERED content kind: filtered, listed on the console and on the summary card", async () => {
+    const report = writeReport({
+      siteKind: {
+        kind: "content",
+        source: "flag",
+        evidence: "stated on the command line (--profile content)",
+      },
     });
     const code = await sweepFileCommand({ output, run: RUN_ID, dir, yes: true });
     expect(code).toBe(0);

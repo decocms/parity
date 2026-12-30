@@ -111,7 +111,7 @@ export async function qaFileCommand(opts: QaFileOptions): Promise<number> {
     console.error(chalk.red(kind.error));
     return 2;
   }
-  const { keep, skipped: storeSkipped } = splitStoreFindings(reviewed.issues, kind.site, "--site");
+  const { keep, skipped: storeSkipped, note: kindNote } = splitStoreFindings(reviewed.issues, kind.site, "--site");
   // After the review: a reviewer rewrite can add the evidence an agent's draft lacked.
   const { proven: issues, unproven } = proofGate(keep);
 
@@ -159,6 +159,7 @@ export async function qaFileCommand(opts: QaFileOptions): Promise<number> {
           unproven,
           ...(kind.site ? { siteKind: kind.site } : {}),
           storeFindingsSkipped: storeSkipped,
+          ...(kindNote ? { siteKindNote: kindNote } : {}),
           ...result,
           entries: result.entries.map((e) => ({
             action: e.action,
@@ -180,7 +181,7 @@ export async function qaFileCommand(opts: QaFileOptions): Promise<number> {
     }
     for (const h of held) console.log(chalk.dim(`  ${h}`));
     for (const u of unproven) console.log(chalk.yellow(`  unproven   ${u.id} — ${u.reason}`));
-    printStoreSkipped(kind.site, storeSkipped);
+    printStoreSkipped(kind.site, storeSkipped, kindNote);
     console.log(
       chalk.dim(
         `  ${result.created} created · ${result.updated} updated · ${result.regressions} regressions · ${unproven.length} unproven (held off the board)${storeSkipped.length ? ` · ${storeSkipped.length} store finding(s) not filed` : ""}`,

@@ -104,6 +104,9 @@ describe("planSweepFlows: the site kind decides the menu audit and the probes, -
     expect(STORE_PROBES.size).toBeGreaterThan(5);
     for (const probe of STORE_PROBES)
       expect(p.skipped.find((s) => s.flow === `adversarial/${probe}`)?.reason).toMatch(/content \(qa\.json: /);
+    // The store halves of the menu and drawer probes are listed too, not silently missing.
+    for (const half of ["menu-links/empty-category", "overlays/minicart"])
+      expect(p.skipped.some((s) => s.flow === half), half).toBe(true);
   });
 
   it("default flows on a content site: store flows skipped with the deciding source in the reason", () => {
@@ -210,6 +213,13 @@ describe("annotateTrend", () => {
 });
 
 describe("buildScheduleJob", () => {
+  it("forwards the owner's --profile to the job's sweep, and leaves it out when not given", () => {
+    const base = { url: "https://portal.example/", org: "acme", cron: "0 6 1 * *", image: "ghcr.io/decocms/parity:1" };
+    const args = (o: object) => (buildScheduleJob({ ...base, ...o }).target as { args: string[] }).args;
+    expect(args({ profile: "content" }).join(" ")).toMatch(/--profile content/);
+    expect(args({})).not.toContain("--profile");
+  });
+
   it("is a monthly k8s cronjob running `parity sweep --board studio --yes`, secrets by reference only", () => {
     const job = buildScheduleJob({
       url: "https://shop.example/",

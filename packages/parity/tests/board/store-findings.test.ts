@@ -33,7 +33,6 @@ const COMMERCE: SiteKindRecord = {
 const STORE_IDS = [
   "pj:desktop:add-to-cart:failed",
   "cart-interactions:desktop:open-minicart:failed-cand",
-  "search-results:desktop:empty",
   "login:desktop:submit-valid-failed",
   "plp-sorting:desktop:no-control",
   "plp-pagination:interactive:cand-broken",
@@ -49,7 +48,7 @@ describe("which checks are store-only: derived, with a floor", () => {
   it("every e2e-module check is store-only unless named as any-site, and the list is not empty", () => {
     // Floor first: an empty derivation would filter nothing and pass every assertion below.
     expect(MODULES.e2e.checks.length).toBeGreaterThanOrEqual(15);
-    expect(STORE_ONLY_CHECKS.size).toBeGreaterThanOrEqual(12);
+    expect(STORE_ONLY_CHECKS.size).toBeGreaterThanOrEqual(10);
     for (const c of MODULES.e2e.checks)
       expect(STORE_ONLY_CHECKS.has(c), c).toBe(!ANY_SITE_E2E_CHECKS.has(c));
   });
@@ -121,9 +120,38 @@ describe("splitStoreFindings on a content portal's sweep report", () => {
         "sweep:menu:/contato:broken",
         "sweep:adversarial:path-null-byte:/%00",
         "sweep:a11y:color-contrast",
+        // Search holds on a portal: a broken search box is a real card there.
+        "search-results:desktop:empty",
       ]),
     );
     expect(keep.length + skipped.length).toBe(issues.length);
+  });
+
+  it("false-positive guard: a content kind that is only a READING drops nothing and says why", () => {
+    const issues = report().allIssues;
+    for (const source of ["detected", "golden", "default"] as const) {
+      const { keep, skipped, note } = splitStoreFindings(issues, {
+        kind: "content",
+        source,
+        evidence: "x",
+      });
+      // A headless store misread as content keeps its broken add-to-cart card.
+      expect(skipped, source).toEqual([]);
+      expect(keep).toHaveLength(issues.length);
+      expect(note, source).toMatch(
+        new RegExp(`${STORE_IDS.length} store finding\\(s\\) filed anyway`),
+      );
+    }
+  });
+
+  it("search checks are any-site, whatever the kind", () => {
+    for (const c of [
+      "search-presence",
+      "search-autocomplete",
+      "search-results",
+      "search-no-results",
+    ])
+      expect(STORE_ONLY_CHECKS.has(c), c).toBe(false);
   });
 
   it("false-positive guard: a store keeps every store finding, and so does an unknown kind", () => {

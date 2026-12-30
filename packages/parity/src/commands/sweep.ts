@@ -50,6 +50,7 @@ import {
   describeSiteKind,
   detectionEvidence,
   filingSiteKind,
+  flagSiteKind,
   resolveSiteKind,
 } from "../qa/site-kind.ts";
 import { getRunPaths, listRuns } from "../storage/fs.ts";
@@ -143,24 +144,34 @@ export function planSweepFlows(
   defaults: () => string[],
 ): { flows: string; skipped: SkippedFlow[]; store: boolean } {
   const store = site.kind !== "content";
+  const reason = `site profile is content (${site.source}: ${site.evidence}); no store to exercise`;
+  // The store halves of the post-report probes (`addProbeFindings`), listed like the flows: a check
+  // that did not run must read as skipped, never as a clean menu or a clean drawer.
+  const probeHalves: SkippedFlow[] = store
+    ? []
+    : [
+        { flow: "menu-links/empty-category", reason },
+        { flow: "overlays/minicart", reason },
+      ];
   const given = explicit?.trim() ?? "";
   if (!given) {
     const split = splitFlowsByProfile(defaults(), site.kind, `${site.source}: ${site.evidence}`);
-    return { flows: split.run.join(","), skipped: split.skipped, store };
+    return { flows: split.run.join(","), skipped: [...split.skipped, ...probeHalves], store };
   }
   const skipped: SkippedFlow[] = [];
   const list = given.split(",").map((f) => f.trim());
-  if (!store && list.includes("adversarial")) {
-    const reason = `site profile is content (${site.source}: ${site.evidence}); no store to exercise`;
+  if (!store && list.includes("adversarial"))
     for (const p of STORE_PROBES) skipped.push({ flow: `adversarial/${p}`, reason });
-  }
-  return { flows: given, skipped, store };
+  return { flows: given, skipped: [...skipped, ...probeHalves], store };
 }
 
 /** The site's kind from its home; null when the home could not be read (the resolver then says `default`). */
-async function sweepSiteProfile(url: string): Promise<{ kind: SiteProfile; evidence: string } | null> {
+export async function sweepSiteProfile(url: string): Promise<{ kind: SiteProfile; evidence: string } | null> {
   try {
     const res = await politeFetch(url, { redirect: "follow" }, { timeoutMs: 15_000 });
+    // A 403/503 or a WAF challenge has no storefront markup and would read as content: not reading
+    // the home is not evidence there is no store (same rule as e2e's fetchHomeHtml).
+    if (!res.ok) return null;
     const headers: Record<string, string> = {};
     res.headers.forEach((v, k) => {
       headers[k] = v;
@@ -195,7 +206,8 @@ export async function sweepCommand(opts: SweepCommandOptions): Promise<number> {
   );
   const flows = plan.flows;
   const skippedFlows = plan.skipped;
-  for (const f of skippedFlows) console.log(chalk.yellow(`  pulado: ${f.flow} — ${f.reason}`));
+  // Under --json stdout carries one JSON line; the skips are in report.json `flowsSkipped`.
+  if (!opts.json) for (const f of skippedFlows) console.log(chalk.yellow(`  pulado: ${f.flow} — ${f.reason}`));
 
   let completed: { runId: string; runDir: string; reportJson: string; reportHtml: string } | null =
     null;
@@ -810,7 +822,7 @@ export async function sweepFileCommand(opts: SweepFileOptions): Promise<number> 
     console.error(chalk.red(`  ${kind.error}`));
     return 2;
   }
-  const { keep: issues, skipped: storeSkipped } = splitStoreFindings(reviewed.issues, kind.site);
+  const { keep: issues, skipped: storeSkipped, note: kindNote } = splitStoreFindings(reviewed.issues, kind.site);
   const info: SweepRunInfo = {
     runId,
     url: report.url,
@@ -856,6 +868,7 @@ export async function sweepFileCommand(opts: SweepFileOptions): Promise<number> 
         dryRun: !opts.yes,
         ...(kind.site ? { siteKind: kind.site } : {}),
         storeFindingsSkipped: storeSkipped,
+        ...(kindNote ? { siteKindNote: kindNote } : {}),
         ...result,
         entries: result.entries.map((e) => ({
           action: e.action,
@@ -884,7 +897,7 @@ export async function sweepFileCommand(opts: SweepFileOptions): Promise<number> 
             : chalk.dim("skip   ");
     console.log(`  ${tag} ${e.title}`);
   }
-  printStoreSkipped(kind.site, storeSkipped);
+  printStoreSkipped(kind.site, storeSkipped, kindNote);
   console.log(
     chalk.dim(
       `  ${result.created} created · ${result.updated} updated · ${result.regressions} regressions · ${result.skipped} skipped${storeSkipped.length ? ` · ${storeSkipped.length} store finding(s) not filed` : ""}${result.summaryRef ? ` · summary ${result.summaryRef}` : ""}`,
@@ -899,9 +912,10 @@ export function outOfScopeLine(s: SkippedFinding): string {
 }
 
 /** The kind the filing acted on, and every store finding it left off the board. Shared with `qa file`. */
-export function printStoreSkipped(site: SiteKind | null, skipped: SkippedFinding[]): void {
+export function printStoreSkipped(site: SiteKind | null, skipped: SkippedFinding[], note?: string): void {
   if (site) console.log(chalk.dim(`  site kind: ${describeSiteKind(site)}`));
   for (const s of skipped) console.log(chalk.yellow(`  not filed  ${s.id} — ${s.reason}`));
+  if (note) console.log(chalk.yellow(`  ${note}`));
 }
 
 export function countTotals(issues: Issue[]): SweepRunInfo["totals"] {
@@ -929,6 +943,8 @@ export interface SweepScheduleOptions {
   minSeverity?: string;
   repo?: string;
   json?: boolean;
+  /** `--profile commerce|content`, forwarded to the job's `parity sweep`. */
+  profile?: string;
 }
 
 export const DEFAULT_SWEEP_IMAGE = "ghcr.io/decocms/parity";
@@ -948,6 +964,8 @@ export function buildScheduleJob(opts: SweepScheduleOptions): Record<string, unk
   if (opts.maxPages) args.push("--max-pages", String(opts.maxPages));
   if (opts.minSeverity) args.push("--min-severity", opts.minSeverity);
   if (opts.repo) args.push("--repo", opts.repo);
+  // A cron job runs where no qa.json or .parityrc.json may exist: the owner pins the kind here.
+  if (opts.profile) args.push("--profile", opts.profile);
   return {
     name: opts.name ?? `parity-sweep-${host.replace(/[^a-z0-9]+/gi, "-")}`,
     description: `Monthly QA sweep of ${opts.url}: crawl, flows, adversarial probes, checkout; files findings on the Studio board.`,
@@ -972,6 +990,12 @@ export function buildScheduleJob(opts: SweepScheduleOptions): Record<string, unk
 }
 
 export async function sweepScheduleCommand(opts: SweepScheduleOptions): Promise<number> {
+  // Refused here, not a month from now when the cron job exits 2 on it.
+  const kind = flagSiteKind(opts.profile);
+  if (!kind.ok) {
+    console.error(chalk.red(kind.error));
+    return 2;
+  }
   const job = buildScheduleJob(opts);
   if (opts.json) {
     console.log(JSON.stringify(job));

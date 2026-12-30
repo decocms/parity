@@ -37,7 +37,7 @@ the language readiness prints (pt-BR), since that is where the owner reads them.
 
 Store versus content is a separate axis, and the owner's answer too: only `--site content` (recorded in `qa.json` as `site`) excludes `login`, `checkout`, `purchase-journey`, with the reason `site de conteúdo: <evidence>`, whatever the profile says. What `qa init` detects on the home page is recorded as `siteSuggestion` and changes nothing: a headless store can show no commerce signal on its home, and reading it as content would pass it without its checkout ever being tested.
 
-The same answer reaches the runners: `parity run`, `parity e2e` and `parity sweep` resolve store versus content with one function (`--profile`, then `qa.json` `site`, then `.parityrc.json` `profile`, then `migration.json` `siteProfile`, and only then detection), record it in `report.json` as `siteKind` with its source, and on `content` skip the store flows and probes. `parity sweep file` and `parity qa file` then file no store card; each finding left out is listed with its reason (see `sweep.md`).
+The same answer reaches the runners: `parity run`, `parity e2e` and `parity sweep` resolve store versus content with one function (`--profile`, then `qa.json` `site`, then `migration.json` `siteProfile`, then `.parityrc.json` `profile`, and only then detection), record it in `report.json` as `siteKind` with its source, and on `content` skip the store flows and probes (a bare `e2e` only on an answer). On an answered `content`, `parity sweep file` and `parity qa file` file no store card; each finding left out is listed with its reason. A detected `content` drops no finding (see `sweep.md`).
 
 ## Running it
 

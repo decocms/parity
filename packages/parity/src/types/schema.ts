@@ -1182,8 +1182,8 @@ export type ExpectedDivergence = z.infer<typeof ExpectedDivergence>;
 export const SITE_KIND_SOURCES = [
   "flag",
   "qa.json",
-  "parityrc",
   "migration.json",
+  "parityrc",
   "golden",
   "detected",
   "default",

@@ -23,7 +23,7 @@ files any `Issue[]` (or `{issues}`) through the same core as `sweep file`: `card
 to the file applies, duplicates are grouped (findings sharing a `rootCause` are one card across
 checks and sources), a finding with no evidence file on disk and no `verify` command (or citing
 evidence not on disk) is held as `unproven` with its reason, evidence is uploaded, regression specs are embedded,
-and a finding with an open card updates it instead of opening another. On a content site (`--site content`, or the answer in `qa.json` / `.parityrc.json` / `migration.json`) store-only findings are not filed, each listed with its reason (see [Content sites](#content-sites-no-store-flows-no-store-cards)). The dry run also prints a
+and a finding with an open card updates it instead of opening another. On a content site that somebody answered for (`--site content`, or the answer in `qa.json` / `migration.json` / `.parityrc.json`) store-only findings are not filed, each listed with its reason (see [Content sites](#content-sites-no-store-flows-no-store-cards)). The dry run also prints a
 `warning:` per card whose summary is under 3 words, only a check id, bare jargon or over ~90 chars
 (`warnings` in `--json`); filing is never blocked. Dry run unless `--yes`;
 `--json` includes each card's body, which is what `card-reviewer` reads. The migration's final
@@ -102,36 +102,43 @@ selector to add, not a bug to file.
 
 Store versus content is resolved once, the way `parity run` and `parity e2e` resolve it (see
 [`cli.md`](./cli.md#site-profile---profile-commerce-vs-content)): `--profile`, then `qa.json`
-`site`, then `.parityrc.json` `profile`, then `.parity/migration.json` `siteProfile`, and only
+`site`, then `.parity/migration.json` `siteProfile`, then `.parityrc.json` `profile`, and only
 when nobody answered, detection on the home (no commerce backend or storefront platform signal =
 `content`). The decision and its source are printed (`site kind: …`) and written to `report.json`
-as `siteKind` (additive). Detection never overrides an answer. An unreachable home with no answer
-is treated as a store (nothing skipped).
+as `siteKind` (additive). Detection never overrides an answer. A home that cannot be read (no
+answer, a timeout, or a non-2xx such as a 403/503 WAF page, which has no storefront markup and
+would otherwise read as content) is treated as a store: nothing skipped. A cron job can pin the
+kind with `parity sweep schedule --profile`.
 
-On `content`:
+On `content`, answered or detected:
 
 - the default flow list loses the store flows (`plp`, `pdp`, `purchase-journey`, `search`,
   `cart-interactions`, `login`, `account-area`, `checkout`), **each with its reason**: printed as
-  `pulado: <flow>`, and written to `report.json` as `flowsSkipped[]` (additive). An explicit
-  `--flows` runs exactly what it names;
+  `pulado: <flow>` (not under `--json`, whose stdout is one JSON line), and written to
+  `report.json` as `flowsSkipped[]` (additive). An explicit `--flows` runs exactly what it names;
 - with or without `--flows`, the adversarial flow drops its store probes (`STORE_PROBES`: cart,
   PLP paging, PDP, `pdp-nonexistent`, `checkout-direct`, CEP), listed in `flowsSkipped[]` as
   `adversarial/<probe>`; the menu audit stops calling a listing with no product links an "empty
-  category" (broken links, soft 404s and redirects to the home are still reported); the minicart
-  drawer is not probed;
-- **the filing files no store cards.** `parity sweep file` (and `parity qa file`) leave out every
-  finding of a store-only check: the `e2e` module's checks except `spa-navigation-flow`,
-  `serverfn-*` and `datalayer-diff`, plus `plp-pagination`; the sweep findings of the
-  `account-area` and `checkout` flows and of the adversarial store probes; the menu's empty
-  category and the minicart drawer. The list is derived from `MODULES.e2e` (`src/checks/modules.ts`),
-  `STORE_FLOWS` and `STORE_PROBES`, not kept by hand. Each one left out is printed as
-  `not filed <id> — <reason>`, listed in `--json` as `storeFindingsSkipped[]`, and on the summary
-  card under "Fora do escopo". A store keeps every finding.
+  category" (broken links, soft 404s and redirects to the home are still reported) and the minicart
+  drawer is not probed, listed as `menu-links/empty-category` and `overlays/minicart`.
+
+**Only an answered `content` keeps store cards off the board.** `parity sweep file` (and `parity
+qa file`) then leave out every finding of a store-only check: the `e2e` module's checks except
+`search-*` (search holds on a portal), `spa-navigation-flow`, `serverfn-*` and `datalayer-diff`,
+plus `plp-pagination`; the sweep findings of the `account-area` and `checkout` flows and of the
+adversarial store probes; the menu's empty category and the minicart drawer. The list is derived
+from `MODULES.e2e` (`src/checks/modules.ts`), `STORE_FLOWS` and `STORE_PROBES`, not kept by hand.
+Each one left out is printed as `not filed <id> — <reason>`, listed in `--json` as
+`storeFindingsSkipped[]`, and on the summary card under "Fora do escopo". A store keeps every
+finding, and so does a **detected** `content`: on such a run the store flows never ran, so the
+only store findings left are the ones that contradict the detection (an explicit `--flows`, the
+sweeper's own findings), exactly the broken add-to-cart card of a headless store misread as
+content. They are filed, with a note (`siteKindNote` in `--json`) saying how to leave them out.
 
 The filing uses the kind the run recorded (`siteKind`), unless `sweep file --profile` says
-otherwise, or the run's kind was only detected and an answer (`qa.json`, `.parityrc.json`,
-`migration.json`) is readable where the filing runs. `qa file` has no report: it filters only on an
-answer (`--site`, or those files in `--dir`); with no answer nothing is filtered.
+otherwise or a higher-precedence answer (`qa.json`, `migration.json`, `.parityrc.json`) is
+readable where the filing runs. `qa file` has no report: it filters only on an answer (`--site`,
+or those files in `--dir`); with no answer nothing is filtered.
 
 ## A sweep that did not finish says so
 

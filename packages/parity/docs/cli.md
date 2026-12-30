@@ -707,22 +707,27 @@ parity run --prod https://blog.example.com --cand https://cand.example.com --pro
   `sweep file` / `qa file`) decide store versus content the same way, answers first:
   1. `--profile` on the command line (`--site` on `qa file`);
   2. `qa.json` `site` in the `.parity` dir (`--plan-dir` for `run`) — the owner's `parity qa init --site`;
-  3. `.parityrc.json` `profile` — read from the file, never from an rc a run already rewrote;
-  4. `.parity/migration.json` `siteProfile` — the migration's recorded decision. `parity migrate`'s
-     plan capture reads it too, so page kinds follow it.
+  3. `.parity/migration.json` `siteProfile` — the migration's discovery decision, which the owner
+     confirms in the run contract, so a `.parityrc.json` in the target repo cannot overturn it.
+     `parity migrate`'s plan capture reads it too, so page kinds follow it;
+  4. `.parityrc.json` `profile` — read from the file, never from an rc a run already rewrote.
 
   Only when nobody answered does a reading decide: a `--golden` recording's resolved profile, then
   detection (below), then `commerce`. Detection never overrides an answer, whichever way it reads:
   it reads the page shell, and a blog served inside a store's header and footer reads as
   `commerce` while a headless store can read as `content`. The decision is printed
   (`site kind: content (qa.json: …)`) and written to `report.json` as `siteKind: { kind, source,
-  evidence }` (additive; `source` is `flag`, `qa.json`, `parityrc`, `migration.json`, `golden`,
+  evidence }` (additive; `source` is `flag`, `qa.json`, `migration.json`, `parityrc`, `golden`,
   `detected` or `default`). A `--profile` that is neither kind, or a `qa.json` that does not parse,
   exits 2: either may hold the owner's answer, and falling through to detection would let a
   reading decide in its place.
-- **`e2e` has the same kind** — on `content` the default flow list loses the store flows (listed in
-  `report.json` `flowsSkipped[]`), the adversarial flow drops its store probes and `plp-pagination`
-  skips; an explicit `--flows` runs as given.
+- **`e2e` has the same kind, but only an answer cuts** — on an answered `content` (any source but a
+  reading) the default flow list loses the store flows, the adversarial flow drops its store probes
+  and `plp-pagination` skips, each cut listed in `report.json` `flowsSkipped[]`; an explicit
+  `--flows` runs as given (an `adversarial` in it still lists the store probes it drops). A
+  detected `content` is printed and recorded in `siteKind` as a suggestion and cuts nothing:
+  `parity e2e --url` keeps the purchase journey of a headless store whose home shows no commerce
+  marker. (`run` and `sweep` keep their older rule of trimming on detection, said out loud.)
 - **Auto-detection** — when nobody answered, the profile is derived from
   the prod home page's HTML and platform. The commerce **backend** is checked
   first (the same live-stack classifier `capture` uses): a deco/custom

@@ -1,7 +1,7 @@
 import { MODULES } from "../checks/modules.ts";
 import { STORE_PROBES } from "../engine/flows/adversarial.ts";
 import type { SiteProfile } from "../learned/platform.ts";
-import type { SiteKind } from "../qa/site-kind.ts";
+import { type SiteKind, isAnswer } from "../qa/site-kind.ts";
 import type { FlowName, Issue } from "../types/schema.ts";
 
 /**
@@ -61,10 +61,15 @@ export function splitFlowsByProfile(
 /**
  * `e2e`-module checks that judge any site. `spa-navigation` is not a store flow (a content sweep
  * runs it), the server-function checks read the network of any page, and `datalayer-diff` is
- * tracking. `sweep-flows` carries every sweep probe, store or not, so it is judged per finding
- * (`storeFindingReason`), never as a whole.
+ * tracking. Search holds on a portal too (articles, specialties): a broken search box is a real
+ * card there, so its findings are filed whatever the kind. `sweep-flows` carries every sweep probe,
+ * store or not, so it is judged per finding (`storeFindingReason`), never as a whole.
  */
 export const ANY_SITE_E2E_CHECKS: ReadonlySet<string> = new Set([
+  "search-presence",
+  "search-autocomplete",
+  "search-results",
+  "search-no-results",
   "spa-navigation-flow",
   "serverfn-hover-flood",
   "serverfn-error-body",
@@ -116,17 +121,33 @@ export interface SkippedFinding {
 }
 
 /**
- * Drop the store findings when the site is content, and return each one with its reason: a finding
- * that is not filed is said out loud, never dropped in silence. A store (or no kind at all) keeps
- * every finding. Pure, exported for the test.
+ * Drop the store findings when somebody ANSWERED that the site is content, and return each one with
+ * its reason: a finding that is not filed is said out loud, never dropped in silence. A store, no
+ * kind at all, or a content kind that is only a READING (detected, golden, default) keeps every
+ * finding. On a detected-content sweep the store flows never ran, so the only store findings left
+ * are the ones that contradict the detection (an explicit `--flows`, the sweeper's own findings):
+ * a headless store misread as content would lose exactly its broken add-to-cart card. Those are
+ * filed, with `note` saying the site was detected as content. Pure, exported for the test.
  */
 export function splitStoreFindings(
   issues: Issue[],
   site: SiteKind | null,
   /** The flag that overrides the kind on the command that files (`--profile`, or `--site` on `qa file`). */
   flagName = "--profile",
-): { keep: Issue[]; skipped: SkippedFinding[] } {
+): { keep: Issue[]; skipped: SkippedFinding[]; note?: string } {
   if (site?.kind !== "content") return { keep: issues, skipped: [] };
+  if (!isAnswer(site)) {
+    const store = issues.filter((i) => storeFindingReason(i)).length;
+    return {
+      keep: issues,
+      skipped: [],
+      ...(store
+        ? {
+            note: `site detected as content (${site.source}: ${site.evidence}), but nobody answered: ${store} store finding(s) filed anyway, since only an answer drops one; pass ${flagName} content to leave them out`,
+          }
+        : {}),
+    };
+  }
   const keep: Issue[] = [];
   const skipped: SkippedFinding[] = [];
   for (const i of issues) {

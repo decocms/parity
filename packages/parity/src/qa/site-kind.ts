@@ -1,6 +1,6 @@
 import { resolve } from "node:path";
 import { type SiteProfile, recordedProfile } from "../learned/platform.ts";
-import type { SiteKindRecord } from "../types/schema.ts";
+import { SITE_KIND_SOURCES, type SiteKindRecord } from "../types/schema.ts";
 import { readQaContract } from "./contract.ts";
 
 /**
@@ -13,11 +13,17 @@ import { readQaContract } from "./contract.ts";
  * and as a portal by the next, and the owner's `qa init --site content` reached only readiness.
  *
  * Order: answers first, readings after. A command-line flag (or a caller that already resolved),
- * then `qa.json` `site` (the owner's `qa init --site`), then `.parityrc.json` `profile`, then the
- * migration's recorded `siteProfile`. Only when nobody answered does a reading decide: a golden
- * recording's resolved profile, then detection on the home page, then `commerce`. Detection reads
- * the page shell, and a blog inside a store's header and footer reads as `commerce` while a
- * headless store can read as `content`: it fills a silence, it never contradicts an answer.
+ * then `qa.json` `site` (the owner's `qa init --site`), then the migration's recorded `siteProfile`
+ * (the discovery decision the owner confirms in the run contract, so a stale `.parityrc.json` in
+ * the target repo cannot overturn it), then `.parityrc.json` `profile`. Only when nobody answered
+ * does a reading decide: a golden recording's resolved profile, then detection on the home page,
+ * then `commerce`. Detection reads the page shell, and a blog inside a store's header and footer
+ * reads as `commerce` while a headless store can read as `content`: it fills a silence, it never
+ * contradicts an answer.
+ *
+ * A reading is never a reason to throw a finding away: only an answer filters at filing
+ * (`splitStoreFindings`), and `e2e` only cuts flows on an answer (`sweep` keeps its own, older rule
+ * of trimming its default list on detection, said out loud in `flowsSkipped`).
  *
  * An unreachable home is `commerce` (source `default`): not knowing is not evidence that there is
  * no store, and `commerce` is the reading that drops nothing.
@@ -29,8 +35,8 @@ export type SiteKindSource = SiteKindRecord["source"];
 export const ANSWER_SOURCES: ReadonlySet<SiteKindSource> = new Set<SiteKindSource>([
   "flag",
   "qa.json",
-  "parityrc",
   "migration.json",
+  "parityrc",
 ]);
 
 export type SiteKindResult = { ok: true; site: SiteKind | null } | { ok: false; error: string };
@@ -87,15 +93,6 @@ export function answeredSiteKind(i: AnswerInput): SiteKindResult {
         evidence: `qa.json site: ${qa.contract.site.evidence}`,
       },
     };
-  if (isKind(i.rcProfile))
-    return {
-      ok: true,
-      site: {
-        kind: i.rcProfile,
-        source: "parityrc",
-        evidence: `.parityrc.json profile: ${i.rcProfile}`,
-      },
-    };
   const recorded = recordedProfile(dir);
   if (recorded)
     return {
@@ -104,6 +101,15 @@ export function answeredSiteKind(i: AnswerInput): SiteKindResult {
         kind: recorded,
         source: "migration.json",
         evidence: "recorded in .parity/migration.json siteProfile",
+      },
+    };
+  if (isKind(i.rcProfile))
+    return {
+      ok: true,
+      site: {
+        kind: i.rcProfile,
+        source: "parityrc",
+        evidence: `.parityrc.json profile: ${i.rcProfile}`,
       },
     };
   return { ok: true, site: null };
@@ -164,17 +170,27 @@ export function describeSiteKind(s: SiteKind): string {
   return `${s.kind} (${s.source}: ${s.evidence})`;
 }
 
+/** Is this kind somebody's answer (and so allowed to cut flows or drop findings)? */
+export const isAnswer = (s: SiteKind | null | undefined): boolean =>
+  Boolean(s && ANSWER_SOURCES.has(s.source));
+
+const rank = (s: SiteKind): number => SITE_KIND_SOURCES.indexOf(s.source);
+
 /**
- * The kind a FILING acts on. The flag given to the filing wins; then the kind the run recorded when
- * it was an answer; then an answer readable now (the filing may run where the owner's `qa.json`
- * is); then the run's recorded reading. No kind at all (an issue list with no report, nobody
- * answered) is null: nothing is filtered, because not knowing is not evidence there is no store.
+ * The kind a FILING acts on. The flag given to the filing wins. Then the higher-precedence answer of
+ * two: the one the run recorded, and the one readable now (the filing may run where the owner's
+ * `qa.json` is). A tie keeps the run's, the kind it was measured under. With no answer, the run's
+ * recorded reading is returned for display only: `splitStoreFindings` never drops on a reading. No
+ * kind at all (an issue list with no report, nobody answered) is null.
  */
 export function filingSiteKind(i: AnswerInput & { recorded?: SiteKind | null }): SiteKindResult {
   const flag = flagSiteKind(i.flag, i.flagName);
   if (!flag.ok || flag.site) return flag;
-  if (i.recorded && ANSWER_SOURCES.has(i.recorded.source)) return { ok: true, site: i.recorded };
   const now = answeredSiteKind({ dir: i.dir, rcProfile: i.rcProfile });
-  if (!now.ok || now.site) return now;
+  if (!now.ok) return now;
+  const recordedAnswer = isAnswer(i.recorded) ? (i.recorded as SiteKind) : null;
+  if (recordedAnswer && now.site)
+    return { ok: true, site: rank(now.site) < rank(recordedAnswer) ? now.site : recordedAnswer };
+  if (recordedAnswer || now.site) return { ok: true, site: recordedAnswer ?? now.site };
   return { ok: true, site: i.recorded ?? null };
 }
