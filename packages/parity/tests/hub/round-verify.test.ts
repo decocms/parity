@@ -380,6 +380,19 @@ describe("the round's verification, measured part", () => {
       const then = await runVerification({ dir, milestone: null }, deps({}, score).d);
       expect(then).toMatchObject({ status: "failed", failing: ["score"] });
     });
+
+    it("over the whole site, its own score below target fails the round", async () => {
+      put("migration.json", { ...state(), parity: { ...state().parity, target: 99 } });
+      const score = ready([
+        ["components", "pass"],
+        ["score", "fail"],
+      ]);
+      const x = deps({ run: () => report([], PAGES, NO_PERF) }, score);
+      const v = await runVerification({ dir, milestone: null }, x.d);
+      expect(v).toMatchObject({ status: "failed", fell: [], failing: ["score"] });
+      expect(v.unmeasured).toMatchObject([{ what: "perf" }]);
+      expect(declared()).toEqual([v.runId]);
+    });
   });
 
   it("does not loop past the fix-round budget: a person decides", async () => {
