@@ -16,7 +16,13 @@ import { defaultOutput, readEvents, readJson } from "./data.ts";
 import { alive } from "./dir-lock.ts";
 import { candidateOf } from "./page-loop-steps.ts";
 import { targetOf } from "./router-input.ts";
-import type { DiscoveryRun, PageLoopRun, RunState } from "./run-router.ts";
+import {
+  type PageLoopRun,
+  type RunState,
+  STEP_ENDS,
+  type StepId,
+  type StepRun,
+} from "./run-router.ts";
 
 /** The run's lease: one run loop per migration, held while its process lives (`run-loop.ts`). */
 export const runLease = (dir: string) => join(dir, "run-loop.lock");
@@ -71,22 +77,31 @@ export function loadRunInput(dirIn: string, o: { now: number; self?: string }): 
       },
     ];
   });
-  const discoveries = events.flatMap((e): DiscoveryRun[] => {
-    const atMs = Date.parse(e.ts);
-    if (e.type !== "discovery-end" || !Number.isFinite(atMs)) return [];
-    // An end it cannot read is a failure with its reason, never a discovery that went through.
-    const status = ["discovered", "waiting", "failed"].includes(String(e.status))
-      ? (e.status as DiscoveryRun["status"])
-      : "failed";
-    return [
-      {
-        atMs,
-        status,
-        ...(typeof e.reason === "string" ? { reason: e.reason } : {}),
-        ...(typeof e.question === "string" ? { question: e.question } : {}),
-      },
-    ];
-  });
+  const steps = Object.fromEntries(
+    Object.entries(STEP_ENDS).map(([step, end]) => [
+      step,
+      events.flatMap((e): StepRun[] => {
+        const atMs = Date.parse(e.ts);
+        if (e.type !== end.event || !Number.isFinite(atMs)) return [];
+        // An end it cannot read is a failure with its reason, never a step that went through.
+        const said = String(e.status);
+        const status = (end.done as readonly string[]).includes(said)
+          ? "done"
+          : said === "waiting"
+            ? "waiting"
+            : "failed";
+        const question = e.question ?? e.questionId;
+        return [
+          {
+            atMs,
+            status,
+            ...(typeof e.reason === "string" ? { reason: e.reason } : {}),
+            ...(typeof question === "string" ? { question } : {}),
+          },
+        ];
+      }),
+    ]),
+  ) as Record<StepId, StepRun[]>;
   // `parity state set phase` logs a `state-set`; the orchestrator, a `phase-change`.
   const phaseAt = events
     .filter((e) => e.type === "phase-change" || (e.type === "state-set" && e.key === "phase"))
@@ -119,7 +134,8 @@ export function loadRunInput(dirIn: string, o: { now: number; self?: string }): 
     routes: resolveRoutesScope(dir),
     questions: readQuestions(dir),
     loops,
-    discoveries,
+    steps,
+    kind: typeof state.kind === "string" && state.kind ? state.kind : null,
     measured,
     leaseHeldBy: leaseHolder(dir, o.self),
   };

@@ -28,6 +28,16 @@ describe("target theme registry (#309)", () => {
     expect(missing).toEqual([]);
   });
 
+  it("declares a template for every registered target, with its theme inside the copied tree", () => {
+    // template-bootstrap fails on a target with none: the run would stop at that phase.
+    expect(TARGET_NAMES.length).toBeGreaterThanOrEqual(6);
+    for (const name of TARGET_NAMES) {
+      const b = TARGETS[name]?.bootstrap;
+      expect(b?.template, name).toMatch(/^[\w.-]+\/[\w.-]+$/);
+      expect(b?.themeAt, name).toMatch(/^src\/.+\.(s?css)$/);
+    }
+  });
+
   it("gives FastStore v4 SCSS, because @faststore/cli mandates the --fs-* contract", () => {
     const t = getTargetTheme("faststore-v4");
     expect(t?.filename).toBe("custom-theme.scss");

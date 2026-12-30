@@ -66,7 +66,8 @@ const base = (extra: Partial<RunState> = {}): RunState => ({
   routes: { state: "none" },
   questions: [],
   loops: [],
-  discoveries: [],
+  steps: {},
+  kind: null,
   measured: measuredAt100(),
   leaseHeldBy: null,
   ...extra,
@@ -94,7 +95,7 @@ const q = (id: string, blocks: string, at: number, answer?: string): Question =>
 function line(d: RunDecision): string {
   if (d.do === "step") return d.step === "phase" ? `step phase → ${d.to}` : `${d.step} ${d.page}`;
   if (d.do === "page") return `page ${d.page} #${d.attempt}`;
-  if (d.do === "discover") return `discover #${d.attempt}`;
+  if (d.do === "run") return `${d.step} #${d.attempt}`;
   if (d.do === "wait") return `wait ${d.for} [${d.on.join(" ")}]`;
   if (d.do === "park") return `park ${d.question.blocks}`;
   return `stop ${d.why}`;
@@ -132,11 +133,18 @@ describe("every phase has an answer", () => {
       "qa-sweep",
       "source-drift",
     ];
+    // The phases that are steps in code: each runs its first step.
+    const byStep: Record<string, string> = {
+      discovery: "discovery #1",
+      reconcile: "plan #1",
+      "repo-setup": "target-repo #1",
+      "template-bootstrap": "template #1",
+    };
     let asked = 0;
     for (const phase of phases) {
       const d = runRoute(base({ phase }));
       if (phase === "done") expect(line(d)).toBe("stop done");
-      else if (phase === "discovery") expect(line(d)).toBe("discover #1");
+      else if (phase in byStep) expect(line(d), phase).toBe(byStep[phase]);
       else if (loop.includes(phase)) expect(line(d), phase).toBe("page / #1");
       else {
         asked++;
@@ -150,11 +158,11 @@ describe("every phase has an answer", () => {
         expect(d.question.options?.length).toBeGreaterThanOrEqual(2);
       }
     }
-    expect(asked).toBe(phases.length - loop.length - 2);
+    expect(asked).toBe(phases.length - loop.length - 1 - Object.keys(byStep).length);
   });
 
   it("starts at discovery when no phase is recorded, and asks about a phase it does not know", () => {
-    expect(next({ phase: null })).toBe("discover #1");
+    expect(next({ phase: null })).toBe("discovery #1");
     const d = runRoute(base({ phase: "porting-v2" }));
     expect(line(d)).toBe("park run: phase porting-v2");
     expect(d.reason).toContain("unknown");
@@ -162,7 +170,7 @@ describe("every phase has an answer", () => {
 });
 
 describe("discovery", () => {
-  const end = (at: number, status: "discovered" | "waiting" | "failed", question?: string) => ({
+  const end = (at: number, status: "done" | "waiting" | "failed", question?: string) => ({
     atMs: min(at),
     status,
     reason: `${status} at ${at}`,
@@ -177,60 +185,127 @@ describe("discovery", () => {
   });
 
   it("runs discovery, and moves to the next phase once it recorded the source", () => {
-    expect(next({ phase: "discovery" })).toBe("discover #1");
-    const d = runRoute(disc({ discoveries: [end(5, "discovered")] }));
+    expect(next({ phase: "discovery" })).toBe("discovery #1");
+    const d = runRoute(disc({ steps: { discovery: [end(5, "done")] } }));
     expect(line(d)).toBe("step phase → reconcile");
   });
 
   it("does not take a discovery from before the run entered the phase again", () => {
-    expect(line(runRoute(disc({ phaseAtMs: min(10), discoveries: [end(5, "discovered")] })))).toBe(
-      "discover #1",
-    );
+    expect(
+      line(runRoute(disc({ phaseAtMs: min(10), steps: { discovery: [end(5, "done")] } }))),
+    ).toBe("discovery #1");
   });
 
   it("waits for the question it parked, and runs again once it is answered", () => {
     const parked = [end(5, "waiting", "q-src")];
     const open = [q("q-src", "discovery: source", 5)];
-    expect(next({ phase: "discovery", discoveries: parked, questions: open })).toBe(
+    expect(next({ phase: "discovery", steps: { discovery: parked }, questions: open })).toBe(
       "wait answer [q-src]",
     );
     const answered = [q("q-src", "discovery: source", 5, "use it")];
-    const d = runRoute(disc({ discoveries: parked, questions: answered }));
-    expect(line(d)).toBe("discover #2");
+    const d = runRoute(disc({ steps: { discovery: parked }, questions: answered }));
+    expect(line(d)).toBe("discovery #2");
     expect(d.reason).toContain("q-src");
   });
 
   it("tries again once after a failure, then asks a person, whose retry counts from the answer", () => {
-    expect(next({ phase: "discovery", discoveries: [end(5, "failed")] })).toBe("discover #2");
+    expect(next({ phase: "discovery", steps: { discovery: [end(5, "failed")] } })).toBe(
+      "discovery #2",
+    );
     const two = [end(5, "failed"), end(10, "failed")];
-    const d = runRoute(disc({ discoveries: two }));
+    const d = runRoute(disc({ steps: { discovery: two } }));
     expect(line(d)).toBe("park run: discovery");
     if (d.do === "park") expect(d.question.question).toContain("failed at 10");
     const blocks = "run: discovery";
-    expect(next({ phase: "discovery", discoveries: two, questions: [q("q-1", blocks, 11)] })).toBe(
-      "wait answer [q-1]",
-    );
-    const retry = [q("q-1", blocks, 11, "retry")];
-    expect(next({ phase: "discovery", discoveries: two, questions: retry })).toBe("discover #3");
     expect(
-      next({ phase: "discovery", discoveries: [...two, end(15, "failed")], questions: retry }),
-    ).toBe("discover #4");
+      next({ phase: "discovery", steps: { discovery: two }, questions: [q("q-1", blocks, 11)] }),
+    ).toBe("wait answer [q-1]");
+    const retry = [q("q-1", blocks, 11, "retry")];
+    expect(next({ phase: "discovery", steps: { discovery: two }, questions: retry })).toBe(
+      "discovery #3",
+    );
     expect(
       next({
         phase: "discovery",
-        discoveries: [...two, end(15, "failed"), end(20, "failed")],
+        steps: { discovery: [...two, end(15, "failed")] },
+        questions: retry,
+      }),
+    ).toBe("discovery #4");
+    expect(
+      next({
+        phase: "discovery",
+        steps: { discovery: [...two, end(15, "failed"), end(20, "failed")] },
         questions: retry,
       }),
     ).toBe("park run: discovery");
     expect(
-      next({ phase: "discovery", discoveries: two, questions: [q("q-1", blocks, 11, "stop")] }),
+      next({
+        phase: "discovery",
+        steps: { discovery: two },
+        questions: [q("q-1", blocks, 11, "stop")],
+      }),
     ).toBe("stop owner");
   });
 
   it("does not count a failure before a discovery that went through", () => {
     const d = [end(5, "failed"), end(6, "waiting", "q-src"), end(10, "failed")];
     const answered = [q("q-src", "discovery: source", 6, "use it")];
-    expect(next({ phase: "discovery", discoveries: d, questions: answered })).toBe("discover #4");
+    expect(next({ phase: "discovery", steps: { discovery: d }, questions: answered })).toBe(
+      "discovery #4",
+    );
+  });
+});
+
+describe("the setup steps after discovery", () => {
+  const end = (at: number, status: "done" | "waiting" | "failed", question?: string) => ({
+    atMs: min(at),
+    status,
+    reason: `${status} at ${at}`,
+    ...(question ? { question } : {}),
+  });
+
+  it("plans in reconcile, then sets the target repository up, and forks on the migration's kind", () => {
+    expect(next({ phase: "reconcile", steps: { plan: [end(5, "failed")] } })).toBe("plan #2");
+    expect(next({ phase: "reconcile", steps: { plan: [end(5, "done")] } })).toBe(
+      "step phase → repo-setup",
+    );
+    const ready = { "target-repo": [end(5, "done")] };
+    expect(next({ phase: "repo-setup", steps: ready })).toBe("step phase → template-bootstrap");
+    expect(next({ phase: "repo-setup", steps: ready, kind: "framework-upgrade" })).toBe(
+      "step phase → framework-upgrade",
+    );
+  });
+
+  it("waits for the contract, a parked question by id, and asks after two failures, as discovery does", () => {
+    expect(next({ phase: "reconcile", confirmed: false })).toBe(
+      "wait contract [autonomy.confirmedAt]",
+    );
+    const parked = { "target-repo": [end(5, "waiting", "q-repo")] };
+    expect(next({ phase: "repo-setup", steps: parked, questions: [q("q-repo", "x", 5)] })).toBe(
+      "wait answer [q-repo]",
+    );
+    expect(
+      next({ phase: "repo-setup", steps: parked, questions: [q("q-repo", "x", 5, "create")] }),
+    ).toBe("target-repo #2");
+    const two = { plan: [end(5, "failed"), end(10, "failed")] };
+    expect(next({ phase: "reconcile", steps: two })).toBe("park run: plan");
+  });
+
+  it("bootstraps the template, then reads the conventions, and only then moves to workflows", () => {
+    const copied = { template: [end(5, "done")] };
+    expect(next({ phase: "template-bootstrap", steps: copied })).toBe("conventions #1");
+    expect(
+      next({ phase: "template-bootstrap", steps: { ...copied, conventions: [end(6, "failed")] } }),
+    ).toBe("conventions #2");
+    expect(
+      next({ phase: "template-bootstrap", steps: { ...copied, conventions: [end(6, "done")] } }),
+    ).toBe("step phase → workflows");
+  });
+
+  it("does not take a plan from before the run came back to reconcile", () => {
+    expect(
+      next({ phase: "reconcile", phaseAtMs: min(10), steps: { plan: [end(5, "done")] } }),
+    ).toBe("plan #1");
   });
 });
 

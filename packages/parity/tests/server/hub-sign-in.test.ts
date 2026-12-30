@@ -1028,10 +1028,15 @@ describe("hub: sign in with Studio", () => {
     expect(await run("start")).toEqual([409, { error: "the run loop already runs in this hub" }]);
     expect(vi.mocked(runRunLoop)).toHaveBeenCalledTimes(1);
     expect(vi.mocked(runRunLoop).mock.calls[0]?.[0]).toMatchObject({ dir });
-    // Its pages and its discovery run in this process, where a person's yes can be checked.
-    expect(Object.keys(vi.mocked(runRunLoop).mock.calls[0]?.[1] ?? {}).sort()).toEqual([
-      "discover",
-      "page",
+    // Its pages and its steps run in this process, where a person's yes can be checked.
+    const deps = vi.mocked(runRunLoop).mock.calls[0]?.[1];
+    expect(Object.keys(deps ?? {}).sort()).toEqual(["page", "preflight", "steps"]);
+    expect(Object.keys(deps?.steps ?? {}).sort()).toEqual([
+      "conventions",
+      "discovery",
+      "plan",
+      "target-repo",
+      "template",
     ]);
     expect(await view()).toMatchObject({ inHub: true });
 

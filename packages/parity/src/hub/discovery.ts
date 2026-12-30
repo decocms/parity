@@ -81,29 +81,40 @@ const Answer = z.object({
 });
 export type ScoutAnswer = z.infer<typeof Answer>;
 
-/** The last `PARITY_RESULT:` line, checked against what discovery records. A reason when it is not usable. */
-export function readScoutAnswer(
+/** The last `PARITY_RESULT:` line of `agent`'s reply, read with `schema`. A reason when it is not usable. */
+export function readResult<T>(
+  agent: string,
   text: string | undefined,
-): { answer: ScoutAnswer } | { reason: string } {
+  schema: z.ZodType<T>,
+): { data: T } | { reason: string } {
   const line = String(text ?? "")
     .split("\n")
     .reverse()
     .find((l) => /PARITY_RESULT:\s*\{/.test(l));
-  if (!line) return { reason: "scout ended with no PARITY_RESULT line" };
+  if (!line) return { reason: `${agent} ended with no PARITY_RESULT line` };
   let raw: unknown;
   try {
     raw = JSON.parse(line.replace(/^.*?PARITY_RESULT:\s*/, ""));
   } catch (e) {
-    return { reason: `scout's PARITY_RESULT is not JSON: ${(e as Error).message}` };
+    return { reason: `${agent}'s PARITY_RESULT is not JSON: ${(e as Error).message}` };
   }
-  const r = Answer.safeParse(raw);
+  const r = schema.safeParse(raw);
   if (!r.success)
     return {
-      reason: `scout's answer is incomplete: ${r.error.issues
+      reason: `${agent}'s answer is incomplete: ${r.error.issues
         .slice(0, 6)
         .map((i) => `${i.path.join(".") || "(root)"}: ${i.message}`)
         .join("; ")}`,
     };
+  return { data: r.data };
+}
+
+/** The last `PARITY_RESULT:` line, checked against what discovery records. A reason when it is not usable. */
+export function readScoutAnswer(
+  text: string | undefined,
+): { answer: ScoutAnswer } | { reason: string } {
+  const r = readResult("scout", text, Answer);
+  if ("reason" in r) return r;
   const a = r.data;
   // Shapes the schema cannot see. "We looked here and found nothing" is an answer; "we looked nowhere" is not.
   if (!a.source.dir && !a.source.searched.length)

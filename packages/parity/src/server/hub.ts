@@ -15,8 +15,8 @@ import { type LaunchOptions, type LaunchResult, launchMigration } from "../intak
 import { parseIntake } from "../intake/schema.ts";
 import { type SiteDirectory, fleetDirectoryFromEnv, searchSites, webDirectory } from "../intake/site-directory.ts";
 import { runPageLoopIn } from "../commands/loop-page.ts";
-import { runDiscovery } from "../hub/discovery.ts";
 import { runRunLoop } from "../hub/run-loop.ts";
+import { runSteps } from "../hub/run-steps.ts";
 import { runStartRefusal, runView } from "../hub/run-start.ts";
 import { type ApprovalSeal, createApprovalSeal } from "../hub/approval-seal.ts";
 import { HUB_UI_MIME, HUB_UI_URI, OWNER_WRITE_TOOLS, hubTools } from "../hub/tools.ts";
@@ -960,7 +960,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       { dir, signal: stop.signal },
       {
         page: (page, signal) => runPageLoopIn(dir, page, { ...on, git, signal }),
-        discover: (signal) => runDiscovery({ dir, ...on, signal }),
+        ...runSteps(dir, { ...on, git }),
       },
     )
       .then((out) => console.error(`hub: run loop ${src.id}: ${out.end}${out.why ? ` (${out.why})` : ""}: ${out.reason}`))

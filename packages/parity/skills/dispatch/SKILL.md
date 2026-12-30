@@ -83,3 +83,18 @@ The round's closing measurement has ended; you hunt after it, once. You never fi
 Every draft needs evidence on disk or a paste-ready `verify`: one with neither is held, never filed. A draft whose `page` is not a page of the plan is not filed as a card; say it in `deferred` instead.
 
 End your reply with your one `PARITY_RESULT` line (`agents/hunter.md`), with `issues_path` set to the path above. `clean` means you tested something and found nothing; when you could not judge, say `inconclusive`.
+
+<!-- part: conventions -->
+## Conventions
+
+Your task is `find-conventions` of the migration's target repository, {{repo}}, checked out here at its migration branch {{branch}}. Its stack: {{target}}. You read; you write nothing.
+
+Do this, as your `find-conventions` task and the "Conventions discovery" section of `skills/migration-discovery/SKILL.md` say:
+1. Read `AGENTS.md` and `CLAUDE.md` first, then `docs/ai-playbooks.md` and `.github/skills/*/SKILL.md` where they exist, then `package.json`.
+2. `rules`: the 5-10 rules an AI agent would break first, in the repository's own words, then the baseline storefront rules that section lists unless the repository states them already.
+3. `gates`: the commands that must pass before a PR (lint, typecheck, test, build), with the package manager the lockfile names (`skills/migration-orchestrator/package-manager.md`), in run order. Only commands that exist in `package.json` scripts or the files you read.
+4. `files`: every file you read for this. Never a rule or a gate you did not read.
+
+End your reply with this one line, and nothing after it:
+
+PARITY_RESULT: {"refsUsed": [], "files": ["AGENTS.md"], "rules": ["<rule>"], "gates": ["<command>"], "packageManager": "bun|pnpm|yarn|npm|null"}
