@@ -1,12 +1,21 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { isAbsolute, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { routeCheckCommand } from "../../src/commands/route.ts";
 import { readJsonl } from "../../src/hub/data.ts";
 import { dispatch } from "../../src/hub/dispatch.ts";
 import { setGates } from "../../src/hub/page-loop-record.ts";
+import { planStep } from "../../src/hub/page-loop-steps.ts";
 import { type PageLoopDeps, github, nameOf, runPageLoop } from "../../src/hub/page-loop.ts";
 import { setGhRunner } from "../../src/hub/pr-state.ts";
 import { route } from "../../src/hub/router.ts";
@@ -112,6 +121,29 @@ describe("replay", () => {
     const rework = s.tasks.filter((t) => t.write)[1];
     expect(rework?.branch).toBe("parity/x");
     expect(rework?.job).toMatchObject({ prompt: expect.stringContaining("sort by price") });
+  });
+});
+
+describe("what the hub's gate compares with", () => {
+  it("production's recorded height when there is a recording: a page brought back to it is not a page cut short", () => {
+    s = site({ queue: [] });
+    const dir = s.dir;
+    const argv = () => {
+      const d = { do: "run", step: "gate", page: "/", round: 0 } as never;
+      const x = {
+        dir,
+        state: {},
+        plan: { url: "https://example.com" },
+        preview: "http://localhost:1",
+        cards: [],
+        rows: [],
+      } as never;
+      return (planStep(d, x) as { parity: string[][] }).parity[0];
+    };
+    expect(argv()).toContain("gate");
+    expect(argv()).not.toContain("--golden");
+    mkdirSync(join(dir, "golden"), { recursive: true });
+    expect(argv()?.join(" ")).toContain(`--golden ${join(dir, "golden")}`);
   });
 });
 

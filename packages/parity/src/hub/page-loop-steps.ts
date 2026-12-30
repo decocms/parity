@@ -225,6 +225,8 @@ export function planStep(d: Extract<Decision, { do: "run" }>, x: StepContext): S
             d.page,
             "--only",
             d.page,
+            // Production's height: without it, a fix that brings a page back to it reads as a page cut short.
+            ...golden(dir),
             "--json",
           ],
         ],
@@ -266,9 +268,7 @@ export function planStep(d: Extract<Decision, { do: "run" }>, x: StepContext): S
             ...["run", "--cand", cand, "--pages", d.page, "--flows", "none", "--vitals-pages", "0"],
             ...["--llm", "none"],
             // The one recording of production, when there is one: production is not hit in a fix loop.
-            ...(existsSync(join(dir, "golden"))
-              ? ["--golden", join(dir, "golden")]
-              : ["--prod", prod]),
+            ...(golden(dir).length ? golden(dir) : ["--prod", prod]),
           ],
         ],
       };
@@ -306,6 +306,8 @@ export function planStep(d: Extract<Decision, { do: "run" }>, x: StepContext): S
       return { person: BY_HAND[d.step] ?? `the hub has no command for the step "${d.step}"` };
   }
 }
+const golden = (dir: string) =>
+  existsSync(join(dir, "golden")) ? ["--golden", join(dir, "golden")] : [];
 const repo = (state: Json) =>
   typeof state.target?.repo === "string" ? ["--repo", state.target.repo] : [];
 

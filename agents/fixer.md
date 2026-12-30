@@ -136,6 +136,9 @@ never called a parity command; fix agents were 47% of the run's tokens.
 parity gate --cand <cand_url> --dir <target>/.parity --only <the pages this change touches>
 ```
 
+Add `--golden <golden_dir>` when the dispatch prompt gives one: the gate then knows production's height,
+and a page your fix brings back to it does not read as cut short.
+
 Run it through your own shell. Exit 0 = nothing that was fine before is broken
 (and at least one page was compared). Exit 1 = **do not commit**: the output names the
 page, viewport and reason (a new section crash, a page 500 px shorter, a section that
