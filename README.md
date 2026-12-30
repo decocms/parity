@@ -1,7 +1,7 @@
 # parity
 
-**An open source agent that replaces a storefront's frontend stack and proves the
-result matches the original.** MIT. Two halves in one monorepo: the `parity` CLI
+**A source-available agent that replaces a storefront's frontend stack and proves the
+result matches the original.** [Noncommercial use only](#can-i-use-this). Two halves in one monorepo: the `parity` CLI
 that measures a migration, and the Claude Code plugin that runs one.
 
 | Path | What it is |
@@ -274,7 +274,7 @@ of erroring.
 - [`NEXT.md`](./NEXT.md) tracks known gaps in the plugin layer.
   [`PLAN.md`](./PLAN.md) is the forward proposal — what parity should become.
 - `docs/` holds per-migration post-mortems
-  ([portal-davinci](./docs/portal-davinci-learnings.md),
+  ([a content site](./docs/content-site-learnings.md),
   [a VTEX store](./docs/vtex-performance-learnings.md)); they are where the transform catalogs and
   agent-family decisions came from.
 
@@ -313,6 +313,17 @@ Ordered by what each one costs a run. `PLAN.md` proposes the work against them.
 - **The `runner` contract is prose with a JSON tail**, parsed by taking the last
   `{…}`. It works, and it is the flakiest seam in the plugin.
 
-## License
+## Can I use this?
 
-MIT
+parity is source-available under the [PolyForm Noncommercial License 1.0.0](./LICENSE). You can read,
+run, change and share it for any noncommercial purpose.
+
+| Who | May use parity |
+| --- | --- |
+| Personal use, study, research, hobby | yes |
+| Charities, schools, public research, government | yes |
+| Any commercial use, including an agency or a store that runs it on its own | only with a written agreement with deco: hi@deco.cx |
+
+This table is a summary; the license text decides. Versions up to `@decocms/parity` 0.35.228 and
+`@decocms/catalog` 0.1.3 were released under MIT and stay under it ([NOTICE](./NOTICE)). To
+contribute, read [CONTRIBUTING.md](./CONTRIBUTING.md).

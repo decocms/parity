@@ -1,4 +1,4 @@
-# PLAN — the open source migrator agent
+# PLAN — the source-available migrator agent
 
 > Proposal, 2026-09-09. `NEXT.md` is the backlog of known gaps in what exists.
 > This file is the technical bar, what blocks it, and the build order.
@@ -8,8 +8,8 @@
 
 ## 1. What this is
 
-parity is an open source agent that replaces a storefront's frontend stack and
-proves the result matches the original. MIT, on npm as `@decocms/parity`, plus a
+parity is a source-available agent that replaces a storefront's frontend stack and
+proves the result matches the original. PolyForm Noncommercial, on npm as `@decocms/parity`, plus a
 Claude Code plugin that drives it.
 
 The category is unusual: most migration tooling is a codemod (mechanical, no
@@ -50,8 +50,8 @@ migration cheaper than the one before it.
 
 Measured from three completed runs.
 
-**portal-davinci** — deco/Fresh → TanStack, content site
-([write-up](./docs/portal-davinci-learnings.md)). Finished: build green, 0 real
+**A content site** — deco/Fresh → TanStack, no commerce
+([write-up](./docs/content-site-learnings.md)). Finished: build green, 0 real
 criticals, console/cache/e2e/network at 100, visual 92, PageSpeed mobile 87. Also
 26 gaps filed. Produced the perf transform catalog, the `perf-optimizer` agent,
 and the site-profile problem (commerce-shaped checks firing on a site with no
@@ -655,11 +655,11 @@ Same section kit, so it ships as content rather than a new codebase.
 
 **Hero** — `HeroOS`
 
-> eyebrow: `Open source · Migration agent` (motif `arabela`, `#A595FF`)
+> eyebrow: `Source-available · Migration agent` (motif `arabela`, `#A595FF`)
 > **Replace your storefront's stack.**
 > **Keep every pixel.** ← accent `#8CAA25`
 > Point it at your live store. It ports every component, then proves the result
-> matches — component by component, page by page. MIT licensed, runs on your
+> matches — component by component, page by page. Free for noncommercial use, runs on your
 > machine.
 > `[See a live migration]` `[npm i -g @decocms/parity]`
 

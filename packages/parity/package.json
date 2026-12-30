@@ -1,9 +1,9 @@
 {
   "name": "@decocms/parity",
-  "version": "0.35.3",
+  "version": "0.36.0",
   "description": "E2E parity validator for site migrations. Compares prod vs cand and reports UI, functional, SEO, visual, and Web Vitals deltas with a ranked HTML report.",
   "type": "module",
-  "license": "MIT",
+  "license": "PolyForm-Noncommercial-1.0.0",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/decocms/parity.git"
@@ -39,7 +39,8 @@
     "README.md",
     "AGENTS.md",
     "CHANGELOG.md",
-    "LICENSE"
+    "LICENSE",
+    "NOTICE"
   ],
   "scripts": {
     "dev": "bun run --hot src/cli.ts",

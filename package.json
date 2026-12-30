@@ -12,6 +12,7 @@
     "fmt": "bun run --filter='./packages/*' fmt",
     "deadcode": "bun run --filter='./packages/*' deadcode",
     "check-refs": "bun run scripts/check-refs.ts",
+    "check-license": "bun run scripts/check-license.ts",
     "sync-skills": "bun run scripts/sync-skills.ts",
     "sync-skills:check": "bun run scripts/sync-skills.ts --check",
     "sync-state-layout": "bun run scripts/sync-state-layout.ts",

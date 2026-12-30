@@ -105,7 +105,7 @@ const COMPARE = "Repita na prod e compare: a candidata deve se comportar igual."
 
 /**
  * The starting list. Storefront items follow the sections a real FastStore QA page grouped by;
- * device items are the cases the oficina migration ran by hand on an iPhone. Profiles and the
+ * device items are the cases one store migration ran by hand on an iPhone. Profiles and the
  * site itself (detected third parties, the plan's sections) add to it later.
  */
 export const TEMPLATES: readonly Template[] = [

@@ -198,7 +198,7 @@ export const ALL_CHECKS: Check[] = [
   spaNavigationFlow,
   serverFnHoverFlood,
   serverfnErrorBody,
-  // Portal-davinci run gaps
+  // Gaps found on a content-site run
   faviconParity,
   fontParity,
   contentStructureParity,

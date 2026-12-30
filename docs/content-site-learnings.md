@@ -1,8 +1,8 @@
-# Portal-davinci run — learnings & architecture decision
+# Content site run — learnings & architecture decision
 
 First real end-to-end migration of a **deco-fresh content site** (no commerce)
-through the parity orchestrator, `deco-sites/portal-davinci` →
-`deco-sites/portaldavinci-tanstack`. It became a stress-test of the whole plugin.
+through the parity orchestrator, `deco-sites/example-site` →
+`deco-sites/example-site-tanstack`. It became a stress-test of the whole plugin.
 26 gaps filed (#233–#265). This doc synthesizes what we learned and proposes how
 to evolve the agents + parity.
 
