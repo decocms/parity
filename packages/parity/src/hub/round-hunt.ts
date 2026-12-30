@@ -54,6 +54,11 @@ export interface HuntRecord {
   cardPages: string[];
   unfiled: Array<{ what: string; reason: string }>;
   dispatch?: string;
+  /**
+   * Set only on what `runHunt` returns without a `hunt-end`: why the hunt has not ended (stopped before it
+   * started, or findings `parity qa file` could not file). The next call takes it up; never on record.
+   */
+  pending?: string;
 }
 
 const Answer = z.object({
@@ -93,6 +98,8 @@ export async function runHunt(o: HuntOptions, deps: HuntDeps): Promise<HuntRecor
   const key = `r${round}`;
   const ended = lastHunt(events, key);
   if (ended) return ended;
+  // Findings a filing could not take: filed again from the hunter's file, with what it answered.
+  const unfiledBefore = events.filter((e) => e.type === "hunt-unfiled" && e.key === key).at(-1);
   const rec: HuntRecord = {
     key,
     round,
@@ -128,7 +135,14 @@ export async function runHunt(o: HuntOptions, deps: HuntDeps): Promise<HuntRecor
   // Started before and never ended: the process died with the hunter. Its work is filed, it is not run again.
   const started = events.some((e) => e.type === "hunt-start" && e.key === key);
   let answer: z.infer<typeof Answer> | null = null;
+  const kept = unfiledBefore && Answer.safeParse(unfiledBefore.answer);
+  if (kept?.success) answer = kept.data;
+  if (typeof unfiledBefore?.dispatch === "string") rec.dispatch = unfiledBefore.dispatch;
   if (!started) {
+    // Stopped before it began (between the measurement and here): no record, so the resume hunts. A
+    // `hunt-start` now would hand the hunter a dead signal and end the round's only hunt as `inconclusive`.
+    if (o.signal?.aborted)
+      return { ...rec, pending: "the run was stopped before the hunter was dispatched" };
     const now = deps.now ?? Date.now;
     const deadline = new Date(now() + minutes * 60_000).toISOString();
     emitEvent(dir, "hunt-start", { key, round, deadline });
@@ -247,11 +261,13 @@ export async function runHunt(o: HuntOptions, deps: HuntDeps): Promise<HuntRecor
       ],
       o.signal ?? new AbortController().signal,
     );
-    if (r.exit !== 0 || !json(r.out.slice(r.out.indexOf("{"))))
-      return end({
-        status: "failed",
-        reason: `parity qa file did not file the hunt (exit ${r.exit})`,
-      });
+    // Not an end: a final record here would drop findings the hunter paid for, and the round would advance
+    // without them. Said, and filed again from the same file on the next call; the hunter is not run again.
+    if (r.exit !== 0 || !json(r.out.slice(r.out.indexOf("{")))) {
+      const reason = `parity qa file did not file the hunt's ${placed.length} finding(s) (exit ${r.exit})`;
+      emitEvent(dir, "hunt-unfiled", { key, round, reason, answer, dispatch: rec.dispatch });
+      return { ...rec, status: "failed", reason, pending: reason };
+    }
     const pageOf = (id: string) =>
       placed.find((i) => id === i.id || id.startsWith(`${i.id}@r`))?.page ?? "";
     rec.cards = addCards(dir, file, placed[0]?.page ?? "", round, "hunt");
@@ -352,7 +368,8 @@ export async function verifyRound(o: VerifyOptions & HuntOptions, deps: HuntDeps
   if (v.status === "inconclusive")
     return { verification: v, hunt: null, next: nextAfterVerification(v) };
   const hunt = await runHunt(o, deps);
-  writeRoundSummary(resolve(o.dir), v, hunt);
+  // A hunt that has not ended has no summary yet: written once, it would count the round without its cards.
+  if (!hunt.pending) writeRoundSummary(resolve(o.dir), v, hunt);
   return { verification: v, hunt, next: nextAfterVerification(v, hunt) };
 }
 

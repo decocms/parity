@@ -265,6 +265,20 @@ describe("the round's verification, measured part", () => {
     expect(x.verbs()).toEqual(["run --cand", "plan audit"]);
   });
 
+  it("a round inconclusive only for perf is measured again, and passes on a run that judged it", async () => {
+    const first = deps({
+      run: () => report([], PAGES, [{ name: "web-vitals-mobile", status: "inconclusive" }]),
+    });
+    const v = await runVerification({ dir }, first.d);
+    expect(v.status).toBe("inconclusive");
+    expect(v.unmeasured.map((u) => u.what)).toEqual(["perf"]);
+    // Not the round's score: a run with no perf reading is not declared.
+    expect(readEvents(dir).filter((e) => e.type === "source-run")).toHaveLength(0);
+    const then = deps();
+    expect((await runVerification({ dir }, then.d)).status).toBe("passed");
+    expect([...first.verbs(), ...then.verbs()].filter((x) => x === "run --cand")).toHaveLength(2);
+  });
+
   it("does not loop past the fix-round budget: a person decides", async () => {
     put("migration.json", { ...state(), round: 3 });
     const v = await runVerification({ dir }, deps({ run: () => report([vitals()]) }).d);
@@ -396,6 +410,52 @@ describe("the round's hunt and its summary", () => {
       reason: expect.stringContaining("not run twice"),
     });
     expect(lastHunt(readEvents(dir), "r2")).toEqual(out);
+  });
+
+  it("findings that could not be filed are filed on the next call, never dispatched again, and never advance", async () => {
+    const h = hunter([draft()]);
+    const first = await verifyRound({ dir }, { ...deps({ file: 1 }).d, dispatch: h.dispatch });
+    expect(first.next.do).toBe("ask");
+    expect(first.hunt).toMatchObject({ pending: expect.stringContaining("qa file") });
+    // No final record: the run router reads this round as not ended, and calls it again.
+    expect(lastHunt(readEvents(dir), "r2")).toBeNull();
+    expect(readEvents(dir).filter((e) => e.type === "round-summary")).toHaveLength(0);
+    expect(state().queue).toHaveLength(0);
+
+    const x = deps();
+    const second = await verifyRound({ dir }, { ...x.d, dispatch: h.dispatch });
+    expect(h.prompts).toHaveLength(1);
+    expect(x.verbs()).toEqual(["qa file"]);
+    expect(second.hunt).toMatchObject({
+      status: "ran",
+      verdict: "findings",
+      tested: 12,
+      cards: ["hunt:c:filter:dead"],
+    });
+    expect(state().queue).toMatchObject([{ id: "hunt:c:filter:dead", from: "hunt" }]);
+    expect(second.next).toMatchObject({ do: "round", pages: ["/c"] });
+    expect(readEvents(dir).filter((e) => e.type === "round-summary")).toHaveLength(1);
+  });
+
+  it("stopped between the measurement and the hunt, hunts on the resume", async () => {
+    const stop = new AbortController();
+    const x = deps();
+    const parity = x.d.parity;
+    x.d.parity = async (args, signal) => {
+      const r = await parity(args, signal);
+      if (args[0] === "plan") stop.abort();
+      return r;
+    };
+    const h = hunter([draft()]);
+    const first = await verifyRound({ dir, signal: stop.signal }, { ...x.d, dispatch: h.dispatch });
+    expect(first.verification.status).toBe("passed");
+    expect(h.prompts).toHaveLength(0);
+    expect(first.next.do).not.toBe("advance");
+    expect(readEvents(dir).filter((e) => e.type.startsWith("hunt-"))).toHaveLength(0);
+
+    const out = await verifyRound({ dir }, { ...deps().d, dispatch: h.dispatch });
+    expect(h.prompts).toHaveLength(1);
+    expect(out.hunt).toMatchObject({ status: "ran", cards: ["hunt:c:filter:dead"] });
   });
 
   it("does not hunt a round whose measurement is inconclusive", async () => {

@@ -57,6 +57,19 @@ describe("the verification in the run's input", () => {
     ]);
   });
 
+  it("says a hunt whose findings could not be filed as the try's end, never as an ended round", () => {
+    const dir = dirWith({ round: 0 });
+    emitEvent(dir, "verify-round-start", { key: "r0:site" });
+    verifyEnd(dir, "r0:site", 0, "passed");
+    emitEvent(dir, "hunt-start", { key: "r0", round: 0 });
+    emitEvent(dir, "hunt-unfiled", { key: "r0", round: 0, reason: "qa file exit 1" });
+    emitEvent(dir, "verify-round-start", { key: "r0:site" });
+    emitEvent(dir, "hunt-unfiled", { key: "r0", round: 0, reason: "qa file exit 2" });
+    const v = loadRunInput(dir, { now: Date.now() }).verification;
+    expect(v?.next).toBeNull();
+    expect(v?.tries.map((t) => t.reason)).toEqual(["qa file exit 1", "qa file exit 2"]);
+  });
+
   it("carries the hunt's cards with its own, and the pages they send back", () => {
     const dir = dirWith({ round: 0 });
     emitEvent(dir, "verify-round-start", { key: "r0:site" });
