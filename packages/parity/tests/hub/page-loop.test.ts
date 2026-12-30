@@ -1,11 +1,13 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { routeCheckCommand } from "../../src/commands/route.ts";
 import { readJsonl } from "../../src/hub/data.ts";
+import { judge } from "../../src/hub/dispatch-policy.ts";
 import { dispatch } from "../../src/hub/dispatch.ts";
+import { promptFor } from "../../src/hub/page-loop-steps.ts";
 import { type PageLoopDeps, github, nameOf, runPageLoop } from "../../src/hub/page-loop.ts";
 import { setGhRunner } from "../../src/hub/pr-state.ts";
 import { route } from "../../src/hub/router.ts";
@@ -14,7 +16,7 @@ import { loadPlan } from "../../src/migrate/plan.ts";
 import { answerQuestion, readQuestions } from "../../src/questions.ts";
 import { noProcessWith, waitFor } from "../helpers/wait-for.ts";
 import { INIT, fakeSdk, git, success } from "./dispatch.rig.ts";
-import { LIGHT, LOGIC, card, site } from "./page-loop.rig.ts";
+import { LIGHT, LOGIC, card, roomyInput, site } from "./page-loop.rig.ts";
 
 vi.unmock("../../src/llm/providers/claude-agent-sdk.ts");
 
@@ -256,6 +258,52 @@ describe("what a step's ending reads back as", () => {
       "reviewer [C-1] r0 #2",
       GAVE_UP,
     ]);
+  });
+});
+
+describe("what an agent is told", () => {
+  it("the triager gets a command that reads the measurement from its worktree, and may run it", async () => {
+    // Where `parity run` leaves a report: beside `.parity/`, which no worktree has.
+    s = site();
+    const report = s.report;
+    s.commands.run = [
+      () => {
+        report(71);
+        mkdirSync(join(s.dir, "../parity-output/runs"), { recursive: true });
+        renameSync(join(s.dir, "runs/r-1"), join(s.dir, "../parity-output/runs/r-1"));
+        return { exit: 1 };
+      },
+    ];
+    s.agents.triager = [() => "nothing"];
+    const input: PageLoopDeps["input"] = (dir, page, o) =>
+      roomyInput(dir, page, { ...o, output: join(s.dir, "../parity-output") });
+    await loop({ input });
+    const job = s.tasks[0]?.job as { agent: string; prompt: string };
+    expect(job.agent).toBe("triager");
+    const line = /^measurement: (.*)$/m.exec(job.prompt)?.[1] ?? "";
+    const [, id = "", output = ""] =
+      /^parity summary (\S+) --output (".*") --json$/.exec(line) ?? [];
+    expect(id).toBe("r-1");
+    // Where `summary` looks (`loadRun`), and an absolute path does not care where the agent stands.
+    expect(isAbsolute(JSON.parse(output))).toBe(true);
+    expect(existsSync(join(JSON.parse(output), "runs", id, "report.json"))).toBe(true);
+    const policy = {
+      ...{ agent: "triager", tools: { triager: ["Agent"], runner: ["Bash"] }, worktree: s.work },
+      ...{ scratch: s.dir, dir: s.dir, branch: null, pushTo: [], aliases: {} },
+      routes: { state: "none" as const },
+    };
+    expect(judge("Bash", { command: line }, policy, { caller: "runner", cwd: s.work })).toBeNull();
+  });
+
+  it("a measurement whose report is gone keeps its id: no path is made up", async () => {
+    s = site({ queue: [] });
+    const x = { dir: s.dir, state: {}, plan: loadPlan(s.dir), page: "/", cards: [], rows: [] };
+    const d = { do: "dispatch", agent: "triager", page: "/", round: 0, cards: [], attempt: 1 };
+    const prompt = promptFor(
+      { ...d, refs: ["run:gone"], reason: "r" } as never,
+      { ...x, events: [], branch: null } as never,
+    );
+    expect(prompt).toContain("measurement: run:gone");
   });
 });
 

@@ -4,6 +4,8 @@ import { join } from "node:path";
 import type { MigrationEvent } from "../events.ts";
 import type { MigrationPlan } from "../migrate/plan.ts";
 import { key } from "../migrate/plan.ts";
+import { discoverRuns } from "../storage/fs.ts";
+import { defaultOutput } from "./data.ts";
 import type { Json, StepOutcome } from "./page-loop-record.ts";
 import type { Decision, RouterCard } from "./router.ts";
 import { idOf } from "./router.ts";
@@ -55,6 +57,16 @@ const candOf = (x: StepContext): string | undefined =>
   x.state.parity?.mainReference?.preview ?? x.state.parity?.preview ?? x.state.golden?.candUrl;
 const at = (base: string, page: string) => new URL(page, base).href;
 
+/**
+ * The measurement, as the command that reads it. A run's id alone resolves only from the target's root, and an
+ * agent stands in a worktree.
+ */
+function summaryOf(dir: string, runId: string): string {
+  const report = discoverRuns(dir, defaultOutput(dir)).find((r) => r.id === runId)?.reportPath;
+  const [, output, id] = /^(.*)\/runs\/(.+)\/report\.json$/.exec(report ?? "") ?? [];
+  return id ? `parity summary ${id} --output ${JSON.stringify(output)} --json` : `run:${runId}`;
+}
+
 // ---- agents ---------------------------------------------------------------------------------------
 
 export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepContext): string {
@@ -94,7 +106,9 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
           stage: state.stage ?? "pages",
           source_root: state.source?.repo ?? null,
           platform: state.platform ?? state.target?.name,
-          measurement: d.refs.filter((r) => r.startsWith("run:")).join(", "),
+          measurement: d.refs
+            .flatMap((r) => (r.startsWith("run:") ? [summaryOf(dir, r.slice(4))] : []))
+            .join(", "),
           issues_path: issues,
           target_repo: state.target?.repo,
         }

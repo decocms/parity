@@ -16,7 +16,7 @@ export const LIGHT = steps("fixer", "gate", "deterministic", "merge");
 export const roomyInput: typeof loadRouterInput = (dir, page, o) =>
   loadRouterInput(dir, page, {
     ...o,
-    output: join(dir, "out"),
+    output: o.output ?? join(dir, "out"),
     capacity: decideCapacity({
       ...{ cores: 16, load1: 1, availableGB: 40, swapUsedGB: 0, swapTotalGB: 0 },
       freeDiskGB: 500,
