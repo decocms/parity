@@ -423,7 +423,9 @@ describe("hub: sign in with Studio", () => {
     expect((await b.write("/api/routes", "PUT", list)).status).toBe(200);
     expect(readFileSync(join(dir, "events.jsonl"), "utf8")).toContain('"by":"ana@example.com"');
     expect((await b.write("/api/capabilities", "PUT", caps)).status).toBe(200);
-    expect(JSON.parse(readFileSync(join(dir, "capabilities.json"), "utf8")).updatedBy).toBe("ana@example.com");
+    expect(JSON.parse(readFileSync(join(dir, "capabilities.json"), "utf8")).updatedBy).toBe(
+      "ana@example.com",
+    );
     expect(
       (await b.write("/api/hub-settings", "PUT", { set: { prodUrl: "https://www.example.com" } }))
         .status,
@@ -890,6 +892,14 @@ describe("hub: sign in with Studio", () => {
     await b.signIn();
     b.page = A.id;
     const loop = (page: string) => b.write("/m/alpha/api/loop/page", "POST", { page });
+    // Without the organization's GitHub no page can be finished: said before the page is claimed.
+    const bare = await loop("/x");
+    expect([bare.status, (await bare.json()).error]).toEqual([
+      409,
+      expect.stringContaining("GitHub"),
+    ]);
+    const gh = { label: "gh", token: "github_pat_EXAMPLE_ONLY" };
+    expect(store.of(A.id, "github").addAccount(gh).status).toBe(200);
     const first = await loop("/x/");
     expect([first.status, await first.json()]).toEqual([202, { started: "/x" }]);
     for (const again of ["/x", "/x/", "x"]) expect((await loop(again)).status, again).toBe(409);

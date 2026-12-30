@@ -32,7 +32,7 @@ import { skillPart } from "../llm/skill.ts";
 import { type ModelTokens, appendAgentUsage, priceLines, sinceResume } from "../llm/usage.ts";
 import { capabilitiesOff, offMessage, offOwner } from "../scope/capabilities.ts";
 import { resolveRoutesScope } from "../scope/routes.ts";
-import type { OrgCredential } from "../server/hub-accounts.ts";
+import type { OrgCredential, OrgTools } from "../server/hub-accounts.ts";
 import { openSteps } from "../steps/ledger.ts";
 import type { ApprovalVerifier } from "./approval-seal.ts";
 import { readJsonl } from "./data.ts";
@@ -71,10 +71,15 @@ export interface DispatchInput {
   /** Extra variables for the agent's process (a `GH_TOKEN` scoped to its repo). Nothing else is inherited but `INHERITED`. */
   env?: Record<string, string>;
   /**
-   * The Claude credential of the migration's organization, asked for at each start (`orgCredential`). Given, it is
+   * The Claude credential of the migration's organization, asked for at each start (`orgAccess`). Given, it is
    * the only one: its error ends the dispatch, and neither the hub's pool nor this process's own login is used.
    */
   credential?: () => OrgCredential;
+  /**
+   * The organization's credentials for the tools this agent works with (`agent-grants.ts`), asked for at each start.
+   * Given, they are the only ones: an error ends the dispatch, and the machine's variables are taken out.
+   */
+  tools?: (agent: string) => OrgTools;
   /**
    * Who may say yes to an approval (`approval-seal.ts`). The hub's seal when the hub runs it with sign-in on;
    * closed in another process with sign-in on; absent without sign-in, where the line is taken as the owner's.
@@ -170,6 +175,7 @@ function agentEnv(
   input: DispatchInput,
   scratch: string,
   leased: Record<string, string | undefined> | undefined,
+  tools: Record<string, string | undefined> | undefined,
 ): Record<string, string | undefined> {
   const pick = (re: RegExp) =>
     Object.fromEntries(Object.entries(process.env).filter(([k]) => re.test(k)));
@@ -185,6 +191,22 @@ function agentEnv(
     // The agent, its runner, and no deeper.
     CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: "1",
     ...input.env,
+    // `gh` would read the machine's login from its own directory: this one has none.
+    ...(tools ? { ...tools, GH_CONFIG_DIR: join(scratch, "gh") } : {}),
+  };
+}
+
+/**
+ * Takes these values out of whatever is about to be recorded. The ledger and the events redact by shape, and a
+ * short token of a commerce platform has none; here the value itself is known.
+ */
+function hider(values: string[]): <T>(v: T) => T {
+  const inJson = values.map((v) => JSON.stringify(v).slice(1, -1));
+  return (v) => {
+    if (!values.length) return v;
+    const text = JSON.stringify(v);
+    const clean = inJson.reduce((t, x) => t.replaceAll(x, "[redacted]"), text);
+    return clean === text ? v : JSON.parse(clean);
   };
 }
 
@@ -317,6 +339,7 @@ async function run(input: DispatchInput, deps: DispatchDeps, x: Context): Promis
     stepsLost: 0,
   };
   let label: string | undefined;
+  let hide = hider([]);
   try {
     emitEvent(dir, "agent-start", {
       agent,
@@ -329,11 +352,15 @@ async function run(input: DispatchInput, deps: DispatchDeps, x: Context): Promis
       source: "dispatch",
     });
     const own = input.credential?.();
-    const account = !own
-      ? await leaseCredential(model, input.agent)
-      : "error" in own
-        ? { refused: own.error, unreachable: true as const }
-        : { env: own.env }; // no label: the pool is not told about an account that is not its own
+    const tools = input.tools?.(input.agent);
+    const missing = [own, tools].flatMap((c) => (c && "error" in c ? [c.error] : []));
+    const given = tools && "env" in tools ? tools : undefined;
+    hide = hider(Object.values(given?.secrets ?? {}));
+    const account = missing.length
+      ? { refused: missing.join("; "), unreachable: true as const }
+      : own && "env" in own
+        ? { env: own.env } // no label: the pool is not told about an account that is not its own
+        : await leaseCredential(model, input.agent);
     if (account && "refused" in account) {
       // Fail closed: never fall back to another credential.
       out = { ...out, status: account.unreachable ? "failed" : "limited", reason: account.refused };
@@ -350,11 +377,14 @@ async function run(input: DispatchInput, deps: DispatchDeps, x: Context): Promis
           input,
           deps,
           x,
-          { steps, scratch, model, env: agentEnv(input, scratch, account?.env) },
+          {
+            ...{ steps, scratch, model, hide, secrets: given?.secrets },
+            env: agentEnv(input, scratch, account?.env, given?.env),
+          },
           heard,
         );
       } catch (e) {
-        heard.thrown = (e as Error).message || String(e);
+        heard.thrown = hide((e as Error).message || String(e));
       }
       out = { ...out, ...outcome(heard, controller.signal) };
     }
@@ -436,6 +466,8 @@ async function consume(
     scratch: string;
     model?: string;
     env: Record<string, string | undefined>;
+    secrets?: Record<string, string>;
+    hide: <T>(v: T) => T;
   },
   heard: Heard,
 ): Promise<void> {
@@ -452,6 +484,7 @@ async function consume(
     pushTo: repo.pushTo,
     aliases: repo.aliases,
     routes: { state: "none" },
+    secrets: o.secrets,
   };
   /** Where the shell is, by call: the agent's and its runner's differ, and `canUseTool` is not told. */
   const cwds = new Map<string, string>();
@@ -644,8 +677,9 @@ async function consume(
     for (;;) {
       const next = await Promise.race([messages.next(), hung]);
       if (next.done) break;
-      steps.message(next.value);
-      listen(next.value, heard);
+      const message = o.hide(next.value);
+      steps.message(message);
+      listen(message, heard);
     }
   } catch (e) {
     const tail = stderr.join("").trim().slice(-500);

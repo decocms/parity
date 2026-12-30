@@ -93,7 +93,7 @@ export function readTool(
 }
 
 /** Every variable that `gh`, `git`, `vtex-cms` or the catalog would authenticate with instead. */
-const TAKEN_OUT = [
+export const TAKEN_OUT = [
   "GH_TOKEN",
   "GITHUB_TOKEN",
   "GH_ENTERPRISE_TOKEN",
@@ -117,19 +117,26 @@ const TAKEN_OUT = [
  * The environment of a child that has the tools in `given` (their `env`s) and no other. `git` does not read
  * GH_TOKEN: left alone, a push would go out with the machine's keychain or SSH key and nobody would notice.
  * So its credential helpers are emptied, `gh` (which does read it) answers for github.com, GitHub's SSH
- * remotes go over https, and SSH to anywhere else fails.
+ * remotes go over https, and SSH to anywhere else fails. The user name in the address makes git ask that helper
+ * at once: without it curl tries the machine's `~/.netrc` first, and may get in with it.
+ *
+ * `vtex-cms` without a token opens the session saved on the machine, and renews it. A token VTEX refuses keeps
+ * it from looking.
  */
 export function toolsEnv(given: ChildEnv): ChildEnv {
+  const github = `url.https://${given.GH_TOKEN ? "x-access-token@" : ""}github.com/.insteadOf`;
   const git: Array<[string, string]> = [
     ["credential.helper", ""], // forgets every helper configured before it, those set by address too
-    ["url.https://github.com/.insteadOf", "git@github.com:"],
-    ["url.https://github.com/.insteadOf", "ssh://git@github.com/"],
+    [github, "git@github.com:"],
+    [github, "ssh://git@github.com/"],
+    [github, "https://github.com/"],
     ...(given.GH_TOKEN
       ? [["credential.https://github.com.helper", "!gh auth git-credential"] as [string, string]]
       : []),
   ];
   return {
     ...Object.fromEntries(TAKEN_OUT.map((k) => [k, undefined])),
+    VTEX_CMS_TOKEN: "not-granted",
     GIT_ASKPASS: "", // empty also silences core.askPass
     GIT_TERMINAL_PROMPT: "0",
     GIT_SSH_COMMAND: "false",

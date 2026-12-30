@@ -890,12 +890,12 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     if (!page) return sendJson(res, 404, { error: `the plan has no page ${asked}` });
     const key = JSON.stringify([dir, page]);
     if (loops.has(key)) return sendJson(res, 409, { error: `a loop of ${page} already runs in this hub` });
-    const credential = () => orgAccounts.credentialFor(src.orgId);
-    const first = credential();
-    if ("error" in first) return sendJson(res, 409, { error: first.error });
+    const { credential, tools, missing } = orgAccounts.forLoop(src.orgId);
+    const error = missing();
+    if (error) return sendJson(res, 409, { error });
     const stop = new AbortController();
     loops.set(key, stop);
-    runPageLoopIn(dir, page, { credential, approvals: seal, signal: stop.signal })
+    runPageLoopIn(dir, page, { credential, tools, approvals: seal, signal: stop.signal })
       .then((out) => console.error(`hub: page loop ${src.id} ${page}: ${out.end}${out.why ? ` (${out.why})` : ""}: ${out.reason}`))
       .catch((e) => console.error(`hub: page loop ${src.id} ${page} failed: ${(e as Error).message}`))
       .finally(() => loops.delete(key));

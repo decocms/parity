@@ -35,6 +35,7 @@ import {
   tokenOf,
   tripAccount,
 } from "../agent-runtime/token-pool.mjs";
+import { credentialsOf } from "../hub/agent-grants.ts";
 import { type CredentialBox, CredentialLocked, credentialBox } from "./credential-box.ts";
 import { type ChildEnv, TOOLS, TOOL_KINDS, type ToolKind, readTool, toolsEnv } from "./org-tools.ts";
 
@@ -129,6 +130,8 @@ export interface Accounts {
 
 /** What starting an agent for an organization needs: `env` goes to the child's environment only (undefined = unset). */
 export type OrgCredential = { label: string; env: ChildEnv } | { error: string };
+/** The same for its tools. `secrets`: the tokens in `env`, by variable, for whoever must keep them out of a record. */
+export type OrgTools = { env: ChildEnv; secrets: Record<string, string> } | { error: string };
 /** What an organization may do with its own: add, check, remove. Machines, leases and sign-ins are the operator's. */
 export type OrgAccounts = Pick<Accounts, "dir" | "view" | "addAccount" | "removeAccount" | "probe">;
 
@@ -815,14 +818,30 @@ export function createOrgAccounts(o: { dir?: string; key?: string; keyFile?: str
      * missing. The value is the credential's name, or `true` for "the only one"; with several, `true` is refused.
      * A tool not asked for is taken out of that environment, never left to the machine's.
      *
-     * Only the environment: `gh`, `vtex-cms` and git keep logins in files too, which a child asked to work
-     * without one of these can still read. NOT called by any dispatch yet.
+     * Only the environment: a child can still open the files where `gh`, `vtex-cms` and git keep the machine's logins.
      */
-    toolsFor(org: string | undefined, want: Partial<Record<ToolKind, string | true>>): { env: ChildEnv } | { error: string } {
+    toolsFor(org: string | undefined, want: Partial<Record<ToolKind, string | true>>): OrgTools {
       if (!org) return { error: "esta migração não tem organização, então nenhuma credencial serve a ela" };
       const got = TOOL_KINDS.flatMap((k) => (want[k] === undefined ? [] : [store(org, k).credential(want[k] === true ? undefined : want[k])]));
       const missing = got.flatMap((c) => ("error" in c ? [c.error] : []));
-      return missing.length ? { error: missing.join("; ") } : { env: toolsEnv(Object.assign({}, ...got.map((c) => ("env" in c ? c.env : {})))) };
+      if (missing.length) return { error: missing.join("; ") };
+      const given: ChildEnv = Object.assign({}, ...got.map((c) => ("env" in c ? c.env : {})));
+      const secrets = Object.fromEntries(Object.entries(given).flatMap(([k, v]) => (v && k.endsWith("_TOKEN") ? [[k, v]] : [])));
+      return { env: toolsEnv(given), secrets };
+    },
+    /**
+     * What a page loop of this organization's migration runs on: the Claude credential, and the tools of each agent
+     * (agent-grants.ts). The organization is fixed here, so nothing a dispatch says can reach another's.
+     */
+    forLoop(org: string | undefined) {
+      const credential = () => this.credentialFor(org);
+      const tools = (agent: string) => this.toolsFor(org, Object.fromEntries(credentialsOf(agent).map((k) => [k, true as const])));
+      return {
+        credential,
+        tools,
+        /** What no page can be finished without: asked before the page is claimed, not as two failed dispatches and a question. */
+        missing: (): string | undefined => [credential(), tools("reviewer")].flatMap((c) => ("error" in c ? [c.error] : [])).join("; ") || undefined,
+      };
     },
     problem: () => box?.problem() ?? null,
   };

@@ -639,12 +639,17 @@ describe("hub: an organization's Claude credentials", () => {
         "GITHUB_TOKEN",
         "GH_ENTERPRISE_TOKEN",
         "SSH_AUTH_SOCK",
-        "VTEX_CMS_TOKEN",
         "PARITY_CMS_TOKEN",
         "PARITY_CMS_ACCOUNT",
         "NUVEMSHOP_ADMIN_TOKEN",
       ]),
     );
+
+    // Without a token at all, `vtex-cms` opens the session saved on the machine.
+    expect(env.VTEX_CMS_TOKEN).toBe("not-granted");
+    expect(got.toolsFor(A.id, { github: true })).toMatchObject({
+      secrets: { GH_TOKEN: TOOL_BODY.github.token },
+    });
 
     // Two stores: choosing one would write to the wrong one.
     await addTool(a, "vtex-cms", "store-b", { account: "store-b" });
@@ -724,10 +729,16 @@ describe("hub: an organization's Claude credentials", () => {
     expect(fill(env)).toContain(`password=${TOOL_BODY.github.token}`);
     expect(() => fill(env, "git.example.com")).toThrow();
     expect(() => fill(child({}))).toThrow(); // not asked for: nobody answers
-    for (const url of ["git@github.com:acme/shop.git", "ssh://git@github.com/acme/shop.git"])
-      expect(git(env, ["ls-remote", "--get-url", url]).trim()).toBe(
-        "https://github.com/acme/shop.git",
-      );
+    // The user in the address is what makes git ask the helper before curl reads the machine's ~/.netrc.
+    for (const url of [
+      "git@github.com:acme/shop.git",
+      "ssh://git@github.com/acme/shop.git",
+      "https://github.com/acme/shop.git",
+    ]) {
+      const to = (e: typeof env) => git(e, ["ls-remote", "--get-url", url]).trim();
+      expect(to(env)).toBe("https://x-access-token@github.com/acme/shop.git");
+      expect(to(child({}))).toBe("https://github.com/acme/shop.git");
+    }
     // Any other host over SSH would be the machine's key: `ssh` is not even run.
     const ran = join(tmp.path, "ssh-ran");
     writeFileSync(join(bin, "ssh"), `#!/bin/sh\ntouch '${ran}'\nexit 1\n`, { mode: 0o755 });
