@@ -251,6 +251,9 @@ describe("discovery in the hub", () => {
     expect(state().source).toBeUndefined();
     const q = readQuestions(r.dir).find((x) => out.status === "waiting" && x.id === out.questionId);
     expect(q).toMatchObject({ status: "open", kind: "hard-stop", blocks: "discovery: source" });
+    // The run router waits on it by id: the end names it.
+    const ends = readEvents(r.dir).filter((e) => e.type === "discovery-end");
+    expect(ends.at(-1)).toMatchObject({ status: "waiting", question: q?.id });
     // A live-only store scout found nothing for is the owner's word, recorded as such.
     setup(undefined, {
       site: { prodUrl: "https://www.example.com" },

@@ -209,6 +209,8 @@ export async function runDiscovery(
       status: out.status,
       ...("reason" in out ? { reason: out.reason } : {}),
       ...(out.status === "discovered" ? { recorded: out.recorded, kept: out.kept } : {}),
+      // The run router waits on this question, by id, before it runs discovery again.
+      ...(out.status === "waiting" ? { question: out.questionId } : {}),
       ...(out.dispatchId ? { dispatch: out.dispatchId } : {}),
     });
     return out;

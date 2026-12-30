@@ -33,6 +33,15 @@ export interface PageLoopRun {
   resetMs?: number;
 }
 
+/** One discovery, from its `discovery-end` event. */
+export interface DiscoveryRun {
+  atMs: number;
+  status: "discovered" | "waiting" | "failed";
+  reason?: string;
+  /** `waiting`: the question it parked for the owner. */
+  question?: string;
+}
+
 /** What the migration has recorded. */
 export interface RunState {
   /** Epoch ms: the only clock the router sees. */
@@ -52,6 +61,8 @@ export interface RunState {
   routes: RoutesResolution;
   questions: Question[];
   loops: PageLoopRun[];
+  /** Each discovery's end (`discovery-end`), oldest first. A discovery killed before its end left none. */
+  discoveries: DiscoveryRun[];
   /**
    * By normalized path: the page's newest measurement (the ruler its loop stops on; `score: null` = no
    * usable verdict) and its target (its milestone's, else the contract's; null = none recorded).
@@ -97,10 +108,13 @@ export type RunDecision = {
       to: PageStatus;
     }
   | { do: "page"; page: string; attempt: number }
+  /** `runDiscovery`: scout maps the source, and code records what holds of its answer. */
+  | { do: "discover"; attempt: number }
   | { do: "park"; question: ParkInput }
   | {
       do: "wait";
-      for: "answer" | "page" | "lease" | "limit";
+      /** `contract`: the owner confirms the run contract in the hub; nothing in the run can do it. */
+      for: "answer" | "page" | "lease" | "limit" | "contract";
       on: string[];
       /** `limit`: epoch ms when the limit is tried again; the record it comes from is in `facts`. */
       until?: number;
@@ -134,12 +148,6 @@ const KIND_ORDER = ["home", "plp", "pdp"];
  * machine of SKILL.md; a fork lists both sides, and the person names the one that applies).
  */
 const BY_HAND: Record<string, { file: string; todo: string; next: string[]; issue?: string }> = {
-  discovery: {
-    file: "discovery.md",
-    todo: "map the source with scout, settle the source gate, the routes and the milestones, and get the run contract confirmed",
-    next: ["reconcile"],
-    issue: "#966",
-  },
   reconcile: {
     file: "reconcile.md",
     todo: "build or merge migration-plan.json with `parity migrate`, `parity plan merge` and `parity plan notes`",
@@ -242,8 +250,16 @@ const LOOP_PHASES = [
   "source-drift",
 ];
 
+/** Where the run goes once discovery recorded the source (the phase machine of SKILL.md). */
+const AFTER_DISCOVERY = "reconcile";
+
 /** Every phase id this router answers for. A test holds it to the orchestrator's list. */
-export const RUN_PHASES: readonly string[] = [...Object.keys(BY_HAND), ...LOOP_PHASES, "done"];
+export const RUN_PHASES: readonly string[] = [
+  "discovery",
+  ...Object.keys(BY_HAND),
+  ...LOOP_PHASES,
+  "done",
+];
 
 export function runRoute(state: RunState): RunDecision {
   const { now } = state;
@@ -354,6 +370,7 @@ export function runRoute(state: RunState): RunDecision {
   /** Phases with code. Adding one is a line here; its row leaves `BY_HAND`. */
   const BY_CODE: Record<string, () => RunDecision> = {
     done: () => say({ do: "stop", why: "done", reason: "the migration is done", facts: {} }),
+    discovery: () => discovery(),
     ...Object.fromEntries(LOOP_PHASES.map((p) => [p, () => pages()])),
   };
   const coded = BY_CODE[phase];
@@ -374,6 +391,76 @@ export function runRoute(state: RunState): RunDecision {
     `The recorded phase "${phase}" is none the run knows (${RUN_PHASES.join(", ")}). Set state.phase to the right one.`,
     `the phase "${phase}" is unknown`,
   );
+
+  // ---- discovery ---------------------------------------------------------------------------
+  function discovery(): RunDecision {
+    // Discovery dispatches scout, which spends the budget the contract states (`discovery.ts`), and only the
+    // owner confirms it: a question here would be answered by anyone with "retry" and change nothing.
+    if (!state.confirmed)
+      return say({
+        do: "wait",
+        for: "contract",
+        on: ["autonomy.confirmedAt"],
+        reason:
+          'the run contract is not confirmed as autonomous: the owner confirms it in the hub, under "Contrato da execução" on the migration\'s overview',
+        facts: {},
+      });
+    // Only this visit's: a discovery from before the phase was set back to discovery is not this one's answer.
+    const ends = state.discoveries.filter((d) => d.atMs >= (state.phaseAtMs ?? 0));
+    const last = ends.at(-1);
+    const about = { discovery: last ? { at: last.atMs, status: last.status } : null };
+    if (last?.status === "discovered")
+      return say({
+        do: "step",
+        step: "phase",
+        to: AFTER_DISCOVERY,
+        reason: "discovery recorded the source, the routes and the milestones",
+        facts: about,
+      });
+    let why = !last
+      ? "no discovery ran in this phase yet"
+      : `the last discovery failed: ${last.reason ?? ""}`;
+    if (last?.status === "waiting") {
+      // The source gate is the owner's: the discovery parked it and goes on once it is answered.
+      const q = last.question
+        ? questions.find((x) => x.id === last.question)
+        : questions.filter((x) => x.blocks === "discovery: source" && at(x) <= last.atMs).at(-1);
+      if (!q || q.status === "open")
+        return waitFor(
+          q ? [q.id] : [],
+          `discovery waits for the owner: ${last.reason ?? ""}`,
+          about,
+        );
+      why = `${q.id} was answered "${q.answer}" after the last discovery parked it`;
+    }
+    // Bounded as a page is: twice in a row, then a person, whose "retry" counts from its answer.
+    const q = asked("run: discovery");
+    const since = q?.status === "answered" && answer(q) === "retry" ? at(q) : 0;
+    let failed = 0;
+    for (const d of [...ends].reverse()) {
+      if (d.status !== "failed" || d.atMs < since) break;
+      failed++;
+    }
+    if (failed >= MAX_FAILED) {
+      if (q?.status === "open")
+        return waitFor([q.id], `${failed} discoveries failed in a row`, about);
+      if (q && answer(q) !== "retry")
+        return say({
+          do: "stop",
+          why: "owner",
+          reason: `${q.id} was answered "${q.answer}"`,
+          facts: { question: q.id },
+        });
+      return park(
+        "run: discovery",
+        `${failed} discoveries in a row failed, the last with: ${last?.reason ?? ""}. Fix what stops it, then answer "retry", or "stop".`,
+        `${failed} discoveries failed in a row`,
+        ["retry", "stop"],
+        about,
+      );
+    }
+    return say({ do: "discover", attempt: ends.length + 1, reason: why, facts: about });
+  }
 
   // ---- the pages, one at a time ------------------------------------------------------------
   function pages(): RunDecision {

@@ -934,7 +934,13 @@ asks again. One answer at a time: run a page's loop, move the phase, park a ques
   `done`, `closed.reopened` names that run, `page-reopened` is written, and the page's loop runs again on that
   measurement. A `done` a person set has no `closed`: it is a decision, and is not reopened; a measurement below
   target is said next to it when the run asks for the verification, and it is not counted at target.
-- **Phases with no code yet.** Discovery, setup, porting, the round's verification and go-live are parked as a
+- **Discovery.** It waits, and asks nobody, until the owner confirms the run contract in the hub ("Contrato da
+  execução"): discovery spends the budget the contract states. Then it runs `runDiscovery` (`src/hub/discovery.ts`)
+  and reads its `discovery-end`: `discovered` moves the phase to `reconcile`; `waiting` waits for the question it
+  parked, and runs discovery again once it is answered; a failure runs it once more, and two in a row park
+  `run: discovery`, which only `retry` goes on from. A discovery killed before its end left none, so it runs
+  again. Only this visit's ends count: setting the phase back to `discovery` starts it over.
+- **Phases with no code yet.** Setup, porting, the round's verification and go-live are parked as a
   hard-stop naming the phase and its file under `skills/migration-orchestrator/phases/`. The person does the
   work and answers with the next phase (where the phase machine forks, both are offered); the loop then writes
   `phase` and a `phase-change`. An answer from before the run entered the phase does not count.

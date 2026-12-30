@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the source (with its cut commit, taken by git, once), the scope's profile, the milestones and the route list
   in their existing homes, only where nothing is recorded yet. Its answer is checked in code: an empty or
   partial one is a failure with its reason, and a source the owner has to settle is parked as a question.
+* **The run loop runs discovery (#965, #966 b).** In the `discovery` phase `parity loop run --run` waits for the
+  owner's confirmation of the contract, runs discovery, waits for the question it parked, and moves to
+  `reconcile` once it recorded the source. Two failed discoveries in a row ask a person.
 
 ### Security
 

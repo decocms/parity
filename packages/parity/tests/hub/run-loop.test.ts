@@ -386,6 +386,57 @@ describe("a pause that is no limit", () => {
   // A shutdown in a page loop stops this loop too: "killed at any point" covers the start after it.
 });
 
+describe("discovery", () => {
+  /** A discovery that writes only its end, as `runDiscovery` does last. */
+  const ends = (...status: Array<"discovered" | "failed">) =>
+    vi.fn(async () => {
+      emitEvent(s.dir, "discovery-start", { agent: "scout" });
+      const st = status.shift() ?? "failed";
+      emitEvent(s.dir, "discovery-end", {
+        status: st,
+        ...(st === "failed" ? { reason: "no PARITY_RESULT line" } : {}),
+      });
+    });
+
+  it("killed during discovery, goes on from its record, and moves to the next phase once it went through", async () => {
+    s = site({ phase: "discovery" }, ["/"]);
+    const stop = new AbortController();
+    const killed = vi.fn(async () => {
+      emitEvent(s.dir, "discovery-start", { agent: "scout" });
+      stop.abort(new Error("killed"));
+    });
+    const cut = await run({ discover: killed }, stop.signal);
+    expect(cut).toMatchObject({ end: "paused", why: "stopped" });
+    expect(cut.decisions).toEqual(["discover #1"]);
+
+    asked.length = 0;
+    const discover = ends("discovered");
+    const more = await run({ discover });
+    // No end on record is no discovery: it runs again, then the phase moves on, and reconcile has no code yet.
+    expect(more.decisions).toEqual(["discover #1", "phase reconcile", "park run: phase reconcile"]);
+    same(more.decisions);
+    expect(discover).toHaveBeenCalledTimes(1);
+    expect(state().phase).toBe("reconcile");
+  });
+
+  it("asks a person after two failed discoveries in a row, and waits for the contract without asking anyone", async () => {
+    s = site({ phase: "discovery" }, ["/"]);
+    const discover = ends("failed", "failed");
+    const out = await run({ discover });
+    expect(out.decisions).toEqual(["discover #1", "discover #2", "park run: discovery"]);
+    expect(out).toMatchObject({ end: "waiting" });
+    expect(readQuestions(s.dir).at(-1)?.question).toContain("no PARITY_RESULT line");
+
+    s.cleanup();
+    s = site({ phase: "discovery", autonomy: { mode: "autonomous" } }, ["/"]);
+    const none = ends();
+    const wait = await run({ discover: none });
+    expect(wait).toMatchObject({ end: "waiting", why: "contract", decisions: [] });
+    expect(none).not.toHaveBeenCalled();
+    expect(readQuestions(s.dir)).toEqual([]);
+  });
+});
+
 describe("what it never does", () => {
   it("carries the same decision out twice on the same record", async () => {
     s = site({}, ["/"]);
