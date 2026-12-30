@@ -406,6 +406,29 @@ organization's credential, never the hub's own.
 Values already on record are kept. Not here yet: the template copy and the starter theme, and
 `conventions.rules` / `conventions.gates`. Each run ends with a `target-repo-end {status, reason?, ...}` event.
 
+### The verification at the end of a round
+
+`runVerification` (`src/hub/round-verify.ts`) is the measured part of a round's verification, in code. Over
+every page of the active milestone (or of the plan, with none) it runs:
+
+- the closing `parity run` with the flows `purchase-journey,plp,pdp,search`, against the golden when there
+  is one. A flow a capability turned off is left out and listed as `excluded` with its reason, never passed.
+  The run is declared the round's measurement (`source-run {source: "measure", runId}`) only when it compared
+  every page on both sides;
+- `parity plan audit` on the components of those pages (`qa/plan-audit-round-<n>.json`);
+- readiness scoped to the milestone, judged on the round's items (cards, flows, components, coverage); the
+  go-live items (qa-sweep, drift, the site index...) wait for go-live;
+- the perf regression: the closing run's `web-vitals-*`, `cache-coverage` and `network-summary-delta`
+  findings, each marked new or not against the last declared closing run. Each one on a plan page becomes a
+  card through `parity qa file` (`--source verify`) and the queue, behind the triager's proof gate.
+
+It ends in one `verify-end` event: `passed`; `failed` with the pages below target (`fell`), the failing
+items and the cards; or `inconclusive` with what was not measured. Each step writes `verify-step`, so a
+verification killed midway goes on from its record without measuring or filing again; a passed or failed
+round is final, an inconclusive one is measured again on the next call. `nextAfterVerification` says what
+the run does next: advance, a new round for the pages that fell or got cards, or ask a person (nothing
+measured, nothing to work on, or the fix-round budget spent).
+
 ### A Figma file as the source
 
 **Design (Figma file)** is on the Site step (for a migration with no live site) and on Kind and code. Pick a

@@ -204,7 +204,14 @@ export function saveRoutes(issues: string, text = ""): void {
 const routesFile = (issues: string) => join(dirname(issues), "routes.json");
 
 /** The filed findings as cards of the queue. A finding already there is left alone; one that was done comes back as a new card. */
-export function addCards(dir: string, issues: string, page: string, round: number): string[] {
+export function addCards(
+  dir: string,
+  issues: string,
+  page: string,
+  round: number,
+  /** The source that found them: `triage`, or the round's `verify` and `hunt`. */
+  from = "triage",
+): string[] {
   const raw = JSON.parse(readFileSync(issues, "utf8"));
   const parsed = agentIssues.parse(Array.isArray(raw) ? raw : raw?.issues);
   const review = readCardReview(dirname(issues));
@@ -235,7 +242,7 @@ export function addCards(dir: string, issues: string, page: string, round: numbe
         route: plan.route,
         routeReason: plan.routeReason,
         round,
-        from: "triage",
+        from,
         // Where the finding is written in full, for the agent that fixes it.
         findings: `${relative(dir, issues)}#${i.id}`,
       });
