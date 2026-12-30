@@ -302,13 +302,26 @@ describe("the nav-strategy phase, keeping the source's navigation", () => {
     expect(await run(a)).toMatchObject({ status: "decided", spa: 0, reload: 2 });
     setPlan([
       { path: "/", kind: "home" },
-      { path: "/blog", kind: "other" },
+      { path: "/new", kind: "other" },
     ]);
     const none = agent(answer(), 0, { error: "no page could be opened" });
     expect(await run(none)).toMatchObject({
       ...{ status: "failed", reason: expect.stringContaining("no page could be opened") },
     });
     expect(none.dispatch).not.toHaveBeenCalled();
+  });
+
+  it("still looks at the links when the plan step recorded every mode, and only once", async () => {
+    const navigation = { mode: "reload", reason: "as production: clicked" };
+    setPlan([
+      { path: "/", kind: "home", navigation },
+      { path: "/blog", kind: "other", navigation },
+    ]);
+    const a = agent(answer());
+    expect(await run(a)).toMatchObject({ status: "decided", cards: ["nav:reloads:/"] });
+    expect(await run(a)).toMatchObject({ status: "decided", cards: [] });
+    expect(a.dispatch).toHaveBeenCalledTimes(1);
+    expect(a.measured).toEqual([]);
   });
 
   it("lets the agent decide when there is no live site to keep, and says so", async () => {

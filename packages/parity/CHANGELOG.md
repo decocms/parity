@@ -80,7 +80,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **A migration keeps the source's navigation (#999).** Two choices in the form and the run contract,
   `scope.navigation` (`as-source` | `decide`) and `scope.rendering` (`as-source` | `free`), both `as-source` by
   default. With it, `nav-strategy` measures production with real clicks (new command `parity nav-modes`) and records
-  what each route does; a route nothing could tell is asked, never guessed. Links that go the other way, in either
+  what each route does, from the plan step on, so the first porters know it; a route nothing could tell is asked,
+  never guessed. Links that go the other way, in either
   direction, become cards. `decide` keeps the agent's choice.
 * **And the source's rendering (#999).** The capture records on each plan component whether production sends its
   content in the server's HTML or loads it later (`rendering`: `server` | `deferred` | `mixed` | `unknown`). With

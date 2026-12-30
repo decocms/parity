@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { readEvents } from "../../src/hub/data.ts";
+import { sourceModes } from "../../src/hub/nav-source.ts";
 import { captureArgs, captureOut, lastPlan, runPlan } from "../../src/hub/plan-step.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
@@ -26,7 +27,7 @@ function setState(over: Record<string, unknown> = {}) {
     join(dir, "migration.json"),
     JSON.stringify({
       phase: "reconcile",
-      autonomy: CONFIRMED,
+      autonomy: { ...CONFIRMED, contract: { navigation: "decide" } },
       source: { prodUrl: URL_, kind: "deco-fresh", repo: source, confirmed: "repo" },
       target: { platform: "tanstack-deco" },
       ...over,
@@ -46,10 +47,11 @@ const plan = (
 });
 const canonical = () => JSON.parse(readFileSync(join(dir, "migration-plan.json"), "utf8"));
 /** A `parity` that writes `captured` where the real capture would, and records what it was asked. */
-function capture(captured: unknown, exit = 0) {
+function capture(captured: unknown, exit = 0, nav: unknown = {}) {
   const calls: string[][] = [];
   const parity = async (args: string[]) => {
     calls.push(args);
+    if (args[0] === "nav-modes") return { exit: 0, out: JSON.stringify(nav), err: "" };
     const run = join(captureOut(dir), "www.example.com");
     mkdirSync(run, { recursive: true });
     if (captured !== null)
@@ -224,5 +226,68 @@ describe("the plan as a step of the run", () => {
         "--no-source-hunt",
       ],
     });
+  });
+});
+
+describe("production's navigation, measured with the plan", () => {
+  const PAGES = [
+    { path: "/", kind: "home" },
+    { path: "/p/shoe", kind: "pdp" },
+    { path: "/blog", kind: "other" },
+  ];
+  const reading = (path: string, mode: string | null) => ({
+    path,
+    kind: "x",
+    mode,
+    reason: "click",
+  });
+  const nav = () =>
+    canonical().pages.map((p: { navigation?: { mode: string } }) => p.navigation?.mode);
+  beforeEach(() => {
+    setState({ autonomy: CONFIRMED });
+    writeFileSync(join(dir, "routes.json"), JSON.stringify({ allow: ["/", "/p/**"], deny: [] }));
+  });
+
+  it("records what was measured, says what is left, and never clicks a route twice", async () => {
+    const c = capture(plan(PAGES), 0, { routes: [reading("/", "spa"), reading("/p/shoe", null)] });
+    const out = await runPlan({ dir }, { parity: c.parity });
+    expect(out).toMatchObject({
+      status: "planned",
+      navigation: { recorded: 1, left: ["/p/shoe"] },
+    });
+    expect(nav()).toEqual(["spa", undefined, undefined]);
+    expect(c.calls[1]).toEqual([
+      ...["nav-modes", "--url", URL_, "--dir", dir, "--only", "/,/p/shoe", "--json"],
+    ]);
+    // Run again, and then asked by nav-strategy: both read the record.
+    await runPlan({ dir }, { parity: c.parity });
+    const asked = await sourceModes(
+      { dir, pages: canonical().pages.slice(0, 2), prodUrl: URL_, signal: AbortSignal.any([]) },
+      { parity: c.parity },
+    );
+    expect(asked).toMatchObject({ waiting: expect.any(String) });
+    expect(c.calls.map((a) => a[0])).toEqual(["capture", "nav-modes", "capture"]);
+    // A page that is new in the plan is measured alone.
+    const more = capture(plan([...PAGES, { path: "/p/hat", kind: "pdp" }]), 0, {
+      routes: [reading("/p/hat", "reload")],
+    });
+    await runPlan({ dir }, { parity: more.parity });
+    expect(more.calls[1]).toContain("/p/hat");
+    expect(nav()).toEqual(["spa", undefined, undefined, "reload"]);
+  });
+
+  it("keeps the plan when the measurement fails, says why, and leaves it to be measured again", async () => {
+    const c = capture(plan(PAGES), 0, { error: "no page could be opened" });
+    const out = await runPlan({ dir }, { parity: c.parity });
+    expect(out).toMatchObject({
+      status: "planned",
+      navigation: {
+        ...{ recorded: 0, left: ["/", "/p/shoe"] },
+        reason: expect.stringContaining("no page could be opened"),
+      },
+    });
+    expect(nav()).toEqual([undefined, undefined, undefined]);
+    await runPlan({ dir }, { parity: c.parity });
+    expect(c.calls.filter((a) => a[0] === "nav-modes")).toHaveLength(2);
   });
 });

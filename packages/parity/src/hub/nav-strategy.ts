@@ -32,7 +32,7 @@ import { filterInScope, resolveRoutesScope } from "../scope/routes.ts";
 import type { Issue } from "../types/schema.ts";
 import { contractGate, runSettings } from "./contract.ts";
 import { type ConventionsDeps, type ConventionsOptions, worktreeOf } from "./conventions.ts";
-import { readJson } from "./data.ts";
+import { readEvents, readJson } from "./data.ts";
 import { withWriteLock } from "./dir-lock.ts";
 import { readResult } from "./discovery.ts";
 import { type DispatchResult, dispatch } from "./dispatch.ts";
@@ -124,7 +124,13 @@ export async function runNavStrategy(
   // One page that stands for a template (`/blog/:slug`) is many routes.
   if (pages.length === 1 && !pages[0]?.template)
     return end({ status: "skipped", reason: `the site has a single route, ${pages[0]?.path}` });
-  if (pages.every((p) => p.navigation))
+  const keep = runSettings(state).navigation === "as-source";
+  const prodUrl: string | undefined = state.source?.prodUrl;
+  // The plan step may have recorded every mode; whether the links were looked at is in this step's own end.
+  const looked = readEvents(dir).some(
+    (e) => e.type === "nav-strategy-end" && e.status === "decided",
+  );
+  if (pages.every((p) => p.navigation) && (looked || !keep || !prodUrl))
     return end({
       ...{ status: "decided", ...count(pages), cards: [], unlisted: [] },
       reason: "every route in scope was already decided",
@@ -139,8 +145,6 @@ export async function runNavStrategy(
   if (!cand)
     return failed("no candidate URL is recorded (parity.preview), and a card names its site");
 
-  const keep = runSettings(state).navigation === "as-source";
-  const prodUrl: string | undefined = state.source?.prodUrl;
   let settled: Answer["routes"] | null = null;
   if (keep && prodUrl) {
     const m = await sourceModes({ dir, pages, prodUrl, signal }, deps);

@@ -1032,7 +1032,10 @@ asks again. One answer at a time: run a page's loop, move the phase, park a ques
 - **Navigation strategy.** `nav-strategy` runs `runNavStrategy` (`src/hub/nav-strategy.ts`, `nav-strategy-end`):
   by default (`autonomy.contract.navigation: "as-source"`) each route keeps what production does. `parity nav-modes`
   measures it (`qa/nav-strategy/measured.json`), what the owner recorded wins, and a route nothing could tell is
-  asked in one parked question (`spa`, `reload`, or `/a=spa, /b=reload`), never guessed. `spa-strategist` is then
+  asked in one parked question (`spa`, `reload`, or `/a=spa, /b=reload`), never guessed. The plan step already takes
+  this measurement and records it, so the first porters have it: a route with a reading is not clicked again here,
+  and a failed measurement does not fail the plan (`plan-end` carries `navigation {recorded, left, reason?}`).
+  `spa-strategist` is then
   asked only for links: a plain `<a>` to a `spa` route, and a client-side link to a `reload` route. With `"decide"`,
   or with no production URL (the end's `reason` says so),
   `spa-strategist`, on a worktree of `target.branch`, decides `spa` or `reload` for every plan page in scope. A

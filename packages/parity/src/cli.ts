@@ -2812,6 +2812,7 @@ program
   )
   .requiredOption("--url <url>", "The site to click on (production)")
   .option("--dir <dir>", "The migration's .parity directory (its plan and routes.json)", ".parity")
+  .option("--only <paths>", "Comma-separated plan paths to measure (default: every undecided one)")
   .option("--viewport <viewport>", "mobile | tablet | desktop", "desktop")
   .option("--json", "Emit one-line JSON", false)
   .action(async (opts) => {
