@@ -7,6 +7,7 @@
  * only when `/api/context` says `writes`.
  */
 import { type StreamStatus, httpBase, source } from "./api.ts";
+import { signedIn } from "./session.ts";
 
 export type { StreamStatus };
 import type { ComponentMeasure } from "../../../parity/src/migrate/progress.ts";
@@ -32,6 +33,8 @@ const get = <T>(path: string) => source().json<T>(path);
 
 /** Shots are images the hub serves over HTTP; a host view cannot load them (no network), so it shows none. */
 export const canShots = () => source().kind === "http";
+/** Drawn inside an MCP host: no network, no admin token, and only the tools of `routeToTool`. */
+export const inHost = () => source().kind === "mcp-bridge";
 
 export interface HubEvent {
   ts: string;
@@ -319,12 +322,12 @@ export interface Preview {
 export const loadPreviews = () => get<{ prodUrl: string | null; previews: Preview[] }>("/api/previews");
 /** The preview a person most likely means: main when it is up, else the newest PR preview. */
 export const defaultPreview = (list: Preview[]): Preview | undefined => list.find((p) => p.up && p.id === "main") ?? list.find((p) => p.up);
-/** A site opened in a tab through the hub's scoped, authenticated proxy (works from a phone). */
-export const siteLink = (url: string) => `${base()}/proxy?url=${encodeURIComponent(url)}`;
+/** A site opened in a tab through the hub's scoped, authenticated proxy (works from a phone). Signed in, the hub refuses its proxy: the site's own address. */
+export const siteLink = (url: string) => (signedIn() ? url : `${base()}/proxy?url=${encodeURIComponent(url)}`);
 
 export const loadHub = () => get<HubOverview>("/api/hub");
 export const loadPlanOverview = () => get<PlanOverview>("/api/overview");
-export const loadComponents = async () => (await get<LibComponent[]>("/api/components")) ?? [];
+export const loadComponents = () => get<LibComponent[]>("/api/components");
 /** `GET /api/time` (src/timeline/time.ts). Only the fields the panel reads. */
 export type HaltReason = "usage-limit" | "auth" | "machine-down" | "waiting-owner" | "ci" | "crash" | "stuck" | "unknown";
 export type TimeReport =
@@ -504,7 +507,34 @@ export async function raiseBudget(admin: string, fixRounds: number, reason: stri
     return { error: (e as Error).message };
   }
 }
-export const loadEvents = async () => (await get<HubEvent[]>("/api/events")) ?? [];
+/** Null = the log could not be read, which is not "nothing happened". */
+export const loadEvents = () => get<HubEvent[]>("/api/events");
+
+/** Where a poller stands in the event log (NEW_SINCE in packages/parity/src/hub/tools.ts). */
+export interface EventCursor {
+  next: number;
+  mark: string | null;
+}
+/**
+ * Everything after `cursor`; with none, the backfill. `replace`: these items take the place of what the
+ * caller holds. Null = it could not be read, which is not "nothing new": keep the cursor and try again.
+ */
+export async function loadNewEvents(cursor?: EventCursor): Promise<{ items: HubEvent[]; cursor: EventCursor; replace: boolean } | null> {
+  let at = cursor;
+  let replace = !cursor;
+  let items: HubEvent[] = [];
+  for (;;) {
+    const r = await tool<EventCursor & { items: HubEvent[]; reset: boolean; more: boolean }>("NEW_SINCE", at ? { since: at.next, ...(at.mark ? { mark: at.mark } : {}) } : {});
+    if ("error" in r) return null;
+    if (r.reset) {
+      replace = true;
+      items = [];
+    }
+    items.push(...r.items);
+    at = { next: r.next, mark: r.mark };
+    if (!r.more) return { items, cursor: at, replace };
+  }
+}
 export const loadRoundText = (name: string) => source().text(`/api/rounds/${encodeURIComponent(name)}`);
 
 /** Live events: SSE over http; a no-op in a host, where the app polls instead. */
@@ -930,12 +960,14 @@ export interface AccountsView {
   credential?: string;
   error?: string;
 }
-export const loadAccounts = () => get<AccountsView>("/api/hub-accounts");
+/** The hub's own pool (its operator's), or the active organization's credentials: same shapes, separate routes. */
+export type AccountsBase = "/api/hub-accounts" | "/api/org-accounts";
+export const loadAccounts = (base: AccountsBase = "/api/hub-accounts") => get<AccountsView>(base);
 
 /** A write needs the admin token. The error text comes from the server and never carries a submitted value. */
-export async function accountsCall<T = AccountsView>(admin: string, method: "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T | { error: string }> {
+export async function accountsCall<T = AccountsView>(admin: string, method: "POST" | "PUT" | "DELETE", path: string, body?: unknown, base: AccountsBase = "/api/hub-accounts"): Promise<T | { error: string }> {
   try {
-    const r = await fetch(`/api/hub-accounts${path}`, { method, headers: { "content-type": "application/json", "x-parity-admin": admin }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const r = await fetch(`${base}${path}`, { method, headers: { "content-type": "application/json", "x-parity-admin": admin }, body: body === undefined ? undefined : JSON.stringify(body) });
     const j = (await r.json().catch(() => ({}))) as T & { error?: string };
     return r.ok ? j : { error: j.error ?? `HTTP ${r.status}` };
   } catch (e) {

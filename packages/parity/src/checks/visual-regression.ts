@@ -26,6 +26,7 @@ import type { CheckContext } from "./index.ts";
 import { isUncaptured } from "./lib/captured.ts";
 import { pairCaptures } from "./lib/pairing.ts";
 import { unitCounts } from "./lib/counts.ts";
+import { STACK_CAUSES, provesDecoTanstack } from "./lib/stack-causes.ts";
 import { UNBOUNDED_NOTE, pairIsUnbounded } from "./lib/unbounded.ts";
 import { TOLERANCES } from "./tolerances.ts";
 
@@ -572,7 +573,7 @@ export async function visualRegressionKeyframes(ctx: CheckContext): Promise<Chec
         page: pair.key,
         check: "visual-regression-keyframes",
         summary: `${sectionSplit.reportable.length} section(s) missing in cand: ${sectionSplit.reportable.join(", ")}`,
-        details: `Sections present in prod's DOM (data-section) but absent in cand:\n${sectionSplit.reportable.map((s) => `- ${s}`).join("\n")}\n\nUsually missing from registerSections() in src/setup.ts, or the CMS is not resolving those keys in cand.`,
+        details: `Sections present in prod's DOM (data-section) but absent in cand:\n${sectionSplit.reportable.map((s) => `- ${s}`).join("\n")}${provesDecoTanstack(ctx.rc, [pair.cand]) ? `\n\n${STACK_CAUSES["visual:sections:"]}` : ""}`,
         evidence,
       });
     }

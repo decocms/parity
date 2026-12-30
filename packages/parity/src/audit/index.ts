@@ -1,3 +1,4 @@
+import { provesDecoTanstack } from "../checks/lib/stack-causes.ts";
 import type { Issue, PageCapture } from "../types/schema.ts";
 import { auditConsole } from "./console.ts";
 import { auditImages } from "./images.ts";
@@ -59,7 +60,9 @@ export function runAuditForPage(capture: PageCapture, opts: { vitals?: boolean }
   }
 
   if (opts.vitals !== false) pushSafe(issues, "audit-vitals", () => auditVitals(pageKey, capture.vitals));
-  pushSafe(issues, "audit-console", () => auditConsole(pageKey, capture.console));
+  pushSafe(issues, "audit-console", () =>
+    auditConsole(pageKey, capture.console, provesDecoTanstack({}, [capture])),
+  );
   pushSafe(issues, "audit-network", () =>
     auditNetwork(pageKey, capture.finalUrl || capture.url, capture.network),
   );

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Activity, BarChart01, ClockRewind, Columns03, Grid01, MessageChatCircle, Moon01, RefreshCcw01, Signal01, SwitchHorizontal01, Sun, Users01, Zap } from "@untitledui/icons";
+import { AuthGate } from "./components/auth-gate.tsx";
+import { mayOperate } from "./lib/session.ts";
 import { ChatDrawer } from "./components/chat-drawer.tsx";
 import { SettingsPage } from "./components/hub-settings.tsx";
 import { usePoll } from "./components/hub-time.tsx";
@@ -7,7 +9,7 @@ import { needsWebhook } from "./lib/settings.ts";
 import { MachineChips } from "./components/hub-machine.tsx";
 import { Button } from "@ui/components/button.tsx";
 import { TooltipProvider } from "@ui/components/tooltip.tsx";
-import { ActivityScreen } from "./components/hub-activity.tsx";
+import { ActivityScreen, HunterPanel } from "./components/hub-activity.tsx";
 import { BoardScreen } from "./components/hub-board.tsx";
 import { HomeScreen } from "./components/hub-home.tsx";
 import { Wizard } from "./components/hub-wizard.tsx";
@@ -116,6 +118,7 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
   const [plan, setPlan] = useState<PlanOverview | null>(null);
   const [library, setLibrary] = useState<LibComponent[]>([]);
   const [events, setEvents] = useState<HubEvent[]>([]);
+  const [eventsRead, setEventsRead] = useState<"loading" | "failed" | "ok">("loading");
   const [tasks, setTasks] = useState<OwnerTask[]>([]);
   const [questions, setQuestions] = useState<Question[]>([]);
   const [urls, setUrls] = useState<{ prodUrl: string | null; candUrl: string | null }>({ prodUrl: null, candUrl: null });
@@ -150,7 +153,7 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
     setPreviews(pv?.previews ?? []);
     setHub(h);
     setPlan(p);
-    setLibrary(lib);
+    setLibrary(lib ?? []);
     setTasks(t);
     setQuestions(q);
   }, []);
@@ -185,8 +188,9 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
     let live = true;
     void loadEvents().then((backfill) => {
       if (!live) return;
-      setEvents(backfill);
-      seen.current = lastSeq(backfill);
+      setEventsRead(backfill ? "ok" : "failed");
+      setEvents(backfill ?? []);
+      seen.current = lastSeq(backfill ?? []);
       stop = subscribeEvents((e) => {
         // A replay can overlap what we hold (a reconnect racing a refresh); the seq says which.
         if (typeof e.seq === "number") {
@@ -216,6 +220,8 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
     await Promise.all([
       refresh(),
       loadEvents().then((ev) => {
+        setEventsRead(ev ? "ok" : "failed");
+        if (!ev) return;
         setEvents(ev);
         seen.current = Math.max(seen.current, lastSeq(ev));
       }),
@@ -290,7 +296,7 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
               {S.chat.link}
             </Button>
             <a href="/settings" className="whitespace-nowrap rounded-md px-1.5 py-1 hover:bg-accent hover:text-foreground">{S.header.settings}</a>
-            <a href="/new" className="whitespace-nowrap rounded-md px-1.5 py-1 hover:bg-accent hover:text-foreground"><span className="sm:hidden">+ Nova</span><span className="hidden sm:inline">{S.header.newRun}</span></a>
+            {mayOperate() && <a href="/new" className="whitespace-nowrap rounded-md px-1.5 py-1 hover:bg-accent hover:text-foreground"><span className="sm:hidden">+ Nova</span><span className="hidden sm:inline">{S.header.newRun}</span></a>}
             {plan?.source.prodUrl && <span className="hidden font-mono sm:inline">{new URL(plan.source.prodUrl).host}</span>}
             <Button variant="ghost" size="icon-sm" onClick={toggleTheme} title={S.header.theme} aria-label={S.header.theme}>
               {dark ? <Sun className="size-4" /> : <Moon01 className="size-4" />}
@@ -371,7 +377,7 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
           )}
           {screen === "scenarios" && <ScenariosScreen />}
           {screen === "tasks" && <TasksScreen tasks={tasks} hub={hub} library={library} pages={pages} onCreated={() => void refresh()} />}
-          {screen === "activity" && <ActivityScreen events={events} />}
+          {screen === "activity" && <ActivityScreen events={events} read={eventsRead}><HunterPanel /></ActivityScreen>}
           {screen === "sessions" && <SessionsScreen data={sessions} stream={stream} runStatus={st ?? "no-events"} />}
           {screen === "usage" && <UsageScreen usage={usage} agents={agents} />}
         </main>
@@ -464,11 +470,16 @@ function Routed() {
   }, [root]);
   // A blank page for the seconds the list takes read as a broken hub.
   if (list === "loading" || root) return <p className="p-6 text-sm text-muted-foreground">{S.loading}</p>;
-  if (multi && !scoped) return <HomeScreen initial={list} />;
+  // An organization with no migration yet gets the empty grid: there is no run at `/` to open.
+  if (!scoped && Array.isArray(list) && list.length !== 1) return <HomeScreen initial={list} />;
   return <RunApp migrations={multi && scoped ? list : null} />;
 }
 
 export function App() {
+  return <AuthGate><Page /></AuthGate>;
+}
+
+function Page() {
   if (location.pathname === "/chat") return <GeneralChat />;
   if (location.pathname === "/settings") return <SettingsPage />;
   return location.pathname === "/new" ? <Wizard /> : <Routed />;
