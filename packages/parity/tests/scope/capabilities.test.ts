@@ -1,4 +1,5 @@
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { ALL_CHECKS_BY_NAME } from "../../src/checks/index.ts";
@@ -47,6 +48,8 @@ describe("defaults", () => {
   });
   it("FALSE POSITIVE guard: a store, or a migration with nothing recorded, starts with everything", () => {
     expect(off(dirWith())).toEqual([]);
+    // The orchestrator seeds null, before discovery decides.
+    expect(off(dirWith({ "migration.json": { siteProfile: null }, "intake.json": {} }))).toEqual([]);
     // "do not move the catalog" is not "this store has no products"
     expect(off(dirWith({ "migration.json": { siteProfile: "commerce" }, "intake.json": { scope: { catalog: false } } }))).toEqual([]);
   });
@@ -64,6 +67,13 @@ describe("invalid is never 'all on'", () => {
     ["no enabled", { "capabilities.json": {} }],
     ["null", { "capabilities.json": "null" }],
     ["corrupt migration.json, which the defaults come from", { "migration.json": "{" }],
+    ["migration.json is null", { "migration.json": "null" }],
+    ["migration.json is a list", { "migration.json": [] }],
+    ["migration.json is a string", { "migration.json": '"x"' }],
+    ["intake.json is null", { "intake.json": "null" }],
+    ["intake.json is a list", { "intake.json": [] }],
+    ["intake.json is a string", { "intake.json": '"x"' }],
+    ["a mistyped siteProfile", { "migration.json": { siteProfile: "Content" } }],
   ])("%s", (_, files) => {
     const dir = dirWith(files);
     expect(resolveCapabilities(dir).state).toBe("invalid");
@@ -102,4 +112,34 @@ describe("writer", () => {
     expect(() => writeCapabilities(dir, { checkout: true }, { by: "t" })).toThrow(/unknown capability checkout/);
     expect(resolveCapabilities(dir).state).toBe("none");
   });
+});
+
+describe("the command", () => {
+  // A real process: the defect was in the option wiring, and the default folder depends on the cwd.
+  const run = (cwd: string, ...args: string[]) =>
+    spawnSync("bun", [resolve(__dirname, "../../src/cli.ts"), "capabilities", ...args], { cwd, encoding: "utf8" });
+  const edit = ["disable", "perf", "--reason", "t"];
+
+  it.each([
+    ["before the subcommand", ["--dir", "X", ...edit], "X"],
+    ["after the subcommand", [...edit, "--dir", "X"], "X"],
+    ["on both sides, the nearest wins", ["--dir", "Y", ...edit, "--dir", "X"], "X"],
+    ["before `enable`", ["--dir", "X", "enable", "perf"], "X"],
+    ["before `set`", ["--dir", "X", "set", "perf", "--reason", "t"], "X"],
+    ["absent", edit, ".parity"],
+  ])("--dir %s: only that folder is written", (_, args, target) => {
+    const cwd = makeTmpDir().path;
+    const r = run(cwd, ...args);
+    expect(r.status, r.stderr).toBe(0);
+    expect(readdirSync(cwd)).toEqual([target]);
+    expect(readdirSync(join(cwd, target)).sort()).toEqual(["capabilities.json", "events.jsonl"]);
+  }, 30_000);
+
+  it("a mistyped subcommand is an error and writes nothing", () => {
+    const cwd = makeTmpDir().path;
+    const r = run(cwd, "disabel", "perf");
+    expect(r.status).toBe(1); // commander's usage error, not a crash of the runtime
+    expect(r.stderr).toContain("too many arguments for 'capabilities'");
+    expect(existsSync(join(cwd, ".parity"))).toBe(false);
+  }, 30_000);
 });

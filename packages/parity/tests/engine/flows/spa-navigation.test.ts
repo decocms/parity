@@ -3,6 +3,7 @@ import {
   classifyNavigationType,
   computeSectionParityRegression,
   pickDifferentNavHref,
+  sectionParityStatus,
 } from "../../../src/engine/flows/spa-navigation.ts";
 
 describe("pickDifferentNavHref", () => {
@@ -98,6 +99,27 @@ describe("computeSectionParityRegression", () => {
     expect(r.signalSource).toBe("network");
     // spa has 0 network sections vs f5's 1 → regression, even though DOM count would say otherwise
     expect(r.regression).toBe(true);
+  });
+});
+
+describe("sectionParityStatus", () => {
+  const status = (f5DomCount: number, spaDomCount: number) =>
+    sectionParityStatus(
+      computeSectionParityRegression({
+        f5NetworkSections: [],
+        spaNetworkSections: [],
+        f5DomCount,
+        spaDomCount,
+      }),
+    );
+
+  it("no marker on either render is skipped, never ok", () => {
+    expect(status(0, 0)).toBe("skipped");
+  });
+
+  it("false positive: equal markers stay ok; a drop to zero is still a failure", () => {
+    expect(status(6, 6)).toBe("ok");
+    expect(status(6, 0)).toBe("failed");
   });
 });
 

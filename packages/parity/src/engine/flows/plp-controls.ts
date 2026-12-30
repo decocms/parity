@@ -8,6 +8,7 @@ import {
   type SortOption,
   pickSortOption,
 } from "../../checks/lib/plp-controls.ts";
+import { PRODUCT_PATH } from "../../checks/lib/product-evidence.ts";
 import { TOLERANCES } from "../../checks/tolerances.ts";
 import type { StepCapture } from "../../types/schema.ts";
 import { acceptCookieBanner } from "../cookie-banner.ts";
@@ -472,11 +473,11 @@ export const READ_PRODUCTS_SOURCE = `(function(arg){${SHOWN}
   }
   if(!anchors.length){
     // No configured selector matches this markup: any link whose path is a product page by the
-    // platform conventions (/p, /p/, /products/), outside header, footer and nav.
+    // shared URL rule, outside header, footer and nav.
     anchors=[].slice.call(document.querySelectorAll("a[href]")).filter(function(a){
       if(a.closest("header,footer,nav"))return false;
       var path;try{path=new URL(a.getAttribute("href"),location.href).pathname}catch(e){return false}
-      return /\\/p(\\/|$)|\\/products?\\//i.test(path)&&shown(a);
+      return ${PRODUCT_PATH}.test(path)&&shown(a);
     });
   }
   var aset=new Set(anchors);

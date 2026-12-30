@@ -1,3 +1,5 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { siteLink } from "../../../cockpit/src/lib/hub.ts";
 import { paneMessage } from "../../../cockpit/src/lib/pane.ts";
@@ -121,5 +123,147 @@ describe("cockpit: the session", () => {
       expect(await loadSession()).toBeNull();
       expect([signedIn(), me()?.id]).toEqual([true, "user_ana"]);
     }
+  });
+});
+
+describe("cockpit: the page's organization", () => {
+  const A = { id: "org_example", slug: "acme", name: "Acme" };
+  const B = { id: "org_b", slug: "store-b", name: "Store B" };
+  const at = (org: typeof A, more = {}) => ({
+    signIn: true,
+    person: { ...person, org, orgs: [A, B], ...more },
+  });
+  const answers = (status: number, body: unknown) => {
+    const spy = vi.fn(async (_url: string, _init?: RequestInit) => Response.json(body, { status }));
+    vi.stubGlobal("fetch", spy);
+    return spy;
+  };
+  /** A page is a load of the module: what it was loaded in is set once. */
+  const load = async () => {
+    vi.resetModules();
+    return import("../../../cockpit/src/lib/session.ts");
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("is said on every call, and stays the first one when the session moves", async () => {
+    const s = await load();
+    answers(200, at(A));
+    await s.loadSession();
+    answers(200, at(B));
+    const next = await s.loadSession();
+    expect(next && s.movedAway(next)).toBe(true);
+    expect(s.me()?.org).toEqual(A); // what is on screen is still A's
+    const calls = answers(200, {});
+    await s.hubFetch("/api/x", { method: "PUT", headers: { "content-type": "application/json" } });
+    expect(calls.mock.calls).toEqual([
+      [
+        "/api/x",
+        {
+          method: "PUT",
+          headers: { "content-type": "application/json", "x-parity-page-org": A.id },
+        },
+      ],
+    ]);
+  });
+
+  it("losing the session, or no answer, is not a move", async () => {
+    const s = await load();
+    answers(200, at(A));
+    await s.loadSession();
+    expect(s.movedAway({ signIn: true, why: "ended" })).toBe(false);
+    expect(s.movedAway({ signIn: false })).toBe(false);
+    expect(s.movedAway(at(A) as never)).toBe(false);
+  });
+
+  it("without sign-in a call goes out as it was written", async () => {
+    const s = await load();
+    answers(200, { signIn: false });
+    await s.loadSession();
+    const calls = answers(200, {});
+    await s.hubFetch("/api/x");
+    expect(calls.mock.calls).toEqual([["/api/x", { headers: {} }]]);
+    expect([s.readOnly(), s.mayOperate()]).toEqual([false, true]);
+  });
+
+  it("a refused call makes the gate look, and switching tells the other tabs only when it worked", async () => {
+    const s = await load();
+    const asked = vi.fn();
+    vi.stubGlobal("dispatchEvent", asked);
+    const posted = vi.fn();
+    vi.stubGlobal(
+      "BroadcastChannel",
+      class {
+        postMessage = posted;
+        close() {}
+      },
+    );
+    for (const status of [401, 403, 409, 503]) {
+      answers(status, {});
+      await s.hubFetch("/api/x");
+    }
+    expect(asked).toHaveBeenCalledTimes(4);
+    answers(200, {});
+    await s.hubFetch("/api/x");
+    expect(asked).toHaveBeenCalledTimes(4);
+    answers(404, {});
+    expect(await s.switchOrg("org_nowhere")).toBe(false);
+    expect(posted).not.toHaveBeenCalled();
+    const calls = answers(200, {});
+    expect(await s.switchOrg(B.id)).toBe(true);
+    expect(calls.mock.calls[0]).toMatchObject(["/auth/org", { body: '{"org":"org_b"}' }]);
+    expect(posted).toHaveBeenCalledTimes(1);
+  });
+
+  it("who may do what follows the gate: a member reads, an admin writes, an operator runs the hub", async () => {
+    for (const [more, expected] of [
+      [{}, [true, false]],
+      [{ admin: true }, [false, false]],
+      [{ admin: true, operator: true }, [false, true]],
+    ] as const) {
+      const s = await load();
+      answers(200, at(A, more));
+      await s.loadSession();
+      expect([s.readOnly(), s.mayOperate()]).toEqual(expected);
+    }
+  });
+
+  const src = join(import.meta.dirname, "../../../cockpit/src");
+  const files = readdirSync(src, { recursive: true, encoding: "utf8" })
+    .filter((f) => /\.tsx?$/.test(f))
+    .map((f) => [f, readFileSync(join(src, f), "utf8")] as const);
+
+  it("no call to the hub goes around `hubFetch`", () => {
+    expect(files.length).toBeGreaterThanOrEqual(50);
+    const uses = files.flatMap(([, text]) => text.match(/\bhubFetch\(/g) ?? []);
+    expect(uses.length).toBeGreaterThanOrEqual(18);
+    const raw = files.flatMap(([f, text]) =>
+      [...text.matchAll(/\b(?:fetch\(([^,)]*)|sendBeacon|new XMLHttpRequest)/g)].map(
+        (m) => `${f} ${m[1] ?? m[0]}`,
+      ),
+    );
+    expect(raw).toEqual([
+      "lib/hub.ts new XMLHttpRequest", // the .fig upload, for its progress
+      'lib/session.ts "/auth/session"',
+      "lib/session.ts url",
+      'lib/session.ts "/auth/org"',
+      'lib/session.ts "/auth/logout"',
+    ]);
+    expect(files.find(([f]) => f === "lib/hub.ts")?.[1]).toMatch(
+      /new XMLHttpRequest[\s\S]*pageHeaders\(\)\)\) xhr\.setRequestHeader/,
+    );
+  });
+
+  it("the browser's storage holds preferences and the typed admin token, nothing of a migration", () => {
+    const all = files.map(([, text]) => text).join("\n");
+    // A new key: say in docs/hub.md what it holds, and clear it on a switch if a migration's data is in it.
+    expect([...all.matchAll(/useStoredState\(([^,]+),/g)].map((m) => m[1])).toEqual([
+      "THEME_KEY",
+      '"parity.syncedScroll"',
+    ]);
+    const session = [...all.matchAll(/sessionStorage\.\w+\((\w+)/g)].map((m) => m[1]);
+    expect(session.length).toBeGreaterThanOrEqual(4);
+    expect(new Set(session)).toEqual(new Set(["KEY"]));
+    expect(all.match(/localStorage\.\w+/g)).toHaveLength(3); // the hook's own
+    expect(all).not.toMatch(/indexedDB|\bcaches\.|serviceWorker/);
   });
 });

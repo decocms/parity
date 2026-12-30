@@ -9,7 +9,7 @@
  *
  * lib/hub.ts is the only caller; screens never know which source is live.
  */
-import { AUTH_EVENT } from "./session.ts";
+import { AUTH_EVENT, hubFetch, signedIn } from "./session.ts";
 
 export interface ToolText {
   isError?: boolean;
@@ -25,7 +25,7 @@ export interface Source {
   /**
    * Live events after `since` (the last `seq` the caller holds; the stream replays anything past it,
    * so nothing between the backfill and the stream opening is lost). The bridge has no stream
-   * (returns a no-op): the app polls `/api/events`.
+   * (returns a no-op): the app polls `loadNewEvents` (lib/hub.ts).
    */
   subscribe(
     onEvent: (e: { ts: string; type: string; seq?: number; [k: string]: unknown }) => void,
@@ -36,12 +36,6 @@ export interface Source {
 /** `live`: the stream is open. `reconnecting`: it dropped and EventSource is retrying. `polling`: no stream (the bridge). */
 export type StreamStatus = "live" | "reconnecting" | "polling";
 
-/** A read the hub refused: someone may have lost the session, so the gate looks now. */
-const seen = (r: Response): Response => {
-  if (r.status === 401 || r.status === 403 || r.status === 503) globalThis.dispatchEvent?.(new Event(AUTH_EVENT));
-  return r;
-};
-
 /** The app is served at `/` (one migration) or under `/m/<id>/` (several). */
 export const httpBase = (): string => /^\/m\/[^/]+/.exec(location.pathname)?.[0] ?? "";
 
@@ -49,7 +43,7 @@ export const httpSource: Source = {
   kind: "http",
   async json(path) {
     try {
-      const r = seen(await fetch(`${httpBase()}${path}`));
+      const r = await hubFetch(`${httpBase()}${path}`);
       return r.ok ? await r.json() : null;
     } catch {
       return null;
@@ -57,7 +51,7 @@ export const httpSource: Source = {
   },
   async text(path) {
     try {
-      const r = seen(await fetch(`${httpBase()}${path}`));
+      const r = await hubFetch(`${httpBase()}${path}`);
       return r.ok ? await r.text() : null;
     } catch {
       return null;
@@ -65,12 +59,12 @@ export const httpSource: Source = {
   },
   async call(name, args) {
     try {
-      const r = await fetch(`${httpBase()}/api/tool/${name}`, {
+      const r = await hubFetch(`${httpBase()}/api/tool/${name}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(args),
       });
-      if (!r.ok) return { isError: true, text: ((await seen(r).json().catch(() => null)) as { error?: string } | null)?.error ?? `HTTP ${r.status}` };
+      if (!r.ok) return { isError: true, text: ((await r.json().catch(() => null)) as { error?: string } | null)?.error ?? `HTTP ${r.status}` };
       const out = (await r.json()) as { isError?: boolean; content?: Array<{ text?: string }> };
       return { isError: out.isError, text: out.content?.[0]?.text ?? "" };
     } catch (err) {
@@ -86,7 +80,11 @@ export const httpSource: Source = {
     const es = new EventSource(`${httpBase()}/events${since ? `?since=${since}` : ""}`);
     es.onopen = () => onStatus?.("live");
     // EventSource retries by itself after an error; the pill says so until onopen fires again.
-    es.onerror = () => onStatus?.("reconnecting");
+    es.onerror = () => {
+      onStatus?.("reconnecting");
+      // The hub cuts the stream when the session ends or moves to another organization: the gate looks before it reopens.
+      if (signedIn()) globalThis.dispatchEvent?.(new Event(AUTH_EVENT));
+    };
     es.onmessage = (m) => {
       try {
         // The line on disk carries no seq (readers number lines); the stream sends it as the SSE id.
@@ -127,15 +125,67 @@ export function routeToTool(path: string): { name: string; args: Record<string, 
     case "/api/card":
       return { name: "COMPONENT_CARD", args: { name: u.searchParams.get("name") ?? "" } };
     case "/api/events":
-      // The backfill the board folds its state from: EVENTS_TAIL caps at 500, noise included.
-      return { name: "EVENTS_TAIL", args: { limit: 500, all: true }, unwrap: (v) => (v as { events?: unknown[] }).events ?? [] };
+      return { name: "NEW_SINCE", args: {}, unwrap: (v) => (v as { items?: unknown[] }).items ?? null };
+    case "/api/sessions/chat":
+      return { name: "SESSION_CHAT", args: { key: u.searchParams.get("key") ?? "" } };
+    case "/api/coverage":
+      return { name: "COVERAGE", args: {} };
+    case "/api/scenarios":
+      return { name: "SCENARIOS", args: {} };
+    case "/api/qa/checklist":
+      return { name: "QA_CHECKLIST", args: {} };
+    case "/api/agents":
+      return { name: "AGENTS_REPORT", args: {} };
+    case "/api/routes":
+      return { name: "ROUTES_SCOPE", args: {} };
     case "/api/migrations":
-      // With several migrations RUN_OVERVIEW (no `migration`) answers with the list; with one, the overview.
-      return { name: "RUN_OVERVIEW", args: {}, unwrap: (v) => ((v as { migrations?: unknown }).migrations ?? null) };
+      // `?archived=1` is the browser home's (see BROWSER_ONLY); the tool lists what the hub shows by default.
+      return u.searchParams.has("archived") ? null : { name: "MIGRATIONS_LIST", args: {} };
   }
   const round = /^\/api\/rounds\/(.+)$/.exec(u.pathname);
   return round ? { name: "ROUNDS", args: { name: decodeURIComponent(round[1] as string) } } : null;
 }
+
+const LEGACY = "only the pre-React page of `parity cockpit` reads it, on loopback";
+const IMAGE = "a binary image: a view in a host has no network and gets JSON";
+const SIDE = "side by side: it opens in the browser";
+const SETTINGS = "hub settings and accounts: they are managed with the admin token, which no tool carries";
+/**
+ * Every other read route of the server, and why no tool answers it. With `routeToTool` this is the whole
+ * list: tests/server/hub-reads.test.ts finds the routes in the server's source and fails on one that is in
+ * neither. A key that ends in "/" covers what is under it.
+ */
+export const BROWSER_ONLY: Record<string, string> = {
+  "/api/stream": "an open SSE stream: NEW_SINCE reads the same log by the same cursor",
+  "/api/previews": SIDE,
+  "/api/embeddable": SIDE,
+  "/api/pane": SIDE,
+  "/api/design/pages": `${SIDE} (a model has DESIGN_PAGES)`,
+  "/api/design/frame": IMAGE,
+  "/api/scenarios/shot": IMAGE,
+  "/api/qa/checklist/evidence": IMAGE,
+  "/api/plan/component/shot": IMAGE,
+  "/api/plan/component": LEGACY,
+  "/api/state": LEGACY,
+  "/api/plan": LEGACY,
+  "/api/board": LEGACY,
+  "/api/page": LEGACY,
+  "/api/runs": LEGACY,
+  "/api/run": LEGACY,
+  "/api/bench": LEGACY,
+  "/api/bench/result": LEGACY,
+  "/api/tasks": LEGACY,
+  "/api/tasks/": LEGACY,
+  "/api/settings": LEGACY,
+  "/api/jobs/": LEGACY,
+  "/api/migrations/archived": "archived migrations are listed and opened from the browser's home",
+  "/api/hub-settings": SETTINGS,
+  "/api/hub-chat": SETTINGS,
+  "/api/hub-accounts": SETTINGS,
+  "/api/org-accounts": "an organization's Claude credentials: they are managed by its admin, signed in, on the settings page",
+  "/api/chat": "the general chat runs an agent on the hub's machine, with the admin token; a host has its own conversation",
+  "/api/intake/": "the new-migration wizard: launching takes the admin token",
+};
 
 /**
  * @param rpc one JSON-RPC request through the host (`createBridge().rpc`)
@@ -193,6 +243,31 @@ async function bridgeCallUnscoped(rpc: (m: string, p: unknown) => Promise<unknow
   }
 }
 
+/** The parts of the host's answer to `ui/initialize` that the App uses. */
+export interface HostContext {
+  theme?: "light" | "dark";
+  displayMode?: string;
+  availableDisplayModes?: string[];
+}
+export interface HostCapabilities {
+  /** Which kinds of content `ui/update-model-context` takes. */
+  updateModelContext?: Record<string, unknown>;
+}
+export interface Host {
+  context: HostContext;
+  capabilities: HostCapabilities;
+}
+/** The mode the fullscreen button leads to; null = the host does not offer it, so there is no button. */
+export function nextDisplayMode({ context }: Host): "inline" | "fullscreen" | null {
+  const to = context.displayMode === "fullscreen" ? "inline" : "fullscreen";
+  return context.availableDisplayModes?.includes(to) ? to : null;
+}
+/** The host takes text as context for its conversation. An empty declaration names no kind it refuses. */
+export function takesContext({ capabilities }: Host): boolean {
+  const c = capabilities.updateModelContext;
+  return !!c && ("text" in c || Object.keys(c).length === 0);
+}
+
 /**
  * The host side of the MCP Apps handshake (SEP-1865): `ui/initialize`, then the `initialized`
  * notification — the host sends nothing to the view before it. Requests the host makes of the view
@@ -225,11 +300,13 @@ export function createBridge(parent: Window, self: Window, onNotification: (meth
   async function init() {
     const r = await rpc("ui/initialize", {
       protocolVersion: "2026-01-26",
+      // The schema's name is `appInfo`: a host on the official SDK refuses the handshake without it.
+      appInfo: { name: "parity-hub", version: "1" },
       clientInfo: { name: "parity-hub", version: "1" },
-      appCapabilities: {},
+      appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] },
     });
     notify("ui/notifications/initialized");
-    return (r ?? {}) as { hostContext?: { theme?: "light" | "dark" } };
+    return (r ?? {}) as { hostContext?: HostContext; hostCapabilities?: HostCapabilities };
   }
   return { rpc, notify, init };
 }

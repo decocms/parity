@@ -33,7 +33,7 @@ import { type ChatMigration, generalChat } from "../hub/general-chat.ts";
 import { postWebhook, startNotifier, webhookBody } from "../hub/notify.ts";
 import { type ChatFetch, type ChatWatched, chatClient, chatSay, chatConfig, firstDelivery, handleEvent, readChat, readChatState, startChatSink, testChat, verifyEvent, writeChatConfig } from "../hub/chat-bot.ts";
 import { wakeSession } from "../task/wake.ts";
-import { createAccounts } from "./hub-accounts.ts";
+import { SUBSCRIPTION_REFUSED, createAccounts, createOrgAccounts } from "./hub-accounts.ts";
 import { type Logins, createLogins } from "./hub-login.ts";
 import { type Given, SETTING_KEYS, type SettingKey, createSettings } from "./hub-settings.ts";
 import { readQuestions } from "../questions.ts";
@@ -132,6 +132,11 @@ export interface HubOptions {
    * machines, shared limits. Unset: the accounts screen is read-only and no machine can lease.
    */
   accountsDir?: string;
+  /** What encrypts the organizations' credentials (credential-box.ts): the key itself, or the file it is kept in (made on first use). */
+  credentialsKey?: string;
+  credentialsKeyFile?: string;
+  /** Test seam: the calls to Anthropic that check a credential. */
+  accountsFetch?: typeof fetch;
   /** Tests swap the `claude setup-token` runner. */
   logins?: Logins;
   /** Where "Usar nesta máquina" writes this host's machine credential (0600); `parity hub` sets `~/.config/parity/machine-token`. */
@@ -646,15 +651,19 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       if (!isAdmin(req)) return sendJson(res, 403, { error: "the admin token is required to launch (x-parity-admin)" });
       const { intake: parsed, errors } = parseIntake(obj.intake);
       if (!parsed) return sendJson(res, 400, { errors });
+      // The owner is the session's organization. Whatever the body, a header or the repo says is not read.
+      const orgId = people.get(req)?.org.id;
+      // Before anything is cloned: the agent it starts works on that organization's credential or not at all.
+      const claude = signIn ? orgAccounts.credentialFor(orgId) : null;
+      if (claude && "error" in claude) return sendJson(res, 409, { error: claude.error });
       try {
         const r = await launcher({
           intake: parsed,
+          ...(claude ? { env: claude.env } : {}),
           root: opts.launchRoot,
           name: typeof obj.name === "string" && obj.name ? obj.name : undefined,
           confirmAs: typeof obj.confirmAs === "string" && obj.confirmAs ? obj.confirmAs : undefined,
         });
-        // The owner is the session's organization. Whatever the body, a header or the repo says is not read.
-        const orgId = people.get(req)?.org.id;
         const slug = r.plan.slug.slice(0, 40);
         let id = slug;
         // The id may be taken by an organization this person cannot see: take another, or the new migration
@@ -787,6 +796,8 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     if (cp) return chatConfigRoute(req, res, cp[1]);
     const ap = /^(?:\/m\/[^/]+)?\/api\/hub-accounts(?:\/(accounts|machines|login|import|probe)(?:\/([\w.-]+))?)?$/.exec(path);
     if (ap) return accountsRoute(req, res, ap[1], ap[2]);
+    const op = /^\/api\/org-accounts(?:\/(accounts|login|import|probe)(?:\/([\w.-]+))?)?$/.exec(path);
+    if (op) return orgAccountsRoute(req, res, op[1], op[2]);
     // The wizard asks before any migration exists, and the machine is one for all of them.
     if (path === "/api/capacity" && req.method === "GET" && !view.only) return sendJson(res, 200, capacityView(process.cwd()));
     if (path.startsWith("/api/intake/")) return intake(req, res, path, url);
@@ -826,7 +837,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     const isRoot = rest === "/" || rest === "/index.html";
     if (rest === "/lite" || (isRoot && !uiDir)) {
       if (req.method !== "GET") return sendJson(res, 405, { error: "GET only" }, { allow: "GET" });
-      return send(res, 200, HUB_HTML, "text/html", { "content-security-policy": PAGE_CSP });
+      return send(res, 200, litePage(people.get(req)?.org.id), "text/html", { "content-security-policy": PAGE_CSP });
     }
     // `/new` is a screen of the app, not a file.
     if ((req.method === "GET" || req.method === "HEAD") && serveApp(res, !scope ? shellPath(rest) : rest)) return;
@@ -844,6 +855,9 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     return mig.route(req, res, rest, url, scope, isAdmin(req), who && (who.email ?? who.id));
   };
 
+  /** The page without a bundle, told the organization it is loaded in: it has no session of its own to ask. */
+  const litePage = (org?: string) =>
+    org === undefined ? HUB_HTML : HUB_HTML.replace('<html lang="en"', (tag) => `${tag} data-org="${org.replace(/[&<"]/g, (x) => `&#${x.charCodeAt(0)};`)}"`);
   /** The app's own screens at the root are not files. */
   const shellPath = (p: string) => (p === "/new" || p === "/chat" || p === "/settings" ? "/" : p);
 
@@ -899,16 +913,25 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     if (whole && !c.person.operator) return refuse(403, "só quem opera este hub faz isto: vale para a máquina inteira", "operator");
     // Its one conversation is about every migration at once, whoever reads it.
     if (rest === "/api/chat" && auth.orgs.length > 1) return refuse(403, "o assistente do hub fica desligado quando o hub atende mais de uma organização", "chat");
-    if (!c.person.admin) {
-      const tool = /^\/api\/tool\/([A-Z_]+)$/.exec(rest)?.[1];
-      const allowed = reads || (req.method === "POST" && (rest === "/api/routes/preview" || (tool !== undefined && !OWNER_WRITE_TOOLS.has(tool))));
-      if (!allowed) return refuse(403, "só administradores fazem isto: sua conta acompanha a migração", "role");
+    const tool = /^\/api\/tool\/([A-Z_]+)$/.exec(rest)?.[1];
+    const changesNothing = reads || (req.method === "POST" && (rest === "/api/routes/preview" || (tool !== undefined && !OWNER_WRITE_TOOLS.has(tool))));
+    // The session is one for every tab, and an unscoped route is "the active organization's migration": a tab opened
+    // before a switch would write into the next one. So the page says which organization it was loaded in. That only
+    // ever refuses: the organization served is the session's. A write that does not say is refused too where there is
+    // something to confuse. `/mcp` is not a page: its clients have no organization to say.
+    const page = req.headers["x-parity-page-org"];
+    if (page === undefined ? !changesNothing && rest !== "/mcp" && auth.orgs.length > 1 : page !== c.person.org.id) {
+      return refuse(409, "esta página foi aberta em outra organização: recarregue para continuar", "org-changed");
     }
+    if (!c.person.admin && !changesNothing) return refuse(403, "só administradores fazem isto: sua conta acompanha a migração", "role");
     auth.follow(c.session, c.person, res);
     return false;
   }
 
   const accounts = createAccounts({ dir: opts.accountsDir, localCredentialFile: opts.localCredentialFile });
+  const orgAccounts = createOrgAccounts({ dir: opts.accountsDir, key: opts.credentialsKey, keyFile: opts.credentialsKeyFile, probeFetch: opts.accountsFetch });
+  const locked = signIn ? orgAccounts.problem() : null;
+  if (locked) console.error(`hub: ${locked} (docs/hub.md, "Claude credentials per organization")`);
   const logins = opts.logins ?? createLogins();
   /** The account fields a sign-in carries from its start to its end (the token comes from the CLI). */
   const pendingLogin = new Map<string, unknown>();
@@ -992,6 +1015,35 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
           ? req.method === "DELETE" ? accounts.removeAccount(id as string) : accounts.patchAccount(id as string, body)
           : req.method === "POST" ? accounts.addAccount(body) : accounts.patchPool(body);
     // The new machine's credential rides in this one answer and is never in `view()`.
+    return sendJson(res, r.status, r.status === 200 ? { ...view(), ...r.body } : r.body);
+  }
+
+  /**
+   * The active organization's own Claude credentials. The organization is the session's and nothing in the
+   * request is read as one; another's credential is not in this store, so its name answers like an unused one.
+   */
+  async function orgAccountsRoute(req: IncomingMessage, res: ServerResponse, kind: string | undefined, id: string | undefined) {
+    const org = people.get(req)?.org.id;
+    if (!org) return sendJson(res, 404, { error: "not found" }); // no sign-in, no organizations
+    const store = orgAccounts.of(org);
+    const view = () => ({ ...store.view().body, canWrite: Boolean(isAdmin(req) && store.dir) });
+    if (req.method === "GET" && !kind) return sendJson(res, 200, view());
+    if (!isAdmin(req)) return sendJson(res, 403, { error: "só administradores fazem isto: sua conta acompanha a migração" });
+    if (kind === "login" || kind === "import") return sendJson(res, 403, { error: SUBSCRIPTION_REFUSED });
+    const allowed = !kind ? "POST" : kind === "accounts" && id ? "DELETE" : kind === "probe" && id ? "POST" : null;
+    if (req.method !== allowed) return sendJson(res, 405, { error: "method not allowed" });
+    let r: ReturnType<typeof store.view>;
+    if (kind === "accounts") r = store.removeAccount(id as string);
+    else if (kind === "probe") r = await store.probe(id as string);
+    else {
+      let body: unknown;
+      try {
+        body = JSON.parse((await readBody(req)) || "{}");
+      } catch {
+        return sendJson(res, 400, { error: "the body must be JSON" });
+      }
+      r = store.addAccount(body);
+    }
     return sendJson(res, r.status, r.status === 200 ? { ...view(), ...r.body } : r.body);
   }
 
@@ -1165,7 +1217,9 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       return sendJson(res, 400, { error: "invalid JSON" });
     }
     const org = people.get(req)?.org.id;
-    const r = chat.send(text, signIn ? chatMigrations.filter((m) => m.orgId === org) : chatMigrations);
+    const claude = signIn ? orgAccounts.credentialFor(org) : null;
+    if (claude && "error" in claude) return sendJson(res, 409, { error: claude.error });
+    const r = chat.send(text, signIn ? chatMigrations.filter((m) => m.orgId === org) : chatMigrations, claude?.env);
     return r.ok ? sendJson(res, 200, { ok: true }) : sendJson(res, r.status, { error: r.error });
   }
 

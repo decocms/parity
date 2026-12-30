@@ -223,6 +223,9 @@ export const PATTERN_ENTRIES: readonly RegExp[] = [
 // Where a known-wrong copy belongs
 // ---------------------------------------------------------------------------------------------
 
+/** Named because `parity readiness --cutover` also looks for it: notes left here were never judged. */
+export const GO_LIVE_NOTES = { pattern: "^go-?live-?(notes?|checklist)$", home: "the `cutover` section of qa/checklist.json (`parity qa checklist add <id> --section cutover --label <what to verify>`, gated by `parity readiness --cutover`)" };
+
 /**
  * Hints for the names agents actually invented, matched case-insensitively against a top-level
  * `migration.json` key or an entry of `.parity/`. First match wins. Plain regex sources so the hook
@@ -238,7 +241,7 @@ export const MISPLACED: readonly { pattern: string; home: string }[] = [
   { pattern: "^migration-plan.+\\.json$", home: "migration-plan.json (merge with `parity plan merge`)" },
   { pattern: "\\.local\\.json$", home: "the file it shadows (the registered one is the only copy)" },
   { pattern: "\\.(pid|log)$", home: "jobs/<name>.pid / jobs/<name>.log" },
-  { pattern: "^go-?live-?(notes?|checklist)$", home: "the `cutover` section of qa/checklist.json (`parity qa checklist add <id> --section cutover --label <what to verify>`, gated by `parity readiness --cutover`)" },
+  GO_LIVE_NOTES,
   { pattern: "^routing-?conflicts?$", home: "a parked question (`parity question add`), then `state.decisions` once the owner answers (`parity state append decisions`)" },
   { pattern: "^lock-?files?(-?rules?)?$", home: "`conventions.rules`, which porter and fixer receive verbatim" },
 ];

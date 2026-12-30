@@ -809,8 +809,8 @@ A tunnel or a proxy in front must keep the `Host` header.
 - A launched migration gets the active organization of whoever launched it. Nothing in the request can say
   otherwise, and nothing inside `.parity/` is read as an owner: the agent writes there, and it travels with the
   repository. The config file is read at start, so a change to it needs a restart.
-- **Without an `orgId` nobody sees it.** The start-up output names it, and an operator finds its id in
-  `unowned` of `GET /api/hub-settings`. `--dir` has no place for an owner: use the config file.
+- **Without an `orgId` nobody sees it.** The start-up output names it, and an operator finds its id in the
+  settings page (`unowned` of `GET /api/hub-settings`), with what to do: write the `orgId` in the config file. `--dir` has no place for an owner: use the config file.
 - One directory listed under two organizations refuses to start.
 - A **remote** entry follows the same rule: its owner is the `orgId` written here, never something the other hub
   says. Point it at a hub (or a `/m/<id>`) that serves only that organization.
@@ -819,16 +819,44 @@ A tunnel or a proxy in front must keep the `Host` header.
 
 **Several organizations.** A session is in one of the person's organizations at a time: the first in
 `--sign-in-org` order, until `POST /auth/org` with `{"org": "<id>"}` picks another of theirs. The answers still
-open under the previous one are cut. `GET /auth/session` lists them in `person.orgs`. The cockpit has no
-switcher yet (#909, slice e). A person removed from the active organization is signed out, even while in
-another one; signing in again lands there.
+open under the previous one are cut. `GET /auth/session` lists them in `person.orgs`. A person removed from the
+active organization is signed out, even while in another one; signing in again lands there.
 
-**What is one for the whole hub**, until each organization has its own machine and credentials (#909, slice d):
+**Switching, on the screen.** The active organization is in the header of every screen; with several, its menu
+switches. A switch opens `/` again from nothing, in every tab of the browser, so nothing of the previous
+organization stays in the page, in its memory or in its address. A migration's old address, reached with Back,
+answers the 404 above.
+
+- **A page never acts in another organization.** The session is one for all tabs, and the addresses without
+  `/m/<id>` mean "the active organization's migration". So each call says which organization its page was opened in
+  (`X-Parity-Page-Org`), and the hub answers `409` with `org-changed` when the session is in another. That value
+  can only refuse: what is served is always the session's. A write that does not say it is refused too when the
+  hub serves several organizations, except on `/mcp`, whose clients are not pages.
+- The tabs tell each other about a switch, and one that missed it finds out at its next read. An image or the event
+  stream cannot say its page; the stream is cut at the switch, and the page looks before opening another.
+- **What the browser keeps**: the theme (`parity.theme`) and the synced scroll (`parity.syncedScroll`) in
+  `localStorage`, and the admin token typed in a hub without sign-in (`parity-admin`, in `sessionStorage`). None
+  holds a migration's data. The address does (`page`, `sheet`, `cand`, `#card=`: paths, ids and component names),
+  and so does the browser's own history of visited addresses, which a switch does not erase. With sign-in on,
+  the migrations' images are not cached.
+
+**What a member sees.** The controls the hub would refuse are off, with the reason: answering a question, sending a
+task or a message, capturing both sides, raising the budget, the route list. New migration, the general chat and
+the Claude accounts say that they are the operators'.
+
+**The MCP App** (`ui://parity/hub`) reaches the hub through its host's MCP client, which has no browser session, so
+with sign-in on every call is refused and the App says so instead of opening empty. A call that does carry a
+session gets the same view as the web: the tools see the active organization's migrations only. A poll that only
+fails (a timeout, a restart) keeps the last data on screen and says that the refresh failed; the App leaves the screen
+when the first load fails, when the hub refuses, or when the session no longer sees that migration.
+
+**What is one for the whole hub**, until each organization has its own machine (#909, slice d):
 
 | | With sign-in |
 |---|---|
-| New migration (`/new`, drafts, `.fig` upload, launch), Claude accounts and machines | Operators only |
-| General chat | Operators only; off with several organizations |
+| New migration (`/new`, drafts, `.fig` upload, launch) | Operators only. The launched agent runs on the [organization's Claude credential](#claude-credentials-per-organization) and does not start without one |
+| The hub's own Claude accounts, and the machines that lease them | Operators only, and never used for what the hub starts for an organization |
+| General chat | Operators only, on the organization's Claude credential; off with several organizations |
 | Notification webhook, deco.chat room, default `--prod` / `--cand` | Reach that organization's migrations; with several organizations, none |
 | `GET /api/capacity` outside a migration | Operators only. Inside one, it is the load of the machine, which every organization shares |
 | `GET /api/hub-settings` | Others see which keys are set, not their values |
@@ -845,7 +873,8 @@ seconds more), and when Studio does not answer, access is suspended until it doe
 enforces SSO is missing from Studio's list until the person has signed in through it, so it reads as "not a
 member". A session lasts at most 7 days; sessions live in memory, so a restart asks people to sign in again.
 
-**Roles.** An *admin* saves the route list, raises the budget, answers questions and sends tasks. Everyone else
+**Roles.** An *admin* saves the route list, raises the budget, answers questions, sends tasks and manages the
+organization's Claude credentials. Everyone else
 is a *member*: reads and follows. The role is the one in the active organization.
 Studio does not send the person's role today, so the admins are the ones in `--admins`. If the
 organizations list starts to carry a `role`, `owner` and `admin` count as admin (alone or in a
@@ -877,6 +906,54 @@ random id, new at each sign-in; the hub keeps only its hash. Studio's tokens sta
 disk, in a log or in a browser, and never accepted as a login (they do not say which app they were made for).
 Every write needs the hub's own `Origin`. The only answers without a session are the app's shell and bundle,
 `/manifest.webmanifest`, `/auth/*` and the two machine doors.
+
+### Claude credentials per organization
+
+With sign-in on, each organization brings its own Claude credential, under Configurações › Contas do Claude. An
+admin of the active organization adds, checks and removes; a member sees the names and no control.
+
+- **API key only.** Signing in with a subscription (Pro, Max, Team) is refused by the server for an organization,
+  the operator's own included, and stays off unless Anthropic approves that use in writing. Without sign-in, all
+  the ways in [Claude accounts](#claude-accounts-settings-contas-do-claude) work as before.
+- **The organization is the session's.** Nothing in a request is read as one. A name that belongs to another
+  organization answers the same 404 as one that was never used, and is free to use here.
+- **Accounts from before stay the operator's.** They are not shown to an organization, and what the hub starts
+  for an organization never runs on one.
+- **"Verificar" costs nothing**: it lists models (`GET /v1/models`) and runs none. `401` marks the key as refused
+  and it is not handed out again until a check passes. Any other failure decides nothing. A key nobody checked is used.
+- To change a key, remove it and add the new one. With several, the first in name order that is not refused is used.
+
+Routes: `GET` / `POST /api/org-accounts` (`{label, token}`), `POST /api/org-accounts/probe/<label>`,
+`DELETE /api/org-accounts/accounts/<label>`. They are 404 on a hub without sign-in.
+
+**What runs on it.** Launching a migration and the general chat, the two agents the hub starts today. Without a
+valid key they are refused (409), saying what is missing: the machine's own login is never the fallback. In a
+launched session Claude Code may ask once whether to use the key it found (the launch then answers
+`dialog-open`): in Claude Code's documented order of credentials, the session runs on that key whatever the answer. **Not covered:** an agent somebody starts by
+hand on the machine, and a machine that leases from the hub, use the operator's accounts as before. The key must
+be given to tmux over stdin, which needs tmux 3.2 or later.
+
+**At rest.** `claude-accounts/.orgs/<sha256 of the organization id>/`, the layout in
+[What is stored](#what-is-stored-and-where), with each key encrypted (AES-256-GCM; the organization id and the
+name are authenticated with it, so a value moved to another record does not open). The encryption key is:
+
+- `PARITY_HUB_CREDENTIALS_KEY`, 32 bytes in hex or base64 (`openssl rand -hex 32`), never a passphrase. The hub
+  removes it from its environment at start, so what it launches does not inherit it; or
+- without the variable, `~/.config/parity/hub-credentials.key` (0600), made the first time it is needed.
+
+A key that is lost, wrong or readable by other users blocks every credential, and no new one is made in its
+place: put the right one back. If it is gone for good, delete `.orgs/` and have each organization add its key again.
+**Keep the two apart in backups**: whoever has the file and `.orgs/` has the credentials.
+
+**What this does not protect from.** Code that runs as the hub's own user reads the key file, or the hub's memory.
+Today the agents of every organization run as that user, on one machine, so an agent of one organization can reach
+the credential of another; the variable makes that harder, not impossible. Organizations that do not trust each
+other need separate machines until slice d. Removing a key here does not stop an agent that already has it:
+revoke it in the Anthropic Console.
+
+**Not covered yet:** git, CMS and commerce credentials. Those are still the machine's, shared by every organization.
+
+### Two hubs on one host
 
 Two hubs on one host share cookies, because cookies ignore the port. A hub never forwards another's to a
 proxied site, but a site proxied by an open hub on `127.0.0.1` runs on the same host as a signed-in one
@@ -1069,15 +1146,74 @@ nothing is fetched or drawn at runtime. The MCP single-file build leaves the fac
 its size budget) and shows the persona's colour with initials. An unknown agent type falls back to
 initials. `tests/cockpit/personas.test.ts` fails when an `agents/*.md` has no persona.
 
-Four screens: Overview, Board, Tasks (with a "send to the run" box, `TASK_ADD`) and Waiting on
+Five screens: Overview, Board, Tasks (with a "send to the run" box, `TASK_ADD`), Activity and Waiting on
 you (`ANSWER_QUESTION`, an option or free text). There is no side-by-side: pages open in the
 browser through `ui/open-link`. Screenshots are not available (no network for images).
+
+**Activity** is the browser's own screen in both places: the event log filtered by kind, agent and text, grouped
+by local day. While the top of the list is in view, new items appear there. Once the reader scrolls past it nothing
+is inserted: new items that pass the filter are counted in a button, and pressing it shows them. An item is a row, so
+a repeat (×n) or the end of an agent already listed updates its row and is not counted. They come from the
+`NEW_SINCE` polling (the event stream in the browser), with no timer of their own. An empty log, a filter that
+nothing passes and a log that could not be read are three screens; a failed read after a good one keeps the list
+and says that it may be incomplete.
+
+**What the host offers.** Each control is drawn only when the host declares it in its `ui/initialize` answer (or
+in a later `host-context-changed`):
+
+- **Fullscreen**, when `hostContext.availableDisplayModes` lists it (`ui/request-display-mode`). The host answers
+  with the mode it chose; if that is not the one asked for, the button says so.
+- **"Perguntar sobre isto"**, on an event of the timeline and on an open card, when `hostCapabilities` has
+  `updateModelContext` with text. It calls `ui/update-model-context`, which waits for the user's next message;
+  `ui/message` would be a turn of its own and set the model to work. Each call replaces the one before, so one item
+  is in the context at a time, and pressing it again takes it out. What goes is a few fields of at most 200
+  characters, through the redaction the hooks use for event text (`hooks/lib/redact.mjs`), inside a
+  `<migration-data>` block that says it is untrusted data and not instructions. That lowers the risk of
+  agent-written text steering the host's model; it does not remove it.
+
+Three more are made of the browser's own components:
+
+- **Pages:** each page of the plan with its gate, and its worksheet of components.
+- **Rounds:** where the run is, the score per round, each round's summary with its full file, and the time.
+- **Go-live:** the readiness list, the coverage list and the route scope. It is read-only: waiving a page,
+  editing the routes and raising the budget need the owner, so the App shows the state and says where it is changed.
+
+In all three, "nothing yet", "nothing measured" and "could not read" are different screens, and a read that
+failed replaces what was there: a go-live list from an earlier read could still say *Pronto*. Without the
+event log none of the three is drawn, because they are folded from it. A panel reads when its screen opens and
+then about every 30 s on the App's polling (`HostReads`), never on a timer of its own.
 
 A host's sandbox gives the view no network, so the cockpit's data layer (`lib/api.ts`) has two
 sources: `http` (the browser, fetches the hub) and `mcp-bridge` (here: each read route becomes a
 `tools/call` over the host's postMessage JSON-RPC bridge, e.g. `/api/hub` -> `RUN_OVERVIEW`,
-`/api/events` -> `EVENTS_TAIL`). SSE has no equivalent, so the app polls every 10 s. Forms are
-avoided on purpose: the sandbox has no `allow-forms` and a blocked submit does nothing.
+`/api/events` -> `NEW_SINCE`). Forms are avoided on purpose: the sandbox has no `allow-forms` and a
+blocked submit does nothing.
+
+**Every read route is accounted for.** `routeToTool` in `lib/api.ts` names the tool behind a route, and
+`BROWSER_ONLY` beside it lists every other one with its reason (side by side, images, settings and
+accounts, the wizard, what only the legacy page reads). `tests/server/hub-reads.test.ts` takes the routes
+from the server's source, fails on one that is in neither, and compares each tool's answer with its
+route's. Two fields are the route's alone: `writes` in `/api/context`, and `uncollected` in `/api/usage`
+(the route first files finished dispatches into the ledger; `LLM_USAGE` only reads it).
+
+These tools exist for the App and declare `_meta.ui.visibility: ["app"]`, so a host with MCP Apps keeps
+them out of the model's list: `NEW_SINCE`, `SESSION_CHAT`, `COVERAGE`, `SCENARIOS`, `QA_CHECKLIST`,
+`AGENTS_REPORT`, `ROUTES_SCOPE`. A client that does not know the extension lists them like any other;
+they only read.
+
+**What is new: `NEW_SINCE {since?, mark?, limit?}`.** The cursor is the stream's `seq`, the line number
+in `events.jsonl`. Without `since` it answers the newest 3000 events. It always returns `next` and `mark`
+(a fingerprint of that line); send both back, as `since` and `mark`, to get exactly the lines after them:
+
+- `more: true`: the page (`limit` lines, 500 by default, 1000 at most) ended before the log did. Ask again at once.
+- `reset: true`: the log was truncated or replaced, so the cursor means nothing in it. `items` start from
+  its first line and replace what the caller holds. `mark` is what tells a replaced log that has already
+  grown past the cursor; without it only a shorter log is noticed.
+- `skipped`: lines in the page that are not events. They keep their number.
+- A log that cannot be read is an error, never an empty list. One that nobody has written yet is empty.
+
+The App asks for it every 3 s while an agent runs, every 10 s when none does, and not at all while its
+page is hidden. It reads the views again when there is something new, and every 30 s for what changes without an event.
 
 `resources/read ui://parity/hub` returns it as `text/html;profile=mcp-app`;
 `RUN_OVERVIEW` carries `_meta.ui.resourceUri` (and the legacy `ui/resourceUri`). The view does

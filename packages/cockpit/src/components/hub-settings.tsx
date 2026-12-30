@@ -11,7 +11,7 @@ import { adminSeed, mayOperate, signedIn } from "../lib/session.ts";
 import { S } from "../lib/strings.ts";
 import { StatusChip } from "./hub-parts.tsx";
 import { MachineChips } from "./hub-machine.tsx";
-import { AccountsTab, MachinesTab, useAccounts } from "./hub-accounts.tsx";
+import { AccountsTab, MachinesTab, OrgAccounts, useAccounts } from "./hub-accounts.tsx";
 
 // The admin token lives for the tab only, as in the chat: whoever holds it can change how the hub is reached.
 const KEY = "parity-admin";
@@ -170,7 +170,7 @@ function ChatMentions({ admin, canWrite }: { admin: string; canWrite: boolean })
 export function SettingsPage() {
   const [view, setView] = useState<SettingsView | null | undefined>(undefined);
   const [admin, setAdmin] = useState(() => adminSeed(sessionStorage.getItem(KEY) ?? ""));
-  const [tab, setTab] = useState<Tab>(() => (TABS as readonly string[]).includes(location.hash.slice(1)) ? (location.hash.slice(1) as Tab) : mayOperate() ? "contas" : "hub");
+  const [tab, setTab] = useState<Tab>(() => (TABS as readonly string[]).includes(location.hash.slice(1)) ? (location.hash.slice(1) as Tab) : "contas");
   const load = useCallback(() => void loadSettings().then(setView), []);
   useEffect(load, [load]);
   const [unlockOpen, setUnlockOpen] = useState(false);
@@ -197,6 +197,14 @@ export function SettingsPage() {
       <main className="mx-auto w-full max-w-3xl p-3 sm:p-6">
         {view === undefined && <Skeleton className="h-10 w-72" />}
         {view === null && <p role="alert" className="text-sm text-tone-bad">Não deu para ler as configurações deste hub (ele pode ser mais antigo que esta página).</p>}
+        {/* Above the tabs: nobody else can see these, so nobody else will say so. */}
+        {(view?.unowned?.length ?? 0) > 0 && (
+          <section className="surface mb-5 grid gap-2 p-4" data-testid="unowned">
+            <h2 className="text-sm font-medium text-tone-warn">{S.unowned.title(view?.unowned?.length ?? 0)}</h2>
+            <ul className="flex flex-wrap gap-1.5">{view?.unowned?.map((id) => <li key={id} className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-xs">{id}</li>)}</ul>
+            <p className="text-meta">{S.unowned.text}</p>
+          </section>
+        )}
         {view && (
           <Tabs value={tab} onValueChange={pick} className="min-w-0 gap-5">
             <TabsList>
@@ -204,7 +212,11 @@ export function SettingsPage() {
               <TabsTrigger value="maquinas">Máquinas</TabsTrigger>
               <TabsTrigger value="hub">Hub</TabsTrigger>
             </TabsList>
-            <TabsContent value="contas" className="min-w-0"><AccountsTab s={accounts} admin={admin} onUnlock={() => setUnlockOpen(true)} /></TabsContent>
+            <TabsContent value="contas" className="grid min-w-0 gap-8">
+              {signedIn() && <OrgAccounts admin={admin} />}
+              {signedIn() && mayOperate() && <h2 className="-mb-4 text-sm font-medium">Contas do hub, de quem opera</h2>}
+              {mayOperate() && <AccountsTab s={accounts} admin={admin} onUnlock={() => setUnlockOpen(true)} />}
+            </TabsContent>
             <TabsContent value="maquinas" className="min-w-0"><MachinesTab s={accounts} /></TabsContent>
             <TabsContent value="hub" className="grid min-w-0 gap-3">
               {view.chat?.error && <p role="alert" className="surface p-3 text-sm text-tone-bad" data-testid="chat-error">O parity bot está com erro: o deco.chat recusou o último post (HTTP {view.chat.error.status}, {new Date(view.chat.error.at).toLocaleString("pt-BR")}). Confira a sala, o id e o token do bot; ele tenta de novo a cada 10 minutos.</p>}
