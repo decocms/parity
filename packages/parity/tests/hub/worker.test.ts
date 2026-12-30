@@ -406,7 +406,8 @@ describe("the local worker", () => {
     await w.run(task(), lease());
     expect(seen.at(-1)?.login).toBe("another-person");
     expect(Object.keys(seen.at(-1)?.env ?? {}).filter((k) => /^GH_|^GIT_/.test(k))).toEqual([]);
-  });
+    // Many real git runs: 5 s alone, past the default 10 s on a loaded machine.
+  }, 30_000);
 
   it("beats while it waits and works, and an abort ends both", async () => {
     let beats = 0;

@@ -33,6 +33,7 @@ import {
 } from "./hub-migration.ts";
 import { capacityView } from "../hub/milestones.ts";
 import { type ChatMigration, generalChat } from "../hub/general-chat.ts";
+import { withGitAccess } from "../hub/org-git.ts";
 import { postWebhook, startNotifier, webhookBody } from "../hub/notify.ts";
 import { type ChatFetch, type ChatWatched, chatClient, chatSay, chatConfig, firstDelivery, handleEvent, readChat, readChatState, startChatSink, testChat, verifyEvent, writeChatConfig } from "../hub/chat-bot.ts";
 import { wakeSession } from "../task/wake.ts";
@@ -662,10 +663,13 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       // Before anything is cloned: the agent it starts works on that organization's credential or not at all.
       const claude = signIn ? orgAccounts.credentialFor(orgId) : null;
       if (claude && "error" in claude) return sendJson(res, 409, { error: claude.error });
+      // Its clones and its session's `git` and `gh` too: the organization's, never the machine's logins.
+      const tools = signIn ? orgAccounts.sessionTools(orgId) : null;
+      if (tools && "error" in tools) return sendJson(res, 409, { error: tools.error });
       try {
         const r = await launcher({
           intake: parsed,
-          ...(claude ? { env: claude.env } : {}),
+          ...(claude && tools ? { env: { ...claude.env, ...tools.env } } : {}),
           root: opts.launchRoot,
           name: typeof obj.name === "string" && obj.name ? obj.name : undefined,
           confirmAs: typeof obj.confirmAs === "string" && obj.confirmAs ? obj.confirmAs : undefined,
@@ -890,12 +894,12 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     if (!page) return sendJson(res, 404, { error: `the plan has no page ${asked}` });
     const key = JSON.stringify([dir, page]);
     if (loops.has(key)) return sendJson(res, 409, { error: `a loop of ${page} already runs in this hub` });
-    const { credential, tools, missing } = orgAccounts.forLoop(src.orgId);
+    const { credential, tools, git, missing } = orgAccounts.forLoop(src.orgId);
     const error = missing();
     if (error) return sendJson(res, 409, { error });
     const stop = new AbortController();
     loops.set(key, stop);
-    runPageLoopIn(dir, page, { credential, tools, approvals: seal, signal: stop.signal })
+    runPageLoopIn(dir, page, { credential, tools, git, approvals: seal, signal: stop.signal })
       .then((out) => console.error(`hub: page loop ${src.id} ${page}: ${out.end}${out.why ? ` (${out.why})` : ""}: ${out.reason}`))
       .catch((e) => console.error(`hub: page loop ${src.id} ${page} failed: ${(e as Error).message}`))
       .finally(() => loops.delete(key));
@@ -1266,7 +1270,10 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     const org = people.get(req)?.org.id;
     const claude = signIn ? orgAccounts.credentialFor(org) : null;
     if (claude && "error" in claude) return sendJson(res, 409, { error: claude.error });
-    const r = chat.send(text, signIn ? chatMigrations.filter((m) => m.orgId === org) : chatMigrations, claude?.env);
+    // It runs `git` and `gh` with bypassed permissions: on the organization's GitHub, never the machine's logins.
+    const tools = signIn ? orgAccounts.sessionTools(org) : null;
+    if (tools && "error" in tools) return sendJson(res, 409, { error: tools.error });
+    const r = chat.send(text, signIn ? chatMigrations.filter((m) => m.orgId === org) : chatMigrations, claude && tools ? { ...claude.env, ...tools.env } : undefined);
     return r.ok ? sendJson(res, 200, { ok: true }) : sendJson(res, r.status, { error: r.error });
   }
 
@@ -1293,7 +1300,10 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   }
 
   const server = createServer((req, res) => {
-    handle(req, res).catch((err) => {
+    // A request reaches only its organization's migrations, so its `gh` (a card's PR, the board's badges) is that
+    // organization's too (org-git.ts). Read when first needed: by then the gate has named the person.
+    const git = signIn ? () => orgAccounts.gitFor(people.get(req)?.org.id) : undefined;
+    withGitAccess(git, () => handle(req, res)).catch((err) => {
       try {
         sendJson(res, 500, { error: (err as Error).message });
       } catch {

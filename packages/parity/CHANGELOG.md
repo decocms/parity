@@ -22,6 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Security
 
+* **With sign-in, the hub's own `git` and `gh` calls for a migration use its organization's GitHub credential
+  (#909).** These are the worktree fetch, the push of unfinished work, the page loop's PR and deploy reads and its
+  `parity` steps, and the board's PR badges. The project-form launch and the general chat now need that credential
+  too (`409` without it). The machine's logins are never the fallback. Nothing changes without sign-in.
+
 * **LLM calls through the Claude Agent SDK no longer have tools.** They were meant to run with none, but
   the option used only skips the approval prompt, so the model could still read files of the machine while
   it analysed the text of a third-party page. Calls through the Anthropic API or OpenRouter were not affected.

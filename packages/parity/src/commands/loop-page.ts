@@ -4,6 +4,7 @@ import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { type ApprovalVerifier, closedApprovals } from "../hub/approval-seal.ts";
 import { readJson } from "../hub/data.ts";
+import { type GitAccess, withGitAccess } from "../hub/org-git.ts";
 import {
   type PageLoopOutcome,
   github,
@@ -52,25 +53,30 @@ export function runPageLoopIn(
   o: {
     credential?: () => OrgCredential;
     tools?: (agent: string) => OrgTools;
+    /** The organization's GitHub for the loop's own `git` and `gh` (org-git.ts). Absent = the machine's, as before. */
+    git?: () => GitAccess;
     approvals?: ApprovalVerifier;
     signal: AbortSignal;
   },
 ): Promise<PageLoopOutcome> {
   const target = dirname(dir);
   const repo = readJson<{ target?: { repo?: string } }>(`${dir}/migration.json`)?.target?.repo;
-  return runPageLoop(
-    { dir, page, signal: o.signal },
-    {
-      worker: localWorker({
-        dir,
-        repoDir: target,
-        credential: o.credential,
-        tools: o.tools,
-        approvals: o.approvals,
-      }),
-      parity: parityProcess(dir, o.credential),
-      github: github(dir, target, repo),
-    },
+  // Everything the loop starts runs in this scope: the worker's fetch and push, the lookups, the WIP push.
+  return withGitAccess(o.git, () =>
+    runPageLoop(
+      { dir, page, signal: o.signal },
+      {
+        worker: localWorker({
+          dir,
+          repoDir: target,
+          credential: o.credential,
+          tools: o.tools,
+          approvals: o.approvals,
+        }),
+        parity: parityProcess(dir, o.credential),
+        github: github(dir, target, repo),
+      },
+    ),
   );
 }
 
@@ -109,6 +115,7 @@ export async function loopPageCommand(
     const out = await runPageLoopIn(dir, page, {
       credential: access?.credential,
       tools: access?.tools,
+      git: access?.git,
       approvals: access ? closedApprovals(OUTSIDE_HUB) : undefined,
       signal: stop.signal,
     });

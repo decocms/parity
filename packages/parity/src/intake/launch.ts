@@ -42,19 +42,24 @@ export interface LaunchOptions {
   confirmAs?: string;
   pluginDir?: string;
   now?: () => Date;
-  /** The Claude credential the session runs on (undefined = unset that variable). Without it, the machine's own login. */
+  /**
+   * The Claude credential the session runs on, and with sign-in the organization's GitHub and tools (undefined =
+   * unset that variable). The clones get it too. Without it, the machine's own logins.
+   */
   env?: Record<string, string | undefined>;
 }
 
 /** Injected so tests never touch tmux, git or the disk. */
 export interface Exec {
-  run(cmd: string[], cwd?: string, input?: string): { status: number; stdout: string };
+  /** `env`: what to change in this process's environment for the command (undefined = unset). */
+  run(cmd: string[], cwd?: string, input?: string, env?: Record<string, string | undefined>): { status: number; stdout: string };
   exists(path: string): boolean;
 }
 
 export const realExec: Exec = {
-  run(cmd, cwd, input) {
-    const r = spawnSync(cmd[0] as string, cmd.slice(1), { cwd, input, encoding: "utf8", timeout: 600_000 });
+  run(cmd, cwd, input, env) {
+    const merged = env ? Object.fromEntries(Object.entries({ ...process.env, ...env }).filter(([, v]) => v !== undefined)) : undefined;
+    const r = spawnSync(cmd[0] as string, cmd.slice(1), { cwd, input, encoding: "utf8", timeout: 600_000, env: merged });
     return { status: r.status ?? 1, stdout: r.stdout ?? "" };
   },
   exists: existsSync,
@@ -228,7 +233,8 @@ export async function launchMigration(opts: LaunchOptions, exec: Exec = realExec
       return { plan, migrate: await sendWhenIdle(exec, plan.session) };
     } else {
       const s = opts.env && step.cmd[1] === "new-session" ? newSession(step.cmd, opts.env) : { cmd: step.cmd, input: undefined };
-      const r = exec.run(s.cmd, step.cwd, s.input);
+      // A clone is the organization's read of its repository. Not tmux: a server it starts keeps that environment for every later session.
+      const r = exec.run(s.cmd, step.cwd, s.input, step.cmd[0] === "git" ? opts.env : undefined);
       if (r.status !== 0) throw new Error(`${step.what} failed: ${step.cmd.join(" ")}`);
     }
   }

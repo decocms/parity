@@ -52,13 +52,17 @@ describe("whose credentials a page loop runs on", () => {
     expect(orgAccess(parity("acme"), config)?.tools("fixer")).toMatchObject({
       env: { GH_TOKEN: token },
     });
+    // The loop's own `git` and `gh` (fetch, push, PR lookups): the same organization's token.
+    expect(orgAccess(parity("acme"), config)?.git()).toEqual({ token });
     const other = orgAccess(parity("store-b"), config);
     expect(other?.missing()).toMatch(/Claude.*GitHub/);
     expect(JSON.stringify(other?.tools("fixer"))).not.toContain(token);
+    expect(other?.git()).toEqual({ error: expect.stringContaining("GitHub") });
   });
   it("with sign-in, a migration nobody owns gets an error too", () => {
     vi.stubEnv("PARITY_HUB_SIGN_IN_ORG", "org_a");
     expect(orgAccess(parity("alone"), config)?.credential()).toEqual({ error: expect.any(String) });
+    expect(orgAccess(parity("alone"), config)?.git()).toEqual({ error: expect.any(String) });
   });
   it("without sign-in nothing changes: the machine's pool or login", () => {
     expect(orgAccess(parity("alone"), config)).toBeUndefined();

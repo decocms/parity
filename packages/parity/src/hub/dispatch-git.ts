@@ -15,6 +15,7 @@ import { execFile } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { readJson } from "./data.ts";
+import { NoGitAccess, gitChildEnv } from "./org-git.ts";
 
 /**
  * What an agent reaches GitHub with: this process's own `GH_TOKEN`, for `gh` and for `git push`. Without it an
@@ -86,15 +87,23 @@ export async function remoteEnv(cwd: string, remote: string): Promise<NodeJS.Pro
   );
   // A path on this disk is a repository whose hooks run here, with this environment.
   const web = url.ok && url.out.split("\n").every((u) => /^https:\/\//i.test(u));
-  return web && settings.ok && !planted ? pick(PLAIN, REACH, TOKENS) : pick(PLAIN, REACH);
+  const safe = web && settings.ok && !planted;
+  // A signed-in organization's migration: its token instead of the hub's, under the same test.
+  return gitChildEnv(safe ? pick(PLAIN, REACH, TOKENS) : pick(PLAIN, REACH), { token: safe });
 }
 
 const REMOTE = /^(push|fetch|pull|ls-remote)$/;
-export const git = async (cwd: string, args: string[], timeout = 15_000) => {
+export const git = async (cwd: string, args: string[], timeout = 15_000): Promise<GitResult> => {
   // Without a remote in the arguments git chooses one: `remoteEnv` then finds no url, and gives no token.
-  const env = REMOTE.test(args[0] ?? "")
-    ? await remoteEnv(cwd, args.slice(1).find((a) => !a.startsWith("-")) ?? "")
-    : pick(PLAIN);
+  let env: NodeJS.ProcessEnv;
+  try {
+    env = REMOTE.test(args[0] ?? "")
+      ? await remoteEnv(cwd, args.slice(1).find((a) => !a.startsWith("-")) ?? "")
+      : pick(PLAIN);
+  } catch (e) {
+    if (e instanceof NoGitAccess) return { ok: false, out: "", err: e.message };
+    throw e;
+  }
   return spawnGit(cwd, args, timeout, env);
 };
 

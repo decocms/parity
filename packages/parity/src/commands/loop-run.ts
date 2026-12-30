@@ -34,6 +34,7 @@ export async function loopRunCommand(opts: {
           runPageLoopIn(dir, page, {
             credential: access?.credential,
             tools: access?.tools,
+            git: access?.git,
             approvals: access ? closedApprovals(OUTSIDE_HUB) : undefined,
             signal,
           }),

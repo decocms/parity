@@ -785,12 +785,87 @@ describe("hub: an organization's Claude credentials", () => {
       });
       return [r.status, (await r.json()).error];
     };
-    await add(await as(B, "admin"), "of-b", KEY_B); // another organization's does not count
+    const b = await as(B, "admin");
+    await add(b, "of-b", KEY_B); // another organization's does not count
+    await addTool(b, "github", "of-b", { token: GH_B });
     expect(await launch("shop")).toEqual([409, expect.stringContaining("API key")]);
     expect(launched).toEqual([]);
     await add(boss, "main", KEY_A);
+    // Its clones and its session run `git` and `gh`: without the organization's GitHub, not the machine's.
+    expect(await launch("shop")).toEqual([409, expect.stringContaining("GitHub")]);
+    expect(launched).toEqual([]);
+    await addTool(boss, "github", "main");
+    await addTool(boss, "nuvemshop", "main");
     expect(await launch("shop")).toEqual([200, undefined]);
-    expect(launched[0]?.ANTHROPIC_API_KEY).toBe(KEY_A);
+    expect(launched[0]).toMatchObject({
+      ANTHROPIC_API_KEY: KEY_A,
+      GH_TOKEN: TOOL_BODY.github.token,
+      NUVEMSHOP_ADMIN_TOKEN: TOOL_BODY.nuvemshop.token,
+      // Present and undefined: unset in the session, never left to the machine's.
+      GITHUB_TOKEN: undefined,
+      SSH_AUTH_SOCK: undefined,
+      VTEX_CMS_TOKEN: "not-granted",
+    });
+    expect(Object.keys(launched[0] ?? {})).toContain("SSH_AUTH_SOCK");
+    expect(JSON.stringify(launched)).not.toContain(GH_B);
+  });
+
+  it("the board's PR lookups of each organization's migration ask GitHub as that organization", async () => {
+    const bin = join(tmp.path, "fake-bin");
+    const seen = join(tmp.path, "gh-seen");
+    mkdirSync(bin);
+    mkdirSync(seen);
+    writeFileSync(
+      join(bin, "gh"),
+      `#!/bin/sh
+env > '${seen}'/"$$"
+echo '{}'
+`,
+      { mode: 0o755 },
+    );
+    vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
+    vi.stubEnv("GH_TOKEN", "gho_RECOGNIZABLE_OF_THE_OPERATOR");
+    vi.stubEnv("SSH_AUTH_SOCK", "/tmp/operator-agent");
+    for (const [id, n] of [
+      ["alpha", 41],
+      ["bravo", 42],
+    ] as const)
+      writeFileSync(
+        join(dirs[id], "migration.json"),
+        JSON.stringify({
+          phase: "fix",
+          target: { repo: `acme/${id}` },
+          queue: [{ title: "card", pr: String(n) }],
+        }),
+      );
+    await start();
+    const [a, b] = [await as(A, "admin"), await as(B, "admin")];
+    await addTool(a, "github", "main");
+    await addTool(b, "github", "of-b", { token: GH_B });
+    const ran = () => readdirSync(seen).map((f) => readFileSync(join(seen, f), "utf8"));
+    expect((await a.go("/m/alpha/api/card?name=card")).status).toBe(200);
+    expect((await b.go("/m/bravo/api/card?name=card")).status).toBe(200);
+    const envs = ran();
+    expect(envs).toHaveLength(2); // one lookup each: the assertions below compare something
+    const of = (token: string) => envs.filter((e) => e.includes(`GH_TOKEN=${token}\n`));
+    expect(of(TOOL_BODY.github.token as string)).toHaveLength(1);
+    expect(of(GH_B)).toHaveLength(1);
+    for (const e of envs) expect(e).not.toMatch(/OF_THE_OPERATOR|SSH_AUTH_SOCK/);
+
+    // An organization without one: the lookup fails, and no `gh` runs on the machine's login instead.
+    rmSync(seen, { recursive: true });
+    mkdirSync(seen);
+    expect((await b.write("/api/org-accounts/github/accounts/of-b", "DELETE")).status).toBe(200);
+    writeFileSync(
+      join(dirs.bravo, "migration.json"),
+      JSON.stringify({
+        phase: "fix",
+        target: { repo: "acme/bravo" },
+        queue: [{ title: "card", pr: "43" }],
+      }),
+    );
+    expect((await b.go("/m/bravo/api/card?name=card")).status).toBe(200);
+    expect(ran()).toEqual([]);
   });
 
   it("the general chat runs on it too", async () => {
@@ -798,11 +873,13 @@ describe("hub: an organization's Claude credentials", () => {
     const bin = join(tmp.path, "claude");
     writeFileSync(
       bin,
-      `#!/bin/sh\nprintf '%s' "$ANTHROPIC_API_KEY" | shasum -a 256 > '${out}'\nenv | grep -c '^CLAUDE_CODE_OAUTH_TOKEN=' >> '${out}'\n`,
+      `#!/bin/sh\nprintf '%s' "$ANTHROPIC_API_KEY" | shasum -a 256 > '${out}'\nenv | grep -c '^CLAUDE_CODE_OAUTH_TOKEN=' >> '${out}'\nprintf '%s' "$GH_TOKEN" | shasum -a 256 >> '${out}'\nenv | grep -c '^SSH_AUTH_SOCK=' >> '${out}'\n`,
       { mode: 0o755 },
     );
     vi.stubEnv("PARITY_CLAUDE_BIN", bin);
     vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "the-machine's-own-login");
+    vi.stubEnv("GH_TOKEN", "gho_RECOGNIZABLE_OF_THE_OPERATOR");
+    vi.stubEnv("SSH_AUTH_SOCK", "/tmp/operator-agent");
     await start({
       signIn: { org: A.id, studioUrl: studio.url, admins: ["user_boss"], now: () => clock },
     });
@@ -814,12 +891,21 @@ describe("hub: an organization's Claude credentials", () => {
     ]);
     expect(existsSync(join(tmp.path, "chat"))).toBe(false);
     await add(boss, "main", KEY_A);
+    const noGithub = await boss.write("/api/chat", "POST", { text: "oi" });
+    expect([noGithub.status, (await noGithub.json()).error]).toEqual([
+      409,
+      expect.stringContaining("GitHub"),
+    ]);
+    expect(existsSync(join(tmp.path, "chat"))).toBe(false);
+    await addTool(boss, "github", "main");
     expect((await boss.write("/api/chat", "POST", { text: "oi" })).status).toBe(200);
     await vi.waitFor(() => expect(existsSync(join(tmp.path, "chat", "exit"))).toBe(true));
     const { createHash } = await import("node:crypto");
-    const [hash, oauth] = readFileSync(out, "utf8").trim().split("\n") as [string, string];
+    const [hash, oauth, gh, ssh] = readFileSync(out, "utf8").trim().split("\n") as string[];
     expect(hash).toContain(createHash("sha256").update(KEY_A).digest("hex"));
     expect(oauth).toBe("0");
+    expect(gh).toContain(createHash("sha256").update(TOOL_BODY.github.token as string).digest("hex"));
+    expect(ssh).toBe("0");
   });
 
   it("without sign-in nothing changed: the pool, a subscription token, launching with no credential", async () => {

@@ -3,6 +3,7 @@ import { closeSync, existsSync, openSync, readSync, renameSync, statSync, writeF
 import { basename, dirname, join } from "node:path";
 import { readJson } from "./data.ts";
 import { withWriteLock } from "./dir-lock.ts";
+import { gitChildEnv } from "./org-git.ts";
 
 /**
  * A card's PR as GitHub says it right now. The hub never trusts `queue[].pr` alone: a number says
@@ -45,9 +46,10 @@ const TIMEOUT_MS = 4000;
 /** `warmPr` gives up on a PR after this: the bound on a whole sync's lookups, which run in parallel. */
 export const WARM_MAX_MS = TIMEOUT_MS + 500;
 
+// `gitChildEnv`: a signed-in organization's migration asks GitHub as that organization, or not at all.
 const ghRunner: Runner = (args, cwd, timeoutMs = TIMEOUT_MS) =>
   new Promise((resolve, reject) =>
-    execFile("gh", args, { cwd, timeout: timeoutMs, maxBuffer: 4 << 20 }, (err, out) => (err ? reject(err) : resolve(out))),
+    execFile("gh", args, { cwd, timeout: timeoutMs, maxBuffer: 4 << 20, env: gitChildEnv(process.env) }, (err, out) => (err ? reject(err) : resolve(out))),
   );
 let run: Runner = ghRunner;
 /** Tests stub `gh` here; no argument restores the real one and drops the cache. */
