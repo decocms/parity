@@ -3,7 +3,7 @@
  * knows what the machines reported plus the limits they observed, and Anthropic does not expose
  * the quota of a setup-token account. Every line that shows one says so.
  */
-import type { AccountUsage, AccountView, AccountWindow } from "./hub.ts";
+import type { AccountUsage, AccountView, AccountWindow, AccountsBase } from "./hub.ts";
 import { fmtDur } from "./time.ts";
 
 export const SOURCE_LABEL: Record<string, string> = {
@@ -28,13 +28,80 @@ export function lastUsedText(a: Pick<AccountView, "lastUsedAt" | "lastMachine">,
   return `usada ${agoText(a.lastUsedAt, now)}${a.lastMachine ? ` em ${a.lastMachine}` : ""}`;
 }
 
-/** What the last check of an API key said. Never checked is said as such: it is not a pass. */
-export function keyText(a: Pick<AccountView, "live">, now = Date.now()): string {
+/** What the last check of a credential said. Never checked is said as such: it is not a pass. */
+export function keyText(a: Pick<AccountView, "live">, now = Date.now(), by = "pela Anthropic"): string {
   if (!a.live) return "não verificada";
-  return `${a.live.invalid ? "recusada" : "aceita"} pela Anthropic ${agoText(a.live.at, now)}`;
+  return `${a.live.invalid ? "recusada" : "aceita"} ${by} ${agoText(a.live.at, now)}`;
 }
 
-/** Only an imported credential expires; "expira em 3 h" / "expirou". */
+export interface OrgCredentialText {
+  base: AccountsBase;
+  title: string;
+  /** What one is called: "Adicionar <unit>". */
+  unit: string;
+  by: string;
+  empty: string;
+  /** Where a person cuts it off for real: removing it here does not. */
+  revoke: string;
+  placeholder: string;
+  hint: string;
+  /** What the tool needs besides the secret; the hub validates it. */
+  fields: Array<{ key: string; label: string; placeholder: string }>;
+  note?: string;
+}
+export const ORG_CLAUDE: OrgCredentialText = {
+  base: "/api/org-accounts",
+  title: "Claude",
+  unit: "API key",
+  by: "pela Anthropic",
+  empty: "Sem uma, os agentes não começam a trabalhar nas migrações desta organização.",
+  revoke: "no Console da Anthropic",
+  placeholder: "sk-ant-api03-…",
+  hint: "Cobrada por uso, sem janela de 5h.",
+  fields: [],
+  note: "Só API key: login com assinatura fica desligado para organizações enquanto a Anthropic não aprovar esse uso por escrito.",
+};
+/** One per tool the hub accepts a credential for (`TOOL_KINDS` on the server; a test compares the two). */
+export const ORG_TOOLS: OrgCredentialText[] = [
+  {
+    base: "/api/org-accounts/github",
+    title: "GitHub",
+    unit: "token",
+    by: "pelo GitHub",
+    empty: "Usado para ler e publicar branches e abrir PRs.",
+    revoke: "no GitHub",
+    placeholder: "github_pat_…",
+    hint: "De preferência um token restrito aos repositórios da migração, com escrita em conteúdo e pull requests.",
+    fields: [],
+  },
+  {
+    base: "/api/org-accounts/vtex-cms",
+    title: "CMS da VTEX",
+    unit: "token",
+    by: "pela VTEX",
+    empty: "Usado pelo parity cms para ler e escrever conteúdo.",
+    revoke: "na VTEX",
+    placeholder: "eyJ…",
+    hint: "O token de sessão de quem edita o CMS. A VTEX o vence em cerca de um dia e o hub não o renova.",
+    fields: [
+      { key: "account", label: "Conta VTEX", placeholder: "acme" },
+      { key: "store", label: "Id da loja no CMS", placeholder: "faststore" },
+    ],
+  },
+  {
+    base: "/api/org-accounts/nuvemshop",
+    title: "Nuvemshop",
+    unit: "token",
+    by: "pela Nuvemshop",
+    empty: "Usado pelo parity catalog para gravar o catálogo na loja de destino.",
+    revoke: "na Nuvemshop",
+    placeholder: "token da API de administração",
+    hint: "O token de acesso do aplicativo instalado na loja.",
+    fields: [{ key: "store", label: "Id da loja", placeholder: "1234567" }],
+  },
+];
+
+/** Only an imported credential or a VTEX token expires; "expira em 3 h" / "expirou". */
 export function expiresText(iso: string | null, now = Date.now()): string | null {
   if (!iso) return null;
   const ms = Date.parse(iso) - now;
