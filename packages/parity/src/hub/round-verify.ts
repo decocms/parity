@@ -13,7 +13,7 @@
  *   - Findings become cards through the triager's own path (`parity qa file` and `addCards`, behind the same
  *     proof gate), so an open card is never added twice.
  */
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { loadMilestones } from "../commands/milestones.ts";
 import { emitEvent } from "../events.ts";
@@ -26,7 +26,7 @@ import type { Issue } from "../types/schema.ts";
 import { defaultOutput, readEvents, readJson } from "./data.ts";
 import type { Json } from "./page-loop-record.ts";
 import { addCards } from "./page-loop-record.ts";
-import { candidateOf } from "./page-loop-steps.ts";
+import { candidateOf, goldenDir } from "./page-loop-steps.ts";
 import type { PageLoopDeps } from "./page-loop.ts";
 import { readiness } from "./readiness.ts";
 import { targetOf } from "./router-input.ts";
@@ -279,6 +279,7 @@ export async function runVerification(o: VerifyOptions, deps: VerifyDeps): Promi
   const devServer = /^https?:\/\/(localhost|127\.|0\.0\.0\.0)/.test(cand);
   const measured = await step("measure", async () => {
     // By id, not by time: a run that ended just before this one started is not this one's report.
+    const golden = goldenDir(dir);
     const before = new Set(discoverRuns(dir, output).map((x) => x.id));
     const r = await deps.parity(
       [
@@ -293,7 +294,7 @@ export async function runVerification(o: VerifyOptions, deps: VerifyDeps): Promi
         ],
         ...["--vitals-pages", devServer ? "0" : "1", "--llm", "none", "--plan-dir", dir],
         // The one recording of production, as the page loop measures: production is not hit when there is one.
-        ...(existsSync(join(dir, "golden")) ? ["--golden", join(dir, "golden")] : ["--prod", prod]),
+        ...(golden ? ["--golden", golden] : ["--prod", prod]),
       ],
       signal,
     );

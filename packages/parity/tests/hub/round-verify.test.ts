@@ -140,6 +140,20 @@ describe("the round's verification, measured part", () => {
     expect(nextAfterVerification(v).do).toBe("advance");
   });
 
+  it("compares with the recording of production only when the folder holds one", async () => {
+    const against = async () => {
+      const x = deps();
+      await runVerification({ dir }, x.d);
+      return x.called[0]?.join(" ");
+    };
+    // `--golden` refuses a folder with no context: every round would end with nothing measured.
+    mkdirSync(join(dir, "golden"));
+    expect(await against()).toContain("--prod https://shop.example.com");
+    put("migration.json", { ...state(), round: 3 });
+    put("golden/context.json", {});
+    expect(await against()).toContain(`--golden ${join(dir, "golden")}`);
+  });
+
   it("leaves out the flows of a capability that is off, as excluded, never as passed", async () => {
     put("capabilities.json", { enabled: { catalog: false }, reasons: { catalog: "content only" } });
     const x = deps();
