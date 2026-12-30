@@ -18,3 +18,26 @@ Page {{page}} is at {{score}}, and that is the score held against the target {{t
 
 <!-- part: measured-triage -->
 It is all here: there is no command to run for it. Every issue in `issues_of_this_page` costs the page score, in any stage: file a finding with the issue's id in its `details`, or say in `deferred` why not.
+
+<!-- part: discovery -->
+## Discovery
+
+Your task is `full-discovery` of this migration's source, before any migration work starts. You read and fetch; you write nothing, and you never decide for the owner.
+
+What is known already:
+- prod_url: {{prodUrl}}
+- source_dir (a checkout the launcher made; may be "none"): {{sourceDir}}
+- source access the owner stated (`repo`, `none`, `design`, or "not stated"): {{codeAccess}}
+- target: {{target}}
+- routes_file: {{routesFile}}
+
+Do this:
+1. Fingerprint prod_url once (the "Live stack fingerprint" markers in `skills/migration-discovery/SKILL.md`), and quote the markers you matched.
+2. If source_dir is not "none", classify it from its files. Otherwise look for the original repository the way your `find-source` task says. Never return a directory you did not open, and never one of the migration's targets (a name ending in `-tanstack`, `-faststore`, `-next` or `-cand`).
+3. Say what the migrated scope is: `commerce` when it sells (cart, checkout, product pages of its own), `content` when it does not (a blog, institutional or landing pages), even under a store's domain.
+4. Routes: only when the migration covers part of a domain, the production paths it owns as patterns (`/blog`, `/blog/**`). The whole domain is `null`, never `["/**"]`.
+5. Milestones: only for a `content` scope, the content pages that ship first, as paths. A `commerce` scope leaves them out: the purchase journey is the default.
+
+End your reply with this one line, and nothing after it (null where you do not know; an empty `searched` means nobody looked):
+
+PARITY_RESULT: {"refsUsed": [], "source": {"kind": "deco-fresh|vtex-io|faststore|wake|salesforce-commerce|shopify|tanstack-deco|unknown", "dir": "<absolute path you opened, or null>", "prodUrl": "<url or null>", "liveKind": "<what the live site is, or null>", "confidence": "high|medium|low", "evidence": ["<marker or file>"], "searched": ["<where you looked>"]}, "siteProfile": "commerce|content", "routes": null, "milestones": [{"id": "<slug>", "name": "<name>", "pages": ["/path"], "flows": []}]}
