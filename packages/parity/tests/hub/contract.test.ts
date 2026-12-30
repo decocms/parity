@@ -3,7 +3,12 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { showContractValue as show } from "../../../cockpit/src/lib/hub.ts";
 import { stateSetCommand } from "../../src/commands/state.ts";
-import { confirmContract, contractGate, contractView } from "../../src/hub/contract.ts";
+import {
+  confirmContract,
+  contractGate,
+  contractView,
+  runSettings,
+} from "../../src/hub/contract.ts";
 import { readEvents } from "../../src/hub/data.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
@@ -97,6 +102,23 @@ describe("the run contract", () => {
       error: expect.stringContaining("already confirmed"),
     });
     expect(state(dir).autonomy.confirmedBy.who).toBe("ana@example.com");
+  });
+
+  it("keeps the source's navigation and rendering unless the owner said otherwise before confirming", () => {
+    const names = ["navigation", "rendering"];
+    const shown = (dir: string) => names.map((n) => item(dir, n)?.value);
+    const dir = setup(undefined, { ...INTAKE, scope: { navigation: "decide" } });
+    expect(item(dir, "navigation")).toMatchObject({ value: "decide", from: "intake" });
+    expect(item(dir, "rendering")).toMatchObject({ value: "as-source", from: "default" });
+    confirmContract(dir, { revision: contractView(dir).revision, by: "ana" });
+    expect(runSettings(state(dir))).toEqual({ navigation: "decide", rendering: "as-source" });
+    // Confirmed before the settings existed: the default, on the screen and in the run, whatever the form says now.
+    const old = setup(
+      { autonomy: { mode: "autonomous", confirmedAt: "2026-01-01T00:00:00Z", contract: {} } },
+      { ...INTAKE, scope: { navigation: "decide", rendering: "free" } },
+    );
+    expect(shown(old)).toEqual(["as-source", "as-source"]);
+    expect(runSettings(state(old))).toEqual({ navigation: "as-source", rendering: "as-source" });
   });
 
   it("confirms only what was shown", () => {

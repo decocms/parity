@@ -65,6 +65,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **The target's conventions in the hub (#966 d).** After the template, `scout` with `find-conventions` records
   `conventions.rules` and `conventions.gates`, the ones every porter and fixer is briefed with. An empty answer
   is a failure with its reason.
+* **A migration keeps the source's navigation (#999).** Two choices in the form and the run contract,
+  `scope.navigation` (`as-source` | `decide`) and `scope.rendering` (`as-source` | `free`), both `as-source` by
+  default. With it, `nav-strategy` measures production with real clicks (new command `parity nav-modes`) and records
+  what each route does; a route nothing could tell is asked, never guessed. Links that go the other way, in either
+  direction, become cards. `decide` keeps the agent's choice.
 * **Navigation strategy in the hub (#967 c).** `nav-strategy` is a step of the run: `spa-strategist` decides SPA or
   full reload per route in scope, code checks that none is missing, unknown or outside the scope, and the decision
   goes on the page's row of `migration-plan.json` (`navigation`), never over a recorded one. Plain `<a>` links to

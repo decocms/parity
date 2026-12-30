@@ -12,7 +12,7 @@ describe("wizard form -> intake", () => {
     expect(r.intake?.target).toMatchObject({ id: "tanstack-deco", repo: "acme/shop-next", commerce: "vtex" });
   });
   it("an unanswered field is absent, not an empty string or a default nobody chose", () => {
-    const i = buildIntake({ ...emptyForm(), prodUrl: "https://x.example.com", fixRounds: "", maxParallel: "", mode: "", stage: "", prMode: "", huntMinutes: "", allowCreateRepo: false, milestonePages: "", milestoneFlows: "" }, "x");
+    const i = buildIntake({ ...emptyForm(), prodUrl: "https://x.example.com", fixRounds: "", maxParallel: "", mode: "", stage: "", prMode: "", navigation: "", rendering: "", huntMinutes: "", allowCreateRepo: false, milestonePages: "", milestoneFlows: "" }, "x");
     expect(i.kind).toBeUndefined();
     expect(i.source).toBeUndefined();
     expect(i.target).toBeUndefined();
@@ -65,6 +65,9 @@ describe("wizard steps and contract", () => {
     expect(text).toContain("Shop (shop.example.com)");
     expect(text).toContain("login and checkout stay on the commerce platform");
     expect(text).toContain("recorded and reviewable");
+    expect(text).toContain("Links navigate as on production");
+    expect(contractWords(filled({ navigation: "decide", rendering: "free" })).join(" ")).toContain("An agent chooses which routes");
+    expect(parseIntake(buildIntake(filled(), "shop")).intake?.scope).toMatchObject({ navigation: "as-source", rendering: "as-source" });
     const blank = contractWords(emptyForm()).join(" ");
     expect(blank).toContain("kind not chosen yet");
     expect(blank).toContain("target is not chosen yet");

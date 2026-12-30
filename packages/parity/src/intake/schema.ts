@@ -170,6 +170,18 @@ const IntakeSchema = z.object({
         .optional()
         .describe("merge = auto-merge reviewed fixes; stack = one combined preview."),
       fixMode: z.enum(["plugin", "board"]).optional().describe("Who fixes filed cards."),
+      navigation: z
+        .enum(["as-source", "decide"])
+        .optional()
+        .describe(
+          "as-source (parity's default): each route navigates as it does on production, full reload or client-side. decide: an agent chooses per route.",
+        ),
+      rendering: z
+        .enum(["as-source", "free"])
+        .optional()
+        .describe(
+          "as-source (parity's default): each section is server-rendered or deferred as on production. free: only the result on screen counts.",
+        ),
     })
     .optional(),
   budget: z

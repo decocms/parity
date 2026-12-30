@@ -161,6 +161,11 @@ export function contractView(dir: string): ContractView {
   });
   add("scope", "pr-mode", state.budget?.stackPrs, i.scope?.prMode && i.scope.prMode === "stack");
   add("scope", "fix-mode", state.qa?.fixMode, i.scope?.fixMode);
+  // Two settings younger than the contract (#999). A confirmed contract that does not hold one is the default,
+  // whatever the form says since: the run reads the state only (`runSettings`).
+  const form = a.confirmedAt ? undefined : i.scope;
+  add("scope", "navigation", a.contract?.navigation, form?.navigation, "as-source");
+  add("scope", "rendering", a.contract?.rendering, form?.rendering, "as-source");
   add("scope", "cms-content", undefined, i.scope?.cmsContent);
   add("scope", "catalog", undefined, i.scope?.catalog);
   add("scope", "board", state.board?.destination, i.board?.destination, "terminal");
@@ -223,6 +228,15 @@ export function contractView(dir: string): ContractView {
     revision,
   };
 }
+
+/** Whether the run keeps the source's navigation and rendering (#999). Absent, or a word nobody defined, = it does. */
+export const runSettings = (state: Json | null | undefined) => {
+  const c = state?.autonomy?.contract;
+  return {
+    navigation: c?.navigation === "decide" ? ("decide" as const) : ("as-source" as const),
+    rendering: c?.rendering === "free" ? ("free" as const) : ("as-source" as const),
+  };
+};
 
 /**
  * Why a run may not start by itself, or null. The gate the run loop's start asks (#965 e): only a
@@ -311,6 +325,8 @@ export function confirmContract(
         measuredAt: value("measured-at")?.value ?? undefined,
         outOfBounds: value("out-of-bounds")?.value,
         huntMinutes: value("hunt-minutes")?.value,
+        navigation: value("navigation")?.value,
+        rendering: value("rendering")?.value,
       }),
       ...(prev.contextRestart || !intake?.autonomy?.contextRestart
         ? {}

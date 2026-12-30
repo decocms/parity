@@ -25,6 +25,10 @@ export interface Form {
   milestoneFlows: string;
   stage: "" | "pages" | "components" | "polish";
   prMode: "" | "merge" | "stack";
+  /** Keep how each route navigates on production, or let an agent choose. */
+  navigation: "" | "as-source" | "decide";
+  /** Keep what production renders on the server and what it defers, or only the result on screen. */
+  rendering: "" | "as-source" | "free";
   fixRounds: string;
   maxParallel: string;
   mode: "" | "autonomous" | "supervised";
@@ -51,9 +55,11 @@ export interface Form {
 }
 
 /** What the page recommends; the wizard prefills these and marks them. */
-export const RECOMMENDED: Pick<Form, "stage" | "prMode" | "fixRounds" | "maxParallel" | "mode" | "delegate" | "allowCreateRepo" | "huntMinutes"> = {
+export const RECOMMENDED: Pick<Form, "stage" | "prMode" | "navigation" | "rendering" | "fixRounds" | "maxParallel" | "mode" | "delegate" | "allowCreateRepo" | "huntMinutes"> = {
   stage: "pages",
   prMode: "merge",
+  navigation: "as-source",
+  rendering: "as-source",
   fixRounds: "10",
   maxParallel: "3",
   mode: "autonomous",
@@ -136,6 +142,8 @@ export function buildIntake(f: Form, slug: string): Record<string, unknown> {
       milestones: mPages.length || mFlows.length ? [{ id: DEFAULT_MILESTONE.id, name: DEFAULT_MILESTONE.name, pages: mPages, flows: mFlows }] : undefined,
       stage: f.stage || undefined,
       prMode: f.prMode || undefined,
+      navigation: f.navigation || undefined,
+      rendering: f.rendering || undefined,
     }),
     budget: prune({ fixRounds: int(f.fixRounds), maxParallel: int(f.maxParallel) }),
     autonomy: prune({
@@ -203,6 +211,9 @@ export function contractWords(f: Form, target?: { label: string; platformLogin: 
   );
   const scope = ["the code", f.cmsContent ? "the CMS content" : "", f.catalog ? "the product catalog" : ""].filter(Boolean);
   out.push(`Scope: ${scope.join(", ")}${f.pages.trim() ? `; priority pages ${f.pages.split(/[\n,]+/).map((p) => p.trim()).filter(Boolean).join(", ")}` : ""}${f.stage ? `; starting at the ${f.stage} stage` : ""}${f.prMode === "stack" ? "; fixes stack into one combined preview" : f.prMode === "merge" ? "; reviewed fixes are merged as they pass" : ""}.`);
+  out.push(
+    `${f.navigation === "decide" ? "An agent chooses which routes navigate without a reload" : "Links navigate as on production (reload or in place)"}; ${f.rendering === "free" ? "sections may move between the server and the browser as long as the screen is the same" : "what production renders on the server stays there, and what it loads later stays deferred"}.`,
+  );
   if (f.milestonePages.trim()) out.push(`Ships first: ${f.milestonePages.split(/[\n,]+/).map((p) => p.trim()).filter(Boolean).join(", ")}${f.milestoneFlows.trim() ? ` (flows ${f.milestoneFlows.split(/[\n,]+/).map((p) => p.trim()).filter(Boolean).join(", ")})` : ""}; closed before the rest of the site.`);
   out.push(`Budget: up to ${f.fixRounds.trim() || "the default number of"} fix rounds, ${f.maxParallel.trim() || "the default number of"} agents in parallel${f.huntMinutes.trim() && f.huntMinutes.trim() !== "0" ? `, ${f.huntMinutes.trim()} minutes of bug hunting per round` : ""}.`);
   out.push(

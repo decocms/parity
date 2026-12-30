@@ -105,6 +105,26 @@ export function classifyNavigationType(params: {
   return params.markerSurvived ? "spa" : "full-reload";
 }
 
+/** Set before a click: a full page load destroys the JS context and the marker with it (`classifyNavigationType`). */
+export async function markDocument(page: Page): Promise<void> {
+  await page
+    .evaluate(() => {
+      (window as unknown as { __parity_nav_marker?: number }).__parity_nav_marker = Date.now();
+    })
+    .catch(() => undefined);
+}
+
+/** null = the page could not be read, which says neither. */
+export const markerSurvived = (page: Page): Promise<boolean | null> =>
+  withCap<boolean | null>(
+    page.evaluate(
+      () =>
+        (window as unknown as { __parity_nav_marker?: number }).__parity_nav_marker !== undefined,
+    ),
+    1_500,
+    null,
+  );
+
 export interface SectionParityInput {
   f5NetworkSections: string[];
   f5DomCount: number;
@@ -339,11 +359,7 @@ export async function flowSpaNavigation(ctx: FlowContext): Promise<FlowResult> {
     // Marker set BEFORE the click — a real full page reload destroys the
     // JS execution context, so it can never be read back as true. A
     // client-side (History API) navigation preserves it.
-    await page
-      .evaluate(() => {
-        (window as unknown as { __parity_nav_marker?: number }).__parity_nav_marker = Date.now();
-      })
-      .catch(() => undefined);
+    await markDocument(page);
 
     const consoleDuringNav: ConsoleEntry[] = [];
     const onConsole = (msg: {
@@ -382,18 +398,10 @@ export async function flowSpaNavigation(ctx: FlowContext): Promise<FlowResult> {
 
     const afterUrl = page.url();
     const urlChanged = afterUrl !== beforeUrl;
-    const markerSurvived = await withCap(
-      page
-        .evaluate(
-          () =>
-            (window as unknown as { __parity_nav_marker?: number }).__parity_nav_marker !==
-            undefined,
-        )
-        .catch(() => false),
-      1_500,
-      false,
-    );
-    const navType = classifyNavigationType({ urlChanged, markerSurvived });
+    const navType = classifyNavigationType({
+      urlChanged,
+      markerSurvived: (await markerSurvived(page)) ?? false,
+    });
 
     // The nav click just fired above is a real interaction. When it's a
     // genuine SPA nav (`markerSurvived`) the JS context — and with it
