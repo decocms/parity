@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import { emitEvent } from "../events.ts";
 import type { OrgCredential, OrgTools } from "../server/hub-accounts.ts";
 import type { ApprovalVerifier } from "./approval-seal.ts";
+import { bindWorker } from "./container-worker.ts";
 import { runConventions } from "./conventions.ts";
 import { readEvents, readJson } from "./data.ts";
 import { runDiscovery } from "./discovery.ts";
@@ -26,7 +27,7 @@ import { STEP_ENDS, type StepId } from "./run-router.ts";
 import { runTargetRepo, targetPreflight } from "./target-repo.ts";
 import { runTemplateBootstrap } from "./template-bootstrap.ts";
 import { runTranspile } from "./transpile.ts";
-import { localWorker } from "./worker.ts";
+import type { Worker } from "./worker.ts";
 import { runWorkflows } from "./workflows.ts";
 
 export interface RunAccess {
@@ -147,11 +148,12 @@ export function runSteps(dir: string, a: RunAccess): Pick<RunLoopDeps, "steps" |
           const repo = readJson<{ target?: { repo?: string } }>(join(dir, "migration.json"))?.target
             ?.repo;
           // The page loop's worker and GitHub: perf-optimizer is dispatched as a page's writer is.
-          const worker = localWorker({
-            ...{ dir, repoDir: target },
-            ...{ credential: a.credential, tools: a.tools, approvals: a.approvals },
-          });
+          let worker: Worker | undefined;
           try {
+            worker = await bindWorker({
+              ...{ dir, repoDir: target },
+              ...{ credential: a.credential, tools: a.tools, approvals: a.approvals },
+            });
             await runPerfOptimization(
               { dir, signal },
               {
@@ -162,7 +164,7 @@ export function runSteps(dir: string, a: RunAccess): Pick<RunLoopDeps, "steps" |
           } catch (e) {
             held(e);
           } finally {
-            await worker.close().catch(() => {});
+            await worker?.close().catch(() => {});
           }
         }),
       "go-live": (signal) =>

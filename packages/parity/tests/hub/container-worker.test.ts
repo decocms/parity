@@ -272,4 +272,60 @@ describe("the container worker", () => {
       /^# v\d git bundle/,
     );
   }, 60_000);
+
+  /** A container whose stdout is `lines`, then `after`. */
+  const saying = (lines: string[], after = "") => {
+    writeFileSync(join(r.path, "said"), `${lines.join("\n")}\n`);
+    const run = `run) cat > /dev/null; cat "$DOCKER_FAKE_STATE/said"; ${after} ;;`;
+    writeFileSync(docker, `#!/bin/sh\ncase "$1" in ${run}\n*) : ;; esac\n`, { mode: 0o755 });
+    return WORKERS.container?.() as Worker;
+  };
+  const LINE = "parity-worker ";
+  const DONE = { status: "done", exit: 0 };
+
+  it("takes back only what this task's agent says about itself: the code in there can print too", async () => {
+    const ev = (o: object) => JSON.stringify({ ts: "2026-01-01T00:00:00.000Z", ...o });
+    const files = {
+      "events.jsonl": [
+        ev({ type: "agent-stop", id: "d-1", agent: "fixer" }),
+        ev({ type: "agent-stop", id: "d-2", agent: "fixer" }),
+        ev({ type: "review-verdict", id: "d-1", by: "reviewer", verdict: "approve" }),
+        ev({ type: "verify-end", id: "d-1", status: "passed" }),
+        ev({ type: "constructor", id: "d-1" }),
+        "not json",
+      ].join("\n"),
+      "questions.jsonl": JSON.stringify({ id: "q-1", status: "answered", answer: "approve" }),
+      "migration.json": "{}",
+    };
+    const w = saying([`${LINE}${JSON.stringify({ result: DONE, files })}`]);
+    expect(await w.run(task(), lease())).toMatchObject({ status: "done" });
+    const log = () => readFileSync(join(r.dir, "events.jsonl"), "utf8").trim().split("\n");
+    expect(log().map((l) => JSON.parse(l))).toMatchObject([{ type: "agent-stop", id: "d-1" }]);
+    expect(existsSync(join(r.dir, "questions.jsonl"))).toBe(false);
+    expect(existsSync(join(r.dir, "migration.json"))).toBe(false);
+    // A command is the target's own code from end to end: it gives back its output and nothing else.
+    expect(await w.run(argv(["true"], { id: "d-1" }), lease())).toMatchObject({ status: "done" });
+    expect(log()).toHaveLength(1);
+  });
+
+  it("a line that only looks like the entry's does not take the hub down", async () => {
+    const w = saying([`${LINE}{oops`, `${LINE}null`, `${LINE}${JSON.stringify({ result: DONE })}`]);
+    expect(await w.run(task(), lease())).toMatchObject({ status: "done" });
+    expect(await saying([`${LINE}{oops`]).run(task(), lease())).toMatchObject({
+      ...{ status: "failed", reason: expect.stringContaining("without a result") },
+    });
+  });
+
+  it("does not beat for a container that hangs", async () => {
+    let beats = 0;
+    const w = saying([`${LINE}{"beat":true}`], "sleep 1");
+    const run = w.run(
+      task(),
+      lease(undefined, () => beats++),
+    );
+    await waitFor(() => calls() === "" && beats > 0);
+    // Many of the hub's own ticks (20 ms) fit in the second it says nothing.
+    await run;
+    expect(beats).toBeLessThan(15);
+  });
 });

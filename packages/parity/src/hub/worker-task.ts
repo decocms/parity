@@ -16,6 +16,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { emitEvent } from "../events.ts";
 import { getPackageVersion } from "../util/version.ts";
 import { closedApprovals } from "./approval-seal.ts";
 import { git } from "./dispatch-git.ts";
@@ -49,8 +50,15 @@ export interface TaskInput {
 
 /** What it prints on stdout. Anything else there is somebody else's output. */
 export const LINE = "parity-worker ";
-/** The files it gives back, appended to the hub's own. A dispatch writes here and nowhere else in `.parity/`. */
-export const GIVEN_BACK = ["events.jsonl", "llm-usage.jsonl", "questions.jsonl"];
+/** The files it gives back. No questions: an approval is closed here, so a dispatch parks none. */
+const GIVEN_BACK = ["events.jsonl", "llm-usage.jsonl"];
+/** What a dispatch writes about itself, and which of its fields says which one it is. */
+const OWN_EVENTS: Record<string, string> = {
+  "agent-start": "id",
+  "agent-stop": "id",
+  "review-verdict": "id",
+  "steps-lost": "dispatchId",
+};
 
 export interface TaskOutput {
   result: TaskResult;
@@ -161,16 +169,31 @@ export async function workerTaskCommand(
   return 0;
 }
 
-/** Appends what a container gave back to the hub's `.parity/`. */
-export function takeBack(
-  dir: string,
-  files: Record<string, string>,
-  emit: (line: string) => void,
-): void {
-  for (const name of GIVEN_BACK) {
-    const text = files[name];
-    if (!text) continue;
-    if (name === "events.jsonl") text.split("\n").filter(Boolean).forEach(emit);
-    else appendFileSync(join(dir, name), text.endsWith("\n") ? text : `${text}\n`);
+/**
+ * Appends what an agent's container gave back to the hub's `.parity/`. It is not taken at its word: what runs in
+ * there (the agent's shell, the target's code) can write on the same stdout, and the event log is what the routers
+ * decide from. So only the lines a dispatch writes about itself count, and only under this task's id and agent; a
+ * command has nothing to give back.
+ */
+export function takeBack(dir: string, t: WorkerTask, files: Record<string, unknown>): void {
+  if ("argv" in t.job) return;
+  const { agent } = t.job;
+  const lines = (name: string) =>
+    String(files?.[name] ?? "")
+      .split("\n")
+      .flatMap((l) => {
+        try {
+          const v = JSON.parse(l);
+          return v && typeof v === "object" ? [v as Record<string, unknown>] : [];
+        } catch {
+          return [];
+        }
+      });
+  for (const { type, ...data } of lines("events.jsonl")) {
+    const own = Object.hasOwn(OWN_EVENTS, String(type)) && OWN_EVENTS[String(type)];
+    if (!own || data[own] !== t.id || (data.agent ?? data.by ?? agent) !== agent) continue;
+    emitEvent(dir, String(type), data);
   }
+  for (const u of lines("llm-usage.jsonl"))
+    appendFileSync(join(dir, "llm-usage.jsonl"), `${JSON.stringify(u)}\n`);
 }

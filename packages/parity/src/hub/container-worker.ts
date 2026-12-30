@@ -19,7 +19,6 @@ import { mkdirSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { emitEvent } from "../events.ts";
 import { CLAIM_RENEW_MS } from "../migrate/plan.ts";
 import { getPackageVersion } from "../util/version.ts";
 import { readJson } from "./data.ts";
@@ -248,6 +247,7 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
     t: WorkerTask,
     signal: AbortSignal,
     beat: () => void,
+    started: () => void,
   ): Promise<TaskResult> {
     const { input, bundle } = await inputOf(t);
     const name = `parity-worker-${ownerOf(dir)}-${randomBytes(4).toString("hex")}`;
@@ -287,14 +287,20 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
     const onAbort = () => void stop();
     signal.addEventListener("abort", onAbort, { once: true });
     if (signal.aborted) onAbort();
+    // From here on only the container beats: this process beating for it would hide one that hangs.
+    started();
     try {
       const r = await run(docker, args, {
         input: bundle ? Buffer.concat([line, bundle]) : line,
         onLine: (l) => {
           if (!l.startsWith(LINE)) return;
-          const said = JSON.parse(l.slice(LINE.length));
-          if (said.beat) beat();
-          else got = said;
+          try {
+            const said = JSON.parse(l.slice(LINE.length));
+            if (said?.beat) beat();
+            else if (said?.result) got = said;
+          } catch {
+            /* the target's code can print this prefix too: a line that does not parse is not the entry's */
+          }
         },
       });
       if (!got)
@@ -302,10 +308,7 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
           status: signal.aborted ? "aborted" : "failed",
           reason: `the container ended without a result (exit ${r.code}): ${hide(r.err, input).slice(-300)}`,
         };
-      takeBack(dir, got.files, (l) => {
-        const { type, ...data } = JSON.parse(l);
-        emitEvent(dir, type, data);
-      });
+      takeBack(dir, t, got.files);
       return got.result;
     } finally {
       signal.removeEventListener("abort", onAbort);
@@ -323,7 +326,7 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
         // The protocol's promise: one isolation key at a time, across this machine's processes too.
         return await locked(join(dir, "containers", `${slugOf(t.isolation)}.lock`), signal, () => {
           signal.throwIfAborted();
-          return inContainer(t, signal, beat);
+          return inContainer(t, signal, beat, () => clearInterval(timer));
         });
       } catch (e) {
         return { status: signal.aborted ? "aborted" : "failed", reason: (e as Error).message };

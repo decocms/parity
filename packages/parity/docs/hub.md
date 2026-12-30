@@ -900,7 +900,7 @@ The Overview carries two panels and one sentence (all read-only, all also MCP to
 
 ## Where a task runs: the local and the container worker
 
-A loop (the page loop, porting, the run loop around them; from the hub or from `parity loop page|run --run`) hands
+A loop (the page loop, porting, the go-live's perf optimization; from the hub or from `parity loop page|run --run`) hands
 each task to a worker: an agent dispatch, or the target's own code (an install, a build, a gate). Which worker is a
 setting of the machine, read by every process that starts a loop:
 
@@ -930,8 +930,13 @@ packages/parity/Dockerfile.worker .`): a container whose parity is another versi
   makes from its clone, so it never needs to reach GitHub.
 - No mount: not the home, not the docker socket, not `.parity/`. A read-only root with an empty `/app`, `/tmp` and
   home, as a sandbox runs it; no capability, `no-new-privileges`, a process limit.
-- An agent's events, usage lines and parked questions come back with the result and are appended to `.parity/`. Its
-  step ledger stays in the container.
+- An agent's own events (`agent-start`, `agent-stop`, `review-verdict`, `steps-lost`, under its task's id) and its
+  usage lines come back with the result and are appended to `.parity/`. Anything else a container says is dropped:
+  the code in it can print too. Its step ledger stays in the container, and a command gives back only its output.
+- The network is Docker's default bridge: an install and an agent need the internet, so a container can also reach
+  what this machine's network offers it. The hub listens on loopback, which it cannot reach.
+- The run's own steps (discovery, conventions, navigation, the deployer, the transpiler) and the hub's `parity`
+  commands still run on the machine: only what goes through a worker is in a container.
 - An approval is never taken in a container: the seal lives in the hub's memory, so an action that needs one is
   refused there. A loop that needs approvals runs with the local worker.
 - A paused session cannot be resumed: it lived in the container. The next try starts from the pushed WIP.
