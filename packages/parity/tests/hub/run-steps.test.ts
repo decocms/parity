@@ -16,6 +16,17 @@ vi.mock("../../src/hub/porting.ts", async (real) => ({
   runPortingIn: () => porting.impl(),
 }));
 
+const seen = vi.hoisted(() => ({ GH_TOKEN: undefined as string | undefined }));
+vi.mock("../../src/hub/discovery.ts", async (real) => {
+  const { gitChildEnv } = await import("../../src/hub/org-git.ts");
+  return {
+    ...(await real<typeof import("../../src/hub/discovery.ts")>()),
+    runDiscovery: async () => {
+      seen.GH_TOKEN = gitChildEnv({ GH_TOKEN: "operator" }).GH_TOKEN;
+    },
+  };
+});
+
 let cleanup = () => {};
 afterEach(() => cleanup());
 
@@ -60,6 +71,16 @@ describe("porting, bound for the run", () => {
       new AbortController().signal,
     );
     expect(ends(t.path).map((e) => e.id)).toEqual(["p1", "p1"]);
+  });
+});
+
+describe("discovery, bound for the run", () => {
+  it("runs its git on the organization's GitHub, never the operator's login", async () => {
+    const t = makeTmpDir();
+    cleanup = t.cleanup;
+    const { steps } = runSteps(t.path, { git: () => ({ token: "org-token" }) });
+    await steps.discovery?.(new AbortController().signal);
+    expect(seen.GH_TOKEN).toBe("org-token");
   });
 });
 

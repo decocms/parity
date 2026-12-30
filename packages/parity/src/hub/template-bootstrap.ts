@@ -14,14 +14,15 @@
  *   - The work happens in a worktree of the migration branch, removed at the end (`branch-tree.ts`), shared with
  *     the steps after it: the checkout's working tree is left alone.
  *   - Every `git` and `gh` call goes through `deps.run`, the template clone through `deps.clone`: the credential
- *     is the caller's, and tests make no network call.
+ *     is the caller's, and tests make no network call. A template can be a private repository, so that credential
+ *     has to read it too: asked before the copy, and a refusal names the access to grant.
  */
 import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { emitEvent } from "../events.ts";
 import { writeStateAtomic } from "../migrate/state-file.ts";
-import { getTarget } from "../migrate/targets/index.ts";
+import { getTarget, transpilerFor } from "../migrate/targets/index.ts";
 import { codeIn, onMigrationBranch } from "./branch-tree.ts";
 import { contractGate } from "./contract.ts";
 import { readJson } from "./data.ts";
@@ -72,11 +73,13 @@ export async function runTemplateBootstrap(
       reason:
         "target.repo, target.dir, target.branch and target.defaultBranch are not all recorded: repo-setup records them",
     });
-  // `repo-setup.md`: deco-migrate scaffolds the target from the source repository in `migrate-script`.
-  if (state.source?.kind === "deco-fresh")
+  // `repo-setup.md`: the pair's transpiler scaffolds the target from the source repository in `migrate-script`.
+  // By the pair, as the run router orders the phases: `deco-fresh` to another target has none, and needs the copy.
+  const found = transpilerFor(state.source?.kind, t.platform ?? t.name);
+  if ("transpiler" in found)
     return end({
       status: "skipped",
-      reason: "the source is deco-fresh: deco-migrate scaffolds the target in migrate-script",
+      reason: `the source is ${state.source.kind}: ${found.transpiler.name} scaffolds the target in migrate-script`,
     });
   const platform = t.platform ?? state.platform;
   const target = typeof platform === "string" ? getTarget(platform) : undefined;
@@ -113,6 +116,18 @@ export async function runTemplateBootstrap(
     return end({
       status: "failed",
       reason: `no starter theme at ${theme}: the reconcile phase's capture writes it with --target ${platform}`,
+    });
+
+  // ---- the template, readable by this run's credential ---------------------------------------------------
+  // Its contents, not its name: a token can see a private repository and still not read it.
+  const read = await gh("api", `repos/${template}/commits/HEAD`, "--jq", ".sha");
+  if (read.exit !== 0)
+    return end({
+      status: "failed",
+      reason:
+        /HTTP 40[134]/.test(read.err) && !/rate limit/i.test(read.err)
+          ? `the template ${template} is not readable with this run's GitHub credential: grant that credential (the organization's, or this machine's login without sign-in) read access to the contents of ${template} (${said(read)})`
+          : `whether the template ${template} is readable cannot be told: ${said(read)}`,
     });
 
   // ---- copy, commit, publish, in a worktree of the migration branch (`branch-tree.ts`) ------------------

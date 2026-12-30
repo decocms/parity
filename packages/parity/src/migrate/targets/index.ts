@@ -35,9 +35,10 @@ export interface Target {
    */
   platformLogin?: boolean;
   /**
-   * How `template-bootstrap` scaffolds a repository with no code yet (`phases/repo-setup.md`): the public
+   * How `template-bootstrap` scaffolds a repository with no code yet (`phases/repo-setup.md`): the
    * template whose tree is copied (its current default branch, not `--template`, so each migration inherits its
-   * latest fixes), and where the starter theme lands in it. Absent = this target has no template to copy.
+   * latest fixes), and where the starter theme lands in it. It may be a private repository: the GitHub credential
+   * the run copies with needs read access to it. Absent = this target has no template to copy.
    */
   bootstrap?: { template: string; themeAt: string };
   /** Framework major this target emits (`tanstack-deco`: @decocms/blocks 8). Absent: not versioned. */

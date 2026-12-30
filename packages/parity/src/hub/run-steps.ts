@@ -52,13 +52,15 @@ export function runSteps(dir: string, a: RunAccess): Pick<RunLoopDeps, "steps" |
   return {
     steps: {
       discovery: (signal) =>
-        runDiscovery({
-          dir,
-          credential: a.credential,
-          tools: a.tools,
-          approvals: a.approvals,
-          signal,
-        }),
+        withGitAccess(a.git, () =>
+          runDiscovery({
+            dir,
+            credential: a.credential,
+            tools: a.tools,
+            approvals: a.approvals,
+            signal,
+          }),
+        ),
       plan: (signal) =>
         withGitAccess(a.git, () =>
           runPlan({ dir, signal }, { parity: parityProcess(dir, a.credential) }),

@@ -73,7 +73,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **Template bootstrap in the hub (#966 d).** `template-bootstrap` copies the target's template and its starter
   theme as the first commit of the migration branch, from each target's adapter (`bootstrap` in
   `migrate/targets/index.ts`). Never on the default branch (a PR a person merges when the migration lands
-  there), never over a branch that has code: that one is adopted as it is, and the event says so.
+  there), never over a branch that has code: that one is adopted as it is, and the event says so. A template the
+  run's GitHub credential cannot read fails with the access to grant.
 * **The target's conventions in the hub (#966 d).** After the template, `scout` with `find-conventions` records
   `conventions.rules` and `conventions.gates`, the ones every porter and fixer is briefed with. An empty answer
   is a failure with its reason.
@@ -95,6 +96,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   full reload per route in scope, code checks that none is missing, unknown or outside the scope, and the decision
   goes on the page's row of `migration-plan.json` (`navigation`), never over a recorded one. Plain `<a>` links to
   SPA routes, and a catch-all that answers 200, become cards on the pages that show them.
+  A second visit keeps the findings of the cards still open and never puts a file on two of them, and a second,
+  different question for the owner is parked instead of failing the phase.
 * **Workflows and previews in the hub (#966 e).** `runWorkflows` removes the deploy workflows a target must not
   have and gives the worker its own identity (`name`, `DECO_SITE_NAME`; nothing else in `wrangler.jsonc`
   moves), in one commit on the migration branch, then hosts the site through `deployer` as `target.hosting` says. The create runs
@@ -112,7 +115,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **Steps that write code share the migration branch (#966).** `template-bootstrap`, `workflows` and the
   transpiler work in a worktree of `origin/<target.branch>` and publish with one plain push, or a PR a person
   merges when the migration branch is the default one (`src/hub/branch-tree.ts`). Every porter is cut from that
-  branch, so what they wrote now reaches it; a killed step leaves a worktree, never a dirty checkout.
+  branch, so what they wrote now reaches it; a killed step leaves a worktree, never a dirty checkout. A second
+  attempt waits on the PR still open from the step's own branch, or replaces that branch, instead of failing.
 
 ### Security
 
@@ -120,7 +124,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (#909).** These are the worktree fetch, the push of unfinished work, the page loop's PR and deploy reads and its
   `parity` steps, and the board's PR badges. The project-form launch and the general chat now need that credential
   too (`409` without it). The machine's logins are never the fallback, in the webhook's and
-  the chat's polls either, and one organization's cached PR states are never served to another. Nothing changes
+  the chat's polls either, and one organization's cached PR states are never served to another, with or without a
+  credential; reading that cache does not open the credential. Nothing changes
   without sign-in.
 
 * **The go-live steps in the hub (#965 g).** `runGoLiveSources` runs source drift, the benchmark and the QA sweep

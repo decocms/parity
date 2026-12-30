@@ -1365,7 +1365,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   const server = createServer((req, res) => {
     // A request reaches only its organization's migrations, so its `gh` (a card's PR, the board's badges) is that
     // organization's too (org-git.ts). Read when first needed: by then the gate has named the person.
-    const git = signIn ? () => orgAccounts.gitFor(people.get(req)?.org.id) : undefined;
+    const git = signIn ? orgAccounts.gitOf(() => people.get(req)?.org.id) : undefined;
     withGitAccess(git, () => handle(req, res)).catch((err) => {
       try {
         sendJson(res, 500, { error: (err as Error).message });
@@ -1382,7 +1382,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   // The two polls belong to no request, so nobody set a scope for them (org-git.ts): each migration is read as its
   // own organization, and whatever else a poll reaches is refused instead of running on the machine's logins.
   const summaryOf = (s: LocalSource, m: Migration) =>
-    withGitAccess(signIn ? () => orgAccounts.gitFor(s.orgId) : undefined, () => m.summary()).catch(() => null);
+    withGitAccess(signIn ? orgAccounts.gitOf(() => s.orgId) : undefined, () => m.summary()).catch(() => null);
   const noOrg = signIn ? () => ({ error: "this poll belongs to no organization" }) : undefined;
   // ponytail: polls the migrations the hub started with; a launched one is watched after a restart.
   // Always running, idle until a webhook is set: the settings page sets (or removes) it while the hub runs.

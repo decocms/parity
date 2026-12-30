@@ -7,10 +7,13 @@
  * What holds:
  *   - The checkout's working tree is never touched: the worktree is detached, of its own, and removed at the end,
  *     whatever happened. A killed step leaves a worktree directory to delete, never a dirty checkout.
- *   - `publish` is a plain push: it fast-forwards the branch, and is refused if someone moved it meanwhile. Nothing
- *     here forces a push.
+ *   - `publish` on the migration branch is a plain push: it fast-forwards the branch, and is refused if someone
+ *     moved it meanwhile. Nothing here ever forces that branch, or the default one.
  *   - When the migration branch is the default branch, `publish` pushes to a branch of the step's own, opens a PR
  *     into it and parks a question: the hub merges nothing. While that question is open, the step does not start.
+ *   - That branch of the step's own (`pr.head`, `parity/<step>`) may be there from an earlier attempt, cut from an
+ *     older default branch, where a plain push is refused every time. With a PR open from it, the step waits on
+ *     that PR and pushes nothing. With none, it alone is replaced, with a lease on the commit just read.
  */
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -132,8 +135,16 @@ export async function onMigrationBranch<R>(
       const now = await head();
       if (now === published) return { status: "pushed", pushed: false, head: now };
       const to = viaPr ? o.pr.head : t.branch;
-      // A plain push: a fast-forward over what the step started from, never over anyone's later work.
-      const pushed = await w.git("push", "-q", "origin", `HEAD:refs/heads/${to}`);
+      let lease: string[] = [];
+      if (viaPr) {
+        const left = await leftover();
+        if ("reason" in left) return { status: "failed", reason: left.reason };
+        if (left.pr) return ask(left.pr);
+        if (left.sha) lease = [`--force-with-lease=refs/heads/${to}:${left.sha}`];
+      }
+      // Plain but for the step's own leftover: a fast-forward over what the step started from, never over anyone's
+      // later work.
+      const pushed = await w.git("push", "-q", ...lease, "origin", `HEAD:refs/heads/${to}`);
       if (pushed.exit !== 0)
         return { status: "failed", reason: `git push to ${to} failed: ${said(pushed)}` };
       published = now;
@@ -143,10 +154,36 @@ export async function onMigrationBranch<R>(
         ...["--title", o.pr.title, "--body", o.pr.body],
       );
       if (pr.exit !== 0) return { status: "failed", reason: `gh pr create failed: ${said(pr)}` };
+      return ask(pr.out.trim());
+    };
+    /** What an earlier attempt left on the step's own branch: its commit, and the PR open from it. */
+    const leftover = async (): Promise<{ sha?: string; pr?: string } | { reason: string }> => {
+      const ref = `refs/heads/${o.pr.head}`;
+      const ls = await w.git("ls-remote", "origin", ref);
+      if (ls.exit !== 0)
+        return { reason: `whether ${o.pr.head} exists cannot be read: ${said(ls)}` };
+      const sha = ls.out.split(/\s/)[0];
+      if (!sha) return {};
+      const list = await gh(
+        ...["pr", "list", "--repo", t.repo, "--head", o.pr.head, "--state", "open"],
+        ...["--json", "url,isCrossRepository"],
+      );
+      // Not knowing is not "no PR": the branch under an open one is never replaced.
+      const unread = { reason: `the open PRs from ${o.pr.head} cannot be read: ${said(list)}` };
+      if (list.exit !== 0) return unread;
+      try {
+        const prs = JSON.parse(list.out) as Array<{ url: string; isCrossRepository: boolean }>;
+        // `--head` matches the name alone: a fork's branch of the same name is not this one.
+        return { sha, pr: prs.find((p) => !p.isCrossRepository)?.url };
+      } catch {
+        return unread;
+      }
+    };
+    const ask = (url: string): Waiting | Failed => {
       const q = parkQuestion(o.dir, {
         kind: "hard-stop",
         phase: o.pr.phase,
-        question: `${o.pr.what[0]?.toUpperCase()}${o.pr.what.slice(1)} is in ${pr.out.trim() || `a PR from ${o.pr.head}`} into ${t.branch}, the default branch. Merge it, then answer "done".`,
+        question: `${o.pr.what[0]?.toUpperCase()}${o.pr.what.slice(1)} is in ${url || `a PR from ${o.pr.head}`} into ${t.branch}, the default branch. Merge it, then answer "done".`,
         options: ["done"],
         applied: "blocked",
         blocks,

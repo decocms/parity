@@ -1013,9 +1013,11 @@ asks again. One answer at a time: run a page's loop, move the phase, park a ques
   `bootstrap.themeAt`), commits, and fast-forwards `target.branch` with a plain push; then it records
   `conventions.packageManager` from the template's lockfile. It never writes the default branch: when
   `target.branch` is the default branch it pushes `parity/template-bootstrap`, opens a PR into it and waits for a
-  person to merge it. A branch that already holds code (anything but a README, a licence, `.github`, git files)
-  is `adopted` as it is, and the end says what it found. A `deco-fresh` source is `skipped`: `deco-migrate`
-  scaffolds it. Then the phase's second step, `runConventions` (`src/hub/conventions.ts`,
+  person to merge it. Some templates are private repositories: the GitHub credential the run uses (the
+  organization's, or the machine's login without sign-in) needs read access to the template's contents, checked
+  before the copy, and the failure names the repository to grant. A branch that already holds code (anything but a README, a licence, `.github`, git files)
+  is `adopted` as it is, and the end says what it found. A pair with a transpiler (`deco-fresh` →
+  `tanstack-deco`) is `skipped`: `deco-migrate` scaffolds it. Then the phase's second step, `runConventions` (`src/hub/conventions.ts`,
   `conventions-end`): `scout` with `find-conventions` on a worktree of `target.branch`, its answer read with zod
   (files read, `rules`, `gates`, `packageManager`), recorded only where nothing is. No file, no rule or no gate
   is a failure. With both steps through, the phase moves to `workflows`.
@@ -1025,7 +1027,7 @@ asks again. One answer at a time: run a page's loop, move the phase, park a ques
   on the pair (`transpilerFor` in `src/migrate/targets/index.ts`). A pair without a transpiler goes `workflows`
   → `transpile` (which records `none`) → `porting`. A pair with one (`deco-fresh` → `tanstack-deco`) has no
   target tree before the transpiler ran, so its `workflows` and `transpile` visits run no step, and
-  `migrate-script` runs the transpiler, then `conventions` (skipped in `template-bootstrap` for that source),
+  `migrate-script` runs the transpiler, then `conventions` (skipped in `template-bootstrap` for that pair),
   then `workflows`, then moves to `build-green`. A pair nobody recorded runs the pick, which fails with the reason
   instead of going to porting. A transpiler that went through is never run again, even when the run comes back to
   `migrate-script`.
@@ -1043,7 +1045,10 @@ asks again. One answer at a time: run a page's loop, move the phase, park a ques
   {mode, reason}` on the page's row of `migration-plan.json`; a row that has one keeps it, and a re-capture carries
   it. The files whose links have to change become one card per page that shows them, and a catch-all
   that answers 200 becomes one too (`qa/nav-strategy/findings.json`, `parity qa file`), so the candidate URL has to
-  be recorded. The page loops fix them. A choice the agent leaves to the owner is parked once. A plan with one
+  be recorded. The page loops fix them. A later visit (the plan grew) keeps the findings of the cards still open in
+  that file; a file one of them holds stays on that card, with the new routes added. A choice the agent leaves to
+  the owner is parked, each one once and five at most, and the agent gets every answer; the same question again is
+  a failure. A plan with one
   route is `skipped`. Then the phase moves to `triage`.
 - **Preflight.** Before a page loop (or a step) writes to the target, the loop asks `targetPreflight`: a run that
   would write to an unprotected default branch, or that cannot tell, parks `run: preflight` and waits; it is

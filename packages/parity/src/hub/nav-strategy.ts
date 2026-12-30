@@ -16,6 +16,8 @@
  *   - What has to change (plain `<a>` to a `spa` route, a catch-all that answers 200) becomes cards on the pages it
  *     touches, through the triager's own path. The decision is recorded after they are filed: a run killed in
  *     between asks again and files no card twice, while the other order would lose the cards.
+ *   - A card points into `qa/nav-strategy/findings.json`, which every visit writes: the findings of the cards still
+ *     open are carried over, and a file one of them holds stays there, with the routes this visit adds.
  *   - "Nothing to change" is said only with a reason, unless the target has no `<a>` at all.
  *   - The agent reads a worktree of the migration branch as origin has it, removed at the end; it writes nothing.
  */
@@ -41,6 +43,7 @@ import { sourceModes } from "./nav-source.ts";
 import type { Json } from "./page-loop-record.ts";
 import { candidateOf } from "./page-loop-steps.ts";
 import type { PageLoopDeps } from "./page-loop.ts";
+import { queueOf } from "./queue-overlay.ts";
 import { said, tools } from "./target-repo.ts";
 import { runProcess } from "./worker.ts";
 
@@ -50,8 +53,12 @@ const LIMITS = { maxTurns: 40, maxBudgetUsd: 2 };
 const ANCHOR = "<a([[:space:]>]|$)";
 /** A client-side link component: `<Link>`, `<NavLink>`, `<ProductLink>`. */
 const CLIENT_LINK = "<([A-Z][A-Za-z]*)?Link([[:space:]>]|$)";
+/** Under `qa/`: where the findings are kept. */
+const FOLDER = "nav-strategy";
 /** What the agent's question blocks: how its answer is found again. */
 const QUESTION = "nav-strategy: decision";
+/** Questions the agent may leave to the owner in a migration: each one costs a dispatch. */
+const MAX_QUESTIONS = 5;
 
 const text = z.string().trim().min(1);
 /** A file, the routes its links go to, and one page that shows it. */
@@ -153,11 +160,10 @@ export async function runNavStrategy(
     settled = m.modes;
   }
 
-  const asked = readQuestions(dir)
-    .filter((q) => q.blocks === QUESTION)
-    .at(-1);
-  if (!settled && asked?.status === "open")
-    return end({ status: "waiting", reason: `${asked.id} is open`, questionId: asked.id });
+  const asked = readQuestions(dir).filter((q) => q.blocks === QUESTION);
+  const open = asked.find((q) => q.status === "open");
+  if (!settled && open)
+    return end({ status: "waiting", reason: `${open.id} is open`, questionId: open.id });
 
   const run = deps.run ?? ((argv, x) => runProcess(argv, x));
   const { git } = tools(t.dir, { env: deps.env, run }, signal);
@@ -205,8 +211,8 @@ export async function runNavStrategy(
                 prodUrl: prodUrl ?? "none",
                 routes: routesOf((p) => ({ decided: p.navigation?.mode })),
                 anchors: anchors.join("\n") || "none",
-                owner: asked
-                  ? JSON.stringify({ asked: asked.question, answer: asked.answer })
+                owner: asked.length
+                  ? JSON.stringify(asked.map((q) => ({ asked: q.question, answer: q.answer })))
                   : "none",
               }),
           cwd: tree,
@@ -235,14 +241,19 @@ export async function runNavStrategy(
     const a = settled ? { ...read.data, routes: settled, blocked: null } : read.data;
 
     if (a.blocked) {
-      // Once: an answer that did not settle it would be asked for ever, at the price of a dispatch each time.
-      if (asked)
+      const question = a.blocked.slice(0, 2000);
+      // Each once: an answer that did not settle it would be asked for ever, at the price of a dispatch each time.
+      // One asked again in other words is not told from a new one, so the number is bounded too.
+      const same = asked.find((q) => words(q.question) === words(question));
+      if (same)
+        return failed(`${same.id} was answered "${same.answer}", and it still asks: ${question}`);
+      if (asked.length >= MAX_QUESTIONS)
         return failed(
-          `${asked.id} was answered "${asked.answer}", and it still asks: ${a.blocked}`,
+          `spa-strategist asked ${asked.length} questions, all answered, and has one more: ${question}. Record "navigation" ({mode, reason}) on the routes' rows of migration-plan.json to settle them`,
         );
       const q = parkQuestion(dir, {
         ...{ kind: "judgement", phase: "nav-strategy", options: [], applied: "blocked" },
-        question: a.blocked.slice(0, 2000),
+        question,
         blocks: QUESTION,
       });
       if (!q.ok) return failed(`the question could not be parked: ${q.error}`);
@@ -255,12 +266,20 @@ export async function runNavStrategy(
     if (a.soft404 && (await inTree("cat-file", "-e", `HEAD:${a.soft404.file}`)).exit !== 0)
       return failed(`spa-strategist's answer is refused: no file ${a.soft404.file} in the target`);
 
-    const issues = issuesOf(a, checked, pages[0] as PlanPage, cand);
+    const found = checked.links.length || checked.reloads.length || a.soft404;
+    const held = found ? openFindings(dir) : [];
+    const all = {
+      ...checked,
+      links: withHeld("links", checked.links, held),
+      reloads: withHeld("reloads", checked.reloads, held),
+    };
+    const issues = found ? issuesOf(a, all, pages[0] as PlanPage, cand) : [];
+    issues.push(...held.filter((h) => !issues.some((i) => i.id === h.id)));
     const filed = issues.length
       ? await fileFindings(
           {
             ...{ dir, issues, cand, state, round: Number(state.round) || 0 },
-            ...{ source: "nav-strategy", folder: "nav-strategy" },
+            ...{ source: "nav-strategy", folder: FOLDER },
           },
           deps,
           signal,
@@ -300,6 +319,46 @@ const count = (pages: PlanPage[]) => ({
   spa: pages.filter((p) => p.navigation?.mode === "spa").length,
   reload: pages.filter((p) => p.navigation?.mode === "reload").length,
 });
+
+/** A question by its words: the case, the spacing and the punctuation around them do not make another one. */
+const words = (q = "") =>
+  q
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean)
+    .join(" ");
+
+/** The findings of this phase's cards that are not done, as an earlier visit wrote them. */
+function openFindings(dir: string): Issue[] {
+  const open = new Set(
+    (queueOf(dir, readJson<Json>(join(dir, "migration.json"))) as Json[])
+      .filter((c) => c.from === "nav-strategy" && c.status !== "done")
+      .map((c) => String(c.id).replace(/@r\d+$/, "")),
+  );
+  const had = readJson<{ issues?: Issue[] }>(join(dir, "qa", FOLDER, "findings.json"))?.issues;
+  return (had ?? []).filter((i) => open.has(i.id));
+}
+
+/**
+ * This visit's links on top of the open cards': a file one of them holds stays on that card's page with the new
+ * routes added, since a second card for it would put two fixers on one file. The files and routes are read back
+ * from the finding's own list (`cards` in `issuesOf` writes it).
+ */
+function withHeld(id: "links" | "reloads", links: Links, held: Issue[]): Links {
+  const out: Links = held
+    .filter((i) => i.id.startsWith(`nav:${id}:`))
+    .flatMap((i) =>
+      [...(i.details ?? "").matchAll(/^- (.+?): (.+)$/gm)].map((m) => ({
+        ...{ file: m[1] as string, to: (m[2] as string).split(", "), page: i.page as string },
+      })),
+    );
+  for (const l of links) {
+    const had = out.find((x) => x.file === l.file);
+    if (had) had.to = [...new Set([...had.to, ...l.to])];
+    else out.push(l);
+  }
+  return out;
+}
 
 const modeOf = (settled: Answer["routes"] | null, p: PlanPage) =>
   settled?.find((r) => normPath(r.path) === normPath(p.path))?.mode;
