@@ -30,6 +30,7 @@ import { closeReasons, startHalt } from "../halts.ts";
 import { DEAD_TEXT, LIMIT_TEXT, leaseCredential } from "../llm/providers/claude-agent-sdk.ts";
 import { skillPart } from "../llm/skill.ts";
 import { type ModelTokens, appendAgentUsage, priceLines, sinceResume } from "../llm/usage.ts";
+import { capabilitiesOff, offMessage, offOwner } from "../scope/capabilities.ts";
 import { resolveRoutesScope } from "../scope/routes.ts";
 import type { OrgCredential } from "../server/hub-accounts.ts";
 import { openSteps } from "../steps/ledger.ts";
@@ -247,8 +248,10 @@ export async function dispatch(
       throw new Error(`${k} must be a positive number`);
   const def = loadAgent(input.agent, deps.agentsDir);
   const runner = def.tools.includes("Agent") ? loadAgent("runner", deps.agentsDir) : null;
-  // #903 (c) goes here: an agent, or a tool of `def.tools`, whose capability is off is refused before anything starts.
   const dir = resolve(input.dir);
+  // #903 (c): the ONE place an agent whose capability is off is refused. An invalid file throws: it is never "all on".
+  const off = offOwner(capabilitiesOff(dir), "agents", input.agent);
+  if (off) throw new Error(offMessage(`the agent ${input.agent} was not started`, off));
   const repo = await repoFacts(input.cwd, targetBranch(dir));
 
   const id = input.id ?? `d-${randomUUID()}`;

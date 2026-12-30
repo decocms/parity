@@ -16,8 +16,7 @@ const TITLE = "Capacidades da migração";
 const KINDS: Array<[CapabilityAffected["kind"], string]> = [
   ["check", "Checks"],
   ["flow", "Fluxos"],
-  // Tirar o aviso quando o dispatch passar a recusar o agente (#903 parte c).
-  ["agent", "Agentes (o dispatch ainda não recusa: hoje é só registro)"],
+  ["agent", "Agentes"],
   ["readiness", "Itens do go-live"],
 ];
 

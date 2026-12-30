@@ -4,8 +4,8 @@
 migration.
 
 > **Status:** `run`, `e2e`, `sweep`, `check` and `readiness` obey the registry ([below](#what-off-does)).
-> Agent dispatch does not read it yet, and the commands that measure one thing on request (`vitals`,
-> `cache`, `journey`, `benchmark`) do not either.
+> So does the hub's dispatch of an agent. The plugin's own dispatch does not read it yet, and the commands
+> that measure one thing on request (`vitals`, `cache`, `journey`, `benchmark`) do not either.
 
 | Capability | Checks | Flows | Agents |
 | --- | --- | --- | --- |
@@ -67,7 +67,8 @@ The registry is in force when there is a `capabilities.json`, or when `migration
   baseline checks still have a page. `e2e` with `perf` off also drops its Web Vitals findings.
 - **Readiness** moves `login`, `checkout`, `purchase-journey`, `qa-sweep` and `perf` to `excluded`
   when their capability is off. They do not hold back go-live, and a milestone does not owe the flow.
-- **An invalid registry** stops `run`, `e2e`, `sweep` and `check` (exit 2). `readiness` then shows one
+- **Agents** of an off capability are refused by the hub's `dispatch()` before anything starts.
+- **An invalid registry** makes that dispatch refuse every agent, and stops `run`, `e2e`, `sweep` and `check` (exit 2). `readiness` then shows one
   `unknown` item with the reason (exit 2).
 
 **A flag only narrows a run.** Asking for something that is off exits 2 and names the
