@@ -7,6 +7,13 @@ import { initChecklist } from "../../src/qa/checklist.ts";
 import { startHub } from "../../src/server/hub.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
+// The machine is measured on every request: its load may change between the route's answer and the tool's.
+vi.mock("../../src/commands/capacity.ts", async (original) => {
+  const real = await original<typeof import("../../src/commands/capacity.ts")>();
+  let once: ReturnType<typeof real.measure> | undefined;
+  return { ...real, measure: (dir: string) => (once ??= real.measure(dir)) };
+});
+
 const SERVER = join(import.meta.dirname, "..", "..", "src", "server");
 
 /** Every `/api/…` path the server's code names, in a string or in a regex. Comments do not count. */
