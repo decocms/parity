@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { MachineChips } from "./hub-machine.tsx";
 import { Button } from "@ui/components/button.tsx";
 import type { ChatItem } from "../lib/hub.ts";
+import { adminSeed, signedIn } from "../lib/session.ts";
 import { S } from "../lib/strings.ts";
 import { Said, Tools, turns } from "./hub-sessions.tsx";
 
@@ -58,7 +59,7 @@ export function GeneralChat() {
 export function GeneralChatPane() {
   const [view, setView] = useState<View | null | undefined>(undefined);
   const [text, setText] = useState("");
-  const [admin, setAdmin] = useState(() => sessionStorage.getItem(KEY) ?? "");
+  const [admin, setAdmin] = useState(() => adminSeed(sessionStorage.getItem(KEY) ?? ""));
   const [err, setErr] = useState<string | null>(null);
   const [tick, setTick] = useState(0);
   const end = useRef<HTMLDivElement>(null);
@@ -84,7 +85,7 @@ export function GeneralChatPane() {
   const send = async () => {
     const t = text.trim();
     if (!t || running) return;
-    sessionStorage.setItem(KEY, admin);
+    if (!signedIn()) sessionStorage.setItem(KEY, admin);
     const e = await post(t, admin);
     setErr(e);
     if (e) return;
@@ -119,7 +120,7 @@ export function GeneralChatPane() {
       </div>
       <div className="mx-auto w-full max-w-3xl px-4 pb-4">
         {view && !view.canSend ? (
-          <p className="text-xs text-muted-foreground">{S.chat.off}</p>
+          <p className="text-xs text-muted-foreground">{signedIn() ? S.chat.adminsOnly : S.chat.off}</p>
         ) : (
           <div className="rounded-2xl border border-border bg-card p-3 focus-within:border-foreground/30">
             <textarea
@@ -137,7 +138,7 @@ export function GeneralChatPane() {
               className="w-full resize-none bg-transparent text-sm outline-none placeholder:text-muted-foreground"
             />
             <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
-              <input
+              {!signedIn() && <input
                 type="password"
                 value={admin}
                 onChange={(x) => setAdmin(x.target.value)}
@@ -145,7 +146,7 @@ export function GeneralChatPane() {
                 aria-label={S.chat.admin}
                 autoComplete="off"
                 className="w-40 rounded-md border border-border bg-transparent px-2 py-1 outline-none"
-              />
+              />}
               {err && <span className="truncate text-tone-bad">{err}</span>}
               <Button size="icon" className="ml-auto size-8 rounded-lg" disabled={!text.trim() || !admin || running} onClick={() => void send()} aria-label={S.sessions.send} title={S.sessions.send}>↑</Button>
             </div>

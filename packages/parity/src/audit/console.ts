@@ -25,7 +25,11 @@ import type { ConsoleEntry, Issue, Severity } from "../types/schema.ts";
  */
 const MEASUREMENT_FAILURE = /^\[(capture-timeout|browser-disconnected)\]/;
 
-export function auditConsole(pageKey: string, entries: ConsoleEntry[]): Issue[] {
+export function auditConsole(
+  pageKey: string,
+  entries: ConsoleEntry[],
+  decoTanstack = false,
+): Issue[] {
   const seen = new Map<string, { issue: Issue; count: number; firstEntry: ConsoleEntry }>();
   for (const entry of entries) {
     // Skip non-error/non-warning chatter — `info`, `log`, `debug` show up
@@ -49,7 +53,7 @@ export function auditConsole(pageKey: string, entries: ConsoleEntry[]): Issue[] 
         page: pageKey,
         check: "audit-console",
         summary: `[${cls}] ${truncate(entry.text, 200)}`,
-        details: detailsFor(cls, entry),
+        details: detailsFor(cls, entry, decoTanstack),
         ...(MEASUREMENT_FAILURE.test(entry.text) ? { inconclusive: true } : {}),
       },
     });
@@ -88,7 +92,7 @@ function severityFor(cls: ConsoleClass, type: ConsoleEntry["type"]): Severity {
   }
 }
 
-function detailsFor(cls: ConsoleClass, entry: ConsoleEntry): string {
+function detailsFor(cls: ConsoleClass, entry: ConsoleEntry, decoTanstack: boolean): string {
   const lines = [
     `Tipo: ${entry.type}`,
     `Classificação: ${cls}`,
@@ -96,34 +100,29 @@ function detailsFor(cls: ConsoleClass, entry: ConsoleEntry): string {
     "",
     `Mensagem completa:\n${entry.text}`,
     "",
-    HINTS[cls],
+    MEANING[cls],
+    ...(cls === "hydration" && decoTanstack ? [DECO_HYDRATION_HINT] : []),
   ];
   return lines.join("\n");
 }
 
-const HINTS: Record<ConsoleClass, string> = {
-  hydration:
-    "Hydration mismatch: o HTML do SSR não bate com o que o React tentou hidratar. " +
-    "Causas comuns no Deco: useDevice() no client (não tem userAgent do SSR), Date.now() ou " +
-    "Math.random() no render, dangerouslySetInnerHTML usando dados da request. Ações: encapsular " +
-    "código client-only em useEffect, usar mesma seed nos dois lados, ou suppressHydrationWarning.",
+/** Printed only when the page's own markers prove the stack (`provesDecoTanstack`). */
+const DECO_HYDRATION_HINT =
+  "Causas comuns no Deco: useDevice() no client (não tem userAgent do SSR), Date.now() ou " +
+  "Math.random() no render, dangerouslySetInnerHTML usando dados da request. Ações: encapsular " +
+  "código client-only em useEffect, usar mesma seed nos dois lados, ou suppressHydrationWarning.";
+
+/** What each class means. Causes and fixes are judgement: `skills/finding-causes/` (#916). */
+const MEANING: Record<ConsoleClass, string> = {
+  hydration: "Hydration mismatch: o HTML do SSR não bate com o que o client tentou hidratar.",
   "section-crash":
     "A section or component threw while rendering and an error boundary caught it. This is a render " +
     "error in that component, not a server/client mismatch: fix the thrown error named in the message. " +
     "Line numbers come from the build at capture time and may be stale against the working tree.",
-  csp:
-    "Content-Security-Policy bloqueou um recurso. Adicionar o host à diretiva relevante " +
-    "(script-src, connect-src, img-src, etc) ou remover o recurso. Atenção: bloqueio do " +
-    "Google Analytics geralmente vem de ad-blocker do usuário, não é problema do site.",
-  "not-found":
-    "Recurso 404 (asset, script ou data fetch). Ações: confirmar que o arquivo existe no " +
-    "deploy, checar paths absolutos vs relativos, verificar se cache está servindo path antigo.",
-  "request-failed":
-    "Request falhou em nível de network (não 404 — falha de conexão). Pode ser ERR_BLOCKED_BY_CLIENT " +
-    "(ad blocker — não é bug), ERR_BLOCKED_BY_ORB (CORS-related), ERR_CONNECTION_REFUSED, ou DNS. " +
-    "Investigar se é first-party (problema real) ou third-party trackers (geralmente ignorável).",
-  generic:
-    "Erro genérico não classificado. Inspecionar mensagem + stack trace pra identificar a causa.",
+  csp: "Content-Security-Policy bloqueou um recurso.",
+  "not-found": "Recurso 404 (asset, script ou data fetch).",
+  "request-failed": "Request falhou em nível de network (não 404 — falha de conexão).",
+  generic: "Erro genérico não classificado.",
 };
 
 function normalizeForDedup(text: string): string {

@@ -27,6 +27,9 @@ export interface HubCommandOptions {
   notifyUrl?: string;
   publicUrl?: string;
   includeArchived?: boolean;
+  signInOrg?: string;
+  studioUrl?: string;
+  admins?: string;
 }
 
 export async function hubCommand(opts: HubCommandOptions): Promise<number> {
@@ -36,6 +39,17 @@ export async function hubCommand(opts: HubCommandOptions): Promise<number> {
   const aud = opts.accessAud ?? process.env.PARITY_ACCESS_AUD;
   if (opts.trustAccess && (!team || !aud)) {
     console.error(chalk.red("  ✖ --trust-access needs --access-team and --access-aud (or PARITY_ACCESS_TEAM / PARITY_ACCESS_AUD)"));
+    return 2;
+  }
+  // Flag or env only, never hub-settings.json: whoever can edit the settings page must not be able to
+  // change who gets in, and that file drops the keys it does not know when the page saves it.
+  const org = (opts.signInOrg ?? process.env.PARITY_HUB_SIGN_IN_ORG)?.trim();
+  const orgs = (org ?? "").split(",").map((o) => o.trim()).filter(Boolean);
+  const studioUrl = opts.studioUrl ?? process.env.PARITY_HUB_STUDIO_URL;
+  const admins = (opts.admins ?? process.env.PARITY_HUB_ADMINS ?? "").split(",").map((a) => a.trim()).filter(Boolean);
+  // Half a configuration must not start an open hub that looks protected.
+  if (!org && (opts.signInOrg !== undefined || process.env.PARITY_HUB_SIGN_IN_ORG !== undefined || studioUrl || admins.length)) {
+    console.error(chalk.red("  ✖ sign-in with Studio needs the organization id: --sign-in-org (or PARITY_HUB_SIGN_IN_ORG)"));
     return 2;
   }
   // What the process is GIVEN wins over hub-settings.json, and the settings page says which it was.
@@ -79,6 +93,7 @@ export async function hubCommand(opts: HubCommandOptions): Promise<number> {
       host,
       port: opts.port ? Number.parseInt(opts.port, 10) : undefined,
       token,
+      signIn: org ? { org, studioUrl, admins, stateFile: join(dirname(DEFAULT_SETTINGS_FILE), "hub-sign-in.json") } : undefined,
       access: opts.trustAccess && team && aud ? { team, aud } : undefined,
       adminToken,
       prodUrl: opts.prod,
@@ -98,7 +113,7 @@ export async function hubCommand(opts: HubCommandOptions): Promise<number> {
     console.error(chalk.red(`  ✖ could not start the hub: ${(err as Error).message}`));
     return 2;
   }
-  const shownToken = handle.token ?? token;
+  const shownToken = org ? undefined : (handle.token ?? token);
   const q = shownToken ? `/?token=${encodeURIComponent(shownToken)}` : "/";
   console.log("");
   console.log(chalk.bold("  parity hub"));
@@ -111,11 +126,19 @@ export async function hubCommand(opts: HubCommandOptions): Promise<number> {
       }
     }
   }
-  console.log(chalk.dim(`  mcp    ${handle.url}/mcp  (Authorization: Bearer <token>)`));
+  if (org) {
+    console.log(chalk.dim(`  sign-in with Studio, organization(s) ${orgs.join(", ")}; ${admins.length} admin(s) named`));
+    if (handle.token) console.log(chalk.yellow("  ⚠ the hub token and the admin token open nothing while sign-in is on: MCP clients, `parity chat say` and other hubs that use them get 401."));
+    if (orgs.length > 1) console.log(chalk.yellow("  ⚠ several organizations: the notification webhook, the deco.chat room, the hub's general chat and the default --prod/--cand are off, because each is one for the whole hub."));
+    if (!admins.length) console.log(chalk.yellow("  ⚠ no admin: everyone who signs in can only read. Name them with --admins (Studio user id or email)."));
+  } else console.log(chalk.dim(`  mcp    ${handle.url}/mcp  (Authorization: Bearer <token>)`));
   for (const s of sources) {
     console.log(chalk.dim(`  ${s.id.padEnd(8)} ${"dir" in s ? s.dir : `${s.url} (remote)`}`));
+    if (org && !(s.orgId && orgs.includes(s.orgId))) {
+      console.log(chalk.yellow(`  ⚠ ${s.id}: ${s.orgId ? `belongs to ${s.orgId}, which this hub does not serve` : "has no owner"}, so nobody sees it. Set "orgId" on its entry in the config file and restart.`));
+    }
   }
-  if (!isLoopback(host)) {
+  if (!isLoopback(host) && !org) {
     console.log(
       chalk.yellow(
         "  ⚠ plain HTTP: anyone on this network who sees the token can read the run and send it tasks.",

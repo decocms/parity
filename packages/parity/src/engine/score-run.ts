@@ -1,4 +1,5 @@
 import { pairCaptures } from "../checks/lib/pairing.ts";
+import { moduleOfCheck } from "../checks/modules.ts";
 import { applyAcceptedFindings, withoutAccepted } from "../diff/expected-divergence.ts";
 import type { CheckResult, ExpectedDivergence, Issue, ParityIgnore, PageCapture } from "../types/schema.ts";
 import { computeCompositeVerdict, computeModuleVerdicts, computeVerdict } from "./verdict.ts";
@@ -29,14 +30,16 @@ export function scoreChecks(
   const pagesAnalyzed = pairCaptures(pages.prodPages, pages.candPages).pairs.length;
   // Adaptive scoring (M3 phase B): every check belongs to exactly one module
   // (src/checks/modules.ts), so the composite is the reported verdict whenever at least one
-  // module matched (essentially always); the legacy `computeVerdict` only covers edge cases where
-  // no check name maps to a registered module — see docs/ROADMAP-1.0.md M3 phase B.
+  // module matched (essentially always), even if every matched module measured nothing; the legacy
+  // `computeVerdict` only covers edge cases where no check name maps to a registered module — see
+  // docs/ROADMAP-1.0.md M3 phase B.
   const scoreOf = (c: CheckResult[], i: Issue[]) => {
     const mv = computeModuleVerdicts(c, i);
     return {
       moduleVerdicts: mv,
-      verdict:
-        mv.length > 0 ? computeCompositeVerdict(mv, c, i) : computeVerdict(c, i, { pagesAnalyzed }),
+      verdict: c.some((r) => moduleOfCheck(r.name))
+        ? computeCompositeVerdict(mv, c, i)
+        : computeVerdict(c, i, { pagesAnalyzed }),
     };
   };
   const scored = scoreOf(remainingChecks, remainingIssues);

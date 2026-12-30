@@ -236,6 +236,8 @@ export const S = {
     title: "Pronto para ir ao ar?",
     yes: "Pronto",
     no: "Ainda não",
+    nothing: "Ainda não: nada foi medido",
+    inBrowser: "no cockpit do navegador",
     reading: "Lendo as evidências…",
     summary: (pass: number, total: number) => `${pass} de ${total} itens ok`,
     blocking: "Bloqueando",
@@ -248,6 +250,20 @@ export const S = {
     seePage: "Ver página",
     seeCoverage: "Ver cobertura", seeChecklist: "Abrir checklist",
     answer: "Responder",
+  },
+  read: {
+    failed: "Não foi possível ler. Isso não quer dizer que não há nada, nem que está tudo certo.",
+  },
+  pages: {
+    none: "Ainda não há plano: as páginas aparecem quando ele for criado.",
+    openInBrowser: "abrir a página no navegador",
+    sideInBrowser: "O lado a lado fica no cockpit do navegador.",
+  },
+  /** Said in the MCP App, where what only the owner may change is read-only. */
+  ownerOnly: {
+    budget: "O orçamento é aumentado no cockpit do navegador, com o token de admin.",
+    waive: "Dispensar uma página é feito no parity cockpit da máquina da migração, ou com parity coverage waive.",
+    routes: "Somente leitura aqui: a lista é alterada no cockpit do navegador, com o token de admin. Na linha de comando:",
   },
   where: {
     setupDone: "Setup pronto",
@@ -337,7 +353,23 @@ export const S = {
     notMeasured: "sem medição ainda",
     aria: (n: string) => `Card ${n}`,
   },
+  auth: {
+    enter: "Entrar com o Studio",
+    other: "Entrar com outra conta",
+    leave: "Sair",
+    leaveFailed: "Não deu para sair: o hub não respondeu. Tente de novo.",
+    admin: "administrador",
+    member: "membro, só leitura",
+    chip: (name: string, org: string) => `Conta: ${name}, ${org}`,
+    none: { title: "Entre para ver as migrações", text: "Use a sua conta do deco Studio. Só entra quem faz parte da organização deste hub." },
+    ended: { title: "Sua sessão terminou", text: "Entre de novo para continuar de onde estava." },
+    "not-member": { title: "Você não faz parte desta organização", text: "Sua conta do Studio não está na organização deste hub. Peça um convite a quem administra a organização no Studio ou entre com outra conta." },
+    unreachable: { title: "O Studio não respondeu", text: "Sem ele não dá para confirmar que você ainda faz parte da organização, então o acesso fica suspenso. Esta tela tenta de novo sozinha." },
+    failed: { title: "O login não foi concluído", text: "O pedido expirou, foi recusado ou começou em outro navegador. Tente de novo." },
+  },
   side: {
+    signedIn: "O lado a lado fica desligado com o login",
+    signedInWhy: "Os sites comparados rodariam no endereço do hub, com acesso à sua sessão. Enquanto eles não tiverem um endereço próprio, abra cada site em uma aba.",
     noPreview: "Nenhum preview da candidata está rodando",
     why: "O lado a lado compara a produção com a candidata rodando na máquina da migração. Sem um servidor de preview no ar não há o que mostrar.",
     whyStopped: "O run está parado, então nenhum agente vai subir o preview sozinho.",
@@ -359,6 +391,7 @@ export const S = {
     notifyTitle: "parity precisa de você",
   },
   chat: {
+    adminsOnly: "Só administradores conversam com o assistente do hub.",
     title: "Chat",
     link: "Chat",
     navTitle: "Conversar",
