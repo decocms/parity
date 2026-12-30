@@ -6,7 +6,7 @@ import { Input } from "@ui/components/input.tsx";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@ui/components/select.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@ui/components/tabs.tsx";
 import { useCopy } from "@ui/hooks/use-copy.ts";
-import { type AccountsView, accountsCall } from "../lib/hub.ts";
+import { type AccountsBase, type AccountsView, accountsCall } from "../lib/hub.ts";
 import { planOptions } from "../lib/accounts.ts";
 
 /** The DS select for a short fixed list. */
@@ -33,16 +33,19 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 
 /**
  * "Adicionar conta": four ways in, one form shape. The secret (token, key, code) is cleared after
- * every send, success or not; nothing here ever reads one back from the hub.
+ * every send, success or not; nothing here ever reads one back from the hub. An organization (`base`)
+ * has one way, the API key: the hub refuses the others, so the dialog does not offer them.
  */
-export function AddAccountDialog({ open, onOpenChange, admin, plans, onAdded }: {
+export function AddAccountDialog({ open, onOpenChange, admin, plans, onAdded, base }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   admin: string;
   plans: string[];
   onAdded: (v: AccountsView, label: string) => void;
+  base?: AccountsBase;
 }) {
-  const [way, setWay] = useState<Way>("login");
+  const org = base === "/api/org-accounts";
+  const [way, setWay] = useState<Way>(org ? "apiKey" : "login");
   const [label, setLabel] = useState("");
   const [plan, setPlan] = useState("other");
   const [secret, setSecret] = useState("");
@@ -97,7 +100,7 @@ export function AddAccountDialog({ open, onOpenChange, admin, plans, onAdded }: 
     if (way === "import") return done(await accountsCall(admin, "POST", "/import", fields));
     if (!secret.trim()) return (setBusy(false), setError(way === "apiKey" ? "Cole a API key." : "Cole o token."));
     const body = way === "apiKey" ? { label: fields.label, token: secret.trim(), source: "apiKey" } : { ...fields, token: secret.trim(), source: "token" };
-    done(await accountsCall(admin, "POST", "", body));
+    done(await accountsCall(admin, "POST", "", body, base));
   };
 
   const primary = way === "login" ? (login ? "Concluir login" : "Gerar link de login") : way === "import" ? "Importar" : "Adicionar";
@@ -105,16 +108,18 @@ export function AddAccountDialog({ open, onOpenChange, admin, plans, onAdded }: 
     <Dialog open={open} onOpenChange={close}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Adicionar conta</DialogTitle>
+          <DialogTitle>{org ? "Adicionar API key" : "Adicionar conta"}</DialogTitle>
         </DialogHeader>
         <form className="grid min-w-0 gap-4" onSubmit={(e) => { e.preventDefault(); void submit(); }}>
           <Tabs value={way} className="gap-4" onValueChange={(v) => { if (login) void accountsCall(admin, "DELETE", `/login/${login.id}`); reset(); setWay(v as Way); }}>
-            <TabsList className="w-full">
-              <TabsTrigger value="login">Login</TabsTrigger>
-              <TabsTrigger value="token">Token</TabsTrigger>
-              <TabsTrigger value="apiKey">API key</TabsTrigger>
-              <TabsTrigger value="import">Deste computador</TabsTrigger>
-            </TabsList>
+            {!org && (
+              <TabsList className="w-full">
+                <TabsTrigger value="login">Login</TabsTrigger>
+                <TabsTrigger value="token">Token</TabsTrigger>
+                <TabsTrigger value="apiKey">API key</TabsTrigger>
+                <TabsTrigger value="import">Deste computador</TabsTrigger>
+              </TabsList>
+            )}
 
           <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-3">
             <Field label="Nome">
@@ -168,7 +173,7 @@ export function AddAccountDialog({ open, onOpenChange, admin, plans, onAdded }: 
             <Button type="button" variant="ghost" onClick={() => close(false)}>Cancelar</Button>
             <Button type="submit" disabled={busy}>{busy ? "Aguarde…" : primary}</Button>
           </div>
-          <p className="text-meta">O segredo fica só no hub (arquivo 0600) e nunca mais aparece.</p>
+          <p className="text-meta">{org ? "A chave fica cifrada no hub e nunca mais aparece." : "O segredo fica só no hub (arquivo 0600) e nunca mais aparece."}</p>
         </form>
       </DialogContent>
     </Dialog>

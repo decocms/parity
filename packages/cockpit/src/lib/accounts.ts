@@ -28,6 +28,12 @@ export function lastUsedText(a: Pick<AccountView, "lastUsedAt" | "lastMachine">,
   return `usada ${agoText(a.lastUsedAt, now)}${a.lastMachine ? ` em ${a.lastMachine}` : ""}`;
 }
 
+/** What the last check of an API key said. Never checked is said as such: it is not a pass. */
+export function keyText(a: Pick<AccountView, "live">, now = Date.now()): string {
+  if (!a.live) return "não verificada";
+  return `${a.live.invalid ? "recusada" : "aceita"} pela Anthropic ${agoText(a.live.at, now)}`;
+}
+
 /** Only an imported credential expires; "expira em 3 h" / "expirou". */
 export function expiresText(iso: string | null, now = Date.now()): string | null {
   if (!iso) return null;

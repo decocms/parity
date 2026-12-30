@@ -157,16 +157,27 @@ function readJson(file: string): unknown {
   }
 }
 
+/** A record the defaults come from. Absent is fine; `null`, a list or a string would read as "nothing recorded" = all on. */
+// biome-ignore lint/suspicious/noExplicitAny: both files are read raw, so an older intake never throws here
+function readRecord(file: string): any {
+  const raw = readJson(file);
+  if (raw !== undefined && (typeof raw !== "object" || raw === null || Array.isArray(raw)))
+    throw new InvalidFile(file, "not a JSON object");
+  return raw;
+}
+
 /**
  * Why each capability starts off. Absent = on: only a recorded answer turns something off.
  * `scope.catalog: false` is NOT read: it means "do not move the catalog between platforms", which
  * most stores answer, and it must not silence the listing and product page checks.
  */
 function offByDefault(dir: string): Partial<Record<Capability, string>> {
-  // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
-  const state = readJson(join(dir, "migration.json")) as any;
-  // biome-ignore lint/suspicious/noExplicitAny: read raw so an older intake never throws here
-  const intake = readJson(join(dir, "intake.json")) as any;
+  const stateFile = join(dir, "migration.json");
+  const state = readRecord(stateFile);
+  const intake = readRecord(join(dir, "intake.json"));
+  // null is the seeded value, before discovery decides. Anything else is a typo, not "a store".
+  if (![undefined, null, "content", "commerce"].includes(state?.siteProfile))
+    throw new InvalidFile(stateFile, `siteProfile is ${JSON.stringify(state.siteProfile)}, expected "content" or "commerce"`);
   const off: Partial<Record<Capability, string>> = {};
   if ((state?.accounts?.loginTest ?? intake?.accounts?.loginTest) === "none") off.login = "intake: accounts.loginTest is none";
   if (intake?.scope?.cmsContent === false) off["cms-content"] = "intake: scope.cmsContent is false";

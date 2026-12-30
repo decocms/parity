@@ -5,7 +5,7 @@
  */
 import { useState } from "react";
 import { Button } from "@ui/components/button.tsx";
-import type { HubOverview, MilestonesReport, Question } from "../lib/hub.ts";
+import { type HubOverview, type MilestonesReport, type Question, inHost } from "../lib/hub.ts";
 import { S } from "../lib/strings.ts";
 import { buildVerdict } from "../lib/verdict.ts";
 import { BudgetDialog } from "./hub-golive.tsx";
@@ -55,11 +55,12 @@ export function VerdictStrip({ hub, questions, ms, onRefresh }: { hub: HubOvervi
         <Head>{v.blockTitle}</Head>
         <p className="mt-2 text-sm text-muted-foreground">{v.blockSub}</p>
         {reqNote && <p className="mt-1 text-xs text-muted-foreground">{reqNote}</p>}
+        {inHost() && typeof total === "number" && <p className="mt-1 text-xs text-muted-foreground">{S.ownerOnly.budget}</p>}
         {(open > 0 || typeof total === "number") && (
           <div className="mt-3 flex flex-wrap gap-2">
             {open > 0 && <Button variant="brand" data-tap onClick={() => document.getElementById("waiting-on-you")?.scrollIntoView({ behavior: "smooth", block: "center" })}>{S.verdict.answer}</Button>}
             {/* Always reachable: the owner decides to extend before the budget runs out, not after. Loud only once the budget is spent: the last round still running is not a reason to ask for more. */}
-            {typeof total === "number" && <Button variant={hasBudget && open === 0 ? "brand" : "outline"} data-tap onClick={() => setDialog(true)}>{S.verdict.raiseBudget}</Button>}
+            {typeof total === "number" && !inHost() && <Button variant={hasBudget && open === 0 ? "brand" : "outline"} data-tap onClick={() => setDialog(true)}>{S.verdict.raiseBudget}</Button>}
           </div>
         )}
       </Cell>

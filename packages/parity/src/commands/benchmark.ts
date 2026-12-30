@@ -16,7 +16,7 @@ import {
 } from "../engine/benchmark.ts";
 import { launchBrowser, userAgentFor } from "../engine/browser.ts";
 import { loadParityRc } from "../ignore/parser.ts";
-import { type Platform, detectPlatform, detectSiteProfile, recordedProfile } from "../learned/platform.ts";
+import { type Platform, detectPlatform, recordedProfile, siteProfileWithEvidence } from "../learned/platform.ts";
 import { loadLearned } from "../learned/repo.ts";
 import { isLlmAvailable, providerLabel } from "../llm/client.ts";
 import { discoverSelectorsFromUrl, mergeDiscoveredSelectors } from "../llm/discover-selectors.ts";
@@ -48,7 +48,7 @@ export interface BenchmarkOptions {
   /**
    * Journey shape. `commerce` = home→PLP→pagination→PDP→variant (default for
    * storefronts). `content` = home→content page A→content page B (blog/custom
-   * sites with no PLP/PDP). Auto-detected from the platform when omitted. #251.
+   * sites with no PLP/PDP). Read from the prod home page when omitted. #251.
    */
   journey?: "commerce" | "content";
   /** Content journey: comma-separated candidate pages, used instead of the home-nav scrape. */
@@ -85,8 +85,8 @@ export async function benchmarkCommand(opts: BenchmarkOptions): Promise<number> 
   const paths = createRunDir(opts.output, runId);
 
   console.log(chalk.bold(`\n  parity benchmark ${runId}`));
-  console.log(chalk.dim(`  prod (Fresh):   ${opts.prod}`));
-  console.log(chalk.dim(`  cand (TanStack): ${opts.cand}`));
+  console.log(chalk.dim(`  prod: ${opts.prod}`));
+  console.log(chalk.dim(`  cand: ${opts.cand}`));
   console.log(
     chalk.dim(
       `  viewports: ${viewports.join(", ")} · warmup: ${warmupRuns} · medido: ${measuredRuns} · paginações: ${paginations} · vitals: ${runVitals ? "sim" : "não"}`,
@@ -138,22 +138,25 @@ export async function benchmarkCommand(opts: BenchmarkOptions): Promise<number> 
       return 2;
     }
   }
-  const journey: "commerce" | "content" =
-    routesScope
-      ? "content"
-      : opts.journey === "content" || opts.journey === "commerce"
-        ? opts.journey
-      : pinnedPages?.length ||
-          (recorded ?? detectSiteProfile({ url: opts.prod, html: prodHomeHtml })) === "content"
-        ? "content"
-        : "commerce";
-  const journeyWhy = opts.journey
-    ? ""
-    : pinnedPages?.length
-      ? " (--pages)"
-      : recorded
-        ? " (recorded)"
-        : " (auto)";
+  const forced = opts.journey === "content" || opts.journey === "commerce" ? opts.journey : undefined;
+  let journey: "commerce" | "content";
+  let journeyWhy = "";
+  if (routesScope) {
+    journey = "content";
+    journeyWhy = " (routes.json)";
+  } else if (forced) {
+    journey = forced;
+  } else if (pinnedPages?.length) {
+    journey = "content";
+    journeyWhy = " (--pages)";
+  } else if (recorded) {
+    journey = recorded;
+    journeyWhy = " (recorded)";
+  } else {
+    const detected = siteProfileWithEvidence({ url: opts.prod, html: prodHomeHtml });
+    journey = detected.profile;
+    journeyWhy = ` (${detected.evidence})`;
+  }
   console.log(chalk.dim(`  journey: ${journey}${journeyWhy}`));
 
   const spinner = ora("Lançando browser…").start();
@@ -312,7 +315,7 @@ function printSummary(report: BenchmarkReport): void {
         ? chalk.green(`${head.value.toFixed(1)}× mais rápido`)
         : chalk.yellow(`${head.value.toFixed(2)}×`);
     console.log(
-      `    Fresh ${chalk.cyan(fmt(prod.totalMs))} → TanStack ${chalk.magenta(fmt(cand.totalMs))}  ${speedupText}`,
+      `    prod ${chalk.cyan(fmt(prod.totalMs))} → cand ${chalk.magenta(fmt(cand.totalMs))}  ${speedupText}`,
     );
     for (const cs of cand.steps) {
       const ps = prod.steps.find((s) => s.step === cs.step);

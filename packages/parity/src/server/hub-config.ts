@@ -11,6 +11,8 @@ import type { LocalSource, RemoteSource } from "./hub-migration.ts";
  *
  * A remote's `token` is a credential for ANOTHER hub; it lives in this file (mode 0600 is the
  * user's job) and is only ever sent to that hub by the server.
+ *
+ * `orgId` on an entry is its owner, for a hub where people sign in (docs/hub.md).
  */
 export const DEFAULT_CONFIG = join(homedir(), ".config", "parity", "hub.json");
 
@@ -34,8 +36,8 @@ export function loadHubConfig(file: string): Array<LocalSource | RemoteSource> {
     const str = (k: string) => (typeof o[k] === "string" && o[k] ? (o[k] as string) : undefined);
     const id = str("id");
     if (!id) throw new Error(`${file}: entry ${i} has no "id"`);
-    const archived = o.archived === true ? { archived: true } : {};
-    if (str("url")) return { id, name: str("name"), url: str("url") as string, token: str("token"), ...archived };
+    const common = { ...(o.archived === true ? { archived: true } : {}), ...(str("orgId") ? { orgId: str("orgId") } : {}) };
+    if (str("url")) return { id, name: str("name"), url: str("url") as string, token: str("token"), ...common };
     if (!str("dir")) throw new Error(`${file}: "${id}" needs a "dir" (local) or a "url" (remote hub)`);
     return {
       id,
@@ -44,7 +46,7 @@ export function loadHubConfig(file: string): Array<LocalSource | RemoteSource> {
       output: str("output"),
       prodUrl: str("prodUrl"),
       candUrl: str("candUrl"),
-      ...archived,
+      ...common,
     };
   });
 }

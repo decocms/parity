@@ -1,5 +1,6 @@
 import { extractJsonLd } from "../diff/jsonld.ts";
 import { callTool } from "./client.ts";
+import { skill } from "./skill.ts";
 import { wrapUntrusted } from "./untrusted.ts";
 
 export interface PdpFingerprint {
@@ -102,8 +103,7 @@ function levenshtein(a: string, b: string): number {
 async function llmMatch(prod: PdpFingerprint, cand: PdpFingerprint): Promise<MatchVerdict | null> {
   const input = await callTool<{ verdict?: string }>({
     feature: "pdp-matching",
-    systemPrompt:
-      "Você classifica se duas páginas de produto (PDPs) mostram o mesmo produto. 'same' = mesmo SKU/produto idêntico. 'similar' = variação (mesma família, cor diferente, embalagem diferente). 'different' = produtos distintos.",
+    systemPrompt: skill("pdp-matching"),
     userText: `prod: ${wrapUntrusted("prod-pdp", JSON.stringify(prod))}\ncand: ${wrapUntrusted("cand-pdp", JSON.stringify(cand))}`,
     maxTokens: 200,
     tool: {

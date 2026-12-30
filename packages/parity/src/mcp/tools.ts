@@ -182,6 +182,8 @@ export function createTools(ctx: ToolContext): ToolDef[] {
       handler: (args) => {
         const id = str(args, "runId") ?? listRuns(ctx.output)[0]?.id;
         if (!id) return fail(`no runs found under ${ctx.output}`);
+        // The hub serves this to people: an id with a path in it would read another migration's report.
+        if (/[\\/]/.test(id)) return fail(`Run not found: ${id}`);
         try {
           const run = loadRun(ctx.output, id);
           return json({

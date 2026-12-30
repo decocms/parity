@@ -159,12 +159,17 @@ export function detectFromPage(
   } else if (platform !== "unknown") {
     suggestedKind = "storefront-replatform";
     suggestedTarget = "tanstack-deco";
+    // Nothing on the page points at a target: say it is a default, or it reads as a finding.
+    note = "The suggested target is parity's default for a hosted storefront, not something read from the site.";
     if (platform === "vtex-io") alternativeTargets = ["faststore-v4"];
   }
+  // `custom` is unknown and `deco` a framework: neither names a commerce backend.
+  const seen = detectPlatform({ url, html, headers });
+  const fallback = seen === "custom" || seen === "deco" ? "unknown" : seen;
   const out: ReturnType<typeof detectFromPage> = {
     prodUrl: url,
     platform,
-    commerce: s.commerce !== "unknown" ? s.commerce : detectPlatform({ url, html, headers }),
+    commerce: s.commerce !== "unknown" ? s.commerce : fallback,
     htmx: s.htmx,
     evidence,
     suggestedKind,

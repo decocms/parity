@@ -58,8 +58,9 @@ Do **not** fake single-site with `parity run --prod X --cand X` — it runs ever
 
 ```ts
 {
-  verdict: { status: "pass"|"warn"|"fail", score: 0..100, scoreVersion: 3, pagesAnalyzed, critical, high, medium, low },
+  verdict: { status: "pass"|"warn"|"fail", score: 0..100, scoreVersion: 4, pagesAnalyzed, critical, high, medium, low },
   // score = 100·e^(-penaltyDensity/35), penaltyDensity = Σ severity weights ÷ pagesAnalyzed.
+  // v4: a module that measured nothing (every check skipped) is out of the score, named in verdict.modulesNotMeasured.
   // v3: capped at 79 only by a live critical finding or a check that failed with no finding (it threw).
   // A FAIL from high findings keeps status "fail" but the score stays the formula — "91 · FAIL" is valid;
   // read status for the gate, score for progress. It's a progress meter: it RISES as issues get fixed.

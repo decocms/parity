@@ -3,6 +3,7 @@ import type { CheckContext } from "./index.ts";
 import { unitCounts } from "./lib/counts.ts";
 import { candDecoMajor } from "./lib/deco-major.ts";
 import { pairCaptures } from "./lib/pairing.ts";
+import { STACK_CAUSES } from "./lib/stack-causes.ts";
 import { TOLERANCES } from "./tolerances.ts";
 
 const LAZY_URL_PATTERN = /\/(deco\/render|_loader)\b/;
@@ -30,10 +31,15 @@ export function lazySectionPresence(ctx: CheckContext): CheckResult {
   // v8 has no async rendering (blocks unwraps every Lazy wrapper into its sections), so a
   // candidate without lazy requests is what v8 is supposed to look like.
   const candIsV8 = candDecoMajor(ctx.rc, ctx.candPages) === 8;
+  const unjudged: string[] = [];
 
   for (const pair of pairs) {
     const prodSections = extractSectionIds(pair.prod.network);
     const candSections = extractSectionIds(pair.cand.network);
+    if (prodSections.size === 0 && candSections.size === 0) {
+      unjudged.push(pair.key);
+      continue;
+    }
 
     const onlyProd = [...prodSections].filter((s) => !candSections.has(s));
     const onlyCand = [...candSections].filter((s) => !prodSections.has(s));
@@ -84,13 +90,11 @@ export function lazySectionPresence(ctx: CheckContext): CheckResult {
             "",
             "Heurística: cand não disparou nenhuma request lazy (deco/render ou _loader),",
             "e seu SSR HTML contém o marker explícito ou um número de <section> igual/maior",
-            "ao prod. Esse é o padrão `setAsyncRenderingConfig({ respectCmsLazy: false })` —",
-            "uma otimização de performance, não regressão.",
-            "",
-            "Pra confirmar:",
-            "  1. Veja se src/setup.ts do site cand chama setAsyncRenderingConfig.",
-            '  2. Ou adicione `<html data-deco-async-rendering="eager">` no SSR pra deixar',
-            "     explícito (parity respeitará).",
+            "ao prod.",
+            // The neutral `parity:async-rendering` meta also gets here, from a site that is not deco.
+            ...(countDecoMarkers(pair.cand.html ?? "") > 0
+              ? [STACK_CAUSES["lazy:intentional-eager:"]]
+              : []),
           ].join("\n"),
         });
       } else {
@@ -122,15 +126,41 @@ export function lazySectionPresence(ctx: CheckContext): CheckResult {
     }
   }
 
+  // No counts on purpose: `inconclusive > 0` with nothing compared is read by `coverage()` as a hole
+  // and zeroes the run's score, and a stack with no lazy sections is not a hole. Zero PAIRS falls
+  // through: `runCheckTimed` and the snapshot guard already handle that case.
+  if (pairs.length > 0 && unjudged.length === pairs.length) {
+    return {
+      name: "lazy-section-presence",
+      status: "skipped",
+      severity: "high",
+      durationMs: Date.now() - start,
+      summary: `nothing compared: no identifiable lazy section request on either side (${pairs.length} page pair(s))`,
+      issues: [],
+    };
+  }
+
   const hasHigh = issues.some((i) => i.severity === "high");
   return {
     name: "lazy-section-presence",
     status: hasHigh ? "fail" : issues.length ? "warn" : "pass",
     severity: "high",
     durationMs: Date.now() - start,
-    summary: `${issues.length} divergência(s) de lazy sections`,
+    summary: `${issues.length} divergência(s) de lazy sections${
+      unjudged.length > 0
+        ? ` — ${pairs.length - unjudged.length} of ${pairs.length} page pair(s) compared, the others had no lazy section on either side`
+        : ""
+    }`,
     issues,
-    ...unitCounts({ unit: "page-pair", judged: pairs.map((p) => p.key), issues }),
+    ...unitCounts({
+      unit: "page-pair",
+      judged: pairs.map((p) => p.key).filter((k) => !unjudged.includes(k)),
+      unjudged,
+      issues,
+      // The page was compared and v8 rendering it in the SSR is the expected answer. Filed as "could
+      // not judge", a v8 candidate would read as zero pages compared: a hole in the run's coverage.
+      informational: (i) => i.id.startsWith("lazy:v8-no-async:"),
+    }),
   };
 }
 

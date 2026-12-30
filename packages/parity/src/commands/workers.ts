@@ -27,6 +27,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync
 import { join, resolve } from "node:path";
 import chalk from "chalk";
 import { emitEvent } from "../events.ts";
+import { skillPart } from "../llm/skill.ts";
 import { CLAIM_RENEW_MS, isExpired, loadPlan } from "../migrate/plan.ts";
 
 const BACKENDS = ["local", "conductor-cloud", "deco-sandbox"] as const;
@@ -56,24 +57,19 @@ function writeWorkers(dir: string, workers: WorkerRecord[]): void {
 }
 
 export function workerPrompt(dir: string, id: string): string {
-  const d = JSON.stringify(dir);
-  return [
-    `You are parity worker ${id}. Loop until \`parity plan claim\` has nothing left:`,
-    `1. TOKEN=$(parity plan claim --by ${id} --dir ${d}) — exit 2 means nothing is free: stop. The claimed page is on stderr.`,
-    `2. While you work the page, keep the lease alive in the background: \`while parity plan heartbeat <page> "$TOKEN" --dir ${d}; do sleep ${CLAIM_RENEW_MS / 1000}; done\`. If it exits 2 (claim-lost), stop working that page at once: another worker owns it now.`,
-    `3. Port the page, then record it with \`parity plan set-page-status <page> <code|done> --token "$TOKEN" --dir ${d}\` (exit 2 = claim-lost: discard, do not retry).`,
-    `4. \`parity plan release <page> "$TOKEN" --dir ${d}\`, stop the heartbeat loop, and claim the next page.`,
-  ].join("\n");
+  return skillPart("plan-worker", "local", {
+    id,
+    dir: JSON.stringify(dir),
+    renewSeconds: CLAIM_RENEW_MS / 1000,
+  });
 }
 
 /** A worker in its own clone: no shared lease, so it gets a fixed page list instead. */
 export function remoteWorkerPrompt(id: string, pages: string[]): string {
-  return [
-    `You are parity worker ${id}, running in your own clone of the repo. Other workers run in other clones on other pages.`,
-    `Port ONLY these pages, in order, and nothing else: ${pages.map((p) => JSON.stringify(p)).join(", ")}.`,
-    "For each: port it, record it with `parity plan set-page-status <page> <code|done> --dir .parity`, and commit.",
-    "When the list is done, push your branch and open a pull request. Do not claim or touch any other page.",
-  ].join("\n");
+  return skillPart("plan-worker", "remote", {
+    id,
+    pages: pages.map((p) => JSON.stringify(p)).join(", "),
+  });
 }
 
 /**
