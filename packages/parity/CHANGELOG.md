@@ -16,6 +16,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **The MCP App can read what the browser cockpit reads.** Every read route of the hub now has a tool
+  behind it or a reason in one list, and a test fails on a route that has neither. New app-only tools
+  (`visibility: ["app"]`): `NEW_SINCE`, `SESSION_CHAT`, `COVERAGE`, `SCENARIOS`, `QA_CHECKLIST`,
+  `AGENTS_REPORT`, `ROUTES_SCOPE`. `NEW_SINCE` returns exactly the events after a cursor, also when the log
+  is truncated or replaced; the App polls it every 3 s while an agent runs, every 10 s when idle and never
+  while hidden, in place of reading everything every 10 s. An unreadable `events.jsonl` is now an error in
+  `GET /api/events` too, not an empty list. `LLM_USAGE` applies `PARITY_PRICES`, and `COMPONENT_CARD`
+  reads the PR state, like their routes. See `docs/hub.md`.
 * **Hub settings redone on the design system, and four ways to add a Claude account.** `/settings` is now
   three tabs (Contas do Claude, Máquinas, Hub) built from `@decocms/ui` (surfaces, dialogs, sheets,
   confirmations instead of `window.confirm`/`prompt`), with the admin token behind a lock in the header.
