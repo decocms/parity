@@ -109,6 +109,10 @@ export interface VerifyDeps {
 
 type Ev = { type: string; [k: string]: unknown };
 
+/** One verification per round and scope: the run loop finds a round's by it, and so never an older round's. */
+export const verifyKey = (round: number, milestone: string | null) =>
+  `r${round}:${milestone ?? "site"}`;
+
 /** The last verification's end, for the run router: what is on record, never a guess. */
 export function lastVerification(events: Ev[], key?: string): VerifyRecord | null {
   const e = events.filter((x) => x.type === "verify-end" && (!key || x.key === key)).at(-1);
@@ -168,7 +172,7 @@ export async function runVerification(o: VerifyOptions, deps: VerifyDeps): Promi
   const state = readJson<Json>(join(dir, "migration.json")) ?? {};
   const round = Number(state.round) || 0;
   const milestone = o.milestone !== undefined ? o.milestone : (state.activeMilestone ?? null);
-  const key = `r${round}:${milestone ?? "site"}`;
+  const key = verifyKey(round, milestone);
   // Passed or failed is final for the round; an inconclusive one is tried again, its readings kept.
   const ended = lastVerification(readEvents(dir) as Ev[], key);
   if (ended && ended.status !== "inconclusive") return ended;

@@ -1,0 +1,82 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { emitEvent } from "../../src/events.ts";
+import { loadRunInput } from "../../src/hub/run-router-input.ts";
+import { makeTmpDir } from "../helpers/tmp-dir.ts";
+
+let cleanup = () => {};
+afterEach(() => cleanup());
+
+/** A `.parity/` with only its state: the verification is read from the event log alone. */
+function dirWith(state: object) {
+  const t = makeTmpDir();
+  cleanup = t.cleanup;
+  writeFileSync(join(t.path, "migration.json"), JSON.stringify(state));
+  return t.path;
+}
+const verifyEnd = (dir: string, key: string, round: number, status: string, extra = {}) =>
+  emitEvent(dir, "verify-end", {
+    ...{ key, round, status, milestone: null, pages: ["/"], fell: [], failing: [] },
+    ...{ cards: [], cardPages: [], unfiled: [], unmeasured: [], excluded: [] },
+    ...{ budget: { fixRounds: 3, left: true } },
+    ...extra,
+  });
+const ended = (dir: string, key: string, round: number, status: string, extra = {}) => {
+  emitEvent(dir, "verify-round-start", { key });
+  verifyEnd(dir, key, round, status, extra);
+  emitEvent(dir, "hunt-end", { key: `r${round}`, round, status: "ran", cards: [], cardPages: [] });
+  emitEvent(dir, "round-summary", { round });
+};
+
+describe("the verification in the run's input", () => {
+  it("is the current round's: an older round's never answers for it", () => {
+    const dir = dirWith({ round: 1 });
+    ended(dir, "r0:site", 0, "passed");
+    expect(loadRunInput(dir, { now: Date.now() }).verification).toBeNull();
+    ended(dir, "r1:site", 1, "passed");
+    expect(loadRunInput(dir, { now: Date.now() }).verification?.next).toMatchObject({
+      do: "advance",
+    });
+  });
+
+  it("is not ended when its hunt or its summary is missing, and each unfinished try is said", () => {
+    const dir = dirWith({ round: 0 });
+    emitEvent(dir, "verify-round-start", { key: "r0:site" });
+    verifyEnd(dir, "r0:site", 0, "inconclusive", {
+      unmeasured: [{ what: "measure", reason: "no report" }],
+    });
+    emitEvent(dir, "verify-round-start", { key: "r0:site" });
+    // Passed, and killed during the hunt: no summary, so no next.
+    verifyEnd(dir, "r0:site", 0, "passed");
+    const v = loadRunInput(dir, { now: Date.now() }).verification;
+    expect(v?.next).toBeNull();
+    expect(v?.tries.map((t) => [t.end, t.reason])).toEqual([
+      ["inconclusive", "measure (no report)"],
+      ["killed", "it ended with no record of its own"],
+    ]);
+  });
+
+  it("carries the hunt's cards with its own, and the pages they send back", () => {
+    const dir = dirWith({ round: 0 });
+    emitEvent(dir, "verify-round-start", { key: "r0:site" });
+    verifyEnd(dir, "r0:site", 0, "passed");
+    emitEvent(dir, "hunt-end", {
+      ...{ key: "r0", round: 0, status: "ran" },
+      ...{ cards: ["h-1"], cardPages: ["/"] },
+    });
+    emitEvent(dir, "round-summary", { round: 0 });
+    const v = loadRunInput(dir, { now: Date.now() }).verification;
+    expect(v?.cards).toEqual(["h-1"]);
+    expect(v?.next).toMatchObject({ do: "round", round: 1, pages: ["/"] });
+  });
+
+  it("reads the round the run opened last", () => {
+    const dir = dirWith({ round: 1 });
+    emitEvent(dir, "round-start", { round: 1, pages: ["/", "/b"] });
+    expect(loadRunInput(dir, { now: Date.now() }).roundStart).toMatchObject({
+      round: 1,
+      pages: ["/", "/b"],
+    });
+  });
+});

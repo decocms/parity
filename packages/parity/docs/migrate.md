@@ -957,14 +957,28 @@ asks again. One answer at a time: run a page's loop, move the phase, park a ques
   measurement on record shows it (the score its loop stops on, at or above the page's milestone or contract
   target), the run loop sets that row `done` in `migration-plan.json` under the plan's lock, with `closed`
   (score, target, the run that measured it, the page loop, the run loop): nothing else of the plan is written.
-  `currentPage` moves to the next open page; when it was the active milestone's last open page,
-  `activeMilestone` moves to the next milestone with one, with `milestone-change {reason: "pages-closed"}`. Then
-  `page-closed`. A loop that says target with no measurement to show it is a question, never a `done`.
+  `currentPage` moves to the next open page; the milestone stays until it is verified. Then `page-closed`. A
+  loop that says target with no measurement to show it is a question, never a `done`.
+- **The round's verification.** When every page of the active milestone in scope is closed (before any page of
+  another milestone), and at the end of the pages, the run runs `verifyRound` (`src/hub/round-hunt.ts`) over
+  the active milestone, or the whole plan with none, and reads `nextAfterVerification` from its `verify-end`
+  and its round's `hunt-end`, once its `round-summary` is written too. `advance` moves `activeMilestone` to the
+  next milestone with a page open, in the owner's order, and `round` with it (`milestone-change {reason:
+  "verified"}`); with none, to `null` when pages outside the milestones are open (worked, then verified as the
+  site); with nothing open, the phase goes to `go-live`, or `stack-review` when `budget.stackPrs`. `round`
+  reopens each `done` page it sent back (by the closing run's reading when it fell, by the cards otherwise:
+  `closed.reopened.cards`), then writes `round-start {round, pages}` and `round`: those pages' loops from before
+  it are the last round's, so each runs again. `ask` parks `run: verification r<round>`, which only `advance`
+  (accept the round as it is) or `stop` answers. The verification is found by round number and milestone, and
+  `round` only moves forward, so an older round's never answers for a new one. A try killed halfway (no
+  summary), or one that measured nothing, is never a pass: it runs once more, and two in a row park
+  `run: verification`.
 - **A `done` page that falls is reopened.** When a run newer than the one in `closed` measures the page below
   its target (a merge for another page moved a shared component), the row goes back to its status before
   `done`, `closed.reopened` names that run, `page-reopened` is written, and the page's loop runs again on that
-  measurement. A `done` a person set has no `closed`: it is a decision, and is not reopened; a measurement below
-  target is said next to it when the run asks for the verification, and it is not counted at target.
+  measurement. A `done` a person set has no `closed`: it is a decision, and is not reopened, by a measurement or
+  by the verification's cards; a measurement below target is said next to it in the verification's reason, and
+  it is not counted at target.
 - **Discovery.** It waits, and asks nobody, until the owner confirms the run contract in the hub ("Contrato da
   execução"): discovery spends the budget the contract states. Then it runs `runDiscovery` (`src/hub/discovery.ts`)
   and reads its `discovery-end`: `discovered` moves the phase to `reconcile`; `waiting` waits for the question it
@@ -978,6 +992,15 @@ asks again. One answer at a time: run a page's loop, move the phase, park a ques
   failures in a row ask a person. Each step runs on the organization's credentials when people sign in; with no
   GitHub credential the step fails with the reason. `client-notes` stays a person's: a client's note is a
   proposal only a person turns into a decision.
+- **Porting and the green build.** `porting` and `build-green` run `runPorting` (`src/hub/porting.ts`), after the
+  preflight, and read its `porting-end` (only this visit's): `stop/ported` moves `porting` to `build-green`; in
+  `build-green` the same loop builds the target at its head, and `ported` there parks `run: phase build-green` for
+  a person to name the fork, `content` or `framework-upgrade` (never guessed). `waiting` waits on the questions it
+  left open (`questions` on its end) and its own (`porting: ...`), and runs it again once one is answered after it
+  ended. `paused/usage-limit` waits until its `resetAt`, or the probe, as a page loop does. `failed`, `stuck` and
+  any other `paused` count as failures: two in a row park `run: porting`, which only `retry` goes on from. A
+  shutdown (`paused/stopped`) or a kill goes on from the record. `stop/owner` stops the run until porting's own
+  question is answered again.
 - **Template bootstrap.** `template-bootstrap` runs `runTemplateBootstrap` (`src/hub/template-bootstrap.ts`,
   `template-end`). In a worktree of its own it copies the target's template (`bootstrap.template` in
   `src/migrate/targets/index.ts`, its current default branch) and the starter theme the capture wrote (to

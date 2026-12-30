@@ -15,6 +15,8 @@ import { discoverRuns } from "../storage/fs.ts";
 import { defaultOutput, readEvents, readJson } from "./data.ts";
 import { alive } from "./dir-lock.ts";
 import { candidateOf } from "./page-loop-steps.ts";
+import { lastHunt } from "./round-hunt.ts";
+import { type VerifyRecord, nextAfterVerification, verifyKey } from "./round-verify.ts";
 import { targetOf } from "./router-input.ts";
 import {
   type PageLoopRun,
@@ -54,29 +56,36 @@ export function loadRunInput(dirIn: string, o: { now: number; self?: string }): 
     .map((h) => Date.parse(h.resetAt as string))
     .filter(Number.isFinite)
     .at(-1);
-  const loops = events.flatMap((s): PageLoopRun[] => {
-    if (s.type !== "page-loop-start" || typeof s.page !== "string") return [];
-    const e = events.find((x) => x.type === "page-loop-end" && x.id === s.id);
-    const str = (v: unknown) => (typeof v === "string" ? v : undefined);
-    return [
-      {
-        id: String(s.id),
-        page: s.page,
-        startMs: Date.parse(s.ts),
-        ...(e
-          ? {
-              stopMs: Date.parse(e.ts),
-              end: ENDS.has(String(e.end)) ? (e.end as PageLoopRun["end"]) : "failed",
-              why: str(e.why),
-              reason: str(e.reason),
-              ...(e.why === "usage-limit"
-                ? { resetMs: Date.parse(str(e.resetAt) ?? "") || haltReset }
-                : {}),
-            }
-          : {}),
-      },
-    ];
-  });
+  const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+  /** A loop's run from its start and end events: the page loop's, and porting's, which ends the same way. */
+  const runsOf = (start: string, endType: string) =>
+    events.flatMap((s) => {
+      if (s.type !== start) return [];
+      const e = events.find((x) => x.type === endType && x.id === s.id);
+      return [
+        {
+          id: String(s.id),
+          page: str(s.page),
+          startMs: Date.parse(s.ts),
+          ...(e
+            ? {
+                stopMs: Date.parse(e.ts),
+                end: ENDS.has(String(e.end)) ? (e.end as PageLoopRun["end"]) : "failed",
+                why: str(e.why),
+                reason: str(e.reason),
+                ...(e.why === "usage-limit"
+                  ? { resetMs: Date.parse(str(e.resetAt) ?? "") || haltReset }
+                  : {}),
+                ...(Array.isArray(e.questions) ? { questions: e.questions.map(String) } : {}),
+              }
+            : {}),
+        },
+      ];
+    });
+  const loops = runsOf("page-loop-start", "page-loop-end").flatMap(
+    ({ page, questions: _, ...r }) => (page ? [{ ...r, page }] : []),
+  );
+  const porting = runsOf("porting-start", "porting-end").map(({ page: _, ...r }) => r);
   const steps = Object.fromEntries(
     Object.entries(STEP_ENDS).map(([step, end]) => [
       step,
@@ -122,6 +131,8 @@ export function loadRunInput(dirIn: string, o: { now: number; self?: string }): 
       return [normPath(path), { target: targetOf(milestones, state, path), reading }];
     }),
   );
+  const round = Number(state.round) || 0;
+  const activeMilestone = typeof state.activeMilestone === "string" ? state.activeMilestone : null;
   return {
     now: o.now,
     phase: typeof state.phase === "string" && state.phase ? state.phase : null,
@@ -130,13 +141,76 @@ export function loadRunInput(dirIn: string, o: { now: number; self?: string }): 
     plan,
     candidate: candidateOf(state) ?? null,
     milestones: milestones.map((m) => ({ id: m.id, resolved: m.resolved })),
-    activeMilestone: typeof state.activeMilestone === "string" ? state.activeMilestone : null,
+    activeMilestone,
     routes: resolveRoutesScope(dir),
     questions: readQuestions(dir),
     loops,
     steps,
+    porting,
     kind: typeof state.kind === "string" && state.kind ? state.kind : null,
+    round,
+    stackPrs: state.budget?.stackPrs === true,
+    verification: verificationOf(events, round, activeMilestone),
+    roundStart: (() => {
+      const e = events.filter((x) => x.type === "round-start").at(-1);
+      const atMs = Date.parse(e?.ts ?? "");
+      return e && Number.isFinite(atMs)
+        ? {
+            round: Number(e.round) || 0,
+            atMs,
+            pages: (Array.isArray(e.pages) ? e.pages : []).map(String),
+          }
+        : null;
+    })(),
     measured,
     leaseHeldBy: leaseHolder(dir, o.self),
+  };
+}
+
+type Ev = ReturnType<typeof readEvents>[number];
+/**
+ * The verification of this round and milestone, from `verify-round-start` (the run loop's), `verify-end`,
+ * `hunt-end` and `round-summary`. Ended means all of them: a verification whose hunt or summary is missing was
+ * killed halfway, and is run again (its finished steps are reused) rather than read as done.
+ */
+function verificationOf(
+  events: Ev[],
+  round: number,
+  milestone: string | null,
+): RunState["verification"] {
+  const key = verifyKey(round, milestone);
+  const ends = events.filter((e) => e.type === "verify-end" && e.key === key);
+  const starts = events.filter((e) => e.type === "verify-round-start" && e.key === key);
+  if (!ends.length && !starts.length) return null;
+  const strip = ({ ts: _t, type: _y, seq: _s, ...rec }: Ev) => rec as unknown as VerifyRecord;
+  const final = ends.filter((e) => e.status === "passed" || e.status === "failed").at(-1);
+  const summed = events.some((e) => e.type === "round-summary" && e.round === round);
+  const v = final && strip(final);
+  const hunt = v && lastHunt(events, `r${round}`);
+  const next = v && hunt && summed ? nextAfterVerification(v, hunt) : null;
+  // A try is what the log holds from its start to the next one: by order, since two lines share a millisecond.
+  const at = (e: Ev) => events.indexOf(e);
+  const tries = starts.map((s, i) => {
+    const next = starts[i + 1];
+    const within = (e: Ev) => at(e) > at(s) && (!next || at(e) < at(next));
+    const empty = ends.find((e) => e.status === "inconclusive" && within(e));
+    const error = events.find((e) => e.type === "verify-round-end" && e.key === key && within(e));
+    const said =
+      empty &&
+      strip(empty)
+        .unmeasured?.map((u) => `${u.what} (${u.reason})`)
+        .join("; ");
+    return {
+      atMs: Date.parse((empty ?? error ?? s).ts),
+      end: empty ? ("inconclusive" as const) : ("killed" as const),
+      reason: said || (error ? String(error.reason) : "it ended with no record of its own"),
+    };
+  });
+  return {
+    tries,
+    next,
+    ...(v?.runId ? { runId: v.runId } : {}),
+    fell: v?.fell ?? [],
+    cards: [...(v?.cards ?? []), ...(hunt?.cards ?? [])],
   };
 }

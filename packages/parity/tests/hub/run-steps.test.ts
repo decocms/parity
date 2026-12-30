@@ -1,0 +1,86 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { readEvents } from "../../src/hub/data.ts";
+import { runSteps } from "../../src/hub/run-steps.ts";
+import { makeTmpDir } from "../helpers/tmp-dir.ts";
+
+const porting = vi.hoisted(() => ({ impl: async (): Promise<unknown> => ({}) }));
+const verify = vi.hoisted(() => ({ impl: async (): Promise<unknown> => ({}) }));
+vi.mock("../../src/hub/round-hunt.ts", async (real) => ({
+  ...(await real<typeof import("../../src/hub/round-hunt.ts")>()),
+  verifyRound: () => verify.impl(),
+}));
+vi.mock("../../src/hub/porting.ts", async (real) => ({
+  ...(await real<typeof import("../../src/hub/porting.ts")>()),
+  runPortingIn: () => porting.impl(),
+}));
+
+let cleanup = () => {};
+afterEach(() => cleanup());
+
+describe("porting, bound for the run", () => {
+  const ends = (dir: string) =>
+    readEvents(dir).filter((e) => e.type === "porting-start" || e.type === "porting-end");
+
+  it("writes an end for a porting that returned or threw before its loop recorded one", async () => {
+    const t = makeTmpDir();
+    cleanup = t.cleanup;
+    const step = runSteps(t.path, {}).steps.porting as (s: AbortSignal) => Promise<unknown>;
+    // Its lock held by another porting: it returns `paused` with no record of its own.
+    porting.impl = async () => ({
+      end: "paused",
+      reason: "another porting loop runs this migration",
+    });
+    await step(new AbortController().signal);
+    porting.impl = async () => {
+      throw new Error("the organization has no GitHub credential");
+    };
+    await step(new AbortController().signal);
+    const seen = ends(t.path);
+    expect(seen.map((e) => [e.type, e.end ?? null])).toEqual([
+      ["porting-start", null],
+      ["porting-end", "paused"],
+      ["porting-start", null],
+      ["porting-end", "failed"],
+    ]);
+    expect(seen[3]?.reason).toContain("no GitHub credential");
+  });
+
+  it("adds nothing when the porting wrote its own end", async () => {
+    const t = makeTmpDir();
+    cleanup = t.cleanup;
+    const { emitEvent } = await import("../../src/events.ts");
+    porting.impl = async () => {
+      emitEvent(t.path, "porting-start", { id: "p1" });
+      emitEvent(t.path, "porting-end", { id: "p1", end: "stop", why: "ported", reason: "ok" });
+      return { end: "stop", why: "ported", reason: "ok" };
+    };
+    await (runSteps(t.path, {}).steps.porting as (s: AbortSignal) => Promise<unknown>)(
+      new AbortController().signal,
+    );
+    expect(ends(t.path).map((e) => e.id)).toEqual(["p1", "p1"]);
+  });
+});
+
+describe("the round's verification, bound for the run", () => {
+  it("records each try under the round's key, and an error as its end instead of failing the run", async () => {
+    const t = makeTmpDir();
+    cleanup = t.cleanup;
+    writeFileSync(
+      join(t.path, "migration.json"),
+      JSON.stringify({ round: 2, activeMilestone: "m1" }),
+    );
+    const step = runSteps(t.path, {}).steps.verification as (s: AbortSignal) => Promise<unknown>;
+    verify.impl = async () => {
+      throw new Error("readiness could not read the plan");
+    };
+    await step(new AbortController().signal);
+    const seen = readEvents(t.path).filter((e) => /^verify-round-/.test(e.type));
+    expect(seen.map((e) => [e.type, e.key])).toEqual([
+      ["verify-round-start", "r2:m1"],
+      ["verify-round-end", "r2:m1"],
+    ]);
+    expect(seen[1]?.reason).toContain("readiness");
+  });
+});

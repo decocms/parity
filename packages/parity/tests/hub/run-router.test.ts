@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { PHASE_STEPS } from "../../src/hub/data.ts";
 import {
+  LIMIT_PROBE_MS,
   type PageLoopRun,
   RUN_PHASES,
   type RunDecision,
@@ -44,6 +45,13 @@ const closedPlan = (done: string[], pages = ["/", "/b"]): MigrationPlan => {
     }
   return p;
 };
+/** What the run loop does with a reopen: the row back to its status before `done`. */
+const reopen = (p: MigrationPlan, page: string): MigrationPlan => {
+  const next = structuredClone(p);
+  const row = next.pages.find((r) => r.path === page) as (typeof next.pages)[number];
+  row.status = row.closed?.from ?? "code";
+  return next;
+};
 /** What the run loop does with a close: the row `done`, with its measurement. */
 const close = (p: MigrationPlan, d: RunDecision): MigrationPlan => {
   if (d.do !== "step" || d.step !== "close") return p;
@@ -67,7 +75,12 @@ const base = (extra: Partial<RunState> = {}): RunState => ({
   questions: [],
   loops: [],
   steps: {},
+  porting: [],
   kind: null,
+  round: 0,
+  stackPrs: false,
+  verification: null,
+  roundStart: null,
   measured: measuredAt100(),
   leaseHeldBy: null,
   ...extra,
@@ -93,7 +106,14 @@ const q = (id: string, blocks: string, at: number, answer?: string): Question =>
 });
 
 function line(d: RunDecision): string {
-  if (d.do === "step") return d.step === "phase" ? `step phase → ${d.to}` : `${d.step} ${d.page}`;
+  if (d.do === "step")
+    return d.step === "phase"
+      ? `step phase → ${d.to}`
+      : d.step === "round"
+        ? `round ${d.round} [${d.pages.join(",")}]`
+        : d.step === "advance"
+          ? `advance ${d.to ?? "site"}`
+          : `${d.step} ${d.page}`;
   if (d.do === "page") return `page ${d.page} #${d.attempt}`;
   if (d.do === "run") return `${d.step} #${d.attempt}`;
   if (d.do === "wait") return `wait ${d.for} [${d.on.join(" ")}]`;
@@ -101,6 +121,11 @@ function line(d: RunDecision): string {
   return `stop ${d.why}`;
 }
 const next = (extra: Partial<RunState> = {}) => line(runRoute(base(extra)));
+/** A verification of the current round that ended with its hunt and its summary, saying `then`. */
+const ended = (
+  then: NonNullable<NonNullable<RunState["verification"]>["next"]>,
+  extra: Partial<NonNullable<RunState["verification"]>> = {},
+): RunState["verification"] => ({ tries: [], next: then, fell: [], cards: [], ...extra });
 
 describe("every phase has an answer", () => {
   // The orchestrator's table of phases, and the hub's stepper: the two places a phase is named today.
@@ -140,6 +165,8 @@ describe("every phase has an answer", () => {
       "repo-setup": "target-repo #1",
       "template-bootstrap": "template #1",
       "nav-strategy": "nav-strategy #1",
+      porting: "porting #1",
+      "build-green": "porting #1",
     };
     let asked = 0;
     for (const phase of phases) {
@@ -310,6 +337,100 @@ describe("the setup steps after discovery", () => {
   });
 });
 
+describe("porting and the green build", () => {
+  type Port = RunState["porting"][number];
+  const port = (id: string, at: number, end?: Port["end"], extra: Partial<Port> = {}): Port => ({
+    id,
+    startMs: min(at),
+    ...(end ? { stopMs: min(at + 5), end, reason: `${end} ${extra.why ?? ""}` } : {}),
+    ...extra,
+  });
+  const ported = (id: string, at: number) => port(id, at, "stop", { why: "ported" });
+
+  it("ports, then builds green in its own phase, then asks a person which side of the fork follows", () => {
+    expect(next({ phase: "porting" })).toBe("porting #1");
+    expect(next({ phase: "porting", porting: [ported("p1", 5)] })).toBe("step phase → build-green");
+    // `ported` from the porting phase says nothing of the build after the phase changed.
+    const after = { phase: "build-green", phaseAtMs: min(11), porting: [ported("p1", 5)] };
+    expect(next(after)).toBe("porting #1");
+    const green = { ...after, porting: [ported("p1", 5), ported("p2", 12)] };
+    const d = runRoute(base(green));
+    expect(line(d)).toBe("park run: phase build-green");
+    if (d.do === "park")
+      expect(d.question.options).toEqual(["content", "framework-upgrade", "stop"]);
+    // Never guessed: the person's answer is where it goes, and one from before the build is not taken.
+    const said = (at: number, a: string) => [q("q-f", "run: phase build-green", at, a)];
+    expect(next({ ...green, questions: said(20, "framework-upgrade") })).toBe(
+      "step phase → framework-upgrade",
+    );
+    expect(next({ ...green, questions: said(15, "content") })).toBe("park run: phase build-green");
+  });
+
+  it("waits on the questions it left, and goes on once one is answered after it ended", () => {
+    const waiting = [port("p1", 5, "waiting", { questions: ["q-a"] })];
+    // q-b is porting's own, q-c another part of the run's: not porting's to wait on.
+    const open = [
+      q("q-a", "porting: budget", 3),
+      q("q-b", "porting: component Hero", 4),
+      q("q-c", "run: page /", 4),
+    ];
+    expect(next({ phase: "porting", porting: waiting, questions: open })).toBe(
+      "wait answer [q-a q-b]",
+    );
+    const answered = [q("q-a", "x", 20, "retry"), q("q-c", "run: page /", 20, "retry")];
+    expect(next({ phase: "porting", porting: waiting, questions: answered })).toBe("porting #2");
+    // An answer from before it ended was read by it already.
+    const before = [q("q-a", "x", 7, "retry")];
+    expect(next({ phase: "porting", porting: waiting, questions: before })).toBe(
+      "park run: porting",
+    );
+  });
+
+  it("waits out the usage limit by the page loops' rule, then ports again", () => {
+    const limited = [port("p1", 5, "paused", { why: "usage-limit", resetMs: min(120) })];
+    expect(next({ phase: "porting", porting: limited, now: min(60) })).toBe("wait limit [p1]");
+    expect(next({ phase: "porting", porting: limited, now: min(121) })).toBe("porting #2");
+    // No reset time on record: probed after LIMIT_PROBE_MS, never "a later start".
+    const probe = [port("p1", 5, "paused", { why: "usage-limit" })];
+    const d = runRoute(base({ phase: "porting", porting: probe, now: min(30) }));
+    expect(d).toMatchObject({ do: "wait", for: "limit", until: min(10) + LIMIT_PROBE_MS });
+  });
+
+  it("asks a person after two failures in a row, a lost lock included, and stops on the owner's no", () => {
+    expect(next({ phase: "porting", porting: [port("p1", 5, "failed")] })).toBe("porting #2");
+    // A shutdown or a kill goes on from the record.
+    expect(
+      next({
+        phase: "porting",
+        porting: [port("p1", 5, "paused", { why: "stopped" }), port("p2", 20)],
+      }),
+    ).toBe("porting #3");
+    const two = [port("p1", 5, "failed"), port("p2", 20, "paused")];
+    expect(next({ phase: "porting", porting: two })).toBe("park run: porting");
+    expect(
+      next({ phase: "porting", porting: two, questions: [q("q-r", "run: porting", 30, "retry")] }),
+    ).toBe("porting #3");
+    const owner = [port("p1", 5, "stop", { why: "owner", questions: ["q-o"] })];
+    expect(
+      next({ phase: "porting", porting: owner, questions: [q("q-o", "porting: budget", 4)] }),
+    ).toBe("stop owner");
+    // The way back from the owner's no is porting's own question again, answered.
+    expect(
+      next({
+        phase: "porting",
+        porting: owner,
+        questions: [q("q-o", "porting: budget", 20, "retry")],
+      }),
+    ).toBe("porting #2");
+  });
+
+  it("does not port before the owner confirmed the contract", () => {
+    expect(next({ phase: "build-green", confirmed: false })).toBe(
+      "wait contract [autonomy.confirmedAt]",
+    );
+  });
+});
+
 describe("a phase done by a person", () => {
   const blocks = "run: phase transpile";
   it("waits for the answer, then goes where it names", () => {
@@ -337,7 +458,7 @@ describe("a phase done by a person", () => {
 });
 
 describe("from a plan and a candidate to every page at target", () => {
-  it("runs one page at a time, then asks for the verification, then go-live", () => {
+  it("runs one page at a time, then verifies the round, then goes to go-live", () => {
     const seq: string[] = [];
     let s = base();
     const go = (extra: Partial<RunState>) => {
@@ -354,7 +475,7 @@ describe("from a plan and a candidate to every page at target", () => {
     go({});
     go({ loops: [loop("l1", "/", 10, "stop", "target")] });
     go({ loops: [...s.loops, loop("l2", "/b", 20, "stop", "target")] });
-    go({ questions: [q("q-v", "run: verification", 30, "go-live")] });
+    go({ verification: ended({ do: "advance", reason: "round 0 verified the site" }) });
     go({ phase: "go-live", phaseAtMs: min(31) });
     go({ questions: [...s.questions, q("q-g", "run: phase go-live", 40, "done")] });
     go({ phase: "done", phaseAtMs: min(41) });
@@ -363,7 +484,7 @@ describe("from a plan and a candidate to every page at target", () => {
       "close /",
       "page /b #1",
       "close /b",
-      "park run: verification",
+      "verification #1",
       "step phase → go-live",
       "park run: phase go-live",
       "step phase → done",
@@ -371,24 +492,16 @@ describe("from a plan and a candidate to every page at target", () => {
     ]);
   });
 
-  it("names the pages below target in the verification question", () => {
+  it("names the pages below target in the verification's reason", () => {
     const d = runRoute(
       base({
         plan: closedPlan(["/"]),
         loops: [loop("l1", "/", 10, "stop", "target"), loop("l2", "/b", 20, "stop", "budget")],
       }),
     );
-    expect(d.do).toBe("park");
-    if (d.do === "park") expect(d.question.question).toContain("1 of 2 at target");
+    expect(line(d)).toBe("verification #1");
+    expect(d.reason).toContain("1 of 2 at target");
     expect(d.deferred).toEqual([{ page: "/b", reason: expect.stringContaining("budget") }]);
-  });
-
-  it("takes no verification answer given before the last page closed", () => {
-    const loops = [loop("l1", "/", 10, "stop", "target"), loop("l2", "/b", 50, "stop", "target")];
-    const old = [q("q-v", "run: verification", 30, "go-live")];
-    expect(next({ plan: closedPlan(["/", "/b"]), loops, questions: old })).toBe(
-      "park run: verification",
-    );
   });
 
   it("never reads an empty plan, or one wholly out of scope, as every page at target", () => {
@@ -403,25 +516,166 @@ describe("from a plan and a candidate to every page at target", () => {
     expect(d.deferred).toHaveLength(2);
   });
 
-  it("walks the active milestone first, then the other milestones, then the rest by kind", () => {
+  it("walks the active milestone, verifies it, then the next one with pages open, then the rest by kind", () => {
     const p = plan(["/c", "/p", "/a", "/"]);
     p.pages[0] = { ...p.pages[0], kind: "pdp" } as (typeof p.pages)[number];
     const milestones = [
       { id: "m1", resolved: ["/a"] },
       { id: "m2", resolved: ["/p"] },
     ];
-    const order: string[] = [];
-    const loops: PageLoopRun[] = [];
-    const measured = measuredAt100(["/c", "/p", "/a", "/"]);
-    let q = p;
-    for (let i = 0; i < 4; i++) {
-      const d = runRoute(base({ plan: q, milestones, activeMilestone: "m2", loops, measured }));
-      if (d.do !== "page") throw new Error(line(d));
-      order.push(d.page);
-      loops.push(loop(`l${i}`, d.page, i * 10, "stop", "target"));
-      q = close(q, runRoute(base({ plan: q, milestones, activeMilestone: "m2", loops, measured })));
+    let s = base({
+      plan: p,
+      milestones,
+      activeMilestone: "m2",
+      measured: measuredAt100(["/c", "/p", "/a", "/"]),
+    });
+    const seq: string[] = [];
+    for (let i = 0; i < 20 && seq.at(-1) !== "step phase → go-live"; i++) {
+      const d = runRoute(s);
+      seq.push(line(d));
+      // As the run loop and the page loop record each decision.
+      if (d.do === "page")
+        s = { ...s, loops: [...s.loops, loop(`l${i}`, d.page, i * 10, "stop", "target")] };
+      else if (d.do === "step" && d.step === "close")
+        s = { ...s, plan: close(s.plan as MigrationPlan, d) };
+      else if (d.do === "run")
+        s = { ...s, verification: ended({ do: "advance", reason: "verified" }) };
+      else if (d.do === "step" && d.step === "advance")
+        s = { ...s, activeMilestone: d.to, round: d.round, verification: null };
+      else if (!(d.do === "step" && d.step === "phase")) throw new Error(line(d));
     }
-    expect(order).toEqual(["/p", "/a", "/", "/c"]);
+    expect(seq.length).toBeGreaterThanOrEqual(14);
+    expect(seq).toEqual([
+      ...["page /p #1", "close /p", "verification #1", "advance m1"],
+      ...["page /a #1", "close /a", "verification #1", "advance site"],
+      ...["page / #1", "close /", "page /c #1", "close /c", "verification #1"],
+      "step phase → go-live",
+    ]);
+  });
+});
+
+describe("the round's verification", () => {
+  const two = ["/", "/b"];
+  const allClosed = { plan: closedPlan(two) };
+  const tried = (...ends: Array<"inconclusive" | "killed">) =>
+    ({
+      tries: ends.map((end, i) => ({ atMs: min(20 + i), end, reason: `${end} ${i}` })),
+      next: null,
+      fell: [],
+      cards: [],
+    }) as RunState["verification"];
+
+  it("runs once the active milestone's pages are closed, before any other page", () => {
+    const milestones = [
+      { id: "m1", resolved: ["/"] },
+      { id: "m2", resolved: ["/b"] },
+    ];
+    const d = runRoute(base({ plan: closedPlan(["/"]), milestones, activeMilestone: "m1" }));
+    expect(line(d)).toBe("verification #1");
+    expect(d.facts).toMatchObject({ round: 0, milestone: "m1" });
+    // With no milestone, only once every page of the plan is closed.
+    expect(next({ plan: closedPlan(["/"]) })).toBe("page /b #1");
+    expect(next(allClosed)).toBe("verification #1");
+  });
+
+  it("never reads a killed or an empty verification as passed: once more, then a person", () => {
+    expect(next({ ...allClosed, verification: tried("killed") })).toBe("verification #2");
+    const twice = { ...allClosed, verification: tried("killed", "inconclusive") };
+    const d = runRoute(base(twice));
+    expect(line(d)).toBe("park run: verification");
+    if (d.do === "park") expect(d.question.question).toContain("inconclusive 1");
+    expect(next({ ...twice, questions: [q("q-v", "run: verification", 30, "retry")] })).toBe(
+      "verification #3",
+    );
+    expect(next({ ...twice, questions: [q("q-v", "run: verification", 30, "stop")] })).toBe(
+      "stop owner",
+    );
+  });
+
+  it("sends its pages back: a fallen one by its reading, a carded one by its cards, then opens the round", () => {
+    const sent = ended(
+      { do: "round", round: 1, pages: ["/", "/b"], reason: "round 0 failed" },
+      { runId: "r-v", fell: [{ page: "/", score: 80, target: 95 }], cards: ["c-1"] },
+    );
+    let s = base({
+      ...allClosed,
+      verification: sent,
+      loops: [loop("l1", "/", 10, "stop", "target"), loop("l2", "/b", 12, "stop", "target")],
+    });
+    const first = runRoute(s);
+    expect(first).toMatchObject({
+      ...{ do: "step", step: "reopen", page: "/", to: "code" },
+      reading: { run: "r-v", score: 80, target: 95 },
+    });
+    s = { ...s, plan: reopen(s.plan as MigrationPlan, "/") };
+    const second = runRoute(s);
+    // At its target by score, so the reason is the cards, never a reading.
+    expect(second).toMatchObject({ do: "step", step: "reopen", page: "/b", cards: ["c-1"] });
+    expect(second).not.toHaveProperty("reading");
+    s = { ...s, plan: reopen(s.plan as MigrationPlan, "/b") };
+    expect(line(runRoute(s))).toBe("round 1 [/,/b]");
+    // The round opened: its verification is a new one, and the pages' old "target" loops are the last round's.
+    s = {
+      ...s,
+      round: 1,
+      verification: null,
+      roundStart: { round: 1, atMs: min(30), pages: ["/", "/b"] },
+    };
+    expect(line(runRoute(s))).toBe("page / #1");
+  });
+
+  it("leaves a done a person set, and says so", () => {
+    const p = plan();
+    (p.pages[1] as (typeof p.pages)[number]).status = "done";
+    (p.pages[0] as (typeof p.pages)[number]).status = "done";
+    const sent = ended(
+      { do: "round", round: 1, pages: ["/b"], reason: "cards" },
+      { cards: ["c-1"] },
+    );
+    const d = runRoute(base({ plan: p, verification: sent }));
+    expect(line(d)).toBe("round 1 [/b]");
+    expect(d.deferred).toEqual([{ page: "/b", reason: expect.stringContaining("by hand") }]);
+  });
+
+  it("parks its question, and goes on only on the owner's advance", () => {
+    const asks = {
+      ...allClosed,
+      verification: ended({ do: "ask", reason: "the budget is spent" }),
+    };
+    const d = runRoute(base(asks));
+    expect(line(d)).toBe("park run: verification r0");
+    if (d.do === "park") expect(d.question.options).toEqual(["advance", "stop"]);
+    const said = (a?: string) => [q("q-a", "run: verification r0", 40, a)];
+    expect(next({ ...asks, questions: said() })).toBe("wait answer [q-a]");
+    expect(next({ ...asks, questions: said("advance") })).toBe("step phase → go-live");
+    expect(next({ ...asks, questions: said("stop") })).toBe("stop owner");
+    // Another round's question is not this one's answer.
+    expect(next({ ...asks, round: 1, questions: said("advance") })).toBe(
+      "park run: verification r1",
+    );
+  });
+
+  it("ends the fix loop in stack-review when nothing is merged", () => {
+    const passed = { ...allClosed, verification: ended({ do: "advance", reason: "ok" }) };
+    expect(next(passed)).toBe("step phase → go-live");
+    expect(next({ ...passed, stackPrs: true })).toBe("step phase → stack-review");
+  });
+
+  it("moves to the next milestone in a round of its own", () => {
+    const milestones = [
+      { id: "m1", resolved: ["/"] },
+      { id: "m2", resolved: ["/b"] },
+    ];
+    const d = runRoute(
+      base({
+        plan: closedPlan(["/"]),
+        milestones,
+        activeMilestone: "m1",
+        round: 3,
+        verification: ended({ do: "advance", reason: "ok" }),
+      }),
+    );
+    expect(d).toMatchObject({ do: "step", step: "advance", from: "m1", to: "m2", round: 4 });
   });
 });
 
@@ -560,7 +814,7 @@ it("decides the same on inputs in any order", () => {
 });
 
 describe("a page at its target", () => {
-  it("is written done with the measurement behind it, and the run moves on, the milestone too", () => {
+  it("is written done with the measurement behind it, and the run moves on; the milestone waits for its verification", () => {
     const milestones = [
       { id: "m1", resolved: ["/"] },
       { id: "m2", resolved: ["/b"] },
@@ -571,8 +825,8 @@ describe("a page at its target", () => {
     expect(d).toMatchObject({
       ...{ do: "step", step: "close", page: "/", next: "/b" },
       closed: { score: 100, target: 95, run: "r-0", measuredAt: iso(0), loop: "l1" },
-      milestone: { from: "m1", to: "m2" },
     });
+    expect(d).not.toHaveProperty("milestone");
     // A milestone with a page still open stays active.
     const wide = [{ id: "m1", resolved: ["/", "/b"] }];
     const same = runRoute(
@@ -629,8 +883,8 @@ describe("a page at its target", () => {
         measured: { ...measuredAt100(), "/": low },
       } as Partial<RunState>),
     );
-    expect(line(d)).toBe("park run: verification");
-    if (d.do === "park") expect(d.question.question).toContain("0 of 2 at target");
+    expect(line(d)).toBe("verification #1");
+    expect(d.reason).toContain("0 of 2 at target");
     expect(d.deferred).toContainEqual({
       page: "/",
       reason: expect.stringMatching(/by hand.*r-9.*82/),

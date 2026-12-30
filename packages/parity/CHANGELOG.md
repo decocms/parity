@@ -52,9 +52,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   milestone's pages, with its source files, its capture and its place in the target, shared ones first and several
   at once. Code decides what is ported: the file is committed, and the target's gates pass on the batch's branch.
   Dollars, turns and dispatches are bounded across components; an unknown source or two failed attempts become a
-  question while the others go on. A batch is one PR. The run loop does not call it yet.
+  question while the others go on. A batch is one PR.
 * **The green build in the hub (#967 b).** After porting, and after a merge, code builds the target. A red build
   goes to `builder` with its log, three times at most, then to a person. A build that wrote nothing is not green.
+* **The run loop verifies each round (#965 f).** When the active milestone's pages are all closed, and at the end
+  of the pages, `parity loop run --run` and the hub's run call `verifyRound` instead of asking a person. A pass
+  moves to the next milestone (with `round` one up), then the rest of the plan, then `go-live` (`stack-review`
+  under `budget.stackPrs`); a failure reopens the pages that fell or got cards and opens the next round on them;
+  a question for the owner is parked. A verification killed halfway or that measured nothing is never a pass:
+  once more, then a person. A milestone no longer moves when its last page closes.
+* **The run loop ports and builds green (#967, #965).** The phases `porting` and `build-green` run `runPorting` on
+  the organization's credentials, after the preflight, from `parity loop run --run` and the hub's run. Its
+  `porting-end` is read as a page loop's end: `ported` moves to `build-green`, and after the green build a
+  person names the fork (`content` or `framework-upgrade`); a wait for a person goes on once one of the questions
+  it left is answered after it; the usage limit is waited out by the page loops' rule; two failures in a row, a
+  refused lock included, ask a person; the owner's "no" stops the run.
 * **The run loop runs the plan and the target repository (#966 c, d).** `reconcile` and `repo-setup` are steps of
   `parity loop run --run` and the hub's run, in the same shape as discovery, on the organization's credentials.
   Before a page loop writes to the target, a preflight refusal parks `run: preflight`; it never passes.

@@ -445,7 +445,13 @@ measured, nothing to work on, or the fix-round budget spent).
   sources that ran and what each found, the audit and hunt counts, the cards opened, what was deferred, the
   next step and a few plain sentences.
 
-A round whose measurement is inconclusive is not hunted and gets no summary: a person is asked first.
+A round whose measurement is inconclusive is not hunted and gets no summary: the run loop tries it once more,
+then asks a person (`run: verification`).
+
+The run loop calls `verifyRound` itself (see [migrate.md](migrate.md), "A whole migration's loop"): when every
+page of the active milestone is closed, and once more at the end over what is left. A verification counts as
+ended only with its `verify-end`, its `hunt-end` and its `round-summary`; a try without them was killed, and
+runs again from its record.
 
 ### Workflows and previews
 

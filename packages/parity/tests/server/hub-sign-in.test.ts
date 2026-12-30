@@ -1036,8 +1036,10 @@ describe("hub: sign in with Studio", () => {
       "discovery",
       "nav-strategy",
       "plan",
+      "porting",
       "target-repo",
       "template",
+      "verification",
     ]);
     expect(await view()).toMatchObject({ inHub: true });
 
