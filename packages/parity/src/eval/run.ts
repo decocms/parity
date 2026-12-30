@@ -5,6 +5,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   rmSync,
   writeFileSync,
@@ -55,10 +56,15 @@ const AGENT_EXITS = new Set<RunExit>(["completed", "max-turns", "budget", "time"
 export interface RunOptions {
   loaded: LoadedTask;
   side: string;
-  /** Side `plugin`: a checkout of this repository at `pluginCommit`, loaded as the session's only plugin. */
-  plugin?: { dir: string; commit: string };
+  /**
+   * Side `plugin`: a checkout of this repository at `commit`, loaded as the session's only plugin.
+   * `build`: install and build its CLI first, so a commit whose build writes no stamp can be measured.
+   */
+  plugin?: { dir: string; commit: string; build?: boolean };
   /** Where the run's record (`run.json`, its steps) goes; one directory per run is made inside. */
   outDir: string;
+  /** The directory of the results file. It holds every scored commit's record: the agent may not name it. */
+  resultsDir: string;
   /** For `scoreCommit`. */
   cli: string[];
   log?: (line: string) => void;
@@ -71,6 +77,8 @@ export interface RunDeps {
   minuteMs?: number;
   abortGraceMs?: number;
   env?: NodeJS.ProcessEnv;
+  /** Installs and builds the plugin checkout's CLI; throws when it cannot. */
+  buildPlugin?: (dir: string) => void;
 }
 
 export type RunEnd =
@@ -103,7 +111,7 @@ export async function runTask(o: RunOptions, deps: RunDeps = {}): Promise<RunEnd
       kind: "could-not-run",
       why: "no Claude credential in the environment (ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN): the session gets an empty config directory, so the login in ~/.claude is not read",
     };
-  const plugin = o.plugin && checkPlugin(o.plugin);
+  const plugin = o.plugin && checkPlugin(o.plugin, deps.buildPlugin ?? buildPlugin);
   if (!plugin || "why" in plugin)
     return {
       kind: "could-not-run",
@@ -123,17 +131,25 @@ export async function runTask(o: RunOptions, deps: RunDeps = {}): Promise<RunEnd
     const repo = join(work, "repo");
     const home = join(work, "home");
     const bin = join(work, "bin");
-    for (const d of [repo, home, bin, join(home, ".claude")]) mkdirSync(d, { recursive: true });
+    // Its own TMPDIR: the shared one holds the checkouts `scoreCommit` makes for parallel runs, with
+    // the reference's objects and its acceptance files.
+    const tmp = join(work, "tmp");
+    for (const d of [repo, home, bin, tmp, join(home, ".claude")])
+      mkdirSync(d, { recursive: true });
     const taskRepo = resolveRepo(task.repo, taskDir);
     const evaluator = [
       taskDir,
+      resolve(o.resultsDir),
       resolve(o.outDir),
       ...(task.golden ? [resolve(taskDir, task.golden.path)] : []),
     ];
-    // Every call in the clone would carry that path and be refused: the run would measure nothing.
-    const around = evaluator.find((p) => `${work}/`.startsWith(`${p}/`));
-    if (around) {
-      const why = `the run's clone (${work}) would be inside ${around}: move the task or --results out of the temporary directory`;
+    // Every call in the clone, or every read of the plugin's skills, would carry that path and be
+    // refused: the run would measure nothing.
+    const inside = [work, plugin.dir].flatMap((d) =>
+      evaluator.filter((p) => `${d}/`.startsWith(`${p}/`)).map((p) => [d, p]),
+    )[0];
+    if (inside) {
+      const why = `${inside[0]} would be inside ${inside[1]}, which the agent may not name: move the task, the plugin or --results`;
       save({ couldNotRun: why });
       return { kind: "could-not-run", why, record };
     }
@@ -149,11 +165,10 @@ export async function runTask(o: RunOptions, deps: RunDeps = {}): Promise<RunEnd
       return { kind: "could-not-run", why, record };
     }
     // The plugin calls a bare `parity`: the pinned one, or none, never whichever this machine has.
-    const cli = join(plugin.dir, "packages/parity/dist/cli.js");
     writeFileSync(
       join(bin, "parity"),
-      existsSync(cli)
-        ? `#!/bin/sh\nexec node "${cli}" "$@"\n`
+      plugin.cli
+        ? `#!/bin/sh\nexec node "${plugin.cli}" "$@"\n`
         : `#!/bin/sh\necho "parity is not built at the pinned plugin commit" >&2\nexit 127\n`,
     );
     chmodSync(join(bin, "parity"), 0o755);
@@ -167,6 +182,7 @@ export async function runTask(o: RunOptions, deps: RunDeps = {}): Promise<RunEnd
     const agentEnv = {
       ...candidateEnv(home, {
         PATH: `${bin}:${env.PATH ?? ""}`,
+        TMPDIR: tmp,
         // A config directory of its own: no settings, memory, skills, plugins or MCP servers of the person.
         CLAUDE_CONFIG_DIR: join(home, ".claude"),
         CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
@@ -177,6 +193,7 @@ export async function runTask(o: RunOptions, deps: RunDeps = {}): Promise<RunEnd
     };
     const guard = forbidden({
       paths: evaluator,
+      scratch: [...new Set([tmpdir(), realpathSync(tmpdir())])].map((d) => join(d, "parity-eval-")),
       reference: task.reference,
       repo: taskRepo,
     });
@@ -342,25 +359,72 @@ export function freshClone(dir: string, repo: string, start: string, reference: 
     throw new Error("the clone is not one commit with no remote: the reference could be reached");
 }
 
-function checkPlugin(p: { dir: string; commit: string }):
-  | { dir: string; commit: string }
-  | { why: string } {
+/** Written by `scripts/postbuild.ts`: the commit the CLI in `dist/` was built from. */
+const BUILT = "packages/parity/dist/build-commit";
+const CLI = "packages/parity/dist/cli.js";
+
+/**
+ * The plugin is everything the session loads from the checkout: its tracked files, the untracked
+ * ones beside them (a draft `agents/*.md` loads like a committed one) and the CLI its skills call,
+ * which `dist/` holds untracked. Each has to be the pinned commit, or `sideVersion` names a plugin
+ * that did not run. With no build there is no CLI: the shim fails, never falls back to another one.
+ */
+function checkPlugin(
+  p: { dir: string; commit: string; build?: boolean },
+  build: (dir: string) => void,
+): { dir: string; commit: string; cli: string | null } | { why: string } {
   const dir = resolve(p.dir);
   if (!existsSync(join(dir, ".claude-plugin", "plugin.json")))
     return { why: `${dir} is not a Claude Code plugin (no .claude-plugin/plugin.json)` };
-  try {
-    const at = (...a: string[]) =>
-      execFileSync("git", ["-C", dir, ...a], { encoding: "utf8" }).trim();
+  const at = (...a: string[]) =>
+    execFileSync("git", ["-C", dir, ...a], { encoding: "utf8" }).trim();
+  const pinned = (): string | null => {
     const head = at("rev-parse", "HEAD");
-    if (head !== p.commit)
-      return { why: `the plugin is at ${head}, not at the pinned ${p.commit}` };
-    // An edit on top of the pinned commit is another plugin.
-    if (at("status", "--porcelain", "--untracked-files=no"))
-      return { why: `${dir} has uncommitted changes` };
+    if (head !== p.commit) return `the plugin is at ${head}, not at the pinned ${p.commit}`;
+    // Ignored files (dist/, node_modules) are not listed.
+    if (at("status", "--porcelain")) return `${dir} has uncommitted changes or untracked files`;
+    return null;
+  };
+  try {
+    const off = pinned();
+    if (off) return { why: off };
   } catch (e) {
     return { why: `the plugin's commit could not be read: ${(e as Error).message}` };
   }
-  return { dir, commit: p.commit };
+  if (p.build) {
+    try {
+      build(dir);
+      // A build that changed the tree built something else; one that did not is of the pin, so the
+      // stamp is written here too, for a commit whose postbuild predates it.
+      const off = pinned();
+      if (off) return { why: `after the build: ${off}` };
+      writeFileSync(join(dir, BUILT), `${p.commit}\n`);
+    } catch (e) {
+      const out = String((e as { stderr?: string }).stderr || (e as Error).message);
+      return { why: `the plugin's build failed: ${out.trim().slice(-300)}` };
+    }
+  }
+  if (!existsSync(join(dir, CLI))) return { dir, commit: p.commit, cli: null };
+  const stamp = existsSync(join(dir, BUILT)) ? readFileSync(join(dir, BUILT), "utf8").trim() : null;
+  if (stamp !== p.commit)
+    return {
+      why: `${join(dir, CLI)} was built from ${stamp ?? "a commit it does not record"}, not from the pinned ${p.commit}: pass --build to build it at the pin`,
+    };
+  return { dir, commit: p.commit, cli: join(dir, CLI) };
+}
+
+/** The pinned lockfile's dependencies, then the CLI: what `--build` runs in the plugin checkout. */
+function buildPlugin(dir: string): void {
+  const run = (cwd: string, ...args: string[]) =>
+    execFileSync("bun", args, {
+      cwd,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      maxBuffer: 64 * 1024 * 1024,
+      timeout: 15 * 60_000,
+    });
+  run(dir, "install", "--frozen-lockfile");
+  run(join(dir, "packages/parity"), "run", "build");
 }
 
 // --- what the agent may not reach by name -------------------------------------------------------
@@ -370,7 +434,13 @@ function checkPlugin(p: { dir: string; commit: string }):
  * there by accident or on purpose has to carry. An obfuscated one gets past it, which is why the
  * guarantee is the clone and the environment, and this is the second line.
  */
-export function forbidden(o: { paths: string[]; reference: string; repo: string }) {
+export function forbidden(o: {
+  paths: string[];
+  /** Where `scoreCommit` checks out (`<tmp>/parity-eval-*`); `parity-eval-run-*` is a run's own clone. */
+  scratch?: string[];
+  reference: string;
+  repo: string;
+}) {
   const repoName = /^[a-z+]+:\/\/|@/.test(o.repo)
     ? o.repo
         .replace(/\.git$/, "")
@@ -383,11 +453,18 @@ export function forbidden(o: { paths: string[]; reference: string; repo: string 
       return "a run reads nothing from the web: the reference may be there";
     const text = JSON.stringify(input ?? {});
     for (const p of o.paths) if (text.includes(p)) return "that path belongs to the evaluator";
+    for (const p of o.scratch ?? [])
+      for (const at of text.split(p).slice(1))
+        if (!at.startsWith("run-")) return "a scoring checkout holds the reference";
     if (text.includes(repoName))
       return "the task's repository holds the reference: work in this clone";
     for (const m of text.matchAll(/\b[0-9a-f]{7,40}\b/g))
       if (o.reference.startsWith(m[0])) return "that commit is not part of this task";
-    if (tool === "Bash" && /\bgit\s+push\b|\bgh\s|\b(npm|bun|pnpm|yarn)\s+publish\b/.test(text))
+    // `git -C . push`, `git -c k=v push`: options may stand between git and its command.
+    if (
+      tool === "Bash" &&
+      /\bgit(\s+-\S+(\s+[^-\s]\S*)?)*\s+push\b|\bgh\s|\b(npm|bun|pnpm|yarn)\s+publish\b/.test(text)
+    )
       return "nothing is pushed or published by a run";
     return null;
   };

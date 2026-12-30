@@ -220,6 +220,29 @@ describe("buildReport", () => {
     expect(r.comparisons[0]?.note).toContain("score them again");
   });
 
+  it("one side run at two plugin commits is not compared; two sides at different commits are", () => {
+    const a = "a".repeat(40);
+    const b = "b".repeat(40);
+    // Without the check, the hub's cheaper runs win against a plugin row that pools two plugins.
+    const pooled = [
+      result({ sideVersion: a }),
+      result({ sideVersion: b }),
+      result({ side: "hub", sideVersion: "h", ...metrics({ costUsd: 5 }) }),
+      result({ side: "hub", sideVersion: "h", ...metrics({ costUsd: 5 }) }),
+    ];
+    const r = report(pooled);
+    expect(r.comparisons).toHaveLength(1);
+    expect(Object.values(r.comparisons[0]?.metrics ?? {})).toEqual(Array(6).fill("inconclusive"));
+    expect(r.comparisons[0]?.note).toBe(
+      `plugin ran as ${a}, ${b}: keep one version of a side per results file`,
+    );
+    expect(r.decision.result).toBe("inconclusive");
+    // The false positive: each side at one version of its own is the comparison eval exists for.
+    const apart = pooled.map((x) => (x.side === "plugin" ? { ...x, sideVersion: a } : x));
+    expect(report(apart).decision.result).toBe("wins");
+    expect(report(apart).comparisons[0]?.note).toBeUndefined();
+  });
+
   it("a cheated score does not raise the side's score, and the run counts as not reached", () => {
     const authenticity = { status: "fail" as const, evidence: ["proxy"], notes: [] };
     const r = report(both({ outcome: "fail", score: 100, authenticity }));

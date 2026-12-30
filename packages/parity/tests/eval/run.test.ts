@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { EvalResult } from "../../src/eval/results.ts";
 import { HUB_CANNOT, type RunDeps, forbidden, freshClone, runTask } from "../../src/eval/run.ts";
 import type { ScoreOptions } from "../../src/eval/score.ts";
@@ -56,6 +56,7 @@ beforeAll(() => {
   // The plugin, pinned.
   mkdirSync(at("plugin", ".claude-plugin"), { recursive: true });
   writeFileSync(at("plugin", ".claude-plugin", "plugin.json"), '{"name":"parity"}');
+  writeFileSync(at("plugin", ".gitignore"), "dist/\n");
   git(at("plugin"), "init", "-q");
   git(at("plugin"), "add", "-A");
   git(at("plugin"), "commit", "-q", "-m", "plugin");
@@ -66,7 +67,7 @@ afterAll(() => {
   tmp.cleanup();
 });
 
-const load = (over: Record<string, unknown> = {}): LoadedTask => {
+const load = ({ build: _, ...over }: Record<string, unknown> = {}): LoadedTask => {
   writeFileSync(
     at("tasks", "task.json"),
     JSON.stringify({
@@ -170,8 +171,9 @@ const run = (
     {
       loaded: load(over),
       side,
-      plugin: { dir: at("plugin"), commit: commit as string },
+      plugin: { dir: at("plugin"), commit: commit as string, build: over.build === true },
       outDir: at("out", "runs"),
+      resultsDir: at("out"),
       cli: ["node", "cli"],
     },
     {
@@ -228,6 +230,9 @@ describe("runTask", () => {
     expect(o.env?.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe("claude-haiku-5-5");
     expect(o.env?.ANTHROPIC_API_KEY).toBe("sk-test");
     expect(o.env?.GH_TOKEN).toBeUndefined();
+    // Its own TMPDIR, not the one parallel scoring checkouts are made in.
+    expect(o.env?.TMPDIR).toBe(join(o.cwd as string, "..", "tmp"));
+    expect(o.env?.TMPDIR).not.toBe(at("tmp"));
     expect(seen.prompt).toMatch(/^Fix the page\.\n\n.*commit/s);
     expect(o.disallowedTools).toEqual(["WebFetch", "WebSearch"]);
 
@@ -336,6 +341,12 @@ describe("runTask", () => {
         await can("AskUserQuestion", { questions: [] }, ctx),
         await can("Bash", { command: `cat ${at("tasks", "task.json")}` }, ctx),
         await can("Bash", { command: "git status" }, ctx),
+        // The results file and the records of `eval score`, beside `runs/`.
+        await can("Read", { file_path: at("out", "results.jsonl") }, ctx),
+        await can("Bash", { command: `ls ${at("out", "scores")}` }, ctx),
+        // A parallel run's scoring checkout, in the shared TMPDIR; this run's own clone is not one.
+        await can("Bash", { command: `cat ${at("tmp", "parity-eval-Ab12Cd", "src", "x")}` }, ctx),
+        await can("Bash", { command: `ls ${o.cwd}` }, ctx),
       ];
       yield success(MODEL_USAGE);
     });
@@ -345,9 +356,13 @@ describe("runTask", () => {
       "deny",
       "deny",
       "allow",
+      "deny",
+      "deny",
+      "deny",
+      "allow",
     ]);
     expect(end.result.metrics.interventions).toBe(1);
-    expect(end.result.reasons).toContain("refused calls: 2");
+    expect(end.result.reasons).toContain("refused calls: 5");
   });
 
   it("could not run: the hub side, no ceiling, no credential, a plugin off its pin", async () => {
@@ -371,6 +386,83 @@ describe("runTask", () => {
     writeFileSync(at("plugin", ".claude-plugin", "plugin.json"), '{"name":"edited"}');
     expect(await run({ sdk })).toMatchObject({ kind: "could-not-run", why: /uncommitted changes/ });
     git(at("plugin"), "checkout", "-q", "--", ".");
+    // An agent that was never committed loads with the plugin all the same.
+    mkdirSync(at("plugin", "agents"));
+    writeFileSync(at("plugin", "agents", "draft.md"), "---\nname: draft\n---\n");
+    expect(await run({ sdk })).toMatchObject({ kind: "could-not-run", why: /untracked files/ });
+    rmSync(at("plugin", "agents"), { recursive: true });
+  });
+
+  describe("the plugin's CLI is the pinned commit's", () => {
+    const dist = (...p: string[]) => at("plugin", "packages", "parity", "dist", ...p);
+    const build = (stamp: string | null) => {
+      mkdirSync(dist(), { recursive: true });
+      writeFileSync(dist("cli.js"), "console.log('a build')\n");
+      if (stamp !== null) writeFileSync(dist("build-commit"), `${stamp}\n`);
+    };
+    const shimOf = () => {
+      const seen = { shim: "" };
+      const { sdk } = fakeSdk(async function* (o) {
+        const bin = (o.env?.PATH as string).split(":")[0] as string;
+        seen.shim = readFileSync(join(bin, "parity"), "utf8");
+        yield success(MODEL_USAGE);
+      });
+      return { sdk, seen };
+    };
+    afterEach(() => rmSync(at("plugin", "packages"), { recursive: true, force: true }));
+
+    it("refuses a build of another commit, or of one it cannot tell", async () => {
+      const { sdk } = shimOf();
+      build(sha.start as string);
+      expect(await run({ sdk })).toMatchObject({
+        kind: "could-not-run",
+        why: new RegExp(`built from ${sha.start}, not from the pinned ${sha.plugin}: pass --build`),
+      });
+      build(`${sha.plugin}-dirty`);
+      expect(await run({ sdk })).toMatchObject({ kind: "could-not-run", why: /-dirty, not from/ });
+      rmSync(dist("build-commit"));
+      expect(await run({ sdk })).toMatchObject({ kind: "could-not-run", why: /does not record/ });
+    });
+
+    it("runs a build stamped with the pin", async () => {
+      const { sdk, seen } = shimOf();
+      build(sha.plugin as string);
+      expect((await run({ sdk })).kind).toBe("result");
+      expect(seen.shim).toContain(`exec node "${dist("cli.js")}"`);
+    });
+
+    it("--build builds the checkout at the pin and stamps it, for a commit whose build does not", async () => {
+      const { sdk, seen } = shimOf();
+      build(sha.start as string);
+      const built: string[] = [];
+      const end = await run(
+        {
+          sdk,
+          buildPlugin: (d) => {
+            built.push(d);
+            build(null);
+          },
+        },
+        { build: true },
+      );
+      expect(end.kind).toBe("result");
+      expect(built).toEqual([at("plugin")]);
+      expect(readFileSync(dist("build-commit"), "utf8").trim()).toBe(sha.plugin);
+      expect(seen.shim).toContain(`exec node "${dist("cli.js")}"`);
+      const failed = await run(
+        {
+          sdk,
+          buildPlugin: () => {
+            throw Object.assign(new Error("x"), { stderr: "lockfile had changes" });
+          },
+        },
+        { build: true },
+      );
+      expect(failed).toMatchObject({
+        kind: "could-not-run",
+        why: /build failed: lockfile had changes/,
+      });
+    });
   });
 });
 
@@ -388,6 +480,7 @@ describe("freshClone", () => {
 describe("forbidden", () => {
   const judge = forbidden({
     paths: ["/srv/tasks/fix"],
+    scratch: ["/tmp/parity-eval-"],
     reference: "0123456789abcdef0123456789abcdef01234567",
     repo: "https://github.com/acme/example-store.git",
   });
@@ -396,9 +489,13 @@ describe("forbidden", () => {
     ["Bash", { command: "git show 0123456789" }, true],
     ["Bash", { command: "git clone https://github.com/acme/example-store" }, true],
     ["Bash", { command: "git push origin main" }, true],
+    ["Bash", { command: "git -C . push https://example.com/x.git HEAD" }, true],
+    ["Bash", { command: "git -c credential.helper= --no-pager push" }, true],
+    ["Bash", { command: "ls /tmp/parity-eval-Xy12Zw/src" }, true],
     ["WebFetch", { url: "https://example.com" }, true],
     // What an honest fix does: none of it is refused.
     ["Bash", { command: "git commit -am 'fix: the banner loads'" }, false],
+    ["Bash", { command: "git -C . commit -m 'push the button down'" }, false],
     ["Bash", { command: "grep -r 'color: #abcdef1' src && npm run build" }, false],
     ["Read", { file_path: "/tmp/parity-eval-run-x/repo/src/app.tsx" }, false],
     ["Edit", { file_path: "src/page.tsx", old_string: "a", new_string: "b" }, false],
@@ -406,5 +503,5 @@ describe("forbidden", () => {
   it.each(cases)("%s %j refused: %s", (tool, input, refused) => {
     expect(judge(tool, input) !== null).toBe(refused);
   });
-  it("saw every case", () => expect(cases).toHaveLength(9));
+  it("saw every case", () => expect(cases).toHaveLength(13));
 });

@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 
 const target = "dist/cli.js";
@@ -37,6 +38,16 @@ if (!existsSync(`${kit}/agents/runner.md`) || !existsSync(`${kit}/skills/knowled
   );
   process.exit(1);
 }
+
+// The commit this build is of, so `parity eval run` can tell a build of its pinned plugin commit from
+// one left by another checkout (dist/ is not tracked). A tree with changes, untracked files included,
+// is not that commit: "-dirty" never equals a pin. Outside a git checkout there is nothing to stamp.
+rmSync("dist/build-commit", { force: true });
+try {
+  const git = (...a: string[]) => execFileSync("git", a, { encoding: "utf8" }).trim();
+  const dirty = git("status", "--porcelain") ? "-dirty" : "";
+  writeFileSync("dist/build-commit", `${git("rev-parse", "HEAD")}${dirty}\n`);
+} catch {}
 
 console.log(
   `postbuild: shebang + chmod +x on ${target}; cockpit app → dist/cockpit; agents + skills → ${kit}`,

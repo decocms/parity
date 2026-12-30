@@ -92,15 +92,21 @@ on the task, then scores the commit it ends in as `score` does, and appends one 
    price table of this repository after every message, and `maxMinutes` is checked by a timer. A cap
    ends the session and keeps what was recorded.
 4. **Side `plugin`.** `--plugin` is a checkout of this repository, at `--plugin-commit` with no local
-   change, loaded as the session's only plugin. A bare `parity` in the session is that checkout's
+   change and no untracked file (a draft `agents/*.md` would load with the plugin), loaded as the
+   session's only plugin. A bare `parity` in the session is that checkout's
    `packages/parity/dist/cli.js`, or a command that fails when it is not built, never the one on your
-   `PATH`.
+   `PATH`. `dist/` is not tracked, so the build records its commit in `dist/build-commit`, and a build
+   of another commit, of a tree with changes, or one that records none is refused. `--build` runs
+   `bun install --frozen-lockfile` and `bun run build` in the checkout first and records the pin; it is
+   how a commit whose build predates the record (an older release) is measured.
 5. **Side `hub`** cannot run fix tasks yet and says so: the page loop works on a page of a migration,
    with the plan, the findings of `parity run`, a pushed branch, a PR and its preview deploy. A fix
    task has none of these. Running a single fixer dispatch instead would measure one agent, not the hub.
 6. **Refused calls.** `WebFetch` and `WebSearch` are off, and a call whose input names the task's
-   directory, the results directory, the golden, the task's repository or the reference commit is
-   refused, as are `git push`, `gh` and `publish`. A question for a person (`AskUserQuestion`) is refused
+   directory, the results directory (`results.jsonl`, `runs/`, `scores/`), the golden, the task's
+   repository, the reference commit or a scoring checkout in the temporary directory
+   (`parity-eval-*`) is refused, as are `git push`, `gh` and `publish`. The agent's `TMPDIR` is a
+   directory of its own run. A question for a person (`AskUserQuestion`) is refused
    and counted as an intervention.
 
 | How it ends | Result line |
@@ -117,7 +123,12 @@ model has no price), it is `costFloorUsd` and `costUsd` is absent, so `report` t
 missing. The record of the run (`run.json`, the session's steps) is in `runs/` beside the results
 file. The clone is deleted.
 
-Nothing is pushed: the clone has no remote and the agent has no token. **This is not a sandbox either.**
+Nothing is pushed by default: the clone has no remote, and no `GH_TOKEN`, SSH agent or Claude
+config of yours is passed to the agent. That is not "no credential": the system git config is read
+even with an empty `HOME`, so a credential helper set there (Homebrew git sets `osxkeychain`) answers
+a push to a URL with your login. The guard refuses `git push` in its forms (`git -C . push`) and any
+call that names the task's repository, but a push it cannot read by name would go through.
+**This is not a sandbox either.**
 The agent runs as your user with the network open, so it can read a file by its absolute path or find
 a public reference on the web by a name the guard does not know. Uncommitted changes are not scored.
 
@@ -242,6 +253,9 @@ and dispatches. It is applied per task.
   failure. Without metrics nothing tells them apart, so make each run end in a commit of its own
   (`git commit --allow-empty`).
 - Results scored with a different parity version, golden or task file are not compared.
+- Nor are the results of one side run at more than one `sideVersion` (two plugin commits in one
+  results file): the task is `inconclusive` with a note naming the versions. Keep one version of a
+  side per results file. The two sides' versions are not compared with each other.
 - A score the guard rejected is not used, and its run counts as one that did not reach the target.
 - An unreadable line in the results file makes the decision inconclusive: it may be a lost failure.
 

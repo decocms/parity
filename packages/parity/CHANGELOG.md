@@ -40,6 +40,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **`parity eval run` runs the plugin commit it records.** A `dist/` built at another commit, or an
+  untracked file in the plugin checkout, made `sideVersion` name a plugin that did not run. The build now
+  records its commit in `dist/build-commit`, and a run refuses a build of another commit and an untracked
+  file. `--build` installs and builds the checkout at the pin, so an older commit can still be measured.
+* **`parity eval report` no longer pools two versions of one side.** A task whose plugin runs carry more
+  than one `sideVersion` is `inconclusive`, with a note.
+* **The `eval run` agent no longer reaches the scoring of a parallel run.** It gets a `TMPDIR` of its own,
+  and calls that name the results directory (`results.jsonl`, `scores/`), a scoring checkout or
+  `git -C . push` are refused.
+
 * **The hub's route list can be edited without sign-in.** Its read asked for the admin token, which the
   page sends only with the save, so the editor stayed read-only for good. It now opens wherever the hub
   has an `--admin-token`, as the capabilities editor does; the save still needs the token. Through
