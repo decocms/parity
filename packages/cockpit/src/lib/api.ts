@@ -235,6 +235,31 @@ async function bridgeCallUnscoped(rpc: (m: string, p: unknown) => Promise<unknow
   }
 }
 
+/** The parts of the host's answer to `ui/initialize` that the App uses. */
+export interface HostContext {
+  theme?: "light" | "dark";
+  displayMode?: string;
+  availableDisplayModes?: string[];
+}
+export interface HostCapabilities {
+  /** Which kinds of content `ui/update-model-context` takes. */
+  updateModelContext?: Record<string, unknown>;
+}
+export interface Host {
+  context: HostContext;
+  capabilities: HostCapabilities;
+}
+/** The mode the fullscreen button leads to; null = the host does not offer it, so there is no button. */
+export function nextDisplayMode({ context }: Host): "inline" | "fullscreen" | null {
+  const to = context.displayMode === "fullscreen" ? "inline" : "fullscreen";
+  return context.availableDisplayModes?.includes(to) ? to : null;
+}
+/** The host takes text as context for its conversation. An empty declaration names no kind it refuses. */
+export function takesContext({ capabilities }: Host): boolean {
+  const c = capabilities.updateModelContext;
+  return !!c && ("text" in c || Object.keys(c).length === 0);
+}
+
 /**
  * The host side of the MCP Apps handshake (SEP-1865): `ui/initialize`, then the `initialized`
  * notification — the host sends nothing to the view before it. Requests the host makes of the view
@@ -267,11 +292,13 @@ export function createBridge(parent: Window, self: Window, onNotification: (meth
   async function init() {
     const r = await rpc("ui/initialize", {
       protocolVersion: "2026-01-26",
+      // The schema's name is `appInfo`: a host on the official SDK refuses the handshake without it.
+      appInfo: { name: "parity-hub", version: "1" },
       clientInfo: { name: "parity-hub", version: "1" },
-      appCapabilities: {},
+      appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] },
     });
     notify("ui/notifications/initialized");
-    return (r ?? {}) as { hostContext?: { theme?: "light" | "dark" } };
+    return (r ?? {}) as { hostContext?: HostContext; hostCapabilities?: HostCapabilities };
   }
   return { rpc, notify, init };
 }

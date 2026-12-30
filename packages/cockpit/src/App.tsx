@@ -7,7 +7,7 @@ import { needsWebhook } from "./lib/settings.ts";
 import { MachineChips } from "./components/hub-machine.tsx";
 import { Button } from "@ui/components/button.tsx";
 import { TooltipProvider } from "@ui/components/tooltip.tsx";
-import { ActivityScreen } from "./components/hub-activity.tsx";
+import { ActivityScreen, HunterPanel } from "./components/hub-activity.tsx";
 import { BoardScreen } from "./components/hub-board.tsx";
 import { HomeScreen } from "./components/hub-home.tsx";
 import { Wizard } from "./components/hub-wizard.tsx";
@@ -116,6 +116,7 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
   const [plan, setPlan] = useState<PlanOverview | null>(null);
   const [library, setLibrary] = useState<LibComponent[]>([]);
   const [events, setEvents] = useState<HubEvent[]>([]);
+  const [eventsRead, setEventsRead] = useState<"loading" | "failed" | "ok">("loading");
   const [tasks, setTasks] = useState<OwnerTask[]>([]);
   const [questions, setQuestions] = useState<Question[]>([]);
   const [urls, setUrls] = useState<{ prodUrl: string | null; candUrl: string | null }>({ prodUrl: null, candUrl: null });
@@ -185,8 +186,9 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
     let live = true;
     void loadEvents().then((backfill) => {
       if (!live) return;
-      setEvents(backfill);
-      seen.current = lastSeq(backfill);
+      setEventsRead(backfill ? "ok" : "failed");
+      setEvents(backfill ?? []);
+      seen.current = lastSeq(backfill ?? []);
       stop = subscribeEvents((e) => {
         // A replay can overlap what we hold (a reconnect racing a refresh); the seq says which.
         if (typeof e.seq === "number") {
@@ -216,6 +218,8 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
     await Promise.all([
       refresh(),
       loadEvents().then((ev) => {
+        setEventsRead(ev ? "ok" : "failed");
+        if (!ev) return;
         setEvents(ev);
         seen.current = Math.max(seen.current, lastSeq(ev));
       }),
@@ -371,7 +375,7 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
           )}
           {screen === "scenarios" && <ScenariosScreen />}
           {screen === "tasks" && <TasksScreen tasks={tasks} hub={hub} library={library} pages={pages} onCreated={() => void refresh()} />}
-          {screen === "activity" && <ActivityScreen events={events} />}
+          {screen === "activity" && <ActivityScreen events={events} read={eventsRead}><HunterPanel /></ActivityScreen>}
           {screen === "sessions" && <SessionsScreen data={sessions} stream={stream} runStatus={st ?? "no-events"} />}
           {screen === "usage" && <UsageScreen usage={usage} agents={agents} />}
         </main>

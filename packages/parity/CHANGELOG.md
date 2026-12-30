@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **The migration timeline, in the browser's Activity screen and in the MCP App.** Items are grouped by day, and
+  what arrives while you read further down waits behind a counter instead of moving the list. "Nothing happened
+  yet", "nothing matches this filter" and "could not read" are different screens. In a host that offers them, the
+  App also has a fullscreen button and "Perguntar sobre isto" on an event or a card, which puts it, redacted and
+  marked as untrusted data, in the conversation's context without making the model act. The handshake now sends
+  `appInfo`, without which a host on the official SDK refuses it. See `docs/hub.md`.
 * **The MCP App can read what the browser cockpit reads.** Every read route of the hub now has a tool
   behind it or a reason in one list, and a test fails on a route that has neither. New app-only tools
   (`visibility: ["app"]`): `NEW_SINCE`, `SESSION_CHAT`, `COVERAGE`, `SCENARIOS`, `QA_CHECKLIST`,

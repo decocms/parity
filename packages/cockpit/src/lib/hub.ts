@@ -504,7 +504,8 @@ export async function raiseBudget(admin: string, fixRounds: number, reason: stri
     return { error: (e as Error).message };
   }
 }
-export const loadEvents = async () => (await get<HubEvent[]>("/api/events")) ?? [];
+/** Null = the log could not be read, which is not "nothing happened". */
+export const loadEvents = () => get<HubEvent[]>("/api/events");
 
 /** Where a poller stands in the event log (NEW_SINCE in packages/parity/src/hub/tools.ts). */
 export interface EventCursor {
