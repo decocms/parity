@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **The container worker (#967 d, #780).** `PARITY_WORKER=container` with `PARITY_WORKER_IMAGE=<tag>` runs each
+  task of a loop (an agent, or the target's install, build and gates) in its own container of the worker image
+  (`Dockerfile.worker`) instead of in the hub's worktrees: the same `Worker` protocol, git as the transport, a
+  heartbeat out and `docker stop` in. Credentials go on the container's stdin to the image's new hidden
+  `parity worker-task`, never in argv, `docker inspect`, a layer or a file; the target's own code gets none and reads
+  its commits from a git bundle; no mount; memory, CPU and process limits; labelled so a restarted hub removes its own
+  orphans and nobody else's. Docker or the image missing is a refusal before anything is dispatched, never a fallback
+  to `local`, which stays the default. See `docs/hub.md`, "Where a task runs".
 * **The run contract in the hub (#966 a).** `GET /api/contract` shows what the migration will run (source,
   scope, routes, milestones, budget, autonomy) and what still needs the owner; `POST /api/contract/confirm`
   records the one confirmation in `autonomy.confirmedAt` / `autonomy.mode`, the fields the plugin and the run

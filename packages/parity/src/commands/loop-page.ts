@@ -3,6 +3,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { type ApprovalVerifier, closedApprovals } from "../hub/approval-seal.ts";
+import { bindWorker, workerRefusal } from "../hub/container-worker.ts";
 import { readJson } from "../hub/data.ts";
 import { type GitAccess, withGitAccess } from "../hub/org-git.ts";
 import {
@@ -14,7 +15,6 @@ import {
 } from "../hub/page-loop.ts";
 import { loadRouterInput } from "../hub/router-input.ts";
 import { route } from "../hub/router.ts";
-import { localWorker } from "../hub/worker.ts";
 import { KEY_ENV } from "../server/credential-box.ts";
 import { type OrgCredential, type OrgTools, createOrgAccounts } from "../server/hub-accounts.ts";
 import { DEFAULT_CONFIG, loadHubConfig } from "../server/hub-config.ts";
@@ -62,11 +62,11 @@ export function runPageLoopIn(
   const target = dirname(dir);
   const repo = readJson<{ target?: { repo?: string } }>(`${dir}/migration.json`)?.target?.repo;
   // Everything the loop starts runs in this scope: the worker's fetch and push, the lookups, the WIP push.
-  return withGitAccess(o.git, () =>
+  return withGitAccess(o.git, async () =>
     runPageLoop(
       { dir, page, signal: o.signal },
       {
-        worker: localWorker({
+        worker: await bindWorker({
           dir,
           repoDir: target,
           credential: o.credential,
@@ -108,6 +108,8 @@ export async function loopPageCommand(
     const access = orgAccess(dir);
     const missing = access?.missing();
     if (missing) throw new Error(missing);
+    const refused = await workerRefusal();
+    if (refused) throw new Error(refused);
     const stop = new AbortController();
     for (const s of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
       process.once(s, () => stop.abort(new Error(`stopped by ${s}`)));

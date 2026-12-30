@@ -1,6 +1,7 @@
 /** `parity loop run`: what the hub's run loop would do next, and with `--run` the loop itself (#965). */
 import { resolve } from "node:path";
 import { closedApprovals } from "../hub/approval-seal.ts";
+import { workerRefusal } from "../hub/container-worker.ts";
 import { type RunLoopOutcome, runNameOf, runRunLoop } from "../hub/run-loop.ts";
 import { loadRunInput } from "../hub/run-router-input.ts";
 import { runRoute } from "../hub/run-router.ts";
@@ -25,6 +26,8 @@ export async function loopRunCommand(opts: {
     const missing = access?.missing();
     // Said once and before the run is claimed, not as a failed page loop and a question.
     if (missing) throw new Error(missing);
+    const refused = await workerRefusal();
+    if (refused) throw new Error(refused);
     const stop = new AbortController();
     for (const s of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
       process.once(s, () => stop.abort(new Error(`stopped by ${s}`)));

@@ -102,6 +102,25 @@ describe("discovery, bound for the run", () => {
   });
 });
 
+describe("the perf optimization, bound for the run", () => {
+  it("runs on the configured worker: one that cannot start is its end, never a fall back to local", async () => {
+    const t = makeTmpDir();
+    cleanup = t.cleanup;
+    vi.stubEnv("PARITY_WORKER", "container");
+    vi.stubEnv("PARITY_WORKER_IMAGE", "");
+    const { steps } = runSteps(t.path, {});
+    await steps["perf-optimization"]?.(new AbortController().signal);
+    vi.unstubAllEnvs();
+    expect(readEvents(t.path)).toMatchObject([
+      {
+        type: "perf-opt-end",
+        status: "inconclusive",
+        reason: expect.stringContaining("PARITY_WORKER_IMAGE"),
+      },
+    ]);
+  });
+});
+
 describe("the round's verification, bound for the run", () => {
   it("records each try under the round's key, and an error as its end instead of failing the run", async () => {
     const t = makeTmpDir();
