@@ -13,6 +13,8 @@
  */
 import { execFile } from "node:child_process";
 import { realpathSync } from "node:fs";
+import { join } from "node:path";
+import { readJson } from "./data.ts";
 
 interface GitResult {
   ok: boolean;
@@ -67,7 +69,7 @@ export async function remoteEnv(cwd: string, remote: string): Promise<NodeJS.Pro
 }
 
 const REMOTE = /^(push|fetch|pull|ls-remote)$/;
-const git = async (cwd: string, args: string[], timeout = 15_000) => {
+export const git = async (cwd: string, args: string[], timeout = 15_000) => {
   // Without a remote in the arguments git chooses one: `remoteEnv` then finds no url, and gives no token.
   const env = REMOTE.test(args[0] ?? "")
     ? await remoteEnv(cwd, args.slice(1).find((a) => !a.startsWith("-")) ?? "")
@@ -83,17 +85,19 @@ export interface RepoFacts {
   aliases: Record<string, string>;
 }
 
-/** @param base the migration's own target branch: never a task's branch, whatever the remote's default is. */
-export async function repoFacts(cwd: string, base?: string): Promise<RepoFacts> {
-  const top = await git(cwd, ["rev-parse", "--show-toplevel"]);
-  if (!top.ok) throw new Error(`${cwd} is not a git worktree: ${top.err}`);
-  const root = realpathSync(top.out);
-  const [head, remotes, alias] = await Promise.all([
-    git(root, ["symbolic-ref", "--short", "-q", "HEAD"]),
-    git(root, ["remote"]),
-    git(root, ["config", "--get-regexp", "^alias\\."]),
-  ]);
-  const branch = head.ok && head.out ? head.out : null;
+/** The migration's own target branch, when it names one. */
+export function targetBranch(dir: string): string | undefined {
+  const state = readJson<{ target?: { branch?: unknown } }>(join(dir, "migration.json"));
+  const branch = state?.target?.branch;
+  return typeof branch === "string" && branch ? branch : undefined;
+}
+
+/**
+ * The remotes a task may push `branch` to; empty = it is not a task's branch.
+ * @param base the migration's own target branch: never a task's branch, whatever the remote's default is.
+ */
+export async function pushableTo(root: string, branch: string, base?: string): Promise<string[]> {
+  const remotes = await git(root, ["remote"]);
   // The remote is asked, because `refs/remotes/<r>/HEAD` is a copy from the clone and nobody updates it.
   // A remote whose default cannot be read is not pushed to.
   const defaults = await Promise.all(
@@ -111,10 +115,23 @@ export async function repoFacts(cwd: string, base?: string): Promise<RepoFacts> 
       }),
   );
   const taken = new Set(["main", "master", base, ...defaults.map(([, d]) => d)]);
+  return taken.has(branch) ? [] : defaults.filter(([, d]) => d).map(([r]) => r);
+}
+
+/** @param base see `pushableTo`. */
+export async function repoFacts(cwd: string, base?: string): Promise<RepoFacts> {
+  const top = await git(cwd, ["rev-parse", "--show-toplevel"]);
+  if (!top.ok) throw new Error(`${cwd} is not a git worktree: ${top.err}`);
+  const root = realpathSync(top.out);
+  const [head, alias] = await Promise.all([
+    git(root, ["symbolic-ref", "--short", "-q", "HEAD"]),
+    git(root, ["config", "--get-regexp", "^alias\\."]),
+  ]);
+  const branch = head.ok && head.out ? head.out : null;
   return {
     root,
     branch,
-    pushTo: branch && !taken.has(branch) ? defaults.filter(([, d]) => d).map(([r]) => r) : [],
+    pushTo: branch ? await pushableTo(root, branch, base) : [],
     aliases: Object.fromEntries(
       alias.out
         .split("\n")
@@ -155,7 +172,7 @@ const KEEP_OUT = [
 ];
 
 /** Commit everything but `KEEP_OUT`. Returns why it could not. */
-async function commitAll(root: string, message: string): Promise<string | null> {
+export async function commitAll(root: string, message: string): Promise<string | null> {
   // The commit takes the whole index, so what the agent staged itself has to leave it first.
   const unstaged = await git(root, ["reset", "-q", "--", ...KEEP_OUT.map((g) => `:(glob)${g}`)]);
   if (!unstaged.ok) return `git reset: ${unstaged.err}`;

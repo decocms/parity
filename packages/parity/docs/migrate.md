@@ -823,6 +823,33 @@ checkout: the npm package does not carry `agents/`.
 - **What it records.** `agent-start` / `agent-stop` / `review-verdict` in `events.jsonl`, every message in the
   step ledger, one line in `llm-usage.jsonl`.
 
+### The worker (`src/hub/worker.ts`)
+
+A loop hands a task to a worker and does not know which machine that is. A task names an isolation key and a
+branch, never a path; git carries the work; the worker beats while it is on it, and stops when its signal
+aborts. The local worker keeps one git worktree per key under `.parity/worktrees/`:
+
+- **One at a time.** Tasks with the same key wait for each other, across processes too. A lock of a dead
+  process is taken over.
+- **Nothing is lost.** A writer starts from its branch on the remote, or from its own unfinished files when
+  they are still there. Before another branch takes the worktree, loose work is committed and pushed; when
+  that fails the task fails and the files stay. What a reading task changed (a build that rewrites generated
+  files) goes to a local ref, `refs/parity/left/<sha>`.
+- **Removed only when it is on a remote.** Otherwise it is kept and named with the reason.
+- **Resume.** A paused session is resumed only by the same agent on the same work, in the same worktree, on
+  the same machine. Anywhere else the task starts a new session from the pushed work.
+- **It writes only where it may push.** A writer on `main`, `master`, `target.branch` of `migration.json` or a
+  remote's default branch is refused before it starts.
+- **Commands** (an install, a build) are code an agent may have written. They get none of the hub's variables
+  and no SSH agent, and `HOME` is an empty directory of the task, so nothing is found through it: the hub's
+  machine token, the Claude login, `~/.npmrc`, `~/.ssh`. A private registry or a private git dependency
+  therefore does not install. The hub's own commands (`parity`, `gh`) do not go through the worker.
+- **What that does not stop.** The command runs as your OS user. It can still open your files by absolute path,
+  and read the hub's process, the clone's git settings and a password in a proxy URL. All commands of one
+  migration share one package cache, `.parity/worktrees/.cache/` (never your own): one that writes to it
+  changes what a later one installs. When a command ends, its process group is stopped, but a child that
+  called `setsid` is in another group and goes on. Another OS user or a sandbox is the wall for all of these.
+
 ### Re-capturing does not revert decisions
 
 `buildMigrationPlan` writes every row `pending`, because the capture is all it knows. Running

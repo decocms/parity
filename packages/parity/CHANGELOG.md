@@ -59,6 +59,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   wait for the owner's answer; unfinished work is committed and pushed to the task's branch and can be
   resumed. Library only: no command or screen calls it yet. The plugin's guards moved to `hooks/lib/`
   so both use one copy. See `docs/migrate.md`.
+* **The local worker: a task on a branch, in its own git worktree (#905).** One worktree per isolation
+  key, one task at a time in it, work saved to the branch, and a worktree removed only when what it
+  holds is on a remote. A build runs with an empty `HOME` and its own package cache. Library only. See `docs/migrate.md`.
 * **Cockpit: the active organization is on every screen, and people in several switch it there.** A switch reloads
   every open tab from `/`, and the hub refuses (`409`) a call from a page that was opened in another organization, so
   a forgotten tab cannot write into the wrong migration. Members see the reason in place of controls the hub would
