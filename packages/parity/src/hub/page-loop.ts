@@ -389,6 +389,8 @@ export async function runPageLoop(
           if (i) await nap(pollMs);
           preview = await deps.github.preview(head.sha);
         }
+      // Stopped while waiting: nobody has said there is no deploy, so there is nothing to ask.
+      if (signal.aborted) return;
     } catch (e) {
       // GitHub did not say what there is to judge: an attempt that failed, and the router bounds those.
       const reason = `PR ${pr} could not be read: ${(e as Error).message}`;

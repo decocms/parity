@@ -250,6 +250,17 @@ describe("steps the hub does not do", () => {
     }
   });
 
+  it("a stop while it waits for a deploy asks nobody", async () => {
+    const c = card("C-1", { status: "in_review", pr: "7", prState: "open" });
+    s = site({ queue: [c], gates: { 7: { steps: { build: "passed" }, review: "approved" } } });
+    const stop = new AbortController();
+    s.github.preview = async () => {
+      stop.abort(new Error("the hub closes"));
+      return null;
+    };
+    expect(await loop({}, stop.signal)).toMatchObject({ end: "paused", questions: [] });
+  });
+
   it("does not let QA judge another build than the PR's", async () => {
     const c = card("C-1", { status: "in_review", pr: "7", prState: "open" });
     s = site({ queue: [c], gates: { 7: { steps: { build: "passed" }, review: "approved" } } });
