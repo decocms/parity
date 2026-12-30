@@ -8,11 +8,13 @@ import type { CapacityReport } from "../commands/capacity.ts";
 import { stagnation } from "../commands/loop.ts";
 import { loadMilestones } from "../commands/milestones.ts";
 import { findGate, recorded } from "../commands/route.ts";
+import { oneLine } from "../commands/summary.ts";
 import type { MigrationEvent } from "../events.ts";
 import { normPath } from "../migrate/coverage.ts";
-import { pageScoresOfRecord } from "../migrate/page-score.ts";
+import { issuesOn, pageScoresOfRecord } from "../migrate/page-score.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { type Question, readQuestions } from "../questions.ts";
+import { groupIssues } from "../report/group-issues.ts";
 import { resolveCapabilities } from "../scope/capabilities.ts";
 import { resolveRoutesScope } from "../scope/routes.ts";
 import { discoverRuns } from "../storage/fs.ts";
@@ -26,6 +28,15 @@ import type { RouterCard, RouterResults, RouterRun, RouterState } from "./router
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const time = (v: unknown) =>
   typeof v === "string" && Number.isFinite(Date.parse(v)) ? Date.parse(v) : undefined;
+
+/** The finding a card was made from, in the file its `findings` names (`<file>#<id>`). */
+function findingOf(dir: string, ref: unknown): unknown {
+  const [, file, id] = /^([^#]+)#(.*)$/.exec(typeof ref === "string" ? ref : "") ?? [];
+  // biome-ignore lint/suspicious/noExplicitAny: an agent wrote it, as a list or as `{issues}`
+  const all = file ? readJson<any>(join(dir, file)) : null;
+  const list = Array.isArray(all) ? all : all?.issues;
+  return Array.isArray(list) ? list.find((i) => i?.id === id) : undefined;
+}
 
 const OUTCOMES = ["ok", "changes", "inconclusive", "failed", "lost", "unreported"] as const;
 /** What a person's answer says about the step they did for the hub. Any other word is not a yes. */
@@ -249,7 +260,22 @@ export function loadRouterInput(
   const milestone = gated.find((m) => m.id === state.activeMilestone) ?? gated[0];
 
   const read = pageScoresOfRecord(dir, output, [row.path]).get(row.path);
-  const at = read && time(discoverRuns(dir, output).find((r) => r.id === read.runId)?.timestamp);
+  const ran = read && discoverRuns(dir, output).find((r) => r.id === read.runId);
+  const at = time(ran?.timestamp);
+  // ponytail: a card names an issue when its finding quotes the id, which is what the triager is told to do.
+  // An id that another one starts with counts for both.
+  const rows = (queueOf(dir, state) as Array<Record<string, unknown> | null>).map((c) => [
+    String(c?.id ?? c?.title),
+    JSON.stringify([c, findingOf(dir, c?.findings)]),
+  ]);
+  const issues = () =>
+    groupIssues(issuesOn(readJson(ran?.reportPath ?? "") ?? {}, row.path)).map(({ sample }) => ({
+      id: sample.id,
+      summary: oneLine(sample.summary),
+      cards: rows.flatMap(([id, text]) =>
+        text?.includes(JSON.stringify(sample.id).slice(1, -1)) ? [id as string] : [],
+      ),
+    }));
   const maxParallel = num(state.budget?.maxParallel) ?? CAPACITY_DEFAULTS.maxParallel.value;
 
   return {
@@ -284,7 +310,9 @@ export function loadRouterInput(
     results: {
       // A run with no readable time cannot be placed before or after a fix, so it proves nothing.
       reading:
-        read?.runId && at !== undefined ? { score: read.score, runId: read.runId, atMs: at } : null,
+        read?.runId && at !== undefined
+          ? { score: read.score, runId: read.runId, atMs: at, issues: issues() }
+          : null,
       stagnation: stagnation(events),
       capacity: o.capacity ?? machineCapacity(dir, maxParallel),
       tokensUsed: num(events.filter((e) => e.type === "budget-usage").at(-1)?.used),

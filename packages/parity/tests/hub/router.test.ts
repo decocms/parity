@@ -1142,7 +1142,7 @@ describe("loadRouterInput", () => {
     mkdirSync(join(tmp.path, "runs", "r-1"), { recursive: true });
     put("runs/r-1/report.json", report("pass"));
     const ok = load();
-    expect(ok.results.reading).toEqual({ score: 100, runId: "r-1", atMs: min(5) });
+    expect(ok.results.reading).toEqual({ score: 100, runId: "r-1", atMs: min(5), issues: [] });
     expect(line(route(ok.state, ok.results))).toBe("stop target");
     // The same 100 on a run that could not judge is not a score.
     put("runs/r-1/report.json", report("inconclusive"));

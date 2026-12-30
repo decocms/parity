@@ -53,6 +53,7 @@ import {
   issuesFile,
   planStep,
   promptFor,
+  summaryArgs,
   verdictOfExit,
 } from "./page-loop-steps.ts";
 import { ghCall } from "./pr-state.ts";
@@ -134,6 +135,16 @@ export const nameOf = (d: Decision): string =>
       : d.do === "wait"
         ? `wait ${d.for}`
         : `stop ${d.why}`;
+
+/** On one line; undefined when it is not a summary, which an empty object is not either. */
+function summaryIn(out: string): string | undefined {
+  try {
+    const s = JSON.parse(out);
+    return typeof s.run === "string" ? JSON.stringify(s) : undefined;
+  } catch {
+    return undefined;
+  }
+}
 
 export async function runPageLoop(
   o: { dir: string; page: string; signal?: AbortSignal },
@@ -282,6 +293,20 @@ export async function runPageLoop(
       setRound(dir, d.round);
       mkdirSync(dirname(issues), { recursive: true });
     }
+    let measured: string | undefined;
+    if (d.agent === "triager" || d.agent === "card-reviewer") {
+      const args = summaryArgs(dir, d.refs);
+      const r = args && (await deps.parity(args, signal));
+      if (signal.aborted) return;
+      measured = r?.exit === 0 ? summaryIn(r.out) : undefined;
+      // Without it an agent has only the screenshots, and what they do not show reads as "nothing to do".
+      if (!measured) {
+        const why = r
+          ? `exit ${r.exit}: ${`${r.out}\n${r.err ?? ""}`.trim().slice(-300)}`
+          : "no report";
+        return closeAgent(dir, by, "failed", `the measurement could not be read (${why})`);
+      }
+    }
     const out = await lend({
       id,
       isolation: d.isolation,
@@ -289,7 +314,7 @@ export async function runPageLoop(
       write,
       job: {
         agent: d.agent,
-        prompt: promptFor(d, x),
+        prompt: promptFor(d, { ...x, measured }),
         ...limits,
         task: {
           page: d.page,

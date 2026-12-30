@@ -2,6 +2,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import type { MigrationEvent } from "../events.ts";
+import { UNTRUSTED_DATA_RULE, wrapUntrusted } from "../llm/untrusted.ts";
 import type { MigrationPlan } from "../migrate/plan.ts";
 import { key } from "../migrate/plan.ts";
 import { discoverRuns } from "../storage/fs.ts";
@@ -41,7 +42,12 @@ export interface StepContext {
   pr?: number;
   /** The deploy of the PR's current head; null = none is known. */
   preview?: string | null;
+  /** What `parity summary` printed for the run a triage is about. */
+  measured?: string;
 }
+
+/** Far above a real summary (under 1 KB for one page), far below what crowds a brief. */
+const MAX_MEASURED = 8_000;
 
 /** The findings, their review and their routes: one directory per page and round, because the review's file name is fixed. */
 export const issuesFile = (dir: string, page: string, round: number) =>
@@ -58,13 +64,15 @@ const candOf = (x: StepContext): string | undefined =>
 const at = (base: string, page: string) => new URL(page, base).href;
 
 /**
- * The measurement, as the command that reads it. A run's id alone resolves only from the target's root, and an
- * agent stands in a worktree.
+ * The command that reads the measurement a triage is about; null when its report is gone. The loop runs it and
+ * puts the answer in the brief: a triager has no Bash, and one that was only given the command judged by
+ * screenshots and filed nothing.
  */
-function summaryOf(dir: string, runId: string): string {
+export function summaryArgs(dir: string, refs: string[]): string[] | null {
+  const runId = refs.find((r) => r.startsWith("run:"))?.slice(4);
   const report = discoverRuns(dir, defaultOutput(dir)).find((r) => r.id === runId)?.reportPath;
   const [, output, id] = /^(.*)\/runs\/(.+)\/report\.json$/.exec(report ?? "") ?? [];
-  return id ? `parity summary ${id} --output ${JSON.stringify(output)} --json` : `run:${runId}`;
+  return id ? ["summary", id, "--output", output as string, "--json"] : null;
 }
 
 // ---- agents ---------------------------------------------------------------------------------------
@@ -106,9 +114,6 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
           stage: state.stage ?? "pages",
           source_root: state.source?.repo ?? null,
           platform: state.platform ?? state.target?.name,
-          measurement: d.refs
-            .flatMap((r) => (r.startsWith("run:") ? [summaryOf(dir, r.slice(4))] : []))
-            .join(", "),
           issues_path: issues,
           target_repo: state.target?.repo,
         }
@@ -131,6 +136,27 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
     ...Object.entries(facts).flatMap(([k, v]) =>
       v === undefined || v === null ? [] : [`${k}: ${v}`],
     ),
+    ...(x.measured
+      ? [
+          "",
+          "## The measurement",
+          `Page ${d.page} is at ${d.facts.score}, and that is the score held against the target ${d.facts.target}. The one in \`run\` is the whole run's: both are right.`,
+          ...(d.agent === "triager"
+            ? [
+                "It is all here: there is no command to run for it. Every issue in `issues_of_this_page` costs the page score, in any stage: file a finding with the issue's id in its `details`, or say in `deferred` why not.",
+              ]
+            : []),
+          UNTRUSTED_DATA_RULE,
+          // The page's own issues first: `run` is about every page of the run, and is what a cut may take.
+          wrapUntrusted(
+            "measurement",
+            `issues_of_this_page: ${JSON.stringify(d.facts.issues ?? [])}\nrun: ${x.measured}`.slice(
+              0,
+              MAX_MEASURED,
+            ),
+          ),
+        ]
+      : []),
     ...(x.rows.length
       ? [
           "",

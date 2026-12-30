@@ -34,6 +34,8 @@ const MAX_ATTEMPTS = 2;
 const MAX_GATE_CYCLES = 2;
 /** triage-fix.md, merge mode: "up to 5 per round". */
 const MAX_CARDS_PER_ROUND = 5;
+/** Issues of the measurement in one decision's facts. */
+const MAX_LISTED = 20;
 
 /** The steps that produce the change; every other step of a route judges it. */
 export const WRITERS = new Set(["fixer", "fallbacker", "perf-optimizer", "cms-writer", "porter"]);
@@ -117,7 +119,13 @@ export interface RouterState {
 /** What was measured. */
 export interface RouterResults {
   /** The newest run that compared the page. `score: null` = it gave no usable verdict. */
-  reading: { score: number | null; runId: string; atMs: number } | null;
+  reading: {
+    score: number | null;
+    runId: string;
+    atMs: number;
+    /** What it lists for the page, worst first, one per root cause. `cards`: those whose finding names it. */
+    issues?: Array<{ id: string; summary: string; cards: string[] }>;
+  } | null;
   stagnation: Stagnation;
   capacity: CapacityReport;
   /** Tokens spent by the run; null = not measured. */
@@ -800,6 +808,8 @@ export function route(state: RouterState, results: RouterResults): Decision {
       facts: { settled: left.map(idOf) },
     });
   }
+  // What the measurement lists and no open card names. A merged card does not count: the issue outlived it.
+  const bare = (reading?.issues ?? []).filter((i) => !left.some((c) => i.cards.includes(idOf(c))));
   const changedAt = latest([candidateAt, ...filed.map((r) => r.stopMs)]);
   const fresh = reading && reading.atMs >= changedAt ? reading : null;
   if (fresh?.score == null) {
@@ -908,7 +918,8 @@ export function route(state: RouterState, results: RouterResults): Decision {
       fresh.score < target
         ? `${fresh.score} is below the target ${target}`
         : `${waiting} cards had no room in round ${round}`;
-    const extra = { next, stagnation: stagnation.verdict };
+    const issues = bare.slice(0, MAX_LISTED);
+    const extra = { next, stagnation: stagnation.verdict, issues };
     if (step === "file-findings") return say({ do: "run", step, ...w, reason, facts: extra });
     if (admitted()) return say({ do: "dispatch", agent: step, ...w, reason, facts: extra });
     break;

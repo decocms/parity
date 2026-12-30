@@ -870,6 +870,9 @@ end. A second loop on the same page waits for the first.
   `failed` sends it back, and any other text counts as no verdict. A gate or a QA whose PR has no deploy of its
   current head after 15 minutes is asked for in the same way. A deploy whose status is `failure` or `error` is not
   waited for: the step counts as refused, and the writer gets the deploy's log URL.
+- **What the triager is told.** The loop runs `parity summary` itself and puts the answer in the brief, with the
+  page's own issues and its score (the run's score is about every page). It is framed as data. A summary that
+  cannot be read is a failed step: no triager is sent without one.
 - **How it ends.** `stop` (the router's reason), `waiting` (a question is open), `paused` (the usage limit, a
   shutdown, a lost lease), `stuck` (the same decision came again with nothing changed: it parks
   `page <path>: loop`; the answer `retry` lets the next start go on, and any other keeps it stopped), `failed`. After any of them the next start reads the record and goes on. A pause does

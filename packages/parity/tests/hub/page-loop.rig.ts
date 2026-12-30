@@ -84,18 +84,18 @@ export function site(state: object = {}, pages = ["/"]) {
   /** What each command exits with, and what it writes. Same order rule. */
   const scores = [71];
   let runs = 0;
-  const report = (score: number, status = score >= 95 ? "pass" : "warn") => {
+  const report = (score: number, status = score >= 95 ? "pass" : "warn", found?: object[]) => {
     const side = (s: string) => ({
       ...{ side: s, viewport: "mobile" },
       pages: [{ url: `https://${s}.example.com/`, status: 200 }],
     });
     // A page's score is the ruler over its findings: enough of them to be under the target.
-    const issues = Array.from({ length: score >= 95 ? 0 : 8 }, (_, i) => ({
+    const eight = Array.from({ length: score >= 95 ? 0 : 8 }, (_, i) => ({
       ...{ id: `i${i}`, severity: "high", category: "visual", page: "/", check: "dom" },
       summary: `finding ${i}`,
     }));
     put(`runs/r-${++runs}/report.json`, {
-      ...{ timestamp: new Date().toISOString(), viewports: ["mobile"], issues },
+      ...{ timestamp: new Date().toISOString(), viewports: ["mobile"], issues: found ?? eight },
       ...{ prodUrl: "https://shop.example.com", candUrl: "https://cand.example.com" },
       ...{ flowCaptures: [side("prod"), side("cand")], verdict: { status, score } },
     });
@@ -123,6 +123,9 @@ export function site(state: object = {}, pages = ["/"]) {
         });
         return { exit: 0 };
       },
+    ],
+    summary: [
+      (args) => ({ exit: 0, out: JSON.stringify({ run: args[1], score: 98, top: [] }, null, 2) }),
     ],
     gate: [() => ({ exit: 0 })],
     heatmap: [() => ({ exit: 0 })],
