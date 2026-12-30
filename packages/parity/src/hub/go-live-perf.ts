@@ -1,0 +1,326 @@
+/**
+ * The run's one perf optimization before go-live (#965 g), as a step the run loop calls. It replaces "Source:
+ * perf optimization" of `skills/migration-orchestrator/phases/parity.md`, where the LLM dispatched
+ * `perf-optimizer` per card and judged its own result.
+ *
+ * What holds:
+ *   - Once per run (`perf-opt-end`): `phases/parity.md` allows one optimization round, a second belongs to a
+ *     new run. Killed at any point, it goes on from its `perf-opt-step` records: the evidence is not measured
+ *     twice, and the dispatch resumes its session through the worker as the page loop's does.
+ *   - The dispatch is the page loop's: the same worker, a writer on its own branch cut from the migration
+ *     branch, and the PR to that branch, which the hub opens and never merges.
+ *   - Code measures the result: the candidate before (the migration branch's deploy) and after (the PR's
+ *     deploy) in ONE `parity vitals` run, as the benchmark notes that two runs do not compare. Only a score
+ *     that moved up on the whole and fell on no page is `improved`; flat, worse or unmeasured is never kept.
+ *
+ * Not here: the render-location leg (`skills/knowledge/perf/render-location.md`), whose signals no Lighthouse
+ * audit carries. The record says so on every run.
+ */
+import { dirname, join, resolve } from "node:path";
+import { emitEvent } from "../events.ts";
+import { skillPart } from "../llm/skill.ts";
+import { UNTRUSTED_DATA_RULE, wrapUntrusted } from "../llm/untrusted.ts";
+import { normPath } from "../migrate/coverage.ts";
+import { loadPlan } from "../migrate/plan.ts";
+import { discoverRuns } from "../storage/fs.ts";
+import { defaultOutput, readEvents, readJson } from "./data.ts";
+import { devServer } from "./go-live-sources.ts";
+import type { Json } from "./page-loop-record.ts";
+import { AGENT_LIMITS, candidateOf } from "./page-loop-steps.ts";
+import type { GitHub, PageLoopDeps } from "./page-loop.ts";
+import { MIGRATION_BRANCH, type Run } from "./target-repo.ts";
+import { type Worker, runProcess } from "./worker.ts";
+
+export const PERF_BRANCH = "parity/perf-optimization";
+/** `phases/parity.md`, step 3: below this an opportunity is noise, and no work is invented to fill the round. */
+const FLOOR = { ms: 200, bytes: 50_000 };
+/**
+ * PROVISIONAL: Lighthouse performance points a page has to move to count. One run of TBT swings by seconds
+ * (`agents/perf-optimizer.md`); `--runs 3` takes the median, and this is the margin left above it.
+ */
+const NOISE = 5;
+const RUNS = "3";
+const LEG2 = "the render-location leg is not run by code (render-location.md)";
+
+export type PerfOptStatus =
+  | "improved"
+  | "flat"
+  | "worse"
+  | "unmeasured"
+  | "nothing"
+  | "failed"
+  /** Not ended: tried again on the next call, from its records. */
+  | "inconclusive";
+
+export interface PerfOptRecord {
+  status: PerfOptStatus;
+  reason: string;
+  /** Only `improved` is kept as an improvement; every other PR is said not to be one. */
+  kept: boolean;
+  branch: string;
+  pr?: number;
+  before?: { runId: string; opportunities: number };
+  /** By page: Lighthouse performance on the candidate before and after, from one run. */
+  after?: { runId: string; pages: Record<string, { before: number | null; after: number | null }> };
+}
+
+export interface PerfOptOptions {
+  dir: string;
+  output?: string;
+  signal?: AbortSignal;
+}
+export interface PerfOptDeps {
+  parity: PageLoopDeps["parity"];
+  worker: Worker;
+  github: Pick<GitHub, "find" | "head" | "preview">;
+  /** The environment of the `gh` call that opens the PR: the organization's credential, from the caller. */
+  env: NodeJS.ProcessEnv;
+  run?: Run;
+}
+
+type Ev = { type: string; [k: string]: unknown };
+type Step = "evidence" | "dispatch" | "pr" | "after";
+
+export function lastPerfOptimization(events: Ev[]): PerfOptRecord | null {
+  const e = events.filter((x) => x.type === "perf-opt-end").at(-1);
+  if (!e) return null;
+  const { ts: _t, type: _y, seq: _s, ...rec } = e;
+  return rec as unknown as PerfOptRecord;
+}
+
+export async function runPerfOptimization(
+  o: PerfOptOptions,
+  deps: PerfOptDeps,
+): Promise<PerfOptRecord> {
+  const dir = resolve(o.dir);
+  const output = o.output ?? defaultOutput(dir);
+  const signal = o.signal ?? new AbortController().signal;
+  const events = readEvents(dir) as Ev[];
+  const ended = lastPerfOptimization(events);
+  if (ended && ended.status !== "inconclusive") return ended;
+  const rec: PerfOptRecord = {
+    status: "inconclusive",
+    reason: "",
+    kept: false,
+    branch: PERF_BRANCH,
+  };
+  const end = (status: PerfOptStatus, reason: string): PerfOptRecord => {
+    Object.assign(rec, { status, reason, kept: status === "improved" });
+    emitEvent(dir, "perf-opt-end", { ...rec });
+    return rec;
+  };
+  const done = new Map<Step, Json>();
+  for (const e of events)
+    if (e.type === "perf-opt-step" && e.outcome === "ok") done.set(e.step as Step, e.data as Json);
+  const step = async (name: Step, f: () => Promise<{ ok: boolean; data: Json }>) => {
+    const had = done.get(name);
+    if (had) return had;
+    const r = await f();
+    emitEvent(dir, "perf-opt-step", {
+      step: name,
+      outcome: r.ok ? "ok" : "inconclusive",
+      data: r.data,
+    });
+    return r.data;
+  };
+
+  const state = readJson<Json>(join(dir, "migration.json")) ?? {};
+  const plan = loadPlan(dir);
+  const prod: string | undefined = state.source?.prodUrl ?? plan?.url;
+  const cand = candidateOf(state);
+  if (!plan || !prod || !cand)
+    return end("unmeasured", "no plan, production or candidate URL is recorded");
+  // Nothing measured on a dev server would verify a transform (`phases/parity.md`).
+  if (devServer(cand))
+    return end(
+      "unmeasured",
+      `the candidate ${cand} is a dev server: nothing would measure the result`,
+    );
+  const pages = pagesOf(plan);
+  if (!pages.length) return end("unmeasured", "no plan page is done");
+  const base = typeof state.target?.branch === "string" ? state.target.branch : MIGRATION_BRANCH;
+  const vitals = async (before: string, after: string) => {
+    const since = Date.now();
+    const r = await deps.parity(
+      [
+        ...["vitals", "--prod", before, "--cand", after, "--urls", pages.join(",")],
+        ...["--runs", RUNS, "--output", output],
+      ],
+      signal,
+    );
+    const run = discoverRuns(dir, output)
+      .filter((x) => Date.parse(x.timestamp) >= since - 1000)
+      .sort((a, b) => b.timestamp.localeCompare(a.timestamp))[0];
+    const report = run && readJson<Json>(run.reportPath);
+    return run && report
+      ? { run, report }
+      : { reason: `parity vitals left no report (exit ${r.exit})` };
+  };
+
+  // ---- 1. the evidence: what Lighthouse says the candidate could save --------------------------------
+  const evidence = await step("evidence", async () => {
+    const v = await vitals(prod, cand);
+    if ("reason" in v) return { ok: false, data: { reason: v.reason } };
+    const file = join(dirname(v.run.reportPath), "vitals.json");
+    const all: Json[] = readJson<Json>(file)?.opportunities ?? [];
+    const worth = all.filter((x) => x.savingsMs >= FLOOR.ms || x.savingsBytes >= FLOOR.bytes);
+    return { ok: true, data: { runId: v.run.id, dir: dirname(file), opportunities: worth } };
+  });
+  if (evidence.reason) return { ...rec, reason: String(evidence.reason) };
+  const opportunities = evidence.opportunities as Json[];
+  rec.before = { runId: evidence.runId, opportunities: opportunities.length };
+  if (!opportunities.length)
+    return end(
+      "nothing",
+      `no opportunity over ${FLOOR.ms} ms or ${FLOOR.bytes / 1000} KB; ${LEG2}`,
+    );
+
+  // ---- 2. perf-optimizer, once, on its own branch: the page loop's worker ------------------------------
+  const dispatched = await step("dispatch", async () => {
+    const out = await deps.worker.run(
+      {
+        ...{
+          id: `perf-opt-${Date.now()}`,
+          isolation: "perf-optimization",
+          branch: PERF_BRANCH,
+          write: true,
+        },
+        job: {
+          agent: "perf-optimizer",
+          prompt: prompt({ state, dir, prod, cand, pages, base, evidence, opportunities }),
+          ...(AGENT_LIMITS["perf-optimizer"] as { maxTurns: number; maxBudgetUsd: number }),
+          task: { phase: "go-live" },
+        },
+      },
+      { signal, beat: () => {} },
+    );
+    // A limit, a stop or a lost worker is tried again; the worker resumes the session where it ran.
+    if (out.status === "failed")
+      return { ok: true, data: { failed: out.reason ?? "no reason given" } };
+    return out.status === "done"
+      ? { ok: true, data: {} }
+      : { ok: false, data: { reason: `perf-optimizer ${out.status}: ${out.reason ?? ""}` } };
+  });
+  if (dispatched.reason) return { ...rec, reason: String(dispatched.reason) };
+  if (dispatched.failed) return end("failed", `perf-optimizer failed: ${dispatched.failed}`);
+
+  // ---- 3. the PR to the migration branch, opened by the hub and never merged ---------------------------
+  const opened = await step("pr", async () => {
+    const had = await deps.github.find(PERF_BRANCH);
+    if (had) return { ok: true, data: { pr: had } };
+    const r = await (deps.run ?? runProcess)(
+      [
+        ...["gh", "pr", "create", ...repo(state), "--base", base, "--head", PERF_BRANCH],
+        ...["--title", "perf: the optimization round before go-live"],
+        ...[
+          "--body",
+          `Transforms from perf-optimizer on ${opportunities.length} Lighthouse opportunities (run ${evidence.runId}). The hub measures this PR's deploy against ${base}'s before it counts as an improvement. Do not merge before that.`,
+        ],
+      ],
+      { cwd: join(dir, ".."), env: deps.env, signal },
+    );
+    if (/no commits between/i.test(`${r.out}${r.err}`)) return { ok: true, data: { empty: true } };
+    const pr = Number(/\/pull\/(\d+)/.exec(r.out)?.[1]);
+    return r.exit === 0 && pr
+      ? { ok: true, data: { pr } }
+      : {
+          ok: false,
+          data: { reason: `the PR could not be opened: ${(r.err || r.out).trim().slice(-300)}` },
+        };
+  });
+  if (opened.reason) return { ...rec, reason: String(opened.reason) };
+  if (opened.empty) return end("nothing", `perf-optimizer committed nothing; ${LEG2}`);
+  rec.pr = opened.pr as number;
+
+  // ---- 4. before and after, in one run ----------------------------------------------------------------
+  let head: { sha: string };
+  let preview: Awaited<ReturnType<GitHub["preview"]>>;
+  try {
+    head = await deps.github.head(rec.pr);
+    preview = await deps.github.preview(head.sha);
+  } catch (e) {
+    // GitHub did not answer: that is not "no deploy", it is asked again on the next call.
+    return {
+      ...rec,
+      reason: `GitHub did not say where PR ${rec.pr} is deployed: ${(e as Error).message}`,
+    };
+  }
+  if (!preview) return { ...rec, reason: `the deploy of ${head.sha.slice(0, 8)} is not ready yet` };
+  if ("failed" in preview) return end("unmeasured", preview.failed);
+  const after = await step("after", async () => {
+    const v = await vitals(cand, (preview as { url: string }).url);
+    if ("reason" in v) return { ok: false, data: { reason: v.reason } };
+    return { ok: true, data: { runId: v.run.id, pages: scores(v.report, pages) } };
+  });
+  if (after.reason) return { ...rec, reason: String(after.reason) };
+  rec.after = { runId: after.runId, pages: after.pages };
+  return end(...judge(rec.after.pages));
+}
+
+/** improved / flat / worse / unmeasured, from the same run's before and after. Pure. */
+export function judge(
+  pages: Record<string, { before: number | null; after: number | null }>,
+): [PerfOptStatus, string] {
+  const rows = Object.entries(pages);
+  const missing = rows.filter(([, s]) => s.before === null || s.after === null).map(([p]) => p);
+  if (!rows.length || missing.length)
+    return [
+      "unmeasured",
+      `no Lighthouse score on both sides for ${missing.join(", ") || "any page"}`,
+    ];
+  const deltas = rows.map(([p, s]) => [p, (s.after as number) - (s.before as number)] as const);
+  const fell = deltas.filter(([, d]) => d < -NOISE).map(([p, d]) => `${p} ${d}`);
+  if (fell.length) return ["worse", `the score fell on ${fell.join(", ")}`];
+  const mean = deltas.reduce((n, [, d]) => n + d, 0) / deltas.length;
+  if (mean < NOISE)
+    return ["flat", `the score moved ${mean.toFixed(1)} on average, inside the noise (${NOISE})`];
+  return ["improved", `the score rose ${mean.toFixed(1)} on average, and fell on no page`];
+}
+
+/** Lighthouse performance by page on each side: `prod` is the candidate before, `cand` after. */
+function scores(report: Json, pages: string[]) {
+  const of = (side: string, page: string): number | null => {
+    for (const f of report.flowCaptures ?? [])
+      if (f.side === side)
+        for (const p of f.pages ?? [])
+          if (normPath(new URL(p.url).pathname) === normPath(page))
+            return typeof p.lhScores?.performance === "number" ? p.lhScores.performance : null;
+    return null;
+  };
+  return Object.fromEntries(pages.map((p) => [p, { before: of("prod", p), after: of("cand", p) }]));
+}
+
+/** The pages that time a store: its home, a listing and a product, else the first done ones. Three at most. */
+function pagesOf(plan: NonNullable<ReturnType<typeof loadPlan>>): string[] {
+  const done = plan.pages.filter((p) => p.status === "done");
+  const kinds = ["home", "plp", "pdp"].flatMap((k) => done.find((p) => p.kind === k)?.path ?? []);
+  return (kinds.length ? kinds : done.map((p) => p.path)).slice(0, 3);
+}
+
+function prompt(x: {
+  state: Json;
+  dir: string;
+  prod: string;
+  cand: string;
+  pages: string[];
+  base: string;
+  evidence: Json;
+  opportunities: Json[];
+}): string {
+  return [
+    "target: perf-optimization",
+    "",
+    skillPart("dispatch", "perf-optimization", {
+      ...{ targetDir: "the current directory", prodUrl: x.prod, candUrl: x.cand },
+      ...{ pages: x.pages.join(", "), vitalsDir: String(x.evidence.dir), baseBranch: x.base },
+      conventions: JSON.stringify(x.state.conventions?.rules ?? []),
+      gates: JSON.stringify(x.state.conventions?.gates ?? []),
+    }),
+    "",
+    UNTRUSTED_DATA_RULE,
+    wrapUntrusted("opportunities", JSON.stringify(x.opportunities.slice(0, 20))),
+  ].join("\n");
+}
+
+const repo = (state: Json) =>
+  typeof state.target?.repo === "string" ? ["--repo", state.target.repo] : [];
