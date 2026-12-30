@@ -33,6 +33,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   discovery recorded, and merges the result into `migration-plan.json`. A capture with no page in scope is a
   failure and writes nothing. A merge now also keeps a pending page the capture no longer sees when it holds a
   live `claim` or a `closed` record.
+* **The target repository in the hub, and the branch mode (#966 d).** `runTargetRepo` adopts the target
+  repository, or creates it (private) only when the contract names it or a person answers the parked question.
+  The migration lands on its own branch (`target.branch`, default `parity/migration`), and preflight refuses a
+  run that would write to an unprotected default branch, or that cannot tell. It also switches Actions off and
+  records `conventions.packageManager` from the lockfile. `git` and `gh` run on the caller's credential.
 
 ### Security
 
