@@ -130,7 +130,7 @@ import { prCommand } from "./commands/pr.ts";
 import { inventoryCommand } from "./commands/inventory.ts";
 import { probeCommand } from "./commands/probe.ts";
 import { promptCommand } from "./commands/prompt.ts";
-import { qaFileCommand } from "./commands/qa.ts";
+import { qaCardsSyncCommand, qaFileCommand } from "./commands/qa.ts";
 import { qaAttestCommand, qaInitCommand, qaProfilesCommand, qaShowCommand } from "./qa/init.ts";
 import { defaultQaRunners, qaRunCommand } from "./qa/run.ts";
 import { qaMilestoneCommand } from "./qa/milestone.ts";
@@ -3641,6 +3641,23 @@ qa.addCommand(
       );
     }),
 );
+
+const qaCards = new Command("cards").description(
+  "The Studio board as standalone QA reads it: `sync` writes the board's cards for this QA's candidate into <dir>/queue-sync.json, and `parity readiness` then judges `cards` from the board instead of the newest run's findings.",
+);
+qaCards.addCommand(
+  new Command("sync")
+    .description(
+      "Read the Studio board (read-only) and write this QA's cards into <dir>/queue-sync.json: only cards carrying the marker `parity sweep --board` and `parity qa file` write for the candidate host in qa.json (a card a person typed is counted, never attributed). Every attempt is recorded, a failed one too, so readiness says the board could not be read instead of falling back. Readiness reads `cards` as unknown while the last read failed, was of another candidate, is older than the newest run, found nothing ever filed for the candidate, or misses a high finding of the newest run. Exit 0 read (an empty board too), 2 not read.",
+    )
+    .option("--dir <path>", "The dir holding qa.json", ".parity")
+    .option("--timeout <s>", "Seconds to wait for the board before recording a failed read", (v) => Number(v), 60)
+    .option("--json", "Emit one line of JSON: the read's record, the file, open and open high/critical counts", false)
+    .action(async (opts) => {
+      process.exit(await qaCardsSyncCommand({ dir: opts.dir, timeout: opts.timeout, json: opts.json }));
+    }),
+);
+qa.addCommand(qaCards);
 
 const qaChecklist = new Command("checklist").description(
   "The QA checklist (.parity/qa/checklist.json): every human-judged item of a site's QA, by section — pages, features, third parties, forms, routes and SEO, performance, security, and the device-only scenarios no emulator reproduces (VoiceOver, iOS Low Power Mode, a link tapped inside WhatsApp/Instagram/Facebook). Items backed by checks show the newest run's verdict as a suggestion, never as the status. Once started it is the go-live item `qa-checklist`: unknown while anything is open, fail on a failure. See docs/qa-checklist.md.",

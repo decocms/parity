@@ -1,8 +1,11 @@
 import { checklistAttestation, checklistFile, checklistReadinessItem } from "./checklist.ts";
+import { statSync } from "node:fs";
 import { join } from "node:path";
 import { readJson } from "../hub/data.ts";
+import { OVERLAY_FILE } from "../hub/queue-overlay.ts";
 import type { ExcludedItem, Readiness, ReadinessOptions } from "../hub/readiness.ts";
 import {
+  OPEN,
   type RawRun,
   type ReadinessItem,
   type Runs,
@@ -20,6 +23,7 @@ import { loadPlan } from "../migrate/plan.ts";
 import { scoreOfRecord } from "../migrate/score.ts";
 import { loadSiteIndex } from "../migrate/site-index.ts";
 import { discoverRuns } from "../storage/fs.ts";
+import { type BoardCard, findingFingerprints, readBoardSync } from "./board-cards.ts";
 import { QA_FILE, looseKey, sameHost, siteKey } from "./contract.ts";
 import type { Standalone, StandaloneContext } from "./mode.ts";
 import { pickOutput } from "./output.ts";
@@ -41,13 +45,17 @@ import { belongsTo, covers, findingsOf, interruptedFlows, isPaired, isSingleSite
  *   recorded in `qa.json`, then a pass that names who and when.
  * - `ready` also needs at least one RESULT item (`score` or `cards`) and one FLOW item judged. A
  *   profile that excluded everything it could measure would otherwise be vacuously ready.
- * - There is no card queue, so `cards` reads the findings of the newest run that compared the
- *   contract's pages, under a label that says so, and `qa-sweep` counts the sweep report's findings
- *   instead of the queue. In a migration an empty queue means "nothing open"; here it would mean
- *   "nobody filed", which proves nothing.
+ * - There is no card queue. `cards` reads the Studio board once `parity qa cards sync` has written
+ *   it into `queue-sync.json` (`qa/board-cards.ts`), and otherwise the findings of the newest run
+ *   that compared the contract's pages, under a label that says it is provisional. `qa-sweep`
+ *   counts the sweep report's findings instead of the queue. In a migration an empty queue means
+ *   "nothing open"; here an empty board would mean "nobody filed", which proves nothing, so the
+ *   board reading also needs a card of this site on it and every high finding of the newest run
+ *   filed.
  * - Items whose only source is the orchestrator (`questions`, `route-unenforced`, `drift`) have no
  *   standalone reader: they are excluded by every profile, and `unknown` (never a pass) should a
- *   profile ever turn one on.
+ *   profile ever turn one on. `drift` stays out on purpose: it counts commits on a source repo since
+ *   a recorded cut, and `qa.json` records neither (the reason is in `qa/profiles.ts`).
  * - A `qa.json` that does not parse is one `unknown` item naming the errors: never a fall-through to
  *   the migration reader, never a pass.
  */
@@ -81,6 +89,15 @@ const FLOW_ITEMS: readonly ItemId[] = [
 /** Findings that block: the sweep files from `medium` up by default, and a low one never gates a launch. */
 const BLOCKING = new Set(["medium", "high", "critical"]);
 const HOT = new Set(["high", "critical"]);
+const SEVERITIES = new Set(["critical", "high", "medium", "low"]);
+
+const mtimeOf = (p: string): number => {
+  try {
+    return statSync(p).mtimeMs;
+  } catch {
+    return 0;
+  }
+};
 
 /** A finding that counts: not withheld as inconclusive, not accepted by the owner as-is. */
 const live = (i: RawRun) => !i.inconclusive && !i.accepted;
@@ -288,6 +305,139 @@ function contractReadiness(dir: string, ctx: StandaloneContext, opts: ReadinessO
   const wants = (f: string) => !opts.flows || opts.flows.includes(f);
   const shown = evidenceShown(dir);
 
+  /**
+   * The newest run that compared the pages in scope, and its live high/critical findings on them. A
+   * clean run of OTHER pages says nothing about these, however recent; a profile that pairs with prod
+   * judges a paired run (a sweep of the candidate crawls the same pages and would otherwise stand in
+   * for the comparison). `detail` is set when no run can be read for this.
+   */
+  const cardsRun = (scope: string[]): { last?: Runs[number]; hot: RawRun[]; total: number; detail?: string } => {
+    if (!full.length) return { hot: [], total: 0, detail: nothing };
+    // With no page to look for, `covers` accepts any run: the last run of ANY page would be the
+    // verdict (new-site has no coverage item to catch it). Say what is missing instead.
+    if (!scope.length)
+      return {
+        hot: [],
+        total: 0,
+        detail: "o qa.json não lista páginas: um run de qualquer página não basta para este veredito (parity qa init --pages /,/produto)",
+      };
+    const pool = profile.needsProd ? full.filter((x) => isPaired(x.r)) : full;
+    const last = pool.find((x) => covers(x.r, scope));
+    if (!last)
+      return {
+        hot: [],
+        total: 0,
+        detail: `nenhum dos ${pool.length} run(s)${profile.needsProd ? " pareados" : ""} deste site comparou todas as ${scope.length} página(s) ${opts.pages ? "do marco" : "do qa.json"}: ${scope.slice(0, 5).join(", ")}${profile.needsProd ? " (rode parity run com --pages)" : ""}`,
+      };
+    if (unjudged(last.r))
+      return {
+        last,
+        hot: [],
+        total: 0,
+        detail: `o último run (${last.id}) não mediu o bastante: sem veredito, inconclusivo ou sem lista de achados`,
+      };
+    const inScope = new Set(scope.map(normPath));
+    // A finding with no page cannot be placed outside the milestone, so it counts: dropping it
+    // would let a milestone read clean over a finding nobody could attribute.
+    const onPage = (i: RawRun) => !opts.pages || typeof i.page !== "string" || inScope.has(normPath(i.page));
+    const all = findingsOf(last.r) ?? [];
+    return { last, hot: all.filter((i) => live(i) && HOT.has(i.severity) && onPage(i)), total: all.length };
+  };
+
+  /**
+   * `cards`: the Studio board when `parity qa cards sync` has read it (`qa/board-cards.ts`), else the
+   * newest run's findings under a label that says it is provisional. Once a sync exists the board is
+   * the reading, and every way it can be wrong is `unknown`, never a fallback and never a pass: a read
+   * that failed, a read of another candidate, a read older than the newest run (that run's cards may
+   * not be on it), a board with nothing ever filed for this site, and a high finding of the newest
+   * run with no card at all (filed nowhere, so "0 open cards" would hide it). A card's own state wins
+   * over the run's finding once the finding was filed: archived is the owner's decision, done is fixed.
+   */
+  const cardsItem = (): ReadinessItem => {
+    const id = "cards";
+    const scope = opts.pages ?? pages;
+    const lost = opts.unresolvedPages ?? [];
+    const run = cardsRun(scope);
+    const runAt = run.last ? { evidence: run.last.path, link: `run:${run.last.id}` } : {};
+    const board = readBoardSync(dir);
+    if (!board) {
+      const label = opts.pages ? "Nenhum achado alto/crítico no último run, nas páginas do marco" : LABELS.cards;
+      const provisional = "leitura provisória: achados do run, não os cards do board (parity qa cards sync lê o board)";
+      if (run.detail || !run.last) return { id, label, status: "unknown", detail: run.detail ?? nothing, ...runAt };
+      const unplaced = opts.pages ? run.hot.filter((i) => typeof i.page !== "string").length : 0;
+      // Milestone entries that resolved to no qa.json page were never looked at: no pass over them.
+      if (!run.hot.length && lost.length)
+        return {
+          id,
+          label,
+          status: "unknown",
+          detail: `${lost.length} item(ns) do marco não resolvem a páginas do qa.json e não foram lidos: ${lost.slice(0, 5).join(", ")} (parity qa init --pages)`,
+          ...runAt,
+        };
+      return {
+        id,
+        label,
+        status: run.hot.length ? "fail" : "pass",
+        detail: run.hot.length
+          ? `${run.hot.length} achado(s) alto/crítico no run ${run.last.id}: ${String(run.hot[0]?.summary).slice(0, 90)}${unplaced ? ` (${unplaced} sem página: contado no marco por precaução)` : ""} (${provisional})`
+          : `0 achados altos/críticos em ${run.total} achados do run ${run.last.id} (${provisional})`,
+        ...runAt,
+      };
+    }
+
+    const label = opts.pages ? "Nenhum card alto/crítico aberto no board, nas páginas do marco" : "Nenhum card alto/crítico aberto no board";
+    const { record: rec, cards } = board;
+    const at = rec.syncedAt;
+    const ev = { evidence: join(dir, OVERLAY_FILE) };
+    const unknown = (detail: string, extra: Partial<ReadinessItem> = {}): ReadinessItem => ({ id, label, status: "unknown", detail, ...ev, ...extra });
+    const runHot = run.last && run.hot.length ? ` · o run ${run.last.id} tem ${run.hot.length} achado(s) alto/crítico` : "";
+    if (!rec.ok)
+      return unknown(`a última leitura do board (${at}) falhou: ${String(rec.error ?? "sem motivo registrado").slice(0, 160)}; nenhum card lido não quer dizer nenhum aberto (parity qa cards sync)${runHot}`);
+    if (!sameHost(rec.site ?? null, site.candHost, site.strict))
+      return unknown(`o board foi lido para a candidata ${rec.site ?? "(nenhuma)"}, e o qa.json aponta ${site.candHost ?? "nenhuma candidata"} (parity qa cards sync)`);
+    const newest = runs
+      .map((x) => ({ x, t: mtimeOf(x.path) }))
+      .sort((a, b) => b.t - a.t)[0];
+    const syncedMs = Date.parse(at);
+    if (newest && !(syncedMs >= newest.t))
+      return unknown(`o board foi lido em ${at}, antes do run mais novo deste site (${newest.x.id}): os cards desse run podem não estar lá (parity qa cards sync)${runHot}`);
+    const inScope = new Set(scope.map(normPath));
+    const onPage = (c: BoardCard) => !opts.pages || c.page === undefined || inScope.has(normPath(c.page));
+    const open = cards.filter((c) => OPEN.has(c.status) && onPage(c));
+    const hot = open.filter((c) => HOT.has(c.severity ?? ""));
+    const ref = (c: BoardCard) => (c.keySeq ? `#${c.keySeq}` : (c.id ?? c.title));
+    if (hot.length)
+      return {
+        id,
+        label,
+        status: "fail",
+        detail: `${hot.length} card(s) alto/crítico aberto(s) no board (lido em ${at}): ${ref(hot[0]!)} ${hot[0]!.title.slice(0, 90)}`,
+        ...ev,
+        link: `card:${hot[0]!.id ?? hot[0]!.title}`,
+      };
+    const unread = open.filter((c) => !SEVERITIES.has(c.severity ?? ""));
+    if (unread.length)
+      return unknown(`${unread.length} card(s) aberto(s) deste site sem severidade legível no board: ${ref(unread[0]!)} ${unread[0]!.title.slice(0, 80)} (escreva "Severidade: <nível>" no card ou dê uma prioridade)`, { link: `card:${unread[0]!.id ?? unread[0]!.title}` });
+    if (!rec.filed)
+      return unknown(`o board foi lido (${rec.read ?? 0} card(s)) e não tem nenhum card de ${rec.site}: nada foi arquivado para esta candidata, e 0 cards aqui quer dizer "ninguém arquivou", não "nada aberto" (parity sweep --board studio --yes, ou parity qa file --yes)${runHot}`);
+    if (run.detail || !run.last) return unknown(`board sem card alto/crítico aberto, mas nenhum run para conferir: ${run.detail ?? nothing}`, runAt);
+    // A finding of the newest run that no card carries was filed nowhere: the board cannot vouch for it.
+    const hosts = [...new Set([...cards.map((c) => c.host).filter((h): h is string => Boolean(h)), site.candHost!])];
+    const fps = new Set(cards.map((c) => c.fp).filter(Boolean));
+    const unfiled = run.hot.filter((f) => !findingFingerprints(f, hosts).some((fp) => fps.has(fp)));
+    if (unfiled.length)
+      return unknown(`${unfiled.length} achado(s) alto/crítico do run ${run.last.id} não estão no board: ${String(unfiled[0]?.summary).slice(0, 90)} (arquive com parity qa file --yes, ou rode de novo para confirmar a correção)`, runAt);
+    if (lost.length)
+      return unknown(`${lost.length} item(ns) do marco não resolvem a páginas do qa.json e não foram lidos: ${lost.slice(0, 5).join(", ")} (parity qa init --pages)`);
+    return {
+      id,
+      label,
+      status: "pass",
+      detail: `0 cards alto/crítico abertos de ${rec.matched ?? cards.length} card(s) de ${rec.site} no board (lido em ${at})${run.hot.length ? `; os ${run.hot.length} achado(s) alto/crítico do run ${run.last.id} estão no board, fechados` : `; run ${run.last.id} sem achado alto/crítico`}`,
+      ...ev,
+    };
+  };
+
   /** Build one item; a reader that cannot judge returns unknown, never a pass. */
   const read = (id: ItemId): ReadinessItem | null => {
     switch (id) {
@@ -314,77 +464,8 @@ function contractReadiness(dir: string, ctx: StandaloneContext, opts: ReadinessO
             }
           : item;
       }
-      case "cards": {
-        const scope = opts.pages ?? pages;
-        const label = opts.pages
-          ? "Nenhum achado alto/crítico no último run, nas páginas do marco"
-          : LABELS.cards;
-        if (!full.length) return { id, label, status: "unknown", detail: nothing };
-        // With no page to look for, `covers` accepts any run: the last run of ANY page would be the
-        // verdict (new-site has no coverage item to catch it). Say what is missing instead.
-        if (!scope.length)
-          return {
-            id,
-            label,
-            status: "unknown",
-            detail:
-              "o qa.json não lista páginas: um run de qualquer página não basta para este veredito (parity qa init --pages /,/produto)",
-          };
-        // The newest run that compared the pages in scope: a clean run of OTHER pages says nothing
-        // about these, however recent.
-        // A profile that pairs with prod judges a paired run: a sweep of the candidate crawls the same
-        // pages and would otherwise stand in for the comparison.
-        const pool = profile.needsProd ? full.filter((x) => isPaired(x.r)) : full;
-        const last = pool.find((x) => covers(x.r, scope));
-        if (!last)
-          return {
-            id,
-            label,
-            status: "unknown",
-            detail: `nenhum dos ${pool.length} run(s)${profile.needsProd ? " pareados" : ""} deste site comparou todas as ${scope.length} página(s) ${opts.pages ? "do marco" : "do qa.json"}: ${scope.slice(0, 5).join(", ")}${profile.needsProd ? " (rode parity run com --pages)" : ""}`,
-          };
-        if (unjudged(last.r))
-          return {
-            id,
-            label,
-            status: "unknown",
-            detail: `o último run (${last.id}) não mediu o bastante: sem veredito, inconclusivo ou sem lista de achados`,
-            evidence: last.path,
-            link: `run:${last.id}`,
-          };
-        const inScope = new Set(scope.map(normPath));
-        // A finding with no page cannot be placed outside the milestone, so it counts: dropping it
-        // would let a milestone read clean over a finding nobody could attribute.
-        const onPage = (i: RawRun) =>
-          !opts.pages || typeof i.page !== "string" || inScope.has(normPath(i.page));
-        const lastFindings = findingsOf(last.r) ?? [];
-        const hot = lastFindings.filter(
-          (i) => live(i) && HOT.has(i.severity) && onPage(i),
-        );
-        const provisional = "leitura provisória: achados do run, não os cards do board";
-        const unplaced = opts.pages ? hot.filter((i) => typeof i.page !== "string").length : 0;
-        // Milestone entries that resolved to no qa.json page were never looked at: no pass over them.
-        const lost = opts.unresolvedPages ?? [];
-        if (!hot.length && lost.length)
-          return {
-            id,
-            label,
-            status: "unknown",
-            detail: `${lost.length} item(ns) do marco não resolvem a páginas do qa.json e não foram lidos: ${lost.slice(0, 5).join(", ")} (parity qa init --pages)`,
-            evidence: last.path,
-            link: `run:${last.id}`,
-          };
-        return {
-          id,
-          label,
-          status: hot.length ? "fail" : "pass",
-          detail: hot.length
-            ? `${hot.length} achado(s) alto/crítico no run ${last.id}: ${String(hot[0]?.summary).slice(0, 90)}${unplaced ? ` (${unplaced} sem página: contado no marco por precaução)` : ""} (${provisional})`
-            : `0 achados altos/críticos em ${lastFindings.length} achados do run ${last.id} (${provisional})`,
-          evidence: last.path,
-          link: `run:${last.id}`,
-        };
-      }
+      case "cards":
+        return cardsItem();
       case "login":
         return flowReading(
           full,

@@ -96,7 +96,17 @@ export interface QaProfile {
 
 const NO_ORCHESTRATOR = "só existe no orquestrador de migração";
 const NO_PLAN = "sem plano de migração (liga se o arquivo existir)";
-const NO_DRIFT = "drift standalone ainda não existe";
+/**
+ * Drift is "commits on the SOURCE repo since the migration was cut" (`parity drift`, read from
+ * `source-drift-*.md` and `migration.json` `source.snapshot`). A standalone QA records neither a
+ * source repo nor a cut. The one live stand-in, "prod changed since the candidate was built", is no
+ * honest signal: there is no recorded snapshot of prod to diff against, and the live prod is
+ * re-compared on every paired run anyway, so a divergence it grew already lands in the score and the
+ * findings. A prod-vs-prod-over-time reading would mostly measure catalog, price and banner churn,
+ * flag it as drift, and stay red forever. Excluded, with the reason saying where the signal is.
+ */
+const NO_DRIFT =
+  "sem repositório de origem nem corte registrado: drift mede commits da origem desde o corte (parity drift); aqui a produção é comparada ao vivo a cada run, e o que mudou nela já cai no score e nos achados";
 
 /** Items every profile treats the same way: they read orchestrator-only files. */
 const ORCHESTRATOR_ONLY = {
@@ -194,6 +204,7 @@ export const PROFILES: readonly QaProfile[] = [
       "qa-sweep": "on",
       perf: { on: "critério absoluto: não há produção para comparar" },
       ...ORCHESTRATOR_ONLY,
+      drift: { off: "site novo: não há origem de onde divergir" },
     },
     notes: ["Checks judge the site on absolute criteria (one side only), as `parity e2e` does."],
   },
@@ -290,6 +301,25 @@ export function profilesMarkdown(): string {
     "## Attestations",
     "",
     "An item marked \`human attestation\` is one no run can judge for that profile. It stays \`unknown\` (never a pass) until \`parity qa attest <item> --by <who> --note <what was checked>\` records it in \`qa.json\`; readiness then shows it as a pass with who, when and the note. The attestation records the candidate it vouches for (the `candUrl` host and port), so `qa.json` must name one; if `candUrl` later points elsewhere, or the attestation has no candidate recorded, it does not count and the item is `unknown` again (`atestado de outro candidato; refaça qa attest`). `--by` and `--note` need at least 3 characters each, and an `at` in the future is refused. Re-running \`qa init --force\` writes a new contract and drops the attestations: a new candidate needs a new one.",
+    "",
+    "## Board cards",
+    "",
+    "`cards` reads the Studio board once `parity qa cards sync [--dir .parity] [--timeout 60] [--json]` has read it: the sync writes the board's cards for the candidate in `qa.json` into `<dir>/queue-sync.json` (as `observed` rows, plus a `board` record of the read). Only cards carrying the fingerprint marker that `parity sweep --board studio` and `parity qa file` write are this QA's, matched on the candidate's host; a card a person typed has no marker and is counted as `unattributed`, never read. Every attempt is recorded, a failed one too. Until the first sync, `cards` keeps reading the high/critical findings of the newest run that compared the `qa.json` pages, labeled `leitura provisória`.",
+    "",
+    "Once a sync exists, the board is the reading and every way it can be wrong is `unknown`, never a fallback and never a pass:",
+    "",
+    "- the last read failed (no Studio login, an error, no answer within `--timeout`): `a última leitura do board falhou`;",
+    "- it was read for another candidate than the one `qa.json` names now;",
+    "- it is older than the newest run of this site (that run's cards may not be on it yet);",
+    "- an open card of this site has no readable severity (no `Severidade:` line, no priority);",
+    "- the board holds no card of this site at all, open or closed, nor a sweep summary card: zero cards there means nobody filed, not nothing open. An empty board that was read is a successful sync, and the same `unknown` here;",
+    "- a high/critical finding of the newest run has no card (matched by its fingerprint): it was filed nowhere, and the board cannot vouch for it.",
+    "",
+    "An open high/critical card fails the item. A filed finding whose card is done, merged or archived no longer blocks: the board's state is the owner's decision. Re-sync after every run or filing.",
+    "",
+    "## Drift",
+    "",
+    "`drift` is excluded for every profile. In a migration it reads `source-drift-*.md` (`parity drift`: commits on the source repo since `migration.json`'s `source.snapshot`); a `qa.json` records no source repo and no cut. Comparing the live prod with itself over time is not a stand-in: there is no recorded snapshot of prod to diff against, and the catalog, prices and banners change daily, so such a reading would stay red forever. The live prod is compared on every paired run, so what changed on it already lands in the score and the findings.",
     "",
   );
   for (const p of PROFILES) {
