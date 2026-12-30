@@ -10,6 +10,7 @@ import { GoLive } from "./hub-golive.tsx";
 import { CoverageSection, coverageSegments } from "./hub-coverage.tsx";
 import { CapabilitiesSection } from "./hub-capabilities.tsx";
 import { ContractSection } from "./hub-contract.tsx";
+import { RunSection } from "./hub-run.tsx";
 import { RoutesSection } from "./hub-routes.tsx";
 import { MilestonesPanel, TimePanel, useMilestones } from "./hub-time.tsx";
 import { Badge } from "@ui/components/badge.tsx";
@@ -603,6 +604,7 @@ export function Dashboard({ hub, plan, library, events, questions, onRefresh, on
       <Kpis hub={hub} scores={scores} measure={measure} pagesBy={pagesBy} pagesTotal={pagesTotal} nQuestions={open.length} onComponents={onComponents} usage={usage} onUsage={onUsage} />
       <div className="col-span-12 min-w-0"><CoverageSection hub={hub} onOpen={onOpen} /></div>
       <div className="col-span-12 min-w-0"><ContractSection /></div>
+      <div className="col-span-12 min-w-0"><RunSection /></div>
       <div className="col-span-12 min-w-0"><CapabilitiesSection /></div>
       <div className="col-span-12 min-w-0"><RoutesSection /></div>
       <div className="col-span-12 min-w-0">

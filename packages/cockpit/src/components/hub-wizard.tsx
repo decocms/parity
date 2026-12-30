@@ -314,7 +314,7 @@ function ReviewStep({ f, set, targets, caps }: { f: Form; set: (p: Partial<Form>
     setBusy(true);
     const r = await intakeLaunch(intake, admin, who.trim(), slugOf(f));
     setBusy(false);
-    setMsg("id" in r ? { ok: true, text: `Launched. tmux session ${r.session}; /parity:migrate ${r.migrate}.`, id: r.id } : { ok: false, text: r.error });
+    setMsg("id" in r ? { ok: true, text: r.conductor === "hub" ? "Launched. The hub conducts it: confirm the run contract, then start the run on the migration's overview." : `Launched. tmux session ${r.session}; /parity:migrate ${r.migrate}.`, id: r.id } : { ok: false, text: r.error });
   }
   return (
     <div className="space-y-3">

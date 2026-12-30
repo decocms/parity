@@ -19,6 +19,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the source (with its cut commit, taken by git, once), the scope's profile, the milestones and the route list
   in their existing homes, only where nothing is recorded yet. Its answer is checked in code: an empty or
   partial one is a failure with its reason, and a source the owner has to settle is parked as a question.
+* **The hub starts the run loop (#965 e).** With sign-in, the hub's launch no longer types `/parity:migrate` into
+  a terminal: the owner confirms the contract and an admin starts the run on the overview ("Execução"), in the
+  hub's process, on the organization's credentials (`POST /api/loop/run/start`, `/pause`, `GET /api/loop/run`).
+  The screen shows running, waiting for a person (with the questions), waiting on the usage limit until when,
+  paused, done or failed. A restart pauses it; the next start goes on from its record. `"conductor": "plugin"`
+  keeps the old launch. Only one conductor: the hub refuses while a plugin session lives in its pane, and the
+  plugin denies its own dispatches while the run loop holds its lease.
+* **The run loop runs discovery (#965, #966 b).** In the `discovery` phase `parity loop run --run` waits for the
+  owner's confirmation of the contract, runs discovery, waits for the question it parked, and moves to
+  `reconcile` once it recorded the source. Two failed discoveries in a row ask a person.
 
 ### Security
 

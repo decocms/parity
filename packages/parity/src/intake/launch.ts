@@ -43,6 +43,11 @@ export interface LaunchOptions {
   pluginDir?: string;
   now?: () => Date;
   /**
+   * Who conducts the migration. `plugin` (default): a tmux session running Claude Code, typed `/parity:migrate`.
+   * `hub`: no session at all; the hub's run loop conducts it once the owner confirms the contract.
+   */
+  conductor?: "plugin" | "hub";
+  /**
    * The Claude credential the session runs on, and with sign-in the organization's GitHub and tools (undefined =
    * unset that variable). The clones get it too. Without it, the machine's own logins.
    */
@@ -152,6 +157,7 @@ export function planLaunch(opts: LaunchOptions, exec: Exec): LaunchPlan {
     if (!exec.exists(design.file)) throw new Error(`source.design.file not found: ${design.file}`);
     steps.push({ what: "import the design (.fig)", cmd: ["design-import", design.file, join(targetDir, ".parity")] });
   }
+  if (opts.conductor === "hub") return { slug, dir, session, sourceDir, targetDir, intake: written, steps };
   const env = Object.entries(opts.env ?? {});
   const claude = [
     // Names only, never a value: the plan is printed and its commands end up in error messages.
@@ -181,7 +187,7 @@ export function planLaunch(opts: LaunchOptions, exec: Exec): LaunchPlan {
 
 export interface LaunchResult {
   plan: LaunchPlan;
-  /** "sent" | why the command was not typed (the session is still up: type it yourself). */
+  /** "sent" | why the command was not typed (the session is still up: type it yourself) | "hub": no session, the hub conducts. */
   migrate: string;
 }
 
@@ -238,7 +244,7 @@ export async function launchMigration(opts: LaunchOptions, exec: Exec = realExec
       if (r.status !== 0) throw new Error(`${step.what} failed: ${step.cmd.join(" ")}`);
     }
   }
-  return { plan, migrate: "not-run" };
+  return { plan, migrate: opts.conductor === "hub" ? "hub" : "not-run" };
 }
 
 export const readIntakeFile = (file: string): unknown => JSON.parse(readFileSync(file, "utf8"));

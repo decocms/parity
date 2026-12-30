@@ -934,7 +934,13 @@ asks again. One answer at a time: run a page's loop, move the phase, park a ques
   `done`, `closed.reopened` names that run, `page-reopened` is written, and the page's loop runs again on that
   measurement. A `done` a person set has no `closed`: it is a decision, and is not reopened; a measurement below
   target is said next to it when the run asks for the verification, and it is not counted at target.
-- **Phases with no code yet.** Discovery, setup, porting, the round's verification and go-live are parked as a
+- **Discovery.** It waits, and asks nobody, until the owner confirms the run contract in the hub ("Contrato da
+  execução"): discovery spends the budget the contract states. Then it runs `runDiscovery` (`src/hub/discovery.ts`)
+  and reads its `discovery-end`: `discovered` moves the phase to `reconcile`; `waiting` waits for the question it
+  parked, and runs discovery again once it is answered; a failure runs it once more, and two in a row park
+  `run: discovery`, which only `retry` goes on from. A discovery killed before its end left none, so it runs
+  again. Only this visit's ends count: setting the phase back to `discovery` starts it over.
+- **Phases with no code yet.** Setup, porting, the round's verification and go-live are parked as a
   hard-stop naming the phase and its file under `skills/migration-orchestrator/phases/`. The person does the
   work and answers with the next phase (where the phase machine forks, both are offered); the loop then writes
   `phase` and a `phase-change`. An answer from before the run entered the phase does not count.
@@ -948,7 +954,10 @@ asks again. One answer at a time: run a page's loop, move the phase, park a ques
   start finds the same time in the same record. Twelve page loops in a row on the limit park `run: limit`, and
   only `retry` goes on. A page loop that lost its page's lease counts as a failed one (two in a row ask a
   person); one stopped by a shutdown stops this loop too, and is run again by the next start.
-- **What it does not do yet.** Merge (a person, as in the page loop), or start from the hub's launch (#965 e).
+- **From the hub.** With sign-in, an admin starts and pauses it on the migration's overview, in the hub's process
+  ([hub.md](hub.md#starting-the-run-in-the-hub-965-e)). It does not run beside a plugin session that conducts the
+  same migration, nor the other way round.
+- **What it does not do yet.** Merge (a person, as in the page loop).
 
 ### Re-capturing does not revert decisions
 

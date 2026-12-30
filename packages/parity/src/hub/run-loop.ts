@@ -28,6 +28,8 @@ import { type RunDecision, runRoute } from "./run-router.ts";
 export interface RunLoopDeps {
   /** One page's loop, to its end. `runPageLoopIn` in the CLI and the hub; a script in tests. */
   page: (page: string, signal: AbortSignal) => Promise<PageLoopOutcome>;
+  /** Discovery, to its end. `runDiscovery` in the CLI and the hub; its `discovery-end` is the record. */
+  discover?: (signal: AbortSignal) => Promise<unknown>;
   /** The rest is injected by tests. */
   input?: typeof loadRunInput;
   now?: () => number;
@@ -61,11 +63,13 @@ export const runNameOf = (d: RunDecision): string =>
       : `${d.step} ${d.page}`
     : d.do === "page"
       ? `page ${d.page} #${d.attempt}`
-      : d.do === "park"
-        ? `park ${d.question.blocks}`
-        : d.do === "wait"
-          ? `wait ${d.for}`
-          : `stop ${d.why}`;
+      : d.do === "discover"
+        ? `discover #${d.attempt}`
+        : d.do === "park"
+          ? `park ${d.question.blocks}`
+          : d.do === "wait"
+            ? `wait ${d.for}`
+            : `stop ${d.why}`;
 
 export async function runRunLoop(
   o: { dir: string; signal?: AbortSignal },
@@ -226,7 +230,9 @@ export async function runRunLoop(
       last = line;
       if (d.do === "stop") finish({ end: "stop", why: d.why, reason: d.reason });
       else if (d.do === "wait") {
-        if (d.for === "answer") finish({ end: "waiting", why: d.for, reason: d.reason });
+        // Only a person moves either: an answer, or the owner's confirmation of the contract.
+        if (d.for === "answer" || d.for === "contract")
+          finish({ end: "waiting", why: d.for, reason: d.reason });
         // The usage limit lifts by itself, at a time on record or at a probe: held for, with the lease, and asked
         // again at each poll in between (a person may free an account meanwhile). Someone else's loop frees the
         // page or the run without telling us: look again after a while.
@@ -246,7 +252,12 @@ export async function runRunLoop(
         }
         asked.add(key);
         if (d.do === "park") ask(d.question);
-        else if (d.do === "step" && d.step !== "phase") pageStep(d);
+        else if (d.do === "discover") {
+          if (!deps.discover)
+            throw new Error("this run loop was started with no way to run discovery");
+          // Its `discovery-end` is its record: the router reads it, whatever this returns.
+          await deps.discover(signal);
+        } else if (d.do === "step" && d.step !== "phase") pageStep(d);
         else if (d.do === "step") {
           const from = (d.facts.phase as string | undefined) ?? null;
           patchState(

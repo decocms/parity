@@ -248,6 +248,17 @@ describe("autonomy Stop hook — the script", () => {
     });
   });
 
+  it("lets the session stop while the hub's run loop conducts the migration, and only then", () => {
+    const dir = migration(autonomous());
+    const lease = (pid: number) =>
+      writeFileSync(join(dir, ".parity", "run-loop.lock"), JSON.stringify({ pid, pst: "", by: "host/run-x" }));
+    lease(process.pid);
+    expect(fire(dir)).toBe("");
+    // A lease its process left behind conducts nothing: the plugin's loop goes on (false-positive guard).
+    lease(2 ** 22 + 12345);
+    expect(JSON.parse(fire(dir)).decision).toBe("block");
+  });
+
   it("emits stalled after N continuations with nothing happening, then lets go", () => {
     const dir = migration(autonomous());
     const outs = Array.from({ length: MAX_NO_PROGRESS + 2 }, () => fire(dir));

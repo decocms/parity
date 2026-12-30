@@ -304,7 +304,8 @@ export function startOf(pid) {
     return "";
   }
 }
-const alive = (pid, pst) => {
+/** Is `pid` a live process (EPERM = alive), and, given `pst`, the one that started then. Same as `alive` in src/hub/dir-lock.ts. */
+export const alive = (pid, pst) => {
   try { process.kill(pid, 0); } catch (e) { if (e.code !== "EPERM") return false; }
   return !pst || startOf(pid) === pst;
 };

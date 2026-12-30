@@ -309,7 +309,7 @@ Two actions at the end, with different authority:
 | Action | Needs | Does |
 | --- | --- | --- |
 | Save draft | the hub token | writes `<name>.intake.json` under `~/.config/parity/drafts/` on the hub host |
-| Launch | the hub token **and** the admin token (`--admin-token` / `PARITY_HUB_ADMIN_TOKEN`, sent as `x-parity-admin`, never equal to the hub token) | `launchMigration`: clones, writes `intake.json`, starts the tmux session, types `/parity:migrate`; the new migration appears in the home at once and is appended to `~/.config/parity/hub.json` |
+| Launch | the hub token **and** the admin token (`--admin-token` / `PARITY_HUB_ADMIN_TOKEN`, sent as `x-parity-admin`, never equal to the hub token) | `launchMigration`: clones and writes `intake.json`; the new migration appears in the home at once and is appended to `~/.config/parity/hub.json`. With sign-in the hub conducts it (`conductor: "hub"`): no terminal session is started, and the run is started on the overview (below). Without sign-in, or with `"conductor": "plugin"` in the body, it starts the tmux session and types `/parity:migrate`, as before |
 
 Without an admin token Launch is off and says how to turn it on. `--launch-root` sets where
 migrations are created (default `~/migrations`).
@@ -334,8 +334,35 @@ the instructions in `skills/dispatch/SKILL.md` (part `discovery`) and checks its
   nothing is written;
 - the source gate is the owner's: a repository found where the form said there is no code, or no source
   found where the form said nothing, is parked as a hard stop (`discovery: source`) and the run waits.
+  The answer settles the next discovery: `use it`, the absolute path of a checkout on this machine, or `live-only`.
 
-Each run ends with a `discovery-end {status, reason?, recorded?, kept?, dispatch}` event.
+Each run ends with a `discovery-end {status, reason?, recorded?, kept?, question?, dispatch}` event (`question`: the one a `waiting` discovery parked, which the run loop waits for). The run loop calls it in the `discovery` phase ([migrate.md](migrate.md#a-whole-migrations-loop-srchubrun-loopts)).
+
+### Starting the run in the hub (#965 e)
+
+The overview's **Execução** section runs the migration's run loop (`src/hub/run-loop.ts`) in the hub's own process,
+as a page loop is run there, so that its dispatches can check the seal of a person's yes:
+
+- `POST /m/<id>/api/loop/run/start` (admin, sign-in only, like the page loop's start): `202 {started}`; `409` with
+  the reason when the contract is not confirmed as autonomous (`contractGate`'s words), the run loop already runs
+  (its lease), a plugin session conducts the migration (below), or the organization has no Claude or GitHub
+  credential; `404` for another organization's migration. It runs on the organization's credentials
+  (`orgAccounts.forLoop`).
+- `POST /m/<id>/api/loop/run/pause`: ends the running step as the page loop's stop does; the run's record says
+  where the next start goes on. A run started outside the hub (`parity loop run --run`) is stopped there.
+- `GET /m/<id>/api/loop/run`: `{state, reason, since, until?, questions, by?, plugin, refusal, inHub}`, read from
+  the events the loop writes and its lease. `state`: `idle`, `running`, `limit` (the usage limit, `until` when it
+  is tried again), `waiting` (a person: `questions` are the open ones, or the contract), `paused` (paused, stopped
+  by an answer, or with no end on record: its process died or the hub restarted), `done`, `failed`.
+
+A restart of the hub ends its run loops (a crash leaves no end on record): nothing is lost, the screen says it is
+paused, and the next start goes on from the record. The hub does not start it again by itself.
+
+**One conductor.** A migration launched for the plugin is conducted by a Claude Code session; the hub tells them
+apart by their marks. The run loop holds `.parity/run-loop.lock` while its process lives. A plugin session holds no
+lease, but its Stop hook writes `pane.json` with the tmux pane it lives in. The hub refuses to start while that pane
+exists; in the plugin, the dispatch guard (`hooks/delegation-guard.mjs`) denies every dispatch of the main thread,
+and the autonomy Stop hook lets the session stop, while the run loop's lease names a live process.
 
 ### A Figma file as the source
 

@@ -18,6 +18,8 @@
 //     `parity:<x>`: a generic agent runs on the session's own (Opus) model with none of parity's
 //     rules (8 such dispatches in one real migration). No active migration → ALLOW, so a session
 //     that merely has the plugin enabled is untouched.
+//   - Caller is the MAIN thread while the hub's run loop holds `.parity/run-loop.lock` (a live process) → every
+//     dispatch is denied: the hub conducts this migration, and one conductor at a time (src/hub/run-start.ts).
 //   - Anything else (a subagent that is not ours) → ALLOW, this hook has no opinion.
 //
 // Depth: the hook input carries no spawn depth, so depth 2 (orchestrator → agent → runner) is set
@@ -79,12 +81,33 @@ function nearest(type, names) {
 if (!input?.agent_id) {
   // Main thread. Everything below fails OPEN: an unreadable state or an empty agents/ must not
   // turn into "deny every dispatch".
+  let conductor = null;
   try {
-    const { activeMigration } = await import("./lib/state.mjs");
-    if (!activeMigration(input?.cwd || process.cwd())) process.exit(0);
+    const { activeMigration, findState } = await import("./lib/state.mjs");
+    const cwd = input?.cwd || process.cwd();
+    // The hub's run loop conducts this migration while its lease (`.parity/run-loop.lock`, src/hub/run-loop.ts)
+    // names a live process: a second conductor here would dispatch the same work beside it. Read before the
+    // phase, which the run loop has not written yet while it runs discovery.
+    const file = findState(cwd);
+    if (file) {
+      try {
+        const l = JSON.parse(readFileSync(join(dirname(file), "run-loop.lock"), "utf8"));
+        const { alive } = await import("./lib/queue-ops.mjs");
+        if (Number(l.pid) > 0 && alive(Number(l.pid), l.pst)) conductor = typeof l.by === "string" ? l.by : `pid ${l.pid}`;
+      } catch {
+        /* no lease, or unreadable: the hub's loop is not running */
+      }
+    }
+    if (!conductor && !activeMigration(cwd)) process.exit(0);
   } catch {
     process.exit(0);
   }
+  if (conductor)
+    deny(
+      `Dispatch denied: the hub's run loop conducts this migration (${conductor} holds .parity/run-loop.lock). ` +
+        "Two conductors would do the same work twice. Pause the run in the hub (or stop `parity loop run --run`) " +
+        "before conducting it from this session, or follow it in the hub.",
+    );
   const names = [...agents];
   if (!names.length) process.exit(0);
   const type = String(input.tool_input?.subagent_type ?? "").trim();
