@@ -34,6 +34,7 @@ import { capabilitiesOff, offMessage, offOwner } from "../scope/capabilities.ts"
 import { resolveRoutesScope } from "../scope/routes.ts";
 import type { OrgCredential, OrgTools } from "../server/hub-accounts.ts";
 import { openSteps } from "../steps/ledger.ts";
+import { serversOf } from "./agent-grants.ts";
 import type { ApprovalVerifier } from "./approval-seal.ts";
 import { readJsonl } from "./data.ts";
 import { type ApprovalAnswer, askOwner } from "./dispatch-approval.ts";
@@ -85,8 +86,6 @@ export interface DispatchInput {
    * closed in another process with sign-in on; absent without sign-in, where the line is taken as the owner's.
    */
   approvals?: ApprovalVerifier;
-  /** External servers. The name decides the tool names, so it must be the one in the front matter (`plugin_parity_context7`). */
-  mcpServers?: Options["mcpServers"];
   signal?: AbortSignal;
 }
 
@@ -313,6 +312,8 @@ interface Heard {
   usageLimit: { resetAt?: number } | null;
   parked?: string;
   text?: string;
+  /** Servers the agent's front matter names and it worked without: name → why. */
+  mcpDown?: Record<string, string>;
   tokens: Map<string, { model: string; usage: RawUsage }>;
 }
 export interface RawUsage {
@@ -422,6 +423,7 @@ async function run(input: DispatchInput, deps: DispatchDeps, x: Context): Promis
       resetAt: out.resetAt,
       sessionId: out.sessionId,
       questionId: out.questionId,
+      mcpDown: Object.keys(heard.mcpDown ?? {}).length ? heard.mcpDown : undefined,
       wip: out.wip && {
         sha: out.wip.sha,
         pushed: out.wip.pushed,
@@ -474,6 +476,8 @@ async function consume(
   controller.signal.throwIfAborted();
   const sdk = deps.sdk ?? (await import("@anthropic-ai/claude-agent-sdk"));
   const { steps } = o;
+  const { servers, missing } = serversOf(def.tools);
+  heard.mcpDown = Object.fromEntries(missing.map((n) => [n, "not configured"]));
   const policy: Policy = {
     agent: input.agent,
     tools: { [input.agent]: def.tools, ...(runner ? { runner: runner.tools } : {}) },
@@ -645,7 +649,7 @@ async function consume(
       // Nobody's settings, hooks, CLAUDE.md or MCP servers: the same dispatch is the same on every machine.
       settingSources: [],
       strictMcpConfig: true,
-      mcpServers: { ...input.mcpServers, parity: dispatchTools(sdk, dir) },
+      mcpServers: { ...servers, parity: dispatchTools(sdk, dir) },
       // The prompt quotes findings and page text: an `@path` or a `/name` in it is not a command.
       verbatimPrompts: true,
       // A subagent's own text belongs in the ledger too.
@@ -680,6 +684,13 @@ async function consume(
       const message = o.hide(next.value);
       steps.message(message);
       listen(message, heard);
+      if (message.type === "system" && message.subtype === "init")
+        for (const name of Object.keys(servers)) {
+          // `pending`: it did not answer within the wait. It may still come, and that is not known here.
+          const status = message.mcp_servers.find((s) => s.name === name)?.status ?? "not reported";
+          if (status === "connected") delete heard.mcpDown[name];
+          else heard.mcpDown[name] = status;
+        }
     }
   } catch (e) {
     const tail = stderr.join("").trim().slice(-500);
