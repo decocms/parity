@@ -4,8 +4,9 @@
 **
 !package.json
 !bun.lock
-# packages/parity imports these from the plugin.
-!hooks/lib
+# The package's build copies these into dist/agent-kit.
+!agents
+!skills
 !packages/*/package.json
 !packages/*/src
 !packages/cockpit/index.html
