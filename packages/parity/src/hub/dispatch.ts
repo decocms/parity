@@ -436,13 +436,15 @@ async function consume(
     aliases: repo.aliases,
     routes: { state: "none" },
   };
-  /** Where the agent's shell was at its last call: `canUseTool` is not told. */
-  let cwd: string = repo.root;
+  /** Where the shell is, by call: the agent's and its runner's differ, and `canUseTool` is not told. */
+  const cwds = new Map<string, string>();
   const verdictOn = (
     tool: string,
     args: Record<string, unknown>,
     caller?: string,
+    toolUseId?: string,
   ): Verdict | null => {
+    const cwd = cwds.get(toolUseId ?? "") ?? repo.root;
     if (heard.parked)
       return {
         action: "owner-only",
@@ -475,11 +477,12 @@ async function consume(
 
   const guard: HookCallback = async (call, toolUseId) => {
     if (call.hook_event_name !== "PreToolUse") return {};
-    if (!call.agent_id && call.cwd) cwd = call.cwd;
+    if (call.cwd) cwds.set(call.tool_use_id, call.cwd);
     const v = verdictOn(
       call.tool_name,
       (call.tool_input ?? {}) as Record<string, unknown>,
       call.agent_type,
+      call.tool_use_id,
     );
     if (!v) return {};
     const never = LAYER[v.action] === "never";
@@ -499,7 +502,7 @@ async function consume(
     const parentAgent = call.agentID ? { id: call.agentID, type: null, toolUseId: null } : null;
     // Judged again: were the hook not to run, this is still not a yes to everything. A call of a
     // subagent carries no agent name here, and the only subagent there is is the runner.
-    const v = verdictOn(toolName, args, call.agentID ? "runner" : undefined);
+    const v = verdictOn(toolName, args, call.agentID ? "runner" : undefined, call.toolUseID);
     if (!v) return { behavior: "allow", updatedInput: args };
     if (LAYER[v.action] === "never") {
       denied(toolName, `${v.action}: ${v.reason}`, call.toolUseID, call.agentID);
