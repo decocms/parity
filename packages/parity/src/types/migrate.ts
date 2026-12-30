@@ -128,6 +128,12 @@ export interface InteractionHint {
   hasFocusRule: boolean;
 }
 
+/**
+ * Where a section's content comes from: the server's HTML response, or later (the browser, a second request).
+ * `unknown` = it was looked at and could not be told.
+ */
+export type SectionRendering = "server" | "deferred" | "unknown";
+
 /** A captured component enriched for migration. */
 export interface MigratedComponent extends ExtractedComponent {
   /** Deterministic Tailwind classes translated from computed styles (core IR). */
@@ -136,6 +142,8 @@ export interface MigratedComponent extends ExtractedComponent {
   interactions: InteractionHint[];
   /** "global" = appears on every page (header/footer/minicart); "page" = page-specific. */
   scope: "global" | "page";
+  /** Where its content comes from on the page it was captured on. Absent = captured before this was read. */
+  rendering?: SectionRendering;
   /**
    * When N structurally-identical instances of this component were detected
    * on the page (e.g. a row of shelves/carousels), this is that count and

@@ -500,6 +500,12 @@ capture:
 - `liveType`, `nameFrom` (`manifest` \| `heuristic`), `deferred` (`rendered` \|
   `fetched`), `children`, `pages` — what the page declared the component to be
   and how it was obtained; see "What the page says about itself". All optional.
+- `rendering` — `{ mode, pages? }`: whether the section's content is in the HTML prod's server sends (`server`), arrives
+  later (`deferred`), or could not be told (`unknown`). Read by looking up the section's final text, link targets and
+  images in the raw navigation response: at least 80% found is `server`, at most 20% is `deferred`, and what lies
+  between, or fewer than two of them, is `unknown`. `mixed` = not the same on every page, listed in `pages`. Absent =
+  captured before this existed. While the run contract keeps the source's rendering (`rendering: "as-source"`, the
+  default), the porter and the fixer get it with the rule to keep it, and the recorded `navigation` of every route.
 - `reference` — `{ url, selector, note }` when this component is **not** measured
   against prod. See "Deliberate divergence" below.
 - `verified` — `{ at, verdict, against, note? }`, the last recorded comparison. A

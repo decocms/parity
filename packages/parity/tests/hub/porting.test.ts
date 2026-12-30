@@ -82,6 +82,17 @@ describe("a page from zero", () => {
     expect(of("Shelf")).not.toMatch(/^capture:/m);
   });
 
+  it("tells a porter where production renders the component, with the rule to keep it", async () => {
+    s.only("Hero");
+    const file = join(s.dir, "migration-plan.json");
+    const plan = JSON.parse(readFileSync(file, "utf8"));
+    plan.components[0].rendering = { mode: "deferred" };
+    s.put("migration-plan.json", plan);
+    await s.run(good);
+    expect(s.seen[0]?.prompt).toContain('- Hero: {"mode":"deferred"}');
+    expect(s.seen[0]?.prompt).toContain("Keep it deferred");
+  });
+
   it("does not start without the owner's contract", async () => {
     s.put("migration.json", { phase: "porting" });
     expect(await s.run(good)).toMatchObject({ end: "failed", reason: /contract/ });

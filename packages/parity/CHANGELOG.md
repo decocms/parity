@@ -70,6 +70,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   default. With it, `nav-strategy` measures production with real clicks (new command `parity nav-modes`) and records
   what each route does; a route nothing could tell is asked, never guessed. Links that go the other way, in either
   direction, become cards. `decide` keeps the agent's choice.
+* **And the source's rendering (#999).** The capture records on each plan component whether production sends its
+  content in the server's HTML or loads it later (`rendering`: `server` | `deferred` | `mixed` | `unknown`). With
+  `as-source`, porters and fixers get the recorded navigation and rendering, with the rule to keep them.
 * **Navigation strategy in the hub (#967 c).** `nav-strategy` is a step of the run: `spa-strategist` decides SPA or
   full reload per route in scope, code checks that none is missing, unknown or outside the scope, and the decision
   goes on the page's row of `migration-plan.json` (`navigation`), never over a recorded one. Plain `<a>` links to

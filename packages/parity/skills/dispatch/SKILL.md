@@ -201,3 +201,26 @@ These links load the document again on production, and this migration keeps that
 {{files}}
 
 Use a plain `<a href>`, or the full-load option of the link component when the target already uses it. Leave links to any other route as they are. Each route's decision is `navigation` on its row in `migration-plan.json`. Keep the classes, the `aria-*` attributes and the click handlers.
+
+<!-- part: keep-navigation -->
+## Links navigate as recorded
+
+How a link to each route navigates in this migration:
+
+{{routes}}
+
+A link to a `spa` route uses the target's client-side link component. A link to a `reload` route loads the document again: a plain `<a href>`, or that component's full-load option. Follow this list even where the target's playbook prefers the other one, and leave a route that is not in it as you find it.
+
+<!-- part: keep-rendering -->
+## Sections render where production renders them
+
+Measured on production, against the HTML the server sends before any JavaScript runs:
+
+{{sections}}
+
+- `server`: its content is in the server's response. It has to be in the target's response too: no lazy wrapper, no client-only guard, no fetch in the browser for what it shows.
+- `deferred`: its content arrives later. Keep it deferred, with the placeholder production shows, and do not move it to the server.
+- `mixed`: it depends on the page; follow each page's own value.
+- `unknown`: it could not be told. Read production's HTML for the page without JavaScript before you choose, and say in your result what you saw.
+
+This holds even where the target's playbook or a performance rule says otherwise. If it cannot be kept, say so in your result instead of changing it silently.
