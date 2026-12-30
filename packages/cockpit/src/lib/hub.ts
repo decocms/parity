@@ -8,6 +8,7 @@
  */
 import type { ApprovalItem, ApprovalsView } from "../../../parity/src/hub/approvals.ts";
 import type { ContractItem, ContractView } from "../../../parity/src/hub/contract.ts";
+import type { RunView } from "../../../parity/src/hub/run-start.ts";
 import { type StreamStatus, httpBase, source } from "./api.ts";
 import { canCompare, signedIn } from "./session.ts";
 
@@ -792,7 +793,7 @@ export const intakeGaps = (intake: unknown) => intakeCall<{ gaps: Gaps }>("gaps"
 export const intakeValidate = (intake: unknown) => intakeCall<{ ok: boolean; errors: string[] }>("validate", intake);
 export const intakeDraft = (intake: unknown, name?: string) => intakeCall<{ path: string }>("draft", { intake, name });
 export const intakeLaunch = (intake: unknown, admin: string, confirmAs: string, name?: string) =>
-  intakeCall<{ id: string; session: string; targetDir: string; migrate: string }>("launch", { intake, confirmAs, name }, admin);
+  intakeCall<{ id: string; conductor: "hub" | "plugin"; session?: string; targetDir: string; migrate: string }>("launch", { intake, confirmAs, name }, admin);
 
 /**
  * Streams a .fig to the hub. XMLHttpRequest, not fetch: it is the one API that reports upload
@@ -947,6 +948,20 @@ export async function confirmContract(admin: string, revision: string): Promise<
     });
     const j = await r.json().catch(() => ({}));
     return r.ok ? j : { error: j?.error ?? `HTTP ${r.status}` };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
+/** `GET /api/loop/run` (packages/parity/src/hub/run-start.ts): the migration's run loop, from its record. */
+export type RunRead = RunView & { inHub: boolean };
+export const loadRun = () => get<RunRead>("/api/loop/run");
+/** Start or pause the run loop in the hub's process: an admin's session (sign-in only). */
+export async function runAction(action: "start" | "pause"): Promise<{ error?: string }> {
+  try {
+    const r = await hubFetch(`${base()}/api/loop/run/${action}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    const j = await r.json().catch(() => ({}));
+    return r.ok ? {} : { error: j?.error ?? `HTTP ${r.status}` };
   } catch (e) {
     return { error: (e as Error).message };
   }

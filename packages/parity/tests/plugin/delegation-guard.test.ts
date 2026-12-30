@@ -152,6 +152,32 @@ describe("delegation-guard PreToolUse(Agent|Task) hook", () => {
         dispatch(main("general-purpose", mkdtempSync(join(tmpdir(), "parity-none-")))).denied,
       ).toBe(false);
     });
+    it("denies every dispatch while the hub's run loop holds its lease, even before a phase is set, and only then", () => {
+      const d = mig();
+      const lease = (pid: number) =>
+        writeFileSync(
+          join(d, ".parity", "run-loop.lock"),
+          JSON.stringify({ pid, start: Date.now(), pst: "", token: "t", by: "host/run-x" }),
+        );
+      lease(process.pid);
+      const r = dispatch(main("parity:porter", d));
+      expect(r.denied).toBe(true);
+      expect(r.stdout).toContain("host/run-x");
+      const early = mkdtempSync(join(tmpdir(), "parity-guard-early-"));
+      mkdirSync(join(early, ".parity"));
+      writeFileSync(join(early, ".parity", "migration.json"), "{}");
+      writeFileSync(
+        join(early, ".parity", "run-loop.lock"),
+        JSON.stringify({ pid: process.pid, pst: "", by: "host/run-y" }),
+      );
+      expect(dispatch(main("parity:scout", early)).denied).toBe(true);
+      // A lease left by a process that is gone is no conductor (false-positive guard).
+      lease(2 ** 22 + 12345);
+      expect(dispatch(main("parity:porter", d)).denied).toBe(false);
+      // A subagent's dispatch is the dispatched agent's own business: the hub's agents run without the plugin.
+      lease(process.pid);
+      expect(dispatch(from("porter", "parity:runner")).denied).toBe(false);
+    });
     it("a subagent that is not ours is still left alone in a migration", () => {
       const d = mig();
       expect(

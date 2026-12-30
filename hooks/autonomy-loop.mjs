@@ -166,6 +166,16 @@ try {
   const active = activeMigration(input.cwd || process.cwd());
   if (!active) done();
   const parityDir = dirname(active.file);
+  // The hub's run loop conducts this migration (`.parity/run-loop.lock` names a live process): this session is
+  // not to be kept working, and every dispatch of it is denied (delegation-guard.mjs). Before pane.json, so a
+  // session that only watches is not recorded as a conductor the hub would then refuse to start beside.
+  try {
+    const l = JSON.parse(readFileSync(join(parityDir, "run-loop.lock"), "utf8"));
+    const { alive } = await import("./lib/queue-ops.mjs");
+    if (Number(l.pid) > 0 && alive(Number(l.pid), l.pst)) done();
+  } catch {
+    /* no lease: the plugin conducts, as before */
+  }
 
   // Where this session lives, for `parity task add` to wake it when idle (an idle
   // session has no Stop to deliver on). Best effort.

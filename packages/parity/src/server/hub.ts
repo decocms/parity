@@ -15,6 +15,9 @@ import { type LaunchOptions, type LaunchResult, launchMigration } from "../intak
 import { parseIntake } from "../intake/schema.ts";
 import { type SiteDirectory, fleetDirectoryFromEnv, searchSites, webDirectory } from "../intake/site-directory.ts";
 import { runPageLoopIn } from "../commands/loop-page.ts";
+import { runDiscovery } from "../hub/discovery.ts";
+import { runRunLoop } from "../hub/run-loop.ts";
+import { runStartRefusal, runView } from "../hub/run-start.ts";
 import { type ApprovalSeal, createApprovalSeal } from "../hub/approval-seal.ts";
 import { HUB_UI_MIME, HUB_UI_URI, OWNER_WRITE_TOOLS, hubTools } from "../hub/tools.ts";
 import { findPage, loadPlan } from "../migrate/plan.ts";
@@ -667,8 +670,14 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       const tools = signIn ? orgAccounts.sessionTools(orgId) : null;
       if (tools && "error" in tools) return sendJson(res, 409, { error: tools.error });
       try {
+        // Who conducts it. The hub, with sign-in: its run loop starts from the cockpit once the owner confirms the
+        // contract, and no terminal session is started. `conductor: "plugin"` keeps the old launch, a tmux session
+        // typed `/parity:migrate`; without sign-in that is the default, since the hub's run loop needs a person to
+        // verify (`runLoopRoute`).
+        const conductor = obj.conductor === "plugin" || obj.conductor === "hub" ? obj.conductor : signIn ? "hub" : "plugin";
         const r = await launcher({
           intake: parsed,
+          conductor,
           ...(claude && tools ? { env: { ...claude.env, ...tools.env } } : {}),
           root: opts.launchRoot,
           name: typeof obj.name === "string" && obj.name ? obj.name : undefined,
@@ -698,7 +707,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
             writeFileSync(opts.configPath, `${JSON.stringify([...entries, { id, name: src.name, dir, prodUrl: src.prodUrl, ...(orgId ? { orgId } : {}) }], null, 2)}\n`);
           }
         }
-        return sendJson(res, 200, { id, slug: r.plan.slug, session: r.plan.session, targetDir: r.plan.targetDir, migrate: r.migrate });
+        return sendJson(res, 200, { id, slug: r.plan.slug, conductor, ...(conductor === "plugin" ? { session: r.plan.session } : {}), targetDir: r.plan.targetDir, migrate: r.migrate });
       } catch (e) {
         return sendJson(res, 409, { error: (e as Error).message });
       }
@@ -862,6 +871,9 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       return void res.writeHead(302, { location: to, "cache-control": "no-store", "referrer-policy": "no-referrer" }).end();
     }
     if (rest === "/api/loop/page") return pageLoopRoute(req, res, mig);
+    if (rest === "/api/loop/run") return runLoopRoute(req, res, mig, null);
+    if (rest === "/api/loop/run/start") return runLoopRoute(req, res, mig, "start");
+    if (rest === "/api/loop/run/pause") return runLoopRoute(req, res, mig, "pause");
     const who = people.get(req);
     return mig.route(req, res, rest, url, scope, isAdmin(req), who && (who.email ?? who.id), undefined, mayAdmin(req));
   };
@@ -904,6 +916,57 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       .catch((e) => console.error(`hub: page loop ${src.id} ${page} failed: ${(e as Error).message}`))
       .finally(() => loops.delete(key));
     return sendJson(res, 202, { started: page });
+  }
+
+  /**
+   * A migration's run loop (#965 e), in this process for the same reason as a page loop: its dispatches check the
+   * seal of a person's yes. It replaces typing `/parity:migrate` into a terminal for a migration the hub conducts;
+   * `run-start.ts` says how the two conductors are kept apart. Its record is the migration's files, so a restart
+   * loses nothing: the loop is not started again by itself, and the screens say it is paused.
+   */
+  const runs = new Map<string, AbortController>();
+  async function runLoopRoute(req: IncomingMessage, res: ServerResponse, mig: Migration, action: "start" | "pause" | null) {
+    const src = viewOf(req).local.find((s) => s.id === mig.id);
+    if (action === null) {
+      if (req.method !== "GET") return sendJson(res, 405, { error: "GET only" }, { allow: "GET" });
+      if (!src) return sendJson(res, 409, { error: "the run loop runs only on a migration on this machine" });
+      return sendJson(res, 200, { ...runView(resolve(src.dir)), inHub: runs.has(resolve(src.dir)) });
+    }
+    if (req.method !== "POST") return sendJson(res, 405, { error: "POST only" }, { allow: "POST" });
+    if (!signIn || !seal) return sendJson(res, 403, { error: "without sign-in, the run loop runs as `parity loop run --run`: there is no person here for the hub to verify" });
+    if (!isAdmin(req)) return sendJson(res, 403, { error: "só administradores fazem isto: sua conta acompanha a migração" });
+    if (!src) return sendJson(res, 409, { error: "the run loop runs only on a migration on this machine" });
+    const dir = resolve(src.dir);
+    const who = people.get(req);
+    if (action === "pause") {
+      const stop = runs.get(dir);
+      // One run elsewhere (`parity loop run --run`) is that process's to stop: the hub cannot reach it.
+      const by = stop ? undefined : runView(dir).by;
+      if (!stop) return sendJson(res, 409, { error: by ? `the run loop runs outside this hub (${by}): stop it there` : "the run loop does not run" });
+      // As the page loop's stop: the running dispatch is ended, and its record says where to go on from.
+      stop.abort(new Error(`paused in the hub${who ? ` by ${who.email ?? who.id}` : ""}`));
+      return sendJson(res, 202, { pausing: mig.id });
+    }
+    if (runs.has(dir)) return sendJson(res, 409, { error: "the run loop already runs in this hub" });
+    const refused = runStartRefusal(dir);
+    if (refused) return sendJson(res, 409, { error: refused });
+    const { credential, tools, git, missing } = orgAccounts.forLoop(src.orgId);
+    const error = missing();
+    if (error) return sendJson(res, 409, { error });
+    const stop = new AbortController();
+    runs.set(dir, stop);
+    const on = { credential, tools, approvals: seal };
+    runRunLoop(
+      { dir, signal: stop.signal },
+      {
+        page: (page, signal) => runPageLoopIn(dir, page, { ...on, git, signal }),
+        discover: (signal) => runDiscovery({ dir, ...on, signal }),
+      },
+    )
+      .then((out) => console.error(`hub: run loop ${src.id}: ${out.end}${out.why ? ` (${out.why})` : ""}: ${out.reason}`))
+      .catch((e) => console.error(`hub: run loop ${src.id} failed: ${(e as Error).message}`))
+      .finally(() => runs.delete(dir));
+    return sendJson(res, 202, { started: mig.id });
   }
 
   /** The page without a bundle, told the organization it is loaded in: it has no session of its own to ask. */
@@ -1366,6 +1429,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
         stopNotify();
         stopChat();
         for (const l of loops.values()) l.abort(new Error("the hub stopped"));
+        for (const r of runs.values()) r.abort(new Error("the hub stopped"));
         signIn?.close();
         server.closeAllConnections();
         server.close(() => done());

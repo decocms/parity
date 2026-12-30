@@ -954,7 +954,10 @@ asks again. One answer at a time: run a page's loop, move the phase, park a ques
   start finds the same time in the same record. Twelve page loops in a row on the limit park `run: limit`, and
   only `retry` goes on. A page loop that lost its page's lease counts as a failed one (two in a row ask a
   person); one stopped by a shutdown stops this loop too, and is run again by the next start.
-- **What it does not do yet.** Merge (a person, as in the page loop), or start from the hub's launch (#965 e).
+- **From the hub.** With sign-in, an admin starts and pauses it on the migration's overview, in the hub's process
+  ([hub.md](hub.md#starting-the-run-in-the-hub-965-e)). It does not run beside a plugin session that conducts the
+  same migration, nor the other way round.
+- **What it does not do yet.** Merge (a person, as in the page loop).
 
 ### Re-capturing does not revert decisions
 

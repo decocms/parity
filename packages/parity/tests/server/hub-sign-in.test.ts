@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { runPageLoopIn } from "../../src/commands/loop-page.ts";
 import { signEvent } from "../../src/hub/chat-bot.ts";
 import { askOwner } from "../../src/hub/dispatch-approval.ts";
+import { runRunLoop } from "../../src/hub/run-loop.ts";
 import { OWNER_WRITE_TOOLS, hubTools } from "../../src/hub/tools.ts";
 import { parkQuestion, readQuestions } from "../../src/questions.ts";
 import { createOrgAccounts } from "../../src/server/hub-accounts.ts";
@@ -30,6 +31,26 @@ import { makeTmpDir } from "../helpers/tmp-dir.ts";
 vi.mock("../../src/commands/loop-page.ts", async (original) => ({
   ...(await original<typeof import("../../src/commands/loop-page.ts")>()),
   runPageLoopIn: vi.fn(() => new Promise(() => {})),
+}));
+
+// Nor a run loop: one that runs until it is paused, and says so in its end.
+vi.mock("../../src/hub/run-loop.ts", async (original) => ({
+  ...(await original<typeof import("../../src/hub/run-loop.ts")>()),
+  runRunLoop: vi.fn(
+    (o: { signal: AbortSignal }) =>
+      new Promise((done) =>
+        o.signal.addEventListener("abort", () =>
+          done({
+            end: "paused",
+            why: "stopped",
+            reason: String(o.signal.reason),
+            questions: [],
+            decisions: [],
+            runId: "r",
+          }),
+        ),
+      ),
+  ),
 }));
 
 const TOKEN = "hub-token-1234";
@@ -951,6 +972,80 @@ describe("hub: sign in with Studio", () => {
     expect([first.status, await first.json()]).toEqual([202, { started: "/x" }]);
     for (const again of ["/x", "/x/", "x"]) expect((await loop(again)).status, again).toBe(409);
     expect(vi.mocked(runPageLoopIn).mock.calls.map((c) => c[1])).toEqual(["/x"]);
+  });
+
+  it("an admin starts and pauses the run loop in the hub, on the organization's credentials, after the contract", async () => {
+    await start({ migrations: several() }, { org: BOTH, admins: ["user_boss"] });
+    const store = createOrgAccounts({
+      dir: join(tmp.path, "accounts"),
+      keyFile: join(tmp.path, "credentials.key"),
+    });
+    expect(store.of(A.id).addAccount({ label: "main", token: "sk-ant-api03-EXAMPLE" }).status).toBe(
+      200,
+    );
+    expect(
+      store.of(A.id, "github").addAccount({ label: "gh", token: "github_pat_EXAMPLE_ONLY" }).status,
+    ).toBe(200);
+    studio.orgs = [{ ...A, role: "admin" }];
+    await b.signIn();
+    b.page = A.id;
+    const run = async (action: "start" | "pause", at = "alpha") => {
+      const r = await b.write(`/m/${at}/api/loop/run/${action}`, "POST", {});
+      return [r.status, await r.json()];
+    };
+    const view = async () => (await b.go("/m/alpha/api/loop/run")).json();
+    expect(await view()).toMatchObject({
+      state: "idle",
+      refusal: expect.stringContaining("not confirmed"),
+    });
+    // The contract gate's reason, word for word, and nothing started.
+    expect(await run("start")).toEqual([
+      409,
+      { error: expect.stringContaining("the run contract is not confirmed") },
+    ]);
+    expect(vi.mocked(runRunLoop)).not.toHaveBeenCalled();
+    const state = JSON.parse(readFileSync(join(dir, "migration.json"), "utf8"));
+    writeFileSync(
+      join(dir, "migration.json"),
+      JSON.stringify({
+        ...state,
+        autonomy: { mode: "autonomous", confirmedAt: "2026-01-01T00:00:00Z" },
+      }),
+    );
+    // A plugin session that still lives in its pane conducts it: the hub does not start beside it.
+    const tmux = join(tmp.path, "tmux");
+    writeFileSync(tmux, "#!/bin/sh\necho %7\n", { mode: 0o755 });
+    vi.stubEnv("PARITY_TMUX_BIN", tmux);
+    writeFileSync(
+      join(dir, "pane.json"),
+      JSON.stringify({ pane: "%7", ts: "2026-01-01T00:00:00Z" }),
+    );
+    expect(await run("start")).toEqual([409, { error: expect.stringContaining("tmux pane %7") }]);
+    writeFileSync(tmux, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+
+    expect((await run("start", "zebra"))[0]).toBe(404);
+    expect(await run("start")).toEqual([202, { started: "alpha" }]);
+    expect(await run("start")).toEqual([409, { error: "the run loop already runs in this hub" }]);
+    expect(vi.mocked(runRunLoop)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(runRunLoop).mock.calls[0]?.[0]).toMatchObject({ dir });
+    // Its pages and its discovery run in this process, where a person's yes can be checked.
+    expect(Object.keys(vi.mocked(runRunLoop).mock.calls[0]?.[1] ?? {}).sort()).toEqual([
+      "discover",
+      "page",
+    ]);
+    expect(await view()).toMatchObject({ inHub: true });
+
+    studio.orgs = [A];
+    await b.signIn();
+    expect((await run("pause"))[0]).toBe(403);
+    studio.orgs = [{ ...A, role: "admin" }];
+    await b.signIn();
+    expect(await run("pause")).toEqual([202, { pausing: "alpha" }]);
+    const signal = (vi.mocked(runRunLoop).mock.calls[0]?.[0] as { signal: AbortSignal }).signal;
+    expect(signal.aborted).toBe(true);
+    expect(String(signal.reason)).toContain("paused in the hub by");
+    await vi.waitFor(async () => expect((await view()).inHub).toBe(false));
+    vi.unstubAllEnvs();
   });
 
   for (const [who, [orgs, admins]] of Object.entries(PEOPLE)) {

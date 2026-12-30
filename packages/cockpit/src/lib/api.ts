@@ -189,6 +189,7 @@ export const BROWSER_ONLY: Record<string, string> = {
   "/api/org-accounts": "an organization's credentials: they are managed by its admin, signed in, on the settings page",
   "/api/chat": "the general chat runs an agent on the hub's machine, with the admin token; a host has its own conversation",
   "/api/intake/": "the new-migration wizard: launching takes the admin token",
+  "/api/loop/run": "the run loop is started and paused in the browser, by an admin signed in to the hub",
   "/api/contract": "the run contract is read where it is confirmed: in the browser, by the owner (admin token or an owner's session)",
 };
 

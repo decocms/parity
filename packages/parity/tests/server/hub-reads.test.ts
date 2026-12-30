@@ -46,6 +46,8 @@ const WRITES = [
   "/api/contract/confirm",
   "/api/coverage/waive",
   "/api/loop/page",
+  "/api/loop/run/pause",
+  "/api/loop/run/start",
   "/api/plan/component/selector",
   "/api/plan/page",
   "/api/qa/checklist/record",

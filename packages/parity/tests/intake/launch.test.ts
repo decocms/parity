@@ -67,6 +67,17 @@ describe("planLaunch (what --dry-run prints)", () => {
     expect(p.intake.source?.dir).toBeUndefined();
   });
 
+  it("for the hub to conduct: the folders, the clones and the intake, and no terminal session at all", async () => {
+    const f = fake();
+    const r = await launchMigration(opts({ conductor: "hub", env: { ANTHROPIC_API_KEY: "sk-x" } }), f.exec);
+    expect(r.migrate).toBe("hub");
+    expect(r.plan.steps.length).toBeGreaterThanOrEqual(4);
+    const tmux = f.calls.filter((c) => c[0] === "tmux" && c[1] !== "has-session");
+    expect(tmux).toEqual([]);
+    expect(f.calls.some((c) => c.join(" ").includes("/parity:migrate"))).toBe(false);
+    expect(existsSync(join(r.plan.targetDir, ".parity", "intake.json"))).toBe(true);
+  });
+
   it("refuses when the folder or the session exists", () => {
     const dir = join(tmp.path, "acme-store");
     expect(() => planLaunch(opts(), fake({ existing: [dir] }).exec)).toThrow("already exists");
