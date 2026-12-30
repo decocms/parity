@@ -118,8 +118,10 @@ viewports; the hand-written scripts it replaces took a 27 s median, 79 s at p90)
 parity probe --cand <cand_url> --golden <golden_dir> --page <path> --links --console --match 'hydrat|mismatch'
 ```
 
-Take prod from `--golden <golden_dir>` (the dispatch prompt gives it) so the production site
-is not hit in a fix loop; geometry flags (`--sections`, `--select`, `--click`) need `--prod <url>` live. Exit 0 =
+Take prod from `--golden <golden_dir>` when the dispatch prompt gives one, so the production site
+is not hit in a fix loop. With no `golden_dir` there is no recording: use `--prod <prod_url>` instead, never
+a `--golden` path you made up (the probe then exits 2). Geometry flags (`--sections`, `--select`, `--click`)
+need `--prod <url>` live. Exit 0 =
 read and nothing differs, 1 = differs, 2 = could not read or compare (never a pass). Run
 `parity probe --help` once.
 
@@ -136,8 +138,9 @@ never called a parity command; fix agents were 47% of the run's tokens.
 parity gate --cand <cand_url> --dir <target>/.parity --only <the pages this change touches>
 ```
 
-Add `--golden <golden_dir>` when the dispatch prompt gives one: the gate then knows production's height,
-and a page your fix brings back to it does not read as cut short.
+Add `--golden <golden_dir>` only when the dispatch prompt gives one: the gate then knows production's height,
+and a page your fix brings back to it does not read as cut short. With no `golden_dir`, run it without the
+flag: a `--golden` folder with no recording in it is an exit 2 before any page is opened.
 
 Run it through your own shell. Exit 0 = nothing that was fine before is broken
 (and at least one page was compared). Exit 1 = **do not commit**: the output names the

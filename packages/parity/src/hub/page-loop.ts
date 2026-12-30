@@ -305,6 +305,14 @@ export async function runPageLoop(
     });
     if (d.agent === "triager" && out.status === "done") saveRoutes(issues, out.text);
     closeAgent(dir, by, out.status, out.reason);
+    // A person may have merged or closed its PR while it worked; read once at the start, the loop would judge
+    // that PR's frozen head and ask for a merge that happened. Unread, the record stays as it was.
+    if (write && x.pr)
+      await deps.github.sync().catch((e) => {
+        console.error(
+          `[page-loop] ${d.page}: PR ${x.pr} was not read again: ${(e as Error).message}`,
+        );
+      });
     if (write) await link(load(id).state);
     // The router reads the tokens from the last `budget-usage`, and this is what writes it.
     if (x.state.budget?.tokens) await deps.parity(["budget", "--dir", dir, "--json"], signal);

@@ -86,7 +86,7 @@ them:
      wrong in opposite directions.
 
 **Every `porter` is dispatched with a Task brief** (orchestrator skill, "Task brief"): its `Run:`
-line carries `cand_url` (own preview port), `pages`, `golden_dir` and a recorded gate baseline, and
+line carries `cand_url` (own preview port), `pages`, `golden_dir` (when a recording exists) and a recorded gate baseline, and
 its last line is "measure with `parity probe`, verify with `parity gate`; never write a browser script".
 
 When a porter signals done, record **where the component came from** as well as

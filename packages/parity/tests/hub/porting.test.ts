@@ -332,6 +332,104 @@ describe("a PR closed without a merge", () => {
   });
 });
 
+describe("a PR merged while a port runs", () => {
+  /** Card is in PR 1, Hero is pending, and a person merges PR 1 while Hero is ported. */
+  const merging = async (seen: "before its landing" | "after its landing") => {
+    s.only("Card");
+    await s.run(good);
+    const pr1 = s.prs[0] as (typeof s.prs)[number];
+    const first = s.batch();
+    const page = [{ path: "/", kind: "home", status: "pending", components: ["Card", "Hero"] }];
+    s.plan({ pages: page }, [s.row("Card", "page", { status: "done" }), s.row("Hero")]);
+    const heroLanded = () =>
+      s.ends("land").some((e) => e.component === "Hero" && e.outcome === "ok");
+    await s.run((o) => {
+      if (o.component === "Hero") {
+        // As GitHub does it: what the branch holds now goes into trunk.
+        pr1.head = s.tipOf(first);
+        git(s.work, "fetch", "-q", "origin", first);
+        git(s.work, "merge", "-q", "--no-edit", "FETCH_HEAD");
+        git(s.work, "push", "-q", "origin", "trunk");
+        if (seen === "before its landing") pr1.state = "merged";
+        // GitHub is read only after Hero is on the merged branch.
+        else
+          Object.defineProperty(pr1, "state", {
+            get: () => (heroLanded() ? "merged" : "open"),
+          });
+      }
+      return good(o) as string;
+    });
+    return first;
+  };
+
+  it.each(["before its landing", "after its landing"] as const)(
+    "seen %s: the component is in a new PR, never `done` on the merged batch",
+    async (seen) => {
+      const first = await merging(seen);
+      if (seen === "after its landing") {
+        expect(s.at(first, "src/sections/Hero.tsx")).toContain("Hero");
+        expect(await s.run(good)).toMatchObject({ end: "waiting" });
+        expect(
+          s
+            .ends("land")
+            .filter((e) => e.component === "Hero")
+            .map((e) => e.outcome),
+        ).toEqual(["ok", "ok"]);
+      }
+      expect(s.seen.filter((x) => x.component === "Hero")).toHaveLength(1);
+      expect(s.status()).toEqual({ Card: "done", Hero: "done" });
+      expect(s.batch()).not.toBe(first);
+      expect(s.prs.map((p) => p.branch)).toEqual([first, s.batch()]);
+      expect(s.at(s.batch(), "src/sections/Hero.tsx")).toContain("Hero");
+      expect(open().map((q) => q.blocks)).toEqual(["porting: merge PR 2"]);
+
+      // PR 2 merged: now the target has both, and only then is porting over.
+      git(s.work, "fetch", "-q", "origin", s.batch());
+      git(s.work, "merge", "-q", "--no-edit", "FETCH_HEAD");
+      git(s.work, "push", "-q", "origin", "trunk");
+      (s.prs[1] as { state: string }).state = "merged";
+      expect(await s.run(good)).toMatchObject({ end: "stop", why: "ported" });
+      expect(s.at("trunk", "src/sections/Hero.tsx")).toContain("Hero");
+      expect(s.at("trunk", "src/sections/Card.tsx")).toContain("Card");
+    },
+  );
+});
+
+describe("a PR closed and reopened", () => {
+  it("is open again: the loop asks for the merge, and a second closing is asked about anew", async () => {
+    s.only("Hero");
+    await s.run(good);
+    const pr1 = s.prs[0] as { state: string };
+    pr1.state = "closed";
+    expect(await s.run(good)).toMatchObject({ end: "waiting" });
+    const q = open().find((x) => x.blocks === "porting: closed PR 1");
+    pr1.state = "open";
+    answer(String(q?.id), "retry");
+    const out = await s.run(good);
+    expect(out).toMatchObject({ end: "waiting" });
+    expect(out.decisions.length).toBeLessThan(5);
+    expect(s.prs).toHaveLength(1);
+    expect(open().map((x) => x.blocks)).toEqual(["porting: merge PR 1"]);
+
+    // Closed again: the "retry" was about the first time, so no PR is opened on it.
+    pr1.state = "closed";
+    expect(await s.run(good)).toMatchObject({ end: "waiting" });
+    expect(s.prs).toHaveLength(1);
+    expect(open().map((x) => x.blocks)).toContain("porting: closed PR 1");
+  });
+
+  it("reopened with the question unanswered: GitHub's word answers it", async () => {
+    s.only("Hero");
+    await s.run(good);
+    const pr1 = s.prs[0] as { state: string };
+    pr1.state = "closed";
+    await s.run(good);
+    pr1.state = "open";
+    expect(await s.run(good)).toMatchObject({ end: "waiting" });
+    expect(open().map((x) => x.blocks)).toEqual(["porting: merge PR 1"]);
+  });
+});
+
 describe("the build", () => {
   /** Lands with the gates green and the build red. */
   const breaks: Porter = ({ cwd, file }) => commit(cwd, { [file]: "x", red: "" });
@@ -392,6 +490,31 @@ describe("the build", () => {
       { blocks: "porting: build", question: expect.stringContaining("built nothing") },
     ]);
     expect(s.seen).toEqual([]);
+  });
+
+  it("builds a fix that a builder pushed before it was killed, with no builder again", async () => {
+    const page = [{ path: "/", kind: "home", status: "pending", components: ["Hero"] }];
+    s.plan({ pages: page }, [s.row("Hero", "page", { status: "done" })]);
+    commit(s.work, { red: "" });
+    await s.run((o) => {
+      git(o.cwd, "rm", "-q", "red");
+      return commit(o.cwd, { "b.ts": "x" });
+    });
+    // As if killed after its push: nothing after the builder's start is on record, and no PR was opened.
+    const log = join(s.dir, "events.jsonl");
+    const lines = readFileSync(log, "utf8").split("\n");
+    const cut = lines.findIndex((l) => l.includes('"port-end"') && l.includes('"builder"'));
+    expect(cut).toBeGreaterThan(0);
+    writeFileSync(log, `${lines.slice(0, cut).join("\n")}\n`);
+    s.prs.length = 0;
+    const fixed = s.tipOf(s.batch());
+    expect(s.at(s.batch(), "red")).toBeNull();
+
+    await s.run(() => OK);
+    expect(s.seen).toHaveLength(1);
+    expect(s.ends("builder").at(-1)).toMatchObject({ outcome: "lost", sha: fixed });
+    expect(s.ends("build").at(-1)).toMatchObject({ sha: fixed, outcome: "ok" });
+    expect(s.prs).toMatchObject([{ branch: s.batch(), title: "fix: make the build pass" }]);
   });
 
   it("fixes a target that a merge broke, in a PR of its own", async () => {

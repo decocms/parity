@@ -15,7 +15,7 @@ import { routeCheckCommand } from "../../src/commands/route.ts";
 import { readJsonl } from "../../src/hub/data.ts";
 import { dispatch } from "../../src/hub/dispatch.ts";
 import { setGates } from "../../src/hub/page-loop-record.ts";
-import { planStep } from "../../src/hub/page-loop-steps.ts";
+import { planStep, promptFor } from "../../src/hub/page-loop-steps.ts";
 import { type PageLoopDeps, github, nameOf, runPageLoop } from "../../src/hub/page-loop.ts";
 import { setGhRunner } from "../../src/hub/pr-state.ts";
 import { route } from "../../src/hub/router.ts";
@@ -124,6 +124,38 @@ describe("replay", () => {
   });
 });
 
+describe("a PR merged by a person while its fixer works", () => {
+  it("is read again after the fixer: its gates are not run, nor its merge asked for", async () => {
+    s = site({ queue: [card("C-1")] });
+    s.agents.reviewer?.unshift(
+      () => 'PARITY_RESULT: {"approved": false, "blockers": ["Shelf.tsx:4 — sort by price"]}',
+    );
+    let onGitHub = false;
+    // GitHub's state reaches the record only by a sync, as with the real one.
+    s.github.sync = async () => {
+      if (onGitHub) s.github.merged();
+    };
+    const fixer = s.agents.fixer?.[0] as NonNullable<typeof s.agents.fixer>[number];
+    s.agents.fixer = [
+      fixer,
+      (i) => {
+        onGitHub = true;
+        return fixer(i);
+      },
+    ];
+    s.scores.splice(0, 1, 100);
+    const out = await loop();
+    expect(short(out.decisions).slice(0, 4)).toEqual([
+      "fixer [C-1] r0 #1",
+      "build [C-1] r0 #1",
+      "reviewer [C-1] r0 #1",
+      "fixer [C-1] r0 #1",
+    ]);
+    expect(short(out.decisions).slice(4)).toEqual(["measure [] r0 #1"]);
+    expect(readQuestions(s.dir).filter((q) => q.step === "merge")).toEqual([]);
+  });
+});
+
 describe("what the hub's gate compares with", () => {
   it("production's recorded height when there is a recording: a page brought back to it is not a page cut short", () => {
     s = site({ queue: [] });
@@ -142,8 +174,38 @@ describe("what the hub's gate compares with", () => {
     };
     expect(argv()).toContain("gate");
     expect(argv()).not.toContain("--golden");
+    // A folder with no recording in it is what `--golden` refuses: no recording either.
     mkdirSync(join(dir, "golden"), { recursive: true });
+    expect(argv()).not.toContain("--golden");
+    writeFileSync(join(dir, "golden", "context.json"), "{}");
     expect(argv()?.join(" ")).toContain(`--golden ${join(dir, "golden")}`);
+  });
+
+  it("names golden_dir to an agent only when there is a recording, so its gate can judge", () => {
+    s = site({ queue: [] });
+    const dir = s.dir;
+    const prompt = (agent: string) =>
+      promptFor(
+        {
+          ...{ do: "dispatch", agent, page: "/", round: 0, attempt: 1, cards: [], refs: [] },
+          ...{ reason: "a card", facts: {} },
+        } as never,
+        {
+          ...{ dir, state: {}, plan: { url: "https://example.com", pages: [], components: [] } },
+          ...{ page: "/", cards: [], rows: [], events: [], branch: "parity/x" },
+          preview: "http://localhost:1",
+        } as never,
+      );
+    const agents = ["fixer", "qa", "porter"];
+    expect(agents.map(prompt)).toHaveLength(3);
+    for (const p of agents.map(prompt)) {
+      expect(p).not.toMatch(/^golden_dir:/m);
+      expect(p).toContain("prod_url: https://example.com");
+    }
+    mkdirSync(join(dir, "golden"), { recursive: true });
+    expect(prompt("fixer")).not.toMatch(/^golden_dir:/m);
+    writeFileSync(join(dir, "golden", "context.json"), "{}");
+    for (const p of agents.map(prompt)) expect(p).toContain(`golden_dir: ${join(dir, "golden")}\n`);
   });
 });
 

@@ -43,7 +43,8 @@ export interface PortRun {
   /**
    * Undefined = running. A port: `ok`, `failed` (its own ceiling too), and what is no attempt: `lost`,
    * `aborted`, `usage`, `parked`. A landing: `ok`, `rejected` (the facts or a gate say no), `conflict`, and
-   * what judged nothing: `error`, `lost`, `aborted`. A build has a landing's, a builder a port's.
+   * what judged nothing: `error`, `lost`, `aborted`, and `stale`, a landing on a batch whose PR was merged
+   * without it. A build has a landing's, a builder a port's.
    */
   outcome?: string;
   reason?: string;
@@ -62,6 +63,8 @@ export interface PortBatch {
   pr?: number;
   /** GitHub says that PR was closed without a merge. */
   closed?: boolean;
+  /** When that was recorded: an answer from before it is about an earlier closing. */
+  closedMs?: number;
 }
 
 export interface PortLimits {
@@ -201,7 +204,8 @@ export function routePorting(s: PortingState): PortingDecision {
       const runs = mine.slice(landed + 1).filter((r) => r.startMs > answered);
       const last = runs.at(-1);
       const port = runs.filter((r) => r.step === "port").at(-1);
-      const unjudged = last?.step === "land" && /^(error|lost|aborted)$/.test(last.outcome ?? "");
+      const unjudged =
+        last?.step === "land" && /^(error|lost|aborted|stale)$/.test(last.outcome ?? "");
       return {
         ...{ c, last, q },
         slot: mine.filter((r) => r.slot !== undefined).at(-1)?.slot,
@@ -289,8 +293,10 @@ export function routePorting(s: PortingState): PortingDecision {
   const what = `PR ${b.pr} with ${holds}`;
   if (b.closed) {
     const shut = `porting: closed PR ${b.pr}`;
-    // The new PR has another number, so this "retry" is spent once.
-    if (said(latest(shut)) === "retry") return { do: "pr" };
+    const q = latest(shut);
+    // Only a "retry" given after this closing: a PR reopened and closed again has the same number, and the
+    // owner has not said anything about the second time (the stopper below asks again).
+    if (said(q) === "retry" && atMs(q) >= (b.closedMs ?? 0)) return { do: "pr" };
     return stopper(
       shut,
       ["retry", "stop"],

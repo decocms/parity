@@ -202,8 +202,10 @@ viewports; the hand-written scripts it replaces took a 27 s median, 79 s at p90)
 parity probe --cand <cand_url> --golden <golden_dir> --page <path> --links --console --match 'hydrat|mismatch'
 ```
 
-Take prod from `--golden <golden_dir>` (the dispatch prompt gives it) so the production site
-is not hit in a fix loop; geometry flags (`--sections`, `--select`, `--click`) need `--prod <url>` live. Exit 0 =
+Take prod from `--golden <golden_dir>` when the dispatch prompt gives one, so the production site
+is not hit in a fix loop. With no `golden_dir` there is no recording: use `--prod <prod_url>` instead, never
+a `--golden` path you made up (the probe then exits 2). Geometry flags (`--sections`, `--select`, `--click`)
+need `--prod <url>` live. Exit 0 =
 read and nothing differs, 1 = differs, 2 = could not read or compare (never a pass). Run
 `parity probe --help` once.
 

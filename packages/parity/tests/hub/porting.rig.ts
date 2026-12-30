@@ -100,9 +100,21 @@ export function store(state: Record<string, unknown> = {}) {
     title: string;
     body: string;
     state: "open" | "merged" | "closed";
+    /** What GitHub says it holds; by default whatever its branch has when asked. */
+    head?: string;
   }> = [];
+  const tipOf = (branch: string) => {
+    try {
+      return git(r.remote, "rev-parse", `refs/heads/${branch}`);
+    } catch {
+      return "";
+    }
+  };
   const github: PortingGitHub = {
-    find: async (branch) => prs.filter((p) => p.branch === branch).at(-1) ?? null,
+    find: async (branch) => {
+      const p = prs.filter((x) => x.branch === branch).at(-1);
+      return p ? { pr: p.pr, state: p.state, head: p.head ?? tipOf(branch) } : null;
+    },
     open: async (p) => prs.push({ ...p, pr: prs.length + 1, state: "open" }),
   };
   const run = (
@@ -132,7 +144,7 @@ export function store(state: Record<string, unknown> = {}) {
       },
     );
   return {
-    ...{ ...r, source, plan, only, row, seen, load, prs, run },
+    ...{ ...r, source, plan, only, row, seen, load, prs, run, tipOf },
     put: (name: string, v: unknown) => put(r.dir, name, v),
     status: () =>
       Object.fromEntries((loadPlan(r.dir)?.components ?? []).map((c) => [c.name, c.status])),

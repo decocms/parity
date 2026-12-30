@@ -103,5 +103,17 @@ export function portingGit(repoDir: string) {
     return { merge: await must(["commit-tree", tree, "-p", o.batch, "-p", from, ...text]), file };
   }
 
-  return { remote, push, tip, size, prepare };
+  /** `sha` is in `head`'s history. `head` is fetched when the clone lacks it (a branch deleted with its PR). */
+  async function contains(head: string, sha: string): Promise<boolean> {
+    if (!(await git(repoDir, ["cat-file", "-e", `${head}^{commit}`])).ok)
+      await git(
+        repoDir,
+        ["fetch", "-q", "--refmap=", "--no-write-fetch-head", "origin", head],
+        120_000,
+      );
+    // Still unknown is "not in it": the component lands again, which is never wrong, only slower.
+    return isAncestor(sha, head);
+  }
+
+  return { remote, push, tip, size, prepare, contains };
 }

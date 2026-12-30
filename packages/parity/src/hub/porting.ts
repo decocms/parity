@@ -59,8 +59,10 @@ import {
 
 /** Every one throws when GitHub does not answer: that is not "no PR". */
 export interface PortingGitHub {
-  /** The newest PR of the branch. */
-  find(branch: string): Promise<{ pr: number; state: "open" | "merged" | "closed" } | null>;
+  /** The newest PR of the branch. `head`: the commit it holds, the one that was merged when it is. */
+  find(
+    branch: string,
+  ): Promise<{ pr: number; state: "open" | "merged" | "closed"; head: string } | null>;
   open(pr: { branch: string; base: string; title: string; body: string }): Promise<number>;
 }
 
@@ -187,6 +189,13 @@ export async function runPorting(
     return sha;
   };
   const componentBranch = (b: { branch: string }, name: string) => `${b.branch}-${slugOf(name)}`;
+  /** Where `port` did its work: under the batch it started on, which is not the open one after a merge. */
+  const branchOfPort = (port: string, name: string, b: { branch: string }) => {
+    const events = readEvents(dir);
+    const was = events.find((e) => e.type === "port-start" && e.id === port)?.batch;
+    const there = events.find((e) => e.type === "port-batch" && e.batch === was)?.branch;
+    return componentBranch(typeof there === "string" ? { branch: there } : b, name);
+  };
   const checkBranch = (b: { branch: string }) => `${b.branch}-check`;
 
   /** What became of the batch's PR since the last look. GitHub says it, never an answer. */
@@ -194,18 +203,44 @@ export async function runPorting(
     const b = batchOf(readEvents(dir));
     if (!b?.pr) return;
     const pr = await deps.github.find(b.branch);
-    if (pr?.pr !== b.pr || pr.state === "open") return;
+    if (pr?.pr !== b.pr) return;
+    const asked = (blocks: string) =>
+      readQuestions(dir).find((x) => x.blocks === blocks && x.status === "open");
+    if (pr.state === "open") {
+      if (!b.closed) return;
+      // Reopened on GitHub: recorded again, so it is open, and the question about its closing is moot.
+      emitEvent(dir, "port-pr", { batch: b.id, pr: b.pr, reopened: true });
+      const q = asked(`porting: closed PR ${b.pr}`);
+      if (q)
+        answerQuestion(dir, q.id, "retry", { by: "porting", note: "GitHub says it is open again" });
+      return;
+    }
     if (pr.state === "closed") {
       if (!b.closed) emitEvent(dir, "port-closed", { batch: b.id, pr: b.pr });
       return;
     }
-    emitEvent(dir, "port-merged", { batch: b.id, pr: b.pr });
-    const q = readQuestions(dir).find(
-      (x) => x.blocks === `porting: merge PR ${b.pr}` && x.status === "open",
+    // Merged while landings went on: what landed after the commit GitHub merged is not in the target. Those
+    // components are pending again and land on the next batch, from the branch they were ported on.
+    const lands = readEvents(dir).filter(
+      (e) => e.type === "port-end" && e.step === "land" && e.outcome === "ok" && e.batch === b.id,
     );
+    const late: typeof lands = [];
+    for (const e of lands)
+      if (typeof e.sha !== "string" || !(await g.contains(pr.head, e.sha))) late.push(e);
+    for (const e of late)
+      emitEvent(dir, "port-stale", {
+        ...{ id: e.id, batch: b.id, component: e.component, pr: b.pr },
+        reason: `it landed after PR ${b.pr} was merged at ${pr.head.slice(0, 8)}`,
+      });
+    const again = [...new Set(late.map((e) => String(e.component)))];
+    emitEvent(dir, "port-merged", { batch: b.id, pr: b.pr, head: pr.head, late: again });
+    for (const c of again)
+      setStatus(c, "pending", { by: "orchestrator", note: `not in the merged PR ${b.pr}` });
+    const q = asked(`porting: merge PR ${b.pr}`);
     if (q) answerQuestion(dir, q.id, "merged", { by: "porting", note: "GitHub says it is merged" });
     // Everything on them is in the PR. A branch that stays costs nothing but a longer list.
-    for (const branch of [checkBranch(b), ...b.landed.map((c) => componentBranch(b, c))])
+    const done = b.landed.filter((c) => !again.includes(c));
+    for (const branch of [checkBranch(b), ...done.map((c) => componentBranch(b, c))])
       await g.push("", branch).catch(() => {});
   }
 
@@ -354,13 +389,15 @@ export async function runPorting(
   }
 
   async function land(d: Extract<PortingDecision, { do: "land" }>, s: PortingInput): Promise<void> {
+    // A person may have merged the PR while this was ported: then it lands on a new batch, never the merged one.
+    await syncPr();
     const b = await batch();
     start({ batch: b.id, step: "land", component: d.component, port: d.port }, async (id) => {
       const row = s.plan.components.find((c) => key(c.name) === key(d.component));
       if (!row)
         return { outcome: "error", reason: `the plan has no component ${d.component} any more` };
       const ready = await g.prepare({
-        ...{ batch: b.sha, branch: componentBranch(b, d.component), port: d.port },
+        ...{ batch: b.sha, branch: branchOfPort(d.port, d.component, b), port: d.port },
         component: d.component,
         file: targetFile(deps.repoDir, s.plan.target.name ?? s.state.target?.platform ?? null, row),
       });
@@ -447,7 +484,8 @@ export async function runPorting(
       wrapUntrusted("build log", log.slice(-6_000)),
     ].join("\n");
     const limits = AGENT_LIMITS.builder as { maxTurns: number; maxBudgetUsd: number };
-    start({ batch: b.id, step: "builder" }, async (id) => {
+    // `from`: where it started, so that a builder killed after its push is told from one that changed nothing.
+    start({ batch: b.id, step: "builder", from: b.sha }, async (id) => {
       const out = await lend({
         ...{ id, isolation: "port-check", branch: b.branch, write: true },
         job: {
@@ -468,7 +506,7 @@ export async function runPorting(
 
   function setStatus(
     name: string,
-    to: "done" | "skipped",
+    to: "done" | "skipped" | "pending",
     o: { note?: string; by: "orchestrator" | "human" },
   ) {
     const from = withWriteLock(dir, () => {
@@ -491,6 +529,18 @@ export async function runPorting(
     });
   }
 
+  /** Where a lost builder left its batch's branch, when that is not where it started. */
+  async function pushed(was?: Record<string, unknown>): Promise<string | undefined> {
+    const branch = readEvents(dir).find(
+      (e) => e.type === "port-batch" && e.batch === was?.batch,
+    )?.branch;
+    if (typeof was?.from !== "string" || typeof branch !== "string") return undefined;
+    const sha = await g.tip(branch);
+    if (!sha || sha === was.from) return undefined;
+    if (sha !== (await g.remote(branch))) await g.push(sha, branch);
+    return sha;
+  }
+
   // ---- the loop ---------------------------------------------------------------------------------------
   try {
     // Nothing may throw between the lease and its release: in the hub the process lives on, and so would the lease.
@@ -508,9 +558,12 @@ export async function runPorting(
       // Killed between the plan and this event: the row is `done` only when it had landed.
       const row = loadPlan(dir)?.components.find((c) => c.name === e.component);
       const landed = e.step === "land" && row?.status === "done";
+      // Killed after its push: the fix is on the batch's branch, and only a `sha` here says it is to be built.
+      const moved = e.step === "builder" ? await pushed(was) : undefined;
       emitEvent(dir, "port-end", {
         ...{ id: e.id, batch: was?.batch, step: e.step, component: e.component, slot: e.slot },
         ...{ outcome: landed ? "ok" : "lost", reason: "its loop ended without closing it" },
+        ...(moved ? { sha: moved } : {}),
       });
     }
     await syncPr();
@@ -715,8 +768,9 @@ export function portingGitHub(repoDir: string, repo?: string): PortingGitHub {
   return {
     find: async (branch) => {
       const args = ["pr", "list", ...at, "--head", branch, "--state", "all", "--limit", "1"];
-      const [pr] = JSON.parse(await ghCall([...args, "--json", "number,state"], repoDir, 30_000));
-      return pr ? { pr: pr.number, state: pr.state.toLowerCase() } : null;
+      const json = ["--json", "number,state,headRefOid"];
+      const [pr] = JSON.parse(await ghCall([...args, ...json], repoDir, 30_000));
+      return pr ? { pr: pr.number, state: pr.state.toLowerCase(), head: pr.headRefOid } : null;
     },
     open: async ({ branch, base, title, body }) => {
       const args = ["pr", "create", ...at, "--head", branch, "--base", base];
