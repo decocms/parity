@@ -1,5 +1,5 @@
 import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
-import { type CoveragePlan, type CoverageRow, type CoverageRun, loadCoverage, sourcesText } from "../migrate/coverage.ts";
+import { type CoveragePlan, type CoverageRow, type CoverageRun, hostOf, loadCoverage, sourcesText } from "../migrate/coverage.ts";
 import type { MigrationPlan } from "../migrate/plan.ts";
 import { measureComponents, planRows } from "../migrate/progress.ts";
 import type { SiteIndex } from "../migrate/site-index.ts";
@@ -38,7 +38,8 @@ const isPerfCheck = (c: RawRun) => isVitals(c.name) || PERF_CHECKS.includes(c.na
  */
 const judgedCheck = (c: RawRun) => c.status !== "skipped" && c.compared !== 0;
 /** A candidate on this machine or the LAN: its vitals measure a dev server, not the site that ships. */
-const LOCAL_HOST = /^(localhost|.+\.localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|\[::1?\]|0\.0\.0\.0|.+\.local|host\.docker\.internal)$/;
+// Kept equal to qa/readiness.ts `LOCAL` (that module imports this one, so it cannot be imported here).
+const LOCAL_HOST = /^(localhost|.+\.localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|\[::1?\]|\[f[cd][0-9a-f:]*\]|\[fe80[0-9a-f:]*\]|0\.0\.0\.0|169\.254\.\d+\.\d+|.+\.local|host\.docker\.internal)$/;
 const isLocalHost = (u: unknown): boolean => {
   try {
     return typeof u === "string" && LOCAL_HOST.test(new URL(u).hostname);
@@ -151,8 +152,15 @@ export function perfReading(full: Runs, perfCards: Array<{ id?: string; title: s
   // judged them (a newer run that only judged requests/cache does not hide an older clean vitals
   // reading). Request and cache checks say the candidate is no heavier, not that it is no slower; a
   // dev server's timings say nothing about the site that ships.
+  // Same pair as the newest perf run, and a real pair: an older run of another preview, or an A/A
+  // (prod x prod) run that passes trivially, must not vouch for the candidate under test.
+  const pair = perf ? { prod: hostOf(perf.run.r.prodUrl), cand: hostOf(perf.run.r.candUrl) } : null;
   const vitals = newestReading(full, (r) => {
     if (isLocalHost(r.candUrl)) return null;
+    const prod = hostOf(r.prodUrl);
+    const cand = hostOf(r.candUrl);
+    if (prod && cand && prod === cand) return null;
+    if (pair && (prod !== pair.prod || cand !== pair.cand)) return null;
     const judged = perfOf(r).filter((c) => isVitals(c.name) && judgedCheck(c));
     return judged.length ? judged : null;
   });
@@ -303,7 +311,7 @@ export function scoreReading(sor: ScoreOfRecord, target: number, label: string, 
   // where the band is built: storage/fs.ts no longer counts inconclusive runs as comparable.
   if (band && band.priorRuns > 0 && (flips.length || band.spread >= 3)) {
     const names = flips.map((f) => `${f.name} (${f.statuses.join("/")})`).join(", ");
-    const note = `${flips.length ? `o run se lê como ±${Math.max(band.spread, 1)}` : `spread ${band.spread} nos últimos ${band.priorRuns + 1} runs comparáveis`}${names ? `; mudaram entre runs: ${names}` : ""}`;
+    const note = `spread ${band.spread} nos últimos ${band.priorRuns + 1} runs comparáveis${names ? `; mudaram entre runs: ${names}` : ""}`;
     return { id: "score", label, status: sor.score >= target ? "pass" : "fail", detail: `${base} · ${note}`, ...at };
   }
   return { id: "score", label, status: sor.score >= target ? "pass" : "fail", detail: base, ...at };

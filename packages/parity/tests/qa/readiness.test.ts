@@ -1273,7 +1273,7 @@ describe("standalone readiness (qa.json)", () => {
       }));
       const item = get(read(), "score");
       expect(item?.status).toBe("pass");
-      expect(item?.detail).toContain("±93");
+      expect(item?.detail).toContain("spread 93");
       expect(item?.detail).toContain("93 de meta 80");
       expect(item?.detail).toContain("http-status-parity");
     });
@@ -1295,7 +1295,7 @@ describe("standalone readiness (qa.json)", () => {
       }));
       const item = get(read(), "score");
       expect(item?.status).toBe("pass");
-      expect(item?.detail).toContain("±5");
+      expect(item?.detail).toContain("spread 5");
     });
 
     it("score: a below-target score with a band still fails, band in the detail", () => {
