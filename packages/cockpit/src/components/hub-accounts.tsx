@@ -48,7 +48,6 @@ import { AgentAvatar, agentName } from "./agent-avatar.tsx";
 import { PERSONAS } from "../lib/personas.ts";
 import { AddAccountDialog, Pick } from "./hub-add-account.tsx";
 import { mayOperate, signedIn } from "../lib/session.ts";
-import { S } from "../lib/strings.ts";
 
 const TONE = { active: "ok", idle: "neutral", parked: "neutral", limited: "warn" } as const;
 type Msg = { ok: boolean; text: string } | null;
@@ -61,7 +60,9 @@ export function useAccounts(admin: string) {
   const [view, setView] = useState<AccountsView | null | undefined>(undefined);
   const [msg, setMsg] = useState<Msg>(null);
   const [credential, setCredential] = useState<string | null>(null);
-  const load = useCallback(() => void loadAccounts().then(setView), []);
+  const load = useCallback(() => {
+    if (mayOperate()) void loadAccounts().then(setView);
+  }, []);
   useEffect(load, [load]);
   // The answer to every write is the new view; a new machine's credential rides in it once.
   const run: Run = async (method, path, body, done) => {
@@ -352,10 +353,11 @@ function RowsSkeleton() {
 }
 
 function Unavailable({ view }: { view: AccountsView | null }) {
-  if (!mayOperate()) return <p className="text-sm text-muted-foreground">{S.auth.operatorOnly}</p>;
   if (view === null) return <p role="alert" className="text-sm text-tone-bad">Não deu para ler as contas deste hub (ele pode ser mais antigo que esta página).</p>;
   return <p className="text-sm text-tone-warn">Este hub foi iniciado sem pasta de estado: as contas não podem ser guardadas.</p>;
 }
+
+const OPERATOR_ONLY = <p className="text-meta">Só quem opera este hub vê as contas e as máquinas dele.</p>;
 
 /** Configurações › Contas. Reads need the hub token; every write the admin token. */
 export function AccountsTab({ s, admin, onUnlock }: { s: AccountsState; admin: string; onUnlock: () => void }) {
@@ -373,6 +375,7 @@ export function AccountsTab({ s, admin, onUnlock }: { s: AccountsState; admin: s
     }
   }, [wantAdd, canWrite]);
 
+  if (!mayOperate()) return OPERATOR_ONLY;
   if (view === undefined) return <RowsSkeleton />;
   if (!view?.configured) return <Unavailable view={view} />;
   const edited = view.accounts.find((a) => a.label === editing);
@@ -383,7 +386,7 @@ export function AccountsTab({ s, admin, onUnlock }: { s: AccountsState; admin: s
       <Button disabled={!hubEditable} onClick={() => { if (canWrite) return setAdding(true); setWantAdd(true); onUnlock(); }}>
         <Plus className="size-4" />Adicionar conta
       </Button>
-      {!hubEditable && signedIn() && <p className="text-meta">Só administradores mudam as contas.</p>}
+      {!hubEditable && signedIn() && <p className="text-meta">Só quem opera este hub muda as contas dele.</p>}
       {!hubEditable && !signedIn() && <p className="text-meta">Este hub não tem token de admin: defina PARITY_HUB_ADMIN_TOKEN (ou adminToken em hub-settings.json) e reinicie para adicionar contas.</p>}
     </div>
   );
@@ -464,6 +467,7 @@ export function MachinesTab({ s }: { s: AccountsState }) {
   const [revoking, setRevoking] = useState<MachineView | null>(null);
   const { copied, handleCopy } = useCopy();
 
+  if (!mayOperate()) return OPERATOR_ONLY;
   if (view === undefined) return <RowsSkeleton />;
   if (!view?.configured) return <Unavailable view={view} />;
   const live = view.machines.filter((m) => !m.revokedAt);

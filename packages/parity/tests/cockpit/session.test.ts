@@ -7,6 +7,7 @@ import {
   loadSession,
   loginHref,
   me,
+  mayOperate,
   reason,
   signedIn,
 } from "../../../cockpit/src/lib/session.ts";
@@ -59,6 +60,7 @@ describe("cockpit: the session", () => {
       expect(await loadSession()).toEqual({ signIn: false });
     }
     expect(adminSeed("typed")).toBe("typed");
+    expect(mayOperate()).toBe(true);
     vi.stubGlobal("location", { pathname: "/" });
     expect(siteLink("https://www.example.com/")).toContain("/proxy?url=");
   });
@@ -71,6 +73,11 @@ describe("cockpit: the session", () => {
     answer(200, { signIn: true, person: { ...person, admin: true } });
     await loadSession();
     expect(adminSeed()).toBe("session");
+    // An organization admin does not run the hub: its accounts, machines and launch stay the operator's.
+    expect(mayOperate()).toBe(false);
+    answer(200, { signIn: true, person: { ...person, operator: true } });
+    await loadSession();
+    expect(mayOperate()).toBe(true);
   });
 
   it("no answer from the hub is not a lost session", async () => {
