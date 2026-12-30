@@ -114,26 +114,31 @@ export function targetBranch(dir: string): string | undefined {
 }
 
 /**
+ * The branch `remote` says is its default; undefined when it cannot tell.
+ * The remote is asked, because `refs/remotes/<r>/HEAD` is a copy from the clone that nobody updates,
+ * and git before 2.48 writes none at all when the remote was empty at the clone or was added later.
+ */
+export async function remoteDefault(root: string, remote: string): Promise<string | undefined> {
+  const asked = await git(root, ["ls-remote", "--symref", remote, "HEAD"]);
+  const local = asked.ok ? null : await git(root, ["symbolic-ref", `refs/remotes/${remote}/HEAD`]);
+  return (
+    /^ref: refs\/heads\/(\S+)\tHEAD/m.exec(asked.out)?.[1] ??
+    (local?.ok ? local.out.replace(`refs/remotes/${remote}/`, "") : undefined)
+  );
+}
+
+/**
  * The remotes a task may push `branch` to; empty = it is not a task's branch.
  * @param base the migration's own target branch: never a task's branch, whatever the remote's default is.
  */
 export async function pushableTo(root: string, branch: string, base?: string): Promise<string[]> {
   const remotes = await git(root, ["remote"]);
-  // The remote is asked, because `refs/remotes/<r>/HEAD` is a copy from the clone and nobody updates it.
   // A remote whose default cannot be read is not pushed to.
   const defaults = await Promise.all(
     remotes.out
       .split("\n")
       .filter(Boolean)
-      .map(async (r): Promise<[string, string | undefined]> => {
-        const asked = await git(root, ["ls-remote", "--symref", r, "HEAD"]);
-        const local = asked.ok ? null : await git(root, ["symbolic-ref", `refs/remotes/${r}/HEAD`]);
-        return [
-          r,
-          /^ref: refs\/heads\/(\S+)\tHEAD/m.exec(asked.out)?.[1] ??
-            (local?.ok ? local.out.replace(`refs/remotes/${r}/`, "") : undefined),
-        ];
-      }),
+      .map(async (r) => [r, await remoteDefault(root, r)] as const),
   );
   const taken = new Set(["main", "master", base, ...defaults.map(([, d]) => d)]);
   return taken.has(branch) ? [] : defaults.filter(([, d]) => d).map(([r]) => r);
