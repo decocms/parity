@@ -53,6 +53,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   dispatch is its first writer. The SDK is pinned to 0.3.358. The shared redaction now also covers
   quoted JSON values, prefixed names (`DB_PASSWORD`), `Basic` credentials, cookies, passwords in URLs
   and PEM keys. See `docs/migrate.md`.
+* **`dispatch()`: the hub can run one agent over the Claude Agent SDK (#905).** One agent, one task, one
+  worktree, with a turn limit and a budget. A hook refuses a push outside the task's branch, a merge,
+  a write outside the worktree, navigation outside the route scope, a CMS publish and a deploy;
+  unfinished work is committed and pushed to the task's branch and can be
+  resumed. Library only: no command or screen calls it yet. The plugin's guards moved to `hooks/lib/`
+  so both use one copy. See `docs/migrate.md`.
 * **Cockpit: the active organization is on every screen, and people in several switch it there.** A switch reloads
   every open tab from `/`, and the hub refuses (`409`) a call from a page that was opened in another organization, so
   a forgotten tab cannot write into the wrong migration. Members see the reason in place of controls the hub would

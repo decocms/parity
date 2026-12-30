@@ -1,0 +1,432 @@
+import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { dispatch, loadAgent, stopDispatches } from "../../src/hub/dispatch.ts";
+import { readSteps } from "../../src/steps/ledger.ts";
+import { INIT, SESSION, SUCCESS, failure, fakeSdk, git, rig, success } from "./dispatch.rig.ts";
+
+vi.unmock("../../src/llm/providers/claude-agent-sdk.ts");
+
+let r: ReturnType<typeof rig>;
+beforeEach(() => {
+  vi.stubEnv("PARITY_HUB_URL", "");
+  r = rig();
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  r.cleanup();
+});
+
+const denials = (id: string) =>
+  readSteps(r.dir, id).steps.filter((s) => s.type === "permission-denied");
+const remoteHas = (branch: string) => git(r.remote, "branch", "--list", branch) !== "";
+const never = () => new Promise<never>(() => {});
+
+describe("the agent's definition", () => {
+  const agents = join(import.meta.dirname, "../../../../agents");
+  it("loads every agent of the repo with a prompt and a tool list", () => {
+    const names = readdirSync(agents).filter((f) => f.endsWith(".md"));
+    expect(names.length).toBeGreaterThan(15);
+    for (const n of names) {
+      const a = loadAgent(n.slice(0, -3));
+      expect(a.tools.length, n).toBeGreaterThan(0);
+      expect(a.prompt.length, n).toBeGreaterThan(100);
+    }
+  });
+  it("says where it looked when there is none, and takes no path for a name", () => {
+    expect(() => loadAgent("nobody")).toThrow(/looked for .*agents\/nobody\.md/);
+    expect(() => loadAgent("../README")).toThrow(/not an agent name/);
+    writeFileSync(join(r.dir, "bare.md"), "---\nname: bare\n---\nDo it.\n");
+    expect(() => loadAgent("bare", r.dir)).toThrow(/tools/);
+  });
+});
+
+describe("what the SDK is given", () => {
+  it("isolates the agent: its tools only, no settings, an explicit environment", async () => {
+    vi.stubEnv("GITHUB_TOKEN", "x");
+    vi.stubEnv("ACME_SECRET", "x");
+    vi.stubEnv("ANTHROPIC_API_KEY", "x");
+    const sdk = fakeSdk([INIT, success()]);
+    await dispatch(r.input({ env: { EXTRA: "1" }, effort: "low" }), sdk.deps);
+    const o = sdk.seen[0]?.options;
+    expect(o).toMatchObject({
+      cwd: r.work,
+      maxTurns: 20,
+      maxBudgetUsd: 2,
+      effort: "low",
+      model: "sonnet",
+      settingSources: [],
+      strictMcpConfig: true,
+      permissionMode: "default",
+    });
+    expect(o?.tools).toEqual(["Bash", "Read", "Write", "Edit", "Grep", "Glob", "Agent"]);
+    // Naming a tool there approves it before anybody is asked.
+    expect(o?.allowedTools).toBeUndefined();
+    expect(o?.allowDangerouslySkipPermissions).toBeUndefined();
+    expect(o?.hooks?.PreToolUse?.[0]).toMatchObject({ onFailure: "block" });
+    expect(o?.hooks?.PreToolUse?.[0]?.matcher).toBeUndefined();
+    expect(String(o?.systemPrompt)).toContain("# fixer");
+    expect(String(o?.systemPrompt)).toContain("git push origin HEAD:refs/heads/fix/7-menu");
+    expect(Object.keys(o?.agents ?? {})).toEqual(["runner", "parity:runner"]);
+    expect(o?.env).toMatchObject({ PARITY_AGENT: "fixer", EXTRA: "1", ANTHROPIC_API_KEY: "x" });
+    expect(o?.env?.PATH).toBe(process.env.PATH);
+    expect(o?.env).not.toHaveProperty("GITHUB_TOKEN");
+    expect(o?.env).not.toHaveProperty("ACME_SECRET");
+    expect(existsSync(String(o?.env?.TMPDIR))).toBe(false); // gone with the dispatch
+  });
+  it.each([
+    { maxTurns: 0 },
+    { maxBudgetUsd: Number.NaN },
+    { maxBudgetUsd: Number.POSITIVE_INFINITY },
+    { agent: "nobody" },
+    { cwd: "/" },
+  ])("does not start on %j", async (over) => {
+    const sdk = fakeSdk([success()]);
+    await expect(dispatch(r.input(over), sdk.deps)).rejects.toThrow();
+    expect(sdk.seen).toHaveLength(0);
+  });
+});
+
+describe("an agent without Bash", () => {
+  it("has a runner that can run a command, and still may not run one itself", async () => {
+    const said: string[] = [];
+    const sdk = fakeSdk(async function* (_, call) {
+      yield INIT;
+      const git = { command: "git status" };
+      said.push((await call("Bash", git)).behavior);
+      said.push((await call("Bash", git, { id: "a1", type: "runner" })).behavior);
+      yield success();
+    });
+    await dispatch(r.input({ agent: "triager" }), sdk.deps);
+    // The SDK takes a tool that is not in this list from the subagents too.
+    expect(sdk.seen[0]?.options.tools).toEqual(["Read", "Grep", "Glob", "Write", "Agent", "Bash"]);
+    expect(said).toEqual(["deny", "allow"]);
+  });
+});
+
+describe("how a dispatch ends", () => {
+  it("done: only on a success result, with the agent's verdict beside it", async () => {
+    const sdk = fakeSdk([
+      INIT,
+      success({ result: 'Fixed.\nPARITY_RESULT: {"ok": true, "signal": "8px → 0"}' }),
+    ]);
+    const out = await dispatch(r.input({ task: { card: "7", round: 2 } }), sdk.deps);
+    expect(out).toMatchObject({ status: "done", ok: true, sessionId: SESSION, stepsLost: 0 });
+    expect(out.wip).toBeUndefined();
+    const [start] = r.events("agent-start");
+    const [stop] = r.events("agent-stop");
+    expect(start).toMatchObject({ agent: "parity:fixer", id: out.dispatchId, card: "7", round: 2 });
+    expect(stop).toMatchObject({ id: out.dispatchId, ok: true, status: "done", signal: "8px → 0" });
+    expect(sdk.closed()).toBe(1);
+  });
+  it("done without a verdict is not reported as a success", async () => {
+    const out = await dispatch(r.input(), fakeSdk([INIT, success()]).deps);
+    expect(out.status).toBe("done");
+    expect(out.ok).toBeUndefined();
+    expect(r.events("agent-stop")[0]).not.toHaveProperty("ok");
+  });
+  it.each([
+    ["an empty stream", "lost", []],
+    ["a stream that stops after its first words", "lost", [INIT]],
+    ["a success flagged as an error", "failed", [success({ is_error: true, result: "boom" })]],
+    [
+      "a success a hook cut short",
+      "failed",
+      [success({ terminal_reason: "hook_stopped" } as never)],
+    ],
+    ["an execution error", "failed", [failure("error_during_execution", { errors: ["boom"] })]],
+    ["its budget", "limited", [failure("error_max_budget_usd")]],
+    ["its turns", "limited", [failure("error_max_turns")]],
+  ])("%s is %s", async (_, status, stream) => {
+    const out = await dispatch(r.input(), fakeSdk(stream as never).deps);
+    expect(out.status).toBe(status);
+    expect(out.reason).toBeTruthy();
+    expect(out.ok).toBeUndefined();
+    expect(r.events("agent-stop")[0]).toMatchObject({ ok: false, status });
+  });
+  it("a stream that throws is a failure, and its ledger is still closed", async () => {
+    const out = await dispatch(
+      r.input(),
+      fakeSdk(async function* () {
+        yield INIT;
+        throw new Error("process exited with code 1");
+      }).deps,
+    );
+    expect(out).toMatchObject({ status: "failed", sessionId: SESSION });
+    expect(out.reason).toContain("process exited with code 1");
+    expect(readSteps(r.dir, out.dispatchId).steps.length).toBeGreaterThan(0);
+  });
+  it("the account's limit carries when it ends, and halts the run until a dispatch gets through", async () => {
+    const resetsAt = Math.floor(Date.now() / 1000) + 3600;
+    const limit = {
+      type: "rate_limit_event",
+      session_id: SESSION,
+      uuid: "u",
+      rate_limit_info: { status: "rejected", resetsAt },
+    };
+    const out = await dispatch(
+      r.input(),
+      fakeSdk([INIT, limit, failure("error_during_execution")] as never).deps,
+    );
+    expect(out).toMatchObject({
+      status: "limited",
+      limit: "usage",
+      resetAt: new Date(resetsAt * 1000).toISOString(),
+    });
+    expect(r.events("halt-start")).toHaveLength(1);
+    await dispatch(r.input(), fakeSdk([INIT, success()]).deps);
+    expect(r.events("halt-end")).toHaveLength(1);
+  });
+  it("a refused limit the SDK recovered from is not one", async () => {
+    const event = (status: string) => ({ type: "rate_limit_event", rate_limit_info: { status } });
+    const out = await dispatch(
+      r.input(),
+      fakeSdk([INIT, event("rejected"), event("allowed"), success()] as never).deps,
+    );
+    expect(out.status).toBe("done");
+  });
+  it("an abort ends a query that ignores it, and shutdown waits for the work to be saved", async () => {
+    let started = () => {};
+    const running = new Promise<void>((ok) => {
+      started = ok;
+    });
+    const p = dispatch(
+      r.input(),
+      fakeSdk(async function* () {
+        yield INIT;
+        writeFileSync(join(r.work, "half.txt"), "half\n");
+        started();
+        await never();
+      }).deps,
+    );
+    await running;
+    const listeners = process.listenerCount("SIGTERM");
+    await stopDispatches("the hub is closing");
+    expect(remoteHas("fix/7-menu")).toBe(true);
+    expect(await p).toMatchObject({ status: "aborted", reason: "the hub is closing" });
+    expect(process.listenerCount("SIGTERM")).toBe(listeners - 1);
+  });
+  it("a signal that is already aborted starts nothing", async () => {
+    const sdk = fakeSdk([success()]);
+    const out = await dispatch(r.input({ signal: AbortSignal.abort("no") }), sdk.deps);
+    expect(out).toMatchObject({ status: "aborted", reason: "no", costUsd: null });
+    expect(sdk.seen).toHaveLength(0);
+    expect(r.usage()).toHaveLength(0);
+  });
+});
+
+describe("unfinished work", () => {
+  const leaving = (files: Record<string, string>) =>
+    fakeSdk(async function* () {
+      yield INIT;
+      for (const [f, body] of Object.entries(files)) writeFileSync(join(r.work, f), body);
+      yield failure("error_max_turns");
+    }).deps;
+
+  it("is committed and pushed to the task's branch, without the secrets", async () => {
+    const out = await dispatch(
+      r.input(),
+      leaving({ "b.txt": "b", ".env": "K=1", ".env.local": "K" }),
+    );
+    expect(out.wip).toMatchObject({ pushed: true });
+    expect(out.wip?.left.sort()).toEqual([".env", ".env.local"]);
+    expect(git(r.remote, "rev-parse", "fix/7-menu")).toBe(out.wip?.sha);
+    expect(git(r.remote, "ls-tree", "--name-only", "fix/7-menu").split("\n")).toEqual([
+      "a.txt",
+      "b.txt",
+    ]);
+    expect(git(r.remote, "log", "--format=%s", "trunk")).toBe("first");
+    expect(r.events("agent-stop")[0]).toMatchObject({ sessionId: SESSION, wip: { pushed: true } });
+  });
+  it.each([
+    ["a default branch that is not main", "trunk", "trunk"],
+    ["main on a remote whose default is another", "trunk", "main"],
+  ])("never goes to %s", async (_, def, branch) => {
+    r.cleanup();
+    r = rig(def, branch);
+    const before = git(r.remote, "for-each-ref");
+    const out = await dispatch(r.input(), leaving({ "b.txt": "b" }));
+    expect(out.wip).toMatchObject({ sha: null, pushed: false });
+    expect(out.wip?.problem).toMatch(/may not be pushed/);
+    expect(git(r.remote, "for-each-ref")).toBe(before);
+  });
+  it("never goes to the migration's own target branch", async () => {
+    writeFileSync(join(r.dir, "migration.json"), '{"target":{"branch":"fix/7-menu"}}');
+    const out = await dispatch(r.input(), leaving({ "b.txt": "b" }));
+    expect(out.wip?.pushed).toBe(false);
+    expect(remoteHas("fix/7-menu")).toBe(false);
+  });
+  it("is not saved from a branch the agent moved to", async () => {
+    const out = await dispatch(
+      r.input(),
+      fakeSdk(async function* () {
+        yield INIT;
+        git(r.work, "checkout", "-q", "trunk");
+        writeFileSync(join(r.work, "b.txt"), "b");
+        yield failure("error_max_turns");
+      }).deps,
+    );
+    expect(out.wip?.problem).toMatch(/on trunk/);
+    expect(git(r.remote, "log", "--format=%s", "trunk")).toBe("first");
+  });
+  it("says so when the remote is gone: committed, not pushed", async () => {
+    const sdk = fakeSdk(async function* () {
+      yield INIT;
+      writeFileSync(join(r.work, "b.txt"), "b");
+      rmSync(r.remote, { recursive: true });
+      yield failure("error_max_turns");
+    });
+    const out = await dispatch(r.input(), sdk.deps);
+    expect(out.wip).toMatchObject({ pushed: false, sha: git(r.work, "rev-parse", "HEAD") });
+    expect(out.wip?.problem).toMatch(/git push/);
+  });
+  it("keeps nothing when nothing was changed", async () => {
+    const out = await dispatch(r.input(), leaving({}));
+    expect(out.wip).toEqual({ sha: null, pushed: false, left: [] });
+    expect(remoteHas("fix/7-menu")).toBe(false);
+  });
+});
+
+describe("the prohibitions, in a dispatch", () => {
+  it("refuses in the hook, for the agent and for its runner, and records each", async () => {
+    const said: string[] = [];
+    const out = await dispatch(
+      r.input(),
+      fakeSdk(async function* (_, call) {
+        yield INIT;
+        for (const [command, sub] of [
+          ["git push origin HEAD:trunk", undefined],
+          ["git push origin HEAD:trunk", { id: "a1", type: "parity:runner" }],
+          ["git push origin HEAD:refs/heads/fix/7-menu", undefined],
+        ] as const)
+          said.push((await call("Bash", { command }, sub)).behavior);
+        said.push((await call("Write", { file_path: "a" }, { id: "a1", type: "runner" })).behavior);
+        yield success();
+      }).deps,
+    );
+    expect(said).toEqual(["deny", "deny", "allow", "deny"]);
+    expect(denials(out.dispatchId)).toHaveLength(3);
+  });
+  it("reads a relative path from the directory of the shell that runs it, the runner's too", async () => {
+    const said: string[] = [];
+    const sdk = fakeSdk(async function* (_, call) {
+      yield INIT;
+      const runner = { id: "sub-1", type: "parity:runner" };
+      const write = { command: "echo x > a.txt" };
+      said.push((await call("Bash", write, runner, r.path)).behavior);
+      said.push((await call("Bash", write)).behavior);
+      yield success();
+    });
+    await dispatch(r.input(), sdk.deps);
+    expect(said).toEqual(["deny", "allow"]);
+  });
+  it("refuses a call the policy fails on", async () => {
+    let behavior = "";
+    await dispatch(
+      r.input(),
+      fakeSdk(async function* (_, call) {
+        const trap = new Proxy(
+          {},
+          {
+            get: () => {
+              throw new Error("bug");
+            },
+          },
+        );
+        behavior = (await call("Bash", trap)).behavior;
+        yield success();
+      }).deps,
+    );
+    expect(behavior).toBe("deny");
+  });
+});
+
+describe("the usage ledger", () => {
+  const spent = (inputTokens: number, outputTokens: number) => ({
+    modelUsage: {
+      "claude-sonnet-5": {
+        ...SUCCESS.modelUsage["claude-sonnet-5"],
+        inputTokens,
+        outputTokens,
+        cacheReadInputTokens: 0,
+        cacheCreationInputTokens: 0,
+        costUSD: 99,
+      } as (typeof SUCCESS.modelUsage)["claude-sonnet-5"],
+    },
+  });
+
+  it("writes one line per dispatch, priced from tokens and not from the SDK's own figure", async () => {
+    const out = await dispatch(r.input(), fakeSdk([INIT, success(spent(1e6, 1e6))]).deps);
+    expect(r.usage()).toHaveLength(1);
+    expect(r.usage()[0]).toMatchObject({
+      kind: "agent",
+      agent: "parity:fixer",
+      dispatchId: out.dispatchId,
+      sessionId: SESSION,
+      input: 1e6,
+      output: 1e6,
+      costUsd: null,
+    });
+    expect(out.costUsd).toBeGreaterThan(0);
+    expect(out.costUsd).toBeLessThan(99);
+  });
+  it("counts a resumed session once: the SDK reports the session's total", async () => {
+    await dispatch(r.input(), fakeSdk([INIT, failure("error_max_turns", spent(100, 10))]).deps);
+    const sdk = fakeSdk([INIT, success(spent(250, 30))]);
+    await dispatch(r.input({ resume: SESSION }), sdk.deps);
+    expect(sdk.seen[0]?.options.resume).toBe(SESSION);
+    expect(r.usage().map((l) => [l.input, l.output])).toEqual([
+      [100, 10],
+      [150, 20],
+    ]);
+  });
+  it("keeps what the messages said when there was no result, as a floor", async () => {
+    const message = (id: string) => ({
+      type: "assistant",
+      session_id: SESSION,
+      message: {
+        id,
+        model: "claude-sonnet-5",
+        content: [],
+        usage: { input_tokens: 5, output_tokens: 7 },
+      },
+    });
+    // One API message comes as one SDK message per block, each with the same usage.
+    const stream = [INIT, message("m1"), message("m1"), message("m2")] as never;
+    const out = await dispatch(r.input(), fakeSdk(stream).deps);
+    expect(out).toMatchObject({ status: "lost", costPartial: true });
+    expect(r.usage()[0]).toMatchObject({ input: 10, output: 14, costPartial: true });
+  });
+});
+
+describe("the hub's account pool", () => {
+  const hub = (status: number, body: unknown) => {
+    vi.stubEnv("PARITY_HUB_URL", "http://127.0.0.1:1");
+    vi.stubEnv("PARITY_MACHINE_TOKEN", ["pmt", "test"].join("_"));
+    const calls: Array<{ url: string; body: Record<string, unknown> }> = [];
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      calls.push({ url: String(url), body: JSON.parse(String(init?.body ?? "{}")) });
+      return new Response(JSON.stringify(body), { status });
+    });
+    return calls;
+  };
+  it("runs on the leased credential, under the agent's role, and reports back", async () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "mine");
+    const token = ["sk", "ant", "oat01", "leased"].join("-");
+    const calls = hub(200, { label: "acc-1", token });
+    const sdk = fakeSdk([INIT, success()]);
+    await dispatch(r.input(), sdk.deps);
+    expect(sdk.seen[0]?.options.env?.CLAUDE_CODE_OAUTH_TOKEN).toBe(token);
+    expect(sdk.seen[0]?.options.env?.ANTHROPIC_API_KEY).toBeUndefined();
+    expect(calls[0]?.body).toMatchObject({ role: "fixer" });
+    expect(calls.at(-1)?.body).toMatchObject({ label: "acc-1", event: "ok" });
+  });
+  it("does not fall back to another credential when the hub does not answer", async () => {
+    hub(500, { error: "down" });
+    const sdk = fakeSdk([success()]);
+    const out = await dispatch(r.input(), sdk.deps);
+    expect(out.status).not.toBe("done");
+    expect(sdk.seen).toHaveLength(0);
+  });
+});

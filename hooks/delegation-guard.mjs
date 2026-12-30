@@ -32,9 +32,8 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { bare, delegationReason } from "./lib/delegation.mjs";
 
-const RUNNER = "runner";
-const bare = (s) => String(s ?? "").replace(/^parity:/, "");
 
 function deny(reason) {
   process.stdout.write(
@@ -100,14 +99,5 @@ if (!input?.agent_id) {
 }
 if (!agents.has(caller)) process.exit(0);
 
-if (caller === RUNNER) {
-  deny("parity: the runner never dispatches another agent. Run the command and return the summary.");
-}
-const target = input.tool_input?.subagent_type;
-if (bare(target) !== RUNNER) {
-  deny(
-    `parity: \`${caller}\` may dispatch only \`parity:runner\` (for a command with long output), ` +
-      `not ${target ? `\`${target}\`` : "a default or forked agent"}. Do the work yourself, or end your reply ` +
-      "and let the orchestrator dispatch the right agent.",
-  );
-}
+const refused = delegationReason(caller, input.tool_input?.subagent_type);
+if (refused) deny(`parity: ${refused}`);

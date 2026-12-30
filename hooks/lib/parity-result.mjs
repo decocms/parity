@@ -1,0 +1,51 @@
+// Reads an agent's closing `PARITY_RESULT: {…}` line. Shared by the plugin's lifecycle hook and the hub's
+// dispatch(), so an agent's verdict means the same whoever started it.
+
+import { brief } from "./redact.mjs";
+
+const str = (v) => (typeof v === "string" && v ? v : undefined);
+
+/** The agents whose job is to judge. */
+export const GATES = new Set(["reviewer", "card-reviewer", "security", "qa"]);
+
+// The last PARITY_RESULT line is the agents' own contract (agents/*.md).
+export function result(text) {
+  const lines = String(text ?? "").split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const m = lines[i].match(/PARITY_RESULT:\s*(\{.*\})\s*$/);
+    if (!m) continue;
+    try {
+      const r = JSON.parse(m[1]);
+      const ok = typeof r.ok === "boolean" ? r.ok : typeof r.approved === "boolean" ? r.approved : undefined;
+      return {
+        ok,
+        signal: str(r.signal) ? brief(r.signal, 160) : undefined,
+        // The gap an agent declared when it wrote its own script (agents/fixer.md): `parity timeline` lists it.
+        probeGap: str(r.probeGap) ? brief(r.probeGap, 200) : undefined,
+      };
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+// A gate's own decision, from its PARITY_RESULT: `approved` (reviewer, security, qa) with the
+// blockers, else the findings, as reasons. No `approved` = no verdict: a gate that died on an API
+// error or answered in counts only (card-reviewer) judged nothing, and nothing is written for it.
+export function verdictOf(text) {
+  const lines = String(text ?? "").split("\n");
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const m = lines[i].match(/PARITY_RESULT:\s*(\{.*\})\s*$/);
+    if (!m) continue;
+    try {
+      const r = JSON.parse(m[1]);
+      if (typeof r.approved !== "boolean") return undefined;
+      const list = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string" && x).slice(0, 8).map((x) => brief(x, 200)) : []);
+      return { approved: r.approved, reasons: list(r.blockers).length ? list(r.blockers) : list(r.findings), detail: str(r.verdict) ? brief(r.verdict, 40) : undefined };
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}

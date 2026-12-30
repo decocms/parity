@@ -30,6 +30,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { closeSync, fstatSync, openSync, readSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
+import { GATES, result, verdictOf } from "./lib/parity-result.mjs";
 import { launchReap } from "./lib/reap.mjs";
 import { brief } from "./lib/redact.mjs";
 import { activeMigration, emit, pagePath } from "./lib/state.mjs";
@@ -56,33 +57,10 @@ const { state } = active;
 const str = (v) => (typeof v === "string" && v ? v : undefined);
 const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
 
-// The last PARITY_RESULT line is the agents' own contract (agents/*.md).
-function result(text) {
-  const lines = String(text ?? "").split("\n");
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const m = lines[i].match(/PARITY_RESULT:\s*(\{.*\})\s*$/);
-    if (!m) continue;
-    try {
-      const r = JSON.parse(m[1]);
-      const ok = typeof r.ok === "boolean" ? r.ok : typeof r.approved === "boolean" ? r.approved : undefined;
-      return {
-        ok,
-        signal: str(r.signal) ? brief(r.signal, 160) : undefined,
-        // The gap an agent declared when it wrote its own script (agents/fixer.md): `parity timeline` lists it.
-        probeGap: str(r.probeGap) ? brief(r.probeGap, 200) : undefined,
-      };
-    } catch {
-      return {};
-    }
-  }
-  return {};
-}
-
 // Who judges and who produces. `attempt` counts the producers' dispatches on one target, and a
 // gate's verdict says which of them it judged, so rework is read off the log, not inferred from a
 // repeated dispatch. Agent names arrive as `parity:porter` or `porter`.
 const bare = (a) => String(a ?? "").replace(/^parity:/, "");
-const GATES = new Set(["reviewer", "card-reviewer", "security", "qa"]);
 // perf-optimizer is not one: it is dispatched again by design (one pass per budget) and no gate
 // judges it, so counting its repeats would report rework that is just the schedule.
 const PRODUCERS = new Set(["porter", "fixer"]);
@@ -101,26 +79,6 @@ const targetKey = (e) => {
 const countable = (log, start) => !log.some((e) => e.type === "agent-stop" && e.id === start.id && (e.ok === false || e.signal === "denied"));
 const producerStarts = (log, key) =>
   log.filter((e) => e.type === "agent-start" && PRODUCERS.has(bare(e.agent)) && targetKey(e) === key && countable(log, e));
-
-// A gate's own decision, from its PARITY_RESULT: `approved` (reviewer, security, qa) with the
-// blockers, else the findings, as reasons. No `approved` = no verdict: a gate that died on an API
-// error or answered in counts only (card-reviewer) judged nothing, and nothing is written for it.
-function verdictOf(text) {
-  const lines = String(text ?? "").split("\n");
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const m = lines[i].match(/PARITY_RESULT:\s*(\{.*\})\s*$/);
-    if (!m) continue;
-    try {
-      const r = JSON.parse(m[1]);
-      if (typeof r.approved !== "boolean") return undefined;
-      const list = (v) => (Array.isArray(v) ? v.filter((x) => typeof x === "string" && x).slice(0, 8).map((x) => brief(x, 200)) : []);
-      return { approved: r.approved, reasons: list(r.blockers).length ? list(r.blockers) : list(r.findings), detail: str(r.verdict) ? brief(r.verdict, 40) : undefined };
-    } catch {
-      return undefined;
-    }
-  }
-  return undefined;
-}
 
 const textOf = (content) =>
   Array.isArray(content) ? content.map((c) => (c && typeof c.text === "string" ? c.text : "")).join("\n") : "";

@@ -792,6 +792,32 @@ or hub screen reads it yet.
   step.
 - **Never committed.** The rule above covers it, and the directory carries its own `.gitignore`.
 
+### One dispatch from the hub (`src/hub/dispatch.ts`)
+
+`dispatch()` runs one agent of `agents/` on one task, in one worktree, over the Claude Agent SDK. No
+command or hub screen calls it yet, and it decides nothing about what comes next. It needs a parity
+checkout: the npm package does not carry `agents/`.
+
+- **What the agent gets.** The prompt, model, effort and tools of its own file, a turn limit and a budget
+  (both required), an explicit environment (no `GITHUB_TOKEN` or other secret of the hub unless the
+  caller passes it) and no user or project settings.
+- **What it may not do.** The table `LAYER` in `src/hub/dispatch-policy.ts` gives each action one owner.
+  A `PreToolUse` hook refuses, for the agent and its subagents: a push to anything but the task's own
+  branch, a merge, a write outside the worktree (its `$TMPDIR` and the agents' output directories under
+  `.parity/` are open), navigation outside `routes.json`, a command it cannot read. The hook reads the
+  text of a command: it does not see what a script does once it runs. Branch protection and a credential
+  with few rights are the wall; this is the guard in front of it. `git config` is read-only for the
+  agent, and `xargs` may not run a command that changes files (use `find … -exec … {} +`).
+- **What needs you.** A CMS publish and a deploy are refused: nobody can be asked yet.
+- **How it ends.** `done` (only with a success result), `failed`, `limited` (budget, turns or the account's
+  limit, with the reset time), `aborted` or `lost` (no result at all). What was not finished is
+  committed and pushed to the task's branch, without `.env*` and key files, and the session id is in
+  `agent-stop`, so a later dispatch can resume it. That git runs without hooks and without the hub's
+  secrets; the push gets the hub's `GH_TOKEN` only for an `https` remote, and not when the repository's
+  own settings name a credential helper, a proxy or a URL rewrite. After a `kill -9` the work is only on the disk.
+- **What it records.** `agent-start` / `agent-stop` / `review-verdict` in `events.jsonl`, every message in the
+  step ledger, one line in `llm-usage.jsonl`.
+
 ### Re-capturing does not revert decisions
 
 `buildMigrationPlan` writes every row `pending`, because the capture is all it knows. Running

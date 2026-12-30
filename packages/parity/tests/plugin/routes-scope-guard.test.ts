@@ -70,7 +70,7 @@ describe("routes-scope-guard hook", () => {
     expect(new RegExp(e.matcher).test("mcp__playwright__browser_click")).toBe(false);
   });
   it("its matcher agrees with src/scope/routes.ts over one table (floor 12)", async () => {
-    const mod = await import(script);
+    const mod = await import(resolve(root, "hooks", "lib", "routes-scope.mjs"));
     const scope = { allow: ["/lookbook", "/lookbook/**", "/a/*/c"], deny: ["/lookbook/draft/**"] };
     const paths = ["/lookbook", "/lookbook/", "/lookbook/x/y", "/lookbooks", "/", "/brand-x", "/lookbook/draft", "/lookbook/draft/a", "/a/b/c", "/a/b/d/c", "https://h.com/lookbook/q?x=1#h", "/account"];
     expect(paths.length).toBeGreaterThanOrEqual(12);

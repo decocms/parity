@@ -1,0 +1,219 @@
+/**
+ * What a dispatch needs from git: where it may push, and how its unfinished work is kept.
+ *
+ * The agent can write the repository's settings through a script, and git runs what they name (a
+ * filter, a credential helper, an ssh command). So git runs here as in a repository nobody vetted:
+ * without hooks and fsmonitor, and with none of the hub's secrets in its environment. Only a command
+ * that talks to a remote gets the hub's token, and only when no setting of the repository can read it.
+ *
+ * What this does not stop: a filter still runs, as this OS user, with `HOME`; a script that changes
+ * the user's own `~/.gitconfig`, a program left running that changes the settings between the check
+ * and the push, and one that reads the memory or the environment of the hub's process. Another OS
+ * user or a sandbox for the agent is the wall for those.
+ */
+import { execFile } from "node:child_process";
+import { realpathSync } from "node:fs";
+
+interface GitResult {
+  ok: boolean;
+  out: string;
+  err: string;
+}
+/** What git needs to run, find the user's settings and sign a commit. No credential is in this list. */
+const PLAIN =
+  /^(PATH|HOME|USER|LOGNAME|LANG|LC_\w+|TZ|TMPDIR|XDG_CONFIG_HOME|DEVELOPER_DIR|GIT_(AUTHOR|COMMITTER)_\w+|GIT_CONFIG_(GLOBAL|SYSTEM|NOSYSTEM)|SYSTEMROOT|WINDIR|COMSPEC|PATHEXT|TEMP|TMP|USERPROFILE|HOMEDRIVE|HOMEPATH|(LOCAL)?APPDATA|PROGRAMDATA|PROGRAMFILES)$/i;
+/** How the user reaches a remote. The agent's own environment has these too, or they hold no secret. */
+const REACH =
+  /^(SSH_AUTH_SOCK|SSH_AGENT_PID|SSH_ASKPASS|GIT_(SSH|SSH_COMMAND|SSH_VARIANT|ASKPASS)|GH_(HOST|CONFIG_DIR)|XDG_\w+|DBUS_SESSION_BUS_ADDRESS|SSL_CERT_(FILE|DIR)|GIT_SSL_\w+|(HTTPS?|NO|ALL)_PROXY)$/i;
+/** The hub's own credentials for a git host (`gh auth git-credential` reads the first four). */
+const TOKENS =
+  /^((GH|GITHUB)(_ENTERPRISE)?_TOKEN|GITLAB_TOKEN|GIT_CONFIG_(PARAMETERS|COUNT|(KEY|VALUE)_\d+))$/;
+/** Settings that put a program or another host between git and an https remote. */
+const SEES_TOKEN = /^(credential|https?|url|protocol)\.|^core\.askpass$|^remote\..*\.(vcs|proxy)$/i;
+
+const pick = (...lists: RegExp[]): NodeJS.ProcessEnv =>
+  Object.fromEntries(Object.entries(process.env).filter(([k]) => lists.some((l) => l.test(k))));
+
+const spawnGit = (cwd: string, args: string[], timeout: number, env: NodeJS.ProcessEnv) =>
+  new Promise<GitResult>((done) =>
+    execFile(
+      "git",
+      ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-C", cwd, ...args],
+      {
+        encoding: "utf8",
+        timeout,
+        maxBuffer: 16 << 20,
+        env: { ...env, GIT_TERMINAL_PROMPT: "0" },
+      },
+      (e, out, err) => done({ ok: !e, out: out.trim(), err: (err || e?.message || "").trim() }),
+    ),
+  );
+
+/** The environment of a command that talks to `remote`. */
+export async function remoteEnv(cwd: string, remote: string): Promise<NodeJS.ProcessEnv> {
+  const plain = (args: string[]) => spawnGit(cwd, args, 15_000, pick(PLAIN));
+  const [url, settings] = await Promise.all([
+    plain(["remote", "get-url", "--push", "--all", remote]),
+    plain(["config", "--list", "--show-scope", "--name-only", "-z"]),
+  ]);
+  // `-z` puts scope and name in fields of their own. The user's own settings are not the agent's doing.
+  const fields = settings.out.split("\0");
+  const planted = fields.some(
+    (f, i) => i % 2 === 1 && /^(local|worktree)$/.test(fields[i - 1] ?? "") && SEES_TOKEN.test(f),
+  );
+  // A path on this disk is a repository whose hooks run here, with this environment.
+  const web = url.ok && url.out.split("\n").every((u) => /^https:\/\//i.test(u));
+  return web && settings.ok && !planted ? pick(PLAIN, REACH, TOKENS) : pick(PLAIN, REACH);
+}
+
+const REMOTE = /^(push|fetch|pull|ls-remote)$/;
+const git = async (cwd: string, args: string[], timeout = 15_000) => {
+  // Without a remote in the arguments git chooses one: `remoteEnv` then finds no url, and gives no token.
+  const env = REMOTE.test(args[0] ?? "")
+    ? await remoteEnv(cwd, args.slice(1).find((a) => !a.startsWith("-")) ?? "")
+    : pick(PLAIN);
+  return spawnGit(cwd, args, timeout, env);
+};
+
+export interface RepoFacts {
+  root: string;
+  branch: string | null;
+  /** Remotes `branch` may be pushed to. Empty = no push at all. */
+  pushTo: string[];
+  aliases: Record<string, string>;
+}
+
+/** @param base the migration's own target branch: never a task's branch, whatever the remote's default is. */
+export async function repoFacts(cwd: string, base?: string): Promise<RepoFacts> {
+  const top = await git(cwd, ["rev-parse", "--show-toplevel"]);
+  if (!top.ok) throw new Error(`${cwd} is not a git worktree: ${top.err}`);
+  const root = realpathSync(top.out);
+  const [head, remotes, alias] = await Promise.all([
+    git(root, ["symbolic-ref", "--short", "-q", "HEAD"]),
+    git(root, ["remote"]),
+    git(root, ["config", "--get-regexp", "^alias\\."]),
+  ]);
+  const branch = head.ok && head.out ? head.out : null;
+  // The remote is asked, because `refs/remotes/<r>/HEAD` is a copy from the clone and nobody updates it.
+  // A remote whose default cannot be read is not pushed to.
+  const defaults = await Promise.all(
+    remotes.out
+      .split("\n")
+      .filter(Boolean)
+      .map(async (r): Promise<[string, string | undefined]> => {
+        const asked = await git(root, ["ls-remote", "--symref", r, "HEAD"]);
+        const local = asked.ok ? null : await git(root, ["symbolic-ref", `refs/remotes/${r}/HEAD`]);
+        return [
+          r,
+          /^ref: refs\/heads\/(\S+)\tHEAD/m.exec(asked.out)?.[1] ??
+            (local?.ok ? local.out.replace(`refs/remotes/${r}/`, "") : undefined),
+        ];
+      }),
+  );
+  const taken = new Set(["main", "master", base, ...defaults.map(([, d]) => d)]);
+  return {
+    root,
+    branch,
+    pushTo: branch && !taken.has(branch) ? defaults.filter(([, d]) => d).map(([r]) => r) : [],
+    aliases: Object.fromEntries(
+      alias.out
+        .split("\n")
+        .filter(Boolean)
+        .map((l) => {
+          const at = l.indexOf(" ");
+          return [l.slice("alias.".length, at), l.slice(at + 1)];
+        }),
+    ),
+  };
+}
+
+export interface Wip {
+  /** The commit that holds the work, when there is any; null when nothing was left to keep. */
+  sha: string | null;
+  pushed: boolean;
+  /** Changed files that stayed out of the commit: secrets by name, and `.parity/`. */
+  left: string[];
+  /** Why the work is not on a remote. */
+  problem?: string;
+}
+
+const KEEP_OUT = [
+  ".parity",
+  "**/.env",
+  "**/.env.*",
+  "**/.dev.vars",
+  "**/*.pem",
+  "**/*.key",
+  "**/*.p12",
+  "**/*.pfx",
+  "**/id_rsa*",
+  "**/id_dsa*",
+  "**/id_ecdsa*",
+  "**/id_ed25519*",
+  "**/.envrc",
+  "**/.npmrc",
+];
+
+/** Commit everything but `KEEP_OUT`. Returns why it could not. */
+async function commitAll(root: string, message: string): Promise<string | null> {
+  // The commit takes the whole index, so what the agent staged itself has to leave it first.
+  const unstaged = await git(root, ["reset", "-q", "--", ...KEEP_OUT.map((g) => `:(glob)${g}`)]);
+  if (!unstaged.ok) return `git reset: ${unstaged.err}`;
+  const added = await git(root, [
+    "add",
+    "-A",
+    "--",
+    ".",
+    ...KEEP_OUT.map((g) => `:(exclude,glob)${g}`),
+    ":(exclude).parity",
+  ]);
+  if (!added.ok) return `git add: ${added.err}`;
+  if ((await git(root, ["diff", "--cached", "--quiet"])).ok) return null;
+  // No signature: a passphrase prompt would hang a shutdown.
+  const done = await git(
+    root,
+    ["-c", "commit.gpgsign=false", "commit", "--no-verify", "-q", "-m", message],
+    60_000,
+  );
+  return done.ok ? null : `git commit: ${done.err}`;
+}
+
+/** Commit what the agent left and push it to the task's own branch. Never throws, never forces. */
+export async function saveWip(repo: RepoFacts, message: string): Promise<Wip> {
+  const { root, branch } = repo;
+  const wip: Wip = { sha: null, pushed: false, left: [] };
+  const problem = (why: string): Wip => ({ ...wip, problem: why });
+  const now = await git(root, ["symbolic-ref", "--short", "-q", "HEAD"]);
+  if (!branch || now.out !== branch)
+    return problem(`the worktree is on ${now.out || "no branch"}, not on the task's branch`);
+  if (!repo.pushTo.length)
+    return problem(
+      `${branch} may not be pushed: it is a default branch, or no remote's default is known`,
+    );
+
+  const failed = await commitAll(root, message);
+  if (failed) return problem(failed);
+  const status = await git(root, ["status", "--porcelain", "-z"]);
+  wip.left = status.out
+    .split("\0")
+    .filter(Boolean)
+    .map((l) => l.replace(/^.. ?/, ""));
+  const ahead = await git(root, ["rev-list", "--count", "HEAD", "--not", "--remotes"]);
+  if (ahead.out === "0") return wip;
+  wip.sha = (await git(root, ["rev-parse", "HEAD"])).out;
+  const own = await git(root, ["config", `branch.${branch}.remote`]);
+  const remote = repo.pushTo.includes(own.out) ? own.out : (repo.pushTo[0] as string);
+  const pushed = await git(
+    root,
+    [
+      "push",
+      "--no-verify",
+      "--no-follow-tags",
+      "--recurse-submodules=no",
+      remote,
+      `HEAD:refs/heads/${branch}`,
+    ],
+    120_000,
+  );
+  return pushed.ok ? { ...wip, pushed: true } : problem(`git push: ${pushed.err}`);
+}
