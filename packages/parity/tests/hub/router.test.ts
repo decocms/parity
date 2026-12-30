@@ -958,6 +958,39 @@ describe("a page whose open cards all wait for a person", () => {
     expect(d.reason).toContain("q-router-1, q-router-2");
   });
 
+  it("stops short of the target, and says what was accepted, once every card is decided", () => {
+    const answered = (q: (typeof both)[number], answer: string) => ({
+      ...q,
+      status: "answered",
+      answer,
+    });
+    const [c, d] = both as [(typeof both)[number], (typeof both)[number]];
+    const end = go({ ...stuck, questions: [answered(c, "as-is"), answered(d, "defer")] });
+    expect(line(end)).toBe("stop owner");
+    expect(end.reason).toContain("the target 90 was not reached: the page is at 71");
+    expect(end.reason).toContain('C (q-router-1 was answered "as-is")');
+    expect(end.reason).toContain('D (q-router-2 was answered "defer")');
+    // One is still open: that one is waited for.
+    expect(line(go({ ...stuck, questions: [answered(c, "as-is"), d] }))).toBe(
+      "wait answer [q-router-2]",
+    );
+    // One goes back to work.
+    const retry = { ...answered(c, "retry"), ts: new Date(min(5)).toISOString() };
+    expect(line(go({ ...stuck, questions: [retry, answered(d, "as-is")] }))).toBe(
+      "dispatch fixer [C] r0 #1",
+    );
+    const settled = { ...stuck, questions: [answered(c, "as-is"), answered(d, "as-is")] };
+    // The page changed, was never triaged, or had reached its target: it is looked at as always.
+    const other = card("X", { page: "/p", component: "Buy", status: "done", mergedAtMs: min(10) });
+    expect(line(go({ ...settled, cards: [...stuck.cards, other] }))).toBe("run measure [] #1");
+    expect(line(go({ ...settled, runs: [] }))).toBe("dispatch triager [] r0 #1");
+    expect(line(go(settled, { reading: { score: 95, runId: "r", atMs: min(5) } }))).toBe(
+      "stop target",
+    );
+    // No card at all is not "everything was accepted".
+    expect(line(go({ runs: stuck.runs }))).toBe("run measure [] #1");
+  });
+
   it("goes on when there is something new to learn or to do", () => {
     const again = (s: Partial<RouterState>, r: Partial<RouterResults> = {}) =>
       line(go({ ...stuck, questions: both, ...s }, r));

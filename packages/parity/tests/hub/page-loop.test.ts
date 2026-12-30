@@ -528,6 +528,13 @@ describe("how it ends", () => {
     expect(out.reason).toContain("q-router-1");
     answerQuestion(s.dir, "q-router-1", "retry", { by: "user" });
     expect(short((await loop()).decisions)[0]).toBe("fixer [shelf-order] r0 #1");
+    // Accepted instead: nothing is paid for again, and the end is not a success.
+    answerQuestion(s.dir, "q-router-2", "as-is", { by: "user" });
+    const over = await loop();
+    expect(over).toMatchObject({ end: "stop", why: "owner", decisions: [], questions: [] });
+    expect(over.reason).toMatch(
+      /95 was not reached.*shelf-order \(q-router-2 was answered "as-is"\)/,
+    );
   });
 
   it("pauses on the account's limit, and that is no attempt", async () => {

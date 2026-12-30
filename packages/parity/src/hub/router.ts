@@ -772,15 +772,15 @@ export function route(state: RouterState, results: RouterResults): Decision {
   ]);
   // The candidate is what the last triage saw, so its findings are on cards already: measuring and triaging it
   // again would pay for the same answer. Cards with no room this round are the exception: they need the next one.
-  const parked = mine.flatMap((c) => (merged(c) ? [] : (openOn(c) ?? [])));
-  if (
-    parked.length &&
+  const left = mine.filter((c) => !merged(c));
+  const parked = left.flatMap((c) => openOn(c) ?? []);
+  const asTriaged =
     !waiting &&
     reading &&
     reading.atMs >= candidateAt &&
     (reading.score ?? NEVER) < (state.target as number) &&
-    latest(filed.map((r) => r.startMs)) > candidateAt
-  ) {
+    latest(filed.map((r) => r.startMs)) > candidateAt;
+  if (asTriaged && parked.length) {
     const on = [...new Set(parked.map((q) => q.id))];
     return say({
       do: "wait",
@@ -788,6 +788,16 @@ export function route(state: RouterState, results: RouterResults): Decision {
       on,
       reason: `nothing changed since the last triage, and its open cards wait for the answer to ${on.join(", ")}`,
       facts: {},
+    });
+  }
+  // Every one of them is decided: there is nobody left to ask, and nothing left to do on this page.
+  if (asTriaged && reading.score !== null && left.length && left.every(heldBack)) {
+    const decided = left.map((c) => `${idOf(c)} (${heldBack(c)})`).join(", ");
+    return say({
+      do: "stop",
+      why: "owner",
+      reason: `the target ${state.target} was not reached: the page is at ${reading.score}, nothing changed since the last triage, and its open cards are settled: ${decided}`,
+      facts: { settled: left.map(idOf) },
     });
   }
   const changedAt = latest([candidateAt, ...filed.map((r) => r.stopMs)]);
