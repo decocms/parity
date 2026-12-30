@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   router already read. Only the owner confirms: the admin token, or with sign-in an owner or admin of the
   organization. An agent cannot: the dispatch policy refuses it, and `parity state` refuses `autonomy` from a
   dispatched agent. The cockpit shows it as "Contrato da execução".
+* **Discovery in the hub (#966 b).** With the contract confirmed, `runDiscovery` dispatches `scout` and records
+  the source (with its cut commit, taken by git, once), the scope's profile, the milestones and the route list
+  in their existing homes, only where nothing is recorded yet. Its answer is checked in code: an empty or
+  partial one is a failure with its reason, and a source the owner has to settle is parked as a question.
 
 ### Security
 

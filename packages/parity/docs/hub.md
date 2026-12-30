@@ -314,6 +314,29 @@ Two actions at the end, with different authority:
 Without an admin token Launch is off and says how to turn it on. `--launch-root` sets where
 migrations are created (default `~/migrations`).
 
+### The run contract, then discovery
+
+After launch, the overview's **Contrato da execução** section shows what the run will do: source and target,
+scope (stage, milestones, routes, PR and fix mode), budget and autonomy, each value with where it comes from
+(recorded, from the form, documented default, not set), and what still needs the owner. The owner confirms
+it once (`POST /api/contract/confirm`, see "What it can change"); until then the run does not go on by
+itself. `decisions` stays `owner` unless the form delegated it.
+
+With the contract confirmed, discovery (`runDiscovery` in `src/hub/discovery.ts`) dispatches `scout` with
+the instructions in `skills/dispatch/SKILL.md` (part `discovery`) and checks its `PARITY_RESULT` in code:
+
+- recorded only where nothing is: `source` (prod URL, kind, live kind, repo, `confirmed`, what was searched
+  and the evidence), `source.snapshot` taken by git from the source checkout, once; `siteProfile`;
+  `milestones` (the form's, or scout's for a content scope; a commerce scope keeps the default purchase
+  journey); `routes.json` through its own writer, only when there is none; `provenance`;
+- an empty or partial answer is `failed` with its reason (no result line, a missing field, a directory that
+  does not exist or is a target, a search that looked nowhere, a content scope with no milestone), and
+  nothing is written;
+- the source gate is the owner's: a repository found where the form said there is no code, or no source
+  found where the form said nothing, is parked as a hard stop (`discovery: source`) and the run waits.
+
+Each run ends with a `discovery-end {status, reason?, recorded?, kept?, dispatch}` event.
+
 ### A Figma file as the source
 
 **Design (Figma file)** is on the Site step (for a migration with no live site) and on Kind and code. Pick a
