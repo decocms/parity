@@ -94,11 +94,11 @@ export function parseScope(raw: string | undefined): { paths?: string[]; error?:
 /** A milestone `--scope` resolved to: the pages a run can be pointed at, and what it names that they cannot cover. */
 interface ScopeMilestone {
   id: string;
-  /** qa.json pages the milestone resolved to: what the run compares. Never empty (refused before). */
+  /** Pages the milestone resolved to (the plan's, or qa.json's with no plan): what the run compares. Never empty (refused before). */
   pages: string[];
   /** The flows readiness judges for it, as in `parity readiness --milestone`. */
   flows: string[];
-  /** Entries that resolved to no qa.json page (a path it does not list, every page kind): reported, never dropped. */
+  /** Entries that resolved to no page (with no plan: a path qa.json does not list, every page kind): reported, never dropped. */
   missing: string[];
 }
 
@@ -108,18 +108,18 @@ interface ScopeMilestone {
  * dir (qa.json's first), so `qa run --scope x` and `parity readiness --milestone x` mean the same
  * pages. Refused with a message, before any browser starts:
  * - an id no milestone has (a typo must not fall through to a full run, nor to a path);
- * - a milestone that resolves to NO qa.json page (only kinds, which need a plan, or paths qa.json
- *   does not list): pointing `run` at nothing would make it discover pages on its own, and a run of
+ * - a milestone that resolves to NO page (of the plan, or of qa.json with no plan, where a kind
+ *   never resolves): pointing `run` at nothing would make it discover pages on its own, and a run of
  *   pages the owner did not name would be read as this milestone's.
  * Pure but for the injected milestone list.
  */
 function resolveScope(
   raw: string | undefined,
-  milestones: () => Array<{ id: string; resolved: string[]; flows: string[]; missing: string[] }>,
+  load: () => { plan: boolean; milestones: Array<{ id: string; resolved: string[]; flows: string[]; missing: string[] }> },
 ): { paths?: string[]; milestone?: ScopeMilestone; error?: string } {
   if (raw === undefined || raw.trim().startsWith("/") || raw.includes(",") || !MILESTONE_ID.test(raw.trim())) return parseScope(raw);
   const id = raw.trim();
-  const all = milestones();
+  const { plan, milestones: all } = load();
   const m = all.find((x) => x.id === id);
   if (!m)
     return {
@@ -127,7 +127,7 @@ function resolveScope(
     };
   if (!m.resolved.length)
     return {
-      error: `--scope ${id}: the milestone resolves to no page of qa.json (unresolved: ${m.missing.join(", ") || "none"}); a page kind needs a plan, and a path must be in qa.json's pages. Nothing to run`,
+      error: `--scope ${id}: the milestone resolves to no page ${plan ? "of the plan" : "of qa.json (no plan: a page kind cannot resolve, and a path must be in qa.json's pages)"} (unresolved: ${m.missing.join(", ") || "none"}). Nothing to run`,
     };
   return { paths: m.resolved, milestone: { id: m.id, pages: m.resolved, flows: m.flows, missing: m.missing } };
 }
@@ -291,7 +291,15 @@ export function planQaRun(
 }
 
 const milestoneLine = (m: ScopeMilestone) =>
-  `milestone ${m.id}: pages ${m.pages.join(", ")}; readiness judges flows ${m.flows.join(", ") || "none"}${m.missing.length ? `; unresolved, reported and never read as clean: ${m.missing.join(", ")}` : ""}`;
+  `milestone ${m.id}: pages ${m.pages.join(", ")}; readiness judges flows ${m.flows.join(", ") || "none"}${m.missing.length ? `; unresolved, reported and never read as clean: ${m.missing.join(", ")}` : ""}. ${MILESTONE_NEVER_CLOSES}`;
+
+/**
+ * Said every time, because the exit code alone reads like a broken run: the score needs a run of
+ * every qa.json page and the sweep is skipped, so those items read runs this command did not write
+ * (or none), and the reading is never `ready`. That is the intended outcome, not a failure to fix.
+ */
+const MILESTONE_NEVER_CLOSES =
+  "A milestone scope never closes go-live: the score and qa-sweep need a full run and a sweep, which a scoped run does not do, so it never exits 0 (2 is expected, 1 if something fails)";
 
 export interface QaRunOptions {
   dir: string;
@@ -386,7 +394,7 @@ export async function qaRunCommand(
       opts.json,
     );
   const output = resolve(opts.output ?? join(dir, "parity-output"));
-  const scope = resolveScope(opts.scope, () => loadMilestones(dir, output).milestones);
+  const scope = resolveScope(opts.scope, () => loadMilestones(dir, output));
   if (scope.error) return fail(scope.error, opts.json);
   // `--step-timeout abc`, 0 or a negative would fire every deadline at once: each step "abandoned"
   // the moment it starts, all of them running at the same time, nothing measured.

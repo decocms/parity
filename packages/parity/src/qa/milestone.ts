@@ -1,8 +1,9 @@
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import chalk from "chalk";
+import { parseIntake } from "../intake/schema.ts";
 import { resolveMilestone } from "../migrate/milestones.ts";
-import { MILESTONE_ID, QA_FILE, type QaContract, parseQaContract, readQaContract } from "./contract.ts";
+import { MILESTONE_FLOWS, MILESTONE_ID, QA_FILE, type QaContract, parseQaContract, readQaContract } from "./contract.ts";
 import { parseTarget } from "./init.ts";
 
 /**
@@ -45,6 +46,17 @@ const list = (v: string): string[] =>
 
 type QaMilestone = NonNullable<QaContract["milestones"]>[number];
 
+/** The ids of intake.json's `scope.milestones` in this dir, if any (unreadable: none). */
+function intakeMilestones(dir: string): string[] {
+  try {
+    const f = join(dir, "intake.json");
+    if (!existsSync(f)) return [];
+    return (parseIntake(JSON.parse(readFileSync(f, "utf8"))).intake?.scope?.milestones ?? []).map((m) => m.id);
+  } catch {
+    return [];
+  }
+}
+
 /** What a milestone names that qa.json's pages cannot resolve: paths it does not list, and every kind. */
 function unresolvedEntries(qa: Pick<QaContract, "pages">, m: QaMilestone): { paths: string[]; kinds: string[] } {
   const r = resolveMilestone({ pages: (qa.pages ?? []).map((path) => ({ path, kind: "unknown" })) }, m);
@@ -75,6 +87,12 @@ export function qaMilestoneCommand(opts: QaMilestoneOptions): number {
   } else {
     const t = parseTarget(opts.target);
     if (t.error) return fail(t.error, opts.json);
+    const flows = opts.flows === undefined ? (existing?.flows ?? []) : list(opts.flows);
+    // Refused here with the list, not only by the schema: a flow nothing judges would leave the
+    // milestone without it in silence (no item, not even an excluded one).
+    const unjudged = flows.filter((f) => !(MILESTONE_FLOWS as readonly string[]).includes(f));
+    if (unjudged.length)
+      return fail(`--flows: readiness judges no flow named ${unjudged.join(", ")} (it judges ${MILESTONE_FLOWS.join(", ")}); nothing would judge it, so the milestone would read without it`, opts.json);
     const pages = opts.pages === undefined ? existing?.pages : list(opts.pages);
     if (!pages?.length)
       return fail(`--pages is required${existing ? " to be non-empty" : " to create a milestone"}: paths (/cart) or page kinds (home, pdp), comma-separated`, opts.json);
@@ -82,7 +100,7 @@ export function qaMilestoneCommand(opts: QaMilestoneOptions): number {
       id: opts.id,
       name: opts.name?.trim() || existing?.name || opts.id,
       pages,
-      flows: opts.flows === undefined ? (existing?.flows ?? []) : list(opts.flows),
+      flows: flows as QaMilestone["flows"],
       ...(t.target !== undefined ? { target: t.target } : existing?.target !== undefined ? { target: existing.target } : {}),
     };
     next = existing ? current.map((x) => (x.id === opts.id ? m : x)) : [...current, m];
@@ -96,10 +114,20 @@ export function qaMilestoneCommand(opts: QaMilestoneOptions): number {
 
   const saved = parsed.contract.milestones?.find((m) => m.id === opts.id);
   const gaps = saved ? unresolvedEntries(parsed.contract, saved) : { paths: [], kinds: [] };
+  // qa.json's milestones come before intake.json's (`loadMilestones`): the first one written hides
+  // every intake milestone, and the last one removed brings them back. Either switch is said.
+  const intake = intakeMilestones(dir);
+  const switched = intake.length && (current.length === 0) !== (next.length === 0) ? (next.length ? "shadows" : "restores") : null;
+  const switchText = switched === "shadows"
+    ? `qa.json now has milestones, so intake.json's (${intake.join(", ")}) are no longer read by parity milestones, readiness --milestone or qa run --scope`
+    : switched === "restores"
+      ? `qa.json has no milestone left: intake.json's (${intake.join(", ")}) are read again`
+      : null;
   if (opts.json) {
-    console.log(JSON.stringify({ ok: true, file: read.path, ...(opts.remove ? { removed: opts.id } : { milestone: saved, unresolved: gaps }) }));
+    console.log(JSON.stringify({ ok: true, file: read.path, ...(opts.remove ? { removed: opts.id } : { milestone: saved, unresolved: gaps }), ...(switched ? { intake: { [switched]: intake } } : {}) }));
     return 0;
   }
+  if (switchText) console.log(chalk.yellow(switchText));
   if (opts.remove) {
     console.log(chalk.green(`removed milestone ${opts.id}`) + chalk.dim(` from ${read.path}`));
     return 0;

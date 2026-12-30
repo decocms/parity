@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { loadMilestones } from "../../src/commands/milestones.ts";
+import { loadMilestones, milestonesCommand } from "../../src/commands/milestones.ts";
 import { milestonesReport } from "../../src/hub/milestones.ts";
 import { parseQaContract } from "../../src/qa/contract.ts";
 import { qaMilestoneCommand } from "../../src/qa/milestone.ts";
@@ -32,6 +32,8 @@ describe("qa.json milestones: the schema", () => {
     ["two milestones with one id", { milestones: [ms(), ms({ name: "Other" })] }, /duplicate milestone id m1/],
     ["an unknown key (strict: a typo is never dropped)", { milestones: [ms({ taget: 90 })] }, /taget|Unrecognized/],
     ["a target out of range", { milestones: [ms({ target: 140 })] }, /target/],
+    // judged by nothing: the milestone would read without the journey the owner asked for
+    ["a flow readiness does not judge (a typo)", { milestones: [ms({ flows: ["purchse-journey"] })] }, /milestones\.0\.flows\.0/],
   ])("refuses %s", (_why, over, msg) => {
     const r = parseQaContract({ ...base, ...over });
     expect(r.contract).toBeUndefined();
@@ -105,12 +107,31 @@ describe("parity qa milestone", () => {
     ["--remove with other options", { remove: true, pages: "/" }, /--remove takes no other option/],
     ["a target out of range", { pages: "/", target: "140" }, /--target/],
     ["an empty target (never read as 0)", { pages: "/", target: "" }, /--target/],
+    ["a flow nothing judges (a typo)", { pages: "/", flows: "purchse-journey" }, /readiness judges no flow named purchse-journey/],
+    ["a flow nothing judges beside a good one", { pages: "/", flows: "login,homepage" }, /no flow named homepage/],
   ])("refuses %s and writes nothing", (_why, o, msg) => {
     write(base);
     const before = readFileSync(join(dir, "qa.json"), "utf8");
     expect(run({ ...o, json: false })).toBe(2);
     expect(out.join("\n")).toMatch(msg);
     expect(readFileSync(join(dir, "qa.json"), "utf8")).toBe(before);
+  });
+
+  it("says when its first milestone starts hiding intake.json's, and when the last one removed brings them back", () => {
+    write(base);
+    writeFileSync(
+      join(dir, "intake.json"),
+      JSON.stringify({ site: { prodUrl: "https://prod.example" }, scope: { milestones: [{ id: "from-intake", name: "x", pages: ["/"], flows: [] }] } }),
+    );
+    expect(run({ pages: "/", json: false })).toBe(0);
+    expect(out.join("\n")).toMatch(/intake\.json's \(from-intake\) are no longer read/);
+    out.length = 0;
+    expect(run({ id: "m2", pages: "/", json: false })).toBe(0); // a second one switches nothing
+    expect(out.join("\n")).not.toMatch(/intake/);
+    run({ id: "m2", remove: true });
+    out.length = 0;
+    expect(run({ remove: true, json: false })).toBe(0);
+    expect(out.join("\n")).toMatch(/intake\.json's \(from-intake\) are read again/);
   });
 
   it("refuses a migration dir, a missing qa.json and an invalid one", () => {
@@ -154,6 +175,21 @@ describe("loadMilestones in standalone QA", () => {
     const m = loadMilestones(dir).milestones[0];
     expect(m?.resolved).toEqual(["/cart"]);
     expect(m?.missing).toEqual(["pdp", "/nope"]);
+  });
+
+  it("an invalid qa.json is reported, never a silent fall-back to the intake", () => {
+    writeFileSync(join(dir, "intake.json"), JSON.stringify(intake));
+    writeFileSync(join(dir, "qa.json"), JSON.stringify({ ...base, milestones: [ms({ flows: ["purchse-journey"] })] }));
+    const r = loadMilestones(dir);
+    expect(r.source).toBe("intake");
+    expect(r.qaInvalid?.errors.join(" ")).toMatch(/milestones\.0\.flows/);
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      milestonesCommand({ dir });
+      expect(String(log.mock.calls[0]?.[0])).toMatch(/qa\.json is invalid, its milestones were not read/);
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it("a migration never reads qa.json's milestones", () => {

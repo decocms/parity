@@ -324,7 +324,22 @@ describe("parity qa run", () => {
         expect(await go({ scope: "cart" }, runners)).toBe(2);
         expect(calls).toEqual([]);
         expect(readdirSync(dir)).toEqual(["qa.json"]);
-        expect(out.join(" ")).toMatch(/resolves to no page of qa\.json \(unresolved: home, pdp, \/not-listed\)/);
+        expect(out.join(" ")).toMatch(/resolves to no page of qa\.json \(no plan: a page kind cannot resolve.*\(unresolved: home, pdp, \/not-listed\)/);
+      });
+
+      it("FALSE POSITIVE guard: a clean milestone run never closes go-live (the score and the sweep need more)", async () => {
+        // the run compared /a cleanly, and only /a: the milestone's own items read clean, but the
+        // score needs every qa.json page and the sweep was skipped, so the reading is not ready
+        const atA = (r: Record<string, unknown>) =>
+          JSON.parse(JSON.stringify(r).replace(/"(url|finalUrl)":"https:\/\/(prod|cand)\.example\/?"/g, '"$1":"https://$2.example/a"'));
+        write({ pages: ["/", "/a"], milestones: [milestone({ pages: ["/a"], flows: [] })] });
+        const { runners } = fake({ run: atA(PAIRED()) });
+        const code = await go({ scope: "cart", json: false }, runners);
+        const snap = readSnapshot();
+        expect(snap.items.find((i: { id: string }) => i.id === "cards").status).toBe("pass"); // the milestone itself is clean
+        expect(snap.ready).toBe(false);
+        expect(code).not.toBe(0);
+        expect(out.join("\n")).toMatch(/A milestone scope never closes go-live/);
       });
 
       it("UNRESOLVED guard: what the milestone names that no page covers is reported and never read as clean", async () => {

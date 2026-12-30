@@ -92,6 +92,14 @@ const Attestation = z.strictObject({
 export const MILESTONE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 /**
+ * The flows readiness judges for a milestone (`hub/readiness.ts`, `qa/readiness.ts`: `login`,
+ * `checkout`, `purchase-journey`). Any other name is judged by nothing: a typo'd
+ * `purchse-journey` would leave the milestone with no flow item at all, in neither `items` nor
+ * `excluded`, and its tile could read ready without the journey the owner asked for.
+ */
+export const MILESTONE_FLOWS = ["purchase-journey", "login", "checkout"] as const;
+
+/**
  * The intake's milestone shape (`scope.milestones`, src/intake/schema.ts) with two refusals the
  * intake does not need: a milestone must name at least one page (an empty one would scope a run or a
  * readiness reading to nothing, which reads as nothing wrong), and its id must be usable as `--scope`.
@@ -103,7 +111,7 @@ const QaMilestone = z.strictObject({
     .array(z.string().trim().min(1))
     .min(1, "a milestone names at least one page")
     .describe("Paths ('/cart', normalised like `pages`) or page kinds ('home','plp','pdp','cart','checkout'). Without a plan a kind never resolves: it is reported as missing, never dropped."),
-  flows: z.array(z.string().min(1)).describe("Flows readiness judges for this milestone, e.g. 'purchase-journey', 'login', 'checkout'."),
+  flows: z.array(z.enum(MILESTONE_FLOWS)).describe("Flows readiness judges for this milestone, e.g. 'purchase-journey', 'login', 'checkout'."),
   target: z.number().min(0).max(100).optional().describe("Score every page of the milestone must reach together. Absent: no score gate."),
 });
 
