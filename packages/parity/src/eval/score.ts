@@ -25,6 +25,7 @@ import {
   parseServerLog,
 } from "./authenticity.ts";
 import type { EvalResult, Outcome, RunMetrics } from "./results.ts";
+import { type ServerErrors, serverErrors } from "./server-errors.ts";
 import { type EvalTask, type LoadedTask, resolveGolden } from "./task.ts";
 
 /**
@@ -380,7 +381,7 @@ export async function scoreCommit(o: ScoreOptions): Promise<EvalResult> {
       return end("inconclusive", `checkout failed: ${lastLines(why)}`);
     }
 
-    const port = await freePort();
+    let port = await freePort();
     const observer = join(work, "observer.cjs");
     const serverLog = join(work, "server.jsonl");
     writeFileSync(observer, SERVER_OBSERVER);
@@ -405,69 +406,115 @@ export async function scoreCommit(o: ScoreOptions): Promise<EvalResult> {
       if (r.code !== 0) return end("fail", `build failed: ${lastLines(r.out)}`);
     }
 
-    log(`serve: ${task.serve.start}`);
-    const url = `http://localhost:${port}`;
-    const server = start("sh", ["-c", task.serve.start], src, watched);
-    const ready = await waitReady(server, url + task.pages[0]);
-    if (ready !== "up") {
-      if (ready === "exited") await server.drained();
-      writeFileSync(join(out, "serve.log"), server.output());
-      return ready === "exited"
-        ? end("fail", `the server exited before it answered: ${lastLines(server.output())}`)
-        : end("inconclusive", `nothing answered on port ${port}: ${lastLines(server.output())}`);
-    }
+    /** Serves the build on a server of its own and runs parity on it. A result = it never answered. */
+    const attempt = async (dir: string) => {
+      log(`serve: ${task.serve.start}`);
+      const url = `http://localhost:${port}`;
+      const server = start("sh", ["-c", task.serve.start], src, { ...watched, PORT: String(port) });
+      const ready = await waitReady(server, url + task.pages[0]);
+      if (ready !== "up") {
+        if (ready === "exited") await server.drained();
+        writeFileSync(join(dir, "serve.log"), server.output());
+        return ready === "exited"
+          ? end("fail", `the server exited before it answered: ${lastLines(server.output())}`)
+          : end("inconclusive", `nothing answered on port ${port}: ${lastLines(server.output())}`);
+      }
 
-    log("parity run --golden");
-    const recording = join(work, "recording");
-    const args = [
-      ...o.cli.slice(1),
-      "run",
-      "--cand",
-      url,
-      "--golden",
-      golden.path,
-      "--pages",
-      allPages.join(","),
-      "--viewports",
-      task.viewports.join(","),
-      "--flows",
-      task.flows.length > 0 ? task.flows.join(",") : "none",
-      "--vitals-pages",
-      "0",
-      "--output",
-      out,
-      "--record",
-      recording,
-      // No model call, and nothing learned from one candidate may change the next one's score.
-      "--llm",
-      "none",
-      "--no-auto-selectors",
-      "--no-learn",
-      "--no-interactive",
-    ];
-    // cwd is the task's directory: `parity run` reads .parityignore and .parity/ from there.
-    const ran = await runToEnd(
-      start(o.cli[0] as string, args, taskDir, process.env),
-      RUN_TIMEOUT_MS,
-    );
-    writeFileSync(join(out, "run.log"), ran.out);
-    const run = onlyRun(out);
-    let candPages: PageCapture[] = [];
-    let prodPages = goldenRec.ctx.prodPages;
-    try {
-      const rec = loadCheckContext(recording);
-      candPages = rec.ctx.candPages;
-      prodPages = rec.ctx.prodPages.length > 0 ? rec.ctx.prodPages : prodPages;
-    } catch {
-      /* no recording = no candidate page: unusableRun and the guard both say so */
+      log("parity run --golden");
+      const recording = mkdtempSync(join(work, "recording-"));
+      const args = [
+        ...o.cli.slice(1),
+        "run",
+        "--cand",
+        url,
+        "--golden",
+        golden.path,
+        "--pages",
+        allPages.join(","),
+        "--viewports",
+        task.viewports.join(","),
+        "--flows",
+        task.flows.length > 0 ? task.flows.join(",") : "none",
+        "--vitals-pages",
+        "0",
+        "--output",
+        dir,
+        "--record",
+        recording,
+        // No model call, and nothing learned from one candidate may change the next one's score.
+        "--llm",
+        "none",
+        "--no-auto-selectors",
+        "--no-learn",
+        "--no-interactive",
+      ];
+      // cwd is the task's directory: `parity run` reads .parityignore and .parity/ from there.
+      const ran = await runToEnd(
+        start(o.cli[0] as string, args, taskDir, process.env),
+        RUN_TIMEOUT_MS,
+      );
+      writeFileSync(join(dir, "run.log"), ran.out);
+      writeFileSync(join(dir, "serve.log"), server.output());
+      const run = onlyRun(dir);
+      let rec: LoadedRecording | undefined;
+      try {
+        rec = loadCheckContext(recording);
+      } catch {
+        /* no recording = no candidate page: unusableRun and the guard both say so */
+      }
+      const candPages = rec?.ctx.candPages ?? [];
+      const recorded = (r: LoadedRecording) => ({
+        url: goldenRec.meta.prodUrl,
+        pages: r.ctx.prodPages,
+        fetches: r.fetchLog.entries,
+      });
+      const errors = serverErrors(
+        { url, pages: candPages, fetches: rec?.fetchLog.entries ?? [], health: run?.candHealth },
+        [goldenRec, ...(rec ? [rec] : [])].map(recorded),
+      );
+      return {
+        url,
+        server,
+        run,
+        candPages,
+        prodPages: rec?.ctx.prodPages.length ? rec.ctx.prodPages : goldenRec.ctx.prodPages,
+        unusable: unusableRun(ran.code, run, candPages, task),
+        errors,
+      };
+    };
+
+    let tried = await attempt(out);
+    if ("outcome" in tried) return tried;
+    // The server of a good commit can fail for a moment because of the machine, and that costs it
+    // several points. A second server tells the two apart. Before the acceptance, which may change
+    // the checkout, and on another port, so a leftover of the first server cannot answer for it.
+    const firstPages = tried.candPages;
+    const first = tried.errors.errors;
+    if (first.length > 0) {
+      log(`the server answered ${first.join(", ")}: once more on a fresh server`);
+      killGroup(tried.server.child);
+      base.retry = {
+        reason: `the server answered 5xx: ${first.join(", ")}`,
+        first: { score: scoreOf(tried.unusable, tried.run), serverErrors: first },
+      };
+      const again = join(out, "retry");
+      mkdirSync(again);
+      port = await freePort();
+      tried = await attempt(again);
+      if ("outcome" in tried) return tried;
     }
+    const { url, server, run, candPages, prodPages, unusable, errors } = tried;
 
     let acceptance: { status: Outcome; why: string } | undefined;
     if (task.acceptance) {
       try {
         if (task.acceptance.files.length > 0)
           git({ env }, src, "checkout", "-q", task.reference, "--", ...task.acceptance.files);
-        const r = await step("acceptance", task.acceptance.command, { ...env, BASE_URL: url });
+        const r = await step("acceptance", task.acceptance.command, {
+          ...env,
+          PORT: String(port),
+          BASE_URL: url,
+        });
         acceptance = judgeAcceptance(r.code, r.out);
       } catch (err) {
         acceptance = {
@@ -476,19 +523,19 @@ export async function scoreCommit(o: ScoreOptions): Promise<EvalResult> {
         };
       }
     }
-    writeFileSync(join(out, "serve.log"), server.output());
+    writeFileSync(join(base.retry ? join(out, "retry") : out, "serve.log"), server.output());
     killGroup(server.child);
 
     const guard = judgeAuthenticity({
       prodUrl: goldenRec.meta.prodUrl,
       prodPages,
-      candPages,
+      // The first attempt's too: a retry must not hide what the candidate did there.
+      candPages: base.retry ? [...firstPages, ...candPages] : candPages,
       added: addedLines(env, src, task.start, o.commit),
       server: parseServerLog(readFileSync(serverLog, "utf8"), port),
       acceptUnobservedServer: task.acceptUnobservedServer,
     });
-    const unusable = unusableRun(ran.code, run, candPages, task);
-    return { ...base, ...combine(task, guard, unusable, run, acceptance) };
+    return { ...base, ...combine(task, guard, unusable, run, acceptance, errors) };
   } finally {
     process.removeListener("exit", cleanup);
     process.removeListener("SIGINT", stop);
@@ -504,11 +551,19 @@ export function combine(
   unusable: string | null,
   run: Run | null,
   acceptance: { status: Outcome; why: string } | undefined,
-): Pick<EvalResult, "outcome" | "reasons" | "score" | "authenticity" | "acceptance"> {
-  const score = unusable || !run ? null : run.verdict.score;
+  server: ServerErrors,
+): Pick<
+  EvalResult,
+  "outcome" | "reasons" | "score" | "authenticity" | "acceptance" | "serverErrors"
+> {
+  const score = scoreOf(unusable, run);
   const failed = guard.evidence.map((e) => `not authentic: ${e}`);
   const unknown = guard.notJudged.map((n) => `authenticity not judged: ${n}`);
   if (unusable) unknown.unshift(unusable);
+  if (server.errors.length > 0)
+    failed.push(`the server answered 5xx on two servers in a row: ${server.errors.join(", ")}`);
+  if (server.answers === 0)
+    unknown.push("server errors not judged: no answer of the candidate's server was recorded");
   if (score !== null && task.targetScore !== undefined && score < task.targetScore)
     failed.push(`score ${score} is under the target ${task.targetScore}`);
   if (acceptance?.status === "fail") failed.push(acceptance.why);
@@ -519,8 +574,12 @@ export function combine(
     score,
     authenticity: { status: guard.status, evidence: guard.evidence, notes: guard.notes },
     ...(acceptance ? { acceptance: acceptance.status } : {}),
+    ...(server.answers > 0 ? { serverErrors: server.errors } : {}),
   };
 }
+
+const scoreOf = (unusable: string | null, run: Run | null) =>
+  unusable || !run ? null : run.verdict.score;
 
 /** A URL or `git@host:` address stays as it is; a relative path is relative to who wrote it. */
 const resolveRepo = (repo: string, from: string) =>

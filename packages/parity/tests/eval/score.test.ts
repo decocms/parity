@@ -1,11 +1,20 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { combine, judgeAcceptance, scoreCommit, unusableRun } from "../../src/eval/score.ts";
+import { serverErrors } from "../../src/eval/server-errors.ts";
 import { type LoadedTask, hashGolden, loadTask } from "../../src/eval/task.ts";
-import { saveCheckContext, saveFetchLog } from "../../src/storage/capture-store.ts";
-import { ParityIgnore, ParityRc } from "../../src/types/schema.ts";
+import { type FetchLog, saveCheckContext, saveFetchLog } from "../../src/storage/capture-store.ts";
+import { type NetworkEntry, ParityIgnore, ParityRc } from "../../src/types/schema.ts";
 import { makePageCapture } from "../helpers/make-page-capture.ts";
 import { makeRun } from "../helpers/make-run.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
@@ -19,10 +28,19 @@ const FAKE_CLI = `
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 const arg = (n) => process.argv[process.argv.indexOf(n) + 1];
 const here = new URL(".", import.meta.url).pathname;
-const html = await (await fetch(arg("--cand"))).text();
+const cand = arg("--cand");
+const res = await fetch(cand);
+const html = await res.text();
+const entry = (url, status) => ({ method: "GET", url, status, resourceType: "fetch", fromCache: false,
+  bytes: null, durationMs: null, cacheControl: null, serverTiming: null, decoSection: null });
+const network = [entry(cand + "/", res.status), entry(cand + "/aborted", 0)];
+for (const path of ["/api/cart", "/missing"]) network.push(entry(cand + path, (await fetch(cand + path)).status));
 cpSync(here + "golden", arg("--record"), { recursive: true });
 const ctx = arg("--record") + "/context.json";
-writeFileSync(ctx, readFileSync(ctx, "utf8").replace('"@@CAND@@"', () => JSON.stringify(html)));
+const rec = JSON.parse(readFileSync(ctx, "utf8").replaceAll("http://localhost:1/", cand + "/").replace('"@@CAND@@"', () => JSON.stringify(html)));
+if (!existsSync(here + "no-evidence")) rec.candPages[0].network = network;
+else rec.candPages[0].finalUrl = "https://elsewhere.example.com/";
+writeFileSync(ctx, JSON.stringify(rec));
 mkdirSync(arg("--output") + "/runs/r1", { recursive: true });
 cpSync(here + "report.json", arg("--output") + "/runs/r1/report.json");
 console.log("evaluator config: " + (existsSync(".parityignore") ? readFileSync(".parityignore", "utf8") : "none"));
@@ -82,6 +100,22 @@ beforeAll(() => {
     "server.mjs": `import { readFileSync } from "node:fs";\n${serverOf('readFileSync("home.blocks.html")')}`,
   });
   commit("broken", { "server.mjs": "syntax error here" });
+  // Each start of the server appends to a file in the checkout, so it knows which start it is.
+  const failing = (when: string, then = "") => ({
+    "server.mjs": `import { createServer } from "node:http";
+import { appendFileSync, readFileSync } from "node:fs";
+appendFileSync("starts", "x");
+const starts = readFileSync("starts", "utf8").length;
+${then}
+createServer((q, r) => {
+  r.statusCode = q.url === "/missing" ? 404 : q.url === "/api/cart" && ${when} ? 500 : 200;
+  r.end(${page});
+}).listen(process.env.PORT);\n`,
+    "spec.txt": "0 passed",
+  });
+  commit("flaky", failing("starts === 1"));
+  commit("failing", failing("true"));
+  commit("gone", failing("true", "if (starts > 1) process.exit(1);"));
   commit("crash", { "server.mjs": 'throw new Error("no start");' });
 
   const visual = { pass: "visual" as const, screenshotPath: "" };
@@ -195,6 +229,138 @@ describe("scoreCommit", () => {
     const lost = await score("f".repeat(40));
     expect(lost).toMatchObject({ outcome: "inconclusive", score: null });
     expect(lost.reasons[0]).toContain("checkout failed");
+  });
+});
+
+const net = (url: string, status: number, method = "GET"): NetworkEntry => ({
+  url,
+  method,
+  status,
+  resourceType: "fetch",
+  fromCache: false,
+  bytes: null,
+  durationMs: null,
+  cacheControl: null,
+  serverTiming: null,
+  decoSection: null,
+});
+
+describe("5xx answers of the candidate's server", () => {
+  const LINE = "GET /api/cart (500)";
+  const first = { score: 70, serverErrors: [LINE] };
+
+  it("a server that fails only on the first start passes, and the retry is in the result", async () => {
+    const r = await score("flaky", {
+      acceptance: {
+        command: 'echo 1 passed; [ "$BASE_URL" = "http://localhost:$PORT" ] && cat starts',
+      },
+    });
+    expect(r).toMatchObject({ outcome: "pass", reasons: [], score: 70, serverErrors: [] });
+    expect(r.retry).toEqual({ reason: `the server answered 5xx: ${LINE}`, first });
+    // Both attempts leave their evidence, and the acceptance ran once, on the second server.
+    for (const d of ["", "retry"])
+      expect(existsSync(join(r.dir ?? "", d, "runs/r1/report.json"))).toBe(true);
+    expect(readFileSync(join(r.dir ?? "", "acceptance.log"), "utf8")).toBe("1 passed\nxx");
+  });
+
+  it("a server that always fails is a fail that names the request, whatever its score", async () => {
+    const r = await score("failing");
+    expect(r).toMatchObject({ outcome: "fail", score: 70, serverErrors: [LINE], retry: { first } });
+    expect(r.reasons).toEqual([`the server answered 5xx on two servers in a row: ${LINE}`]);
+  });
+
+  it("is not flagged when the golden has the same 5xx from production", async () => {
+    cpSync(at("golden"), at("golden-5xx"), { recursive: true });
+    const file = at("golden-5xx", "context.json");
+    const rec = JSON.parse(readFileSync(file, "utf8"));
+    rec.prodPages[0].network = [net(`${PROD}/api/cart`, 500)];
+    writeFileSync(file, JSON.stringify(rec));
+    const golden = { path: "golden-5xx", sha256: hashGolden(at("golden-5xx")) };
+    const r = await score("failing", { golden });
+    expect(r).toMatchObject({ outcome: "pass", reasons: [], serverErrors: [] });
+    expect(r.retry).toBeUndefined();
+  });
+
+  it("a second server that dies fails, and the first attempt stays in the result", async () => {
+    const r = await score("gone");
+    expect(r).toMatchObject({ outcome: "fail", score: null, retry: { first } });
+    expect(r.reasons[0]).toContain("the server exited");
+  });
+
+  it("a 404 and an aborted request are not a retry", async () => {
+    const r = await score("honest");
+    expect(r).toMatchObject({ outcome: "pass", serverErrors: [] });
+    expect(r.retry).toBeUndefined();
+  });
+
+  it("without any recorded answer it says so, and does not claim a clean server", async () => {
+    writeFileSync(at("no-evidence"), "");
+    const r = await score("failing").finally(() => rmSync(at("no-evidence")));
+    expect(r.outcome).toBe("inconclusive");
+    expect(r.reasons[0]).toContain("server errors not judged");
+    expect(r.serverErrors).toBeUndefined();
+  });
+});
+
+describe("serverErrors", () => {
+  const CAND = "http://localhost:4000";
+  const side = (base: string, network: NetworkEntry[], fetches: FetchLog["entries"] = []) => ({
+    url: base,
+    pages: [makePageCapture({ url: `${base}/`, finalUrl: `${base}/`, network })],
+    fetches,
+  });
+
+  it("does not count what production answers with 5xx too, on `www.` or in a check's request", () => {
+    const cand = side(
+      CAND,
+      [net(`${CAND}/api/stock?sku=1`, 500)],
+      [{ method: "GET", url: `${CAND}/llms.txt`, status: 503 }],
+    );
+    const prod = side(PROD, [net(`${PROD}/api/stock?sku=1`, 502)]);
+    const golden = side(PROD, [], [{ method: "GET", url: `${PROD}/llms.txt`, status: 500 }]);
+    const apex = { ...prod, url: PROD.replace("www.", "") };
+    expect(serverErrors(cand, [apex, golden]).errors).toEqual([]);
+    // The same evidence without production's: this is what the filter removes.
+    expect(serverErrors(cand, []).errors).toEqual([
+      "GET /api/stock?sku=1 (500)",
+      "GET /llms.txt (503)",
+    ]);
+    // Another query or another method is another request.
+    const others = side(CAND, [
+      net(`${CAND}/api/stock?sku=2`, 500),
+      net(`${CAND}/api/stock?sku=1`, 500, "POST"),
+    ]);
+    expect(serverErrors(others, [prod]).errors).toHaveLength(2);
+  });
+
+  it("does not count another site's 5xx, also when a page or a request was redirected there", () => {
+    const cand = side(
+      CAND,
+      [net("https://pixel.example.com/t", 503)],
+      [{ method: "GET", url: `${CAND}/go`, finalUrl: "https://pay.example.com/", status: 502 }],
+    );
+    cand.pages.push(
+      makePageCapture({
+        url: `${CAND}/checkout`,
+        finalUrl: "https://pay.example.com/",
+        status: 503,
+      }),
+    );
+    expect(serverErrors(cand, [])).toEqual({ answers: 1, errors: [] });
+  });
+
+  it("counts a 5xx that only the health recheck saw", () => {
+    const probe = { bytes: 1, ms: 1 };
+    const evidence = [
+      {
+        url: `${CAND}/men`,
+        kind: "server-error" as const,
+        before: { ...probe, status: 200 },
+        after: { ...probe, status: 500 },
+      },
+    ];
+    const health = { degraded: true, baselined: 1, captures: 0, evidence };
+    expect(serverErrors({ ...side(CAND, []), health }, []).errors).toEqual(["GET /men (500)"]);
   });
 });
 
@@ -313,8 +479,11 @@ describe("unusableRun", () => {
   });
 
   it("a run that measured nothing is inconclusive, never a pass or a fail on score 0", () => {
+    const clean = { answers: 1, errors: [] };
     const guard = { status: "pass" as const, evidence: [], notJudged: [], notes: [] };
-    expect(combine({ targetScore: 80 }, guard, "nothing measured", run, undefined)).toMatchObject({
+    expect(
+      combine({ targetScore: 80 }, guard, "nothing measured", run, undefined, clean),
+    ).toMatchObject({
       outcome: "inconclusive",
       score: null,
     });

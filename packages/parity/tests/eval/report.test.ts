@@ -33,6 +33,21 @@ const report = (results: EvalResult[], unreadable = 0) =>
   buildReport({ results, unreadable }, SIDES);
 const metrics = (over: EvalResult["metrics"]) => ({ metrics: { ...result().metrics, ...over } });
 
+describe("retries", () => {
+  it("shows how many results needed one, whatever their outcome", () => {
+    const retry = {
+      reason: "the server answered 5xx: GET / (500)",
+      first: { score: 80, serverErrors: ["GET / (500)"] },
+    };
+    const r = report([result(), result({ retry }), result({ retry, outcome: "fail" })]);
+    expect(r.rows).toMatchObject([{ runs: 3, passed: 2, failed: 1, retried: 2 }]);
+    const [head, , row] = formatReport(r, SIDES)
+      .split("\n")
+      .map((l) => l.split(" | "));
+    expect(row?.[head?.indexOf("Retried") ?? -1]).toBe("2");
+  });
+});
+
 describe("stat and compareStat", () => {
   it("median and spread", () => {
     expect(stat([])).toBeNull();
