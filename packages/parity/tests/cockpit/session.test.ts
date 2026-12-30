@@ -108,5 +108,11 @@ describe("cockpit: the session", () => {
     });
     expect(await loadSession()).toBeNull();
     expect(me()?.id).toBe("user_ana");
+    // The proxy in front of a hub that restarts answers for it.
+    for (const status of [502, 503]) {
+      answer(status, "<html>");
+      expect(await loadSession()).toBeNull();
+      expect([signedIn(), me()?.id]).toEqual([true, "user_ana"]);
+    }
   });
 });
