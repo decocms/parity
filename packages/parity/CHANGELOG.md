@@ -47,11 +47,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-* **Capabilities in the hub.** The overview shows what the migration turns on and off, where each state
-  comes from, and what a change stops (checks, flows, agents, go-live items, each with its reason)
-  before it is saved. Saving needs the admin token and logs `capabilities-changed {by: "hub"}`; an
-  invalid file is an error, never "all on". Go-live lists excluded items with their reason, apart from
-  what passed. New: `GET|PUT /api/capabilities`, `POST /api/capabilities/preview`, MCP `CAPABILITIES`.
+* **Step ledger: every step of an SDK dispatch is recorded (#904).** `.parity/steps/<dispatchId>.jsonl`
+  holds what an agent did, step by step, mapped from the Claude Agent SDK stream: redacted before the
+  write, numbered per dispatch, with every loss reported as a gap. Library only for now; the hub's
+  dispatch is its first writer. The SDK is pinned to 0.3.358. The shared redaction now also covers
+  quoted JSON values, prefixed names (`DB_PASSWORD`), `Basic` credentials, cookies, passwords in URLs
+  and PEM keys. See `docs/migrate.md`.
 * **Cockpit: the active organization is on every screen, and people in several switch it there.** A switch reloads
   every open tab from `/`, and the hub refuses (`409`) a call from a page that was opened in another organization, so
   a forgotten tab cannot write into the wrong migration. Members see the reason in place of controls the hub would
@@ -63,13 +64,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (`PARITY_HUB_CREDENTIALS_KEY`, or a 0600 key file made on first use) and never shown again. Subscription sign-in is
   refused for organizations. **With sign-in on, launching a migration and the general chat now run on the
   organization's key and are refused without one**; they used the machine's own login. A hub without sign-in
-  is unchanged. Git, CMS and commerce credentials are not covered yet. See `docs/hub.md`.
+  is unchanged. See `docs/hub.md`.
+* **GitHub, VTEX CMS and Nuvemshop credentials per organization (#909, part d).** Under Configurações › Credenciais,
+  with the same rules and the same encryption as the Claude keys. **Agents do not use them yet**: they keep the hub
+  machine's logins until the dispatch is wired to them. See `docs/hub.md`.
 * **The migration timeline, in the browser's Activity screen and in the MCP App.** Items are grouped by day, and
   what arrives while you read further down waits behind a counter instead of moving the list. "Nothing happened
   yet", "nothing matches this filter" and "could not read" are different screens. In a host that offers them, the
   App also has a fullscreen button and "Perguntar sobre isto" on an event or a card, which puts it, redacted and
   marked as untrusted data, in the conversation's context without making the model act. The handshake now sends
   `appInfo`, without which a host on the official SDK refuses it. See `docs/hub.md`.
+* **Capabilities in the hub.** The overview shows what the migration turns on and off, where each state
+  comes from, and what a change stops (checks, flows, agents, go-live items, each with its reason)
+  before it is saved. Saving needs the admin token and logs `capabilities-changed {by: "hub"}`; an
+  invalid file is an error, never "all on". Go-live lists excluded items with their reason, apart from
+  what passed. New: `GET|PUT /api/capabilities`, `POST /api/capabilities/preview`, MCP `CAPABILITIES`.
 * **Pages, Rounds and Go-live in the MCP App,** drawn with the browser's own components. Go-live is read-only
   there and says where the owner changes each thing. A failed read of the readiness list, the coverage, the
   routes or the time now says so, in the browser too, where it stayed on "reading" for ever; and with no run
@@ -87,7 +96,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   Only members of that one organization get in; membership is confirmed again within 5 minutes, and access
   stops when Studio cannot confirm it. Admins are the people the operator names; everyone else reads. With it on,
   the shared token and the admin token open nothing (MCP clients and `parity chat say` included) and the side by
-  side is off, because the compared sites would run with the person's session. See `docs/hub.md`, "Sign in with
+  side is off unless it has an address of its own, because the compared sites would run with the person's session. See `docs/hub.md`, "Sign in with
   Studio".
 * **Hub: every migration belongs to one organization (`orgId` in `hub.json`), and `--sign-in-org` takes
   several.** Each organization sees only its own migrations; another's answers the same 404 as one that does not
@@ -95,6 +104,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `orgId` is visible to nobody**, so add it to the entries you already have. Launching, the general chat and the
   Claude accounts are the operators' (`--admins`) until organizations have their own machines. Without sign-in
   nothing changes. The MCP tool `RUN_REPORT` no longer accepts a run id with a path in it.
+* **Hub: the side by side works with sign-in, from an address of its own (`--compare-url`,
+  `PARITY_HUB_COMPARE_URL`).** The compared sites are served on another hostname that never receives the session
+  and answers no hub route, behind a one-use grant tied to the session, its organization and the migration.
+  `https://*.compare.example.net` gives each migration its own host, and is required with several organizations.
+  An address that would share the hub's cookies refuses to start. *Annotate* stays off with sign-in. Without the
+  flag the side by side stays refused, as before; without sign-in nothing changes. See `docs/hub.md`, "The side
+  by side with sign-in".
 * **Hub settings redone on the design system, and four ways to add a Claude account.** `/settings` is now
   three tabs (Contas do Claude, Máquinas, Hub) built from `@decocms/ui` (surfaces, dialogs, sheets,
   confirmations instead of `window.confirm`/`prompt`), with the admin token behind a lock in the header.
@@ -102,6 +118,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and the code), a pasted **token**, an **API key** (leased into `ANTHROPIC_API_KEY`), or **imported**
   from the hub computer's own Claude Code login. Each row shows when and on which machine the account was
   last used, never a secret. Per-account **caps** on the estimated 5h and weekly allowance (default 100%).
+* **`parity eval score` and `parity eval report`: measure two agents on the same fixed tasks.** A task
+  file pins the start, the reference, the pages and a frozen production. `score` checks a finished
+  commit out in a clean directory, builds and serves it, runs `parity run --golden` with the task's own
+  parity config, runs the acceptance test taken from the reference, and fails a candidate that proxies,
+  embeds or pastes production. `report` gives median, spread and cost per page that reached the target,
+  and decides: a difference smaller than the spread is a tie, missing data is `inconclusive`. Neither
+  runs an agent or calls a model. See `docs/eval.md`.
+* **`parity eval score` scores a commit once more when its server answered 5xx.** The same build runs on a
+  fresh server. A second clean attempt is the result; a second 5xx is a `fail` that names the requests. Both
+  scores stay in the result (`retry`, `serverErrors`), a 5xx that production gives too does not count, and
+  `parity eval report` shows how many results needed a retry.
+* **Prices for `claude-opus-5-6` and `claude-sonnet-5-6`** in the default price table (list prices of
+  2026-12-29), so `parity usage` and `parity agents` no longer report their dispatches as unpriced.
 * **Claude accounts managed from the hub (`/settings`, "Contas do Claude").** The hub keeps the accounts
   (token write-only, 0600, plus a no-secret `.accounts.json`): add, edit, park, remove; a plan type
   per account; time windows, role and model restrictions; an estimated usage meter. Sandboxes lease an

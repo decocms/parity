@@ -56,6 +56,11 @@ describe("ask about this", () => {
     );
   });
 
+  it("a password in an address does not leave", () => {
+    const text = event({ message: "clone https://ana:hunter2pass@git.example.com/a.git" });
+    expect(dataOf(text).what).toBe("clone https://ana:[redacted]@git.example.com/a.git");
+  });
+
   it("stays short whatever the item carries", () => {
     const text = askText(
       "event",

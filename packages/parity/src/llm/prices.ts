@@ -6,7 +6,7 @@
  * `PARITY_PRICES` / `--prices` (a JSON file of the same shape) replaces it wholesale when set.
  *
  * Source: https://platform.claude.com/docs/en/about-claude/pricing, "Model pricing", as listed
- * 2026-12-18; USD per million tokens. `cacheCreation` is the 5-minute cache write and
+ * 2026-12-29; USD per million tokens. `cacheCreation` is the 5-minute cache write and
  * `cacheCreation1h` the 1-hour one: the two are billed differently and a transcript splits them
  * (`usage.cache_creation.ephemeral_5m/1h`). Where a transcript only has the total, the 5-minute rate
  * (the lower one) is used and the cost is flagged partial, so the number is a floor.
@@ -26,8 +26,10 @@ export interface ModelPrice {
 
 export const DEFAULT_PRICES: Record<string, ModelPrice> = {
   "claude-fable-5-2": { input: 8, output: 40, cacheRead: 0.2, cacheCreation: 10, cacheCreation1h: 16 },
+  "claude-opus-5-6": { input: 4, output: 20, cacheRead: 0.2, cacheCreation: 5, cacheCreation1h: 8 },
   "claude-opus-5-5": { input: 4, output: 20, cacheRead: 0.2, cacheCreation: 5, cacheCreation1h: 8 },
   "claude-opus-5": { input: 5, output: 25, cacheRead: 0.5, cacheCreation: 6.25, cacheCreation1h: 10 },
+  "claude-sonnet-5-6": { input: 2, output: 10, cacheRead: 0.1, cacheCreation: 2.5, cacheCreation1h: 4 },
   "claude-sonnet-5-5": { input: 2, output: 10, cacheRead: 0.1, cacheCreation: 2.5, cacheCreation1h: 4 },
   "claude-sonnet-5": { input: 2, output: 10, cacheRead: 0.2, cacheCreation: 2.5, cacheCreation1h: 4 },
   "claude-sonnet-4-6": { input: 3, output: 15, cacheRead: 0.3, cacheCreation: 3.75, cacheCreation1h: 6 },

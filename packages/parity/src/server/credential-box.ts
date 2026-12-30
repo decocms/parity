@@ -5,7 +5,8 @@ import { dirname, join } from "node:path";
 /**
  * Encryption at rest for the credentials organizations trust the hub with: AES-256-GCM, one random
  * nonce per value. The organization and the credential's name are authenticated with it, so a value
- * copied into another organization's record, or under another name, does not open.
+ * copied into another organization's record, or under another name, does not open. So is its kind, when it has
+ * one: a Claude key is sealed without, exactly as before there were kinds, so what was stored then still opens.
  *
  * It fails closed. A key that is lost, wrong or readable by others opens nothing and seals nothing: a new
  * key is made only when nothing was ever sealed here (`.key-check`, a constant sealed with the first key,
@@ -20,8 +21,8 @@ export const KEY_ENV = "PARITY_HUB_CREDENTIALS_KEY";
 export class CredentialLocked extends Error {}
 
 export interface CredentialBox {
-  seal(org: string, id: string, secret: string): string;
-  open(org: string, id: string, sealed: string): string;
+  seal(org: string, id: string, secret: string, kind?: string): string;
+  open(org: string, id: string, sealed: string, kind?: string): string;
   /** Why nothing can be sealed or opened now; null = nothing wrong (a key not made yet included). */
   problem(): string | null;
 }
@@ -35,24 +36,30 @@ const blocked = (why: string) =>
   new CredentialLocked(`as credenciais das organizações estão bloqueadas neste hub: ${why}`);
 const code = (e: unknown) => (e as NodeJS.ErrnoException).code;
 
-const aad = (org: string, id: string) =>
-  Buffer.from(JSON.stringify(["parity-hub-credential", 1, org, id]));
+const aad = (org: string, id: string, kind?: string) =>
+  Buffer.from(JSON.stringify(["parity-hub-credential", 1, org, id, ...(kind ? [kind] : [])]));
 
-function encrypt(key: Buffer, org: string, id: string, secret: string): string {
+function encrypt(key: Buffer, org: string, id: string, secret: string, kind?: string): string {
   const nonce = randomBytes(NONCE);
   const c = createCipheriv("aes-256-gcm", key, nonce, { authTagLength: TAG });
-  c.setAAD(aad(org, id));
+  c.setAAD(aad(org, id, kind));
   const body = Buffer.concat([c.update(secret, "utf8"), c.final()]);
   return PREFIX + Buffer.concat([nonce, c.getAuthTag(), body]).toString("base64url");
 }
 
-function decrypt(key: Buffer, org: string, id: string, sealed: string): string | null {
+function decrypt(
+  key: Buffer,
+  org: string,
+  id: string,
+  sealed: string,
+  kind?: string,
+): string | null {
   if (!sealed.startsWith(PREFIX)) return null;
   const raw = Buffer.from(sealed.slice(PREFIX.length), "base64url");
   if (raw.length <= NONCE + TAG) return null;
   try {
     const d = createDecipheriv("aes-256-gcm", key, raw.subarray(0, NONCE), { authTagLength: TAG });
-    d.setAAD(aad(org, id));
+    d.setAAD(aad(org, id, kind));
     d.setAuthTag(raw.subarray(NONCE, NONCE + TAG));
     return Buffer.concat([d.update(raw.subarray(NONCE + TAG)), d.final()]).toString("utf8");
   } catch {
@@ -117,10 +124,10 @@ export function credentialBox(o: { dir: string; key?: string; keyFile?: string }
   }
 
   return {
-    seal: (org, id, secret) => encrypt(key(true) as Buffer, org, id, secret),
-    open(org, id, sealed) {
+    seal: (org, id, secret, kind) => encrypt(key(true) as Buffer, org, id, secret, kind),
+    open(org, id, sealed, kind) {
       const k = key(false);
-      const secret = k && decrypt(k, org, id, sealed);
+      const secret = k && decrypt(k, org, id, sealed, kind);
       if (!secret)
         throw new CredentialLocked(
           "esta credencial não abre: foi alterada ou não é desta organização. Remova e adicione de novo",

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ESTIMATE_NOTE, MARGIN_NOTE, PLAN_LABEL, ROUTING_NOTE, agoText, buildWindow, daysText, capText, expiresText, keyText, lastUsedText, parseCap, etaText, listText, parseList, scopeText, stateText, usageText, windowText } from "../../../cockpit/src/lib/accounts.ts";
+import { ORG_TOOLS } from "../../../cockpit/src/lib/accounts.ts";
+import { TOOLS, TOOL_KINDS } from "../../src/server/org-tools.ts";
 import type { AccountUsage } from "../../../cockpit/src/lib/hub.ts";
 
 const usage = (over: Partial<AccountUsage> = {}): AccountUsage => ({
@@ -33,6 +35,13 @@ describe("accounts screen logic", () => {
     expect(keyText({ live: null }, now)).toBe("não verificada");
     expect(keyText({ live }, now)).toBe("aceita pela Anthropic há 10 min");
     expect(keyText({ live: { ...live, invalid: true } }, now)).toBe("recusada pela Anthropic há 10 min");
+  });
+
+  it("offers each tool the hub accepts, asking for exactly what it needs", () => {
+    expect(ORG_TOOLS.length).toBe(3);
+    expect(ORG_TOOLS.map((t) => [t.base, t.fields.map((f) => f.key)])).toEqual(
+      TOOL_KINDS.map((k) => [`/api/org-accounts/${k}`, Object.keys(TOOLS[k].fields)]),
+    );
   });
 
   it("marks every number as an estimate and never invents one for a plan with no allowance", () => {

@@ -157,6 +157,10 @@ export const PARITY_ENTRIES: readonly LayoutItem[] = [
     noDuplicate: "a capabilities key in migration.json",
   }),
   file("events.jsonl", "`parity event`, the hooks", "parity state get events.jsonl --type <type> --since 6h --limit 50 --json", { neverReadWhole: true }),
+  internal("steps/", "the process that runs a dispatch over the Agent SDK (`openSteps`, src/steps/ledger.ts): <dispatchId>.jsonl, every step of one dispatch, redacted; read by the hub through `readSteps` / `readStep`, never committed", {
+    neverReadWhole: true,
+    noDuplicate: "events.jsonl — it keeps the milestones of the run, not the steps of an agent",
+  }),
   file("questions.jsonl", "`parity question add|answer`", "parity question list --json"),
   file("feedback.jsonl", "`parity feedback record`", "parity feedback list --json", { neverReadWhole: true }),
   file("feedback-filed.json", "`parity feedback file`", "parity feedback list --json"),

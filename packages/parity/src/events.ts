@@ -29,19 +29,23 @@ export interface MigrationEvent {
 /**
  * Append one event to `<dir>/events.jsonl` (dir defaults to `.parity`). The
  * timestamp is stamped here so every emitter is consistent. Never throws — a
- * failed emit must not take a real command down with it.
+ * failed emit must not take a real command down with it. Returns whether the line reached the file,
+ * for the caller that has to say the same thing again when it did not.
  */
-export function emitEvent(dir: string, type: string, data: Record<string, unknown> = {}): void {
+export function emitEvent(dir: string, type: string, data: Record<string, unknown> = {}): boolean {
+  let written = false;
   try {
     const file = join(dir, "events.jsonl");
     mkdirSync(dirname(file), { recursive: true });
     const event: MigrationEvent = { ts: new Date().toISOString(), type, ...data };
     appendFileSync(file, `${JSON.stringify(event)}\n`);
+    written = true;
     afterEmit(dir, type, data);
     notifyEvent(dir, type, data);
   } catch {
     /* an activity-log write must never break the command that emitted it */
   }
+  return written;
 }
 
 /**

@@ -376,7 +376,9 @@ export const S = {
   },
   side: {
     signedIn: "O lado a lado fica desligado com o login",
-    signedInWhy: "Os sites comparados rodariam no endereço do hub, com acesso à sua sessão. Enquanto eles não tiverem um endereço próprio, abra cada site em uma aba.",
+    signedInWhy: "Os sites comparados rodariam no endereço do hub, com acesso à sua sessão. Enquanto eles não tiverem um endereço próprio (quem opera o hub define com --compare-url), abra cada site em uma aba.",
+    paneFailed: "O hub não respondeu o endereço dos painéis.",
+    annotateOff: "Anotar fica desligado com o login: os sites rodam em outro endereço, e o hub não lê o que você clica neles. Descreva o ponto em Tarefas.",
     noPreview: "Nenhum preview da candidata está rodando",
     why: "O lado a lado compara a produção com a candidata rodando na máquina da migração. Sem um servidor de preview no ar não há o que mostrar.",
     whyStopped: "O run está parado, então nenhum agente vai subir o preview sozinho.",

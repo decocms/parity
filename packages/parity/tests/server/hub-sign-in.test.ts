@@ -8,7 +8,8 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { request } from "node:http";
+import { createServer, request } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { signEvent } from "../../src/hub/chat-bot.ts";
@@ -467,9 +468,12 @@ describe("hub: sign in with Studio", () => {
       "/p/https/www.example.com/",
       "/m/alpha/proxy?url=https://www.example.com/",
       "/m/alpha/p/https/www.example.com/app.js",
+      "/m/alpha/api/pane?url=https://www.example.com/",
     ]) {
       const r = await b.go(p);
-      expect([r.status, (await r.json()).code], p).toEqual([403, "proxy"]);
+      const refused = await r.json();
+      expect([r.status, refused.code], p).toEqual([403, "proxy"]);
+      expect(refused.error).toContain("--compare-url");
     }
     expect((await b.go("/api/hub")).headers.get("content-security-policy")).toContain("sandbox");
     expect((await b.go("/")).headers.get("content-security-policy")).toContain("script-src 'self'");
@@ -551,6 +555,9 @@ describe("hub: sign in with Studio", () => {
     "/api/org-accounts/login",
     "/api/org-accounts/import",
     "/api/org-accounts/probe/x",
+    "/api/org-accounts/github",
+    "/api/org-accounts/vtex-cms/accounts/x",
+    "/api/org-accounts/nuvemshop/probe/x",
     "/api/chat/say",
     "/hub-shots/s-abc.png",
     "/p/https/www.example.com/x",
@@ -622,6 +629,59 @@ describe("hub: sign in with Studio", () => {
     }
     expect(walked).toBeGreaterThanOrEqual(640);
   });
+
+  it("no route exists at the compared sites' address, signed in or not, whatever credential comes along", async () => {
+    expect(literal.size).toBeGreaterThanOrEqual(65);
+    expect(literal).toContain("/api/pane");
+    expect(patterns.length).toBe(PATTERNS);
+    expect(routes.length).toBeGreaterThanOrEqual(90);
+    const probe = createServer();
+    await new Promise<void>((r) => probe.listen(0, "127.0.0.1", r));
+    const { port } = probe.address() as AddressInfo;
+    await new Promise((r) => probe.close(r));
+    await start({ port, compareUrl: `http://localhost:${port}` });
+    await b.signIn();
+    const at = (method: string, path: string, host: string) =>
+      new Promise<string>((done, fail) => {
+        const req = request(`${hub.url}${path}`, {
+          method,
+          headers: {
+            host,
+            // The session itself: a browser does not send it here, and it must not matter if one did.
+            cookie: [...b.jar].map(([k, v]) => `${k}=${v}`).join("; "),
+            authorization: `Bearer ${TOKEN}`,
+            "x-parity-admin": ADMIN,
+            origin: `http://${host}`,
+            "sec-fetch-site": "same-origin",
+          },
+        });
+        req.on("error", fail).on("response", async (r) => {
+          let text = "";
+          for await (const c of r) text += c;
+          done(`${r.statusCode} ${text}`);
+        });
+        req.end();
+      });
+    expect(await at("GET", "/api/hub", `127.0.0.1:${port}`)).toMatch(/^200 /); // the credentials are good ones
+    let walked = 0;
+    // `EXEMPT` too: the ways in and the machine doors are the hub's.
+    for (const p of routes) {
+      for (const prefix of ["", "/m/alpha", `/c/${"0".repeat(32)}`]) {
+        // Only a pane's own two shapes get as far as asking for its cookie.
+        const pane = prefix.startsWith("/c/") && /^\/(?:proxy$|p\/.)/.test(p);
+        for (const method of ["GET", "HEAD", "POST", "PUT", "DELETE"]) {
+          const got = await at(method, `${prefix}${p}`, `localhost:${port}`);
+          if (pane) expect(got, `${method} ${prefix}${p}`).toMatch(/^403 /);
+          else
+            expect(got, `${method} ${prefix}${p}`).toBe(
+              method === "HEAD" ? "404 " : "404 not found",
+            );
+          walked++;
+        }
+      }
+    }
+    expect(walked).toBeGreaterThanOrEqual(90 * 15);
+  }, 60_000);
 
   it("a member's writes are refused on every route but the listed reads", async () => {
     await start({}, { admins: [] });
