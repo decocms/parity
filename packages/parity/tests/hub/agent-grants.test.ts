@@ -85,7 +85,7 @@ describe("the MCP servers of an agent's front matter", () => {
     const up = await stop("fixer", init({ name: CONTEXT7, status: "connected" }));
     expect(Object.keys(up.options?.mcpServers ?? {})).toEqual([CONTEXT7, "parity"]);
     expect(up.options?.mcpServers?.[CONTEXT7]).toEqual({
-      ...{ type: "http", url: "https://mcp.context7.com/mcp", alwaysLoad: true },
+      ...{ type: "http", url: "https://mcp.context7.com/mcp", alwaysLoad: true, timeout: 60_000 },
     });
     expect(up.options?.strictMcpConfig).toBe(true);
     expect(up.down).toBeUndefined();

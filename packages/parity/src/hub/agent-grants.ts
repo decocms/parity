@@ -63,9 +63,10 @@ export function serversOf(tools: string[]) {
   const known = names.filter((n) => Object.hasOwn(MCP_SERVERS, n));
   return {
     // `alwaysLoad`: its tools are in the first prompt, for which the SDK waits up to 5 s. Otherwise they wait
-    // behind a tool search that no agent has.
+    // behind a tool search that no agent has. `timeout`, per call: the SDK's own default is practically none, and
+    // a call never answered would hold the page for good (turns and dollars do not count time).
     servers: Object.fromEntries(
-      known.map((n) => [n, { ...MCP_SERVERS[n], alwaysLoad: true }]),
+      known.map((n) => [n, { ...MCP_SERVERS[n], alwaysLoad: true, timeout: 60_000 }]),
     ) as Record<string, McpHttpServerConfig>,
     missing: names.filter((n) => !known.includes(n)),
   };
