@@ -1,3 +1,4 @@
+import { PARTIAL_CHECKS } from "../scope/capabilities.ts";
 import type { CheckResult, DataLayerEvent, Issue, StepCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 import { unitCounts } from "./lib/counts.ts";
@@ -61,7 +62,7 @@ export function datalayerDiff(ctx: CheckContext): CheckResult {
     ...(commerceOff
       ? {
           summary: `${r.summary}; e-commerce events excluded: purchase-journey is off (${commerceOff.reason})`,
-          excluded: { capability: "purchase-journey", reason: commerceOff.reason, part: "e-commerce events" },
+          excluded: { capability: "purchase-journey", reason: commerceOff.reason, part: PARTIAL_CHECKS["purchase-journey"].part },
         }
       : {}),
   });

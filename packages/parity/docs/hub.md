@@ -101,8 +101,21 @@ agora* and the run's state (the orchestrator itself may still be `rodando` below
   - **The conversation** comes from `GET /api/sessions/chat?key=<entry>` (`src/hub/chat.ts`), which
     reads the session's Claude Code transcript: what the agent said, each tool call on one line
     (a dispatch reads `→ porter: <description>`), tool errors in red, and harness text (hook context,
-    reminders) folded. It is polled every 4 s while the session runs. It reads only the last 4 MB
-    of the file and keeps the last 400 items.
+    reminders) folded. It is polled every 4 s while the session runs.
+  - **A call and its result are one line**, paired by the id they share (`callId`), never by position.
+    It reads *ok*, *erro*, *aguardando resultado* (the session still runs), *sem resultado registrado* (it
+    does not) or *Resultado sem a chamada*. Opening the line reads that one call in full with
+    `&call=<callId>`: `{id, input, output, error}`, where `input: null` = the call is not in the transcript
+    and `output: null` = no result is. The list itself carries no output other than an error's text.
+  - **Pages.** The answer is the newest page: about 400 items, or 4 MB of the file. `older` is the cursor
+    of the page before; send it back as `&before=<older>`. `null` = this page starts at the first line. The
+    screen asks for it when the reader scrolls up, and keeps the line being read in its place. A
+    cursor of another transcript is refused (`400`, and a tool error): the session went on in another file, so
+    the screen offers to reload the newest page.
+  - **Credentials are redacted before anything leaves the hub** (`src/hub/redact.ts`), in the list and in
+    a call's input and output: known token shapes, private keys, `Authorization`, cookies, URL
+    passwords, and what is assigned to a name such as `password`, `token` or `api_key`. A secret with neither
+    a known shape nor such a name beside it is not recognised.
   - **Which file belongs to whom.** The orchestrator's file is the `transcript` on its latest
     `agent-start`, because PreToolUse runs in the dispatcher. A subagent's file is the one
     SubagentStop gave; failing that, `<session>/subagents/agent-<agentId>.jsonl`; failing that, and
@@ -112,6 +125,9 @@ agora* and the run's state (the orchestrator itself may still be `rodando` below
     subagent never gets the dispatcher's or another agent's file.
   - **Polling.** A failed refresh keeps the conversation on screen and says so; it is not replaced
     by an empty state.
+  - **Three different screens.** Nothing running (or no agent ever), no conversation recorded, and could not
+    read: the request failed, or the transcript the log names is gone or cannot be opened (`reason:
+    "unreadable"`). `GET /api/sessions` answers 500 when the log cannot be read, not an empty list.
   - **What it will read.** The path comes from `events.jsonl`, never from the request, and is read
     only when it is a `.jsonl` under the Claude projects dir (`$CLAUDE_CONFIG_DIR/projects`).
   - **The layout** follows Conductor: what was said is prose (the owner's lines in a block), and
@@ -695,6 +711,7 @@ Two appends, one screenshot and (behind the admin token) a launch or a design up
 
 | raise the fix-round budget (`POST /api/budget`, **admin token**) | `<dir>/inbox.jsonl` + a `budget-request` event | `{"id","ts","text","from":"owner","via":"hub","kind":"budget","fixRounds":<new total>,"reason"?}`; the total must exceed the current one |
 | edit the route allow-list (`PUT /api/routes`, **admin token**) | `<dir>/routes.json` (atomic) + a `routes-changed` event | `{"allow":[…],"deny":[…],"updatedBy":"hub","updatedAt"}`; an empty or malformed `allow` is a 400 and nothing is written. `GET /api/routes` (hub token) returns `none\|valid\|invalid` plus an in/out preview of plan pages and already-seen routes; `POST /api/routes/preview` previews a draft and writes nothing. The cockpit's "Rotas do escopo" section edits it; semantics in [scope.md](scope.md) |
+| turn a capability on or off (`PUT /api/capabilities`, **admin token**) | `<dir>/capabilities.json` (atomic) + a `capabilities-changed {by: "hub", from, to}` event | body `{"enabled":{"perf":false},"reason":"…"}`: only what changes, and a reason to turn anything off. `GET /api/capabilities` (hub token, MCP `CAPABILITIES`) returns `none\|valid\|invalid` with each state and its source, and over HTTP `canEdit` (false through another hub: a remote migration is read-only there); `POST /api/capabilities/preview` answers `{stops, starts}` for the same body and writes nothing. An invalid file is a 409 on both: the hub never replaces it. The cockpit's "Capacidades da migração" section edits it; semantics in [capabilities.md](capabilities.md) |
 
 The budget is the owner's: it needs the same `x-parity-admin` token as launching (the hub token
 every agent-facing surface holds gets 403), it has no CLI verb and no MCP tool, and it wakes an idle
@@ -1180,7 +1197,8 @@ nothing is fetched or drawn at runtime. The MCP single-file build leaves the fac
 its size budget) and shows the persona's colour with initials. An unknown agent type falls back to
 initials. `tests/cockpit/personas.test.ts` fails when an `agents/*.md` has no persona.
 
-Five screens: Overview, Board, Tasks (with a "send to the run" box, `TASK_ADD`), Activity and Waiting on
+Six screens: Overview, Board, Tasks (with a "send to the run" box, `TASK_ADD`), Activity, Sessions (the browser's
+own screen, with each agent's conversation through `SESSION_CHAT {key, before?, call?}`) and Waiting on
 you (`ANSWER_QUESTION`, an option or free text). There is no side-by-side: pages open in the
 browser through `ui/open-link`. Screenshots are not available (no network for images).
 
@@ -1247,7 +1265,7 @@ in `events.jsonl`. Without `since` it answers the newest 3000 events. It always 
 - A log that cannot be read is an error, never an empty list. One that nobody has written yet is empty.
 
 The App asks for it every 3 s while an agent runs, every 10 s when none does, and not at all while its
-page is hidden. It reads the views again when there is something new, and every 30 s for what changes without an event.
+page is hidden. An open conversation is read on the same beat, with no timer of its own. It reads the views again when there is something new, and every 30 s for what changes without an event.
 
 `resources/read ui://parity/hub` returns it as `text/html;profile=mcp-app`;
 `RUN_OVERVIEW` carries `_meta.ui.resourceUri` (and the legacy `ui/resourceUri`). The view does

@@ -587,7 +587,11 @@ async function consume(
       resume: input.resume,
       // `tools` is what removes a tool. `allowedTools` only skips the question, and before `canUseTool`
       // is asked, so it stays unset: a tool named there would escape the approvals.
-      tools: def.tools.filter((t) => !t.startsWith("mcp__")),
+      // It holds for the subagents too, so the runner's are in it: without them the runner of an agent that has
+      // no Bash has none either. What the agent itself may call is `judge`'s answer, by caller.
+      tools: [...new Set([...def.tools, ...(runner?.tools ?? [])])].filter(
+        (t) => !t.startsWith("mcp__"),
+      ),
       // The prompts say `parity:runner`, its name in the plugin.
       agents: asSubagent ? { runner: asSubagent, "parity:runner": asSubagent } : {},
       permissionMode: "default",

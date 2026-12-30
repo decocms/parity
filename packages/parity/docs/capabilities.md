@@ -103,3 +103,10 @@ parity capabilities set purchase-journey catalog login --reason "first milestone
 
 `set` decides all of them: the named ones on, every other one off. Each write is atomic and appends
 `capabilities-changed {by, from, to}` to `events.jsonl`.
+
+## In the hub
+
+The overview's "Capacidades da migração" section shows each capability, its state and its source, and
+previews a change before saving. The preview compares with what a run does today: in a migration with
+no file and no recorded `siteProfile` the first save puts every default in force, and the preview
+lists those too. Endpoints in [hub.md](hub.md#what-it-can-change).

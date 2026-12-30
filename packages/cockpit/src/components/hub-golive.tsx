@@ -88,6 +88,14 @@ export function GoLive({ hub, onOpen }: { hub: HubOverview; onOpen?: (link: stri
               <ul className="divide-y divide-border">{g.unmeasured.map((i) => <Row key={i.id} i={i} onOpen={onOpen} tone="unknown" />)}</ul>
             </>
           )}
+          {(r.excluded?.length ?? 0) > 0 && (
+            <>
+              <GroupHead tone="neutral" label={S.ready.excluded} n={r.excluded?.length ?? 0} note={S.ready.excludedNote} />
+              <ul className="divide-y divide-border">
+                {r.excluded?.map((x) => <Row key={x.id} i={{ ...x, status: "unknown", detail: x.reason }} tone="unknown" />)}
+              </ul>
+            </>
+          )}
           {g.ok.length > 0 && (
             <details className="group pt-3">
               <summary className="flex min-h-8 cursor-pointer list-none items-center gap-2">

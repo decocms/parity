@@ -88,6 +88,23 @@ describe("what the SDK is given", () => {
   });
 });
 
+describe("an agent without Bash", () => {
+  it("has a runner that can run a command, and still may not run one itself", async () => {
+    const said: string[] = [];
+    const sdk = fakeSdk(async function* (_, call) {
+      yield INIT;
+      const git = { command: "git status" };
+      said.push((await call("Bash", git)).behavior);
+      said.push((await call("Bash", git, { id: "a1", type: "runner" })).behavior);
+      yield success();
+    });
+    await dispatch(r.input({ agent: "triager" }), sdk.deps);
+    // The SDK takes a tool that is not in this list from the subagents too.
+    expect(sdk.seen[0]?.options.tools).toEqual(["Read", "Grep", "Glob", "Write", "Agent", "Bash"]);
+    expect(said).toEqual(["deny", "allow"]);
+  });
+});
+
 describe("how a dispatch ends", () => {
   it("done: only on a success result, with the agent's verdict beside it", async () => {
     const sdk = fakeSdk([

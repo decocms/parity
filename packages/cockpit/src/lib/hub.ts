@@ -14,7 +14,7 @@ import type { ComponentMeasure } from "../../../parity/src/migrate/progress.ts";
 import type { LostCause } from "../../../parity/src/hub/data.ts";
 import type { SessionEntry, SessionsView } from "../../../parity/src/hub/sessions.ts";
 import type { Unpublished } from "../../../parity/src/hub/unpublished.ts";
-import type { ChatItem, SessionChat } from "../../../parity/src/hub/chat.ts";
+import type { ChatItem, SessionCall, SessionChat } from "../../../parity/src/hub/chat.ts";
 import type { UsageSummary } from "../../../parity/src/llm/usage.ts";
 import type { AgentsReport } from "../../../parity/src/timeline/agents.ts";
 import type { Coverage, CoverageRow } from "../../../parity/src/migrate/coverage.ts";
@@ -25,7 +25,7 @@ import { hubFetch, pageHeaders } from "./session.ts";
 
 export type { LostCause, Unpublished };
 export type { CellState, ChecklistView, ScenarioCell, ScenarioMatrix };
-export type { AgentsReport, ChatItem, ComponentMeasure, Coverage, CoverageRow, SessionChat, SessionEntry, SessionsView, UsageSummary };
+export type { AgentsReport, ChatItem, ComponentMeasure, Coverage, CoverageRow, SessionCall, SessionChat, SessionEntry, SessionsView, UsageSummary };
 
 /** Kept for the screens that build a URL themselves (shots, links): the http scope prefix. */
 export const base = httpBase;
@@ -151,6 +151,8 @@ export interface Readiness {
   ready: boolean;
   checkedAt: string;
   items: ReadinessItem[];
+  /** Turned off by the capability registry or the QA profile: never judged, never a pass. Absent = none. */
+  excluded?: Array<{ id: string; label: string; reason: string }>;
 }
 export interface SiteIndexSummary {
   scanned: number;
@@ -566,7 +568,19 @@ export const subscribeEvents = (onEvent: (e: HubEvent) => void, since?: number, 
   source().subscribe(onEvent, since, onStatus);
 
 export const loadSessions = () => get<SessionsView>("/api/sessions");
-export const loadChat = (key: string) => get<SessionChat>(`/api/sessions/chat?key=${encodeURIComponent(key)}`);
+/** The newest page. */
+export const loadChat = (key: string) => get<SessionChat>(`/api/sessions/chat?${new URLSearchParams({ key })}`);
+/**
+ * The page before `before` (a page's `older`). "moved": the cursor is of another transcript (the session went on
+ * in a new file), so asking again cannot work. The tool on both sides: its error says which failure it was.
+ */
+export async function loadOlderChat(key: string, before: string): Promise<SessionChat | "moved" | null> {
+  const r = await tool<SessionChat>("SESSION_CHAT", { key, before });
+  if ("error" in r) return r.error.includes("not a cursor") ? "moved" : null;
+  return r;
+}
+/** One tool call's whole input and output. */
+export const loadCall = (key: string, call: string) => get<SessionCall>(`/api/sessions/chat?${new URLSearchParams({ key, call })}`);
 
 export const loadUsage = () => get<UsageSummary>("/api/usage");
 export const loadAgents = () => get<AgentsReport>("/api/agents");
@@ -889,7 +903,7 @@ export interface RoutesPreview {
 }
 export const loadRoutes = () => get<RoutesView>("/api/routes");
 
-async function routesCall(path: string, body: unknown, admin?: string): Promise<{ preview?: RoutesPreview } | { error: string }> {
+async function scopeCall<T>(path: string, body: unknown, admin?: string): Promise<T | { error: string }> {
   try {
     const r = await hubFetch(`${base()}${path}`, {
       method: admin ? "PUT" : "POST",
@@ -903,9 +917,38 @@ async function routesCall(path: string, body: unknown, admin?: string): Promise<
   }
 }
 /** What a DRAFT list would keep and drop (hub token only, writes nothing). */
-export const previewRoutes = (allow: string[], deny: string[]) => routesCall("/api/routes/preview", { allow, deny });
+export const previewRoutes = (allow: string[], deny: string[]) => scopeCall<{ preview?: RoutesPreview }>("/api/routes/preview", { allow, deny });
 /** Owner-only save: the admin token rides in a header a cross-site page cannot send. */
-export const saveRoutes = (admin: string, allow: string[], deny: string[]) => routesCall("/api/routes", { allow, deny }, admin);
+export const saveRoutes = (admin: string, allow: string[], deny: string[]) => scopeCall<{ preview?: RoutesPreview }>("/api/routes", { allow, deny }, admin);
+
+export interface CapabilityRow {
+  id: string;
+  description: string;
+  enabled: boolean;
+  source: "file" | "default";
+  reason?: string;
+}
+export type CapabilitiesView =
+  | { state: "invalid"; file: string; reason: string }
+  /** `canEdit`: absent inside a host, false on a remote migration; neither can send the change. */
+  | { state: "none" | "valid"; canEdit?: boolean; inForce: boolean; siteProfile: string | null; updatedBy?: string; updatedAt?: string; capabilities: CapabilityRow[] };
+export interface CapabilityAffected {
+  kind: "check" | "flow" | "agent" | "readiness";
+  name: string;
+  capability: string;
+  reason: string;
+  part?: string;
+}
+export interface CapabilitiesPreview {
+  stops: CapabilityAffected[];
+  starts: CapabilityAffected[];
+}
+export const loadCapabilities = () => get<CapabilitiesView>("/api/capabilities");
+/** What saving `enabled` (only what changes) would stop and bring back. Writes nothing. */
+export const previewCapabilities = (enabled: Record<string, boolean>, reason: string) =>
+  scopeCall<CapabilitiesPreview>("/api/capabilities/preview", { enabled, reason });
+export const saveCapabilities = (admin: string, enabled: Record<string, boolean>, reason: string) =>
+  scopeCall<CapabilitiesPreview>("/api/capabilities", { enabled, reason }, admin);
 
 /** The Claude accounts (hub-accounts.ts). Never a token: `usage` is an ESTIMATE from reported usage. */
 export interface AccountWindow {

@@ -915,7 +915,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     // Its one conversation is about every migration at once, whoever reads it.
     if (rest === "/api/chat" && auth.orgs.length > 1) return refuse(403, "o assistente do hub fica desligado quando o hub atende mais de uma organização", "chat");
     const tool = /^\/api\/tool\/([A-Z_]+)$/.exec(rest)?.[1];
-    const changesNothing = reads || (req.method === "POST" && (rest === "/api/routes/preview" || (tool !== undefined && !OWNER_WRITE_TOOLS.has(tool))));
+    const changesNothing = reads || (req.method === "POST" && (rest === "/api/routes/preview" || rest === "/api/capabilities/preview" || (tool !== undefined && !OWNER_WRITE_TOOLS.has(tool))));
     // The session is one for every tab, and an unscoped route is "the active organization's migration": a tab opened
     // before a switch would write into the next one. So the page says which organization it was loaded in. That only
     // ever refuses: the organization served is the session's. A write that does not say is refused too where there is

@@ -389,6 +389,9 @@ describe("hub: sign in with Studio", () => {
     const list = { allow: ["/lookbook/**"] };
     const no = await b.write("/api/routes", "PUT", list);
     expect([no.status, (await no.json()).code]).toEqual([403, "role"]);
+    const caps = { enabled: { perf: false }, reason: "later" };
+    expect((await b.write("/api/capabilities/preview", "POST", caps)).status).toBe(200);
+    expect((await b.write("/api/capabilities", "PUT", caps)).status).toBe(403);
     for (const t of OWNER_WRITE_TOOLS)
       expect((await b.write(`/api/tool/${t}`)).status, t).toBe(403);
     expect((await b.write("/api/tool/TASK%5FADD")).status).toBe(403);
@@ -410,6 +413,8 @@ describe("hub: sign in with Studio", () => {
     expect((await b.session()).person).toMatchObject({ admin: true, operator: false });
     expect((await b.write("/api/routes", "PUT", list)).status).toBe(200);
     expect(readFileSync(join(dir, "events.jsonl"), "utf8")).toContain('"by":"ana@example.com"');
+    expect((await b.write("/api/capabilities", "PUT", caps)).status).toBe(200);
+    expect(JSON.parse(readFileSync(join(dir, "capabilities.json"), "utf8")).updatedBy).toBe("ana@example.com");
     expect(
       (await b.write("/api/hub-settings", "PUT", { set: { prodUrl: "https://www.example.com" } }))
         .status,
@@ -681,7 +686,12 @@ describe("hub: sign in with Studio", () => {
   it("a member's writes are refused on every route but the listed reads", async () => {
     await start({}, { admins: [] });
     await b.signIn();
-    const may = new Set(["/api/routes/preview", "/api/tool/RUN_OVERVIEW", "/api/tool/CARDS"]);
+    const may = new Set([
+      "/api/routes/preview",
+      "/api/capabilities/preview",
+      "/api/tool/RUN_OVERVIEW",
+      "/api/tool/CARDS",
+    ]);
     let walked = 0;
     for (const p of routes) {
       if (EXEMPT[p]) continue;
@@ -965,6 +975,7 @@ describe("hub: sign in with Studio", () => {
       !(
         method === "POST" &&
         (route === "/api/routes/preview" ||
+          route === "/api/capabilities/preview" ||
           (route.startsWith("/api/tool/") && !OWNER_WRITE_TOOLS.has(route.slice(10))))
       );
     const seen = { stale: 0, silent: 0 };

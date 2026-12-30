@@ -1,7 +1,14 @@
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { BROWSER_ONLY, bridgeSource, routeToTool } from "../../../cockpit/src/lib/api.ts";
+import {
+  BROWSER_ONLY,
+  bridgeSource,
+  httpSource,
+  routeToTool,
+  useSource,
+} from "../../../cockpit/src/lib/api.ts";
+import { loadOlderChat } from "../../../cockpit/src/lib/hub.ts";
 import { hubTools } from "../../src/hub/tools.ts";
 import { initChecklist } from "../../src/qa/checklist.ts";
 import { startHub } from "../../src/server/hub.ts";
@@ -32,6 +39,7 @@ const serverRoutes = [
 /** They take a POST (or PUT) and nothing else; the GET test below holds this list to that. */
 const WRITES = [
   "/api/budget",
+  "/api/capabilities/preview",
   "/api/chat/bot",
   "/api/chat/say",
   "/api/claude-accounts/",
@@ -117,7 +125,12 @@ describe("the tool answers what the route answers", () => {
         type: "assistant",
         uuid: "u1",
         timestamp: at(9),
-        message: { content: "porting the Header" },
+        message: {
+          content: [
+            { type: "text", text: "porting the Header" },
+            { type: "tool_use", id: "t1", name: "Bash", input: { command: "bun test" } },
+          ],
+        },
       }),
     );
     write("migration.json", {
@@ -215,6 +228,7 @@ describe("the tool answers what the route answers", () => {
   /** One request per route with a tool, and something of the fixture its body must carry: two empty answers are equal too. */
   const SAMPLES: Record<string, string> = {
     "/api/agents": "porter",
+    "/api/capabilities": "purchase-journey",
     "/api/capacity": "slots",
     "/api/card?name=Header": "Header",
     "/api/components": "Header",
@@ -232,6 +246,8 @@ describe("the tool answers what the route answers", () => {
     "/api/scenarios": "slow-3g",
     "/api/sessions": "porter",
     "/api/sessions/chat?key=orchestrator": "porting the Header",
+    "/api/sessions/chat?key=orchestrator&call=t1": "command: bun test",
+    "/api/sessions/chat?key=orchestrator&before=0:main:t": '"older":null',
     "/api/time": "porter",
     "/api/usage": '"costUsd":0.00051',
   };
@@ -239,6 +255,8 @@ describe("the tool answers what the route answers", () => {
   const ROUTE_ONLY: Record<string, string[]> = {
     // `parity cockpit`'s switch for write controls: none renders in a host.
     "/api/context": ["writes"],
+    // Whether this address takes the admin token: a change is a PUT, and no tool carries one.
+    "/api/capabilities": ["canEdit"],
     // The route first files finished dispatches into the ledger and counts the rest; the tool only reads it.
     "/api/usage": ["uncollected"],
   };
@@ -303,6 +321,36 @@ describe("the tool answers what the route answers", () => {
     for (const [name, v] of appOnly) expect(v, String(name)).toEqual(["app"]);
   });
 
+  it("a cursor of another transcript is the caller's mistake: 400, and the same words from the tool and to the screen", async () => {
+    const said = "`before` is not a cursor of this conversation";
+    for (const before of ["0:other:t", "999999999:main:t", "junk"]) {
+      const r = await fetch(
+        `${hub.url}/api/sessions/chat?${new URLSearchParams({ key: "orchestrator", before })}`,
+      );
+      expect([r.status, await r.json()], before).toEqual([400, { error: said }]);
+      const t = (await rpc("tools/call", {
+        name: "SESSION_CHAT",
+        arguments: { key: "orchestrator", before },
+      })) as { isError?: boolean; content: Array<{ text: string }> };
+      expect(t.isError, before).toBe(true);
+      expect(t.content[0]?.text, before).toContain(said);
+    }
+    useSource(bridgeSource(rpc, () => null));
+    try {
+      expect(await loadOlderChat("orchestrator", "0:other:t")).toBe("moved");
+      expect(await loadOlderChat("orchestrator", "0:main:t")).toMatchObject({ older: null });
+      useSource(
+        bridgeSource(
+          async () => Promise.reject(new Error("Request timed out")),
+          () => null,
+        ),
+      );
+      expect(await loadOlderChat("orchestrator", "0:main:t")).toBeNull();
+    } finally {
+      useSource(httpSource);
+    }
+  });
+
   it("NEW_SINCE refuses a cursor it would have to guess, and says so when the log cannot be read", async () => {
     const t = hubTools({ planDir: dir, output }, "mcp").find((x) => x.name === "NEW_SINCE");
     for (const a of [{ since: -1 }, { since: 1.5 }, { since: "3" }, { limit: 0 }])
@@ -318,6 +366,9 @@ describe("the tool answers what the route answers", () => {
       });
       expect(await r.json()).toMatchObject({ isError: true });
       expect((await fetch(`${h.url}/api/events`)).status).toBe(500);
+      // "No agent ever ran" would be read out of the same silence.
+      expect((await fetch(`${h.url}/api/sessions`)).status).toBe(500);
+      expect((await fetch(`${h.url}/api/sessions/chat?key=orchestrator`)).status).toBe(500);
     } finally {
       await h.close();
       bad.cleanup();

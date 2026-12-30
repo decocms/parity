@@ -9,6 +9,7 @@ import { WaitingList } from "./hub-waiting.tsx";
 import { GoLive } from "./hub-golive.tsx";
 import { CoverageSection } from "./hub-coverage.tsx";
 import { RoutesSection } from "./hub-routes.tsx";
+import { CapabilitiesSection } from "./hub-capabilities.tsx";
 import { MilestonesPanel, TimePanel, useMilestones } from "./hub-time.tsx";
 import { S } from "../lib/strings.ts";
 import { lostText, unpublishedText } from "../lib/time.ts";
@@ -122,6 +123,7 @@ export function OverviewScreen({ hub, plan, library, events, questions, onRefres
       <WaitingList questions={questions} onAnswered={onRefresh} />
       <GoLive hub={hub} onOpen={onOpen} />
       <CoverageSection hub={hub} onOpen={onOpen} />
+      <CapabilitiesSection />
       <RoutesSection />
       <WhereSection hub={hub} />
       <Section title={S.section.now}>

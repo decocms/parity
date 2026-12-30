@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ReadinessItem } from "../../../cockpit/src/lib/hub.ts";
-import { groupReadiness, readinessAction, readinessHead } from "../../../cockpit/src/lib/readiness.ts";
+import { capabilityOrigin, groupReadiness, readinessAction, readinessHead } from "../../../cockpit/src/lib/readiness.ts";
 
 const item = (id: string, status: ReadinessItem["status"], link?: string): ReadinessItem => ({ id, label: id, status, detail: "", link });
 
@@ -29,6 +29,17 @@ describe("readiness grouping", () => {
   });
   it("a link to a report the hub does not render gets no button", () => {
     expect(readinessAction(item("score", "pass", "run:2"))).toBeNull();
+  });
+});
+
+describe("where a capability's state comes from", () => {
+  it.each([
+    [{ source: "file", reason: "measured elsewhere" }, "content", /^arquivo: measured elsewhere/],
+    [{ source: "default", reason: "siteProfile: content" }, "content", /^padrão \(siteProfile: content\)/],
+    [{ source: "default" }, "commerce", /^padrão do perfil do site/],
+    [{ source: "default" }, null, /^sem registro/],
+  ] as const)("%j with profile %s", (c, profile, want) => {
+    expect(capabilityOrigin(c, profile)).toMatch(want);
   });
 });
 

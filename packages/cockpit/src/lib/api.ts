@@ -110,6 +110,8 @@ export function routeToTool(path: string): { name: string; args: Record<string, 
       return { name: "COMPONENTS", args: {} };
     case "/api/readiness":
       return { name: "READINESS", args: {} };
+    case "/api/capabilities":
+      return { name: "CAPABILITIES", args: {} };
     case "/api/time":
       return { name: "TIME", args: u.searchParams.has("round") ? { round: Number(u.searchParams.get("round")) } : {} };
     case "/api/sessions":
@@ -127,7 +129,7 @@ export function routeToTool(path: string): { name: string; args: Record<string, 
     case "/api/events":
       return { name: "NEW_SINCE", args: {}, unwrap: (v) => (v as { items?: unknown[] }).items ?? null };
     case "/api/sessions/chat":
-      return { name: "SESSION_CHAT", args: { key: u.searchParams.get("key") ?? "" } };
+      return { name: "SESSION_CHAT", args: { key: "", ...Object.fromEntries(u.searchParams) } };
     case "/api/coverage":
       return { name: "COVERAGE", args: {} };
     case "/api/scenarios":

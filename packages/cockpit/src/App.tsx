@@ -132,6 +132,7 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
   const [siteOpen, setSiteOpen] = useState(false);
   const [spin, setSpin] = useState(false);
   const [sessions, setSessions] = useState<SessionsView | null>(null);
+  const [sessionsFailed, setSessionsFailed] = useState(false);
   const [usage, setUsage] = useState<UsageSummary | null>(null);
   const [agents, setAgents] = useState<AgentsReport | null>(null);
   const [stream, setStream] = useState<StreamStatus | null>(null);
@@ -148,7 +149,8 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
   };
   const refresh = useCallback(async () => {
     const [h, p, lib, t, q, pv, ss, u] = await Promise.all([loadHub(), loadPlanOverview(), loadComponents(), loadTasks(), loadQuestions(), loadPreviews(), loadSessions(), loadUsage()]);
-    setSessions(ss);
+    setSessions((prev) => ss ?? prev);
+    setSessionsFailed(!ss);
     setUsage(u);
     setPreviews(pv?.previews ?? []);
     setHub(h);
@@ -378,7 +380,7 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
           {screen === "scenarios" && <ScenariosScreen />}
           {screen === "tasks" && <TasksScreen tasks={tasks} hub={hub} library={library} pages={pages} onCreated={() => void refresh()} />}
           {screen === "activity" && <ActivityScreen events={events} read={eventsRead}><HunterPanel /></ActivityScreen>}
-          {screen === "sessions" && <SessionsScreen data={sessions} stream={stream} runStatus={st ?? "no-events"} />}
+          {screen === "sessions" && <SessionsScreen data={sessions} failed={sessionsFailed} stream={stream} runStatus={st ?? "no-events"} />}
           {screen === "usage" && <UsageScreen usage={usage} agents={agents} />}
         </main>
         </div>
