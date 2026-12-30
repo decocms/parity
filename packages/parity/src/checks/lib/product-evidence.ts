@@ -47,7 +47,7 @@ const MARKUP_PATTERNS: RegExp[] = [
   /vtex\.product-context|skuJson_\d/i,
 ];
 const PRICE_RE = /R\$\s?\d|itemprop=["']price["']|data-price/i;
-const BUY_BUTTON_RE =
+export const BUY_BUTTON_RE =
   /<button[^>]*>(?:\s|<[^>]+>)*(?:adicionar (?:à|a|ao) (?:sacola|carrinho|bolsa)|add to (?:cart|bag)|comprar)\b/i;
 
 /**

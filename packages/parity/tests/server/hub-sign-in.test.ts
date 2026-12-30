@@ -3,6 +3,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  readdirSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -735,6 +736,7 @@ describe("hub: sign in with Studio", () => {
           origin: hub.url,
           "content-type": "application/json",
           "content-length": body.length,
+          ...(b.page ? { "x-parity-page-org": b.page } : {}),
           ...FORGED.headers,
         },
       });
@@ -884,6 +886,120 @@ describe("hub: sign in with Studio", () => {
     expect(z).toBe(1);
   });
 
+  it("a page loaded in one organization does nothing in another, on every route", async () => {
+    expect(literal.size).toBeGreaterThanOrEqual(65);
+    expect(patterns.length).toBe(PATTERNS);
+    expect(routes.length).toBeGreaterThanOrEqual(90);
+    const all = several();
+    const theirs = (all[1] as { dir: string }).dir;
+    await start({ migrations: all }, { org: BOTH });
+    studio.orgs = [A, B];
+    await b.signIn();
+    const task = async (path: string) => {
+      const r = await b.write(path, "POST", { text: "fix the header" });
+      return [r.status, (await r.json()).code];
+    };
+    const inbox = () => existsSync(join(theirs, "inbox.jsonl"));
+    expect(await task("/api/tool/TASK_ADD")).toEqual([200, undefined]); // A's own, unscoped
+    // Another tab: the session moves, this page stays what it was.
+    const tab = new Browser(hub.url);
+    tab.jar = b.jar;
+    expect((await tab.write("/auth/org", "POST", { org: B.id })).status).toBe(200);
+    expect([b.page, tab.page]).toEqual([A.id, B.id]);
+
+    // What it would reach now is B's: `/` and, by an address it could have, `/m/zebra`.
+    const files = () => readdirSync(theirs, { recursive: true }).sort();
+    const before = files();
+    const changes = (route: string, method: string) =>
+      method !== "GET" &&
+      !(
+        method === "POST" &&
+        (route === "/api/routes/preview" ||
+          route === "/api/capabilities/preview" ||
+          (route.startsWith("/api/tool/") && !OWNER_WRITE_TOOLS.has(route.slice(10))))
+      );
+    const seen = { stale: 0, silent: 0 };
+    for (const page of [A.id, undefined]) {
+      b.page = page;
+      for (const prefix of ["", "/m/zebra"]) {
+        for (const route of routes) {
+          if (EXEMPT[route]) continue;
+          for (const method of ["GET", "POST", "PUT", "PATCH", "DELETE"]) {
+            // A page that says nothing (an image, the event stream) may read; `/mcp` is not a page.
+            if (!page && (!changes(route, method) || route === "/mcp")) continue;
+            const at = `${page} ${method} ${prefix}${route}`;
+            const r = await ask(method, `${prefix}${route}`);
+            expect(r.headers + r.body, at).not.toContain(SECRET);
+            const refusal = `${r.status} ${JSON.parse(r.body).code}`;
+            // The first two are refused to every organization, before the guard.
+            expect(["403 proxy", "403 chat", "409 org-changed"], at).toContain(refusal);
+            if (refusal.startsWith("403")) continue;
+            seen[page ? "stale" : "silent"]++;
+          }
+        }
+      }
+    }
+    expect(seen.stale).toBeGreaterThanOrEqual(80 * 2 * 5);
+    expect(seen.silent).toBeGreaterThanOrEqual(80 * 2 * 3);
+    expect(files()).toEqual(before);
+
+    // The value only refuses: naming B from A's session does not reach B either.
+    expect(inbox()).toBe(false);
+    await b.go("/auth/org", {
+      method: "POST",
+      headers: { origin: hub.url },
+      body: JSON.stringify({ org: A.id }),
+    });
+    b.page = B.id;
+    expect(await task("/api/tool/TASK_ADD")).toEqual([409, "org-changed"]);
+    expect(await task("/m/zebra/api/tool/TASK_ADD")).toEqual([404, "not-found"]);
+    expect(inbox()).toBe(false);
+    // Reloaded, the page works, and in the organization it is in.
+    expect((await tab.write("/auth/org", "POST", { org: B.id })).status).toBe(200);
+    expect(await task("/api/tool/TASK_ADD")).toEqual([200, undefined]);
+    expect(await task("/m/zebra/api/tool/TASK_ADD")).toEqual([200, undefined]);
+    expect(inbox()).toBe(true);
+  }, 60_000);
+
+  it("a hub of one organization takes a write that does not say its page, and refuses a wrong one", async () => {
+    await start();
+    await b.signIn();
+    for (const [page, status] of [
+      [undefined, 200],
+      ["org_example", 200],
+      ["org_b", 409],
+      ["", 409],
+    ] as const) {
+      const r = await b.go("/api/tool/TASK_ADD", {
+        method: "POST",
+        headers: {
+          origin: hub.url,
+          "content-type": "application/json",
+          ...(page === undefined ? {} : { "x-parity-page-org": page }),
+        },
+        body: '{"text":"fix the header"}',
+      });
+      expect(r.status, `${page}`).toBe(status);
+    }
+  });
+
+  it("the page without a bundle says its organization too, and no image stays in the browser's cache", async () => {
+    await start({ migrations: several() }, { org: BOTH });
+    studio.orgs = [A, B];
+    await b.signIn();
+    expect(await (await b.go("/lite")).text()).toContain('<html lang="en" data-org="org_example">');
+    const run = join(tmp.path, "parity-output", "runs", "run-1");
+    const file = "scenario-home.png";
+    mkdirSync(join(run, "screenshots"), { recursive: true });
+    writeFileSync(join(run, "screenshots", file), "png");
+    writeFileSync(
+      join(run, "report.json"),
+      JSON.stringify({ id: "run-1", scenarioRun: { captures: [{ screenshotPath: file }] } }),
+    );
+    const r = await b.go(`/api/scenarios/shot?run=run-1&file=${file}`);
+    expect([r.status, r.headers.get("cache-control")]).toEqual([200, "no-store"]);
+  });
+
   it("the role is the active organization's, and an organization that was not offered cannot be entered", async () => {
     await start({ migrations: several() }, { org: BOTH, admins: [] });
     studio.orgs = [
@@ -928,7 +1044,12 @@ describe("hub: sign in with Studio", () => {
     const launch = async (slug: string) => {
       const r = await b.go(`/api/intake/launch?${FORGED.query}`, {
         method: "POST",
-        headers: { origin: hub.url, "content-type": "application/json", ...FORGED.headers },
+        headers: {
+          origin: hub.url,
+          "content-type": "application/json",
+          "x-parity-page-org": b.page as string,
+          ...FORGED.headers,
+        },
         body: JSON.stringify({
           ...FORGED.body,
           name: slug,
@@ -1171,6 +1292,12 @@ describe("hub without sign-in", () => {
       for (const { id } of migrations)
         expect((await fetch(`${h.url}/m/${id}/api/hub`)).status).toBe(200);
       expect((await (await fetch(`${h.url}/api/hub-settings`)).json()).unowned).toBeUndefined();
+      const write = await fetch(`${h.url}/m/a/api/tool/TASK_ADD`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-parity-page-org": "org_b" },
+        body: '{"text":"fix the header"}',
+      });
+      expect(write.status).toBe(200);
     } finally {
       await h.close();
       tmp.cleanup();

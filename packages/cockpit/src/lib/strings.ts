@@ -362,6 +362,11 @@ export const S = {
     leaveFailed: "Não deu para sair: o hub não respondeu. Tente de novo.",
     admin: "administrador",
     member: "membro, só leitura",
+    readOnly: "Só administradores fazem isto: sua conta acompanha a migração.",
+    operatorOnly: "Só quem opera este hub faz isto: vale para a máquina inteira.",
+    switchOrg: "Trocar de organização",
+    switchFailed: "Não deu para trocar de organização. Tente de novo.",
+    current: "atual",
     chip: (name: string, org: string) => `Conta: ${name}, ${org}`,
     none: { title: "Entre para ver as migrações", text: "Use a sua conta do deco Studio. Só entra quem faz parte da organização deste hub." },
     ended: { title: "Sua sessão terminou", text: "Entre de novo para continuar de onde estava." },
@@ -393,7 +398,6 @@ export const S = {
     notifyTitle: "parity precisa de você",
   },
   chat: {
-    adminsOnly: "Só administradores conversam com o assistente do hub.",
     title: "Chat",
     link: "Chat",
     navTitle: "Conversar",
@@ -409,6 +413,16 @@ export const S = {
     thinking: "respondendo…",
     failed: "Não foi possível ler o chat (o hub não respondeu).",
     off: "O chat está desligado: suba o hub com --admin-token (ou PARITY_HUB_ADMIN_TOKEN).",
+  },
+  mcp: {
+    refused: "O hub não respondeu a este aplicativo",
+    refusedText: "Pode ser uma falha passageira. Se o hub usa login com o Studio, ele só atende pelo navegador: abra o endereço do hub e entre por lá.",
+    retry: "Tentar de novo",
+    stale: "A última atualização falhou; mostrando o que foi lido antes.",
+  },
+  unowned: {
+    title: (n: number) => (n > 1 ? `${n} migrações sem organização` : "Uma migração sem organização"),
+    text: "Ninguém consegue abrir, nem quem opera o hub. Para dar uma dona, escreva o orgId na entrada de cada uma no arquivo de configuração do hub (o de --config) e reinicie. O orgId é o id da organização no Studio, não o nome. Uma migração servida com --dir precisa passar para esse arquivo.",
   },
   home: {
     migrations: (n: number) => `${n} migrações`,

@@ -34,6 +34,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   playbooks, `parity prompt`, the Visual Diff prompt, the section fix request, the plan workers, the
   cockpit task and the hub's general chat. The measured data around them still comes from the code.
 
+### Fixed
+
+* **Platform detection no longer guesses (#916).** Bootstrap's `fs-5` classes read as VTEX FastStore
+  (now: `data-fs-*` attributes, the rule `parity intake detect` uses), and any page with four
+  `data-section` attributes read as deco (now it also needs a deco-only marker). A platform we do not
+  know no longer means "content site": a home with its own cart, checkout or buy button is `commerce`,
+  so **a store on an unknown platform now gets the purchase journey and the PLP/PDP checks it was
+  silently missing**; pass `--profile content` to keep them off. `run` prints the profile with its
+  signal, `benchmark` does the same for its journey, and an unknown platform is printed as `unknown`. `learned-selectors.json` keys are unchanged;
+  a site whose platform changes reads the entries of its new key.
+
 ### Added
 
 * **Capabilities in the hub.** The overview shows what the migration turns on and off, where each state
@@ -41,6 +52,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   before it is saved. Saving needs the admin token and logs `capabilities-changed {by: "hub"}`; an
   invalid file is an error, never "all on". Go-live lists excluded items with their reason, apart from
   what passed. New: `GET|PUT /api/capabilities`, `POST /api/capabilities/preview`, MCP `CAPABILITIES`.
+* **Cockpit: the active organization is on every screen, and people in several switch it there.** A switch reloads
+  every open tab from `/`, and the hub refuses (`409`) a call from a page that was opened in another organization, so
+  a forgotten tab cannot write into the wrong migration. Members see the reason in place of controls the hub would
+  refuse, operators see the migrations that have no `orgId`, and the MCP App says when the hub refuses it instead of
+  opening empty (a poll that only fails keeps the last data on screen and says so). Without sign-in nothing changes, except that headers wrap on a phone. See `docs/hub.md`, "Sign in
+  with Studio".
 * **Claude credentials per organization (#909, part d).** With sign-in on, an admin adds, checks and removes the
   API keys of the active organization under Configurações › Contas do Claude. They are encrypted at rest
   (`PARITY_HUB_CREDENTIALS_KEY`, or a 0600 key file made on first use) and never shown again. Subscription sign-in is

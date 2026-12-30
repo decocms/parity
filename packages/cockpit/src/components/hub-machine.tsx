@@ -16,8 +16,9 @@ const toneOf = (t: ChipTone) => (t === "unknown" ? "warn" : t);
  * drawn without a reading, or from a hub that predates the chips, rather than a row of guessed "ok"s.
  */
 export function MachineChips() {
-  // The one piece every header already has, so who is signed in is on every page too.
-  return <div className="flex items-center gap-2"><Chips /><AccountChip /></div>;
+  // The one piece every header already has, so who is signed in, and in which organization, is on every page too.
+  // First: when a narrow header runs out of room, the machine is what goes.
+  return <div className="flex items-center gap-2"><AccountChip /><Chips /></div>;
 }
 
 function Chips() {

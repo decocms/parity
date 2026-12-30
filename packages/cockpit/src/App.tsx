@@ -17,7 +17,7 @@ import { GeneralChat } from "./components/hub-general-chat.tsx";
 import { Dashboard, UsageScreen } from "./components/hub-dashboard.tsx";
 import { SessionsScreen } from "./components/hub-sessions.tsx";
 import { OverviewScreen } from "./components/hub-overview.tsx";
-import { StatusChip, StatusDot } from "./components/hub-parts.tsx";
+import { StatusChip, StatusDot, useDetailsDismiss } from "./components/hub-parts.tsx";
 import { RUN_TONE, S } from "./lib/strings.ts";
 import { pickRootMigration } from "./lib/migrations.ts";
 import { SideBySide } from "./components/hub-side.tsx";
@@ -154,8 +154,8 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
     setHub(h);
     setPlan(p);
     setLibrary(lib ?? []);
-    setTasks(t);
-    setQuestions(q);
+    setTasks(t ?? []);
+    setQuestions(q ?? []);
   }, []);
 
   // The Agentes table reads both logs whole: only fetched (and re-fetched on the poll) while the
@@ -262,7 +262,7 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
   return (
     <TooltipProvider delayDuration={0}>
       <div className="flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground">
-        <header className="flex h-12 shrink-0 items-center gap-3 border-b border-border px-3 sm:px-4">
+        <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-3 py-1.5 sm:h-12 sm:flex-nowrap sm:px-4 sm:py-0">
           <div className="flex items-center gap-2">
             {migrations && <MigrationSwitch list={migrations} />}
             <div className="size-5 rounded-md bg-brand" />
@@ -271,7 +271,7 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
               {hub ? (S.status[hub.runState.status] ?? hub.runState.status) : "…"}
             </StatusChip>
           </div>
-          <div className="ml-auto flex items-center gap-2 text-xs text-muted-foreground">
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-2 text-xs text-muted-foreground sm:flex-nowrap">
             <MachineChips />
             <div className="relative">
               <button type="button" onClick={() => setSiteOpen(!siteOpen)} aria-expanded={siteOpen} className="whitespace-nowrap rounded-md px-1.5 py-1 hover:bg-accent hover:text-foreground">Ver site ▾</button>
@@ -412,25 +412,7 @@ function MigrationSwitch({ list }: { list: MigrationCard[] }) {
   const current = /^\/m\/([^/]+)/.exec(location.pathname)?.[1] ?? "";
   const here = list.find((m) => m.id === current);
   const item = "block truncate rounded px-2 py-1 hover:bg-accent";
-  // <details> has no light dismiss: close it on Escape (focus back on the summary) and on a press
-  // outside, or it stays open over the sidebar and a click there lands on a migration link.
-  const ref = useRef<HTMLDetailsElement>(null);
-  useEffect(() => {
-    const close = (ev: Event) => {
-      const d = ref.current;
-      if (!d?.open) return;
-      if (ev instanceof KeyboardEvent ? ev.key === "Escape" : !d.contains(ev.target as Node)) {
-        d.open = false;
-        if (ev instanceof KeyboardEvent) d.querySelector("summary")?.focus();
-      }
-    };
-    document.addEventListener("keydown", close);
-    document.addEventListener("pointerdown", close);
-    return () => {
-      document.removeEventListener("keydown", close);
-      document.removeEventListener("pointerdown", close);
-    };
-  }, []);
+  const ref = useDetailsDismiss();
   return (
     <details ref={ref} className="relative mr-1 text-xs">
       <summary title={S.header.allTitle} className="max-w-[40vw] cursor-pointer list-none truncate rounded-md border border-border bg-background px-2 py-1 text-foreground">
