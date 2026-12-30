@@ -1,4 +1,4 @@
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { z } from "zod";
 
@@ -53,4 +53,19 @@ export type EvalResult = z.infer<typeof EvalResult>;
 export function appendResult(file: string, r: EvalResult): void {
   mkdirSync(dirname(file), { recursive: true });
   appendFileSync(file, `${JSON.stringify(EvalResult.parse(r))}\n`);
+}
+
+/** `unreadable` is returned, not swallowed: a lost line is a lost failure. */
+export function readResults(file: string): { results: EvalResult[]; unreadable: number } {
+  const out = { results: [] as EvalResult[], unreadable: 0 };
+  if (!existsSync(file)) return out;
+  for (const line of readFileSync(file, "utf8").split("\n")) {
+    if (!line.trim()) continue;
+    try {
+      out.results.push(EvalResult.parse(JSON.parse(line)));
+    } catch {
+      out.unreadable++;
+    }
+  }
+  return out;
 }

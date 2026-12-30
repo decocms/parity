@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { RunMetrics, appendResult } from "../eval/results.ts";
+import { buildReport, formatReport } from "../eval/report.ts";
+import { RunMetrics, appendResult, readResults } from "../eval/results.ts";
 import { scoreCommit } from "../eval/score.ts";
 import { type LoadedTask, Sha, loadTask } from "../eval/task.ts";
 
@@ -49,4 +50,16 @@ export async function evalScoreCommand(o: EvalScoreOptions): Promise<number> {
     if (r.dir) console.log(`  evidence: ${r.dir}`);
   }
   return r.outcome === "pass" ? 0 : r.outcome === "fail" ? 1 : 2;
+}
+
+/** `parity eval report`: exit 0 when the rule could decide, 2 when it could not (or no data). */
+export function evalReportCommand(o: {
+  results: string;
+  baseline: string;
+  challenger: string;
+  json?: boolean;
+}): number {
+  const report = buildReport(readResults(o.results), o);
+  console.log(o.json ? JSON.stringify(report) : formatReport(report, o));
+  return report.decision.result === "inconclusive" ? 2 : 0;
 }

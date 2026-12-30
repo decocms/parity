@@ -60,7 +60,7 @@ import { routesAddCommand, routesRemoveCommand, routesSetCommand, routesShowComm
 import { scenariosCommand } from "./commands/scenarios.ts";
 import { qaChecklistAddCommand, qaChecklistInitCommand, qaChecklistListCommand, qaChecklistRecordCommand } from "./commands/qa-checklist.ts";
 import { e2eCommand } from "./commands/e2e.ts";
-import { evalScoreCommand } from "./commands/eval.ts";
+import { evalReportCommand, evalScoreCommand } from "./commands/eval.ts";
 import { eventCommand } from "./commands/event.ts";
 import { execCommand } from "./commands/exec.ts";
 import { knowledgeGapCommand, knowledgeGapsCommand } from "./commands/knowledge.ts";
@@ -3408,7 +3408,7 @@ program
 const evalCmd = program
   .command("eval")
   .description(
-    "Measure two agents on the same fixed tasks. `score` judges one finished commit. It does not run an agent or call a model. See docs/eval.md.",
+    "Measure two agents on the same fixed tasks. `score` judges one finished commit, `report` compares the results. Neither runs an agent or calls a model. See docs/eval.md.",
   );
 
 evalCmd
@@ -3425,6 +3425,19 @@ evalCmd
   .option("--json", "Print the result line instead of text", false)
   .action(async (task: string, opts) => {
     process.exit(await evalScoreCommand({ ...opts, task }));
+  });
+
+evalCmd
+  .command("report")
+  .description(
+    "Median, spread between repeats and cost per page that reached the target, per task and side, with every run that did not pass listed, and the decision: the challenger wins only when it is worse on nothing. A difference smaller than the spread is a tie; fewer than 2 repeats is inconclusive. Exits 0 decided, 2 inconclusive.",
+  )
+  .option("--results <file>", "Results file", "./parity-output/eval/results.jsonl")
+  .option("--baseline <side>", "Side to beat", "plugin")
+  .option("--challenger <side>", "Side that has to win", "hub")
+  .option("--json", "Emit JSON instead of a Markdown table", false)
+  .action((opts) => {
+    process.exit(evalReportCommand(opts));
   });
 
 program
