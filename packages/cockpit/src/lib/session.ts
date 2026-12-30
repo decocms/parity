@@ -21,6 +21,8 @@ export const me = () => current.person ?? null;
 export const signedIn = () => current.signIn;
 /** Signed in, the hub serves the compared sites only if it was given another origin for them. */
 export const canCompare = () => !current.signIn || current.compare === true;
+/** Whether this page may show what belongs to the hub, not to an organization: its accounts, its machines, launching. A hub without sign-in has nobody to tell apart. */
+export const mayOperate = () => !current.signIn || Boolean(current.person?.operator);
 /** What the "admin token" fields start with. Signed in there is no such token: the role is the server's to check, and this only enables the buttons. */
 export const adminSeed = (stored = "") => (current.signIn ? (current.person?.admin ? "session" : "") : stored);
 

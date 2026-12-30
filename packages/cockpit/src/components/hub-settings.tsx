@@ -7,7 +7,7 @@ import { Skeleton } from "@ui/components/skeleton.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@ui/components/tabs.tsx";
 import { type ChatMigrationView, type SettingView, type SettingsView, checkAdmin, loadChatMigrations, loadSettings, saveChatMention, saveSettings, testChat, testNotify } from "../lib/hub.ts";
 import { ROTATE_WARNING, SETTING_META, lockedText, parseHandles, sourceText } from "../lib/settings.ts";
-import { adminSeed, me, signedIn } from "../lib/session.ts";
+import { adminSeed, mayOperate, signedIn } from "../lib/session.ts";
 import { S } from "../lib/strings.ts";
 import { StatusChip } from "./hub-parts.tsx";
 import { MachineChips } from "./hub-machine.tsx";
@@ -170,7 +170,7 @@ function ChatMentions({ admin, canWrite }: { admin: string; canWrite: boolean })
 export function SettingsPage() {
   const [view, setView] = useState<SettingsView | null | undefined>(undefined);
   const [admin, setAdmin] = useState(() => adminSeed(sessionStorage.getItem(KEY) ?? ""));
-  const [tab, setTab] = useState<Tab>(() => (TABS as readonly string[]).includes(location.hash.slice(1)) ? (location.hash.slice(1) as Tab) : "contas");
+  const [tab, setTab] = useState<Tab>(() => (TABS as readonly string[]).includes(location.hash.slice(1)) ? (location.hash.slice(1) as Tab) : mayOperate() ? "contas" : "hub");
   const load = useCallback(() => void loadSettings().then(setView), []);
   useEffect(load, [load]);
   const [unlockOpen, setUnlockOpen] = useState(false);
@@ -216,7 +216,7 @@ export function SettingsPage() {
                   return v ? <Row key={m.key} meta={m} view={v} admin={admin} canWrite={view.canWrite && Boolean(admin)} onChanged={setView} onAdmin={remember} /> : null;
                 })}
               </ul>
-              {signedIn() && !me()?.operator && <p className="text-meta">Só quem opera este hub muda as configurações dele.</p>}
+              {!mayOperate() && <p className="text-meta">Só quem opera este hub muda as configurações dele.</p>}
               <ChatMentions admin={admin} canWrite={view.canWrite && Boolean(admin)} />
               <p className="text-meta">Precedência: flag, depois variável de ambiente, depois o arquivo. O que veio por flag ou ambiente não muda aqui.</p>
             </TabsContent>
