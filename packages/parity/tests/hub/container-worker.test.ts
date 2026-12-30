@@ -2,9 +2,11 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  bindWorker,
   containerWorker,
   ownerOf,
   removeOrphans,
+  workerRefusal,
 } from "../../src/hub/container-worker.ts";
 import { type Worker, type WorkerTask, localWorker } from "../../src/hub/worker.ts";
 import { waitFor } from "../helpers/wait-for.ts";
@@ -225,6 +227,23 @@ describe("the container worker", () => {
       reason: expect.stringContaining("no Claude credential"),
     });
     expect(calls()).not.toMatch(/^run /m);
+  });
+
+  it("refuses to bind when Docker or the image is missing, and never falls back to local", async () => {
+    vi.stubEnv("PARITY_WORKER", "container");
+    vi.stubEnv("PARITY_WORKER_DOCKER", docker);
+    const opts = { dir: r.dir, repoDir: r.work };
+    await expect(bindWorker(opts)).rejects.toThrow(/PARITY_WORKER_IMAGE/);
+    vi.stubEnv("PARITY_WORKER_IMAGE", "parity-worker:other");
+    await expect(bindWorker(opts)).rejects.toThrow(/parity-worker:other is not on this machine/);
+    writeFileSync(join(r.path, "down"), "");
+    await expect(bindWorker(opts)).rejects.toThrow(/needs Docker/);
+    vi.stubEnv("PARITY_WORKER_DOCKER", join(r.path, "no-such-docker"));
+    expect(await workerRefusal()).toMatch(/needs Docker/);
+    vi.stubEnv("PARITY_WORKER", "remote");
+    expect(await workerRefusal()).toMatch(/local \(the default\) or container/);
+    vi.stubEnv("PARITY_WORKER", "");
+    expect(await workerRefusal()).toBeNull();
   });
 
   it("removes its own orphans: not a live hub's, not another migration's", async () => {

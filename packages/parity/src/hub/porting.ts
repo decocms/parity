@@ -32,6 +32,7 @@ import { getTarget } from "../migrate/targets/index.ts";
 import { type ParkInput, answerQuestion, parkQuestion, readQuestions } from "../questions.ts";
 import { openSteps } from "../steps/ledger.ts";
 import type { MigrationBundle } from "../types/migrate.ts";
+import { bindWorker } from "./container-worker.ts";
 import { contractGate } from "./contract.ts";
 import { readEvents, readJson } from "./data.ts";
 import { claimLock, newRec, releaseLock, withWriteLock } from "./dir-lock.ts";
@@ -53,7 +54,6 @@ import {
   type Worker,
   type WorkerTask,
   lendTo,
-  localWorker,
   slugOf,
 } from "./worker.ts";
 
@@ -749,11 +749,11 @@ export function runPortingIn(
   const repoDir = dirname(dir);
   const repo = readJson<Json>(join(dir, "migration.json"))?.target?.repo;
   const { credential, tools, approvals } = o;
-  return withGitAccess(o.git, () =>
+  return withGitAccess(o.git, async () =>
     runPorting(
       { dir, signal: o.signal },
       {
-        worker: localWorker({ dir, repoDir, credential, tools, approvals }),
+        worker: await bindWorker({ dir, repoDir, credential, tools, approvals }),
         github: portingGitHub(repoDir, repo),
         repoDir,
       },

@@ -32,6 +32,7 @@ import {
   type TaskResult,
   type Worker,
   type WorkerTask,
+  localWorker,
   slugOf,
 } from "./worker.ts";
 
@@ -368,3 +369,33 @@ const hide = (text: string, i: TaskInput) =>
     .filter((s): s is string => !!s && s.length > 3)
     .reduce((t, s) => t.split(s).join("***"), text);
 
+/**
+ * Where a loop's tasks run, read where both loops bind their worker. A setting of the machine and not of the
+ * migration: whether Docker and the image are here is the operator's fact, and the run contract travels with a
+ * migration that another hub may conduct. An option of one command would miss the hub's own loops.
+ */
+const kind = () => process.env.PARITY_WORKER?.trim() || "local";
+const dockerBin = () => process.env.PARITY_WORKER_DOCKER?.trim() || "docker";
+
+/** Why the configured worker cannot run here, or null. */
+export async function workerRefusal(): Promise<string | null> {
+  if (kind() === "local") return null;
+  if (kind() !== "container")
+    return `PARITY_WORKER=${kind()}: it is local (the default) or container`;
+  return containerPreflight(process.env.PARITY_WORKER_IMAGE?.trim(), dockerBin());
+}
+
+/** The worker of a loop. Throws the refusal, before anything is dispatched: never a fallback to local. */
+export async function bindWorker(o: LocalWorkerOptions): Promise<Worker> {
+  if (kind() === "local") return localWorker(o);
+  const why = await workerRefusal();
+  if (why) throw new Error(why);
+  await removeOrphans(o.dir, dockerBin());
+  return containerWorker({
+    ...o,
+    image: process.env.PARITY_WORKER_IMAGE?.trim() as string,
+    docker: dockerBin(),
+    memory: process.env.PARITY_WORKER_MEMORY?.trim() || undefined,
+    cpus: process.env.PARITY_WORKER_CPUS?.trim() || undefined,
+  });
+}

@@ -898,6 +898,49 @@ The Overview carries two panels and one sentence (all read-only, all also MCP to
   RAM/CPU)", from `decideCapacity` with `budget.maxParallel` as the ceiling. It is a reading of this machine right now: 0 slots
   while agents are already loading it is a true answer, and the estimate then assumes one at a time.
 
+## Where a task runs: the local and the container worker
+
+A loop (the page loop, porting, the run loop around them; from the hub or from `parity loop page|run --run`) hands
+each task to a worker: an agent dispatch, or the target's own code (an install, a build, a gate). Which worker is a
+setting of the machine, read by every process that starts a loop:
+
+| Env | Default | What it does |
+| --- | --- | --- |
+| `PARITY_WORKER` | `local` | `local`: git worktrees of the target's clone, in this process (as before). `container`: one container of the worker image per task. |
+| `PARITY_WORKER_IMAGE` | none | The exact tag or digest of the image built from `packages/parity/Dockerfile.worker`. Required with `container`. |
+| `PARITY_WORKER_DOCKER` | `docker` | The docker CLI, or a compatible one. |
+| `PARITY_WORKER_MEMORY`, `PARITY_WORKER_CPUS` | `8g`, `2` | The container's limits. The checkout and `node_modules` live in its memory (`/app` is a tmpfs), so they count too. |
+
+It is the machine's because whether Docker and the image are there is the operator's fact: the run contract travels
+with a migration another hub may conduct, and an option of one command would miss the hub's own loops.
+
+**A refusal, never a fallback.** With `container`, a missing image setting, a Docker that does not answer or an image
+this machine does not have stops the loop before anything is dispatched, with the reason (`parity loop run --run`
+exits 2). Nothing falls back to `local`.
+
+**What a container gets.** The image is the hub's own build (`docker build -t parity-worker:<tag> -f
+packages/parity/Dockerfile.worker .`): a container whose parity is another version fails its task and says so.
+
+- The task, on stdin, to the hidden `parity worker-task` command the image already has. An agent's credentials (the
+  organization's Claude credential, or this process's `ANTHROPIC_*`; its GitHub token; its tools) are in that one line:
+  never in the docker command line, a `-e` value `docker inspect` would show, an image layer, a file on the host or
+  a log. The machine's own Claude login stays on the machine: with neither an organization credential nor an
+  `ANTHROPIC_*` variable, an agent task fails before a container starts.
+- An `argv` task (the target's own code) gets no credential at all. The commits it reads come as a git bundle the hub
+  makes from its clone, so it never needs to reach GitHub.
+- No mount: not the home, not the docker socket, not `.parity/`. A read-only root with an empty `/app`, `/tmp` and
+  home, as a sandbox runs it; no capability, `no-new-privileges`, a process limit.
+- An agent's events, usage lines and parked questions come back with the result and are appended to `.parity/`. Its
+  step ledger stays in the container.
+- An approval is never taken in a container: the seal lives in the hub's memory, so an action that needs one is
+  refused there. A loop that needs approvals runs with the local worker.
+- A paused session cannot be resumed: it lived in the container. The next try starts from the pushed WIP.
+
+**The lease.** The container prints a heartbeat; a stop (`signal`) or a container that stops beating gets `docker
+stop` (30 s to save and push its WIP, then killed) and is removed. Each container is labelled with its migration
+on this machine and the hub process that started it; a loop that starts removes the ones whose process is gone,
+and no other container.
+
 ## What it can change
 
 Two appends, one screenshot and (behind the admin token) a launch or a design upload, nothing else:
