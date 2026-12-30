@@ -57,6 +57,7 @@ packages/parity/src/
   migrate/          the capture: theme, assets, interactions, plan, sources/, targets/, vtex/
   extract/          lower-level single-snapshot component extraction
   llm/              providers + one file per LLM call site; models.ts holds the tiers
+                    (its prompt is in packages/parity/skills/<feature>/SKILL.md, never in src/)
   report/           HTML + deck rendering, issue grouping, prompt builders
   learned/          learned-selectors lifecycle (origin, staleness, promotion)
   board/studio.ts   mirrors the per-page kanban into deco Studio's task board

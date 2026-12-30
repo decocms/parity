@@ -2958,28 +2958,35 @@ const capabilities = program
   )
   // Without this the parent takes a subcommand's --dir and the edit lands in ./.parity instead.
   .enablePositionalOptions()
+  // A mistyped subcommand is an argument to the default action, which would print the state and exit 0.
+  .allowExcessArguments(false)
   .option("--dir <path>", "The migration's .parity directory", ".parity")
   .option("--json", "Emit one-line JSON, with the checks and agents each capability owns", false)
   .action((opts) => process.exit(capabilitiesShowCommand(opts)));
 const capabilitiesEdit = (cmd: Command) =>
   cmd
     .option("--reason <why>", "Shown wherever the capability is reported as excluded (required to turn one off)")
-    .option("--dir <path>", "The migration's .parity directory", ".parity")
+    // No default here: it would hide a --dir given before the subcommand, and the edit would land in ./.parity.
+    .option("--dir <path>", "The migration's .parity directory (default: .parity)")
     .option("--by <who>", "Recorded in capabilities-changed (default: $PARITY_AGENT or cli)");
+const capabilitiesEditOpts = (opts: { dir?: string; reason?: string; by?: string }) => ({
+  ...opts,
+  dir: opts.dir ?? capabilities.opts<{ dir: string }>().dir,
+});
 capabilities.addCommand(
   capabilitiesEdit(new Command("enable").description("Turn capabilities on").argument("<capability...>")).action((ids, opts) =>
-    process.exit(capabilitiesToggleCommand(ids, true, opts)),
+    process.exit(capabilitiesToggleCommand(ids, true, capabilitiesEditOpts(opts))),
   ),
 );
 capabilities.addCommand(
   capabilitiesEdit(new Command("disable").description("Turn capabilities off; needs --reason").argument("<capability...>")).action(
-    (ids, opts) => process.exit(capabilitiesToggleCommand(ids, false, opts)),
+    (ids, opts) => process.exit(capabilitiesToggleCommand(ids, false, capabilitiesEditOpts(opts))),
   ),
 );
 capabilities.addCommand(
   capabilitiesEdit(
     new Command("set").description("Decide all of them at once: the named ones on, every other one off").argument("<capability...>"),
-  ).action((ids, opts) => process.exit(capabilitiesSetCommand(ids, opts))),
+  ).action((ids, opts) => process.exit(capabilitiesSetCommand(ids, capabilitiesEditOpts(opts)))),
 );
 
 program

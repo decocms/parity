@@ -1,10 +1,12 @@
-import { type RoutesScope, inScope } from "../scope/routes.ts";
 import { classifyPath } from "../engine/sitemap-discover.ts";
+import { type RoutesScope, inScope } from "../scope/routes.ts";
 import type { CheckResult, FlowCapture, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
-import { probeTimeoutMs } from "./lib/probe-timeout.ts";
 import { hrefOverlap } from "./lib/pagination-overlap.ts";
 import { urlPageKey } from "./lib/pairing.ts";
+import { extractOrderedProductHrefs, noProductLinksWhy } from "./lib/plp-sort-order.ts";
+import { probeTimeoutMs } from "./lib/probe-timeout.ts";
+import { productPathShape } from "./lib/product-evidence.ts";
 import { TOLERANCES } from "./tolerances.ts";
 
 /**
@@ -138,10 +140,7 @@ export async function plpPagination(ctx: CheckContext): Promise<CheckResult> {
     const page2 = await fetchPlpProducts(withPage(plp, 2));
     const page3 = await fetchPlpProducts(withPage(plp, 3));
     if (page1.productPaths.length === 0) {
-      unjudged[side] =
-        page1.status === 200
-          ? "no product links in the fetched HTML (listing is client-rendered)"
-          : `listing answered HTTP ${page1.status}`;
+      unjudged[side] = page1.status === 200 ? page1.why : `listing answered HTTP ${page1.status}`;
     } else if (page1.productPaths.length < MIN_LISTING_PRODUCTS) {
       // A content page with a shelf is not a paginated listing: one product on /lookbook (a blog
       // home) was "page=2 shows the same 1 products", filed critical on both sides every round.
@@ -321,6 +320,8 @@ export async function plpPagination(ctx: CheckContext): Promise<CheckResult> {
 interface PlpFetchResult {
   status: number;
   productPaths: string[];
+  /** On a 200 with no product link: why there is nothing to compare. */
+  why?: string;
 }
 
 /** One product link on page 1 is a content page linking a product, not a listing to paginate. */
@@ -344,30 +345,12 @@ async function fetchPlpProducts(url: string): Promise<PlpFetchResult> {
       return { status: res.status, productPaths: [] };
     }
     const html = await res.text();
-    // Extract product paths — generic across Deco / VTEX / Shopify.
-    // Look for hrefs ending in `/p` (Deco/VTEX product page convention)
-    // OR containing `/p/` OR `/products/`.
-    const paths = new Set<string>();
-    const re = /href="([^"]+\/p(?:\?[^"]*|\/[^"]+|))"/gi;
-    for (;;) {
-      const m = re.exec(html);
-      if (!m) break;
-      const path = m[1];
-      if (!path) continue;
-      // Normalize: drop query, drop trailing slash. We're checking SET
-      // membership, so we want each product counted once regardless of
-      // skuId query params or trailing slash variation.
-      const normalized = path.split("?")[0]!.replace(/\/$/, "");
-      paths.add(normalized);
-    }
-    const re2 = /href="([^"]+\/products\/[^"]+)"/gi;
-    for (;;) {
-      const m = re2.exec(html);
-      if (!m) break;
-      const path = m[1];
-      if (path) paths.add(path.split("?")[0]!.replace(/\/$/, ""));
-    }
-    return { status: 200, productPaths: Array.from(paths) };
+    const productPaths = extractOrderedProductHrefs(html);
+    return {
+      status: 200,
+      productPaths,
+      ...(productPaths.length === 0 ? { why: noProductLinksWhy(html) } : {}),
+    };
   } catch (err) {
     return { status: 0, productPaths: [] };
   }
@@ -422,6 +405,7 @@ export function pickPlpFromHomeHtml(html: string, homeUrl: string): string | nul
       /^https?:\/\//.test(href) ||
       href.startsWith("#") ||
       href === "/" ||
+      productPathShape(href) === "product" ||
       /\/(p|cart|carrinho|checkout|account|conta|login|wishlist|favoritos)(\/|$|\?)/i.test(href) ||
       /\.(jpg|png|webp|css|js|svg|ico|woff)/i.test(href)
     ) {

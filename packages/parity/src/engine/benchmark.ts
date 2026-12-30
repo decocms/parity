@@ -17,6 +17,7 @@
 // Re-composes existing flow helpers (findCategoryUrl, findProductUrl,
 // selectVariant, scrollPageInChunks, countProductCards, dismissOverlays…).
 import type { Browser } from "playwright";
+import { productPathShape } from "../checks/lib/product-evidence.ts";
 import type { Platform } from "../learned/platform.ts";
 import type { LearnedSelectors } from "../learned/repo.ts";
 import { isLlmAvailable } from "../llm/client.ts";
@@ -808,7 +809,7 @@ async function clickShelfProduct(
   const target = cards.find((c) => {
     try {
       const p = new URL(c.href).pathname;
-      return p.endsWith("/p") && p !== curPath;
+      return productPathShape(p) === "product" && p !== curPath;
     } catch {
       return false;
     }
@@ -1616,7 +1617,7 @@ export async function resolveTargetPaths(opts: {
             return null;
           }
         })
-        .filter((p): p is string => !!p && p.endsWith("/p"))
+        .filter((p): p is string => !!p && productPathShape(p) === "product")
         .filter((p, i, a) => a.indexOf(p) === i);
       for (const pPath of productPaths.slice(0, 12)) {
         if (

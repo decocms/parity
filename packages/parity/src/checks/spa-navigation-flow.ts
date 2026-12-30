@@ -36,12 +36,21 @@ export function spaNavigationFlow(ctx: CheckContext): CheckResult {
     };
   }
 
+  // The side under judgement per viewport, and how many of them had sections to compare.
+  let judgedFlows = 0;
+  let sectionsCompared = 0;
+
   for (const viewport of ctx.viewports) {
     const prodFlow = findFlow(ctx.prodFlows, "spa-navigation", viewport);
     const candFlow = findFlow(ctx.candFlows, "spa-navigation", viewport);
 
+    const subject = single ? (prodFlow ?? candFlow) : candFlow;
+    if (subject) judgedFlows++;
+    const sectionStep = subject?.steps?.find((s) => s.name === "verify-section-parity");
+    if (sectionStep && sectionStep.status !== "skipped") sectionsCompared++;
+
     if (single) {
-      const flow = prodFlow ?? candFlow;
+      const flow = subject;
       if (!flow) continue;
       for (const step of flow.steps ?? []) {
         if (step.name === "verify-section-parity" && step.status === "failed") {
@@ -81,6 +90,19 @@ export function spaNavigationFlow(ctx: CheckContext): CheckResult {
     }
   }
 
+  // Clean hydration alone does not carry a pass: only a stack that hydrates can log those errors, so
+  // zero of them on a page with no section marker cannot be told from "nothing to log".
+  if (issues.length === 0 && sectionsCompared === 0) {
+    return {
+      name: "spa-navigation-flow",
+      status: "skipped",
+      severity: "critical",
+      durationMs: Date.now() - start,
+      summary: "nothing compared: no SPA navigation reached a page with section markers",
+      issues: [],
+    };
+  }
+
   const status: CheckResult["status"] = issues.some((i) => i.severity === "critical")
     ? "fail"
     : issues.length > 0
@@ -92,7 +114,11 @@ export function spaNavigationFlow(ctx: CheckContext): CheckResult {
     status,
     severity: "critical",
     durationMs: Date.now() - start,
-    summary: `${issues.length} issue(s) — mode: ${single ? "single-site" : "comparative"}`,
+    summary: `${issues.length} issue(s) — mode: ${single ? "single-site" : "comparative"}${
+      sectionsCompared < judgedFlows
+        ? ` — sections compared in ${sectionsCompared} of ${judgedFlows} viewport(s)`
+        : ""
+    }`,
     issues,
   };
 }

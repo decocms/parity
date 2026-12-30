@@ -230,7 +230,8 @@ compared" (`compared: 0` — e.g. `plp-sorting` on a client-rendered listing; na
 `notJudgedInScope` and printed beside the verdict) or (b) fewer than `MIN_JUDGED` (3, or the number
 of checks that ran if smaller) checks judged anything. A flow or module nobody asked for
 (`--flows none`: "não estava no escopo do run") carries no counts and stays neutral, so the
-per-fix loop is unaffected. A real fail or warn still wins over this.
+per-fix loop is unaffected. A real fail or warn still wins over this. When every module measured
+nothing the run is `inconclusive` too, even if a check that compared nothing said `warn`.
 
 A partial run that *did* execute some checks still reports on what it measured — that is what the
 `partial-run` caveat is for. `inconclusive` is strictly the nothing-at-all case, plus one sibling:
@@ -630,7 +631,10 @@ carries the full breakdown under `moduleVerdicts` (one entry per module:
 `uncappedScore` — the score before the cap at 79, which since score v3 binds
 only on a live critical finding or a check that failed without a finding, not
 on every FAIL), and the
-top-level `verdict.modulesRun` lists which modules contributed. The CLI
+top-level `verdict.modulesRun` lists which modules contributed. A module whose checks ran but
+**measured nothing** (all `skipped`, or nothing compared) is out of the score: it has no
+`moduleVerdicts` entry and is named in `verdict.modulesNotMeasured`
+([`reports.md`](./reports.md#modules-that-measured-nothing-score-v4)). The CLI
 summary prints a `modules: e2e 72 · seo 91 → composite 78` line (followed by one `html 14/15 page-pair judgements · 3 inconclusive (3 of 8 checks count)` line per module that has counts, judgements summed over checks rather than distinct pages, and a `no counts yet: …` line for the rest; see [`reports.md`](./reports.md#compared--passed-counts)), `parity pr`'s
 markdown comment gets a `### Modules` table, and the HTML report's dashboard
 shows a **Why NN?** table — each module's weight and the points it takes off

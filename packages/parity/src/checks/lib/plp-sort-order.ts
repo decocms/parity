@@ -4,37 +4,34 @@
  * be unit tested without spinning up a fetch mock for every case.
  */
 
+import { productPathShape } from "./product-evidence.ts";
+
 /**
  * Extract product hrefs from PLP HTML IN DOM ORDER (dedup'd, first
- * occurrence wins). Mirrors the same generic Deco/VTEX/Shopify href
- * conventions `plp-pagination.ts` uses (`/p`, `/p/...`, `/products/...`)
- * but preserves order — `plp-pagination.ts`'s version returns a Set,
- * which is enough for overlap counting but useless for "did the order
- * change" comparisons.
+ * occurrence wins), by the shared product URL rule. `plp-sorting` needs the
+ * order; `plp-pagination` only the set.
+ *
+ * Ambiguous links (`/produtos/<x>`, `-12345`) are left out: a menu of categories repeats on every
+ * page, so counting it as products reads as "page 2 is identical to page 1", a false critical.
  */
-export function extractOrderedProductHrefs(html: string): string[] {
-  const out: string[] = [];
-  const seen = new Set<string>();
-  const push = (raw: string): void => {
-    const normalized = raw.split("?")[0]!.replace(/\/$/, "");
-    if (!normalized || seen.has(normalized)) return;
-    seen.add(normalized);
-    out.push(normalized);
-  };
+export function extractOrderedProductHrefs(
+  html: string,
+  shape: "product" | "ambiguous" = "product",
+): string[] {
+  const out = new Set<string>();
+  for (const m of html.matchAll(/href="([^"]+)"/gi)) {
+    // Once per product, whatever its skuId, #reviews or trailing slash.
+    if (productPathShape(m[1]!) === shape) out.add(m[1]!.split(/[?#]/)[0]!.replace(/\/$/, ""));
+  }
+  return [...out];
+}
 
-  const rePOrCatchAll = /href="([^"]*\/p(?:\?[^"]*|\/[^"]+|))"/gi;
-  for (;;) {
-    const m = rePOrCatchAll.exec(html);
-    if (!m) break;
-    if (m[1]) push(m[1]);
-  }
-  const reProducts = /href="([^"]*\/products\/[^"]+)"/gi;
-  for (;;) {
-    const m = reProducts.exec(html);
-    if (!m) break;
-    if (m[1]) push(m[1]);
-  }
-  return out;
+/** Why a listing's HTML yielded no product link, naming the links that could have been products. */
+export function noProductLinksWhy(html: string): string {
+  const unsure = extractOrderedProductHrefs(html, "ambiguous");
+  return unsure.length > 0
+    ? `no recognisable product links in the fetched HTML; ${unsure.length} link(s) such as ${unsure[0]} may be products or categories`
+    : "no product links in the fetched HTML (listing is client-rendered)";
 }
 
 /**
