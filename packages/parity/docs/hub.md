@@ -447,6 +447,40 @@ measured, nothing to work on, or the fix-round budget spent).
 
 A round whose measurement is inconclusive is not hunted and gets no summary: a person is asked first.
 
+### Workflows and previews
+
+`runWorkflows` (`src/hub/workflows.ts`) is the `workflows` phase, on a clean checkout of the target's own tree
+(the target adapter in `src/migrate/targets/` says what that is). What needs no judgement is code, in one local
+commit and no push: a deploy workflow the target must not have is removed (`tanstack-deco`: `deploy.yml`,
+`preview.yml`, `sync-secrets.yml`), and `wrangler.jsonc`'s `name` and `vars.DECO_SITE_NAME` become the site's
+slug, with every other byte kept. The slug is `target.site`, or the one `create-site:<slug>` the contract
+authorises; with neither the step fails, it never makes one up. It never enables Actions and never runs
+`wrangler deploy`.
+
+Hosting follows `target.hosting`: `end` records a decision and dispatches nothing; `start` dispatches
+`deployer` (part `hosting` of `skills/dispatch/SKILL.md`) with `approved: false`, and again with
+`approved: true` only when `autonomy.authorized` holds `create-site:<slug>` or the owner answered `approve`
+to the create question. Absent, the create is always parked. Its `PARITY_RESULT` is read against the phase
+file's table: `not_connected` and `no_org` park a credential question, `needs_approval`, `app_not_installed`
+and `name_taken` a hard stop (`workflows: hosting`, or `workflows: create-site:<slug>`), `preflight_failed`
+and `error` fail, and any other status fails. `hosted` records `target.productionUrl` once. Each run ends with
+a `workflows-end {status, reason?, removed?, identity?, commit?, hosting?, productionUrl?, dispatchIds}` event.
+
+`findPreview({dir, pr})` reads the PR's comments for the `deco-hosting` bot's preview URL: `found`, or
+`not-there` with what was read, never a pass (`preview-check` event).
+
+### The transpiler
+
+`runTranspile` (`src/hub/transpile.ts`) runs the pair's mechanical transpiler, where the target adapter
+declares one (today `deco-fresh` → `tanstack-deco`: `deco-migrate`, then `bun run generate`), once, in the
+target checkout. A pair without one ends `none` with `next: "porting"`. It refuses: a run already recorded, a
+plan with ported rows (`partial`, `done`, `vanished` components; `code`, `done` pages), a dirty checkout (and
+names the commit an earlier unfinished run started from), a checkout that is already the target's tree or is
+not the source kind's, and `target.dir` being the source repository. The command runs without
+`DECO_CONTROL_PLANE_TOKEN` and `DECO_ORG`, so it never creates the site. Its output must be the target's tree,
+change something and carry no `node_modules/`; it is one local commit, never pushed. Each run ends with a
+`transpile-end {status, pair, reason?, transpiler?, commit?, produced?, next?}` event.
+
 ### A Figma file as the source
 
 **Design (Figma file)** is on the Site step (for a migration with no live site) and on Kind and code. Pick a
