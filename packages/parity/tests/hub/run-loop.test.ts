@@ -5,11 +5,15 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emitEvent } from "../../src/events.ts";
 import { readJsonl } from "../../src/hub/data.ts";
 import { claimLock, newRec } from "../../src/hub/dir-lock.ts";
-import { runPageLoop } from "../../src/hub/page-loop.ts";
+import { runPerfOptimization } from "../../src/hub/go-live-perf.ts";
+import { runGoLiveSources } from "../../src/hub/go-live-sources.ts";
+import { runGoLive } from "../../src/hub/go-live.ts";
+import { type PageLoopDeps, runPageLoop } from "../../src/hub/page-loop.ts";
 import { verifyKey } from "../../src/hub/round-verify.ts";
 import { type RunLoopDeps, runNameOf, runRunLoop } from "../../src/hub/run-loop.ts";
 import { runLease } from "../../src/hub/run-router-input.ts";
 import { MAX_LIMIT_TRIES, runRoute } from "../../src/hub/run-router.ts";
+import type { Run } from "../../src/hub/target-repo.ts";
 import { answerQuestion, parkQuestion, readQuestions } from "../../src/questions.ts";
 import { site } from "./page-loop.rig.ts";
 
@@ -107,14 +111,57 @@ const verifies =
     });
     emitEvent(s.dir, "round-summary", { round });
   };
+/**
+ * The go-live's three steps as they record themselves when nothing holds it: every source clean, nothing worth
+ * optimizing, and the hand-over waiting on one question, `go-live: deploy`, until it is answered "done".
+ */
+const goLive = (): RunLoopDeps["steps"] => ({
+  "go-live-sources": async () => {
+    const round = Number(state().round) || 0;
+    const key = `g${round}`;
+    const clean = (source: string) => ({
+      ...{ source, status: "clean", found: 0 },
+      ...{ cards: [], cardPages: [], unfiled: [] },
+    });
+    emitEvent(s.dir, "golive-sources-start", { key });
+    emitEvent(s.dir, "golive-sources-end", {
+      ...{ key, round, status: "passed" },
+      sources: ["drift", "benchmark", "qa-sweep"].map(clean),
+    });
+  },
+  "perf-optimization": async () =>
+    emitEvent(s.dir, "perf-opt-end", {
+      ...{ status: "nothing", reason: "no opportunity", kept: false },
+      branch: "parity/perf-optimization",
+    }),
+  "go-live": async () => {
+    const asked = readQuestions(s.dir).find((x) => x.blocks === "go-live: deploy");
+    const q =
+      asked ??
+      (
+        parkQuestion(s.dir, {
+          ...{ kind: "hard-stop", phase: "go-live", question: "Deploy the go-live." },
+          ...{ options: ["done", "stop"], applied: "blocked", blocks: "go-live: deploy" },
+        }) as { value: { id: string } }
+      ).value;
+    const done = asked?.answer === "done";
+    emitEvent(s.dir, "golive-end", {
+      ...{ status: done ? "done" : "waiting", reason: done ? "handed over" : "waiting" },
+      ...{ failing: [], unknown: [] },
+      questions: [{ item: "deploy", id: q.id, ...(done ? { answer: "done" } : {}) }],
+    });
+  },
+});
 const run = (over: Partial<RunLoopDeps> = {}, signal?: AbortSignal) =>
   runRunLoop(
     { dir: s.dir, signal },
     {
       ...{ page: pages, preflight: async () => null, pollMs: 5, ...over },
-      steps: { verification: verifies(), ...over.steps },
+      steps: { verification: verifies(), ...goLive(), ...over.steps },
     },
   );
+/** What the run decides from go-live on when nothing holds it: up to the hand-over's question. */
+const GO_LIVE = ["phase go-live", "go-live-sources #1", "perf-optimization #1", "go-live #1"];
 const answer = (id: string, text: string) =>
   expect(answerQuestion(s.dir, id, text, { by: "user" }).ok).toBe(true);
 const state = () => JSON.parse(readFileSync(join(s.dir, "migration.json"), "utf8"));
@@ -145,17 +192,14 @@ describe("replay", () => {
     answer("q-router-1", "done");
     asked.length = 0;
     const second = await run();
-    // Every page closed: the round's verification, and its pass moves the run to go-live, still a person's.
-    expect(second.decisions).toEqual([
-      ...["page / #2", "close /", "verification #1"],
-      ...["phase go-live", "park run: phase go-live"],
-    ]);
+    // Every page closed: the round's verification, and its pass moves the run to go-live, up to the hand-over.
+    expect(second.decisions).toEqual([...["page / #2", "close /", "verification #1"], ...GO_LIVE]);
     same(second.decisions);
     expect(second).toMatchObject({ end: "waiting", questions: ["q-go-live-2"] });
 
     answer("q-go-live-2", "done");
     const last = await run();
-    expect(last.decisions).toEqual(["phase done"]);
+    expect(last.decisions).toEqual(["go-live #2", "phase done"]);
     expect(last).toMatchObject({ end: "stop", why: "done" });
     expect(state().phase).toBe("done");
 
@@ -187,8 +231,8 @@ describe("pages in sequence", () => {
     const out = await run();
     expect(out.decisions).toEqual([
       ...["page /b #1", "close /b", "verification #1", "advance second"],
-      ...["page / #1", "close /", "verification #1", "phase go-live"],
-      "park run: phase go-live",
+      ...["page / #1", "close /", "verification #1"],
+      ...GO_LIVE,
     ]);
 
     // Only the rows' status and their `closed` changed: the plan was merged into, not written anew.
@@ -273,10 +317,7 @@ describe("killed at any point", () => {
     s.scores.splice(0, 1, 100);
     emitEvent(s.dir, "page-loop-start", { page: "/", id: "loop-dead", by: "gone" });
     const out = await run();
-    expect(out.decisions).toEqual([
-      ...["page / #2", "close /", "verification #1"],
-      ...["phase go-live", "park run: phase go-live"],
-    ]);
+    expect(out.decisions).toEqual([...["page / #2", "close /", "verification #1"], ...GO_LIVE]);
   });
 });
 
@@ -651,7 +692,7 @@ describe("what it never does", () => {
     expect(more.decisions).toEqual([
       ...["phase nav-strategy", "nav-strategy #1"],
       ...["phase triage", "page / #1", "close /", "verification #1"],
-      ...["phase go-live", "park run: phase go-live"],
+      ...GO_LIVE,
     ]);
   });
 });
@@ -667,7 +708,7 @@ describe("the lease", () => {
 });
 
 describe("the whole run", () => {
-  it("goes from discovery to go-live: setup, a port, the build, a page, a verification with a card, a second round", async () => {
+  it("goes from discovery to done: setup, a port, the build, a page, rounds of verification and go-live, the hand-over", async () => {
     s = site({ phase: "discovery" }, ["/"]);
     const plan = JSON.parse(readFileSync(join(s.dir, "migration-plan.json"), "utf8"));
     plan.components[0].status = "pending";
@@ -708,6 +749,64 @@ describe("the whole run", () => {
         loopId: id,
       };
     };
+    // The commands the go-live runs: the benchmark has `/` slower on the candidate in round 1 only; the sweep,
+    // drift and the perf evidence find nothing; readiness passes with the cutover.
+    let reports = 0;
+    const report = (r: object, extra: Record<string, object> = {}) => {
+      const id = `g-${++reports}`;
+      s.put(`runs/${id}/report.json`, { timestamp: new Date().toISOString(), ...r });
+      for (const [f, v] of Object.entries(extra)) s.put(`runs/${id}/${f}`, v);
+    };
+    const timed = (ms: number) => ({
+      ...{ step: "home-load", ms, ok: true },
+      spread: { minMs: ms - 10, maxMs: ms + 10, samples: 3 },
+    });
+    const commands: PageLoopDeps["parity"] = async (args) => {
+      const verb = args[0];
+      if (verb === "drift")
+        return {
+          exit: 0,
+          out: JSON.stringify({
+            ...{ source: "/src/acme", base: "aaaaaaa", commits: 0, files: [] },
+            head: { ref: "origin/main", sha: "bbbbbbb2222222" },
+          }),
+        };
+      if (verb === "benchmark") {
+        const cand = Number(state().round) === 1 ? 1500 : 1000;
+        report({
+          viewports: ["mobile"],
+          sides: [
+            { side: "prod", viewport: "mobile", steps: [timed(1000)] },
+            { side: "cand", viewport: "mobile", steps: [timed(cand)] },
+          ],
+        });
+      } else if (verb === "sweep") report({ mode: "sweep", issues: [] });
+      else if (verb === "vitals") report({}, { "vitals.json": { opportunities: [] } });
+      else if (verb === "readiness")
+        return {
+          exit: 0,
+          out: JSON.stringify({
+            ready: true,
+            items: [
+              { id: "score", status: "pass" },
+              { id: "cutover", status: "pass" },
+            ],
+          }),
+        };
+      else if (verb !== "qa") return { exit: 2, out: "" };
+      return { exit: 0, out: verb === "qa" ? "{}" : "" };
+    };
+    const prs: string[][] = [];
+    let open = "[]";
+    const gh: Run = async (argv) => {
+      prs.push(argv);
+      const said = argv.slice(1, 3).join(" ");
+      if (said === "repo view") return { exit: 0, out: "main\n", err: "" };
+      if (said === "pr list") return { exit: 0, out: open, err: "" };
+      const url = "https://github.com/acme/store/pull/9";
+      open = JSON.stringify([{ number: 9, url, state: "OPEN" }]);
+      return { exit: 0, out: `${url}\n`, err: "" };
+    };
     // Round 0 files a card on `/` (at its target by score); round 1 passes.
     const verification = async () =>
       Number(state().round) === 0
@@ -724,23 +823,39 @@ describe("the whole run", () => {
       porting,
       verification,
       "nav-strategy": end("nav-strategy-end", "decided"),
+      // The go-live's real steps, on scripted commands and GitHub.
+      "go-live-sources": (signal: AbortSignal) => {
+        emitEvent(s.dir, "golive-sources-start", { key: `g${Number(state().round) || 0}` });
+        return runGoLiveSources({ dir: s.dir, signal }, { parity: commands });
+      },
+      "perf-optimization": (signal: AbortSignal) =>
+        runPerfOptimization(
+          { dir: s.dir, signal },
+          { parity: commands, worker: s.deps.worker, github: s.deps.github, env: {} },
+        ),
+      "go-live": (signal: AbortSignal) =>
+        runGoLive({ dir: s.dir, signal }, { parity: commands, env: {}, run: gh }),
     };
-    // What a person answers for each phase the hub still has no code for, and for the fork after the build.
+    // What a person answers for each phase the hub still has no code for, the fork after the build, and the
+    // hand-over the go-live leaves to a person.
     const person: Record<string, string> = {
       "run: phase build-green": "content",
       "run: phase content": "nav-strategy",
+      "go-live: deploy": "done",
+      "go-live: actions": "done",
+      "go-live: dns": "done",
     };
     const decisions: string[] = [];
     let out: Awaited<ReturnType<typeof run>> | undefined;
     for (let i = 0; i < 10; i++) {
       out = await run({ page, steps });
       decisions.push(...out.decisions);
-      const q = readQuestions(s.dir).find((x) => x.status === "open");
-      const said = q?.blocks && person[q.blocks];
-      if (out.end !== "waiting" || !q || !said) break;
-      answer(q.id, said);
+      const open = readQuestions(s.dir).filter((x) => x.status === "open");
+      const known = open.filter((q) => q.blocks && person[q.blocks]);
+      if (out.end !== "waiting" || !open.length || known.length < open.length) break;
+      for (const q of known) answer(q.id, person[q.blocks as string] as string);
     }
-    expect(decisions.length).toBeGreaterThanOrEqual(30);
+    expect(decisions.length).toBeGreaterThanOrEqual(40);
     expect(decisions).toEqual([
       ...["discovery #1", "phase reconcile", "plan #1", "phase repo-setup", "target-repo #1"],
       ...["phase template-bootstrap", "template #1", "conventions #1", "phase workflows"],
@@ -751,10 +866,20 @@ describe("the whole run", () => {
       // Round 0: the page closes, the verification files a card on it, and it is reopened for the card.
       ...["page / #1", "close /", "verification #1", "reopen /", "round 1 [/]"],
       // Round 1: the page's loop runs again, it closes, the round passes, and the run moves to go-live.
-      ...["page / #1", "close /", "verification #1", "phase go-live", "park run: phase go-live"],
+      ...["page / #1", "close /", "verification #1", "phase go-live"],
+      // The go-live sources of round 1: the benchmark files a card on `/`, which goes back to the fix loop.
+      ...["go-live-sources #1", "reopen /", "round 2 [/]", "phase fix"],
+      ...["page / #1", "close /", "verification #1", "phase go-live"],
+      // Round 2: every source clean, the one perf optimization, the gate, and the hand-over a person answers.
+      ...["go-live-sources #1", "perf-optimization #1", "go-live #1", "go-live #2", "phase done"],
     ]);
-    expect(out).toMatchObject({ end: "waiting", why: "answer" });
-    expect(state()).toMatchObject({ phase: "go-live", round: 1 });
+    expect(out).toMatchObject({ end: "stop", why: "done" });
+    expect(state()).toMatchObject({ phase: "done", round: 2 });
+    // The go-live PR was opened once, and never merged.
+    expect(prs.map((a) => a.slice(0, 3).join(" "))).toEqual([
+      ...["gh repo view", "gh pr list", "gh pr create"],
+      ...["gh repo view", "gh pr list"],
+    ]);
     expect(ports).toBe(2);
     const row = JSON.parse(readFileSync(join(s.dir, "migration-plan.json"), "utf8"));
     expect(row.components[0].status).toBe("done");
@@ -762,7 +887,12 @@ describe("the whole run", () => {
     const reopened = readJsonl<Record<string, unknown>>(join(s.dir, "events.jsonl")).filter(
       (e) => e.type === "page-reopened",
     );
-    expect(reopened).toEqual([expect.objectContaining({ page: "/", cards: ["c-1"] })]);
+    expect(reopened).toEqual([
+      expect.objectContaining({ page: "/", cards: ["c-1"] }),
+      expect.objectContaining({ page: "/", cards: ["benchmark:mobile:home-load"] }),
+    ]);
     expect(reopened[0]).not.toHaveProperty("score");
+    const card = state().queue.find((c: { id: string }) => c.id === "benchmark:mobile:home-load");
+    expect(card).toMatchObject({ page: "/", from: "benchmark", round: 1 });
   });
 });

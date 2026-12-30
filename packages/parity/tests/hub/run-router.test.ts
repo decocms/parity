@@ -62,6 +62,13 @@ const close = (p: MigrationPlan, d: RunDecision): MigrationPlan => {
   return next;
 };
 
+/** A go-live none of whose steps ran. */
+const NOT_LIVE: RunState["goLive"] = {
+  sources: { next: null, atMs: null, cards: [], tries: [] },
+  perf: [],
+  ends: [],
+  roundSincePhase: false,
+};
 const base = (extra: Partial<RunState> = {}): RunState => ({
   now: min(600),
   phase: "fix",
@@ -84,6 +91,7 @@ const base = (extra: Partial<RunState> = {}): RunState => ({
   pair: { source: null, target: null },
   measured: measuredAt100(),
   leaseHeldBy: null,
+  goLive: NOT_LIVE,
   ...extra,
 });
 const loop = (
@@ -172,6 +180,7 @@ describe("every phase has an answer", () => {
       // A pair nobody recorded runs the pick, which fails with the reason: never "no transpiler".
       transpile: "transpile #1",
       "migrate-script": "transpile #1",
+      "go-live": "go-live-sources #1",
     };
     let asked = 0;
     for (const phase of phases) {
@@ -547,7 +556,16 @@ describe("from a plan and a candidate to every page at target", () => {
     go({ loops: [...s.loops, loop("l2", "/b", 20, "stop", "target")] });
     go({ verification: ended({ do: "advance", reason: "round 0 verified the site" }) });
     go({ phase: "go-live", phaseAtMs: min(31) });
-    go({ questions: [...s.questions, q("q-g", "run: phase go-live", 40, "done")] });
+    const passed = { do: "advance" as const, reason: "every go-live source judged" };
+    go({ goLive: { ...NOT_LIVE, sources: { ...NOT_LIVE.sources, next: passed, atMs: min(32) } } });
+    go({ goLive: { ...s.goLive, perf: [{ atMs: min(33), status: "flat", reason: "flat" }] } });
+    const golive = (status: string, at: number) => ({
+      atMs: min(at),
+      status,
+      reason: status,
+      questions: [],
+    });
+    go({ goLive: { ...s.goLive, ends: [golive("done", 40)] } });
     go({ phase: "done", phaseAtMs: min(41) });
     expect(seq).toEqual([
       "page / #1",
@@ -556,7 +574,9 @@ describe("from a plan and a candidate to every page at target", () => {
       "close /b",
       "verification #1",
       "step phase → go-live",
-      "park run: phase go-live",
+      "go-live-sources #1",
+      "perf-optimization #1",
+      "go-live #1",
       "step phase → done",
       "stop done",
     ]);
@@ -959,5 +979,175 @@ describe("a page at its target", () => {
       page: "/",
       reason: expect.stringMatching(/by hand.*r-9.*82/),
     });
+  });
+});
+
+describe("go-live", () => {
+  const live = (g: Partial<RunState["goLive"]>, extra: Partial<RunState> = {}) =>
+    base({
+      ...{ phase: "go-live", phaseAtMs: min(0), round: 2, plan: closedPlan(["/", "/b"]) },
+      goLive: { ...NOT_LIVE, ...g },
+      ...extra,
+    });
+  const go = (g: Partial<RunState["goLive"]>, extra: Partial<RunState> = {}) =>
+    line(runRoute(live(g, extra)));
+  const sources = (next: NonNullable<RunState["goLive"]["sources"]["next"]>, at = 10) => ({
+    sources: { next, atMs: min(at), cards: ["benchmark:mobile:home-to-plp"], tries: [] },
+  });
+  const tried = (n: number) => ({
+    sources: {
+      ...NOT_LIVE.sources,
+      tries: Array.from({ length: n }, (_, i) => ({
+        atMs: min(10 + i),
+        end: "inconclusive" as const,
+        reason: "go-live is held: benchmark could not judge (not timed: mobile pdp-entry)",
+      })),
+    },
+  });
+  const advance = { do: "advance" as const, reason: "every source judged" };
+  const perfEnd = (status: string, at = 20) => ({ atMs: min(at), status, reason: status });
+  const gate = (
+    status: string,
+    at: number,
+    questions: RunState["goLive"]["ends"][0]["questions"] = [],
+  ) => ({
+    atMs: min(at),
+    status,
+    reason: `${status} at ${at}`,
+    questions,
+  });
+
+  it("waits for the contract, and a candidate on this machine is one question that says what to do", () => {
+    expect(go({}, { confirmed: false })).toBe("wait contract [autonomy.confirmedAt]");
+    const d = runRoute(live({}, { candidate: "http://localhost:3000" }));
+    expect(line(d)).toBe("park run: go-live candidate");
+    if (d.do === "park")
+      expect(d.question.question).toMatch(/dev server.*Deploy.*parity\.preview.*"retry"/);
+    const retried = [q("q-c", "run: go-live candidate", 5, "retry")];
+    expect(go({}, { questions: retried })).toBe("go-live-sources #1");
+  });
+
+  it("runs the sources, then the one perf optimization, then the gate, and done only on its done", () => {
+    expect(go({})).toBe("go-live-sources #1");
+    expect(go(sources(advance))).toBe("perf-optimization #1");
+    // Once per run: an optimization that ended, even unmeasured, is not run again.
+    expect(go({ ...sources(advance), perf: [perfEnd("unmeasured")] })).toBe("go-live #1");
+    const done = { ...sources(advance), perf: [perfEnd("flat")], ends: [gate("done", 30)] };
+    expect(go(done)).toBe("step phase → done");
+  });
+
+  it("sends the sources' cards back to the fix loop in a new round: reopen, round, then the fix phase", () => {
+    const round = {
+      do: "round" as const,
+      round: 3,
+      pages: ["/"],
+      reason: "the go-live sources filed 1 card(s) on /",
+    };
+    const d = runRoute(live(sources(round)));
+    expect(d).toMatchObject({
+      do: "step",
+      step: "reopen",
+      page: "/",
+      cards: ["benchmark:mobile:home-to-plp"],
+    });
+    const reopened = reopen(closedPlan(["/", "/b"]), "/");
+    expect(go(sources(round), { plan: reopened })).toBe("round 3 [/]");
+    // The round opened after the phase was entered: back to the fix loop, where the page is worked again.
+    const opened = {
+      roundStart: { round: 3, atMs: min(12), pages: ["/"] },
+      round: 3,
+      plan: reopened,
+    };
+    expect(go({ roundSincePhase: true }, opened)).toBe("step phase → fix");
+    expect(next({ ...opened, phase: "fix", phaseAtMs: min(13) })).toBe("page / #1");
+  });
+
+  it("a try that ended nothing runs again once, then one question: retry, advance or stop", () => {
+    expect(go(tried(1))).toBe("go-live-sources #2");
+    const d = runRoute(live(tried(2)));
+    expect(line(d)).toBe("park run: go-live r2");
+    if (d.do === "park") {
+      expect(d.question.options).toEqual(["retry", "advance", "stop"]);
+      expect(d.question.question).toContain("not timed: mobile pdp-entry");
+    }
+    expect(go(tried(2), { questions: [q("q-h", "run: go-live r2", 20)] })).toBe(
+      "wait answer [q-h]",
+    );
+    expect(go(tried(2), { questions: [q("q-h", "run: go-live r2", 20, "retry")] })).toBe(
+      "go-live-sources #1",
+    );
+    expect(go(tried(2), { questions: [q("q-h", "run: go-live r2", 20, "advance")] })).toBe(
+      "perf-optimization #1",
+    );
+    expect(go(tried(2), { questions: [q("q-h", "run: go-live r2", 20, "stop")] })).toBe(
+      "stop owner",
+    );
+  });
+
+  it("a source's own question is waited on, and its answer reads the sources again", () => {
+    const ask = {
+      do: "ask" as const,
+      reason: "go-live is held: drift: README.md",
+      questions: ["q-d"],
+    };
+    expect(go(sources(ask), { questions: [q("q-d", "go-live: drift b", 9)] })).toBe(
+      "wait answer [q-d]",
+    );
+    expect(go(sources(ask), { questions: [q("q-d", "go-live: drift b", 15, "deferred")] })).toBe(
+      "go-live-sources #1",
+    );
+    // No question of its own: the run's.
+    expect(go(sources({ ...ask, questions: [] }))).toBe("park run: go-live r2");
+  });
+
+  it("two perf tries that did not end it ask a person", () => {
+    const g = {
+      ...sources(advance),
+      perf: [perfEnd("inconclusive", 20), perfEnd("inconclusive", 25)],
+    };
+    expect(go({ ...g, perf: g.perf.slice(0, 1) })).toBe("perf-optimization #2");
+    expect(go(g)).toBe("park run: perf-optimization");
+  });
+
+  it("the gate waits on the hand-over, asks for the cutover once it is answered, and a no stops the run", () => {
+    const g = { ...sources(advance), perf: [perfEnd("flat")] };
+    const hand = [{ item: "deploy", id: "q-1" }];
+    expect(
+      go(
+        { ...g, ends: [gate("waiting", 30, hand)] },
+        { questions: [q("q-1", "go-live: deploy", 30)] },
+      ),
+    ).toBe("wait answer [q-1]");
+    // Answered after the gate ran: the gate reads it.
+    expect(
+      go(
+        { ...g, ends: [gate("waiting", 30, hand)] },
+        { questions: [q("q-1", "go-live: deploy", 31, "done")] },
+      ),
+    ).toBe("go-live #2");
+    // Every hand-over done, the cutover items not passing: one question that says how to record them.
+    const all = [{ item: "deploy", id: "q-1", answer: "done" }];
+    const d = runRoute(
+      live(
+        { ...g, ends: [gate("waiting", 32, all)] },
+        { questions: [q("q-1", "go-live: deploy", 31, "done")] },
+      ),
+    );
+    expect(line(d)).toBe("park run: go-live cutover");
+    if (d.do === "park") expect(d.question.question).toContain("parity qa checklist record");
+    const no = [{ item: "dns", id: "q-3", answer: "stop" }];
+    expect(go({ ...g, ends: [gate("failed", 40, no)] })).toBe("stop owner");
+  });
+
+  it("a gate that is not ready twice in a row is a person's", () => {
+    const g = { ...sources(advance), perf: [perfEnd("flat")] };
+    expect(go({ ...g, ends: [gate("not-ready", 30)] })).toBe("go-live #2");
+    expect(go({ ...g, ends: [gate("not-ready", 30), gate("inconclusive", 31)] })).toBe(
+      "park run: go-live",
+    );
+    // An end from before the phase was entered again is not this visit's.
+    expect(
+      go({ ...g, ends: [gate("not-ready", 30), gate("not-ready", 31)] }, { phaseAtMs: min(35) }),
+    ).toBe("go-live #1");
   });
 });

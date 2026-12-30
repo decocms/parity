@@ -66,6 +66,7 @@ const WRITES_TARGET: ReadonlySet<RunStep> = new Set<RunStep>([
   "workflows",
   "transpile",
   "porting",
+  "perf-optimization",
 ]);
 const PREFLIGHT = "run: preflight";
 

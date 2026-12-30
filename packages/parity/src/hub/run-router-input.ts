@@ -14,6 +14,7 @@ import { resolveRoutesScope } from "../scope/routes.ts";
 import { discoverRuns } from "../storage/fs.ts";
 import { defaultOutput, readEvents, readJson } from "./data.ts";
 import { alive } from "./dir-lock.ts";
+import { type GoLiveSourcesRecord, nextAfterGoLiveSources } from "./go-live-sources.ts";
 import { candidateOf } from "./page-loop-steps.ts";
 import { lastHunt } from "./round-hunt.ts";
 import { type VerifyRecord, nextAfterVerification, verifyKey } from "./round-verify.ts";
@@ -170,6 +171,83 @@ export function loadRunInput(dirIn: string, o: { now: number; self?: string }): 
     },
     measured,
     leaseHeldBy: leaseHolder(dir, o.self),
+    goLive: goLiveOf(events, round),
+  };
+}
+
+/**
+ * The go-live's three steps from their records. The sources: `golive-sources-start` (the run loop's),
+ * `golive-sources-end` and `golive-sources-error`, read as tries in log order, as a verification's are.
+ */
+function goLiveOf(events: Ev[], round: number): RunState["goLive"] {
+  const key = `g${round}`;
+  const strip = ({ ts: _t, type: _y, seq: _s, ...rec }: Ev) => rec;
+  type Try = {
+    atMs: number;
+    end: "inconclusive" | "killed" | "judged";
+    reason: string;
+    rec?: GoLiveSourcesRecord;
+  };
+  const runs: Try[] = [];
+  let open: Try | null = null;
+  for (const e of events) {
+    if (e.key !== key) continue;
+    const atMs = Date.parse(e.ts);
+    if (e.type === "golive-sources-start") {
+      open = { atMs, end: "killed", reason: "it ended with no record of its own" };
+      runs.push(open);
+    } else if (e.type === "golive-sources-end" || e.type === "golive-sources-error") {
+      const t: Try = open ?? { atMs, end: "killed", reason: "" };
+      if (!open) runs.push(t);
+      open = null;
+      t.atMs = atMs;
+      if (e.type === "golive-sources-error") t.reason = String(e.reason);
+      else {
+        const rec = strip(e) as unknown as GoLiveSourcesRecord;
+        const next = nextAfterGoLiveSources(rec);
+        Object.assign(
+          t,
+          rec.status === "inconclusive"
+            ? { end: "inconclusive", reason: next.reason }
+            : { end: "judged", rec },
+        );
+      }
+    }
+  }
+  let i = runs.length;
+  while (i > 0 && runs[i - 1]?.end !== "judged") i--;
+  const judged = runs[i - 1]?.rec;
+  const ms = (e: Ev) => Date.parse(e.ts);
+  const all = <T>(type: string, f: (e: Ev) => T) =>
+    events.filter((e) => e.type === type && Number.isFinite(ms(e))).map(f);
+  /** The last line the test holds for, by position: two lines can share a millisecond. */
+  const lastAt = (is: (e: Ev) => boolean) => {
+    for (let j = events.length - 1; j >= 0; j--) if (is(events[j] as Ev)) return j;
+    return -1;
+  };
+  return {
+    sources: {
+      next: judged ? nextAfterGoLiveSources(judged) : null,
+      atMs: judged ? (runs[i - 1]?.atMs ?? null) : null,
+      cards: judged?.sources.flatMap((x) => x.cards) ?? [],
+      tries: runs
+        .slice(i)
+        .map((t) => ({ atMs: t.atMs, end: t.end as "inconclusive" | "killed", reason: t.reason })),
+    },
+    perf: all("perf-opt-end", (e) => ({
+      atMs: ms(e),
+      status: String(e.status),
+      reason: String(e.reason ?? ""),
+    })),
+    ends: all("golive-end", (e) => ({
+      atMs: ms(e),
+      status: String(e.status),
+      reason: String(e.reason ?? ""),
+      questions: Array.isArray(e.questions) ? e.questions : [],
+    })),
+    roundSincePhase:
+      lastAt((e) => e.type === "round-start") >
+      lastAt((e) => e.type === "phase-change" || (e.type === "state-set" && e.key === "phase")),
   };
 }
 

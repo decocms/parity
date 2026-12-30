@@ -212,6 +212,12 @@ describe("the go-live sources", () => {
     expect(nextAfterGoLiveSources(r)).toMatchObject({ do: "round", round: 5, pages: ["/c"] });
   });
 
+  it("a record that read no source holds, never advances", () => {
+    expect(
+      nextAfterGoLiveSources({ key: "g4", round: 4, status: "passed", sources: [] }),
+    ).toMatchObject({ do: "ask", reason: expect.stringContaining("no go-live source was read") });
+  });
+
   it("does not call a delta inside the passes' own spread a regression (false positive)", async () => {
     const noisy = step("home-to-plp", 1200, { spread: { minMs: 700, maxMs: 1600, samples: 3 } });
     const x = deps({ ...CLEAN, benchmark: { exit: 0, writes: () => bench([noisy]) } });

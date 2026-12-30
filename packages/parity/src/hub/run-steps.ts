@@ -4,16 +4,19 @@
  * quietly the machine's login for that step.
  */
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { emitEvent } from "../events.ts";
 import type { OrgCredential, OrgTools } from "../server/hub-accounts.ts";
 import type { ApprovalVerifier } from "./approval-seal.ts";
 import { runConventions } from "./conventions.ts";
 import { readEvents, readJson } from "./data.ts";
 import { runDiscovery } from "./discovery.ts";
+import { PERF_BRANCH, runPerfOptimization } from "./go-live-perf.ts";
+import { runGoLiveSources } from "./go-live-sources.ts";
+import { runGoLive } from "./go-live.ts";
 import { runNavStrategy } from "./nav-strategy.ts";
 import { type GitAccess, gitChildEnv, withGitAccess } from "./org-git.ts";
-import { parityProcess } from "./page-loop.ts";
+import { github, parityProcess } from "./page-loop.ts";
 import { runPlan } from "./plan-step.ts";
 import { type PortingOutcome, runPortingIn } from "./porting.ts";
 import { verifyRound } from "./round-hunt.ts";
@@ -23,6 +26,7 @@ import { STEP_ENDS, type StepId } from "./run-router.ts";
 import { runTargetRepo, targetPreflight } from "./target-repo.ts";
 import { runTemplateBootstrap } from "./template-bootstrap.ts";
 import { runTranspile } from "./transpile.ts";
+import { localWorker } from "./worker.ts";
 import { runWorkflows } from "./workflows.ts";
 
 export interface RunAccess {
@@ -119,6 +123,62 @@ export function runSteps(dir: string, a: RunAccess): Pick<RunLoopDeps, "steps" |
           ),
         ),
       transpile: (signal) => withEnv("transpile", (env) => runTranspile({ dir, signal }, { env })),
+      // The go-live, in the order the router asks for it. Each writes its own end; what throws is written as one
+      // here, so the router counts it instead of deciding the same try again on the same record.
+      "go-live-sources": (signal) =>
+        withGitAccess(a.git, async () => {
+          const s = readJson<{ round?: unknown }>(join(dir, "migration.json"));
+          const key = `g${Number(s?.round) || 0}`;
+          emitEvent(dir, "golive-sources-start", { key });
+          try {
+            await runGoLiveSources({ dir, signal }, { parity: parityProcess(dir, a.credential) });
+          } catch (e) {
+            emitEvent(dir, "golive-sources-error", { key, reason: (e as Error).message });
+          }
+        }),
+      "perf-optimization": (signal) =>
+        withGitAccess(a.git, async () => {
+          const held = (e: unknown) =>
+            emitEvent(dir, "perf-opt-end", {
+              ...{ status: "inconclusive", reason: (e as Error).message },
+              ...{ kept: false, branch: PERF_BRANCH },
+            });
+          const target = dirname(dir);
+          const repo = readJson<{ target?: { repo?: string } }>(join(dir, "migration.json"))?.target
+            ?.repo;
+          // The page loop's worker and GitHub: perf-optimizer is dispatched as a page's writer is.
+          const worker = localWorker({
+            ...{ dir, repoDir: target },
+            ...{ credential: a.credential, tools: a.tools, approvals: a.approvals },
+          });
+          try {
+            await runPerfOptimization(
+              { dir, signal },
+              {
+                ...{ parity: parityProcess(dir, a.credential), worker },
+                ...{ github: github(dir, target, repo), env: gitChildEnv(process.env) },
+              },
+            );
+          } catch (e) {
+            held(e);
+          } finally {
+            await worker.close().catch(() => {});
+          }
+        }),
+      "go-live": (signal) =>
+        withGitAccess(a.git, async () => {
+          try {
+            await runGoLive(
+              { dir, signal },
+              { parity: parityProcess(dir, a.credential), env: gitChildEnv(process.env) },
+            );
+          } catch (e) {
+            emitEvent(dir, "golive-end", {
+              ...{ status: "failed", reason: (e as Error).message },
+              ...{ failing: [], unknown: [], questions: [] },
+            });
+          }
+        }),
     },
     preflight: (signal) =>
       withGitAccess(a.git, async () => {

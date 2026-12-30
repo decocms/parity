@@ -1050,11 +1050,27 @@ asks again. One answer at a time: run a page's loop, move the phase, park a ques
   the owner is parked, each one once and five at most, and the agent gets every answer; the same question again is
   a failure. A plan with one
   route is `skipped`. Then the phase moves to `triage`.
+- **Go-live.** `go-live` runs three steps in order, each read from its own end. First `runGoLiveSources`
+  (`src/hub/go-live-sources.ts`: drift, the benchmark, the QA sweep; `golive-sources-start` / `-end` / `-error`
+  under `g<round>`), read by `nextAfterGoLiveSources`: `advance` goes on; `round` reopens the `done` pages its cards
+  are on and opens the next round on them, as a verification's does, and the phase goes back to `fix` (the round
+  is verified again before go-live); `ask` waits on a question a source parked itself (the drift's files no
+  component is built from: `ported` or `deferred` moves `reconciledTo`) and reads the sources again once it is
+  answered, and otherwise parks `run: go-live r<round>`: `retry` reads them again, `advance` accepts the round as
+  it is (readiness still judges every item), `stop`. A try that ended nothing (killed, or a source that could
+  not judge) runs once more; two in a row park that question. Then the run's one `runPerfOptimization`
+  (`perf-opt-end`; a try that could not end it is `inconclusive`, two in a row park `run: perf-optimization`);
+  any final status goes on, `unmeasured` included. Then `runGoLive` (`golive-end`): `done` moves to `done`;
+  `waiting` waits on the hand-over's questions (deploy, Actions, DNS) and runs the gate again once one is
+  answered; with all of them answered and the cutover items still not passing it parks `run: go-live cutover`
+  (record them with `parity qa checklist record`, then `retry`); a hand-over answered anything but `done` stops
+  the run; `not-ready`, `inconclusive` and `failed` run once more, then park `run: go-live`. A candidate on
+  `localhost` parks `run: go-live candidate` before any of it: nothing times a dev server.
 - **Preflight.** Before a page loop (or a step) writes to the target, the loop asks `targetPreflight`: a run that
   would write to an unprotected default branch, or that cannot tell, parks `run: preflight` and waits; it is
   asked again at the next write, and never passes on a refusal.
-- **Phases with no code yet.** The rest of setup, porting, the round's verification and go-live are parked as a
-  hard-stop naming the phase and its file under `skills/migration-orchestrator/phases/`. The person does the
+- **Phases with no code yet.** `client-notes`, `framework-upgrade`, `content`, `catalog` and `stack-review` are
+  parked as a hard-stop naming the phase and its file under `skills/migration-orchestrator/phases/`. The person does the
   work and answers with the next phase (where the phase machine forks, both are offered); the loop then writes
   `phase` and a `phase-change`. An answer from before the run entered the phase does not count.
 - **The record is the state.** The page loops' `page-loop-start` / `page-loop-end`, the questions and the

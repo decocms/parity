@@ -2,8 +2,8 @@
  * The go-live gate and the hand-over (#965 g), as a step the run loop calls in the phase `go-live`. It replaces
  * "Go-live" of `skills/migration-orchestrator/phases/parity.md` (readiness, the human-only cutover, `done`).
  *
- *   - It starts only after the go-live sources passed this round (`go-live-sources.ts`) and the perf
- *     optimization ended (`go-live-perf.ts`): a source that could not judge holds the go-live.
+ *   - It starts only after the go-live sources passed this round (`go-live-sources.ts`), or held and a person
+ *     accepted the round (`heldBlocks`), and the perf optimization ended (`go-live-perf.ts`).
  *   - The gate is `parity readiness --cutover`. Exit 2, or an item it could not judge, is never a pass.
  *   - Once every item but the cutover passes, the hub opens the go-live PR from the migration branch to the
  *     default branch, and never merges it. The cutover items can only be verified while the site switches over,
@@ -19,7 +19,7 @@ import { emitEvent } from "../events.ts";
 import { parkQuestion, readQuestions } from "../questions.ts";
 import { readEvents, readJson } from "./data.ts";
 import { type PerfOptRecord, lastPerfOptimization } from "./go-live-perf.ts";
-import { lastGoLiveSources } from "./go-live-sources.ts";
+import { heldBlocks, lastGoLiveSources } from "./go-live-sources.ts";
 import type { Json } from "./page-loop-record.ts";
 import type { PageLoopDeps } from "./page-loop.ts";
 import { MIGRATION_BRANCH, type Run } from "./target-repo.ts";
@@ -65,8 +65,17 @@ export async function runGoLive(o: GoLiveOptions, deps: GoLiveDeps): Promise<GoL
   };
   const state = readJson<Json>(join(dir, "migration.json")) ?? {};
   const events = readEvents(dir) as Array<{ type: string; [k: string]: unknown }>;
-  const sources = lastGoLiveSources(events, `g${Number(state.round) || 0}`);
-  if (sources?.status !== "passed")
+  const round = Number(state.round) || 0;
+  const sources = lastGoLiveSources(events, `g${round}`);
+  // A round the sources held, that a person answered "advance" to: their call, on record, and the gate below
+  // still judges the drift and the sweep from disk.
+  const accepted =
+    readQuestions(dir)
+      .filter((q) => q.blocks === heldBlocks(round))
+      .at(-1)
+      ?.answer?.trim()
+      .toLowerCase() === "advance";
+  if (sources?.status !== "passed" && !(sources && accepted))
     return end(
       "inconclusive",
       `the go-live sources of this round have ${sources ? `ended ${sources.status}` : "not run"}`,

@@ -99,6 +99,8 @@ export function nextAfterGoLiveSources(r: GoLiveSourcesRecord):
       ? [`${s.source} could not judge (${s.reason})`]
       : s.unfiled.map((u) => `${s.source}: ${u.what} (${u.reason})`),
   );
+  // A record that read no source compared nothing: never "found nothing to fix".
+  if (!r.sources.length) held.push("no go-live source was read");
   const questions = r.sources.flatMap((s) => (s.question ? [s.question] : []));
   if (held.length) return { do: "ask", reason: `go-live is held: ${held.join("; ")}`, questions };
   const pages = [...new Set(r.sources.flatMap((s) => s.cardPages))].sort();
@@ -136,16 +138,15 @@ export async function runGoLiveSources(
   const key = `g${round}`;
   const events = readEvents(dir) as Ev[];
   const questions = readQuestions(dir);
-  /** A reading that waited on its own question, now answered: read again, or the answer moves nothing. */
-  const answered = (r: SourceReading) =>
-    !!r.question && questions.some((q) => q.id === r.question && q.status === "answered");
   const ended = lastGoLiveSources(events, key);
-  if (ended && ended.status !== "inconclusive" && !ended.sources.some(answered)) return ended;
+  if (ended?.status === "passed") return ended;
+  // Called again after an end that held, the run asks for another reading (a person's "retry", or the source's
+  // own question answered): what held is read again; what judged and filed is kept, or its cards come twice.
   const kept = new Map<GoLiveSource, SourceReading>();
   for (const e of events)
     if (e.type === "golive-source" && e.key === key) {
       const r = e.reading as SourceReading;
-      if (r.status !== "inconclusive" && !answered(r)) kept.set(r.source, r);
+      if (r.status !== "inconclusive" && !r.unfiled.length) kept.set(r.source, r);
       else kept.delete(r.source);
     }
 
@@ -481,6 +482,12 @@ export async function fileFindings(
     x.issues.find((i) => id === i.id || id.startsWith(`${i.id}@r`))?.page ?? "";
   return { cards, cardPages: [...new Set(cards.map(pageOf).filter(Boolean))] };
 }
+
+/**
+ * The run's question when the go-live sources of `round` hold: its "advance" is a person accepting the round as
+ * it is, which `runGoLive` reads as the sources' pass (the gate still judges every item).
+ */
+export const heldBlocks = (round: number) => `run: go-live r${round}`;
 
 /** The drift source's own question about the files left over at `head`. */
 const driftBlocks = (head: string) => `go-live: drift ${head}`;

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { emitEvent } from "../../src/events.ts";
 import { type GoLiveDeps, HAND_OVER, runGoLive } from "../../src/hub/go-live.ts";
-import { answerQuestion, readQuestions } from "../../src/questions.ts";
+import { answerQuestion, parkQuestion, readQuestions } from "../../src/questions.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 let tmp: ReturnType<typeof makeTmpDir>;
@@ -80,6 +80,21 @@ describe("the go-live gate and hand-over", () => {
     expect(r).toMatchObject({ status: "inconclusive" });
     expect(r.reason).toContain("not run");
     expect(x.parity).toEqual([]);
+  });
+
+  it("sources that held go on only on a person's advance to the round's question, and readiness still judges", async () => {
+    emitEvent(dir, "golive-sources-end", { key: "g4", round: 4, status: "failed", sources: [] });
+    const held = deps({ readiness: readiness(READY_BUT_CUTOVER) });
+    expect(await runGoLive({ dir }, held.d)).toMatchObject({ status: "inconclusive" });
+    expect(held.parity).toEqual([]);
+    const q = parkQuestion(dir, {
+      ...{ kind: "hard-stop", phase: "run", question: "held", options: ["retry", "advance"] },
+      ...{ applied: "blocked", blocks: "run: go-live r4" },
+    });
+    expect(q.ok && answerQuestion(dir, q.value.id, "advance").ok).toBe(true);
+    const accepted = deps({ readiness: readiness([["cards", "fail"]]) });
+    expect(await runGoLive({ dir }, accepted.d)).toMatchObject({ status: "not-ready" });
+    expect(accepted.parity).toHaveLength(1);
   });
 
   it("an item readiness could not judge, or no item at all, is not a pass: no PR", async () => {
