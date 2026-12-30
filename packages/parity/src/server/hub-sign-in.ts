@@ -2,11 +2,11 @@ import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { writeSettingsFile } from "./hub-settings.ts";
-import { HUB_COOKIE, cookieOf, isLoopback, sendJson } from "./hub-util.ts";
+import { HUB_COOKIE, cookieOf, isLoopback, readBody, sendJson } from "./hub-util.ts";
 
 /**
  * Sign-in with deco Studio (OAuth 2.1 authorization code + PKCE), off unless `parity hub` names the
- * one organization it serves.
+ * organizations it serves. A session is always in exactly one of them: the active one.
  *
  * Two credentials that never mix. The Studio tokens stay in this process: they answer "is this person
  * still in the org?" and nothing else, and they are never written to disk, sent to a browser or
@@ -17,7 +17,7 @@ import { HUB_COOKIE, cookieOf, isLoopback, sendJson } from "./hub-util.ts";
  * and a 200 from any other route proves nothing about the org.
  */
 export interface SignInOptions {
-  /** Studio's stable organization id (never the slug, which can be renamed and reused). */
+  /** Studio's stable organization id (never the slug, which can be renamed and reused). Several: comma-separated. */
   org: string;
   /** Default https://studio.decocms.com. Plain http only on loopback. */
   studioUrl?: string;
@@ -29,11 +29,15 @@ export interface SignInOptions {
   now?: () => number;
 }
 
+type OrgRef = { id: string; slug: string; name: string };
 export interface Person {
   id: string;
   name: string | null;
   email: string | null;
-  org: { id: string; slug: string; name: string };
+  /** The active organization: the only one whose migrations this session reaches. */
+  org: OrgRef;
+  /** The organizations this hub serves that the person is in, `org` included. */
+  orgs: OrgRef[];
   admin: boolean;
   /** Named by whoever runs the hub: the only one who changes hub-wide settings, whatever Studio's role says. */
   operator: boolean;
@@ -60,7 +64,7 @@ const MAX_PENDING = 10_000;
 export const DENIED_TEXT: Record<Denied, string> = {
   none: "entre com o Studio para usar este hub",
   ended: "sua sessão terminou: entre de novo",
-  "not-member": "sua conta do Studio não faz parte da organização deste hub",
+  "not-member": "sua conta do Studio não faz parte de uma organização deste hub",
   unreachable: "não foi possível confirmar seu acesso: o Studio não respondeu",
 };
 
@@ -90,14 +94,12 @@ interface Identity {
   email: string | null;
   verified: boolean;
 }
-interface Org {
-  id: string;
-  slug: string;
-  name: string;
+interface Org extends OrgRef {
   role?: string;
 }
 interface Session extends Tokens {
   identity: Identity;
+  orgs: Org[];
   person: Person;
   startedAt: number;
   confirmedAt: number;
@@ -139,6 +141,8 @@ export function secureOrigin(raw: string, what: string): string {
 export function createSignIn(cfg: SignInOptions, base: () => string) {
   const now = cfg.now ?? Date.now;
   const issuer = secureOrigin(cfg.studioUrl ?? DEFAULT_STUDIO_URL, "the Studio URL");
+  const served = [...new Set(cfg.org.split(",").map((o) => o.trim()))].filter(Boolean);
+  if (!served.length) throw new Error("sign-in with Studio needs at least one organization id");
   const admins = new Set((cfg.admins ?? []).map((a) => a.trim().toLowerCase()).filter(Boolean));
   // ponytail: sessions live in memory, so a restart asks people to sign in again (one click while
   // Studio remembers them). Persisting them means refresh tokens on disk: encrypt them first.
@@ -266,26 +270,34 @@ export function createSignIn(cfg: SignInOptions, base: () => string) {
     };
   }
 
-  async function organization(access: string): Promise<Org | null> {
+  /** The person's organizations among the ones served here, in the order the hub was given them. */
+  async function organizations(access: string): Promise<Org[]> {
     const { status, body } = await ask(`${issuer}/api/_me/organizations`, bearer(access));
     if (status === 401) throw new Rejected("access token refused");
     // Any other shape is "no answer", never "not a member": the two get different screens and different ends.
     if (status !== 200 || !Array.isArray(body?.organizations))
       throw new Error(`organizations: HTTP ${status}`);
-    const o = (body.organizations as Array<Record<string, unknown> | null>).find(
-      (x) => x?.id === cfg.org,
-    );
-    return o
-      ? {
-          id: cfg.org,
-          slug: str(o.slug) ?? "",
-          name: str(o.name) ?? str(o.slug) ?? cfg.org,
-          role: str(o.role) ?? undefined,
-        }
-      : null;
+    const theirs = body.organizations as Array<Record<string, unknown> | null>;
+    return served.flatMap((id) => {
+      const o = theirs.find((x) => x?.id === id);
+      return o
+        ? [
+            {
+              id,
+              slug: str(o.slug) ?? "",
+              name: str(o.name) ?? str(o.slug) ?? id,
+              role: str(o.role) ?? undefined,
+            },
+          ]
+        : [];
+    });
   }
 
-  function personOf(i: Identity, org: Org): Person {
+  /** null: `active` is not one of theirs. Never another org instead: what is on screen would silently change owner. */
+  function personOf(i: Identity, orgs: Org[], active = orgs[0]?.id): Person | null {
+    const org = orgs.find((o) => o.id === active);
+    if (!org) return null;
+    const ref = (o: Org): OrgRef => ({ id: o.id, slug: o.slug, name: o.name });
     const operator =
       admins.has(i.id.toLowerCase()) ||
       (i.verified && i.email !== null && admins.has(i.email.toLowerCase()));
@@ -293,7 +305,8 @@ export function createSignIn(cfg: SignInOptions, base: () => string) {
       id: i.id,
       name: i.name,
       email: i.email,
-      org: { id: org.id, slug: org.slug, name: org.name },
+      org: ref(org),
+      orgs: orgs.map(ref),
       admin: operator || isAdminRole(org.role),
       operator,
     };
@@ -332,13 +345,16 @@ export function createSignIn(cfg: SignInOptions, base: () => string) {
     };
     try {
       if (at >= s.accessExp - MIN) await renew();
-      const org = await organization(s.access).catch(async (e) => {
+      const orgs = await organizations(s.access).catch(async (e) => {
         if (!(e instanceof Rejected)) throw e;
         await renew();
-        return organization(s.access);
+        return organizations(s.access);
       });
-      if (!org) return finish(s, "not-member");
-      s.person = personOf(s.identity, org);
+      // Read after the wait: the person may have switched meanwhile.
+      const person = personOf(s.identity, orgs, s.person.org.id);
+      if (!person) return finish(s, "not-member");
+      s.orgs = orgs;
+      s.person = person;
       s.confirmedAt = at;
     } catch (e) {
       if (e instanceof Rejected) finish(s, "ended");
@@ -490,9 +506,10 @@ export function createSignIn(cfg: SignInOptions, base: () => string) {
         email: str(who.body?.email),
         verified: who.body?.email_verified === true,
       };
-      const org = await organization(t.access);
+      const orgs = await organizations(t.access);
+      const person = personOf(identity, orgs);
       drop(p.previous);
-      if (!org) {
+      if (!person) {
         revoke(t);
         return failed(res, "not-member", [clear, cookie("session", "", 0)]);
       }
@@ -500,7 +517,8 @@ export function createSignIn(cfg: SignInOptions, base: () => string) {
       sessions.set(hash(sid), {
         ...t,
         identity,
-        person: personOf(identity, org),
+        orgs,
+        person,
         startedAt: now(),
         confirmedAt: at,
         failedAt: Number.NEGATIVE_INFINITY,
@@ -513,12 +531,35 @@ export function createSignIn(cfg: SignInOptions, base: () => string) {
     }
   }
 
+  /** The active org, among the person's own. The answers open under the previous one are cut, event stream included. */
+  async function switchOrg(req: IncomingMessage, res: ServerResponse) {
+    let org: unknown;
+    try {
+      org = JSON.parse(await readBody(req))?.org;
+    } catch {
+      return sendJson(res, 400, { error: "the body must be JSON: {org: id}" });
+    }
+    const c = await check(req);
+    if ("why" in c) return sendJson(res, 401, { error: DENIED_TEXT[c.why], code: c.why });
+    const s = c.session;
+    const person = typeof org === "string" ? personOf(s.identity, s.orgs, org) : null;
+    // One this hub serves and one that does not exist are the same answer.
+    if (!person) return sendJson(res, 404, { error: "not found" });
+    if (person.org.id !== s.person.org.id) for (const r of s.open) r.destroy();
+    s.person = person;
+    return sendJson(res, 200, { signIn: true, person });
+  }
+
   return {
     check,
+    /** The organizations this hub serves. */
+    orgs: served,
     /** A write must come from the hub's own page: the cookie alone does not say who asked. Browsers send Origin on every one. */
     sameOrigin: (req: IncomingMessage) => req.headers.origin === base(),
-    /** Ties an answer to the session: when the access ends, it is cut. */
-    follow(session: Session, res: ServerResponse) {
+    /** Ties an answer to the session: when the access ends, or the session moves to another org, it is cut. */
+    follow(session: Session, person: Person, res: ServerResponse) {
+      // Between the check and here the session may have ended or moved: this answer missed that cut.
+      if (session.end || session.person.org.id !== person.org.id) return void res.destroy();
       session.open.add(res);
       res.once("close", () => session.open.delete(res));
     },
@@ -535,9 +576,10 @@ export function createSignIn(cfg: SignInOptions, base: () => string) {
           "why" in c ? { signIn: true, why: c.why } : { signIn: true, person: c.person },
         );
       }
+      if (req.method === "POST" && req.headers.origin !== base())
+        return sendJson(res, 403, { error: "cross-origin request refused" });
+      if (at === "POST /auth/org") return switchOrg(req, res);
       if (at === "POST /auth/logout") {
-        if (req.headers.origin !== base())
-          return sendJson(res, 403, { error: "cross-origin request refused" });
         drop(keyOf(req));
         return sendJson(res, 200, { ok: true }, { "set-cookie": cookie("session", "", 0) });
       }
