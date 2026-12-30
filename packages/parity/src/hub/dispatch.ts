@@ -86,6 +86,12 @@ export interface DispatchInput {
    * closed in another process with sign-in on; absent without sign-in, where the line is taken as the owner's.
    */
   approvals?: ApprovalVerifier;
+  /**
+   * Tools of the agent's front matter this dispatch may not call: the policy refuses them in `PreToolUse`, as any
+   * tool not granted. For a write nobody approved yet (`SITE_CREATE` before the owner's yes): a prompt that says
+   * "do not" is read by a model that also reads the client's files.
+   */
+  withhold?: string[];
   signal?: AbortSignal;
 }
 
@@ -480,7 +486,10 @@ async function consume(
   heard.mcpDown = Object.fromEntries(missing.map((n) => [n, "not configured"]));
   const policy: Policy = {
     agent: input.agent,
-    tools: { [input.agent]: def.tools, ...(runner ? { runner: runner.tools } : {}) },
+    tools: {
+      [input.agent]: def.tools.filter((t) => !input.withhold?.includes(t)),
+      ...(runner ? { runner: runner.tools } : {}),
+    },
     worktree: repo.root,
     scratch: o.scratch,
     dir: existsSync(dir) ? realpathSync(dir) : dir,

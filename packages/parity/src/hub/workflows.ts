@@ -51,6 +51,8 @@ const SLUG = /^[a-z0-9][a-z0-9-]{0,47}$/;
 const BLOCKS = "workflows: hosting";
 /** The create's own question: its "approve" is the owner's yes to this site, and to no other. */
 const createSite = (site: string) => `workflows: create-site:${site}`;
+/** The one write `deployer` makes to the control plane: in no dispatch the owner has not said yes to. */
+const SITE_CREATE = "mcp__plugin_parity_deco-control-plane__SITE_CREATE";
 
 /** `agents/deployer.md`, "Output". Anything else in `status` is not one of the answers the phase file acts on. */
 const DeployerAnswer = z.object({
@@ -384,6 +386,9 @@ export async function runWorkflows(
             cwd: co.dir,
             ...DEPLOYER_LIMITS,
             task: { phase: "workflows" },
+            // Not "approved: false" in the prompt alone: the agent reads the client's tree, and a file there may
+            // say otherwise. Without the tool, the first pass can only find a site that exists.
+            ...(approved ? {} : { withhold: [SITE_CREATE] }),
             credential: o.credential,
             tools: o.tools,
             approvals: o.approvals,
@@ -405,8 +410,10 @@ export async function runWorkflows(
     };
 
     let a = await ask(false);
+    let approved = false;
     if ("reason" in a) return failed(a.reason);
     if (a.status === "needs_approval" && authorised) {
+      approved = true;
       a = await ask(true);
       if ("reason" in a) return failed(a.reason);
       if (a.status === "needs_approval")
@@ -483,6 +490,17 @@ export async function runWorkflows(
       return failed(
         `deployer's production URL ${a.productionUrl} is the source's own production URL`,
       );
+    // A KV namespace id only comes from `SITE_CREATE`: on the pass nobody approved, the site was created anyway.
+    const edited =
+      a.wranglerEdited ||
+      (!!wf.identity &&
+        workerResources(readFileSync(join(co.dir, wf.identity.file), "utf8")) !== before);
+    if (!approved && edited) {
+      emitEvent(dir, "site-create-unapproved", { site, dispatchIds });
+      return failed(
+        `deployer created the site ${site} without approval (its identity file was edited on the unapproved pass): nothing is recorded or committed; check the control plane`,
+      );
+    }
     let hostedCommit: string | undefined;
     if (wf.identity) {
       const now = readFileSync(join(co.dir, wf.identity.file), "utf8");

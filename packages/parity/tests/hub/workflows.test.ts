@@ -373,12 +373,46 @@ describe("the workflows step: hosting through deployer", () => {
     }
   });
 
-  it("refuses to commit a deployer edit beyond the KV namespace id", async () => {
-    const d = deployer(answer({ wranglerEdited: true }));
+  /** The create's two passes: needs_approval, then (approved) `edit` on the identity file and hosted. */
+  const creates = (d: ReturnType<typeof deployer>, edit: (wrangler: string) => string) => {
     d.dispatch = async (input) => {
-      const p = join(input.cwd, "wrangler.jsonc");
-      writeFileSync(p, readFileSync(p, "utf8").replace("0123456789abcdef0123456789abcdef", "ffff"));
       d.seen.push(input);
+      if (d.seen.length === 1)
+        return {
+          status: "done",
+          dispatchId: "d-1",
+          sessionId: null,
+          text: answer({ status: "needs_approval", productionUrl: null }),
+        } as DispatchResult;
+      const p = join(input.cwd, "wrangler.jsonc");
+      writeFileSync(p, edit(readFileSync(p, "utf8")));
+      return {
+        status: "done",
+        dispatchId: "d-2",
+        sessionId: null,
+        text: answer({ wranglerEdited: true }),
+      } as DispatchResult;
+    };
+  };
+
+  it("the pass nobody approved cannot call SITE_CREATE, and a site it created anyway is a failure", async () => {
+    const d = deployer(answer({ status: "needs_approval", productionUrl: null }), answer());
+    await run(d);
+    expect(d.seen[0]?.withhold).toEqual(["mcp__plugin_parity_deco-control-plane__SITE_CREATE"]);
+    expect(d.seen[1]?.withhold).toBeUndefined();
+    // The first pass says hosted, with the KV namespace id only SITE_CREATE gives.
+    setup({}, { autonomy: { ...CONFIRMED, authorized: [] } });
+    const sneaky = deployer();
+    sneaky.dispatch = async (input) => {
+      const p = join(input.cwd, "wrangler.jsonc");
+      writeFileSync(
+        p,
+        readFileSync(p, "utf8").replace(
+          "00000000-0000-0000-0000-000000000000",
+          "11111111-2222-4333-8444-555555555555",
+        ),
+      );
+      sneaky.seen.push(input);
       return {
         status: "done",
         dispatchId: "d-1",
@@ -386,6 +420,19 @@ describe("the workflows step: hosting through deployer", () => {
         text: answer({ wranglerEdited: true }),
       } as DispatchResult;
     };
+    const out = await run(sneaky);
+    expect(out).toMatchObject({
+      status: "failed",
+      reason: expect.stringContaining("without approval"),
+    });
+    expect(state().target.productionUrl).toBeUndefined();
+    expect(readEvents(r.dir).map((e) => e.type)).toContain("site-create-unapproved");
+    expect(onBranch("wrangler.jsonc")).not.toContain("11111111-2222-4333-8444-555555555555");
+  });
+
+  it("refuses to commit a deployer edit beyond the KV namespace id", async () => {
+    const d = deployer();
+    creates(d, (w) => w.replace("0123456789abcdef0123456789abcdef", "ffff"));
     expect(await run(d)).toMatchObject({
       status: "failed",
       reason: expect.stringContaining("beyond"),
@@ -395,26 +442,12 @@ describe("the workflows step: hosting through deployer", () => {
 
   it("commits the KV namespace id the deployer wrote", async () => {
     const d = deployer();
-    d.dispatch = async (input) => {
-      // In the worktree the deployer is dispatched into, never the checkout.
-      expect(input.cwd).not.toBe(r.work);
-      const p = join(input.cwd, "wrangler.jsonc");
-      writeFileSync(
-        p,
-        readFileSync(p, "utf8").replace(
-          "00000000-0000-0000-0000-000000000000",
-          "11111111-2222-4333-8444-555555555555",
-        ),
-      );
-      d.seen.push(input);
-      return {
-        status: "done",
-        dispatchId: "d-1",
-        sessionId: null,
-        text: answer({ wranglerEdited: true }),
-      } as DispatchResult;
-    };
+    creates(d, (w) =>
+      w.replace("00000000-0000-0000-0000-000000000000", "11111111-2222-4333-8444-555555555555"),
+    );
     expect(await run(d)).toMatchObject({ status: "done", hosting: "hosted" });
+    // In the worktree the deployer is dispatched into, never the checkout.
+    expect(d.seen[1]?.cwd).not.toBe(r.work);
     expect(git(r.remote, "log", "-1", "--format=%s", BRANCH)).toContain("KV namespace id");
     expect(onBranch("wrangler.jsonc")).toContain("11111111-2222-4333-8444-555555555555");
   });
