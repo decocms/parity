@@ -94,6 +94,11 @@ const MAX_FAILED = 2;
  * and a refusal ends it at once with a new record. A 5-hour window is a handful of probes.
  */
 export const LIMIT_PROBE_MS = 30 * 60_000;
+/**
+ * Page loops ended on the limit in a row before a person is asked: with no reset time, a dozen probes is six
+ * hours, past the 5-hour window; a weekly limit, or an account that never comes back, is a person's call.
+ */
+export const MAX_LIMIT_TRIES = 12;
 /** `phases/pages.md`, "Order": after the milestones, the rest of the site by kind. */
 const KIND_ORDER = ["home", "plp", "pdp"];
 
@@ -438,6 +443,21 @@ export function runRoute(state: RunState): RunDecision {
       // the clock (a probe), never "a later start": that record never changes, and a run started again by hand
       // after the limit lifted would wait on it for ever.
       const limit = last?.end === "paused" && last.why === "usage-limit" ? limitOf(last) : null;
+      if (limit) {
+        const lq = asked("run: limit", 0);
+        const since = lq?.status === "answered" && answer(lq) === "retry" ? at(lq) : 0;
+        let streak = 0;
+        for (const l of loops.filter((l) => l.startMs >= since).reverse()) {
+          if (l.end !== "paused" || l.why !== "usage-limit") break;
+          streak++;
+        }
+        if (streak >= MAX_LIMIT_TRIES)
+          return need(
+            "run: limit",
+            `${streak} page loops in a row ended on the account's usage limit, the last with: ${last?.reason ?? ""}. Free an account or wait for the reset, then answer "retry".`,
+            `${streak} page loops in a row hit the usage limit`,
+          );
+      }
       if (limit && now < limit.until)
         return say({
           do: "wait",
@@ -477,7 +497,11 @@ export function runRoute(state: RunState): RunDecision {
       const blocks = `run: page ${page}`;
       const q = asked(blocks, 0);
       const since = q?.status === "answered" && answer(q) === "retry" ? at(q) : 0;
-      const failed = mine.filter((l) => l.end === "failed" && l.startMs >= since);
+      // A loop that lost its page's lease (`paused` with no `why`) counts as failed: run again at once it would
+      // spin. One stopped by a shutdown (`why: stopped`) ends this process too, so it is only run again by a start.
+      const failed = mine.filter(
+        (l) => (l.end === "failed" || (l.end === "paused" && !l.why)) && l.startMs >= since,
+      );
       if (failed.length >= MAX_FAILED) {
         if (q?.status === "open" && at(q) >= (last?.startMs ?? 0)) {
           waitOn.add(q.id);
@@ -490,7 +514,7 @@ export function runRoute(state: RunState): RunDecision {
         }
         return park(
           blocks,
-          `${failed.length} loops of ${page} failed in a row, the last with: ${last?.reason ?? ""}. Fix what stops it, then answer "retry", or "stop" to leave the page.`,
+          `${failed.length} loops of ${page} failed or lost the page, the last with: ${last?.reason ?? ""}. Fix what stops it, then answer "retry", or "stop" to leave the page.`,
           `${failed.length} loops of ${page} failed in a row`,
           ["retry", "stop"],
           { ...about, failed: failed.map((l) => l.id) },

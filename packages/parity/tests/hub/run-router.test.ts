@@ -268,6 +268,16 @@ describe("what it waits for", () => {
     expect(runRoute(base({ loops: [limited(590, 100)] }))).toMatchObject({ until: min(625) });
   });
 
+  it("a page run again after a shutdown, but asked about after it lost its page twice", () => {
+    const stopped = [
+      loop("l1", "/", 10, "paused", "stopped"),
+      loop("l2", "/", 20, "paused", "stopped"),
+    ];
+    expect(next({ loops: stopped })).toBe("page / #3");
+    const lost = [loop("l1", "/", 10, "paused"), loop("l2", "/", 20, "paused")];
+    expect(next({ loops: lost })).toBe("park run: page /");
+  });
+
   it("moves past a page that waits for a person, and waits once every open page does", () => {
     const loops = [loop("l1", "/", 10, "waiting", "answer")];
     const parked = [q("q-router-1", "page /: merge of PR 7", 12)];

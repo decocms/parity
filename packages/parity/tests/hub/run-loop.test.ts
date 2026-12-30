@@ -7,7 +7,7 @@ import { claimLock, newRec } from "../../src/hub/dir-lock.ts";
 import { runPageLoop } from "../../src/hub/page-loop.ts";
 import { type RunLoopDeps, runNameOf, runRunLoop } from "../../src/hub/run-loop.ts";
 import { runLease } from "../../src/hub/run-router-input.ts";
-import { runRoute } from "../../src/hub/run-router.ts";
+import { MAX_LIMIT_TRIES, runRoute } from "../../src/hub/run-router.ts";
 import { answerQuestion, readQuestions } from "../../src/questions.ts";
 import { site } from "./page-loop.rig.ts";
 
@@ -177,42 +177,137 @@ function limitedPages(limited: { on: boolean; resetAt?: string }): RunLoopDeps["
 
 describe("the usage limit", () => {
   const HOUR = 3_600_000;
+  /** A clock that moves `step` at every reading: hours pass in a test that naps milliseconds. */
+  const ticking = (step: number, from = Date.now()) => {
+    const c = { t: from, now: () => (c.t += step) };
+    return c;
+  };
+  const waits = () =>
+    readJsonl<{ type: string; for?: string; until?: string }>(join(s.dir, "events.jsonl")).filter(
+      (e) => e.type === "run-loop-wait",
+    );
 
-  it("goes on when started again hours after the limit, with no reset time on record", async () => {
+  it("waits through it with the lease held, says until when, and goes on by itself at the probe", async () => {
     twoPages();
     s.scores.splice(0, 1, 71, 100, 100);
     const limited = { on: true };
-    const page = limitedPages(limited);
-    const first = await run({ page });
-    expect(first).toMatchObject({ end: "paused", why: "usage-limit" });
-    expect(first.decisions).toEqual(["page / #1"]);
-
-    // Started again at once, the limit has not been tried again yet: still paused, nothing run.
-    expect(await run({ page })).toMatchObject({ end: "paused", why: "usage-limit", decisions: [] });
-
-    // Started again by hand hours later: the page loop is tried again, and it goes on.
-    limited.on = false;
-    const later = Date.now() + 6 * HOUR;
-    const again = await run({ page, now: () => later });
-    expect(again.decisions[0]).toBe("page / #2");
+    const real = limitedPages(limited);
+    const clock = ticking(5 * 60_000);
+    const at: number[] = [];
+    const page: RunLoopDeps["page"] = async (p, signal) => {
+      at.push(clock.t);
+      const out = await real(p, signal);
+      // The account is free again from the next probe on; nobody starts anything by hand.
+      limited.on = false;
+      return out;
+    };
+    let held = 0;
+    const out = await run({
+      page,
+      now: () => {
+        // Every reading of the clock while it waits is made with the run's lease on disk.
+        if (at.length === 1) held += Number(!!readFileSync(runLease(s.dir), "utf8"));
+        return clock.now();
+      },
+    });
+    expect(out.decisions).toEqual(["page / #1", "page / #2", "page /b #1"]);
+    expect(held).toBeGreaterThan(1);
+    const said = waits();
+    expect(said).toHaveLength(1);
+    expect(said[0]).toMatchObject({ for: "limit" });
+    // Not before the time it said: the probe is the first page loop at or after it.
+    expect(at[1]).toBeGreaterThanOrEqual(Date.parse(said[0]?.until as string));
   });
 
-  it("waits until the reset time the refusal gave, and not a moment past it", async () => {
+  it("waits until the reset time the refusal gave, not the probe", async () => {
+    twoPages();
+    s.scores.splice(0, 1, 71, 100, 100);
+    const resetAt = new Date(Date.now() + 2 * HOUR).toISOString();
+    const limited = { on: true, resetAt };
+    const real = limitedPages(limited);
+    const clock = ticking(10 * 60_000);
+    const at: number[] = [];
+    const page: RunLoopDeps["page"] = (p, signal) => {
+      at.push(clock.t);
+      limited.on = at.length === 1;
+      return real(p, signal);
+    };
+    const out = await run({ page, now: clock.now });
+    expect(out.decisions.slice(0, 2)).toEqual(["page / #1", "page / #2"]);
+    expect(waits()[0]?.until).toBe(resetAt);
+    expect(at[1]).toBeGreaterThanOrEqual(Date.parse(resetAt));
+  });
+
+  it("killed while it waits, goes on correctly when started again", async () => {
     twoPages();
     s.scores.splice(0, 1, 71, 100, 100);
     const resetAt = new Date(Date.now() + 2 * HOUR).toISOString();
     const limited = { on: true, resetAt };
     const page = limitedPages(limited);
-    expect(await run({ page })).toMatchObject({ end: "paused", why: "usage-limit" });
+    const stop = new AbortController();
+    let n = 0;
+    const cut = await run(
+      {
+        page,
+        now: () => {
+          if (waits().length && ++n > 2) stop.abort(new Error("killed"));
+          return Date.now();
+        },
+      },
+      stop.signal,
+    );
+    expect(cut).toMatchObject({ end: "paused", why: "stopped", decisions: ["page / #1"] });
+    expect(() => readFileSync(runLease(s.dir))).toThrow();
 
-    // An hour on, the reset is still ahead, although a probe would be due.
-    const hourOn = Date.now() + HOUR;
-    expect(await run({ page, now: () => hourOn })).toMatchObject({ end: "paused", decisions: [] });
+    // Started again before the reset: the same time, from the same record, and nothing run.
+    const early = new AbortController();
+    const before = await run(
+      {
+        page,
+        now: () => {
+          if (waits().length > 1) early.abort(new Error("killed"));
+          return Date.now() + HOUR;
+        },
+      },
+      early.signal,
+    );
+    expect(before.decisions).toEqual([]);
+    expect(waits().map((w) => w.until)).toEqual([resetAt, resetAt]);
 
+    // Started again after it: the page goes on.
     limited.on = false;
     const past = Date.parse(resetAt) + 1;
     expect((await run({ page, now: () => past })).decisions[0]).toBe("page / #2");
   });
+
+  it("asks a person after a dozen page loops in a row on the limit with no reset in sight", async () => {
+    twoPages();
+    const page = vi.fn(limitedPages({ on: true }));
+    const out = await run({ page, now: ticking(10 * 60_000).now });
+    expect(page).toHaveBeenCalledTimes(MAX_LIMIT_TRIES);
+    expect(out).toMatchObject({ end: "waiting", why: "answer" });
+    expect(readQuestions(s.dir).at(-1)).toMatchObject({ blocks: "run: limit", status: "open" });
+  });
+});
+
+describe("a pause that is no limit", () => {
+  it("a page loop that keeps losing its page is asked about, not run again and again", async () => {
+    s = site({}, ["/"]);
+    const page = vi.fn(async (p: string) => {
+      const id = `loop-${page.mock.calls.length}`;
+      emitEvent(s.dir, "page-loop-start", { page: p, id, by: "x" });
+      emitEvent(s.dir, "page-loop-end", {
+        ...{ page: p, id, end: "paused" },
+        reason: "another worker took the page over",
+      });
+      return {} as never;
+    });
+    const out = await run({ page });
+    expect(page).toHaveBeenCalledTimes(2);
+    expect(out).toMatchObject({ end: "waiting" });
+    expect(readQuestions(s.dir).at(-1)).toMatchObject({ blocks: "run: page /", status: "open" });
+  });
+  // A shutdown in a page loop stops this loop too: "killed at any point" covers the start after it.
 });
 
 describe("what it never does", () => {

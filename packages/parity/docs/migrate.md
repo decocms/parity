@@ -929,8 +929,14 @@ asks again. One answer at a time: run a page's loop, move the phase, park a ques
 - **The record is the state.** The page loops' `page-loop-start` / `page-loop-end`, the questions and the
   phase are all it reads, so a killed loop goes on where its record stops. The same decision on an unchanged
   record is not carried out again: the loop parks `run: loop` and ends `stuck`.
-- **What it does not do yet.** Merge (a person, as in the page loop), restart itself after a usage limit
-  (#965 d), or start from the hub's launch (#965 e).
+- **The usage limit.** A page loop that ends on the account's limit does not end the run: it waits, holding the
+  lease, until the reset time the refusal gave (the pool's earliest free account included, else an open
+  usage-limit halt's), or with none, 30 minutes after that loop ended, when the next page loop is the probe. It
+  writes `run-loop-wait {for: "limit", until}` once per wait, for the screens. Killed while waiting, the next
+  start finds the same time in the same record. Twelve page loops in a row on the limit park `run: limit`, and
+  only `retry` goes on. A page loop that lost its page's lease counts as a failed one (two in a row ask a
+  person); one stopped by a shutdown stops this loop too, and is run again by the next start.
+- **What it does not do yet.** Merge (a person, as in the page loop), or start from the hub's launch (#965 e).
 
 ### Re-capturing does not revert decisions
 

@@ -35,8 +35,8 @@ export interface RunLoopDeps {
 
 export interface RunLoopOutcome {
   /**
-   * `stop`: the router's (`why`). `waiting`: a person has to answer. `paused`: a usage limit, a shutdown, or
-   * another loop holds the run; the next start goes on. `stuck`: it stopped making progress and asked.
+   * `stop`: the router's (`why`). `waiting`: a person has to answer. `paused`: a shutdown, or another loop
+   * holds the run; the next start goes on. A usage limit does not end it: it waits, holding the lease. `stuck`: it stopped making progress and asked.
    * `failed`: it could not go on.
    */
   end: "stop" | "waiting" | "paused" | "stuck" | "failed";
@@ -147,14 +147,23 @@ export async function runRunLoop(
       // A wait is asked again at every poll; the ledger needs it once.
       if (d.do !== "wait" || line !== last)
         ledger.record({ type: "router-decision", decision: d, reason: d.reason, state: d.facts });
+      // Said once per wait, with until when: the screens show it, and a run killed meanwhile finds the same
+      // time again in the record it came from.
+      if (d.do === "wait" && d.for === "limit" && line !== last)
+        emitEvent(dir, "run-loop-wait", {
+          id: runId,
+          for: d.for,
+          ...(d.until ? { until: new Date(d.until).toISOString() } : {}),
+          reason: d.reason,
+        });
       last = line;
       if (d.do === "stop") finish({ end: "stop", why: d.why, reason: d.reason });
       else if (d.do === "wait") {
         if (d.for === "answer") finish({ end: "waiting", why: d.for, reason: d.reason });
-        // The usage limit lifts by itself; coming back after it is #965 (d).
-        else if (d.for === "limit") finish({ end: "paused", why: "usage-limit", reason: d.reason });
-        // Someone else's loop frees the page or the run without telling us: look again after a while.
-        else await nap(pollMs);
+        // The usage limit lifts by itself, at a time on record or at a probe: held for, with the lease, and asked
+        // again at each poll in between (a person may free an account meanwhile). Someone else's loop frees the
+        // page or the run without telling us: look again after a while.
+        else await nap(d.until ? Math.max(0, Math.min(pollMs, d.until - now())) : pollMs);
       } else {
         decisions.push(runNameOf(d));
         const key = JSON.stringify([runNameOf(d), d.facts]);
