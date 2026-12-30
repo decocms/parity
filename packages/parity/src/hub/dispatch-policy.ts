@@ -158,7 +158,7 @@ const LOGIN = [...TAKEN_OUT, "GH_CONFIG_DIR"].join("|");
 const TOKEN = TAKEN_OUT.filter((k) => k.endsWith("_TOKEN")).join("|");
 const LOGIN_NAME = new RegExp(`^(${LOGIN})$`);
 const LOGIN_USE = new RegExp(
-  `\\$\\{?[!#]?(${TOKEN})\\b|\\b(${LOGIN})=|\\b(env|ENV)(\\.|(\\?\\.)?\\[\\s*["'\`]|\\{\\s*["']?)(${LOGIN})\\b|\\b(unset|printenv|environ|getenv)\\b[^\\n;|&]*\\b(${LOGIN})\\b|\\benv\\s+(-[a-zA-Z]*[iu]|--(ignore-environment|unset))`,
+  `\\$\\{?[!#]?(${TOKEN})\\b|\\b(${LOGIN})=|\\b(env|ENV|ENVIRON)(\\.["']?|(\\?\\.)?\\[\\s*["'\`]|\\{\\s*["']?)(${LOGIN})\\b|\\b(unset|printenv|environ|getenv)\\b[^\\n;|&]*\\b(${LOGIN})\\b|\\benv\\s+(-[a-zA-Z]*[iu]|--(ignore-environment|unset))`,
 );
 /**
  * A request made by hand with the token would pass every approval below, which read the commands of the tools.
@@ -166,26 +166,39 @@ const LOGIN_USE = new RegExp(
  */
 const handlesCredential = (command: string, secrets: Record<string, string>) =>
   LOGIN_USE.test(command) || Object.values(secrets).some((v) => command.includes(v));
+/** `v=GH_TOKEN`: the name is only worth holding to read the variable through it. */
+const HOLDS_NAME = new RegExp(`^\\w+=(${TOKEN})$`);
+/** `${!v}`, and zsh's `${(P)v}`. `${!GH*}` and `${!list[@]}` give names and keys, not values. */
+const INDIRECT = /\$\{(\(\w*P|!\w+(?!\w|[*@]\}|\[[*@]\]\}))/;
+/** The same use after the shell took the quotes out (`GH_TOK''EN`), or through a second variable. */
+const hidesCredential = ({ words, stdin }: ShellCommand, secrets: Record<string, string>) =>
+  handlesCredential(texts(words).join(" "), secrets) ||
+  words.some((w) => HOLDS_NAME.test(w.text)) ||
+  [...words, stdin].some((w) => w?.dynamic && INDIRECT.test(w.text));
 
 const WHOLE_ENV =
   "this prints the whole environment, and the organization's credential is in it. Read one variable by its name: `printenv NODE_ENV`, `process.env.NODE_ENV`.";
 
+const PID = "/proc/(self|thread-self|\\d+|[^/]*[$*?[{][^/]*)";
+/** `/proc/<pid>/root` is a link to `/`, so any path can start with it. */
+const ROOT = `^(${PID}(/task/[^/]+)?/root)*`;
 /** `/proc/<pid>/environ`, and a glob that finds it. */
-const PROC_ENV =
-  /^\/proc\/(self|thread-self|[\d$*?[{][^/]*)\/(task\/[^/]+\/)?(environ|(e[a-z]*)?[*?[{][^/]*)$/;
+const PROC_ENV = new RegExp(`${ROOT}${PID}/(task/[^/]+/)?(environ|(e[a-z]*)?[*?[{][^/]*)$`);
+/** A directory whose recursive read reaches that file. */
+const PROC_DIR = new RegExp(`${ROOT}(/|/proc|${PID}(/task(/[^/]+)?|/root)?)$`);
 /** `if=/proc/…` and curl's `@/proc/…` name the file too. */
-const isProcEnv = (path: string, cwd: string | null) =>
-  PROC_ENV.test(posix.resolve(cwd ?? "/", path.replace(/^[^/]*[=@](?=\/)/, "")));
+const inProc = (re: RegExp, path: string, cwd: string | null) =>
+  re.test(posix.resolve(cwd ?? "/", path.replace(/^[^/]*[=@](?=\/)/, "")));
+const isProcEnv = ({ text, dynamic }: Word, cwd: string | null) =>
+  inProc(PROC_ENV, text, cwd) ||
+  // `$p/environ`, and `environ` after a `cd` that cannot be read.
+  (dynamic && /\$.*\/environ$/.test(text)) ||
+  (cwd === null && /^(\.\/)?environ$/.test(text));
 
 /** The same file through a tool that takes a path. A search of `/proc/<pid>` reads it without naming it. */
-function readsProcess(input: Record<string, unknown>, cwd: string): boolean {
-  if (typeof input.file_path === "string" && isProcEnv(input.file_path, cwd)) return true;
-  return (
-    typeof input.path === "string" &&
-    (isProcEnv(input.path, cwd) ||
-      /^\/proc(\/(self|thread-self|\d+))?$/.test(posix.resolve(cwd, input.path)))
-  );
-}
+const readsProcess = ({ file_path, path }: Record<string, unknown>, cwd: string): boolean =>
+  (typeof file_path === "string" && inProc(PROC_ENV, file_path, cwd)) ||
+  (typeof path === "string" && (inProc(PROC_ENV, path, cwd) || inProc(PROC_DIR, path, cwd)));
 
 /** Per launcher, the short options whose value is the next word, and how many operands come before the program. */
 const WRAPS: Record<string, [valued: string, operands?: number]> = {
@@ -217,9 +230,17 @@ const WRAPS: Record<string, [valued: string, operands?: number]> = {
   yarn: [""],
   bun: [""],
   parity: [""],
+  busybox: [""],
+  toybox: [""],
+  uv: ["pw"],
+  poetry: ["CP"],
+  pipenv: [""],
+  conda: ["np"],
 };
+/** These run a program only after one of their subcommands. */
+const BY_SUBCOMMAND = /^(npm|pnpm|yarn|bun|parity|uv|poetry|pipenv|conda)$/;
 const LONG_VALUED =
-  /^--(signal|kill-after|adjustment|unset|chdir|user|group|max-\w+|delimiter|arg-file|jobs|package|workspace|filter|prefix|cwd|dir)$/;
+  /^--(signal|kill-after|adjustment|unset|chdir|user|group|max-\w+|delimiter|arg-file|jobs|package|workspace|filter|prefix|cwd|dir|directory|project|python|with(-\w+)?|extra|env-file|name)$/;
 
 /**
  * The command a launcher runs; empty when it was given none, null when `words` is no launcher.
@@ -230,6 +251,8 @@ function launched(words: Word[]): Word[] | null {
   const wrap = Object.hasOwn(WRAPS, name) ? WRAPS[name] : undefined;
   if (!wrap) return null;
   const [valued, before = 0] = wrap;
+  const takesNext = (a: string) =>
+    LONG_VALUED.test(a) || (valued && new RegExp(`^-[a-zA-Z0-9]*[${valued}]$`).test(a));
   let i = 1;
   for (; words[i]?.text.startsWith("-"); i++) {
     const a = (words[i] as Word).text;
@@ -243,24 +266,36 @@ function launched(words: Word[]): Word[] | null {
         ...words.slice(i + 1),
       ]);
     }
-    if (LONG_VALUED.test(a) || (valued && new RegExp(`^-[a-zA-Z0-9]*[${valued}]$`).test(a))) i++;
+    if (takesNext(a)) i++;
   }
   if (name === "env") while (ASSIGNS.test(words[i]?.text ?? "")) i++;
-  if (/^(npm|pnpm|yarn|bun|parity)$/.test(name)) {
+  if (BY_SUBCOMMAND.test(name)) {
     if (!/^(exec|x|run|run-script|dlx)$/.test(words[i]?.text ?? "")) return null;
-    for (i++; words[i]?.text.startsWith("-"); ) i++;
+    for (i++; words[i]?.text.startsWith("-"); i++) if (takesNext((words[i] as Word).text)) i++;
   }
   return words.slice(i + before);
 }
 
 /** A read of the environment that names no variable, by the language of the inline code. */
-const JS_ENV =
+const JS_PROCESS = `(\\bprocess|\\b(require|import)\\(\\s*["'\`](node:)?process["'\`]\\s*\\)\\)?)`;
+/** `{ env }`, whole or with a rest. `{ env: { PORT } }` names what it takes. */
+const JS_TAKES_ENV =
+  "\\{[^{}]*\\benv\\b(?!\\s*:\\s*\\{(?![^{}]*\\.\\.\\.))[^;{}]*(\\{[^{}]*\\}[^;{}]*)?\\}";
+const JS_ENV = [
   // `const { PORT } = process.env` names what it takes.
-  new RegExp(
-    `(?<!\\{(?![^{}]*\\b(?:${TOKEN})\\b)[^{}.]*\\}\\s*=\\s*)\\b(process|Bun|import\\.meta)\\s*(\\??\\.\\s*env\\b|\\[\\s*["'\`]env["'\`]\\s*\\])(?![\\w$])(?!\\s*(\\?\\.|\\.|\\[))|\\bDeno\\.env\\.toObject\\b`,
-  );
+  `(?<!\\{(?![^{}]*\\b(?:${TOKEN})\\b)[^{}.]*\\}\\s*=\\s*)(${JS_PROCESS}|\\bBun|\\bimport\\.meta)\\s*(\\??\\.\\s*env\\b|\\[\\s*["'\`]env["'\`]\\s*\\])(?![\\w$])(?!\\s*(\\?\\.|\\.|\\[))`,
+  "\\bDeno\\.env\\.toObject\\b",
+  `${JS_TAKES_ENV}\\s*=\\s*(await\\s+|\\(await\\s+)?${JS_PROCESS}(?!\\s*\\??[.[])`,
+  `\\bimport\\s*\\{[^{}]*\\benv\\b[^{}]*\\}\\s*from\\s*["'](node:)?process["']`,
+].join("|");
 const INLINE_ENV: Array<[RegExp, RegExp]> = [
-  [/^(node|bun|deno|tsx|ts-node)$/, JS_ENV],
+  [/^(node|bun|deno|tsx|ts-node)$/, new RegExp(JS_ENV)],
+  [/^[gmn]?awk$/, /(?<!\/)(?<!["']\s+in\s+)\bENVIRON\b(?!\s*\[)/],
+  // `.env`, `{env: 1}` and `$env` are the input's or the caller's own.
+  [
+    /^((go|ja)?j|y)q$/,
+    /(?<![\w.$/])env\b(?!\s*(\.\s*["\w]|\[\s*"|[:(]))|\$ENV\b(?!\s*(\.|\[\s*"))/,
+  ],
   [
     /^python[\d.]*$/,
     /(?<!\bimport\s[\w\s,(]*)(?<!["']\s+(not\s+)?in\s+(os\.)?)\benvironb?\b(?!\s*(\[|\.(get|pop|setdefault)\b))/,
@@ -269,9 +304,22 @@ const INLINE_ENV: Array<[RegExp, RegExp]> = [
   [/^perl$/, /%\s*\{?\s*(::|main::)?ENV\b/],
 ];
 
+/** The filter of a `jq`, without its strings (but those that hold code) and its `{name, env}`. */
+function jqFilter(argv: string[]): string {
+  const own = argv.filter(
+    (_, i) =>
+      !/^--(arg|argjson|slurpfile|rawfile|indent)$/.test(argv[i - 1] ?? "") &&
+      !/^--(arg|argjson|slurpfile|rawfile)$/.test(argv[i - 2] ?? ""),
+  );
+  const filter = own.find((a) => !/^(-.*|e|ea|eval|eval-all)$/.test(a)) ?? "";
+  return filter.replace(/"([^"\\]|\\[^(])*"/g, '""').replace(/\{[\w\s,]*\}/g, "{}");
+}
+
 /** The code an interpreter was handed: after `-e`/`-c`/`-p`/`eval`, or on its input when it runs no file. */
-function inlineCode(args: Word[], c: ShellCommand, all: string): string {
+function inlineCode(name: string, args: Word[], c: ShellCommand, all: string): string {
   const argv = texts(args);
+  if (name.endsWith("awk")) return argv.join("\n");
+  if (/^((go|ja)?j|y)q$/.test(name)) return jqFilter(argv);
   const runsFile = operands(args).length > 0 && !argv.includes("-");
   const stdin = runsFile ? "" : (c.stdin?.text ?? (argv.every((a) => a === "-") ? all : ""));
   // `bun run rg -e …`: the option belongs to another program.
@@ -279,6 +327,35 @@ function inlineCode(args: Word[], c: ShellCommand, all: string): string {
     ? -1
     : argv.findIndex((a) => /^(-\w*[ecpE]|--(eval|print)\b|eval$)/.test(a));
   return [...(at < 0 ? [] : argv.slice(at)), stdin].join("\n");
+}
+
+/** What makes a string in inline code a command. A bare `exec(` is also a regular expression's. */
+const SPAWNS =
+  /\b(system|popen\w*|spawn\w*|execSync|execFile\w*|exec[lv]\w*|subprocess|getoutput|getstatusoutput|child_process|open3|getline)\b|(?<![.\w])exec\b\s*\(?\s*["']|\$`/i;
+/** Ruby and perl run what is in these. */
+const TICKS = /(?:%x|\bqx)\s*[^\w\s]([^)}\]|/!]*)|`([^`]*)`/g;
+/** `x["env"]` and `{"env": 1}` are keys. */
+const STRINGS = /(?<![\w)\]]\s*\[\s*)(["'`])((?:\\.|(?!\1)[^\\])*)\1(?!\s*:)/gs;
+
+/** Inline code that has a shell or a program print the environment: each command in it is read as one. */
+function spawnsDump(name: string, code: string, x: Ctx): boolean {
+  const ran = /^(ruby|perl)$/.test(name)
+    ? [...code.matchAll(TICKS)].map((m) => m[1] ?? m[2] ?? "")
+    : [];
+  // `["sh", "-c", "env"]` is one command, not three.
+  if (SPAWNS.test(code))
+    for (const m of code.replace(/(["'`])\s*,\s*\[?\s*\1/g, " ").matchAll(STRINGS))
+      ran.push(m[2] as string);
+  return ran.some((command) => {
+    try {
+      shell(command, x.p, [], x.cwd);
+    } catch (e) {
+      if (!(e instanceof Refused)) throw e;
+      // The string may be no command at all, so no other rule reads it.
+      return e.verdict.action === "credential";
+    }
+    return false;
+  });
 }
 
 /** `ps e`, `ps auxe`, `ps -E`: the environment of each process. `ps -e` is every process, and `-o etime` a column. */
@@ -303,7 +380,11 @@ function printsEnvironment(given: Word[], c: ShellCommand, x: Ctx): boolean {
     const argv = texts(args);
     const none = !argv.some((a) => !/^[-+]/.test(a));
     if (name === "env" && launched(words)?.length === 0) return true;
-    if (name === "printenv" && none) return true;
+    // `printenv NODE_$(…)`: a name only the shell knows can be the credential's.
+    if (name === "printenv" && (none || args.some((w) => w.dynamic))) return true;
+    // Its database lists the environment.
+    if (/^g?make$/.test(name) && argv.some((a) => /^(-[^-CEfIjloW]*p|--print-da)/.test(a)))
+      return true;
     if (name === "ps" && psPrintsEnv(argv)) return true;
     if (inShell) {
       if (name === "set" && !argv.length) return true;
@@ -311,7 +392,10 @@ function printsEnvironment(given: Word[], c: ShellCommand, x: Ctx): boolean {
       if (/^(declare|typeset)$/.test(name)) {
         // `-f` and `-F` print functions.
         if (none && !argv.some((a) => /^-[a-zA-Z]*[fF]/.test(a))) return true;
-        if (argv.some((a) => /^-[a-zA-Z]*p/.test(a)) && argv.some((a) => LOGIN_NAME.test(a)))
+        if (
+          argv.some((a) => /^-[a-zA-Z]*p/.test(a)) &&
+          args.some((w) => w.dynamic || LOGIN_NAME.test(w.text))
+        )
           return true;
       }
       if (name === "compgen" && /(^|\s)-([a-z]*[ve]|A\s*(variable|export))\b/.test(argv.join(" ")))
@@ -319,8 +403,9 @@ function printsEnvironment(given: Word[], c: ShellCommand, x: Ctx): boolean {
     }
     const whole = INLINE_ENV.find(([lang]) => lang.test(name))?.[1];
     if (whole) {
-      const code = inlineCode(args, c, x.all);
-      if (whole.test(code) || /\/proc\/[^/\s]+\/environ\b/.test(code)) return true;
+      const code = inlineCode(name, args, c, x.all);
+      if (whole.test(code) || /\/proc\/\S+\/environ\b/.test(code)) return true;
+      if (spawnsDump(name, code, x)) return true;
     }
     if (!/^(command|builtin|time)$/.test(name)) inShell = false;
   }
@@ -335,6 +420,15 @@ function filesNamed({ words, reads }: ShellCommand): Word[] {
   const pattern = operands(words.slice(at + 1))[0];
   return [...words.filter((w) => w !== pattern), ...reads];
 }
+
+/** A search of a whole directory of `/proc`, the current one when it names none. */
+const searchesProcess = (c: ShellCommand, cwd: string | null) =>
+  c.words.some(
+    (w, i) =>
+      /^(rg|ag)$/.test(nameOf(w)) ||
+      (/^[efz]?grep$/.test(nameOf(w)) &&
+        c.words.slice(i).some((a) => /^(-[a-zA-Z]*[rR]|--(dereference-)?recursive$)/.test(a.text))),
+  ) && [...filesNamed(c), { text: "." }].some((w) => inProc(PROC_DIR, w.text, cwd ?? "/unknown"));
 
 // ---- files --------------------------------------------------------------------------------------
 
@@ -397,9 +491,9 @@ function writable(w: Word, cwd: string | null, p: Policy): void {
 const SHELLS = /^(ba|z|da|k|fi)?sh$/;
 /** Run another program given in their own arguments: every known program after them is judged as a command. */
 const LAUNCHERS =
-  /^(env|sudo|doas|command|builtin|exec|nohup|setsid|time|timeout|gtimeout|nice|ionice|stdbuf|caffeinate|xargs|parallel|watch|flock|script|npx|bunx|pnpx|bun|npm|pnpm|yarn|corepack|parity)$/;
+  /^(env|sudo|doas|command|builtin|exec|nohup|setsid|time|timeout|gtimeout|nice|ionice|stdbuf|caffeinate|xargs|parallel|watch|flock|script|npx|bunx|pnpx|bun|npm|pnpm|yarn|corepack|parity|busybox|toybox|uv|poetry|pipenv|conda)$/;
 const KNOWN =
-  /^(env|find|git|gh|hub|wrangler|parity|vtex-cms|catalog|vtex|vercel|netlify|eval|pkill|killall|fuser|kill|curl|wget|tee|cp|mv|rm|ln|rsync|sed|dd|touch|truncate|install|node|bun|deno|python[\d.]*|perl|ruby|xargs|npm|pnpm|yarn|make|((ba|z|da|k|fi)?sh))$/;
+  /^(env|find|git|gh|hub|wrangler|parity|vtex-cms|catalog|vtex|vercel|netlify|eval|pkill|killall|fuser|kill|curl|wget|tee|cp|mv|rm|ln|rsync|sed|dd|touch|truncate|install|node|bun|deno|python[\d.]*|perl|ruby|xargs|npm|pnpm|yarn|make|script|((ba|z|da|k|fi)?sh))$/;
 const RESERVED = /^([{}!]|if|then|else|elif|do|while|until|fi|done|for|case|esac|in|coproc)$/;
 /** Code handed to an interpreter inline is not parsed, only searched. */
 const INLINE_RISK =
@@ -472,8 +566,11 @@ function shell(command: string, p: Policy, approvals: Verdict[], from: string | 
   const all = commands.map((c) => texts(c.words).join(" ")).join("\n");
   let cwd = from;
   for (const c of commands) {
-    if (p.secrets && filesNamed(c).some((w) => isProcEnv(w.text, cwd)))
-      refuse("credential", WHOLE_ENV);
+    if (p.secrets) {
+      if (hidesCredential(c, p.secrets)) refuse("credential", TOOL_ONLY);
+      if (filesNamed(c).some((w) => isProcEnv(w, cwd)) || searchesProcess(c, cwd))
+        refuse("credential", WHOLE_ENV);
+    }
     for (const w of c.writes) writable(w, cwd, p);
     if (
       c.words.some((w) =>
@@ -522,7 +619,8 @@ function run(given: Word[], c: ShellCommand, x: Ctx): void {
   // `env X=1 timeout 60 git push`, `parity exec -- git push`.
   const launcher = nameOf(words[0]);
   if (!LAUNCHERS.test(launcher)) return;
-  // `npm install vercel` names a program and does not run it.
+  // `npm install vercel` names a program and does not run it; so does `uv pip install x`.
+  if (/^(uv|poetry|pipenv|conda)$/.test(launcher) && !launched(words)) return;
   if (
     /^(npm|pnpm|yarn|bun)$/.test(launcher) &&
     /^(i|install|add|remove|why|view|info)$/.test(words[1]?.text ?? "")
@@ -612,6 +710,8 @@ function program(words: Word[], c: ShellCommand, x: Ctx): undefined {
       approvals.push({ action: "deploy", reason: `\`${script}\` is a deploy script` });
     return;
   }
+  if (name === "script")
+    for (const w of values(args, "a-zA-Z", "c", "command")) nested(w, "what `script -c` runs", x);
   if (/^(node|bun|deno|python[\d.]*|perl|ruby)$/.test(name)) {
     const code = [...argv, c.stdin?.text ?? ""].join("\n");
     if (INLINE_RISK.test(code))
