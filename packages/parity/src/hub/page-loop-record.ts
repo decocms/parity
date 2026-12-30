@@ -14,7 +14,7 @@ import { pairRuns } from "../timeline/compute.ts";
 import { readEvents, readJson } from "./data.ts";
 import { withWriteLock } from "./dir-lock.ts";
 import { patchOverlay } from "./queue-overlay.ts";
-import { type RouterCard, type RouterRun, idOf } from "./router.ts";
+import { type RouterCard, type RouterRun, idOf, sorted } from "./router.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
 export type Json = Record<string, any>;
@@ -53,8 +53,14 @@ export function setGates(
 ): void {
   const ids = new Set(cards.map(idOf));
   const gate: Json = { pr, route: route.map((step) => ({ step })), steps: {} };
+  // In the router's order: the reader puts what a person answered after everything else, however old it is.
+  const inTime = sorted(
+    runs,
+    (r) => r.startMs,
+    (r) => r.id,
+  );
   for (const step of route) {
-    const last = runs.filter((r) => r.step === step && r.cards.some((c) => ids.has(c))).at(-1);
+    const last = inTime.filter((r) => r.step === step && r.cards.some((c) => ids.has(c))).at(-1);
     // No run and still past: the router took the approval recorded before this loop.
     const ok = last ? last.outcome === "ok" : cards.every((c) => c.recorded.includes(step));
     if (step === "reviewer") gate.review = ok ? "approved" : "changes";

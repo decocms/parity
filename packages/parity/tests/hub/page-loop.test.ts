@@ -7,6 +7,7 @@ import { routeCheckCommand } from "../../src/commands/route.ts";
 import { readJsonl } from "../../src/hub/data.ts";
 import { judge } from "../../src/hub/dispatch-policy.ts";
 import { dispatch } from "../../src/hub/dispatch.ts";
+import { setGates } from "../../src/hub/page-loop-record.ts";
 import { promptFor } from "../../src/hub/page-loop-steps.ts";
 import { type PageLoopDeps, github, nameOf, runPageLoop } from "../../src/hub/page-loop.ts";
 import { setGhRunner } from "../../src/hub/pr-state.ts";
@@ -187,6 +188,22 @@ describe("what a step's ending reads back as", () => {
     // The second check is told about it: the record it judges against has the approval.
     const state = JSON.parse(readFileSync(join(s.dir, "migration.json"), "utf8"));
     expect(state.gates[7]).toMatchObject({ security: "approved", review: "approved" });
+  });
+
+  it("route-check: the newest verdict of a gate is recorded, wherever the reader put it", () => {
+    s = site();
+    const card = { id: "C-1", title: "C-1", status: "in_review" as const, recorded: [] };
+    const ran = (id: string, startMs: number, outcome: "ok" | "changes") => ({
+      ...{ id, step: "gate", cards: ["C-1"], startMs, stopMs: startMs, outcome },
+    });
+    const gate = (...runs: ReturnType<typeof ran>[]) => {
+      setGates(s.dir, 7, ["gate"], runs, [card]);
+      return JSON.parse(readFileSync(join(s.dir, "migration.json"), "utf8")).gates[7].steps.gate;
+    };
+    // The reader puts a person's answers last.
+    expect(gate(ran("c-1", 20, "ok"), ran("q-router-1", 10, "changes"))).toBe("passed");
+    // And a "no" that is the newest stays a no.
+    expect(gate(ran("q-router-1", 20, "changes"), ran("c-1", 10, "ok"))).toBe("failed");
   });
 
   it("route-check: the real one accepts the step it asked for, once that step passed", async () => {

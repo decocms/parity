@@ -166,7 +166,7 @@ export const hasPr = (c: RouterCard) =>
   !!c.pr && !c.prClosed && (c.mergedAtMs === undefined || c.status === "done");
 
 /** Sorted by `keys`, ties broken by content. Never by position: position is what the caller may shuffle. */
-function sorted<T>(xs: T[], ...keys: Array<(x: T) => string | number>): T[] {
+export function sorted<T>(xs: T[], ...keys: Array<(x: T) => string | number>): T[] {
   const all = [...keys, (x: T) => JSON.stringify(x)];
   return [...xs].sort((a, b) => {
     for (const k of all) {
