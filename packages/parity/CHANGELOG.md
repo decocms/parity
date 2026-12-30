@@ -49,6 +49,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   silently missing**; pass `--profile content` to keep them off. `run` prints the profile with its
   signal, `benchmark` does the same for its journey, and an unknown platform is printed as `unknown`. `learned-selectors.json` keys are unchanged;
   a site whose platform changes reads the entries of its new key.
+* **The hub's route list is on the desktop overview too (#928).** Only the phone layout drew the
+  "Rotas do escopo" editor, so on a screen 1024 px or wider the list could not be seen or changed.
 
 ### Added
 
