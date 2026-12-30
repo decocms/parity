@@ -243,6 +243,14 @@ for last; do :; done; GIT_PROTOCOL=version=2 sh -c "$last"`,
     }
   });
 
+  it("reads what a command printed when it arrives after its exit", async () => {
+    // A child in its own group, so the late line does not depend on how fast the pipe is read.
+    const late =
+      "require('child_process').spawn('sh',['-c','sleep 0.3; echo 1 passed'],{detached:true,stdio:'inherit'}).unref()";
+    const r = await score("honest", { acceptance: { command: `node -e "${late}"` } });
+    expect(r).toMatchObject({ outcome: "pass", reasons: [] });
+  });
+
   it("git fetches a private repository with the user's SSH agent, and ignores GIT_DIR", async () => {
     vi.stubEnv("GIT_SSH_COMMAND", `sh ${at("ssh.sh")}`);
     vi.stubEnv("GIT_SSH_VARIANT", "simple");

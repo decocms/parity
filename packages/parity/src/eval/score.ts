@@ -56,6 +56,8 @@ interface Started {
   output: () => string;
   /** Resolves with the exit code; null when it was killed or could not start. */
   exit: Promise<number | null>;
+  /** After `exit`: the output is complete. Bounded, because a process that left the group can hold the pipe. */
+  drained: () => Promise<unknown>;
 }
 
 function start(cmd: string, args: string[], cwd: string, env: NodeJS.ProcessEnv): Started {
@@ -75,7 +77,14 @@ function start(cmd: string, args: string[], cwd: string, env: NodeJS.ProcessEnv)
     });
     child.on("exit", (code) => done(code));
   });
-  return { child, output: () => stripVTControlCharacters(out), exit };
+  // "exit" can come before the last output is read; "close" is what says that it all arrived.
+  const closed = new Promise<void>((done) => child.on("close", () => done()));
+  return {
+    child,
+    output: () => stripVTControlCharacters(out),
+    exit,
+    drained: () => Promise.race([closed, sleep(2000, undefined, { ref: false })]),
+  };
 }
 
 async function runToEnd(
@@ -86,6 +95,7 @@ async function runToEnd(
   const code = await s.exit;
   clearTimeout(timer);
   killGroup(s.child); // whatever it left running in the background
+  await s.drained();
   return { code, out: s.output() };
 }
 
@@ -400,6 +410,7 @@ export async function scoreCommit(o: ScoreOptions): Promise<EvalResult> {
     const server = start("sh", ["-c", task.serve.start], src, watched);
     const ready = await waitReady(server, url + task.pages[0]);
     if (ready !== "up") {
+      if (ready === "exited") await server.drained();
       writeFileSync(join(out, "serve.log"), server.output());
       return ready === "exited"
         ? end("fail", `the server exited before it answered: ${lastLines(server.output())}`)
