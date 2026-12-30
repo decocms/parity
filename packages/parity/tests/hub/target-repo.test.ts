@@ -88,6 +88,10 @@ describe("the target repository as a step of the run", () => {
     expect(f.calls).toContain(
       "gh api -X PUT repos/acme/store/actions/permissions -F enabled=false",
     );
+    // Before the first push: pushing the branch would run the repository's workflows.
+    expect(f.calls.findIndex((c) => c.includes("actions/permissions"))).toBeLessThan(
+      f.calls.findIndex((c) => c.startsWith("git push")),
+    );
     expect(f.calls.some((c) => c.startsWith("gh repo create"))).toBe(false);
     expect(f.envs.length).toBe(f.calls.length);
     expect(f.envs.every((e) => e === ENV)).toBe(true);
@@ -268,6 +272,15 @@ describe("the target repository as a step of the run", () => {
       status: "failed",
       reason: expect.stringContaining("not acme/store"),
     });
+  });
+
+  it("never repeats a remote's address, which can carry a token", async () => {
+    const f = fake([
+      ["git remote get-url origin", { out: "https://x-access-token:s3cret@github.com/acme/other.git\n" }],
+    ]);
+    const out = await runTargetRepo({ dir }, f.deps);
+    expect(out.status).toBe("failed");
+    expect(JSON.stringify([out, readEvents(dir)])).not.toContain("s3cret");
   });
 
   it("Actions it cannot switch off are asked, once, and do not stop the run", async () => {

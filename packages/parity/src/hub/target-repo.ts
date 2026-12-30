@@ -266,7 +266,8 @@ export async function runTargetRepo(
     if (repoSlug(origin.out.trim())?.toLowerCase() !== repo.toLowerCase())
       return end({
         status: "failed",
-        reason: `the checkout at ${checkout} has origin ${origin.out.trim()}, not ${repo}`,
+        // Never the URL itself: a remote can carry a token.
+        reason: `the checkout at ${checkout} has origin ${repoSlug(origin.out) ?? "at an address that is not a plain GitHub one"}, not ${repo}`,
       });
   } else {
     // The launcher's `git init` for a repository repo-setup creates: it has .parity/ and no remote.
@@ -293,31 +294,7 @@ export async function runTargetRepo(
     return end({ status: "failed", reason: `target.branch is not a branch name: ${branch}` });
   const refused = await branchPreflight(t, { repo, branch, defaultBranch });
   if (refused) return end({ status: "failed", reason: `preflight: ${refused}` });
-  if (branch !== defaultBranch) {
-    const there = await t.git("ls-remote", "--heads", "origin", `refs/heads/${branch}`);
-    if (there.exit !== 0)
-      return end({
-        status: "failed",
-        reason: `cannot tell whether ${branch} is on origin: ${said(there)}`,
-      });
-    if (!there.out.trim()) {
-      // Cut from the default branch as origin has it now. A plain push: it creates, and never moves, a branch.
-      const cut = await t.git(
-        "push",
-        "-q",
-        "origin",
-        `refs/remotes/origin/${defaultBranch}:refs/heads/${branch}`,
-      );
-      if (cut.exit !== 0)
-        return end({
-          status: "failed",
-          reason: `could not create ${branch} on origin: ${said(cut)}`,
-        });
-      emitEvent(dir, "target-branch-created", { repo, branch, from: defaultBranch });
-    }
-  }
-
-  // ---- Actions off, and the package manager ---------------------------------------------------------
+  // ---- Actions off, before the first push (`repo-setup.md`, step 0b) ---------------------------------
   const asked: string[] = [];
   const missing: string[] = [];
   const ask = (blocks: string, question: string, options: string[]) => {
@@ -358,6 +335,32 @@ export async function runTargetRepo(
         ["done"],
       );
   }
+
+  if (branch !== defaultBranch) {
+    const there = await t.git("ls-remote", "--heads", "origin", `refs/heads/${branch}`);
+    if (there.exit !== 0)
+      return end({
+        status: "failed",
+        reason: `cannot tell whether ${branch} is on origin: ${said(there)}`,
+      });
+    if (!there.out.trim()) {
+      // Cut from the default branch as origin has it now. A plain push: it creates, and never moves, a branch.
+      const cut = await t.git(
+        "push",
+        "-q",
+        "origin",
+        `refs/remotes/origin/${defaultBranch}:refs/heads/${branch}`,
+      );
+      if (cut.exit !== 0)
+        return end({
+          status: "failed",
+          reason: `could not create ${branch} on origin: ${said(cut)}`,
+        });
+      emitEvent(dir, "target-branch-created", { repo, branch, from: defaultBranch });
+    }
+  }
+
+  // ---- the package manager ----------------------------------------------------------------------------
   let pm: string | undefined;
   if (!state.conventions?.packageManager) {
     const found = await packageManagerOf(t, branch);
