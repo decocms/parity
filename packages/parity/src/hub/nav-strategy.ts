@@ -357,27 +357,32 @@ function issuesOf(a: Answer, checked: Checked, first: PlanPage, cand: string): I
   const about = { severity: "medium", category: "functional" } as const;
   const cards = (
     links: Links,
-    o: { id: string; part: string; find: string; says: (n: number, page: string) => string },
+    o: {
+      id: string;
+      details: (files: string) => string;
+      find: string;
+      says: (n: number, page: string) => string;
+    },
   ): Issue[] =>
     [...new Set(links.map((l) => l.page))].map((page) => {
       const mine = links.filter((l) => l.page === page);
       return {
         ...{ id: `nav:${o.id}:${normPath(page)}`, ...about, page, check: "navigation" },
         summary: o.says(mine.length, page),
-        details: skillPart("dispatch", o.part, {
-          files: mine.map((l) => `- ${l.file}: ${l.to.join(", ")}`).join("\n"),
-        }),
+        details: o.details(mine.map((l) => `- ${l.file}: ${l.to.join(", ")}`).join("\n")),
         verify: `git grep -nE '${o.find}' -- ${mine.map((l) => quote(l.file)).join(" ")}  # expected: no link to a route listed above`,
       };
     });
   const issues = [
     ...cards(checked.links, {
-      ...{ id: "links", part: "nav-links", find: ANCHOR },
+      ...{ id: "links", find: ANCHOR },
+      details: (files) => skillPart("dispatch", "nav-links", { files }),
       says: (n, page) =>
         `${n} file(s) shown on ${page} link to SPA routes with a plain <a>: every click reloads the page`,
     }),
     ...cards(checked.reloads, {
-      ...{ id: "reloads", part: "nav-reloads", find: CLIENT_LINK },
+      ...{ id: "reloads", find: CLIENT_LINK },
+      details: (files) => skillPart("dispatch", "nav-reloads", { files }),
       says: (n, page) =>
         `${n} file(s) shown on ${page} link client-side to routes that reload on production`,
     }),
