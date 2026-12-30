@@ -9,7 +9,7 @@
  *
  * lib/hub.ts is the only caller; screens never know which source is live.
  */
-import { AUTH_EVENT } from "./session.ts";
+import { AUTH_EVENT, hubFetch, signedIn } from "./session.ts";
 
 export interface ToolText {
   isError?: boolean;
@@ -36,12 +36,6 @@ export interface Source {
 /** `live`: the stream is open. `reconnecting`: it dropped and EventSource is retrying. `polling`: no stream (the bridge). */
 export type StreamStatus = "live" | "reconnecting" | "polling";
 
-/** A read the hub refused: someone may have lost the session, so the gate looks now. */
-const seen = (r: Response): Response => {
-  if (r.status === 401 || r.status === 403 || r.status === 503) globalThis.dispatchEvent?.(new Event(AUTH_EVENT));
-  return r;
-};
-
 /** The app is served at `/` (one migration) or under `/m/<id>/` (several). */
 export const httpBase = (): string => /^\/m\/[^/]+/.exec(location.pathname)?.[0] ?? "";
 
@@ -49,7 +43,7 @@ export const httpSource: Source = {
   kind: "http",
   async json(path) {
     try {
-      const r = seen(await fetch(`${httpBase()}${path}`));
+      const r = await hubFetch(`${httpBase()}${path}`);
       return r.ok ? await r.json() : null;
     } catch {
       return null;
@@ -57,7 +51,7 @@ export const httpSource: Source = {
   },
   async text(path) {
     try {
-      const r = seen(await fetch(`${httpBase()}${path}`));
+      const r = await hubFetch(`${httpBase()}${path}`);
       return r.ok ? await r.text() : null;
     } catch {
       return null;
@@ -65,12 +59,12 @@ export const httpSource: Source = {
   },
   async call(name, args) {
     try {
-      const r = await fetch(`${httpBase()}/api/tool/${name}`, {
+      const r = await hubFetch(`${httpBase()}/api/tool/${name}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(args),
       });
-      if (!r.ok) return { isError: true, text: ((await seen(r).json().catch(() => null)) as { error?: string } | null)?.error ?? `HTTP ${r.status}` };
+      if (!r.ok) return { isError: true, text: ((await r.json().catch(() => null)) as { error?: string } | null)?.error ?? `HTTP ${r.status}` };
       const out = (await r.json()) as { isError?: boolean; content?: Array<{ text?: string }> };
       return { isError: out.isError, text: out.content?.[0]?.text ?? "" };
     } catch (err) {
@@ -86,7 +80,11 @@ export const httpSource: Source = {
     const es = new EventSource(`${httpBase()}/events${since ? `?since=${since}` : ""}`);
     es.onopen = () => onStatus?.("live");
     // EventSource retries by itself after an error; the pill says so until onopen fires again.
-    es.onerror = () => onStatus?.("reconnecting");
+    es.onerror = () => {
+      onStatus?.("reconnecting");
+      // The hub cuts the stream when the session ends or moves to another organization: the gate looks before it reopens.
+      if (signedIn()) globalThis.dispatchEvent?.(new Event(AUTH_EVENT));
+    };
     es.onmessage = (m) => {
       try {
         // The line on disk carries no seq (readers number lines); the stream sends it as the SSE id.

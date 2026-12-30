@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import type { SessionsView } from "../lib/hub.ts";
+import { me } from "../lib/session.ts";
 import { S } from "../lib/strings.ts";
 import { oneOf } from "../lib/url-state.ts";
 import { useUrlState } from "../lib/use-url-state.ts";
@@ -38,6 +39,8 @@ export function ChatDrawer({ open, onClose, sessions }: { open: boolean; onClose
             {S.chat.tabHub}
           </button>
         </div>
+        {/* The drawer lies over the header, where the organization is. */}
+        {me() && <span className="max-w-32 shrink-0 truncate text-xs font-medium" data-testid="drawer-org">{me()?.org.name}</span>}
         <span className="truncate text-xs text-muted-foreground">{shown === "hub" ? S.chat.subtitle : S.chat.orchSubtitle}</span>
         <button type="button" onClick={onClose} aria-label={S.chat.close} title={S.chat.close} className="ml-auto rounded-md px-2 py-1 text-muted-foreground hover:bg-accent hover:text-foreground">✕</button>
       </div>

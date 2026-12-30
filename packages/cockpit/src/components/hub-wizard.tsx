@@ -23,7 +23,8 @@ import { DEFAULT_MILESTONE } from "../../../parity/src/migrate/milestones.ts";
 import { type Form, KIND_LABEL, RECOMMENDED, buildIntake, contractWords, emptyForm, stepProblem } from "../lib/wizard.ts";
 import { Section, hscroll } from "./hub-parts.tsx";
 import { CapacityLine } from "./hub-time.tsx";
-import { adminSeed, signedIn } from "../lib/session.ts";
+import { adminSeed, mayOperate, signedIn } from "../lib/session.ts";
+import { S } from "../lib/strings.ts";
 
 const STEPS = ["Site", "Kind and code", "Target", "Scope", "Budget and autonomy", "Review"] as const;
 const INPUT = "h-9 w-full rounded-lg border border-input bg-background px-2.5 text-sm outline-none focus:ring-2 focus:ring-ring/20";
@@ -365,7 +366,7 @@ export function Wizard() {
         <span className="font-semibold tracking-tight">New migration</span>
         <div className="ml-auto"><MachineChips /></div>
       </header>
-      <div className="mx-auto w-full max-w-2xl space-y-3 p-3 sm:p-4">
+      {!mayOperate() ? <p className="mx-auto w-full max-w-2xl p-3 text-sm text-muted-foreground sm:p-4" data-testid="operator-only">{S.auth.operatorOnly}</p> : <div className="mx-auto w-full max-w-2xl space-y-3 p-3 sm:p-4">
         <ol ref={hscroll} className="hscroll flex gap-1.5" aria-label="steps">
           {STEPS.map((s, i) => (
             <li key={s} aria-current={i === step ? "step" : undefined} className={`flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs ${i === step ? "border-brand bg-brand/15 font-semibold" : i < step ? "border-success/40 text-tone-ok" : "border-border text-muted-foreground"}`}>
@@ -386,7 +387,7 @@ export function Wizard() {
           {step < 5 && <Button variant="brand" size="sm" disabled={!!problem} onClick={() => setStep(step + 1)}>Next</Button>}
         </div>
         {step === 4 && <p className="text-xs text-muted-foreground">Recommended values are prefilled ({Object.entries(RECOMMENDED).filter(([k]) => ["fixRounds", "maxParallel", "huntMinutes"].includes(k)).map(([k, v]) => `${k} ${v}`).join(", ")}); clear a field to leave it for discovery to ask.</p>}
-      </div>
+      </div>}
     </div>
   );
 }

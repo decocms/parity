@@ -30,11 +30,11 @@ import {
   loadComponents,
   loadContext,
   loadHub,
-  loadMigrations,
   loadNewEvents,
   loadPlanOverview,
   loadQuestions,
   loadTasks,
+  pollHub,
   tool,
 } from "./lib/hub.ts";
 import { type Host, type HostContext, nextDisplayMode, takesContext } from "./lib/api.ts";
@@ -82,6 +82,20 @@ function Waiting({ questions, onAnswered }: { questions: Question[]; onAnswered:
   );
 }
 
+/** The rounds as the browser's overview draws them. */
+function Rounds({ hub }: { hub: HubOverview }) {
+  return (
+    <>
+      <WhereSection hub={hub} />
+      <Section title={S.section.scores}><ScoreChart pts={roundScores(hub)} /></Section>
+      <Section title={S.section.rounds} right={`${hub.summaries.length}`}>
+        {hub.summaries.length ? <div className="space-y-2">{hub.summaries.map((r) => <RoundCard key={r.round} s={r} />)}</div> : <Empty>{S.empty.noRound}</Empty>}
+      </Section>
+      <TimePanel hub={hub} />
+    </>
+  );
+}
+
 function DisplayModeButton({ bridge, host, onContext }: HostProps) {
   const to = nextDisplayMode(host);
   const [declined, setDeclined] = useState(false);
@@ -99,21 +113,7 @@ function DisplayModeButton({ bridge, host, onContext }: HostProps) {
   );
 }
 
-/** The rounds as the browser's overview draws them. */
-function Rounds({ hub }: { hub: HubOverview }) {
-  return (
-    <>
-      <WhereSection hub={hub} />
-      <Section title={S.section.scores}><ScoreChart pts={roundScores(hub)} /></Section>
-      <Section title={S.section.rounds} right={`${hub.summaries.length}`}>
-        {hub.summaries.length ? <div className="space-y-2">{hub.summaries.map((r) => <RoundCard key={r.round} s={r} />)}</div> : <Empty>{S.empty.noRound}</Empty>}
-      </Section>
-      <TimePanel hub={hub} />
-    </>
-  );
-}
-
-function Run({ bridge, host, onContext, onBack }: HostProps & { onBack?: () => void }) {
+function Run({ bridge, host, onContext, onBack, onRefused }: HostProps & { onBack?: () => void; onRefused: () => void }) {
   const [screen, setScreen] = useState<Screen>("overview");
   const [hub, setHub] = useState<HubOverview | null>(null);
   const [plan, setPlan] = useState<PlanOverview | null>(null);
@@ -132,26 +132,38 @@ function Run({ bridge, host, onContext, onBack }: HostProps & { onBack?: () => v
   const [logError, setLogError] = useState<boolean | null>(null); // null = not read yet
   const cursor = useRef<EventCursor | undefined>(undefined);
   const running = useRef(false);
+  const [stale, setStale] = useState(false);
+  const held = useRef({ hub: false, plan: false, stale: false });
 
   const refresh = useCallback(async () => {
-    const [h, p, lib, t, q] = await Promise.all([loadHub(), loadPlanOverview(), loadComponents(), loadTasks(), loadQuestions()]);
-    setHub(h);
-    running.current = (h?.agents.length ?? 0) > 0;
-    setPlan(p);
-    setLibrary(lib ?? []);
+    const [h, p, lib, t, q] = await Promise.all([pollHub(), loadPlanOverview(), loadComponents(), loadTasks(), loadQuestions()]);
+    // Nothing to keep yet, or the hub said no: this screen has no business staying up.
+    if (h === "refused" || (!h && !held.current.hub)) return onRefused();
+    // Any other failed read keeps what is on screen (and what is being typed in it) and says so. A run
+    // without a plan has no plan overview to read, so that one only counts as failed once there was one.
+    const failed = !h || !lib || !t || !q || (!p && held.current.plan);
+    setStale(failed);
+    held.current = { hub: true, plan: held.current.plan || !!p, stale: failed };
+    if (h) {
+      setHub(h);
+      running.current = h.agents.length > 0;
+    }
+    if (p) setPlan(p);
+    if (lib) setLibrary(lib);
+    if (t) setTasks(t);
+    if (q) setQuestions(q);
+    // What THIS reading answered: a screen that would show an old "ready" says it could not read instead.
     setAnswered(readsOf(h, p, lib));
-    setTasks(t);
-    setQuestions(q);
     // Readiness, coverage and time walk the run files: about every 30 s, not on every burst of events.
     const now = Date.now();
     setPanelsAt((at) => (now - at > 25_000 ? now : at));
-  }, []);
+  }, [onRefused]);
   useEffect(() => {
     void loadContext().then((c) => c && setUrls({ prodUrl: c.prodUrl, candUrl: c.candUrl }));
   }, []);
 
   // Polling stands in for SSE. A tick asks only for the events after the cursor; the views are read
-  // again when there are some, and every 30 s for what changes without an event.
+  // again when there are some, when the last reading failed, and every 30 s for what changes without an event.
   useEffect(() => {
     let turn = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -169,7 +181,7 @@ function Run({ bridge, host, onContext, onBack }: HostProps & { onBack?: () => v
         if (r.replace) setEvents(r.items.slice(-4000));
         else if (r.items.length) setEvents((prev) => [...prev, ...r.items].slice(-4000));
       }
-      if (!r || r.replace || r.items.length || Date.now() - viewsAt >= 30_000) {
+      if (!r || r.replace || r.items.length || held.current.stale || Date.now() - viewsAt >= 30_000) {
         viewsAt = Date.now();
         await refresh();
         if (mine !== turn) return;
@@ -226,6 +238,7 @@ function Run({ bridge, host, onContext, onBack }: HostProps & { onBack?: () => v
           </nav>
           <DisplayModeButton bridge={bridge} host={host} onContext={onContext} />
         </header>
+        {stale && <p role="status" className="shrink-0 border-b border-border px-3 py-1 text-xs text-tone-bad">{S.mcp.stale}</p>}
         <main className="flex min-h-0 flex-1 flex-col overflow-auto">
           {screen === "overview" && <OverviewScreen hub={hub} plan={plan} library={library} events={events} questions={questions} onRefresh={refresh} onOpen={openLink} />}
           {screen === "board" && (
@@ -257,22 +270,56 @@ function Run({ bridge, host, onContext, onBack }: HostProps & { onBack?: () => v
 
 export function McpApp({ onMigration, ...props }: HostProps & { onMigration: (id: string | null) => void }) {
   // With several migrations the first call answers with the list; one tap chooses, then every call is scoped.
-  const [list, setList] = useState<MigrationCard[] | null | "loading">("loading");
+  const [list, setList] = useState<MigrationCard[] | "loading" | "refused">("loading");
   const [picked, setPicked] = useState<string | null>(null);
   const ask = useAsk(props.bridge.rpc);
+  const load = useCallback(async () => {
+    const l = await tool<MigrationCard[]>("MIGRATIONS_LIST");
+    if (!Array.isArray(l)) return setList("refused");
+    // A single one is named too: unnamed, "the only migration" becomes another organization's when the session moves.
+    if (l.length === 1) {
+      onMigration(l[0]!.id);
+      // Listed is not readable (a remote that is down): straight to its screen, that would bounce back here for ever.
+      if (!(await loadHub())) return setList("refused");
+    }
+    setList(l);
+  }, [onMigration]);
+  useEffect(() => void load(), [load]);
+  const refused = useCallback(() => {
+    // The choice goes too: it may be of a migration this session no longer sees.
+    onMigration(null);
+    setPicked(null);
+    setList("refused");
+    void load();
+  }, [onMigration, load]);
   useEffect(() => {
-    void loadMigrations().then(setList);
-  }, []);
-  if (list === "loading") return null;
+    if (list !== "refused") return;
+    const t = setInterval(load, 10_000);
+    return () => clearInterval(t);
+  }, [list, load]);
+  // What was asked about may be of an organization this session just left.
+  useEffect(() => {
+    if (list === "refused" && ask.on) ask.send("", null);
+  }, [list, ask.on]);
+  if (list === "loading") return <p className="p-6 text-sm text-muted-foreground">{S.loading}</p>;
+  // A hub that people sign in to refuses every call that does not come from a browser with a session.
+  if (list === "refused")
+    return (
+      <div role="alert" data-testid="refused" className="grid justify-items-start gap-2 bg-background p-6 text-foreground">
+        <h1 className="text-base font-semibold">{S.mcp.refused}</h1>
+        <p className="text-sm text-muted-foreground">{S.mcp.refusedText}</p>
+        <Button size="sm" variant="outline" onClick={() => void load()}>{S.mcp.retry}</Button>
+      </div>
+    );
   const pick = (id: string | null) => {
     onMigration(id);
     if (ask.on) ask.send("", null); // it belongs to the migration being left
     setPicked(id);
   };
-  if (Array.isArray(list) && list.length > 1 && !picked) return <div className="p-3"><HomeScreen initial={list} onPick={pick} /></div>;
+  if (list.length !== 1 && !picked) return <div className="p-3"><HomeScreen initial={list} onPick={pick} /></div>;
   return (
     <AskHost.Provider value={takesContext(props.host) ? ask : null}>
-      <Run {...props} onBack={Array.isArray(list) && list.length > 1 ? () => pick(null) : undefined} />
+      <Run {...props} onRefused={refused} onBack={list.length > 1 ? () => pick(null) : undefined} />
     </AskHost.Provider>
   );
 }
