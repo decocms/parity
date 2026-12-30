@@ -50,8 +50,10 @@ describe("the hub lease client", () => {
   afterEach(() => hub.stop());
 
   it("is off unless both variables are set", () => {
-    expect(client.hubConfig({})).toBeNull();
-    expect(client.hubConfig({ PARITY_HUB_URL: url })).toBeNull();
+    // An empty config dir: a machine that once used a local hub has its credential file in the real one.
+    const none = { PARITY_CONFIG_DIR: mkdtempSync(join(tmpdir(), "parity-cfg-")) };
+    expect(client.hubConfig(none)).toBeNull();
+    expect(client.hubConfig({ ...none, PARITY_HUB_URL: url })).toBeNull();
     expect(client.hubConfig({ PARITY_MACHINE_TOKEN: MACHINE })).toBeNull();
     expect(client.hubConfig({ PARITY_HUB_URL: `${url}/`, PARITY_MACHINE_TOKEN: MACHINE })).toEqual({ url, machineToken: MACHINE });
   });
@@ -141,7 +143,7 @@ describe("the hooks against a hub", () => {
     new Promise<{ stdout: string; stderr: string }>((done) => {
       const c = spawn("node", [onLimit], {
         cwd: dir,
-        env: { ...baseEnv, PARITY_CLAUDE_BIN: fakeClaude(), PARITY_CONDUCTOR_BIN: join(dir, "fake-claude.sh"), PARITY_PROBE_INTERVAL_MS: "10", ...env },
+        env: { ...baseEnv, PARITY_CLAUDE_BIN: fakeClaude(), PARITY_CONDUCTOR_BIN: join(dir, "fake-claude.sh"), PARITY_PROBE_INTERVAL_MS: "10", PARITY_CONFIG_DIR: dir, ...env },
       });
       let stdout = "";
       let stderr = "";
