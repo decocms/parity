@@ -1,5 +1,7 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type DispatchInput, type DispatchResult, dispatch } from "../../src/hub/dispatch.ts";
 import { type WorkerTask, localWorker, runProcess } from "../../src/hub/worker.ts";
@@ -319,6 +321,69 @@ describe("the local worker", () => {
     await sdk(second).run(task({ id: "d-two" }), lease());
     expect(second.seen[0]?.options.resume).toBe(SESSION);
     expect(r.events("agent-stop").map((e) => e.id)).toEqual(["d-one", "d-two"]);
+  });
+
+  it("lends an agent the loop's GitHub token, for gh and for git, and writes it nowhere", async () => {
+    // A machine where git would use somebody else's login, and a `gh` that says which token it was given.
+    const home = join(r.path, "home");
+    const bin = join(r.path, "bin");
+    for (const d of [home, bin]) mkdirSync(d);
+    writeFileSync(
+      join(home, ".gitconfig"),
+      "[credential]\n\thelper = \"!printf 'username=x\\\\npassword=another-person\\\\n' #\"\n",
+    );
+    const fake = '#!/bin/sh\n[ "$1" = auth ] && printf "username=x\\npassword=$GH_TOKEN\\n"\n';
+    writeFileSync(join(bin, "gh"), fake, { mode: 0o755 });
+    vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
+    vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+    const x = "Ab1".repeat(12);
+    const tokens = [`ghp_${x}`, `gho_${x}`, `github_pat_11AB_${x}`, `ghs_123_eyJ${x}.eyJ${x}.${x}`];
+    /** What the agent's own `git push` to github.com would log in with, and all it was given. */
+    const seen: Array<{ login?: string; env: Record<string, string | undefined> }> = [];
+    const agent = fakeSdk(async function* (o) {
+      yield INIT;
+      const env = { ...o.env, HOME: home, GIT_CONFIG_NOSYSTEM: "1", GIT_TERMINAL_PROMPT: "0" };
+      const said = execFileSync("git", ["-C", String(o.cwd), "credential", "fill"], {
+        env: env as NodeJS.ProcessEnv,
+        input: "protocol=https\nhost=github.com\n\n",
+        encoding: "utf8",
+      });
+      seen.push({ login: /^password=(.*)$/m.exec(said)?.[1], env: o.env ?? {} });
+      // It prints what it has, in every place an agent can: a tool's output and its own last message.
+      const leak = `GH_TOKEN=${o.env?.GH_TOKEN} and ${o.env?.GH_TOKEN}`;
+      yield {
+        ...{ type: "user", parent_tool_use_id: null, session_id: SESSION },
+        message: {
+          role: "user",
+          content: [{ type: "tool_result", tool_use_id: "toolu_1", content: leak }],
+        },
+      } as unknown as SDKMessage;
+      yield success({ result: `${leak}\nPARITY_RESULT: {"ok": true, "signal": "${leak}"}` });
+    });
+    const w = make((i) => dispatch(i, agent.deps));
+    for (const token of tokens) {
+      vi.stubEnv("GH_TOKEN", token);
+      expect(await w.run(task(), lease())).toMatchObject({ status: "done" });
+      expect(seen.at(-1)).toMatchObject({ login: token, env: { GH_TOKEN: token } });
+      expect(agent.seen.at(-1)?.prompt).not.toContain(token);
+      // The target's own code never gets it.
+      const cmd = task({ branch: null, write: false, job: { argv: ["env"] } });
+      expect((await w.run(cmd, lease())).output).not.toContain(token);
+    }
+    const files = readdirSync(r.path, { recursive: true, withFileTypes: true }).filter((f) =>
+      f.isFile(),
+    );
+    const text = files.map((f) => readFileSync(join(f.parentPath, f.name), "utf8")).join("\n");
+    expect(files.some((f) => f.parentPath.endsWith("steps"))).toBe(true);
+    expect(text).toContain("[redacted]");
+    for (const token of tokens) expect(text.includes(token)).toBe(false);
+    expect(text).not.toContain(x);
+
+    // With none to lend, an agent is started as before.
+    vi.stubEnv("GH_TOKEN", undefined);
+    await w.run(task(), lease());
+    expect(seen.at(-1)?.login).toBe("another-person");
+    expect(Object.keys(seen.at(-1)?.env ?? {}).filter((k) => /^GH_|^GIT_/.test(k))).toEqual([]);
   });
 
   it("beats while it waits and works, and an abort ends both", async () => {

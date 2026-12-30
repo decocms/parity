@@ -19,7 +19,15 @@ import { setTimeout as delay } from "node:timers/promises";
 import { CLAIM_RENEW_MS } from "../migrate/plan.ts";
 import { readJson } from "./data.ts";
 import { claimLock, newRec, releaseLock } from "./dir-lock.ts";
-import { commitAll, git, pushableTo, repoFacts, saveWip, targetBranch } from "./dispatch-git.ts";
+import {
+  commitAll,
+  git,
+  githubEnv,
+  pushableTo,
+  repoFacts,
+  saveWip,
+  targetBranch,
+} from "./dispatch-git.ts";
 import { type DispatchInput, type DispatchResult, INHERITED, dispatch } from "./dispatch.ts";
 
 /** A name for a file or a branch. Two keys may read the same once they are one; the hash keeps them apart. */
@@ -314,6 +322,7 @@ export function localWorker(o: LocalWorkerOptions): Worker {
       id: t.id,
       cwd: path,
       credential: o.credential,
+      env: githubEnv(),
       resume,
       signal,
     });

@@ -877,6 +877,10 @@ end. A second loop on the same page waits for the first.
   key, from the hub's store, and stops before it claims the page when there is none. So does any migration while
   `PARITY_HUB_SIGN_IN_ORG` is set. The command cannot see a hub started with the `--sign-in-org` flag or with
   another `--config`. Otherwise it is the machine's pool or login, as for every other command.
+- **Whose GitHub account.** With `GH_TOKEN` in the environment of `parity loop page`, its agents use that token
+  too, for `gh` and for `git push` to `https://github.com` remotes. Without it they use the account `gh` is
+  logged in to on the machine. The token goes to the agent's process and to no file, argument or URL of parity,
+  and the step ledger redacts it. Claude Code's own session file does not: an agent that prints it leaves it there.
 - **Limits.** Turns and dollars per agent are one table, `AGENT_LIMITS` in `page-loop-steps.ts`. They are
   provisional until measured (#911).
 - **Not the sign-off.** Its measurement walks no flow. Run the full `parity run` before go-live.
