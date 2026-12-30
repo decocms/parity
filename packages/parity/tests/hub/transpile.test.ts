@@ -128,6 +128,7 @@ describe("the transpiler step", () => {
       DECO_ORG: "acme",
       DECO_CONTROL_PLANE_URL: "https://control-plane.example.com",
       SUPABASE_ACCESS_TOKEN: "y",
+      GH_TOKEN: "z",
     });
     expect(out).toMatchObject({
       status: "transpiled",
@@ -143,7 +144,14 @@ describe("the transpiler step", () => {
     // the site after its directory.
     expect(t.calls.every((c) => c.cwd !== r.work && c.cwd === t.calls[0]?.cwd)).toBe(true);
     expect(basename(t.calls[0]?.cwd ?? "")).toBe("acme");
-    expect(t.calls[0]?.env).toEqual(ENV);
+    // Third-party code: no credential, whoever it belongs to, and not the machine's home either.
+    for (const c of t.calls) {
+      expect(c.env.PATH).toBe(process.env.PATH);
+      expect(c.env.HOME).toBe(join(c.cwd, "..", ".home"));
+      expect(Object.keys(c.env).filter((k) => /^(DECO_|SUPABASE_|GH_|GITHUB_)/.test(k))).toEqual(
+        [],
+      );
+    }
     expect(git(r.remote, "rev-parse", `${BRANCH}~1`)).toBe(before);
     expect(out.status === "transpiled" && out.commit).toBe(tip());
     expect(onBranch("wrangler.jsonc")).toContain("acme");

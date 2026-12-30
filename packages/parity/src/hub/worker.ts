@@ -186,7 +186,7 @@ export function runProcess(
  * ponytail: one package cache per migration, so a build can poison what a later one installs, but not the
  * user's own cache. A cache per task is the way out, at the price of a full download each time.
  */
-function commandEnv(home: string, cache: string): NodeJS.ProcessEnv {
+export function commandEnv(home: string, cache: string): NodeJS.ProcessEnv {
   const env = Object.fromEntries(
     Object.entries(process.env).filter(
       ([k]) => INHERITED.test(k) && !/^(SSH_AUTH_SOCK|CLAUDE_CONFIG_DIR|XDG_\w+)$/.test(k),

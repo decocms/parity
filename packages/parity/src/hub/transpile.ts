@@ -17,10 +17,11 @@
  *     failure with its reason, and nothing is pushed. What it produced is one commit, pushed with the source's
  *     as a fast-forward, or a PR when the migration branch is the default one.
  *   - A killed run leaves a worktree to delete, never a half-transpiled checkout: the next run starts over.
- *   - The command runs without the control plane's variables: `deco-migrate` creates the site when it sees them,
- *     and creating a site is the `workflows` step's, under the owner's approval.
+ *   - Its commands run with no credential (`commandEnv`): they install and run third-party code, and `deco-migrate`
+ *     creates the site when it sees the control plane's variables, which is the `workflows` step's, under the
+ *     owner's approval.
  */
-import { realpathSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { emitEvent } from "../events.ts";
 import { loadPlan } from "../migrate/plan.ts";
@@ -30,7 +31,7 @@ import { type BranchTree, branchTarget, codeIn, onMigrationBranch } from "./bran
 import { contractGate } from "./contract.ts";
 import { readEvents, readJson } from "./data.ts";
 import { said } from "./target-repo.ts";
-import { runProcess } from "./worker.ts";
+import { commandEnv, runProcess } from "./worker.ts";
 import { siteSlug } from "./workflows.ts";
 
 export { transpilerFor };
@@ -40,17 +41,6 @@ type Json = Record<string, any>;
 
 /** `deco-migrate` installs the scaffold's dependencies: minutes, not seconds. */
 const COMMAND_TIMEOUT_MS = 30 * 60_000;
-/**
- * Read by `deco-migrate` to write to deco's production platform (`deco-migrate --help`): the control plane's
- * `SITE_CREATE` (`phases/workflows.md`, "For deco-fresh") and the site's analytics provider in Supabase.
- */
-const CONTROL_PLANE_VARS = [
-  "DECO_CONTROL_PLANE_TOKEN",
-  "DECO_ORG",
-  "DECO_CONTROL_PLANE_URL",
-  "SUPABASE_ACCESS_TOKEN",
-];
-
 type Run = (
   argv: string[],
   o: { cwd: string; env: NodeJS.ProcessEnv; signal: AbortSignal; timeoutMs?: number },
@@ -86,10 +76,7 @@ export interface TranspileDeps {
    * nothing is fetched.
    */
   run?: Run;
-  /**
-   * The organization's credential, from the caller: git's environment, and the commands' with the control plane's
-   * variables taken out of it whatever it is.
-   */
+  /** The organization's credential, from the caller, for `git` and `gh`. The transpiler's commands never get it. */
   env: NodeJS.ProcessEnv;
 }
 
@@ -236,8 +223,10 @@ export async function runTranspile(
       const head = (await tree.git("rev-parse", "HEAD")).out.trim();
 
       // ---- run -------------------------------------------------------------------------------------
-      const env: NodeJS.ProcessEnv = { ...deps.env };
-      for (const k of CONTROL_PLANE_VARS) delete env[k];
+      // Beside the worktree, so they go with it: nothing a dependency's install script leaves outlives the step.
+      const home = join(tree.path, "..", ".home");
+      mkdirSync(home);
+      const env = commandEnv(home, join(tree.path, "..", ".cache"));
       emitEvent(dir, "transpile-start", { pair, transpiler: transpiler.name, head });
       const run = deps.run ?? runProcess;
       for (const argv of transpiler.commands) {
