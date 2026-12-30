@@ -670,6 +670,8 @@ The Overview carries two panels and one sentence (all read-only, all also MCP to
   and is never counted as work.
 - **Marcos** (`GET /api/milestones`, `MILESTONES`): one tile per milestone with the component %, pages the plan could not resolve,
   readiness scoped to the milestone (`parity readiness --milestone`), open cards, flows, an "ativo" badge and an **estimate range**.
+  In standalone QA the milestones come from `qa.json` first (`parity qa milestone`), and the readiness counts gain `excluded`
+  (additive: items the profile turned off, outside `total`, shown as "N fora da conta").
   A milestone with a `target` also shows "X/N páginas ≥ meta (Y%)" with a bar and every page's own score ("falta um run com as N juntas" while no single run compared them all; below-target pages first;
   a page nobody measured reads "não medida", never green). The same numbers are `attainment` in the route / tool and in
   `parity milestones --json` (see `cli.md`, "parity milestones").
@@ -735,6 +737,14 @@ detail and blocks only when `migration.json` sets `coverage.minRoutes` (a 0..1 r
 with the minimum set and no site index, it fails as nothing compared. `--milestone <id>` scopes it to one milestone (`parity milestones`): components and open cards on its pages and its flows are judged; the rest stay, labelled site-wide. The new-migration wizard's scope step shows the default "Fluxo de compra" milestone pre-filled and editable.
 `unknown` (never measured) is not a pass: `ready` needs every item `pass`. Exit 0 ready, 1 something
 fails, 2 nothing fails but an item could not be judged.
+The cockpit's go-live panel (*Pronto para ir ao ar?*) groups the items as *Bloqueando* (fail, with
+the action that opens its evidence), *Sem medição* (unknown) and *ok* (folded). For standalone QA
+(`excluded` and `standalone` in the reading) it adds, under the verdict, the profile and the output
+dir the runs were read from, a warning when another output dir also holds this site's runs
+(`alsoFound`, not read), or the `qa.json` error alone when nothing was judged; and a *Fora da conta*
+group listing every excluded item with its reason, never folded into *ok* and never counted: the
+summary reads "N de M itens ok · K fora da conta". A migration has neither field and renders as
+before.
 
 It never starts a run, opens a PR or edits the plan; the plan-mutating MCP tools
 (`SET_STATUS` …) stay refused, as on a read-only `parity mcp`.

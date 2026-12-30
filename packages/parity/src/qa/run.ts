@@ -5,7 +5,8 @@ import { printReadiness } from "../commands/readiness.ts";
 import type { RunOptions } from "../commands/run.ts";
 import type { SweepCommandOptions } from "../commands/sweep.ts";
 import { type Readiness, readiness, readinessExit } from "../hub/readiness.ts";
-import { type QaContract, normalizePages, siteKey } from "./contract.ts";
+import { MILESTONE_ID, type QaContract, normalizePages, siteKey } from "./contract.ts";
+import { loadMilestones } from "../commands/milestones.ts";
 import { type StandaloneContext, standaloneContext } from "./mode.ts";
 import { type ItemId, STORE_ONLY_ITEMS, type QaProfile } from "./profiles.ts";
 import { listRuns } from "../storage/fs.ts";
@@ -88,6 +89,47 @@ export function parseScope(raw: string | undefined): { paths?: string[]; error?:
       return bad(`"${e}" has a . or .. segment`);
   }
   return { paths: normalizePages(entries) };
+}
+
+/** A milestone `--scope` resolved to: the pages a run can be pointed at, and what it names that they cannot cover. */
+interface ScopeMilestone {
+  id: string;
+  /** qa.json pages the milestone resolved to: what the run compares. Never empty (refused before). */
+  pages: string[];
+  /** The flows readiness judges for it, as in `parity readiness --milestone`. */
+  flows: string[];
+  /** Entries that resolved to no qa.json page (a path it does not list, every page kind): reported, never dropped. */
+  missing: string[];
+}
+
+/**
+ * `--scope` as typed: a milestone id (no leading `/`, no comma: what `MILESTONE_ID` allows) or a
+ * list of site paths (`parseScope`). The milestones are the ones `parity milestones` lists for this
+ * dir (qa.json's first), so `qa run --scope x` and `parity readiness --milestone x` mean the same
+ * pages. Refused with a message, before any browser starts:
+ * - an id no milestone has (a typo must not fall through to a full run, nor to a path);
+ * - a milestone that resolves to NO qa.json page (only kinds, which need a plan, or paths qa.json
+ *   does not list): pointing `run` at nothing would make it discover pages on its own, and a run of
+ *   pages the owner did not name would be read as this milestone's.
+ * Pure but for the injected milestone list.
+ */
+function resolveScope(
+  raw: string | undefined,
+  milestones: () => Array<{ id: string; resolved: string[]; flows: string[]; missing: string[] }>,
+): { paths?: string[]; milestone?: ScopeMilestone; error?: string } {
+  if (raw === undefined || raw.trim().startsWith("/") || raw.includes(",") || !MILESTONE_ID.test(raw.trim())) return parseScope(raw);
+  const id = raw.trim();
+  const all = milestones();
+  const m = all.find((x) => x.id === id);
+  if (!m)
+    return {
+      error: `--scope ${JSON.stringify(raw)}: not a path (start with /) and no milestone has that id${all.length ? ` (milestones: ${all.map((x) => x.id).join(", ")}; see parity milestones)` : ""}`,
+    };
+  if (!m.resolved.length)
+    return {
+      error: `--scope ${id}: the milestone resolves to no page of qa.json (unresolved: ${m.missing.join(", ") || "none"}); a page kind needs a plan, and a path must be in qa.json's pages. Nothing to run`,
+    };
+  return { paths: m.resolved, milestone: { id: m.id, pages: m.resolved, flows: m.flows, missing: m.missing } };
 }
 
 /** Does readiness judge `id` for this contract? (An excluded item needs no evidence run for it.) */
@@ -248,6 +290,9 @@ export function planQaRun(
   return { steps, notApplied };
 }
 
+const milestoneLine = (m: ScopeMilestone) =>
+  `milestone ${m.id}: pages ${m.pages.join(", ")}; readiness judges flows ${m.flows.join(", ") || "none"}${m.missing.length ? `; unresolved, reported and never read as clean: ${m.missing.join(", ")}` : ""}`;
+
 export interface QaRunOptions {
   dir: string;
   /** Where the runners write and readiness reads. Default `<dir>/parity-output`. */
@@ -340,14 +385,14 @@ export async function qaRunCommand(
       `candUrl is the same site as prodUrl (${siteKey(qa.prodUrl)}): a candidate must be another host or port`,
       opts.json,
     );
-  const scope = parseScope(opts.scope);
+  const output = resolve(opts.output ?? join(dir, "parity-output"));
+  const scope = resolveScope(opts.scope, () => loadMilestones(dir, output).milestones);
   if (scope.error) return fail(scope.error, opts.json);
   // `--step-timeout abc`, 0 or a negative would fire every deadline at once: each step "abandoned"
   // the moment it starts, all of them running at the same time, nothing measured.
   if (opts.stepTimeoutMin !== undefined && !(Number.isFinite(opts.stepTimeoutMin) && opts.stepTimeoutMin > 0))
     return fail(`--step-timeout ${String(opts.stepTimeoutMin)}: minutes, a number above 0`, opts.json);
 
-  const output = resolve(opts.output ?? join(dir, "parity-output"));
   let plan: QaRunPlan;
   try {
     plan = planQaRun(ctx, { output, scope: scope.paths, sweep: opts.sweep, dir, stepTimeoutMin: opts.stepTimeoutMin });
@@ -355,11 +400,12 @@ export async function qaRunCommand(
     return fail((e as Error).message, opts.json);
   }
   if (opts.dryRun) {
-    if (opts.json) console.log(JSON.stringify({ dryRun: true, output, ...plan }));
+    if (opts.json) console.log(JSON.stringify({ dryRun: true, output, ...(scope.milestone ? { milestone: scope.milestone } : {}), ...plan }));
     else {
       console.log(
         `plan for profile ${ctx.profile.id} (nothing was run), runs written to ${output}:`,
       );
+      if (scope.milestone) console.log(`  ${milestoneLine(scope.milestone)}`);
       for (const s of plan.steps)
         console.log(
           `  ${s.name.padEnd(6)} ${"skipped" in s ? `skipped: ${s.skipped}` : JSON.stringify(s.opts)}`,
@@ -402,6 +448,7 @@ export async function qaRunCommand(
   const startRuns = reportedRuns(output);
   const results: QaStepResult[] = [];
   if (!opts.json) for (const n of plan.notApplied) console.log(`not applied: ${n}`);
+  if (scope.milestone && !opts.json) console.log(milestoneLine(scope.milestone));
   if (scope.paths && !opts.json)
     console.log(
       `scoped to ${scope.paths.join(", ")}: readiness only counts a run that compared every page in qa.json, so a narrower run informs but does not close the score`,
@@ -463,8 +510,15 @@ export async function qaRunCommand(
     }
   }
 
-  // The same reading `parity readiness --dir <dir> --output <output>` gives, never a second judge.
-  const reading: Readiness = readiness(dir, { output, now: opts.now });
+  // The same reading `parity readiness --dir <dir> --output <output> [--milestone <id>]` gives, never
+  // a second judge. A milestone scope is judged scoped, like `--milestone`: its pages, its flows, and
+  // what it names that resolved to nothing, so `cards`/`coverage` cannot pass over an unread page.
+  const m = scope.milestone;
+  const reading: Readiness = readiness(dir, {
+    output,
+    now: opts.now,
+    ...(m ? { pages: m.pages, flows: m.flows, unresolvedPages: m.missing } : {}),
+  });
   const fresh = new Set([...reportedRuns(output)].filter((id) => !startRuns.has(id)));
   // A step can be fresh and still leave an item reading an older run: a run that did not compare
   // every qa.json page is skipped by `cards`/`score`, which then pick last week's. A `pass` that
@@ -487,6 +541,8 @@ export async function qaRunCommand(
       finishedAt: new Date().toISOString(),
       output,
       ...(scope.paths ? { scope: scope.paths } : {}),
+      // Additive: which milestone `--scope` named, and what of it no page covered.
+      ...(m ? { milestone: m } : {}),
       steps: results,
     },
   };

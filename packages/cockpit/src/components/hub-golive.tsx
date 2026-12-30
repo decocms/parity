@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
-import { type HubOverview, type Readiness, type ReadinessItem, loadReadiness, raiseBudget } from "../lib/hub.ts";
-import { groupReadiness, readinessAction, readinessSummary } from "../lib/readiness.ts";
+import { type ExcludedItem, type HubOverview, type Readiness, type ReadinessItem, loadReadiness, raiseBudget } from "../lib/hub.ts";
+import { excludedItems, groupReadiness, readinessAction, readinessNotes, readinessSummary } from "../lib/readiness.ts";
 import { S, type Tone } from "../lib/strings.ts";
 import { Section, Skeleton, StatusChip } from "./hub-parts.tsx";
 
@@ -52,6 +52,16 @@ function Row({ i, onOpen, tone }: { i: ReadinessItem; onOpen?: (link: string) =>
   );
 }
 
+/** An item the profile turned off: its reason, never a status chip or an action (nothing was judged). */
+function ExcludedRow({ x }: { x: ExcludedItem }) {
+  return (
+    <li className="py-2.5 text-sm">
+      <div className="font-medium text-muted-foreground">{x.label}</div>
+      <div className="text-xs text-muted-foreground">{x.reason}</div>
+    </li>
+  );
+}
+
 function GroupHead({ tone, label, n, note }: { tone: Tone; label: string; n: number; note?: string }) {
   return (
     <div className="flex items-center gap-2 pt-3 first:pt-0">
@@ -72,11 +82,16 @@ export function GoLive({ hub, onOpen }: { hub: HubOverview; onOpen?: (link: stri
     return () => { live = false; clearInterval(t); };
   }, [hub.summaries.length, hub.state?.phase]);
   const g = r ? groupReadiness(r.items) : null;
+  const excluded = r ? excludedItems(r) : [];
+  const notes = r ? readinessNotes(r) : [];
   return (
     <Section title={S.ready.title} right={r ? readinessSummary(r) : undefined}>
       {!r || !g ? <div aria-busy aria-label={S.ready.reading} className="space-y-2"><Skeleton className="h-10" /><Skeleton className="h-10" /><Skeleton className="h-10" /></div> : (
         <>
           <StatusChip tone={r.ready ? "ok" : "bad"} className="mb-3">{r.ready ? S.ready.yes : S.ready.no}</StatusChip>
+          {notes.map((n) => (
+            <p key={n.text} className={`mb-2 text-xs ${n.tone === "bad" ? "text-tone-bad" : n.tone === "warn" ? "text-tone-warn" : "text-muted-foreground"}`}>{n.text}</p>
+          ))}
           {g.blocking.length > 0 && (
             <>
               <GroupHead tone="bad" label={S.ready.blocking} n={g.blocking.length} />
@@ -87,6 +102,13 @@ export function GoLive({ hub, onOpen }: { hub: HubOverview; onOpen?: (link: stri
             <>
               <GroupHead tone="neutral" label={S.ready.unmeasured} n={g.unmeasured.length} note={S.ready.unmeasuredNote} />
               <ul className="divide-y divide-border">{g.unmeasured.map((i) => <Row key={i.id} i={i} onOpen={onOpen} tone="unknown" />)}</ul>
+            </>
+          )}
+          {/* Its own group, after the judged ones and outside the ok fold: "not judged" must not hide inside "ok". */}
+          {excluded.length > 0 && (
+            <>
+              <GroupHead tone="neutral" label={S.ready.excluded} n={excluded.length} note={S.ready.excludedNote} />
+              <ul className="divide-y divide-border">{excluded.map((x) => <ExcludedRow key={x.id} x={x} />)}</ul>
             </>
           )}
           {g.ok.length > 0 && (
