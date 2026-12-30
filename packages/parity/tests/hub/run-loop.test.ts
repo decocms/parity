@@ -641,3 +641,103 @@ describe("the lease", () => {
     expect((await run({ page: async () => Promise.reject(new Error("ran")) })).reason).toBe("ran");
   });
 });
+
+describe("the whole run", () => {
+  it("goes from discovery to go-live: setup, a port, the build, a page, a verification with a card, a second round", async () => {
+    s = site({ phase: "discovery" }, ["/"]);
+    const plan = JSON.parse(readFileSync(join(s.dir, "migration-plan.json"), "utf8"));
+    plan.components[0].status = "pending";
+    s.put("migration-plan.json", plan);
+    const end = (event: string, status: string) => async () => emitEvent(s.dir, event, { status });
+    let ports = 0;
+    // As `runPorting` records itself; the first one lands the component, the second only builds.
+    const porting = async () => {
+      const id = `porting-${++ports}`;
+      emitEvent(s.dir, "porting-start", { id });
+      const p = JSON.parse(readFileSync(join(s.dir, "migration-plan.json"), "utf8"));
+      p.components[0].status = "done";
+      s.put("migration-plan.json", p);
+      emitEvent(s.dir, "porting-end", { id, end: "stop", why: "ported", reason: "built" });
+    };
+    let loops = 0;
+    // A page loop that stops at its target, with the measurement that shows it on record.
+    const page: RunLoopDeps["page"] = async (path) => {
+      const id = `loop-${++loops}`;
+      emitEvent(s.dir, "page-loop-start", { page: path, id, by: "test" });
+      measure(`m-${loops}`, path, 100);
+      emitEvent(s.dir, "page-loop-end", {
+        page: path,
+        id,
+        end: "stop",
+        why: "target",
+        reason: "at 100",
+      });
+      const decisions: string[] = [];
+      return {
+        end: "stop",
+        why: "target",
+        reason: "at 100",
+        questions: [],
+        decisions,
+        kept: [],
+        loopId: id,
+      };
+    };
+    // Round 0 files a card on `/` (at its target by score); round 1 passes.
+    const verification = async () =>
+      Number(state().round) === 0
+        ? verifies({ status: "failed", cards: ["c-1"], cardPages: ["/"] })()
+        : verifies()();
+    const steps = {
+      discovery: end("discovery-end", "discovered"),
+      plan: end("plan-end", "planned"),
+      "target-repo": end("target-repo-end", "ready"),
+      template: end("template-end", "bootstrapped"),
+      conventions: end("conventions-end", "recorded"),
+      porting,
+      verification,
+      "nav-strategy": end("nav-strategy-end", "decided"),
+    };
+    // What a person answers for each phase the hub still has no code for, and for the fork after the build.
+    const person: Record<string, string> = {
+      "run: phase workflows": "transpile",
+      "run: phase transpile": "porting",
+      "run: phase build-green": "content",
+      "run: phase content": "nav-strategy",
+    };
+    const decisions: string[] = [];
+    let out: Awaited<ReturnType<typeof run>> | undefined;
+    for (let i = 0; i < 10; i++) {
+      out = await run({ page, steps });
+      decisions.push(...out.decisions);
+      const q = readQuestions(s.dir).find((x) => x.status === "open");
+      const said = q?.blocks && person[q.blocks];
+      if (out.end !== "waiting" || !q || !said) break;
+      answer(q.id, said);
+    }
+    expect(decisions.length).toBeGreaterThanOrEqual(30);
+    expect(decisions).toEqual([
+      ...["discovery #1", "phase reconcile", "plan #1", "phase repo-setup", "target-repo #1"],
+      ...["phase template-bootstrap", "template #1", "conventions #1", "phase workflows"],
+      ...["park run: phase workflows", "phase transpile", "park run: phase transpile"],
+      ...["phase porting", "porting #1", "phase build-green", "porting #1"],
+      ...["park run: phase build-green", "phase content", "park run: phase content"],
+      ...["phase nav-strategy", "nav-strategy #1", "phase triage"],
+      // Round 0: the page closes, the verification files a card on it, and it is reopened for the card.
+      ...["page / #1", "close /", "verification #1", "reopen /", "round 1 [/]"],
+      // Round 1: the page's loop runs again, it closes, the round passes, and the run moves to go-live.
+      ...["page / #1", "close /", "verification #1", "phase go-live", "park run: phase go-live"],
+    ]);
+    expect(out).toMatchObject({ end: "waiting", why: "answer" });
+    expect(state()).toMatchObject({ phase: "go-live", round: 1 });
+    expect(ports).toBe(2);
+    const row = JSON.parse(readFileSync(join(s.dir, "migration-plan.json"), "utf8"));
+    expect(row.components[0].status).toBe("done");
+    expect(row.pages[0].status).toBe("done");
+    const reopened = readJsonl<Record<string, unknown>>(join(s.dir, "events.jsonl")).filter(
+      (e) => e.type === "page-reopened",
+    );
+    expect(reopened).toEqual([expect.objectContaining({ page: "/", cards: ["c-1"] })]);
+    expect(reopened[0]).not.toHaveProperty("score");
+  });
+});

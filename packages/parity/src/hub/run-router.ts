@@ -796,6 +796,8 @@ export function runRoute(state: RunState): RunDecision {
         loop: last?.id ?? null,
         end: last?.end ?? null,
         why: last?.why ?? null,
+        // Its first loop of a new round would otherwise read as its first loop of the last one, decided again.
+        ...(openedAt(page) ? { round: state.roundStart?.round } : {}),
       };
       // The page loop's own verdict, written into the plan with the measurement behind it. A measurement
       // after it (another page's merge moved a shared component) that is below target runs the loop again.
