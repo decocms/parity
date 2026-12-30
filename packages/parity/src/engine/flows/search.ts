@@ -450,7 +450,7 @@ export async function flowSearch(ctx: FlowContext): Promise<FlowResult> {
       screenshotPath: screenshotPath(ctx, "search-3-autocomplete"),
       selectorKey: "searchSuggestions",
       usedSelector: autocompleteSelectorUsed,
-      detail: { errorBodies },
+      detail: { errorBodies, errorBodiesRead: errorWatch.readCount() },
       actionDescription: inputHit
         ? `Digitou "${terms.withResults}" e ${
             autocompleteSelectorUsed ? `viu ${suggestionCount} sugestões` : "não viu autocomplete"

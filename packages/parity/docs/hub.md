@@ -772,6 +772,111 @@ page it returns is served **under the hub**, not at the site's address:
 - The first document request (`/proxy`) carries no site cookies (they are scoped to the prefix);
   later in-page navigations through `/p/` do, but are not `viewport=mobile`.
 
+## Sign in with Studio
+
+Off by default: a hub started without it works as the rest of this page says. With it, people sign in
+with their deco Studio account, only members of the Studio organizations the hub names get in, and each
+organization sees only its own migrations.
+
+```bash
+parity hub --config hub.json --public-url https://hub.example.com \
+  --sign-in-org <organization id> --admins ana@example.com,<studio user id>
+```
+
+| Flag | Env | |
+|---|---|---|
+| `--sign-in-org` | `PARITY_HUB_SIGN_IN_ORG` | The organization's **id** in Studio (`GET /api/_me/organizations` lists yours), never the slug, which can be renamed. Several: comma-separated. Turns sign-in on |
+| `--admins` | `PARITY_HUB_ADMINS` | Comma-separated Studio user ids or verified emails: the hub's operators |
+| `--studio-url` | `PARITY_HUB_STUDIO_URL` | Default `https://studio.decocms.com` |
+| `--public-url` | `PARITY_HUB_PUBLIC_URL` | Required off loopback, and `https`: Studio only sends people back to `https`, or to `http` on loopback. Read once at start |
+
+These are flags or environment only, never `hub-settings.json`: the settings page must not be able to
+change who gets in. An admin or a Studio URL without an organization refuses to start. The hub answers at
+one address: a page opened at another one (`localhost`, the LAN address) is sent there, a call is refused.
+A tunnel or a proxy in front must keep the `Host` header.
+
+**Every migration has one owner**, the `orgId` of its entry in the hub's config file:
+
+```json
+[{ "id": "store-a", "dir": "/work/store-a/target/.parity", "orgId": "<organization id>" }]
+```
+
+- A launched migration gets the active organization of whoever launched it. Nothing in the request can say
+  otherwise, and nothing inside `.parity/` is read as an owner: the agent writes there, and it travels with the
+  repository. The config file is read at start, so a change to it needs a restart.
+- **Without an `orgId` nobody sees it.** The start-up output names it, and an operator finds its id in
+  `unowned` of `GET /api/hub-settings`. `--dir` has no place for an owner: use the config file.
+- One directory listed under two organizations refuses to start.
+- A **remote** entry follows the same rule: its owner is the `orgId` written here, never something the other hub
+  says. Point it at a hub (or a `/m/<id>`) that serves only that organization.
+- To anyone else a migration does not exist: `/m/<id>/…` answers the same 404, byte for byte, as an id that
+  was never used, and lists, counts, tools and events leave it out. Being an operator does not change that.
+
+**Several organizations.** A session is in one of the person's organizations at a time: the first in
+`--sign-in-org` order, until `POST /auth/org` with `{"org": "<id>"}` picks another of theirs. The answers still
+open under the previous one are cut. `GET /auth/session` lists them in `person.orgs`. The cockpit has no
+switcher yet (#909, slice e). A person removed from the active organization is signed out, even while in
+another one; signing in again lands there.
+
+**What is one for the whole hub**, until each organization has its own machine and credentials (#909, slice d):
+
+| | With sign-in |
+|---|---|
+| New migration (`/new`, drafts, `.fig` upload, launch), Claude accounts and machines | Operators only |
+| General chat | Operators only; off with several organizations |
+| Notification webhook, deco.chat room, default `--prod` / `--cand` | Reach that organization's migrations; with several organizations, none |
+| `GET /api/capacity` outside a migration | Operators only. Inside one, it is the load of the machine, which every organization shares |
+| `GET /api/hub-settings` | Others see which keys are set, not their values |
+
+This separates what the **hub answers**. The agents of every organization still run as one user on one
+machine: one of them can read another's files, the config file included, and a repository that carries a
+symbolic link out of its `.parity/` is followed. Do not put organizations that do not trust each other on one
+machine before slice d.
+
+**Membership.** Studio's list of the person's organizations is the only proof. It is read at sign-in and
+again when the last confirmation is 4 minutes old and the person is using the hub. No confirmation is
+honoured after 5 minutes: a person removed in Studio is out by then, open event streams included (within
+seconds more), and when Studio does not answer, access is suspended until it does. An organization that
+enforces SSO is missing from Studio's list until the person has signed in through it, so it reads as "not a
+member". A session lasts at most 7 days; sessions live in memory, so a restart asks people to sign in again.
+
+**Roles.** An *admin* saves the route list, raises the budget, answers questions and sends tasks. Everyone else
+is a *member*: reads and follows. The role is the one in the active organization.
+Studio does not send the person's role today, so the admins are the ones in `--admins`. If the
+organizations list starts to carry a `role`, `owner` and `admin` count as admin (alone or in a
+comma-joined list) and any other role is a member. The people in `--admins` are the *operators*: admins in
+each organization they belong to, and the only ones for what is hub-wide (settings, and the table above).
+The route list records who saved it.
+
+**What stops working with sign-in on**
+
+- **The hub token and the admin token open nothing**, in a URL, a cookie or a header: a shared secret would
+  outlive the person who left. So these get `401`: MCP clients on `/mcp` (Claude, the MCP App in a host),
+  `parity chat say` (the agent cannot answer in deco.chat; the hub still posts questions and alerts there),
+  another hub that lists this one as a remote, and scripts using the bearer. Tokens issued per person or
+  organization come later; until then, keep a hub those clients need without sign-in.
+- **The side by side, the previews and any `/proxy` or `/p/` address** are refused, for local and remote
+  migrations. Compared sites are served on the hub's own origin, where their scripts could read and write the
+  hub as the person who is signed in. They come back when they have an origin of their own (#909, slice c).
+  "Ver site" opens the site's own address instead.
+- `--trust-access` cannot be combined with it. Access can stay in front, without the flag.
+
+**What stays as it is**: `/api/claude-accounts/lease` and `/report`, with a machine's own credential, and
+deco.chat's signed webhook.
+
+**How it works.** OAuth 2.1 authorization code with PKCE (S256). The hub registers itself with Studio once and
+keeps the client id in `~/.config/parity/hub-sign-in.json` (0600, no secret in it); if that client is ever
+deleted in Studio, delete the file and restart. `state` is tied to the browser by a 10-minute `Lax` cookie and
+works once. The session cookie is `HttpOnly; SameSite=Strict` (`Secure` and `__Host-` on https) and holds a
+random id, new at each sign-in; the hub keeps only its hash. Studio's tokens stay in the hub's memory: never on
+disk, in a log or in a browser, and never accepted as a login (they do not say which app they were made for).
+Every write needs the hub's own `Origin`. The only answers without a session are the app's shell and bundle,
+`/manifest.webmanifest`, `/auth/*` and the two machine doors.
+
+Two hubs on one host share cookies, because cookies ignore the port. A hub never forwards another's to a
+proxied site, but a site proxied by an open hub on `127.0.0.1` runs on the same host as a signed-in one
+there: do not run both on one machine for people you do not trust.
+
 ## Security
 
 - Loopback with no token is open (same trust as `parity cockpit`). **Any other `--host`
@@ -785,6 +890,8 @@ page it returns is served **under the hub**, not at the site's address:
 - It is **plain HTTP**: on a shared network anyone who sees the token (or the cookie) can
   read the run and send it tasks. Home network only, until you put TLS and identity
   in front: see [Reach the hub from anywhere](#reach-the-hub-from-anywhere).
+- A hub outside loopback without [sign-in](#sign-in-with-studio) still starts with only the shared token:
+  whoever has it sees every migration, and nobody can be removed without changing it for everyone.
 - It serves what is in `.parity/`; do not point `--dir` at a directory holding secrets.
 
 ## Reach the hub from anywhere

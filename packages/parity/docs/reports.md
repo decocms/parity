@@ -175,6 +175,20 @@ Each row also names what weighed: its checks with live findings and how many —
 from pages that look different. The Visual tile reads the same way (`10/10`, pages matching
 over pages checked, plus `not pixel diffs: …`).
 
+### Modules that measured nothing (score v4)
+
+A module whose checks judged nothing (every one `skipped`, or `nothing compared`) has no score. It
+has no `moduleVerdicts` entry and no weight in the average, and it is named instead: in
+`verdict.modulesNotMeasured`, under the verdict in the terminal, the HTML report and
+`parity summary`, and as a `not measured` row with `—` for a score in the `parity pr` table and the
+deck. One judged check is enough for the module to count as usual; a failed check or a finding that
+weighs always counts.
+
+Until score v3 such a module entered the average as a 100. `scenarios` did so on every run without
+`--scenario`, so v4 scores are equal or lower: `seo` at 50 beside an all-skipped `e2e` read 75 and
+now reads 50. Scores of different `scoreVersion` are never compared, so the first run after the
+upgrade shows no trend. Stored v3 reports keep the number they were written with.
+
 Visual parity gets its own line next to the verdict — `Visual: 13 of 14 pages match prod` —
 so a site that looks identical but carries SEO or console findings doesn't read as broken.
 

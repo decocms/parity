@@ -9,6 +9,8 @@
  *
  * lib/hub.ts is the only caller; screens never know which source is live.
  */
+import { AUTH_EVENT } from "./session.ts";
+
 export interface ToolText {
   isError?: boolean;
   text: string;
@@ -34,6 +36,12 @@ export interface Source {
 /** `live`: the stream is open. `reconnecting`: it dropped and EventSource is retrying. `polling`: no stream (the bridge). */
 export type StreamStatus = "live" | "reconnecting" | "polling";
 
+/** A read the hub refused: someone may have lost the session, so the gate looks now. */
+const seen = (r: Response): Response => {
+  if (r.status === 401 || r.status === 403 || r.status === 503) globalThis.dispatchEvent?.(new Event(AUTH_EVENT));
+  return r;
+};
+
 /** The app is served at `/` (one migration) or under `/m/<id>/` (several). */
 export const httpBase = (): string => /^\/m\/[^/]+/.exec(location.pathname)?.[0] ?? "";
 
@@ -41,7 +49,7 @@ export const httpSource: Source = {
   kind: "http",
   async json(path) {
     try {
-      const r = await fetch(`${httpBase()}${path}`);
+      const r = seen(await fetch(`${httpBase()}${path}`));
       return r.ok ? await r.json() : null;
     } catch {
       return null;
@@ -49,7 +57,7 @@ export const httpSource: Source = {
   },
   async text(path) {
     try {
-      const r = await fetch(`${httpBase()}${path}`);
+      const r = seen(await fetch(`${httpBase()}${path}`));
       return r.ok ? await r.text() : null;
     } catch {
       return null;
@@ -62,7 +70,7 @@ export const httpSource: Source = {
         headers: { "content-type": "application/json" },
         body: JSON.stringify(args),
       });
-      if (!r.ok) return { isError: true, text: `HTTP ${r.status}` };
+      if (!r.ok) return { isError: true, text: ((await seen(r).json().catch(() => null)) as { error?: string } | null)?.error ?? `HTTP ${r.status}` };
       const out = (await r.json()) as { isError?: boolean; content?: Array<{ text?: string }> };
       return { isError: out.isError, text: out.content?.[0]?.text ?? "" };
     } catch (err) {

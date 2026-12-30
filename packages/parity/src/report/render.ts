@@ -143,6 +143,11 @@ function renderDashboard(run: Run): string {
           ? `<div class="verdict-sub" style="color:var(--state-warn)">In scope but nothing compared: ${esc(v.notJudgedInScope.join(", "))}</div>`
           : ""
       }
+      ${
+        v.modulesNotMeasured?.length
+          ? `<div class="verdict-sub">Modules not measured (out of the score): ${esc(v.modulesNotMeasured.join(", "))}</div>`
+          : ""
+      }
       <div class="verdict-meta">
         <span><strong>${v.checksPassed}</strong> checks pass</span>
         <span><strong>${v.checksFailed}</strong> fail</span>
@@ -879,7 +884,7 @@ function renderVitalsPanel(run: Run): string {
           ${metricRow("CLS (Cumulative Layout Shift)", entry.prod?.cls, entry.cand?.cls, "score", true)}
         </tbody>
       </table>
-      <div class="hint">prod = Fresh (source of truth) · cand = TanStack · green Δ = cand better than prod · red Δ = regression</div>
+      <div class="hint">prod = source of truth · cand = candidate · green Δ = cand better than prod · red Δ = regression</div>
     </div>`;
   });
   return renderAgenticNav(run) + cards.join("") + renderVitalsOpportunities(run);
@@ -1309,7 +1314,7 @@ function renderCachePanel(run: Run): string {
         <div class="hero-meta">${(report.totalBytes / 1024).toFixed(0)} KB total</div>
       </div>
     </div>
-    <div class="hint">Focus on cand — prod (Fresh) is reference only. Opportunity = static-asset/image/font with hash in URL that is MISS in cand.</div>
+    <div class="hint">Focus on cand — prod is reference only. Opportunity = static-asset/image/font with hash in URL that is MISS in cand.</div>
   </div>
 
   ${renderCategoryBreakdown(report)}

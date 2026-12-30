@@ -1,10 +1,8 @@
 import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
-import { captureKey } from "./lib/pairing.ts";
 import { hasAnyBreadcrumbSignal } from "./lib/breadcrumb-detect.ts";
-
-// VTEX's canonical PDP is `/<slug>/p` with nothing after it; `/p/` alone missed every one of them.
-const PDP_PATH_REGEX = /\/p(\/|$|\?|#)|\/products?\//i;
+import { captureKey } from "./lib/pairing.ts";
+import { isPdpPage, productPathShape } from "./lib/product-evidence.ts";
 
 /**
  * PDP breadcrumb presence/parity. Operates on ALREADY-CAPTURED PDP page
@@ -27,15 +25,20 @@ export function pdpBreadcrumbs(ctx: CheckContext): CheckResult {
   const start = Date.now();
   const issues: Issue[] = [];
 
+  const all = [...ctx.prodPages, ...ctx.candPages];
+  // Proven on either side is proven on both: a cand PDP that lost its JSON-LD is still the PDP.
+  const pdpPaths = new Set(all.filter(isPdpPage).map((p) => pathOf(p.url)));
+  const isPdp = (p: PageCapture): boolean => pdpPaths.has(pathOf(p.url));
   const prodPdps = ctx.prodPages.filter(isPdp);
   const candPdps = ctx.candPages.filter(isPdp);
   if (prodPdps.length === 0 && candPdps.length === 0) {
+    const unsure = all.filter((p) => productPathShape(p.url) === "ambiguous").length;
     return {
       name: "pdp-breadcrumbs",
       status: "skipped",
       severity: "medium",
       durationMs: Date.now() - start,
-      summary: "Nenhuma captura de PDP no run",
+      summary: `Nenhuma captura de PDP no run${unsure > 0 ? ` (${unsure} página(s) com URL que pode ser de produto ou de categoria, sem evidência de produto no HTML)` : ""}`,
       issues: [],
     };
   }
@@ -87,6 +90,6 @@ export function pdpBreadcrumbs(ctx: CheckContext): CheckResult {
   };
 }
 
-function isPdp(page: PageCapture): boolean {
-  return PDP_PATH_REGEX.test(page.url);
+function pathOf(url: string): string {
+  return new URL(url).pathname.replace(/\/+$/, "");
 }

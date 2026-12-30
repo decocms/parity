@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Activity, BarChart01, ClockRewind, Columns03, Grid01, MessageChatCircle, Moon01, RefreshCcw01, Signal01, SwitchHorizontal01, Sun, Users01, Zap } from "@untitledui/icons";
+import { AuthGate } from "./components/auth-gate.tsx";
+import { mayOperate } from "./lib/session.ts";
 import { ChatDrawer } from "./components/chat-drawer.tsx";
 import { SettingsPage } from "./components/hub-settings.tsx";
 import { usePoll } from "./components/hub-time.tsx";
@@ -290,7 +292,7 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
               {S.chat.link}
             </Button>
             <a href="/settings" className="whitespace-nowrap rounded-md px-1.5 py-1 hover:bg-accent hover:text-foreground">{S.header.settings}</a>
-            <a href="/new" className="whitespace-nowrap rounded-md px-1.5 py-1 hover:bg-accent hover:text-foreground"><span className="sm:hidden">+ Nova</span><span className="hidden sm:inline">{S.header.newRun}</span></a>
+            {mayOperate() && <a href="/new" className="whitespace-nowrap rounded-md px-1.5 py-1 hover:bg-accent hover:text-foreground"><span className="sm:hidden">+ Nova</span><span className="hidden sm:inline">{S.header.newRun}</span></a>}
             {plan?.source.prodUrl && <span className="hidden font-mono sm:inline">{new URL(plan.source.prodUrl).host}</span>}
             <Button variant="ghost" size="icon-sm" onClick={toggleTheme} title={S.header.theme} aria-label={S.header.theme}>
               {dark ? <Sun className="size-4" /> : <Moon01 className="size-4" />}
@@ -464,11 +466,16 @@ function Routed() {
   }, [root]);
   // A blank page for the seconds the list takes read as a broken hub.
   if (list === "loading" || root) return <p className="p-6 text-sm text-muted-foreground">{S.loading}</p>;
-  if (multi && !scoped) return <HomeScreen initial={list} />;
+  // An organization with no migration yet gets the empty grid: there is no run at `/` to open.
+  if (!scoped && Array.isArray(list) && list.length !== 1) return <HomeScreen initial={list} />;
   return <RunApp migrations={multi && scoped ? list : null} />;
 }
 
 export function App() {
+  return <AuthGate><Page /></AuthGate>;
+}
+
+function Page() {
   if (location.pathname === "/chat") return <GeneralChat />;
   if (location.pathname === "/settings") return <SettingsPage />;
   return location.pathname === "/new" ? <Wizard /> : <Routed />;

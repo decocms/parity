@@ -107,9 +107,11 @@ function makeAbortHandle(ms: number): { controller: AbortController; clear: () =
 
 /**
  * Shared SDK options for plain LLM calls. We:
- *   - disable all tools (`allowedTools: []` is an exact whitelist) — this
- *     alone guarantees no agent loop, no tool execution, just a single
- *     `query → response` round-trip.
+ *   - disable all built-in tools with `tools: []`: the prompt carries text from
+ *     third-party pages, so the model must have nothing to act with. This is
+ *     NOT what `allowedTools: []` does: that list only skips the approval
+ *     prompt, and reads need no approval even under `dontAsk`. Structured
+ *     output still works: the SDK adds its own tool for it.
  *   - skip filesystem context (`settingSources: []`) so we don't auto-load
  *     the user's CLAUDE.md / skills / agents into the prompt.
  *   - silence the permission UI (`permissionMode: 'dontAsk'`).
@@ -117,12 +119,13 @@ function makeAbortHandle(ms: number): { controller: AbortController; clear: () =
  * `maxTurns` is intentionally NOT set. Live testing showed `maxTurns: 1`
  * caused every call to fail with `error_max_turns` — Claude Code's harness
  * counts the response emission as turn 2 even when no tools can fire. With
- * `allowedTools: []` the model has nothing to do with extra turns anyway,
+ * `tools: []` the model has nothing to do with extra turns anyway,
  * so leaving it to the SDK default is safe. Issue #98.
  */
 function baseSdkOptions(model: string, controller: AbortController): Record<string, unknown> {
   return {
     model,
+    tools: [],
     allowedTools: [],
     permissionMode: "dontAsk",
     abortController: controller,

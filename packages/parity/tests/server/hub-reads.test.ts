@@ -38,8 +38,8 @@ const WRITES = [
   "/api/tool/",
   "/api/tool/CARDS",
 ];
-/** Not routes: the server hands what starts like this to a function that names each route in full. */
-const GROUPS = ["/api/design/"];
+/** Not routes: a prefix the server hands to a function that names each route in full, and deco Studio's own API. */
+const GROUPS = ["/api/design/", "/api/_me/organizations"];
 
 const concrete = (r: string) => (r.endsWith("/") ? `${r}x` : r);
 const isWrite = (r: string) => WRITES.includes(r) || GROUPS.includes(r);

@@ -1,7 +1,7 @@
 import type { CheckResult, Issue, PageCapture } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 import { captureKey, pairCaptures } from "./lib/pairing.ts";
-import { PDP_PATH_REGEX, hasProductEvidence } from "./lib/product-evidence.ts";
+import { hasProductEvidence, isPdpPage, productPathShape } from "./lib/product-evidence.ts";
 
 const GALLERY_MAIN_PATTERNS = [
   /data-gallery-main/i,
@@ -184,11 +184,13 @@ function unjudged(page: PageCapture, why: string): Issue {
 }
 
 function isPdpUrl(page: PageCapture): boolean {
-  return PDP_PATH_REGEX.test(page.url);
+  return productPathShape(page.url) !== null;
 }
 
 function isProduct(page: PageCapture): boolean {
-  return hasProductEvidence(page.html ?? "");
+  return productPathShape(page.url) === "product"
+    ? hasProductEvidence(page.html ?? "")
+    : isPdpPage(page);
 }
 
 function matchAny(text: string, patterns: RegExp[]): boolean {

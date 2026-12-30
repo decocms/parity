@@ -7,6 +7,7 @@ import { Skeleton } from "@ui/components/skeleton.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@ui/components/tabs.tsx";
 import { type ChatMigrationView, type SettingView, type SettingsView, checkAdmin, loadChatMigrations, loadSettings, saveChatMention, saveSettings, testChat, testNotify } from "../lib/hub.ts";
 import { ROTATE_WARNING, SETTING_META, lockedText, parseHandles, sourceText } from "../lib/settings.ts";
+import { adminSeed, mayOperate, signedIn } from "../lib/session.ts";
 import { S } from "../lib/strings.ts";
 import { StatusChip } from "./hub-parts.tsx";
 import { MachineChips } from "./hub-machine.tsx";
@@ -106,6 +107,7 @@ function AdminLock({ admin, configured, onAdmin, open, setOpen }: { admin: strin
     onAdmin(draft.trim());
     setOpen(false);
   };
+  if (signedIn()) return <span className="text-meta">{admin ? "administrador" : "somente leitura"}</span>;
   if (!configured) return <span className="text-meta" title="Defina PARITY_HUB_ADMIN_TOKEN ou adminToken em ~/.config/parity/hub-settings.json (0600) e reinicie">somente leitura</span>;
   return (
     <>
@@ -167,8 +169,8 @@ function ChatMentions({ admin, canWrite }: { admin: string; canWrite: boolean })
 /** `/settings`: the hub's accounts, machines and runtime variables. Hub-wide, so unscoped like the chat and the wizard. */
 export function SettingsPage() {
   const [view, setView] = useState<SettingsView | null | undefined>(undefined);
-  const [admin, setAdmin] = useState(() => sessionStorage.getItem(KEY) ?? "");
-  const [tab, setTab] = useState<Tab>(() => (TABS as readonly string[]).includes(location.hash.slice(1)) ? (location.hash.slice(1) as Tab) : "contas");
+  const [admin, setAdmin] = useState(() => adminSeed(sessionStorage.getItem(KEY) ?? ""));
+  const [tab, setTab] = useState<Tab>(() => (TABS as readonly string[]).includes(location.hash.slice(1)) ? (location.hash.slice(1) as Tab) : mayOperate() ? "contas" : "hub");
   const load = useCallback(() => void loadSettings().then(setView), []);
   useEffect(load, [load]);
   const [unlockOpen, setUnlockOpen] = useState(false);
@@ -208,11 +210,13 @@ export function SettingsPage() {
               {view.chat?.error && <p role="alert" className="surface p-3 text-sm text-tone-bad" data-testid="chat-error">O parity bot está com erro: o deco.chat recusou o último post (HTTP {view.chat.error.status}, {new Date(view.chat.error.at).toLocaleString("pt-BR")}). Confira a sala, o id e o token do bot; ele tenta de novo a cada 10 minutos.</p>}
               {view.adminConfigured && !view.persisted && <p className="text-sm text-tone-warn">Este hub não guarda configurações em arquivo: nada daqui pode ser salvo.</p>}
               <ul className="flex flex-col gap-2">
-                {SETTING_META.map((m) => {
+                {/* Signed in, neither token opens anything: a field for one would promise otherwise. */}
+                {SETTING_META.filter((m) => !signedIn() || (m.key !== "token" && m.key !== "adminToken")).map((m) => {
                   const v = byKey.get(m.key);
                   return v ? <Row key={m.key} meta={m} view={v} admin={admin} canWrite={view.canWrite && Boolean(admin)} onChanged={setView} onAdmin={remember} /> : null;
                 })}
               </ul>
+              {!mayOperate() && <p className="text-meta">Só quem opera este hub muda as configurações dele.</p>}
               <ChatMentions admin={admin} canWrite={view.canWrite && Boolean(admin)} />
               <p className="text-meta">Precedência: flag, depois variável de ambiente, depois o arquivo. O que veio por flag ou ambiente não muda aqui.</p>
             </TabsContent>

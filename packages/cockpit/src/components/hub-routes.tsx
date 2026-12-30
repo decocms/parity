@@ -12,6 +12,7 @@ import { type RoutesPreview, type RoutesView, inHost, loadRoutes, previewRoutes,
 import { S } from "../lib/strings.ts";
 import { Empty, ReadFailed, Section, Skeleton, StatusChip } from "./hub-parts.tsx";
 import { HostReads } from "./hub-time.tsx";
+import { adminSeed, signedIn } from "../lib/session.ts";
 
 const OUT_SHOWN = 12;
 
@@ -53,7 +54,7 @@ export function RoutesSection() {
   const [deny, setDeny] = useState<string[]>([]);
   const [draft, setDraft] = useState("");
   const [asDeny, setAsDeny] = useState(false);
-  const [admin, setAdmin] = useState("");
+  const [admin, setAdmin] = useState(() => adminSeed());
   const [preview, setPreview] = useState<RoutesPreview | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const host = useContext(HostReads);
@@ -119,10 +120,10 @@ export function RoutesSection() {
           </div>
         )}
         {locked ? (
-          <p className="text-xs text-muted-foreground">{inHost() ? S.ownerOnly.routes : "Somente leitura: salvar exige o token de admin (o mesmo que lança migrações). Na linha de comando:"} <code>parity routes set|add|remove</code>.</p>
+          <p className="text-xs text-muted-foreground">{inHost() ? S.ownerOnly.routes : `Somente leitura: ${signedIn() ? "só administradores mudam a lista." : "salvar exige o token de admin (o mesmo que lança migrações)."} Na linha de comando:`} <code>parity routes set|add|remove</code>.</p>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
-            <input type="password" value={admin} onChange={(e) => setAdmin(e.target.value)} autoComplete="off" placeholder="Token de admin" aria-label="Token de admin" className="rounded-md border border-border bg-background px-2 py-1.5 text-sm" />
+            {!signedIn() && <input type="password" value={admin} onChange={(e) => setAdmin(e.target.value)} autoComplete="off" placeholder="Token de admin" aria-label="Token de admin" className="rounded-md border border-border bg-background px-2 py-1.5 text-sm" />}
             <Button variant="brand" size="sm" disabled={!dirty || allow.length === 0 || !admin} onClick={save}>Salvar lista</Button>
           </div>
         )}
