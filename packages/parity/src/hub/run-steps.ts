@@ -4,17 +4,20 @@
  * quietly the machine's login for that step.
  */
 import { randomUUID } from "node:crypto";
+import { join } from "node:path";
 import { emitEvent } from "../events.ts";
 import type { OrgCredential, OrgTools } from "../server/hub-accounts.ts";
 import type { ApprovalVerifier } from "./approval-seal.ts";
 import { runConventions } from "./conventions.ts";
-import { readEvents } from "./data.ts";
+import { readEvents, readJson } from "./data.ts";
 import { runDiscovery } from "./discovery.ts";
 import { runNavStrategy } from "./nav-strategy.ts";
 import { type GitAccess, gitChildEnv, withGitAccess } from "./org-git.ts";
 import { parityProcess } from "./page-loop.ts";
 import { runPlan } from "./plan-step.ts";
 import { type PortingOutcome, runPortingIn } from "./porting.ts";
+import { verifyRound } from "./round-hunt.ts";
+import { verifyKey } from "./round-verify.ts";
 import type { RunLoopDeps } from "./run-loop.ts";
 import { STEP_ENDS, type StepId } from "./run-router.ts";
 import { runTargetRepo, targetPreflight } from "./target-repo.ts";
@@ -86,6 +89,24 @@ export function runSteps(dir: string, a: RunAccess): Pick<RunLoopDeps, "steps" |
             signal,
           }),
         ),
+      verification: (signal) =>
+        withGitAccess(a.git, async () => {
+          // Its start is the run's record of a try: one with no end of its own was killed, never a pass.
+          const s = readJson<{ round?: unknown; activeMilestone?: unknown }>(
+            join(dir, "migration.json"),
+          );
+          const m = typeof s?.activeMilestone === "string" ? s.activeMilestone : null;
+          const key = verifyKey(Number(s?.round) || 0, m);
+          emitEvent(dir, "verify-round-start", { key });
+          try {
+            await verifyRound(
+              { dir, credential: a.credential, tools: a.tools, approvals: a.approvals, signal },
+              { parity: parityProcess(dir, a.credential) },
+            );
+          } catch (e) {
+            emitEvent(dir, "verify-round-end", { key, reason: (e as Error).message });
+          }
+        }),
     },
     preflight: (signal) =>
       withGitAccess(a.git, async () => {

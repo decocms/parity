@@ -72,7 +72,11 @@ export const runNameOf = (d: RunDecision): string =>
   d.do === "step"
     ? d.step === "phase"
       ? `phase ${d.to}`
-      : `${d.step} ${d.page}`
+      : d.step === "round"
+        ? `round ${d.round} [${d.pages.join(",")}]`
+        : d.step === "advance"
+          ? `advance ${d.to ?? "site"}`
+          : `${d.step} ${d.page}`
     : d.do === "page"
       ? `page ${d.page} #${d.attempt}`
       : d.do === "run"
@@ -156,7 +160,12 @@ export async function runRunLoop(
         row.status = "done";
       } else {
         if (was !== "done" || !row.closed) return null;
-        row.closed.reopened = { ...d.reading, at, to: d.to };
+        row.closed.reopened = {
+          ...d.reading,
+          ...(d.cards ? { cards: d.cards } : {}),
+          at,
+          to: d.to,
+        };
         row.status = d.to;
       }
       savePlan(dir, plan);
@@ -172,6 +181,7 @@ export async function runRunLoop(
       emitEvent(dir, "page-reopened", {
         page: d.page,
         ...d.reading,
+        ...(d.cards ? { cards: d.cards } : {}),
         to: d.to,
         by: runId,
         reason: d.reason,
@@ -180,10 +190,9 @@ export async function runRunLoop(
     }
     patchState(
       dir,
-      ["currentPage", ...(d.milestone ? ["activeMilestone"] : [])],
+      ["currentPage"],
       (s) => {
         s.currentPage = d.next;
-        if (d.milestone) s.activeMilestone = d.milestone.to;
       },
       "run-loop",
     );
@@ -194,10 +203,35 @@ export async function runRunLoop(
       by: runId,
       reason: d.reason,
     });
-    if (d.milestone)
+  };
+
+  /**
+   * A new round, or the next milestone in a round of its own: the verification and the hunt are found by round
+   * number, so the round moves in both, and only forward. `round-start` is written before the round: killed in
+   * between, the router opens the round again; the other way round, the pages' old loops would count for it.
+   */
+  const roundStep = (d: Extract<RunDecision, { step: "round" | "advance" }>) => {
+    if (d.step === "round")
+      emitEvent(dir, "round-start", {
+        round: d.round,
+        pages: d.pages,
+        by: runId,
+        reason: d.reason,
+      });
+    patchState(
+      dir,
+      d.step === "advance" ? ["round", "activeMilestone"] : ["round"],
+      (s) => {
+        s.round = Math.max(Number(s.round) || 0, d.round);
+        if (d.step === "advance") s.activeMilestone = d.to;
+      },
+      "run-loop",
+    );
+    if (d.step === "advance")
       emitEvent(dir, "milestone-change", {
-        ...d.milestone,
-        reason: "pages-closed",
+        from: d.from,
+        to: d.to,
+        reason: "verified",
         by: "run-loop",
       });
   };
@@ -288,7 +322,8 @@ export async function runRunLoop(
           const step = deps.steps[d.step];
           if (!step) throw new Error(`this run loop was started with no way to run ${d.step}`);
           await step(signal);
-        } else if (d.do === "step" && d.step !== "phase") pageStep(d);
+        } else if (d.do === "step" && (d.step === "round" || d.step === "advance")) roundStep(d);
+        else if (d.do === "step" && d.step !== "phase") pageStep(d);
         else if (d.do === "step") {
           const from = (d.facts.phase as string | undefined) ?? null;
           patchState(

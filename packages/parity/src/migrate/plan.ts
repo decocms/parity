@@ -205,7 +205,15 @@ export interface PageClosed {
   at: string;
   /** The status before `done`, which a reopen gives back. */
   from: PageStatus;
-  reopened?: { run: string; score: number; target: number; at: string; to: PageStatus };
+  /** `run`/`score`/`target`: the later measurement below target; `cards`: or the round's verification filed cards. */
+  reopened?: {
+    run?: string;
+    score?: number;
+    target?: number;
+    cards?: string[];
+    at: string;
+    to: PageStatus;
+  };
 }
 
 /**

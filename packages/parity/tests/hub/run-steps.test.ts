@@ -1,9 +1,16 @@
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readEvents } from "../../src/hub/data.ts";
 import { runSteps } from "../../src/hub/run-steps.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 const porting = vi.hoisted(() => ({ impl: async (): Promise<unknown> => ({}) }));
+const verify = vi.hoisted(() => ({ impl: async (): Promise<unknown> => ({}) }));
+vi.mock("../../src/hub/round-hunt.ts", async (real) => ({
+  ...(await real<typeof import("../../src/hub/round-hunt.ts")>()),
+  verifyRound: () => verify.impl(),
+}));
 vi.mock("../../src/hub/porting.ts", async (real) => ({
   ...(await real<typeof import("../../src/hub/porting.ts")>()),
   runPortingIn: () => porting.impl(),
@@ -53,5 +60,27 @@ describe("porting, bound for the run", () => {
       new AbortController().signal,
     );
     expect(ends(t.path).map((e) => e.id)).toEqual(["p1", "p1"]);
+  });
+});
+
+describe("the round's verification, bound for the run", () => {
+  it("records each try under the round's key, and an error as its end instead of failing the run", async () => {
+    const t = makeTmpDir();
+    cleanup = t.cleanup;
+    writeFileSync(
+      join(t.path, "migration.json"),
+      JSON.stringify({ round: 2, activeMilestone: "m1" }),
+    );
+    const step = runSteps(t.path, {}).steps.verification as (s: AbortSignal) => Promise<unknown>;
+    verify.impl = async () => {
+      throw new Error("readiness could not read the plan");
+    };
+    await step(new AbortController().signal);
+    const seen = readEvents(t.path).filter((e) => /^verify-round-/.test(e.type));
+    expect(seen.map((e) => [e.type, e.key])).toEqual([
+      ["verify-round-start", "r2:m1"],
+      ["verify-round-end", "r2:m1"],
+    ]);
+    expect(seen[1]?.reason).toContain("readiness");
   });
 });

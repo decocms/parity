@@ -5,6 +5,7 @@ import { emitEvent } from "../../src/events.ts";
 import { readJsonl } from "../../src/hub/data.ts";
 import { claimLock, newRec } from "../../src/hub/dir-lock.ts";
 import { runPageLoop } from "../../src/hub/page-loop.ts";
+import { verifyKey } from "../../src/hub/round-verify.ts";
 import { type RunLoopDeps, runNameOf, runRunLoop } from "../../src/hub/run-loop.ts";
 import { runLease } from "../../src/hub/run-router-input.ts";
 import { MAX_LIMIT_TRIES, runRoute } from "../../src/hub/run-router.ts";
@@ -82,10 +83,36 @@ function measure(id: string, page: string, score: number) {
 /** The real page loop, in process, on the rig's scripted worker, GitHub and commands. */
 const pages: RunLoopDeps["page"] = (page, signal) =>
   runPageLoop({ dir: s.dir, page, signal }, s.deps);
+/**
+ * As `verifyRound` records a verification of the round and milestone the state names, that ended with its hunt
+ * and its summary: its start, `verify-end` (`over`), `hunt-end` (`hunt`) and `round-summary`.
+ */
+const verifies =
+  (over: Record<string, unknown> = {}, hunt: Record<string, unknown> = {}) =>
+  async () => {
+    const st = state();
+    const round = Number(st.round) || 0;
+    const key = verifyKey(round, st.activeMilestone ?? null);
+    emitEvent(s.dir, "verify-round-start", { key });
+    emitEvent(s.dir, "verify-end", {
+      ...{ status: "passed", key, round, milestone: st.activeMilestone ?? null, pages: [] },
+      ...{ fell: [], failing: [], cards: [], cardPages: [], unfiled: [], unmeasured: [] },
+      ...{ excluded: [], budget: { fixRounds: 3, left: true } },
+      ...over,
+    });
+    emitEvent(s.dir, "hunt-end", {
+      ...{ key: `r${round}`, round, status: "ran", cards: [], cardPages: [], unfiled: [] },
+      ...hunt,
+    });
+    emitEvent(s.dir, "round-summary", { round });
+  };
 const run = (over: Partial<RunLoopDeps> = {}, signal?: AbortSignal) =>
   runRunLoop(
     { dir: s.dir, signal },
-    { page: pages, steps: {}, preflight: async () => null, pollMs: 5, ...over },
+    {
+      ...{ page: pages, preflight: async () => null, pollMs: 5, ...over },
+      steps: { verification: verifies(), ...over.steps },
+    },
   );
 const answer = (id: string, text: string) =>
   expect(answerQuestion(s.dir, id, text, { by: "user" }).ok).toBe(true);
@@ -117,18 +144,15 @@ describe("replay", () => {
     answer("q-router-1", "done");
     asked.length = 0;
     const second = await run();
-    expect(second.decisions).toEqual(["page / #2", "close /", "park run: verification"]);
+    // Every page closed: the round's verification, and its pass moves the run to go-live, still a person's.
+    expect(second.decisions).toEqual([
+      ...["page / #2", "close /", "verification #1"],
+      ...["phase go-live", "park run: phase go-live"],
+    ]);
     same(second.decisions);
-    expect(second).toMatchObject({ end: "waiting", questions: ["q-parity-2"] });
-    expect(readQuestions(s.dir).at(-1)?.question).toContain("2 of 2 at target");
+    expect(second).toMatchObject({ end: "waiting", questions: ["q-go-live-2"] });
 
-    answer("q-parity-2", "go-live");
-    asked.length = 0;
-    const third = await run();
-    expect(third.decisions).toEqual(["phase go-live", "park run: phase go-live"]);
-    same(third.decisions);
-
-    answer("q-go-live-3", "done");
+    answer("q-go-live-2", "done");
     const last = await run();
     expect(last.decisions).toEqual(["phase done"]);
     expect(last).toMatchObject({ end: "stop", why: "done" });
@@ -149,7 +173,7 @@ describe("pages in sequence", () => {
   const events = (type: string) =>
     readJsonl<Record<string, unknown>>(join(s.dir, "events.jsonl")).filter((e) => e.type === type);
 
-  it("writes a page done with its measurement, moves the page and the milestone on, and reopens it when a later run has it below target", async () => {
+  it("writes a page done with its measurement, moves the milestone on once it is verified, and reopens a page a later run has below target", async () => {
     twoPages({
       activeMilestone: "first",
       milestones: [
@@ -161,8 +185,9 @@ describe("pages in sequence", () => {
     const before = planNow();
     const out = await run();
     expect(out.decisions).toEqual([
-      ...["page /b #1", "close /b", "page / #1", "close /"],
-      "park run: verification",
+      ...["page /b #1", "close /b", "verification #1", "advance second"],
+      ...["page / #1", "close /", "verification #1", "phase go-live"],
+      "park run: phase go-live",
     ]);
 
     // Only the rows' status and their `closed` changed: the plan was merged into, not written anew.
@@ -182,10 +207,11 @@ describe("pages in sequence", () => {
       ["/b", "/"],
       ["/", null],
     ]);
+    // The milestone moves on its verification, never on its last page closing, and the round with it.
     expect(events("milestone-change").map((e) => [e.from, e.to, e.reason])).toEqual([
-      ["first", "second", "pages-closed"],
-      ["second", null, "pages-closed"],
+      ["first", "second", "verified"],
     ]);
+    expect(events("verify-round-start").map((e) => e.key)).toEqual(["r0:first", "r1:second"]);
     expect(
       events("status")
         .filter((e) => e.kind === "page")
@@ -194,9 +220,13 @@ describe("pages in sequence", () => {
       ["/b", "done"],
       ["/", "done"],
     ]);
-    expect(state()).toMatchObject({ currentPage: null, activeMilestone: null });
+    expect(state()).toMatchObject({ currentPage: null, activeMilestone: "second", round: 1 });
 
-    // A later run measures `/` below its target: the page is reopened, said, and worked again.
+    // Back in the fix loop in a later round, a later run measures `/` below its target: the page is reopened,
+    // said, and worked again.
+    const st = state();
+    s.put("migration.json", { ...st, phase: "fix", round: 2 });
+    emitEvent(s.dir, "phase-change", { phase: "fix" });
     measure("z-later", "/", 70);
     s.scores.splice(0, s.scores.length, 100);
     const again = await run();
@@ -242,7 +272,10 @@ describe("killed at any point", () => {
     s.scores.splice(0, 1, 100);
     emitEvent(s.dir, "page-loop-start", { page: "/", id: "loop-dead", by: "gone" });
     const out = await run();
-    expect(out.decisions).toEqual(["page / #2", "close /", "park run: verification"]);
+    expect(out.decisions).toEqual([
+      ...["page / #2", "close /", "verification #1"],
+      ...["phase go-live", "park run: phase go-live"],
+    ]);
   });
 });
 
@@ -592,12 +625,9 @@ describe("what it never does", () => {
     const nav = async () => emitEvent(s.dir, "nav-strategy-end", { status: "decided" });
     const more = await run({ page, steps: { "nav-strategy": nav } });
     expect(more.decisions).toEqual([
-      "phase nav-strategy",
-      "nav-strategy #1",
-      "phase triage",
-      "page / #1",
-      "close /",
-      "park run: verification",
+      ...["phase nav-strategy", "nav-strategy #1"],
+      ...["phase triage", "page / #1", "close /", "verification #1"],
+      ...["phase go-live", "park run: phase go-live"],
     ]);
   });
 });
