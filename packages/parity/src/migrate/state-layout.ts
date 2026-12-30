@@ -72,7 +72,7 @@ export const STATE_KEYS: readonly LayoutItem[] = [
     noDuplicate: "round0/round3/… keys — per-round summaries are rounds/<n>.md only",
   }),
   key("stage", "orchestrator; seeded from the intake's scope.stage"),
-  key("currentPage", "orchestrator; ONE path, the page being closed"),
+  key("currentPage", "orchestrator, or `parity loop run`; ONE path, the page being closed"),
   key("source", "discovery (scout); source.snapshot is written once and never overwritten; reconciledTo advances"),
   key("target", "discovery / repo-setup / workflows"),
   key("platform", "discovery; the target name as typed (read by `parity run` for login-flow); also target.name"),
@@ -99,7 +99,7 @@ export const STATE_KEYS: readonly LayoutItem[] = [
   key("milestones", "orchestrator, from `parity milestones --json`", "parity milestones --json", {
     noDuplicate: "intake.json scope.milestones is the seed only; read the resolved list with the command",
   }),
-  key("activeMilestone", "orchestrator; changes emit `milestone-change`"),
+  key("activeMilestone", "orchestrator, or `parity loop run`; changes emit `milestone-change`"),
   key("perf", "parity phase, once"),
   key("budget", "orchestrator; `fixRounds` is raised on the owner's request", "parity budget --json"),
   key("gates", "orchestrator, per-PR gate outcomes (code also reads keys that start with `gates`)"),

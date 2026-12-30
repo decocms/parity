@@ -922,6 +922,18 @@ asks again. One answer at a time: run a page's loop, move the phase, park a ques
   closed when its loop stopped at its target, or the plan says `done` or `skipped`. A page whose loop ended on a
   question waits for that answer while the next page runs. Two failed loops of one page in a row ask a person.
   An empty plan, or one wholly outside the routes, is a question and never a finished run.
+- **A page at its target is written `done`.** When a page's loop stopped at its target and its newest
+  measurement on record shows it (the score its loop stops on, at or above the page's milestone or contract
+  target), the run loop sets that row `done` in `migration-plan.json` under the plan's lock, with `closed`
+  (score, target, the run that measured it, the page loop, the run loop): nothing else of the plan is written.
+  `currentPage` moves to the next open page; when it was the active milestone's last open page,
+  `activeMilestone` moves to the next milestone with one, with `milestone-change {reason: "pages-closed"}`. Then
+  `page-closed`. A loop that says target with no measurement to show it is a question, never a `done`.
+- **A `done` page that falls is reopened.** When a run newer than the one in `closed` measures the page below
+  its target (a merge for another page moved a shared component), the row goes back to its status before
+  `done`, `closed.reopened` names that run, `page-reopened` is written, and the page's loop runs again on that
+  measurement. A `done` a person set has no `closed`: it is a decision, and is not reopened; a measurement below
+  target is said next to it when the run asks for the verification, and it is not counted at target.
 - **Phases with no code yet.** Discovery, setup, porting, the round's verification and go-live are parked as a
   hard-stop naming the phase and its file under `skills/migration-orchestrator/phases/`. The person does the
   work and answers with the next phase (where the phase machine forks, both are offered); the loop then writes

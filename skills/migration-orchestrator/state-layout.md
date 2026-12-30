@@ -24,7 +24,7 @@ read whole — not with `cat`, not with the Read tool.
 | `phase` | `parity state get phase --json` | orchestrator (every phase change also emits `phase-change`) |  |
 | `round` | `parity state get round --json` | orchestrator, triage→fix→parity loop; summaries live in rounds/ | round0/round3/… keys — per-round summaries are rounds/<n>.md only |
 | `stage` | `parity state get stage --json` | orchestrator; seeded from the intake's scope.stage |  |
-| `currentPage` | `parity state get currentPage --json` | orchestrator; ONE path, the page being closed |  |
+| `currentPage` | `parity state get currentPage --json` | orchestrator, or `parity loop run`; ONE path, the page being closed |  |
 | `source` | `parity state get source --json` | discovery (scout); source.snapshot is written once and never overwritten; reconciledTo advances |  |
 | `target` | `parity state get target --json` | discovery / repo-setup / workflows |  |
 | `platform` | `parity state get platform --json` | discovery; the target name as typed (read by `parity run` for login-flow); also target.name |  |
@@ -44,7 +44,7 @@ read whole — not with `cat`, not with the Read tool.
 | `board` | `parity state get board --json` | discovery |  |
 | `scope` | `parity state get scope --json` | orchestrator; parallel-owner file globs {include, exclude} for `reviewer`, NOT the route scope | the route allow-list — that is routes.json only |
 | `milestones` | `parity milestones --json` | orchestrator, from `parity milestones --json` | intake.json scope.milestones is the seed only; read the resolved list with the command |
-| `activeMilestone` | `parity state get activeMilestone --json` | orchestrator; changes emit `milestone-change` |  |
+| `activeMilestone` | `parity state get activeMilestone --json` | orchestrator, or `parity loop run`; changes emit `milestone-change` |  |
 | `perf` | `parity state get perf --json` | parity phase, once |  |
 | `budget` | `parity budget --json` | orchestrator; `fixRounds` is raised on the owner's request |  |
 | `gates` | `parity state get gates --json` | orchestrator, per-PR gate outcomes (code also reads keys that start with `gates`) |  |

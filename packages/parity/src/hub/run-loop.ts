@@ -15,10 +15,11 @@ import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { emitEvent } from "../events.ts";
+import { emitEvent, emitStatusChange } from "../events.ts";
+import { findPage, loadPlan, savePlan } from "../migrate/plan.ts";
 import { type ParkInput, parkQuestion, readQuestions } from "../questions.ts";
 import { openSteps } from "../steps/ledger.ts";
-import { claimLock, newRec, releaseLock } from "./dir-lock.ts";
+import { claimLock, newRec, releaseLock, withWriteLock } from "./dir-lock.ts";
 import { patchState } from "./page-loop-record.ts";
 import type { PageLoopOutcome } from "./page-loop.ts";
 import { leaseHolder, loadRunInput, runLease } from "./run-router-input.ts";
@@ -55,7 +56,9 @@ type End = Pick<RunLoopOutcome, "end" | "why" | "reason">;
 
 export const runNameOf = (d: RunDecision): string =>
   d.do === "step"
-    ? `phase ${d.to}`
+    ? d.step === "phase"
+      ? `phase ${d.to}`
+      : `${d.step} ${d.page}`
     : d.do === "page"
       ? `page ${d.page} #${d.attempt}`
       : d.do === "park"
@@ -119,6 +122,70 @@ export async function runRunLoop(
     ending ??= e;
   };
 
+  /**
+   * A page closed or reopened: its row in the plan, through the plan's lock and nothing else of it, then
+   * where the run stands. The row is matched again under the lock: a plan that moved meanwhile is the router's
+   * to read on the next call, so a row no longer in the state the decision saw is left alone.
+   */
+  const pageStep = (d: Extract<RunDecision, { step: "close" | "reopen" }>) => {
+    const at = new Date(now()).toISOString();
+    const from = withWriteLock(dir, () => {
+      const plan = loadPlan(dir);
+      const row = plan && findPage(plan, d.page);
+      if (!plan || !row) throw new Error(`the plan has no page ${d.page}`);
+      const was = row.status ?? "pending";
+      if (d.step === "close") {
+        if (was === "done") return null;
+        row.closed = { ...d.closed, by: runId, at, from: was };
+        row.status = "done";
+      } else {
+        if (was !== "done" || !row.closed) return null;
+        row.closed.reopened = { ...d.reading, at, to: d.to };
+        row.status = d.to;
+      }
+      savePlan(dir, plan);
+      return was;
+    });
+    if (from === null) return;
+    emitStatusChange(
+      dir,
+      { kind: "page", name: d.page, from, to: d.step === "close" ? "done" : d.to },
+      "run-loop",
+    );
+    if (d.step === "reopen") {
+      emitEvent(dir, "page-reopened", {
+        page: d.page,
+        ...d.reading,
+        to: d.to,
+        by: runId,
+        reason: d.reason,
+      });
+      return;
+    }
+    patchState(
+      dir,
+      ["currentPage", ...(d.milestone ? ["activeMilestone"] : [])],
+      (s) => {
+        s.currentPage = d.next;
+        if (d.milestone) s.activeMilestone = d.milestone.to;
+      },
+      "run-loop",
+    );
+    emitEvent(dir, "page-closed", {
+      page: d.page,
+      ...d.closed,
+      next: d.next,
+      by: runId,
+      reason: d.reason,
+    });
+    if (d.milestone)
+      emitEvent(dir, "milestone-change", {
+        ...d.milestone,
+        reason: "pages-closed",
+        by: "run-loop",
+      });
+  };
+
   try {
     emitEvent(dir, "run-loop-start", { id: runId, by });
     // As in the page loop: only a "retry" goes on after it said it made no progress.
@@ -179,6 +246,7 @@ export async function runRunLoop(
         }
         asked.add(key);
         if (d.do === "park") ask(d.question);
+        else if (d.do === "step" && d.step !== "phase") pageStep(d);
         else if (d.do === "step") {
           const from = (d.facts.phase as string | undefined) ?? null;
           patchState(

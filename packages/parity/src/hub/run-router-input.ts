@@ -6,12 +6,16 @@ import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { loadMilestones } from "../commands/milestones.ts";
 import { openHalts } from "../halts.ts";
+import { normPath } from "../migrate/coverage.ts";
+import { pageScoresOfRecord } from "../migrate/page-score.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { readQuestions } from "../questions.ts";
 import { resolveRoutesScope } from "../scope/routes.ts";
+import { discoverRuns } from "../storage/fs.ts";
 import { defaultOutput, readEvents, readJson } from "./data.ts";
 import { alive } from "./dir-lock.ts";
 import { candidateOf } from "./page-loop-steps.ts";
+import { targetOf } from "./router-input.ts";
 import type { PageLoopRun, RunState } from "./run-router.ts";
 
 /** The run's lease: one run loop per migration, held while its process lives (`run-loop.ts`). */
@@ -72,7 +76,21 @@ export function loadRunInput(dirIn: string, o: { now: number; self?: string }): 
     .filter((e) => e.type === "phase-change" || (e.type === "state-set" && e.key === "phase"))
     .at(-1);
   // Only a plan's milestones decide order; without a plan the router asks for one first.
-  const milestones = plan ? loadMilestones(dir, defaultOutput(dir)).milestones : [];
+  const output = defaultOutput(dir);
+  const milestones = plan ? loadMilestones(dir, output).milestones : [];
+  // Each page's newest measurement, by the same ruler the page loop stops on, and its target.
+  const paths = plan?.pages.map((p) => p.path) ?? [];
+  const read = paths.length ? pageScoresOfRecord(dir, output, paths) : new Map();
+  const runs = read.size ? discoverRuns(dir, output) : [];
+  const measured = Object.fromEntries(
+    paths.map((path) => {
+      const r = read.get(path);
+      const atMs = Date.parse(runs.find((x) => x.id === r?.runId)?.timestamp ?? "");
+      // A run with no readable time cannot be placed before or after a close, so it proves nothing.
+      const reading = r?.runId && Number.isFinite(atMs) ? { ...r, atMs } : null;
+      return [normPath(path), { target: targetOf(milestones, state, path), reading }];
+    }),
+  );
   return {
     now: o.now,
     phase: typeof state.phase === "string" && state.phase ? state.phase : null,
@@ -85,6 +103,7 @@ export function loadRunInput(dirIn: string, o: { now: number; self?: string }): 
     routes: resolveRoutesScope(dir),
     questions: readQuestions(dir),
     loops,
+    measured,
     leaseHeldBy: leaseHolder(dir, o.self),
   };
 }
