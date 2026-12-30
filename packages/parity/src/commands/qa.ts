@@ -249,14 +249,16 @@ export async function qaCardsSyncCommand(
     return 2;
   }
   console.log(
-    `board read: ${record.read} card(s), ${record.matched} of ${record.site} (${open.length} open, ${hot.length} high/critical open), ${record.unattributed} with no parity marker (not read)`,
+    `board read: ${record.read} card(s), ${record.matched} of ${record.site} (${open.length} open, ${hot.length} high/critical open), ${record.otherHosts} filed under other hosts, ${record.unattributed} with no parity marker (neither is read)`,
   );
   if (!record.filed)
     console.log(
       chalk.yellow(
-        `nothing on the board was ever filed for ${record.site}: readiness keeps \`cards\` unknown (parity sweep --board studio --yes, or parity qa file --yes)`,
+        `no card of ${record.site} on the board: readiness passes \`cards\` only when the newest run has no high/critical finding, and says so; a high finding must be filed first (parity sweep --board studio --yes, or parity qa file --issues <file> --url ${record.site ? `https://${record.site}` : "<candidate>"} --yes)`,
       ),
     );
+  if (record.otherHosts)
+    console.log(chalk.dim(`${record.otherHosts} marked card(s) belong to other hosts: findings filed with --url pointing elsewhere (prod, another store) are not this candidate's`));
   console.log(chalk.dim(`written to ${file}`));
   return 0;
 }

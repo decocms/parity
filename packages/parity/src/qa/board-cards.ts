@@ -50,13 +50,31 @@ export interface BoardSyncRecord {
   matched?: number;
   /** Cards with no marker: not attributable to any site, so not read. */
   unattributed?: number;
+  /**
+   * Marked cards filed under ANOTHER host (another store, or this site's prod when findings were
+   * filed with `--url <prod>`): not read, but counted, so a filing under the wrong host shows up in
+   * the sync's summary instead of as "nothing filed".
+   */
+  otherHosts?: number;
   /** A marked card or a sweep summary card of this site exists: something was filed here. */
   filed?: boolean;
-  /** Why the read failed (`ok: false`). */
+  /** Why the read failed (`ok: false`), cut to `ERROR_MAX` chars with markup stripped. */
   error?: string;
 }
 
+/** An HTTP error body (a gateway's HTML 502 page) must not land raw in a file a person reads. */
+const ERROR_MAX = 240;
+export function shortError(message: string): string {
+  const flat = message
+    .replace(/<[^>]*>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return flat.length > ERROR_MAX ? `${flat.slice(0, ERROR_MAX - 1)}…` : flat;
+}
+
 const MARKER = /<!--\s*parity-sweep fp=([0-9a-f]+) host=(\S+?)\s*-->/;
+/** The finding id `filedCardBody` writes next to the marker (cards filed before it carry none). */
+const FINDING_ID = /<!--\s*parity-finding id=(\S+?)\s*-->/;
 /** `summaryCardTitle` in board/sweep-cards.ts: one per host-month, filed even when the sweep found nothing. */
 const SUMMARY = /^\[QA\] Sweep (\S+) \d{4}-\d{2}$/;
 const SEVERITY = /^Severidade:\s*(critical|high|medium|low)\b/m;
@@ -97,9 +115,10 @@ function pathOf(url: string | undefined): string | undefined {
 export function boardRows(
   items: StudioTask[],
   site: QaSite,
-): { rows: Array<Record<string, unknown>>; unattributed: number; filed: boolean } {
+): { rows: Array<Record<string, unknown>>; unattributed: number; otherHosts: number; filed: boolean } {
   const rows: Array<Record<string, unknown>> = [];
   let unattributed = 0;
+  let otherHosts = 0;
   let filed = false;
   const ours = (h: string) => sameHost(hostKey(h), site.candHost, site.strict);
   for (const t of items) {
@@ -113,11 +132,18 @@ export function boardRows(
       unattributed++;
       continue;
     }
-    if (!ours(m[2]!)) continue;
+    if (!ours(m[2]!)) {
+      otherHosts++;
+      continue;
+    }
     filed = true;
     const body = t.description ?? "";
     const severity = SEVERITY.exec(body)?.[1] ?? PRIORITY[String(t.priority ?? "").toLowerCase()] ?? "unknown";
     const page = pathOf(PAGE.exec(body)?.[1]);
+    const findingId = FINDING_ID.exec(body)?.[1];
+    // When it entered its lane: for a done/merged card, when the fix was claimed. Readiness weighs
+    // that claim against the newest run (closed before a run that still reproduces = regression).
+    const since = t.statusSince ?? t.updatedAt ?? undefined;
     rows.push({
       id: t.id,
       title: t.title,
@@ -128,10 +154,20 @@ export function boardRows(
       ...(t.keySeq != null ? { keySeq: String(t.keySeq) } : {}),
       fp: m[1],
       host: m[2],
+      ...(findingId ? { findingId: safeDecode(findingId) } : {}),
+      ...(CLOSED.has(String(t.status)) && since ? { closedAt: since } : {}),
       from: BOARD_FROM,
     });
   }
-  return { rows, unattributed, filed };
+  return { rows, unattributed, otherHosts, filed };
+}
+
+function safeDecode(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
 }
 
 interface RawFile {
@@ -201,7 +237,7 @@ export async function syncBoardCards(
       syncedAt: now().toISOString(),
       ok: false,
       ...(site.candHost ? { site: site.candHost } : {}),
-      error,
+      error: shortError(error),
     };
     writeBoard(dir, [], record);
     return { record, rows: [] };
@@ -214,7 +250,7 @@ export async function syncBoardCards(
   } catch (e) {
     return fail((e as Error).message);
   }
-  const { rows, unattributed, filed } = boardRows(items, site);
+  const { rows, unattributed, otherHosts, filed } = boardRows(items, site);
   const record: BoardSyncRecord = {
     source: "studio",
     syncedAt: now().toISOString(),
@@ -223,6 +259,7 @@ export async function syncBoardCards(
     read: items.length,
     matched: rows.length,
     unattributed,
+    otherHosts,
     filed,
   };
   writeBoard(dir, rows, record);
@@ -235,6 +272,8 @@ export interface BoardCard extends QueueCard {
   boardStatus?: string;
   /** The number the board shows (`#471`). */
   keySeq?: string;
+  /** The id of the finding the card was filed from (`parity-finding id=`). */
+  findingId?: string;
 }
 
 /** What the last sync left: its record and this sync's rows as queue cards. Null when no sync ever ran. */
@@ -254,6 +293,7 @@ export function readBoardSync(dir: string): { record: BoardSyncRecord; cards: Bo
       ...(typeof o.host === "string" ? { host: o.host } : {}),
       ...(typeof o.boardStatus === "string" ? { boardStatus: o.boardStatus } : {}),
       ...(typeof o.keySeq === "string" ? { keySeq: o.keySeq } : {}),
+      ...(typeof o.findingId === "string" ? { findingId: o.findingId } : {}),
     });
   }
   return { record: b, cards };

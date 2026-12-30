@@ -41,7 +41,7 @@ const runInfo = (url = CAND): SweepRunInfo => ({
 
 let seq = 470;
 /** A board item as TASK_BOARD_ITEM_LIST returns it for a card parity filed. */
-const filed = (i: Issue, status: string, url = CAND): StudioTask => ({
+const filed = (i: Issue, status: string, url = CAND, statusSince = "2026-12-20T13:00:00Z"): StudioTask => ({
   id: `board_${++seq}`,
   keySeq: String(seq),
   title: issueCardTitle(i),
@@ -50,6 +50,8 @@ const filed = (i: Issue, status: string, url = CAND): StudioTask => ({
   priority: "none",
   type: "task",
   repo: "acme/storefront",
+  statusSince,
+  updatedAt: statusSince,
 });
 const summary = (url = CAND): StudioTask => ({
   id: `board_${++seq}`,
@@ -99,9 +101,16 @@ describe("qa cards sync (board -> queue-sync.json)", () => {
       typed("Banner errado na home"),
       summary(),
     ];
-    const { rows, unattributed, filed: wasFiled } = boardRows(items, site);
+    const { rows, unattributed, otherHosts, filed: wasFiled } = boardRows(items, site);
     expect(rows.length).toBe(3); // a floor: the rows below are not an empty scan
     expect(unattributed).toBe(1);
+    expect(otherHosts).toBe(1);
+    // the finding id rides on the card; only a closed card carries when it was closed
+    expect(rows.map((r) => [r.findingId, r.closedAt])).toEqual([
+      ["visual-diff:hero", undefined],
+      ["a", "2026-12-20T13:00:00Z"],
+      ["b", undefined],
+    ]);
     expect(wasFiled).toBe(true);
     expect(rows.map((r) => [r.severity, r.status, r.boardStatus, r.page])).toEqual([
       ["high", "in_progress", "in_progress", "/"],
@@ -166,6 +175,20 @@ describe("qa cards sync (board -> queue-sync.json)", () => {
     const { record } = await syncBoardCards(dir, site, { cfg: CFG, call: hang, timeoutMs: 50 });
     expect(Date.now() - t0).toBeLessThan(5_000);
     expect(record).toMatchObject({ ok: false, error: expect.stringContaining("did not answer") });
+  });
+
+  it("an HTTP error body (a gateway's HTML page) is stored short and without markup", async () => {
+    const html = `<html><head><title>502 Bad Gateway</title></head><body>${"<p>upstream gone</p>".repeat(200)}</body></html>`;
+    const { record } = await syncBoardCards(dir, site, {
+      cfg: CFG,
+      call: async () => {
+        throw new Error(`TASK_BOARD_ITEM_LIST: HTTP 502 ${html}`);
+      },
+    });
+    expect(record.error?.length).toBeLessThanOrEqual(240);
+    expect(record.error).toContain("HTTP 502");
+    expect(record.error).not.toContain("<");
+    expect(file().board.error).toBe(record.error);
   });
 
   it("an empty board that was read is a successful sync with zero cards (and nothing filed)", async () => {
@@ -288,7 +311,7 @@ describe("standalone readiness `cards` from the board", () => {
     const c = cards();
     expect(c).toMatchObject({ status: "pass", label: "Nenhum card alto/crítico aberto no board" });
     expect(c?.detail).toContain("1 card(s) de cand.example");
-    expect(c?.detail).toContain("estão no board, fechados");
+    expect(c?.detail).toContain("estão no board, arquivados");
     expect(c?.evidence).toContain("queue-sync.json");
   });
 
@@ -314,8 +337,42 @@ describe("standalone readiness `cards` from the board", () => {
   it("FALSE POSITIVE guard: a grouped card (page dropped because the defect hit several pages) still files the finding", async () => {
     const hi = issue({ page: "/cart" });
     report("2026-12-20T12-00-00", [hi]);
-    await sync([filed({ ...hi, page: undefined }, "done"), summary()]);
+    await sync([filed({ ...hi, page: undefined }, "archived"), summary()]);
     expect(cards()?.status).toBe("pass");
+  });
+
+  it("FALSE POSITIVE guard: a card the card-reviewer rewrote (new summary, so a new fingerprint) still files its finding by id", async () => {
+    const hi = issue();
+    report("2026-12-20T12-00-00", [hi]);
+    await sync([filed({ ...hi, summary: "Home: hero banner absent on the candidate, the slot renders empty" }, "archived")]);
+    expect(cards()?.status).toBe("pass");
+  });
+
+  it("REGRESSION guard: a card marked done BEFORE the run, whose finding the run still reproduces, fails", async () => {
+    const hi = issue();
+    // run at 2026-12-20T12:00Z (report mtime); the card went done at 10:00, before it
+    report("2026-12-20T12-00-00", [hi]);
+    await sync([filed(hi, "done", CAND, "2026-12-20T10:00:00Z")]);
+    const c = cards();
+    expect(c?.status).toBe("fail");
+    expect(c?.detail).toContain("voltaram");
+    expect(c?.detail).toContain("hero banner missing");
+    // merged says the same as done
+    await sync([filed(hi, "merged", CAND, "2026-12-20T10:00:00Z")]);
+    expect(cards()?.status).toBe("fail");
+  });
+
+  it("UNVERIFIED guard: a card marked done AFTER the run is a fix no run has verified yet (unknown, not a pass)", async () => {
+    const hi = issue();
+    report("2026-12-20T12-00-00", [hi]);
+    await sync([filed(hi, "done", CAND, "2026-12-20T13:00:00Z")]);
+    const c = cards();
+    expect(c?.status).toBe("unknown");
+    expect(c?.detail).toContain("correção não verificada por um run");
+    // a done card with no date on the board cannot be placed before the run either
+    const undated = { ...filed(hi, "done"), statusSince: null, updatedAt: undefined };
+    await sync([undated]);
+    expect(cards()?.status).toBe("unknown");
   });
 
   it("EMPTY-READ guard: a failed read is unknown with its reason, never 'no open cards' and never the run fallback", async () => {
@@ -329,16 +386,34 @@ describe("standalone readiness `cards` from the board", () => {
     expect(c?.detail).toContain("401");
   });
 
-  it("EMPTY-READ guard: a read board with nothing ever filed for this site is unknown ('nobody filed'), even when empty", async () => {
+  it("a read board with no card of this site passes only on a run with no high finding, and says the basis is the run", async () => {
     report("2026-12-20T12-00-00");
     await sync([]);
     expect(readBoardSync(dir)?.record).toMatchObject({ ok: true, read: 0 });
     const c = cards();
-    expect(c?.status).toBe("unknown");
-    expect(c?.detail).toContain("ninguém arquivou");
-    // another store's cards on the board do not count as this site's filing either
-    await sync([filed(issue(), "done", OTHER)]);
+    expect(c?.status).toBe("pass");
+    expect(c?.detail).toContain("base: o run 2026-12-20T12-00-00");
+    expect(c?.detail).toContain("não havia o que arquivar");
+    expect(c?.link).toBe("run:2026-12-20T12-00-00");
+  });
+
+  it("EMPTY-BOARD guard: a board with no card of this site never passes over a high finding of the run", async () => {
+    report("2026-12-20T12-00-00", [issue()]);
+    await sync([]);
     expect(cards()?.status).toBe("unknown");
+    // another store's card with the same words is not this site's filing
+    await sync([filed(issue(), "archived", OTHER)]);
+    const c = cards();
+    expect(c?.status).toBe("unknown");
+    expect(c?.detail).toContain("não estão no board");
+  });
+
+  it("OLD READ guard: a sync older than 48 h is unknown even with no run since", async () => {
+    report("2026-12-20T12-00-00");
+    await sync([summary()]);
+    const late = readiness(dir, { now: new Date("2026-12-24T00:00:01Z") }).items.find((i) => i.id === "cards");
+    expect(late?.status).toBe("unknown");
+    expect(late?.detail).toContain("leitura do board antiga");
   });
 
   it("STALE guard: a read older than the newest run of the site is unknown", async () => {
@@ -356,6 +431,19 @@ describe("standalone readiness `cards` from the board", () => {
     expect(c?.status).toBe("unknown");
     expect(c?.detail).toContain("não estão no board");
     expect(c?.detail).toContain("search returns nothing");
+    expect(c?.detail).toContain("gate de prova");
+  });
+
+  it("an unfiled finding the card-reviewer held names the hold's reason", async () => {
+    report("2026-12-20T12-00-00", [issue({ id: "held-1", summary: "search returns nothing for any term", page: "/cart" })]);
+    json(join(dir, "parity-output", "runs", "2026-12-20T12-00-00", "card-review.json"), {
+      issues: [],
+      hold: [{ id: "held-1", reason: "flaky on the staging search index" }],
+    });
+    await sync([summary()]);
+    const c = cards();
+    expect(c?.status).toBe("unknown");
+    expect(c?.detail).toContain("retido pela revisão de cards: flaky on the staging search index");
   });
 
   it("a read of another candidate, or an open card of unreadable severity, is unknown", async () => {
@@ -376,8 +464,8 @@ describe("standalone readiness `cards` from the board", () => {
   it("a milestone reads only the board cards on its pages (a card with no page counts)", async () => {
     report("2026-12-20T12-00-00");
     await sync([filed(issue({ id: "s", summary: "cart total wrong", page: "/cart" }), "todo"), summary()]);
-    const scoped = readiness(dir, { pages: ["/"] }).items.find((i) => i.id === "cards");
+    const scoped = readiness(dir, { pages: ["/"], now: new Date("2026-12-22T00:00:00Z") }).items.find((i) => i.id === "cards");
     expect(scoped).toMatchObject({ status: "pass", label: "Nenhum card alto/crítico aberto no board, nas páginas do marco" });
-    expect(readiness(dir, { pages: ["/cart"] }).items.find((i) => i.id === "cards")?.status).toBe("fail");
+    expect(readiness(dir, { pages: ["/cart"], now: new Date("2026-12-22T00:00:00Z") }).items.find((i) => i.id === "cards")?.status).toBe("fail");
   });
 });

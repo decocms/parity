@@ -1,6 +1,6 @@
 import { checklistAttestation, checklistFile, checklistReadinessItem } from "./checklist.ts";
 import { statSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { readJson } from "../hub/data.ts";
 import { OVERLAY_FILE } from "../hub/queue-overlay.ts";
 import type { ExcludedItem, Readiness, ReadinessOptions } from "../hub/readiness.ts";
@@ -98,6 +98,27 @@ const mtimeOf = (p: string): number => {
     return 0;
   }
 };
+
+/** A board read older than this is no reading of today's board: cards open and close every day. */
+export const BOARD_MAX_AGE_MS = 48 * 3_600_000;
+
+/**
+ * When the run began measuring: its `timestamp` when it parses, else its report's mtime (the end,
+ * the later and so the stricter bound for "closed before the run").
+ */
+function runStartMs(x: { path: string; r: RawRun }): number {
+  const t = typeof x.r.timestamp === "string" ? Date.parse(x.r.timestamp) : Number.NaN;
+  return Number.isFinite(t) ? t : mtimeOf(x.path);
+}
+
+/** Finding ids the card-reviewer held in this run (`card-review.json` next to the report), with why. */
+function heldByReview(reportPath: string): Map<string, string> {
+  const r = readJson<{ hold?: Array<{ id?: unknown; reason?: unknown }> }>(join(dirname(reportPath), "card-review.json"));
+  const out = new Map<string, string>();
+  for (const h of Array.isArray(r?.hold) ? r.hold : [])
+    if (typeof h?.id === "string") out.set(h.id, typeof h.reason === "string" ? h.reason : "sem motivo");
+  return out;
+}
 
 /** A finding that counts: not withheld as inconclusive, not accepted by the owner as-is. */
 const live = (i: RawRun) => !i.inconclusive && !i.accepted;
@@ -346,12 +367,21 @@ function contractReadiness(dir: string, ctx: StandaloneContext, opts: ReadinessO
 
   /**
    * `cards`: the Studio board when `parity qa cards sync` has read it (`qa/board-cards.ts`), else the
-   * newest run's findings under a label that says it is provisional. Once a sync exists the board is
-   * the reading, and every way it can be wrong is `unknown`, never a fallback and never a pass: a read
-   * that failed, a read of another candidate, a read older than the newest run (that run's cards may
-   * not be on it), a board with nothing ever filed for this site, and a high finding of the newest
-   * run with no card at all (filed nowhere, so "0 open cards" would hide it). A card's own state wins
-   * over the run's finding once the finding was filed: archived is the owner's decision, done is fixed.
+   * newest run's findings under a label that says it is provisional.
+   *
+   * Once a sync exists the board is the reading, and every way it can be wrong is `unknown`, never a
+   * fallback and never a pass: a read that failed, a read of another candidate, a read older than the
+   * newest run (that run's cards may not be on it) or older than `BOARD_MAX_AGE_MS`, and a high
+   * finding of the newest run with no card at all (filed nowhere, so "0 open cards" would hide it).
+   *
+   * A filed finding's card speaks for it, but not every closed lane says the same thing. `archived`
+   * is the owner's decision (won't fix, as-is) and is final. `done`/`merged` only CLAIM a fix, and the
+   * run is the measurement: closed before a run that still reproduces the finding is a regression
+   * (fail); closed after the run is a fix no run has verified yet (unknown, run again).
+   *
+   * A board with no card of this site is not a blocker by itself: the newest run's high findings must
+   * all be on the board, so with none of them there is nothing to file (`qa file` files nothing for an
+   * empty list, and a sweep summary card exists only for sweeps). That pass says its basis is the run.
    */
   const cardsItem = (): ReadinessItem => {
     const id = "cards";
@@ -401,6 +431,9 @@ function contractReadiness(dir: string, ctx: StandaloneContext, opts: ReadinessO
     const syncedMs = Date.parse(at);
     if (newest && !(syncedMs >= newest.t))
       return unknown(`o board foi lido em ${at}, antes do run mais novo deste site (${newest.x.id}): os cards desse run podem não estar lá (parity qa cards sync)${runHot}`);
+    const nowMs = (opts.now ?? new Date()).getTime();
+    if (!(nowMs - syncedMs <= BOARD_MAX_AGE_MS))
+      return unknown(`leitura do board antiga: lido em ${at}, há mais de ${BOARD_MAX_AGE_MS / 3_600_000} h; cards podem ter sido abertos ou fechados desde então (parity qa cards sync)`);
     const inScope = new Set(scope.map(normPath));
     const onPage = (c: BoardCard) => !opts.pages || c.page === undefined || inScope.has(normPath(c.page));
     const open = cards.filter((c) => OPEN.has(c.status) && onPage(c));
@@ -418,23 +451,85 @@ function contractReadiness(dir: string, ctx: StandaloneContext, opts: ReadinessO
     const unread = open.filter((c) => !SEVERITIES.has(c.severity ?? ""));
     if (unread.length)
       return unknown(`${unread.length} card(s) aberto(s) deste site sem severidade legível no board: ${ref(unread[0]!)} ${unread[0]!.title.slice(0, 80)} (escreva "Severidade: <nível>" no card ou dê uma prioridade)`, { link: `card:${unread[0]!.id ?? unread[0]!.title}` });
-    if (!rec.filed)
-      return unknown(`o board foi lido (${rec.read ?? 0} card(s)) e não tem nenhum card de ${rec.site}: nada foi arquivado para esta candidata, e 0 cards aqui quer dizer "ninguém arquivou", não "nada aberto" (parity sweep --board studio --yes, ou parity qa file --yes)${runHot}`);
     if (run.detail || !run.last) return unknown(`board sem card alto/crítico aberto, mas nenhum run para conferir: ${run.detail ?? nothing}`, runAt);
-    // A finding of the newest run that no card carries was filed nowhere: the board cannot vouch for it.
+    const last = run.last;
+
+    // Each high finding of the newest run, against the cards it was filed as: by fingerprint (the
+    // page-less one too, for grouped cards) or by finding id (a card-review rewrite keeps the id).
     const hosts = [...new Set([...cards.map((c) => c.host).filter((h): h is string => Boolean(h)), site.candHost!])];
-    const fps = new Set(cards.map((c) => c.fp).filter(Boolean));
-    const unfiled = run.hot.filter((f) => !findingFingerprints(f, hosts).some((fp) => fps.has(fp)));
-    if (unfiled.length)
-      return unknown(`${unfiled.length} achado(s) alto/crítico do run ${run.last.id} não estão no board: ${String(unfiled[0]?.summary).slice(0, 90)} (arquive com parity qa file --yes, ou rode de novo para confirmar a correção)`, runAt);
+    const byFp = new Map<string, BoardCard[]>();
+    const byId = new Map<string, BoardCard[]>();
+    for (const c of cards) {
+      if (c.fp) byFp.set(c.fp, [...(byFp.get(c.fp) ?? []), c]);
+      if (c.findingId) byId.set(c.findingId, [...(byId.get(c.findingId) ?? []), c]);
+    }
+    const runStart = runStartMs(last);
+    const unfiled: RawRun[] = [];
+    const regressed: Array<{ f: RawRun; c: BoardCard }> = [];
+    const unverified: Array<{ f: RawRun; c: BoardCard }> = [];
+    for (const f of run.hot) {
+      const ms = [
+        ...new Set([
+          ...findingFingerprints(f, hosts).flatMap((fp) => byFp.get(fp) ?? []),
+          ...(typeof f.id === "string" ? (byId.get(f.id) ?? []) : []),
+        ]),
+      ];
+      if (!ms.length) unfiled.push(f);
+      // Still open: the board tracks it (an open high card already failed above; a lower one is the
+      // owner's call on severity).
+      else if (ms.some((c) => OPEN.has(c.status))) continue;
+      // Archived: decided, final.
+      else if (ms.some((c) => c.boardStatus === "archived")) continue;
+      else {
+        // done/merged: a claimed fix, weighed against when the run started.
+        const closed = ms
+          .map((c) => ({ c, t: c.closedAt ? Date.parse(c.closedAt) : Number.NaN }))
+          .sort((a, b) => (b.t || 0) - (a.t || 0))[0]!;
+        if (Number.isFinite(closed.t) && Number.isFinite(runStart) && closed.t < runStart) regressed.push({ f, c: closed.c });
+        else unverified.push({ f, c: closed.c });
+      }
+    }
+    if (regressed.length) {
+      const { f, c } = regressed[0]!;
+      return {
+        id,
+        label,
+        status: "fail",
+        detail: `${regressed.length} achado(s) alto/crítico voltaram: ${ref(c)} foi para ${c.boardStatus} em ${c.closedAt}, antes do run ${last.id}, que ainda reproduz: ${String(f.summary).slice(0, 90)} (regressão ou correção que não chegou ao deploy)`,
+        ...ev,
+        link: `card:${c.id ?? c.title}`,
+      };
+    }
+    if (unfiled.length) {
+      const held = heldByReview(last.path);
+      const why = unfiled.map((f) => held.get(String(f.id))).find(Boolean);
+      return unknown(
+        `${unfiled.length} achado(s) alto/crítico do run ${last.id} não estão no board: ${String(unfiled[0]?.summary).slice(0, 90)}${
+          why
+            ? ` (retido pela revisão de cards: ${why.slice(0, 80)})`
+            : " (nunca arquivado, ou retido pela revisão de cards ou pelo gate de prova do qa file: arquive com evidência via parity qa file --yes, ou rode de novo para confirmar a correção)"
+        }`,
+        runAt,
+      );
+    }
+    if (unverified.length) {
+      const { f, c } = unverified[0]!;
+      return unknown(
+        `correção não verificada por um run: ${ref(c)} foi para ${c.boardStatus}${c.closedAt ? ` em ${c.closedAt}` : " (sem data no board)"}, depois do início do run ${last.id}, que ainda tem o achado: ${String(f.summary).slice(0, 80)} (rode de novo)`,
+        { ...runAt, evidence: ev.evidence },
+      );
+    }
     if (lost.length)
       return unknown(`${lost.length} item(ns) do marco não resolvem a páginas do qa.json e não foram lidos: ${lost.slice(0, 5).join(", ")} (parity qa init --pages)`);
     return {
       id,
       label,
       status: "pass",
-      detail: `0 cards alto/crítico abertos de ${rec.matched ?? cards.length} card(s) de ${rec.site} no board (lido em ${at})${run.hot.length ? `; os ${run.hot.length} achado(s) alto/crítico do run ${run.last.id} estão no board, fechados` : `; run ${run.last.id} sem achado alto/crítico`}`,
+      detail: !run.hot.length
+        ? `0 cards alto/crítico abertos de ${rec.matched ?? cards.length} card(s) de ${rec.site} no board (lido em ${at}); base: o run ${last.id}, sem achado alto/crítico${rec.matched ? "" : " (nenhum card deste site no board: não havia o que arquivar)"}`
+        : `0 cards alto/crítico abertos de ${rec.matched ?? cards.length} card(s) de ${rec.site} no board (lido em ${at}); os ${run.hot.length} achado(s) alto/crítico do run ${last.id} estão no board, arquivados ou abertos com severidade menor`,
       ...ev,
+      link: `run:${last.id}`,
     };
   };
 
