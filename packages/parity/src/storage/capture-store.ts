@@ -107,6 +107,10 @@ const RecordedContext = z.object({
   ignore: ParityIgnore,
   viewports: z.array(Viewport),
   candIsProduction: z.boolean().optional(),
+  /** Capabilities that were off: without them a replay would judge what the run left out. */
+  capabilitiesOff: z
+    .record(z.string(), z.object({ reason: z.string(), source: z.enum(["file", "default"]) }))
+    .optional(),
   /**
    * The checks this run executed (`--only`/`--skip`). ABSENT means all of them ran. fetch.json
    * only holds the fetches of these, so a replay of a wider set would hit UnrecordedFetchError and
@@ -233,6 +237,7 @@ export function saveCheckContext(dir: string, ctx: CheckContext, meta: RecordMet
     ignore: ctx.ignore,
     viewports: ctx.viewports,
     ...(ctx.candIsProduction !== undefined ? { candIsProduction: ctx.candIsProduction } : {}),
+    ...(ctx.capabilitiesOff ? { capabilitiesOff: ctx.capabilitiesOff } : {}),
     ...(ctx.visualProbes
       ? {
           visualProbes: [...ctx.visualProbes].map(([k, v]): [string, CaptureResult] => [
@@ -311,6 +316,7 @@ export function loadCheckContext(dir: string): LoadedRecording {
       ignore: r.ignore,
       viewports: r.viewports,
       ...(r.candIsProduction !== undefined ? { candIsProduction: r.candIsProduction } : {}),
+      ...(r.capabilitiesOff ? { capabilitiesOff: r.capabilitiesOff } : {}),
       visualProbes: r.visualProbes
         ? new Map(
             r.visualProbes.map(([k, v]): [string, CaptureResult] => [

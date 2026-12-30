@@ -42,7 +42,7 @@ export interface AuditResult {
  * severity diagnostic issue so the user sees what failed instead of
  * the run crashing.
  */
-export function runAuditForPage(capture: PageCapture): PageAuditResult {
+export function runAuditForPage(capture: PageCapture, opts: { vitals?: boolean } = {}): PageAuditResult {
   const pageKey = buildKey(capture);
   const issues: Issue[] = [];
 
@@ -59,7 +59,7 @@ export function runAuditForPage(capture: PageCapture): PageAuditResult {
     });
   }
 
-  pushSafe(issues, "audit-vitals", () => auditVitals(pageKey, capture.vitals));
+  if (opts.vitals !== false) pushSafe(issues, "audit-vitals", () => auditVitals(pageKey, capture.vitals));
   pushSafe(issues, "audit-console", () =>
     auditConsole(pageKey, capture.console, provesDecoTanstack({}, [capture])),
   );

@@ -128,6 +128,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and the code), a pasted **token**, an **API key** (leased into `ANTHROPIC_API_KEY`), or **imported**
   from the hub computer's own Claude Code login. Each row shows when and on which machine the account was
   last used, never a secret. Per-account **caps** on the estimated 5h and weekly allowance (default 100%).
+* **`parity eval score` and `parity eval report`: measure two agents on the same fixed tasks.** A task
+  file pins the start, the reference, the pages and a frozen production. `score` checks a finished
+  commit out in a clean directory, builds and serves it, runs `parity run --golden` with the task's own
+  parity config, runs the acceptance test taken from the reference, and fails a candidate that proxies,
+  embeds or pastes production. `report` gives median, spread and cost per page that reached the target,
+  and decides: a difference smaller than the spread is a tie, missing data is `inconclusive`. Neither
+  runs an agent or calls a model. See `docs/eval.md`.
+* **`parity eval score` scores a commit once more when its server answered 5xx.** The same build runs on a
+  fresh server. A second clean attempt is the result; a second 5xx is a `fail` that names the requests. Both
+  scores stay in the result (`retry`, `serverErrors`), a 5xx that production gives too does not count, and
+  `parity eval report` shows how many results needed a retry.
+* **Prices for `claude-opus-5-6` and `claude-sonnet-5-6`** in the default price table (list prices of
+  2026-12-29), so `parity usage` and `parity agents` no longer report their dispatches as unpriced.
 * **Claude accounts managed from the hub (`/settings`, "Contas do Claude").** The hub keeps the accounts
   (token write-only, 0600, plus a no-secret `.accounts.json`): add, edit, park, remove; a plan type
   per account; time windows, role and model restrictions; an estimated usage meter. Sandboxes lease an

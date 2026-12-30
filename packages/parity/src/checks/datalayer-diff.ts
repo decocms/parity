@@ -46,6 +46,10 @@ const name = "datalayer-diff";
 
 export function datalayerDiff(ctx: CheckContext): CheckResult {
   const start = Date.now();
+  // With the purchase journey off only its events are left out: page_view and friends matter anywhere.
+  const commerceOff = ctx.capabilitiesOff?.["purchase-journey"];
+  const eventsOf = (s: StepCapture): DataLayerEvent[] =>
+    (s.dataLayer ?? []).filter((e) => !commerceOff || !ECOMMERCE_EVENTS.has(e.event));
   const done = (
     r: Partial<CheckResult> & Pick<CheckResult, "status" | "summary">,
   ): CheckResult => ({
@@ -54,17 +58,23 @@ export function datalayerDiff(ctx: CheckContext): CheckResult {
     durationMs: Date.now() - start,
     issues: [],
     ...r,
+    ...(commerceOff
+      ? {
+          summary: `${r.summary}; e-commerce events excluded: purchase-journey is off (${commerceOff.reason})`,
+          excluded: { capability: "purchase-journey", reason: commerceOff.reason, part: "e-commerce events" },
+        }
+      : {}),
   });
   if (ctx.prodFlows.length === 0 || ctx.candFlows.length === 0) {
     return done({ status: "skipped", summary: "needs a prod and a cand flow capture to compare" });
   }
   const anyEvents = [...ctx.prodFlows, ...ctx.candFlows].some((f) =>
-    f.steps?.some((s) => (s.dataLayer?.length ?? 0) > 0),
+    f.steps?.some((s) => eventsOf(s).length > 0),
   );
   if (!anyEvents) {
     return done({
       status: "skipped",
-      summary: "nothing compared: no dataLayer push was observed on either side",
+      summary: `nothing compared: no ${commerceOff ? "other " : ""}dataLayer push was observed on either side`,
     });
   }
 
@@ -100,7 +110,7 @@ export function datalayerDiff(ctx: CheckContext): CheckResult {
       }
       const candPushedAny = candFlow.steps?.some((s) => (s.dataLayer?.length ?? 0) > 0) ?? false;
       for (const p of prodFlow.steps ?? []) {
-        const prodEvents = p.dataLayer ?? [];
+        const prodEvents = eventsOf(p);
         if (prodEvents.length === 0) continue;
         const c = candFlow.steps?.find((s) => s.name === p.name);
         const unit = `${viewport}/${flowName}/${p.name.replaceAll(":", "-")}`;
@@ -109,7 +119,7 @@ export function datalayerDiff(ctx: CheckContext): CheckResult {
           unjudged.push(unit);
           continue;
         }
-        const candEvents = c.dataLayer ?? [];
+        const candEvents = eventsOf(c);
         if (!candPushedAny) {
           // Cand has no dataLayer traffic at all: one cause (tag manager not wired), one finding
           // per flow, attached to the first step so the count does not multiply. Every OTHER

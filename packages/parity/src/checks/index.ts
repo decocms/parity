@@ -37,6 +37,7 @@ import { lazySectionPresence as lazySectionPresenceRaw } from "./lazy-sections.t
 import { withHealthyCand } from "./lib/cand-degraded.ts";
 import { withRouteScope } from "./lib/route-scope.ts";
 import type { RoutesScope } from "../scope/routes.ts";
+import { type CapabilitiesOff, offOwner } from "../scope/capabilities.ts";
 import { withCapturedPairs } from "./lib/captured.ts";
 import { withHtmlSnapshot } from "./lib/html-snapshot.ts";
 import { withSameVariant } from "./lib/variant-guard.ts";
@@ -148,6 +149,8 @@ export interface CheckContext {
    * follow links or the sitemap narrow their URL set with it; `withRouteScope` bounds the captures.
    */
   scope?: RoutesScope | null;
+  /** What the migration turned off (`.parity/capabilities.json`). Undefined or empty = nothing. */
+  capabilitiesOff?: CapabilitiesOff;
   /**
    * Captures of the `--scenario` pass (both sides, each with `scenario` set). Read only by the
    * `scenarios` module: kept out of `prodPages`/`candPages` so a slow-3g capture never reaches a
@@ -293,6 +296,28 @@ export const ALL_CHECKS_BY_NAME: Record<string, Check> = {
   "returning-visit": returningVisit,
 };
 
+const NAME_OF = new Map(Object.entries(ALL_CHECKS_BY_NAME).map(([name, check]) => [check, name]));
+
+/**
+ * The result of a check whose capability is off, or undefined when the check applies. Asked BEFORE
+ * the guards: one of them would answer first ("outside routes.json") and hide the real reason.
+ */
+export function excludedByCapability(check: Check, ctx: Pick<CheckContext, "capabilitiesOff">): CheckResult | undefined {
+  const name = NAME_OF.get(check);
+  const off = name && offOwner(ctx.capabilitiesOff, "checks", name);
+  if (!name || !off) return undefined;
+  const { capability, reason } = off;
+  return {
+    name,
+    status: "skipped",
+    severity: "low",
+    durationMs: 0,
+    summary: `excluded: ${capability} is off (${reason})`,
+    issues: [],
+    excluded: { capability, reason },
+  };
+}
+
 /**
  * Names of checks that REQUIRE flow captures (steps from purchase-journey).
  * `parity check` blocks these — they need to be run via `parity journey`
@@ -366,6 +391,8 @@ export function getCheckByName(name: string): Check | undefined {
  * wrong check.
  */
 export async function runCheckTimed(check: Check, ctx: CheckContext): Promise<CheckResult> {
+  const excluded = excludedByCapability(check, ctx);
+  if (excluded) return excluded;
   const t0 = performance.now();
   const pending = withRouteScope(withHealthyCand(check))(ctx);
   const syncMs = Math.round(performance.now() - t0);

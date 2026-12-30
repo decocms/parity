@@ -60,6 +60,7 @@ import { routesAddCommand, routesRemoveCommand, routesSetCommand, routesShowComm
 import { scenariosCommand } from "./commands/scenarios.ts";
 import { qaChecklistAddCommand, qaChecklistInitCommand, qaChecklistListCommand, qaChecklistRecordCommand } from "./commands/qa-checklist.ts";
 import { e2eCommand } from "./commands/e2e.ts";
+import { evalReportCommand, evalScoreCommand } from "./commands/eval.ts";
 import { eventCommand } from "./commands/event.ts";
 import { execCommand } from "./commands/exec.ts";
 import { knowledgeGapCommand, knowledgeGapsCommand } from "./commands/knowledge.ts";
@@ -432,7 +433,9 @@ program
     "--profile <type>",
     "Site profile: commerce | content. Scopes modules/flows/CEP. `content` (blog/custom site with no storefront) drops the e2e purchase journey, scopes flows to the homepage, and skips CEP. Auto-detected from the prod home page when omitted. Issues #254/#255.",
   )
-  .action(async (opts) => {
+  .action(async (opts, cmd: Command) => {
+    // `--flows purchase-journey` equals the default: only commander knows whether it was typed.
+    opts.flowsGiven = opts.flow !== undefined || cmd.getOptionValueSource("flows") === "cli";
     // --flow is just sugar for --flows with a single value
     if (opts.flow) {
       opts.flows = opts.flow;
@@ -2970,7 +2973,7 @@ program
 const capabilities = program
   .command("capabilities")
   .description(
-    "What this migration turns on and off (.parity/capabilities.json): purchase-journey, catalog, cms-content, login, perf, browser-sweep. Without the file the defaults come from siteProfile and the intake (a content site starts without purchase-journey, catalog and login). An invalid file or an unknown capability is exit 2, never 'all on'. Every edit logs a capabilities-changed event. The registry is recorded and shown; checks and dispatch do not read it yet. See docs/capabilities.md.",
+    "What this migration turns on and off (.parity/capabilities.json): purchase-journey, catalog, cms-content, login, perf, browser-sweep. Without the file the defaults come from siteProfile and the intake (a content site starts without purchase-journey, catalog and login). An invalid file or an unknown capability is exit 2, never 'all on'. Every edit logs a capabilities-changed event. `run`, `e2e`, `sweep`, `check` and `readiness` obey it and report what is off as excluded, never as a pass; agent dispatch does not read it yet. See docs/capabilities.md.",
   )
   // Without this the parent takes a subcommand's --dir and the edit lands in ./.parity instead.
   .enablePositionalOptions()
@@ -3414,6 +3417,41 @@ program
   .option("--json", "JSON instead of compact text", false)
   .action(async (opts) => {
     process.exit(await inventoryCommand(opts));
+  });
+
+const evalCmd = program
+  .command("eval")
+  .description(
+    "Measure two agents on the same fixed tasks. `score` judges one finished commit, `report` compares the results. Neither runs an agent or calls a model. See docs/eval.md.",
+  );
+
+evalCmd
+  .command("score")
+  .description(
+    "Score one finished commit: check it out in a clean directory, build and serve it, run `parity run --golden` against the task's frozen production, check that it does not proxy, embed or paste production, and run the task's acceptance command. Appends one line to --results. Exits 0 pass, 1 fail, 2 inconclusive (golden missing or changed, acceptance skipped, nothing measured).",
+  )
+  .argument("<task>", "Task file (JSON). It can be outside the repository; its directory is the parity config")
+  .requiredOption("--commit <sha>", "Full SHA of the commit to score")
+  .requiredOption("--side <name>", "Who produced the commit: plugin, hub, reference, start")
+  .option("--repo <url|path>", "Where to fetch the commit from (default: the task's repo)")
+  .option("--metrics <file>", "JSON with what the agent's run took: costUsd, wallSeconds, firstPassApproval, dispatches")
+  .option("--results <file>", "Results file, appended to", "./parity-output/eval/results.jsonl")
+  .option("--json", "Print the result line instead of text", false)
+  .action(async (task: string, opts) => {
+    process.exit(await evalScoreCommand({ ...opts, task }));
+  });
+
+evalCmd
+  .command("report")
+  .description(
+    "Median, spread between repeats and cost per page that reached the target, per task and side, with every run that did not pass listed, and the decision: the challenger wins only when it is worse on nothing. A difference smaller than the spread is a tie; fewer than 2 repeats is inconclusive. Exits 0 decided, 2 inconclusive.",
+  )
+  .option("--results <file>", "Results file", "./parity-output/eval/results.jsonl")
+  .option("--baseline <side>", "Side to beat", "plugin")
+  .option("--challenger <side>", "Side that has to win", "hub")
+  .option("--json", "Emit JSON instead of a Markdown table", false)
+  .action((opts) => {
+    process.exit(evalReportCommand(opts));
   });
 
 program

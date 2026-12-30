@@ -55,7 +55,9 @@ export function milestonesReport(dir: string, o: { output?: string; outputIsDefa
       // milestone clean over pages the CLI reports as never looked at.
       const r = readiness(d, { output: o.output, outputIsDefault: o.outputIsDefault, pages: m.resolved, flows: m.flows, unresolvedPages: m.missing });
       const flowsStatus = Object.fromEntries(r.items.filter((i) => m.flows.includes(i.id) && i.status !== "unknown").map((i) => [i.id, i.status === "pass"]));
-      const measure: MilestoneMeasure | null = plan ? measureMilestone(plan, m, flowsStatus) : null;
+      // A flow whose capability is off is not work this milestone still owes.
+      const owed = { ...m, flows: m.flows.filter((f) => !r.excluded?.some((x) => x.id === f)) };
+      const measure: MilestoneMeasure | null = plan ? measureMilestone(plan, owed, flowsStatus) : null;
       const seg = measure?.components.segments;
       // A card on a component the plan still counts is the same work; only component-less cards add to it.
       const cards = queue.filter((c) => OPEN.has(c.status) && c.page !== undefined && m.resolved.includes(c.page) && !c.component).length;
