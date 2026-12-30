@@ -24,6 +24,8 @@ export const adminSeed = (stored = "") => (current.signIn ? (current.person?.adm
 export async function loadSession(): Promise<HubSession | null> {
   try {
     const r = await fetch("/auth/session");
+    // A proxy in front of a hub that is restarting: not the hub's word about sign-in.
+    if (r.status >= 500) return null;
     const b = r.ok ? ((await r.json().catch(() => null)) as HubSession | null) : null;
     current = b?.signIn ? b : { signIn: false };
     return current;
