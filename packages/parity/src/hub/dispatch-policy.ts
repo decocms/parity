@@ -216,6 +216,8 @@ const CURL_WRITE = new RegExp(
   `^(-[${CURL_FLAGS}]*[XdFT]|--(request|data|form|json|method|post|upload|body))`,
 );
 
+/** The next word is a script, or the file of one. Without `i`: what follows it there is the backup's suffix. */
+const SED_SCRIPT = /^(-[nErsuz]*[ef]|--(expression|file))$/;
 const DEPLOY_SCRIPT = /^(deploy|publish|release)([._-].*)?$/;
 
 /** `wrangler@4`, `git.exe`, and `GIT`, which macOS and Windows run too. */
@@ -459,10 +461,11 @@ function program(words: Word[], c: ShellCommand, x: Ctx): undefined {
     for (const w of args)
       if (w.text.startsWith("of=")) writable({ ...w, text: w.text.slice(3) }, cwd, p);
   } else if (name === "sed" && argv.some((a) => /^(-[a-zA-Z]*i|--in-place)/.test(a)))
-    // The first operand is the script, unless `-e` or `-f` gave it. BSD's `-i ''` leaves an empty one.
-    for (const w of operands(args)
+    // The first operand is the script, unless `-e` or `-f` gave it: then its value is no file to change.
+    // BSD's `-i ''` leaves an empty one.
+    for (const w of operands(args.filter((_, i) => !SED_SCRIPT.test(argv[i - 1] ?? "")))
       .filter((o) => o.text || o.dynamic)
-      .slice(argv.some((a) => /^-(e|f|-expression|-file)/.test(a)) ? 0 : 1))
+      .slice(argv.some((a) => /^(-[nErsuz]*[ef]|--(expression|file))/.test(a)) ? 0 : 1))
       writable(w, cwd, p);
 }
 
