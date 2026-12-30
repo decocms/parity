@@ -1,0 +1,299 @@
+/**
+ * What the porting loop does next (#967 a): a pure function of the record. `porting-input.ts` reads the record,
+ * `porting.ts` carries the answer out.
+ *
+ * One branch per batch. Each component is ported on a branch of its own, and CODE lands it on the batch's
+ * branch, one at a time, after the target's gates passed there. When nothing in scope is left, the batch is one
+ * PR, which a person merges, as in the page loop. A PR per component would make each one wait for a person to
+ * merge what it imports, and conflict on the files that register sections; stacked PRs per page break when the
+ * first one is squashed.
+ */
+import { budgetVerdict } from "../commands/budget.ts";
+import type { ParkInput, Question } from "../questions.ts";
+
+/** Two failures are a question. A lost or stopped dispatch is no attempt: the budget bounds those. */
+const MAX_ATTEMPTS = 2;
+/** Counted apart: the port was good, and another one landed on the same lines first. */
+const MAX_CONFLICTS = 2;
+/** How often in a row a check may give no verdict at all before a person is asked. */
+const MAX_ERRORS = 2;
+
+export interface PortComponent {
+  name: string;
+  global: boolean;
+  /** False once the plan says anything but `pending`. */
+  todo: boolean;
+  /** Its source file, then every local file that one imports, from the source repo's root. Empty = built from the capture. */
+  files: string[];
+  /** Why there is nothing to port it from. */
+  unknown?: string;
+}
+
+export interface PortRun {
+  id: string;
+  step: "port" | "land";
+  component?: string;
+  /** The checkout a port ran in: its unfinished work is there. */
+  slot?: number;
+  startMs: number;
+  /**
+   * Undefined = running. A port: `ok`, `failed` (its own ceiling too), and what is no attempt: `lost`,
+   * `aborted`, `usage`, `parked`. A landing: `ok`, `rejected` (the facts or a gate say no), `conflict`, and
+   * what judged nothing: `error`, `lost`, `aborted`.
+   */
+  outcome?: string;
+  reason?: string;
+  /** What a dispatch cost; null = nobody can say. */
+  costUsd?: number | null;
+  turns?: number | null;
+}
+
+export interface PortBatch {
+  id: string;
+  branch: string;
+  /** The components that landed on it. */
+  landed: string[];
+  pr?: number;
+  /** GitHub says that PR was closed without a merge. */
+  closed?: boolean;
+}
+
+export interface PortLimits {
+  usd: number;
+  turns: number;
+  dispatches: number;
+}
+
+export interface PortingState {
+  /** In scope: the global ones first, then in the pages' order. */
+  components: PortComponent[];
+  /** Why the scope cannot be told. Never read as "nothing to port". */
+  scope?: string;
+  /** Oldest first. */
+  runs: PortRun[];
+  questions: Question[];
+  batch: PortBatch | null;
+  maxParallel: number;
+  /** Has the machine room for one more agent? Asked only when it matters: the answer costs a few processes. */
+  admits: () => boolean;
+  /** Across components, since the owner last allowed more. */
+  limits: PortLimits;
+  /** The contract's `budget.tokens`, over the whole migration. `limit` null = none is set. */
+  tokens: { limit: number | null; used: number | null };
+  /** The most one dispatch may cost, and what is charged for one that nobody can price. */
+  ceiling: { usd: number; turns: number };
+}
+
+export type PortingDecision =
+  | { do: "port"; component: string; attempt: number; slot: number }
+  | { do: "land"; component: string; port: string }
+  | { do: "skip"; component: string; question: string }
+  | { do: "pr" }
+  | { do: "park"; question: ParkInput }
+  | { do: "wait"; for: "answer" | "running" | "machine"; reason: string }
+  | { do: "stop"; why: "ported"; reason: string }
+  /** The owner did not say "retry". `again` asks once more: an answer cannot be changed, so it is the way back. */
+  | { do: "stop"; why: "owner"; reason: string; again: ParkInput };
+
+const about = (component: string) => `porting: component ${component}`;
+const said = (q?: Question) =>
+  String(q?.answer ?? "")
+    .trim()
+    .toLowerCase();
+const atMs = (q?: Question) => Date.parse(String(q?.ts ?? "")) || 0;
+const plural = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+
+/** What is spent since `sinceMs`. A dispatch with no price counts as its whole ceiling, a running one too. */
+export function spentOf(s: Pick<PortingState, "runs" | "ceiling">, sinceMs = 0): PortLimits {
+  const paid = s.runs.filter((r) => r.step !== "land" && r.startMs > sinceMs);
+  return {
+    usd: paid.reduce((n, r) => n + (r.costUsd ?? s.ceiling.usd), 0),
+    turns: paid.reduce((n, r) => n + (r.turns ?? s.ceiling.turns), 0),
+    dispatches: paid.length,
+  };
+}
+
+const ask = (blocks: string, question: string, options: string[]): ParkInput => ({
+  ...{ kind: "hard-stop", phase: "porting", applied: "blocked" },
+  ...{ question, options, blocks },
+});
+
+interface Open {
+  c: PortComponent;
+  last?: PortRun;
+  slot?: number;
+  failed: PortRun[];
+  conflicts: number;
+  /** The port to land, when that is its next step. */
+  land?: string;
+  q?: Question;
+}
+
+export function routePorting(s: PortingState): PortingDecision {
+  const latest = (blocks: string) => s.questions.filter((q) => q.blocks === blocks).at(-1);
+  const wait = (f: "answer" | "running" | "machine", reason: string): PortingDecision => ({
+    ...{ do: "wait", for: f, reason },
+  });
+  /** Trouble that stops everything: asked, and only "retry" goes on. `trouble` gets the time of that "retry", to count from. */
+  const stopper = (
+    blocks: string,
+    options: string[],
+    trouble: (sinceMs: number) => string | null,
+  ): PortingDecision | null => {
+    const q = latest(blocks);
+    const retry = said(q) === "retry";
+    const why = trouble(retry ? atMs(q) : 0);
+    if (!why) return null;
+    const question = ask(blocks, why, options);
+    if (!q || retry) return { do: "park", question };
+    if (q.status === "open") return wait("answer", `${q.id} is open: ${q.question}`);
+    const reason = `${q.id} was answered "${q.answer}"`;
+    return { do: "stop", why: "owner", reason, again: question };
+  };
+
+  const running = s.runs.filter((r) => r.outcome === undefined);
+  const busy = () => wait("running", `${plural(running.length, "task")} in flight`);
+  /** What is in flight is paid for: it ends before the run does. */
+  const settled = (d: PortingDecision | null) => (d && running.length ? busy() : d);
+
+  const scope = settled(stopper("porting: scope", ["retry"], () => s.scope ?? null));
+  if (scope) return scope;
+
+  // ---- where each component stands --------------------------------------------------------------------
+  const open = s.components
+    .filter((c) => c.todo)
+    .map((c): Open => {
+      const q = latest(about(c.name));
+      const mine = s.runs.filter((r) => r.component === c.name);
+      // Landed and pending again: someone put it back, so everything up to that landing was another port.
+      const landed = mine.map((r) => r.step === "land" && r.outcome === "ok").lastIndexOf(true);
+      const answered = q && q.status !== "open" ? atMs(q) : 0;
+      const runs = mine.slice(landed + 1).filter((r) => r.startMs > answered);
+      const last = runs.at(-1);
+      const port = runs.filter((r) => r.step === "port").at(-1);
+      const unjudged = last?.step === "land" && /^(error|lost|aborted)$/.test(last.outcome ?? "");
+      return {
+        ...{ c, last, q },
+        slot: mine.filter((r) => r.slot !== undefined).at(-1)?.slot,
+        failed: runs.filter((r) => r.outcome === (r.step === "port" ? "failed" : "rejected")),
+        conflicts: runs.filter((r) => r.outcome === "conflict").length,
+        land: unjudged || (last?.step === "port" && last.outcome === "ok") ? port?.id : undefined,
+      };
+    });
+  const live = open.filter((o) => o.q?.status !== "open");
+  for (const o of live) {
+    const { name, unknown } = o.c;
+    const answer = said(o.q);
+    if (answer === "skip") return { do: "skip", component: name, question: String(o.q?.id) };
+    if (unknown && answer !== "from-capture") {
+      const how =
+        '"retry" once the plan names it, "from-capture" to build it from the live page, "skip" to leave it out.';
+      const options = ["retry", "from-capture", "skip"];
+      return {
+        do: "park",
+        question: ask(about(name), `Component ${name}: ${unknown}. ${how}`, options),
+      };
+    }
+    if (o.failed.length >= MAX_ATTEMPTS || o.conflicts > MAX_CONFLICTS) {
+      const why = (o.failed.at(-1) ?? o.last)?.reason ?? "no reason was given";
+      const tries = plural(o.failed.length + o.conflicts, "attempt");
+      const what = `Component ${name} was not ported after ${tries}. The last one: ${why.slice(0, 900)}`;
+      return { do: "park", question: ask(about(name), what, ["retry", "skip"]) };
+    }
+  }
+
+  // ---- landing: one at a time, on the batch's branch --------------------------------------------------
+  if (running.some((r) => r.step !== "port")) return busy();
+  // While one takes the others' work into its branch, the batch stays where it is, or it conflicts again.
+  const merging = live.find((o) => o.conflicts && !o.land);
+  const landing = live.filter((o) => o.land && !merging);
+  const next = landing.find((o) => o.conflicts) ?? landing[0];
+  if (next?.land) {
+    const gate = stopper("porting: gate", ["retry", "stop"], (since) => {
+      const lands = s.runs.filter((r) => r.step === "land" && r.startMs > since).reverse();
+      const judged = lands.findIndex((r) => r.outcome !== "error");
+      const n = judged < 0 ? lands.length : judged;
+      return n < MAX_ERRORS
+        ? null
+        : `The target's gates gave no verdict ${plural(n, "time")} in a row, so no ported component can land. The last time: ${lands[0]?.reason ?? "no reason was given"}`;
+    });
+    return settled(gate) ?? { do: "land", component: next.c.name, port: next.land };
+  }
+
+  // ---- porting ----------------------------------------------------------------------------------------
+  const todo = live.filter((o) => !o.land && !(o.last && o.last.outcome === undefined));
+  if (todo.length) {
+    const tokens = stopper("porting: tokens", ["retry", "stop"], () =>
+      budgetVerdict(s.tokens.limit, s.tokens.used) === "spent"
+        ? `The migration's token budget is spent (${s.tokens.used} of ${s.tokens.limit}) with ${plural(todo.length, "component")} left. Raise budget.tokens, then answer "retry".`
+        : null,
+    );
+    if (tokens) return settled(tokens) as PortingDecision;
+    const spent = stopper("porting: budget", ["retry", "stop"], (since) => {
+      const used = spentOf(s, since);
+      const fits =
+        used.usd + s.ceiling.usd <= s.limits.usd &&
+        used.turns + s.ceiling.turns <= s.limits.turns &&
+        used.dispatches < s.limits.dispatches;
+      return fits
+        ? null
+        : `Porting is at its limit with ${plural(todo.length, "component")} left: $${used.usd.toFixed(2)} of $${s.limits.usd}, ${used.turns} of ${s.limits.turns} turns, ${used.dispatches} of ${s.limits.dispatches} dispatches, and one more may take $${s.ceiling.usd}. "retry" allows as much again.`;
+    });
+    if (spent) return settled(spent) as PortingDecision;
+    const away = live.filter((o) => !todo.includes(o));
+    const pick = merging && todo.includes(merging) ? merging : choose(s.components, todo, away);
+    if (!pick || running.length >= s.maxParallel) return busy();
+    const taken = new Set(running.map((r) => r.slot));
+    // git checks a branch out once, and its loose work is there: a component keeps its checkout.
+    const slot = pick.slot ?? [...Array(s.maxParallel).keys()].find((k) => !taken.has(k));
+    if (slot === undefined || taken.has(slot)) return busy();
+    if (!s.admits()) return wait("machine", "the machine has no room for one more agent");
+    const attempt = pick.failed.length + pick.conflicts + 1;
+    return { do: "port", component: pick.c.name, attempt, slot };
+  }
+  if (running.length) return busy();
+  if (open.length)
+    return wait(
+      "answer",
+      `${plural(open.length, "component")} left, each with an open question: ${open.map((o) => `${o.c.name} (${o.q?.id})`).join(", ")}`,
+    );
+
+  // ---- the batch's PR ---------------------------------------------------------------------------------
+  const b = s.batch;
+  if (!b?.landed.length)
+    return { do: "stop", why: "ported", reason: "no component in scope is pending" };
+  if (!b.pr) return { do: "pr" };
+  const what = `PR ${b.pr} with ${plural(b.landed.length, "ported component")}`;
+  if (b.closed) {
+    const shut = `porting: closed PR ${b.pr}`;
+    // The new PR has another number, so this "retry" is spent once.
+    if (said(latest(shut)) === "retry") return { do: "pr" };
+    return stopper(
+      shut,
+      ["retry", "stop"],
+      () => `${what} was closed without a merge. "retry" opens another one from ${b.branch}.`,
+    ) as PortingDecision;
+  }
+  // GitHub says whether it is merged, never the answer: "merged" on one that is open only asks again.
+  const merge = `porting: merge PR ${b.pr}`;
+  const q = latest(merge);
+  if (q?.status === "open") return wait("answer", `${q.id} is open: ${q.question}`);
+  const how = `${what} is ready: merge it, answer "merged", and start the run again.`;
+  return { do: "park", question: ask(merge, how, ["merged"]) };
+}
+
+/** The next component that can be ported beside `away`, the ones that are on their way to the batch's branch. */
+function choose(all: PortComponent[], todo: Open[], away: Open[]): Open | undefined {
+  // Everything uses the shared ones, and they set the patterns the others follow: alone, one by one.
+  if (away.some((o) => o.c.global)) return undefined;
+  const global = todo.find((o) => o.c.global);
+  if (global) return away.length ? undefined : global;
+  const coming = new Set([...todo, ...away].flatMap((o) => o.c.files.slice(0, 1)));
+  const free = todo.filter((o) => !o.c.files.slice(1).some((f) => coming.has(f)));
+  // They import each other: one has to be first.
+  if (!free.length && !away.length) return todo[0];
+  // Two ports that bring the same shared file over would each write it. What a closed one brought is there.
+  const there = new Set(all.filter((c) => !c.todo).flatMap((c) => c.files));
+  const held = new Set(away.flatMap((o) => o.c.files).filter((f) => !there.has(f)));
+  return free.find((o) => !o.c.files.some((f) => held.has(f)));
+}

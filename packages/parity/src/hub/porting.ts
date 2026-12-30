@@ -1,0 +1,605 @@
+/**
+ * Porting, running (#967 a): one `porter` per pending component of the pages in scope, landed by code.
+ *
+ * It decides nothing: `routePorting` does, from the record. This holds the lease, carries each answer out,
+ * writes down what happened and asks again. The record is `port-start` / `port-end` in the event log, the
+ * plan's rows, the questions and the batch's branch on the remote, so a loop that was killed goes on from there.
+ *
+ * A component is `done` in the plan only here, after its commits, its file and the target's gates said so on the
+ * batch's branch. Nothing starts this on its own: `runPorting` is what the run loop calls for the phase.
+ */
+import { randomBytes, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { agentKitRoot } from "../agent-kit.ts";
+import { brief } from "../agent-runtime/redact.mjs";
+import { capacityExitCode } from "../commands/capacity.ts";
+import { emitEvent, emitStatusChange } from "../events.ts";
+import { skillPart } from "../llm/skill.ts";
+import {
+  type PlanComponent,
+  key,
+  loadPlan,
+  savePlan,
+  setComponentProvenance,
+  setComponentStatus,
+} from "../migrate/plan.ts";
+import { type SourceProject, findTokenFiles } from "../migrate/sources/project.ts";
+import { getTarget } from "../migrate/targets/index.ts";
+import { type ParkInput, answerQuestion, parkQuestion, readQuestions } from "../questions.ts";
+import { openSteps } from "../steps/ledger.ts";
+import type { MigrationBundle } from "../types/migrate.ts";
+import { contractGate } from "./contract.ts";
+import { readEvents, readJson } from "./data.ts";
+import { claimLock, newRec, releaseLock, withWriteLock } from "./dir-lock.ts";
+import { remoteDefault, targetBranch } from "./dispatch-git.ts";
+import { machineCapacity } from "./milestones.ts";
+import { type GitAccess, withGitAccess } from "./org-git.ts";
+import { type Json, closeAgent } from "./page-loop-record.ts";
+import { AGENT_LIMITS } from "./page-loop-steps.ts";
+import type { PageLoopOutcome } from "./page-loop.ts";
+import { portingGit } from "./porting-git.ts";
+import { type PortingInput, batchOf, loadPorting, runsOf, targetFile } from "./porting-input.ts";
+import { type PortingDecision, routePorting } from "./porting-router.ts";
+import { ghCall } from "./pr-state.ts";
+import {
+  type LocalWorkerOptions,
+  type TaskResult,
+  type Worker,
+  type WorkerTask,
+  lendTo,
+  localWorker,
+  slugOf,
+} from "./worker.ts";
+
+/** Every one throws when GitHub does not answer: that is not "no PR". */
+export interface PortingGitHub {
+  /** The newest PR of the branch. */
+  find(branch: string): Promise<{ pr: number; state: "open" | "merged" | "closed" } | null>;
+  open(pr: { branch: string; base: string; title: string; body: string }): Promise<number>;
+}
+
+export interface PortingDeps {
+  worker: Worker;
+  github: PortingGitHub;
+  /** The clone of the target that the worker's checkouts belong to. */
+  repoDir: string;
+  /** The rest is injected by tests. */
+  admits?: () => boolean;
+  pollMs?: number;
+  renewMs?: number;
+}
+
+/** As a page loop's. `stop`: nothing in scope is pending and the last batch is merged (`ported`), or `owner`. */
+export type PortingOutcome = PageLoopOutcome;
+type End = Pick<PortingOutcome, "end" | "why" | "reason" | "resetAt">;
+
+/** A home and a product page take about a hundred. Past this, something repeats that the counters do not see. */
+const MAX_DECISIONS = 600;
+const PM = /^(bun|npm|pnpm|yarn)$/;
+
+const nameOf = (d: PortingDecision): string =>
+  d.do === "port"
+    ? `port ${d.component} #${d.attempt}`
+    : d.do === "land" || d.do === "skip"
+      ? `${d.do} ${d.component}`
+      : d.do === "park"
+        ? `park ${d.question.blocks}`
+        : d.do === "wait"
+          ? `wait ${d.for}`
+          : d.do === "stop"
+            ? `stop ${d.why}`
+            : d.do;
+
+/** The last porting's end, for the run router's input: what is on record, never a guess. */
+export function lastPorting(
+  events: Array<{ type: string; [k: string]: unknown }>,
+): Pick<PortingOutcome, "end" | "why" | "reason"> | null {
+  const e = events.filter((x) => x.type === "porting-end").at(-1);
+  return e
+    ? {
+        end: e.end as PortingOutcome["end"],
+        why: e.why as string | undefined,
+        reason: String(e.reason ?? ""),
+      }
+    : null;
+}
+
+export async function runPorting(
+  o: { dir: string; signal?: AbortSignal },
+  deps: PortingDeps,
+): Promise<PortingOutcome> {
+  const dir = resolve(o.dir);
+  const signal = o.signal ?? new AbortController().signal;
+  const loopId = `porting-${randomUUID()}`;
+  const decisions: string[] = [];
+  const g = portingGit(deps.repoDir);
+  const nap = () => delay(deps.pollMs ?? 15_000, undefined, { signal }).catch(() => {});
+  const openIds = () =>
+    readQuestions(dir)
+      .filter((q) => q.status === "open")
+      .map((q) => q.id);
+  const over = (e: End, kept: PortingOutcome["kept"] = []): PortingOutcome => ({
+    ...{ ...e, questions: openIds(), decisions, kept, loopId },
+  });
+  const gate = contractGate(dir);
+  if (gate) return over({ end: "failed", reason: `porting did not start: ${gate}` });
+  // No time limit: a component takes most of an hour, and a dead holder is told by its pid.
+  const lock = join(dir, "porting.lock");
+  const rec = newRec();
+  if (!claimLock(lock, Number.POSITIVE_INFINITY, rec))
+    return over({ end: "paused", reason: "another porting loop runs this migration" });
+
+  const ledger = openSteps(dir, loopId);
+  const inFlight = new Map<string, Promise<void>>();
+  let ending: End | null = null;
+  const finish = (e: End) => {
+    ending ??= e;
+  };
+  const ask = (q: ParkInput) => {
+    const r = parkQuestion(dir, q);
+    if (!r.ok) throw new Error(`the question could not be written: ${r.error}`);
+  };
+  const load = () => loadPorting(dir, deps.admits ?? (() => room(dir)));
+  const lend = (task: WorkerTask) => lendTo(deps.worker, task, signal, deps.renewMs);
+
+  // ---- the batch --------------------------------------------------------------------------------------
+  const baseBranch = async () => {
+    const base = targetBranch(dir) ?? (await remoteDefault(deps.repoDir, "origin"));
+    if (!base) throw new Error("origin's default branch cannot be read, so there is no base");
+    return base;
+  };
+  /** The open batch and where its branch is. The event comes first: a branch nobody recorded would be lost. */
+  async function batch(): Promise<{ id: string; branch: string; sha: string }> {
+    let b = batchOf(readEvents(dir));
+    if (!b) {
+      const n = readEvents(dir).filter((e) => e.type === "port-batch").length + 1;
+      const id = `port-${n}-${randomBytes(3).toString("hex")}`;
+      emitEvent(dir, "port-batch", { batch: id, branch: `parity/${id}` });
+      b = { id, branch: `parity/${id}`, landed: [] };
+    }
+    const there = await g.remote(b.branch);
+    if (there) return { ...b, sha: there };
+    // Deleted on the remote, by a closed PR for example: what landed on it is still in this clone.
+    const sha = b.sha ?? (await g.remote(await baseBranch()));
+    if (!sha) throw new Error("the target's base branch is not on the remote");
+    await g.push(sha, b.branch);
+    return { ...b, sha };
+  }
+  const componentBranch = (b: { branch: string }, name: string) => `${b.branch}-${slugOf(name)}`;
+  const checkBranch = (b: { branch: string }) => `${b.branch}-check`;
+
+  /** What became of the batch's PR since the last look. GitHub says it, never an answer. */
+  async function syncPr(): Promise<void> {
+    const b = batchOf(readEvents(dir));
+    if (!b?.pr) return;
+    const pr = await deps.github.find(b.branch);
+    if (pr?.pr !== b.pr || pr.state === "open") return;
+    if (pr.state === "closed") {
+      if (!b.closed) emitEvent(dir, "port-closed", { batch: b.id, pr: b.pr });
+      return;
+    }
+    emitEvent(dir, "port-merged", { batch: b.id, pr: b.pr });
+    const q = readQuestions(dir).find(
+      (x) => x.blocks === `porting: merge PR ${b.pr}` && x.status === "open",
+    );
+    if (q) answerQuestion(dir, q.id, "merged", { by: "porting", note: "GitHub says it is merged" });
+    // Everything on them is in the PR. A branch that stays costs nothing but a longer list.
+    for (const branch of [checkBranch(b), ...b.landed.map((c) => componentBranch(b, c))])
+      await g.push("", branch).catch(() => {});
+  }
+
+  async function openPr(s: PortingInput): Promise<void> {
+    const b = s.batch as NonNullable<PortingInput["batch"]>;
+    // Closing a PR often deletes its branch: this puts it back.
+    await batch();
+    const found = await deps.github.find(b.branch);
+    const base = await baseBranch();
+    const left = s.plan.components.filter((c) => c.status === "skipped").map((c) => c.name);
+    const list = (names: string[]) => names.map((n) => `- ${n}`).join("\n");
+    const pr =
+      found && found.state !== "closed"
+        ? found.pr
+        : await deps.github.open({
+            ...{ branch: b.branch, base },
+            title: `feat: port ${b.landed.length} component${b.landed.length === 1 ? "" : "s"}`,
+            body: [
+              `Ported from the source, one commit range and one merge per component:\n\n${list(b.landed)}`,
+              "The target's gates passed on this branch after each of them. How they look against production is measured after the merge, page by page.",
+              ...(left.length ? [`Left out by the owner:\n\n${list(left)}`] : []),
+              ...(s.missing.length
+                ? [`Named by the milestone and not in the plan:\n\n${list(s.missing)}`]
+                : []),
+            ].join("\n\n"),
+          });
+    emitEvent(dir, "port-pr", { batch: b.id, pr });
+    await syncPr();
+  }
+
+  // ---- one component ----------------------------------------------------------------------------------
+  interface Ended {
+    outcome: string;
+    reason?: string;
+    [k: string]: unknown;
+  }
+  /** Its start is on the record before anything runs, and its end whatever happens. */
+  function start(about: Record<string, unknown>, f: (id: string) => Promise<Ended>): void {
+    const id = `d-${randomUUID()}`;
+    emitEvent(dir, "port-start", { id, ...about });
+    const ended = f(id)
+      .catch((e): Ended => ({ outcome: "error", reason: (e as Error).message }))
+      .then(({ reason, ...end }) => {
+        // Stopped by us: whatever it says is about being stopped.
+        const outcome = signal.aborted && end.outcome !== "ok" ? "aborted" : end.outcome;
+        emitEvent(dir, "port-end", {
+          ...{ id, ...about, ...end, outcome },
+          reason: reason && brief(reason, 1_500),
+        });
+      })
+      .catch((e) => finish({ end: "failed", reason: (e as Error).message }))
+      .finally(() => inFlight.delete(id));
+    inFlight.set(id, ended);
+  }
+
+  async function port(d: Extract<PortingDecision, { do: "port" }>, s: PortingInput): Promise<void> {
+    const b = await batch();
+    const branch = componentBranch(b, d.component);
+    // Made here and not by the worker, which starts a new branch at the target's base.
+    if (!(await g.remote(branch))) await g.push(b.sha, branch);
+    const prompt = porterPrompt(dir, deps.repoDir, s, { ...d, branch, batch: b.branch });
+    const about = { batch: b.id, step: "port", component: d.component, slot: d.slot };
+    const limits = AGENT_LIMITS.porter as { maxTurns: number; maxBudgetUsd: number };
+    start(about, async (id) => {
+      const out = await lend({
+        ...{ id, isolation: `port-slot-${d.slot}`, branch, write: true },
+        job: {
+          ...{ agent: "porter", prompt, ...limits },
+          task: { phase: "porting", component: d.component, attempt: d.attempt },
+        },
+      });
+      return dispatched(id, "porter", out);
+    });
+  }
+
+  /** How an agent's end counts. Its own "yes" is only what makes code look; its "no" is a no. */
+  function dispatched(id: string, agent: string, out: TaskResult): Ended {
+    if (out.status !== "done") closeOpenAgent(id, agent, out.status, out.reason);
+    const said = resultOf(out.text);
+    const usage = out.limit === "usage";
+    if (usage)
+      finish({
+        ...{
+          end: "paused",
+          why: "usage-limit",
+          reason: out.reason ?? "the usage limit is reached",
+        },
+        ...(out.resetAt ? { resetAt: out.resetAt } : {}),
+      });
+    if (out.status === "parked")
+      finish({ end: "waiting", reason: out.reason ?? `the ${agent} waits for the owner` });
+    const never = out.status !== "lost" && !out.sessionId;
+    return {
+      outcome: usage
+        ? "usage"
+        : out.status === "done"
+          ? out.ok === false
+            ? "failed"
+            : "ok"
+          : /^(lost|aborted|parked)$/.test(out.status)
+            ? out.status
+            : "failed",
+      reason: out.status === "done" ? text(said.notes ?? said.needs) : (out.reason ?? out.status),
+      // No session began, so nothing was bought. Null = something was, and nobody can say how much.
+      costUsd: never ? 0 : (out.costUsd ?? null),
+      turns: never ? 0 : (out.turns ?? null),
+      ...(said.provenance === "library" || said.provenance === "built"
+        ? { provenance: said.provenance }
+        : {}),
+    };
+  }
+  const closeOpenAgent = (id: string, agent: string, status: string, reason?: string) => {
+    if (readEvents(dir).some((e) => e.type === "agent-start" && e.id === id))
+      closeAgent(dir, { id, agent, page: "" }, status, reason);
+  };
+
+  /** The target's own commands on `branch`. `error` = they did not get to say anything. */
+  async function check(id: string, s: PortingInput, branch: string): Promise<Ended> {
+    const { packageManager: pm, gates = [] } = s.state.conventions ?? {};
+    if (!PM.test(pm ?? ""))
+      return {
+        ...{ outcome: "error" },
+        reason: "conventions.packageManager is not recorded, so nothing can be installed or run",
+      };
+    const own = (gates as unknown[]).filter(
+      (c): c is string => typeof c === "string" && !!c.trim(),
+    );
+    // With no gate on record the build is the least a port has to pass. "No gates" is never a pass.
+    const script = (own.length ? own : [`${pm} run build`]).map((c) => `(${c}\n)`).join(" && ");
+    const r = await lend({
+      ...{ id, isolation: "port-check", branch, write: false },
+      job: { setup: [pm, "install"], argv: ["sh", "-c", script] },
+    });
+    if (r.status !== "done") return { outcome: "error", reason: r.reason ?? r.status };
+    if (r.exit === 0) return { outcome: "ok" };
+    return {
+      outcome: "rejected",
+      reason: `the target's gates failed (exit ${r.exit}): ${(r.output ?? "").slice(-1_200)}`,
+    };
+  }
+
+  async function land(d: Extract<PortingDecision, { do: "land" }>, s: PortingInput): Promise<void> {
+    const b = await batch();
+    start({ batch: b.id, step: "land", component: d.component, port: d.port }, async (id) => {
+      const row = s.plan.components.find((c) => key(c.name) === key(d.component));
+      if (!row)
+        return { outcome: "error", reason: `the plan has no component ${d.component} any more` };
+      const ready = await g.prepare({
+        ...{ batch: b.sha, branch: componentBranch(b, d.component), port: d.port },
+        component: d.component,
+        file: targetFile(deps.repoDir, s.plan.target.name ?? s.state.target?.platform ?? null, row),
+      });
+      if ("rejected" in ready) return { outcome: "rejected", reason: ready.rejected };
+      if ("conflict" in ready)
+        return {
+          ...{ outcome: "conflict" },
+          reason: `it conflicts with what landed on ${b.branch} meanwhile: ${ready.conflict}`,
+        };
+      const sha = "merge" in ready ? ready.merge : ready.landed;
+      if ("merge" in ready) {
+        await g.push(sha, checkBranch(b), true);
+        const said = await check(id, s, checkBranch(b));
+        if (said.outcome !== "ok") return said;
+        await g.push(sha, b.branch);
+      }
+      const ran = readEvents(dir).find((e) => e.type === "port-end" && e.id === d.port);
+      markDone(d.component, ran?.provenance as "library" | "built" | undefined);
+      return { outcome: "ok", sha, file: ready.file };
+    });
+  }
+
+  function setStatus(
+    name: string,
+    to: "done" | "skipped",
+    o: { note?: string; by: "orchestrator" | "human" },
+  ) {
+    const from = withWriteLock(dir, () => {
+      const plan = loadPlan(dir);
+      const row = plan?.components.find((c) => key(c.name) === key(name));
+      if (!plan || !row) throw new Error(`the plan has no component ${name}`);
+      const was = row.status;
+      setComponentStatus(plan, name, to, { source: o.by, note: o.note });
+      savePlan(dir, plan);
+      return was;
+    });
+    emitStatusChange(dir, { kind: "component", name, from, to }, "porting");
+  }
+  function markDone(name: string, provenance?: "library" | "built") {
+    setStatus(name, "done", { by: "orchestrator" });
+    if (!provenance) return;
+    withWriteLock(dir, () => {
+      const plan = loadPlan(dir);
+      if (plan && setComponentProvenance(plan, name, provenance)) savePlan(dir, plan);
+    });
+  }
+
+  // ---- the loop ---------------------------------------------------------------------------------------
+  try {
+    emitEvent(dir, "porting-start", { id: loopId });
+    // Only the holder of the lease may: it is what says that nobody works on these any more.
+    for (const e of runsOf(readEvents(dir)).filter((r) => r.outcome === undefined)) {
+      closeOpenAgent(e.id, "porter", "lost", "its loop ended without closing it");
+      const was = readEvents(dir).find((x) => x.type === "port-start" && x.id === e.id);
+      // Killed between the plan and this event: the row is `done` only when it had landed.
+      const row = loadPlan(dir)?.components.find((c) => c.name === e.component);
+      const landed = e.step === "land" && row?.status === "done";
+      emitEvent(dir, "port-end", {
+        ...{ id: e.id, batch: was?.batch, step: e.step, component: e.component, slot: e.slot },
+        ...{ outcome: landed ? "ok" : "lost", reason: "its loop ended without closing it" },
+      });
+    }
+    await syncPr();
+    let last = "";
+    while (!ending && !signal.aborted) {
+      const s = load();
+      const d = routePorting(s);
+      // A wait is asked again at every poll; the ledger needs it once.
+      const line = JSON.stringify(d);
+      if (line !== last)
+        ledger.record({ type: "router-decision", decision: d, reason: nameOf(d), state: {} });
+      last = line;
+      if (d.do === "stop") {
+        if (d.why === "owner") ask(d.again);
+        finish({ end: "stop", why: d.why, reason: d.reason });
+      } else if (d.do === "wait") {
+        if (d.for === "answer") finish({ end: "waiting", why: "answer", reason: d.reason });
+        // The machine frees up without telling us; a task of ours does tell.
+        else await Promise.race([...inFlight.values(), nap()]);
+      } else {
+        decisions.push(nameOf(d));
+        if (decisions.length > MAX_DECISIONS)
+          finish({ end: "stuck", reason: `${MAX_DECISIONS} decisions and no end: see ${loopId}` });
+        else if (d.do === "park") ask(d.question);
+        else if (d.do === "skip")
+          setStatus(d.component, "skipped", {
+            by: "human",
+            note: `left out by the owner (${d.question})`,
+          });
+        else if (d.do === "pr") await openPr(s);
+        else if (d.do === "land") await land(d, s);
+        else await port(d, s);
+      }
+    }
+  } catch (e) {
+    finish({ end: "failed", reason: (e as Error).message });
+  }
+  let kept: PortingOutcome["kept"] = [];
+  let end: End = { end: "failed", reason: "" };
+  try {
+    while (inFlight.size) await Promise.all(inFlight.values());
+    kept = await deps.worker
+      .close()
+      .catch((e) => [{ path: "worktrees", why: (e as Error).message }]);
+  } finally {
+    const why = String((signal.reason as Error)?.message ?? signal.reason);
+    end = ending ?? { end: "paused", why: "stopped", reason: why };
+    emitEvent(dir, "porting-end", { id: loopId, ...end, reason: brief(end.reason, 600) });
+    releaseLock(lock, rec.token);
+    await ledger.close();
+  }
+  return over(end, kept);
+}
+
+const room = (dir: string) => {
+  const max = readJson<Json>(join(dir, "migration.json"))?.budget?.maxParallel;
+  return capacityExitCode(machineCapacity(dir, max)) === 0;
+};
+const text = (v: unknown) => (typeof v === "string" && v ? v : undefined);
+/** The fields of the last `PARITY_RESULT` line that only a port has. */
+function resultOf(reply = ""): Json {
+  const line = reply
+    .split("\n")
+    .filter((l) => /PARITY_RESULT:\s*\{/.test(l))
+    .at(-1);
+  try {
+    return JSON.parse(line?.replace(/^.*?PARITY_RESULT:\s*/, "") ?? "{}") ?? {};
+  } catch {
+    return {};
+  }
+}
+
+// ---- what a porter is told ----------------------------------------------------------------------------
+
+/** The component's entry of the newest capture that has it, in a file of its own: the bundle is megabytes. */
+function captureOf(dir: string, row: PlanComponent): string | null {
+  const runs = join(dir, "migrate");
+  const names = [row.name, row.liveName ?? row.name].map(key);
+  const dirs = [dir, ...(existsSync(runs) ? readdirSync(runs).map((d) => join(runs, d)) : [])];
+  const found = dirs
+    .flatMap((at) => {
+      const bundle = readJson<MigrationBundle>(join(at, "manifest.json"));
+      const seen = bundle?.components?.filter((c) => !c.synthetic) ?? [];
+      // The bundle has no names of its own: the plan took each row's selector from it.
+      const entry =
+        seen.find((c) => row.selector && c.selector === row.selector) ??
+        seen.find((c) => names.includes(key(c.role)));
+      return bundle && entry ? [{ at, entry, when: String(bundle.timestamp) }] : [];
+    })
+    .sort((a, b) => a.when.localeCompare(b.when))
+    .at(-1);
+  if (!found) return null;
+  const file = join(dir, "briefs", `port-${slugOf(row.name)}.json`);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify({ ...found.entry, paths_are_under: found.at }, null, 2));
+  return file;
+}
+
+function porterPrompt(
+  dir: string,
+  targetDir: string,
+  s: PortingInput,
+  d: { component: string; attempt: number; branch: string; batch: string },
+): string {
+  const { plan, state, sourceDir } = s;
+  const row = plan.components.find((c) => c.name === d.component);
+  const files = s.components.find((c) => c.name === d.component)?.files ?? [];
+  if (!row) throw new Error(`the plan has no component ${d.component}`);
+  const target = plan.target.name ?? state.target?.platform ?? null;
+  const project = join(dir, plan.source.project?.file ?? "source-project.json");
+  const detail = files.length
+    ? readJson<SourceProject>(project)?.components?.[row.name]
+    : undefined;
+  const names = [row.name, ...(row.liveName ? [row.liveName] : [])];
+  const pages = plan.pages.filter((p) =>
+    p.components?.some((c) => names.some((n) => key(n) === key(c))),
+  );
+  const kit = agentKitRoot();
+  const references = [
+    target && `skills/target-${getTarget(target)?.id ?? target}/SKILL.md`,
+    `skills/source-${state.source?.kind ?? plan.source.kind}/SKILL.md`,
+  ].filter((p) => p && existsSync(join(kit, p)));
+  const facts: Record<string, unknown> = {
+    component: JSON.stringify(row),
+    source_dir: files.length ? sourceDir : "none: build it from the capture and the live page",
+    source_files: files.join(", ") || undefined,
+    source_project: detail ? project : undefined,
+    token_files: files.length && sourceDir ? findTokenFiles(sourceDir).join(", ") : undefined,
+    capture: captureOf(dir, row),
+    prod_url: state.source?.prodUrl ?? plan.url,
+    pages: pages.map((p) => p.path).join(", ") || "every page",
+    routes_file: join(dir, "routes.json"),
+    target: JSON.stringify({ name: target, dir: "the current directory" }),
+    target_file: targetFile(targetDir, target, row) ?? "where the target's conventions put it",
+    branch: d.branch,
+    batch_branch: d.batch,
+  };
+  const before = s.runs
+    .filter(
+      (r) => r.component === d.component && /^(failed|rejected|conflict)$/.test(r.outcome ?? ""),
+    )
+    .slice(-2);
+  return [
+    `target: component=${JSON.stringify(d.component)}`,
+    "",
+    "## Task brief",
+    `Why now: it is pending in the plan. Attempt ${d.attempt}.`,
+    ...(references.length ? [`References: ${references.join(", ")}`] : []),
+    ...Object.entries(facts).flatMap(([k, v]) => (v ? [`${k}: ${v}`] : [])),
+    ...(detail?.propsBlock ? ["", "Its props in the source:", detail.propsBlock] : []),
+    ...(before.length
+      ? ["", "What came back from the last attempts:", ...before.map((r) => `- ${r.reason}`)]
+      : []),
+    "",
+    `Conventions (target repo): ${JSON.stringify(state.conventions?.rules ?? [])}`,
+    `Gates (target repo): ${JSON.stringify(state.conventions?.gates ?? [])}`,
+    "",
+    skillPart("dispatch", "porting", { batch: d.batch }),
+  ].join("\n");
+}
+
+/**
+ * Porting with everything it runs on, for the run loop, the hub and the CLI: the same options as
+ * `runPageLoopIn` (`commands/loop-page.ts`). `git` puts its pushes and its PR on the organization's GitHub.
+ */
+export function runPortingIn(
+  dirIn: string,
+  o: Pick<LocalWorkerOptions, "credential" | "tools" | "approvals"> & {
+    git?: () => GitAccess;
+    signal: AbortSignal;
+  },
+): Promise<PortingOutcome> {
+  const dir = resolve(dirIn);
+  const repoDir = dirname(dir);
+  const repo = readJson<Json>(join(dir, "migration.json"))?.target?.repo;
+  const { credential, tools, approvals } = o;
+  return withGitAccess(o.git, () =>
+    runPorting(
+      { dir, signal: o.signal },
+      {
+        worker: localWorker({ dir, repoDir, credential, tools, approvals }),
+        github: portingGitHub(repoDir, repo),
+        repoDir,
+      },
+    ),
+  );
+}
+
+// ---- the real GitHub ----------------------------------------------------------------------------------
+
+export function portingGitHub(repoDir: string, repo?: string): PortingGitHub {
+  const at = repo ? ["--repo", repo] : [];
+  return {
+    find: async (branch) => {
+      const args = ["pr", "list", ...at, "--head", branch, "--state", "all", "--limit", "1"];
+      const [pr] = JSON.parse(await ghCall([...args, "--json", "number,state"], repoDir, 30_000));
+      return pr ? { pr: pr.number, state: pr.state.toLowerCase() } : null;
+    },
+    open: async ({ branch, base, title, body }) => {
+      const args = ["pr", "create", ...at, "--head", branch, "--base", base];
+      const url = await ghCall([...args, "--title", title, "--body", body], repoDir, 60_000);
+      const pr = Number(/\/pull\/(\d+)/.exec(url)?.[1]);
+      if (!pr) throw new Error(`gh did not say which PR it opened: ${url.slice(0, 200)}`);
+      return pr;
+    },
+  };
+}

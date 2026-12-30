@@ -47,6 +47,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   with a deadline (`autonomy.contract.huntMinutes`; 0 = off, said in the summary), checks its answer in code
   and files its drafts through the triager's path, and writes one `round-summary` event from the records,
   with the fields the hub's screens read, without a model.
+* **Porting in the hub (#967 a).** `runPorting` sends one `porter` per pending component of the active
+  milestone's pages, with its source files, its capture and its place in the target, shared ones first and several
+  at once. Code decides what is ported: the file is committed, and the target's gates pass on the batch's branch.
+  Dollars, turns and dispatches are bounded across components; an unknown source or two failed attempts become a
+  question while the others go on. A batch is one PR. The run loop does not call it yet.
 
 ### Security
 

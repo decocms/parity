@@ -21,7 +21,6 @@ import { emitEvent } from "../events.ts";
 import { normPath } from "../migrate/coverage.ts";
 import {
   CLAIM_RENEW_MS,
-  CLAIM_TTL_MS,
   type MigrationPlan,
   claimRow,
   heartbeat,
@@ -72,7 +71,7 @@ import {
   idOf,
   route,
 } from "./router.ts";
-import { type TaskResult, type Worker, type WorkerTask, runProcess } from "./worker.ts";
+import { type Worker, type WorkerTask, lendTo, runProcess } from "./worker.ts";
 
 /** What the loop asks GitHub. Every one throws when it cannot answer: "no PR" and "no reply" are not the same. */
 export interface GitHub {
@@ -240,31 +239,7 @@ export async function runPageLoop(
     if (!r.ok) throw new Error(`the question could not be written: ${r.error}`);
   };
 
-  /** Hand a task to the worker and stop believing in it when it stops beating. */
-  async function lend(task: WorkerTask): Promise<TaskResult> {
-    const own = new AbortController();
-    // Counted in our own ticks and not in time: after the machine slept, both of us were away.
-    let missed = 0;
-    let timer: NodeJS.Timeout | undefined;
-    const silent = new Promise<TaskResult>((done) => {
-      timer = setInterval(() => {
-        if (++missed < CLAIM_TTL_MS / CLAIM_RENEW_MS) return;
-        own.abort(new Error("the worker stopped answering"));
-        done({ status: "lost", reason: "the worker stopped answering" });
-      }, deps.renewMs ?? CLAIM_RENEW_MS);
-    });
-    try {
-      const lease = {
-        signal: AbortSignal.any([signal, own.signal]),
-        beat: () => {
-          missed = 0;
-        },
-      };
-      return await Promise.race([deps.worker.run(task, lease), silent]);
-    } finally {
-      clearInterval(timer);
-    }
-  }
+  const lend = (task: WorkerTask) => lendTo(deps.worker, task, signal, deps.renewMs);
 
   /** The PR a writer opened, put on its cards. Without it the router would send the writer again. */
   async function link(state: RouterState): Promise<void> {

@@ -906,6 +906,32 @@ end. A second loop on the same page waits for the first.
   provisional until measured (#911).
 - **Not the sign-off.** Its measurement walks no flow. Run the full `parity run` before go-live.
 
+### Porting (`src/hub/porting.ts`)
+
+`runPortingIn(dir, options)` ports what the active milestone needs. Nothing starts it on its own, and the run
+loop does not call it yet. It holds `.parity/porting.lock` while its process lives, asks `routePorting()`
+(`src/hub/porting-router.ts`), carries the answer out and asks again.
+
+- **Scope.** The global components, then the ones on the active milestone's pages that `routes.json` allows, where
+  the plan says `pending`. A page with no component list, a name with no row, or no page at all is a question.
+- **Order.** Globals first, one by one. Then a component after the ones its source imports, up to
+  `budget.maxParallel` at once, and never two that bring the same shared file over.
+- **What a porter gets.** Its source file and every local file that one imports, its props, its entry of the
+  newest capture, the file to write in the target, the target's rules and gates, and what the last attempts came
+  back with.
+- **Ported is a fact.** Each component has a branch of its own. Code checks that its file is in the commits and
+  not empty, merges it into the batch's branch, runs `conventions.gates` there (`<pm> run build` when none is
+  recorded), and only then moves the batch's branch and sets the row `done`. One lands at a time.
+- **One PR per batch.** With nothing left, the batch (`parity/port-<n>-<id>`) becomes one PR to `target.branch`,
+  and a person merges it. GitHub says that it is merged, not the answer.
+- **Questions.** A component with no known source (`retry`, `from-capture`, `skip`), or with two failed attempts
+  (`retry`, `skip`). The others go on; the PR waits for all of them.
+- **Limits.** Each dispatch has its own, and all of them together `budget.porting` `{usd, turns, dispatches}`
+  (80, 2400, 60 when absent; provisional), and `budget.tokens`. A dispatch nobody can price counts as its whole
+  ceiling. At a limit it asks; `retry` allows as much again.
+- **Killed.** The next start closes what was running as `lost`, which is no attempt, and goes on in the same
+  checkout.
+
 ### A whole migration's loop (`src/hub/run-loop.ts`)
 
 ```bash

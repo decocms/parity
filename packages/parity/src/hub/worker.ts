@@ -16,7 +16,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { hostname, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { CLAIM_RENEW_MS } from "../migrate/plan.ts";
+import { CLAIM_RENEW_MS, CLAIM_TTL_MS } from "../migrate/plan.ts";
 import { readJson } from "./data.ts";
 import { claimLock, newRec, releaseLock } from "./dir-lock.ts";
 import {
@@ -77,6 +77,37 @@ export interface Worker {
   run(task: WorkerTask, lease: TaskLease): Promise<TaskResult>;
   /** Give the checkouts back. Returns the ones it kept, because they hold something that is nowhere else. */
   close(): Promise<Array<{ path: string; why: string }>>;
+}
+
+/** Hand a task to the worker and stop believing in it when it stops beating. */
+export async function lendTo(
+  worker: Worker,
+  task: WorkerTask,
+  signal: AbortSignal,
+  renewMs = CLAIM_RENEW_MS,
+): Promise<TaskResult> {
+  const own = new AbortController();
+  // Counted in our own ticks and not in time: after the machine slept, both of us were away.
+  let missed = 0;
+  let timer: NodeJS.Timeout | undefined;
+  const silent = new Promise<TaskResult>((done) => {
+    timer = setInterval(() => {
+      if (++missed < CLAIM_TTL_MS / CLAIM_RENEW_MS) return;
+      own.abort(new Error("the worker stopped answering"));
+      done({ status: "lost", reason: "the worker stopped answering" });
+    }, renewMs);
+  });
+  try {
+    const lease = {
+      signal: AbortSignal.any([signal, own.signal]),
+      beat: () => {
+        missed = 0;
+      },
+    };
+    return await Promise.race([worker.run(task, lease), silent]);
+  } finally {
+    clearInterval(timer);
+  }
 }
 
 // ---- processes ------------------------------------------------------------------------------------

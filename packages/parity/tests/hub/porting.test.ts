@@ -1,0 +1,341 @@
+import { spawn } from "node:child_process";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { lastPorting, portingGitHub } from "../../src/hub/porting.ts";
+import { setGhRunner } from "../../src/hub/pr-state.ts";
+import { answerQuestion, readQuestions } from "../../src/questions.ts";
+import { waitFor } from "../helpers/wait-for.ts";
+import { failure, git } from "./dispatch.rig.ts";
+import { OK, type Porter, commit, good, store } from "./porting.rig.ts";
+
+vi.unmock("../../src/llm/providers/claude-agent-sdk.ts");
+vi.setConfig({ testTimeout: 120_000 });
+
+let s: ReturnType<typeof store>;
+beforeEach(() => {
+  vi.stubEnv("PARITY_HUB_URL", "");
+  s = store();
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  s.cleanup();
+});
+const open = () => readQuestions(s.dir).filter((q) => q.status === "open");
+const answer = (id: string, a: string) =>
+  expect(answerQuestion(s.dir, id, a, { by: "owner" }).ok).toBe(true);
+const DONE = { Header: "done", Hero: "done", Card: "done", Shelf: "done" };
+
+describe("a page from zero", () => {
+  it("ports the shared one first, then the imported before its importer, and opens one PR", async () => {
+    const out = await s.run(async (o) => {
+      // These two need nothing of each other: each waits until the other one is at work too.
+      if (/Hero|Card/.test(o.component)) await waitFor(() => s.load.max === 2);
+      return good(o) as string;
+    });
+    expect(out).toMatchObject({ end: "waiting", kept: [] });
+    expect(s.status()).toEqual(DONE);
+    const order = s.seen.map((x) => x.component);
+    expect(order).toHaveLength(4);
+    expect(order[0]).toBe("Header");
+    expect(order.indexOf("Card")).toBeLessThan(order.indexOf("Shelf"));
+    expect(s.load.max).toBe(2);
+    // Each landed on the batch, and nothing reached the target's branch.
+    for (const name of Object.keys(DONE)) {
+      expect(s.at(s.batch(), `src/sections/${name}.tsx`)).toContain(name);
+      expect(s.at("trunk", `src/sections/${name}.tsx`)).toBeNull();
+    }
+    expect(s.prs).toHaveLength(1);
+    expect(s.prs[0]?.branch).toBe(s.batch());
+    expect(open().map((q) => q.blocks)).toEqual(["porting: merge PR 1"]);
+
+    // Merged on GitHub: the next start says so, answers its own question and stops.
+    (s.prs[0] as { state: string }).state = "merged";
+    expect(await s.run(good)).toMatchObject({ end: "stop", why: "ported", questions: [] });
+    expect(lastPorting(s.events("porting-end"))).toMatchObject({ end: "stop", why: "ported" });
+    expect(s.seen).toHaveLength(4);
+    expect(git(s.remote, "branch", "--list", "parity/*").split("\n")).toHaveLength(1);
+  });
+
+  it("gives a porter its files, its measured data and where to put it", async () => {
+    s.put("manifest.json", {
+      timestamp: "x",
+      components: [
+        { role: "banner", selector: ".Hero", html: "<b>hi</b>", screenshotPath: "h.png" },
+      ],
+    });
+    s.put("source-project.json", {
+      components: {
+        Card: { file: "sections/Card.tsx", propsBlock: "export interface Props { title }" },
+      },
+    });
+    await s.run(good);
+    const of = (c: string) => s.seen.find((x) => x.component === c)?.prompt ?? "";
+    expect(of("Shelf")).toContain("source_files: sections/Shelf.tsx, sections/Card.tsx\n");
+    expect(of("Shelf")).toContain(`source_dir: ${s.source}`);
+    expect(of("Shelf")).toContain("target_file: src/sections/Shelf.tsx");
+    expect(of("Shelf")).toContain("no-inline-style");
+    expect(of("Shelf")).toContain("skills/target-tanstack-deco/SKILL.md");
+    expect(of("Card")).toContain("export interface Props { title }");
+    const capture = /^capture: (.*)$/m.exec(of("Hero"))?.[1] as string;
+    expect(JSON.parse(readFileSync(capture, "utf8"))).toMatchObject({ html: "<b>hi</b>" });
+    expect(of("Shelf")).not.toMatch(/^capture:/m);
+  });
+
+  it("does not start without the owner's contract", async () => {
+    s.put("migration.json", { phase: "porting" });
+    expect(await s.run(good)).toMatchObject({ end: "failed", reason: /contract/ });
+    expect(s.seen).toEqual([]);
+  });
+});
+
+describe("facts decide, not the porter's word", () => {
+  const cases: Array<[string, Porter, RegExp]> = [
+    ["nothing was committed", () => OK, /nothing was committed/],
+    [
+      "the file is not there",
+      ({ cwd }) => commit(cwd, { "notes.md": `${Math.random()}` }),
+      /src\/sections\/Hero\.tsx is not in the commits/,
+    ],
+    [
+      "the file is empty",
+      ({ cwd, file }) => {
+        if (!existsSync(join(cwd, file))) commit(cwd, { [file]: "" });
+        return OK;
+      },
+      /is empty/,
+    ],
+    [
+      "the gate fails",
+      ({ cwd, file }) => commit(cwd, { [file]: `${Math.random()}`, broken: "" }),
+      /gates failed \(exit 1\)/,
+    ],
+  ];
+  it.each(cases)("%s: two attempts, a question, and the others go on", async (_, bad, why) => {
+    s.only("Hero", "Card");
+    const out = await s.run((o) => (o.component === "Hero" ? bad(o) : good(o)));
+    expect(out).toMatchObject({ end: "waiting" });
+    expect(s.status()).toEqual({ Card: "done", Hero: "pending" });
+    expect(s.seen.filter((x) => x.component === "Hero")).toHaveLength(2);
+    // The second attempt was told why the first one did not count.
+    expect(s.seen.filter((x) => x.component === "Hero")[1]?.prompt).toMatch(why);
+    expect(open()).toMatchObject([
+      { blocks: "porting: component Hero", question: expect.stringMatching(why) },
+    ]);
+    expect(s.at(s.batch(), "src/sections/Hero.tsx")).toBeNull();
+    expect(s.at(s.batch(), "broken")).toBeNull();
+    // Not all of it is in, so there is no PR to merge yet.
+    expect(s.prs).toEqual([]);
+
+    // Asked again with nothing answered: nothing is dispatched.
+    const before = s.seen.length;
+    expect(await s.run(good)).toMatchObject({ end: "waiting" });
+    expect(s.seen).toHaveLength(before);
+  });
+
+  it("lands on the owner's retry, and leaves out what the owner skips", async () => {
+    s.only("Hero", "Shelf", "Card");
+    const bad: Porter = (o) =>
+      /Hero|Shelf/.test(o.component) ? 'PARITY_RESULT: {"ok": false, "notes": "no idea"}' : good(o);
+    await s.run(bad);
+    const id = (c: string) => open().find((q) => q.blocks?.endsWith(c))?.id as string;
+    expect(open()).toHaveLength(2);
+    expect(open()[0]?.question).toContain("no idea");
+    answer(id("Hero"), "retry");
+    answer(id("Shelf"), "skip");
+    expect(await s.run(good)).toMatchObject({ end: "waiting" });
+    expect(s.status()).toEqual({ Hero: "done", Card: "done", Shelf: "skipped" });
+    expect(s.prs[0]?.body).toMatch(/Left out by the owner:\n\n- Shelf/);
+  });
+
+  it("takes a file the target's conventions put elsewhere, and a commit nobody pushed", async () => {
+    s.only("Hero", "Card");
+    await s.run(({ cwd, component }) => {
+      commit(cwd, { [`src/ui/${component}.tsx`]: component }, component !== "Hero");
+      return OK;
+    });
+    expect(s.status()).toEqual({ Hero: "done", Card: "done" });
+    expect(s.at(s.batch(), "src/ui/Hero.tsx")).toBe("Hero");
+  });
+
+  it("never lands on a gate that could not run", async () => {
+    s.cleanup();
+    s = store({ conventions: { gates: ["true"] } });
+    const out = await s.run(good);
+    expect(out).toMatchObject({ end: "waiting" });
+    expect(open()).toMatchObject([{ blocks: "porting: gate" }]);
+    expect(s.ends("land").map((e) => e.outcome)).toEqual(["error", "error"]);
+    // Not the porter's failure: it is not sent again.
+    expect(s.seen).toHaveLength(1);
+    expect(s.status().Header).toBe("pending");
+  });
+
+  it("runs the build when no gate is on record", async () => {
+    s.cleanup();
+    s = store({ conventions: { packageManager: "bun", gates: [] } });
+    s.only("Hero");
+    await s.run(good);
+    // This target has no build script, so that is a no, and not a pass.
+    expect(s.ends("land")[0]).toMatchObject({ outcome: "rejected", reason: /build/ });
+  });
+});
+
+describe("two ports on the same lines", () => {
+  it("sends the second one back to merge, and it lands", async () => {
+    s.only("Hero", "Card");
+    const both: Porter = ({ cwd, file, component, prompt }) => {
+      if (prompt.includes("it conflicts with")) {
+        const batch = /^batch_branch: (.*)$/m.exec(prompt)?.[1] as string;
+        git(cwd, "fetch", "-q", "origin", batch);
+        expect(() => git(cwd, "merge", "-q", `origin/${batch}`)).toThrow();
+        commit(cwd, { "src/registry.ts": "Hero, Card" });
+      } else
+        commit(cwd, {
+          [file]: component,
+          ...(/Hero|Card/.test(component) ? { "src/registry.ts": component } : {}),
+        });
+      return OK;
+    };
+    expect(await s.run(both)).toMatchObject({ end: "waiting" });
+    expect(s.ends("land").filter((e) => e.outcome === "conflict")).toHaveLength(1);
+    expect(s.status()).toEqual({ Hero: "done", Card: "done" });
+    expect(s.at(s.batch(), "src/registry.ts")).toBe("Hero, Card");
+  });
+});
+
+describe("limits", () => {
+  it("stops at the ceiling of all components together, and a retry allows as much again", async () => {
+    s.cleanup();
+    s = store({ budget: { maxParallel: 1, porting: { dispatches: 1 } } });
+    s.only("Hero", "Card");
+    expect(await s.run(good)).toMatchObject({ end: "waiting" });
+    expect(s.seen).toHaveLength(1);
+    expect(open()).toMatchObject([{ blocks: "porting: budget" }]);
+    answer(open()[0]?.id as string, "retry");
+    await s.run(good);
+    expect(s.seen).toHaveLength(2);
+    expect(s.status()).toEqual({ Hero: "done", Card: "done" });
+  });
+
+  it("pauses on the account's usage limit, and that is no attempt", async () => {
+    s.only("Hero");
+    const out = await s.run(() =>
+      failure("error_during_execution", { terminal_reason: "blocking_limit" }),
+    );
+    expect(out).toMatchObject({ end: "paused", why: "usage-limit" });
+    expect(s.ends("port").map((e) => e.outcome)).toEqual(["usage"]);
+    // The next start sends it again, as its first attempt.
+    await s.run(good);
+    expect(s.seen[1]?.prompt).toContain("Attempt 1.");
+    expect(s.status()).toEqual({ Hero: "done" });
+  });
+
+  it("starts nothing while the machine has no room", async () => {
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(new Error("enough")), 500);
+    expect(await s.run(good, { admits: () => false, signal: stop.signal })).toMatchObject({
+      end: "paused",
+    });
+    expect(s.seen).toEqual([]);
+  });
+});
+
+describe("killed", () => {
+  it("goes on from the record: nothing is ported twice, and no lease stays", async () => {
+    const child = spawn("bun", [join(import.meta.dirname, "porting.child.ts"), s.dir, s.work], {
+      stdio: ["ignore", "pipe", "inherit"],
+      env: { ...process.env, PARITY_HUB_URL: "" },
+    });
+    let said = "";
+    child.stdout.on("data", (b) => {
+      said += b;
+    });
+    await waitFor(() => said.includes("working on Hero"));
+    child.kill("SIGKILL");
+    await new Promise((ok) => child.once("exit", ok));
+    expect(s.status()).toMatchObject({ Header: "done", Hero: "pending" });
+
+    const seen: string[] = [];
+    const out = await s.run(({ cwd, component, file }) => {
+      seen.push(component);
+      // What the killed one had written and not committed is still in its checkout.
+      if (component === "Hero") expect(readFileSync(join(cwd, "half.txt"), "utf8")).toBe("half");
+      commit(cwd, { [file]: component });
+      return OK;
+    });
+    expect(out).toMatchObject({ end: "waiting" });
+    expect(s.status()).toEqual(DONE);
+    expect(seen).not.toContain("Header");
+    expect(s.ends("port").filter((e) => e.outcome === "lost")).not.toHaveLength(0);
+    expect(existsSync(join(s.dir, "porting.lock"))).toBe(false);
+  });
+
+  it("finds a landing that was pushed and not written down", async () => {
+    s.only("Header");
+    await s.run(good);
+    // As if it had died after the push: neither the plan nor the event says it landed.
+    const plan = JSON.parse(readFileSync(join(s.dir, "migration-plan.json"), "utf8"));
+    for (const c of plan.components) if (c.name === "Header") c.status = "pending";
+    s.put("migration-plan.json", plan);
+    const log = join(s.dir, "events.jsonl");
+    const kept = readFileSync(log, "utf8")
+      .split("\n")
+      .filter((l) => !(l.includes('"port-end"') && l.includes('"land"')));
+    writeFileSync(log, kept.join("\n"));
+    const before = s.seen.length;
+    const head = s.at(s.batch(), "src/sections/Header.tsx");
+    await s.run(good);
+    expect(s.seen).toHaveLength(before);
+    expect(s.status().Header).toBe("done");
+    expect(s.at(s.batch(), "src/sections/Header.tsx")).toBe(head);
+  });
+
+  it("lets one loop at a time in", async () => {
+    s.only("Hero");
+    let second: unknown;
+    await s.run(async (o) => {
+      second ??= await s.run(good);
+      return (await good(o)) as string;
+    });
+    expect(second).toMatchObject({ end: "paused", reason: /another porting loop/ });
+  });
+});
+
+describe("a PR closed without a merge", () => {
+  it("is asked about, and never read as merged", async () => {
+    s.only("Hero");
+    await s.run(good);
+    (s.prs[0] as { state: string }).state = "closed";
+    git(s.remote, "branch", "-D", s.batch());
+    expect(await s.run(good)).toMatchObject({ end: "waiting" });
+    const q = open().find((x) => x.blocks === "porting: closed PR 1");
+    answer(String(q?.id), "retry");
+    await s.run(good);
+    expect(s.prs).toHaveLength(2);
+    // The branch was deleted with it, and the work is back.
+    expect(s.at(s.batch(), "src/sections/Hero.tsx")).toContain("Hero");
+  });
+});
+
+describe("the real GitHub", () => {
+  it("reads the newest PR of a branch, opens one, and never reads a failure as none", async () => {
+    const calls: string[][] = [];
+    let said = '[{"number": 7, "state": "MERGED"}]';
+    setGhRunner(async (args) => {
+      calls.push(args);
+      return said;
+    });
+    const gh = portingGitHub(s.work, "acme/store");
+    expect(await gh.find("parity/port-1")).toEqual({ pr: 7, state: "merged" });
+    expect(calls[0]).toEqual(expect.arrayContaining(["--state", "all", "--repo", "acme/store"]));
+    said = "[]";
+    expect(await gh.find("parity/port-1")).toBeNull();
+    said = "https://github.com/acme/store/pull/8\n";
+    const pr = { branch: "parity/port-1", base: "trunk", title: "t", body: "b" };
+    expect(await gh.open(pr)).toBe(8);
+    said = "";
+    await expect(gh.open(pr)).rejects.toThrow(/did not say/);
+    await expect(gh.find("parity/port-1")).rejects.toThrow();
+    setGhRunner();
+  });
+});
