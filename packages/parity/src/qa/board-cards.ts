@@ -75,6 +75,12 @@ export function shortError(message: string): string {
 const MARKER = /<!--\s*parity-sweep fp=([0-9a-f]+) host=(\S+?)\s*-->/;
 /** The finding id `filedCardBody` writes next to the marker (cards filed before it carry none). */
 const FINDING_ID = /<!--\s*parity-finding id=(\S+?)\s*-->/;
+/**
+ * The run a card was filed from: the body's footer, `_<source> <runId> · <YYYY-MM-DD>_` (capBody in
+ * board/sweep-cards.ts). A finding id is check + page, not a defect (`vitals:/::mobile` names every
+ * vitals finding of that page, ever), so the id ties a card to a finding only within one run.
+ */
+const FOOTER_RUN = /^_.+ (\S+) · \d{4}-\d{2}-\d{2}_\s*$/m;
 /** `summaryCardTitle` in board/sweep-cards.ts: one per host-month, filed even when the sweep found nothing. */
 const SUMMARY = /^\[QA\] Sweep (\S+) \d{4}-\d{2}$/;
 const SEVERITY = /^Severidade:\s*(critical|high|medium|low)\b/m;
@@ -141,6 +147,7 @@ export function boardRows(
     const severity = SEVERITY.exec(body)?.[1] ?? PRIORITY[String(t.priority ?? "").toLowerCase()] ?? "unknown";
     const page = pathOf(PAGE.exec(body)?.[1]);
     const findingId = FINDING_ID.exec(body)?.[1];
+    const runId = FOOTER_RUN.exec(body)?.[1];
     // When it entered its lane: for a done/merged card, when the fix was claimed. Readiness weighs
     // that claim against the newest run (closed before a run that still reproduces = regression).
     const since = t.statusSince ?? t.updatedAt ?? undefined;
@@ -155,6 +162,7 @@ export function boardRows(
       fp: m[1],
       host: m[2],
       ...(findingId ? { findingId: safeDecode(findingId) } : {}),
+      ...(runId ? { runId } : {}),
       ...(CLOSED.has(String(t.status)) && since ? { closedAt: since } : {}),
       from: BOARD_FROM,
     });
@@ -274,6 +282,8 @@ export interface BoardCard extends QueueCard {
   keySeq?: string;
   /** The id of the finding the card was filed from (`parity-finding id=`). */
   findingId?: string;
+  /** The run the card was (last) filed from, read from the body's footer. */
+  runId?: string;
 }
 
 /** What the last sync left: its record and this sync's rows as queue cards. Null when no sync ever ran. */
@@ -294,6 +304,7 @@ export function readBoardSync(dir: string): { record: BoardSyncRecord; cards: Bo
       ...(typeof o.boardStatus === "string" ? { boardStatus: o.boardStatus } : {}),
       ...(typeof o.keySeq === "string" ? { keySeq: o.keySeq } : {}),
       ...(typeof o.findingId === "string" ? { findingId: o.findingId } : {}),
+      ...(typeof o.runId === "string" ? { runId: o.runId } : {}),
     });
   }
   return { record: b, cards };

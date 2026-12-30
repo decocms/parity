@@ -32,8 +32,8 @@ const issue = (over: Partial<Issue> = {}): Issue =>
     ...over,
   }) as Issue;
 
-const runInfo = (url = CAND): SweepRunInfo => ({
-  runId: "2026-12-20T10-00-00",
+const runInfo = (url = CAND, runId = "2026-12-20T10-00-00"): SweepRunInfo => ({
+  runId,
   url,
   timestamp: "2026-12-20T10:00:00Z",
   totals: { pages: 3, issues: 1, critical: 0, high: 1, medium: 0, low: 0 },
@@ -41,11 +41,11 @@ const runInfo = (url = CAND): SweepRunInfo => ({
 
 let seq = 470;
 /** A board item as TASK_BOARD_ITEM_LIST returns it for a card parity filed. */
-const filed = (i: Issue, status: string, url = CAND, statusSince = "2026-12-20T13:00:00Z"): StudioTask => ({
+const filed = (i: Issue, status: string, url = CAND, statusSince = "2026-12-20T13:00:00Z", runId?: string): StudioTask => ({
   id: `board_${++seq}`,
   keySeq: String(seq),
   title: issueCardTitle(i),
-  description: filedCardBody(i, runInfo(url)),
+  description: filedCardBody(i, runInfo(url, runId)),
   status,
   priority: "none",
   type: "task",
@@ -341,11 +341,28 @@ describe("standalone readiness `cards` from the board", () => {
     expect(cards()?.status).toBe("pass");
   });
 
-  it("FALSE POSITIVE guard: a card the card-reviewer rewrote (new summary, so a new fingerprint) still files its finding by id", async () => {
+  it("FALSE POSITIVE guard: a card the card-reviewer rewrote (new summary, so a new fingerprint) still files its finding by id, from the same run", async () => {
     const hi = issue();
     report("2026-12-20T12-00-00", [hi]);
-    await sync([filed({ ...hi, summary: "Home: hero banner absent on the candidate, the slot renders empty" }, "archived")]);
+    const rewritten = { ...hi, summary: "Home: hero banner absent on the candidate, the slot renders empty" };
+    await sync([filed(rewritten, "archived", CAND, "2026-12-20T13:00:00Z", "2026-12-20T12-00-00")]);
+    expect(readBoardSync(dir)?.cards[0]?.runId).toBe("2026-12-20T12-00-00");
     expect(cards()?.status).toBe("pass");
+  });
+
+  it("FALSE PASS guard: the same finding id on an OLD archived card of another defect does not answer for a new one", async () => {
+    // ids are check + page: `vitals:/::mobile` named an LCP defect archived months ago, and names a
+    // different high defect today. The id says "filed", never "decided".
+    const old = issue({ id: "vitals:/::mobile", check: "web-vitals", summary: "LCP 4.1s on the home (mobile)" });
+    const today = issue({ id: "vitals:/::mobile", check: "web-vitals", summary: "CLS 0.42 on the home: the banner pushes the grid (mobile)" });
+    report("2026-12-20T12-00-00", [today]);
+    await sync([filed(old, "archived", CAND, "2026-09-01T00:00:00Z", "2026-08-30T10-00-00")]);
+    const c = cards();
+    expect(c?.status).toBe("unknown");
+    expect(c?.detail).toContain("só casam por id");
+    // an open lower-severity card of the old defect does not answer for it either
+    await sync([filed({ ...old, severity: "medium" }, "todo", CAND, "2026-09-01T00:00:00Z", "2026-08-30T10-00-00")]);
+    expect(cards()?.status).toBe("unknown");
   });
 
   it("REGRESSION guard: a card marked done BEFORE the run, whose finding the run still reproduces, fails", async () => {

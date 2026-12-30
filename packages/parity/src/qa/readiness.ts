@@ -467,14 +467,19 @@ function contractReadiness(dir: string, ctx: StandaloneContext, opts: ReadinessO
     const unfiled: RawRun[] = [];
     const regressed: Array<{ f: RawRun; c: BoardCard }> = [];
     const unverified: Array<{ f: RawRun; c: BoardCard }> = [];
+    const unanswered: Array<{ f: RawRun; c: BoardCard }> = [];
     for (const f of run.hot) {
-      const ms = [
-        ...new Set([
-          ...findingFingerprints(f, hosts).flatMap((fp) => byFp.get(fp) ?? []),
-          ...(typeof f.id === "string" ? (byId.get(f.id) ?? []) : []),
-        ]),
-      ];
-      if (!ms.length) unfiled.push(f);
+      // A finding id is check + page (`vitals:/::mobile`, `visual:heatmap:<key>:<i>`), not a defect:
+      // the same id months apart can be two different defects. So the id alone only says the
+      // finding was FILED; a card answers for it (open, archived, done) only on a fingerprint match,
+      // or on the same id filed from this very run (the card footer's run id).
+      const byFingerprint = findingFingerprints(f, hosts).flatMap((fp) => byFp.get(fp) ?? []);
+      const sameId = typeof f.id === "string" ? (byId.get(f.id) ?? []) : [];
+      const ms = [...new Set([...byFingerprint, ...sameId.filter((c) => c.runId === last.id)])];
+      if (!ms.length) {
+        if (sameId.length) unanswered.push({ f, c: sameId[0]! });
+        else unfiled.push(f);
+      }
       // Still open: the board tracks it (an open high card already failed above; a lower one is the
       // owner's call on severity).
       else if (ms.some((c) => OPEN.has(c.status))) continue;
@@ -510,6 +515,13 @@ function contractReadiness(dir: string, ctx: StandaloneContext, opts: ReadinessO
             : " (nunca arquivado, ou retido pela revisão de cards ou pelo gate de prova do qa file: arquive com evidência via parity qa file --yes, ou rode de novo para confirmar a correção)"
         }`,
         runAt,
+      );
+    }
+    if (unanswered.length) {
+      const { f, c } = unanswered[0]!;
+      return unknown(
+        `${unanswered.length} achado(s) alto/crítico do run ${last.id} só casam por id com um card de outro run: ${ref(c)} (${c.boardStatus}${c.runId ? `, run ${c.runId}` : ""}) não responde por ${String(f.summary).slice(0, 80)}; o id é check + página, não o defeito (arquive este achado, ou rode de novo)`,
+        { ...runAt, evidence: ev.evidence },
       );
     }
     if (unverified.length) {
