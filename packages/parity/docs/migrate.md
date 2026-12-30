@@ -1049,7 +1049,9 @@ asks again. One answer at a time: run a page's loop, move the phase, park a ques
   it. The files whose links have to change become one card per page that shows them, and a catch-all
   that answers 200 becomes one too (`qa/nav-strategy/findings.json`, `parity qa file`), so the candidate URL has to
   be recorded. The page loops fix them. A later visit (the plan grew) keeps the findings of the cards still open in
-  that file; a file one of them holds stays on that card, with the new routes added. A choice the agent leaves to
+  that file; a file one of them holds stays on that card, with the new routes added. The end lists the routes whose
+  links were looked at (`checked`): a route added later gets that look too, also when its mode is already recorded,
+  and an end from before the list was kept costs one more look. A choice the agent leaves to
   the owner is parked, each one once and five at most, and the agent gets every answer; the same question again is
   a failure. A plan with one
   route is `skipped`. Then the phase moves to `triage`.

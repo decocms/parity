@@ -105,6 +105,98 @@ describe("a section on the server on one side only", () => {
   });
 });
 
+describe("a section nobody can settle", () => {
+  const LATE = `<section class="tiles"><h2>Shop by category</h2><a href="/shoes">Shoes</a><a href="/bags">Bags and more</a></section>`;
+  const cards = (n: number) => CARDS.split("</li>").slice(0, n).join("</li>") + (n ? "</li>" : "");
+  /** The page with only the first `n` cards of the shelf. */
+  const partial = (n: number) => PAGE.replace(CARDS, cards(n));
+  const unsettled = (r: ReturnType<typeof check>) =>
+    r.issues.filter((i) => i.id.startsWith("server-html:sections-unsettled:"));
+  const sections = (r: ReturnType<typeof check>) =>
+    (r.data?.pages as Array<{ sections: object }>)[0]?.sections;
+
+  it.each([
+    ["1 of 6 cards came with the server", PAGE, partial(1), "Best sellers (10 of 14"],
+    ["its links are the menu's too", HEADER + LATE + FAQ, HEADER + FAQ, "Shop by category (5 of 5"],
+    [
+      // More of its own than of the menu's, but not enough of either.
+      "half of a section with the menu's links came with the server",
+      HEADER +
+        LATE.replace("</section>", "<p>New this week</p><p>Made to last</p></section>") +
+        FAQ,
+      HEADER + LATE.replace(/<a.*<\/a>/, "") + FAQ,
+      "Shop by category (6 of 7",
+    ],
+  ])("is said with its counts and the page is not judged right: %s", (_, all, raw, said) => {
+    for (const r of [
+      check({ raw: all }, { raw, live: all }),
+      check({ raw, live: all }, { raw: all }),
+    ]) {
+      expect(ids(r).filter((x) => x.includes("-only:"))).toEqual([]);
+      expect(unsettled(r)).toMatchObject([{ severity: "low", inconclusive: true }]);
+      expect(unsettled(r)[0]?.details).toContain(said);
+      expect(r).toMatchObject({ status: "warn", compared: 0, passed: 0, inconclusive: 1 });
+      expect(sections(r)).toMatchObject({ judged: false });
+    }
+    // Nobody asked a plain run for it: a note, and the page still counts as compared.
+    const plain = check({ raw: all }, { raw, live: all }, false);
+    expect(unsettled(plain)).toHaveLength(1);
+    expect(plain).toMatchObject({ status: "pass", compared: 1, passed: 1, inconclusive: 0 });
+    expect(sections(plain)).toMatchObject({ judged: false });
+  });
+
+  // False positives: what differs on any real page between two visits, on a page both servers send whole.
+  it.each([
+    ["the same page", PAGE, PAGE],
+    ["one card of six later", partial(5), PAGE],
+    ["another product in the shelf", PAGE.replaceAll("Shoe model a", "Boot model z"), undefined],
+    ["prices and a stock label", PAGE.replaceAll(",90", ",10"), `${PAGE}<p>Only a few left</p>`],
+    ["a greeting", PAGE, PAGE.replace("Acme</a>", "Acme</a><p>Hello, Maria</p>")],
+    // The browser clones the menu into a drawer and the first slides into a carousel.
+    [
+      "clones made in the browser",
+      PAGE,
+      PAGE.replace("</nav>", `</nav>${HEADER.match(/<nav>.*<\/nav>/)?.[0]}`).replace(
+        CARDS,
+        CARDS + CARDS,
+      ),
+    ],
+  ])("is not said of small differences: %s", (_, raw, live) => {
+    const r = check({ raw: PAGE }, { raw, live });
+    expect(ids(r).filter((x) => !x.startsWith("differs:"))).toEqual([]);
+    expect(r).toMatchObject({ status: "pass", compared: 1, passed: 1 });
+    expect(sections(r)).toMatchObject({ judged: true });
+  });
+
+  it("is not said of a menu the server sends once and production sends twice in its header", () => {
+    const nav = HEADER.match(/<nav>.*<\/nav>/)?.[0] as string;
+    const twice = PAGE.replace("</nav>", `</nav>${nav}`);
+    const r = check({ raw: twice }, { raw: PAGE, live: twice });
+    expect(unsettled(r)).toEqual([]);
+  });
+
+  it("is not said of the menu when the section that shares its links is a finding already", () => {
+    const own = LATE.replace(
+      "</section>",
+      "<p>New today</p><p>Made to last</p><p>Every day</p></section>",
+    );
+    const r = check({ raw: HEADER + own + FAQ }, { raw: HEADER + FAQ, live: HEADER + own + FAQ });
+    expect(ids(r)[0]).toBe("prod-only:Shop by category");
+    expect(unsettled(r)).toEqual([]);
+  });
+
+  it("is one finding per page however many there are, and says how many it left out", () => {
+    const shelf = (k: number, n: number) =>
+      `<section><h2>Shelf number ${"abcdefghijklmnopqrst"[k]}</h2>${cards(n).replaceAll("hoe", `hoe${"abcdefghijklmnopqrst"[k]}`)}</section>`;
+    const all = (n: number) => HEADER + Array.from({ length: 20 }, (_, k) => shelf(k, n)).join("");
+    const r = check({ raw: all(6) }, { raw: all(1), live: all(6) });
+    expect(unsettled(r)).toHaveLength(1);
+    expect(unsettled(r)[0]?.summary).toContain("20 section(s)");
+    expect(unsettled(r)[0]?.details).toContain("and 10 more");
+    expect(sections(r)).toMatchObject({ unsettled: 20 });
+  });
+});
+
 describe("what the framework adds is not a difference", () => {
   const cases: Array<[keyof typeof SERVER_HTML_RULES, string, string]> = [
     ["comments", PAGE, PAGE.replaceAll("R$ ", "R$ <!-- -->").replace("<ul>", "<!--$--><ul>")],

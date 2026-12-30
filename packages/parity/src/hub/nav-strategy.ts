@@ -90,6 +90,8 @@ export type NavStrategyOutcome =
       cards: string[];
       /** Files with an `<a>` the agent did not name: left as they are, and said. */
       unlisted: string[];
+      /** The routes the links were looked at for; absent when this visit did not look. */
+      checked?: string[];
       reason?: string;
       dispatchId?: string;
     }
@@ -134,10 +136,15 @@ export async function runNavStrategy(
   const keep = runSettings(state).navigation === "as-source";
   const prodUrl: string | undefined = state.source?.prodUrl;
   // The plan step may have recorded every mode; whether the links were looked at is in this step's own end.
-  const looked = readEvents(dir).some(
-    (e) => e.type === "nav-strategy-end" && e.status === "decided",
-  );
-  if (pages.every((p) => p.navigation) && (looked || !keep || !prodUrl))
+  // Per route, since a plan that grew has routes whose links nobody looked at. An end from before `checked` was
+  // kept names none: it costs one more look, which writes it.
+  const covered = readEvents(dir)
+    .filter((e) => e.type === "nav-strategy-end" && Array.isArray(e.checked))
+    .at(-1)?.checked as string[] | undefined;
+  const looked = covered
+    ? pages.every((p) => covered.includes(normPath(p.path)))
+    : !keep || !prodUrl;
+  if (looked && pages.every((p) => p.navigation))
     return end({
       ...{ status: "decided", ...count(pages), cards: [], unlisted: [] },
       reason: "every route in scope was already decided",
@@ -304,6 +311,7 @@ export async function runNavStrategy(
       ...{ status: "decided", by: settled ? "source" : "agent" },
       ...{ ...count(rows), cards: filed.cards },
       unlisted: anchors.filter((f) => !named.has(f)),
+      checked: pages.map((p) => normPath(p.path)),
       ...(checked.links.length || checked.reloads.length
         ? {}
         : { reason: a.nothingToChange || "no link of the target has to change" }),

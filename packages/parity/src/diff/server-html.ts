@@ -264,33 +264,64 @@ export interface OneSided {
   missing: string[];
 }
 
+/** A section of which too much came later on the other side to be called sent, and too little to say it moved. */
+export interface Unsettled {
+  name: string;
+  total: number;
+  later: number;
+}
+
 /**
- * Sections `from` sends that the other side only has once its page has run. Looked up by content, not by position
- * or key: two stacks seldom mark their sections alike. The rendered page is what makes it a statement about WHERE
- * the section renders: content the other side does not have at all is another check's finding.
+ * Sections `from` sends that the other side only has once its page has run (`moved`). Looked up by content, not by
+ * position or key: two stacks seldom mark their sections alike. The rendered page is what makes it a statement about
+ * WHERE the section renders: content the other side does not have at all is another check's finding.
  *
  * A link the other server sent once and its page shows twice may be the menu's, with the section's own arriving
- * later: it is no sign of either, and a section with more of those than of the rest is not judged.
+ * later: it is no sign of either, and a section with more of those than of the rest is not called moved.
+ *
+ * What is not `moved` is not therefore sent: under `sent` of a section in the server's HTML, it is `unsettled`. Only
+ * what the rendered page shows and the server did not send counts against it, so content that differs from one visit
+ * to the next does not. A shared link counts when the server sent it to fewer sections than hold it here: a drawer
+ * or a carousel that repeats it inside one section lost nothing.
  */
 export function onlyOnServerOf(
   from: ServerDoc,
   other: ServerDoc,
   otherRendered: ServerDoc,
-  t: { absent: number; present: number; min: number },
-): OneSided[] {
+  t: { absent: number; present: number; min: number; sent: number },
+): { moved: OneSided[]; unsettled: Unsettled[] } {
   const raw = contentOf(other.tokens);
   const live = contentOf(otherRendered.tokens);
-  return from.sections.flatMap((s) => {
+  const moved: OneSided[] = [];
+  const rest: Array<{ name: string; all: string[] }> = [];
+  for (const s of from.sections) {
     const all = [...contentOf(from.tokens.slice(s.from, s.to)).keys()];
     const own = all.filter((x) => !raw.has(x) || (raw.get(x) ?? 0) >= (live.get(x) ?? 0));
     const shared = all.length - own.length;
-    if (own.length < t.min || shared > own.length) return [];
     const missing = own.filter((x) => !raw.has(x));
     const inServerHtml = own.length - missing.length;
     const inRenderedPage = own.filter((x) => live.has(x)).length;
-    if (inServerHtml / own.length > t.absent || inRenderedPage / own.length < t.present) return [];
-    return [{ name: s.name, total: own.length, shared, inServerHtml, inRenderedPage, missing }];
+    if (
+      own.length >= t.min &&
+      shared <= own.length &&
+      inServerHtml / own.length <= t.absent &&
+      inRenderedPage / own.length >= t.present
+    )
+      moved.push({
+        ...{ name: s.name, total: own.length, shared, inServerHtml, inRenderedPage, missing },
+      });
+    else if (all.length >= t.min) rest.push({ name: s.name, all });
+  }
+  // Without the moved ones: what they hold is late because of them, and the menu is not in doubt for it.
+  const holders = new Map<string, number>();
+  for (const s of rest) for (const x of s.all) holders.set(x, (holders.get(x) ?? 0) + 1);
+  const unsettled = rest.flatMap(({ name, all }) => {
+    const later = all.filter(
+      (x) => (raw.get(x) ?? 0) < Math.min(live.get(x) ?? 0, holders.get(x) ?? 0),
+    ).length;
+    return (all.length - later) / all.length < t.sent ? [{ name, total: all.length, later }] : [];
   });
+  return { moved, unsettled };
 }
 
 export const DIFF_KINDS = ["elements", "order", "classes", "attributes", "text"] as const;

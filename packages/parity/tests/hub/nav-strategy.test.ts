@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { emitEvent } from "../../src/events.ts";
 import { readEvents } from "../../src/hub/data.ts";
 import type { DispatchInput, DispatchResult } from "../../src/hub/dispatch.ts";
 import { sourceModes } from "../../src/hub/nav-source.ts";
@@ -469,6 +470,49 @@ describe("the nav-strategy phase, keeping the source's navigation", () => {
     expect(await run(a)).toMatchObject({ status: "decided", cards: [] });
     expect(a.dispatch).toHaveBeenCalledTimes(1);
     expect(a.measured).toEqual([]);
+  });
+
+  describe("when the plan grew with a route whose mode is already recorded", () => {
+    const navigation = { mode: "reload", reason: "as production: clicked" };
+    const grow = (...paths: string[]) =>
+      setPlan(paths.map((path) => ({ path, kind: "other", navigation })));
+
+    it("looks at the links again, once per growth", async () => {
+      const a = agent(answer());
+      grow("/", "/blog");
+      expect(await run(a)).toMatchObject({ checked: ["/", "/blog"] });
+      expect(await run(a)).not.toHaveProperty("checked");
+      grow("/", "/blog", "/about");
+      expect(await run(a)).toMatchObject({ status: "decided", checked: ["/", "/blog", "/about"] });
+      expect(a.dispatch).toHaveBeenCalledTimes(2);
+      expect(a.seen[1]?.prompt).toContain('"/about"');
+      await run(a);
+      // A smaller plan has no route nobody looked at.
+      grow("/", "/about");
+      await run(a);
+      expect(a.dispatch).toHaveBeenCalledTimes(2);
+    });
+
+    it("looks once more after an end from before the routes were kept, never for ever", async () => {
+      emitEvent(r.dir, "nav-strategy-end", { status: "decided", spa: 0, reload: 2, cards: [] });
+      grow("/", "/blog");
+      const a = agent(answer());
+      for (let i = 0; i < 3; i++) expect((await run(a)).status).toBe("decided");
+      expect(a.dispatch).toHaveBeenCalledTimes(1);
+    });
+
+    it("does so with navigation: decide too, but asks nobody when the owner recorded it all", async () => {
+      setState();
+      grow("/", "/blog");
+      const a = agent(answer({ links: [], reloads: [], nothingToChange: "they are right" }));
+      await run(a);
+      expect(a.dispatch).not.toHaveBeenCalled();
+      emitEvent(r.dir, "nav-strategy-end", { status: "decided", checked: ["/"] });
+      const routes = ["/", "/blog"].map((path) => ({ path, mode: "reload", reason: "x" }));
+      const b = agent(result({ routes, links: [], nothingToChange: "they are right" }));
+      expect(await run(b)).toMatchObject({ status: "decided", checked: ["/", "/blog"] });
+      expect(b.dispatch).toHaveBeenCalledTimes(1);
+    });
   });
 
   it("lets the agent decide when there is no live site to keep, and says so", async () => {
