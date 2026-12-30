@@ -1,5 +1,5 @@
 import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
-import { type CoveragePlan, type CoverageRow, type CoverageRun, loadCoverage, sourcesText } from "../migrate/coverage.ts";
+import { type CoveragePlan, type CoverageRow, type CoverageRun, hostOf, loadCoverage, sourcesText } from "../migrate/coverage.ts";
 import type { MigrationPlan } from "../migrate/plan.ts";
 import { measureComponents, planRows } from "../migrate/progress.ts";
 import type { SiteIndex } from "../migrate/site-index.ts";
@@ -27,7 +27,27 @@ export interface ReadinessItem {
 // biome-ignore lint/suspicious/noExplicitAny: report.json is read raw so an older CLI's report never throws here
 export type RawRun = Record<string, any>;
 export const OPEN = new Set(["todo", "in_progress", "in_review", "deferred"]);
-const PERF_CHECKS = ["web-vitals", "cache-coverage", "network-summary-delta"];
+const PERF_CHECKS = ["cache-coverage", "network-summary-delta"];
+/** The Core Web Vitals checks: `web-vitals-mobile` / `web-vitals-desktop` (checks/web-vitals.ts). */
+const isVitals = (name: unknown) => typeof name === "string" && (name === "web-vitals" || name.startsWith("web-vitals-"));
+const isPerfCheck = (c: RawRun) => isVitals(c.name) || PERF_CHECKS.includes(c.name);
+/**
+ * A check that judged something: not skipped, and not one that counted and compared nothing
+ * (`compared: 0`, "nothing compared": `checks/lib/counts.ts`). ABSENT counts mean the check does not
+ * count (cache-coverage), which is not "nothing compared".
+ */
+const judgedCheck = (c: RawRun) => c.status !== "skipped" && c.compared !== 0;
+/** A candidate on this machine or the LAN: its vitals measure a dev server, not the site that ships. */
+// Kept equal to qa/readiness.ts `LOCAL` (that module imports this one, so it cannot be imported here).
+const LOCAL_HOST = /^(localhost|.+\.localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|\[::1?\]|\[f[cd][0-9a-f:]*\]|\[fe80[0-9a-f:]*\]|0\.0\.0\.0|169\.254\.\d+\.\d+|.+\.local|host\.docker\.internal)$/;
+const isLocalHost = (u: unknown): boolean => {
+  try {
+    return typeof u === "string" && LOCAL_HOST.test(new URL(u).hostname);
+  } catch {
+    return false;
+  }
+};
+const whyNot = (c: RawRun) => `${c.name}${c.summary ? ` (${String(c.summary).slice(0, 60)})` : ""}`;
 
 export type Runs = Array<{ id: string; path: string; r: RawRun }>;
 
@@ -104,16 +124,55 @@ export function journeyReading(full: Runs): ReadinessItem {
     : { id: "purchase-journey", label: "Jornada de compra funciona na candidata", status: bad ? "fail" : "pass", detail: bad ? `passo ${bad.name} falhou (run ${hit.run.id})` : `${hit.v.length} passos ok (run ${hit.run.id})`, evidence: hit.run.path, link: `run:${hit.run.id}` };
 }
 
-/** Perf regressions: judged by the newest run that judged any perf check on a deployed cand, plus open perf cards. */
+/**
+ * Perf regressions: judged by the newest run that judged any perf check on a deployed cand, plus open
+ * perf cards. A skipped check, or one that compared nothing, is not a judgement and never counts as one.
+ * A pass needs the Core Web Vitals judged: the request/cache checks say the candidate is no heavier, not
+ * that it is no slower, so a run whose vitals check judged nothing is `unknown`, however clean the rest.
+ * A live finding still fails without it.
+ */
 export function perfReading(full: Runs, perfCards: Array<{ id?: string; title: string }>, label: string): ReadinessItem {
+  const perfOf = (r: RawRun): RawRun[] => (r.checks ?? []).filter(isPerfCheck);
+  // Findings come from the newest run that judged ANY perf check: a regression there fails, whatever
+  // older runs said.
   const perf = newestReading(full, (r) => {
-    const judged = (r.checks ?? []).filter((c: RawRun) => PERF_CHECKS.includes(c.name) && c.status !== "skipped");
+    const judged = perfOf(r).filter(judgedCheck);
     return judged.length ? judged : null;
   });
-  if (!perf && !perfCards.length) return { id: "perf", label, status: "unknown", detail: "performance não foi julgada (candidata local, ou nenhuma medição)" };
+  if (!perf && !perfCards.length) {
+    const seen = newestReading(full, (r) => (perfOf(r).length ? perfOf(r) : null));
+    return { id: "perf", label, status: "unknown", detail: seen ? `performance não foi julgada: nenhum check de perf julgou algo no run ${seen.run.id} (pulados: ${seen.v.map(whyNot).join("; ")})` : "performance não foi julgada (candidata local, ou nenhuma medição)", evidence: seen?.run.path, link: seen ? `run:${seen.run.id}` : undefined };
+  }
   const live = (perf?.v ?? []).flatMap((c: RawRun) => (c.issues ?? []).filter((i: RawRun) => !i.inconclusive));
   const n = live.length + perfCards.length;
-  return { id: "perf", label, status: n ? "fail" : "pass", detail: n ? `${live.length} achado(s) no relatório, ${perfCards.length} card(s) perf abertos` : `${perf?.v.length} checks de perf julgados (run ${perf?.run.id}), 0 regressões`, evidence: perf?.run.path, link: perfCards[0] ? `card:${perfCards[0].id ?? perfCards[0].title}` : perf ? `run:${perf.run.id}` : undefined };
+  const evidence = perf?.run.path;
+  const link = perfCards[0] ? `card:${perfCards[0].id ?? perfCards[0].title}` : perf ? `run:${perf.run.id}` : undefined;
+  if (n) return { id: "perf", label, status: "fail", detail: `${live.length} achado(s) no relatório, ${perfCards.length} card(s) perf abertos`, evidence, link };
+  // A pass needs the Core Web Vitals judged on a deployed candidate, read from the newest run that
+  // judged them (a newer run that only judged requests/cache does not hide an older clean vitals
+  // reading). Request and cache checks say the candidate is no heavier, not that it is no slower; a
+  // dev server's timings say nothing about the site that ships.
+  // Same pair as the newest perf run, and a real pair: an older run of another preview, or an A/A
+  // (prod x prod) run that passes trivially, must not vouch for the candidate under test.
+  const pair = perf ? { prod: hostOf(perf.run.r.prodUrl), cand: hostOf(perf.run.r.candUrl) } : null;
+  const vitals = newestReading(full, (r) => {
+    if (isLocalHost(r.candUrl)) return null;
+    const prod = hostOf(r.prodUrl);
+    const cand = hostOf(r.candUrl);
+    if (prod && cand && prod === cand) return null;
+    if (pair && (prod !== pair.prod || cand !== pair.cand)) return null;
+    const judged = perfOf(r).filter((c) => isVitals(c.name) && judgedCheck(c));
+    return judged.length ? judged : null;
+  });
+  const judgedNames = (perf?.v ?? []).map((c: RawRun) => c.name).join(", ");
+  const skipped = perf ? perfOf(perf.run.r).filter((c) => !judgedCheck(c)) : [];
+  const skippedText = skipped.length ? `; não julgados: ${skipped.map(whyNot).join("; ")}` : "";
+  if (!vitals) {
+    const local = perf && isLocalHost(perf.run.r.candUrl);
+    return { id: "perf", label, status: "unknown", detail: local ? `os Web Vitals do run ${perf?.run.id} foram medidos numa candidata local (${String(perf?.run.r.candUrl)}): não dizem nada do site publicado` : `os Web Vitals não foram julgados em nenhum run (o mais novo com perf, ${perf?.run.id}: julgados ${judgedNames}${skippedText}); sem vitals, os outros checks limpos não provam que a candidata não ficou mais lenta`, evidence, link };
+  }
+  const same = vitals.run.id === perf?.run.id;
+  return { id: "perf", label, status: "pass", detail: `${perf?.v.length} checks de perf julgados (run ${perf?.run.id}), 0 regressões${same ? "" : ` · Web Vitals do run ${vitals.run.id}`}${skipped.length ? ` · julgados: ${judgedNames}${skippedText}` : ""}`, evidence, link };
 }
 
 const LISTED = 5;
@@ -241,7 +300,21 @@ export function scoreReading(sor: ScoreOfRecord, target: number, label: string, 
       : `a última medição (${which}) foi inconclusiva: não mediu o bastante`;
     return { id: "score", label, status: "unknown", detail: why, ...at };
   }
-  return { id: "score", label, status: sor.score >= target ? "pass" : "fail", detail: `${sor.score} de meta ${target} (${which})`, ...at };
+  const base = `${sor.score} de meta ${target} (${which})`;
+  const band = sor.band;
+  const flips = band?.flipping ?? [];
+  // The run's own band (diff/score-band.ts) is shown, never a verdict. It cannot tell a fix from a
+  // flake: a check that went fail -> pass while the migration converged, or skipped -> pass after a
+  // `--flows none` fix loop, counts as "flipping", and `spread` mixes progress with noise, so a
+  // closing run 97 vs a target of 95 after 80/86/91 would read as "unstable" and never close. The
+  // false pass that motivated reading it (a band inflated by an inconclusive run scored 0) is fixed
+  // where the band is built: storage/fs.ts no longer counts inconclusive runs as comparable.
+  if (band && band.priorRuns > 0 && (flips.length || band.spread >= 3)) {
+    const names = flips.map((f) => `${f.name} (${f.statuses.join("/")})`).join(", ");
+    const note = `spread ${band.spread} nos últimos ${band.priorRuns + 1} runs comparáveis${names ? `; mudaram entre runs: ${names}` : ""}`;
+    return { id: "score", label, status: sor.score >= target ? "pass" : "fail", detail: `${base} · ${note}`, ...at };
+  }
+  return { id: "score", label, status: sor.score >= target ? "pass" : "fail", detail: base, ...at };
 }
 
 /**

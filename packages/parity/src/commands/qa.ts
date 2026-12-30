@@ -1,11 +1,19 @@
 import { existsSync, readFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import chalk from "chalk";
-import { STUDIO_LOGIN_HINT, studioConfigFromEnv } from "../board/studio.ts";
+import { STUDIO_LOGIN_HINT, type StudioConfig, type ToolCaller, studioConfigFromEnv } from "../board/studio.ts";
 import { type SweepRunInfo, fileSweepCards } from "../board/sweep-cards.ts";
 import { emitEvent } from "../events.ts";
+import { splitStoreFindings } from "../board/store-findings.ts";
+import { loadParityRc } from "../ignore/parser.ts";
+import { filingSiteKind } from "../qa/site-kind.ts";
+import { turnedOn } from "../scope/capabilities.ts";
+import { OVERLAY_FILE } from "../hub/queue-overlay.ts";
+import { BOARD_READ_TIMEOUT_MS, syncBoardCards } from "../qa/board-cards.ts";
+import { standaloneContext } from "../qa/mode.ts";
+import { qaSite } from "../qa/runs.ts";
 import type { Issue } from "../types/schema.ts";
-import { agentIssues, applyCardReview, countTotals, readCardReview } from "./sweep.ts";
+import { agentIssues, applyCardReview, countTotals, printStoreSkipped, readCardReview } from "./sweep.ts";
 
 /**
  * `parity qa file` — put any list of findings on the Studio board through the one QA core.
@@ -35,6 +43,11 @@ export interface QaFileOptions {
   round?: number;
   /** Which finding source this file is (measure, hunt, perf, benchmark, drift…), for the event. */
   source?: string;
+  /**
+   * `--site commerce|content`: the owner's answer. Without it the kind is read from `qa.json` /
+   * `.parityrc.json` / `migration.json` (`filingSiteKind`); a content site files no store cards.
+   */
+  site?: string;
 }
 
 /**
@@ -95,8 +108,17 @@ export async function qaFileCommand(opts: QaFileOptions): Promise<number> {
     for (const e of i.evidence ?? []) if (!e.path.startsWith("/")) e.path = join(dir, e.path);
   const reviewed = applyCardReview(parsed.data, review);
   const held = reviewed.held;
+  // No report here, so no recorded kind: only an answer (flag, qa.json, .parityrc.json, the
+  // migration's siteProfile) filters. Before the proof gate, so a store finding on a content site is
+  // listed as not filed for what it is, not as unproven.
+  const kind = filingSiteKind({ flag: opts.site, flagName: "--site", dir: opts.dir, rcProfile: loadParityRc().profile });
+  if (!kind.ok) {
+    console.error(chalk.red(kind.error));
+    return 2;
+  }
+  const { keep, skipped: storeSkipped, note: kindNote } = splitStoreFindings(reviewed.issues, kind.site, "--site", turnedOn(opts.dir ?? ".parity"));
   // After the review: a reviewer rewrite can add the evidence an agent's draft lacked.
-  const { proven: issues, unproven } = proofGate(reviewed.issues);
+  const { proven: issues, unproven } = proofGate(keep);
 
   const cfg = studioConfigFromEnv();
   if (!cfg) {
@@ -140,6 +162,9 @@ export async function qaFileCommand(opts: QaFileOptions): Promise<number> {
           dryRun: !opts.yes,
           held,
           unproven,
+          ...(kind.site ? { siteKind: kind.site } : {}),
+          storeFindingsSkipped: storeSkipped,
+          ...(kindNote ? { siteKindNote: kindNote } : {}),
           ...result,
           entries: result.entries.map((e) => ({
             action: e.action,
@@ -161,9 +186,10 @@ export async function qaFileCommand(opts: QaFileOptions): Promise<number> {
     }
     for (const h of held) console.log(chalk.dim(`  ${h}`));
     for (const u of unproven) console.log(chalk.yellow(`  unproven   ${u.id} — ${u.reason}`));
+    printStoreSkipped(kind.site, storeSkipped, kindNote);
     console.log(
       chalk.dim(
-        `  ${result.created} created · ${result.updated} updated · ${result.regressions} regressions · ${unproven.length} unproven (held off the board)`,
+        `  ${result.created} created · ${result.updated} updated · ${result.regressions} regressions · ${unproven.length} unproven (held off the board)${storeSkipped.length ? ` · ${storeSkipped.length} store finding(s) not filed` : ""}`,
       ),
     );
     return 0;
@@ -171,4 +197,69 @@ export async function qaFileCommand(opts: QaFileOptions): Promise<number> {
     console.error(chalk.red(err instanceof Error ? err.message : String(err)));
     return 1;
   }
+}
+
+export interface QaCardsSyncOptions {
+  dir: string;
+  /** Seconds to wait for the board before recording the read as failed. */
+  timeout?: number;
+  json?: boolean;
+}
+
+/**
+ * `parity qa cards sync` — read the Studio board for this QA's candidate and write what it saw into
+ * `<dir>/queue-sync.json` (`qa/board-cards.ts`), which standalone readiness's `cards` item then reads
+ * instead of the newest run's findings. Read-only on the board. Every attempt is recorded, a failed
+ * one included: the reader must say "the board could not be read", never fall back in silence.
+ * Exit 0 the board was read (an empty board too), 2 it could not be (no qa.json, no candidate, no
+ * Studio login, an error or a timeout).
+ */
+export async function qaCardsSyncCommand(
+  opts: QaCardsSyncOptions,
+  deps: { cfg?: StudioConfig | null; call?: ToolCaller; now?: () => Date } = {},
+): Promise<number> {
+  const dir = resolve(opts.dir);
+  const out = (o: Record<string, unknown>) => opts.json && console.log(JSON.stringify(o));
+  const ctx = standaloneContext(dir);
+  if (!ctx || ctx.state === "invalid") {
+    const why = existsSync(join(dir, "migration.json"))
+      ? `${dir} holds a migration: its cards are migration.json's queue (parity queue sync), not this command's`
+      : !ctx
+        ? `no qa.json in ${dir} (parity qa init)`
+        : `qa.json is invalid: ${ctx.errors.slice(0, 3).join("; ")}`;
+    out({ ok: false, error: why });
+    if (!opts.json) console.error(chalk.red(why));
+    return 2;
+  }
+  const site = qaSite(ctx.ctx.qa);
+  const cfg = deps.cfg === undefined ? studioConfigFromEnv() : deps.cfg;
+  const { record, rows } = await syncBoardCards(dir, site, {
+    cfg,
+    call: deps.call,
+    now: deps.now,
+    timeoutMs: opts.timeout && opts.timeout > 0 ? opts.timeout * 1000 : BOARD_READ_TIMEOUT_MS,
+  });
+  const file = join(dir, OVERLAY_FILE);
+  const open = rows.filter((r) => r.status !== "done");
+  const hot = open.filter((r) => r.severity === "high" || r.severity === "critical");
+  out({ ...record, file, open: open.length, openHot: hot.length });
+  if (opts.json) return record.ok ? 0 : 2;
+  if (!record.ok) {
+    console.error(chalk.red(`board not read: ${record.error}${cfg ? "" : ` (${STUDIO_LOGIN_HINT})`}`));
+    console.error(chalk.dim(`recorded in ${file}: readiness reads \`cards\` as unknown until a sync succeeds`));
+    return 2;
+  }
+  console.log(
+    `board read: ${record.read} card(s), ${record.matched} of ${record.site} (${open.length} open, ${hot.length} high/critical open), ${record.otherHosts} filed under other hosts, ${record.unattributed} with no parity marker (neither is read)`,
+  );
+  if (!record.filed)
+    console.log(
+      chalk.yellow(
+        `no card of ${record.site} on the board: readiness passes \`cards\` only when the newest run has no high/critical finding, and says so; a high finding must be filed first (parity sweep --board studio --yes, or parity qa file --issues <file> --url ${record.site ? `https://${record.site}` : "<candidate>"} --yes)`,
+      ),
+    );
+  if (record.otherHosts)
+    console.log(chalk.dim(`${record.otherHosts} marked card(s) belong to other hosts: findings filed with --url pointing elsewhere (prod, another store) are not this candidate's`));
+  console.log(chalk.dim(`written to ${file}`));
+  return 0;
 }

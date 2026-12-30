@@ -11,6 +11,7 @@ import {
   mergeIssues,
   missedFloors,
   normalizeAgentIssue,
+  planSweepFlows,
   selectSweepFlows,
   splitFlowsByProfile,
   interruptionOf,
@@ -87,6 +88,50 @@ describe("splitFlowsByProfile", () => {
 
   it("FALSE POSITIVE: a store keeps every flow and reports no skip", () => {
     expect(splitFlowsByProfile(all, "commerce")).toEqual({ run: all, skipped: [] });
+  });
+});
+
+describe("planSweepFlows: the site kind decides the menu audit and the probes, --flows or not", () => {
+  const all = () => selectSweepFlows({ checkout: { enabled: true } }, {});
+  const content = { kind: "content", source: "qa.json", evidence: "qa.json site: owner" } as const;
+  const store = { kind: "commerce", source: "detected", evidence: "vtexassets" } as const;
+
+  it("explicit --flows on a content site: runs as given, but the menu audit is not a store's and the store probes are listed", () => {
+    const p = planSweepFlows("homepage,adversarial", content, all);
+    expect(p.flows).toBe("homepage,adversarial");
+    // Was `true` whenever --flows was given: a portal's specialty lists were filed as empty categories.
+    expect(p.store).toBe(false);
+    expect(STORE_PROBES.size).toBeGreaterThan(5);
+    for (const probe of STORE_PROBES)
+      expect(p.skipped.find((s) => s.flow === `adversarial/${probe}`)?.reason).toMatch(/content \(qa\.json: /);
+    // The store halves of the menu and drawer probes are listed too, not silently missing.
+    for (const half of ["menu-links/empty-category", "overlays/minicart"])
+      expect(p.skipped.some((s) => s.flow === half), half).toBe(true);
+  });
+
+  it("default flows on a content site: store flows skipped with the deciding source in the reason", () => {
+    const p = planSweepFlows(undefined, content, all);
+    expect(p.store).toBe(false);
+    expect(p.flows.split(",")).not.toContain("checkout");
+    expect(p.skipped.find((s) => s.flow === "checkout")?.reason).toMatch(/qa\.json/);
+  });
+
+  it("FALSE POSITIVE: a store runs every flow, keeps every probe and judges the menu as a store's", () => {
+    expect(planSweepFlows(undefined, store, all)).toEqual({ flows: all().join(","), skipped: [], store: true });
+    expect(planSweepFlows("homepage,adversarial", store, all)).toEqual({ flows: "homepage,adversarial", skipped: [], store: true });
+  });
+
+  it("the capability registry narrows a store and beats the kind on a content site", () => {
+    const off = { "purchase-journey": { reason: "later milestone", source: "file" as const } };
+    const p = planSweepFlows(undefined, store, all, { off, turnedOn: new Set() });
+    expect(p.flows.split(",")).toEqual(all().filter((f) => !["purchase-journey", "cart-interactions", "checkout"].includes(f)));
+    expect(p.store).toBe(false);
+    // Three flows and the two store halves of the probes, all with the capability as the reason.
+    expect(p.skipped).toHaveLength(5);
+    for (const s of p.skipped) expect(s.reason).toBe("capability purchase-journey is off (later milestone)");
+    const on = planSweepFlows(undefined, content, all, { off: {}, turnedOn: new Set(["plp", "pdp"]) });
+    expect(on.flows.split(",")).toEqual(expect.arrayContaining(["plp", "pdp"]));
+    expect(on.flows.split(",")).not.toContain("purchase-journey");
   });
 });
 
@@ -181,6 +226,13 @@ describe("annotateTrend", () => {
 });
 
 describe("buildScheduleJob", () => {
+  it("forwards the owner's --profile to the job's sweep, and leaves it out when not given", () => {
+    const base = { url: "https://portal.example/", org: "acme", cron: "0 6 1 * *", image: "ghcr.io/decocms/parity:1" };
+    const args = (o: object) => (buildScheduleJob({ ...base, ...o }).target as { args: string[] }).args;
+    expect(args({ profile: "content" }).join(" ")).toMatch(/--profile content/);
+    expect(args({})).not.toContain("--profile");
+  });
+
   it("is a monthly k8s cronjob running `parity sweep --board studio --yes`, secrets by reference only", () => {
     const job = buildScheduleJob({
       url: "https://shop.example/",

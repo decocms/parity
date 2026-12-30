@@ -148,12 +148,20 @@ export interface ReadinessItem {
   evidence?: string;
   link?: string;
 }
+/** An item the capability registry or the QA profile (or `--site content`) turned off. Never in `items`, never a pass. */
+export interface ExcludedItem {
+  id: string;
+  label: string;
+  reason: string;
+}
 export interface Readiness {
   ready: boolean;
   checkedAt: string;
   items: ReadinessItem[];
   /** Turned off by the capability registry or the QA profile: never judged, never a pass. Absent = none. */
-  excluded?: Array<{ id: string; label: string; reason: string }>;
+  excluded?: ExcludedItem[];
+  /** Standalone QA only: the profile it was judged under, where runs were read, and what went wrong reading `qa.json`. */
+  standalone?: { profile: string; site?: string; output: string; alsoFound?: string; error?: string };
 }
 export interface SiteIndexSummary {
   scanned: number;
@@ -407,7 +415,8 @@ export interface MilestoneView {
   targetInvalid?: boolean;
   measure: { components: ComponentMeasure; flows: { passing: number; total: number; pct: number | null } } | null;
   openCards: number;
-  readiness: { ready: boolean; pass: number; fail: number; unknown: number; total: number };
+  /** `excluded`: items the capability registry or the QA profile turned off (not in `total`, never a pass). */
+  readiness: { ready: boolean; pass: number; fail: number; unknown: number; total: number; excluded?: number };
   estimate: Estimate;
 }
 export interface Capacity {

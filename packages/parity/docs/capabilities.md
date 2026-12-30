@@ -85,8 +85,8 @@ Only what someone typed is refused. `parity qa run` works out the profile, flows
 `qa.json`, so an off capability narrows its run: the flows are dropped, a sweep whose `browser-sweep` is
 off is skipped, and the plan (`--dry-run` too) says which and why.
 
-The default `sweep` of a content site skips the store flows, except those of a capability turned on in
-`capabilities.json`.
+The default `sweep` and `e2e` of a content site skip the store flows, except those of a capability turned
+on in `capabilities.json`; its findings are filed on the board too.
 
 A default is dropped instead of refused because the standard recipes name `plp,pdp` on every site.
 

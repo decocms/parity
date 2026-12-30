@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Readiness } from "../../src/hub/readiness.ts";
 import { type QaRunners, planQaRun, qaRunCommand } from "../../src/qa/run.ts";
 import { standaloneContext } from "../../src/qa/mode.ts";
+import { resolveSiteKind } from "../../src/qa/site-kind.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 /**
@@ -186,7 +187,79 @@ describe("qa run never reads older evidence as today's", () => {
     const plan = planQaRun(st.ctx, { output, dir, stepTimeoutMin: 90 });
     const run = plan.steps.find((s) => s.name === "run");
     const sweep = plan.steps.find((s) => s.name === "sweep");
-    expect(run && "opts" in run ? run.opts : null).toMatchObject({ planDir: dir, routes: dir, profile: "commerce", timeout: 81 });
-    expect(sweep && "opts" in sweep ? sweep.opts : null).toMatchObject({ routes: dir });
+    expect(run && "opts" in run ? run.opts : null).toMatchObject({ planDir: dir, routes: dir, timeout: 81 });
+    // The sweep reads the owner's kind from this dir too: it used to get neither and detected alone.
+    expect(sweep && "opts" in sweep ? sweep.opts : null).toMatchObject({ routes: dir, dir });
+  });
+
+  it("the owner's site kind reaches every runner through the one resolver, recorded as qa.json", async () => {
+    const st = standaloneContext(dir);
+    if (st?.state !== "ok") throw new Error("qa.json should be valid");
+    const plan = planQaRun(st.ctx, { output, dir, stepTimeoutMin: 90 });
+    for (const step of plan.steps) {
+      if (!("opts" in step)) continue;
+      const kindDir = "planDir" in step.opts ? step.opts.planDir : "dir" in step.opts ? step.opts.dir : undefined;
+      expect(kindDir, `${step.name} gets the QA dir`).toBe(dir);
+      // A detection that says the opposite must not be consulted at all.
+      const r = await resolveSiteKind({ dir: kindDir, detect: async () => ({ kind: "content", evidence: "x" }) });
+      expect(r.ok && r.site).toMatchObject({ kind: "commerce", source: "qa.json" });
+    }
+    expect(plan.steps.filter((s) => "opts" in s).length).toBeGreaterThanOrEqual(2);
+  });
+
+  describe("board re-read (once `parity qa cards sync` has run)", () => {
+    const boardRecord = () =>
+      writeFileSync(
+        join(dir, "queue-sync.json"),
+        JSON.stringify({ cards: {}, board: { source: "studio", syncedAt: "2026-12-28T00:00:00.000Z", ok: true, site: "cand.example", read: 0 } }),
+      );
+    const order: string[] = [];
+    const freshRunners = (board?: QaRunners["board"]): QaRunners => ({
+      run: vi.fn(async () => {
+        order.push("run");
+        land("2026-12-29T00-01-00-000Z");
+        return 0;
+      }),
+      e2e: vi.fn(async () => 0),
+      sweep: vi.fn(async () => {
+        order.push("sweep");
+        land("2026-12-29T00-02-00-000Z");
+        return 0;
+      }),
+      ...(board ? { board } : {}),
+    });
+    beforeEach(() => {
+      order.length = 0;
+    });
+
+    it("re-reads the board after the steps, so the run it just wrote is not newer than the sync", async () => {
+      boardRecord();
+      const board = vi.fn(async () => {
+        order.push("board");
+        return { source: "studio" as const, syncedAt: new Date().toISOString(), ok: true };
+      });
+      expect(await go(freshRunners(board))).toBe(0);
+      expect(order).toEqual(["run", "sweep", "board"]);
+      expect(board).toHaveBeenCalledWith(dir, { prodHost: "prod.example", candHost: "cand.example" });
+      expect(snap().qaRun.steps.map((x: { name: string }) => x.name)).toEqual(["run", "sweep", "board-sync"]);
+    });
+
+    it("FALSE PASS guard: a failed re-read is a step error, never exit 0 or ready, whatever readiness says", async () => {
+      boardRecord();
+      const board = vi.fn(async () => ({ source: "studio" as const, syncedAt: new Date().toISOString(), ok: false, error: "HTTP 502" }));
+      expect(await go(freshRunners(board))).toBe(2);
+      const s = snap();
+      expect(s.ready).toBe(false);
+      expect(s.qaRun.steps.at(-1)).toMatchObject({ name: "board-sync", error: expect.stringContaining("502") });
+      // a reader that throws is the same
+      boardRecord();
+      expect(await go(freshRunners(vi.fn(async () => Promise.reject(new Error("boom")))))).toBe(2);
+    });
+
+    it("never touches the board when no sync was ever made", async () => {
+      const board = vi.fn();
+      expect(await go(freshRunners(board as never))).toBe(0);
+      expect(board).not.toHaveBeenCalled();
+    });
   });
 });

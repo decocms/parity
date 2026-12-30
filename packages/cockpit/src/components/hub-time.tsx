@@ -147,6 +147,8 @@ export function MilestoneTiles({ data }: { data: MilestonesReport | null | undef
                     {m.readiness.unknown > 0 && mm.unknown(m.readiness.unknown)}
                   </dd>
                 )}
+                {/* Items the QA profile or a capability turned off are outside "N de M", said here so the count is not read as complete. */}
+                {(m.readiness.excluded ?? 0) > 0 && <dd className="text-muted-foreground">{mm.excluded(m.readiness.excluded ?? 0)}</dd>}
               </div>
               <div>
                 <dt className="text-muted-foreground"><Tip tip={S.tip.flows}>{mm.flows}</Tip></dt>

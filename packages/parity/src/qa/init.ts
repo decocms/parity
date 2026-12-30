@@ -114,7 +114,7 @@ export async function qaInitCommand(opts: QaInitOptions): Promise<number> {
   const file = join(dir, QA_FILE);
   if (existsSync(file) && !opts.force)
     return fail(
-      `${file} exists: not overwritten (pass --force to replace it; its attestations go with it)`,
+      `${file} exists: not overwritten (pass --force to replace it; its attestations and milestones go with it)`,
       opts.json,
     );
 

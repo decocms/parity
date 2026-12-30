@@ -6,7 +6,7 @@ import { cards } from "../../src/hub/data.ts";
 import { setGhRunner } from "../../src/hub/pr-state.ts";
 import { diffOverlay, mergeQueue, patchOverlay, queueOf, readOverlay } from "../../src/hub/queue-overlay.ts";
 // @ts-expect-error plain .mjs, no types
-import { mergeQueue as hookMerge } from "../../../../hooks/lib/queue-ops.mjs";
+import { mergeQueue as hookMerge, patchOverlay as hookPatch } from "../../../../hooks/lib/queue-ops.mjs";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 afterEach(() => setGhRunner());
@@ -77,6 +77,19 @@ describe("queue-sync overlay", () => {
     expect(readOverlay(tmp.path)).toEqual({ "B-1": { pr: "12", status: "done" } });
     expect(existsSync(join(tmp.path, "migration.json"))).toBe(false);
     tmp.cleanup();
+  });
+
+  it("both writers keep the keys they do not own (the `board` record standalone QA writes next to `cards`)", () => {
+    for (const [who, patch] of [["pkg", patchOverlay], ["hook", hookPatch]] as const) {
+      const tmp = makeTmpDir("overlay-keys");
+      const board = { source: "studio", syncedAt: "2026-12-21T00:00:00.000Z", ok: true, read: 3 };
+      writeFileSync(join(tmp.path, "queue-sync.json"), JSON.stringify({ cards: { "B-1": { pr: "12" } }, board }));
+      (patch as (d: string, p: unknown) => void)(tmp.path, { "B-1": { status: "done" } });
+      const f = JSON.parse(readFileSync(join(tmp.path, "queue-sync.json"), "utf8"));
+      expect(f.board, who).toEqual(board);
+      expect(f.cards["B-1"], who).toEqual({ pr: "12", status: "done" });
+      tmp.cleanup();
+    }
   });
 
   it("a link survives the orchestrator's whole-state write, and the hub shows the merged card as done", async () => {

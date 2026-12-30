@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import type { ReadinessItem } from "../../../cockpit/src/lib/hub.ts";
-import { capabilityOrigin, groupReadiness, readinessAction, readinessHead } from "../../../cockpit/src/lib/readiness.ts";
+import type { Readiness, ReadinessItem } from "../../../cockpit/src/lib/hub.ts";
+import { capabilityOrigin, excludedItems, groupReadiness, readinessAction, readinessHead, readinessNotes, readinessSummary } from "../../../cockpit/src/lib/readiness.ts";
 
 const item = (id: string, status: ReadinessItem["status"], link?: string): ReadinessItem => ({ id, label: id, status, detail: "", link });
 
@@ -57,5 +57,52 @@ describe("the go-live headline", () => {
   });
   it("says ready only when the hub does", () => {
     expect(readinessHead(of(true, item("score", "pass")), 1)).toEqual({ tone: "ok", label: "Pronto" });
+  });
+});
+
+describe("standalone QA in the go-live panel", () => {
+  const items = [item("score", "pass", "run:2"), item("cards", "unknown"), item("coverage", "fail", "coverage")];
+  const excluded = [
+    { id: "login", label: "Login funciona na candidata", reason: "site de conteúdo: sem carrinho" },
+    { id: "checkout", label: "Checkout até o Pix funciona", reason: "site de conteúdo: sem carrinho" },
+  ];
+  const standalone = { profile: "platform-change", output: "parity-output" };
+
+  it("a migration (no excluded, no standalone) reads exactly as before: no extra group, no note", () => {
+    const r: Readiness = { ready: false, checkedAt: "", items };
+    expect(readinessSummary(r)).toBe("1 de 3 itens ok");
+    expect(excludedItems(r)).toEqual([]);
+    expect(readinessNotes(r)).toEqual([]);
+  });
+
+  it("excluded items are their own group, outside N and M, and the summary says how many", () => {
+    const r: Readiness = { ready: false, checkedAt: "", items, excluded, standalone };
+    expect(excludedItems(r).map((x) => x.id)).toEqual(["login", "checkout"]);
+    // The judged groups are unchanged by what was excluded: nothing excluded lands in ok.
+    const g = groupReadiness(r.items);
+    expect(g.ok.map((i) => i.id)).toEqual(["score"]);
+    expect(g.blocking.length + g.unmeasured.length + g.ok.length).toBe(items.length);
+    expect(readinessSummary(r)).toBe("1 de 3 itens ok · 2 fora da conta");
+  });
+
+  it("false positive: an all-excluded profile with nothing judged never reads as all ok", () => {
+    const r: Readiness = { ready: false, checkedAt: "", items: [], excluded, standalone };
+    expect(readinessSummary(r)).toBe("0 de 0 itens ok · 2 fora da conta");
+    expect(groupReadiness(r.items).ok).toEqual([]);
+  });
+
+  it("an empty excluded list adds nothing to the summary", () => {
+    expect(readinessSummary({ ready: false, checkedAt: "", items, excluded: [], standalone })).toBe("1 de 3 itens ok");
+  });
+
+  it("notes name the profile and the runs dir, warn about a dir that was not read, and surface a qa.json error alone", () => {
+    expect(readinessNotes({ ready: false, checkedAt: "", items, excluded, standalone: { ...standalone, site: "content" } })).toEqual([
+      { tone: "neutral", text: "QA standalone, perfil platform-change, site de conteúdo; runs lidos de parity-output" },
+    ]);
+    const also = readinessNotes({ ready: false, checkedAt: "", items, excluded, standalone: { ...standalone, alsoFound: "../parity-output" } });
+    expect(also).toHaveLength(2);
+    expect(also[1]).toEqual({ tone: "warn", text: "também há runs em ../parity-output, não lidos (escolha com --output)" });
+    const bad = readinessNotes({ ready: false, checkedAt: "", items: [item("qa.json", "unknown")], excluded: [], standalone: { ...standalone, error: "qa.json inválido" } });
+    expect(bad).toEqual([{ tone: "bad", text: "qa.json inválido: nada foi julgado (parity qa show lista os erros)" }]);
   });
 });

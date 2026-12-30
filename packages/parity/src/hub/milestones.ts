@@ -84,6 +84,9 @@ export function milestonesReport(dir: string, o: { output?: string; outputIsDefa
           fail: r.items.filter((i) => i.status === "fail").length,
           unknown: r.items.filter((i) => i.status === "unknown").length,
           total: r.items.length,
+          // Additive: the items the QA profile or the capability registry turned off are outside `total` and
+          // never a pass; the count is shown beside it so "3 de 3" is not read as the whole checklist.
+          ...(r.excluded?.length ? { excluded: r.excluded.length } : {}),
         },
         estimate,
       };

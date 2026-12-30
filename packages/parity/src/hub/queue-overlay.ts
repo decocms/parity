@@ -12,6 +12,8 @@ import { withWriteLock } from "./dir-lock.ts";
  *
  * `{ cards: { <card id>: { pr?, status?, prState?, mergedAt?, note? } } }`; `note: null` drops the
  * base note (our closed-without-merge note, once the PR moves on). Mirror of hooks/lib/queue-ops.mjs.
+ * Standalone QA writes a top-level `board` record next to `cards` (`qa/board-cards.ts`); every writer
+ * here keeps the keys it does not own.
  */
 export const OVERLAY_FILE = "queue-sync.json";
 export const OVERLAY_FIELDS = ["pr", "status", "prState", "mergedAt", "note"] as const;
@@ -132,6 +134,12 @@ export function diffOverlay(before: unknown[], after: unknown[], raw?: unknown):
 export function patchOverlay(dir: string, patches: Overlay): void {
   if (!Object.keys(patches).length) return;
   withWriteLock(dir, () => {
+    // Keys other than `cards` belong to other writers (`board`, written by `parity qa cards sync`): kept.
+    let rest: Record<string, unknown> = {};
+    try {
+      const o = JSON.parse(readFileSync(join(dir, OVERLAY_FILE), "utf8"));
+      if (isRow(o)) rest = o;
+    } catch {}
     const cards = readOverlay(dir);
     for (const [id, p] of Object.entries(patches)) {
       const was = { ...cards[id]?.was, ...p.was };
@@ -139,7 +147,7 @@ export function patchOverlay(dir: string, patches: Overlay): void {
     }
     const file = join(dir, OVERLAY_FILE);
     const tmp = `${file}.${process.pid}.tmp`;
-    writeFileSync(tmp, `${JSON.stringify({ cards }, null, 2)}\n`);
+    writeFileSync(tmp, `${JSON.stringify({ ...rest, cards }, null, 2)}\n`);
     renameSync(tmp, file);
   });
 }

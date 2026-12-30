@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readinessCommand } from "../../src/commands/readiness.ts";
@@ -1252,5 +1252,145 @@ describe("standalone readiness (qa.json)", () => {
     const m = loadMilestones(dir).milestones[0];
     expect(m?.resolved).toEqual(["/cart"]);
     expect(m?.missing).toEqual(["checkout"]); // a kind needs a plan: reported, not dropped
+  });
+
+  describe("real report.json shape: score stability and perf checks", () => {
+    // `tests/fixtures/qa/paired-run.report.json` is a report written by the real `parity run`.
+    const real = (over: Record<string, unknown> = {}) => ({
+      ...JSON.parse(readFileSync(join(__dirname, "../fixtures/qa/paired-run.report.json"), "utf8")),
+      ...over,
+    });
+    const put = (id: string, r: Record<string, unknown>) =>
+      json(join(dir, "parity-output", "runs", id, "report.json"), { ...r, id, timestamp: id });
+    const verdict = (score: number) => ({ ...real().verdict, status: "pass", score });
+    const flipping = [{ name: "http-status-parity", statuses: ["fail", "pass"] }];
+
+    it("score: the run's band is shown, never a verdict (an old report's band inflated by a 0 does not block a 93)", () => {
+      qa({ target: 80 });
+      put("2026-12-10T00:00:00Z", real({
+        verdict: verdict(93),
+        scoreBand: { scores: [93, 0], spread: 93, priorRuns: 1, flipping, worthShowing: true },
+      }));
+      const item = get(read(), "score");
+      expect(item?.status).toBe("pass");
+      expect(item?.detail).toContain("spread 93");
+      expect(item?.detail).toContain("93 de meta 80");
+      expect(item?.detail).toContain("http-status-parity");
+    });
+
+    it("FALSE BLOCK guard: a migration converging (80, 86, 91 -> 97 vs 95, a check fixed fail -> pass) closes as a pass", () => {
+      qa({ target: 95 });
+      put("2026-12-10T00:00:00Z", real({
+        verdict: verdict(97),
+        scoreBand: { scores: [97, 91, 86, 80], spread: 17, priorRuns: 3, flipping: [{ name: "dom-structure", statuses: ["fail", "pass"] }], worthShowing: true },
+      }));
+      expect(get(read(), "score")).toMatchObject({ status: "pass" });
+    });
+
+    it("score: an unstable band that stays above the target is a pass that says so in the detail", () => {
+      qa({ target: 80 });
+      put("2026-12-10T00:00:00Z", real({
+        verdict: verdict(93),
+        scoreBand: { scores: [93, 88], spread: 5, priorRuns: 1, flipping, worthShowing: true },
+      }));
+      const item = get(read(), "score");
+      expect(item?.status).toBe("pass");
+      expect(item?.detail).toContain("spread 5");
+    });
+
+    it("score: a below-target score with a band still fails, band in the detail", () => {
+      qa({ target: 95 });
+      put("2026-12-10T00:00:00Z", real({
+        verdict: verdict(93),
+        scoreBand: { scores: [93, 0], spread: 93, priorRuns: 1, flipping, worthShowing: true },
+      }));
+      expect(get(read(), "score")).toMatchObject({ status: "fail" });
+    });
+
+    it("score: a spread with no flipping check (real progress) is shown but does not block", () => {
+      qa({ target: 80 });
+      put("2026-12-10T00:00:00Z", real({
+        verdict: verdict(93),
+        scoreBand: { scores: [93, 60], spread: 33, priorRuns: 1, flipping: [], worthShowing: true },
+      }));
+      const item = get(read(), "score");
+      expect(item?.status).toBe("pass");
+      expect(item?.detail).toContain("33");
+    });
+
+    it("perf: a run whose only vitals check was skipped ('nothing compared') is unknown, never a pass", () => {
+      qa();
+      put("2026-12-10T00:00:00Z", real()); // web-vitals-mobile skipped; network-summary-delta + cache-coverage pass
+      const item = get(read(), "perf");
+      expect(item?.status).toBe("unknown");
+      expect(item?.detail).toContain("web-vitals-mobile");
+      expect(item?.detail).toContain("nothing compared");
+      expect(item?.detail).toContain("network-summary-delta");
+      expect(item?.detail).toContain("cache-coverage");
+      expect(item?.detail).not.toContain("0 regress");
+    });
+
+    it("perf: a real vitals check (web-vitals-mobile) that judged pages passes and is named", () => {
+      qa();
+      const r = real();
+      const checks = (r.checks as Array<Record<string, unknown>>).map((c) =>
+        c.name === "web-vitals-mobile"
+          ? { ...c, status: "pass", summary: "1 página(s) mobile, 0 regressão(ões)", compared: 1, passed: 1 }
+          : c.name === "cache-coverage"
+            ? { ...c, status: "skipped", summary: "Nenhum dado de network em cand" }
+            : c,
+      );
+      put("2026-12-10T00:00:00Z", { ...r, checks });
+      const item = get(read(), "perf");
+      expect(item?.status).toBe("pass");
+      expect(item?.detail).toContain("julgados: network-summary-delta, web-vitals-mobile");
+      expect(item?.detail).toContain("não julgados: cache-coverage");
+    });
+
+    it("perf: a newer run that judged only requests/cache does not hide an older clean vitals reading", () => {
+      qa();
+      const vitalsOk = { name: "web-vitals-mobile", status: "pass", compared: 3, passed: 3, issues: [] };
+      const base = real();
+      put("2026-12-09T00:00:00Z", real({ checks: [...base.checks.filter((c: { name: string }) => !c.name.startsWith("web-vitals")), vitalsOk] }));
+      put("2026-12-10T00:00:00Z", real()); // vitals skipped here; network + cache judged
+      const item = get(read(), "perf");
+      expect(item?.status).toBe("pass");
+      expect(item?.detail).toContain("Web Vitals do run 2026-12-09T00:00:00Z");
+    });
+
+    it("perf: vitals measured on a local candidate are not the site that ships: unknown", () => {
+      qa({ candUrl: "http://localhost:3000" });
+      const vitalsOk = { name: "web-vitals-mobile", status: "pass", compared: 3, passed: 3, issues: [] };
+      const base = real();
+      put("2026-12-10T00:00:00Z", real({
+        candUrl: "http://localhost:3000",
+        checks: [...base.checks.filter((c: { name: string }) => !c.name.startsWith("web-vitals")), vitalsOk],
+      }));
+      const item = get(read(), "perf");
+      expect(item?.status).toBe("unknown");
+      expect(item?.detail).toContain("candidata local");
+    });
+
+    it("perf: a vitals regression still fails", () => {
+      qa();
+      const r = real();
+      const checks = (r.checks as Array<Record<string, unknown>>).map((c) =>
+        c.name === "web-vitals-mobile"
+          ? { ...c, status: "fail", compared: 1, passed: 0, issues: [{ id: "vitals:/", severity: "high", category: "performance", summary: "LCP" }] }
+          : c,
+      );
+      put("2026-12-10T00:00:00Z", { ...r, checks });
+      expect(get(read(), "perf")?.status).toBe("fail");
+    });
+
+    it("perf: a non-skipped check with compared 0 is not judged either", () => {
+      qa();
+      const r = real();
+      const checks = (r.checks as Array<Record<string, unknown>>).map((c) =>
+        c.name === "network-summary-delta" ? { ...c, compared: 0, passed: 0 } : c.name === "cache-coverage" ? { ...c, status: "skipped" } : c,
+      );
+      put("2026-12-10T00:00:00Z", { ...r, checks });
+      expect(get(read(), "perf")?.status).toBe("unknown");
+    });
   });
 });

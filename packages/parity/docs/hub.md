@@ -686,6 +686,8 @@ The Overview carries two panels and one sentence (all read-only, all also MCP to
   and is never counted as work.
 - **Marcos** (`GET /api/milestones`, `MILESTONES`): one tile per milestone with the component %, pages the plan could not resolve,
   readiness scoped to the milestone (`parity readiness --milestone`), open cards, flows, an "ativo" badge and an **estimate range**.
+  In standalone QA the milestones come from `qa.json` first (`parity qa milestone`), and the readiness counts gain `excluded`
+  (additive: items the profile or the capability registry turned off, outside `total`, shown as "N fora da conta").
   A milestone with a `target` also shows "X/N páginas ≥ meta (Y%)" with a bar and every page's own score ("falta um run com as N juntas" while no single run compared them all; below-target pages first;
   a page nobody measured reads "não medida", never green). The same numbers are `attainment` in the route / tool and in
   `parity milestones --json` (see `cli.md`, "parity milestones").
@@ -724,6 +726,19 @@ open high/critical cards, login and checkout-to-Pix on the candidate, components
 (default 90% of in-use), site index complete with legacy candidates decided, **coverage**, qa-sweep
 with no open finding, no open perf regression, no parked question, drift report newer than the last
 measurement.
+**Perf and score stability** (shared by the migration and the standalone QA reader): `perf` counts only
+checks that judged something. A check that was skipped, or that counted and compared nothing
+(`compared: 0`, "nothing compared"), is listed as not judged and never as a pass. A pass needs the Core
+Web Vitals check (`web-vitals-mobile` / `-desktop`) judged on a deployed candidate, read from the newest run that
+judged it (a newer run that only judged requests/cache does not hide it); vitals measured on a local or LAN
+candidate do not count. With no such reading the item is `unknown`, and a live finding (from the newest run that
+judged any perf check) or an open perf card still `fail`s. This changes the migration reader too: before, perf
+passed on the request and cache checks alone, because the vitals check (named `web-vitals-mobile` since it
+split per viewport) was never matched. When a run published a `scoreBand`, the `score` item names it (and the
+checks that changed between runs); it is information, never a verdict, because the band cannot tell a fix
+(fail → pass while a migration converges, or skipped → pass after a `--flows none` loop) from a flake.
+`inconclusive` runs are not comparable runs: they do not enter the band or the previous-run delta (a smoke run
+scored 0 once made a 93 read as ±93). A report written before this keeps the band it was written with.
 **The score of record** (#816, `src/migrate/score.ts`) is the one number every surface shows: the
 readiness item, `RUN_OVERVIEW.scoreOfRecord` (additive; `{measured, score, status, runId, path,
 declared, caveat}` or `{measured: false, reason}`), `coverage.score` / `coverage.scoreRun`, the
@@ -752,6 +767,14 @@ detail and blocks only when `migration.json` sets `coverage.minRoutes` (a 0..1 r
 with the minimum set and no site index, it fails as nothing compared. `--milestone <id>` scopes it to one milestone (`parity milestones`): components and open cards on its pages and its flows are judged; the rest stay, labelled site-wide. The new-migration wizard's scope step shows the default "Fluxo de compra" milestone pre-filled and editable.
 `unknown` (never measured) is not a pass: `ready` needs every item `pass`. Exit 0 ready, 1 something
 fails, 2 nothing fails but an item could not be judged.
+The cockpit's go-live panel (*Pronto para ir ao ar?*) groups the items as *Bloqueando* (fail, with
+the action that opens its evidence), *Sem medição* (unknown) and *ok* (folded). For standalone QA
+(`excluded` and `standalone` in the reading) it adds, under the verdict, the profile and the output
+dir the runs were read from, a warning when another output dir also holds this site's runs
+(`alsoFound`, not read), or the `qa.json` error alone when nothing was judged; and a *Fora da conta*
+group listing every excluded item with its reason, never folded into *ok* and never counted: the
+summary reads "N de M itens ok · K fora da conta". A migration has no `standalone`, and has `excluded` only
+when a capability is off ([capabilities.md](capabilities.md#what-off-does)): it then shows the same group.
 
 It never starts a run, opens a PR or edits the plan; the plan-mutating MCP tools
 (`SET_STATUS` …) stay refused, as on a read-only `parity mcp`.
