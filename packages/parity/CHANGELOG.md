@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+* **LLM calls through the Claude Agent SDK no longer have tools.** They were meant to run with none, but
+  the option used only skips the approval prompt, so the model could still read files of the machine while
+  it analysed the text of a third-party page. Calls through the Anthropic API or OpenRouter were not affected.
+
 ### Changed
 
 * **License: MIT → PolyForm Noncommercial 1.0.0, from 0.36.0.** Commercial use is reserved to deco;
