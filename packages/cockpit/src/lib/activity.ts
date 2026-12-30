@@ -1,0 +1,94 @@
+/** The activity log as rows: what an event says, which are new to the reader, and the day each belongs to. Pure. */
+import type { HubEvent } from "./hub.ts";
+
+/** Bookkeeping that would bury the signal; ticked on, it all shows. */
+const NOISE = new Set(["work", "measure", "build", "test", "check", "setup", "agent-backgrounded", "run", "parity", "plan-mutation", "section", "context-restart"]);
+
+const str = (v: unknown, n = 200) => (typeof v === "string" ? v.slice(0, n) : v === undefined || v === null ? "" : String(v).slice(0, n));
+const agentName = (e: HubEvent) => str(e.agent ?? e.by).replace(/^parity:/, "");
+/** Only a path is a page: older events carry the run's free-text `currentPage` here. */
+export const pageOf = (v: unknown) => (typeof v === "string" && /^\/\S*$/.test(v.trim()) ? v.trim() : "");
+
+/** The commit message out of the logged git command, when the event carries no `message`. */
+const commitMessage = (e: HubEvent) => str(e.message) || /-m\s+(?:"([^"]+)"|'([^']+)')/.exec(str(e.cmd, 400))?.slice(1).find(Boolean) || str(e.sha) || str(e.cmd, 400).replace(/^cd \S+ && /, "").slice(0, 110) || "commit";
+
+export interface Row {
+  key: string;
+  ts: string;
+  type: string;
+  agent: string;
+  what: string;
+  component?: string;
+  page?: string;
+  result?: { ok: boolean; text: string };
+  n: number;
+  /** Line of its first event in the log; 0 from a source that does not number them. */
+  seq: number;
+  /** That event as logged. */
+  event: HubEvent;
+}
+
+const day = (ts: string) => new Date(ts).toDateString();
+
+/** Events to rows: a start is paired with its stop (one row, with the result), repeats within a day fold into ×n. */
+export function activityRows(events: HubEvent[], noise: boolean): Row[] {
+  const idToAgent = new Map<string, string>();
+  for (const e of events) if (e.type === "agent-backgrounded" && typeof e.id === "string" && typeof e.agentId === "string") idToAgent.set(e.id, e.agentId);
+  const stops = new Map<string, HubEvent>();
+  for (const e of events) if (e.type === "agent-stop") for (const k of [e.id, e.agentId]) if (typeof k === "string" && !stops.has(k)) stops.set(k, e);
+  const paired = new Set<HubEvent>();
+  const out: Row[] = [];
+  for (const e of events) {
+    if (e.type === "agent-stop") continue; // shown on its start's row; an unpaired stop is not worth a row
+    if (!noise && NOISE.has(e.type)) continue;
+    // The line number: a position in the capped feed shifts when old events fall off, and every row would look new.
+    const base = { key: e.seq ? `#${e.seq}` : `${e.ts}-${e.type}-${out.length}`, seq: e.seq ?? 0, event: e, ts: e.ts, type: e.type, agent: agentName(e), page: pageOf(e.page) || undefined, component: str(e.component) || undefined, n: 1 };
+    let row: Row;
+    switch (e.type) {
+      case "agent-start": {
+        const stop = stops.get(str(e.id)) ?? stops.get(idToAgent.get(str(e.id)) ?? "");
+        if (stop) paired.add(stop);
+        row = { ...base, what: str(e.task), result: stop ? { ok: stop.ok !== false, text: stop.ok === false ? "erro" : "terminou" } : undefined };
+        break;
+      }
+      case "decision": row = { ...base, what: `${str(e.surface)} → ${str(e.decision)}`, agent: agentName(e) || "orquestrador" }; break;
+      case "commit": row = { ...base, what: commitMessage(e) + (e.pr ? ` · PR #${str(e.pr)}` : "") }; break;
+      case "phase-change": row = { ...base, what: `fase → ${str(e.phase ?? e.to)}${e.round ? ` (round ${str(e.round)})` : ""}${e.note ? ` · ${str(e.note, 120)}` : ""}`, agent: "orquestrador" }; break;
+      case "score": row = { ...base, what: `score ${str(e.score)}${e.trend ? ` · ${str(e.trend, 100)}` : ""}`, result: { ok: true, text: str(e.score) } }; break;
+      case "status": row = { ...base, what: `${str(e.name)}: ${str(e.from) || "—"} → ${str(e.to)}`, component: str(e.kind) === "component" ? str(e.name) : undefined }; break;
+      case "question-parked": row = { ...base, what: `pergunta registrada (${str(e.id)})${e.question ? `: ${str(e.question, 140)}` : ""}` }; break;
+      case "loop-stop": case "run-parked": case "paused": case "resumed": row = { ...base, what: str(e.detail ?? e.reason ?? e.type), agent: "orquestrador" }; break;
+      case "ref-read": row = { ...base, what: `leu ${str(e.path)}` }; break;
+      default: row = { ...base, what: ["text", "reason", "task", "name"].map((k) => str(e[k], 100)).filter(Boolean).join(" · ") || e.type };
+    }
+    const prev = out.at(-1);
+    if (prev && prev.type === row.type && prev.agent === row.agent && prev.what === row.what && day(prev.ts) === day(row.ts)) {
+      prev.n++;
+      prev.ts = row.ts;
+    } else out.push(row);
+  }
+  return out.reverse();
+}
+
+/**
+ * What a reader who left the top at line `held` sees: the rows they had, and how many wait above them.
+ * `null` = they are at the top. A log that restarted is shorter than the mark, which then means nothing.
+ */
+export function holdRows(rows: Row[], held: number | null, newest: number): { shown: Row[]; waiting: number } {
+  if (held === null || newest < held) return { shown: rows, waiting: 0 };
+  const shown = rows.filter((r) => r.seq <= held);
+  // Nothing on screen (a filter only new items pass): nobody is reading, so there is nothing to hold.
+  return shown.length ? { shown, waiting: rows.length - shown.length } : { shown: rows, waiting: 0 };
+}
+
+/** One group per local day, in the order the rows come. */
+export function byDay(rows: Row[]): Array<{ day: string; rows: Row[] }> {
+  const days = new Map<string, Row[]>();
+  for (const r of rows) {
+    const d = day(r.ts);
+    const g = days.get(d);
+    if (g) g.push(r);
+    else days.set(d, [r]);
+  }
+  return [...days].map(([d, g]) => ({ day: d, rows: g }));
+}

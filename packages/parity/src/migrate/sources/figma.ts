@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { skill } from "../../llm/skill.ts";
 import type { SourceProject } from "./project.ts";
 import type { Source, SourceComponent, SourceInventory } from "./types.ts";
 
@@ -179,9 +180,7 @@ export const figma: Source = {
   detect: (dir) => existsSync(join(dir, "design", "source.fig")),
   inventory,
   readProject,
-  playbook: `## Source: Figma
-The design is the specification; there is no source code and no live site to
-scrape. Read it with \`parity design\` (pages, inspect, tokens, render). The
-values Figma draws (\`parity design inspect <node>\`) win over any screenshot.
-Playbook: skills/source-figma/SKILL.md.`,
+  get playbook() {
+    return skill("migration-prompt", "source-figma.md");
+  },
 };

@@ -10,9 +10,12 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@ui/components/badge.tsx";
 import { Button } from "@ui/components/button.tsx";
 import { AgentAvatar, agentName } from "./agent-avatar.tsx";
+import { askCard } from "../lib/ask.ts";
+import { AskButton } from "./hub-ask.tsx";
 import { PR_CLS, PR_WORD } from "../lib/studio-board.ts";
 import { S, statusTone, statusWord } from "../lib/strings.ts";
-import { Skeleton, StatusChip } from "./hub-parts.tsx";
+import { readOnly } from "../lib/session.ts";
+import { ReadOnlyNote, Skeleton, StatusChip } from "./hub-parts.tsx";
 import { DesignImage } from "./design-pane.tsx";
 import { type CardDetail, type PrState, type QueueDetail, addTask, ago, canShots, componentShotUrl, contextOnce, loadCard, setComponentStatus, shotUrl, takeShot, tool } from "../lib/hub.ts";
 import { COMPONENT_COLUMNS } from "../lib/fold.ts";
@@ -114,7 +117,7 @@ function ProdCand({ c, prodUrl, candUrl, onSide }: { c: CardDetail; prodUrl: str
           <option value="desktop">desktop</option>
           <option value="mobile">mobile</option>
         </select>
-        <Button size="xs" variant="outline" disabled={!prodUrl || !candUrl || shot.state === "taking"} onClick={capture}>Capturar os dois lados</Button>
+        <Button size="xs" variant="outline" disabled={!prodUrl || !candUrl || shot.state === "taking" || readOnly()} title={readOnly() ? S.auth.readOnly : undefined} onClick={capture}>Capturar os dois lados</Button>
         <Button size="xs" variant="outline" onClick={onSide}>Abrir lado a lado</Button>
       </div>
     </div>
@@ -252,11 +255,13 @@ function Conversation({ c, onSent }: { c: CardDetail; onSent: () => void }) {
   return (
     <div className="space-y-2">
       {rows.length ? <div className="max-h-[40vh] space-y-2 overflow-auto">{rows.map((r, i) => <div key={i}>{r.node}</div>)}</div> : <p className="text-sm">{NOT_MEASURED}</p>}
+      {readOnly() ? <ReadOnlyNote /> : <>
       <textarea value={text} onChange={(e) => setText(e.target.value)} aria-label="Comentário" placeholder={asTask ? "Peça uma mudança neste componente…" : "Comente este componente…"} className="h-20 w-full resize-none rounded-lg border border-input bg-background p-2 text-sm outline-none focus:ring-2 focus:ring-ring/20" />
       <div className="flex flex-wrap items-center gap-2">
         <label className="flex items-center gap-1.5 text-xs text-muted-foreground"><input type="checkbox" checked={asTask} onChange={(e) => setAsTask(e.target.checked)} /> como tarefa (o run agenda)</label>
         <Button size="xs" variant="brand" className="ml-auto" disabled={!text.trim() || busy} onClick={send}>{busy ? "Enviando…" : asTask ? "Criar tarefa" : "Comentar"}</Button>
       </div>
+      </>}
       {err && <p className="text-xs text-tone-bad">{err}</p>}
     </div>
   );
@@ -445,6 +450,7 @@ export function CardDetailPanel({ name, status, prodUrl, candUrl, onClose, onSid
         {c && c !== "missing" && (
           <>
             {c.queue ? <QueueHeader c={c} q={c.queue} status={status ?? c.status} /> : <Header c={status ? { ...c, status } : c} />}
+            <AskButton id={`card:${c.name}`} text={() => askCard({ ...c, status: status ?? c.status }, verdictOf(c)?.label)} />
             {c.queue && <QueueBody c={c} q={c.queue} prodUrl={prodUrl} candUrl={candUrl} onSide={() => onSide(c)} reload={reload} onChanged={onChanged} />}
             {!c.queue && c.questions.length > 0 && (
               <Collapsible title="Esperando você" right={`${c.questions.length}`}>
@@ -453,10 +459,11 @@ export function CardDetailPanel({ name, status, prodUrl, candUrl, onClose, onSid
                     <div key={q.id} className="text-sm">
                       <p>{q.question}</p>
                       <div className="mt-1.5 flex flex-wrap gap-1.5">
-                        {(q.options ?? []).map((o) => <button key={o} type="button" className="rounded-md border border-border px-2 py-1.5 text-left text-xs hover:bg-accent" onClick={async () => { await tool("ANSWER_QUESTION", { id: q.id, answer: o }); reload(); onChanged(); }}>{o}</button>)}
+                        {(q.options ?? []).map((o) => <button key={o} type="button" disabled={readOnly()} className="rounded-md border border-border px-2 py-1.5 text-left text-xs hover:bg-accent disabled:opacity-50" onClick={async () => { await tool("ANSWER_QUESTION", { id: q.id, answer: o }); reload(); onChanged(); }}>{o}</button>)}
                       </div>
                     </div>
                   ))}
+                  {readOnly() && <ReadOnlyNote />}
                 </div>
               </Collapsible>
             )}

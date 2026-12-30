@@ -179,6 +179,13 @@ describe("readiness", () => {
     expect(r.items.filter((i) => i.status !== "pass")).toEqual([]);
     expect(r.ready).toBe(true);
     expect(readinessExit(r)).toBe(0);
+
+    // From a store that is otherwise ready, so only the cutover reading can move the exit code.
+    const gate = readiness(dir, { cutover: true });
+    expect([readinessExit(gate), typeof gate.cutoverNote]).toEqual([0, "string"]);
+    json(join(dir, "migration.json"), { ...JSON.parse(readFileSync(join(dir, "migration.json"), "utf8")), goLiveNotes: ["check the tag"] });
+    expect(readinessExit(readiness(dir))).toBe(0);
+    expect(readinessExit(readiness(dir, { cutover: true }))).toBe(2);
   });
 
   it("undecided legacy candidates and open questions fail", () => {

@@ -10,6 +10,8 @@ import {
 import { applyAcceptedFindings } from "../../../src/diff/expected-divergence.ts";
 import { computeModuleVerdicts } from "../../../src/engine/verdict.ts";
 import { moduleTableLines } from "../../../src/commands/pr.ts";
+import { buildSummary, formatSummary } from "../../../src/commands/summary.ts";
+import { buildDeckModel } from "../../../src/report/deck-model.ts";
 import { renderHtmlReport } from "../../../src/report/render.ts";
 import { CheckResult, Run } from "../../../src/types/schema.ts";
 import { makeIssue, makeRun } from "../../helpers/make-run.ts";
@@ -269,6 +271,28 @@ describe("rendering", () => {
     expect(html).toContain("142/147 page-pairs · 3 inconclusive");
     expect(html).toContain("nothing compared");
     expect(moduleTableLines(r).join("\n")).toContain("142/147 page-pair judgements");
+  });
+});
+
+describe("a module that measured nothing is named on every surface, with no number", () => {
+  const base = makeRun({ moduleVerdicts: [] });
+  const r: Run = { ...base, verdict: { ...base.verdict, modulesNotMeasured: ["scenarios"] } };
+
+  it("HTML, PR table, deck and summary", () => {
+    expect(renderHtmlReport(r, "/tmp/run")).toContain(
+      "Modules not measured (out of the score): scenarios",
+    );
+    expect(moduleTableLines(r)).toContain("| scenarios | — | not measured | — |");
+    expect(buildDeckModel(r).modules).toEqual([
+      { module: "scenarios", score: null, status: "not measured", tone: "neutral" },
+    ]);
+    expect(formatSummary(buildSummary(r))).toContain(
+      "modules not measured (out of the score): scenarios",
+    );
+  });
+
+  it("survives the report schema", () => {
+    expect(Run.parse(r).verdict.modulesNotMeasured).toEqual(["scenarios"]);
   });
 });
 
