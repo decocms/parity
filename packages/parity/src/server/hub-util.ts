@@ -2,8 +2,22 @@ import { statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 
-/** The hub's own auth cookie: never forwarded to a proxied site. */
+/** The hub's own auth cookie, and the prefix of the sign-in ones. */
 export const HUB_COOKIE = "parity_hub";
+
+/** Any cookie of any hub: never forwarded to a proxied site. Cookies ignore the port, so another hub on this host sees them too. */
+export const isHubCookie = (pair: string) => /^(?:__Host-)?parity_hub(?:_\w+)?=/.test(pair);
+
+/** Digits all the way: `127.example.com` is a name anyone can register and point here. */
+export const isLoopback = (host: string) => host === "localhost" || host === "::1" || /^127(?:\.\d{1,3}){3}$/.test(host);
+
+export function cookieOf(req: IncomingMessage, name: string): string | null {
+  for (const part of (req.headers.cookie ?? "").split(";")) {
+    const i = part.indexOf("=");
+    if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
+  }
+  return null;
+}
 
 const MAX_BODY = 256 * 1024;
 

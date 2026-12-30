@@ -1,0 +1,866 @@
+/**
+ * The next step of ONE page's loop (triage → fix → review → re-measure), as a function of what is
+ * recorded and what was measured (#905). It replaces the routing half of
+ * `skills/migration-orchestrator/phases/triage-fix.md` and `parity.md`, which an LLM followed most of
+ * the time.
+ *
+ * Pure: no I/O, no clock (`state.now`), no randomness, no model. One call returns ONE decision; the
+ * caller carries it out, records it, and asks again with the new state. Asking again after every
+ * start is what makes admission right: a capacity reading taken once per round is stale by the second
+ * agent. `router-input.ts` builds the input from a `.parity/` directory.
+ *
+ * The input arrays may come in any order (the log has many writers), so everything is sorted first.
+ * The one order that means something is a card's `route`.
+ */
+import { budgetVerdict } from "../commands/budget.ts";
+import { type CapacityReport, capacityExitCode } from "../commands/capacity.ts";
+import type { Stagnation } from "../commands/loop.ts";
+import { planBatches } from "../commands/route-batch.ts";
+import { normPath } from "../migrate/coverage.ts";
+import { type MigrationPlan, isExpired, key, pagePlan } from "../migrate/plan.ts";
+import type { ParkInput, Question } from "../questions.ts";
+import {
+  CAPABILITIES,
+  type CapabilitiesResolution,
+  type Capability,
+} from "../scope/capabilities.ts";
+import { type RoutesResolution, inScope } from "../scope/routes.ts";
+import { AGENT_STALE_MS } from "./data.ts";
+import type { QueueCard, RouteStep } from "./queue.ts";
+
+/** SKILL.md "Reading a subagent reply": re-dispatch once, then stop guessing. Also bounds a command that could not run. */
+const MAX_ATTEMPTS = 2;
+/** triage-fix.md, gates 3 / 3b / 3c: "max 2 cycles, then it escalates". Read as: one gate judges a card at most twice. */
+const MAX_GATE_CYCLES = 2;
+/** triage-fix.md, merge mode: "up to 5 per round". */
+const MAX_CARDS_PER_ROUND = 5;
+
+/** The steps that produce the change; every other step of a route judges it. */
+const WRITERS = new Set(["fixer", "fallbacker", "perf-optimizer", "cms-writer", "porter"]);
+/** Route steps an agent does; the rest are commands the hub runs itself. */
+const JUDGE_AGENTS = new Set(["reviewer", "qa", "security"]);
+/** The full chain for a card with no route: "a default for missing data, not a classification". */
+const DEFAULT_ROUTE = ["fixer", "build", "reviewer", "qa", "merge"];
+/** Cheap before expensive, for the steps a `route-check` adds (it reports a set, not an order). */
+const ADDED_ORDER = [
+  "build",
+  "gate",
+  "deterministic",
+  "reviewer",
+  "qa",
+  "security",
+  "security-test",
+  "login-test",
+  "checkout-test",
+  "benchmark",
+];
+const TRIAGE_STEPS = ["triager", "card-reviewer", "file-findings"];
+const SEVERITY = ["critical", "high", "medium", "low"];
+
+/** One execution of one step: an agent dispatch, or a command the hub ran. */
+export interface RouterRun {
+  id: string;
+  /** The agent's name, or the command's: `build`, `gate`, `deterministic`, `route-check`, `merge`, `measure`, `file-findings`… */
+  step: string;
+  cards: string[];
+  page?: string;
+  component?: string;
+  round?: number;
+  startMs: number;
+  stopMs?: number;
+  /**
+   * Absent = still running. `changes`: it ran and said no. `inconclusive`: it ran and judged nothing.
+   * `unreported`: it stopped without a result, which is never read as success.
+   */
+  outcome?: "ok" | "changes" | "inconclusive" | "failed" | "lost" | "unreported";
+  /** `route-check` only: the steps the policy floor still wants. */
+  missing?: string[];
+}
+
+export interface RouterCard extends QueueCard {
+  mergedAtMs?: number;
+  /** Its PR was closed without a merge: the work goes back to To do. */
+  prClosed?: boolean;
+  /** Steps `state.gates` shows resolved. They carry no time, so they only count while nothing was reworked. */
+  recorded: string[];
+}
+
+/** What the migration has recorded. */
+export interface RouterState {
+  /** Epoch ms: the only clock the router sees. */
+  now: number;
+  page: string;
+  /** Who runs this loop: a live lease on the page held by anyone else means wait. */
+  worker: string;
+  round: number;
+  fixRounds: number | null;
+  tokenLimit: number | null;
+  maxParallel: number;
+  /** The score this page must reach: its milestone's, else the contract's. */
+  target: number | null;
+  /** `autonomy.confirmedAt` is set on an autonomous contract. */
+  confirmed: boolean;
+  /** `autonomy.decisions: "delegated"`. */
+  delegated: boolean;
+  stackPrs: boolean;
+  fixMode: string;
+  optimizeRound: number | null;
+  plan: MigrationPlan;
+  cards: RouterCard[];
+  runs: RouterRun[];
+  questions: Question[];
+  decisions: Array<{ surface?: string; decision?: string; page?: string }>;
+  routes: RoutesResolution;
+  capabilities: CapabilitiesResolution;
+}
+
+/** What was measured. */
+export interface RouterResults {
+  /** The newest run that compared the page. `score: null` = it gave no usable verdict. */
+  reading: { score: number | null; runId: string; atMs: number } | null;
+  stagnation: Stagnation;
+  capacity: CapacityReport;
+  /** Tokens spent by the run; null = not measured. */
+  tokensUsed: number | null;
+}
+
+interface Deferred {
+  kind: "card" | "component";
+  id: string;
+  reason: string;
+}
+
+interface Work {
+  page: string;
+  round: number;
+  /** The findings it works on (card ids). */
+  cards: string[];
+  /** Inputs by reference (`plan:`, `run:`, `card:`, `pr:`, `dispatch:`): the agent reads each datum from its home. */
+  refs: string[];
+  /** Work with the same key shares a worktree and never runs twice at once. */
+  isolation: string;
+  attempt: number;
+}
+
+export type Decision = {
+  reason: string;
+  /** The recorded facts that caused it, for the step ledger. */
+  facts: Record<string, unknown>;
+  /** Everything on this page the loop is NOT going to do now, with why. */
+  deferred: Deferred[];
+} & (
+  | ({ do: "dispatch"; agent: string } & Work)
+  | ({ do: "run"; step: string } & Work)
+  | { do: "wait"; for: "agents" | "capacity" | "lease" | "answer"; on: string[] }
+  | { do: "park"; question: ParkInput }
+  | { do: "stop"; why: "target" | "budget" | "stagnant" | "nothing-measured" | "owner" }
+);
+// `Omit` on the union would collapse it to its common keys.
+type Step = Decision extends infer D ? (D extends Decision ? Omit<D, "deferred"> : never) : never;
+
+const NEVER = Number.NEGATIVE_INFINITY;
+const latest = (xs: Array<number | undefined>) => Math.max(NEVER, ...xs.map((x) => x ?? NEVER));
+const idOf = (c: QueueCard) => c.id ?? c.title;
+
+/** Sorted by `keys`, ties broken by content. Never by position: position is what the caller may shuffle. */
+function sorted<T>(xs: T[], ...keys: Array<(x: T) => string | number>): T[] {
+  const all = [...keys, (x: T) => JSON.stringify(x)];
+  return [...xs].sort((a, b) => {
+    for (const k of all) {
+      const [x, y] = [k(a), k(b)];
+      if (x !== y) return x < y ? -1 : 1;
+    }
+    return 0;
+  });
+}
+
+export function route(state: RouterState, results: RouterResults): Decision {
+  const { plan, now } = state;
+  const { reading, capacity, stagnation } = results;
+  const page = normPath(state.page);
+  const sheet = pagePlan(plan, state.page);
+  const row = plan.pages.find((p) => normPath(p.path) === page);
+  if (!sheet || !row) throw new Error(`the plan has no page ${state.page}`);
+
+  const runs = sorted(
+    state.runs,
+    (r) => r.startMs,
+    (r) => r.id,
+  );
+  const questions = sorted(
+    state.questions,
+    (q) => String(q.ts ?? ""),
+    (q) => q.id,
+  );
+  // Past the bound it is a ghost: its process died and nobody wrote the stop.
+  const running = (r: RouterRun) => r.outcome === undefined && now - r.startMs <= AGENT_STALE_MS;
+  const live = runs.filter(running);
+  const onPage = (r: RouterRun) => r.page === undefined || normPath(r.page) === page;
+  const component = (name: string | undefined) =>
+    name ? plan.components.find((c) => key(c.name) === key(name)) : undefined;
+  // A card names a path or a page kind; with neither, the pages that show its component own it.
+  const belongs = (c: QueueCard, p: MigrationPlan["pages"][number]) =>
+    c.page !== undefined
+      ? normPath(c.page) === normPath(p.path) || c.page === p.kind
+      : (p.components ?? []).some((n) => c.component !== undefined && key(n) === key(c.component));
+  const hasPr = (c: RouterCard) =>
+    !!c.pr && !c.prClosed && (c.mergedAtMs === undefined || c.status === "done");
+  // A card can be on several pages, and its PR can carry another page's card: the run that works on
+  // it then has the page of the loop that started it, and it is work on this page all the same.
+  const mine = state.cards.filter((c) => belongs(c, row));
+  const prsHere = new Set(mine.flatMap((c) => (c.status !== "done" && hasPr(c) ? [c.pr] : [])));
+  const cardsHere = new Set(
+    [...mine, ...state.cards.filter((c) => c.pr && prsHere.has(c.pr))].map(idOf),
+  );
+  const liveHere = live.filter((r) => onPage(r) || r.cards.some((id) => cardsHere.has(id)));
+  const round = Math.max(state.round, ...runs.filter(onPage).map((r) => r.round ?? 0));
+  const tokens = budgetVerdict(state.tokenLimit, results.tokensUsed);
+
+  const deferred: Deferred[] = [];
+  const facts = {
+    page,
+    round,
+    fixRounds: state.fixRounds,
+    target: state.target,
+    score: reading?.score ?? null,
+    runId: reading?.runId ?? null,
+    tokens,
+    running: live.map((r) => r.id),
+  };
+  const say = (d: Step): Decision =>
+    ({
+      ...d,
+      facts: { ...facts, ...d.facts },
+      deferred: sorted(
+        deferred,
+        (x) => x.kind,
+        (x) => x.id,
+      ),
+    }) as Decision;
+
+  // ---- questions ---------------------------------------------------------------------------
+  const asked = (blocks: string) => questions.filter((q) => q.blocks === blocks).at(-1);
+  /** When a person answered "retry": attempts before it no longer count. */
+  const retriedAt = (blocks: string) => {
+    const q = asked(blocks);
+    return q?.status === "answered" && q.answer?.trim().toLowerCase() === "retry"
+      ? Date.parse(String(q.ts))
+      : NEVER;
+  };
+  const park = (
+    blocks: string,
+    question: string,
+    why: string,
+    options: string[],
+    extra: Record<string, unknown> = {},
+    kind = "judgement",
+  ): Step => ({
+    do: "park",
+    reason: why,
+    facts: { ...extra, blocks },
+    question: { kind, phase: "router", question, options, applied: "blocked", blocks },
+  });
+  /** Something the whole loop is stuck on: ask once, then wait for the answer (or stop, when there is a stop for it). */
+  const ask = (
+    blocks: string,
+    question: string,
+    why: string,
+    stop?: "budget" | "stagnant" | "nothing-measured",
+    extra: Record<string, unknown> = {},
+  ): Decision => {
+    const q = asked(blocks);
+    if (!q || retriedAt(blocks) !== NEVER)
+      return say(park(blocks, question, why, ["retry", "stop"], extra, "hard-stop"));
+    if (stop)
+      return say({ do: "stop", why: stop, reason: why, facts: { ...extra, question: q.id } });
+    if (q.status === "open")
+      return say({ do: "wait", for: "answer", on: [q.id], reason: why, facts: extra });
+    return say({
+      do: "stop",
+      why: "owner",
+      reason: `${q.id} was answered "${q.answer}"`,
+      facts: extra,
+    });
+  };
+
+  // ---- may this loop run at all -------------------------------------------------------------
+  const guards: Array<[boolean, string, string]> = [
+    [
+      !state.confirmed,
+      "run contract",
+      "the run contract is not confirmed, and merging is one of its items",
+    ],
+    [
+      state.stackPrs,
+      "stack mode",
+      "budget.stackPrs is set: nothing is merged, so there is nothing to re-measure",
+    ],
+    [
+      state.fixMode !== "plugin",
+      "fix mode",
+      `qa.fixMode is ${state.fixMode}: the board's agent fixes the cards, not this loop`,
+    ],
+    [
+      state.target === null,
+      "score target",
+      "no target score is recorded, so reaching it cannot be judged",
+    ],
+    [
+      state.fixRounds === null,
+      "round budget",
+      "budget.fixRounds is not set, and a loop with no ceiling is not started",
+    ],
+    [state.routes.state === "invalid", "routes.json", "routes.json is invalid"],
+    [state.capabilities.state === "invalid", "capabilities.json", "capabilities.json is invalid"],
+    [
+      state.routes.state === "valid" && !inScope(page, state.routes.scope),
+      "route scope",
+      `${page} is outside the migration's routes`,
+    ],
+  ];
+  for (const [hit, what, why] of guards)
+    if (hit)
+      return ask(`page ${page}: ${what}`, `${why}. How should the loop for ${page} go on?`, why);
+  if (row.status === "skipped")
+    return say({ do: "stop", why: "owner", reason: `${page} is skipped in the plan`, facts: {} });
+  if (row.claim && row.claim.by !== state.worker && !isExpired(row.claim, now))
+    return say({
+      do: "wait",
+      for: "lease",
+      on: [row.claim.by],
+      reason: `${row.claim.by} holds the page`,
+      facts: { heartbeatAt: row.claim.heartbeatAt },
+    });
+
+  const waitForRuns = (reason: string) =>
+    say({ do: "wait", for: "agents", on: liveHere.map((r) => r.id), reason, facts: {} });
+
+  // Spent stops new work, never the work in flight: that is already paid for.
+  if (tokens === "spent") {
+    if (liveHere.length)
+      return waitForRuns("the token budget is spent; the work in flight finishes first");
+    return ask(
+      `budget.tokens ${state.tokenLimit}`,
+      `The token budget is spent (${results.tokensUsed} of ${state.tokenLimit}). Raise budget.tokens?`,
+      "the token budget is spent",
+      "budget",
+      { used: results.tokensUsed, limit: state.tokenLimit },
+    );
+  }
+  // A measurement describes one version of the candidate: nothing starts or merges under it.
+  if (liveHere.some((r) => r.step === "measure")) return waitForRuns("the page is being measured");
+
+  // ---- the page's cards ---------------------------------------------------------------------
+  const byPriority = (cards: RouterCard[]) =>
+    sorted(
+      cards,
+      (c) => (c.from === "owner" ? 0 : 1),
+      (c) => (SEVERITY.indexOf(c.severity ?? "") + SEVERITY.length + 1) % (SEVERITY.length + 1),
+      (c) => -(component(c.component)?.reach ?? 0),
+      idOf,
+    );
+  const all = byPriority(state.cards);
+  const defer = (c: QueueCard, reason: string) =>
+    deferred.push({ kind: "card", id: idOf(c), reason });
+  const blocksOf = (c: QueueCard) => `card ${idOf(c)}`;
+  // A reopened card starts over: what ran before its merge is about the previous fix.
+  const sinceOf = (c: RouterCard) =>
+    latest([c.status === "done" ? undefined : c.mergedAtMs, retriedAt(blocksOf(c))]);
+  const runsOf = (c: RouterCard) =>
+    runs.filter((r) => r.cards.includes(idOf(c)) && r.startMs >= sinceOf(c));
+  const routeOf = (cards: RouterCard[]) => {
+    const steps: string[] = [];
+    for (const c of cards)
+      for (const s of c.route?.length ? c.route.map((x: RouteStep) => x.step) : DEFAULT_ROUTE)
+        if (!steps.includes(s)) steps.push(s);
+    return steps;
+  };
+  const writerOf = (cards: RouterCard[]) => routeOf(cards).find((s) => WRITERS.has(s)) ?? "fixer";
+  const merged = (c: RouterCard) =>
+    c.status === "done" || runsOf(c).some((r) => r.step === "merge" && r.outcome === "ok");
+  // A CMS write has no PR; for every other writer the PR is the proof, whatever its last line said.
+  const cmsWrite = (c: RouterCard) =>
+    runsOf(c).find((r) => r.step === "cms-writer" && r.outcome === "ok");
+  // A PR whose every recorded writer failed is a leftover to continue from, not a change to judge.
+  const delivered = (c: RouterCard) => {
+    const w = runsOf(c).filter((r) => WRITERS.has(r.step) && r.outcome !== undefined);
+    return !w.length || w.some((r) => r.outcome === "ok" || r.outcome === "unreported");
+  };
+  const written = (c: RouterCard) =>
+    (hasPr(c) && delivered(c)) || (writerOf([c]) === "cms-writer" && cmsWrite(c) !== undefined);
+
+  const disabled = (agent: string): string | undefined => {
+    if (state.capabilities.state === "invalid") return undefined; // refused above
+    for (const id of Object.keys(CAPABILITIES) as Capability[]) {
+      const cap = state.capabilities.capabilities[id];
+      if (!cap.enabled && (CAPABILITIES[id].agents as readonly string[]).includes(agent))
+        return `${agent} is off: capability ${id} (${cap.reason ?? "no reason recorded"})`;
+    }
+    return undefined;
+  };
+  /** Accepted by a person, or by the authority a person delegated: no agent is sent at it again. */
+  const accepted = (c: QueueCard): string | undefined => {
+    const r = component(c.component);
+    if (r && ["as-is", "upgrade", "skipped", "vanished"].includes(r.status))
+      return `${r.name} is ${r.status} in the plan`;
+    const names = [c.id, c.component].flatMap((n) => (n ? [key(n)] : []));
+    const d = state.decisions.find(
+      (x) =>
+        /^(as-is|upgrade)\b/i.test(x.decision ?? "") &&
+        names.includes(key(x.surface ?? "")) &&
+        (!x.page || normPath(x.page) === page),
+    );
+    return d ? `accepted: ${d.decision}` : undefined;
+  };
+  const heldBack = (c: RouterCard): string | undefined => {
+    if (c.status === "deferred") return c.reason ?? "deferred with no reason recorded";
+    const ok = accepted(c);
+    if (ok) return ok;
+    const own = asked(blocksOf(c));
+    if (own?.status === "answered" && retriedAt(blocksOf(c)) === NEVER)
+      return `${own.id} was answered "${own.answer}"`;
+    // Also a question another writer parked, when its `blocks` names the card.
+    const open = questions.find(
+      (q) =>
+        q.status === "open" &&
+        (q.blocks === blocksOf(c) || (q.blocks ?? "").split(/[\s,;]+/).includes(idOf(c))),
+    );
+    if (open) return `waiting for the answer to ${open.id}`;
+    if (c.id?.split(":")[1] === "perf-optimization" && state.optimizeRound !== round)
+      return "a perf optimization outside its one pre-go-live round";
+    return disabled(writerOf([c]));
+  };
+
+  const open: RouterCard[] = [];
+  for (const c of all) {
+    if (merged(c)) continue;
+    if (!belongs(c, row)) {
+      // Another page's card is that page's to report; a card NO page owns would be reported by nobody.
+      if (!plan.pages.some((p) => belongs(c, p)))
+        defer(c, "no page of the plan owns it, so no page's loop will take it");
+      continue;
+    }
+    const why = heldBack(c);
+    if (why) defer(c, why);
+    else open.push(c);
+  }
+
+  // ---- proposals: the first one that may start is the decision -------------------------------
+  const liveAgents = live.filter(
+    (r) =>
+      WRITERS.has(r.step) ||
+      JUDGE_AGENTS.has(r.step) ||
+      r.step === "triager" ||
+      r.step === "card-reviewer",
+  );
+  const holds: Array<{ for: "agents" | "capacity"; on: string[]; reason: string }> = [];
+  const admitted = (): boolean => {
+    // The first agent needs no check; an unreadable machine (exit 2) runs one at a time.
+    if (!liveAgents.length) return true;
+    if (liveAgents.length < state.maxParallel && capacityExitCode(capacity) === 0) return true;
+    holds.push({
+      for: "capacity",
+      on: liveAgents.map((r) => r.id),
+      reason:
+        liveAgents.length >= state.maxParallel
+          ? `${liveAgents.length} agents run, the ceiling is ${state.maxParallel}`
+          : capacity.advice,
+    });
+    return false;
+  };
+  /** What a writer on these cards may touch: the component's row and its file; with no component, the page. */
+  const touches = (cards: QueueCard[]) =>
+    new Set(
+      cards.flatMap((c) => {
+        if (!c.component) return [`page:${c.page ? normPath(c.page) : page}`];
+        const file = component(c.component)?.file;
+        return [`component:${key(c.component)}`, ...(file ? [`file:${file}`] : [])];
+      }),
+    );
+  const clash = (cards: RouterCard[]): RouterRun | undefined => {
+    const mine = touches(cards);
+    return live.find((r) => {
+      if (!WRITERS.has(r.step)) return false;
+      const theirs = touches([
+        ...state.cards.filter((c) => r.cards.includes(idOf(c))),
+        ...(r.component ? [{ title: "", status: "todo" as const, component: r.component }] : []),
+      ]);
+      // A writer that names no target could be anywhere.
+      return !theirs.size || [...theirs].some((t) => mine.has(t));
+    });
+  };
+  const work = (
+    cards: RouterCard[],
+    refs: string[],
+    attempt: number,
+    isolation?: string,
+  ): Work => ({
+    page,
+    round,
+    cards: cards.map(idOf),
+    refs: [...cards.map((c) => `card:${idOf(c)}`), ...refs],
+    isolation: isolation ?? [...touches(cards)].sort()[0] ?? `page:${page}`,
+    attempt,
+  });
+  const write = (
+    cards: RouterCard[],
+    refs: string[],
+    attempt: number,
+    reason: string,
+    extra: Record<string, unknown>,
+  ): Step | null => {
+    const other = clash(cards);
+    if (other) {
+      holds.push({
+        for: "agents",
+        on: [other.id],
+        reason: `${other.id} is writing to the same component or file`,
+      });
+      return null;
+    }
+    return admitted()
+      ? {
+          do: "dispatch",
+          agent: writerOf(cards),
+          ...work(cards, refs, attempt),
+          reason,
+          facts: { ...extra },
+        }
+      : null;
+  };
+  const giveUp = (cards: RouterCard[], why: string, extra: Record<string, unknown>): Step => {
+    // One question per card: each is accepted, deferred or retried on its own.
+    const c = cards[0] as RouterCard;
+    return park(
+      blocksOf(c),
+      `Card ${idOf(c)} ("${c.title}"): ${why}. Retry it, accept it as it is, or defer it?`,
+      why,
+      ["retry", "as-is", "defer"],
+      extra,
+    );
+  };
+
+  /**
+   * The next step of a change that exists: its gates in route order, the policy check, the merge.
+   * `carried` is every card in the PR: another page's, or one accepted since, still decides which
+   * gates the diff needs, but only `cards` are ever dispatched.
+   */
+  const advance = (cards: RouterCard[], carried: RouterCard[]): Step | null => {
+    const lead = cards[0] as RouterCard;
+    const pr = hasPr(lead) ? lead.pr : undefined;
+    // Asked of every live run, not of `own`: a "retry" does not stop what is already running.
+    if (live.some((r) => carried.some((c) => r.cards.includes(idOf(c))))) return null;
+    // The cards share their runs, so a "retry" of one starts the count again for all: the others may
+    // be deferred or still waiting for their own answer, and would keep the old count alive for ever.
+    const since = latest(cards.map(sinceOf));
+    const own = runs.filter(
+      (r) => r.startMs >= since && carried.some((c) => runsOf(c).includes(r)),
+    );
+    const writes = own.filter(
+      (r) =>
+        WRITERS.has(r.step) &&
+        (r.outcome === "ok" || (pr !== undefined && r.outcome === "unreported")),
+    );
+    const writtenAt = latest(writes.map((r) => r.stopMs));
+    const after = own.filter((r) => r.startMs >= writtenAt);
+    const refs = pr ? [`pr:${pr}`] : [];
+    // `state.gates` has no time: after a rework it may speak of the diff before it. Counted over the
+    // card's whole life, so a "retry" cannot bring an old approval back.
+    const reworked =
+      runs.filter((r) => WRITERS.has(r.step) && carried.some((c) => r.cards.includes(idOf(c))))
+        .length > 1;
+    const steps = routeOf(carried).filter((s) => !WRITERS.has(s) && s !== "merge");
+    const added = after.flatMap((r) => (r.step === "route-check" ? (r.missing ?? []) : []));
+    for (const s of sorted(
+      [...new Set(added)],
+      (x) => (ADDED_ORDER.indexOf(x) + ADDED_ORDER.length + 1) % (ADDED_ORDER.length + 1),
+    ))
+      if (!steps.includes(s)) steps.push(s);
+
+    let passedAt = writtenAt;
+    for (let i = 0; i < steps.length; i++) {
+      const step = steps[i] as string;
+      const tries = after.filter((r) => r.step === step);
+      const last = tries.at(-1);
+      if (
+        last ? last.outcome === "ok" : !reworked && cards.every((c) => c.recorded.includes(step))
+      ) {
+        passedAt = Math.max(passedAt, last?.stopMs ?? NEVER);
+        continue;
+      }
+      if (last?.outcome === "changes") {
+        const no = own.filter((r) => r.step === step && r.outcome === "changes").length;
+        if (no >= MAX_GATE_CYCLES)
+          return giveUp(cards, `${step} asked for changes ${no} times`, {
+            step,
+            cycles: no,
+            verdict: last.id,
+          });
+        const died = after.filter(
+          (r) => WRITERS.has(r.step) && r.startMs >= (last.stopMs ?? NEVER),
+        );
+        if (died.length >= MAX_ATTEMPTS)
+          return giveUp(
+            cards,
+            `the rework ${step} asked for ended without a result ${died.length} times`,
+            { step, dispatches: died.map((r) => r.id) },
+          );
+        return write(
+          cards,
+          [...refs, `dispatch:${last.id}`, ...died.map((r) => `dispatch:${r.id}`)],
+          died.length + 1,
+          `${step} asked for changes`,
+          { step, verdict: last.id, cycles: no },
+        );
+      }
+      if (step === "deterministic" && last?.outcome === "inconclusive") {
+        // Nothing was measured, and that is never a pass: the QA agent has to look.
+        if (!steps.includes("qa")) steps.push("qa");
+        continue;
+      }
+      if (tries.length >= MAX_ATTEMPTS)
+        return giveUp(cards, `${step} gave no verdict in ${tries.length} attempts`, {
+          step,
+          dispatches: tries.map((r) => r.id),
+        });
+      const w = work(cards, [...refs, ...tries.map((r) => `dispatch:${r.id}`)], tries.length + 1);
+      const reason = tries.length
+        ? `${step} gave no verdict (${last?.outcome ?? "lost"})`
+        : `${step} is next on the route`;
+      if (!JUDGE_AGENTS.has(step)) return { do: "run", step, ...w, reason, facts: { step } };
+      return admitted() ? { do: "dispatch", agent: step, ...w, reason, facts: { step } } : null;
+    }
+    if (pr === undefined) return null; // a CMS write: nothing to merge
+
+    // Before EVERY merge the diff is held against the policy floor; what it lacks was added above.
+    const checks = after.filter((r) => r.step === "route-check" && r.startMs >= passedAt);
+    const check = checks.at(-1);
+    if (check?.outcome !== "ok") {
+      if (checks.length >= MAX_ATTEMPTS)
+        return giveUp(cards, `route-check did not pass in ${checks.length} attempts`, {
+          step: "route-check",
+          missing: check?.missing ?? [],
+        });
+      return {
+        do: "run",
+        step: "route-check",
+        ...work(cards, refs, checks.length + 1),
+        reason: "every step of the route passed",
+        facts: { steps },
+      };
+    }
+    const merges = after.filter((r) => r.step === "merge");
+    if (merges.length >= MAX_ATTEMPTS)
+      return giveUp(cards, `the merge of PR ${pr} was refused ${merges.length} times`, {
+        step: "merge",
+        pr,
+      });
+    const merging = live.find((r) => r.step === "merge");
+    if (merging) {
+      holds.push({ for: "agents", on: [merging.id], reason: "one merge at a time" });
+      return null;
+    }
+    return {
+      do: "run",
+      step: "merge",
+      ...work(cards, refs, merges.length + 1),
+      reason: "approved for its route",
+      facts: { steps, routeCheck: check.id },
+    };
+  };
+
+  // Work that already has a change goes first: it is the closest to done.
+  const units = new Map<string, RouterCard[]>();
+  for (const c of open.filter(written)) {
+    const unit = hasPr(c) ? `pr:${c.pr}` : `cms:${cmsWrite(c)?.id}`;
+    units.set(unit, [...(units.get(unit) ?? []), c]);
+  }
+  for (const cards of units.values()) {
+    const lead = cards[0] as RouterCard;
+    const step = advance(cards, hasPr(lead) ? all.filter((c) => c.pr === lead.pr) : cards);
+    if (step) return say(step);
+  }
+
+  const startedNow = new Set(
+    runs.filter((r) => WRITERS.has(r.step) && r.round === round).flatMap((r) => r.cards),
+  );
+  let waiting = 0;
+  let room = MAX_CARDS_PER_ROUND - startedNow.size;
+  const ready: RouterCard[] = [];
+  for (const c of open.filter((x) => !written(x))) {
+    const tries = runsOf(c).filter((r) => WRITERS.has(r.step));
+    if (tries.some(running)) continue;
+    if (tries.length >= MAX_ATTEMPTS)
+      return say(
+        giveUp([c], `${tries.length} dispatches ended with no PR`, {
+          dispatches: tries.map((r) => r.id),
+        }),
+      );
+    if (!startedNow.has(idOf(c)) && room-- <= 0) {
+      waiting++;
+      defer(c, `over the ${MAX_CARDS_PER_ROUND} cards of round ${round}: it goes in the next one`);
+    } else ready.push({ ...c, status: "todo" });
+  }
+  // Which cards share a writer is `parity route batch`'s rule, not a second one.
+  const batches = planBatches(ready).batches;
+  const started = new Set<string>();
+  for (const c of ready) {
+    if (started.has(idOf(c))) continue;
+    const ids = batches.find((b) => b.cards.includes(idOf(c)))?.cards ?? [idOf(c)];
+    const cards = ready.filter((x) => ids.includes(idOf(x)));
+    for (const id of ids) started.add(id);
+    const tries = runs.filter(
+      (r) => WRITERS.has(r.step) && cards.some((x) => runsOf(x).includes(r)),
+    );
+    const step = write(
+      cards,
+      tries.map((r) => `dispatch:${r.id}`),
+      tries.length + 1,
+      tries.length ? "the last dispatch ended with no PR" : "an open card has no change yet",
+      { severity: c.severity ?? null },
+    );
+    if (step) return say(step);
+  }
+  const held = holds[0];
+  if (held)
+    return say({
+      do: "wait",
+      for: held.for,
+      on: held.on,
+      reason: held.reason,
+      facts: { slots: capacity.slots, limitedBy: capacity.limitedBy },
+    });
+
+  // ---- nothing left to fix: measure, then judge ----------------------------------------------
+  const inTriage = (step: string) => runs.filter((r) => r.step === step && onPage(r));
+  const filed = inTriage("file-findings").filter((r) => r.outcome === "ok");
+  if (liveHere.length) return waitForRuns("work on the page is in flight");
+
+  // Any merge counts, not only this page's: a fix to a shared component moves pages nobody touched.
+  const changedAt = latest([
+    ...filed.map((r) => r.stopMs),
+    ...state.cards.map((c) => c.mergedAtMs),
+    ...runs
+      .filter((r) => r.outcome === "ok" && (r.step === "merge" || r.step === "cms-writer"))
+      .map((r) => r.stopMs),
+  ]);
+  const fresh = reading && reading.atMs >= changedAt ? reading : null;
+  if (fresh?.score == null) {
+    const blocks = `page ${page}: measurement`;
+    const since = Math.max(changedAt, retriedAt(blocks));
+    const tries = runs.filter((r) => r.step === "measure" && onPage(r) && r.startMs >= since);
+    const n = Math.max(tries.length, fresh && fresh.atMs >= since ? 1 : 0);
+    const extra = { changedAt: changedAt === NEVER ? null : changedAt, attempts: n };
+    if (n >= MAX_ATTEMPTS)
+      return ask(
+        blocks,
+        `${n} measurements of ${page} measured nothing. Fix the candidate or the instrument, then retry?`,
+        `${n} measurements in a row measured nothing`,
+        "nothing-measured",
+        extra,
+      );
+    return say({
+      do: "run",
+      step: "measure",
+      ...work([], [`plan:${page}`], n + 1),
+      reason: n
+        ? "the last measurement measured nothing"
+        : reading
+          ? "the page changed after its last measurement"
+          : "the page was never measured",
+      facts: extra,
+    });
+  }
+
+  const target = state.target as number;
+  const fixRounds = state.fixRounds as number;
+  const leftOpen = () => {
+    for (const t of sheet.tasks ?? [])
+      if (t.disposition === "build" || t.disposition === "validate")
+        deferred.push({
+          kind: "component",
+          id: t.name,
+          reason:
+            t.disposition === "build"
+              ? `${t.status} in the plan: not built`
+              : "no recorded verdict",
+        });
+  };
+  // The plugin's arithmetic: `round < budget.fixRounds` is what lets another triage start.
+  const next = filed.some((r) => r.round === round) ? round + 1 : round;
+  const another = next < fixRounds && stagnation.verdict !== "stagnant";
+  // At target with cards the round had no room for: they get their round while there is one.
+  if (fresh.score >= target && !(waiting && another)) {
+    leftOpen();
+    return say({
+      do: "stop",
+      why: "target",
+      reason: `${fresh.score} reaches the target ${target}`,
+      facts: { pageReady: sheet.ready, waiting },
+    });
+  }
+  if (next >= fixRounds) {
+    leftOpen();
+    const why = `the ${fixRounds} fix rounds are spent and the page is at ${fresh.score}`;
+    if (state.delegated) return say({ do: "stop", why: "budget", reason: why, facts: { next } });
+    return ask(
+      `page ${page}: budget.fixRounds ${fixRounds}`,
+      `${why}, below ${target}. Raise the budget or accept it?`,
+      why,
+      "budget",
+      { next },
+    );
+  }
+  const stuck = `page ${page}: stagnant at round ${round}`;
+  if (stagnation.verdict === "stagnant" && retriedAt(stuck) === NEVER) {
+    leftOpen();
+    const extra = { rounds: stagnation.rounds };
+    if (state.delegated)
+      return say({ do: "stop", why: "stagnant", reason: stagnation.reason, facts: extra });
+    return ask(
+      stuck,
+      `${stagnation.reason}. ${page} is at ${fresh.score}, below ${target}. Go on or stop here?`,
+      stagnation.reason,
+      "stagnant",
+      extra,
+    );
+  }
+
+  // ---- triage --------------------------------------------------------------------------------
+  const triage = `page ${page}: triage of round ${next}`;
+  for (const step of TRIAGE_STEPS) {
+    const tries = inTriage(step).filter((r) => r.round === next && r.startMs >= retriedAt(triage));
+    if (tries.some((r) => r.outcome === "ok")) continue;
+    if (tries.length >= MAX_ATTEMPTS)
+      return ask(
+        triage,
+        `${step} gave no result in ${tries.length} attempts on ${page}. Retry?`,
+        `${step} gave no result in ${tries.length} attempts`,
+        undefined,
+        { step, dispatches: tries.map((r) => r.id) },
+      );
+    const w = {
+      ...work(
+        [],
+        [`plan:${page}`, `run:${fresh.runId}`, ...tries.map((r) => `dispatch:${r.id}`)],
+        tries.length + 1,
+      ),
+      round: next,
+    };
+    const reason =
+      fresh.score < target
+        ? `${fresh.score} is below the target ${target}`
+        : `${waiting} cards had no room in round ${round}`;
+    const extra = { next, stagnation: stagnation.verdict };
+    if (step === "file-findings") return say({ do: "run", step, ...w, reason, facts: extra });
+    if (admitted()) return say({ do: "dispatch", agent: step, ...w, reason, facts: extra });
+    break;
+  }
+  return say({
+    do: "wait",
+    for: "capacity",
+    on: liveAgents.map((r) => r.id),
+    reason: holds[0]?.reason ?? capacity.advice,
+    facts: { slots: capacity.slots },
+  });
+}

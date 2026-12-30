@@ -26,9 +26,11 @@ Two technical goals follow, and they are the whole plan:
    accumulates: every run starts from the same template and re-derives the same
    mappings.
 
-Explicit non-goals: this is not a general website cloner, not a design tool, and
-not a hosted service. It migrates a storefront frontend between known stacks and
-reports how close it got.
+Explicit non-goals: this is not a general website cloner and not a design tool. It
+migrates a storefront frontend between known stacks and reports how close it got.
+One hub can serve several organizations, each seeing only its own migrations
+(`packages/parity/docs/hub.md`, "Sign in with Studio"); the CLI and a local hub
+keep working for one person with no account and no service behind them.
 
 ## 2. The bar, and what blocks it
 

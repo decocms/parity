@@ -18,7 +18,7 @@ import { MultiSelect } from "@ui/components/multi-select.tsx";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@ui/components/sheet.tsx";
 import { Skeleton } from "@ui/components/skeleton.tsx";
 import { useCopy } from "@ui/hooks/use-copy.ts";
-import { type AccountLiveWindow, type AccountView, type AccountsView, type MachineView, accountsCall, loadAccounts } from "../lib/hub.ts";
+import { type AccountLiveWindow, type AccountsBase, type AccountView, type AccountsView, type MachineView, accountsCall, loadAccounts } from "../lib/hub.ts";
 import {
   DAY_NAMES,
   ESTIMATE_NOTE,
@@ -36,6 +36,7 @@ import {
   expiresText,
   fmtTokens,
   rulesText,
+  keyText,
   lastUsedText,
   planOptions,
   resetText,
@@ -47,6 +48,7 @@ import { StatusChip } from "./hub-parts.tsx";
 import { AgentAvatar, agentName } from "./agent-avatar.tsx";
 import { PERSONAS } from "../lib/personas.ts";
 import { AddAccountDialog, Pick } from "./hub-add-account.tsx";
+import { me, mayOperate, signedIn } from "../lib/session.ts";
 
 const TONE = { active: "ok", idle: "neutral", parked: "neutral", limited: "warn" } as const;
 type Msg = { ok: boolean; text: string } | null;
@@ -55,15 +57,17 @@ type Run = (method: "POST" | "PUT" | "DELETE", path: string, body: unknown, done
 const toggle = <T,>(l: T[], v: T) => (l.includes(v) ? l.filter((x) => x !== v) : [...l, v]);
 
 /** The accounts view, its one write path and the outcome line, shared by both tabs. */
-export function useAccounts(admin: string) {
+export function useAccounts(admin: string, base: AccountsBase = "/api/hub-accounts") {
   const [view, setView] = useState<AccountsView | null | undefined>(undefined);
   const [msg, setMsg] = useState<Msg>(null);
   const [credential, setCredential] = useState<string | null>(null);
-  const load = useCallback(() => void loadAccounts().then(setView), []);
+  const load = useCallback(() => {
+    if (base === "/api/org-accounts" ? signedIn() : mayOperate()) void loadAccounts(base).then(setView);
+  }, [base]);
   useEffect(load, [load]);
   // The answer to every write is the new view; a new machine's credential rides in it once.
   const run: Run = async (method, path, body, done) => {
-    const r = await accountsCall(admin, method, path, body);
+    const r = await accountsCall(admin, method, path, body, base);
     // An AccountsView may carry `error` too: the list is what marks a success.
     if (!("accounts" in r)) {
       setMsg({ ok: false, text: r.error ?? "erro" });
@@ -354,6 +358,63 @@ function Unavailable({ view }: { view: AccountsView | null }) {
   return <p className="text-sm text-tone-warn">Este hub foi iniciado sem pasta de estado: as contas não podem ser guardadas.</p>;
 }
 
+const OPERATOR_ONLY = <p className="text-meta">Só quem opera este hub vê as contas e as máquinas dele.</p>;
+
+/**
+ * Configurações › Contas, signed in: the active organization's API keys. Its admins add, check and remove
+ * them; a member sees which exist and no control. The hub decides both, this only draws them.
+ */
+export function OrgAccounts({ admin }: { admin: string }) {
+  const { view, setView, msg, setMsg, run, canWrite } = useAccounts(admin, "/api/org-accounts");
+  const [adding, setAdding] = useState(false);
+  const [removing, setRemoving] = useState<string | null>(null);
+  if (view === undefined) return <RowsSkeleton />;
+  if (!view?.configured) return <Unavailable view={view} />;
+  const add = canWrite && <Button onClick={() => setAdding(true)}><Plus className="size-4" />Adicionar API key</Button>;
+  return (
+    <section className="flex flex-col gap-4" data-testid="org-accounts">
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-sm font-medium">Claude de {me()?.org.name}</h2>
+        {view.accounts.length > 0 && add}
+      </div>
+      <Outcome msg={msg} />
+      {view.accounts.length === 0 ? (
+        <div className="surface"><EmptyState title="Nenhuma API key ainda" description="Sem uma, os agentes não começam a trabalhar nas migrações desta organização." buttonComponent={add || undefined} /></div>
+      ) : (
+        <ul className="flex flex-col gap-2">
+          {view.accounts.map((a) => (
+            <li key={a.label} className="surface flex items-center gap-3 p-4">
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2">
+                  <span className="truncate text-sm font-medium">{a.label}</span>
+                  <StatusChip tone={a.live ? (a.live.invalid ? "bad" : "ok") : "neutral"}>{keyText(a)}</StatusChip>
+                </div>
+                <p className="text-meta mt-0.5 sm:truncate">API key · {lastUsedText({ ...a, lastMachine: null })}</p>
+              </div>
+              {canWrite && (
+                <div className="flex shrink-0 items-center gap-0.5">
+                  <IconAction label="Verificar" onClick={() => void run("POST", `/probe/${a.label}`, undefined, "Chave verificada, sem custo.")}><RefreshCw01 className="size-4" /></IconAction>
+                  <IconAction label="Remover" onClick={() => setRemoving(a.label)}><Trash01 className="size-4" /></IconAction>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <p className="text-meta">Só API key: login com assinatura fica desligado para organizações enquanto a Anthropic não aprovar esse uso por escrito.</p>
+      <AddAccountDialog base="/api/org-accounts" open={adding} onOpenChange={setAdding} admin={admin} plans={view.plans} onAdded={(v, label) => { setView(v); setMsg({ ok: true, text: `Chave “${label}” adicionada.` }); setAdding(false); }} />
+      <Confirm
+        open={removing !== null}
+        onOpenChange={(v) => !v && setRemoving(null)}
+        title={`Remover “${removing}”?`}
+        body="A chave é apagada do hub. Um agente que já começou segue com ela até terminar: para cortar agora, revogue a chave no Console da Anthropic."
+        action="Remover"
+        onConfirm={() => { if (removing) void run("DELETE", `/accounts/${removing}`, undefined, "Chave removida."); setRemoving(null); }}
+      />
+    </section>
+  );
+}
+
 /** Configurações › Contas. Reads need the hub token; every write the admin token. */
 export function AccountsTab({ s, admin, onUnlock }: { s: AccountsState; admin: string; onUnlock: () => void }) {
   const { view, msg, run, canWrite } = s;
@@ -370,6 +431,7 @@ export function AccountsTab({ s, admin, onUnlock }: { s: AccountsState; admin: s
     }
   }, [wantAdd, canWrite]);
 
+  if (!mayOperate()) return OPERATOR_ONLY;
   if (view === undefined) return <RowsSkeleton />;
   if (!view?.configured) return <Unavailable view={view} />;
   const edited = view.accounts.find((a) => a.label === editing);
@@ -380,7 +442,8 @@ export function AccountsTab({ s, admin, onUnlock }: { s: AccountsState; admin: s
       <Button disabled={!hubEditable} onClick={() => { if (canWrite) return setAdding(true); setWantAdd(true); onUnlock(); }}>
         <Plus className="size-4" />Adicionar conta
       </Button>
-      {!hubEditable && <p className="text-meta">Este hub não tem token de admin: defina PARITY_HUB_ADMIN_TOKEN (ou adminToken em hub-settings.json) e reinicie para adicionar contas.</p>}
+      {!hubEditable && signedIn() && <p className="text-meta">Só quem opera este hub muda as contas dele.</p>}
+      {!hubEditable && !signedIn() && <p className="text-meta">Este hub não tem token de admin: defina PARITY_HUB_ADMIN_TOKEN (ou adminToken em hub-settings.json) e reinicie para adicionar contas.</p>}
     </div>
   );
   return (
@@ -460,6 +523,7 @@ export function MachinesTab({ s }: { s: AccountsState }) {
   const [revoking, setRevoking] = useState<MachineView | null>(null);
   const { copied, handleCopy } = useCopy();
 
+  if (!mayOperate()) return OPERATOR_ONLY;
   if (view === undefined) return <RowsSkeleton />;
   if (!view?.configured) return <Unavailable view={view} />;
   const live = view.machines.filter((m) => !m.revokedAt);

@@ -57,30 +57,6 @@ function detailsFor(
     `Faixa "needs improvement": ${formatVital(metric, t.goodMax)} - ${formatVital(metric, t.niMax)}`,
     `Faixa "poor": > ${formatVital(metric, t.niMax)}`,
     `Classificação: ${label}`,
-    "",
-    HINTS[metric],
   ];
   return lines.join("\n");
 }
-
-const HINTS: Record<VitalMetric, string> = {
-  lcp:
-    "Causas comuns: hero image grande sem priority/preload, fontes web carregando lentas, " +
-    "JS bloqueando o main thread. Ações: priority+preload no hero image, font-display: swap, " +
-    "code-splitting do bundle inicial.",
-  fcp:
-    "Causas comuns: server response lento (TTFB alto), render-blocking CSS/JS, fontes web " +
-    "sem font-display. Ações: reduzir CSS crítico, inline critical CSS, defer non-critical JS.",
-  cls:
-    "Causas comuns: imagens sem width/height, fontes sem font-display: optional, ads/embeds " +
-    "injetados depois do render, animations de layout. Ações: width/height em todo <img>, " +
-    "reservar slot pra elementos lazy, transform em vez de top/left.",
-  inp:
-    "Causas comuns: handlers de click pesados (filtros, busca síncrona), long tasks > 50ms, " +
-    "third-party scripts. Ações: yield via scheduler.yield/setTimeout, mover trabalho pesado " +
-    "pra web worker, debounce em handlers de input.",
-  ttfb:
-    "Causas comuns: SSR lento, queries N+1, edge não cacheando, cold start. Ações: cachear " +
-    "responses no edge (Cloudflare), reduzir queries no SSR, warm up workers, prerender " +
-    "rotas estáticas.",
-};

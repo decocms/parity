@@ -682,11 +682,11 @@ async function noInvokeSurface(
   opts: CacheGapOptions,
   hit: (url: string) => Promise<Sample>,
 ): Promise<string | null> {
-  const why = "this candidate serves no /deco/invoke (deco v8 uses server functions)";
-  if (opts.candMajor === 8) return why;
+  if (opts.candMajor === 8)
+    return "this candidate serves no /deco/invoke (deco v8 uses server functions)";
   if (opts.candMajor === 7) return null;
   const meta = await hit(new URL("/deco/meta", opts.url).toString());
-  return meta.status === 404 ? `/deco/meta answers 404: ${why}` : null;
+  return meta.status === 404 ? "/deco/meta answers 404: this candidate serves no /deco/invoke" : null;
 }
 
 function loadProbes(opts: CacheGapOptions): LoaderProbe[] {

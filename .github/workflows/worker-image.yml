@@ -1,0 +1,119 @@
+name: Worker image
+
+# Builds the migration worker image (packages/parity/Dockerfile.worker) and runs its smoke test inside
+# it. It pushes nothing and reads no secret.
+on:
+  # What decides whether the image builds and its tools work. A change in src/ alone also ends up in the
+  # image, but pulling a base of several GB on every pull request is too much: the push below covers it.
+  pull_request:
+    paths:
+      - ".dockerignore"
+      - ".github/workflows/worker-image.yml"
+      - "package.json"
+      - "bun.lock"
+      - "packages/*/package.json"
+      - "packages/parity/Dockerfile.worker"
+      - "packages/parity/scripts/**"
+  # Everything the image contains.
+  push:
+    branches: [main, v1]
+    paths:
+      - ".dockerignore"
+      - ".github/workflows/worker-image.yml"
+      - "package.json"
+      - "bun.lock"
+      - "hooks/lib/**"
+      - "packages/*/package.json"
+      - "packages/*/src/**"
+      - "packages/cockpit/**"
+      - "packages/parity/Dockerfile.worker"
+      - "packages/parity/scripts/**"
+      - "packages/parity/skills/**"
+      - "packages/parity/templates/**"
+  workflow_dispatch:
+
+concurrency:
+  group: worker-image-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+# Named, it adds `pipefail`: the default would hide a smoke test that fails behind `tee`.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build-and-smoke:
+    runs-on: ubuntu-24.04
+    # See ci.yml for why every job is bounded.
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      # The base and the image do not fit next to the runner's own toolchains.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+
+      # The exact version the image contains, never `latest`. package.json can lag npm, so the commit is
+      # what makes it unique.
+      - name: Name the image
+        run: |
+          version=$(jq -er .version packages/parity/package.json)
+          echo "PARITY_VERSION=$version" >> "$GITHUB_ENV"
+          echo "IMAGE=parity-worker:$version-${GITHUB_SHA::12}" >> "$GITHUB_ENV"
+
+      # On its own, so that the build time below is ours and not the base's download.
+      - name: Pull the base
+        run: |
+          base=$(sed -n 's/^FROM \(.*@sha256:.*\) AS base$/\1/p' packages/parity/Dockerfile.worker)
+          test -n "$base"
+          start=$SECONDS
+          docker pull --quiet "$base"
+          echo "PULL_SECONDS=$((SECONDS - start))" >> "$GITHUB_ENV"
+          echo "BASE=$base" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: |
+          start=$SECONDS
+          docker build --progress plain -f packages/parity/Dockerfile.worker -t "$IMAGE" .
+          echo "BUILD_SECONDS=$((SECONDS - start))" >> "$GITHUB_ENV"
+
+      - name: Record size and build time
+        run: |
+          mb() { echo "$(($(docker image inspect --format '{{.Size}}' "$1") / 1000000)) MB"; }
+          {
+            echo "### Worker image"
+            echo "| Measure | Value |"
+            echo "| --- | --- |"
+            echo "| Image | \`$IMAGE\` |"
+            echo "| Size, unpacked | $(mb "$IMAGE") |"
+            echo "| Of which the base | $(mb "$BASE") |"
+            echo "| Build, without cache | ${BUILD_SECONDS} s |"
+            echo "| Pull of the base | ${PULL_SECONDS} s |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # The conditions of a sandbox: the image's own user and command, no capabilities, a read-only root,
+      # and /app, /tmp and /home/sandbox mounted empty over the image. The token is a dummy the daemon
+      # needs to start. Corepack's network is off here only, not in the image: pnpm and yarn must come from
+      # the image, while a target that pins another version still downloads it.
+      - name: Smoke test
+        run: |
+          mount=exec,mode=0755,uid=1000,gid=1000
+          docker run -d --name worker \
+            --read-only --cap-drop ALL --security-opt no-new-privileges \
+            --tmpfs "/app:$mount,size=4g" --tmpfs "/tmp:$mount,size=4g" --tmpfs "/home/sandbox:$mount,size=5g" \
+            -e DAEMON_TOKEN="$(printf 't%.0s' {1..32})" -e DAEMON_BOOT_ID=smoke -e DAEMON_NO_AUTOSTART=1 \
+            -e APP_ROOT=/app -e PROXY_PORT=9000 -e COREPACK_ENABLE_NETWORK=0 \
+            "$IMAGE"
+          docker exec worker bash /opt/parity/packages/parity/scripts/worker-smoke.sh "$PARITY_VERSION" | tee smoke.log
+          grep -Fx "worker smoke: 11 of 11 checks passed" smoke.log
+
+      - name: Daemon log
+        if: failure()
+        run: docker logs worker

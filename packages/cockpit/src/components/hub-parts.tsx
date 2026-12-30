@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { RoundStep, PhaseStep } from "../lib/hub.ts";
-import { type Tone } from "../lib/strings.ts";
+import { S, type Tone } from "../lib/strings.ts";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui/components/tooltip.tsx";
 
 // Whole class names, so Tailwind sees them. Text uses the `tone-*` pair (styles.css), measured at
@@ -54,6 +54,34 @@ export function SplitBar({ segments, total }: { segments: Array<{ label: string;
       </div>
     </div>
   );
+}
+
+/** In the place of a control that only an administrator has: the reason, where the button would be. */
+export const ReadOnlyNote = () => <p className="text-xs text-muted-foreground" data-testid="read-only">{S.auth.readOnly}</p>;
+
+/**
+ * <details> has no light dismiss: close it on Escape (focus back on the summary) and on a press
+ * outside, or it stays open over the page and a click there lands on one of its links.
+ */
+export function useDetailsDismiss() {
+  const ref = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const close = (ev: Event) => {
+      const d = ref.current;
+      if (!d?.open) return;
+      if (ev instanceof KeyboardEvent ? ev.key === "Escape" : !d.contains(ev.target as Node)) {
+        d.open = false;
+        if (ev instanceof KeyboardEvent) d.querySelector("summary")?.focus();
+      }
+    };
+    document.addEventListener("keydown", close);
+    document.addEventListener("pointerdown", close);
+    return () => {
+      document.removeEventListener("keydown", close);
+      document.removeEventListener("pointerdown", close);
+    };
+  }, []);
+  return ref;
 }
 
 /** Ref callback for a `.hscroll` row: marks which edge still has content past it. */
@@ -133,6 +161,9 @@ export function Section({ title, right, children, id }: { title: string; right?:
 }
 
 export const Empty = ({ children }: { children: ReactNode }) => <p className="py-6 text-center text-sm text-muted-foreground">{children}</p>;
+
+/** A read that failed. Never `Empty`: "there is nothing" is a reading, and this is the lack of one. */
+export const ReadFailed = () => <p role="alert" className="py-6 text-center text-sm text-tone-bad">{S.read.failed}</p>;
 
 const reduced = () => typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 

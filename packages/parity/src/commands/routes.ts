@@ -21,6 +21,16 @@ export function routesPreviewFor(dir: string, scope: RoutesScope): RoutesPreview
   return previewRoutes(scope, planPaths, [...t.events, ...t.sweeps, ...t.cards]);
 }
 
+/** The allow-list as the hub shows it (`GET /api/routes`, ROUTES_SCOPE). `state: invalid` carries the reason, never a scope. */
+export function routesScopeView(dir: string) {
+  const r = resolveRoutesScope(dir);
+  return {
+    state: r.state,
+    ...(r.state === "valid" ? { scope: r.scope, preview: routesPreviewFor(dir, r.scope) } : {}),
+    ...(r.state === "invalid" ? { reason: r.reason } : {}),
+  };
+}
+
 const by = () => process.env.PARITY_AGENT || "cli";
 const list = (s?: string) => (s ?? "").split(",").map((x) => x.trim()).filter(Boolean);
 
