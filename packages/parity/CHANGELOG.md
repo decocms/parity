@@ -38,6 +38,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   The migration lands on its own branch (`target.branch`, default `parity/migration`), and preflight refuses a
   run that would write to an unprotected default branch, or that cannot tell. It also switches Actions off and
   records `conventions.packageManager` from the lockfile. `git` and `gh` run on the caller's credential.
+* **The round's verification in the hub (#965 f).** `runVerification` runs the closing measurement with the
+  flows the capabilities allow, the plan audit, the milestone's readiness and the perf regression against the
+  last closing run, and ends in one `verify-end` record: passed, failed (pages below target, cards filed for
+  the perf findings), or inconclusive (what was not measured). A flow turned off is `excluded`, never passed.
+  Killed midway, it goes on from its record without filing a card twice.
+* **The round's hunt and summary in the hub (#965 f).** `verifyRound` then dispatches `hunter` once per round
+  with a deadline (`autonomy.contract.huntMinutes`; 0 = off, said in the summary), checks its answer in code
+  and files its drafts through the triager's path, and writes one `round-summary` event from the records,
+  with the fields the hub's screens read, without a model.
 
 ### Security
 

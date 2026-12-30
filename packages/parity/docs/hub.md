@@ -406,6 +406,44 @@ organization's credential, never the hub's own.
 Values already on record are kept. Not here yet: the template copy and the starter theme, and
 `conventions.rules` / `conventions.gates`. Each run ends with a `target-repo-end {status, reason?, ...}` event.
 
+### The verification at the end of a round
+
+`runVerification` (`src/hub/round-verify.ts`) is the measured part of a round's verification, in code. Over
+every page of the active milestone (or of the plan, with none) it runs:
+
+- the closing `parity run` with the flows `purchase-journey,plp,pdp,search`, against the golden when there
+  is one. A flow a capability turned off is left out and listed as `excluded` with its reason, never passed.
+  The run is declared the round's measurement (`source-run {source: "measure", runId}`) only when it compared
+  every page on both sides;
+- `parity plan audit` on the components of those pages (`qa/plan-audit-round-<n>.json`);
+- readiness scoped to the milestone, judged on the round's items (cards, flows, components, coverage); the
+  go-live items (qa-sweep, drift, the site index...) wait for go-live;
+- the perf regression: the closing run's `web-vitals-*`, `cache-coverage` and `network-summary-delta`
+  findings, each marked new or not against the last declared closing run. Each one on a plan page becomes a
+  card through `parity qa file` (`--source verify`) and the queue, behind the triager's proof gate.
+
+It ends in one `verify-end` event: `passed`; `failed` with the pages below target (`fell`), the failing
+items and the cards; or `inconclusive` with what was not measured. Each step writes `verify-step`, so a
+verification killed midway goes on from its record without measuring or filing again; a passed or failed
+round is final, an inconclusive one is measured again on the next call. `nextAfterVerification` says what
+the run does next: advance, a new round for the pages that fell or got cards, or ask a person (nothing
+measured, nothing to work on, or the fix-round budget spent).
+
+`verifyRound` (`src/hub/round-hunt.ts`) runs that, then the hunt and the round summary:
+
+- `hunter` is dispatched once per round with the instructions in `skills/dispatch/SKILL.md` (part `hunt`),
+  the audit file and a deadline of `autonomy.contract.huntMinutes` (default 30; it is stopped five minutes
+  after). `0` turns the hunt off, and the summary lists it as deferred, never as zero findings. Its answer is
+  checked in code: `clean` having tested nothing, `findings` with no draft, or its own `inconclusive` is
+  `inconclusive`. Its drafts on a plan page are filed like the triager's (`parity qa file --source hunt`,
+  then the queue); one on no plan page is listed, not filed. Killed after it started, it is not dispatched
+  again in that round: what it wrote is filed. It ends in a `hunt-end` event.
+- One `round-summary` event per round, written from these records without a model: score and run, the
+  sources that ran and what each found, the audit and hunt counts, the cards opened, what was deferred, the
+  next step and a few plain sentences.
+
+A round whose measurement is inconclusive is not hunted and gets no summary: a person is asked first.
+
 ### A Figma file as the source
 
 **Design (Figma file)** is on the Site step (for a migration with no live site) and on Kind and code. Pick a
