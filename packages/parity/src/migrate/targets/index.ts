@@ -7,10 +7,11 @@
  * declaration lives here now, so a target either declares a theme or visibly does not, and no
  * caller can skip one by omission.
  */
+import { skill } from "../../llm/skill.ts";
 import type { ThemeBundle } from "../../types/migrate.ts";
-import { buildFastStoreNextTheme, faststoreNext } from "./faststore-next.ts";
-import { buildFastStoreTheme, faststore as faststoreV4 } from "./faststore-v4.ts";
-import { buildTanstackDecoTheme, tanstackDeco } from "./tanstack-deco.ts";
+import { buildFastStoreNextTheme } from "./faststore-next.ts";
+import { buildFastStoreTheme } from "./faststore-v4.ts";
+import { buildTanstackDecoTheme } from "./tanstack-deco.ts";
 
 export interface TargetTheme {
   /** Output filename inside the migrate run dir. */
@@ -50,7 +51,9 @@ export const DECO_V8_VERSIONS = {
 const FASTSTORE_V4: Target = {
   id: "faststore-v4",
   label: "FastStore v4 (VTEX)",
-  playbook: faststoreV4,
+  get playbook() {
+    return skill("migration-prompt", "target-faststore-v4.md");
+  },
   // `@faststore/cli` mandates the `--fs-*` SCSS token contract, so the output is SCSS.
   theme: { filename: "custom-theme.scss", build: buildFastStoreTheme },
   platformLogin: true,
@@ -59,7 +62,9 @@ const FASTSTORE_V4: Target = {
 const FASTSTORE_NEXT: Target = {
   id: "faststore-deco-file",
   label: "FastStore + decofile",
-  playbook: faststoreNext,
+  get playbook() {
+    return skill("migration-prompt", "target-faststore-deco-file.md");
+  },
   theme: { filename: "theme.css", build: buildFastStoreNextTheme },
   platformLogin: true,
 };
@@ -67,7 +72,9 @@ const FASTSTORE_NEXT: Target = {
 const TANSTACK_DECO: Target = {
   id: "tanstack-deco",
   label: "deco on TanStack Start",
-  playbook: tanstackDeco,
+  get playbook() {
+    return skill("migration-prompt", "target-tanstack-deco.md");
+  },
   frameworkMajor: 8,
   theme: { filename: "theme.css", build: buildTanstackDecoTheme },
 };

@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **Prompts moved out of the code (#916).** The instructions of every LLM call are now files in
   `skills/<feature>/SKILL.md`, shipped in the package. The text sent is unchanged. A missing file is
   an error, never an empty prompt.
+  The prompts written for an agent followed: `MIGRATION_PROMPT.md` with its source and target
+  playbooks, `parity prompt`, the Visual Diff prompt, the section fix request, the plan workers, the
+  cockpit task and the hub's general chat. The measured data around them still comes from the code.
 
 ### Added
 
