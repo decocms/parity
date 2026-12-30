@@ -26,6 +26,11 @@ export interface PageLoopRun {
   end?: "stop" | "waiting" | "paused" | "stuck" | "failed";
   why?: string;
   reason?: string;
+  /**
+   * Ended on the usage limit: when it lifts, as the refusal or the halt said it (the pool's earliest account
+   * included). A time at or before the loop's end is an old limit's, and says nothing about this one.
+   */
+  resetMs?: number;
 }
 
 /** What the migration has recorded. */
@@ -66,7 +71,13 @@ export type RunDecision = {
   | { do: "step"; step: "phase"; to: string }
   | { do: "page"; page: string; attempt: number }
   | { do: "park"; question: ParkInput }
-  | { do: "wait"; for: "answer" | "page" | "lease" | "limit"; on: string[] }
+  | {
+      do: "wait";
+      for: "answer" | "page" | "lease" | "limit";
+      on: string[];
+      /** `limit`: epoch ms when the limit is tried again; the record it comes from is in `facts`. */
+      until?: number;
+    }
   | { do: "stop"; why: "done" | "owner" }
 );
 type Step = RunDecision extends infer D
@@ -78,6 +89,11 @@ type Step = RunDecision extends infer D
 const PHASES_DIR = "skills/migration-orchestrator/phases";
 /** Same bound as the page router: try again once, then a person. */
 const MAX_FAILED = 2;
+/**
+ * With no reset time on record, when the limit is tried again: the page loop's next dispatch is the probe,
+ * and a refusal ends it at once with a new record. A 5-hour window is a handful of probes.
+ */
+export const LIMIT_PROBE_MS = 30 * 60_000;
 /** `phases/pages.md`, "Order": after the milestones, the rest of the site by kind. */
 const KIND_ORDER = ["home", "plp", "pdp"];
 
@@ -418,14 +434,18 @@ export function runRoute(state: RunState): RunDecision {
         atTarget++;
         continue;
       }
-      if (last?.end === "paused" && last.why === "usage-limit")
-        // The account is out for every page, not only this one.
+      // The account is out for every page, not only this one. Its end is a fact (the reset time on record) or
+      // the clock (a probe), never "a later start": that record never changes, and a run started again by hand
+      // after the limit lifted would wait on it for ever.
+      const limit = last?.end === "paused" && last.why === "usage-limit" ? limitOf(last) : null;
+      if (limit && now < limit.until)
         return say({
           do: "wait",
           for: "limit",
-          on: [last.id],
-          reason: `the last page loop hit the usage limit: ${last.reason ?? ""}`,
-          facts: about,
+          on: [last?.id as string],
+          until: limit.until,
+          reason: `the last page loop hit the usage limit: ${last?.reason ?? ""}; ${limit.how} at ${new Date(limit.until).toISOString()}`,
+          facts: { ...about, until: new Date(limit.until).toISOString(), how: limit.how },
         });
       // A loop that ended on a question goes on once a question is answered after it. A stop can have left
       // one too ("measured nothing: retry?"): it is the page's to wait for, not a settled page.
@@ -482,12 +502,14 @@ export function runRoute(state: RunState): RunDecision {
         attempt: mine.length + 1,
         reason: !last
           ? `${page} is the next open page, and its loop never ran`
-          : last.end === undefined
-            ? `the last loop of ${page} ended without a record`
-            : last.end === "waiting" || last.end === "stuck"
-              ? `a question was answered after the last loop of ${page} ended "${last.end}"`
-              : `the last loop of ${page} ended "${last.end}": ${last.reason ?? ""}`,
-        facts: about,
+          : limit
+            ? `the last loop of ${page} hit the usage limit, and it is ${limit.how === "it resets" ? "past its reset time" : "time to try the limit again"}`
+            : last.end === undefined
+              ? `the last loop of ${page} ended without a record`
+              : last.end === "waiting" || last.end === "stuck"
+                ? `a question was answered after the last loop of ${page} ended "${last.end}"`
+                : `the last loop of ${page} ended "${last.end}": ${last.reason ?? ""}`,
+        facts: limit ? { ...about, until: new Date(limit.until).toISOString() } : about,
       });
     }
     if (waitOn.size)
@@ -515,4 +537,12 @@ export function runRoute(state: RunState): RunDecision {
       "parity",
     );
   }
+}
+
+/** When a loop that ended on the usage limit may be tried again, and from what. */
+function limitOf(l: PageLoopRun): { until: number; how: "it resets" | "it is probed" } {
+  const stopped = l.stopMs ?? l.startMs;
+  return l.resetMs !== undefined && l.resetMs > stopped
+    ? { until: l.resetMs, how: "it resets" }
+    : { until: stopped + LIMIT_PROBE_MS, how: "it is probed" };
 }

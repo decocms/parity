@@ -153,6 +153,68 @@ describe("killed at any point", () => {
   });
 });
 
+/**
+ * The real page loop, whose agents are refused by the account's limit while `limited.on`. `resetAt`: what the
+ * refusal says about the reset, as the pool or the SDK would.
+ */
+function limitedPages(limited: { on: boolean; resetAt?: string }): RunLoopDeps["page"] {
+  const real = s.deps.worker;
+  const worker: typeof real = {
+    ...real,
+    run: async (t, o) => {
+      if (!limited.on || "argv" in t.job) return real.run(t, o);
+      const e = { agent: `parity:${t.job.agent}`, id: t.id, source: "dispatch" };
+      emitEvent(s.dir, "agent-start", { ...e, page: t.job.task?.page });
+      emitEvent(s.dir, "agent-stop", { ...e, ok: false, status: "limited", limit: "usage" });
+      return {
+        ...{ status: "limited" as const, limit: "usage" as const, reason: "the limit" },
+        ...(limited.resetAt ? { resetAt: limited.resetAt } : {}),
+      };
+    },
+  };
+  return (page, signal) => runPageLoop({ dir: s.dir, page, signal }, { ...s.deps, worker });
+}
+
+describe("the usage limit", () => {
+  const HOUR = 3_600_000;
+
+  it("goes on when started again hours after the limit, with no reset time on record", async () => {
+    twoPages();
+    s.scores.splice(0, 1, 71, 100, 100);
+    const limited = { on: true };
+    const page = limitedPages(limited);
+    const first = await run({ page });
+    expect(first).toMatchObject({ end: "paused", why: "usage-limit" });
+    expect(first.decisions).toEqual(["page / #1"]);
+
+    // Started again at once, the limit has not been tried again yet: still paused, nothing run.
+    expect(await run({ page })).toMatchObject({ end: "paused", why: "usage-limit", decisions: [] });
+
+    // Started again by hand hours later: the page loop is tried again, and it goes on.
+    limited.on = false;
+    const later = Date.now() + 6 * HOUR;
+    const again = await run({ page, now: () => later });
+    expect(again.decisions[0]).toBe("page / #2");
+  });
+
+  it("waits until the reset time the refusal gave, and not a moment past it", async () => {
+    twoPages();
+    s.scores.splice(0, 1, 71, 100, 100);
+    const resetAt = new Date(Date.now() + 2 * HOUR).toISOString();
+    const limited = { on: true, resetAt };
+    const page = limitedPages(limited);
+    expect(await run({ page })).toMatchObject({ end: "paused", why: "usage-limit" });
+
+    // An hour on, the reset is still ahead, although a probe would be due.
+    const hourOn = Date.now() + HOUR;
+    expect(await run({ page, now: () => hourOn })).toMatchObject({ end: "paused", decisions: [] });
+
+    limited.on = false;
+    const past = Date.parse(resetAt) + 1;
+    expect((await run({ page, now: () => past })).decisions[0]).toBe("page / #2");
+  });
+});
+
 describe("what it never does", () => {
   it("carries the same decision out twice on the same record", async () => {
     s = site({}, ["/"]);

@@ -5,6 +5,7 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { loadMilestones } from "../commands/milestones.ts";
+import { openHalts } from "../halts.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { readQuestions } from "../questions.ts";
 import { resolveRoutesScope } from "../scope/routes.ts";
@@ -37,6 +38,12 @@ export function loadRunInput(dirIn: string, o: { now: number; self?: string }): 
   if (!state) throw new Error(`cannot read ${join(dir, "migration.json")}`);
   const plan = loadPlan(dir);
   const events = readEvents(dir);
+  // A limit hit outside a page loop's own dispatch (a hook, another session) is only in its halt.
+  const haltReset = openHalts(events)
+    .filter((h) => h.reason === "usage-limit" && h.resetAt)
+    .map((h) => Date.parse(h.resetAt as string))
+    .filter(Number.isFinite)
+    .at(-1);
   const loops = events.flatMap((s): PageLoopRun[] => {
     if (s.type !== "page-loop-start" || typeof s.page !== "string") return [];
     const e = events.find((x) => x.type === "page-loop-end" && x.id === s.id);
@@ -52,6 +59,9 @@ export function loadRunInput(dirIn: string, o: { now: number; self?: string }): 
               end: ENDS.has(String(e.end)) ? (e.end as PageLoopRun["end"]) : "failed",
               why: str(e.why),
               reason: str(e.reason),
+              ...(e.why === "usage-limit"
+                ? { resetMs: Date.parse(str(e.resetAt) ?? "") || haltReset }
+                : {}),
             }
           : {}),
       },

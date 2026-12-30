@@ -107,6 +107,8 @@ export interface PageLoopOutcome {
   end: "stop" | "waiting" | "paused" | "stuck" | "failed";
   why?: string;
   reason: string;
+  /** `paused` on the usage limit: when the account (or the pool's next account) is free again, when it was said. */
+  resetAt?: string;
   /** The open questions it leaves. */
   questions: string[];
   /** What it carried out, in order. */
@@ -124,7 +126,7 @@ const PREVIEW_POLLS = 60;
 /** How often one read of GitHub is asked before its failure is the answer. */
 const GH_TRIES = 3;
 type Action = Extract<Decision, { do: "dispatch" | "run" }>;
-type End = Pick<PageLoopOutcome, "end" | "why" | "reason">;
+type End = Pick<PageLoopOutcome, "end" | "why" | "reason" | "resetAt">;
 
 const stepOf = (d: Action) => (d.do === "dispatch" ? d.agent : d.step);
 export const nameOf = (d: Decision): string =>
@@ -337,6 +339,7 @@ export async function runPageLoop(
         end: "paused",
         why: "usage-limit",
         reason: `${out.reason}${out.resetAt ? ` (until ${out.resetAt})` : ""}`,
+        ...(out.resetAt ? { resetAt: out.resetAt } : {}),
       });
   }
 

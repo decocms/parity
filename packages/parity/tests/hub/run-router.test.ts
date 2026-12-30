@@ -244,7 +244,28 @@ describe("what it waits for", () => {
       claim: { token: "t", by: "x", heartbeatAt: iso(500) },
     } as (typeof held.pages)[number];
     expect(next({ plan: held, loops: [loop("l1", "/", 400)] })).toBe("page / #2");
-    expect(next({ loops: [loop("l1", "/", 10, "paused", "usage-limit")] })).toBe("wait limit [l1]");
+    expect(next({ loops: [loop("l1", "/", 590, "paused", "usage-limit")] })).toBe(
+      "wait limit [l1]",
+    );
+  });
+
+  it("the usage limit until its reset time on record, or else until the clock says to try it again", () => {
+    const limited = (at: number, resetAt?: number) => ({
+      ...loop("l1", "/", at, "paused", "usage-limit"),
+      ...(resetAt === undefined ? {} : { resetMs: min(resetAt) }),
+    });
+    // No reset time: tried again 30 minutes after the loop ended (it ended at 595), never on "started again".
+    const probe = runRoute(base({ loops: [limited(590)] }));
+    expect(probe).toMatchObject({ do: "wait", for: "limit", until: min(625) });
+    expect(next({ loops: [limited(590)], now: min(625) })).toBe("page / #2");
+    // A reset time ahead holds past the probe; once it passed, the page runs again.
+    expect(runRoute(base({ loops: [limited(590, 700)], now: min(650) }))).toMatchObject({
+      do: "wait",
+      until: min(700),
+    });
+    expect(next({ loops: [limited(590, 700)], now: min(700) })).toBe("page / #2");
+    // A reset time from before the loop ended belongs to an older limit: it is probed instead.
+    expect(runRoute(base({ loops: [limited(590, 100)] }))).toMatchObject({ until: min(625) });
   });
 
   it("moves past a page that waits for a person, and waits once every open page does", () => {
