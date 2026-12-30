@@ -7,12 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+* **LLM calls through the Claude Agent SDK no longer have tools.** They were meant to run with none, but
+  the option used only skips the approval prompt, so the model could still read files of the machine while
+  it analysed the text of a third-party page. Calls through the Anthropic API or OpenRouter were not affected.
+
 ### Changed
 
 * **License: MIT → PolyForm Noncommercial 1.0.0, from 0.36.0.** Commercial use is reserved to deco;
   anyone else needs a written agreement. The last MIT version is **0.35.228** (`@decocms/catalog`:
   **0.1.3**), and every version up to it stays MIT. The minor bump means a `^0.35` range does not
   move to the new license on its own.
+* **Reports, console output and `--help` call the two sides prod and cand** (`run`, `vitals`, `cache`, `journey`,
+  `benchmark`, `css-trace`), no longer "Fresh" and "TanStack", which was wrong on any other migration.
+  No stored key or value changed. (#916)
+* **Findings report what was measured, not one stack's usual cause.** Causes and fixes for deco, TanStack, VTEX,
+  React and Tailwind left the text of the checks, `audit`, `e2e` and `sweep`. A few stay where the page's own
+  markers prove the stack. The rest is kept in `skills/finding-causes/`, one file per stack, which **no command
+  loads yet**. Ids and summaries did not change, and a `parity accept --match` rule written on a removed
+  sentence still accepts its finding. (#916)
+* **Prompts moved out of the code (#916).** The instructions of every LLM call are now files in
+  `skills/<feature>/SKILL.md`, shipped in the package. The text sent is unchanged. A missing file is
+  an error, never an empty prompt.
+  The prompts written for an agent followed: `MIGRATION_PROMPT.md` with its source and target
+  playbooks, `parity prompt`, the Visual Diff prompt, the section fix request, the plan workers, the
+  cockpit task and the hub's general chat. The measured data around them still comes from the code.
 
 ### Added
 
@@ -21,6 +41,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   before it is saved. Saving needs the admin token and logs `capabilities-changed {by: "hub"}`; an
   invalid file is an error, never "all on". Go-live lists excluded items with their reason, apart from
   what passed. New: `GET|PUT /api/capabilities`, `POST /api/capabilities/preview`, MCP `CAPABILITIES`.
+* **Claude credentials per organization (#909, part d).** With sign-in on, an admin adds, checks and removes the
+  API keys of the active organization under Configurações › Contas do Claude. They are encrypted at rest
+  (`PARITY_HUB_CREDENTIALS_KEY`, or a 0600 key file made on first use) and never shown again. Subscription sign-in is
+  refused for organizations. **With sign-in on, launching a migration and the general chat now run on the
+  organization's key and are refused without one**; they used the machine's own login. A hub without sign-in
+  is unchanged. Git, CMS and commerce credentials are not covered yet. See `docs/hub.md`.
+* **The migration timeline, in the browser's Activity screen and in the MCP App.** Items are grouped by day, and
+  what arrives while you read further down waits behind a counter instead of moving the list. "Nothing happened
+  yet", "nothing matches this filter" and "could not read" are different screens. In a host that offers them, the
+  App also has a fullscreen button and "Perguntar sobre isto" on an event or a card, which puts it, redacted and
+  marked as untrusted data, in the conversation's context without making the model act. The handshake now sends
+  `appInfo`, without which a host on the official SDK refuses it. See `docs/hub.md`.
+* **Pages, Rounds and Go-live in the MCP App,** drawn with the browser's own components. Go-live is read-only
+  there and says where the owner changes each thing. A failed read of the readiness list, the coverage, the
+  routes or the time now says so, in the browser too, where it stayed on "reading" for ever; and with no run
+  measured the readiness headline reads "Ainda não: nada foi medido". Links of the go-live list open their
+  screen in the App, and a card opened there can be closed. See `docs/hub.md`.
+* **The MCP App can read what the browser cockpit reads.** Every read route of the hub now has a tool
+  behind it or a reason in one list, and a test fails on a route that has neither. New app-only tools
+  (`visibility: ["app"]`): `NEW_SINCE`, `SESSION_CHAT`, `COVERAGE`, `SCENARIOS`, `QA_CHECKLIST`,
+  `AGENTS_REPORT`, `ROUTES_SCOPE`. `NEW_SINCE` returns exactly the events after a cursor, also when the log
+  is truncated or replaced; the App polls it every 3 s while an agent runs, every 10 s when idle and never
+  while hidden, in place of reading everything every 10 s. An unreadable `events.jsonl` is now an error in
+  `GET /api/events` too, not an empty list. `LLM_USAGE` applies `PARITY_PRICES`, and `COMPONENT_CARD`
+  reads the PR state, like their routes. See `docs/hub.md`.
+* **Hub: people sign in with deco Studio (`parity hub --sign-in-org <id> --admins <list>`), off by default.**
+  Only members of that one organization get in; membership is confirmed again within 5 minutes, and access
+  stops when Studio cannot confirm it. Admins are the people the operator names; everyone else reads. With it on,
+  the shared token and the admin token open nothing (MCP clients and `parity chat say` included) and the side by
+  side is off, because the compared sites would run with the person's session. See `docs/hub.md`, "Sign in with
+  Studio".
+* **Hub: every migration belongs to one organization (`orgId` in `hub.json`), and `--sign-in-org` takes
+  several.** Each organization sees only its own migrations; another's answers the same 404 as one that does not
+  exist. A launched migration gets the launcher's active organization; **with sign-in on, a migration without an
+  `orgId` is visible to nobody**, so add it to the entries you already have. Launching, the general chat and the
+  Claude accounts are the operators' (`--admins`) until organizations have their own machines. Without sign-in
+  nothing changes. The MCP tool `RUN_REPORT` no longer accepts a run id with a path in it.
 * **Hub settings redone on the design system, and four ways to add a Claude account.** `/settings` is now
   three tabs (Contas do Claude, Máquinas, Hub) built from `@decocms/ui` (surfaces, dialogs, sheets,
   confirmations instead of `window.confirm`/`prompt`), with the admin token behind a lock in the header.
@@ -205,6 +262,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **Hub: a host name that starts with `127.` is no longer taken for loopback.** `127.example.com` passed the
+  `Host` check that guards a hub without a token against DNS rebinding.
 * **A module that measured nothing no longer scores 100 (score v4).** A module whose checks were all
   `skipped`, or compared nothing, entered the average as a `pass` with 100 and lifted the score:
   `seo` at 50 beside an all-skipped `e2e` read 75, and `scenarios` did it on every run without

@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { createRequire } from "node:module";
+import { dirname, extname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { hubAppHtml } from "../../src/hub/app.ts";
 import { HUB_HTML } from "../../src/hub/ui.ts";
@@ -35,6 +36,44 @@ describe("ui://parity/hub resource", () => {
   it("stays inside the size budget", () => {
     // 700 kB: the React app with its CSS, fonts left to the system stack. A font or an image slipping in blows it.
     expect(Buffer.byteLength(html)).toBeLessThan(700_000);
+  });
+
+  it("carries the style of every class its components name", async () => {
+    // Tailwind itself, as the build resolves it, told to look at the files the App imports and at no others.
+    const at = (from: string, name: string) => createRequire(from).resolve(name);
+    const plugin = at(join(cockpit, "package.json"), "@tailwindcss/vite");
+    const { compile } = await import(at(plugin, "@tailwindcss/node"));
+    const { Scanner } = createRequire(plugin)("@tailwindcss/oxide");
+
+    const src = join(cockpit, "src");
+    const ui = join(cockpit, "vendor", "decocms-ui");
+    const files = new Set([join(src, "mcp-main.tsx")]);
+    for (const file of files)
+      for (const [, path = ""] of readFileSync(file, "utf8").matchAll(/from "([^"]+\.tsx?)"/g)) {
+        const to = path.startsWith("@ui/") ? join(ui, path.slice(4)) : join(dirname(file), path);
+        if (to.startsWith(cockpit)) files.add(to);
+      }
+    expect([...files].filter((f) => f.startsWith(src)).length).toBeGreaterThanOrEqual(20);
+    expect([...files].filter((f) => f.startsWith(ui)).length).toBeGreaterThanOrEqual(3);
+
+    const named = new Scanner({ sources: [] }).scanFiles(
+      [...files].map((f) => ({ content: readFileSync(f, "utf8"), extension: extname(f).slice(1) })),
+    );
+    const tailwind = await compile(readFileSync(join(src, "styles.css"), "utf8"), {
+      base: src,
+      onDependency() {},
+    });
+    const CLASS = /\.((?:\\.|[a-z_-])(?:\\.|[\w-])*)/gi;
+    // A first digit is written `\32 xl` or `\32xl`: the same name to a browser.
+    const plain = (css: string) =>
+      css.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\\3(\d) ?/g, "_$1");
+    const classes = (css: string) => new Set([...plain(css).matchAll(CLASS)].map((m) => m[1]));
+    const always = classes(tailwind.build([])); // styles.css's own rules, and "woff2" from a font's address
+    const wanted = [...classes(tailwind.build(named))].filter((c) => !always.has(c));
+    const has = classes(/<style[^>]*>([\s\S]*?)<\/style>/.exec(html)?.[1] ?? "");
+    expect(wanted.length).toBeGreaterThan(400);
+    // Missing one? Its component is not in the list of src/mcp.css.
+    expect(wanted.filter((c) => !has.has(c))).toEqual([]);
   });
 
   it("is what the hub serves, and the vanilla page is the fallback", () => {

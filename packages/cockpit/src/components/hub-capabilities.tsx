@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
 import { type CapabilitiesPreview, type CapabilitiesView, type CapabilityAffected, type CapabilityRow, loadCapabilities, previewCapabilities, saveCapabilities } from "../lib/hub.ts";
 import { capabilityOrigin } from "../lib/readiness.ts";
+import { adminSeed, signedIn } from "../lib/session.ts";
 import { Section, Skeleton, StatusChip } from "./hub-parts.tsx";
 
 const TITLE = "Capacidades da migração";
@@ -57,7 +58,7 @@ export function CapabilitiesSection() {
   const [v, setV] = useState<CapabilitiesView | null | undefined>(undefined);
   const [draft, setDraft] = useState<Record<string, boolean>>({});
   const [reason, setReason] = useState("");
-  const [admin, setAdmin] = useState("");
+  const [admin, setAdmin] = useState(() => adminSeed());
   const [preview, setPreview] = useState<CapabilitiesPreview | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
   // Bumped by every edit: a preview answered after one describes another draft.
@@ -78,7 +79,7 @@ export function CapabilitiesSection() {
       </Section>
     );
   }
-  const locked = !v.canEdit;
+  const locked = !v.canEdit || (signedIn() && !admin);
   const edited = () => { edits.current++; setPreview(null); setMsg(null); };
   const toggle = (c: CapabilityRow) => {
     edited();
@@ -111,7 +112,7 @@ export function CapabilitiesSection() {
       <ul className="divide-y divide-border">
         {v.capabilities.map((c) => <Row key={c.id} c={c} on={draft[c.id] ?? c.enabled} siteProfile={v.siteProfile} locked={locked} onToggle={() => toggle(c)} />)}
       </ul>
-      {locked && <p className="text-xs text-muted-foreground">Somente leitura aqui: edite no hub da máquina da migração, pelo navegador, ou com <code>parity capabilities enable|disable</code>.</p>}
+      {locked && <p className="text-xs text-muted-foreground">Somente leitura aqui: {v.canEdit ? "só administradores mudam as capacidades, pela tela ou" : "edite no hub da máquina da migração, pelo navegador, ou"} com <code>parity capabilities enable|disable</code>.</p>}
       {dirty && (
         <div className="mt-3 space-y-3">
           <div className="flex flex-wrap items-center gap-2">
@@ -124,7 +125,7 @@ export function CapabilitiesSection() {
               <Affected title="Volta a rodar" items={preview.starts} />
               {preview.stops.length + preview.starts.length === 0 && <p className="text-xs">Nada muda no que roda hoje: só a decisão fica registrada.</p>}
               <div className="flex flex-wrap items-center gap-2">
-                <input type="password" value={admin} onChange={(e) => setAdmin(e.target.value)} autoComplete="off" placeholder="Token de admin" aria-label="Token de admin" className={cls} />
+                {!signedIn() && <input type="password" value={admin} onChange={(e) => setAdmin(e.target.value)} autoComplete="off" placeholder="Token de admin" aria-label="Token de admin" className={cls} />}
                 <Button variant="brand" size="sm" disabled={!admin} onClick={save}>Salvar</Button>
               </div>
             </div>

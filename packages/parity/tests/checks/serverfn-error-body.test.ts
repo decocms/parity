@@ -124,11 +124,46 @@ describe("serverfnErrorBody", () => {
   it("clean 2xx bodies on both sides -> pass", () => {
     const r = serverfnErrorBody(
       makeContext({
-        prodFlows: [page("prod", [net({ invokeKey: KEY })])],
-        candFlows: [page("cand", [net({ invokeKey: KEY })])],
+        prodFlows: [page("prod", [net()])],
+        candFlows: [page("cand", [net({ url: "https://example.com/deco/invoke/" })])],
       }),
     );
     expect(r.issues).toEqual([]);
+    expect(r.status).toBe("pass");
+  });
+
+  it("no invoke-like call on cand -> skipped, not a pass", () => {
+    const network = [
+      net({ url: "https://example.com/", method: "GET", resourceType: "document" }),
+      // A third party's /api/ is never read by capture.
+      net({ url: "https://tracker.example/api/collect" }),
+    ];
+    const r = serverfnErrorBody(
+      makeContext({ prodFlows: [page("prod", [net()])], candFlows: [page("cand", network)] }),
+    );
+    expect(r.status).toBe("skipped");
+    expect(r.summary).toMatch(/^nothing compared/);
+  });
+
+  it("the search step's empty hit list counts only when it read a body", () => {
+    const run = (errorBodiesRead: number) => {
+      const flow = page("cand", []);
+      flow.steps = [
+        {
+          step: 3,
+          name: "type-and-autocomplete",
+          side: "cand",
+          viewport: "mobile",
+          status: "ok",
+          durationMs: 1,
+          screenshotPath: "",
+          detail: { errorBodies: [], errorBodiesRead },
+        },
+      ];
+      return serverfnErrorBody(makeContext({ candFlows: [flow] })).status;
+    };
+    expect(run(0)).toBe("skipped");
+    expect(run(2)).toBe("pass");
   });
 
   it("prod captured nothing -> inconclusive, never a clean high", () => {

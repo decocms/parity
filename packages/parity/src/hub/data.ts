@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { loadCoverage } from "../migrate/coverage.ts";
@@ -93,9 +93,65 @@ export function readEvents(dir: string): MigrationEvent[] {
   return parseEvents(readText(join(dir, "events.jsonl")) ?? "").events;
 }
 
-/** The newest `limit` events, bookkeeping included — the live board folds its state from them. */
-export function eventsBackfill(dir: string, limit = 3000) {
-  return readEvents(dir).slice(-limit);
+/** How many of the newest events, bookkeeping included, a client starts from: the live board folds its state from them. */
+const BACKFILL = 3000;
+
+export interface NewSince {
+  items: MigrationEvent[];
+  /** The cursor to send as `since` next time: the last line read, whether or not it was an event. */
+  next: number;
+  /** Fingerprint of line `next`; send it back with the cursor. Null = no line read yet. */
+  mark: string | null;
+  /** The cursor is not in this log any more (truncated, rotated): `items` start over and replace what the caller holds. */
+  reset: boolean;
+  /** Lines are left after `next`: ask again at once. */
+  more: boolean;
+  /** Lines read for this answer that are not events (torn, corrupt). They keep their number. */
+  skipped: number;
+}
+
+/**
+ * What is new in `events.jsonl` after the cursor, for a client that cannot hold the SSE stream open.
+ * The cursor is the stream's: `seq`, the line number (`parseEvents`, server/event-stream.ts).
+ *
+ * With no `since` it is the backfill (what `GET /api/events` answers) plus the cursor to go on from,
+ * out of ONE read: two reads would lose what lands between them.
+ *
+ * A line number alone cannot tell that a log was replaced and grew past it again: the caller would skip
+ * the new log's first lines in silence. `mark`, the fingerprint of the line at the cursor, does.
+ *
+ * Throws when the log exists and cannot be read: "nothing new" would be a lie. A log nobody has written
+ * yet is not that; it is empty.
+ */
+export function newSince(dir: string, opts: { since?: number; mark?: string; limit?: number } = {}): NewSince {
+  let text = "";
+  try {
+    // ponytail: reads the whole log per call, as every overview poll does; seek to a remembered offset if logs reach tens of MB.
+    text = readFileSync(join(dir, "events.jsonl"), "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT" || !dirExists(dir)) throw e;
+  }
+  // What follows the last newline is a line still being written: it has no number until it is whole.
+  const lines = text.slice(0, text.lastIndexOf("\n") + 1).split("\n").filter((l) => l.trim());
+  const markOf = (n: number) =>
+    n > 0 ? createHash("sha256").update(lines[n - 1] as string).digest("hex").slice(0, 16) : null;
+  if (opts.since === undefined) {
+    const { events, skipped } = parseEvents(lines.join("\n"));
+    return { items: events.slice(-BACKFILL), next: lines.length, mark: markOf(lines.length), reset: false, more: false, skipped };
+  }
+  const reset = opts.since > lines.length || (opts.since > 0 && opts.mark !== undefined && opts.mark !== markOf(opts.since));
+  const from = reset ? 0 : opts.since;
+  const next = Math.min(lines.length, from + Math.min(Math.max(opts.limit ?? 500, 1), 1000));
+  const { events, skipped } = parseEvents(lines.slice(from, next).join("\n"));
+  return {
+    // File order, like the stream: parseEvents sorts by time, and a page must not end on a line that is not its last.
+    items: events.map((e) => ({ ...e, seq: from + (e.seq as number) })).sort((a, b) => a.seq - b.seq),
+    next,
+    mark: markOf(next),
+    reset,
+    more: next < lines.length,
+    skipped,
+  };
 }
 
 export function eventsTail(dir: string, opts: { limit?: number; all?: boolean } = {}) {

@@ -53,9 +53,12 @@ let cachePolicy = { ttlMs: DAY_MS, since: 0 };
  * A cache entry is fresh when it is younger than the TTL AND was written after `since`. `--refresh`
  * sets `since` to now instead of deleting the cache: entries fetched during this run are fresh again,
  * so a refresh re-reads each URL once, not once per caller, and a failed run keeps the old files.
+ *
+ * `since` is 10 ms early because Linux stamps mtime from a coarse clock that runs up to one tick
+ * behind `Date.now()`: a file written right after `since` could look older than it, and be re-read.
  */
 export function setCachePolicy(o: { cacheTtl?: number; refresh?: boolean }, now = Date.now()) {
-  cachePolicy = { ttlMs: (o.cacheTtl ?? 24) * 3_600_000, since: o.refresh ? now : 0 };
+  cachePolicy = { ttlMs: (o.cacheTtl ?? 24) * 3_600_000, since: o.refresh ? now - 10 : 0 };
 }
 const fresh = (file: string) =>
   existsSync(file) &&

@@ -31,7 +31,7 @@ interface RoundPoint {
 }
 
 /** One score per round. Round summaries when there are two or more, else the raw score events. */
-function roundScores(hub: HubOverview): RoundPoint[] {
+export function roundScores(hub: HubOverview): RoundPoint[] {
   const fromRounds = [...hub.summaries]
     .filter((s) => typeof s.score === "number")
     .sort((a, b) => a.round - b.round)
@@ -352,7 +352,7 @@ const W = 800;
 const H = 220;
 const PAD = { l: 34, r: 16, t: 12, b: 24 };
 
-function ScoreChart({ pts }: { pts: RoundPoint[] }) {
+export function ScoreChart({ pts }: { pts: RoundPoint[] }) {
   const [hover, setHover] = useState<number | null>(null);
   if (pts.length < 2) return <Empty>{S.empty.scores}</Empty>;
   const lo = Math.max(0, Math.floor((Math.min(...pts.map((p) => p.score)) - 4) / 5) * 5);

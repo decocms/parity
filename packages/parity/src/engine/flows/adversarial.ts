@@ -377,7 +377,7 @@ function cartQtyProbe(name: string, value: string, describe: string): Probe {
           expected: "Quantidade mínima 1; total nunca negativo",
           actual: `total ${after.price}`,
           reproduction: repro,
-          suggestedFix: "Clampar a quantidade no handler (min 1) antes de chamar o orderForm.",
+          suggestedFix: "Clampar a quantidade no handler (min 1) antes de atualizar o carrinho.",
         };
       }
       if (after.qty !== undefined && after.qty <= 0 && Number(value) <= 0) {
@@ -484,7 +484,7 @@ const historyNav: Probe = {
             "Abrir o minicart",
           ],
           suggestedFix:
-            "Reidratar o carrinho do orderForm/cookie no mount, não só no evento de add.",
+            "Reidratar o carrinho da sessão no mount, não só no evento de add.",
         };
       }
     }

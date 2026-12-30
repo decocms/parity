@@ -85,8 +85,8 @@ export async function benchmarkCommand(opts: BenchmarkOptions): Promise<number> 
   const paths = createRunDir(opts.output, runId);
 
   console.log(chalk.bold(`\n  parity benchmark ${runId}`));
-  console.log(chalk.dim(`  prod (Fresh):   ${opts.prod}`));
-  console.log(chalk.dim(`  cand (TanStack): ${opts.cand}`));
+  console.log(chalk.dim(`  prod: ${opts.prod}`));
+  console.log(chalk.dim(`  cand: ${opts.cand}`));
   console.log(
     chalk.dim(
       `  viewports: ${viewports.join(", ")} · warmup: ${warmupRuns} · medido: ${measuredRuns} · paginações: ${paginations} · vitals: ${runVitals ? "sim" : "não"}`,
@@ -312,7 +312,7 @@ function printSummary(report: BenchmarkReport): void {
         ? chalk.green(`${head.value.toFixed(1)}× mais rápido`)
         : chalk.yellow(`${head.value.toFixed(2)}×`);
     console.log(
-      `    Fresh ${chalk.cyan(fmt(prod.totalMs))} → TanStack ${chalk.magenta(fmt(cand.totalMs))}  ${speedupText}`,
+      `    prod ${chalk.cyan(fmt(prod.totalMs))} → cand ${chalk.magenta(fmt(cand.totalMs))}  ${speedupText}`,
     );
     for (const cs of cand.steps) {
       const ps = prod.steps.find((s) => s.step === cs.step);

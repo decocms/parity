@@ -5,12 +5,19 @@ import { type ToolContext, createTools } from "../mcp/tools.ts";
 import { migrationOverview } from "../server/cockpit-actions.ts";
 import { cockpitApi } from "../server/cockpit-api.ts";
 import { wakeSession } from "../task/wake.ts";
-import { componentCard } from "./card.ts";
+import { componentCard, warmCardPr } from "./card.ts";
+import { sessionChat } from "./chat.ts";
 import { capacityView, milestonesReport } from "./milestones.ts";
 import { readiness } from "./readiness.ts";
+import { scenarioMatrix } from "./scenarios.ts";
 import { sessionsView } from "./sessions.ts";
 import { unpublishedRead } from "./unpublished.ts";
-import { summarizeUsage } from "../llm/usage.ts";
+import { routesScopeView } from "../commands/routes.ts";
+import { readPrices, summarizeUsage } from "../llm/usage.ts";
+import { loadCoverage } from "../migrate/coverage.ts";
+import { checklistView } from "../qa/checklist.ts";
+import { readTasks } from "../task/inbox.ts";
+import { agentsReport } from "../timeline/agents.ts";
 import { capabilitiesView } from "../scope/capabilities.ts";
 import {
   addTask,
@@ -18,6 +25,7 @@ import {
   answerQuestion,
   eventsTail,
   huntSummary,
+  newSince,
   readEvents,
   readJsonl,
   listTasks,
@@ -41,8 +49,13 @@ const cockpitCtx = (c: ToolContext) => ({
 });
 const NONE = { type: "object", properties: {}, additionalProperties: false } as const;
 const STR = { type: "string" } as const;
+/** MCP Apps (2026-01-26): the view may call the tool and the host keeps it out of the model's list. */
+const APP_ONLY = { _meta: { ui: { visibility: ["app"] } } };
 const str = (a: Record<string, unknown>, k: string) =>
   typeof a[k] === "string" ? (a[k] as string) : "";
+
+/** What a signed-in member may not call: these two reach the running agent. Every other tool the hub runs is a read. */
+export const OWNER_WRITE_TOOLS: ReadonlySet<string> = new Set(["ANSWER_QUESTION", "TASK_ADD"]);
 
 /**
  * The hub's own tools plus the stdio set, unchanged. Only two of them write —
@@ -83,7 +96,9 @@ export function hubTools(ctx: ToolContext, via: "web" | "mcp"): ToolDef[] {
       name: "COMPONENT_CARD",
       description: "One component's card: verification, bench, related findings, timeline, parked questions, thread.",
       inputSchema: { type: "object", properties: { name: STR }, required: ["name"], additionalProperties: false },
-      handler: (a) => {
+      handler: async (a) => {
+        // Bounded, like the route: without it the card shows no PR state until a browser has asked.
+        await warmCardPr(dir, str(a, "name"));
         const c = componentCard(dir, ctx.output, str(a, "name"));
         return c ? json(c) : fail(`no component "${str(a, "name")}"`);
       },
@@ -140,7 +155,7 @@ export function hubTools(ctx: ToolContext, via: "web" | "mcp"): ToolDef[] {
       description:
         "The CLI's LLM usage ledger (llm-usage.jsonl) aggregated: calls, errors, tokens and cost in total, per UTC day and per feature. Totals are null when nothing reported tokens (not measured, never 0).",
       inputSchema: NONE,
-      handler: () => json(summarizeUsage(readJsonl(join(dir, "llm-usage.jsonl")))),
+      handler: () => json(summarizeUsage(readJsonl(join(dir, "llm-usage.jsonl")), readPrices() ?? undefined)),
     },
     {
       name: "EVENTS_TAIL",
@@ -158,6 +173,71 @@ export function hubTools(ctx: ToolContext, via: "web" | "mcp"): ToolDef[] {
             all: a.all === true,
           }),
         ),
+    },
+    {
+      name: "NEW_SINCE",
+      ...APP_ONLY,
+      description:
+        "What was appended to events.jsonl after the cursor. No `since`: the newest events, and the cursor to go on from. Then send `next` back as `since` and `mark` as `mark`. `more: true`: ask again at once. `reset: true`: the log was truncated or replaced, `items` start over and replace what you hold. `skipped` counts lines that are not events. An unreadable log is an error, never an empty list.",
+      inputSchema: {
+        type: "object",
+        properties: { since: { type: "integer", minimum: 0 }, mark: STR, limit: { type: "integer", minimum: 1, maximum: 1000 } },
+        additionalProperties: false,
+      },
+      handler: (a) => {
+        const int = (k: string, min: number) => {
+          const v = a[k];
+          if (v === undefined) return undefined;
+          // Guessing a cursor would skip or repeat items without a word.
+          if (typeof v !== "number" || !Number.isInteger(v) || v < min) throw new Error(`${k} must be an integer of at least ${min}`);
+          return v;
+        };
+        return json(newSince(dir, { since: int("since", 0), limit: int("limit", 1), mark: str(a, "mark") || undefined }));
+      },
+    },
+    {
+      name: "SESSION_CHAT",
+      ...APP_ONLY,
+      description:
+        "One agent's conversation, from its transcript: the newest items, oldest first. `key` is a SESSIONS entry's `key`. `path: null` = no transcript could be read, and `reason` says why.",
+      inputSchema: { type: "object", properties: { key: STR }, required: ["key"], additionalProperties: false },
+      handler: (a) => json(sessionChat(readEvents(dir), str(a, "key"), readTasks(dir).tasks)),
+    },
+    {
+      name: "COVERAGE",
+      ...APP_ONLY,
+      description: "The coverage ledger with its rows: which plan pages, routes and components a run has seen, and which were waived.",
+      inputSchema: NONE,
+      handler: () => json(loadCoverage(dir, ctx.output)),
+    },
+    {
+      name: "SCENARIOS",
+      ...APP_ONLY,
+      description: "The scenario matrix of the newest run that has one: page x scenario, each cell with its state and findings. `run: null` = never measured.",
+      inputSchema: NONE,
+      handler: () => json(scenarioMatrix(dir, ctx.output)),
+    },
+    {
+      name: "QA_CHECKLIST",
+      ...APP_ONLY,
+      description: "The QA checklist with what the newest run suggests for each item. A suggestion is not a verdict.",
+      inputSchema: NONE,
+      handler: () => json(checklistView(dir, { cand: ctx.candUrl, output: ctx.output })),
+    },
+    {
+      name: "AGENTS_REPORT",
+      ...APP_ONLY,
+      description: "One row per agent type: runs, tokens, minutes, first-attempt approval and rework. A null is not measured, never 0.",
+      inputSchema: NONE,
+      handler: () => json(agentsReport(dir, { prices: readPrices() ?? undefined })),
+    },
+    {
+      name: "ROUTES_SCOPE",
+      ...APP_ONLY,
+      description: "The paths this migration may visit, and what the list keeps and leaves out. `state: none` = no list; `invalid` = nothing is known, not an open scope.",
+      inputSchema: NONE,
+      // Editing takes the admin token, which an MCP call never carries.
+      handler: () => json({ ...routesScopeView(dir), canEdit: false }),
     },
     {
       name: "ROUNDS",

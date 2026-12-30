@@ -1,6 +1,6 @@
 /** Go-live readiness grouped by what the owner can do about it. Pure: the grouping is what is tested. */
 import type { CapabilityRow, Readiness, ReadinessItem } from "./hub.ts";
-import { S } from "./strings.ts";
+import { S, type Tone } from "./strings.ts";
 
 export interface ReadinessGroups {
   blocking: ReadinessItem[];
@@ -29,6 +29,12 @@ export function readinessAction(i: ReadinessItem): { label: string; link: string
   if (link === "coverage") return { label: S.ready.seeCoverage, link };
   if (link === "qa-checklist") return { label: S.ready.seeChecklist, link };
   return null; // `run:<id>` points at a report the hub does not render
+}
+
+/** The headline. `runs`: how many runs the coverage ledger read. With none, "not yet" is not a finding: nothing was measured. */
+export function readinessHead(r: Readiness, runs?: number): { tone: Tone; label: string } {
+  if (!r.items.length || (!r.ready && runs === 0)) return { tone: "neutral", label: S.ready.nothing };
+  return r.ready ? { tone: "ok", label: S.ready.yes } : { tone: "bad", label: S.ready.no };
 }
 
 export const readinessSummary = (r: Readiness) => S.ready.summary(r.items.filter((i) => i.status === "pass").length, r.items.length);
