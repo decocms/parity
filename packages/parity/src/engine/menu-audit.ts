@@ -311,7 +311,7 @@ export function menuLinkIssues(
         id: `sweep:menu:${path}:soft-404`,
         severity: "high",
         summary: `${tag} Link do menu "${label}" abre a página "não encontrada" (HTTP 200) — ${path}`,
-        details: `Esperado: a página de "${label}". Observado: o conteúdo da página é a mensagem de página não encontrada, servida com HTTP 200 (soft 404). A rota não existe no CMS/roteador ou a página foi removida, e o link do menu ficou.`,
+        details: `Esperado: a página de "${label}". Observado: o conteúdo da página é a mensagem de página não encontrada, servida com HTTP 200 (soft 404).`,
       });
       continue;
     }
@@ -345,7 +345,7 @@ export function menuLinkIssues(
         id: `sweep:menu:${path}:empty`,
         severity: "high",
         summary: `${tag} Categoria do menu "${label}" abre sem nenhum produto (${path})`,
-        details: `Esperado: produtos de "${label}". Observado: a página tem filtros/ordenação mas nenhum link de produto, mesmo após rolar. Causas comuns: coleção vazia no catálogo, query/coleção errada no CMS, ou o loader da listagem falhando.`,
+        details: `Esperado: produtos de "${label}". Observado: a página tem filtros/ordenação mas nenhum link de produto, mesmo após rolar.`,
       });
     }
   }

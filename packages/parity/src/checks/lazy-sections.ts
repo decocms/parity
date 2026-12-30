@@ -3,6 +3,7 @@ import type { CheckContext } from "./index.ts";
 import { unitCounts } from "./lib/counts.ts";
 import { candDecoMajor } from "./lib/deco-major.ts";
 import { pairCaptures } from "./lib/pairing.ts";
+import { STACK_CAUSES } from "./lib/stack-causes.ts";
 import { TOLERANCES } from "./tolerances.ts";
 
 const LAZY_URL_PATTERN = /\/(deco\/render|_loader)\b/;
@@ -89,13 +90,11 @@ export function lazySectionPresence(ctx: CheckContext): CheckResult {
             "",
             "Heurística: cand não disparou nenhuma request lazy (deco/render ou _loader),",
             "e seu SSR HTML contém o marker explícito ou um número de <section> igual/maior",
-            "ao prod. Esse é o padrão `setAsyncRenderingConfig({ respectCmsLazy: false })` —",
-            "uma otimização de performance, não regressão.",
-            "",
-            "Pra confirmar:",
-            "  1. Veja se src/setup.ts do site cand chama setAsyncRenderingConfig.",
-            '  2. Ou adicione `<html data-deco-async-rendering="eager">` no SSR pra deixar',
-            "     explícito (parity respeitará).",
+            "ao prod.",
+            // The neutral `parity:async-rendering` meta also gets here, from a site that is not deco.
+            ...(countDecoMarkers(pair.cand.html ?? "") > 0
+              ? [STACK_CAUSES["lazy:intentional-eager:"]]
+              : []),
           ].join("\n"),
         });
       } else {

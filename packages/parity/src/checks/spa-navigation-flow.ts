@@ -1,6 +1,7 @@
-import type { CheckResult, Issue } from "../types/schema.ts";
+import type { CheckResult, FlowCapture, Issue, ParityRc } from "../types/schema.ts";
 import type { CheckContext } from "./index.ts";
 import { findFlow, isSingleSite } from "./lib/flow-pairing.ts";
+import { STACK_CAUSES, provesDecoTanstack } from "./lib/stack-causes.ts";
 import { SPA_NAVIGATION_STEP_LABELS as STEP_LABELS } from "./lib/step-names.ts";
 
 /**
@@ -54,7 +55,7 @@ export function spaNavigationFlow(ctx: CheckContext): CheckResult {
       if (!flow) continue;
       for (const step of flow.steps ?? []) {
         if (step.name === "verify-section-parity" && step.status === "failed") {
-          issues.push(sectionParityIssue(viewport, step.side, step.note, step.screenshotPath));
+          issues.push(sectionParityIssue(viewport, step.side, step, ctx.rc, flow));
         }
         if (step.name === "navigate-via-spa" && step.status === "ok") {
           const hydrationCount = (step.detail?.hydrationErrorCount as number | undefined) ?? 0;
@@ -76,9 +77,7 @@ export function spaNavigationFlow(ctx: CheckContext): CheckResult {
       cSectionStep?.status === "failed" &&
       (pSectionStep === undefined || pSectionStep.status !== "failed")
     ) {
-      issues.push(
-        sectionParityIssue(viewport, "cand", cSectionStep.note, cSectionStep.screenshotPath),
-      );
+      issues.push(sectionParityIssue(viewport, "cand", cSectionStep, ctx.rc, candFlow));
     }
 
     const pNavStep = prodSteps.get("navigate-via-spa");
@@ -126,8 +125,9 @@ export function spaNavigationFlow(ctx: CheckContext): CheckResult {
 function sectionParityIssue(
   viewport: string,
   side: string,
-  note: string | undefined,
-  screenshotPath: string | undefined,
+  { note, screenshotPath }: { note?: string; screenshotPath?: string },
+  rc: ParityRc,
+  flow: FlowCapture | undefined,
 ): Issue {
   return {
     id: `spa-navigation:${viewport}:verify-section-parity:${side}`,
@@ -135,9 +135,9 @@ function sectionParityIssue(
     category: "functional",
     check: "spa-navigation-flow",
     summary: `[${viewport}/${side}] "${STEP_LABELS["verify-section-parity"]}" falhou: ${note ?? "sections desapareceram após navegação SPA"}`,
-    details:
-      "Sections presentes num F5 da mesma URL sumiram quando a página foi alcançada via navegação client-side (SPA). " +
-      "Padrão clássico de site-globals/sections carregados apenas no primeiro render (issue #54).",
+    details: `Sections presentes num F5 da mesma URL sumiram quando a página foi alcançada via navegação client-side (SPA).${
+      provesDecoTanstack(rc, flow?.pages ?? []) ? ` ${STACK_CAUSES["spa-navigation:"]}` : ""
+    }`,
     evidence: screenshotPath ? [{ kind: "screenshot", path: screenshotPath }] : [],
   };
 }

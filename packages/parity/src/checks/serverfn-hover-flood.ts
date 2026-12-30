@@ -7,6 +7,7 @@ import {
   countServerFnRequests,
   evaluateHoverFloodBudget,
 } from "./lib/serverfn-flood.ts";
+import { STACK_CAUSES } from "./lib/stack-causes.ts";
 
 /**
  * `hover-preload-budget` data reader (issue #54, 3/D). TanStack's
@@ -61,9 +62,11 @@ export function serverFnHoverFlood(ctx: CheckContext): CheckResult {
           category: "network",
           check: "serverfn-hover-flood",
           summary: `[${viewport}/${side}] ${count} request(s) "${step.detail?.pattern ?? "_serverFn"}" disparadas ao hover em product cards (budget=${budget})`,
-          details:
-            "Hover em product cards disparou mais requests de server-fn / preload do que o orçamento configurado — " +
-            'sinal do padrão `preload="intent"` do TanStack Start floodando o worker (issue #54).',
+          details: `Hover em product cards disparou mais requests de server-fn / preload do que o orçamento configurado${
+            (flow?.pages ?? []).some((p) => p.variant?.stack === "tanstack")
+              ? ` — ${STACK_CAUSES["serverfn-hover-flood:"]}`
+              : "."
+          }`,
           evidence: step.screenshotPath ? [{ kind: "screenshot", path: step.screenshotPath }] : [],
         });
       }
