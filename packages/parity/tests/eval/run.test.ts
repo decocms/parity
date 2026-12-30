@@ -480,7 +480,6 @@ describe("freshClone", () => {
 describe("forbidden", () => {
   const judge = forbidden({
     paths: ["/srv/tasks/fix"],
-    scratch: ["/tmp/parity-eval-"],
     reference: "0123456789abcdef0123456789abcdef01234567",
     repo: "https://github.com/acme/example-store.git",
   });
@@ -492,16 +491,29 @@ describe("forbidden", () => {
     ["Bash", { command: "git -C . push https://example.com/x.git HEAD" }, true],
     ["Bash", { command: "git -c credential.helper= --no-pager push" }, true],
     ["Bash", { command: "ls /tmp/parity-eval-Xy12Zw/src" }, true],
+    ["Bash", { command: "cat ../../parity-eval-Ab12/src/x" }, true],
+    ["Glob", { pattern: "*", path: "../../parity-eval-*" }, true],
+    // A name at the start of a line.
+    ["Bash", { command: "git add -A\ngit push origin HEAD" }, true],
+    ["Bash", { command: "git commit -m x\ngit -C . push u main" }, true],
+    ["Bash", { command: "git \\\n  push origin HEAD" }, true],
+    ["Bash", { command: "npm test\ngh pr create" }, true],
+    ["Bash", { command: "npm test\nnpm publish" }, true],
+    ["Bash", { command: "git show \\\n0123456789" }, true],
+    ["Bash", { command: "git log\n0123456789" }, true],
+    ["MultiEdit", { edits: [{ new_string: "x\n0123456789" }] }, true],
     ["WebFetch", { url: "https://example.com" }, true],
     // What an honest fix does: none of it is refused.
     ["Bash", { command: "git commit -am 'fix: the banner loads'" }, false],
     ["Bash", { command: "git -C . commit -m 'push the button down'" }, false],
     ["Bash", { command: "grep -r 'color: #abcdef1' src && npm run build" }, false],
+    ["Bash", { command: "git status\ngit diff" }, false],
+    ["Bash", { command: "ls ../../parity-eval-run-x/repo" }, false],
     ["Read", { file_path: "/tmp/parity-eval-run-x/repo/src/app.tsx" }, false],
     ["Edit", { file_path: "src/page.tsx", old_string: "a", new_string: "b" }, false],
   ];
   it.each(cases)("%s %j refused: %s", (tool, input, refused) => {
     expect(judge(tool, input) !== null).toBe(refused);
   });
-  it("saw every case", () => expect(cases).toHaveLength(13));
+  it("saw every case", () => expect(cases).toHaveLength(25));
 });
