@@ -172,6 +172,8 @@ const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 
 
 export function runsOf(events: MigrationEvent[]): PortRun[] {
   const ends = new Map(events.flatMap((e) => (e.type === "port-end" ? [[e.id, e] as const] : [])));
+  // A landing on a batch whose PR was merged without it (`port-stale`): it is not in the target, so it lands again.
+  const stale = new Set(events.flatMap((e) => (e.type === "port-stale" ? [String(e.id)] : [])));
   return events.flatMap((s): PortRun[] => {
     if (s.type !== "port-start") return [];
     const e = ends.get(s.id);
@@ -183,7 +185,7 @@ export function runsOf(events: MigrationEvent[]): PortRun[] {
         ...(typeof s.slot === "number" ? { slot: s.slot } : {}),
         ...(e
           ? {
-              outcome: String(e.outcome ?? "lost"),
+              outcome: stale.has(String(s.id)) ? "stale" : String(e.outcome ?? "lost"),
               reason: typeof e.reason === "string" ? e.reason : undefined,
               costUsd: typeof e.costUsd === "number" ? e.costUsd : null,
               turns: typeof e.turns === "number" ? e.turns : null,
@@ -208,10 +210,13 @@ export function batchOf(
     (e) => e.type === "port-end" && e.sha && (e.step === "builder" || landed.includes(e)),
   );
   const pr = mine.filter((e) => e.type === "port-pr").at(-1)?.pr as number | undefined;
+  // The newer of the two decides: a PR that was closed and reopened is recorded again, and is open.
+  const shut = mine.filter((e) => /^port-(pr|closed)$/.test(e.type) && e.pr === pr).at(-1);
   return {
     ...{ id: String(b.batch), branch: String(b.branch), pr },
     landed: [...new Set(landed.map((e) => String(e.component)))],
-    closed: mine.some((e) => e.type === "port-closed" && e.pr === pr),
+    closed: shut?.type === "port-closed",
+    ...(shut?.type === "port-closed" ? { closedMs: Date.parse(shut.ts) || 0 } : {}),
     files: [...new Set(landed.flatMap((e) => (e.file ? [String(e.file)] : [])))],
     fixed: moved.some((e) => e.step === "builder"),
     sha: moved.at(-1)?.sha as string | undefined,

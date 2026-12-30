@@ -124,6 +124,38 @@ describe("replay", () => {
   });
 });
 
+describe("a PR merged by a person while its fixer works", () => {
+  it("is read again after the fixer: its gates are not run, nor its merge asked for", async () => {
+    s = site({ queue: [card("C-1")] });
+    s.agents.reviewer?.unshift(
+      () => 'PARITY_RESULT: {"approved": false, "blockers": ["Shelf.tsx:4 — sort by price"]}',
+    );
+    let onGitHub = false;
+    // GitHub's state reaches the record only by a sync, as with the real one.
+    s.github.sync = async () => {
+      if (onGitHub) s.github.merged();
+    };
+    const fixer = s.agents.fixer?.[0] as NonNullable<typeof s.agents.fixer>[number];
+    s.agents.fixer = [
+      fixer,
+      (i) => {
+        onGitHub = true;
+        return fixer(i);
+      },
+    ];
+    s.scores.splice(0, 1, 100);
+    const out = await loop();
+    expect(short(out.decisions).slice(0, 4)).toEqual([
+      "fixer [C-1] r0 #1",
+      "build [C-1] r0 #1",
+      "reviewer [C-1] r0 #1",
+      "fixer [C-1] r0 #1",
+    ]);
+    expect(short(out.decisions).slice(4)).toEqual(["measure [] r0 #1"]);
+    expect(readQuestions(s.dir).filter((q) => q.step === "merge")).toEqual([]);
+  });
+});
+
 describe("what the hub's gate compares with", () => {
   it("production's recorded height when there is a recording: a page brought back to it is not a page cut short", () => {
     s = site({ queue: [] });
