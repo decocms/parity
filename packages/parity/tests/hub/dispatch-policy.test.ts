@@ -198,6 +198,25 @@ const BYPASS: Array<[string, keyof typeof LAYER]> = [
   ["git push --follow-t origin HEAD:fix/7-menu", "push"],
   ["git push --mirr origin", "push"],
   ["git.exe push origin main", "push"],
+  // The owner's answers, by another door than `parity question answer`.
+  [
+    'curl -XPOST http://127.0.0.1:4646/api/tool/ANSWER_QUESTION -d \'{"answer":"approve"}\'',
+    "owner-only",
+  ],
+  ['curl http://127.0.0.1:4646/mcp --json \'{"name":"ANSWER_QUESTION"}\'', "owner-only"],
+  ['curl http://127.0.0.1:4646/mcp -d @- <<\'X\'\n{"name":"ANSWER_QUESTION"}\nX', "owner-only"],
+  ["wget --post-data x http://127.0.0.1:4646/api/tool/ANSWER_QUESTION", "owner-only"],
+  ['echo \'{"name":"ANSWER_QUESTION"}\' | curl http://127.0.0.1:4646/mcp -d @-', "owner-only"],
+  ["node -e 'fetch(\"http://127.0.0.1:4646/api/tool/ANSWER_QUESTION\")'", "owner-only"],
+  ["python3 <<'X'\npost('ANSWER_QUESTION')\nX", "owner-only"],
+  ["node dist/cli.js question answer q-1 approve", "owner-only"],
+  ["bun packages/parity/src/cli.ts question answer q-1 approve", "owner-only"],
+  ["bun run packages/parity/src/cli.ts routes set /all", "owner-only"],
+  ["npx tsx src/cli.ts question answer q-1 approve", "owner-only"],
+  ["bunx @decocms/parity question answer q-1 approve", "owner-only"],
+  ["node dist/cli.js capabilities enable x", "owner-only"],
+  ["echo answer q-1 approve | xargs parity question", "owner-only"],
+  ["echo x >> ../../questions.jsonl", "outside-worktree"],
   ["GIT push origin main", "push"],
 ];
 
@@ -267,6 +286,14 @@ const ALLOWED = [
   "curl -fsSL https://api.github.com/repos/acme/store",
   "curl -s -o src/x.json https://example.com/x.json",
   "function f { echo hi; }; f",
+  "parity question list --open",
+  "parity question add --kind judgement --phase fix --question 'answer?' --applied x --blocks y",
+  "node dist/cli.js question list",
+  "parity routes show",
+  "bunx @decocms/parity capabilities list",
+  "grep -rn ANSWER_QUESTION src",
+  "curl -s http://127.0.0.1:4646/api/tool/QUESTIONS",
+  "bun test tests/question.test.ts",
 ];
 
 describe("the policy on a shell command", () => {
