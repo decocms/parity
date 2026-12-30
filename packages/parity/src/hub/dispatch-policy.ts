@@ -414,6 +414,16 @@ function program(words: Word[], c: ShellCommand, x: Ctx): undefined {
         `inline ${name} code that pushes, merges or deploys. Run the command itself.`,
       );
   }
+  // The hub's own door for an answer. Reading the name (`grep ANSWER_QUESTION`) is not using it.
+  if (
+    /^(curl|wget|node|bun|deno|python[\d.]*|perl|ruby)$/.test(name) &&
+    /ANSWER_QUESTION/.test(
+      [...argv, c.stdin?.text ?? "", argv.some((a) => a.endsWith("@-")) ? x.all : ""].join("\n"),
+    )
+  )
+    refuse("owner-only", "answering a question is the owner's decision.");
+  // `node dist/cli.js question answer`: the CLI under another name.
+  if (/^(node|bun|deno|npx|bunx|pnpx|npm|pnpm|yarn|tsx)$/.test(name)) ownerCommand(args);
   if (name === "git") return git(args, x);
   if (name === "gh" || name === "hub") return gh(name, args, x);
   if (/^(curl|wget)$/.test(name)) {
@@ -427,19 +437,10 @@ function program(words: Word[], c: ShellCommand, x: Ctx): undefined {
   }
   if (name === "vtex-cms") return cms(args, x);
   if (name === "parity") {
-    const [a, b] = argv;
+    const [a] = argv;
     if (a === "cms") return cms(args.slice(1), x);
     if (a === "exec" && c.stdin) return nested(c.stdin, "what `parity exec` runs", x);
-    if (
-      (a === "question" && b === "answer") ||
-      (a === "routes" && b === "set") ||
-      (a === "capabilities" && /^(set|enable|disable)$/.test(b ?? ""))
-    )
-      refuse(
-        "owner-only",
-        `\`parity ${a} ${b}\` is the owner's decision. Say what you need in your reply.`,
-      );
-    return;
+    return ownerCommand(args);
   }
   const live = deployReason([name, ...argv]) ?? otherDeploy(name, argv);
   if (live) approvals.push({ action: "deploy", reason: live });
@@ -464,6 +465,26 @@ function program(words: Word[], c: ShellCommand, x: Ctx): undefined {
       .filter((o) => o.text || o.dynamic)
       .slice(argv.some((a) => /^-(e|f|-expression|-file)/.test(a)) ? 0 : 1))
       writable(w, cwd, p);
+}
+
+/** The `parity` commands that decide for the owner, wherever they start in `args`. */
+function ownerCommand(args: Word[]): undefined {
+  const ws = operands(args);
+  const at = ws.findIndex((w, i) => {
+    const verb = ws[i + 1];
+    if (!verb || !/^(question|routes|capabilities)$/.test(w.text)) return false;
+    return (
+      verb.dynamic ||
+      /^(question answer|routes set|capabilities (set|enable|disable))$/.test(
+        `${w.text} ${verb.text}`,
+      )
+    );
+  });
+  if (at >= 0)
+    refuse(
+      "owner-only",
+      `\`parity ${ws[at]?.text} ${ws[at + 1]?.text}\` is the owner's decision. Say what you need in your reply.`,
+    );
 }
 
 /** The deploys `deployReason` (shared with the plugin) does not list. */
