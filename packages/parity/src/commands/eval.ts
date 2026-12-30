@@ -79,6 +79,7 @@ export async function evalRunCommand(o: {
   side: string;
   plugin?: string;
   pluginCommit?: string;
+  build?: boolean;
   results: string;
   json?: boolean;
 }): Promise<number> {
@@ -94,8 +95,11 @@ export async function evalRunCommand(o: {
   const end = await runTask({
     loaded,
     side: o.side,
-    ...(o.plugin && o.pluginCommit ? { plugin: { dir: o.plugin, commit: o.pluginCommit } } : {}),
+    ...(o.plugin && o.pluginCommit
+      ? { plugin: { dir: o.plugin, commit: o.pluginCommit, build: o.build } }
+      : {}),
     outDir: join(dirname(o.results), "runs"),
+    resultsDir: dirname(o.results),
     cli: [process.execPath, process.argv[1] as string],
     log: (l) => console.error(`  ${l}`),
   });

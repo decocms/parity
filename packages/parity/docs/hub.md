@@ -832,7 +832,6 @@ parity hub --config hub.json --public-url https://hub.example.com \
 | `--admins` | `PARITY_HUB_ADMINS` | Comma-separated Studio user ids or verified emails: the hub's operators |
 | `--studio-url` | `PARITY_HUB_STUDIO_URL` | Default `https://studio.decocms.com` |
 | `--public-url` | `PARITY_HUB_PUBLIC_URL` | Required off loopback, and `https`: Studio only sends people back to `https`, or to `http` on loopback. Read once at start |
-
 | `--compare-url` | `PARITY_HUB_COMPARE_URL` | An origin used only for the compared sites, on another hostname. Without it the side by side stays off ([below](#the-side-by-side-with-sign-in)) |
 
 These are flags or environment only, never `hub-settings.json`: the settings page must not be able to

@@ -3453,6 +3453,7 @@ evalCmd
   .requiredOption("--side <name>", "plugin or hub")
   .option("--plugin <dir>", "Side plugin: a checkout of this repository, loaded as the only plugin")
   .option("--plugin-commit <sha>", "Side plugin: the commit --plugin must be at, with no local change")
+  .option("--build", "Side plugin: install and build the checkout's CLI first. Without it, a CLI built from another commit is refused", false)
   .option("--results <file>", "Results file, appended to", "./parity-output/eval/results.jsonl")
   .option("--json", "Print the result line instead of text", false)
   .action(async (task: string, opts) => {

@@ -196,10 +196,16 @@ export function buildReport(
     const rulers = new Set(
       [...base, ...chal].map((r) => [r.parityVersion, r.goldenSha256, r.taskSha256].join(" ")),
     );
+    // One side run as two plugin commits is two contestants in one row. Per side: the two sides'
+    // versions always differ. A line with no sideVersion (`eval score`) is a version nobody knows.
+    const mixed = [base, chal].flatMap((rs) => {
+      const versions = [...new Set(rs.map((r) => r.sideVersion ?? "unknown"))];
+      return versions.length > 1 ? [`${rs[0]?.side} ran as ${versions.join(", ")}`] : [];
+    });
     const metrics: Record<string, Comparison> = {};
     for (const m of Object.keys(METRICS) as Metric[])
       metrics[m] =
-        rulers.size > 1
+        rulers.size > 1 || mixed.length > 0
           ? "inconclusive"
           : compareStat(comparable(m, base), comparable(m, chal), METRICS[m].higher);
     const missing = (Object.keys(METRICS) as Metric[]).flatMap((m) =>
@@ -208,9 +214,17 @@ export function buildReport(
         return n > 0 ? [`${m} missing on ${n} of ${rs.length} ${rs[0]?.side} runs on ${task}`] : [];
       }),
     );
-    const note =
-      "scored with different parity versions, goldens or task files: score them again together";
-    return { task, metrics, missing, ...(rulers.size > 1 ? { note } : {}) };
+    const notes = [
+      ...(rulers.size > 1
+        ? [
+            "scored with different parity versions, goldens or task files: score them again together",
+          ]
+        : []),
+      ...(mixed.length > 0
+        ? [`${mixed.join("; ")}: keep one version of a side per results file`]
+        : []),
+    ];
+    return { task, metrics, missing, ...(notes.length ? { note: notes.join("; ") } : {}) };
   });
 
   return {
