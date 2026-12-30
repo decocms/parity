@@ -21,3 +21,121 @@ export function buildTanstackDecoTheme(theme: ThemeBundle): string {
     "   worse than none. */",
   ]);
 }
+
+/**
+ * The worker's own identity in `wrangler.jsonc` (`phases/workflows.md`, Step 1): the top-level `name` and
+ * `vars.DECO_SITE_NAME` become the site's slug, and nothing else moves. The copied template still calls itself
+ * `storefront-tanstack`, and deploying that collides with the template's own worker.
+ *
+ * Edited in place, not parsed and printed: the file is JSONC, its comments are the template's documentation, and
+ * a reprint would also reorder or reformat the keys that must stay byte-for-byte (`account_id`, `kv_namespaces`,
+ * `tail_consumers` point at real resources in deco's Cloudflare account). The edit is checked by parsing both
+ * sides: anything but those two values differing is a refusal, never a write.
+ */
+export function setWorkerIdentity(
+  text: string,
+  site: string,
+): { text: string; changed: boolean } | { error: string } {
+  let doc: Jsonc;
+  try {
+    doc = readJsonc(text);
+  } catch (e) {
+    return { error: `wrangler.jsonc does not parse: ${(e as Error).message}` };
+  }
+  const name = doc.strings.get("name");
+  const siteVar = doc.strings.get("vars.DECO_SITE_NAME");
+  if (!name) return { error: "wrangler.jsonc has no top-level string `name`" };
+  if (!siteVar) return { error: "wrangler.jsonc has no string `vars.DECO_SITE_NAME`" };
+  const value = JSON.stringify(site);
+  let out = text;
+  for (const at of [name, siteVar].sort((a, b) => b.start - a.start))
+    out = out.slice(0, at.start) + value + out.slice(at.end);
+  const before = JSON.parse(doc.json);
+  const after = JSON.parse(readJsonc(out).json);
+  before.name = after.name;
+  if (before.vars) before.vars.DECO_SITE_NAME = after.vars?.DECO_SITE_NAME;
+  if (JSON.stringify(before) !== JSON.stringify(after) || after.name !== site)
+    return { error: "the identity edit would change more than `name` and `vars.DECO_SITE_NAME`" };
+  return { text: out, changed: out !== text };
+}
+
+/** The keys of `wrangler.jsonc` that point at deco's Cloudflare resources, as JSON, to tell whether anything moved them. */
+export function workerResources(text: string): string | null {
+  try {
+    const w = JSON.parse(readJsonc(text).json);
+    return JSON.stringify([w.account_id, w.kv_namespaces, w.tail_consumers]);
+  } catch {
+    return null;
+  }
+}
+
+interface Jsonc {
+  /** Plain JSON: comments and trailing commas out. */
+  json: string;
+  /** Each string value by its dotted key path, with its offsets (quotes included) in the source text. */
+  strings: Map<string, { start: number; end: number }>;
+}
+
+/** A small JSONC reader: enough to find a value's offsets, and to say no to anything it does not understand. */
+function readJsonc(text: string): Jsonc {
+  type Tok = { t: string; start: number; end: number };
+  const toks: Tok[] = [];
+  let i = 0;
+  while (i < text.length) {
+    const c = text[i] as string;
+    if (/\s/.test(c)) i++;
+    else if (text.startsWith("//", i))
+      i = text.indexOf("\n", i) < 0 ? text.length : text.indexOf("\n", i);
+    else if (text.startsWith("/*", i)) {
+      const e = text.indexOf("*/", i + 2);
+      if (e < 0) throw new Error("unterminated comment");
+      i = e + 2;
+    } else if (c === '"') {
+      let e = i + 1;
+      while (e < text.length && text[e] !== '"') e += text[e] === "\\" ? 2 : 1;
+      if (e >= text.length) throw new Error("unterminated string");
+      toks.push({ t: "s", start: i, end: e + 1 });
+      i = e + 1;
+    } else if ("{}[]:,".includes(c)) toks.push({ t: c, start: i, end: ++i });
+    else {
+      const m = /^[\w.+-]+/.exec(text.slice(i));
+      if (!m) throw new Error(`unexpected ${JSON.stringify(c)} at ${i}`);
+      toks.push({ t: "v", start: i, end: i + m[0].length });
+      i += m[0].length;
+    }
+  }
+  const strings: Jsonc["strings"] = new Map();
+  const src = (k: Tok) => text.slice(k.start, k.end);
+  let p = 0;
+  const next = () => {
+    const k = toks[p++];
+    if (!k) throw new Error("unexpected end");
+    return k;
+  };
+  const value = (path: string[]): string => {
+    const k = next();
+    if (k.t === "s") {
+      strings.set(path.join("."), { start: k.start, end: k.end });
+      return src(k);
+    }
+    if (k.t === "v") return src(k);
+    if (k.t !== "{" && k.t !== "[") throw new Error(`unexpected ${src(k)} at ${k.start}`);
+    const close = k.t === "{" ? "}" : "]";
+    const parts: string[] = [];
+    for (let n = 0; ; n++) {
+      if (toks[p]?.t === close) break;
+      if (k.t === "{") {
+        const key = next();
+        if (key.t !== "s" || next().t !== ":") throw new Error(`bad key at ${key.start}`);
+        parts.push(`${src(key)}:${value([...path, JSON.parse(src(key))])}`);
+      } else parts.push(value([...path, String(n)]));
+      if (toks[p]?.t === ",") p++;
+      else if (toks[p]?.t !== close) throw new Error(`expected , or ${close}`);
+    }
+    p++;
+    return `${k.t}${parts.join(",")}${close}`;
+  };
+  const json = value([]);
+  if (p !== toks.length) throw new Error("text after the document");
+  return { json, strings };
+}

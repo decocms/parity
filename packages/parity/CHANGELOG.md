@@ -65,6 +65,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **The target's conventions in the hub (#966 d).** After the template, `scout` with `find-conventions` records
   `conventions.rules` and `conventions.gates`, the ones every porter and fixer is briefed with. An empty answer
   is a failure with its reason.
+* **Workflows and previews in the hub (#966 e).** `runWorkflows` removes the deploy workflows a target must not
+  have and gives the worker its own identity (`name`, `DECO_SITE_NAME`; nothing else in `wrangler.jsonc`
+  moves), in one local commit, then hosts the site through `deployer` as `target.hosting` says. The create runs
+  only under a `create-site:<slug>` grant or the owner's approve; every other answer parks its question or
+  fails, and an unknown one is never `hosted`. `findPreview` reads the PR's `deco-hosting` comment.
 
 ### Security
 

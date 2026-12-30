@@ -7,11 +7,13 @@
  * declaration lives here now, so a target either declares a theme or visibly does not, and no
  * caller can skip one by omission.
  */
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { skill } from "../../llm/skill.ts";
 import type { ThemeBundle } from "../../types/migrate.ts";
 import { buildFastStoreNextTheme } from "./faststore-next.ts";
 import { buildFastStoreTheme } from "./faststore-v4.ts";
-import { buildTanstackDecoTheme } from "./tanstack-deco.ts";
+import { buildTanstackDecoTheme, setWorkerIdentity } from "./tanstack-deco.ts";
 
 export interface TargetTheme {
   /** Output filename inside the migrate run dir. */
@@ -40,6 +42,22 @@ export interface Target {
   bootstrap?: { template: string; themeAt: string };
   /** Framework major this target emits (`tanstack-deco`: @decocms/blocks 8). Absent: not versioned. */
   frameworkMajor?: number;
+  /** What the hub's `workflows` step does for this target (`hub/workflows.ts`). Absent: it has nothing to do. */
+  workflows?: TargetWorkflows;
+}
+
+export interface TargetWorkflows {
+  /** Is this checkout already this target's tree? A source tree before its transpiler is not. */
+  detect: (dir: string) => boolean;
+  /** Files of `.github/workflows/` this target must never have: something else deploys it. */
+  forbidden: string[];
+  /** The deploy's own identity, set to the site's slug. Absent: the target has none to set. */
+  identity?: {
+    file: string;
+    set: (text: string, site: string) => { text: string; changed: boolean } | { error: string };
+  };
+  /** Hosted by the `deployer` agent on the deco control plane, when `target.hosting` says so. */
+  hostedBy?: "deployer";
 }
 
 /**
@@ -98,6 +116,13 @@ const TANSTACK_DECO: Target = {
   bootstrap: {
     template: "deco-sites/storefront-tanstack",
     themeAt: "src/styles/starter-theme.css",
+  // The deco control plane deploys these sites: its webhook builds each push, its builder runs `wrangler deploy`
+  // with the site's own resources. A deploy workflow would deploy the same worker a second way.
+  workflows: {
+    detect: (dir) => existsSync(join(dir, "wrangler.jsonc")),
+    forbidden: ["deploy.yml", "preview.yml", "sync-secrets.yml"],
+    identity: { file: "wrangler.jsonc", set: setWorkerIdentity },
+    hostedBy: "deployer",
   },
 };
 
@@ -123,6 +148,12 @@ export const TARGETS: Record<string, Target> = {
 
 export function getTarget(name: string): Target | undefined {
   return Object.hasOwn(TARGETS, name) ? TARGETS[name] : undefined;
+}
+
+/** The registered target whose checkout this is, by its own `detect`; null = none says so. */
+export function detectTarget(dir: string): Target | null {
+  const seen = new Set<Target>(Object.values(TARGETS));
+  return [...seen].find((t) => t.workflows?.detect(dir)) ?? null;
 }
 
 export function getTargetPlaybook(name: string): string | undefined {

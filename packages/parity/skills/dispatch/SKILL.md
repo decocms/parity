@@ -98,3 +98,17 @@ Do this, as your `find-conventions` task and the "Conventions discovery" section
 End your reply with this one line, and nothing after it:
 
 PARITY_RESULT: {"refsUsed": [], "files": ["AGENTS.md"], "rules": ["<rule>"], "gates": ["<command>"], "packageManager": "bun|pnpm|yarn|npm|null"}
+
+<!-- part: hosting -->
+## Hosting
+
+Your task is to host this migration's target on the deco control plane, as your agent file says, with these inputs:
+- site: {{site}}
+- repo: {{repo}}
+- org: {{org}} ("none" = the one your login is verified for; if it has several, return `no_org` and say which)
+- target_dir: {{targetDir}}
+- approved: {{approved}}
+
+The hub has already set the worker's `name` and `vars.DECO_SITE_NAME` to the site, and removed any deploy workflow: do not touch either. The site is `{{site}}` and no other: if that name is taken, return `name_taken`, never a variation of it. With `approved: false`, never call `SITE_CREATE`: return `needs_approval` with the arguments you would send in `details`. For `app_not_installed`, put the `installUrl` in `details`.
+
+End your reply with the one `PARITY_RESULT` line of your agent file, and nothing after it.
