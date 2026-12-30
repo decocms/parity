@@ -853,7 +853,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       return void res.writeHead(302, { location: to, "cache-control": "no-store", "referrer-policy": "no-referrer" }).end();
     }
     const who = people.get(req);
-    return mig.route(req, res, rest, url, scope, isAdmin(req), who && (who.email ?? who.id));
+    return mig.route(req, res, rest, url, scope, isAdmin(req), who && (who.email ?? who.id), undefined, mayAdmin(req));
   };
 
   /** The page without a bundle, told the organization it is loaded in: it has no session of its own to ask. */

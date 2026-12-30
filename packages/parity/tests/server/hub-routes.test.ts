@@ -8,7 +8,8 @@ const TOKEN = "hub-token";
 const ADMIN = "admin-token";
 
 describe("hub: the route allow-list editor", () => {
-  const setup = async () => {
+  // Its own settings file: the default one is the machine's, which may hold an admin token.
+  const setup = async (adminToken: string | null = ADMIN) => {
     const tmp = makeTmpDir("hub-routes-");
     const dir = join(tmp.path, ".parity");
     mkdirSync(dir, { recursive: true });
@@ -17,7 +18,7 @@ describe("hub: the route allow-list editor", () => {
       join(dir, "migration-plan.json"),
       JSON.stringify({ pages: [{ path: "/lookbook/a" }, { path: "/brand-x" }] }),
     );
-    const h = await startHub({ port: 0, token: TOKEN, uiDir: "", adminToken: ADMIN, migrations: [{ id: "alpha", dir }] });
+    const h = await startHub({ port: 0, token: TOKEN, uiDir: "", adminToken: adminToken ?? undefined, migrations: [{ id: "alpha", dir }], settingsFile: join(tmp.path, "hub-settings.json") });
     const call = (method: string, p: string, body?: unknown, admin?: string) =>
       fetch(`${h.url}${p}`, {
         method,
@@ -30,8 +31,9 @@ describe("hub: the route allow-list editor", () => {
   it("absent file reads as state none; saving needs the admin token and logs routes-changed", async () => {
     const { tmp, dir, h, call } = await setup();
     try {
+      // The page reads without the admin token (it sends it only with the save): the editor must open anyway.
       const none = await (await call("GET", "/api/routes")).json();
-      expect(none).toMatchObject({ state: "none", canEdit: false });
+      expect(none).toMatchObject({ state: "none", canEdit: true });
 
       const list = { allow: ["/lookbook", "/lookbook/**"] };
       expect((await call("PUT", "/api/routes", list)).status).toBe(403);
@@ -46,7 +48,7 @@ describe("hub: the route allow-list editor", () => {
         expect.objectContaining({ by: "hub", from: null, to: { allow: ["/lookbook", "/lookbook/**"], deny: [] } }),
       ]);
 
-      const read = await (await call("GET", "/api/routes", undefined, ADMIN)).json();
+      const read = await (await call("GET", "/api/routes")).json();
       expect(read).toMatchObject({ state: "valid", canEdit: true, scope: { allow: ["/lookbook", "/lookbook/**"] } });
     } finally {
       await h.close();
@@ -88,6 +90,39 @@ describe("hub: the route allow-list editor", () => {
       expect((await r.json()).preview.plan).toEqual({ in: ["/brand-x"], out: ["/lookbook/a"] });
       expect(existsSync(join(dir, "routes.json"))).toBe(false);
     } finally {
+      await h.close();
+      tmp.cleanup();
+    }
+  });
+
+  it("is read-only on a hub with no admin token: nothing there could take the save", async () => {
+    const { tmp, dir, h, call } = await setup(null);
+    try {
+      expect(await (await call("GET", "/api/routes")).json()).toMatchObject({ state: "none", canEdit: false });
+      expect((await call("PUT", "/api/routes", { allow: ["/x"] }, ADMIN)).status).toBe(403);
+      expect(existsSync(join(dir, "routes.json"))).toBe(false);
+    } finally {
+      await h.close();
+      tmp.cleanup();
+    }
+  });
+
+  it("is read-only through another hub, which forwards no change, and editable on its own", async () => {
+    const { tmp, dir, h, call } = await setup();
+    const central = await startHub({ port: 0, token: TOKEN, uiDir: "", adminToken: ADMIN, migrations: [{ id: "far", url: `${h.url}/m/alpha`, token: TOKEN }] });
+    try {
+      expect(await (await call("GET", "/m/alpha/api/routes")).json()).toMatchObject({ canEdit: true });
+      const far = await fetch(`${central.url}/m/far/api/routes`, { headers: { authorization: `Bearer ${TOKEN}` } });
+      expect(await far.json()).toMatchObject({ state: "none", canEdit: false });
+      const save = await fetch(`${central.url}/m/far/api/routes`, {
+        method: "PUT",
+        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json", "x-parity-admin": ADMIN },
+        body: JSON.stringify({ allow: ["/x"] }),
+      });
+      expect(save.status).toBe(404);
+      expect(existsSync(join(dir, "routes.json"))).toBe(false);
+    } finally {
+      await central.close();
       await h.close();
       tmp.cleanup();
     }

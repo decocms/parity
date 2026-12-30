@@ -117,7 +117,8 @@ export interface Migration {
   /** Scoped routes: `path` is already relative to the migration (no `/m/<id>`). */
   /** `admin`: the request may do what the admin does (see hub.ts). `by`: who is signed in, when the hub knows. Only local migrations act on them. */
   /** `cockpit`: the request came to the panes' own origin (hub-compare.ts), and this is the hub's, which frames it. */
-  route(req: IncomingMessage, res: ServerResponse, path: string, url: URL, scope: string, admin?: boolean, by?: string, cockpit?: string): Promise<void>;
+  /** `mayAdmin`: a screen may offer an admin control (hub.ts's `mayAdmin`): without sign-in a read carries no admin token, so `admin` is always false on it. */
+  route(req: IncomingMessage, res: ServerResponse, path: string, url: URL, scope: string, admin?: boolean, by?: string, cockpit?: string, mayAdmin?: boolean): Promise<void>;
   /** The overview the home cards are drawn from (`/api/hub`'s body); null = unreachable. */
   summary(): Promise<Record<string, unknown> | null>;
   /** The tool `name` with `args`, for the MCP endpoint; the result in the tools/call shape. */
@@ -183,6 +184,7 @@ export function localMigration(opts: LocalSource, version: string): Migration {
     admin = false,
     by = "hub",
     cockpit?: string,
+    mayAdmin = false,
   ): Promise<void> => {
     // Signed in, the same unscoped address is another organization's after a switch: the browser must not answer for it.
     const cached = (s: number) => (by === "hub" ? `private, max-age=${s}` : "no-store");
@@ -233,8 +235,11 @@ export function localMigration(opts: LocalSource, version: string): Migration {
     // hub token like every read; saving it moves what every agent may visit, so it takes the admin
     // token (the one that launches), same as the budget. One writer (`writeRoutesScope`) logs
     // `routes-changed {by: "hub", from, to}`.
+    // `canEdit` cannot ask for the token itself: the page sends it only with the save, so asking for it
+    // here left the list read-only for good. It says whether this hub would take one, and never through
+    // a hub that proxies this one, which forwards no change.
     if (path === "/api/routes" && req.method === "GET") {
-      return sendJson(res, 200, { ...routesScopeView(opts.dir), canEdit: Boolean(admin) });
+      return sendJson(res, 200, { ...routesScopeView(opts.dir), canEdit: mayAdmin && !req.headers[VIA_HUB] });
     }
     if ((path === "/api/routes" && (req.method === "PUT" || req.method === "POST")) || (path === "/api/routes/preview" && req.method === "POST")) {
       const preview = path === "/api/routes/preview";
@@ -646,7 +651,7 @@ export function remoteMigration(src: RemoteSource): Migration {
     // Only these headers go upstream: never the browser's cookie or Origin, and the remote's
     // token is added here, on this side.
     const headers: Record<string, string> = { ...auth };
-    if (path === "/api/capabilities") headers[VIA_HUB] = "1";
+    if (path === "/api/capabilities" || path === "/api/routes") headers[VIA_HUB] = "1";
     if (write) headers["content-type"] = "application/json";
     const ctl = new AbortController();
     res.on("close", () => ctl.abort());

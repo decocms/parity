@@ -36,6 +36,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **The hub's route list can be edited without sign-in.** Its read asked for the admin token, which the
+  page sends only with the save, so the editor stayed read-only for good. It now opens wherever the hub
+  has an `--admin-token`, as the capabilities editor does; the save still needs the token. Through
+  another hub it stays read-only.
+
 * **Platform detection no longer guesses (#916).** Bootstrap's `fs-5` classes read as VTEX FastStore
   (now: `data-fs-*` attributes, the rule `parity intake detect` uses), and any page with four
   `data-section` attributes read as deco (now it also needs a deco-only marker). A platform we do not
