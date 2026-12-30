@@ -12,8 +12,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { join, relative, resolve } from "node:path";
 import type {
   EffortLevel,
   HookCallback,
@@ -21,6 +20,7 @@ import type {
   SDKMessage,
   SDKResultMessage,
 } from "@anthropic-ai/claude-agent-sdk";
+import { agentKitRoot } from "../agent-kit.ts";
 import { hubConfig, report } from "../agent-runtime/hub-lease.mjs";
 import { GATES, result as parityResult, verdictOf } from "../agent-runtime/parity-result.mjs";
 import { brief } from "../agent-runtime/redact.mjs";
@@ -134,19 +134,10 @@ interface AgentFile {
   prompt: string;
 }
 
-/** The checkout's agents/, from `src/hub/` and from the bundled `dist/`. Shipping them in the npm package is #907. */
-const AGENT_DIRS = ["../../../../agents", "../../../agents"].map((d) =>
-  resolve(dirname(fileURLToPath(import.meta.url)), d),
-);
-
 export function loadAgent(name: string, agentsDir?: string): AgentFile {
   if (!/^[a-z][a-z-]*$/.test(name)) throw new Error(`"${name}" is not an agent name`);
-  const looked = (agentsDir ? [agentsDir] : AGENT_DIRS).map((d) => join(d, `${name}.md`));
-  const file = looked.find((f) => existsSync(f));
-  if (!file)
-    throw new Error(
-      `no definition for agent "${name}": looked for ${looked.join(" and ")}. The hub's dispatch needs a parity checkout (the npm package does not carry agents/ yet).`,
-    );
+  const file = join(agentsDir ?? join(agentKitRoot(), "agents"), `${name}.md`);
+  if (!existsSync(file)) throw new Error(`no definition for agent "${name}": looked for ${file}`);
   const [, head, prompt] =
     /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(readFileSync(file, "utf8")) ?? [];
   const field = (k: string) => new RegExp(`^${k}:\\s*(.+)$`, "m").exec(head ?? "")?.[1]?.trim();
@@ -197,10 +188,15 @@ function agentEnv(
   };
 }
 
-/** The prompts in agents/ were written for the plugin, where the agent makes its own worktree. */
+/**
+ * The prompts in agents/ were written for the plugin, where the agent makes its own worktree and the
+ * knowledge they name sits under the plugin's root. A dispatch runs in the target's worktree, where
+ * none of those paths resolve: `kit` says where they do.
+ */
 const houseRules = (repo: RepoFacts) =>
   skillPart("dispatch", "house-rules", {
     root: repo.root,
+    kit: agentKitRoot(),
     onBranch: repo.branch ? `, on the branch \`${repo.branch}\`` : "",
     push: repo.pushTo.length
       ? `Push only with \`git push ${repo.pushTo[0]} HEAD:refs/heads/${repo.branch}\`.`

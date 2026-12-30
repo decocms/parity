@@ -98,6 +98,10 @@ root/
 - **To run parity against a local `vtex-cms` checkout**, `bun link` in that checkout,
   then `bun link @decocms/vtex-cms` in `packages/parity`. Otherwise parity runs the
   version pinned in `bun.lock`; `bun update @decocms/vtex-cms` moves it.
+- **What the npm package carries** is checked by `bun run --filter=./packages/parity pack-smoke`
+  (after building catalog and parity): it installs the tarball in an empty directory and loads every
+  agent, the playbooks and knowledge, the dispatch skill and policy. The build copies the root
+  `agents/` and `skills/` into `dist/agent-kit/`; edit them at the root.
 - **The plugin layer has no build step.** Agents/skills/commands are Markdown +
   YAML front-matter, read by Claude Code directly. Validate by reading, plus
   `bun run check-refs`.

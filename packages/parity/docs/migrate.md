@@ -795,8 +795,10 @@ or hub screen reads it yet.
 ### One dispatch from the hub (`src/hub/dispatch.ts`)
 
 `dispatch()` runs one agent of `agents/` on one task, in one worktree, over the Claude Agent SDK. No
-command or hub screen calls it yet, and it decides nothing about what comes next. It needs a parity
-checkout: the npm package does not carry `agents/`.
+command or hub screen calls it yet, and it decides nothing about what comes next. The prompts and the
+knowledge they name (`skills/…`) are read from the repository root in a checkout and from
+`dist/agent-kit/` in an installed package (`src/agent-kit.ts`); the prompt tells the agent that root, so
+the plugin-relative paths in it resolve from the target's worktree.
 
 - **What the agent gets.** The prompt, model, effort and tools of its own file, a turn limit and a budget
   (both required), an explicit environment (no `GITHUB_TOKEN` or other secret of the hub unless the

@@ -53,7 +53,7 @@ export interface Detection {
   /** Per field (`platform`, `vtexAccount`, `login`, ...): the signals behind the verdict. */
   evidence: Record<string, string[]>;
   suggestedKind: DetectedKind;
-  /** Playbook path under skills/ — only for a frontend that has one. */
+  /** Playbook path under skills/, relative to `agentKitRoot()` — only for a frontend that has one. */
   suggestedSource?: string;
   /** Registered target id; absent when nothing can be suggested. */
   suggestedTarget?: string;

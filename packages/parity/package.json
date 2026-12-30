@@ -58,7 +58,8 @@
     "postinstall": "node scripts/postinstall.cjs",
     "sync-skills": "bun run ../../scripts/sync-skills.ts",
     "sync-skills:check": "bun run ../../scripts/sync-skills.ts --check",
-    "models:check": "bun run scripts/check-models.ts"
+    "models:check": "bun run scripts/check-models.ts",
+    "pack-smoke": "bun run scripts/pack-smoke.ts"
   },
   "engines": {
     "node": ">=20",

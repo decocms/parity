@@ -3,6 +3,8 @@ import {
   registerCommands as registerCatalogCommands,
 } from "@decocms/catalog";
 import { DESCRIPTION, registerCommands } from "@decocms/vtex-cms";
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import chalk from "chalk";
 import { Command, InvalidArgumentError, Option } from "commander";
 import { abDetectCommand } from "./commands/ab-detect.ts";
@@ -4182,6 +4184,30 @@ program
 // directly (parseAsync + mocked commands) without the import itself invoking
 // a real CLI run. Issue #415.
 export { program };
-if (import.meta.main) {
+/**
+ * What an agent dispatch reads from the package, for scripts/pack-smoke.ts to load from an installed
+ * tarball (#907): no command loads an agent, a skill or the dispatch policy without a model call.
+ * Imported on call, so the CLI's start does not pay for the hub.
+ */
+export async function dispatchParts() {
+  const [{ agentKitRoot }, { loadAgent }, { judge }, { skillPart }] = await Promise.all([
+    import("./agent-kit.ts"),
+    import("./hub/dispatch.ts"),
+    import("./hub/dispatch-policy.ts"),
+    import("./llm/skill.ts"),
+  ]);
+  return { agentKitRoot, loadAgent, judge, skillPart };
+}
+// Not `import.meta.main`: the bundle compiles it to `require.main == require.module`, both undefined in
+// an ES module under node, so importing dist/cli.js ran the CLI. The path node or bun was given, links
+// resolved (the `parity` bin is one), is what says this file is the one being run.
+const invoked = (() => {
+  try {
+    return realpathSync(process.argv[1] ?? "") === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+})();
+if (invoked) {
   program.parseAsync(process.argv);
 }

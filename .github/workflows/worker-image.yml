@@ -24,6 +24,8 @@ on:
       - "bun.lock"
       - "packages/*/package.json"
       - "packages/*/src/**"
+      - "agents/**"
+      - "skills/**"
       - "packages/cockpit/**"
       - "packages/parity/Dockerfile.worker"
       - "packages/parity/scripts/**"
