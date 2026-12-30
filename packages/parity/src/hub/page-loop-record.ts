@@ -4,7 +4,7 @@
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { brief } from "../../../../hooks/lib/redact.mjs";
+import { brief } from "../agent-runtime/redact.mjs";
 import { proofGate } from "../commands/qa.ts";
 import { agentIssues, applyCardReview, readCardReview } from "../commands/sweep.ts";
 import { emitEvent } from "../events.ts";

@@ -22,7 +22,6 @@ on:
       - ".github/workflows/worker-image.yml"
       - "package.json"
       - "bun.lock"
-      - "hooks/lib/**"
       - "packages/*/package.json"
       - "packages/*/src/**"
       - "packages/cockpit/**"

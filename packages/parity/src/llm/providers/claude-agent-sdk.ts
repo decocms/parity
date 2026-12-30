@@ -20,9 +20,9 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { credentialEnv } from "../../../../../hooks/lib/accounts.mjs";
-import { hubConfig, lease, report } from "../../../../../hooks/lib/hub-lease.mjs";
-import { parseResetMs } from "../../../../../hooks/lib/token-pool.mjs";
+import { credentialEnv } from "../../agent-runtime/accounts.mjs";
+import { hubConfig, lease, report } from "../../agent-runtime/hub-lease.mjs";
+import { parseResetMs } from "../../agent-runtime/token-pool.mjs";
 import { tryRepairJson } from "../client.ts";
 import type { ImageInput, MessageCallParams, ToolCallParams } from "../types.ts";
 import { noteFailure, noteModel, noteUsage } from "../usage.ts";

@@ -3,7 +3,7 @@
  * so it is untrusted: it leaves short, redacted, and marked as data the host's model must not take orders from.
  */
 // The redaction the hooks give event text on its way into the log. Not every writer of the log uses it.
-import { brief, redact } from "../../../../hooks/lib/redact.mjs";
+import { brief, redact } from "../../../parity/src/agent-runtime/redact.mjs";
 import { type Row, activityRows } from "./activity.ts";
 import type { CardDetail } from "./hub.ts";
 

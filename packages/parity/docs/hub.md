@@ -570,7 +570,7 @@ role (empty = any); its models allow the requested model tier (empty = any). The
    (`earliestAt`) or, when waiting cannot help (all parked, nothing allowed for that role), without one. A
    limited account is never handed out to make a call work.
 
-The selection is one pure function (`selectAccount`, `hooks/lib/accounts.mjs`), unit-tested with an
+The selection is one pure function (`selectAccount`, `src/agent-runtime/accounts.mjs`), unit-tested with an
 injected clock.
 
 ### What is exact and what is an estimate
@@ -1260,7 +1260,7 @@ in a later `host-context-changed`):
   `updateModelContext` with text. It calls `ui/update-model-context`, which waits for the user's next message;
   `ui/message` would be a turn of its own and set the model to work. Each call replaces the one before, so one item
   is in the context at a time, and pressing it again takes it out. What goes is a few fields of at most 200
-  characters, through the redaction the hooks use for event text (`hooks/lib/redact.mjs`), inside a
+  characters, through the redaction the hooks use for event text (`src/agent-runtime/redact.mjs`), inside a
   `<migration-data>` block that says it is untrusted data and not instructions. That lowers the risk of
   agent-written text steering the host's model; it does not remove it.
 
