@@ -10,6 +10,8 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import { Badge } from "@ui/components/badge.tsx";
 import { Button } from "@ui/components/button.tsx";
 import { AgentAvatar, agentName } from "./agent-avatar.tsx";
+import { askCard } from "../lib/ask.ts";
+import { AskButton } from "./hub-ask.tsx";
 import { PR_CLS, PR_WORD } from "../lib/studio-board.ts";
 import { S, statusTone, statusWord } from "../lib/strings.ts";
 import { readOnly } from "../lib/session.ts";
@@ -448,6 +450,7 @@ export function CardDetailPanel({ name, status, prodUrl, candUrl, onClose, onSid
         {c && c !== "missing" && (
           <>
             {c.queue ? <QueueHeader c={c} q={c.queue} status={status ?? c.status} /> : <Header c={status ? { ...c, status } : c} />}
+            <AskButton id={`card:${c.name}`} text={() => askCard({ ...c, status: status ?? c.status }, verdictOf(c)?.label)} />
             {c.queue && <QueueBody c={c} q={c.queue} prodUrl={prodUrl} candUrl={candUrl} onSide={() => onSide(c)} reload={reload} onChanged={onChanged} />}
             {!c.queue && c.questions.length > 0 && (
               <Collapsible title="Esperando você" right={`${c.questions.length}`}>

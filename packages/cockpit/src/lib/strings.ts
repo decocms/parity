@@ -145,6 +145,27 @@ export const S = {
     milestones: "Marcos",
     time: "Tempo da migração",
   },
+  activity: {
+    today: "Hoje",
+    yesterday: "Ontem",
+    waiting: (n: number) => (n === 1 ? "↑ 1 item novo" : `↑ ${n} itens novos`),
+    none: "Nada aconteceu ainda: o log deste run está vazio.",
+    noMatch: (n: number) => `Nenhum item passa neste filtro (${n} ${n === 1 ? "evento lido" : "eventos lidos"}).`,
+    clear: "Limpar filtros",
+    showNoise: "Incluir ruído",
+    failed: "Não foi possível ler o log de eventos. Isso não quer dizer que nada aconteceu.",
+    stale: "A última leitura do log falhou: a lista pode estar incompleta",
+    huntFailed: "Não foi possível ler os achados do hunter.",
+  },
+  /** Shown only in an MCP host that takes context for its conversation. */
+  ask: {
+    about: "Perguntar sobre isto",
+    aboutTitle: "Coloca este item no contexto da conversa do host; nada é perguntado sozinho",
+    on: "No contexto: pergunte na conversa",
+    onTitle: "O próximo item escolhido toma o lugar deste. Clique para retirar",
+    failed: "O host recusou. Tentar de novo",
+    short: { about: "perguntar", on: "no contexto", failed: "recusado" },
+  },
   phase: (p: string) => `fase ${p}`,
   open: (n: number) => `${n} abertas`,
   total: (n: number) => `${n} no total`,
@@ -215,6 +236,8 @@ export const S = {
     title: "Pronto para ir ao ar?",
     yes: "Pronto",
     no: "Ainda não",
+    nothing: "Ainda não: nada foi medido",
+    inBrowser: "no cockpit do navegador",
     reading: "Lendo as evidências…",
     summary: (pass: number, total: number) => `${pass} de ${total} itens ok`,
     blocking: "Bloqueando",
@@ -227,6 +250,20 @@ export const S = {
     seePage: "Ver página",
     seeCoverage: "Ver cobertura", seeChecklist: "Abrir checklist",
     answer: "Responder",
+  },
+  read: {
+    failed: "Não foi possível ler. Isso não quer dizer que não há nada, nem que está tudo certo.",
+  },
+  pages: {
+    none: "Ainda não há plano: as páginas aparecem quando ele for criado.",
+    openInBrowser: "abrir a página no navegador",
+    sideInBrowser: "O lado a lado fica no cockpit do navegador.",
+  },
+  /** Said in the MCP App, where what only the owner may change is read-only. */
+  ownerOnly: {
+    budget: "O orçamento é aumentado no cockpit do navegador, com o token de admin.",
+    waive: "Dispensar uma página é feito no parity cockpit da máquina da migração, ou com parity coverage waive.",
+    routes: "Somente leitura aqui: a lista é alterada no cockpit do navegador, com o token de admin. Na linha de comando:",
   },
   where: {
     setupDone: "Setup pronto",

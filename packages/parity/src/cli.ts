@@ -220,9 +220,9 @@ program
   )
   .option(
     "--prod <url>",
-    "Production URL (source of truth, e.g. Fresh site). Omit for a single site — the run will point you to `parity e2e` (issue #141).",
+    "Production URL (source of truth). Omit for a single site — the run will point you to `parity e2e` (issue #141).",
   )
-  .requiredOption("--cand <url>", "Candidate URL (migrated site, e.g. TanStack)")
+  .requiredOption("--cand <url>", "Candidate URL (migrated site)")
   .option(
     "--preset <name>",
     "Bundle of defaults: smoke (fast, ~30s, no LLM) | full (deep audit) | ci (CI-tuned)",
@@ -240,7 +240,7 @@ program
   )
   .option(
     "--prod-cookie <name=value>",
-    "Cookie set on every prod browser context and plain request; repeatable. Pins prod to one A/B variant (e.g. a Fresh-vs-TanStack bucket cookie) so the run does not compare whichever build each fresh context drew. Values are redacted in logs and report.json.",
+    "Cookie set on every prod browser context and plain request; repeatable. Pins prod to one A/B variant (e.g. the bucket cookie of an old-vs-new build split) so the run does not compare whichever build each fresh context drew. Values are redacted in logs and report.json.",
     collectCookie,
     [],
   )
@@ -343,7 +343,7 @@ program
   )
   .option(
     "--accept-prod-quirks",
-    "Demote prod-side cart-empty journey failures (VTEX session quirk) from failed to skipped. The cart-reveal-mode-divergence check still emits critical if prod/cand markup intents differ, so this flag never masks a real regression. See issue #12.",
+    "Demote prod-side cart-empty journey failures (the session loses the cart between pages) from failed to skipped. The cart-reveal-mode-divergence check still emits critical if prod/cand markup intents differ, so this flag never masks a real regression. See issue #12.",
     false,
   )
   .option(
@@ -2234,7 +2234,7 @@ program
   .option("--no-auto-selectors", "Skip LLM-based selector discovery")
   .option(
     "--accept-prod-quirks",
-    "Demote prod-side cart-empty journey failures (VTEX session quirk) from failed to skipped. The cart-reveal-mode-divergence check still emits critical if prod/cand markup intents differ, so this flag never masks a real regression. See issue #12.",
+    "Demote prod-side cart-empty journey failures (the session loses the cart between pages) from failed to skipped. The cart-reveal-mode-divergence check still emits critical if prod/cand markup intents differ, so this flag never masks a real regression. See issue #12.",
     false,
   )
   .option("--pt", "Tell the LLM to respond in Brazilian Portuguese. Issue #67.")
@@ -2254,15 +2254,15 @@ program
   )
   .description(
     [
-      "User Navigation Benchmark: warm before/after story for a Fresh→TanStack migration.",
+      "User Navigation Benchmark: warm before/after story for a migration.",
       "Simulates a real journey (home → PLP → scroll/paginate → PDP → switch variant) on",
       "both sites, hovering to prefetch and warming caches first, times each phase, records",
       "a HAR, measures Web Vitals with Lighthouse, and emits ONE self-contained HTML report",
       "(PT/EN toggle) you can share with a client.",
     ].join("\n"),
   )
-  .requiredOption("--prod <url>", "Production URL (Fresh — the 'before')")
-  .requiredOption("--cand <url>", "Candidate URL (TanStack — the 'after')")
+  .requiredOption("--prod <url>", "Production URL (the 'before')")
+  .requiredOption("--cand <url>", "Candidate URL (the 'after')")
   .option("--viewports <list>", "mobile,desktop (pick one or both)", "mobile,desktop")
   .option("--warmup-runs <n>", "Journey passes to warm caches before measuring", "2")
   .option("--measured-runs <n>", "Measured passes per side (median, kills variance)", "3")
@@ -2354,7 +2354,7 @@ program
 program
   .command("css-trace")
   .description(
-    "Inspect which CSS rules (from which stylesheets) are affecting a DOM element. Single URL mode lists every matched rule; --prod + --cand mode diffs computed styles between Fresh and TanStack sides.",
+    "Inspect which CSS rules (from which stylesheets) are affecting a DOM element. Single URL mode lists every matched rule; --prod + --cand mode diffs computed styles between the prod and cand sides.",
   )
   .option("--url <url>", "Single URL to inspect (mutually exclusive with --prod/--cand)")
   .option("--prod <url>", "Production URL (for comparison mode)")
@@ -2958,28 +2958,35 @@ const capabilities = program
   )
   // Without this the parent takes a subcommand's --dir and the edit lands in ./.parity instead.
   .enablePositionalOptions()
+  // A mistyped subcommand is an argument to the default action, which would print the state and exit 0.
+  .allowExcessArguments(false)
   .option("--dir <path>", "The migration's .parity directory", ".parity")
   .option("--json", "Emit one-line JSON, with the checks and agents each capability owns", false)
   .action((opts) => process.exit(capabilitiesShowCommand(opts)));
 const capabilitiesEdit = (cmd: Command) =>
   cmd
     .option("--reason <why>", "Shown wherever the capability is reported as excluded (required to turn one off)")
-    .option("--dir <path>", "The migration's .parity directory", ".parity")
+    // No default here: it would hide a --dir given before the subcommand, and the edit would land in ./.parity.
+    .option("--dir <path>", "The migration's .parity directory (default: .parity)")
     .option("--by <who>", "Recorded in capabilities-changed (default: $PARITY_AGENT or cli)");
+const capabilitiesEditOpts = (opts: { dir?: string; reason?: string; by?: string }) => ({
+  ...opts,
+  dir: opts.dir ?? capabilities.opts<{ dir: string }>().dir,
+});
 capabilities.addCommand(
   capabilitiesEdit(new Command("enable").description("Turn capabilities on").argument("<capability...>")).action((ids, opts) =>
-    process.exit(capabilitiesToggleCommand(ids, true, opts)),
+    process.exit(capabilitiesToggleCommand(ids, true, capabilitiesEditOpts(opts))),
   ),
 );
 capabilities.addCommand(
   capabilitiesEdit(new Command("disable").description("Turn capabilities off; needs --reason").argument("<capability...>")).action(
-    (ids, opts) => process.exit(capabilitiesToggleCommand(ids, false, opts)),
+    (ids, opts) => process.exit(capabilitiesToggleCommand(ids, false, capabilitiesEditOpts(opts))),
   ),
 );
 capabilities.addCommand(
   capabilitiesEdit(
     new Command("set").description("Decide all of them at once: the named ones on, every other one off").argument("<capability...>"),
-  ).action((ids, opts) => process.exit(capabilitiesSetCommand(ids, opts))),
+  ).action((ids, opts) => process.exit(capabilitiesSetCommand(ids, capabilitiesEditOpts(opts)))),
 );
 
 program

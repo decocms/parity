@@ -162,6 +162,9 @@ export function Section({ title, right, children, id }: { title: string; right?:
 
 export const Empty = ({ children }: { children: ReactNode }) => <p className="py-6 text-center text-sm text-muted-foreground">{children}</p>;
 
+/** A read that failed. Never `Empty`: "there is nothing" is a reading, and this is the lack of one. */
+export const ReadFailed = () => <p role="alert" className="py-6 text-center text-sm text-tone-bad">{S.read.failed}</p>;
+
 const reduced = () => typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /**

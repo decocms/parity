@@ -1,5 +1,6 @@
 import ora from "ora";
 import type { Browser } from "playwright";
+import { productPathShape } from "../checks/lib/product-evidence.ts";
 import { discoverPlpFromHome } from "../checks/plp-pagination.ts";
 import type { Platform } from "../learned/platform.ts";
 import { type LearnedSelectors, SelectorKey, promoteFromLlm } from "../learned/repo.ts";
@@ -41,28 +42,14 @@ export async function fetchHomeHtml(
   }
 }
 
-/**
- * Find the first product-detail href in an already-fetched PLP HTML.
- *
- * Same two regex heuristics as `plp-pagination.ts`'s (unexported)
- * `fetchPlpProducts` — but that function ALSO does its own `fetch()` of
- * the PLP, which we don't want here (we already have the HTML in hand from
- * the discovery pre-fetch, and re-fetching would double the request for no
- * benefit). Duplicating ~10 lines of regex locally is cheaper and cleaner
- * than exporting a fetch-coupled helper across an unrelated module boundary
- * just to reuse it.
- */
+/** Find the first product-detail href in an already-fetched PLP HTML. */
 export function firstProductHrefFromPlpHtml(html: string, baseUrl: string): string | null {
-  const patterns = [/href="([^"]+\/p(?:\?[^"]*|\/[^"]+|))"/i, /href="([^"]+\/products\/[^"]+)"/i];
-  for (const re of patterns) {
-    const match = re.exec(html);
-    const href = match?.[1];
-    if (href) {
-      try {
-        return new URL(href, baseUrl).toString();
-      } catch {
-        /* try next pattern */
-      }
+  for (const m of html.matchAll(/href="([^"]+)"/gi)) {
+    if (productPathShape(m[1]!) !== "product") continue;
+    try {
+      return new URL(m[1]!, baseUrl).toString();
+    } catch {
+      /* try the next link */
     }
   }
   return null;

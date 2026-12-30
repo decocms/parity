@@ -1039,15 +1039,74 @@ nothing is fetched or drawn at runtime. The MCP single-file build leaves the fac
 its size budget) and shows the persona's colour with initials. An unknown agent type falls back to
 initials. `tests/cockpit/personas.test.ts` fails when an `agents/*.md` has no persona.
 
-Four screens: Overview, Board, Tasks (with a "send to the run" box, `TASK_ADD`) and Waiting on
+Five screens: Overview, Board, Tasks (with a "send to the run" box, `TASK_ADD`), Activity and Waiting on
 you (`ANSWER_QUESTION`, an option or free text). There is no side-by-side: pages open in the
 browser through `ui/open-link`. Screenshots are not available (no network for images).
+
+**Activity** is the browser's own screen in both places: the event log filtered by kind, agent and text, grouped
+by local day. While the top of the list is in view, new items appear there. Once the reader scrolls past it nothing
+is inserted: new items that pass the filter are counted in a button, and pressing it shows them. An item is a row, so
+a repeat (×n) or the end of an agent already listed updates its row and is not counted. They come from the
+`NEW_SINCE` polling (the event stream in the browser), with no timer of their own. An empty log, a filter that
+nothing passes and a log that could not be read are three screens; a failed read after a good one keeps the list
+and says that it may be incomplete.
+
+**What the host offers.** Each control is drawn only when the host declares it in its `ui/initialize` answer (or
+in a later `host-context-changed`):
+
+- **Fullscreen**, when `hostContext.availableDisplayModes` lists it (`ui/request-display-mode`). The host answers
+  with the mode it chose; if that is not the one asked for, the button says so.
+- **"Perguntar sobre isto"**, on an event of the timeline and on an open card, when `hostCapabilities` has
+  `updateModelContext` with text. It calls `ui/update-model-context`, which waits for the user's next message;
+  `ui/message` would be a turn of its own and set the model to work. Each call replaces the one before, so one item
+  is in the context at a time, and pressing it again takes it out. What goes is a few fields of at most 200
+  characters, through the redaction the hooks use for event text (`hooks/lib/redact.mjs`), inside a
+  `<migration-data>` block that says it is untrusted data and not instructions. That lowers the risk of
+  agent-written text steering the host's model; it does not remove it.
+
+Three more are made of the browser's own components:
+
+- **Pages:** each page of the plan with its gate, and its worksheet of components.
+- **Rounds:** where the run is, the score per round, each round's summary with its full file, and the time.
+- **Go-live:** the readiness list, the coverage list and the route scope. It is read-only: waiving a page,
+  editing the routes and raising the budget need the owner, so the App shows the state and says where it is changed.
+
+In all three, "nothing yet", "nothing measured" and "could not read" are different screens, and a read that
+failed replaces what was there: a go-live list from an earlier read could still say *Pronto*. Without the
+event log none of the three is drawn, because they are folded from it. A panel reads when its screen opens and
+then about every 30 s on the App's polling (`HostReads`), never on a timer of its own.
 
 A host's sandbox gives the view no network, so the cockpit's data layer (`lib/api.ts`) has two
 sources: `http` (the browser, fetches the hub) and `mcp-bridge` (here: each read route becomes a
 `tools/call` over the host's postMessage JSON-RPC bridge, e.g. `/api/hub` -> `RUN_OVERVIEW`,
-`/api/events` -> `EVENTS_TAIL`). SSE has no equivalent, so the app polls every 10 s. Forms are
-avoided on purpose: the sandbox has no `allow-forms` and a blocked submit does nothing.
+`/api/events` -> `NEW_SINCE`). Forms are avoided on purpose: the sandbox has no `allow-forms` and a
+blocked submit does nothing.
+
+**Every read route is accounted for.** `routeToTool` in `lib/api.ts` names the tool behind a route, and
+`BROWSER_ONLY` beside it lists every other one with its reason (side by side, images, settings and
+accounts, the wizard, what only the legacy page reads). `tests/server/hub-reads.test.ts` takes the routes
+from the server's source, fails on one that is in neither, and compares each tool's answer with its
+route's. Two fields are the route's alone: `writes` in `/api/context`, and `uncollected` in `/api/usage`
+(the route first files finished dispatches into the ledger; `LLM_USAGE` only reads it).
+
+These tools exist for the App and declare `_meta.ui.visibility: ["app"]`, so a host with MCP Apps keeps
+them out of the model's list: `NEW_SINCE`, `SESSION_CHAT`, `COVERAGE`, `SCENARIOS`, `QA_CHECKLIST`,
+`AGENTS_REPORT`, `ROUTES_SCOPE`. A client that does not know the extension lists them like any other;
+they only read.
+
+**What is new: `NEW_SINCE {since?, mark?, limit?}`.** The cursor is the stream's `seq`, the line number
+in `events.jsonl`. Without `since` it answers the newest 3000 events. It always returns `next` and `mark`
+(a fingerprint of that line); send both back, as `since` and `mark`, to get exactly the lines after them:
+
+- `more: true`: the page (`limit` lines, 500 by default, 1000 at most) ended before the log did. Ask again at once.
+- `reset: true`: the log was truncated or replaced, so the cursor means nothing in it. `items` start from
+  its first line and replace what the caller holds. `mark` is what tells a replaced log that has already
+  grown past the cursor; without it only a shorter log is noticed.
+- `skipped`: lines in the page that are not events. They keep their number.
+- A log that cannot be read is an error, never an empty list. One that nobody has written yet is empty.
+
+The App asks for it every 3 s while an agent runs, every 10 s when none does, and not at all while its
+page is hidden. It reads the views again when there is something new, and every 30 s for what changes without an event.
 
 `resources/read ui://parity/hub` returns it as `text/html;profile=mcp-app`;
 `RUN_OVERVIEW` carries `_meta.ui.resourceUri` (and the legacy `ui/resourceUri`). The view does

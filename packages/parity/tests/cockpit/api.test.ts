@@ -28,7 +28,7 @@ describe("cockpit bridge source", () => {
       ["/api/overview", "PLAN_OVERVIEW"],
       ["/api/components", "COMPONENTS"],
       ["/api/context", "HUB_CONTEXT"],
-      ["/api/events", "EVENTS_TAIL"],
+      ["/api/events", "NEW_SINCE"],
       ["/api/card?name=Header", "COMPONENT_CARD"],
       ["/api/rounds/round-3.md", "ROUNDS"],
       ["/api/time", "TIME"],
@@ -45,19 +45,15 @@ describe("cockpit bridge source", () => {
     expect(routeToTool("/api/shot")).toBeNull();
   });
 
-  it("turns a read into tools/call and unwraps the events tail", async () => {
-    const h = host({
-      EVENTS_TAIL: { total: 2, hidden: 0, events: [{ ts: "t", type: "loop-start" }] },
-      HUB_CONTEXT: { prodUrl: "https://p" },
-    });
+  it("turns a read into tools/call and unwraps the events", async () => {
+    const h = host({ NEW_SINCE: { items: [{ ts: "t", type: "loop-start" }], next: 1 }, HUB_CONTEXT: { prodUrl: "https://p" } });
     const s = bridgeSource(h.rpc, () => null);
     expect(await s.json("/api/events")).toEqual([{ ts: "t", type: "loop-start" }]);
     expect(await s.json("/api/context")).toEqual({ prodUrl: "https://p" });
     expect(h.calls.map((c) => [c.method, c.params.name])).toEqual([
-      ["tools/call", "EVENTS_TAIL"],
+      ["tools/call", "NEW_SINCE"],
       ["tools/call", "HUB_CONTEXT"],
     ]);
-    expect(h.calls[0]?.params.arguments).toMatchObject({ all: true });
   });
 
   it("sends writes as tools and scopes every call to the chosen migration", async () => {
@@ -74,15 +70,12 @@ describe("cockpit bridge source", () => {
     });
   });
 
-  it("lists migrations unscoped, and null when the hub serves one", async () => {
-    const many = host({ RUN_OVERVIEW: { migrations: [{ id: "a" }, { id: "b" }] } });
-    expect(await bridgeSource(many.rpc, () => "a").json("/api/migrations")).toEqual([
-      { id: "a" },
-      { id: "b" },
-    ]);
+  it("lists migrations unscoped, and leaves the archived ones to the browser", async () => {
+    const many = host({ MIGRATIONS_LIST: [{ id: "a" }, { id: "b" }] });
+    expect(await bridgeSource(many.rpc, () => "a").json("/api/migrations")).toEqual([{ id: "a" }, { id: "b" }]);
     expect(many.calls[0]?.params.arguments).toEqual({});
-    const one = host({ RUN_OVERVIEW: { hasState: true } });
-    expect(await bridgeSource(one.rpc, () => null).json("/api/migrations")).toBeNull();
+    expect(await bridgeSource(many.rpc, () => "a").json("/api/migrations?archived=1")).toBeNull();
+    expect(many.calls).toHaveLength(1);
   });
 
   it("reports a failed tool as null, and has no stream", async () => {
