@@ -71,7 +71,7 @@ function fake(over: Array<[string, Reply]> = []) {
 }
 
 describe("the target repository as a step of the run", () => {
-  it("adopts an existing repository: its own branch, Actions off, the package manager, on the caller's credential", async () => {
+  it("adopts an existing repository: its own branch, Actions found off, the package manager, on the caller's credential", async () => {
     const f = fake();
     const out = await runTargetRepo({ dir }, f.deps);
     expect(out).toMatchObject({
@@ -85,9 +85,7 @@ describe("the target repository as a step of the run", () => {
     expect(f.calls).toContain(
       `git push -q origin refs/remotes/origin/main:refs/heads/${MIGRATION_BRANCH}`,
     );
-    expect(f.calls).toContain(
-      "gh api -X PUT repos/acme/store/actions/permissions -F enabled=false",
-    );
+    expect(f.calls.some((c) => c.includes("PUT"))).toBe(false);
     // Before the first push: pushing the branch would run the repository's workflows.
     expect(f.calls.findIndex((c) => c.includes("actions/permissions"))).toBeLessThan(
       f.calls.findIndex((c) => c.startsWith("git push")),
@@ -106,6 +104,45 @@ describe("the target repository as a step of the run", () => {
       "the template copy and the starter theme",
     );
     expect(lastTargetRepo(readEvents(dir))?.status).toBe("ready");
+  });
+
+  const ON: Array<[string, Reply]> = [
+    ["gh api -X PUT", {}],
+    ["gh api repos/acme/store/actions/permissions", { out: "true\n" }],
+  ];
+  it("Actions of a repository that already existed: the owner says it first, and nothing is pushed before", async () => {
+    const f = fake(ON);
+    expect(await runTargetRepo({ dir }, f.deps)).toMatchObject({ status: "waiting" });
+    expect(await runTargetRepo({ dir }, f.deps)).toMatchObject({ status: "waiting" });
+    const [q, ...more] = readQuestions(dir);
+    expect(more).toEqual([]);
+    expect(q).toMatchObject({
+      kind: "hard-stop",
+      blocks: "repo-setup: disable-actions:acme/store",
+    });
+    expect(f.calls.some((c) => c.includes("PUT") || c.startsWith("git push"))).toBe(false);
+
+    answerQuestion(dir, q?.id as string, "keep on");
+    const kept = fake(ON);
+    expect(await runTargetRepo({ dir }, kept.deps)).toMatchObject({ status: "ready", asked: [] });
+    expect(kept.calls.some((c) => c.includes("PUT"))).toBe(false);
+    expect(state().target.actions).toBeUndefined();
+  });
+
+  it.each(["answer", "contract"])("switches them off once the %s says so", async (by) => {
+    if (by === "contract")
+      setState({ autonomy: { ...CONFIRMED, authorized: ["disable-actions:acme/store"] } });
+    else {
+      await runTargetRepo({ dir }, fake(ON).deps);
+      answerQuestion(dir, readQuestions(dir)[0]?.id as string, "disable");
+    }
+    // The first read after the write says off.
+    const f = fake();
+    expect(await runTargetRepo({ dir }, f.deps)).toMatchObject({ status: "ready" });
+    expect(f.calls).toContain(
+      "gh api -X PUT repos/acme/store/actions/permissions -F enabled=false",
+    );
+    expect(state().target.actions).toBe("disabled");
   });
 
   it("a repeated run keeps what is recorded and cuts no second branch", async () => {
@@ -276,7 +313,10 @@ describe("the target repository as a step of the run", () => {
 
   it("never repeats a remote's address, which can carry a token", async () => {
     const f = fake([
-      ["git remote get-url origin", { out: "https://x-access-token:s3cret@github.com/acme/other.git\n" }],
+      [
+        "git remote get-url origin",
+        { out: "https://x-access-token:s3cret@github.com/acme/other.git\n" },
+      ],
     ]);
     const out = await runTargetRepo({ dir }, f.deps);
     expect(out.status).toBe("failed");
@@ -284,6 +324,7 @@ describe("the target repository as a step of the run", () => {
   });
 
   it("Actions it cannot switch off are asked, once, and do not stop the run", async () => {
+    setState({ autonomy: { ...CONFIRMED, authorized: ["disable-actions:acme/store"] } });
     const f = fake([["gh api -X PUT", { exit: 1, err: "HTTP 403: Must have admin rights" }]]);
     const out = await runTargetRepo({ dir }, f.deps);
     expect(out).toMatchObject({ status: "ready" });

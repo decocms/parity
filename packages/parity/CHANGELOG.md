@@ -37,7 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   repository, or creates it (private) only when the contract names it or a person answers the parked question.
   The migration lands on its own branch (`target.branch`, default `parity/migration`), and preflight refuses a
   run that would write to an unprotected default branch, or that cannot tell. It also switches Actions off and
-  records `conventions.packageManager` from the lockfile. `git` and `gh` run on the caller's credential.
+  records `conventions.packageManager` from the lockfile. `git` and `gh` run on the caller's credential. On a repository that already existed,
+  switching its Actions off waits for the owner, or for `disable-actions:<owner>/<name>` in the contract.
 * **The round's verification in the hub (#965 f).** `runVerification` runs the closing measurement with the
   flows the capabilities allow, the plan audit, the milestone's readiness and the perf regression against the
   last closing run, and ends in one `verify-end` record: passed, failed (pages below target, cards filed for
@@ -60,7 +61,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **With sign-in, the hub's own `git` and `gh` calls for a migration use its organization's GitHub credential
   (#909).** These are the worktree fetch, the push of unfinished work, the page loop's PR and deploy reads and its
   `parity` steps, and the board's PR badges. The project-form launch and the general chat now need that credential
-  too (`409` without it). The machine's logins are never the fallback. Nothing changes without sign-in.
+  too (`409` without it). The machine's logins are never the fallback, in the webhook's and
+  the chat's polls either, and one organization's cached PR states are never served to another. Nothing changes
+  without sign-in.
 
 * **LLM calls through the Claude Agent SDK no longer have tools.** They were meant to run with none, but
   the option used only skips the approval prompt, so the model could still read files of the machine while

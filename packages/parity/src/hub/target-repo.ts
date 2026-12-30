@@ -9,6 +9,8 @@
  *     (`autonomy.authorized` holds `create-repo:<owner>/<name>`), or a person answered its parked question.
  *     Anything else parks the question once and waits. A repository whose existence cannot be read is a failure,
  *     never "missing": a network error must not become a `gh repo create`.
+ *   - Switching Actions off on a repository the run did not create is a hard stop too: the contract names it
+ *     (`disable-actions:<owner>/<name>`) or a person answered. It turns off every workflow somebody else uses.
  *   - Private, always (`repo-setup.md`, step 4): a public repository cannot be un-leaked.
  *   - The branch mode: the migration lands on `target.branch` (default `parity/migration`), cut from the default
  *     branch, and every task branches from it and opens its PR to it (`worker.ts`, `page-loop-steps.ts` read
@@ -27,7 +29,7 @@ import { emitEvent } from "../events.ts";
 import { writeStateAtomic } from "../migrate/state-file.ts";
 import { parkQuestion, readQuestions } from "../questions.ts";
 import { contractGate } from "./contract.ts";
-import { readJson } from "./data.ts";
+import { readEvents, readJson } from "./data.ts";
 import { withWriteLock } from "./dir-lock.ts";
 import { runProcess } from "./worker.ts";
 
@@ -313,7 +315,45 @@ export async function runTargetRepo(
       : missing.push(`${blocks} (the question could not be parked: ${q.error})`);
   };
   let actions: string | undefined;
-  if (state.target?.actions !== "disabled") {
+  const enabled = () => t.gh("api", `repos/${repo}/actions/permissions`, "--jq", ".enabled");
+  // A repository somebody already uses may deploy or check its default branch with Actions, and the switch turns
+  // off every workflow it has. Only the owner may. The run waits: the first push is right after this.
+  const ours =
+    created || readEvents(dir).some((e) => e.type === "target-repo-created" && e.repo === repo);
+  const blocksActions = `repo-setup: disable-actions:${repo}`;
+  const ruling =
+    readQuestions(dir)
+      .filter((q) => q.blocks === blocksActions && q.status === "answered")
+      .at(-1)
+      ?.answer?.trim() ?? "";
+  const keep = !ours && /^keep\b/i.test(ruling);
+  if (
+    state.target?.actions !== "disabled" &&
+    !ours &&
+    !keep &&
+    !/^disable\b/i.test(ruling) &&
+    !authorized.includes(`disable-actions:${repo}`)
+  ) {
+    const now = await enabled();
+    if (now.exit === 0 && now.out.trim() === "false") actions = "disabled";
+    else {
+      const why = `${repo} already existed, and the contract does not authorise switching its Actions off`;
+      const open = openAsked(dir, blocksActions);
+      if (open) return end({ status: "waiting", reason: why, questionId: open.id });
+      const q = parkQuestion(dir, {
+        kind: "hard-stop",
+        phase: "repo-setup",
+        question: `Switch GitHub Actions off on ${repo}? It turns off every workflow of the repository, deploys and scheduled ones too, until go-live. Kept on, each push of the migration runs the workflows that match it.`,
+        options: ["disable", "keep on"],
+        applied: "blocked",
+        blocks: blocksActions,
+      });
+      if (!q.ok)
+        return end({ status: "failed", reason: `the question could not be parked: ${q.error}` });
+      return end({ status: "waiting", reason: why, questionId: q.value.id });
+    }
+  }
+  if (state.target?.actions !== "disabled" && !actions && !keep) {
     const put = await t.gh(
       "api",
       "-X",
@@ -322,10 +362,7 @@ export async function runTargetRepo(
       "-F",
       "enabled=false",
     );
-    const get =
-      put.exit === 0
-        ? await t.gh("api", `repos/${repo}/actions/permissions`, "--jq", ".enabled")
-        : put;
+    const get = put.exit === 0 ? await enabled() : put;
     if (get.exit === 0 && get.out.trim() === "false") actions = "disabled";
     // The run never depends on Actions, so this does not stop it; the org's minutes are shared.
     else
