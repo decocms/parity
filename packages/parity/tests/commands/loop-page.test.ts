@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { orgCredential } from "../../src/commands/loop-page.ts";
+import { orgAccess } from "../../src/commands/loop-page.ts";
 import { createOrgAccounts } from "../../src/server/hub-accounts.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
@@ -28,26 +28,44 @@ afterEach(() => {
   tmp.cleanup();
 });
 
-describe("whose Claude credential a page loop runs on", () => {
+describe("whose credentials a page loop runs on", () => {
   it("the organization that owns the migration, from the hub's store", () => {
-    expect(orgCredential(parity("acme"), config)?.()).toMatchObject({
+    expect(orgAccess(parity("acme"), config)?.credential()).toMatchObject({
       label: "main",
       env: { ANTHROPIC_API_KEY: KEY },
     });
   });
   it("an organization without a key gets an error, not another account", () => {
-    expect(orgCredential(parity("store-b"), config)?.()).toEqual({ error: expect.any(String) });
+    expect(orgAccess(parity("store-b"), config)?.credential()).toEqual({
+      error: expect.any(String),
+    });
+  });
+  it("the tools are the same organization's, and what is missing is said before the page is claimed", () => {
+    const token = "github_pat_RECOGNIZABLE_OF_A";
+    expect(orgAccess(parity("acme"), config)?.missing()).toMatch(/GitHub/);
+    const store = createOrgAccounts({
+      dir: join(tmp.path, "claude-accounts"),
+      keyFile: join(tmp.path, "hub-credentials.key"),
+    });
+    expect(store.of("org_a", "github").addAccount({ label: "gh", token }).status).toBe(200);
+    expect(orgAccess(parity("acme"), config)?.missing()).toBeUndefined();
+    expect(orgAccess(parity("acme"), config)?.tools("fixer")).toMatchObject({
+      env: { GH_TOKEN: token },
+    });
+    const other = orgAccess(parity("store-b"), config);
+    expect(other?.missing()).toMatch(/Claude.*GitHub/);
+    expect(JSON.stringify(other?.tools("fixer"))).not.toContain(token);
   });
   it("with sign-in, a migration nobody owns gets an error too", () => {
     vi.stubEnv("PARITY_HUB_SIGN_IN_ORG", "org_a");
-    expect(orgCredential(parity("alone"), config)?.()).toEqual({ error: expect.any(String) });
+    expect(orgAccess(parity("alone"), config)?.credential()).toEqual({ error: expect.any(String) });
   });
   it("without sign-in nothing changes: the machine's pool or login", () => {
-    expect(orgCredential(parity("alone"), config)).toBeUndefined();
-    expect(orgCredential(parity("acme"), join(tmp.path, "absent.json"))).toBeUndefined();
+    expect(orgAccess(parity("alone"), config)).toBeUndefined();
+    expect(orgAccess(parity("acme"), join(tmp.path, "absent.json"))).toBeUndefined();
   });
   it("a hub.json that cannot be read stops it: the owner is not known", () => {
     writeFileSync(config, "{");
-    expect(() => orgCredential(parity("acme"), config)).toThrow(/cannot read/);
+    expect(() => orgAccess(parity("acme"), config)).toThrow(/cannot read/);
   });
 });

@@ -183,6 +183,8 @@ export interface LocalWorkerOptions {
   repoDir: string;
   /** Whose Claude credential the agents run on (`DispatchInput.credential`). */
   credential?: DispatchInput["credential"];
+  /** Whose GitHub, CMS and commerce credentials (`DispatchInput.tools`). Absent = this process's `GH_TOKEN`, or the machine's logins. */
+  tools?: DispatchInput["tools"];
   /** Who may say yes to its agents' approvals (`DispatchInput.approvals`). */
   approvals?: DispatchInput["approvals"];
   /** Injected by tests. */
@@ -321,7 +323,8 @@ export function localWorker(o: LocalWorkerOptions): Worker {
       id: t.id,
       cwd: path,
       credential: o.credential,
-      env: githubEnv(),
+      tools: o.tools,
+      env: o.tools ? undefined : githubEnv(),
       approvals: o.approvals,
       resume,
       signal,

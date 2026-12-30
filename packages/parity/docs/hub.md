@@ -975,8 +975,30 @@ member sees names and kinds, a value never comes back, and another organization'
 and same blocking. They are stored in `.orgs/<sha256 of the organization id>/.<kind>/`, and the kind is authenticated
 too, so a value moved to another kind does not open.
 
-**No agent uses them yet.** They are stored and checked, and the function that hands them out exists, but nothing
-calls it. Until it is wired into the dispatch, agents keep the hub machine's own logins, shared by every organization.
+**Who gets them.** The agents of a page loop, started from the hub or with `parity loop page --run`. Each agent gets only
+what its work needs, from one table (`AGENT_CREDENTIALS` in `src/hub/agent-grants.ts`):
+
+| Credential | Agents |
+|---|---|
+| `github` | `builder`, `fallbacker`, `fixer`, `perf-optimizer`, `porter`, `qa`, `reviewer`, `security` |
+| `vtex-cms` | `cms-writer` |
+| `nuvemshop` | `catalog-migrator` |
+| none | every other agent, the `triager` included |
+
+- **One that is missing stops the dispatch** before the agent starts, and says what an admin has to add. Without the
+  Claude key or the GitHub credential the loop does not start at all (`409`), because no page can be finished.
+- **The organization is the migration's `orgId`.** With two credentials of one kind the dispatch stops too: nothing
+  records yet which one a migration uses, and the hub does not choose where to write.
+- **The machine's logins are taken out**, for the agents that get nothing too.
+- **The agent may use it only through its tool.** A command that names, prints or replaces the token, or carries its
+  value, is refused, and so are `gh auth` (except `status`) and `git credential`. A CMS publish, a deploy, and here also
+  `parity catalog load`, `rollback`, `import` and `assets` with `--yes`, wait for the owner's approval.
+- **It is only in the agent's process**: in no file, argument, URL or event of parity. The step ledger takes the exact
+  value out of what the agent prints. Claude Code's own session file does not.
+
+**Not covered.** The migration launched from the project form and the general chat are not dispatches: they keep the
+machine's logins. So does the hub's own work around an agent: the fetch of its worktree, the push of unfinished work, and
+the reads of PRs and deploys.
 
 | Kind | Add with | Reaches a child as | Read by | "Verificar" (a GET; `401` = refused) |
 |---|---|---|---|---|
@@ -990,7 +1012,7 @@ and an expired one is not handed out.
 
 Routes: those of the Claude keys with the kind after the prefix, `/api/org-accounts/<kind>`, without `login` and `import`.
 
-**For who wires it.** `createOrgAccounts(...).toolsFor(org, { github: true, "vtex-cms": "store-a" })` returns `{ env }`
+**In code.** `createOrgAccounts(...).toolsFor(org, { github: true, "vtex-cms": "store-a" })` returns `{ env, secrets }`
 for a child process, or `{ error }` naming everything that is missing. `true` means the only one of that kind: with
 several it is an error, because choosing would write to the wrong store. The organization is the migration's
 `orgId`, never something a request says. Entries that are `undefined` must be *removed* from the child's environment.
@@ -998,11 +1020,12 @@ That environment:
 
 - drops the machine's variables for all three kinds, the ones not asked for included;
 - keeps `git` from the machine's credential helpers and SSH keys: GitHub remotes go over https with the
-  organization's token, and any other SSH remote fails.
+  organization's token, and any other SSH remote fails;
+- gives `vtex-cms` a token VTEX refuses when it was not asked for, so that it does not open the machine's session.
 
-It is only the environment. `gh`, `vtex-cms` and git (`~/.netrc`) also keep logins in files, and a child asked to work
-without one of these tools can still read them; `vtex-cms` also takes the commit author from there unless given
-`--author`. That ends when each organization has its own machine.
+It is only the environment. `gh`, `vtex-cms` and git keep logins in files too, and a child can open them by path; `git`
+in a child without a GitHub token still reads `~/.netrc`; and `vtex-cms` takes the commit author from the machine's
+session unless given `--author`. That ends when each organization has its own machine.
 
 ### Two hubs on one host
 

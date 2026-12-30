@@ -811,6 +811,8 @@ the plugin-relative paths in it resolve from the target's worktree.
   text of a command: it does not see what a script does once it runs. Branch protection and a credential
   with few rights are the wall; this is the guard in front of it. `git config` is read-only for the
   agent, and `xargs` may not run a command that changes files (use `find … -exec … {} +`).
+  With an organization's credentials, a command that takes one out of its tool is refused too
+  ([hub.md](hub.md#git-cms-and-commerce-credentials-per-organization)).
 - **What it may do when you say so.** A CMS publish and a deploy are parked as a question
   (`/parity:decide`, the hub). No answer is never a yes. `approve` covers one run of exactly that call,
   with all its arguments, in that directory. The policy refuses the commands by which an agent would
@@ -889,6 +891,9 @@ end. A second loop on the same page waits for the first.
   key, from the hub's store, and stops before it claims the page when there is none. So does any migration while
   `PARITY_HUB_SIGN_IN_ORG` is set. The command cannot see a hub started with the `--sign-in-org` flag or with
   another `--config`. Otherwise it is the machine's pool or login, as for every other command.
+- **Whose GitHub, CMS and commerce accounts.** The same rule: with an organization, each agent gets that organization's
+  credentials for its own tools and no other, and the loop does not start without the GitHub one. See
+  [hub.md](hub.md#git-cms-and-commerce-credentials-per-organization). The next item is for a migration without one.
 - **Whose GitHub account.** With `GH_TOKEN` in the environment of `parity loop page`, its agents use that token
   too, for `gh` and for `git push` to `https://github.com` remotes. Without it they use the account `gh` is
   logged in to on the machine. The token goes to the agent's process and to no file, argument or URL of parity,

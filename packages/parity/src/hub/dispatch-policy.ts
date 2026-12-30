@@ -23,6 +23,7 @@ import { bare, delegationReason } from "../agent-runtime/delegation.mjs";
 import { routesReason } from "../agent-runtime/routes-scope.mjs";
 import { blocksForever, deployReason, killReason } from "../agent-runtime/shell-guard.mjs";
 import type { RoutesResolution } from "../scope/routes.ts";
+import { TAKEN_OUT } from "../server/org-tools.ts";
 import { type ShellCommand, type Word, parseShell } from "./dispatch-shell.ts";
 
 /**
@@ -49,9 +50,11 @@ export const LAYER = {
   delegation: "never",
   /** A tool the agent's definition does not list. */
   "not-granted": "never",
+  /** Taking the organization's credential out of its tool, or putting another login in its place. */
+  credential: "never",
   /** A command this file cannot read. */
   unreadable: "never",
-  /** Content that goes live without the CMS's own review branch. */
+  /** Content that goes live without the CMS's own review branch, a product catalog included. */
   "cms-publish": "approval",
   /** Anything that changes what a deployed environment serves. */
   deploy: "approval",
@@ -79,6 +82,11 @@ export interface Policy {
   /** `git config alias.*`: a user's alias must not hide a push. */
   aliases: Record<string, string>;
   routes: RoutesResolution;
+  /**
+   * The organization's tokens in the agent's environment, by variable; empty = it was given none. Absent = the
+   * dispatch is not an organization's, and the rules about them do not apply.
+   */
+  secrets?: Record<string, string>;
 }
 
 class Refused extends Error {
@@ -121,6 +129,7 @@ export function judge(
     }
     if (tool === "Bash") {
       const command = String(input.command ?? "");
+      if (p.secrets && handlesCredential(command, p.secrets)) refuse("credential", TOOL_ONLY);
       const endless = blocksForever(command);
       if (endless && input.run_in_background !== true) refuse("endless-wait", endless);
       shell(command, p, approvals, cwd);
@@ -139,6 +148,22 @@ const granted = (tool: string, list: string[]) =>
   (tool === "Task" && list.includes("Agent")) ||
   // Reading or stopping its own background command comes with Bash.
   (/^(BashOutput|KillShell|KillBash|TaskOutput|TaskStop)$/.test(tool) && list.includes("Bash"));
+
+// ---- the organization's credentials ---------------------------------------------------------------
+
+const TOOL_ONLY =
+  "`gh`, `git`, `parity cms` and `parity catalog` read their credential themselves, and it is the only one for this task. Run the tool without naming, printing or replacing it; if the tool is refused, say so in your reply.";
+const LOGIN = [...TAKEN_OUT, "GH_CONFIG_DIR"].join("|");
+const TOKEN = TAKEN_OUT.filter((k) => k.endsWith("_TOKEN")).join("|");
+const LOGIN_USE = new RegExp(
+  `\\$\\{?[!#]?(${TOKEN})\\b|\\b(${LOGIN})=|\\benv\\.(${LOGIN})\\b|\\b(unset|printenv|environ)\\b[^\\n;|&]*\\b(${LOGIN})\\b|\\benv\\s+(-[a-zA-Z]*[iu]|--(ignore-environment|unset))`,
+);
+/**
+ * A request made by hand with the token would pass every approval below, which read the commands of the tools.
+ * Text, like the rest of this file: a search for a variable's name is not a use of it.
+ */
+const handlesCredential = (command: string, secrets: Record<string, string>) =>
+  LOGIN_USE.test(command) || Object.values(secrets).some((v) => command.includes(v));
 
 // ---- files --------------------------------------------------------------------------------------
 
@@ -203,7 +228,7 @@ const SHELLS = /^(ba|z|da|k|fi)?sh$/;
 const LAUNCHERS =
   /^(env|sudo|doas|command|builtin|exec|nohup|setsid|time|timeout|gtimeout|nice|ionice|stdbuf|caffeinate|xargs|parallel|watch|flock|script|npx|bunx|pnpx|bun|npm|pnpm|yarn|corepack|parity)$/;
 const KNOWN =
-  /^(env|find|git|gh|hub|wrangler|parity|vtex-cms|vtex|vercel|netlify|eval|pkill|killall|fuser|kill|curl|wget|tee|cp|mv|rm|ln|rsync|sed|dd|touch|truncate|install|node|bun|deno|python[\d.]*|perl|ruby|xargs|npm|pnpm|yarn|make|((ba|z|da|k|fi)?sh))$/;
+  /^(env|find|git|gh|hub|wrangler|parity|vtex-cms|catalog|vtex|vercel|netlify|eval|pkill|killall|fuser|kill|curl|wget|tee|cp|mv|rm|ln|rsync|sed|dd|touch|truncate|install|node|bun|deno|python[\d.]*|perl|ruby|xargs|npm|pnpm|yarn|make|((ba|z|da|k|fi)?sh))$/;
 const RESERVED = /^([{}!]|if|then|else|elif|do|while|until|time|fi|done|for|case|esac|in|coproc)$/;
 /** Code handed to an interpreter inline is not parsed, only searched. */
 const INLINE_RISK =
@@ -438,6 +463,19 @@ function program(words: Word[], c: ShellCommand, x: Ctx): undefined {
     return;
   }
   if (name === "vtex-cms") return cms(args, x);
+  // `parity catalog` gets here too, as a program its launcher runs. No branch holds a product back.
+  if (name === "catalog" && p.secrets) {
+    const verb = operands(args)[0];
+    if (
+      (argv.includes("--yes") || args.some((a) => a.dynamic)) &&
+      (verb?.dynamic || /^(load|rollback|import|assets)$/.test(verb?.text ?? ""))
+    )
+      approvals.push({
+        action: "cms-publish",
+        reason: `\`catalog ${argv.join(" ").slice(0, 200)}\` writes to the live store`,
+      });
+    return;
+  }
   if (name === "parity") {
     const [a] = argv;
     if (a === "cms") return cms(args.slice(1), x);
@@ -537,6 +575,12 @@ function gh(name: string, args: Word[], x: Ctx): undefined {
   if (group?.dynamic || (sub?.dynamic && group?.text !== "api"))
     refuse("unreadable", "the `gh` command is only known to the shell. Write it out.");
   const cmd = `${group?.text} ${sub?.text}`;
+  if (
+    x.p.secrets &&
+    group?.text === "auth" &&
+    (cmd !== "auth status" || argv.some((a) => /^(-t|--show-token)/.test(a)))
+  )
+    refuse("credential", TOOL_ONLY);
   if (group?.text === "api") {
     const target = words[1];
     const method = /(?:^|\s)(?:-X|--method)[=\s]*(\w+)/.exec(argv.join(" "))?.[1]?.toUpperCase();
@@ -629,6 +673,7 @@ function git(args: Word[], x: Ctx, depth = 0): undefined {
     return git([...own, ...rest], { ...x, cwd: at }, depth + 1);
   }
   if (sub.text === "push") return push(rest, at, x);
+  if (p.secrets && /^credential/.test(sub.text)) refuse("credential", TOOL_ONLY);
   if (
     /^(send-pack|http-push)$/.test(sub.text) ||
     (/^(subtree|svn)$/.test(sub.text) && /push|dcommit/.test(texts(rest).join(" ")))

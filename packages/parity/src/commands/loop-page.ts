@@ -15,18 +15,15 @@ import { loadRouterInput } from "../hub/router-input.ts";
 import { route } from "../hub/router.ts";
 import { localWorker } from "../hub/worker.ts";
 import { KEY_ENV } from "../server/credential-box.ts";
-import { type OrgCredential, createOrgAccounts } from "../server/hub-accounts.ts";
+import { type OrgCredential, type OrgTools, createOrgAccounts } from "../server/hub-accounts.ts";
 import { DEFAULT_CONFIG, loadHubConfig } from "../server/hub-config.ts";
 
 /**
- * Where people sign in, a migration runs on its organization's Claude credential and on no other (#909).
+ * Where people sign in, a migration runs on its organization's credentials, Claude's and its tools', and on no other (#909).
  * This process is not the hub, so it reads what the hub wrote: the owner in `hub.json`, and the hub's store.
  * Undefined = no owner is recorded and no sign-in is configured here: the machine's pool or login, as before.
  */
-export function orgCredential(
-  dir: string,
-  config = DEFAULT_CONFIG,
-): (() => OrgCredential) | undefined {
+export function orgAccess(dir: string, config = DEFAULT_CONFIG) {
   const real = (p: string) => (existsSync(p) ? realpathSync(p) : p);
   // An unreadable file throws: whose migration this is cannot be told, and the operator's account is not the guess.
   const entry = (existsSync(config) ? loadHubConfig(config) : []).find(
@@ -42,7 +39,7 @@ export function orgCredential(
     key,
     keyFile: join(state, "hub-credentials.key"),
   });
-  return () => orgs.credentialFor(entry?.orgId);
+  return orgs.forLoop(entry?.orgId);
 }
 
 /**
@@ -54,6 +51,7 @@ export function runPageLoopIn(
   page: string,
   o: {
     credential?: () => OrgCredential;
+    tools?: (agent: string) => OrgTools;
     approvals?: ApprovalVerifier;
     signal: AbortSignal;
   },
@@ -67,6 +65,7 @@ export function runPageLoopIn(
         dir,
         repoDir: target,
         credential: o.credential,
+        tools: o.tools,
         approvals: o.approvals,
       }),
       parity: parityProcess(dir, o.credential),
@@ -100,17 +99,17 @@ export async function loopPageCommand(
       say(d, `${nameOf(d)}\n  ${d.reason}\nNothing was started: --run starts the loop.`);
       return 0;
     }
-    const credential = orgCredential(dir);
-    const first = credential?.();
-    // Said once and before the page is claimed, not as two failed dispatches and a question.
-    if (first && "error" in first) throw new Error(first.error);
+    const access = orgAccess(dir);
+    const missing = access?.missing();
+    if (missing) throw new Error(missing);
     const stop = new AbortController();
     for (const s of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
       process.once(s, () => stop.abort(new Error(`stopped by ${s}`)));
     // The same test that picks the organization's credential: sign-in is on for this migration.
     const out = await runPageLoopIn(dir, page, {
-      credential,
-      approvals: credential ? closedApprovals(OUTSIDE_HUB) : undefined,
+      credential: access?.credential,
+      tools: access?.tools,
+      approvals: access ? closedApprovals(OUTSIDE_HUB) : undefined,
       signal: stop.signal,
     });
     const more = [
