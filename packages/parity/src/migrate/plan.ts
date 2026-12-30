@@ -680,7 +680,10 @@ export function mergePlanDecisions(
     if (freshPaths.has(prev.path)) continue;
     // A site-index row is the crawl's, not the capture's: it is kept even pending, or its board card
     // is orphaned and the next crawl adds it again.
-    if (prev.status === "pending" && prev.from !== "site-index") continue;
+    // A live lease and a reopen record are the run's, not the capture's: a reopened page is `pending` with its
+    // `closed`, and dropping either would let a second worker claim it or lose why it was reopened.
+    if (prev.status === "pending" && prev.from !== "site-index" && !prev.claim && !prev.closed)
+      continue;
     fresh.pages.push(prev);
     keptUncaptured.push(prev.path);
   }

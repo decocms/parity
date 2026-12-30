@@ -364,6 +364,22 @@ lease, but its Stop hook writes `pane.json` with the tmux pane it lives in. The 
 exists; in the plugin, the dispatch guard (`hooks/delegation-guard.mjs`) denies every dispatch of the main thread,
 and the autonomy Stop hook lets the session stop, while the run loop's lease names a live process.
 
+### The plan
+
+With the source gate settled, `runPlan` (`src/hub/plan-step.ts`) runs `parity capture` of the routes in scope
+into `.parity/migrate/` and merges its plan into `.parity/migration-plan.json`:
+
+- the capture is called with what discovery recorded: `--source` and `--source-kind` for a repository,
+  `--source-kind live-only --no-source-hunt` when the owner said there is no code, `--routes` when there is a
+  `routes.json`, and `--target` for the target's starter theme. A Figma source, or a source gate not settled,
+  is `failed` with its reason;
+- the plan is merged, never overwritten: decisions, `claim` and `closed` survive, also on pages and rows the
+  new capture no longer sees;
+- a capture with no page in scope is `failed`, and nothing is written;
+- killed, it is called again: the capture resumes its cached phases and the merge reads both plans again.
+
+Each run ends with a `plan-end {status, reason?, pages?, carried?, keptUncaptured?}` event.
+
 ### A Figma file as the source
 
 **Design (Figma file)** is on the Site step (for a migration with no live site) and on Kind and code. Pick a

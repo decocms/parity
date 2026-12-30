@@ -29,6 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **The run loop runs discovery (#965, #966 b).** In the `discovery` phase `parity loop run --run` waits for the
   owner's confirmation of the contract, runs discovery, waits for the question it parked, and moves to
   `reconcile` once it recorded the source. Two failed discoveries in a row ask a person.
+* **The plan in the hub (#966 c).** `runPlan` runs `parity capture` of the routes in scope with the source
+  discovery recorded, and merges the result into `migration-plan.json`. A capture with no page in scope is a
+  failure and writes nothing. A merge now also keeps a pending page the capture no longer sees when it holds a
+  live `claim` or a `closed` record.
 
 ### Security
 
