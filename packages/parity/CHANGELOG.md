@@ -78,6 +78,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **The target's conventions in the hub (#966 d).** After the template, `scout` with `find-conventions` records
   `conventions.rules` and `conventions.gates`, the ones every porter and fixer is briefed with. An empty answer
   is a failure with its reason.
+* **The run loop goes live (#965 g).** The `go-live` phase runs the go-live sources, the one perf optimization
+  and the gate with the hand-over, from `parity loop run --run` and the hub's run, on the organization's
+  credentials, and ends the run at `done`. Cards from the sources reopen their pages in a new round of the fix
+  loop. What only a person does (the deploy, Actions, DNS, the cutover items, a candidate on `localhost`) is one
+  parked question saying what to do; two tries in a row that ended nothing ask a person.
 * **A migration keeps the source's navigation (#999).** Two choices in the form and the run contract,
   `scope.navigation` (`as-source` | `decide`) and `scope.rendering` (`as-source` | `free`), both `as-source` by
   default. With it, `nav-strategy` measures production with real clicks (new command `parity nav-modes`) and records
@@ -165,6 +170,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **Go-live sources that could hold a run for ever (#997 review).** After a clean sweep, a target with no
+  `tests/qa` suite is swept again instead of failing `sweep regress` every round. One changed source file no
+  plan component is built from no longer files the same drift card every round: what was carded is not filed
+  again, and the leftover files are one question whose answer (`ported`, `deferred`) moves `reconciledTo`. A perf
+  optimization try that ended nothing is recorded, so the run can count it.
+* **The deployer cannot create a site on its unapproved pass (#996 review).** The first `deployer` dispatch no
+  longer has `SITE_CREATE` (`DispatchInput.withhold`, refused in `PreToolUse`), and a site created on that pass
+  anyway is a failure with a `site-create-unapproved` event, not a success.
 * **A round's verification no longer loses its hunt or sticks on perf (#990 review).** Hunt drafts that
   `parity qa file` could not file leave no `hunt-end`: the next call files the same file without dispatching
   `hunter` again, and the round is `ask`, never `advance`, until they are filed. A run stopped before the

@@ -11,6 +11,24 @@ vi.mock("../../src/hub/round-hunt.ts", async (real) => ({
   ...(await real<typeof import("../../src/hub/round-hunt.ts")>()),
   verifyRound: () => verify.impl(),
 }));
+const thrown = vi.hoisted(() => ({
+  message: "",
+  throws: async (): Promise<never> => {
+    throw new Error(thrown.message);
+  },
+}));
+vi.mock("../../src/hub/go-live-sources.ts", async (real) => ({
+  ...(await real<typeof import("../../src/hub/go-live-sources.ts")>()),
+  runGoLiveSources: () => thrown.throws(),
+}));
+vi.mock("../../src/hub/go-live-perf.ts", async (real) => ({
+  ...(await real<typeof import("../../src/hub/go-live-perf.ts")>()),
+  runPerfOptimization: () => thrown.throws(),
+}));
+vi.mock("../../src/hub/go-live.ts", async (real) => ({
+  ...(await real<typeof import("../../src/hub/go-live.ts")>()),
+  runGoLive: () => thrown.throws(),
+}));
 vi.mock("../../src/hub/porting.ts", async (real) => ({
   ...(await real<typeof import("../../src/hub/porting.ts")>()),
   runPortingIn: () => porting.impl(),
@@ -103,5 +121,34 @@ describe("the round's verification, bound for the run", () => {
       ["verify-round-end", "r2:m1"],
     ]);
     expect(seen[1]?.reason).toContain("readiness");
+  });
+});
+
+describe("the go-live, bound for the run", () => {
+  it("writes what threw as the step's own end, which the router reads as a try that ended nothing", async () => {
+    const t = makeTmpDir();
+    cleanup = t.cleanup;
+    writeFileSync(join(t.path, "migration.json"), JSON.stringify({ round: 3 }));
+    const { steps } = runSteps(t.path, {});
+    const names = ["go-live-sources", "perf-optimization", "go-live"] as const;
+    for (const n of names) {
+      thrown.message = `${n} broke`;
+      await (steps[n] as (s: AbortSignal) => Promise<unknown>)(new AbortController().signal);
+    }
+    const seen = readEvents(t.path).filter((e) => /^(golive-|perf-opt-)/.test(e.type));
+    expect(seen.map((e) => [e.type, e.status ?? e.key, e.reason ?? null])).toEqual([
+      ["golive-sources-start", "g3", null],
+      ["golive-sources-error", "g3", "go-live-sources broke"],
+      ["perf-opt-end", "inconclusive", "perf-optimization broke"],
+      ["golive-end", "failed", "go-live broke"],
+    ]);
+    const { loadRunInput } = await import("../../src/hub/run-router-input.ts");
+    const g = loadRunInput(t.path, { now: Date.now() }).goLive;
+    expect(g.sources).toMatchObject({
+      next: null,
+      tries: [{ end: "killed", reason: "go-live-sources broke" }],
+    });
+    expect(g.perf).toMatchObject([{ status: "inconclusive" }]);
+    expect(g.ends).toMatchObject([{ status: "failed" }]);
   });
 });

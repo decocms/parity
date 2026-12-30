@@ -112,6 +112,27 @@ describe("an agent without Bash", () => {
   });
 });
 
+describe("a tool withheld from one dispatch", () => {
+  it("is refused before it runs, while the agent's other tools stay", async () => {
+    const cp = "mcp__plugin_parity_deco-control-plane__";
+    const said: string[] = [];
+    const sdk = fakeSdk(async function* (_, call) {
+      yield INIT;
+      said.push((await call(`${cp}SITE_CREATE`, { name: "acme" })).behavior);
+      said.push((await call(`${cp}SITE_LIST`, { search: "acme" })).behavior);
+      yield success();
+    });
+    const out = await dispatch(
+      r.input({ agent: "deployer", withhold: [`${cp}SITE_CREATE`] }),
+      sdk.deps,
+    );
+    expect(said).toEqual(["deny", "allow"]);
+    expect(denials(out.dispatchId)).toEqual([
+      expect.objectContaining({ toolName: `${cp}SITE_CREATE` }),
+    ]);
+  });
+});
+
 describe("how a dispatch ends", () => {
   it("done: only on a success result, with the agent's verdict beside it", async () => {
     const sdk = fakeSdk([

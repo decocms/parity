@@ -12,11 +12,16 @@
  *   - Code measures the result: the candidate before (the migration branch's deploy) and after (the PR's
  *     deploy) in ONE `parity vitals` run, as the benchmark notes that two runs do not compare. Only a score
  *     that moved up on the whole and fell on no page is `improved`; flat, worse or unmeasured is never kept.
+ *     None of them holds the go-live: the gate only needs the round ended, and the PR says it is no improvement.
+ *   - A try that could not end it (no report, GitHub silent, no deploy yet) is a `perf-opt-end` with
+ *     `inconclusive`: the run counts those, and two in a row are a person's, where nothing on record would
+ *     have it decide the same try for ever.
  *
  * Not here: the render-location leg (`skills/knowledge/perf/render-location.md`), whose signals no Lighthouse
  * audit carries. The record says so on every run.
  */
 import { dirname, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { emitEvent } from "../events.ts";
 import { skillPart } from "../llm/skill.ts";
 import { UNTRUSTED_DATA_RULE, wrapUntrusted } from "../llm/untrusted.ts";
@@ -27,7 +32,7 @@ import { defaultOutput, readEvents, readJson } from "./data.ts";
 import { devServer } from "./go-live-sources.ts";
 import type { Json } from "./page-loop-record.ts";
 import { AGENT_LIMITS, candidateOf } from "./page-loop-steps.ts";
-import type { GitHub, PageLoopDeps } from "./page-loop.ts";
+import { type GitHub, PREVIEW_POLLS, type PageLoopDeps } from "./page-loop.ts";
 import { MIGRATION_BRANCH, type Run } from "./target-repo.ts";
 import { type Worker, runProcess } from "./worker.ts";
 
@@ -76,6 +81,8 @@ export interface PerfOptDeps {
   /** The environment of the `gh` call that opens the PR: the organization's credential, from the caller. */
   env: NodeJS.ProcessEnv;
   run?: Run;
+  /** Between two reads of the PR's deploy, which takes minutes; the page loop's default. */
+  pollMs?: number;
 }
 
 type Ev = { type: string; [k: string]: unknown };
@@ -109,6 +116,8 @@ export async function runPerfOptimization(
     emitEvent(dir, "perf-opt-end", { ...rec });
     return rec;
   };
+  /** Not ended: the next call goes on from the steps on record. */
+  const held = (reason: string) => end("inconclusive", reason);
   const done = new Map<Step, Json>();
   for (const e of events)
     if (e.type === "perf-opt-step" && e.outcome === "ok") done.set(e.step as Step, e.data as Json);
@@ -166,7 +175,7 @@ export async function runPerfOptimization(
     const worth = all.filter((x) => x.savingsMs >= FLOOR.ms || x.savingsBytes >= FLOOR.bytes);
     return { ok: true, data: { runId: v.run.id, dir: dirname(file), opportunities: worth } };
   });
-  if (evidence.reason) return { ...rec, reason: String(evidence.reason) };
+  if (evidence.reason) return held(String(evidence.reason));
   const opportunities = evidence.opportunities as Json[];
   rec.before = { runId: evidence.runId, opportunities: opportunities.length };
   if (!opportunities.length)
@@ -201,7 +210,7 @@ export async function runPerfOptimization(
       ? { ok: true, data: {} }
       : { ok: false, data: { reason: `perf-optimizer ${out.status}: ${out.reason ?? ""}` } };
   });
-  if (dispatched.reason) return { ...rec, reason: String(dispatched.reason) };
+  if (dispatched.reason) return held(String(dispatched.reason));
   if (dispatched.failed) return end("failed", `perf-optimizer failed: ${dispatched.failed}`);
 
   // ---- 3. the PR to the migration branch, opened by the hub and never merged ---------------------------
@@ -228,7 +237,7 @@ export async function runPerfOptimization(
           data: { reason: `the PR could not be opened: ${(r.err || r.out).trim().slice(-300)}` },
         };
   });
-  if (opened.reason) return { ...rec, reason: String(opened.reason) };
+  if (opened.reason) return held(String(opened.reason));
   if (opened.empty) return end("nothing", `perf-optimizer committed nothing; ${LEG2}`);
   rec.pr = opened.pr as number;
 
@@ -237,22 +246,25 @@ export async function runPerfOptimization(
   let preview: Awaited<ReturnType<GitHub["preview"]>>;
   try {
     head = await deps.github.head(rec.pr);
-    preview = await deps.github.preview(head.sha);
+    preview = null;
+    // As the page loop waits for it: a deploy of a commit pushed a moment ago is still being made.
+    for (let i = 0; !preview && i < PREVIEW_POLLS && !signal.aborted; i++) {
+      if (i) await delay(deps.pollMs ?? 15_000, undefined, { signal }).catch(() => {});
+      preview = await deps.github.preview(head.sha);
+    }
   } catch (e) {
     // GitHub did not answer: that is not "no deploy", it is asked again on the next call.
-    return {
-      ...rec,
-      reason: `GitHub did not say where PR ${rec.pr} is deployed: ${(e as Error).message}`,
-    };
+    return held(`GitHub did not say where PR ${rec.pr} is deployed: ${(e as Error).message}`);
   }
-  if (!preview) return { ...rec, reason: `the deploy of ${head.sha.slice(0, 8)} is not ready yet` };
+  if (signal.aborted) return rec;
+  if (!preview) return held(`the deploy of ${head.sha.slice(0, 8)} is not ready yet`);
   if ("failed" in preview) return end("unmeasured", preview.failed);
   const after = await step("after", async () => {
     const v = await vitals(cand, (preview as { url: string }).url);
     if ("reason" in v) return { ok: false, data: { reason: v.reason } };
     return { ok: true, data: { runId: v.run.id, pages: scores(v.report, pages) } };
   });
-  if (after.reason) return { ...rec, reason: String(after.reason) };
+  if (after.reason) return held(String(after.reason));
   rec.after = { runId: after.runId, pages: after.pages };
   return end(...judge(rec.after.pages));
 }

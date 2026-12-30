@@ -1034,7 +1034,10 @@ describe("hub: sign in with Studio", () => {
     expect(Object.keys(deps?.steps ?? {}).sort()).toEqual([
       "conventions",
       "discovery",
+      "go-live",
+      "go-live-sources",
       "nav-strategy",
+      "perf-optimization",
       "plan",
       "porting",
       "target-repo",

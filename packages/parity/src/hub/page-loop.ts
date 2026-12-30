@@ -122,7 +122,7 @@ export interface PageLoopOutcome {
 /** A page takes far fewer. Past this, something repeats in a way the check below does not see. */
 const MAX_DECISIONS = 400;
 /** How long a deploy may take before a person is asked: 15 minutes at the default poll. */
-const PREVIEW_POLLS = 60;
+export const PREVIEW_POLLS = 60;
 /** How often one read of GitHub is asked before its failure is the answer. */
 const GH_TRIES = 3;
 type Action = Extract<Decision, { do: "dispatch" | "run" }>;

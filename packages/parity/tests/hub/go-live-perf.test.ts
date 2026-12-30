@@ -1,7 +1,13 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { type PerfOptDeps, judge, runPerfOptimization } from "../../src/hub/go-live-perf.ts";
+import { readEvents } from "../../src/hub/data.ts";
+import {
+  type PerfOptDeps,
+  judge,
+  lastPerfOptimization,
+  runPerfOptimization,
+} from "../../src/hub/go-live-perf.ts";
 import type { TaskResult, WorkerTask } from "../../src/hub/worker.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
@@ -74,6 +80,7 @@ function deps(o: {
   const vitalsArgs: string[][] = [];
   const d: PerfOptDeps = {
     env: { GH_TOKEN: "org-token" },
+    pollMs: 0,
     parity: async (args) => {
       verbs.push(args[0] as string);
       vitalsArgs.push(args);
@@ -171,10 +178,22 @@ describe("the one perf optimization", () => {
     const a = await runPerfOptimization({ dir }, first.d);
     expect(a).toMatchObject({ status: "inconclusive", pr: 7 });
     expect(a.reason).toContain("not ready");
+    // On record, so the run can count the tries that did not end it.
+    expect(lastPerfOptimization(readEvents(dir) as never)).toMatchObject({
+      status: "inconclusive",
+    });
     const second = deps({ vitals: [vitals({ "/": [50, 70], "/c": [40, 50] })] });
     const b = await runPerfOptimization({ dir }, second.d);
     expect(second.verbs).toEqual(["vitals"]);
     expect(b).toMatchObject({ status: "improved", pr: 7 });
+  });
+
+  it("waits for the PR's deploy in the same try, as the page loop does", async () => {
+    const x = deps({
+      vitals: [vitals({ "/": [50, 50] }, [OPP]), vitals({ "/": [50, 70], "/c": [40, 50] })],
+      preview: [null, null, { url: PREVIEW }],
+    });
+    expect(await runPerfOptimization({ dir }, x.d)).toMatchObject({ status: "improved" });
   });
 
   it("a branch with no commit is nothing to measure", async () => {

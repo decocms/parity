@@ -16,6 +16,8 @@ import { type MigrationPlan, type PageStatus, isExpired } from "../migrate/plan.
 import { transpilerFor } from "../migrate/targets/index.ts";
 import type { ParkInput, Question } from "../questions.ts";
 import { type RoutesResolution, inScope } from "../scope/routes.ts";
+import { devServer, heldBlocks } from "./go-live-sources.ts";
+import type { nextAfterGoLiveSources } from "./go-live-sources.ts";
 import type { nextAfterVerification } from "./round-verify.ts";
 import { sorted } from "./router.ts";
 
@@ -64,7 +66,13 @@ export type StepId = keyof typeof STEP_ENDS;
  * leaves several questions of its own (one per component, the budget, the batch's PR) where a step parks one.
  * Its record is the page loop's shape instead, read by the same rules (`limitOf`, two failures, an answer).
  */
-export type RunStep = StepId | "porting" | "verification";
+export type RunStep =
+  | StepId
+  | "porting"
+  | "verification"
+  | "go-live-sources"
+  | "perf-optimization"
+  | "go-live";
 
 /** One step's end, from its event. `done`: one of the statuses that event calls a success. */
 export interface StepRun {
@@ -135,6 +143,31 @@ export interface RunState {
   >;
   /** Another live run loop on this migration, by name; null = none. */
   leaseHeldBy: string | null;
+  /** The go-live (`phases/parity.md`, "Go-live"), from the records of its three steps. */
+  goLive: {
+    /**
+     * The go-live sources of `round` (`g<round>`). `next` (`nextAfterGoLiveSources`): from their last end that
+     * judged (`passed` / `failed`), at `atMs`; null = none since the last try. `tries`: each try after it that
+     * ended nothing (`inconclusive`, or killed: no end, or an error).
+     */
+    sources: {
+      next: ReturnType<typeof nextAfterGoLiveSources> | null;
+      atMs: number | null;
+      cards: string[];
+      tries: Array<{ atMs: number; end: "inconclusive" | "killed"; reason: string }>;
+    };
+    /** Each `perf-opt-end`, oldest first: one optimization per run, so not only this round's. */
+    perf: Array<{ atMs: number; status: string; reason: string }>;
+    /** Each `golive-end`, oldest first. */
+    ends: Array<{
+      atMs: number;
+      status: string;
+      reason: string;
+      questions: Array<{ item: string; id: string; answer?: string }>;
+    }>;
+    /** The last `round-start` comes after the last phase change in the log: a round opened in this phase. */
+    roundSincePhase: boolean;
+  };
 }
 
 interface Deferred {
@@ -244,12 +277,6 @@ const BY_HAND: Record<string, { file: string; todo: string; next: string[]; issu
     todo: "review the stacked PRs and land the stack (the hub merges nothing)",
     next: ["done"],
   },
-  "go-live": {
-    file: "parity.md",
-    todo: "run `parity readiness --cutover`, turn Actions back on, deploy for go-live with the owner's approval, and open the go-live PR",
-    next: ["done"],
-    issue: "#965 (g)",
-  },
 };
 
 /**
@@ -328,6 +355,7 @@ export const RUN_PHASES: readonly string[] = [
   ...Object.keys(BY_PORTING),
   ...Object.keys(BY_HAND),
   ...LOOP_PHASES,
+  "go-live",
   "done",
 ];
 
@@ -443,6 +471,7 @@ export function runRoute(state: RunState): RunDecision {
     ...Object.fromEntries(Object.keys(BY_STEPS).map((p) => [p, () => steps(p)])),
     ...Object.fromEntries(Object.entries(BY_PORTING).map(([p, then]) => [p, () => porting(then)])),
     ...Object.fromEntries(LOOP_PHASES.map((p) => [p, () => pages()])),
+    "go-live": () => goLive(),
   };
   const coded = BY_CODE[phase];
   if (coded) return coded();
@@ -963,6 +992,176 @@ export function runRoute(state: RunState): RunDecision {
     );
   }
 
+  // ---- go-live --------------------------------------------------------------------------------------
+  /**
+   * `phases/parity.md`, "Go-live", in order: the go-live sources of this round (`runGoLiveSources`), the run's one
+   * perf optimization (`runPerfOptimization`), then the gate and the hand-over (`runGoLive`). Each is read from its
+   * own end; a try that ended nothing (killed, or it could not judge) is never a pass, and two in a row ask a
+   * person. Cards send the run back to the fix loop in a new round, as a verification's do.
+   */
+  function goLive(): RunDecision {
+    if (!state.confirmed) return contract();
+    const g = state.goLive;
+    const r = state.round;
+    // A round opened here, for the sources' cards: the fix loop works its pages, and verifies it before go-live.
+    if (g.roundSincePhase && state.roundStart?.round === r)
+      return say({
+        do: "step",
+        step: "phase",
+        to: "fix",
+        reason: `round ${r} was opened for the go-live sources' cards: the fix loop takes ${state.roundStart.pages.join(", ")}`,
+        facts: { round: r },
+      });
+    if (!state.candidate)
+      return need(
+        "run: candidate",
+        "No candidate URL is recorded (parity.preview), so nothing can be timed or swept before go-live.",
+        "no candidate URL is recorded",
+      );
+    // The benchmark and the perf optimization time nothing on a server of this machine, and only a person can put
+    // the candidate somewhere they can.
+    if (devServer(state.candidate))
+      return need(
+        "run: go-live candidate",
+        `The candidate ${state.candidate} is a dev server: the benchmark and the perf optimization cannot time it, so the go-live cannot be judged. Deploy the migration branch and record its URL as parity.preview in migration.json.`,
+        `the candidate ${state.candidate} is a dev server`,
+      );
+
+    // ---- 1. the go-live sources of this round ----
+    const src = g.sources;
+    const about = { round: r, sources: src.atMs, tries: src.tries.length };
+    const held = asked(heldBlocks(r), 0);
+    const said = held?.status === "answered" ? answer(held) : null;
+    if (said === "stop")
+      return say({
+        do: "stop",
+        why: "owner",
+        reason: `${held?.id} was answered "stop"`,
+        facts: about,
+      });
+    if (said !== "advance") {
+      if (held?.status === "open")
+        return waitFor([held.id], `the go-live sources of round ${r} hold`, about);
+      // A person's "retry" counts from its answer: what ended before it is what they were asked about.
+      const since = said === "retry" && held ? at(held) : 0;
+      const tries = src.tries.filter((t) => t.atMs >= since);
+      const next = src.next && (src.atMs ?? 0) >= since ? src.next : null;
+      const holds = (why: string) =>
+        park(
+          heldBlocks(r),
+          `${why}. Fix what holds it and answer "retry" to read the go-live sources again; answer "advance" to accept round ${r} as it is and go on to the perf optimization and \`parity readiness --cutover\`, which still judges every item; or "stop".`,
+          why,
+          ["retry", "advance", "stop"],
+          { ...about, ...(held ? { unclear: held.id } : {}) },
+        );
+      const again = (why: string) =>
+        say({
+          do: "run",
+          step: "go-live-sources",
+          attempt: tries.length + 1,
+          reason: why,
+          facts: about,
+        });
+      if (!next) {
+        const last = tries.at(-1);
+        if (tries.length >= MAX_FAILED)
+          return holds(
+            `the go-live sources of round ${r} ended nothing ${tries.length} times in a row, the last ${last?.end}: ${last?.reason}`,
+          );
+        return again(
+          last
+            ? `the last go-live sources of round ${r} ended ${last.end}: ${last.reason}`
+            : `the go-live sources of round ${r} did not run yet`,
+        );
+      }
+      if (next.do === "round")
+        return opensRound(next, `round ${r}'s go-live sources`, src.cards, about);
+      if (next.do === "ask") {
+        // A source's own question first: its answer is what moves that source, read again in the round.
+        const own = questions.filter((q) => next.questions.includes(q.id));
+        const answered = own.find((q) => q.status === "answered" && at(q) > (src.atMs ?? 0));
+        if (answered) return again(`${answered.id} was answered "${answered.answer}"`);
+        const open = own.filter((q) => q.status === "open").map((q) => q.id);
+        if (open.length) return waitFor(open, next.reason, about);
+        return holds(next.reason);
+      }
+    }
+
+    // ---- 2. the one perf optimization of the run ----
+    const perf = g.perf.at(-1);
+    if (!perf || perf.status === "inconclusive") {
+      const tries: Array<{ atMs: number; failed: boolean; reason?: string }> = [];
+      for (const p of [...g.perf].reverse()) {
+        if (p.status !== "inconclusive") break;
+        tries.unshift({ atMs: p.atMs, failed: true, reason: p.reason });
+      }
+      const pa = { round: r, perf: perf?.atMs ?? null };
+      return (
+        failedTwice("perf-optimization", tries, pa) ??
+        say({
+          do: "run",
+          step: "perf-optimization",
+          attempt: tries.length + 1,
+          reason: perf
+            ? `the perf optimization did not end: ${perf.reason}`
+            : "the go-live sources passed, and the run's one perf optimization did not run yet",
+          facts: pa,
+        })
+      );
+    }
+
+    // ---- 3. the gate and the hand-over ----
+    const ends = g.ends.filter((e) => e.atMs >= (state.phaseAtMs ?? 0));
+    const last = ends.at(-1);
+    const ga = { round: r, perf: perf.status, golive: last?.atMs ?? null };
+    const gate = (why: string) =>
+      say({ do: "run", step: "go-live", attempt: ends.length + 1, reason: why, facts: ga });
+    if (!last) return gate(`the perf optimization ended ${perf.status}: the go-live gate is next`);
+    if (last.status === "done")
+      return say({ do: "step", step: "phase", to: "done", reason: last.reason, facts: ga });
+    const no = last.questions.find((q) => q.answer && q.answer !== "done");
+    if (no)
+      return say({
+        do: "stop",
+        why: "owner",
+        reason: `${no.id} (${no.item}) was answered "${no.answer}"`,
+        facts: ga,
+      });
+    if (last.status === "waiting") {
+      const cutover = "run: go-live cutover";
+      const own = questions.filter(
+        (q) => last.questions.some((x) => x.id === q.id) || q.blocks === cutover,
+      );
+      const answered = own.find((q) => q.status === "answered" && at(q) > last.atMs);
+      if (answered?.blocks === cutover && answer(answered) === "stop")
+        return say({
+          do: "stop",
+          why: "owner",
+          reason: `${answered.id} was answered "stop"`,
+          facts: ga,
+        });
+      if (answered) return gate(`${answered.id} was answered "${answered.answer}"`);
+      const open = own.filter((q) => q.status === "open").map((q) => q.id);
+      if (open.length) return waitFor(open, `go-live waits for a person: ${last.reason}`, ga);
+      // Every hand-over answered, the cutover items not passing: they are recorded as the site switches over.
+      return park(
+        cutover,
+        `The go-live hand-over is answered, but \`parity readiness --cutover\` does not pass yet (${last.reason}). Record each cutover item with \`parity qa checklist record\` as the site switches over, until \`parity readiness --cutover\` exits 0 for this migration, then answer "retry"; or "stop".`,
+        `go-live is ready, and only the cutover items hold it: ${last.reason}`,
+        ["retry", "stop"],
+        ga,
+      );
+    }
+    // Not ready, not judged or failed: a try that did not go through.
+    return (
+      failedTwice(
+        "go-live",
+        ends.map((e) => ({ atMs: e.atMs, failed: e.status !== "waiting", reason: e.reason })),
+        ga,
+      ) ?? gate(`the last go-live ended ${last.status}: ${last.reason}`)
+    );
+  }
+
   // ---- the round's verification ---------------------------------------------------------------------
   /**
    * `verifyRound` (`round-hunt.ts`) over the active milestone, or the whole plan with none. A try that did not
@@ -987,6 +1186,48 @@ export function runRoute(state: RunState): RunDecision {
       })
     );
   }
+  /**
+   * A new round on `next.pages`. Each page sent back that is `done` is reopened first, or its old loop's "target"
+   * would close it again. `by`: who sent them back, for the reasons.
+   */
+  function opensRound(
+    next: { round: number; pages: string[]; reason: string },
+    by: string,
+    cards: string[],
+    about: Record<string, unknown>,
+    runId?: string,
+    fellIn: Array<{ page: string; score: number; target: number }> = [],
+  ): RunDecision {
+    for (const path of next.pages) {
+      const row = state.plan?.pages.find((p) => normPath(p.path) === normPath(path));
+      if (row?.status !== "done") continue;
+      const page = normPath(row.path);
+      const c = row.closed;
+      if (!c) {
+        deferred.push({ page, reason: `done in the plan by hand; ${by} sent it back` });
+        continue;
+      }
+      const fell = fellIn.find((f) => normPath(f.page) === page);
+      const to = c.from === "done" ? "code" : c.from;
+      return say({
+        ...{ do: "step", step: "reopen", page, to },
+        ...(fell && runId
+          ? { reading: { run: runId, score: fell.score, target: fell.target } }
+          : { cards }),
+        reason:
+          fell && runId
+            ? `${by.replace(/verification$/, "closing run")} ${runId} has ${page} at ${fell.score}, below its target ${fell.target}`
+            : `${by} filed cards on ${page} (${cards.join(", ")})`,
+        facts: { ...about, page },
+      });
+    }
+    return say({
+      ...{ do: "step", step: "round", round: next.round, pages: next.pages },
+      reason: next.reason,
+      facts: about,
+    });
+  }
+
   /** What the ended verification of this round says: a new round on its pages, a person, or move on. */
   function afterVerification(
     next: NonNullable<NonNullable<RunState["verification"]>["next"]>,
@@ -995,40 +1236,8 @@ export function runRoute(state: RunState): RunDecision {
     const v = state.verification as NonNullable<RunState["verification"]>;
     const r = state.round;
     const about = { round: r, milestone: state.activeMilestone, next: next.do };
-    if (next.do === "round") {
-      // Each page it sent back that is `done` is reopened first, or its old loop's "target" would close it again.
-      for (const path of next.pages) {
-        const row = state.plan?.pages.find((p) => normPath(p.path) === normPath(path));
-        if (row?.status !== "done") continue;
-        const page = normPath(row.path);
-        const c = row.closed;
-        if (!c) {
-          deferred.push({
-            page,
-            reason: `done in the plan by hand; round ${r}'s verification sent it back`,
-          });
-          continue;
-        }
-        const fell = v.fell.find((f) => normPath(f.page) === page);
-        const to = c.from === "done" ? "code" : c.from;
-        return say({
-          ...{ do: "step", step: "reopen", page, to },
-          ...(fell && v.runId
-            ? { reading: { run: v.runId, score: fell.score, target: fell.target } }
-            : { cards: v.cards }),
-          reason:
-            fell && v.runId
-              ? `round ${r}'s closing run ${v.runId} has ${page} at ${fell.score}, below its target ${fell.target}`
-              : `round ${r}'s verification filed cards on ${page} (${v.cards.join(", ")})`,
-          facts: { ...about, page },
-        });
-      }
-      return say({
-        ...{ do: "step", step: "round", round: next.round, pages: next.pages },
-        reason: next.reason,
-        facts: about,
-      });
-    }
+    if (next.do === "round")
+      return opensRound(next, `round ${r}'s verification`, v.cards, about, v.runId, v.fell);
     if (next.do === "ask") {
       // Round-numbered: a later round's question is another one.
       const blocks = `run: verification r${r}`;
