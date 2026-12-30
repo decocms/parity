@@ -197,6 +197,14 @@ export function SettingsPage() {
       <main className="mx-auto w-full max-w-3xl p-3 sm:p-6">
         {view === undefined && <Skeleton className="h-10 w-72" />}
         {view === null && <p role="alert" className="text-sm text-tone-bad">Não deu para ler as configurações deste hub (ele pode ser mais antigo que esta página).</p>}
+        {/* Above the tabs: nobody else can see these, so nobody else will say so. */}
+        {(view?.unowned?.length ?? 0) > 0 && (
+          <section className="surface mb-5 grid gap-2 p-4" data-testid="unowned">
+            <h2 className="text-sm font-medium text-tone-warn">{S.unowned.title(view?.unowned?.length ?? 0)}</h2>
+            <ul className="flex flex-wrap gap-1.5">{view?.unowned?.map((id) => <li key={id} className="rounded-md bg-muted px-1.5 py-0.5 font-mono text-xs">{id}</li>)}</ul>
+            <p className="text-meta">{S.unowned.text}</p>
+          </section>
+        )}
         {view && (
           <Tabs value={tab} onValueChange={pick} className="min-w-0 gap-5">
             <TabsList>

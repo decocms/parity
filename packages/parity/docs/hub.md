@@ -804,8 +804,8 @@ A tunnel or a proxy in front must keep the `Host` header.
 - A launched migration gets the active organization of whoever launched it. Nothing in the request can say
   otherwise, and nothing inside `.parity/` is read as an owner: the agent writes there, and it travels with the
   repository. The config file is read at start, so a change to it needs a restart.
-- **Without an `orgId` nobody sees it.** The start-up output names it, and an operator finds its id in
-  `unowned` of `GET /api/hub-settings`. `--dir` has no place for an owner: use the config file.
+- **Without an `orgId` nobody sees it.** The start-up output names it, and an operator finds its id in the
+  settings page (`unowned` of `GET /api/hub-settings`), with what to do: write the `orgId` in the config file. `--dir` has no place for an owner: use the config file.
 - One directory listed under two organizations refuses to start.
 - A **remote** entry follows the same rule: its owner is the `orgId` written here, never something the other hub
   says. Point it at a hub (or a `/m/<id>`) that serves only that organization.
@@ -814,9 +814,34 @@ A tunnel or a proxy in front must keep the `Host` header.
 
 **Several organizations.** A session is in one of the person's organizations at a time: the first in
 `--sign-in-org` order, until `POST /auth/org` with `{"org": "<id>"}` picks another of theirs. The answers still
-open under the previous one are cut. `GET /auth/session` lists them in `person.orgs`. The cockpit has no
-switcher yet (#909, slice e). A person removed from the active organization is signed out, even while in
-another one; signing in again lands there.
+open under the previous one are cut. `GET /auth/session` lists them in `person.orgs`. A person removed from the
+active organization is signed out, even while in another one; signing in again lands there.
+
+**Switching, on the screen.** The active organization is in the header of every screen; with several, its menu
+switches. A switch opens `/` again from nothing, in every tab of the browser, so nothing of the previous
+organization stays in the page, in its memory or in its address. A migration's old address, reached with Back,
+answers the 404 above.
+
+- **A page never acts in another organization.** The session is one for all tabs, and the addresses without
+  `/m/<id>` mean "the active organization's migration". So each call says which organization its page was opened in
+  (`X-Parity-Page-Org`), and the hub answers `409` with `org-changed` when the session is in another. That value
+  can only refuse: what is served is always the session's. A write that does not say it is refused too when the
+  hub serves several organizations, except on `/mcp`, whose clients are not pages.
+- The tabs tell each other about a switch, and one that missed it finds out at its next read. An image or the event
+  stream cannot say its page; the stream is cut at the switch, and the page looks before opening another.
+- **What the browser keeps**: the theme (`parity.theme`) and the synced scroll (`parity.syncedScroll`) in
+  `localStorage`, and the admin token typed in a hub without sign-in (`parity-admin`, in `sessionStorage`). None
+  holds a migration's data. The address does (`page`, `sheet`, `cand`, `#card=`: paths, ids and component names),
+  and so does the browser's own history of visited addresses, which a switch does not erase. With sign-in on,
+  the migrations' images are not cached.
+
+**What a member sees.** The controls the hub would refuse are off, with the reason: answering a question, sending a
+task or a message, capturing both sides, raising the budget, the route list. New migration, the general chat and
+the Claude accounts say that they are the operators'.
+
+**The MCP App** (`ui://parity/hub`) reaches the hub through its host's MCP client, which has no browser session, so
+with sign-in on every call is refused and the App says so instead of opening empty. A call that does carry a
+session gets the same view as the web: the tools see the active organization's migrations only.
 
 **What is one for the whole hub**, until each organization has its own machine and credentials (#909, slice d):
 

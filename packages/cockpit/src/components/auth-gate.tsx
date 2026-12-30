@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
-import { AUTH_EVENT, type HubSession, type Why, loadSession, loginHref, me, reason, signOut } from "../lib/session.ts";
+import { AUTH_EVENT, type HubSession, ORG_CHANNEL, type Why, loadSession, loginHref, me, movedAway, reason, signOut, switchOrg } from "../lib/session.ts";
+import { useDetailsDismiss } from "./hub-parts.tsx";
 import { S } from "../lib/strings.ts";
 
 const POLL_MS = 15_000;
@@ -11,11 +12,26 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const had = useRef(false);
   useEffect(() => {
     let busy = false;
+    let again = false;
+    let left = false;
     const look = async () => {
-      if (busy) return;
+      // Asked while an answer is on its way: that answer may be from before what made us ask.
+      again = busy;
+      if (busy || left) return;
       busy = true;
-      const next = await loadSession();
+      let next: HubSession | null;
+      do {
+        again = false;
+        next = await loadSession();
+      } while (again);
       busy = false;
+      // The session is in another organization. Everything here is the previous one's (state, module caches, the
+      // address, the open stream): take it off the screen now and start over from `/`.
+      if (next && movedAway(next)) {
+        left = true;
+        setS(undefined);
+        return location.replace("/");
+      }
       if (next?.person) had.current = true;
       // No answer from the hub itself is not a lost session: keep what is there.
       setS((prev) => next ?? prev ?? { signIn: false });
@@ -23,9 +39,20 @@ export function AuthGate({ children }: { children: ReactNode }) {
     void look();
     const t = setInterval(look, POLL_MS);
     addEventListener(AUTH_EVENT, look);
+    const others = new BroadcastChannel(ORG_CHANNEL);
+    others.onmessage = look;
+    // Back can bring a whole page back from memory, with what it showed and no request made.
+    const back = (e: PageTransitionEvent) => {
+      if (!e.persisted) return;
+      left = false;
+      void look();
+    };
+    addEventListener("pageshow", back);
     return () => {
       clearInterval(t);
       removeEventListener(AUTH_EVENT, look);
+      removeEventListener("pageshow", back);
+      others.close();
     };
   }, []);
   if (!s) return <p className="p-6 text-sm text-muted-foreground">{S.loading}</p>;
@@ -52,24 +79,52 @@ function SignInScreen({ why }: { why: Why }) {
   );
 }
 
-/** Who is signed in and in which organization, in every header. Nothing on a hub without sign-in. */
+/** Who is signed in and in which organization, in every header; with several, where to change it. Nothing on a hub without sign-in. */
 export function AccountChip() {
   const [failed, setFailed] = useState(false);
+  const [moving, setMoving] = useState<"no" | "yes" | "failed">("no");
+  const ref = useDetailsDismiss();
   const p = me();
   if (!p) return null;
   const name = p.name ?? p.email ?? p.id;
+  const several = (p.orgs?.length ?? 0) > 1;
   return (
-    <details className="relative text-xs" data-testid="account">
-      <summary aria-label={S.auth.chip(name, p.org.name)} className="flex cursor-pointer list-none items-center gap-1.5 rounded-md border border-border px-1.5 py-1">
+    <details ref={ref} className="relative text-xs" data-testid="account">
+      <summary aria-label={`${S.auth.chip(name, p.org.name)}${several ? `. ${S.auth.switchOrg}` : ""}`} title={p.org.name} className="flex cursor-pointer list-none items-center gap-1.5 rounded-md border border-border px-1.5 py-1">
         <span aria-hidden="true" className="grid size-5 place-items-center rounded-full bg-accent font-semibold uppercase">{name[0]}</span>
-        <span className="hidden max-w-40 truncate sm:inline">{p.org.name}</span>
+        <span className="max-w-20 truncate sm:max-w-28" data-testid="active-org">{p.org.name}</span>
+        {several && <span aria-hidden="true">▾</span>}
       </summary>
-      <div className="absolute right-0 z-50 mt-1 grid w-60 gap-2 rounded-md border border-border bg-popover p-3 text-foreground shadow-md">
+      <div className="fixed inset-x-3 z-50 mt-1 grid sm:absolute sm:inset-x-auto sm:right-0 sm:w-60 gap-2 rounded-md border border-border bg-popover p-3 text-foreground shadow-md">
         <div className="min-w-0">
           <p className="truncate font-medium">{name}</p>
           {p.email && p.email !== name && <p className="truncate text-muted-foreground">{p.email}</p>}
           <p className="truncate text-muted-foreground">{p.org.name} · {p.admin ? S.auth.admin : S.auth.member}</p>
         </div>
+        {several && (
+          <div role="group" aria-label={S.auth.switchOrg} className="grid max-h-60 gap-0.5 overflow-auto border-y border-border py-2">
+            <p aria-hidden="true" className="text-muted-foreground">{S.auth.switchOrg}</p>
+            {p.orgs?.map((o) => (
+              <button
+                key={o.id}
+                type="button"
+                aria-current={o.id === p.org.id ? "true" : undefined}
+                disabled={moving === "yes"}
+                onClick={() => {
+                  if (o.id === p.org.id) return;
+                  setMoving("yes");
+                  void switchOrg(o.id).then((ok) => ok || setMoving("failed"));
+                }}
+                className="flex min-h-8 min-w-0 items-center gap-2 rounded px-2 py-1 text-left hover:bg-accent aria-[current=true]:font-semibold"
+              >
+                <span className="min-w-0 flex-1 truncate">{o.name}</span>
+                {/* Names repeat; the slug tells two apart. */}
+                <span className="max-w-24 truncate font-normal text-muted-foreground">{o.id === p.org.id ? S.auth.current : o.slug}</span>
+              </button>
+            ))}
+            {moving === "failed" && <p role="alert" className="text-tone-bad">{S.auth.switchFailed}</p>}
+          </div>
+        )}
         <Button size="sm" variant="outline" onClick={() => void signOut().then((ok) => setFailed(!ok))}>{S.auth.leave}</Button>
         {failed && <p role="alert" className="text-tone-bad">{S.auth.leaveFailed}</p>}
       </div>

@@ -16,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Cockpit: the active organization is on every screen, and people in several switch it there.** A switch reloads
+  every open tab from `/`, and the hub refuses (`409`) a call from a page that was opened in another organization, so
+  a forgotten tab cannot write into the wrong migration. Members see the reason in place of controls the hub would
+  refuse, operators see the migrations that have no `orgId`, and the MCP App says when the hub refuses it instead of
+  opening empty. Without sign-in nothing changes, except that headers wrap on a phone. See `docs/hub.md`, "Sign in
+  with Studio".
 * **Hub: people sign in with deco Studio (`parity hub --sign-in-org <id> --admins <list>`), off by default.**
   Only members of that one organization get in; membership is confirmed again within 5 minutes, and access
   stops when Studio cannot confirm it. Admins are the people the operator names; everyone else reads. With it on,

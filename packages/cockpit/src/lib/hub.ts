@@ -21,6 +21,7 @@ import type { Coverage, CoverageRow } from "../../../parity/src/migrate/coverage
 import type { CellState, ScenarioCell, ScenarioMatrix } from "../../../parity/src/hub/scenarios.ts";
 import type { ChecklistView } from "../../../parity/src/qa/checklist.ts";
 import type { LoopView } from "./loop.ts";
+import { hubFetch, pageHeaders } from "./session.ts";
 
 export type { LostCause, Unpublished };
 export type { CellState, ChecklistView, ScenarioCell, ScenarioMatrix };
@@ -249,7 +250,7 @@ export const contextOnce = () => (contextP ??= loadContext());
 export async function setComponentStatus(name: string, status: string, note?: string): Promise<{ ok: true } | { error: string }> {
   if (source().kind !== "http") return { error: "plan writes happen in the local cockpit, not inside a host" };
   try {
-    const r = await fetch(`${base()}/api/plan/component`, {
+    const r = await hubFetch(`${base()}/api/plan/component`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ name, status, ...(note ? { note } : {}) }),
@@ -279,7 +280,7 @@ export async function fileToEvidence(f: File): Promise<{ name: string; data: str
 export async function recordChecklistItem(body: { id: string; status: string; note?: string; evidence?: Array<{ name: string; data: string; side?: string }> }): Promise<{ ok: true } | { error: string }> {
   if (source().kind !== "http") return { error: "a checklist é registrada no cockpit local" };
   try {
-    const r = await fetch(`${base()}/api/qa/checklist/record`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+    const r = await hubFetch(`${base()}/api/qa/checklist/record`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     if (r.ok) return { ok: true };
     const b = await r.json().catch(() => null);
     return { error: b?.error ?? `HTTP ${r.status}` };
@@ -295,7 +296,7 @@ export const scenarioShotUrl = (run: string, file: string) =>
 export async function waiveCoveragePage(path: string, reason: string): Promise<{ ok: true } | { error: string }> {
   if (source().kind !== "http") return { error: "waivers happen in the local cockpit, not inside a host" };
   try {
-    const r = await fetch(`${base()}/api/coverage/waive`, {
+    const r = await hubFetch(`${base()}/api/coverage/waive`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ path, reason }),
@@ -423,6 +424,8 @@ export interface SettingsView {
   /** Only when the request carried an admin token: whether the hub accepts it. */
   admin?: boolean;
   chat?: { configured: boolean; error: { status: number; at: number } | null };
+  /** Operators only: migrations with no `orgId`, which nobody can open. */
+  unowned?: string[];
 }
 /** The hub's settings; secrets come back as `{set, source}`, never as a value. Scoped inside a migration, which the server answers too. */
 export const loadSettings = () => get<SettingsView>("/api/hub-settings");
@@ -430,7 +433,7 @@ export const loadSettings = () => get<SettingsView>("/api/hub-settings");
 /** Asks the hub whether `admin` is its admin token, before the tab remembers it. null = the hub could not be reached (never "yes"). */
 export async function checkAdmin(admin: string): Promise<boolean | null> {
   try {
-    const r = await fetch("/api/hub-settings", { headers: { "x-parity-admin": admin } });
+    const r = await hubFetch("/api/hub-settings", { headers: { "x-parity-admin": admin } });
     if (!r.ok) return null;
     return ((await r.json().catch(() => ({}))) as SettingsView).admin === true;
   } catch {
@@ -441,7 +444,7 @@ export async function checkAdmin(admin: string): Promise<boolean | null> {
 /** A write needs the admin token. The error text comes from the server and never carries a submitted value. */
 export async function saveSettings(admin: string, patch: { set?: Partial<Record<SettingKey, string>>; clear?: SettingKey[] }): Promise<{ view: SettingsView } | { error: string }> {
   try {
-    const r = await fetch("/api/hub-settings", { method: "PUT", headers: { "content-type": "application/json", "x-parity-admin": admin }, body: JSON.stringify(patch) });
+    const r = await hubFetch("/api/hub-settings", { method: "PUT", headers: { "content-type": "application/json", "x-parity-admin": admin }, body: JSON.stringify(patch) });
     const j = (await r.json().catch(() => ({}))) as SettingsView & { error?: string };
     return r.ok ? { view: j } : { error: j.error ?? `HTTP ${r.status}` };
   } catch (e) {
@@ -451,7 +454,7 @@ export async function saveSettings(admin: string, patch: { set?: Partial<Record<
 
 export async function testNotify(admin: string): Promise<{ ok: true } | { error: string }> {
   try {
-    const r = await fetch("/api/hub-settings/test-notify", { method: "POST", headers: { "x-parity-admin": admin } });
+    const r = await hubFetch("/api/hub-settings/test-notify", { method: "POST", headers: { "x-parity-admin": admin } });
     const j = (await r.json().catch(() => ({}))) as { error?: string };
     return r.ok ? { ok: true } : { error: j.error ?? `HTTP ${r.status}` };
   } catch (e) {
@@ -461,7 +464,7 @@ export async function testNotify(admin: string): Promise<{ ok: true } | { error:
 
 export async function testChat(admin: string): Promise<{ ok: true } | { error: string }> {
   try {
-    const r = await fetch("/api/hub-settings/test-chat", { method: "POST", headers: { "x-parity-admin": admin } });
+    const r = await hubFetch("/api/hub-settings/test-chat", { method: "POST", headers: { "x-parity-admin": admin } });
     const j = (await r.json().catch(() => ({}))) as { error?: string };
     return r.ok ? { ok: true } : { error: j.error ?? `HTTP ${r.status}` };
   } catch (e) {
@@ -478,7 +481,7 @@ export interface ChatMigrationView {
 export const loadChatMigrations = () => get<{ migrations: ChatMigrationView[] }>("/api/hub-chat");
 export async function saveChatMention(admin: string, id: string, mention: string[]): Promise<{ mention: string[] } | { error: string }> {
   try {
-    const r = await fetch(`/api/hub-chat/${encodeURIComponent(id)}`, { method: "PUT", headers: { "content-type": "application/json", "x-parity-admin": admin }, body: JSON.stringify({ mention }) });
+    const r = await hubFetch(`/api/hub-chat/${encodeURIComponent(id)}`, { method: "PUT", headers: { "content-type": "application/json", "x-parity-admin": admin }, body: JSON.stringify({ mention }) });
     const j = (await r.json().catch(() => ({}))) as { mention?: string[]; error?: string };
     return r.ok ? { mention: j.mention ?? mention } : { error: j.error ?? `HTTP ${r.status}` };
   } catch (e) {
@@ -494,7 +497,7 @@ export const loadReadiness = () => get<Readiness>("/api/readiness");
 /** Owner-only: the admin token (the one that launches) rides in a header a cross-site page cannot send. */
 export async function raiseBudget(admin: string, fixRounds: number, reason: string): Promise<{ ok: true } | { error: string }> {
   try {
-    const r = await fetch(`${base()}/api/budget`, {
+    const r = await hubFetch(`${base()}/api/budget`, {
       method: "POST",
       headers: { "content-type": "application/json", "x-parity-admin": admin },
       body: JSON.stringify({ fixRounds, reason }),
@@ -563,7 +566,7 @@ export async function takeShot(body: {
 }): Promise<{ screenshot: string } | { error: string }> {
   if (!canShots()) return { error: "screenshots are taken in the browser hub, not inside a host" };
   try {
-    const r = await fetch(`${base()}/api/shot`, {
+    const r = await hubFetch(`${base()}/api/shot`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify(body),
@@ -689,7 +692,7 @@ export interface Capabilities {
 
 async function intakeCall<T>(path: string, body?: unknown, admin?: string): Promise<T | { error: string; errors?: string[] }> {
   try {
-    const r = await fetch(`/api/intake/${path}`, {
+    const r = await hubFetch(`/api/intake/${path}`, {
       method: body === undefined ? "GET" : "POST",
       headers: { "content-type": "application/json", ...(admin ? { "x-parity-admin": admin } : {}) },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -721,6 +724,7 @@ export function uploadDesign(file: File, name: string, admin: string, publish: b
     xhr.open("POST", `/api/intake/design?name=${encodeURIComponent(name)}${publish ? "&publish=1" : ""}`);
     xhr.setRequestHeader("content-type", "application/octet-stream");
     xhr.setRequestHeader("x-parity-admin", admin);
+    for (const [k, v] of Object.entries(pageHeaders())) xhr.setRequestHeader(k, v);
     xhr.upload.onprogress = (e) => e.lengthComputable && onProgress(e.loaded / e.total);
     xhr.onerror = () => resolve({ error: "the upload was interrupted (the file may be over the hub's size limit)" });
     xhr.onload = () => {
@@ -837,7 +841,7 @@ export const loadRoutes = () => get<RoutesView>("/api/routes");
 
 async function routesCall(path: string, body: unknown, admin?: string): Promise<{ preview?: RoutesPreview } | { error: string }> {
   try {
-    const r = await fetch(`${base()}${path}`, {
+    const r = await hubFetch(`${base()}${path}`, {
       method: admin ? "PUT" : "POST",
       headers: { "content-type": "application/json", ...(admin ? { "x-parity-admin": admin } : {}) },
       body: JSON.stringify(body),
@@ -936,7 +940,7 @@ export const loadAccounts = () => get<AccountsView>("/api/hub-accounts");
 /** A write needs the admin token. The error text comes from the server and never carries a submitted value. */
 export async function accountsCall<T = AccountsView>(admin: string, method: "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T | { error: string }> {
   try {
-    const r = await fetch(`/api/hub-accounts${path}`, { method, headers: { "content-type": "application/json", "x-parity-admin": admin }, body: body === undefined ? undefined : JSON.stringify(body) });
+    const r = await hubFetch(`/api/hub-accounts${path}`, { method, headers: { "content-type": "application/json", "x-parity-admin": admin }, body: body === undefined ? undefined : JSON.stringify(body) });
     const j = (await r.json().catch(() => ({}))) as T & { error?: string };
     return r.ok ? j : { error: j.error ?? `HTTP ${r.status}` };
   } catch (e) {

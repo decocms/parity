@@ -806,7 +806,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     const isRoot = rest === "/" || rest === "/index.html";
     if (rest === "/lite" || (isRoot && !uiDir)) {
       if (req.method !== "GET") return sendJson(res, 405, { error: "GET only" }, { allow: "GET" });
-      return send(res, 200, HUB_HTML, "text/html", { "content-security-policy": PAGE_CSP });
+      return send(res, 200, litePage(people.get(req)?.org.id), "text/html", { "content-security-policy": PAGE_CSP });
     }
     // `/new` is a screen of the app, not a file.
     if ((req.method === "GET" || req.method === "HEAD") && serveApp(res, !scope ? shellPath(rest) : rest)) return;
@@ -815,6 +815,9 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     return mig.route(req, res, rest, url, scope, isAdmin(req), who && (who.email ?? who.id));
   };
 
+  /** The page without a bundle, told the organization it is loaded in: it has no session of its own to ask. */
+  const litePage = (org?: string) =>
+    org === undefined ? HUB_HTML : HUB_HTML.replace('<html lang="en"', (tag) => `${tag} data-org="${org.replace(/[&<"]/g, (x) => `&#${x.charCodeAt(0)};`)}"`);
   /** The app's own screens at the root are not files. */
   const shellPath = (p: string) => (p === "/new" || p === "/chat" || p === "/settings" ? "/" : p);
 
@@ -860,11 +863,17 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     if (whole && !c.person.operator) return refuse(403, "só quem opera este hub faz isto: vale para a máquina inteira", "operator");
     // Its one conversation is about every migration at once, whoever reads it.
     if (rest === "/api/chat" && auth.orgs.length > 1) return refuse(403, "o assistente do hub fica desligado quando o hub atende mais de uma organização", "chat");
-    if (!c.person.admin) {
-      const tool = /^\/api\/tool\/([A-Z_]+)$/.exec(rest)?.[1];
-      const allowed = reads || (req.method === "POST" && (rest === "/api/routes/preview" || (tool !== undefined && !OWNER_WRITE_TOOLS.has(tool))));
-      if (!allowed) return refuse(403, "só administradores fazem isto: sua conta acompanha a migração", "role");
+    const tool = /^\/api\/tool\/([A-Z_]+)$/.exec(rest)?.[1];
+    const changesNothing = reads || (req.method === "POST" && (rest === "/api/routes/preview" || (tool !== undefined && !OWNER_WRITE_TOOLS.has(tool))));
+    // The session is one for every tab, and an unscoped route is "the active organization's migration": a tab opened
+    // before a switch would write into the next one. So the page says which organization it was loaded in. That only
+    // ever refuses: the organization served is the session's. A write that does not say is refused too where there is
+    // something to confuse. `/mcp` is not a page: its clients have no organization to say.
+    const page = req.headers["x-parity-page-org"];
+    if (page === undefined ? !changesNothing && rest !== "/mcp" && auth.orgs.length > 1 : page !== c.person.org.id) {
+      return refuse(409, "esta página foi aberta em outra organização: recarregue para continuar", "org-changed");
     }
+    if (!c.person.admin && !changesNothing) return refuse(403, "só administradores fazem isto: sua conta acompanha a migração", "role");
     auth.follow(c.session, c.person, res);
     return false;
   }

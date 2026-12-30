@@ -76,8 +76,10 @@ function call(name, args) {
     return name === "ROUNDS" && args && args.name ? text : JSON.parse(text);
   };
   if (APP) { var a2 = Object.assign({}, args || {}); if (MIG) a2.migration = MIG; return rpc("tools/call", { name: name, arguments: a2 }).then(done); }
-  return fetch(BASE + "/api/tool/" + name, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(args || {}) })
-    .then(function (r) { if (r.status === 401) { location.reload(); } return r.json(); }).then(done);
+  var headers = { "content-type": "application/json" }, org = document.documentElement.dataset.org;
+  if (org) headers["x-parity-page-org"] = org; // 409: another tab moved the session to another organization
+  return fetch(BASE + "/api/tool/" + name, { method: "POST", headers: headers, body: JSON.stringify(args || {}) })
+    .then(function (r) { if (r.status === 401 || (org && r.status === 409)) { location.reload(); } return r.json(); }).then(done);
 }
 function fail(id, e) { put(id, h("div", "err", e.message)); }
 

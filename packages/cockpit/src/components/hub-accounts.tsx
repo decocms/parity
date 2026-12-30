@@ -47,7 +47,8 @@ import { StatusChip } from "./hub-parts.tsx";
 import { AgentAvatar, agentName } from "./agent-avatar.tsx";
 import { PERSONAS } from "../lib/personas.ts";
 import { AddAccountDialog, Pick } from "./hub-add-account.tsx";
-import { signedIn } from "../lib/session.ts";
+import { mayOperate, signedIn } from "../lib/session.ts";
+import { S } from "../lib/strings.ts";
 
 const TONE = { active: "ok", idle: "neutral", parked: "neutral", limited: "warn" } as const;
 type Msg = { ok: boolean; text: string } | null;
@@ -351,6 +352,7 @@ function RowsSkeleton() {
 }
 
 function Unavailable({ view }: { view: AccountsView | null }) {
+  if (!mayOperate()) return <p className="text-sm text-muted-foreground">{S.auth.operatorOnly}</p>;
   if (view === null) return <p role="alert" className="text-sm text-tone-bad">Não deu para ler as contas deste hub (ele pode ser mais antigo que esta página).</p>;
   return <p className="text-sm text-tone-warn">Este hub foi iniciado sem pasta de estado: as contas não podem ser guardadas.</p>;
 }

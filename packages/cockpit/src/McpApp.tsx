@@ -25,6 +25,7 @@ import {
   loadTasks,
   tool,
 } from "./lib/hub.ts";
+import { S } from "./lib/strings.ts";
 
 type Bridge = { rpc: (m: string, p: unknown) => Promise<unknown> };
 const SCREENS = [
@@ -63,7 +64,7 @@ function Waiting({ questions, onAnswered }: { questions: Question[]; onAnswered:
   );
 }
 
-function Run({ bridge, onBack }: { bridge: Bridge; onBack?: () => void }) {
+function Run({ bridge, onBack, onRefused }: { bridge: Bridge; onBack?: () => void; onRefused: () => void }) {
   const [screen, setScreen] = useState<Screen>("overview");
   const [hub, setHub] = useState<HubOverview | null>(null);
   const [plan, setPlan] = useState<PlanOverview | null>(null);
@@ -76,13 +77,15 @@ function Run({ bridge, onBack }: { bridge: Bridge; onBack?: () => void }) {
   // Polling stands in for SSE: one round of tool calls every 10 s, events included.
   const refresh = useCallback(async () => {
     const [h, p, lib, t, q, ev] = await Promise.all([loadHub(), loadPlanOverview(), loadComponents(), loadTasks(), loadQuestions(), loadEvents()]);
+    // Every read of this app goes through the host: with no overview, the rest is not there either.
+    if (!h) return onRefused();
     setHub(h);
     setPlan(p);
     setLibrary(lib);
     setTasks(t);
     setQuestions(q);
     setEvents(ev);
-  }, []);
+  }, [onRefused]);
   useEffect(() => {
     void loadContext().then((c) => c && setUrls({ prodUrl: c.prodUrl, candUrl: c.candUrl }));
     void refresh();
@@ -133,16 +136,34 @@ function Run({ bridge, onBack }: { bridge: Bridge; onBack?: () => void }) {
 
 export function McpApp({ bridge, onMigration }: { bridge: Bridge; onMigration: (id: string | null) => void }) {
   // With several migrations the first call answers with the list; one tap chooses, then every call is scoped.
-  const [list, setList] = useState<MigrationCard[] | null | "loading">("loading");
+  const [list, setList] = useState<MigrationCard[] | null | "loading" | "refused">("loading");
   const [picked, setPicked] = useState<string | null>(null);
-  useEffect(() => {
-    void loadMigrations().then(setList);
+  const load = useCallback(async () => {
+    // With one migration there is no list either: the overview tells that from a refusal.
+    const l = await loadMigrations();
+    setList(l ?? ((await loadHub()) ? null : "refused"));
   }, []);
-  if (list === "loading") return null;
+  useEffect(() => void load(), [load]);
+  const refused = useCallback(() => setList("refused"), []);
+  useEffect(() => {
+    if (list !== "refused") return;
+    const t = setInterval(load, 10_000);
+    return () => clearInterval(t);
+  }, [list, load]);
+  if (list === "loading") return <p className="p-6 text-sm text-muted-foreground">{S.loading}</p>;
+  // A hub that people sign in to refuses every call that does not come from a browser with a session.
+  if (list === "refused")
+    return (
+      <div role="alert" data-testid="refused" className="grid justify-items-start gap-2 bg-background p-6 text-foreground">
+        <h1 className="text-base font-semibold">{S.mcp.refused}</h1>
+        <p className="text-sm text-muted-foreground">{S.mcp.refusedText}</p>
+        <Button size="sm" variant="outline" onClick={() => void load()}>{S.mcp.retry}</Button>
+      </div>
+    );
   const pick = (id: string | null) => {
     onMigration(id);
     setPicked(id);
   };
-  if (Array.isArray(list) && list.length > 1 && !picked) return <div className="p-3"><HomeScreen initial={list} onPick={pick} /></div>;
-  return <Run bridge={bridge} onBack={Array.isArray(list) && list.length > 1 ? () => pick(null) : undefined} />;
+  if (Array.isArray(list) && list.length !== 1 && !picked) return <div className="p-3"><HomeScreen initial={list} onPick={pick} /></div>;
+  return <Run bridge={bridge} onRefused={refused} onBack={Array.isArray(list) && list.length > 1 ? () => pick(null) : undefined} />;
 }
