@@ -42,6 +42,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   refuse, operators see the migrations that have no `orgId`, and the MCP App says when the hub refuses it instead of
   opening empty (a poll that only fails keeps the last data on screen and says so). Without sign-in nothing changes, except that headers wrap on a phone. See `docs/hub.md`, "Sign in
   with Studio".
+* **Claude credentials per organization (#909, part d).** With sign-in on, an admin adds, checks and removes the
+  API keys of the active organization under Configurações › Contas do Claude. They are encrypted at rest
+  (`PARITY_HUB_CREDENTIALS_KEY`, or a 0600 key file made on first use) and never shown again. Subscription sign-in is
+  refused for organizations. **With sign-in on, launching a migration and the general chat now run on the
+  organization's key and are refused without one**; they used the machine's own login. A hub without sign-in
+  is unchanged. Git, CMS and commerce credentials are not covered yet. See `docs/hub.md`.
 * **The migration timeline, in the browser's Activity screen and in the MCP App.** Items are grouped by day, and
   what arrives while you read further down waits behind a counter instead of moving the list. "Nothing happened
   yet", "nothing matches this filter" and "could not read" are different screens. In a host that offers them, the

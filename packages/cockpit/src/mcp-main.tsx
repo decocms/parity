@@ -2,7 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { McpApp } from "./McpApp.tsx";
 import { type Host, type HostContext, bridgeSource, createBridge, useSource } from "./lib/api.ts";
-import "./styles.css";
+import "./mcp.css";
 
 // The host owns the iframe: handshake first (it sends nothing before `initialized`), then render.
 let migration: string | null = null;
