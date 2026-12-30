@@ -311,6 +311,7 @@ describe("hub: an organization's Claude credentials", () => {
           headers: {
             origin: hub.url,
             "content-type": "application/json",
+            "x-parity-page-org": a.page as string, // the page's true one, or nothing below is reached
             "x-org-id": B.id,
             "x-parity-org": B.id,
           },
@@ -352,7 +353,12 @@ describe("hub: an organization's Claude credentials", () => {
     const [a, b] = [await as(A, "admin"), await as(B, "admin")];
     const r = await a.go(`/api/org-accounts?org=${B.id}`, {
       method: "POST",
-      headers: { origin: hub.url, "content-type": "application/json", "x-org-id": B.id },
+      headers: {
+        origin: hub.url,
+        "content-type": "application/json",
+        "x-parity-page-org": a.page as string,
+        "x-org-id": B.id,
+      },
       body: JSON.stringify({ label: "same", token: KEY_A, org: B.id, orgId: B.id, dir: "../x" }),
     });
     expect(r.status).toBe(200);
