@@ -364,6 +364,47 @@ lease, but its Stop hook writes `pane.json` with the tmux pane it lives in. The 
 exists; in the plugin, the dispatch guard (`hooks/delegation-guard.mjs`) denies every dispatch of the main thread,
 and the autonomy Stop hook lets the session stop, while the run loop's lease names a live process.
 
+### The plan
+
+With the source gate settled, `runPlan` (`src/hub/plan-step.ts`) runs `parity capture` of the routes in scope
+into `.parity/migrate/` and merges its plan into `.parity/migration-plan.json`:
+
+- the capture is called with what discovery recorded: `--source` and `--source-kind` for a repository,
+  `--source-kind live-only --no-source-hunt` when the owner said there is no code, `--routes` when there is a
+  `routes.json`, and `--target` for the target's starter theme. A Figma source, or a source gate not settled,
+  is `failed` with its reason;
+- the plan is merged, never overwritten: decisions, `claim` and `closed` survive, also on pages and rows the
+  new capture no longer sees;
+- a capture with no page in scope is `failed`, and nothing is written;
+- killed, it is called again: the capture resumes its cached phases and the merge reads both plans again.
+
+Each run ends with a `plan-end {status, reason?, pages?, carried?, keptUncaptured?}` event.
+
+### The target repository, and the branch mode
+
+`runTargetRepo` (`src/hub/target-repo.ts`) adopts the target repository or creates it, and puts the migration
+on its own branch of it. Every `git` and `gh` call runs with the environment its caller hands in: the
+organization's credential, never the hub's own.
+
+- **Adopt:** the repository named by the form (`target.repo`), or by the contract. The checkout's `origin` must
+  be that repository; a checkout the launcher only `git init`ed gets it as its `origin`.
+- **Create:** a hard stop. It runs only when the contract names the repository (`create-repo:<owner>/<name>`
+  in `autonomy.authorized`) or a person answered its parked question with `create`; otherwise the question is
+  parked once (`repo-setup: create-repo:<owner>/<name>`) and the run waits. Always private, with a README so
+  it has a first commit. A repository whose existence cannot be read is `failed`, never created.
+- **The branch mode:** the migration lands on `target.branch` (default `parity/migration`), cut from the
+  default branch on origin. Every task branches from it and opens its PR to it, and the default branch is
+  never written by the run. Agents still push only their own task branch, and `gh pr merge` stays denied.
+- **Preflight** (`targetPreflight`, also callable on its own): refused when the branch the run writes to is
+  the default branch and is not protected (classic protection, or a ruleset with a pull-request rule), or when
+  that cannot be read. With no `target.branch` on record, the run writes to the default branch.
+- **Actions off** (`target.actions: "disabled"`, checked after the write); when it cannot be switched off, a
+  question is parked and the run goes on. **`conventions.packageManager`** from the lockfile of the
+  migration branch, else the `packageManager` field; two lockfiles are asked, none is left unrecorded.
+
+Values already on record are kept. Not here yet: the template copy and the starter theme, and
+`conventions.rules` / `conventions.gates`. Each run ends with a `target-repo-end {status, reason?, ...}` event.
+
 ### A Figma file as the source
 
 **Design (Figma file)** is on the Site step (for a migration with no live site) and on Kind and code. Pick a
