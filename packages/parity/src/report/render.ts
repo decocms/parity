@@ -143,6 +143,11 @@ function renderDashboard(run: Run): string {
           ? `<div class="verdict-sub" style="color:var(--state-warn)">In scope but nothing compared: ${esc(v.notJudgedInScope.join(", "))}</div>`
           : ""
       }
+      ${
+        v.modulesNotMeasured?.length
+          ? `<div class="verdict-sub">Modules not measured (out of the score): ${esc(v.modulesNotMeasured.join(", "))}</div>`
+          : ""
+      }
       <div class="verdict-meta">
         <span><strong>${v.checksPassed}</strong> checks pass</span>
         <span><strong>${v.checksFailed}</strong> fail</span>
