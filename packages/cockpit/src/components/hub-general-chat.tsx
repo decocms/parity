@@ -4,7 +4,8 @@ import { Button } from "@ui/components/button.tsx";
 import type { ChatItem } from "../lib/hub.ts";
 import { adminSeed, hubFetch, signedIn } from "../lib/session.ts";
 import { S } from "../lib/strings.ts";
-import { Said, Tools, turns } from "./hub-sessions.tsx";
+import { turns } from "../lib/chat.ts";
+import { Said, Tools } from "./hub-sessions.tsx";
 
 interface View {
   items: ChatItem[];
@@ -112,7 +113,7 @@ export function GeneralChatPane() {
           <ol className="mx-auto max-w-3xl space-y-4">
             {turns(items).map((t, i, all) =>
               t.kind === "tools" ? (
-                <Tools key={t.items[0]?.id} items={t.items} live={running && i === all.length - 1} />
+                <Tools key={t.key} rows={t.rows} live={running && i === all.length - 1} running={running} />
               ) : (
                 <Said key={t.item.id} m={t.item} switched={t.switched} />
               ),

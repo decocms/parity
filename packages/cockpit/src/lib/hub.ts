@@ -14,7 +14,7 @@ import type { ComponentMeasure } from "../../../parity/src/migrate/progress.ts";
 import type { LostCause } from "../../../parity/src/hub/data.ts";
 import type { SessionEntry, SessionsView } from "../../../parity/src/hub/sessions.ts";
 import type { Unpublished } from "../../../parity/src/hub/unpublished.ts";
-import type { ChatItem, SessionChat } from "../../../parity/src/hub/chat.ts";
+import type { ChatItem, SessionCall, SessionChat } from "../../../parity/src/hub/chat.ts";
 import type { UsageSummary } from "../../../parity/src/llm/usage.ts";
 import type { AgentsReport } from "../../../parity/src/timeline/agents.ts";
 import type { Coverage, CoverageRow } from "../../../parity/src/migrate/coverage.ts";
@@ -25,7 +25,7 @@ import { hubFetch, pageHeaders } from "./session.ts";
 
 export type { LostCause, Unpublished };
 export type { CellState, ChecklistView, ScenarioCell, ScenarioMatrix };
-export type { AgentsReport, ChatItem, ComponentMeasure, Coverage, CoverageRow, SessionChat, SessionEntry, SessionsView, UsageSummary };
+export type { AgentsReport, ChatItem, ComponentMeasure, Coverage, CoverageRow, SessionCall, SessionChat, SessionEntry, SessionsView, UsageSummary };
 
 /** Kept for the screens that build a URL themselves (shots, links): the http scope prefix. */
 export const base = httpBase;
@@ -568,7 +568,19 @@ export const subscribeEvents = (onEvent: (e: HubEvent) => void, since?: number, 
   source().subscribe(onEvent, since, onStatus);
 
 export const loadSessions = () => get<SessionsView>("/api/sessions");
-export const loadChat = (key: string) => get<SessionChat>(`/api/sessions/chat?key=${encodeURIComponent(key)}`);
+/** The newest page. */
+export const loadChat = (key: string) => get<SessionChat>(`/api/sessions/chat?${new URLSearchParams({ key })}`);
+/**
+ * The page before `before` (a page's `older`). "moved": the cursor is of another transcript (the session went on
+ * in a new file), so asking again cannot work. The tool on both sides: its error says which failure it was.
+ */
+export async function loadOlderChat(key: string, before: string): Promise<SessionChat | "moved" | null> {
+  const r = await tool<SessionChat>("SESSION_CHAT", { key, before });
+  if ("error" in r) return r.error.includes("not a cursor") ? "moved" : null;
+  return r;
+}
+/** One tool call's whole input and output. */
+export const loadCall = (key: string, call: string) => get<SessionCall>(`/api/sessions/chat?${new URLSearchParams({ key, call })}`);
 
 export const loadUsage = () => get<UsageSummary>("/api/usage");
 export const loadAgents = () => get<AgentsReport>("/api/agents");

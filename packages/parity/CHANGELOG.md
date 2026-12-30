@@ -84,6 +84,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   routes or the time now says so, in the browser too, where it stayed on "reading" for ever; and with no run
   measured the readiness headline reads "Ainda não: nada foi medido". Links of the go-live list open their
   screen in the App, and a card opened there can be closed. See `docs/hub.md`.
+* **Sessions and the agents' conversations in the MCP App.** The App has the browser's Sessions screen. In
+  both, a tool call and its result are now one line, paired by id, and opening it shows the whole input and
+  output; older messages load while scrolling up. `SESSION_CHAT` and `GET /api/sessions/chat` take
+  `before` (a page's `older`) and `call`, and redact credentials, which they did not do before. "Nothing
+  running", "no conversation recorded" and "could not read" are different screens, and `SESSIONS` and
+  `GET /api/sessions` fail when `events.jsonl` cannot be read, instead of answering an empty list. See
+  `docs/hub.md`.
 * **The MCP App can read what the browser cockpit reads.** Every read route of the hub now has a tool
   behind it or a reason in one list, and a test fails on a route that has neither. New app-only tools
   (`visibility: ["app"]`): `NEW_SINCE`, `SESSION_CHAT`, `COVERAGE`, `SCENARIOS`, `QA_CHECKLIST`,

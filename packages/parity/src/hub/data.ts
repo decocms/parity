@@ -93,6 +93,23 @@ export function readEvents(dir: string): MigrationEvent[] {
   return parseEvents(readText(join(dir, "events.jsonl")) ?? "").events;
 }
 
+/**
+ * The log's text; throws when it exists and cannot be read: "no agent ever ran" or "nothing new" would be a
+ * lie. A log nobody has written yet is not that; it is empty.
+ */
+function logText(dir: string): string {
+  try {
+    // ponytail: reads the whole log per call, as every overview poll does; seek to a remembered offset if logs reach tens of MB.
+    return readFileSync(join(dir, "events.jsonl"), "utf8");
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT" || !dirExists(dir)) throw e;
+    return "";
+  }
+}
+
+/** `readEvents` for a screen that says "nothing ran" of an empty log: it must not say so of an unreadable one. */
+export const readEventsOrThrow = (dir: string): MigrationEvent[] => parseEvents(logText(dir)).events;
+
 /** How many of the newest events, bookkeeping included, a client starts from: the live board folds its state from them. */
 const BACKFILL = 3000;
 
@@ -120,17 +137,10 @@ export interface NewSince {
  * A line number alone cannot tell that a log was replaced and grew past it again: the caller would skip
  * the new log's first lines in silence. `mark`, the fingerprint of the line at the cursor, does.
  *
- * Throws when the log exists and cannot be read: "nothing new" would be a lie. A log nobody has written
- * yet is not that; it is empty.
+ * Throws when the log exists and cannot be read (`logText`).
  */
 export function newSince(dir: string, opts: { since?: number; mark?: string; limit?: number } = {}): NewSince {
-  let text = "";
-  try {
-    // ponytail: reads the whole log per call, as every overview poll does; seek to a remembered offset if logs reach tens of MB.
-    text = readFileSync(join(dir, "events.jsonl"), "utf8");
-  } catch (e) {
-    if ((e as NodeJS.ErrnoException).code !== "ENOENT" || !dirExists(dir)) throw e;
-  }
+  const text = logText(dir);
   // What follows the last newline is a line still being written: it has no number until it is whole.
   const lines = text.slice(0, text.lastIndexOf("\n") + 1).split("\n").filter((l) => l.trim());
   const markOf = (n: number) =>

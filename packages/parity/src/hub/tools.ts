@@ -6,7 +6,7 @@ import { migrationOverview } from "../server/cockpit-actions.ts";
 import { cockpitApi } from "../server/cockpit-api.ts";
 import { wakeSession } from "../task/wake.ts";
 import { componentCard, warmCardPr } from "./card.ts";
-import { sessionChat } from "./chat.ts";
+import { sessionCall, sessionChat } from "./chat.ts";
 import { capacityView, milestonesReport } from "./milestones.ts";
 import { readiness } from "./readiness.ts";
 import { scenarioMatrix } from "./scenarios.ts";
@@ -26,7 +26,7 @@ import {
   eventsTail,
   huntSummary,
   newSince,
-  readEvents,
+  readEventsOrThrow,
   readJsonl,
   listTasks,
   hubOverview,
@@ -148,7 +148,7 @@ export function hubTools(ctx: ToolContext, via: "web" | "mcp"): ToolDef[] {
       description:
         "Every agent the log knows, grouped by role (orchestrator, porter, fixer, triager, runner, other, system for halts/pauses/resumes): running | finished | lost | halted, task, age, transcript path, and its own events. `running: 0` = no subagent in flight. A lost agent has `halt` (the recorded reason: usage-limit, waiting-owner...; absent = nothing recorded). A stopped agent has `unpublished` (its worktree's commits no remote has, uncommitted files). `unpublishedReadAt: null` means the worktrees have NOT been read yet (the first call after a hub restart starts the read): then an absent or empty `unpublished` means unknown, NOT `nothing unpublished`; ask again in a few seconds.",
       inputSchema: NONE,
-      handler: () => json(sessionsView(readEvents(dir), Date.now(), unpublishedRead(dir))),
+      handler: () => json(sessionsView(readEventsOrThrow(dir), Date.now(), unpublishedRead(dir))),
     },
     {
       name: "LLM_USAGE",
@@ -199,9 +199,19 @@ export function hubTools(ctx: ToolContext, via: "web" | "mcp"): ToolDef[] {
       name: "SESSION_CHAT",
       ...APP_ONLY,
       description:
-        "One agent's conversation, from its transcript: the newest items, oldest first. `key` is a SESSIONS entry's `key`. `path: null` = no transcript could be read, and `reason` says why.",
-      inputSchema: { type: "object", properties: { key: STR }, required: ["key"], additionalProperties: false },
-      handler: (a) => json(sessionChat(readEvents(dir), str(a, "key"), readTasks(dir).tasks)),
+        "One agent's conversation, from its transcript: the newest items, oldest first. `key` is a SESSIONS entry's `key`. `path: null` = no transcript could be read, and `reason` says why. `older`: send it back as `before` for the page before. A `tool` item and the `result` or `error` that answers it share `callId`; `call: <callId>` returns that one call's whole input and output instead.",
+      inputSchema: {
+        type: "object",
+        properties: { key: STR, before: STR, call: STR },
+        required: ["key"],
+        additionalProperties: false,
+      },
+      handler: (a) => {
+        const events = readEventsOrThrow(dir);
+        if (!str(a, "call")) return json(sessionChat(events, str(a, "key"), readTasks(dir).tasks, str(a, "before") || undefined));
+        const c = sessionCall(events, str(a, "key"), str(a, "call"));
+        return c ? json(c) : fail(`no call "${str(a, "call")}" in this session's transcript`);
+      },
     },
     {
       name: "COVERAGE",

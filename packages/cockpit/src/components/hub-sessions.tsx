@@ -4,13 +4,15 @@
  *
  * "Nothing running" (no subagent in flight, the list has history) and "nothing ever ran" (the list
  * is empty) are different screens on purpose: the first is a run between dispatches, the second a
- * run that has not started its agents, and neither may look like the other.
+ * run that has not started its agents, and neither may look like the other. A list or a conversation
+ * that could not be read is a third one, and says so.
  */
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Button } from "@ui/components/button.tsx";
 import { readOnly } from "../lib/session.ts";
-import { type ChatItem, type SessionChat, type SessionsView, type StreamStatus, addTask, loadChat } from "../lib/hub.ts";
-import { source } from "../lib/api.ts";
+import { type ChatItem, type SessionCall, type SessionsView, type StreamStatus, addTask, loadCall, loadChat, loadOlderChat } from "../lib/hub.ts";
+import { type Conversation, type Row as ToolRow, turns, withNewest, withOlder } from "../lib/chat.ts";
 import { text } from "../lib/url-state.ts";
 import { useUrlState } from "../lib/use-url-state.ts";
 import { Md } from "../lib/md.tsx";
@@ -38,7 +40,9 @@ export function StreamPill({ status }: { status: StreamStatus | null }) {
   );
 }
 
-export function SessionsScreen({ data, stream, runStatus }: { data: SessionsView | null; stream: StreamStatus | null; runStatus: string }) {
+/** @param failed the last read of the list failed; `data` is what an earlier one brought, if any
+ *  @param beat the caller's own polling, counted: with it the conversation is read on each beat and sets no timer */
+export function SessionsScreen({ data, failed, stream, runStatus, beat }: { data: SessionsView | null; failed: boolean; stream: StreamStatus | null; runStatus: string; beat?: number }) {
   const entries = data?.groups.flatMap((g) => g.entries) ?? [];
   // The picked session is `?session=<key>`: a link can point at one agent's conversation. A key the
   // list no longer has falls through to the default below.
@@ -48,13 +52,14 @@ export function SessionsScreen({ data, stream, runStatus }: { data: SessionsView
   const [open, setOpen] = useState<Set<string>>(new Set());
 
   return (
-    <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[18rem_1fr]">
-      <aside className="min-h-0 overflow-auto border-b border-border p-3 lg:border-r lg:border-b-0" aria-label={S.nav.sessions}>
+    <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[auto_minmax(0,1fr)] lg:grid-cols-[18rem_1fr] lg:grid-rows-1">
+      <aside className="max-h-44 min-h-0 overflow-auto border-b border-border p-3 lg:max-h-none lg:border-r lg:border-b-0" aria-label={S.nav.sessions}>
         <div className="mb-3 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <StreamPill status={stream} />
         </div>
+        {data && failed && <p role="status" className="mb-3 text-xs text-tone-bad">{S.sessions.listStale}</p>}
         {!data ? (
-          <Skeleton className="h-40" />
+          failed ? <Empty>{S.sessions.listFailed}</Empty> : <Skeleton className="h-40" />
         ) : !entries.length ? (
           <Empty>{S.sessions.neverRan}</Empty>
         ) : (
@@ -93,7 +98,7 @@ export function SessionsScreen({ data, stream, runStatus }: { data: SessionsView
           </>
         )}
       </aside>
-      <section className="min-h-0 overflow-hidden p-4">{sel ? <Detail key={sel.key} e={sel} /> : <Empty>{data && entries.length ? S.sessions.pick : ""}</Empty>}</section>
+      <section className="min-h-0 overflow-auto p-4 xl:overflow-hidden">{sel ? <Detail key={sel.key} e={sel} beat={beat} /> : <Empty>{data && entries.length ? S.sessions.pick : ""}</Empty>}</section>
     </div>
   );
 }
@@ -123,8 +128,9 @@ function Row({ e, sel, onPick, role }: { e: Entry; sel: Entry | undefined; onPic
 }
 
 /** The chosen session: its conversation with the composer under it, its events beside it. */
-function Detail({ e }: { e: Entry }) {
-  const { chat, failed, reload } = useChat(e);
+function Detail({ e, beat }: { e: Entry; beat?: number }) {
+  const { reload, ...conversation } = useChat(e, beat);
+  const { chat } = conversation;
   const models = chat?.models ?? [];
   const model = models.at(-1);
   const rows = activityRows(e.timeline, true);
@@ -156,10 +162,10 @@ function Detail({ e }: { e: Entry }) {
             Trabalho só nesta máquina em <span className="font-mono">{w.worktree}</span>: {unpublishedText(w)}
           </p>
         ))}
-        <Chat e={e} chat={chat} failed={failed} />
+        <Chat e={e} {...conversation} />
         {e.role !== "system" && <Send e={e} model={model} onSent={reload} />}
       </div>
-      <aside className="min-h-0 overflow-auto rounded-lg border border-border p-3" aria-label={S.sessions.timeline(e.timeline.length)}>
+      <aside className="min-h-40 overflow-auto rounded-lg xl:min-h-0 border border-border p-3" aria-label={S.sessions.timeline(e.timeline.length)}>
         <h4 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{S.sessions.timeline(e.timeline.length)}</h4>
         {hidden.length > 0 && <p className="mb-2 text-xs text-muted-foreground">{hidden.map(([t, n]) => S.sessions.hidden(n, t)).join(" · ")}</p>}
         {rows.length ? (
@@ -183,69 +189,138 @@ function Detail({ e }: { e: Entry }) {
   );
 }
 
-/** The session's conversation from its transcript; polled while the session runs. */
 /** One session's conversation with its composer, without the events column: the chat drawer. */
 export function ChatPane({ e }: { e: Entry }) {
-  const { chat, failed, reload } = useChat(e);
+  const { reload, ...conversation } = useChat(e);
   return (
     <div className="flex min-h-0 flex-1 flex-col px-4 pb-4">
-      <Chat e={e} chat={chat} failed={failed} />
-      <Send e={e} model={chat?.models.at(-1)} onSent={reload} />
+      <Chat e={e} {...conversation} />
+      <Send e={e} model={conversation.chat?.models.at(-1)} onSent={reload} />
     </div>
   );
 }
 
-function useChat(e: Entry): { chat: SessionChat | null | undefined; failed: boolean; reload: () => void } {
-  const [chat, setChat] = useState<SessionChat | null | undefined>(undefined);
+interface Reading {
+  /** undefined = not read yet; null = could not be read. */
+  chat: Conversation | null | undefined;
+  /** The last refresh failed. */
+  failed: boolean;
+  retry: () => void;
+  /** Reads the page before the first item. `place` runs the change, so the caller can keep the reader where they are. */
+  loadOlder: (place: (change: () => void) => void) => Promise<void>;
+  /** `moved`: the cursor no longer belongs to this conversation; `newest` starts again from its last page. */
+  olderState: "idle" | "loading" | "failed" | "moved";
+  newest: () => void;
+}
+
+/** The session's conversation from its transcript; read again while the session runs. */
+function useChat(e: Entry, beat?: number): Reading & { reload: () => void } {
+  const [chat, setChat] = useState<Conversation | null | undefined>(undefined);
   const [failed, setFailed] = useState(false);
+  const [olderState, setOlderState] = useState<Reading["olderState"]>("idle");
   const [tick, setTick] = useState(0);
   // A message waiting for the session keeps the poll on even when the session looks idle: the
   // reply (and the "delivered" mark) is what the owner is watching for.
   const waiting = !!chat?.items.some((i) => i.owner && !i.owner.delivered);
+  const active = e.state === "running" || waiting || tick > 0;
+  const asked = useRef(0);
+  const shown = useRef(0);
+  const load = useCallback(async (fresh = false) => {
+    const mine = ++asked.current;
+    const c = await loadChat(e.key);
+    // Late, and a newer answer is already on screen. An answer slower than the beat still counts:
+    // dropping it because another read has started would leave a slow host with nothing, ever.
+    if (mine < shown.current) return;
+    shown.current = mine;
+    // null is any failed request (HTTP, network, timeout). One bad poll must not wipe the
+    // conversation already on screen: keep it and say the refresh failed.
+    setFailed(c === null);
+    setChat((prev) => (c ? withNewest(fresh ? null : prev, c) : (prev ?? null)));
+  }, [e.key]);
+  // No reset here: Detail is keyed on the session, so switching sessions remounts with fresh
+  // state, and a reset on e.state (running → finished) would drop a loaded conversation.
+  useEffect(() => void load(), [load, e.state, waiting, tick, active ? beat : undefined]);
   useEffect(() => {
-    // No reset here: Detail is keyed on the session, so switching sessions remounts with fresh
-    // state, and a reset on e.state (running → finished) would drop a loaded conversation.
-    let live = true;
-    const load = async () => {
-      const c = await loadChat(e.key);
-      if (!live) return;
-      // null is any failed request (HTTP, network, timeout). One bad poll must not wipe the
-      // conversation already on screen: keep it and say the refresh failed.
-      setFailed(c === null);
-      setChat((prev) => c ?? prev ?? null);
-    };
-    void load();
-    if (e.state !== "running" && !waiting && !tick) return () => { live = false; };
-    const t = setInterval(load, 4000);
-    return () => { live = false; clearInterval(t); };
-  }, [e.key, e.state, waiting, tick]);
-  return { chat, failed, reload: () => setTick((n) => n + 1) };
+    if (!active || beat !== undefined) return;
+    const t = setInterval(() => void load(), 4000);
+    return () => clearInterval(t);
+  }, [load, active, beat !== undefined]);
+
+  const cursor = chat?.older;
+  const busy = useRef(false);
+  // Another cursor is another page to ask for: what went wrong with the last one is over.
+  useEffect(() => setOlderState("idle"), [cursor]);
+  const loadOlder: Reading["loadOlder"] = async (place) => {
+    if (!cursor || busy.current) return;
+    busy.current = true;
+    setOlderState("loading");
+    const page = await loadOlderChat(e.key, cursor);
+    busy.current = false;
+    if (page === "moved") return setOlderState("moved");
+    place(() => {
+      // `path: null` is an answer without a transcript: not the beginning of this one.
+      setOlderState(page?.path ? "idle" : "failed");
+      if (page?.path) setChat((prev) => (prev ? withOlder(prev, page, cursor) : prev));
+    });
+  };
+  return { chat, failed, retry: () => void load(), newest: () => void load(true), loadOlder, olderState, reload: () => setTick((n) => n + 1) };
 }
 
-function Chat({ e, chat, failed }: { e: Entry; chat: SessionChat | null | undefined; failed: boolean }) {
-  const end = useRef<HTMLDivElement>(null);
+function Chat({ e, chat, failed, retry, newest, loadOlder, olderState }: Reading & { e: Entry }) {
+  const box = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
+  const atEnd = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight < 80;
   const n = chat?.items.length ?? 0;
-  // Keyed on the last item, not the count: the server caps the window at 400, so on a long
-  // transcript the count stops changing while new messages keep arriving.
+  // Keyed on the last item, not the count: loading older ones changes the count and is not news.
   const last = chat?.items.at(-1)?.id;
   // Follow new messages only while the reader is at the bottom; scrolling up to read stays put.
   useEffect(() => {
-    if (stick.current) end.current?.scrollIntoView({ block: "end" });
+    if (stick.current && box.current) box.current.scrollTop = box.current.scrollHeight;
   }, [last]);
 
+  // What is being read stays where it is: the first line in view is put back at the
+  // same height after the change. The browser's own anchoring is off (`overflow-anchor`): Safari has none, and
+  // the others do nothing at the very top, which is where this happens.
+  const older = () =>
+    void loadOlder((change) => {
+      const el = box.current;
+      if (!el) return change();
+      const top = el.getBoundingClientRect().top;
+      const seen = [...el.querySelectorAll("[data-line]")]
+        .map((line) => ({ line, y: line.getBoundingClientRect() }))
+        .filter(({ y }) => y.height > 0 && y.bottom > top)
+        .map(({ line, y }) => ({ line, y: y.top }));
+      flushSync(change);
+      // A result whose call has just arrived leaves its line and goes into the call: something must close
+      // that gap, and it is the little above it, not the text below.
+      const held = seen[seen.findLastIndex(({ line }) => !line.isConnected) + 1];
+      if (held) el.scrollTop += held.line.getBoundingClientRect().top - held.y;
+    });
+
+  const running = e.state === "running";
+  const load = useCallback((id: string) => loadCall(e.key, id), [e.key]);
   const body =
     chat === undefined ? <p className="text-sm text-muted-foreground">{S.sessions.chatLoading}</p>
-    : chat === null ? <Empty>{source().kind === "http" ? S.sessions.chatFailed : S.sessions.chatReason.unavailable}</Empty>
+    : chat === null ? (
+      <Empty>
+        <p role="alert">{S.sessions.chatFailed}</p>
+        <Button size="sm" variant="outline" className="mt-2" onClick={retry}>{S.sessions.retry}</Button>
+      </Empty>
+    )
     : !chat.path && !n ? <Empty>{S.sessions.chatReason[chat.reason ?? "no-transcript"] ?? S.sessions.noTranscript}</Empty>
-    : !n ? <Empty>{S.sessions.chatEmpty}</Empty>
+    : !n && !chat.older ? <Empty>{S.sessions.chatEmpty}</Empty>
     : (
       <ol className="mx-auto max-w-3xl space-y-4">
-        {failed && <li className="text-center text-xs text-tone-bad">{S.sessions.chatStale}</li>}
-        {chat.truncated && <li className="text-center text-xs text-muted-foreground">{S.sessions.chatTruncated}</li>}
-        {turns(chat.items).map((t, i, all) =>
+        {chat.older && (
+          <li className="text-center">
+            <button type="button" onClick={olderState === "moved" ? newest : older} className={`text-xs hover:text-foreground ${olderState === "failed" || olderState === "moved" ? "text-tone-bad" : "text-muted-foreground"}`}>
+              {olderState === "loading" ? S.sessions.olderLoading : olderState === "moved" ? S.sessions.olderMoved : olderState === "failed" ? S.sessions.olderFailed : S.sessions.older}
+            </button>
+          </li>
+        )}
+        {turns(chat.items, chat.breaks).map((t, i, all) =>
           t.kind === "tools" ? (
-            <Tools key={t.items[0]?.id} items={t.items} live={e.state === "running" && i === all.length - 1} />
+            <Tools key={t.key} rows={t.rows} live={running && i === all.length - 1} running={running} load={load} />
           ) : (
             <Said key={t.item.id} m={t.item} switched={t.switched} />
           ),
@@ -253,66 +328,68 @@ function Chat({ e, chat, failed }: { e: Entry; chat: SessionChat | null | undefi
       </ol>
     );
   return (
-    <div
-      className="min-h-0 flex-1 overflow-auto py-3"
-      onScroll={(x) => {
-        const el = x.currentTarget;
-        stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
-      }}
-    >
-      {body}
-      <div ref={end} />
-    </div>
+    <>
+      <div
+        ref={box}
+        data-testid="chat"
+        className="min-h-0 flex-1 overflow-auto py-3 [overflow-anchor:none]"
+        onScroll={(x) => {
+          stick.current = atEnd(x.currentTarget);
+          // A failed page waits for the button: scrolling is not a reason to ask again and again.
+          if (x.currentTarget.scrollTop < 200 && olderState === "idle") older();
+        }}
+        onClick={(x) => {
+          // Opening something to read it stops the following, or the next message would push it away.
+          const d = (x.target as Element).closest("summary")?.parentElement as HTMLDetailsElement | undefined;
+          const el = x.currentTarget;
+          if (d) requestAnimationFrame(() => { stick.current = !d.open && atEnd(el); });
+        }}
+      >
+        {body}
+      </div>
+      {/* Under the scroller: a line that comes and goes above the text would move it. */}
+      {failed && !!chat && <p role="status" className="py-1 text-center text-xs text-tone-bad">{S.sessions.chatStale}</p>}
+    </>
   );
 }
 
-/**
- * The transcript as turns, the way Conductor shows a session: what was said is prose, and every run
- * of tool calls between two messages folds into one "N tools" line. A session is mostly tool calls,
- * and one row each buried the few lines of text that say what is going on.
- */
-type Turn = { kind: "tools"; items: ChatItem[] } | { kind: "said"; item: ChatItem; switched: boolean };
-export function turns(items: ChatItem[]): Turn[] {
-  const out: Turn[] = [];
-  let model: string | undefined;
-  for (const m of items) {
-    if (m.kind === "tool" || m.kind === "error" || m.kind === "meta") {
-      const last = out.at(-1);
-      if (last?.kind === "tools") last.items.push(m);
-      else out.push({ kind: "tools", items: [m] });
-      continue;
-    }
-    // The model is named on a reply only where it changed: the header says the current one.
-    out.push({ kind: "said", item: m, switched: !!m.model && !!model && m.model !== model });
-    if (m.model) model = m.model;
-  }
-  return out;
-}
-
-export function Tools({ items, live }: { items: ChatItem[]; live: boolean }) {
-  const errors = items.filter((m) => m.kind === "error").length;
-  const calls = items.filter((m) => m.kind === "tool").length;
-  // The last group of a running session stays open: it is what the agent is doing right now.
+/** @param load reads one call in full; without it a call is only its line */
+export function Tools({ rows, live, running, load }: { rows: ToolRow[]; live: boolean; running: boolean; load?: (id: string) => Promise<SessionCall | null> }) {
+  // Until the reader says otherwise, the last group of a running session is open (it is what the agent is
+  // doing right now) and the others are not. A call opened inside keeps the group open when it stops being the last.
+  const [chosen, setChosen] = useState<boolean | null>(null);
+  const open = chosen ?? live;
+  const keep = useCallback(() => setChosen(true), []);
+  const lines = rows.filter((r) => !r.meta);
+  const calls = lines.filter((r) => r.call).length;
+  const errors = lines.filter((r) => r.result?.kind === "error").length;
   return (
     <li>
-      <details open={live || undefined} className="group">
-        <summary className="flex cursor-pointer list-none items-center gap-2 text-sm text-muted-foreground hover:text-foreground">
+      <details open={open} className="group">
+        <summary
+          data-line
+          onClick={(x) => {
+            x.preventDefault();
+            setChosen(!open);
+          }}
+          className="flex cursor-pointer list-none items-center gap-2 text-sm text-muted-foreground hover:text-foreground"
+        >
           <span aria-hidden className="shrink-0 transition-transform group-open:rotate-90">›</span>
-          <span className="shrink-0 whitespace-nowrap">{S.sessions.tools(calls)}</span>
+          <span className="shrink-0 whitespace-nowrap">{!calls && lines.length ? S.sessions.orphans(lines.length) : S.sessions.tools(calls)}</span>
           {errors > 0 && <span className="shrink-0 whitespace-nowrap text-tone-bad">· {S.sessions.toolErrors(errors)}</span>}
-          {!live && <span className="truncate font-mono text-xs">{items.findLast((m) => m.kind === "tool")?.text}</span>}
+          {!open && <span className="truncate font-mono text-xs">{lines.findLast((r) => r.call)?.call?.text}</span>}
         </summary>
         <ul className="mt-2 space-y-1 border-l border-border pl-4">
-          {items.map((m) =>
-            m.kind === "meta" ? (
-              <li key={m.id} className="text-xs text-muted-foreground">
+          {rows.map((r) =>
+            r.meta ? (
+              <li key={r.key} data-line className="text-xs text-muted-foreground">
                 <details>
-                  <summary className="cursor-pointer">{S.sessions.meta} · {m.ts ? hhmm(m.ts) : ""}</summary>
-                  <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-2">{m.text}</pre>
+                  <summary className="cursor-pointer">{S.sessions.meta} · {r.meta.ts ? hhmm(r.meta.ts) : ""}</summary>
+                  <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-2">{r.meta.text}</pre>
                 </details>
               </li>
             ) : (
-              <li key={m.id} className={`truncate font-mono text-xs ${m.kind === "error" ? "text-tone-bad" : "text-muted-foreground"}`} title={m.text}>{m.text}</li>
+              <Call key={r.key} call={r.call} result={r.result} running={running} load={load} onOpen={keep} />
             ),
           )}
         </ul>
@@ -321,12 +398,72 @@ export function Tools({ items, live }: { items: ChatItem[]; live: boolean }) {
   );
 }
 
+/** One tool call and its result, together. Opening it reads both in full. */
+function Call({ call, result, running, load, onOpen }: { call?: ChatItem; result?: ChatItem; running: boolean; load?: (id: string) => Promise<SessionCall | null>; onOpen: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [full, setFull] = useState<SessionCall | null | undefined>(undefined);
+  const id = call?.callId ?? result?.callId;
+  const pending = running ? S.sessions.callPending : S.sessions.callNoResult;
+  const error = result?.kind === "error";
+  const read = useCallback(async () => {
+    const c = id && load ? await load(id) : null;
+    setFull((prev) => c ?? prev ?? null);
+  }, [id, load]);
+  // Read again when the result of an open call arrives.
+  useEffect(() => {
+    if (open) void read();
+  }, [open, read, !!result]);
+  const line = (
+    <>
+      <span className={`min-w-0 truncate ${error ? "text-tone-bad" : ""}`} title={call?.text}>{call ? call.text : S.sessions.orphan}</span>
+      {/* A call the transcript gave no id cannot be told answered from not. */}
+      {id && <span className={`ml-auto shrink-0 font-sans ${error ? "text-tone-bad" : result ? "text-tone-ok" : "text-tone-warn"}`}>{error ? S.sessions.callError : result ? S.sessions.callOk : pending}</span>}
+    </>
+  );
+  return (
+    <li data-line className="font-mono text-xs text-muted-foreground">
+      {id && load ? (
+        <details onToggle={(x) => { setOpen(x.currentTarget.open); if (x.currentTarget.open) onOpen(); }}>
+          <summary className="flex cursor-pointer list-none gap-2 hover:text-foreground">{line}</summary>
+          {open && (
+            <div className="my-1 space-y-1 rounded-md bg-muted p-2 text-foreground">
+              {full === undefined ? S.sessions.callLoading : full === null ? (
+                <>
+                  <span role="alert" className="text-tone-bad">{S.sessions.callFailed}</span>{" "}
+                  <button type="button" className="underline" onClick={() => void read()}>{S.sessions.retry}</button>
+                </>
+              ) : (
+                <>
+                  <Part title={S.sessions.callInput} text={full.input} none={S.sessions.orphanText} />
+                  <Part title={S.sessions.callOutput} text={full.output} none={pending} />
+                </>
+              )}
+            </div>
+          )}
+        </details>
+      ) : (
+        <div className="flex gap-2">{line}</div>
+      )}
+      {error && !open && <div className="truncate text-tone-bad" title={result.text}>{result.text}</div>}
+    </li>
+  );
+}
+
+function Part({ title, text, none }: { title: string; text: string | null; none: string }) {
+  return (
+    <section>
+      <h5 className="font-sans text-muted-foreground">{title}</h5>
+      {text ? <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-words">{text}</pre> : <p className="font-sans text-muted-foreground">{text === null ? none : S.sessions.callEmpty}</p>}
+    </section>
+  );
+}
+
 export function Said({ m, switched }: { m: ChatItem; switched: boolean }) {
   const at = m.ts ? hhmm(m.ts) : "";
   // What was asked sits in a block; what the agent says is plain prose, full width.
   if (m.owner)
     return (
-      <li className="ml-auto w-fit max-w-[85%] rounded-xl bg-muted px-4 py-3 text-sm">
+      <li data-line className="ml-auto w-fit max-w-[85%] rounded-xl bg-muted px-4 py-3 text-sm">
         <div className="whitespace-pre-wrap break-words">{m.text}</div>
         <div className="mt-1 text-right text-[10px] text-muted-foreground">
           {S.sessions.you} · {at} · {m.owner.delivered ? S.sessions.delivered : S.sessions.waiting}
@@ -335,12 +472,12 @@ export function Said({ m, switched }: { m: ChatItem; switched: boolean }) {
     );
   if (m.kind !== "assistant")
     return (
-      <li className="rounded-xl bg-muted px-4 py-3 text-sm">
+      <li data-line className="rounded-xl bg-muted px-4 py-3 text-sm">
         <div className="whitespace-pre-wrap break-words">{m.text}</div>
       </li>
     );
   return (
-    <li className="text-sm leading-relaxed">
+    <li data-line className="text-sm leading-relaxed">
       <Md text={m.text} />
       <div className="mt-1 text-[10px] text-muted-foreground" title={m.model}>
         {switched && m.model ? <span className="mr-1 font-mono text-brand">→ {modelName(m.model)}</span> : null}

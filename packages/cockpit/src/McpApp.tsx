@@ -12,6 +12,7 @@ import { StatusDot, Empty, ReadFailed, Section, Skeleton } from "./components/hu
 import { OverviewScreen, RoundCard } from "./components/hub-overview.tsx";
 import { PagesScreen } from "./components/hub-pages.tsx";
 import { RoutesSection } from "./components/hub-routes.tsx";
+import { SessionsScreen } from "./components/hub-sessions.tsx";
 import { HostReads, TimePanel } from "./components/hub-time.tsx";
 import { WhereSection } from "./components/hub-verdict.tsx";
 import { QuestionCard } from "./components/hub-waiting.tsx";
@@ -27,12 +28,14 @@ import {
   type OwnerTask,
   type PlanOverview,
   type Question,
+  type SessionsView,
   loadComponents,
   loadContext,
   loadHub,
   loadNewEvents,
   loadPlanOverview,
   loadQuestions,
+  loadSessions,
   loadTasks,
   pollHub,
   tool,
@@ -50,6 +53,7 @@ const SCREENS = [
   ["golive", "Go-live"],
   ["tasks", "Tasks"],
   ["activity", "Activity"],
+  ["sessions", "Sessions"],
   ["waiting", "Waiting on you"],
 ] as const;
 type Screen = (typeof SCREENS)[number][0];
@@ -123,6 +127,11 @@ function Run({ bridge, host, onContext, onBack, onRefused }: HostProps & { onBac
   const [questions, setQuestions] = useState<Question[]>([]);
   const [urls, setUrls] = useState<{ prodUrl: string | null; candUrl: string | null }>({ prodUrl: null, candUrl: null });
 
+  const [sessions, setSessions] = useState<SessionsView | null>(null);
+  const [sessionsFailed, setSessionsFailed] = useState(false);
+  // Counted by the polling below, so the Sessions screen reads on it and needs no timer of its own.
+  const [reads, setReads] = useState(0);
+  const [beat, setBeat] = useState(0);
   // When the polling below last let the open screen's panels read (HostReads), so they need no timer.
   const [panelsAt, setPanelsAt] = useState(0);
   const [answered, setAnswered] = useState(LOADING);
@@ -154,10 +163,24 @@ function Run({ bridge, host, onContext, onBack, onRefused }: HostProps & { onBac
     if (q) setQuestions(q);
     // What THIS reading answered: a screen that would show an old "ready" says it could not read instead.
     setAnswered(readsOf(h, p, lib));
+    setReads((n) => n + 1);
     // Readiness, coverage and time walk the run files: about every 30 s, not on every burst of events.
     const now = Date.now();
     setPanelsAt((at) => (now - at > 25_000 ? now : at));
   }, [onRefused]);
+  // The list carries every agent's events: only read while its screen is open.
+  useEffect(() => {
+    if (screen !== "sessions") return;
+    let live = true;
+    void loadSessions().then((s) => {
+      if (!live) return;
+      setSessions((prev) => s ?? prev);
+      setSessionsFailed(!s);
+    });
+    return () => {
+      live = false;
+    };
+  }, [screen, reads]);
   useEffect(() => {
     void loadContext().then((c) => c && setUrls({ prodUrl: c.prodUrl, candUrl: c.candUrl }));
   }, []);
@@ -176,6 +199,7 @@ function Run({ bridge, host, onContext, onBack, onRefused }: HostProps & { onBac
       const r = await loadNewEvents(cursor.current);
       if (mine !== turn) return;
       setLogError(!r);
+      setBeat((n) => n + 1);
       if (r) {
         cursor.current = r.cursor;
         if (r.replace) setEvents(r.items.slice(-4000));
@@ -260,6 +284,7 @@ function Run({ bridge, host, onContext, onBack, onRefused }: HostProps & { onBac
             <TasksScreen tasks={tasks} hub={hub} library={library} pages={plan?.pages.map((p) => p.path) ?? []} onCreated={() => void refresh()} />
           )}
           {screen === "activity" && <ActivityScreen events={events} read={logError === null ? "loading" : logError ? "failed" : "ok"} />}
+          {screen === "sessions" && <SessionsScreen data={sessions} failed={sessionsFailed} stream="polling" runStatus={st} beat={beat} />}
           {screen === "waiting" && <Waiting questions={questions} onAnswered={() => void refresh()} />}
         </main>
       </div>
