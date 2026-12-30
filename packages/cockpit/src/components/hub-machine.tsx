@@ -1,5 +1,6 @@
 import { loadCapacity } from "../lib/hub.ts";
 import { type ChipTone, fitChip, machineChips } from "../lib/machine.ts";
+import { AccountChip } from "./auth-gate.tsx";
 import { StatusChip } from "./hub-parts.tsx";
 import { usePoll } from "./hub-time.tsx";
 
@@ -15,6 +16,11 @@ const toneOf = (t: ChipTone) => (t === "unknown" ? "warn" : t);
  * drawn without a reading, or from a hub that predates the chips, rather than a row of guessed "ok"s.
  */
 export function MachineChips() {
+  // The one piece every header already has, so who is signed in is on every page too.
+  return <div className="flex items-center gap-2"><Chips /><AccountChip /></div>;
+}
+
+function Chips() {
   const c = usePoll(loadCapacity, 0, POLL_MS);
   const chips = machineChips(c);
   if (!c || !chips) return null;

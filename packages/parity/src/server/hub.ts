@@ -14,7 +14,7 @@ import { intakeGaps } from "../intake/gaps.ts";
 import { type LaunchOptions, type LaunchResult, launchMigration } from "../intake/launch.ts";
 import { parseIntake } from "../intake/schema.ts";
 import { type SiteDirectory, fleetDirectoryFromEnv, searchSites, webDirectory } from "../intake/site-directory.ts";
-import { HUB_UI_MIME, HUB_UI_URI, hubTools } from "../hub/tools.ts";
+import { HUB_UI_MIME, HUB_UI_URI, OWNER_WRITE_TOOLS, hubTools } from "../hub/tools.ts";
 import { defaultUiDir, hubAppHtml } from "../hub/app.ts";
 import { HUB_HTML } from "../hub/ui.ts";
 import { type AccessConfig, accessVerifier } from "./access-jwt.ts";
@@ -38,7 +38,8 @@ import { type Logins, createLogins } from "./hub-login.ts";
 import { type Given, SETTING_KEYS, type SettingKey, createSettings } from "./hub-settings.ts";
 import { readQuestions } from "../questions.ts";
 import { intakeApi } from "./intake-routes.ts";
-import { HUB_COOKIE, readBody, send, sendJson } from "./hub-util.ts";
+import { DENIED_TEXT, type Person, type SignInOptions, createSignIn, secureOrigin } from "./hub-sign-in.ts";
+import { HUB_COOKIE, cookieOf, isLoopback, readBody, send, sendJson } from "./hub-util.ts";
 import type { ServerHandle } from "./proxy-server.ts";
 
 /**
@@ -63,6 +64,9 @@ import type { ServerHandle } from "./proxy-server.ts";
  * ever sent: the page is same-origin, and a wildcard here would let any site
  * the owner visits read their migration from the LAN.
  *
+ * With `signIn`, none of that opens the hub: people sign in with Studio (`hub-sign-in.ts`) and
+ * `personGate` decides, in one place, before any route.
+ *
  * Several migrations. The hub serves one or many: each is a `Migration` (local `.parity/`, or
  * another hub reached over its own authenticated API) and every route that belongs to one lives
  * under `/m/<id>/…`. A single migration is also served unscoped, at `/`, so a one-migration hub
@@ -85,6 +89,8 @@ export interface HubOptions {
   token?: string;
   /** Behind Cloudflare Access: a valid `Cf-Access-Jwt-Assertion` is accepted instead of the token for web, API and `/mcp` requests (never launching: that keeps its own admin token). Needs `token` too (LAN and CLI clients keep the bearer). */
   access?: AccessConfig;
+  /** People sign in with Studio (src/server/hub-sign-in.ts). On, the shared token and the admin token open nothing. */
+  signIn?: SignInOptions;
   /** Production URL for the side-by-side panes (default: migration.json `source.prodUrl`). */
   prodUrl?: string;
   /** Candidate URL for the side-by-side panes. */
@@ -159,8 +165,7 @@ const STATIC_MIME: Record<string, string> = {
   ".map": "application/json",
 };
 
-export const isLoopback = (host: string) =>
-  host === "127.0.0.1" || host === "localhost" || host === "::1" || host.startsWith("127.");
+export { isLoopback };
 
 const slugOf = (s: string) =>
   s
@@ -177,14 +182,6 @@ const NOT_FIG = "not a Figma .fig file (expected a zip or fig-kiwi): use File > 
 
 const sha = (s: string) => createHash("sha256").update(s).digest();
 const safeEq = (a: string, b: string) => timingSafeEqual(sha(a), sha(b));
-
-function cookieOf(req: IncomingMessage, name: string): string | null {
-  for (const part of (req.headers.cookie ?? "").split(";")) {
-    const i = part.indexOf("=");
-    if (i > 0 && part.slice(0, i).trim() === name) return part.slice(i + 1).trim();
-  }
-  return null;
-}
 
 const PAGE_CSP =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
@@ -238,12 +235,23 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   if (!isLoopback(host) && opts.migrations?.some((s) => !isRemote(s) && s.writes)) {
     throw new Error(`refusing to bind ${host} with the cockpit's writes on — parity cockpit is loopback only; use parity hub to reach a run from elsewhere`);
   }
-  if (!isLoopback(host) && !token) {
+  if (!isLoopback(host) && !token && !opts.signIn) {
     throw new Error(
       `refusing to bind ${host} without a token — it serves the migration and takes tasks. Pass --token <t> or set PARITY_HUB_TOKEN (e.g. openssl rand -hex 16).`,
     );
   }
   if (opts.access && !token) throw new Error("--trust-access needs --token too: /mcp keeps the bearer token");
+  // Access says a request passed Cloudflare, not who is in the org: two ways in would mean the weaker one counts.
+  if (opts.access && opts.signIn) throw new Error("--trust-access and sign-in with Studio cannot be combined (Access can stay in front of the hub without the flag)");
+  // Read once: the address Studio sends people back to must not move under a running hub.
+  const publicUrl = opts.signIn ? settings.get("publicUrl") : undefined;
+  if (opts.signIn && !publicUrl && !isLoopback(host)) throw new Error("sign-in with Studio outside loopback needs --public-url (https): it is where Studio sends people back to");
+  const publicOrigin = publicUrl ? secureOrigin(publicUrl, "--public-url with sign-in") : null;
+  const listening = () => `http://${host.includes(":") ? `[${host}]` : host}:${(server.address() as AddressInfo).port}`;
+  const hubOrigin = () => publicOrigin ?? listening();
+  const signIn = opts.signIn ? createSignIn(opts.signIn, hubOrigin) : null;
+  /** Who is behind each request, once the gate in `handle` has let it through. */
+  const people = new WeakMap<IncomingMessage, Person>();
   const viaAccess = opts.access ? accessVerifier(opts.access) : null;
   const version = getPackageVersion();
   // The panes' defaults fill what a migration did not set for itself (hub.json or `--prod`); read at start.
@@ -297,6 +305,8 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     return true;
   };
   const hostOk = (req: IncomingMessage) => {
+    // One address: the cookies and Studio's redirect belong to it.
+    if (signIn) return req.headers.host === new URL(hubOrigin()).host;
     // Without a token the only defence against DNS rebinding is the Host header.
     if (token) return true;
     const h = (req.headers.host ?? "").replace(/:\d+$/, "").replace(/^\[|\]$/g, "");
@@ -430,8 +440,12 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   const fleet = fleetDirectoryFromEnv();
   const directories: SiteDirectory[] = opts.directories ?? [...(fleet ? [fleet] : []), webDirectory()];
   const launcher = opts.launcher ?? ((o: LaunchOptions) => launchMigration(o));
+  /** Something can grant admin: a token, or a person's role. */
+  const adminOn = () => Boolean(signIn || adminToken);
+  /** Whether a screen offers the control. With tokens the hub cannot tell until one is typed; with people it can. */
+  const mayAdmin = (req: IncomingMessage) => (signIn ? isAdmin(req) : Boolean(adminToken));
   const isAdmin = (req: IncomingMessage) =>
-    !!adminToken && safeEq(String(req.headers["x-parity-admin"] ?? ""), adminToken);
+    signIn ? people.get(req)?.admin === true : !!adminToken && safeEq(String(req.headers["x-parity-admin"] ?? ""), adminToken);
 
   const maxDesign = opts.maxDesignBytes ?? (Number(process.env.PARITY_HUB_MAX_DESIGN_MB) || 2048) * 1024 * 1024;
   const publisher =
@@ -453,7 +467,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
    */
   async function uploadDesign(req: IncomingMessage, res: ServerResponse, url: URL) {
     const refuse = (status: number, error: string) => sendJson(res, status, { error }, { connection: "close" });
-    if (!adminToken) return refuse(403, "uploading is off: start the hub with --admin-token (or PARITY_HUB_ADMIN_TOKEN)");
+    if (!adminOn()) return refuse(403, "uploading is off: start the hub with --admin-token (or PARITY_HUB_ADMIN_TOKEN)");
     if (!isAdmin(req)) return refuse(403, "the admin token is required to upload (x-parity-admin)");
     if (!/^application\/octet-stream/i.test(req.headers["content-type"] ?? "")) {
       return refuse(415, "content-type must be application/octet-stream");
@@ -553,12 +567,12 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
 
     if (route === "GET capabilities") {
       return sendJson(res, 200, {
-        launch: Boolean(adminToken),
+        launch: adminOn(),
         fleet: fleet
           ? { enabled: true }
           : { enabled: false, note: "set PARITY_FLEET_URL and PARITY_FLEET_TOKEN on the hub host to search the deco fleet" },
         web: { enabled: true, note: "a guess from the brand name: www.<brand>.com.br and .com are probed" },
-        design: { upload: Boolean(adminToken), maxBytes: maxDesign, publish: Boolean(remoteConfig().token || opts.publishDesign) },
+        design: { upload: adminOn(), maxBytes: maxDesign, publish: Boolean(remoteConfig().token || opts.publishDesign) },
       });
     }
     if (route === "GET sites") {
@@ -580,7 +594,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       return sendJson(res, 200, { path: file });
     }
     if (route === "POST launch") {
-      if (!adminToken) {
+      if (!adminOn()) {
         return sendJson(res, 403, { error: "launching is off: start the hub with --admin-token (or PARITY_HUB_ADMIN_TOKEN)" });
       }
       if (!isAdmin(req)) return sendJson(res, 403, { error: "the admin token is required to launch (x-parity-admin)" });
@@ -625,7 +639,14 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://hub");
     const path = url.pathname;
-    if (!hostOk(req)) return sendJson(res, 403, { error: "bad Host header" });
+    // The two machine doors carry their own credential and are reached at whatever address the machine has.
+    const mr = /^\/api\/claude-accounts\/(lease|report)$/.exec(path);
+    const chatDoor = /^(?:\/m\/[^/]+)?\/api\/chat\/bot$/.test(path);
+    if (!hostOk(req) && !(signIn && (mr || chatDoor))) {
+      // `localhost` for `127.0.0.1`, or the LAN address: a page goes to the one address, anything else is refused.
+      if (signIn && req.method === "GET" && !path.startsWith("/api/")) return void res.writeHead(302, { location: `${hubOrigin()}${path}${url.search}`, "cache-control": "no-store" }).end();
+      return sendJson(res, 403, { error: "bad Host header" });
+    }
     if (!originOk(req)) return sendJson(res, 403, { error: "cross-origin request refused" });
 
     if (path === "/manifest.webmanifest") {
@@ -646,15 +667,20 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
 
     // A sandbox machine asks for an account with ITS credential, not the hub token: it is authenticated
     // here, before the token gate, and nowhere else.
-    const mr = /^\/api\/claude-accounts\/(lease|report)$/.exec(path);
     if (mr) return machineRoute(req, res, mr[1] as "lease" | "report");
 
     // deco.chat delivers replies here, signed: the signature is the credential, so this sits before the token gate.
-    if (/^(?:\/m\/[^/]+)?\/api\/chat\/bot$/.test(path)) return chatBotRoute(req, res);
+    if (chatDoor) return chatBotRoute(req, res);
+
+    if (signIn) {
+      if (path.startsWith("/auth/")) return signIn.route(req, res, url);
+      if (await personGate(signIn, req, res, path)) return;
+    }
 
     // `?token=` once: trade it for the cookie and drop it from the URL.
     const q = url.searchParams.get("token");
     if (
+      !signIn &&
       token &&
       q !== null &&
       req.method === "GET" &&
@@ -672,7 +698,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
 
     const jwt = req.headers["cf-access-jwt-assertion"];
     const accessOk = viaAccess ? await viaAccess(typeof jwt === "string" ? jwt : undefined) : false;
-    if (!accessOk && !authed(req)) {
+    if (!signIn && !accessOk && !authed(req)) {
       return send(
         res,
         401,
@@ -684,6 +710,8 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       );
     }
 
+    // The app asks this first, to know whether it has a sign-in screen to show.
+    if (path === "/auth/session" && req.method === "GET") return sendJson(res, 200, { signIn: false });
     if (path === "/mcp") return mcp(req, res);
 
     // The list is the hub's own route, never scoped — but the app inside a migration asks through its
@@ -741,10 +769,53 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       return send(res, 200, HUB_HTML, "text/html", { "content-security-policy": PAGE_CSP });
     }
     // `/new` is a screen of the app, not a file.
-    if ((req.method === "GET" || req.method === "HEAD") && serveApp(res, !scope && (rest === "/new" || rest === "/chat" || rest === "/settings") ? "/" : rest)) return;
+    if ((req.method === "GET" || req.method === "HEAD") && serveApp(res, !scope ? shellPath(rest) : rest)) return;
     if (!mig) return sendJson(res, 404, { error: "not found" });
-    return mig.route(req, res, rest, url, scope, isAdmin(req));
+    const who = people.get(req);
+    return mig.route(req, res, rest, url, scope, isAdmin(req), who && (who.email ?? who.id));
   };
+
+  /** The app's own screens at the root are not files. */
+  const shellPath = (p: string) => (p === "/new" || p === "/chat" || p === "/settings" ? "/" : p);
+
+  /**
+   * The one gate when people sign in: no route below runs without a person of the org, and none has a
+   * second way in. True = answered here. What a session may do is decided here too, closed by default:
+   * a member reads, and a write that nobody listed is the admin's.
+   */
+  async function personGate(auth: NonNullable<typeof signIn>, req: IncomingMessage, res: ServerResponse, path: string): Promise<boolean> {
+    const refuse = (status: number, error: string, code: string) => {
+      sendJson(res, status, { error, code });
+      return true;
+    };
+    const rest = path.replace(/^\/m\/[^/]+(?=\/)/, "");
+    const reads = req.method === "GET" || req.method === "HEAD";
+    // Whatever this origin answers, only the app's own page (which sets its own policy) may run script on it.
+    res.setHeader("content-security-policy", "sandbox; default-src 'none'");
+    const c = await auth.check(req);
+    if ("why" in c) {
+      // The app's shell and bundle are the same for everyone and hold no data; the sign-in screen is in them.
+      // It is also what makes a Strict cookie possible: coming back from Studio, the page loads without it.
+      if (reads && /^\/m\/[^/]+$/.test(path)) {
+        res.writeHead(302, { location: `${path}/`, "cache-control": "no-store" }).end();
+        return true;
+      }
+      if (reads && serveApp(res, rest === path ? shellPath(rest) : rest)) return true;
+      return refuse(c.why === "not-member" ? 403 : c.why === "unreachable" ? 503 : 401, DENIED_TEXT[c.why], c.why);
+    }
+    if (!reads && !auth.sameOrigin(req)) return refuse(403, "cross-origin request refused", "origin");
+    // The compared sites run their own scripts on this origin, where the session is: they could read and
+    // write the hub as the person. Refused until they are served from an origin of their own (#909, slice c).
+    if (/^\/(?:proxy$|p(?:\/|$))/.test(rest)) return refuse(403, "o lado a lado e as prévias ficam desligados quando o hub usa login: os sites comparados rodariam com a sua sessão", "proxy");
+    if (!c.person.admin) {
+      const tool = /^\/api\/tool\/([A-Z_]+)$/.exec(rest)?.[1];
+      const allowed = reads ? !rest.startsWith("/api/intake/") : req.method === "POST" && (rest === "/api/routes/preview" || (tool !== undefined && !OWNER_WRITE_TOOLS.has(tool)));
+      if (!allowed) return refuse(403, "só administradores fazem isto: sua conta acompanha a migração", "role");
+    }
+    people.set(req, c.person);
+    auth.follow(c.session, res);
+    return false;
+  }
 
   const accounts = createAccounts({ dir: opts.accountsDir, localCredentialFile: opts.localCredentialFile });
   const logins = opts.logins ?? createLogins();
@@ -772,7 +843,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
 
   /** The accounts screen. Reading is for anyone the hub lets in and never carries a token; every write is the admin's. */
   async function accountsRoute(req: IncomingMessage, res: ServerResponse, kind: string | undefined, id: string | undefined) {
-    const view = () => ({ ...accounts.view().body, canWrite: Boolean(adminToken && accounts.dir) });
+    const view = () => ({ ...accounts.view().body, canWrite: Boolean(mayAdmin(req) && accounts.dir) });
     if (req.method === "GET" && !kind) return sendJson(res, 200, view());
     const allowed =
       kind === "machines" ? (id === "local" ? ["POST"] : id ? ["DELETE", "PUT"] : ["POST"])
@@ -782,7 +853,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       : kind === "import" ? (id ? [] : ["POST"])
       : ["POST", "PUT"];
     if (!allowed.includes(req.method ?? "")) return sendJson(res, 405, { error: "method not allowed" });
-    if (!adminToken) return sendJson(res, 403, { error: "changing the accounts is off: give the hub an admin token (--admin-token, PARITY_HUB_ADMIN_TOKEN or adminToken in hub-settings.json)" });
+    if (!adminOn()) return sendJson(res, 403, { error: "changing the accounts is off: give the hub an admin token (--admin-token, PARITY_HUB_ADMIN_TOKEN or adminToken in hub-settings.json)" });
     if (!isAdmin(req)) return sendJson(res, 403, { error: "the admin token is required to change the accounts (x-parity-admin)" });
     let body: unknown = {};
     if (req.method !== "DELETE") {
@@ -834,10 +905,10 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   }
 
   /** What the settings page may see: where each key stands, never a secret's value. */
-  const settingsView = () => ({
+  const settingsView = (req: IncomingMessage) => ({
     persisted: Boolean(settings.file),
-    adminConfigured: Boolean(adminToken),
-    canWrite: Boolean(adminToken && settings.file),
+    adminConfigured: adminOn(),
+    canWrite: Boolean((signIn ? people.get(req)?.operator : adminToken) && settings.file),
     keys: settings.view(),
     // Why the bot is silent when the room refuses it for good (a 4xx): status and time, never a url or a token.
     chat: { configured: chatCfg() !== null, error: readChatState(chatFile).error ?? null },
@@ -851,12 +922,13 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   async function settingsRoute(req: IncomingMessage, res: ServerResponse, test: "notify" | "chat" | null) {
     const testNotify = test !== null;
     // `admin` answers only when the header was sent: it is how the unlock dialog tells a wrong token from a right one.
-    if (!testNotify && req.method === "GET") return sendJson(res, 200, req.headers["x-parity-admin"] === undefined ? settingsView() : { ...settingsView(), admin: isAdmin(req) });
+    if (!testNotify && req.method === "GET") return sendJson(res, 200, req.headers["x-parity-admin"] === undefined ? settingsView(req) : { ...settingsView(req), admin: isAdmin(req) });
     if (req.method !== (testNotify ? "POST" : "PUT")) return sendJson(res, 405, { error: "method not allowed" });
-    if (!adminToken) {
+    if (!adminOn()) {
       return sendJson(res, 403, { error: "changing settings is off: give the hub an admin token (--admin-token, PARITY_HUB_ADMIN_TOKEN or adminToken in hub-settings.json)" });
     }
     if (!isAdmin(req)) return sendJson(res, 403, { error: "the admin token is required to change settings (x-parity-admin)" });
+    if (signIn && !people.get(req)?.operator) return sendJson(res, 403, { error: "só quem opera este hub muda as configurações dele" });
     if (test === "chat") {
       const cfg = chatCfg();
       if (!cfg) return sendJson(res, 409, { error: "o bot do chat não está completo: faltam endereço, sala, id, token ou segredo de assinatura" });
@@ -878,14 +950,14 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     }
     // Same invariant as startup: a hub off loopback, or one trusting Access, never runs without a token
     // (Access alone would leave authed() open to everyone and /mcp without its bearer).
-    const r = settings.apply(body ?? {}, { tokenRequired: !isLoopback(host) || Boolean(opts.access), tokenRequiredBy: opts.access ? "access" : "network" });
+    const r = settings.apply(body ?? {}, { tokenRequired: (!isLoopback(host) && !signIn) || Boolean(opts.access), tokenRequiredBy: opts.access ? "access" : "network" });
     if (!r.ok) return sendJson(res, r.status, { error: r.error });
     // Live: the checks above and below read these, so the change holds from the next request on.
     token = settings.get("token");
     adminToken = settings.get("adminToken");
     // The browser that rotated the token keeps its session; every other one needs the new token.
     const cookie = r.changed.includes("token") && token ? { "set-cookie": `${COOKIE}=${sha(token).toString("hex")}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000` } : undefined;
-    return sendJson(res, 200, { ...settingsView(), changed: r.changed }, cookie);
+    return sendJson(res, 200, { ...settingsView(req), changed: r.changed }, cookie);
   }
 
   const chatCfg = () => chatConfig((k) => settings.get(k));
@@ -965,7 +1037,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       return sendJson(res, 200, { migrations: local.map((s) => ({ id: s.id, name: byId.get(s.id)?.name ?? s.id, mention: readChat(s.dir).mention ?? [], allow: readChat(s.dir).allow ?? [], thread: Boolean(readChat(s.dir).thread) })) });
     }
     if (req.method !== "PUT" || !id) return sendJson(res, 405, { error: "method not allowed" });
-    if (!adminToken) return sendJson(res, 403, { error: "changing settings is off: give the hub an admin token" });
+    if (!adminOn()) return sendJson(res, 403, { error: "changing settings is off: give the hub an admin token" });
     if (!isAdmin(req)) return sendJson(res, 403, { error: "the admin token is required to change settings (x-parity-admin)" });
     const dir = localDir(id);
     if (!dir) return sendJson(res, 404, { error: `no local migration "${id}"` });
@@ -986,9 +1058,9 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   /** The general chat (src/hub/general-chat.ts). Reading is the hub token's; sending runs an agent
    *  with bypassed permissions on this machine, so it is the admin token's, like launching. */
   async function generalChatRoute(req: IncomingMessage, res: ServerResponse) {
-    if (req.method === "GET") return sendJson(res, 200, { ...chat.view(), canSend: Boolean(adminToken) });
+    if (req.method === "GET") return sendJson(res, 200, { ...chat.view(), canSend: mayAdmin(req) });
     if (req.method !== "POST") return sendJson(res, 405, { error: "GET or POST" }, { allow: "GET, POST" });
-    if (!adminToken) return sendJson(res, 403, { error: "the chat is off: start the hub with --admin-token (or PARITY_HUB_ADMIN_TOKEN)" });
+    if (!adminOn()) return sendJson(res, 403, { error: "the chat is off: start the hub with --admin-token (or PARITY_HUB_ADMIN_TOKEN)" });
     if (!isAdmin(req)) return sendJson(res, 403, { error: "the admin token is required to chat (x-parity-admin)" });
     if (!/^application\/json/i.test(req.headers["content-type"] ?? "")) return sendJson(res, 415, { error: "content-type must be application/json" });
     let text = "";
@@ -1084,12 +1156,13 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   });
   return {
     port: addr.port,
-    url: `http://${host.includes(":") ? `[${host}]` : host}:${addr.port}`,
+    url: listening(),
     token,
     close: () =>
       new Promise<void>((done) => {
         stopNotify();
         stopChat();
+        signIn?.close();
         server.closeAllConnections();
         server.close(() => done());
       }),
