@@ -68,6 +68,18 @@ describe("classifyPath", () => {
     expect(classifyPath("/sobre/equipe")).toBe("other");
   });
 
+  it("a content slug is not a department, and a department that merely resembles one still is", () => {
+    for (const p of ["/about", "/sobre-nos", "/faq", "/blog"])
+      expect(classifyPath(p)).toBe("other");
+    for (const p of ["/trocadores", "/blogueiras", "/sobretudos"])
+      expect(classifyPath(p)).toBe("plp");
+  });
+
+  it("a page number under /p/ is a listing page, not a product", () => {
+    expect(classifyPath("/shirts/p/2")).toBe("other");
+    expect(classifyPath("/shirts/p/12345")).toBe("pdp");
+  });
+
   it("classifies URLs with uppercase / special chars in slug as other", () => {
     // Heuristic for plp requires all-lowercase / hyphens. Uppercase falls through.
     expect(classifyPath("/Vestidos")).toBe("other");

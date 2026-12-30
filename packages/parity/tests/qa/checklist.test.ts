@@ -1,9 +1,10 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { scenarioById } from "../../src/engine/scenarios.ts";
 import { ALL_CHECKS_BY_NAME } from "../../src/checks/index.ts";
-import { readiness } from "../../src/hub/readiness.ts";
+import { printReadiness } from "../../src/commands/readiness.ts";
+import { readiness, readinessExit } from "../../src/hub/readiness.ts";
 import {
   SECTIONS,
   TEMPLATES,
@@ -247,6 +248,86 @@ describe("cutover items", () => {
     addItem(dir, note);
     recordItem(dir, note.id, { status: "done" });
     expect(checklistReadinessItem(dir)?.status).toBe("unknown");
+  });
+
+  const state = (text: string) => {
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "migration.json"), text);
+  };
+  const gate = () => readiness(dir, { cutover: true });
+  const gateItem = () => gate().items.find((i) => i.id === "cutover");
+
+  it("go-live notes still in migration.json block the --cutover gate", () => {
+    for (const s of [{ goLiveNotes: ["check the tag"] }, { "go-live-checklist": { tag: "check" } }, { golivenote: "check the tag" }]) {
+      state(JSON.stringify({ phase: "go-live", ...s }));
+      expect(gateItem()?.status, JSON.stringify(s)).toBe("unknown");
+      expect(gateItem()?.detail).toContain(Object.keys(s)[0]);
+      expect(gateItem()?.detail).toContain("parity qa checklist add");
+      expect(gate().ready).toBe(false);
+      // Without the flag nothing about it is said.
+      expect(readiness(dir)).not.toHaveProperty("cutover");
+      expect(readiness(dir)).not.toHaveProperty("cutoverNote");
+      expect(readiness(dir).items.map((i) => i.id)).not.toContain("cutover");
+    }
+  });
+
+  it("moving one note does not open the gate for the ones left behind", () => {
+    state(JSON.stringify({ goLiveNotes: ["tag", "dns", "redirects"], golivechecklist: { waf: "check" } }));
+    expect(gateItem()?.detail).toContain("4 nota(s)");
+    addItem(dir, note);
+    expect(gateItem()?.detail).toContain("faltam"); // the checklist's own reading is still shown
+    recordItem(dir, note.id, { status: "done" });
+    expect(gateItem()?.status).toBe("unknown");
+    expect(gateItem()?.detail).toContain("4 nota(s)");
+    expect(gateItem()?.detail).toContain("apague a chave");
+    expect(gate().ready).toBe(false);
+    expect(gate().items.filter((i) => i.id === "cutover")).toHaveLength(1);
+    // Without the flag the checklist reading is shown as before.
+    expect(readiness(dir).cutover?.status).toBe("pass");
+
+    recordItem(dir, note.id, { status: "fail", note: "wrong host" });
+    expect(gateItem()?.status).toBe("fail"); // leftover notes never soften a failure
+    expect(gateItem()?.detail).toContain("4 nota(s)");
+
+    recordItem(dir, note.id, { status: "done" });
+    state('{"goLiveNotes": ["tag"');
+    expect(gateItem()?.status).toBe("unknown");
+    state("{}");
+    expect(gateItem()?.status).toBe("pass");
+  });
+
+  it("a migration.json that cannot be read is unknown, never \"no notes\"", () => {
+    for (const text of ['{"goLiveNotes": ["check', "[]", "null"]) {
+      state(text);
+      expect(gateItem()?.status, text).toBe("unknown");
+      expect(gateItem()?.detail).toContain("ilegível");
+    }
+  });
+
+  it("with nothing noted anywhere the gate says so and its exit code does not move", () => {
+    const says = () => {
+      const { cutoverNote, ...rest } = gate();
+      const plain = readiness(dir);
+      expect(cutoverNote).toContain("nenhum item da virada");
+      expect(rest.items).toEqual(plain.items);
+      expect(readinessExit(gate())).toBe(readinessExit(plain));
+      expect(plain).not.toHaveProperty("cutoverNote");
+    };
+    says(); // no .parity files at all
+    for (const s of [{}, { goLiveNotes: [] }, { goLiveNotes: {} }, { goLiveNotes: " " }, { goLiveNotes: null }, { notes: ["x"] }]) {
+      state(JSON.stringify(s));
+      says();
+    }
+    initChecklist(dir, { sections: ["forms"] }); // a checklist, but no cutover item in it
+    says();
+
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      printReadiness(gate());
+      expect(log.mock.calls.flat().join("\n")).toContain("nenhum item da virada");
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it("add refuses an id in use, so a verdict is never replaced", () => {

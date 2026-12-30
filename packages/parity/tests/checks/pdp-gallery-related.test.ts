@@ -150,4 +150,33 @@ describe("pdpGalleryRelated", () => {
     );
     expect(r.issues.map((i) => i.id)).toEqual(["pdp-gallery:mobile:no-related"]);
   });
+
+  it("judges /produto/ and proven /produtos/ PDPs", () => {
+    for (const path of ["/produto/camisa", "/produtos/camisa"]) {
+      const url = `https://example.com${path}`;
+      const r = pdpGalleryRelated(
+        makeContext({
+          prodPages: [makePageCapture({ url, html: FULL_PDP_HTML, side: "prod" })],
+          candPages: [makePageCapture({ url, html: BAD_PDP_HTML, side: "cand" })],
+        }),
+      );
+      expect(r.issues.some((i) => i.id.endsWith(":lost-main"))).toBe(true);
+    }
+  });
+
+  it("FALSE POSITIVE: /produtos/<category> with buy buttons on its cards is not a PDP without a gallery", () => {
+    const r = pdpGalleryRelated(
+      makeContext({
+        candPages: [
+          makePageCapture({
+            url: "https://example.com/produtos/camisas",
+            html: "<ul><li>R$ 10 <button>Comprar</button></li><li>R$ 20 <button>Comprar</button></li></ul>",
+            side: "cand",
+          }),
+        ],
+      }),
+    );
+    expect(r.status).toBe("skipped");
+    expect(r.issues).toEqual([]);
+  });
 });

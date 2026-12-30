@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as cheerio from "cheerio";
+import { BUY_BUTTON_RE, hasProductEvidence } from "../checks/lib/product-evidence.ts";
 import { classifyLiveStack } from "../migrate/sources/classify.ts";
 
 export type Platform =
@@ -32,30 +33,96 @@ const COMMERCE_PLATFORMS: ReadonlySet<Platform> = new Set<Platform>([
 ]);
 
 /**
- * Map a detected platform to a default site profile. Known storefront
- * platforms are commerce; a bare framework (`deco`) or an unrecognized stack
- * (`custom`) defaults to content — the safe assumption for a site that showed
- * no commerce signal. The user can always override with `--profile`.
+ * The site profile a detected platform implies, or null when it implies none: a bare framework
+ * (`deco`) and an unrecognised stack (`custom`) carry both blogs and stores, so neither may pick
+ * the profile. `custom` used to mean `content` here, which turned the commerce checks off for
+ * every store on a platform we have no markers for (#916).
  */
-export function profileForPlatform(platform: Platform): SiteProfile {
-  return COMMERCE_PLATFORMS.has(platform) ? "commerce" : "content";
+export function profileForPlatform(platform: Platform): SiteProfile | null {
+  return COMMERCE_PLATFORMS.has(platform) ? "commerce" : null;
 }
 
 /**
- * Detect the site profile (commerce vs content) for a run/benchmark. Checks
- * the commerce BACKEND signal first (`classifyLiveStack`, migrate's live-site
- * classifier) — a deco/custom FRONTEND in front of a recognized commerce
- * backend (e.g. `vtexassets` on a `.deco.site` host) is commerce regardless
- * of what `detectPlatform`'s frontend-only heuristic says (issue #409).
- * Falls back to `profileForPlatform(detectPlatform(...))` when no backend
- * marker is found — this is what keeps a genuine content/blog site with no
- * commerce signal at all classified as `content` (issues #254/#255).
+ * Site profile (commerce vs content) and the signal that decided it. In order:
+ *  1. the commerce BACKEND (`classifyLiveStack`): a deco/custom frontend in front of a recognised
+ *     backend is commerce whatever `detectPlatform` says (#409);
+ *  2. a recognised storefront platform;
+ *  3. store controls in the markup, on any platform (#916);
+ *  4. `content` when the page has text and none of the above (#254/#255);
+ *  5. `commerce` when there was nothing to read (no HTML, an empty client-rendered shell), as `run`
+ *     and `sweep` do for a failed fetch: not knowing is not evidence that there is no store.
  */
-export function detectSiteProfile(input: PlatformDetectionInput): SiteProfile {
-  if (input.html && classifyLiveStack(input.html).commerce !== "unknown") {
-    return "commerce";
+export function siteProfileWithEvidence(input: PlatformDetectionInput): {
+  profile: SiteProfile;
+  evidence: string;
+} {
+  const backend = input.html ? classifyLiveStack(input.html).commerce : "unknown";
+  if (backend !== "unknown") return { profile: "commerce", evidence: `commerce backend: ${backend}` };
+  const platform = detectPlatform(input);
+  const implied = profileForPlatform(platform);
+  if (implied) return { profile: implied, evidence: `commerce platform: ${platform}` };
+
+  const $ = cheerio.load(input.html ?? "");
+  const signal = storeSignal($, input.html ?? "", input.url);
+  if (signal) {
+    const name = platform === "custom" ? "unknown" : platform;
+    return { profile: "commerce", evidence: `platform ${name}, store signal in the home HTML: ${signal}` };
   }
-  return profileForPlatform(detectPlatform(input));
+  $("script, style, noscript, template").remove();
+  return $("body").text().trim()
+    ? { profile: "content", evidence: "no commerce backend or storefront platform signal in the home HTML" }
+    : { profile: "commerce", evidence: "no readable text in the home HTML: assumed a store, not measured as one" };
+}
+
+export function detectSiteProfile(input: PlatformDetectionInput): SiteProfile {
+  return siteProfileWithEvidence(input).profile;
+}
+
+// Anchored at the root (after an optional locale and store folder): `/tag/checkout` and `/blog/cart`
+// are articles. The extensions are server pages, so `/cart.js` is not a cart. `basket` is left out on
+// purpose, it is a section of sports sites.
+const CART_PATH =
+  /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(?:(?:loja|shop|store)\/)?(?:(?:shopping-)?cart|carrinho|sacola|carrito|checkout)(?:\.(?:php|aspx?|jsp|html?))?(?:\/|$)/i;
+// `\b` is ASCII-only: it would find "cart" in "Cartão".
+const CART_WORD = /(?<!\p{L})(?:mini-?cart|cart|carrinho|sacola|carrito)(?!\p{L})/iu;
+// Visible text must be the control's WHOLE label ("Carrinho (0)", "Open cart"): prose, a share link
+// and a file name ("Cart abandonment report", "Share Shopping cart tips", "cart.js") hold the word too.
+const CART_LABEL =
+  /^\d*\s*(?:(?:open|view|show|toggle|my|your|the|shopping|abrir|ver|mostrar|meu|minha|seu|sua|mi|tu|o|a)\s+)*(?:mini-?cart|cart|carrinho|sacola|carrito)(?:\s+de\s+compras?)?[\s,:(]*(?:\d+\s*(?:items?|itens)?)?\)?$/iu;
+
+/**
+ * What only a store has, on any platform: a way into its own cart, or a buy button on a product.
+ * A price in the text, Product JSON-LD alone (reviews carry it) and a link to another site's cart
+ * are not enough.
+ */
+function storeSignal($: cheerio.CheerioAPI, html: string, url: string): string | null {
+  const host = (u: URL) => u.hostname.replace(/^www\./, "");
+  // A link or button inside a code sample is the sample, not a control of this site.
+  const controls = (selector: string) => $(selector).not("pre *, code *").toArray();
+  for (const el of controls("a[href], form[action]")) {
+    try {
+      const target = new URL($(el).attr("href") ?? $(el).attr("action") ?? "", url);
+      if (host(target) !== host(new URL(url))) continue;
+      if (CART_PATH.test(target.pathname)) return `cart link ${target.pathname}`;
+      // OpenCart: `/index.php?route=checkout/cart` is the page `checkout/cart` of that folder.
+      const route = target.searchParams.get("route");
+      if (route && CART_PATH.test(target.pathname.replace(/index\.php$/, "") + route))
+        return `cart link ${target.pathname}?route=${route}`;
+    } catch {
+      /* not a URL */
+    }
+  }
+  for (const el of controls("button, [role='button']")) {
+    const label = ["aria-label", "id", "class", "data-testid"].map((a) => $(el).attr(a) ?? "").join(" ");
+    if (CART_WORD.test(label)) return "cart button";
+    // An article about carts shows one, and a tab or filter can be named after one.
+    if (CART_LABEL.test($(el).text().trim()) && !$(el).is("[role='tab'], article *")) return "cart button";
+  }
+  // An anchor that goes nowhere is a button. `#shopping-cart` goes somewhere: a table of contents.
+  for (const el of controls("a[aria-label]"))
+    if (/^(?:#|javascript:.*)?$/i.test($(el).attr("href") ?? "") && CART_LABEL.test($(el).attr("aria-label")?.trim() ?? ""))
+      return "cart button";
+  return BUY_BUTTON_RE.test(html) && hasProductEvidence(html) ? "product with a buy button" : null;
 }
 
 export interface PlatformDetectionInput {
@@ -67,6 +134,7 @@ export interface PlatformDetectionInput {
 /**
  * Detect e-commerce platform from URL, HTTP headers, and HTML markup.
  * Heuristic in order of confidence; falls back to "custom" when no signal matches.
+ * `custom` means UNKNOWN. The value stays because `learned-selectors.json` is keyed by it.
  */
 export function detectPlatform(input: PlatformDetectionInput): Platform {
   // 1. URL patterns (high confidence)
@@ -123,18 +191,19 @@ function detectFromHtml(html: string): Platform {
   try {
     // Salesforce Commerce Cloud (Demandware) — checked FIRST because its
     // static-asset host (`demandware.static`) and `/on/demandware.store/`
-    // paths are unambiguous, whereas the generic `fs-`/`vtex-` substring
-    // checks below can false-positive on a Demandware store that happens to
-    // use `fs-`/utility classes (issue #199: an SFCC store mis-detected as vtex).
+    // paths are unambiguous, whereas the generic `vtex-` substring
+    // check below can false-positive on a Demandware store that happens to
+    // use such utility classes (issue #199: an SFCC store mis-detected as vtex).
     if (html.includes("demandware.static") || html.includes("/on/demandware.store/")) {
       return "salesforce-commerce";
     }
 
     const $ = cheerio.load(html);
 
-    // VTEX FastStore (newer)
-    const fsClasses = $('[class*="fs-"], [data-fs-]').length;
-    if (fsClasses > 5) return "vtex-fs";
+    // VTEX FastStore: its `data-fs-*` attributes, by the same rule the intake uses. Not `fs-*`
+    // classes: Bootstrap's font sizes (`fs-5`) made any Bootstrap page a FastStore (#916).
+    const { frontend } = classifyLiveStack(html);
+    if (frontend === "faststore") return "vtex-fs";
 
     // VTEX legacy / IO
     const vtexClasses = $('[class*="vtex-"]').length;
@@ -145,9 +214,13 @@ function detectFromHtml(html: string): Platform {
     if (shopifyClasses > 3) return "shopify";
     if ($("meta[name='shopify-checkout-api-token']").length > 0) return "shopify";
 
-    // Deco
+    // Deco. A bare `data-section="about"` is any scroll-spy, so the count needs a marker only deco
+    // writes: its runtime, a manifest key, or a section PATH as the value (`Images/Carousel.tsx`).
     const decoMarkers = $("[data-deco], [data-section], [data-deco-product]").length;
-    if (decoMarkers > 3) return "deco";
+    const decoOnly =
+      frontend === "deco-fresh" ||
+      $("[data-deco-product], [data-manifest-key], [data-section*='/']").length > 0;
+    if (decoMarkers > 3 && decoOnly) return "deco";
 
     // Wake / fbits
     if ($("script[src*='fbits']").length > 0) return "wake";
