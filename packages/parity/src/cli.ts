@@ -430,7 +430,7 @@ program
   )
   .option(
     "--profile <type>",
-    "Site profile: commerce | content. Scopes modules/flows/CEP. `content` (blog/custom site with no storefront) drops the e2e purchase journey, scopes flows to the homepage, and skips CEP. Auto-detected from the platform when omitted. Issues #254/#255.",
+    "Site profile: commerce | content. Scopes modules/flows/CEP. `content` (blog/custom site with no storefront) drops the e2e purchase journey, scopes flows to the homepage, and skips CEP. Auto-detected from the prod home page when omitted. Issues #254/#255.",
   )
   .action(async (opts) => {
     // --flow is just sugar for --flows with a single value
@@ -2278,7 +2278,7 @@ program
   )
   .option(
     "--journey <type>",
-    "Journey shape: commerce (home→PLP→PDP→variant) | content (home→page A→page B, for blog/custom sites with no PLP/PDP). Auto-detected from the platform when omitted. Issue #251.",
+    "Journey shape: commerce (home→PLP→PDP→variant) | content (home→page A→page B, for blog/custom sites with no PLP/PDP). Auto-detected from the prod home page when omitted. Issue #251.",
   )
   .option(
     "--pages <paths>",

@@ -34,6 +34,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   playbooks, `parity prompt`, the Visual Diff prompt, the section fix request, the plan workers, the
   cockpit task and the hub's general chat. The measured data around them still comes from the code.
 
+### Fixed
+
+* **Platform detection no longer guesses (#916).** Bootstrap's `fs-5` classes read as VTEX FastStore
+  (now: `data-fs-*` attributes, the rule `parity intake detect` uses), and any page with four
+  `data-section` attributes read as deco (now it also needs a deco-only marker). A platform we do not
+  know no longer means "content site": a home with its own cart, checkout or buy button is `commerce`,
+  so **a store on an unknown platform now gets the purchase journey and the PLP/PDP checks it was
+  silently missing**; pass `--profile content` to keep them off. `run` prints the profile with its
+  signal, `benchmark` does the same for its journey, and an unknown platform is printed as `unknown`. `learned-selectors.json` keys are unchanged;
+  a site whose platform changes reads the entries of its new key.
+
 ### Added
 
 * **Claude credentials per organization (#909, part d).** With sign-in on, an admin adds, checks and removes the

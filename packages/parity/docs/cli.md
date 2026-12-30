@@ -717,10 +717,16 @@ parity run --prod https://blog.example.com --cand https://cand.example.com --pro
   frontend that shows a real commerce marker (e.g. `vtexassets`) is `commerce`
   regardless of what host it's on — a deco storefront on a `.deco.site` host
   in front of VTEX is commerce, not content (issue #409). Only when no
-  backend signal is found does it fall back to the platform: a bare framework
-  (`deco`) or an unrecognized stack (`custom`) with no commerce marker
-  defaults to `content`. A failed fetch falls back to `commerce` (unchanged
-  behavior). Explicit `--profile`/`--only`/`--skip` always win.
+  backend signal is found does it fall back to the platform. A bare framework
+  (`deco`) or an unrecognized stack (printed as `unknown`, stored as `custom`)
+  does not decide: the page is `commerce` when it has a link to its own cart or
+  checkout (at the root, or after a locale or `/loja`, `/shop`, `/store`; also
+  `/cart.php` and OpenCart's `?route=checkout/cart`), a button or a `#` link
+  labelled as the cart, or a product with a buy button, and `content` when it
+  has text and none of those. A price in the text, Product JSON-LD alone or a link
+  to another site's cart is not a store. A failed fetch or a page with no readable
+  text (an empty client-rendered shell) is `commerce`. The run prints the profile
+  and the signal behind it. Explicit `--profile`/`--only`/`--skip` always win.
 - **Dropped modules are recorded, not silent** — when the auto-detected
   `content` profile drops the `e2e` module, the CLI prints a visible
   `INCONCLUSIVE:` line (not a dim/grey log), and `report.json`'s
@@ -2889,8 +2895,10 @@ product SPA shelf hop, and — only when the product has a colour variant — va
 Web Vitals come from Lighthouse (cold first visit) per viewport. A full HAR of the
 session is saved as `user-navigation-benchmark-<viewport>-<side>.har`.
 
-**Content sites** (blog/custom, no PLP/PDP) auto-switch to a `content` journey
-(`--journey content` to force): the scout picks two internal content routes that
+**Content sites** (no PLP/PDP) auto-switch to a `content` journey
+(`--journey content` to force). The prod home page decides, not the platform: a store on a
+platform parity does not know gets the commerce journey, and the run prints the signal that
+decided it. On a content site the scout picks two internal content routes that
 load on **both** sites (from the prod home's nav), and each side is measured on
 **home-load → click to page A → click to page B** with the same warm-context /
 median / Lighthouse scaffolding. This is exactly the click→content timing that a
@@ -2949,7 +2957,7 @@ out, instead of passing the goto off as a click time.
 | `--paginations <n>` | How many times to scroll/paginate the PLP (default 3) |
 | `--pagination-cap-ms <n>` | How long one scroll waits for new cards (default 5000). A load slower than this is truncated to the cap and read as "no more products", so raise it for a slow paginator |
 | `--plp <path>` | Pin the PLP path (skip auto-discovery), e.g. `/novidades` |
-| `--journey <type>` | `commerce` (home→PLP→PDP→variant) or `content` (home→page A→page B, for blog/custom sites with no PLP/PDP). Auto-detected from the platform when omitted (#251) |
+| `--journey <type>` | `commerce` (home→PLP→PDP→variant) or `content` (home→page A→page B, for blog/custom sites with no PLP/PDP). Auto-detected from the prod home page when omitted, by the same rule as [`--profile`](#site-profile---profile-commerce-vs-content); the run prints the signal (#251) |
 | `--pages <paths>` | Content journey: comma-separated candidate pages (e.g. `/blog,/sobre`) instead of scraping the home nav; the first two that load on both sites are measured. Implies `--journey content` when `--journey` is omitted |
 | `--no-vitals` | Skip the Lighthouse Web-Vitals pass (faster) |
 | `--no-auto-selectors` | Skip LLM selector discovery (defaults + learned only) |
