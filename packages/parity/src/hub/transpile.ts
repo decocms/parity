@@ -7,13 +7,13 @@
  *
  * What holds:
  *   - Once. A transpiler rewrites the tree it runs in, so a second run over ported work would overwrite it: a
- *     recorded run, a plan with ported rows, or a checkout that is already the target's tree is a refusal.
- *   - In the target checkout, never in the source's: the source is the cut `source.snapshot` names, and drift is
- *     read against it. The checkout has to be the source kind's tree (the copy the target step made) and clean.
+ *     recorded run, a plan with ported rows, or a migration branch that is already the target's tree is a refusal.
+ *   - On the migration branch (`branch-tree.ts`), where every porter is cut from, never in the source's checkout:
+ *     the source is the cut `source.snapshot` names, and drift is read against it.
  *   - Its output is checked: a failed command, nothing changed, or a tree that is still not the target's is a
- *     failure with its reason. What it produced is one local commit, never pushed.
- *   - A killed run leaves its partial output in the checkout: the next run refuses it (dirty) and says how to go
- *     back to the commit it started from. Nothing here deletes files it cannot prove it wrote.
+ *     failure with its reason, and nothing is pushed. What it produced is one commit, pushed with the source's
+ *     as a fast-forward, or a PR when the migration branch is the default one.
+ *   - A killed run leaves a worktree to delete, never a half-transpiled checkout: the next run starts over.
  *   - The command runs without the control plane's variables: `deco-migrate` creates the site when it sees them,
  *     and creating a site is the `workflows` step's, under the owner's approval.
  */
@@ -22,11 +22,11 @@ import { join, resolve } from "node:path";
 import { emitEvent } from "../events.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { getSource } from "../migrate/sources/index.ts";
-import { type Transpiler, getTarget } from "../migrate/targets/index.ts";
+import { type Target, type Transpiler, getTarget } from "../migrate/targets/index.ts";
+import { branchTarget, onMigrationBranch } from "./branch-tree.ts";
 import { contractGate } from "./contract.ts";
 import { readEvents, readJson } from "./data.ts";
-import { git as localGit } from "./dispatch-git.ts";
-import { gitChildEnv } from "./org-git.ts";
+import { said } from "./target-repo.ts";
 import { runProcess } from "./worker.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
@@ -37,7 +37,6 @@ const COMMAND_TIMEOUT_MS = 30 * 60_000;
 /** Read by `deco-migrate` to call `SITE_CREATE` (`phases/workflows.md`, "For deco-fresh"). */
 const CONTROL_PLANE_VARS = ["DECO_CONTROL_PLANE_TOKEN", "DECO_ORG"];
 
-type Git = (cwd: string, args: string[]) => Promise<{ ok: boolean; out: string; err: string }>;
 type Run = (
   argv: string[],
   o: { cwd: string; env: NodeJS.ProcessEnv; signal: AbortSignal; timeoutMs?: number },
@@ -50,18 +49,34 @@ export type TranspileOutcome =
       transpiler: string;
       commit: string;
       /** Paths by git's status letter: what the transpiler changed, as committed. */
-      produced: { added: number; modified: number; deleted: number; renamed: number };
+      produced: Produced;
+    }
+  /** Its output waits in a PR into the default branch for a person to merge it. */
+  | {
+      status: "waiting";
+      reason: string;
+      questionId: string;
+      pair?: string;
+      commit?: string;
+      produced?: Produced;
     }
   /** The pair has no transpiler: the run goes to porting. */
   | { status: "none"; pair: string; reason: string; next: "porting" }
   | { status: "failed"; reason: string; pair?: string };
 
+type Produced = { added: number; modified: number; deleted: number; renamed: number };
+
 export interface TranspileDeps {
-  git?: Git;
-  /** Runs one command of the transpiler. Tests hand one in: nothing is installed, nothing is fetched. */
+  /**
+   * Every `git` and `gh` call, and each command of the transpiler. Tests hand one in: nothing is installed,
+   * nothing is fetched.
+   */
   run?: Run;
-  /** The command's environment; the control plane's variables are taken out of it whatever it is. */
-  env?: NodeJS.ProcessEnv;
+  /**
+   * The organization's credential, from the caller: git's environment, and the commands' with the control plane's
+   * variables taken out of it whatever it is.
+   */
+  env: NodeJS.ProcessEnv;
 }
 
 /** The pair's transpiler, or why it has none. */
@@ -127,10 +142,10 @@ export function lastTranspile(
 
 export async function runTranspile(
   o: { dir: string; signal?: AbortSignal },
-  deps: TranspileDeps = {},
+  deps: TranspileDeps,
 ): Promise<TranspileOutcome> {
   const dir = resolve(o.dir);
-  const git = deps.git ?? ((cwd, args) => localGit(cwd, args, 120_000));
+  const signal = o.signal ?? new AbortController().signal;
   const end = (out: TranspileOutcome): TranspileOutcome => {
     const { status, ...rest } = out;
     emitEvent(dir, "transpile-end", { status, ...rest });
@@ -152,110 +167,129 @@ export async function runTranspile(
     return end({ status: "none", pair, reason: found.reason, next: "porting" });
   }
   const { transpiler } = found;
+  const target = getTarget(targetId as string) as Target;
   const fail = (reason: string) => end({ status: "failed", reason, pair });
 
   // ---- where, and only once ------------------------------------------------------------------------
-  const cwd: unknown = state.target?.dir;
-  if (typeof cwd !== "string" || !isDir(cwd))
-    return fail(`no target checkout to transpile in (target.dir: ${String(cwd ?? "none")})`);
-  if (typeof state.source?.repo === "string" && same(cwd, state.source.repo))
+  const bt = branchTarget(state.target);
+  if ("reason" in bt) return fail(bt.reason);
+  if (typeof state.source?.repo === "string" && same(bt.dir, state.source.repo))
     return fail(
-      `target.dir is the source repository (${cwd}): the transpiler rewrites the tree it runs in`,
+      `target.dir is the source repository (${bt.dir}): its origin is the source's, and the transpiler's output would be pushed there`,
     );
   const events = readEvents(dir);
-  const done = events.filter((e) => e.type === "transpile-end" && e.status === "transpiled").at(-1);
+  const ends = events.filter((e) => e.type === "transpile-end");
+  const done = ends.filter((e) => e.status === "transpiled").at(-1);
   if (done)
     return fail(
       `${transpiler.name} ran already (commit ${String(done.commit)}): a second run would overwrite what came after`,
     );
-  // Before reading the tree: a killed run's output is what it would otherwise be judged by.
-  const status = await git(cwd, ["status", "--porcelain"]);
-  if (!status.ok) return fail(`git status failed in ${cwd}: ${status.err}`);
-  if (status.out) {
-    // Any earlier start: a transpiled one was refused above, so this one failed or was killed mid-run.
-    const started = events.filter((e) => e.type === "transpile-start").at(-1);
-    return fail(
-      started
-        ? `${cwd} may hold the output of an earlier run that did not finish (started at ${String(started.head)}); a person checks it, and \`git reset --hard ${String(started.head)} && git clean -fd\` there starts over`
-        : `${cwd} has uncommitted changes: refusing to run ${transpiler.name} over them`,
-    );
-  }
   const ported = portedWork(dir);
   if (ported.length)
     return fail(
       `the target already has ported work, which a run would overwrite: ${ported.slice(0, 5).join(", ")}`,
     );
-  const target = getTarget(targetId as string);
-  if (target?.workflows?.detect(cwd))
-    return fail(
-      `${cwd} is already a ${target.id} tree: ${transpiler.name} has run on it, or it was never the source's copy`,
-    );
-  if (!getSource(source as string)?.detect(cwd))
-    return fail(
-      `${cwd} is not a ${source} tree: there is nothing here for ${transpiler.name} to transpile`,
-    );
-  const head = await git(cwd, ["rev-parse", "HEAD"]);
-  if (!head.ok || !head.out) return fail(`${cwd} has no commit to start from: ${head.err}`);
+  // An earlier run that put its output in a PR into the default branch, which a person has since merged.
+  // The waits after the one that pushed (the merge question still open) carry no count: the pushing one does.
+  const inPr =
+    ends.at(-1)?.status === "waiting"
+      ? ends.filter((e) => e.status === "waiting" && e.produced).at(-1)
+      : undefined;
 
-  // ---- run -----------------------------------------------------------------------------------------
-  let env: NodeJS.ProcessEnv;
-  try {
-    env = { ...(deps.env ?? gitChildEnv(process.env)) };
-  } catch (e) {
-    return fail((e as Error).message);
-  }
-  for (const k of CONTROL_PLANE_VARS) delete env[k];
-  emitEvent(dir, "transpile-start", { pair, transpiler: transpiler.name, head: head.out });
-  const run = deps.run ?? runProcess;
-  for (const argv of transpiler.commands) {
-    const r = await run(argv, {
-      cwd,
-      env,
-      signal: o.signal ?? new AbortController().signal,
-      timeoutMs: COMMAND_TIMEOUT_MS,
-    });
-    if (r.exit !== 0)
-      return fail(
-        `\`${argv.join(" ")}\` ${r.exit === null ? "did not finish" : `exited ${r.exit}`}; its partial output is left in ${cwd} for a person (from ${head.out}): ${(r.err || r.out).trim().slice(-1500)}`,
+  const out = await onMigrationBranch<TranspileOutcome>(
+    {
+      dir,
+      target: bt,
+      env: deps.env,
+      run: deps.run,
+      signal,
+      pr: {
+        head: "parity/transpile",
+        phase: "transpile",
+        what: `the ${transpiler.name} output`,
+        title: `chore: transpile ${source} to ${target.id} with ${transpiler.name}`,
+        body: `The source at the migration's cut, then ${transpiler.name}'s output (parity, transpile).`,
+      },
+    },
+    async (tree): Promise<TranspileOutcome> => {
+      if (target.workflows?.detect(tree.path)) {
+        if (inPr)
+          return {
+            status: "transpiled",
+            pair,
+            transpiler: transpiler.name,
+            commit: tree.base,
+            produced: inPr.produced as Produced,
+          };
+        return {
+          status: "failed",
+          pair,
+          reason: `${bt.branch} is already a ${target.id} tree: ${transpiler.name} has run on it, or it never held the source`,
+        };
+      }
+      if (!getSource(source as string)?.detect(tree.path))
+        return {
+          status: "failed",
+          pair,
+          reason: `${bt.branch} is not a ${source} tree: there is nothing here for ${transpiler.name} to transpile`,
+        };
+      const head = (await tree.git("rev-parse", "HEAD")).out.trim();
+
+      // ---- run -------------------------------------------------------------------------------------
+      const env: NodeJS.ProcessEnv = { ...deps.env };
+      for (const k of CONTROL_PLANE_VARS) delete env[k];
+      emitEvent(dir, "transpile-start", { pair, transpiler: transpiler.name, head });
+      const run = deps.run ?? runProcess;
+      for (const argv of transpiler.commands) {
+        const r = await run(argv, { cwd: tree.path, env, signal, timeoutMs: COMMAND_TIMEOUT_MS });
+        if (r.exit !== 0)
+          return {
+            status: "failed",
+            pair,
+            reason: `\`${argv.join(" ")}\` ${r.exit === null ? "did not finish" : `exited ${r.exit}`}; nothing was pushed: ${(r.err || r.out).trim().slice(-1500)}`,
+          };
+      }
+
+      // ---- what it produced ------------------------------------------------------------------------
+      const failed = (reason: string): TranspileOutcome => ({ status: "failed", pair, reason });
+      if (target.workflows && !target.workflows.detect(tree.path))
+        return failed(`${transpiler.name} ran and ${bt.branch} is still not a ${target.id} tree`);
+      const add = await tree.git("add", "-A");
+      if (add.exit !== 0) return failed(`git add failed: ${said(add)}`);
+      const staged = await tree.git("diff", "--cached", "--name-status", "-z");
+      if (staged.exit !== 0) return failed(`git diff --cached failed: ${said(staged)}`);
+      const fields = staged.out.split("\0").filter(Boolean);
+      const produced: Produced = { added: 0, modified: 0, deleted: 0, renamed: 0 };
+      const paths: string[] = [];
+      for (let i = 0; i < fields.length; i++) {
+        const letter = (fields[i] as string)[0];
+        // A rename or copy carries two paths after its letter, every other status one.
+        const n = letter === "R" || letter === "C" ? 2 : 1;
+        paths.push(...fields.slice(i + 1, i + 1 + n));
+        i += n;
+        if (letter === "A" || letter === "C") produced.added++;
+        else if (letter === "D") produced.deleted++;
+        else if (letter === "R") produced.renamed++;
+        else produced.modified++;
+      }
+      if (!paths.length) return failed(`${transpiler.name} ran and changed nothing`);
+      const vendored = paths.find((p) => /(^|\/)node_modules\//.test(p));
+      if (vendored)
+        return failed(
+          `${transpiler.name}'s output would commit installed dependencies (${vendored}): the scaffold's .gitignore is missing`,
+        );
+      const c = await tree.git(
+        ...["-c", "commit.gpgsign=false", "commit", "--no-verify", "-q", "-m"],
+        `chore: transpile ${source} to ${target.id} with ${transpiler.name}\n\n${transpiler.commands.map((a) => a.join(" ")).join("\n")}`,
       );
-  }
-
-  // ---- what it produced ----------------------------------------------------------------------------
-  if (target?.workflows && !target.workflows.detect(cwd))
-    return fail(`${transpiler.name} ran and ${cwd} is still not a ${target.id} tree`);
-  const add = await git(cwd, ["add", "-A"]);
-  if (!add.ok) return fail(`git add failed: ${add.err}`);
-  const staged = await git(cwd, ["diff", "--cached", "--name-status", "-z"]);
-  if (!staged.ok) return fail(`git diff --cached failed: ${staged.err}`);
-  const fields = staged.out.split("\0").filter(Boolean);
-  const produced = { added: 0, modified: 0, deleted: 0, renamed: 0 };
-  const paths: string[] = [];
-  for (let i = 0; i < fields.length; i++) {
-    const letter = (fields[i] as string)[0];
-    // A rename or copy carries two paths after its letter, every other status one.
-    const n = letter === "R" || letter === "C" ? 2 : 1;
-    paths.push(...fields.slice(i + 1, i + 1 + n));
-    i += n;
-    if (letter === "A" || letter === "C") produced.added++;
-    else if (letter === "D") produced.deleted++;
-    else if (letter === "R") produced.renamed++;
-    else produced.modified++;
-  }
-  if (!paths.length) return fail(`${transpiler.name} ran and changed nothing in ${cwd}`);
-  const vendored = paths.find((p) => /(^|\/)node_modules\//.test(p));
-  if (vendored) {
-    await git(cwd, ["reset", "-q"]);
-    return fail(
-      `${transpiler.name}'s output would commit installed dependencies (${vendored}): the scaffold's .gitignore is missing`,
-    );
-  }
-  const c = await git(cwd, [
-    "commit",
-    "-q",
-    "-m",
-    `chore: transpile ${source} to ${target?.id} with ${transpiler.name}\n\n${transpiler.commands.map((a) => a.join(" ")).join("\n")}`,
-  ]);
-  if (!c.ok) return fail(`git commit failed: ${c.err}`);
-  const commit = (await git(cwd, ["rev-parse", "HEAD"])).out;
-  return end({ status: "transpiled", pair, transpiler: transpiler.name, commit, produced });
+      if (c.exit !== 0) return failed(`git commit failed: ${said(c)}`);
+      const commit = (await tree.git("rev-parse", "HEAD")).out.trim();
+      const pub = await tree.publish();
+      // In a PR: what the merged rerun reports, since it cannot count it again.
+      if (pub.status === "waiting") return { ...pub, pair, commit, produced };
+      if (pub.status === "failed") return { ...pub, pair };
+      return { status: "transpiled", pair, transpiler: transpiler.name, commit, produced };
+    },
+  );
+  return end(out);
 }

@@ -11,7 +11,8 @@
  *     run waits for a person to merge it: the hub merges nothing.
  *   - What is specific to one target (which template, where its theme goes) is its adapter's
  *     (`migrate/targets/index.ts`, `bootstrap`). A target that declares none is a failure, never a skip.
- *   - The work happens in a worktree of its own, removed at the end: the checkout's working tree is left alone.
+ *   - The work happens in a worktree of the migration branch, removed at the end (`branch-tree.ts`), shared with
+ *     the steps after it: the checkout's working tree is left alone.
  *   - Every `git` and `gh` call goes through `deps.run`, the template clone through `deps.clone`: the credential
  *     is the caller's, and tests make no network call.
  */
@@ -21,7 +22,7 @@ import { dirname, join, resolve } from "node:path";
 import { emitEvent } from "../events.ts";
 import { writeStateAtomic } from "../migrate/state-file.ts";
 import { getTarget } from "../migrate/targets/index.ts";
-import { parkQuestion, readQuestions } from "../questions.ts";
+import { codeIn, onMigrationBranch } from "./branch-tree.ts";
 import { contractGate } from "./contract.ts";
 import { readJson } from "./data.ts";
 import { withWriteLock } from "./dir-lock.ts";
@@ -49,10 +50,6 @@ export interface TemplateDeps {
 
 /** The branch a copy goes to when the migration branch is the default one. */
 export const BOOTSTRAP_BRANCH = "parity/template-bootstrap";
-/** What a repository holds before anyone wrote code in it: `gh repo create --add-readme` and git's own files. */
-const NOT_CODE =
-  /^(readme|license|licence|copying)(\..*)?$|^\.git(ignore|attributes|hub)$|^\.parity$/i;
-
 export async function runTemplateBootstrap(
   o: { dir: string; signal?: AbortSignal },
   deps: TemplateDeps,
@@ -102,10 +99,7 @@ export async function runTemplateBootstrap(
       status: "failed",
       reason: `the files of ${t.branch} cannot be listed: ${said(ls)}`,
     });
-  const code = ls.out
-    .split("\n")
-    .map((f) => f.trim())
-    .filter((f) => f && !NOT_CODE.test(f));
+  const code = codeIn(ls.out);
   if (code.length)
     return end({
       status: "adopted",
@@ -121,110 +115,79 @@ export async function runTemplateBootstrap(
       reason: `no starter theme at ${theme}: the reconcile phase's capture writes it with --target ${platform}`,
     });
 
-  // ---- the default branch takes a PR, and only a person merges it ----------------------------------------
-  const viaPr = t.branch === t.defaultBranch;
-  const blocks = `template-bootstrap: merge ${BOOTSTRAP_BRANCH}`;
-  const open = readQuestions(dir).find((q) => q.blocks === blocks && q.status === "open");
-  if (viaPr && open)
-    return end({
-      status: "waiting",
-      reason: `the template copy waits in a PR into ${t.branch} for a person to merge it`,
-      questionId: open.id,
-    });
-
-  // ---- copy, commit, push, in a worktree of its own ------------------------------------------------------
-  const work = mkdtempSync(join(tmpdir(), "parity-bootstrap-"));
-  const tree = join(work, "tree");
-  const from = join(work, "template");
-  try {
-    const added = await git(
-      "worktree",
-      "add",
-      "-q",
-      "--detach",
-      tree,
-      `refs/remotes/origin/${t.branch}`,
-    );
-    if (added.exit !== 0)
-      return end({ status: "failed", reason: `git worktree add failed: ${said(added)}` });
-    const cloned = await (
-      deps.clone ??
-      (async (repo, into, s) => {
-        const r = await run(["gh", "repo", "clone", repo, into, "--", "--depth", "1"], {
-          cwd: work,
-          env: deps.env,
-          signal: s,
-        });
-        return r.exit === 0 ? null : said(r);
-      })
-    )(template, from, signal);
-    if (cloned !== null)
-      return end({
-        status: "failed",
-        reason: `the template ${template} could not be cloned: ${cloned}`,
-      });
-    cpSync(from, tree, { recursive: true, filter: (src) => !/[\\/]\.git$/.test(src) });
-    mkdirSync(dirname(join(tree, themeAt)), { recursive: true });
-    cpSync(theme, join(tree, themeAt));
-    const w = tools(tree, { env: deps.env, run }, signal).git;
-    const message = `chore: scaffold from ${template}, with the starter theme at ${themeAt}`;
-    const staged = await w("add", "-A");
-    const made =
-      staged.exit === 0
-        ? await w("-c", "commit.gpgsign=false", "commit", "--no-verify", "-q", "-m", message)
-        : staged;
-    if (made.exit !== 0)
-      return end({ status: "failed", reason: `the copy could not be committed: ${said(made)}` });
-    const commit = (await w("rev-parse", "HEAD")).out.trim();
-    // A plain push: it fast-forwards the branch over the README commit, and never moves anyone's work.
-    const to = viaPr ? BOOTSTRAP_BRANCH : t.branch;
-    const pushed = await w("push", "-q", "origin", `HEAD:refs/heads/${to}`);
-    if (pushed.exit !== 0)
-      return end({ status: "failed", reason: `git push to ${to} failed: ${said(pushed)}` });
-    if (viaPr) {
-      const pr = await gh(
-        ...["pr", "create", "--repo", t.repo, "--base", t.branch, "--head", BOOTSTRAP_BRANCH],
-        ...[
-          "--title",
-          message,
-          "--body",
-          `Scaffolded by parity from ${template} (template-bootstrap).`,
-        ],
-      );
-      if (pr.exit !== 0)
-        return end({ status: "failed", reason: `gh pr create failed: ${said(pr)}` });
-      const q = parkQuestion(dir, {
-        kind: "hard-stop",
-        phase: "template-bootstrap",
-        question: `The template copy is in ${pr.out.trim() || `a PR from ${BOOTSTRAP_BRANCH}`} into ${t.branch}, the default branch. Merge it, then answer "done".`,
-        options: ["done"],
-        applied: "blocked",
-        blocks,
-      });
-      if (!q.ok)
-        return end({ status: "failed", reason: `the question could not be parked: ${q.error}` });
-      return end({
-        status: "waiting",
-        reason: `the template copy waits in a PR into ${t.branch} for a person to merge it`,
-        questionId: q.value.id,
-      });
-    }
-    // `package-manager.md`: the lockfile the template committed decides, right after the copy.
-    if (!state.conventions?.packageManager) {
-      await git("fetch", "-q", "origin");
-      const pm = await packageManagerOf({ gh, git }, t.branch);
-      if ("pm" in pm)
-        withWriteLock(dir, () => {
-          const s = readJson<Json>(join(dir, "migration.json"));
-          if (!s || s.conventions?.packageManager) return;
-          s.conventions = { ...s.conventions, packageManager: pm.pm };
-          writeStateAtomic(dir, s);
-          emitEvent(dir, "state-set", { key: "conventions", by: "template-bootstrap" });
-        });
-    }
-    return end({ status: "bootstrapped", template, commit, theme: themeAt });
-  } finally {
-    await git("worktree", "remove", "--force", tree);
-    rmSync(work, { recursive: true, force: true });
-  }
+  // ---- copy, commit, publish, in a worktree of the migration branch (`branch-tree.ts`) ------------------
+  const message = `chore: scaffold from ${template}, with the starter theme at ${themeAt}`;
+  return end(
+    await onMigrationBranch<TemplateOutcome>(
+      {
+        dir,
+        target: { repo: t.repo, dir: t.dir, branch: t.branch, defaultBranch: t.defaultBranch },
+        env: deps.env,
+        run,
+        signal,
+        pr: {
+          head: BOOTSTRAP_BRANCH,
+          phase: "template-bootstrap",
+          what: "the template copy",
+          title: message,
+          body: `Scaffolded by parity from ${template} (template-bootstrap).`,
+        },
+      },
+      async (tree) => {
+        const work = mkdtempSync(join(tmpdir(), "parity-template-"));
+        const from = join(work, "template");
+        try {
+          const cloned = await (
+            deps.clone ??
+            (async (repo, into, s) => {
+              const r = await run(["gh", "repo", "clone", repo, into, "--", "--depth", "1"], {
+                cwd: work,
+                env: deps.env,
+                signal: s,
+              });
+              return r.exit === 0 ? null : said(r);
+            })
+          )(template, from, signal);
+          if (cloned !== null)
+            return {
+              status: "failed",
+              reason: `the template ${template} could not be cloned: ${cloned}`,
+            };
+          cpSync(from, tree.path, {
+            recursive: true,
+            filter: (src) => !/[\\/]\.git$/.test(src),
+          });
+        } finally {
+          rmSync(work, { recursive: true, force: true });
+        }
+        mkdirSync(dirname(join(tree.path, themeAt)), { recursive: true });
+        cpSync(theme, join(tree.path, themeAt));
+        const staged = await tree.git("add", "-A");
+        const made =
+          staged.exit === 0
+            ? await tree.git(
+                ...["-c", "commit.gpgsign=false", "commit", "--no-verify", "-q", "-m", message],
+              )
+            : staged;
+        if (made.exit !== 0)
+          return { status: "failed", reason: `the copy could not be committed: ${said(made)}` };
+        const pub = await tree.publish();
+        if (pub.status !== "pushed") return pub;
+        // `package-manager.md`: the lockfile the template committed decides, right after the copy.
+        if (!state.conventions?.packageManager) {
+          await git("fetch", "-q", "origin");
+          const pm = await packageManagerOf({ gh, git }, t.branch);
+          if ("pm" in pm)
+            withWriteLock(dir, () => {
+              const s = readJson<Json>(join(dir, "migration.json"));
+              if (!s || s.conventions?.packageManager) return;
+              s.conventions = { ...s.conventions, packageManager: pm.pm };
+              writeStateAtomic(dir, s);
+              emitEvent(dir, "state-set", { key: "conventions", by: "template-bootstrap" });
+            });
+        }
+        return { status: "bootstrapped", template, commit: pub.head, theme: themeAt };
+      },
+    ),
+  );
 }

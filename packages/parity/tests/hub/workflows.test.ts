@@ -2,8 +2,9 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readEvents } from "../../src/hub/data.ts";
-import { git as localGit } from "../../src/hub/dispatch-git.ts";
 import type { DispatchInput, DispatchResult } from "../../src/hub/dispatch.ts";
+import type { Run } from "../../src/hub/target-repo.ts";
+import { runProcess } from "../../src/hub/worker.ts";
 import {
   findPreview,
   lastWorkflows,
@@ -15,6 +16,8 @@ import { answerQuestion, readQuestions } from "../../src/questions.ts";
 import { git, rig } from "./dispatch.rig.ts";
 
 let r: ReturnType<typeof rig>;
+const BRANCH = "parity/migration";
+const ENV = { ...process.env, GH_TOKEN: "org-token" };
 const CONFIRMED = {
   mode: "autonomous",
   confirmedAt: "2026-12-30T10:00:00.000Z",
@@ -39,13 +42,14 @@ const WRANGLER = `{
 
 beforeEach(() => {
   vi.stubEnv("PARITY_HUB_URL", "");
-  r = rig("main", "main");
+  r = rig("main", BRANCH);
   writeFileSync(join(r.work, "wrangler.jsonc"), WRANGLER);
   mkdirSync(join(r.work, ".github", "workflows"), { recursive: true });
   writeFileSync(join(r.work, ".github", "workflows", "deploy.yml"), "on: push\n");
   writeFileSync(join(r.work, ".github", "workflows", "ci.yml"), "on: pull_request\n");
   git(r.work, "add", "-A");
   git(r.work, "commit", "-qm", "template");
+  git(r.work, "push", "-q", "origin", `HEAD:${BRANCH}`);
   setup();
 });
 afterEach(() => {
@@ -64,6 +68,8 @@ function setup(target: Record<string, unknown> = {}, over: Record<string, unknow
         platform: "tanstack-deco",
         dir: r.work,
         repo: "acme/acme-tanstack",
+        branch: BRANCH,
+        defaultBranch: "main",
         site: "acme",
         hosting: "start",
         ...target,
@@ -100,19 +106,35 @@ function deployer(...texts: string[]) {
   };
   return { seen, dispatch };
 }
-/** The real local git, with every call written down. */
+/** Real git on the local remote, with every call written down; `gh` faked. */
 function recordedGit() {
   const calls: string[][] = [];
-  return {
-    calls,
-    git: (cwd: string, args: string[]) => {
-      calls.push(args);
-      return localGit(cwd, args);
-    },
+  const run: Run = async (argv, o) => {
+    if (argv[0] === "gh") {
+      calls.push(argv);
+      return { exit: 0, out: "https://github.com/acme/acme-tanstack/pull/2\n", err: "" };
+    }
+    // `git -c … -c … -C <dir> <verb> …`: the verb and its arguments.
+    calls.push(argv.slice(argv.indexOf("-C") + 2));
+    return runProcess(argv, o);
   };
+  return { calls, run };
 }
 const run = (d: ReturnType<typeof deployer>, g = recordedGit()) =>
-  runWorkflows({ dir: r.dir }, { dispatch: d.dispatch, git: g.git });
+  runWorkflows({ dir: r.dir }, { dispatch: d.dispatch, env: ENV, run: g.run });
+/** A file of the migration branch as origin has it; null = not there. */
+const onBranch = (path: string, ref = BRANCH) => {
+  try {
+    return git(r.remote, "show", `${ref}:${path}`);
+  } catch {
+    return null;
+  }
+};
+/** A commit on the checkout's branch, pushed to the migration branch. */
+const pushed = (msg: string) => {
+  git(r.work, "commit", "-qm", msg);
+  git(r.work, "push", "-q", "origin", `HEAD:${BRANCH}`);
+};
 
 describe("the workflows step: files", () => {
   it("does nothing without a confirmed contract", async () => {
@@ -123,12 +145,13 @@ describe("the workflows step: files", () => {
       reason: expect.stringContaining("not confirmed"),
     });
     expect(d.seen).toHaveLength(0);
-    expect(existsSync(join(r.work, ".github/workflows/deploy.yml"))).toBe(true);
+    expect(onBranch(".github/workflows/deploy.yml")).not.toBeNull();
   });
 
-  it("removes the deploy workflow and sets the identity in one local commit, and pushes nothing", async () => {
+  it("removes the deploy workflow and sets the identity in one commit, a fast-forward of the migration branch only", async () => {
     setup({ hosting: "end" });
-    const before = git(r.work, "rev-parse", "HEAD");
+    const before = git(r.remote, "rev-parse", BRANCH);
+    const local = git(r.work, "rev-parse", "HEAD");
     const remoteBefore = git(r.remote, "rev-parse", "main");
     const g = recordedGit();
     const d = deployer();
@@ -139,29 +162,39 @@ describe("the workflows step: files", () => {
       identity: "set",
       hosting: "end",
     });
-    expect(existsSync(join(r.work, ".github/workflows/deploy.yml"))).toBe(false);
-    expect(existsSync(join(r.work, ".github/workflows/ci.yml"))).toBe(true);
-    const w = readFileSync(join(r.work, "wrangler.jsonc"), "utf8");
-    expect(w).toBe(WRANGLER.replaceAll('"storefront-tanstack"', '"acme"'));
-    expect(git(r.work, "rev-list", "--count", `${before}..HEAD`)).toBe("1");
-    expect(git(r.work, "status", "--porcelain")).toBe("");
+    expect(onBranch(".github/workflows/deploy.yml")).toBeNull();
+    expect(onBranch(".github/workflows/ci.yml")).not.toBeNull();
+    expect(`${onBranch("wrangler.jsonc")}\n`).toBe(
+      WRANGLER.replaceAll('"storefront-tanstack"', '"acme"'),
+    );
+    expect(git(r.remote, "rev-parse", `${BRANCH}~1`)).toBe(before);
+    expect(out.status === "done" && out.commit).toBe(git(r.remote, "rev-parse", BRANCH));
     expect(git(r.remote, "rev-parse", "main")).toBe(remoteBefore);
+    // The checkout is left as it was, and the worktree is gone.
+    expect(git(r.work, "rev-parse", "HEAD")).toBe(local);
+    expect(existsSync(join(r.work, ".github/workflows/deploy.yml"))).toBe(true);
+    expect(git(r.work, "worktree", "list").split("\n")).toHaveLength(1);
     // `end`: the decision is recorded, and nobody is dispatched.
     expect(d.seen).toHaveLength(0);
     expect(readEvents(r.dir).filter((e) => e.type === "decision")).toEqual([
       expect.objectContaining({ surface: "hosting", decision: "end" }),
     ]);
-    // Never a remote, never Actions, never a deploy: only these local git verbs.
+    // Never Actions, never a deploy, never a forced push: only these git verbs, and one plain push.
     expect(g.calls.length).toBeGreaterThan(0);
     expect([...new Set(g.calls.map((c) => c[0]))].sort()).toEqual([
+      "-c",
       "add",
-      "commit",
+      "fetch",
+      "push",
       "rev-parse",
       "rm",
-      "status",
+      "worktree",
+    ]);
+    expect(g.calls.filter((c) => c[0] === "push")).toEqual([
+      ["push", "-q", "origin", `HEAD:refs/heads/${BRANCH}`],
     ]);
     // The commit message is prose ("deploys on push"); every other argument is a command's.
-    expect(JSON.stringify(g.calls.filter((c) => c[0] !== "commit"))).not.toMatch(
+    expect(JSON.stringify(g.calls.filter((c) => c[0] !== "-c" && c[0] !== "push"))).not.toMatch(
       /push|actions|workflow run|wrangler deploy/,
     );
     expect(lastWorkflows(readEvents(r.dir))).toEqual({ status: "done" });
@@ -170,20 +203,42 @@ describe("the workflows step: files", () => {
   it("a second run changes nothing and commits nothing", async () => {
     setup({ hosting: "end" });
     await run(deployer());
-    const head = git(r.work, "rev-parse", "HEAD");
+    const head = git(r.remote, "rev-parse", BRANCH);
     expect(await run(deployer())).toMatchObject({ status: "done", removed: [], identity: "kept" });
-    expect(git(r.work, "rev-parse", "HEAD")).toBe(head);
+    expect(git(r.remote, "rev-parse", BRANCH)).toBe(head);
   });
 
-  it("refuses a checkout with uncommitted changes", async () => {
+  it("works beside the checkout: uncommitted work there neither stops it nor goes in", async () => {
+    setup({ hosting: "end" });
     writeFileSync(join(r.work, "a.txt"), "someone's work\n");
+    expect(await run(deployer())).toMatchObject({ status: "done", identity: "set" });
+    expect(onBranch("a.txt")).toBe("a");
+    expect(readFileSync(join(r.work, "a.txt"), "utf8")).toBe("someone's work\n");
+  });
+
+  it("on the default branch, the commit is a PR a person merges, and hosting waits for it", async () => {
+    git(r.work, "push", "-q", "origin", "HEAD:main");
+    setup({ branch: "main" });
+    const main = git(r.remote, "rev-parse", "main");
+    const g = recordedGit();
     const d = deployer(answer());
-    expect(await run(d)).toMatchObject({
-      status: "failed",
-      reason: expect.stringContaining("uncommitted"),
-    });
+    const out = await run(d, g);
+    expect(out).toMatchObject({ status: "waiting" });
+    expect(git(r.remote, "rev-parse", "main")).toBe(main);
+    expect(onBranch(".github/workflows/deploy.yml", "parity/workflows")).toBeNull();
+    const pr = g.calls.filter((c) => c[0] === "gh");
+    expect(pr).toHaveLength(1);
+    expect(pr[0]?.join(" ")).toContain("--base main --head parity/workflows");
     expect(d.seen).toHaveLength(0);
-    expect(existsSync(join(r.work, ".github/workflows/deploy.yml"))).toBe(true);
+    const q = readQuestions(r.dir);
+    expect(q).toMatchObject([{ status: "open", blocks: "workflows: merge parity/workflows" }]);
+    // While it is open: the same question, nothing pushed or dispatched again.
+    const again = recordedGit();
+    expect(await run(deployer(answer()), again)).toMatchObject({
+      status: "waiting",
+      questionId: q[0]?.id,
+    });
+    expect(again.calls).toHaveLength(0);
   });
 
   it("never picks a site name: none recorded is a failure, one authorised by name is the owner's", async () => {
@@ -192,20 +247,21 @@ describe("the workflows step: files", () => {
       status: "failed",
       reason: expect.stringContaining("never picks one"),
     });
-    expect(readFileSync(join(r.work, "wrangler.jsonc"), "utf8")).toBe(WRANGLER);
+    expect(`${onBranch("wrangler.jsonc")}\n`).toBe(WRANGLER);
     setup({ site: undefined, hosting: "end" });
     expect(await run(deployer())).toMatchObject({ status: "done", identity: "set" });
-    expect(readFileSync(join(r.work, "wrangler.jsonc"), "utf8")).toContain('"name": "acme"');
+    expect(onBranch("wrangler.jsonc")).toContain('"name": "acme"');
   });
 
   it("refuses a tree that is not the target's yet, and a target that is not the checkout's", async () => {
     git(r.work, "rm", "-q", "wrangler.jsonc");
-    git(r.work, "commit", "-qm", "source tree");
+    pushed("source tree");
     expect(await run(deployer(answer()))).toMatchObject({
       status: "failed",
       reason: expect.stringContaining("not a tanstack-deco tree yet"),
     });
     git(r.work, "revert", "--no-edit", "HEAD");
+    git(r.work, "push", "-q", "origin", `HEAD:${BRANCH}`);
     setup({ platform: "faststore-v4" });
     expect(await run(deployer(answer()))).toMatchObject({
       status: "failed",
@@ -320,7 +376,7 @@ describe("the workflows step: hosting through deployer", () => {
   it("refuses to commit a deployer edit beyond the KV namespace id", async () => {
     const d = deployer(answer({ wranglerEdited: true }));
     d.dispatch = async (input) => {
-      const p = join(r.work, "wrangler.jsonc");
+      const p = join(input.cwd, "wrangler.jsonc");
       writeFileSync(p, readFileSync(p, "utf8").replace("0123456789abcdef0123456789abcdef", "ffff"));
       d.seen.push(input);
       return {
@@ -340,7 +396,9 @@ describe("the workflows step: hosting through deployer", () => {
   it("commits the KV namespace id the deployer wrote", async () => {
     const d = deployer();
     d.dispatch = async (input) => {
-      const p = join(r.work, "wrangler.jsonc");
+      // In the worktree the deployer is dispatched into, never the checkout.
+      expect(input.cwd).not.toBe(r.work);
+      const p = join(input.cwd, "wrangler.jsonc");
       writeFileSync(
         p,
         readFileSync(p, "utf8").replace(
@@ -357,8 +415,8 @@ describe("the workflows step: hosting through deployer", () => {
       } as DispatchResult;
     };
     expect(await run(d)).toMatchObject({ status: "done", hosting: "hosted" });
-    expect(git(r.work, "status", "--porcelain")).toBe("");
-    expect(git(r.work, "log", "-1", "--format=%s")).toContain("KV namespace id");
+    expect(git(r.remote, "log", "-1", "--format=%s", BRANCH)).toContain("KV namespace id");
+    expect(onBranch("wrangler.jsonc")).toContain("11111111-2222-4333-8444-555555555555");
   });
 
   it("reads only the deployer's known answers", () => {

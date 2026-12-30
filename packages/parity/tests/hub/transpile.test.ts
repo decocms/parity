@@ -1,28 +1,41 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readEvents } from "../../src/hub/data.ts";
 import { lastTranspile, runTranspile, transpilerFor } from "../../src/hub/transpile.ts";
+import { runProcess } from "../../src/hub/worker.ts";
+import { answerQuestion, readQuestions } from "../../src/questions.ts";
 import { git, rig } from "./dispatch.rig.ts";
 
 let r: ReturnType<typeof rig>;
+const BRANCH = "parity/migration";
 const CONFIRMED = {
   mode: "autonomous",
   confirmedAt: "2026-12-30T10:00:00.000Z",
   confirmedBy: { who: "ana", at: "2026-12-30T10:00:00.000Z" },
 };
 
+/** A deco-fresh tree, as the source has it. */
+function freshTree(at: string) {
+  writeFileSync(join(at, "deno.json"), '{ "imports": { "@deco/deco": "jsr:@deco/deco@1" } }\n');
+  writeFileSync(join(at, "fresh.gen.ts"), "export default {};\n");
+  mkdirSync(join(at, "sections"), { recursive: true });
+  writeFileSync(join(at, "sections", "Hero.tsx"), "export default () => <div />;\n");
+  writeFileSync(join(at, ".gitignore"), "node_modules/\n");
+}
+/** A commit on the checkout's branch, pushed to the migration branch. */
+const pushed = (msg: string, to = BRANCH) => {
+  git(r.work, "add", "-A");
+  git(r.work, "commit", "-qm", msg);
+  git(r.work, "push", "-q", "origin", `HEAD:${to}`);
+};
+
 beforeEach(() => {
   vi.stubEnv("PARITY_HUB_URL", "");
-  r = rig("main", "main");
-  // The target checkout as the target step leaves it for this pair: a copy of the deco-fresh source.
-  writeFileSync(join(r.work, "deno.json"), '{ "imports": { "@deco/deco": "jsr:@deco/deco@1" } }\n');
-  writeFileSync(join(r.work, "fresh.gen.ts"), "export default {};\n");
-  mkdirSync(join(r.work, "sections"));
-  writeFileSync(join(r.work, "sections", "Hero.tsx"), "export default () => <div />;\n");
-  writeFileSync(join(r.work, ".gitignore"), "node_modules/\n");
-  git(r.work, "add", "-A");
-  git(r.work, "commit", "-qm", "source copy");
+  r = rig("main", BRANCH);
+  // The migration branch with the source's tree on it already (a person put it there, or an earlier run).
+  freshTree(r.work);
+  pushed("source copy");
   setup();
 });
 afterEach(() => {
@@ -30,23 +43,42 @@ afterEach(() => {
   r.cleanup();
 });
 
-function setup(over: Record<string, unknown> = {}) {
+function setup(over: Record<string, unknown> = {}, target: Record<string, unknown> = {}) {
   writeFileSync(
     join(r.dir, "migration.json"),
     JSON.stringify({
-      phase: "transpile",
+      phase: "migrate-script",
       autonomy: CONFIRMED,
       source: { kind: "deco-fresh", repo: join(r.path, "source-store") },
-      target: { platform: "tanstack-deco", dir: r.work },
+      target: {
+        platform: "tanstack-deco",
+        dir: r.work,
+        repo: "acme/acme-tanstack",
+        branch: BRANCH,
+        defaultBranch: "main",
+        ...target,
+      },
       ...over,
     }),
   );
 }
 
-/** A scripted transpiler: writes what deco-migrate would, and records each command it was given. */
+/**
+ * Real git and tar on the local remote, `gh` faked, and a scripted transpiler: it writes what deco-migrate
+ * would, and records each command it was given.
+ */
 function transpiler(o: { exit?: number; write?: boolean } = {}) {
   const calls: Array<{ argv: string[]; cwd: string; env: NodeJS.ProcessEnv }> = [];
-  const run = async (argv: string[], opts: { cwd: string; env: NodeJS.ProcessEnv }) => {
+  const gh: string[] = [];
+  const run = async (
+    argv: string[],
+    opts: { cwd: string; env: NodeJS.ProcessEnv; signal: AbortSignal },
+  ) => {
+    if (argv[0] === "git" || argv[0] === "tar") return runProcess(argv, opts);
+    if (argv[0] === "gh") {
+      gh.push(argv.join(" "));
+      return { exit: 0, out: "https://github.com/acme/acme-tanstack/pull/3\n", err: "" };
+    }
     calls.push({ argv, cwd: opts.cwd, env: opts.env });
     if (o.write !== false && argv.includes("deco-migrate")) {
       writeFileSync(join(opts.cwd, "wrangler.jsonc"), '{ "name": "acme" }\n');
@@ -57,10 +89,19 @@ function transpiler(o: { exit?: number; write?: boolean } = {}) {
     }
     return { exit: o.exit ?? 0, out: "ok", err: o.exit ? "boom" : "" };
   };
-  return { calls, run };
+  return { calls, gh, run };
 }
-const run = (t: ReturnType<typeof transpiler>, env: NodeJS.ProcessEnv = { PATH: "/usr/bin" }) =>
+const ENV = { PATH: process.env.PATH ?? "/usr/bin", HOME: process.env.HOME ?? "/" };
+const run = (t: ReturnType<typeof transpiler>, env: NodeJS.ProcessEnv = ENV) =>
   runTranspile({ dir: r.dir }, { run: t.run, env });
+const tip = (ref = BRANCH) => git(r.remote, "rev-parse", ref);
+const onBranch = (path: string, ref = BRANCH) => {
+  try {
+    return git(r.remote, "show", `${ref}:${path}`);
+  } catch {
+    return null;
+  }
+};
 
 describe("the transpiler step", () => {
   it("knows which pairs have one", () => {
@@ -76,10 +117,11 @@ describe("the transpiler step", () => {
       expect(transpilerFor(s, t), `${s} → ${t}`).toHaveProperty("reason");
   });
 
-  it("runs once in the target checkout, without the control plane's variables, and commits what it produced", async () => {
+  it("runs once on the migration branch, without the control plane's variables, and pushes what it produced", async () => {
     const t = transpiler();
-    const before = git(r.work, "rev-parse", "HEAD");
-    const out = await run(t, { PATH: "/usr/bin", DECO_CONTROL_PLANE_TOKEN: "x", DECO_ORG: "acme" });
+    const before = tip();
+    const local = git(r.work, "rev-parse", "HEAD");
+    const out = await run(t, { ...ENV, DECO_CONTROL_PLANE_TOKEN: "x", DECO_ORG: "acme" });
     expect(out).toMatchObject({
       status: "transpiled",
       pair: "deco-fresh → tanstack-deco",
@@ -90,11 +132,15 @@ describe("the transpiler step", () => {
       "npx -y -p @decocms/blocks-cli deco-migrate --verbose",
       "bun run generate",
     ]);
-    expect(t.calls.every((c) => c.cwd === r.work)).toBe(true);
-    expect(t.calls[0]?.env).toEqual({ PATH: "/usr/bin" });
-    expect(git(r.work, "rev-list", "--count", `${before}..HEAD`)).toBe("1");
-    expect(out.status === "transpiled" && out.commit).toBe(git(r.work, "rev-parse", "HEAD"));
-    expect(git(r.work, "status", "--porcelain")).toBe("");
+    // In a worktree of the migration branch, never the checkout.
+    expect(t.calls.every((c) => c.cwd !== r.work && c.cwd === t.calls[0]?.cwd)).toBe(true);
+    expect(t.calls[0]?.env).toEqual(ENV);
+    expect(git(r.remote, "rev-parse", `${BRANCH}~1`)).toBe(before);
+    expect(out.status === "transpiled" && out.commit).toBe(tip());
+    expect(onBranch("wrangler.jsonc")).toContain("acme");
+    expect(git(r.work, "rev-parse", "HEAD")).toBe(local);
+    expect(git(r.work, "worktree", "list").split("\n")).toHaveLength(1);
+    expect(t.gh).toEqual([]);
     expect(lastTranspile(readEvents(r.dir))).toEqual({ status: "transpiled" });
 
     // A second run would overwrite what came after: refused, and nothing runs.
@@ -104,6 +150,19 @@ describe("the transpiler step", () => {
       reason: expect.stringContaining("ran already"),
     });
     expect(again.calls).toHaveLength(0);
+  });
+
+  it("refuses a branch that is not the source's tree, and pushes nothing", async () => {
+    git(r.work, "rm", "-q", "fresh.gen.ts", "deno.json");
+    pushed("someone's code");
+    const before = tip();
+    const t = transpiler();
+    expect(await run(t)).toMatchObject({
+      status: "failed",
+      reason: expect.stringContaining("not a deco-fresh tree"),
+    });
+    expect(t.calls).toHaveLength(0);
+    expect(tip()).toBe(before);
   });
 
   it("a pair without one goes to porting, and says so", async () => {
@@ -158,33 +217,25 @@ describe("the transpiler step", () => {
     expect(await run(transpiler())).toMatchObject({ status: "transpiled" });
   });
 
-  it("refuses a checkout that is already the target's tree, or not the source's", async () => {
+  it("refuses a branch that is already the target's tree", async () => {
     writeFileSync(join(r.work, "wrangler.jsonc"), "{}\n");
-    git(r.work, "add", "-A");
-    git(r.work, "commit", "-qm", "already");
+    pushed("already");
     const t = transpiler();
     expect(await run(t)).toMatchObject({
       status: "failed",
       reason: expect.stringContaining("already a tanstack-deco tree"),
     });
-    git(r.work, "rm", "-q", "wrangler.jsonc", "fresh.gen.ts");
-    git(r.work, "commit", "-qm", "neither");
-    expect(await run(t)).toMatchObject({
-      status: "failed",
-      reason: expect.stringContaining("not a deco-fresh tree"),
-    });
     expect(t.calls).toHaveLength(0);
   });
 
-  it("refuses a dirty checkout, and the source repository itself", async () => {
+  it("works beside the checkout, and refuses the source repository itself", async () => {
     writeFileSync(join(r.work, "sections", "Hero.tsx"), "someone's work\n");
-    const t = transpiler();
-    expect(await run(t)).toMatchObject({
-      status: "failed",
-      reason: expect.stringContaining("uncommitted"),
-    });
-    git(r.work, "checkout", "--", ".");
+    expect(await run(transpiler())).toMatchObject({ status: "transpiled" });
+    expect(onBranch("sections/Hero.tsx")).not.toContain("someone's work");
+    expect(readFileSync(join(r.work, "sections", "Hero.tsx"), "utf8")).toBe("someone's work\n");
+    writeFileSync(join(r.dir, "events.jsonl"), "");
     setup({ source: { kind: "deco-fresh", repo: r.work } });
+    const t = transpiler();
     expect(await run(t)).toMatchObject({
       status: "failed",
       reason: expect.stringContaining("source repository"),
@@ -192,36 +243,59 @@ describe("the transpiler step", () => {
     expect(t.calls).toHaveLength(0);
   });
 
-  it("a failed command, or one that leaves no target tree, is a failure", async () => {
-    const t = transpiler({ exit: 1 });
-    expect(await run(t)).toMatchObject({
+  it("a failed command, or one that leaves no target tree, pushes nothing, and the next run starts over", async () => {
+    const before = tip();
+    expect(await run(transpiler({ exit: 1 }))).toMatchObject({
       status: "failed",
       reason: expect.stringContaining("exited 1"),
     });
-    // Its partial output is left and named; the next run refuses it and says where it started.
-    const head = git(r.work, "rev-parse", "HEAD");
-    expect(await run(transpiler())).toMatchObject({
-      status: "failed",
-      reason: expect.stringContaining(`git reset --hard ${head}`),
-    });
-    git(r.work, "reset", "-q", "--hard");
-    git(r.work, "clean", "-qfd");
     expect(await run(transpiler({ write: false }))).toMatchObject({
       status: "failed",
       reason: expect.stringContaining("still not a tanstack-deco tree"),
     });
+    expect(tip()).toBe(before);
+    expect(git(r.work, "worktree", "list").split("\n")).toHaveLength(1);
+    expect(await run(transpiler())).toMatchObject({ status: "transpiled" });
   });
 
   it("never commits installed dependencies", async () => {
     writeFileSync(join(r.work, ".gitignore"), "");
-    git(r.work, "commit", "-qam", "no ignore");
+    pushed("no ignore");
+    const before = tip();
     expect(await run(transpiler())).toMatchObject({
       status: "failed",
       reason: expect.stringContaining("node_modules"),
     });
-    expect(git(r.work, "diff", "--cached", "--name-only")).toBe("");
-    expect(existsSync(join(r.work, "wrangler.jsonc"))).toBe(true);
-    expect(readFileSync(join(r.work, ".gitignore"), "utf8")).toBe("");
+    expect(tip()).toBe(before);
+  });
+
+  it("on the default branch, its output is a PR; once a person merged it, the step went through", async () => {
+    git(r.work, "push", "-q", "origin", "HEAD:main");
+    setup({}, { branch: "main" });
+    const main = tip("main");
+    const t = transpiler();
+    const out = await run(t);
+    expect(out).toMatchObject({ status: "waiting", produced: { added: 2 } });
+    expect(tip("main")).toBe(main);
+    expect(onBranch("wrangler.jsonc", "parity/transpile")).not.toBeNull();
+    expect(t.gh).toHaveLength(1);
+    expect(t.gh[0]).toContain("--base main --head parity/transpile");
+    const [q] = readQuestions(r.dir);
+    expect(q).toMatchObject({ status: "open", blocks: "transpile: merge parity/transpile" });
+    // Open: nothing runs again.
+    const idle = transpiler();
+    expect(await run(idle)).toMatchObject({ status: "waiting", questionId: q?.id });
+    expect(idle.calls).toHaveLength(0);
+    // A person merges it and answers.
+    git(r.remote, "update-ref", "refs/heads/main", tip("parity/transpile"));
+    expect(answerQuestion(r.dir, String(q?.id), "done").ok).toBe(true);
+    const merged = transpiler();
+    expect(await run(merged)).toMatchObject({
+      status: "transpiled",
+      commit: tip("main"),
+      produced: { added: 2, modified: 1 },
+    });
+    expect(merged.calls).toHaveLength(0);
   });
 
   it("does not start without a confirmed contract", async () => {

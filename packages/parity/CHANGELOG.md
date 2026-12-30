@@ -91,12 +91,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   SPA routes, and a catch-all that answers 200, become cards on the pages that show them.
 * **Workflows and previews in the hub (#966 e).** `runWorkflows` removes the deploy workflows a target must not
   have and gives the worker its own identity (`name`, `DECO_SITE_NAME`; nothing else in `wrangler.jsonc`
-  moves), in one local commit, then hosts the site through `deployer` as `target.hosting` says. The create runs
+  moves), in one commit on the migration branch, then hosts the site through `deployer` as `target.hosting` says. The create runs
   only under a `create-site:<slug>` grant or the owner's approve; every other answer parks its question or
   fails, and an unknown one is never `hosted`. `findPreview` reads the PR's `deco-hosting` comment.
-* **The transpiler in the hub (#966 f).** `runTranspile` runs `deco-migrate` once in the target checkout of a
-  `deco-fresh` → `tanstack-deco` migration and commits what it produced; any other pair goes to porting, and the
-  event says so. It refuses a second run, ported work, a dirty checkout and the source repository itself.
+* **The transpiler in the hub (#966 f).** `runTranspile` runs `deco-migrate` once on the migration branch of a
+  `deco-fresh` → `tanstack-deco` migration, over the source's tree at `source.snapshot` (`git archive`, no
+  history, no `.env*`) when the branch has no code yet, and commits what it produced; any other pair goes to
+  porting, and the event says so. It refuses a second run, ported work, a branch with other code and the source
+  repository itself.
+* **Steps that write code share the migration branch (#966).** `template-bootstrap`, `workflows` and the
+  transpiler work in a worktree of `origin/<target.branch>` and publish with one plain push, or a PR a person
+  merges when the migration branch is the default one (`src/hub/branch-tree.ts`). Every porter is cut from that
+  branch, so what they wrote now reaches it; a killed step leaves a worktree, never a dirty checkout.
 
 ### Security
 
