@@ -312,6 +312,16 @@ describe("what an agent is told", () => {
     expect(judge("Bash", { command: line }, policy, { caller: "runner", cwd: s.work })).toBeNull();
   });
 
+  it("the measurement asks no model, and still compares the page", async () => {
+    s = site();
+    s.scores.splice(0, 1, 100);
+    expect(await loop()).toMatchObject({ end: "stop", why: "target" });
+    const args = s.called.find((a) => a[0] === "run")?.join(" ");
+    expect(args).toContain("--llm none");
+    expect(args).toContain("--cand https://cand.example.com --pages / --flows none");
+    expect(args).toContain("--prod https://shop.example.com");
+  });
+
   it("a measurement whose report is gone keeps its id: no path is made up", async () => {
     s = site({ queue: [] });
     const x = { dir: s.dir, state: {}, plan: loadPlan(s.dir), page: "/", cards: [], rows: [] };

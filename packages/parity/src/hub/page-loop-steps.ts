@@ -228,11 +228,14 @@ export function planStep(d: Extract<Decision, { do: "run" }>, x: StepContext): S
       if (!prod || !cand)
         return { person: `no ${prod ? "candidate" : "production"} URL is recorded` };
       // The loop's reading (`phases/parity.md`): no flow is walked, so it is never the sign-off run.
+      // And no model: `run` would ask one for the selectors the flows click on, which nothing reads here, on
+      // whatever login it finds and under no agent's ceiling.
       return {
         json: false,
         parity: [
           [
             ...["run", "--cand", cand, "--pages", d.page, "--flows", "none", "--vitals-pages", "0"],
+            ...["--llm", "none"],
             // The one recording of production, when there is one: production is not hit in a fix loop.
             ...(existsSync(join(dir, "golden"))
               ? ["--golden", join(dir, "golden")]
