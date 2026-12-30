@@ -1,7 +1,14 @@
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { BROWSER_ONLY, bridgeSource, routeToTool } from "../../../cockpit/src/lib/api.ts";
+import {
+  BROWSER_ONLY,
+  bridgeSource,
+  httpSource,
+  routeToTool,
+  useSource,
+} from "../../../cockpit/src/lib/api.ts";
+import { loadOlderChat } from "../../../cockpit/src/lib/hub.ts";
 import { hubTools } from "../../src/hub/tools.ts";
 import { initChecklist } from "../../src/qa/checklist.ts";
 import { startHub } from "../../src/server/hub.ts";
@@ -301,6 +308,36 @@ describe("the tool answers what the route answers", () => {
       "ROUTES_SCOPE",
     ]);
     for (const [name, v] of appOnly) expect(v, String(name)).toEqual(["app"]);
+  });
+
+  it("a cursor of another transcript is the caller's mistake: 400, and the same words from the tool and to the screen", async () => {
+    const said = "`before` is not a cursor of this conversation";
+    for (const before of ["0:other:t", "999999999:main:t", "junk"]) {
+      const r = await fetch(
+        `${hub.url}/api/sessions/chat?${new URLSearchParams({ key: "orchestrator", before })}`,
+      );
+      expect([r.status, await r.json()], before).toEqual([400, { error: said }]);
+      const t = (await rpc("tools/call", {
+        name: "SESSION_CHAT",
+        arguments: { key: "orchestrator", before },
+      })) as { isError?: boolean; content: Array<{ text: string }> };
+      expect(t.isError, before).toBe(true);
+      expect(t.content[0]?.text, before).toContain(said);
+    }
+    useSource(bridgeSource(rpc, () => null));
+    try {
+      expect(await loadOlderChat("orchestrator", "0:other:t")).toBe("moved");
+      expect(await loadOlderChat("orchestrator", "0:main:t")).toMatchObject({ older: null });
+      useSource(
+        bridgeSource(
+          async () => Promise.reject(new Error("Request timed out")),
+          () => null,
+        ),
+      );
+      expect(await loadOlderChat("orchestrator", "0:main:t")).toBeNull();
+    } finally {
+      useSource(httpSource);
+    }
   });
 
   it("NEW_SINCE refuses a cursor it would have to guess, and says so when the log cannot be read", async () => {

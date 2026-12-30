@@ -538,8 +538,17 @@ export const subscribeEvents = (onEvent: (e: HubEvent) => void, since?: number, 
   source().subscribe(onEvent, since, onStatus);
 
 export const loadSessions = () => get<SessionsView>("/api/sessions");
-/** The newest page, or the one before `before` (a page's `older`). */
-export const loadChat = (key: string, before?: string) => get<SessionChat>(`/api/sessions/chat?${new URLSearchParams({ key, ...(before ? { before } : {}) })}`);
+/** The newest page. */
+export const loadChat = (key: string) => get<SessionChat>(`/api/sessions/chat?${new URLSearchParams({ key })}`);
+/**
+ * The page before `before` (a page's `older`). "moved": the cursor is of another transcript (the session went on
+ * in a new file), so asking again cannot work. The tool on both sides: its error says which failure it was.
+ */
+export async function loadOlderChat(key: string, before: string): Promise<SessionChat | "moved" | null> {
+  const r = await tool<SessionChat>("SESSION_CHAT", { key, before });
+  if ("error" in r) return r.error.includes("not a cursor") ? "moved" : null;
+  return r;
+}
 /** One tool call's whole input and output. */
 export const loadCall = (key: string, call: string) => get<SessionCall>(`/api/sessions/chat?${new URLSearchParams({ key, call })}`);
 

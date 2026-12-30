@@ -10,7 +10,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Button } from "@ui/components/button.tsx";
-import { type ChatItem, type SessionCall, type SessionsView, type StreamStatus, addTask, loadCall, loadChat } from "../lib/hub.ts";
+import { type ChatItem, type SessionCall, type SessionsView, type StreamStatus, addTask, loadCall, loadChat, loadOlderChat } from "../lib/hub.ts";
 import { type Conversation, type Row as ToolRow, turns, withNewest, withOlder } from "../lib/chat.ts";
 import { text } from "../lib/url-state.ts";
 import { useUrlState } from "../lib/use-url-state.ts";
@@ -207,7 +207,9 @@ interface Reading {
   retry: () => void;
   /** Reads the page before the first item. `place` runs the change, so the caller can keep the reader where they are. */
   loadOlder: (place: (change: () => void) => void) => Promise<void>;
-  olderState: "idle" | "loading" | "failed";
+  /** `moved`: the cursor no longer belongs to this conversation; `newest` starts again from its last page. */
+  olderState: "idle" | "loading" | "failed" | "moved";
+  newest: () => void;
 }
 
 /** The session's conversation from its transcript; read again while the session runs. */
@@ -222,7 +224,7 @@ function useChat(e: Entry, beat?: number): Reading & { reload: () => void } {
   const active = e.state === "running" || waiting || tick > 0;
   const asked = useRef(0);
   const shown = useRef(0);
-  const load = useCallback(async () => {
+  const load = useCallback(async (fresh = false) => {
     const mine = ++asked.current;
     const c = await loadChat(e.key);
     // Late, and a newer answer is already on screen. An answer slower than the beat still counts:
@@ -232,35 +234,38 @@ function useChat(e: Entry, beat?: number): Reading & { reload: () => void } {
     // null is any failed request (HTTP, network, timeout). One bad poll must not wipe the
     // conversation already on screen: keep it and say the refresh failed.
     setFailed(c === null);
-    setChat((prev) => (c ? withNewest(prev, c) : (prev ?? null)));
+    setChat((prev) => (c ? withNewest(fresh ? null : prev, c) : (prev ?? null)));
   }, [e.key]);
   // No reset here: Detail is keyed on the session, so switching sessions remounts with fresh
   // state, and a reset on e.state (running → finished) would drop a loaded conversation.
   useEffect(() => void load(), [load, e.state, waiting, tick, active ? beat : undefined]);
   useEffect(() => {
     if (!active || beat !== undefined) return;
-    const t = setInterval(load, 4000);
+    const t = setInterval(() => void load(), 4000);
     return () => clearInterval(t);
   }, [load, active, beat !== undefined]);
 
   const cursor = chat?.older;
   const busy = useRef(false);
+  // Another cursor is another page to ask for: what went wrong with the last one is over.
+  useEffect(() => setOlderState("idle"), [cursor]);
   const loadOlder: Reading["loadOlder"] = async (place) => {
     if (!cursor || busy.current) return;
     busy.current = true;
     setOlderState("loading");
-    const page = await loadChat(e.key, cursor);
+    const page = await loadOlderChat(e.key, cursor);
     busy.current = false;
+    if (page === "moved") return setOlderState("moved");
     place(() => {
       // `path: null` is an answer without a transcript: not the beginning of this one.
       setOlderState(page?.path ? "idle" : "failed");
       if (page?.path) setChat((prev) => (prev ? withOlder(prev, page, cursor) : prev));
     });
   };
-  return { chat, failed, retry: () => void load(), loadOlder, olderState, reload: () => setTick((n) => n + 1) };
+  return { chat, failed, retry: () => void load(), newest: () => void load(true), loadOlder, olderState, reload: () => setTick((n) => n + 1) };
 }
 
-function Chat({ e, chat, failed, retry, loadOlder, olderState }: Reading & { e: Entry }) {
+function Chat({ e, chat, failed, retry, newest, loadOlder, olderState }: Reading & { e: Entry }) {
   const box = useRef<HTMLDivElement>(null);
   const stick = useRef(true);
   const atEnd = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight < 80;
@@ -307,8 +312,8 @@ function Chat({ e, chat, failed, retry, loadOlder, olderState }: Reading & { e: 
       <ol className="mx-auto max-w-3xl space-y-4">
         {chat.older && (
           <li className="text-center">
-            <button type="button" onClick={older} className={`text-xs hover:text-foreground ${olderState === "failed" ? "text-tone-bad" : "text-muted-foreground"}`}>
-              {olderState === "loading" ? S.sessions.olderLoading : olderState === "failed" ? S.sessions.olderFailed : S.sessions.older}
+            <button type="button" onClick={olderState === "moved" ? newest : older} className={`text-xs hover:text-foreground ${olderState === "failed" || olderState === "moved" ? "text-tone-bad" : "text-muted-foreground"}`}>
+              {olderState === "loading" ? S.sessions.olderLoading : olderState === "moved" ? S.sessions.olderMoved : olderState === "failed" ? S.sessions.olderFailed : S.sessions.older}
             </button>
           </li>
         )}

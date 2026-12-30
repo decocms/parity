@@ -9,7 +9,7 @@ import { componentCard, warmCardPr, warmQueuePrs } from "../hub/card.ts";
 import { defaultOutput, hubOverview, newSince, readEventsOrThrow, readJsonl, requestBudget, roundText } from "../hub/data.ts";
 import { sessionsView } from "../hub/sessions.ts";
 import { unpublishedRead } from "../hub/unpublished.ts";
-import { sessionCall, sessionChat } from "../hub/chat.ts";
+import { BadCursor, sessionCall, sessionChat } from "../hub/chat.ts";
 import { collectAgentUsage } from "../llm/agent-usage.ts";
 import { readPrices, summarizeUsage } from "../llm/usage.ts";
 import { agentsReport } from "../timeline/agents.ts";
@@ -421,7 +421,14 @@ export function localMigration(opts: LocalSource, version: string): Migration {
         const events = readEventsOrThrow(opts.dir);
         const key = params.get("key") ?? "";
         const call = params.get("call");
-        if (!call) return { status: 200, body: sessionChat(events, key, readTasks(opts.dir).tasks, params.get("before") || undefined) };
+        if (!call) {
+          try {
+            return { status: 200, body: sessionChat(events, key, readTasks(opts.dir).tasks, params.get("before") || undefined) };
+          } catch (e) {
+            if (e instanceof BadCursor) return { status: 400, body: { error: e.message } };
+            throw e;
+          }
+        }
         const c = sessionCall(events, key, call);
         return c ? { status: 200, body: c } : { status: 404, body: { error: `no call "${call}" in this session's transcript` } };
       }

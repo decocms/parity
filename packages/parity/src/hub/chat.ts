@@ -327,6 +327,9 @@ function ownerItems(events: MigrationEvent[], inbox: InboxItem[], key: string): 
     .map((i) => ({ id: `owner:${i.id}`, ts: i.ts, kind: "user", text: clip(i.text), owner: { delivered: got.has(i.id) } }));
 }
 
+/** The caller's mistake, or a conversation that moved to another file: not a transcript that cannot be read. */
+export class BadCursor extends Error {}
+
 /**
  * One page of the conversation: the newest, or the one before the cursor `before`. The cursor is the byte
  * where the newer page starts (the file only grows, so it does not move), the transcript it belongs to (the
@@ -353,7 +356,7 @@ export function sessionChat(events: MigrationEvent[], key: string, inbox: InboxI
     const size = statSync(path).size;
     const end = cursor ? Number(cursor[1]) : size;
     if (before !== undefined && (cursor?.[2] !== name || end > size))
-      throw new RangeError("`before` is not a cursor of this conversation");
+      throw new BadCursor("`before` is not a cursor of this conversation");
     at = end;
     let n = 0;
     for (const l of linesBack(path, end)) {
@@ -364,7 +367,7 @@ export function sessionChat(events: MigrationEvent[], key: string, inbox: InboxI
       if (n >= MAX_ITEMS || (n > 0 && end - at >= PAGE_BYTES)) break;
     }
   } catch (e) {
-    if (e instanceof RangeError) throw e;
+    if (e instanceof BadCursor) throw e;
     return none("unreadable");
   }
   const page = lines.reverse().flat();

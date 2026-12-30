@@ -110,7 +110,8 @@ agora* and the run's state (the orchestrator itself may still be `rodando` below
   - **Pages.** The answer is the newest page: about 400 items, or 4 MB of the file. `older` is the cursor
     of the page before; send it back as `&before=<older>`. `null` = this page starts at the first line. The
     screen asks for it when the reader scrolls up, and keeps the line being read in its place. A
-    cursor of another transcript is an error.
+    cursor of another transcript is refused (`400`, and a tool error): the session went on in another file, so
+    the screen offers to reload the newest page.
   - **Credentials are redacted before anything leaves the hub** (`src/hub/redact.ts`), in the list and in
     a call's input and output: known token shapes, private keys, `Authorization`, cookies, URL
     passwords, and what is assigned to a name such as `password`, `token` or `api_key`. A secret with neither

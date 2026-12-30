@@ -37,6 +37,7 @@ export const S = {
     older: "Carregar mensagens mais antigas",
     olderLoading: "Lendo mensagens mais antigas…",
     olderFailed: "Não foi possível ler as mensagens mais antigas. Tentar de novo",
+    olderMoved: "A conversa continuou em outro arquivo. Recarregar a página mais recente",
     listFailed: "Não foi possível ler as sessões deste run. Isso não quer dizer que nenhum agente rodou.",
     listStale: "A última atualização falhou; mostrando a lista lida antes.",
     retry: "Tentar de novo",
