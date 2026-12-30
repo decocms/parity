@@ -20,7 +20,7 @@
  */
 import { spawnSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import { emitEvent } from "../events.ts";
 import { type Intake, parseIntake } from "../intake/schema.ts";
@@ -52,7 +52,6 @@ const Answer = z.object({
   source: z.object({
     kind: z.string().min(1),
     dir: z.string().min(1).nullable(),
-    prodUrl: z.url().nullable().optional(),
     liveKind: z.string().min(1).nullable().optional(),
     confidence: z.enum(["high", "medium", "low"]),
     evidence: z.array(z.string().min(1)),
@@ -61,7 +60,11 @@ const Answer = z.object({
   siteProfile: z.enum(["commerce", "content"]),
   routes: z
     .object({
-      allow: z.array(z.string().regex(PATTERN)).min(1),
+      allow: z
+        .array(z.string().regex(PATTERN))
+        .min(1)
+        // Recorded, it would stop every later discovery from recording the real scope.
+        .refine((a) => !a.includes("/**"), "the whole domain is null, never /**"),
       deny: z.array(z.string().regex(PATTERN)).optional(),
     })
     .nullable(),
@@ -131,6 +134,12 @@ const isDir = (p: string) => {
 /** What a parked source question blocks: how its answer is found again. */
 const SOURCE_QUESTION = "discovery: source";
 
+/** The migration's own checkout, or a directory that holds it: its target, never its source. */
+const holdsMigration = (found: string, dir: string, state: Json) =>
+  [dir, state.target?.dir].some(
+    (d) => typeof d === "string" && !relative(resolve(found), resolve(d)).startsWith(".."),
+  );
+
 type Git = (cwd: string, args: string[]) => { status: number; stdout: string };
 const realGit: Git = (cwd, args) => {
   const r = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", timeout: 30_000 });
@@ -163,7 +172,7 @@ function sourceSnapshot(
 export type DiscoveryOutcome =
   | { status: "discovered"; recorded: string[]; kept: string[]; dispatchId: string }
   /** The owner has to settle something first (the source gate): parked, nothing recorded about it. */
-  | { status: "waiting"; reason: string; questionId: string; dispatchId: string }
+  | { status: "waiting"; reason: string; questionId: string; dispatchId?: string }
   | { status: "failed"; reason: string; dispatchId?: string };
 
 export interface DiscoveryOptions {
@@ -196,14 +205,14 @@ function readIntake(dir: string): Intake | null {
  * The owner's last answer to the parked source question, or null when it settles nothing: none was given, or it
  * names a directory that is not there, and the question is asked again.
  */
-function sourceRuling(dir: string): "use it" | "live-only" | { dir: string } | null {
+function sourceRuling(dir: string): "live-only" | { dir: string } | null {
   const q = readQuestions(dir)
     .filter((x) => x.blocks === SOURCE_QUESTION && x.status === "answered")
     .sort((a, b) => String(a.ts).localeCompare(String(b.ts)))
     .at(-1);
   const said = q?.answer?.trim() ?? "";
   const word = said.toLowerCase();
-  if (word === "use it" || word === "live-only") return word;
+  if (word === "live-only") return word;
   return isAbsolute(said) && isDir(said) && !TARGET_NAME.test(basename(said)) ? { dir: said } : null;
 }
 
@@ -252,6 +261,23 @@ export async function runDiscovery(
     ? "design"
     : (intake?.source?.codeAccess ?? "not stated");
   const cwd = o.cwd ?? state.target?.dir ?? dirname(dir);
+  if (!state.source?.confirmed) {
+    // Already asked: a second scout would cost the same and ask the same thing under another id.
+    const open = readQuestions(dir).find(
+      (q) => q.blocks === SOURCE_QUESTION && q.status === "open",
+    );
+    if (open)
+      return end({
+        status: "waiting",
+        reason: `${open.id} is not answered yet`,
+        questionId: open.id,
+      });
+    if (sourceDir && !isDir(sourceDir))
+      return end({
+        status: "failed",
+        reason: `the source checkout at ${sourceDir} does not exist`,
+      });
+  }
 
   emitEvent(dir, "discovery-start", { agent: "scout" });
   const prompt = [
@@ -308,23 +334,29 @@ export async function runDiscovery(
       ? "design"
       : liveOnly
         ? "live-only"
-        : sourceDir || a.source.dir
+        : sourceDir
           ? "repo"
           : null;
+  // A directory only scout named is an offer, never the answer: it reads the live site, whose text could steer it
+  // to someone else's checkout, and every later agent reads the source it is given.
+  const offer = a.source.dir && !holdsMigration(a.source.dir, dir, state) ? a.source.dir : null;
   const contradicts =
     !state.source?.confirmed &&
     !ruling &&
     said?.codeAccess === "none" &&
-    (a.source.dir !== null || a.source.kind === "deco-fresh");
+    (offer !== null || a.source.kind === "deco-fresh");
   if (contradicts || (!state.source?.confirmed && confirmed === null)) {
     const why = contradicts
-      ? `the owner said there is no source code, and scout found ${a.source.dir ? `a repository at ${a.source.dir}` : "a deco-fresh site, whose code exists"} (${a.source.evidence.slice(0, 3).join(", ")})`
-      : `no source repository was found (searched: ${a.source.searched.slice(0, 5).join(", ")}), and the owner did not say there is none`;
+      ? `the owner said there is no source code, and scout found ${offer ? `a repository at ${offer}` : "a deco-fresh site, whose code exists"} (${a.source.evidence.slice(0, 3).join(", ")})`
+      : offer
+        ? `scout found a repository at ${offer} (confidence: ${a.source.confidence}; ${a.source.evidence.slice(0, 3).join(", ")}), and the owner did not name one`
+        : `no source repository was found (searched: ${a.source.searched.slice(0, 5).join(", ")}), and the owner did not say there is none`;
     const q = parkQuestion(dir, {
       kind: "hard-stop",
       phase: "discovery",
-      question: `Source of the migration: ${why}. ${a.source.dir ? 'Answer "use it", the' : "Answer with the"} absolute path of a checkout on this machine, or "live-only" (every component rebuilt from the live site).`,
-      options: [...(a.source.dir ? ["use it"] : []), "live-only"],
+      question: `Source of the migration: ${why}. Answer with the absolute path of a checkout on this machine, or "live-only" (every component rebuilt from the live site).`,
+      // The path itself, so that the answer names a directory whatever a later scout finds.
+      options: [...(offer ? [offer] : []), "live-only"],
       applied: "blocked",
       blocks: SOURCE_QUESTION,
     });
@@ -351,12 +383,12 @@ export async function runDiscovery(
         "scout says the scope is content and names no milestone: the purchase journey is not a content site's",
       dispatchId,
     });
-  const routes = resolveRoutesScope(dir);
 
   // ---- one write, only where nothing is recorded -------------------------------------------------
   const recorded: string[] = [];
   const kept: string[] = [];
   let failed = null as string | null;
+  let wroteRoutes = false;
   const now = deps.now ?? (() => new Date());
   withWriteLock(dir, () => {
     const s = readJson<Json>(join(dir, "migration.json"));
@@ -365,12 +397,12 @@ export async function runDiscovery(
       return;
     }
     const prov: Json = { ...s.provenance };
-    const repo = sourceDir ?? a.source.dir ?? undefined;
     const found: Json = {
-      prodUrl: prodUrl ?? a.source.prodUrl ?? undefined,
+      // The owner's only: it is the production side of every run, and scout's would be a host a model chose.
+      prodUrl,
       kind: said?.design ? "figma" : liveOnly ? "live-only" : a.source.kind,
       liveKind: a.source.liveKind ?? undefined,
-      repo: confirmed === "repo" ? repo : undefined,
+      repo: confirmed === "repo" ? sourceDir : undefined,
       confirmed: confirmed ?? undefined,
       searched: a.source.searched,
       evidence: a.source.evidence,
@@ -386,8 +418,11 @@ export async function runDiscovery(
     }
     // Once per migration, from the checkout itself: a resume that finds a newer HEAD keeps the real cut.
     if (src.snapshot !== undefined) kept.push("source.snapshot");
-    else if (src.confirmed === "repo" && typeof src.repo === "string" && isDir(src.repo)) {
-      const snap = sourceSnapshot(src.repo, deps.git, now);
+    else if (src.confirmed === "repo") {
+      const snap =
+        typeof src.repo === "string" && isDir(src.repo)
+          ? sourceSnapshot(src.repo, deps.git, now)
+          : null;
       if (!snap) {
         failed = `the source at ${src.repo} has no commit to record as the cut (git rev-parse HEAD failed)`;
         return;
@@ -415,15 +450,17 @@ export async function runDiscovery(
     }
     s.provenance = prov;
     writeStateAtomic(dir, s);
+    // Its own file and its own writer, read and written under the same lock. An invalid file is the owner's to fix:
+    // never replaced from here.
+    if (resolveRoutesScope(dir).state !== "none") kept.push("routes");
+    else if (a.routes) {
+      writeRoutesScope(dir, { allow: a.routes.allow, deny: a.routes.deny }, "discovery");
+      wroteRoutes = true;
+    }
   });
   if (failed) return end({ status: "failed", reason: failed, dispatchId });
   const keys = [...new Set(recorded.map((k) => k.split(".")[0] as string))];
   for (const key of [...keys, "provenance"]) emitEvent(dir, "state-set", { key, by: "discovery" });
-  // Its own file and its own writer. An invalid file is the owner's to fix: never replaced from here.
-  if (routes.state !== "none") kept.push("routes");
-  else if (a.routes) {
-    writeRoutesScope(dir, { allow: a.routes.allow, deny: a.routes.deny }, "discovery");
-    recorded.push("routes");
-  }
+  if (wroteRoutes) recorded.push("routes");
   return end({ status: "discovered", recorded, kept, dispatchId });
 }
