@@ -238,7 +238,8 @@ describe("a finding accepted on a sentence that left it stays accepted", () => {
     expect(ids.length).toBe(8);
     for (const [prefix, cause] of ids) {
       const issue = {
-        id: `${prefix}/::mobile`,
+        // The SPA sentence belongs to one of its check's findings, not to the whole prefix.
+        id: `${prefix}/::mobile${prefix === "spa-navigation:" ? ":verify-section-parity:cand" : ""}`,
         severity: "high",
         category: "visual",
         check: "x",
@@ -249,5 +250,25 @@ describe("a finding accepted on a sentence that left it stays accepted", () => {
       expect(accept({ ...issue, id: "other" }, words), prefix).toBe(0);
     }
     expect(retiredCauseOf({ id: "other" })).toBe("");
+  });
+
+  it("a rule on the SPA sentence does not hide a hydration finding of the same check", () => {
+    const accept = (id: string, rule: object) =>
+      applyAcceptedFindings(
+        [
+          {
+            name: "spa-navigation-flow",
+            status: "fail",
+            severity: "high",
+            durationMs: 0,
+            summary: "",
+            issues: [{ id, check: "spa-navigation-flow", severity: "high", summary: "s" }],
+          } as unknown as CheckResult,
+        ],
+        [{ check: "spa-navigation-flow", match: "site-globals", note: "decided", ...rule }],
+      ).accepted;
+    const section = "spa-navigation:mobile:verify-section-parity:cand";
+    expect(accept("spa-navigation:mobile:navigate-via-spa:hydration:cand", {})).toBe(0);
+    expect(accept(section, { id: section })).toBe(1);
   });
 });

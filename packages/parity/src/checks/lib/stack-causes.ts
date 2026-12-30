@@ -44,6 +44,9 @@ export const STACK_CAUSES = {
 
 /** The sentence this finding used to carry, or "" when it never had one. For matching, never printed. */
 export function retiredCauseOf(issue: Pick<Issue, "id">): string {
+  // The same check also files hydration findings, which never carried the sentence.
+  if (issue.id.startsWith("spa-navigation:") && !issue.id.includes(":verify-section-parity:"))
+    return "";
   return Object.entries(STACK_CAUSES).find(([prefix]) => issue.id.startsWith(prefix))?.[1] ?? "";
 }
 
