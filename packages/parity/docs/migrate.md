@@ -800,7 +800,8 @@ checkout: the npm package does not carry `agents/`.
 
 - **What the agent gets.** The prompt, model, effort and tools of its own file, a turn limit and a budget
   (both required), an explicit environment (no `GITHUB_TOKEN` or other secret of the hub unless the
-  caller passes it) and no user or project settings.
+  caller passes it), no user or project settings, and the hub's `MILESTONES`, `READINESS`, `ROUTES` and
+  `STATE_GET` as in-process tools.
 - **What it may not do.** The table `LAYER` in `src/hub/dispatch-policy.ts` gives each action one owner.
   A `PreToolUse` hook refuses, for the agent and its subagents: a push to anything but the task's own
   branch, a merge, a write outside the worktree (its `$TMPDIR` and the agents' output directories under
@@ -808,9 +809,13 @@ checkout: the npm package does not carry `agents/`.
   text of a command: it does not see what a script does once it runs. Branch protection and a credential
   with few rights are the wall; this is the guard in front of it. `git config` is read-only for the
   agent, and `xargs` may not run a command that changes files (use `find … -exec … {} +`).
-- **What needs you.** A CMS publish and a deploy are refused: nobody can be asked yet.
+- **What it may do when you say so.** A CMS publish and a deploy are parked as a question
+  (`/parity:decide`, the hub). No answer is never a yes. `approve` covers one run of exactly that call,
+  with all its arguments, in that directory. The policy refuses the commands by which an agent would
+  answer itself, but the answer is a line in a file the agent's OS user can write: a script that writes it
+  is not seen. So a recorded yes is a guard, not a proof that a person gave it.
 - **How it ends.** `done` (only with a success result), `failed`, `limited` (budget, turns or the account's
-  limit, with the reset time), `aborted` or `lost` (no result at all). What was not finished is
+  limit, with the reset time), `parked`, `aborted` or `lost` (no result at all). What was not finished is
   committed and pushed to the task's branch, without `.env*` and key files, and the session id is in
   `agent-stop`, so a later dispatch can resume it. That git runs without hooks and without the hub's
   secrets; the push gets the hub's `GH_TOKEN` only for an `https` remote, and not when the repository's
