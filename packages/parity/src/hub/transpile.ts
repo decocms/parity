@@ -10,6 +10,9 @@
  *     recorded run, a plan with ported rows, or a migration branch that is already the target's tree is a refusal.
  *   - On the migration branch (`branch-tree.ts`), where every porter is cut from, never in the source's checkout:
  *     the source is the cut `source.snapshot` names, and drift is read against it.
+ *   - The tree it rewrites is the source at that cut: a branch with no code gets `git archive` of
+ *     `source.snapshot.sha` as its own commit first (`runTargetRepo` creates the branch with a README, and the
+ *     template step skips `deco-fresh`). A branch with other code is never written over.
  *   - Its output is checked: a failed command, nothing changed, or a tree that is still not the target's is a
  *     failure with its reason, and nothing is pushed. What it produced is one commit, pushed with the source's
  *     as a fast-forward, or a PR when the migration branch is the default one.
@@ -17,13 +20,13 @@
  *   - The command runs without the control plane's variables: `deco-migrate` creates the site when it sees them,
  *     and creating a site is the `workflows` step's, under the owner's approval.
  */
-import { realpathSync, statSync } from "node:fs";
+import { realpathSync, rmSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { emitEvent } from "../events.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { getSource } from "../migrate/sources/index.ts";
 import { type Target, type Transpiler, getTarget } from "../migrate/targets/index.ts";
-import { branchTarget, onMigrationBranch } from "./branch-tree.ts";
+import { type BranchTree, branchTarget, codeIn, onMigrationBranch } from "./branch-tree.ts";
 import { contractGate } from "./contract.ts";
 import { readEvents, readJson } from "./data.ts";
 import { said } from "./target-repo.ts";
@@ -227,12 +230,10 @@ export async function runTranspile(
           reason: `${bt.branch} is already a ${target.id} tree: ${transpiler.name} has run on it, or it never held the source`,
         };
       }
-      if (!getSource(source as string)?.detect(tree.path))
-        return {
-          status: "failed",
-          pair,
-          reason: `${bt.branch} is not a ${source} tree: there is nothing here for ${transpiler.name} to transpile`,
-        };
+      if (!getSource(source as string)?.detect(tree.path)) {
+        const copied = await sourceCopy(tree, state, bt.branch, source as string);
+        if (copied) return { status: "failed", pair, reason: copied };
+      }
       const head = (await tree.git("rev-parse", "HEAD")).out.trim();
 
       // ---- run -------------------------------------------------------------------------------------
@@ -292,4 +293,49 @@ export async function runTranspile(
     },
   );
   return end(out);
+}
+
+/**
+ * The source's tree at the migration's cut, as its own commit on a branch with no code yet: what the transpiler
+ * rewrites. `git archive` of `source.snapshot.sha`, so neither the working tree (someone's uncommitted edits) nor
+ * the history goes in, and never an `.env*` at any depth. Null when it went through, else why not.
+ */
+async function sourceCopy(
+  tree: BranchTree,
+  state: Json,
+  branch: string,
+  kind: string,
+): Promise<string | null> {
+  const ls = await tree.git("ls-tree", "--name-only", "HEAD");
+  if (ls.exit !== 0) return `the files of ${branch} cannot be listed: ${said(ls)}`;
+  const code = codeIn(ls.out);
+  if (code.length)
+    return `${branch} is not a ${kind} tree and already has code (${code.slice(0, 5).join(", ")}): the source is never copied over it`;
+  const repo: unknown = state.source?.repo;
+  const sha: unknown = state.source?.snapshot?.sha;
+  if (typeof repo !== "string" || !isDir(repo))
+    return `no source checkout to copy from (source.repo: ${String(repo ?? "none")}): discovery records it`;
+  if (typeof sha !== "string" || !/^[0-9a-f]{40}$/.test(sha))
+    return "no source.snapshot.sha: discovery records the commit the migration was cut from";
+  const tar = join(tree.path, "..", "source.tar");
+  const archived = await tree.git(
+    ...["-C", repo, "archive", "--format=tar", "-o", tar, sha, "--", "."],
+    ":(exclude,glob)**/.env*",
+  );
+  if (archived.exit !== 0) return `git archive of the source at ${sha} failed: ${said(archived)}`;
+  const x = await tree.run(["tar", "-xf", tar, "-C", tree.path]);
+  rmSync(tar, { force: true });
+  if (x.exit !== 0) return `the source's archive could not be extracted: ${said(x)}`;
+  const add = await tree.git("add", "-A");
+  const c =
+    add.exit === 0
+      ? await tree.git(
+          ...["-c", "commit.gpgsign=false", "commit", "--no-verify", "-q", "-m"],
+          `chore: the source at ${sha}, the tree the transpiler rewrites`,
+        )
+      : add;
+  if (c.exit !== 0) return `the source's copy could not be committed: ${said(c)}`;
+  if (!getSource(kind)?.detect(tree.path))
+    return `the source at ${sha} is not a ${kind} tree: there is nothing for the transpiler to rewrite`;
+  return null;
 }

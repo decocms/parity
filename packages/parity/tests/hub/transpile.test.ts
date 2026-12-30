@@ -152,14 +152,61 @@ describe("the transpiler step", () => {
     expect(again.calls).toHaveLength(0);
   });
 
-  it("refuses a branch that is not the source's tree, and pushes nothing", async () => {
+  it("puts the source at the snapshot commit on an empty branch first, as its own commit", async () => {
+    // The branch as repo-setup leaves it: a README and nothing else.
+    git(r.work, "checkout", "-q", "--orphan", "empty");
+    git(r.work, "rm", "-rqf", ".");
+    writeFileSync(join(r.work, "README.md"), "# acme\n");
+    git(r.work, "add", "README.md");
+    git(r.work, "commit", "-qm", "Initial commit");
+    git(r.work, "push", "-qf", "origin", `HEAD:${BRANCH}`);
+    // The source: the cut, then a later commit, uncommitted work and secrets that never go in.
+    const src = join(r.path, "source-store");
+    mkdirSync(join(src, "sub"), { recursive: true });
+    git(src, "init", "-q");
+    freshTree(src);
+    writeFileSync(join(src, ".env"), "SECRET=1\n");
+    writeFileSync(join(src, "sub", ".env.local"), "SECRET=2\n");
+    git(src, "add", "-A");
+    git(src, "-c", "user.email=qa@example.com", "-c", "user.name=qa", "commit", "-qm", "cut");
+    const sha = git(src, "rev-parse", "HEAD");
+    writeFileSync(join(src, "later.ts"), "after the cut\n");
+    git(src, "add", "-A");
+    git(src, "-c", "user.email=qa@example.com", "-c", "user.name=qa", "commit", "-qm", "later");
+    writeFileSync(join(src, "sections", "Hero.tsx"), "uncommitted\n");
+    setup({ source: { kind: "deco-fresh", repo: src, snapshot: { sha } } });
+
+    const t = transpiler();
+    expect(await run(t)).toMatchObject({ status: "transpiled" });
+    const copy = `${BRANCH}~1`;
+    expect(git(r.remote, "log", "-1", "--format=%s", copy)).toBe(
+      `chore: the source at ${sha}, the tree the transpiler rewrites`,
+    );
+    const files = git(r.remote, "ls-tree", "-r", "--name-only", copy).split("\n");
+    expect(files).toHaveLength(5);
+    expect(files.sort()).toEqual([
+      ".gitignore",
+      "README.md",
+      "deno.json",
+      "fresh.gen.ts",
+      "sections/Hero.tsx",
+    ]);
+    expect(onBranch("sections/Hero.tsx", copy)).toBe("export default () => <div />;");
+    // The source's history is not the target's.
+    expect(git(r.remote, "rev-list", "--count", BRANCH)).toBe("3");
+  });
+
+  it("never copies the source over a branch with other code, and pushes nothing", async () => {
     git(r.work, "rm", "-q", "fresh.gen.ts", "deno.json");
     pushed("someone's code");
     const before = tip();
+    setup({
+      source: { kind: "deco-fresh", repo: join(r.path, "nowhere"), snapshot: { sha: before } },
+    });
     const t = transpiler();
     expect(await run(t)).toMatchObject({
       status: "failed",
-      reason: expect.stringContaining("not a deco-fresh tree"),
+      reason: expect.stringContaining("already has code (a.txt, sections)"),
     });
     expect(t.calls).toHaveLength(0);
     expect(tip()).toBe(before);
