@@ -19,6 +19,27 @@ Page {{page}} is at {{score}}, and that is the score held against the target {{t
 <!-- part: measured-triage -->
 It is all here: there is no command to run for it. Every issue in `issues_of_this_page` costs the page score, in any stage: file a finding with the issue's id in its `details`, or say in `deferred` why not.
 
+<!-- part: porting -->
+## This port
+
+Port the one component above. The hub measured and looked up everything it could: open the files it lists, and do not search for others until those are read.
+- Your branch starts where the batch's branch `{{batch}}` was. Components that landed there before you are in your worktree: use the ones the source imports instead of porting them again.
+- Put the component in `target_file`. When the target's conventions name another directory for it, follow them and keep the file's name.
+- Port only this component and the local files it imports that the target does not have yet. Register it the way the target registers its others.
+- Commit everything on your branch and push it. Never rewrite a commit that is pushed. Do not open a pull request: the hub opens one for the whole batch.
+- There is no deployed candidate yet. Skip `parity gate`, `parity probe` and every step that needs a `cand_url`, and do not stop for a missing gate baseline. Run the target's gates listed below yourself; the hub runs them again on your commit merged into the batch, and that run is what counts.
+- When the last attempt ended in a merge conflict, run `git fetch origin {{batch}}` and `git merge origin/{{batch}}` first (the only merge you may make), and keep what both sides added.
+- What you cannot port because something is missing (a file, a value, access) goes in `notes`, with `"ok": false`.
+
+<!-- part: building -->
+## This build
+
+`build_cmd` fails at the head of this branch. This is attempt {{attempt}}. Make it pass.
+- The end of the log is below; when there is a `log_file`, all of it is there. Fix the first error first: the others often follow from it.
+- Fix the cause in the code. Never delete a ported component or its registration, replace one with a stub, switch a check off, or change what `build_cmd` runs.
+- Commit on this branch and push it. Do not open a pull request. The hub runs the build again on your commit, and that run is what counts.
+- When it cannot pass from here (a missing variable, a service that does not answer), commit nothing and say so in `notes`, with `"ok": false`.
+
 <!-- part: discovery -->
 ## Discovery
 

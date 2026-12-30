@@ -177,6 +177,7 @@ export const PARITY_ENTRIES: readonly LayoutItem[] = [
   file("paused.json", "the on-limit hook", "parity loop state --json"),
   file("loop.json", "the autonomy-loop Stop hook — never edit", "parity loop state --json"),
   internal("run-loop.lock", "`parity loop run --run` (src/hub/run-loop.ts): the run's lease, held while that process lives"),
+  internal("porting.lock", "the hub's porting loop (src/hub/porting.ts): its lease, held while that process lives"),
   internal("pane.json", "the autonomy-loop hook"),
   internal("context-restart.lock", "the context-restart hook"),
   internal("resume.log", "the resume spawner", { neverReadWhole: true }),

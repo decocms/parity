@@ -1,0 +1,180 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import { loadPorting, sourceClosure, targetFile } from "../../src/hub/porting-input.ts";
+import {
+  type PortComponent,
+  type PortRun,
+  type PortingState,
+  routePorting,
+  spentOf,
+} from "../../src/hub/porting-router.ts";
+import type { PlanComponent } from "../../src/migrate/plan.ts";
+import { makeTmpDir } from "../helpers/tmp-dir.ts";
+
+const comp = (name: string, files: string[] = [], over: Partial<PortComponent> = {}) => ({
+  ...{ name, global: false, todo: true, files: [`${name}.tsx`, ...files] },
+  ...over,
+});
+let clock = 0;
+const ran = (component: string, outcome?: string, over: Partial<PortRun> = {}): PortRun => ({
+  ...{
+    id: `d-${++clock}`,
+    step: "port",
+    component,
+    slot: 0,
+    startMs: clock,
+    costUsd: 1,
+    turns: 10,
+  },
+  ...{ outcome, ...over },
+});
+const state = (over: Partial<PortingState> = {}): PortingState => ({
+  ...{ components: [], runs: [], questions: [], batch: null, maxParallel: 3 },
+  ...{ admits: () => true, limits: { usd: 80, turns: 2400, dispatches: 60 } },
+  ...{ tokens: { limit: null, used: 0 }, ceiling: { usd: 6, turns: 120 } },
+  ...over,
+});
+
+describe("what may run beside what", () => {
+  const next = (components: PortComponent[], runs: PortRun[]) =>
+    routePorting(state({ components, runs }));
+
+  it("nothing beside a global one", () => {
+    const all = [comp("Header", [], { global: true }), comp("Hero")];
+    expect(next(all, [])).toMatchObject({ do: "port", component: "Header" });
+    expect(next(all, [ran("Header")])).toMatchObject({ do: "wait", for: "running" });
+  });
+
+  it("not what brings the same shared file over, until that file is there", () => {
+    const all = [comp("A", ["ui.tsx"]), comp("B", ["ui.tsx"]), comp("C")];
+    expect(next(all, [ran("A")])).toMatchObject({ component: "C", slot: 1 });
+    const done = { ...all[0], todo: false } as PortComponent;
+    const fourth = comp("D", ["ui.tsx"]);
+    expect(next([done, all[1] as PortComponent, fourth], [ran("B")])).toMatchObject({
+      component: "D",
+    });
+  });
+
+  it("one of two that import each other goes first", () => {
+    const all = [comp("A", ["B.tsx"]), comp("B", ["A.tsx"])];
+    expect(next(all, [])).toMatchObject({ component: "A" });
+    expect(next(all, [ran("A")])).toMatchObject({ do: "wait" });
+  });
+
+  it("a component keeps its checkout, and waits for it", () => {
+    const all = [comp("A"), comp("B")];
+    expect(next(all, [ran("A", "failed"), ran("B")])).toMatchObject({ do: "wait" });
+    expect(next(all, [ran("A", "failed", { slot: 2 }), ran("B")])).toMatchObject({ slot: 2 });
+  });
+});
+
+describe("limits across components", () => {
+  const all = [comp("A"), comp("B")];
+  it("charges what nobody can price at the whole ceiling, a running one too", () => {
+    const runs = [ran("A", "lost", { costUsd: null, turns: null }), ran("B"), ran("A", "ok")];
+    (runs[1] as PortRun).costUsd = undefined;
+    expect(spentOf(state({ runs }))).toEqual({ usd: 13, turns: 140, dispatches: 3 });
+  });
+  it.each([
+    ["dollars", { usd: 6.5, turns: 999, dispatches: 9 }],
+    ["turns", { usd: 99, turns: 125, dispatches: 9 }],
+    ["dispatches", { usd: 99, turns: 999, dispatches: 1 }],
+  ])("asks before %s are passed, not after", (_, limits) => {
+    const spent = state({ components: all, runs: [ran("A", "failed")], limits });
+    expect(routePorting(spent)).toMatchObject({ question: { blocks: "porting: budget" } });
+    expect(routePorting({ ...spent, runs: [] })).toMatchObject({ do: "port" });
+  });
+  it("holds the contract's token budget over the whole migration", () => {
+    const s = state({ components: all, tokens: { limit: 100, used: 100 } });
+    expect(routePorting(s)).toMatchObject({ question: { blocks: "porting: tokens" } });
+  });
+  it("a stop stays a stop, with a way back", () => {
+    const q = { id: "q-1", status: "answered", answer: "stop", blocks: "porting: budget" };
+    const limits = { usd: 1, turns: 1, dispatches: 1 };
+    expect(routePorting(state({ components: all, limits, questions: [q] }))).toMatchObject({
+      ...{ do: "stop", why: "owner", again: { blocks: "porting: budget" } },
+    });
+  });
+});
+
+it("lost and stopped dispatches are no attempts", () => {
+  const runs = [ran("A", "lost"), ran("A", "aborted"), ran("A", "lost"), ran("A", "failed")];
+  expect(routePorting(state({ components: [comp("A")], runs }))).toMatchObject({ attempt: 2 });
+});
+
+describe("the input", () => {
+  const tmp = makeTmpDir();
+  afterEach(() => tmp.cleanup());
+  const put = (name: string, v: unknown) => {
+    mkdirSync(dirname(join(tmp.path, name)), { recursive: true });
+    writeFileSync(join(tmp.path, name), typeof v === "string" ? v : JSON.stringify(v));
+  };
+  const row = (over: object) =>
+    ({
+      name: "Hero",
+      scope: "page",
+      origin: "both",
+      status: "pending",
+      file: null,
+      ...over,
+    }) as PlanComponent;
+
+  it("reads the scope, the sources, and says why it cannot", () => {
+    put(
+      "src/sections/Hero.tsx",
+      'import x from "$store/src/lib/a.ts";\nimport "../sections/Hero.tsx"',
+    );
+    put("src/lib/a.ts", 'import "react"; import { b } from "./gone.ts"');
+    expect(sourceClosure(tmp.path, "src/sections/Hero.tsx")).toEqual([
+      "src/sections/Hero.tsx",
+      "src/lib/a.ts",
+    ]);
+    expect(sourceClosure(tmp.path, "../outside.ts")).toEqual([]);
+
+    const base = { source: { repo: tmp.path, confirmed: "repo" }, activeMilestone: "m" };
+    const milestone = (pages: string[]) =>
+      put("migration.json", { ...base, milestones: [{ id: "m", name: "m", pages, flows: [] }] });
+    const plan = (pages: object[], components: object[]) =>
+      put("migration-plan.json", {
+        ...{ url: "https://shop.example.com", timestamp: "x", target: { name: null }, pages },
+        ...{ source: { kind: "deco-fresh", label: "", dir: null, notes: [] }, components },
+      });
+    const hero = row({ file: "src/sections/Hero.tsx" });
+    const home = { path: "/", kind: "home", components: ["Hero"] };
+    const scope = () => loadPorting(tmp.path, () => true);
+    milestone(["/"]);
+    plan(
+      [home, { path: "/b", kind: "other", components: ["Other"] }],
+      [hero, row({ name: "Other" }), row({ name: "Footer", scope: "global", file: "gone.tsx" })],
+    );
+    // Not in the milestone's pages: not ported.
+    expect(scope().components.map((c) => c.name)).toEqual(["Footer", "Hero"]);
+    expect(scope().components[0]?.unknown).toMatch(/gone\.tsx is not in the source repo/);
+    expect(scope().scope).toBeUndefined();
+    // Seen on the page and in no repo, while the owner said there is one: a question, not a guess.
+    plan([home], [row({ selector: ".hero" })]);
+    expect(scope().components[0]?.unknown).toMatch(/no source file is recorded/);
+    plan([home], [row({ selector: ".hero", origin: "live-only" })]);
+    expect(scope().components[0]?.unknown).toBeUndefined();
+    // None of these is "nothing to port".
+    plan([{ path: "/", kind: "home" }], [hero]);
+    expect(scope().scope).toMatch(/no component list for \//);
+    plan([home], []);
+    expect(scope().scope).toMatch(/no row for hero/);
+    milestone(["/nowhere"]);
+    expect(scope().scope).toMatch(/not in the plan: \/nowhere/);
+    expect(routePorting(scope())).toMatchObject({ question: { blocks: "porting: scope" } });
+  });
+
+  it.each([
+    ["tanstack-deco", { file: "sections/Hero/Main.tsx" }, "src/sections/Hero/Main.tsx"],
+    ["tanstack-deco", { file: "islands/Cart.tsx" }, "src/components/Cart.tsx"],
+    ["tanstack-deco", { liveType: "site/sections/Hero.tsx" }, "src/sections/Hero.tsx"],
+    ["tanstack-deco", { name: "hero-banner" }, "src/sections/HeroBanner.tsx"],
+    ["faststore-v4", { file: "sections/Hero.tsx" }, "src/components/sections/Hero/Hero.tsx"],
+    ["unheard-of", { file: "sections/Hero.tsx" }, null],
+  ])("%s keeps %o in %s", (target, over, want) => {
+    expect(targetFile(tmp.path, target, row(over))).toBe(want);
+  });
+});
