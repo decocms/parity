@@ -31,7 +31,7 @@ import { cockpitWriteRoute } from "./cockpit.ts";
 import { COCKPIT_HTML } from "./cockpit-html.ts";
 import { fileSignature, hostOf, isHubCookie, memoizeBySignature, readBody, send, sendJson } from "./hub-util.ts";
 import { discoverPreviews, previewTracker, probePort } from "../hub/previews.ts";
-import { assetPrefixFor, proxyRequest } from "./proxy-server.ts";
+import { assetPrefixFor, paneShim, proxyRequest } from "./proxy-server.ts";
 import { streamEvents } from "./event-stream.ts";
 
 /**
@@ -115,7 +115,8 @@ export interface Migration {
   orgId?: string;
   /** Scoped routes: `path` is already relative to the migration (no `/m/<id>`). */
   /** `admin`: the request may do what the admin does (see hub.ts). `by`: who is signed in, when the hub knows. Only local migrations act on them. */
-  route(req: IncomingMessage, res: ServerResponse, path: string, url: URL, scope: string, admin?: boolean, by?: string): Promise<void>;
+  /** `cockpit`: the request came to the panes' own origin (hub-compare.ts), and this is the hub's, which frames it. */
+  route(req: IncomingMessage, res: ServerResponse, path: string, url: URL, scope: string, admin?: boolean, by?: string, cockpit?: string): Promise<void>;
   /** The overview the home cards are drawn from (`/api/hub`'s body); null = unreachable. */
   summary(): Promise<Record<string, unknown> | null>;
   /** The tool `name` with `args`, for the MCP endpoint; the result in the tools/call shape. */
@@ -180,6 +181,7 @@ export function localMigration(opts: LocalSource, version: string): Migration {
     scope: string,
     admin = false,
     by = "hub",
+    cockpit?: string,
   ): Promise<void> => {
     if (opts.writes) {
       if (path === "/legacy" && (req.method === "GET" || req.method === "HEAD")) {
@@ -302,7 +304,7 @@ export function localMigration(opts: LocalSource, version: string): Migration {
         .map((c) => c.trim())
         .filter((c) => c && !isHubCookie(c));
       req.headers.cookie = kept.length ? kept.join("; ") : undefined;
-      return proxyRequest(req, res, target, { forceMobile, allowHost: allowProxy, proxyBase: scope, assetPrefix });
+      return proxyRequest(req, res, target, { forceMobile, allowHost: allowProxy, proxyBase: scope, assetPrefix, cockpit });
     };
     if (path === "/proxy") {
       const target = url.searchParams.get("url");
@@ -572,6 +574,9 @@ export function remoteMigration(src: RemoteSource): Migration {
     path: string,
     url: URL,
     scope: string,
+    _admin?: boolean,
+    _by?: string,
+    cockpit?: string,
   ): Promise<void> => {
     const method = req.method ?? "GET";
     const read = (method === "GET" || method === "HEAD") && REMOTE_GET.test(path);
@@ -633,6 +638,7 @@ export function remoteMigration(src: RemoteSource): Migration {
           .replace(/(?<![\w/])\/p\/(https?)\//g, `${scope}/p/$1/`),
         "utf8",
       );
+      if (cockpit && type.includes("html")) buf = Buffer.from(buf.toString("utf8").replace("<head>", () => `<head>${paneShim(cockpit)}`), "utf8");
     }
     res.end(buf);
   };

@@ -750,6 +750,9 @@ logged stop is listed with a `suspect` flag after 6 hours.
 
 ## `/proxy` (side by side)
 
+This is a hub without sign-in. With it the panes have another address: see
+[The side by side with sign-in](#the-side-by-side-with-sign-in).
+
 Fetches **only the prod and candidate hosts** (`host:port` of `--prod` / `--cand`, plus the
 candidate previews the hub has discovered); any other host, and any redirect that lands on
 another host, is refused with 403. `/proxy?url=` still works and is what the panes open; the
@@ -790,8 +793,10 @@ parity hub --config hub.json --public-url https://hub.example.com \
 | `--studio-url` | `PARITY_HUB_STUDIO_URL` | Default `https://studio.decocms.com` |
 | `--public-url` | `PARITY_HUB_PUBLIC_URL` | Required off loopback, and `https`: Studio only sends people back to `https`, or to `http` on loopback. Read once at start |
 
+| `--compare-url` | `PARITY_HUB_COMPARE_URL` | An origin used only for the compared sites, on another hostname. Without it the side by side stays off ([below](#the-side-by-side-with-sign-in)) |
+
 These are flags or environment only, never `hub-settings.json`: the settings page must not be able to
-change who gets in. An admin or a Studio URL without an organization refuses to start. The hub answers at
+change who gets in. An admin, a Studio URL or a compare URL without an organization refuses to start. The hub answers at
 one address: a page opened at another one (`localhost`, the LAN address) is sent there, a call is refused.
 A tunnel or a proxy in front must keep the `Host` header.
 
@@ -855,10 +860,10 @@ The route list records who saved it.
   `parity chat say` (the agent cannot answer in deco.chat; the hub still posts questions and alerts there),
   another hub that lists this one as a remote, and scripts using the bearer. Tokens issued per person or
   organization come later; until then, keep a hub those clients need without sign-in.
-- **The side by side, the previews and any `/proxy` or `/p/` address** are refused, for local and remote
-  migrations. Compared sites are served on the hub's own origin, where their scripts could read and write the
-  hub as the person who is signed in. They come back when they have an origin of their own (#909, slice c).
-  "Ver site" opens the site's own address instead.
+- **`/proxy` and `/p/` on the hub's own address** are refused, for local and remote migrations: there the
+  compared sites' scripts could read and write the hub as the person who is signed in. The side by side and the
+  previews need [an address of their own](#the-side-by-side-with-sign-in); without one the screen says so, and
+  "Ver site" opens the site's own address.
 - `--trust-access` cannot be combined with it. Access can stay in front, without the flag.
 
 **What stays as it is**: `/api/claude-accounts/lease` and `/report`, with a machine's own credential, and
@@ -876,6 +881,58 @@ Every write needs the hub's own `Origin`. The only answers without a session are
 Two hubs on one host share cookies, because cookies ignore the port. A hub never forwards another's to a
 proxied site, but a site proxied by an open hub on `127.0.0.1` runs on the same host as a signed-in one
 there: do not run both on one machine for people you do not trust.
+
+### The side by side with sign-in
+
+`--compare-url` gives the compared sites an origin where there is no hub to abuse:
+
+```bash
+# deployed: both names reach the same hub, on the same port, with the Host header kept
+parity hub … --public-url https://hub.example.com --compare-url 'https://*.compare.example.net'
+# on this machine
+parity hub … --compare-url 'http://*.localhost:4400'
+```
+
+**Which address.** Cookies ignore the port, so it must be another *hostname*; the hub refuses to start with its own
+name on another port, with a different scheme, with plain http off loopback, and with `*.localhost` when the hub
+itself is at `localhost` (plain http has no `__Host-` cookies, so a subdomain could plant one).
+
+- **With `*.`**, each migration gets its own host (a random label, new at each start), so the sites of two
+  migrations share no storage in the browser. It needs wildcard DNS and a wildcard certificate. **Required when the
+  hub serves several organizations**: on one origin, the sites of one could read what another's stored.
+- **One plain hostname** is accepted with a single organization. Its migrations then share `localStorage`,
+  IndexedDB and script cookies with each other, and a hostile site could read a pane of another migration that is
+  open. If the hub later serves another organization, change the hostname.
+- Prefer a **domain with nothing else on it** over a subdomain of the hub's. Cookies that other services set for
+  the whole parent domain would be readable by the compared sites and sent to them. For the same reason use
+  `*.localhost` and not `localhost`, where every local server's cookies are.
+
+**How a pane opens.** The app asks its own origin, `GET /m/<id>/api/pane?url=…&viewport=…`, which goes through the
+normal gate and answers a redirect with a *grant*: one use, one minute, tied to the session, its active
+organization and the migration. `/c/<key>/enter` on the other origin trades it for an `HttpOnly` cookie good for
+that migration only, and drops it from the address. Every request there checks the session again, with the same
+membership rule as the hub: signing out, being removed or switching organization ends the pane's access (what is
+already drawn stays on screen until it is closed). The grant and the cookie are random ids kept in the hub's
+memory, and open nothing on the hub's origin.
+
+**What that origin answers**: the proxied pages, with the same host allow-list as `/proxy`. Every hub route is a
+404 there. Nothing that identifies the person reaches the compared site: not the hub's cookies, the grant or the
+`Referer`, nor the headers and cookies the usual identity proxies add (Cloudflare Access, oauth2-proxy, Google
+IAP and similar). If yours uses others, keep it off this hostname. The page can see the hub's origin, since it is framed by it.
+Service workers are refused, because one could intercept other panes.
+
+**On a sibling subdomain** the compared sites are *same-site* with the hub, so the browser does send the `Strict`
+session cookie with a request they make to it. That gives them nothing: writes need the hub's own `Origin`, no
+answer has CORS headers, the hub cannot be framed, and a request marked `Sec-Fetch-Site: same-site` or
+`cross-site` is refused unless it opens a page in a tab. What is left: such a site can fill the domain's cookie
+jar until the hub's cookie is dropped (the person signs in again), and a browser older than `Sec-Fetch-*` (Safari
+before 16.4) lets it show, not read, the hub's images. An unrelated domain has neither problem.
+
+**What does not work there.** *Annotate* is off, with the reason on the screen: it read the page directly, which two
+origins do not allow. Synced scroll and "open in side by side" go by `postMessage`, each side checking the other's
+window and origin. The pane's cookie is `Secure; SameSite=None; Partitioned`: tested in Chromium, over https and on
+`http://*.localhost`. Safari keeps no `Secure` cookie over plain http, so on loopback use Chromium. A pane without
+its cookie says so and asks for a reload.
 
 ## Security
 

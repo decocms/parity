@@ -12,11 +12,15 @@ export interface HubSession {
   signIn: boolean;
   person?: Me;
   why?: Why;
+  /** The compared sites have an origin of their own, so the side by side works signed in. */
+  compare?: boolean;
 }
 
 let current: HubSession = { signIn: false };
 export const me = () => current.person ?? null;
 export const signedIn = () => current.signIn;
+/** Signed in, the hub serves the compared sites only if it was given another origin for them. */
+export const canCompare = () => !current.signIn || current.compare === true;
 /** What the "admin token" fields start with. Signed in there is no such token: the role is the server's to check, and this only enables the buttons. */
 export const adminSeed = (stored = "") => (current.signIn ? (current.person?.admin ? "session" : "") : stored);
 

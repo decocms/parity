@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { siteLink } from "../../../cockpit/src/lib/hub.ts";
+import { paneMessage } from "../../../cockpit/src/lib/pane.ts";
 import {
   adminSeed,
+  canCompare,
   loadSession,
   loginHref,
   me,
@@ -66,9 +68,36 @@ describe("cockpit: the session", () => {
     await loadSession();
     expect([signedIn(), me()?.id, adminSeed("left over")]).toEqual([true, "user_ana", ""]);
     expect(siteLink("https://www.example.com/")).toBe("https://www.example.com/");
+    expect(canCompare()).toBe(false);
+    answer(200, { signIn: true, person, compare: true });
+    await loadSession();
+    vi.stubGlobal("location", { pathname: "/m/alpha/" });
+    expect(siteLink("https://www.example.com/", true)).toBe(
+      "/m/alpha/api/pane?url=https%3A%2F%2Fwww.example.com%2F&viewport=mobile",
+    );
     answer(200, { signIn: true, person: { ...person, admin: true } });
     await loadSession();
     expect(adminSeed()).toBe("session");
+  });
+
+  it("a pane's message counts only from that window and origin, and only as numbers", () => {
+    const frame = {} as Window;
+    const at = "https://k.compare.example.com";
+    const data = { parity: "scroll", top: 5, left: 0 };
+    expect(paneMessage({ source: frame, origin: at, data }, frame, at)).toEqual(data);
+    expect(
+      paneMessage({ source: frame, origin: at, data: { parity: "ready" } }, frame, at),
+    ).toEqual({ parity: "ready" });
+    for (const e of [
+      { source: {} as Window, origin: at, data },
+      { source: frame, origin: "https://www.example.com", data },
+      { source: frame, origin: at, data: { ...data, top: "5" } },
+      { source: frame, origin: at, data: { ...data, left: Number.NaN } },
+      { source: frame, origin: at, data: { parity: "focus", selector: "x" } },
+      { source: frame, origin: at, data: null },
+    ])
+      expect(paneMessage(e, frame, at)).toBeNull();
+    expect(paneMessage({ source: null, origin: at, data }, null, at)).toBeNull();
   });
 
   it("no answer from the hub is not a lost session", async () => {

@@ -22,7 +22,9 @@ import {
   matchSignature,
   signatureOf,
 } from "../../../parity/src/engine/pair.ts";
-import { base } from "../lib/hub.ts";
+import { siteLink } from "../lib/hub.ts";
+import { paneMessage } from "../lib/pane.ts";
+import { S } from "../lib/strings.ts";
 import { intIn, oneOf } from "../lib/url-state.ts";
 import { useStoredState, useUrlState } from "../lib/use-url-state.ts";
 import type { Resolved } from "../lib/resolve.ts";
@@ -75,16 +77,15 @@ interface Pick {
   context: { prod?: ElementSnapshot; cand?: ElementSnapshot };
 }
 
-// Absolute URLs always go through the cockpit's `/proxy`. A direct embed is
+// Absolute URLs always go through the hub (`/proxy`, or `/api/pane` signed in). A direct embed is
 // cross-origin, and the browser refuses to let us script it — synced scroll,
 // annotate and focus all silently die on that pane. The proxy serves both sites
-// same-origin, and keeps links inside itself (see proxy-server's origin shim).
+// same-origin (signed in, from an origin of their own: lib/pane.ts), and keeps links inside itself (see proxy-server's origin shim).
 // `viewport=mobile` makes the proxy send a mobile UA: stacks that pick the
 // layout on the server (VTEX IO does) never re-render on a width change alone.
 function frameSrc(url: string, device: Device): string {
   if (!/^https?:\/\//.test(url)) return url;
-  const vp = device === "desktop" ? "" : "&viewport=mobile";
-  return `${base()}/proxy?url=${encodeURIComponent(url)}${vp}`;
+  return siteLink(url, device !== "desktop");
 }
 
 /** Host shown in each frame's chrome bar. */
@@ -142,6 +143,8 @@ interface PaneProps {
   /** Maps a clicked element to a plan component (cand clicks also try the prod counterpart). */
   resolve?: (el: Element) => Resolved | null;
   onEnter: (side: Side) => void;
+  /** The panes' own origin, when it is not the app's (signed in): then they are reached by message only. */
+  paneOrigin: string | null;
 }
 
 /** Scroll a proxied (same-origin) frame to a component's selector and flash it. */
@@ -162,7 +165,7 @@ function focusIn(frame: HTMLIFrameElement | null, selector: string | null) {
   }
 }
 
-function Pane({ side, url, device, width, annotate, sublabel, frameRef, otherRef, otherUrl, focus, onScroll, onPick, resolve, onEnter }: PaneProps) {
+function Pane({ side, url, device, width, annotate, sublabel, frameRef, otherRef, otherUrl, focus, onScroll, onPick, resolve, onEnter, paneOrigin }: PaneProps) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const [scale, setScale] = useState(1);
   const [frameH, setFrameH] = useState(0); // logical iframe height (fills the pane)
@@ -227,8 +230,18 @@ function Pane({ side, url, device, width, annotate, sublabel, frameRef, otherRef
 
   // Selecting a different component scrolls this frame to it.
   useEffect(() => {
-    focusIn(frameRef.current, focus);
-  }, [focus, frameRef]);
+    if (!paneOrigin) return focusIn(frameRef.current, focus);
+    const send = () => {
+      if (focus) frameRef.current?.contentWindow?.postMessage({ parity: "focus", selector: focus }, paneOrigin);
+    };
+    const on = (e: MessageEvent) => {
+      const m = paneMessage(e, frameRef.current?.contentWindow, paneOrigin);
+      if (m?.parity === "ready") send();
+      if (m?.parity === "scroll") onScrollRef.current(side, m.top, m.left);
+    };
+    window.addEventListener("message", on);
+    return () => window.removeEventListener("message", on);
+  }, [focus, frameRef, paneOrigin, side]);
 
   // Toggle the crosshair + hover outline inside the frame, and map a click to a
   // viewport point so the note card can float exactly over it.
@@ -455,7 +468,9 @@ function ComparePanesImpl({
   pickSide = null,
   onPickElement,
   resolve,
+  paneOrigin = null,
 }: {
+  paneOrigin?: string | null;
   prodUrl: string;
   candUrl: string;
   candLabel?: string;
@@ -517,13 +532,14 @@ function ComparePanesImpl({
       if (driver.current == null) driver.current = from;
       if (from !== driver.current) return;
       const other = from === "prod" ? candRef.current : prodRef.current;
+      if (paneOrigin) return void other?.contentWindow?.postMessage({ parity: "scroll", top, left }, paneOrigin);
       try {
         other?.contentWindow?.scrollTo(left, top);
       } catch {
         /* cross-origin */
       }
     },
-    [synced, compare],
+    [synced, compare, paneOrigin],
   );
 
   const handlePick = useCallback(
@@ -779,7 +795,7 @@ function ComparePanesImpl({
               <Columns03 className="size-3.5" /> {synced ? "Synced scroll · on" : "Synced scroll · off"}
             </Button>
           )}
-          <Button variant={annotate ? "special" : "ghost"} size="xs" onClick={() => setAnnotate((a) => !a)}>
+          <Button variant={annotate ? "special" : "ghost"} size="xs" disabled={Boolean(paneOrigin)} onClick={() => setAnnotate((a) => !a)}>
             <Cursor04 className="size-3.5" /> {annotate ? "Click an element…" : "Annotate"}
           </Button>
           <Button variant="ghost" size="icon-sm" title={expanded ? "Exit full screen (Esc)" : "Full screen"} onClick={() => setExpanded((e) => !e)}>
@@ -788,6 +804,7 @@ function ComparePanesImpl({
         </div>
       </div>
 
+      {paneOrigin && <p className="border-b border-border px-3 py-1.5 text-xs text-muted-foreground">{S.side.annotateOff}</p>}
       {/* Panes */}
       <div className="flex min-h-0 flex-1">
         {showProd && (
@@ -807,6 +824,7 @@ function ComparePanesImpl({
             onEnter={(s) => {
               driver.current = s;
             }}
+            paneOrigin={paneOrigin}
           />
         )}
         {hasProd && compare && <div className="w-px shrink-0 bg-border" />}
@@ -828,6 +846,7 @@ function ComparePanesImpl({
             onEnter={(s) => {
               driver.current = s;
             }}
+            paneOrigin={paneOrigin}
           />
         )}
       </div>

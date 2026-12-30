@@ -30,6 +30,7 @@ export interface HubCommandOptions {
   signInOrg?: string;
   studioUrl?: string;
   admins?: string;
+  compareUrl?: string;
 }
 
 export async function hubCommand(opts: HubCommandOptions): Promise<number> {
@@ -47,8 +48,9 @@ export async function hubCommand(opts: HubCommandOptions): Promise<number> {
   const orgs = (org ?? "").split(",").map((o) => o.trim()).filter(Boolean);
   const studioUrl = opts.studioUrl ?? process.env.PARITY_HUB_STUDIO_URL;
   const admins = (opts.admins ?? process.env.PARITY_HUB_ADMINS ?? "").split(",").map((a) => a.trim()).filter(Boolean);
+  const compareUrl = opts.compareUrl ?? process.env.PARITY_HUB_COMPARE_URL;
   // Half a configuration must not start an open hub that looks protected.
-  if (!org && (opts.signInOrg !== undefined || process.env.PARITY_HUB_SIGN_IN_ORG !== undefined || studioUrl || admins.length)) {
+  if (!org && (opts.signInOrg !== undefined || process.env.PARITY_HUB_SIGN_IN_ORG !== undefined || studioUrl || admins.length || compareUrl !== undefined)) {
     console.error(chalk.red("  ✖ sign-in with Studio needs the organization id: --sign-in-org (or PARITY_HUB_SIGN_IN_ORG)"));
     return 2;
   }
@@ -94,6 +96,7 @@ export async function hubCommand(opts: HubCommandOptions): Promise<number> {
       port: opts.port ? Number.parseInt(opts.port, 10) : undefined,
       token,
       signIn: org ? { org, studioUrl, admins, stateFile: join(dirname(DEFAULT_SETTINGS_FILE), "hub-sign-in.json") } : undefined,
+      compareUrl,
       access: opts.trustAccess && team && aud ? { team, aud } : undefined,
       adminToken,
       prodUrl: opts.prod,
@@ -129,6 +132,7 @@ export async function hubCommand(opts: HubCommandOptions): Promise<number> {
   if (org) {
     console.log(chalk.dim(`  sign-in with Studio, organization(s) ${orgs.join(", ")}; ${admins.length} admin(s) named`));
     if (handle.token) console.log(chalk.yellow("  ⚠ the hub token and the admin token open nothing while sign-in is on: MCP clients, `parity chat say` and other hubs that use them get 401."));
+    console.log(compareUrl ? chalk.dim(`  compared sites at ${compareUrl}`) : chalk.yellow("  ⚠ the side by side is off: give the compared sites an address of their own with --compare-url."));
     if (orgs.length > 1) console.log(chalk.yellow("  ⚠ several organizations: the notification webhook, the deco.chat room, the hub's general chat and the default --prod/--cand are off, because each is one for the whole hub."));
     if (!admins.length) console.log(chalk.yellow("  ⚠ no admin: everyone who signs in can only read. Name them with --admins (Studio user id or email)."));
   } else console.log(chalk.dim(`  mcp    ${handle.url}/mcp  (Authorization: Bearer <token>)`));
