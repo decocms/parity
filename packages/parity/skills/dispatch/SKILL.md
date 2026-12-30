@@ -112,3 +112,19 @@ Your task is to host this migration's target on the deco control plane, as your 
 The hub has already set the worker's `name` and `vars.DECO_SITE_NAME` to the site, and removed any deploy workflow: do not touch either. The site is `{{site}}` and no other: if that name is taken, return `name_taken`, never a variation of it. With `approved: false`, never call `SITE_CREATE`: return `needs_approval` with the arguments you would send in `details`. For `app_not_installed`, put the `installUrl` in `details`.
 
 End your reply with the one `PARITY_RESULT` line of your agent file, and nothing after it.
+
+<!-- part: perf-optimization -->
+## The one optimization before go-live
+
+Every page is closed and the go-live sources found nothing left to fix. This is the run's one optimization round (`skills/migration-orchestrator/phases/parity.md`, "Source: perf optimization"): you apply transforms from your catalog to the opportunities below, one per commit, on this branch. You do not open a PR and you do not measure the result: the hub opens the PR, waits for its deploy, and times the candidate before and after in one run. A change that does not move the score is not kept.
+
+- target_dir: {{targetDir}}
+- prod_url: {{prodUrl}}
+- cand_url (the candidate before your changes): {{candUrl}}
+- pages measured: {{pages}}
+- the measurement these opportunities come from: `{{vitalsDir}}/vitals.json` and its `report.json`
+- base_branch: {{baseBranch}}
+- conventions (target repo): {{conventions}}
+- gates (target repo): {{gates}}
+
+Skip what you cannot attribute to our own code, and say so under `skipped`. Changing nothing is a valid answer: an empty `applied` is better than a transform you cannot tie to an opportunity below.
