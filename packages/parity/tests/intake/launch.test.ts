@@ -199,6 +199,21 @@ describe("a launch on a given credential", () => {
     expect(readFileSync(join(r.plan.targetDir, ".parity", "intake.json"), "utf8")).not.toContain(KEY);
   });
 
+  it("the clones run on it too, and nothing else does (a tmux server keeps what it starts with)", async () => {
+    const { exec } = fake();
+    const got: Array<[string, Record<string, string | undefined> | undefined]> = [];
+    const spy: Exec = { ...exec, run: (cmd, cwd, input, e) => {
+      got.push([cmd.slice(0, 2).join(" "), e]);
+      return exec.run(cmd, cwd);
+    } };
+    const org = { ...env, GH_TOKEN: "github_pat_RECOGNIZABLE", SSH_AUTH_SOCK: undefined };
+    await launchMigration(opts({ env: org }), spy);
+    const clones = got.filter(([c]) => c === "git clone");
+    expect(clones).toHaveLength(2); // source and target: the assertion below compares something
+    for (const [, e] of clones) expect(e).toBe(org);
+    for (const [c, e] of got) if (c !== "git clone" && c !== "git -C") expect(e, c).toBeUndefined();
+  });
+
   it("a refused session says so without it", async () => {
     const { exec } = fake();
     const no: Exec = { ...exec, run: (cmd, cwd) => (cmd[1] === "start-server" ? { status: 1, stdout: "" } : exec.run(cmd, cwd)) };

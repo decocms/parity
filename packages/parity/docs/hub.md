@@ -1045,9 +1045,20 @@ what its work needs, from one table (`AGENT_CREDENTIALS` in `src/hub/agent-grant
 - **It is only in the agent's process**: in no file, argument, URL or event of parity. The step ledger takes the exact
   value out of what the agent prints. Claude Code's own session file does not.
 
-**Not covered.** The migration launched from the project form and the general chat are not dispatches: they keep the
-machine's logins. So does the hub's own work around an agent: the fetch of its worktree, the push of unfinished work, and
-the reads of PRs and deploys.
+**The hub's own `git` and `gh` for a migration** run on its organization's GitHub credential too, with the machine's
+logins taken out the same way: the fetch of an agent's worktree, the push of unfinished work, the reads of PRs and
+deploys in a page loop, the `parity` steps the loop runs, and the PR badges of the board and of a card. Without the
+credential they fail with the reason and nothing runs on the machine's login instead: a badge stays grey.
+
+**The migration launched from the project form and the general chat** are not dispatches. They are Claude sessions
+that run `git` and `gh` themselves, so with sign-in they need the organization's GitHub credential as well as its
+Claude key (`409` without it, saying what is missing). The clones of the launch use it too. The session also gets the
+organization's CMS and Nuvemshop credentials when it has exactly one of each; otherwise those are taken out. They run
+as the hub's user with no policy in front, so this hides the machine's logins from them and does not lock them away.
+
+**Not covered.** The general chat is one conversation for the whole hub, whichever organization sends the message.
+The hub's calls that belong to no organization keep the machine's environment: the operator's settings and the
+cockpit (`parity cockpit` has no sign-in), and the local reads of unpublished work in a worktree, which reach no remote.
 
 | Kind | Add with | Reaches a child as | Read by | "Verificar" (a GET; `401` = refused) |
 |---|---|---|---|---|

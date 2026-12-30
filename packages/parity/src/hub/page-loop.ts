@@ -34,6 +34,7 @@ import type { OrgCredential } from "../server/hub-accounts.ts";
 import { openSteps } from "../steps/ledger.ts";
 import { readEvents, readJson } from "./data.ts";
 import { withWriteLock } from "./dir-lock.ts";
+import { gitChildEnv } from "./org-git.ts";
 import {
   type Json,
   addCards,
@@ -670,6 +671,13 @@ export const parityProcess =
   async (args, signal) => {
     const own = credential?.();
     if (own && "error" in own) return { exit: null, out: "", err: own.error };
+    let env: NodeJS.ProcessEnv;
+    try {
+      // Its `gh` and `git` too: a signed-in organization's, never the machine's logins (org-git.ts).
+      env = gitChildEnv({ ...process.env, ...own?.env });
+    } catch (e) {
+      return { exit: null, out: "", err: (e as Error).message };
+    }
     // From the target's root, where `parity run` leaves its reports and the hub looks for them.
     return runProcess(
       [process.execPath, ...process.execArgv, resolve(process.argv[1] ?? ""), ...args],
@@ -677,7 +685,7 @@ export const parityProcess =
         cwd: dirname(resolve(dir)),
         // Parity's own code, not the target's: it reads the hub's login, the test accounts and the browsers.
         // Its model calls are on the organization's credential too, when there is one.
-        env: { ...process.env, ...own?.env },
+        env,
         signal,
       },
     );

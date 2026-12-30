@@ -812,8 +812,8 @@ describe("hub: sign in with Studio", () => {
       { id: "far", name: SECRET, url: "http://127.0.0.1:9" },
     ];
   };
-  /** The agents of an organization only start on its own credential. */
-  const giveKey = async () =>
+  /** The agents of an organization only start on its own credentials: Claude's, and GitHub's for their `git` and `gh`. */
+  const giveKey = async () => {
     expect(
       (
         await b.write("/api/org-accounts", "POST", {
@@ -822,6 +822,15 @@ describe("hub: sign in with Studio", () => {
         })
       ).status,
     ).toBe(200);
+    expect(
+      (
+        await b.write("/api/org-accounts/github", "POST", {
+          label: "main",
+          token: "github_pat_EXAMPLE_ONLY",
+        })
+      ).status,
+    ).toBe(200);
+  };
   const event = (type: string) => JSON.stringify({ ts: "2026-01-01T00:00:00Z", type });
   const FORGED = {
     query: `orgId=${B.id}&org=${B.id}&migration=zebra`,

@@ -36,6 +36,7 @@ import {
   tripAccount,
 } from "../agent-runtime/token-pool.mjs";
 import { credentialsOf } from "../hub/agent-grants.ts";
+import type { GitAccess } from "../hub/org-git.ts";
 import { type CredentialBox, CredentialLocked, credentialBox } from "./credential-box.ts";
 import { type ChildEnv, TOOLS, TOOL_KINDS, type ToolKind, readTool, toolsEnv } from "./org-tools.ts";
 
@@ -829,6 +830,21 @@ export function createOrgAccounts(o: { dir?: string; key?: string; keyFile?: str
       const secrets = Object.fromEntries(Object.entries(given).flatMap(([k, v]) => (v && k.endsWith("_TOKEN") ? [[k, v]] : [])));
       return { env: toolsEnv(given), secrets };
     },
+    /** The hub's own `git` and `gh` calls for this organization's migration (org-git.ts): its GitHub token, or why there is none. */
+    gitFor(org: string | undefined): GitAccess {
+      const t = this.toolsFor(org, { github: true });
+      return "error" in t ? t : { token: t.secrets.GH_TOKEN as string };
+    },
+    /**
+     * A Claude session the hub starts for an organization outside a page loop (the project form's launch, the
+     * general chat). It runs `git` and `gh` itself, so GitHub is required; the CMS and the catalog's store are
+     * handed over when the organization has exactly one, and otherwise taken out, never left to the machine's.
+     */
+    sessionTools(org: string | undefined): OrgTools {
+      const want: Partial<Record<ToolKind, true>> = { github: true };
+      for (const k of ["vtex-cms", "nuvemshop"] as const) if (org && "env" in store(org, k).credential()) want[k] = true;
+      return this.toolsFor(org, want);
+    },
     /**
      * What a page loop of this organization's migration runs on: the Claude credential, and the tools of each agent
      * (agent-grants.ts). The organization is fixed here, so nothing a dispatch says can reach another's.
@@ -839,6 +855,8 @@ export function createOrgAccounts(o: { dir?: string; key?: string; keyFile?: str
       return {
         credential,
         tools,
+        /** The hub's own `git` and `gh` around the loop: fetch, push, PR and deploy lookups. */
+        git: () => this.gitFor(org),
         /** What no page can be finished without: asked before the page is claimed, not as two failed dispatches and a question. */
         missing: (): string | undefined => [credential(), tools("reviewer")].flatMap((c) => ("error" in c ? [c.error] : [])).join("; ") || undefined,
       };
