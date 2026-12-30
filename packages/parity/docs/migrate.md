@@ -873,6 +873,10 @@ end. A second loop on the same page waits for the first.
   shutdown, a lost lease), `stuck` (the same decision came again with nothing changed: it parks
   `page <path>: loop`), `failed`. After any of them the next start reads the record and goes on. A pause does
   not count as an attempt.
+- **Whose Claude account.** A migration with an `orgId` in `~/.config/parity/hub.json` runs on its organization's
+  key, from the hub's store, and stops before it claims the page when there is none. So does any migration while
+  `PARITY_HUB_SIGN_IN_ORG` is set. The command cannot see a hub started with the `--sign-in-org` flag or with
+  another `--config`. Otherwise it is the machine's pool or login, as for every other command.
 - **Limits.** Turns and dollars per agent are one table, `AGENT_LIMITS` in `page-loop-steps.ts`. They are
   provisional until measured (#911).
 - **Not the sign-off.** Its measurement walks no flow. Run the full `parity run` before go-live.

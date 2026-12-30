@@ -172,6 +172,8 @@ export interface LocalWorkerOptions {
   dir: string;
   /** The clone of the target repo the worktrees belong to. */
   repoDir: string;
+  /** Whose Claude credential the agents run on (`DispatchInput.credential`). */
+  credential?: DispatchInput["credential"];
   /** Injected by tests. */
   dispatch?: (input: DispatchInput) => Promise<DispatchResult>;
   beatMs?: number;
@@ -311,6 +313,7 @@ export function localWorker(o: LocalWorkerOptions): Worker {
       dir,
       id: t.id,
       cwd: path,
+      credential: o.credential,
       resume,
       signal,
     });

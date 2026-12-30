@@ -29,6 +29,7 @@ import {
   savePlan,
 } from "../migrate/plan.ts";
 import { type ParkInput, parkQuestion, readQuestions } from "../questions.ts";
+import type { OrgCredential } from "../server/hub-accounts.ts";
 import { openSteps } from "../steps/ledger.ts";
 import { readEvents, readJson } from "./data.ts";
 import { withWriteLock } from "./dir-lock.ts";
@@ -580,12 +581,19 @@ export function github(dir: string, repoDir: string, repo?: string): GitHub {
 
 /** This same CLI, as its own process: a step that crashes or hangs must not take the loop with it. */
 export const parityProcess =
-  (dir: string): PageLoopDeps["parity"] =>
-  (args, signal) =>
+  (dir: string, credential?: () => OrgCredential): PageLoopDeps["parity"] =>
+  async (args, signal) => {
+    const own = credential?.();
+    if (own && "error" in own) return { exit: null, out: "", err: own.error };
     // From the target's root, where `parity run` leaves its reports and the hub looks for them.
-    runProcess([process.execPath, ...process.execArgv, resolve(process.argv[1] ?? ""), ...args], {
-      cwd: dirname(resolve(dir)),
-      // Parity's own code, not the target's: it reads the hub's login, the test accounts and the browsers.
-      env: process.env,
-      signal,
-    });
+    return runProcess(
+      [process.execPath, ...process.execArgv, resolve(process.argv[1] ?? ""), ...args],
+      {
+        cwd: dirname(resolve(dir)),
+        // Parity's own code, not the target's: it reads the hub's login, the test accounts and the browsers.
+        // Its model calls are on the organization's credential too, when there is one.
+        env: { ...process.env, ...own?.env },
+        signal,
+      },
+    );
+  };

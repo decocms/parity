@@ -31,6 +31,7 @@ import { DEAD_TEXT, LIMIT_TEXT, leaseCredential } from "../llm/providers/claude-
 import { skillPart } from "../llm/skill.ts";
 import { type ModelTokens, appendAgentUsage, priceLines, sinceResume } from "../llm/usage.ts";
 import { resolveRoutesScope } from "../scope/routes.ts";
+import type { OrgCredential } from "../server/hub-accounts.ts";
 import { openSteps } from "../steps/ledger.ts";
 import { readJsonl } from "./data.ts";
 import { type ApprovalAnswer, askOwner } from "./dispatch-approval.ts";
@@ -67,6 +68,11 @@ export interface DispatchInput {
   };
   /** Extra variables for the agent's process (a `GH_TOKEN` scoped to its repo). Nothing else is inherited but `INHERITED`. */
   env?: Record<string, string>;
+  /**
+   * The Claude credential of the migration's organization, asked for at each start (`orgCredential`). Given, it is
+   * the only one: its error ends the dispatch, and neither the hub's pool nor this process's own login is used.
+   */
+  credential?: () => OrgCredential;
   /** External servers. The name decides the tool names, so it must be the one in the front matter (`plugin_parity_context7`). */
   mcpServers?: Options["mcpServers"];
   signal?: AbortSignal;
@@ -317,7 +323,12 @@ async function run(input: DispatchInput, deps: DispatchDeps, x: Context): Promis
       session: HUB_SESSION,
       source: "dispatch",
     });
-    const account = await leaseCredential(model, input.agent);
+    const own = input.credential?.();
+    const account = !own
+      ? await leaseCredential(model, input.agent)
+      : "error" in own
+        ? { refused: own.error, unreachable: true as const }
+        : { env: own.env }; // no label: the pool is not told about an account that is not its own
     if (account && "refused" in account) {
       // Fail closed: never fall back to another credential.
       out = { ...out, status: account.unreachable ? "failed" : "limited", reason: account.refused };
@@ -328,7 +339,7 @@ async function run(input: DispatchInput, deps: DispatchDeps, x: Context): Promis
           ...(account.earliestAt ? { resetAt: account.earliestAt } : {}),
         };
     } else {
-      label = account?.label;
+      label = account && "label" in account ? account.label : undefined;
       try {
         await consume(
           input,

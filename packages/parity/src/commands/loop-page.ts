@@ -1,11 +1,42 @@
 /** `parity loop page <path>`: what the hub's page loop would do next, and with `--run` the loop itself (#905). */
+import { existsSync, realpathSync } from "node:fs";
 import { hostname } from "node:os";
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { readJson } from "../hub/data.ts";
 import { github, nameOf, parityProcess, runPageLoop } from "../hub/page-loop.ts";
 import { loadRouterInput } from "../hub/router-input.ts";
 import { route } from "../hub/router.ts";
 import { localWorker } from "../hub/worker.ts";
+import { KEY_ENV } from "../server/credential-box.ts";
+import { type OrgCredential, createOrgAccounts } from "../server/hub-accounts.ts";
+import { DEFAULT_CONFIG, loadHubConfig } from "../server/hub-config.ts";
+
+/**
+ * Where people sign in, a migration runs on its organization's Claude credential and on no other (#909).
+ * This process is not the hub, so it reads what the hub wrote: the owner in `hub.json`, and the hub's store.
+ * Undefined = no owner is recorded and no sign-in is configured here: the machine's pool or login, as before.
+ */
+export function orgCredential(
+  dir: string,
+  config = DEFAULT_CONFIG,
+): (() => OrgCredential) | undefined {
+  const real = (p: string) => (existsSync(p) ? realpathSync(p) : p);
+  // An unreadable file throws: whose migration this is cannot be told, and the operator's account is not the guess.
+  const entry = (existsSync(config) ? loadHubConfig(config) : []).find(
+    (m) => "dir" in m && real(m.dir) === real(dir),
+  );
+  if (!entry?.orgId && !process.env.PARITY_HUB_SIGN_IN_ORG?.trim()) return undefined;
+  const state = dirname(config);
+  // Read once and dropped, as the hub does: the commands this process starts inherit its environment.
+  const key = process.env[KEY_ENV];
+  delete process.env[KEY_ENV];
+  const orgs = createOrgAccounts({
+    dir: join(state, "claude-accounts"),
+    key,
+    keyFile: join(state, "hub-credentials.key"),
+  });
+  return () => orgs.credentialFor(entry?.orgId);
+}
 
 /** Exit 0: it stopped at its target (or only looked). 1: it ended before that. 2: it could not run. */
 export async function loopPageCommand(
@@ -24,6 +55,10 @@ export async function loopPageCommand(
       say(d, `${nameOf(d)}\n  ${d.reason}\nNothing was started: --run starts the loop.`);
       return 0;
     }
+    const credential = orgCredential(dir);
+    const first = credential?.();
+    // Said once and before the page is claimed, not as two failed dispatches and a question.
+    if (first && "error" in first) throw new Error(first.error);
     const target = dirname(dir);
     const repo = readJson<{ target?: { repo?: string } }>(`${dir}/migration.json`)?.target?.repo;
     const stop = new AbortController();
@@ -32,8 +67,8 @@ export async function loopPageCommand(
     const out = await runPageLoop(
       { dir, page, signal: stop.signal },
       {
-        worker: localWorker({ dir, repoDir: target }),
-        parity: parityProcess(dir),
+        worker: localWorker({ dir, repoDir: target, credential }),
+        parity: parityProcess(dir, credential),
         github: github(dir, target, repo),
       },
     );
