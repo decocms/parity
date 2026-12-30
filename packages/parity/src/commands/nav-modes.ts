@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import chalk from "chalk";
 import { launchBrowser } from "../engine/browser.ts";
 import { type NavReading, fillByKind, measureNavigation } from "../engine/nav-modes.ts";
+import { normPath } from "../migrate/coverage.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { filterInScope, loadRoutesScope } from "../scope/routes.ts";
 import type { Viewport } from "../types/schema.ts";
@@ -11,6 +12,8 @@ export interface NavModesOptions {
   url: string;
   dir: string;
   viewport?: string;
+  /** Comma-separated plan paths; absent = every undecided one. */
+  only?: string;
   json?: boolean;
 }
 
@@ -26,9 +29,12 @@ export async function navModesCommand(o: NavModesOptions): Promise<number> {
     const dir = resolve(o.dir);
     const viewport: Viewport | null = parseViewport(o.viewport ?? "desktop");
     if (!viewport) return fail(`invalid viewport: ${o.viewport} (use mobile|tablet|desktop)`);
+    const only = o.only?.split(",").map((p) => normPath(p.trim()));
     const pages = filterInScope(
       // A row with a recorded `navigation` is decided: production is not clicked for it again.
-      (loadPlan(dir)?.pages ?? []).filter((p) => p.status !== "skipped" && !p.navigation),
+      (loadPlan(dir)?.pages ?? [])
+        .filter((p) => p.status !== "skipped" && !p.navigation)
+        .filter((p) => !only || only.includes(normPath(p.path))),
       loadRoutesScope(dir),
       (p) => p.path,
     ).kept;

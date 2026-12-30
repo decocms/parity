@@ -499,6 +499,12 @@ export const PageCapture = z.object({
    */
   firstViewport: FirstViewportProbe.optional(),
   /**
+   * The navigation response's own body: the HTML the server sent, before any script ran (`html` is the DOM after
+   * it). In memory and in recordings only, like `html`: `report.json` never carries it. Absent when the body was
+   * unreadable, too large or another document's: `server-html-parity` reads absence as "nothing compared".
+   */
+  serverHtml: z.string().optional(),
+  /**
    * Layout facts only `parity gate` reads (`capturePage` with `lean: true`): the document's scroll
    * height after the standard autoscroll, and how many interactive elements the page holds
    * (`INTERACTIVE_SELECTOR`). Absent on every other capture; absence is "not measured".

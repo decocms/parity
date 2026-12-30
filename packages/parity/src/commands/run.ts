@@ -73,6 +73,7 @@ import {
 import { groupIssues, rankTopIssues } from "../report/group-issues.ts";
 import { renderHtmlReport } from "../report/render.ts";
 import { notComparedText } from "../report/visual-split.ts";
+import { keepsRendering } from "../hub/contract.ts";
 import { compareToBaseline, listBaselines, loadBaseline } from "../storage/baselines.ts";
 import {
   type RunPaths,
@@ -2052,6 +2053,7 @@ async function runCommandInner(
       viewports,
       candIsProduction: opts.candIsProduction,
       scope: routesScope,
+      ...(keepsRendering(parityDir) ? { keepRendering: true } : {}),
       ...(Object.keys(capabilitiesOff).length > 0 ? { capabilitiesOff } : {}),
       ...(scenarios.length > 0 ? { scenarioPages, scenarioRequested: scenarios.map((s) => s.id) } : {}),
     };

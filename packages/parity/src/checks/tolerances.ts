@@ -250,6 +250,27 @@ export const TOLERANCES = {
     },
   },
 
+  serverHtml: {
+    absentShare: {
+      value: 0.2,
+      unit: "ratio (0-1)",
+      basis: "assumed",
+      note: "A section one server sends counts as not sent by the other when at most this share of its texts and links is in the other server's HTML. Not zero: a menu or the footer shares a link with any section. Not calibrated against real storefronts.",
+    },
+    presentShare: {
+      value: 0.8,
+      unit: "ratio (0-1)",
+      basis: "assumed",
+      note: "The same section must have at least this share of its texts and links in the other side's rendered page; below it the content is missing or different there, which says nothing about where it renders. Not calibrated against real storefronts.",
+    },
+    minContent: {
+      value: 3,
+      unit: "count",
+      basis: "assumed",
+      note: "Distinct texts (4 characters or more) and link targets a section needs before it is judged. With one or two, a single shared word decides.",
+    },
+  },
+
   fixedStyle: {
     minWidthPx: {
       value: 300,

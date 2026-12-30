@@ -11,6 +11,8 @@
  *     the merge reads both plans again under the write lock.
  *   - A plan is merged, never overwritten (`mergePlanDecisions`): decisions, `claim` and `closed` survive a
  *     capture, and rows the capture no longer sees keep what was decided on them.
+ *   - While the contract keeps the source's navigation, production is measured for it once the plan is written,
+ *     and a measurement that fails is said in the end (`navigation`), never a failed plan.
  *   - A capture with no page in scope is a failure with its reason, and writes nothing: an empty plan would
  *     read as "nothing left to migrate" to every reader after it.
  */
@@ -18,9 +20,10 @@ import { join, resolve } from "node:path";
 import { emitEvent } from "../events.ts";
 import { loadPlan, mergePlanDecisions, savePlan } from "../migrate/plan.ts";
 import { filterInScope, resolveRoutesScope } from "../scope/routes.ts";
-import { contractGate } from "./contract.ts";
+import { contractGate, runSettings } from "./contract.ts";
 import { dirExists, readJson } from "./data.ts";
 import { withWriteLock } from "./dir-lock.ts";
+import { type RecordedNavigation, recordNavigation } from "./nav-source.ts";
 import { type PageLoopDeps, parityProcess } from "./page-loop.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
@@ -34,6 +37,8 @@ export type PlanOutcome =
       /** Rows whose decision came from the plan already on record. */
       carried: number;
       keptUncaptured: string[];
+      /** Absent = the contract does not keep the source's navigation. */
+      navigation?: RecordedNavigation;
     }
   | { status: "failed"; reason: string };
 
@@ -113,10 +118,9 @@ export async function runPlan(o: PlanOptions, deps: PlanDeps = {}): Promise<Plan
   if ("reason" in built) return end({ status: "failed", reason: built.reason });
 
   emitEvent(dir, "plan-start", { args: built.args });
-  const ran = await (deps.parity ?? parityProcess(dir))(
-    built.args,
-    o.signal ?? new AbortController().signal,
-  );
+  const parity = deps.parity ?? parityProcess(dir);
+  const signal = o.signal ?? new AbortController().signal;
+  const ran = await parity(built.args, signal);
   if (ran.exit !== 0)
     return end({
       status: "failed",
@@ -163,7 +167,15 @@ export async function runPlan(o: PlanOptions, deps: PlanDeps = {}): Promise<Plan
       keptUncaptured: merged.keptUncaptured,
     };
   });
-  return end(out ?? { status: "failed", reason: "the merge did not run" });
+  const merged = out as PlanOutcome | null;
+  if (!merged) return end({ status: "failed", reason: "the merge did not run" });
+  // Here and not in `nav-strategy`, which runs after porting: the first porters need it too.
+  if (merged.status === "planned" && runSettings(state).navigation === "as-source")
+    merged.navigation = await recordNavigation(
+      { dir, prodUrl: state.source.prodUrl, signal },
+      { parity },
+    );
+  return end(merged);
 }
 
 const tail = (s: string) => s.trim().split("\n").slice(-3).join(" / ").slice(-400) || "no output";

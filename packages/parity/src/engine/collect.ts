@@ -23,7 +23,7 @@ import { readFixedElements } from "./fixed-elements-probe.ts";
 import { readFontFaces } from "./font-faces-probe.ts";
 import { acceptCookieBanner } from "./cookie-banner.ts";
 import { errorBodyOf } from "./error-body.ts";
-import { readFirstViewportProbe } from "./first-viewport-probe.ts";
+import { rawResponse, readFirstViewportProbe } from "./first-viewport-probe.ts";
 import { summarizeScrollGrowth } from "./scroll-growth.ts";
 import { fingerprintVariant } from "./variant.ts";
 import { warmBeforeCapture } from "./vitals-warm.ts";
@@ -1363,6 +1363,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
     ...(fixedElements ? { fixedElements } : {}),
     ...(fontFaces ? { fontFaces } : {}),
     ...(firstViewport ? { firstViewport } : {}),
+    ...(serverHtml ? { serverHtml } : {}),
     ...(gateProbe ? { gateProbe } : {}),
     ...(scrollGrowth ? { scrollGrowth } : {}),
     timings: {
@@ -1386,6 +1387,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
   let fixedElements: FixedElementsProbe | undefined;
   let fontFaces: FontFacesProbe | undefined;
   let firstViewport: FirstViewportProbe | undefined;
+  let serverHtml: string | null = null;
   let gateProbe: PageCapture["gateProbe"];
   let scrollGrowth: ScrollGrowth | undefined;
   let html = "";
@@ -1458,6 +1460,17 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
         ])
       : undefined;
 
+  /** Same body as the first-viewport probe reads, kept as it came. `parity gate` compares nothing with it. */
+  const readServerHtmlCapped = async (): Promise<string | null> =>
+    response && !opts.lean
+      ? await Promise.race([
+          rawResponse(page, response).catch(() => null),
+          new Promise<null>((resolve) =>
+            setTimeout(() => resolve(null), Math.min(4_000, remaining())),
+          ),
+        ])
+      : null;
+
   // Resolve immediately when the browser process dies or the page crashes so
   // the outer race returns a partial capture instead of hanging until the
   // 10s-safety-margin timeout (or indefinitely when the event loop stalls).
@@ -1519,6 +1532,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
           fixedElements = await readFixedElementsCapped();
           fontFaces = await readFontFacesCapped();
           firstViewport = await readFirstViewportCapped();
+          serverHtml = await readServerHtmlCapped();
         });
       } else {
         dlog(
@@ -1566,6 +1580,7 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
           fixedElements = await readFixedElementsCapped();
           fontFaces = await readFontFacesCapped();
           firstViewport = await readFirstViewportCapped();
+          serverHtml = await readServerHtmlCapped();
         });
 
         // Auto-scroll to trigger lazy-loaded content (images, sections, analytics)

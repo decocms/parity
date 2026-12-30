@@ -63,6 +63,7 @@ import { searchResults } from "./search-results.ts";
 import { sectionOrderParity as sectionOrderParityRaw } from "./section-order-parity.ts";
 import { seoDeepAudit as seoDeepAuditRaw } from "./seo-deep-audit.ts";
 import { serverfnErrorBody } from "./serverfn-error-body.ts";
+import { serverHtmlParity as serverHtmlParityRaw } from "./server-html.ts";
 import { serverFnHoverFlood } from "./serverfn-hover-flood.ts";
 import { spaNavigationFlow } from "./spa-navigation-flow.ts";
 import { ssrNoJs } from "./ssr-no-js.ts";
@@ -100,6 +101,8 @@ const thirdPartyScriptsParity = withCapturedPairs(thirdPartyScriptsParityRaw);
 const clickBlockerParity = withCapturedPairs(clickBlockerParityRaw);
 // Same reasoning: a never-answered side has no probe, and the guard gives the shared wording.
 const firstViewportSsr = withCapturedPairs(firstViewportSsrRaw);
+// Two builds in one run send two different documents by design: that pair says nothing about the migration.
+const serverHtmlParity = withCapturedPairs(withSameVariant(serverHtmlParityRaw));
 // Same: a never-answered side has no probe; the guard supplies the shared wording and caveat.
 const fixedStyleParity = withCapturedPairs(fixedStyleParityRaw);
 const imageLoadingHealth = withHtmlSnapshot(imageLoadingHealthRaw);
@@ -145,6 +148,11 @@ export interface CheckContext {
    */
   candIsProduction?: boolean;
   /**
+   * The migration's contract keeps the source's rendering (`rendering: "as-source"`), so a difference in the
+   * servers' HTML is a finding. Undefined = no migration, or one that is free to change it: only reported.
+   */
+  keepRendering?: boolean;
+  /**
    * The migration's route allow-list (`.parity/routes.json`). Undefined = unscoped. Checks that
    * follow links or the sitemap narrow their URL set with it; `withRouteScope` bounds the captures.
    */
@@ -189,6 +197,7 @@ export const ALL_CHECKS: Check[] = [
   clickBlockerParity,
   fixedStyleParity,
   firstViewportSsr,
+  serverHtmlParity,
   pdpGalleryRelated,
   footerLinksHealth,
   loginFlow,
@@ -262,6 +271,7 @@ export const ALL_CHECKS_BY_NAME: Record<string, Check> = {
   "click-blocker-parity": clickBlockerParity,
   "fixed-style-parity": fixedStyleParity,
   "first-viewport-ssr": firstViewportSsr,
+  "server-html-parity": serverHtmlParity,
   "pdp-gallery-related": pdpGalleryRelated,
   "footer-links-health": footerLinksHealth,
   "login-flow": loginFlow,
