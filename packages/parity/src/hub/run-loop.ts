@@ -108,7 +108,7 @@ export async function runRunLoop(
       return false;
     }
   };
-  const ledger = openSteps(dir, runId);
+  let ledger: ReturnType<typeof openSteps> | undefined;
   const ask = (q: ParkInput) => {
     const r = parkQuestion(dir, q);
     if (!r.ok) throw new Error(`the question could not be written: ${r.error}`);
@@ -190,7 +190,10 @@ export async function runRunLoop(
       });
   };
 
+  // From here on nothing may throw past the release below: in the hub the process lives on, and a lease left
+  // behind would refuse every later start until it restarts.
   try {
+    ledger = openSteps(dir, runId);
     emitEvent(dir, "run-loop-start", { id: runId, by });
     // As in the page loop: only a "retry" goes on after it said it made no progress.
     const old = readQuestions(dir)
@@ -293,6 +296,6 @@ export async function runRunLoop(
   };
   emitEvent(dir, "run-loop-end", { id: runId, ...end });
   releaseLock(lock, rec.token);
-  await ledger.close();
+  await ledger?.close();
   return { ...end, questions: openIds(), decisions, runId };
 }
