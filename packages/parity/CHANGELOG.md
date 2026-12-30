@@ -114,8 +114,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **The page loop's agents use their organization's credentials (#909, part d).** With sign-in, each agent gets the
   GitHub, VTEX CMS or Nuvemshop credential its work needs and no other, and never the hub machine's logins. **A page
   loop is refused without the organization's GitHub credential**, and a dispatch without one its agent needs does not
-  start. An agent may use a token only through its tool, and a catalog write waits for approval, as a CMS publish does.
-  Without sign-in nothing changes. See `docs/hub.md`.
+  start. A command whose text takes a token out of its tool is refused (a guard, not a sandbox), and a catalog
+  write waits for approval, as a CMS publish does. Without sign-in nothing changes. See `docs/hub.md`.
 * **The migration timeline, in the browser's Activity screen and in the MCP App.** Items are grouped by day, and
   what arrives while you read further down waits behind a counter instead of moving the list. "Nothing happened
   yet", "nothing matches this filter" and "could not read" are different screens. In a host that offers them, the
