@@ -7,6 +7,7 @@
  * only when `/api/context` says `writes`.
  */
 import { type StreamStatus, httpBase, source } from "./api.ts";
+import { signedIn } from "./session.ts";
 
 export type { StreamStatus };
 import type { ComponentMeasure } from "../../../parity/src/migrate/progress.ts";
@@ -319,8 +320,8 @@ export interface Preview {
 export const loadPreviews = () => get<{ prodUrl: string | null; previews: Preview[] }>("/api/previews");
 /** The preview a person most likely means: main when it is up, else the newest PR preview. */
 export const defaultPreview = (list: Preview[]): Preview | undefined => list.find((p) => p.up && p.id === "main") ?? list.find((p) => p.up);
-/** A site opened in a tab through the hub's scoped, authenticated proxy (works from a phone). */
-export const siteLink = (url: string) => `${base()}/proxy?url=${encodeURIComponent(url)}`;
+/** A site opened in a tab through the hub's scoped, authenticated proxy (works from a phone). Signed in, the hub refuses its proxy: the site's own address. */
+export const siteLink = (url: string) => (signedIn() ? url : `${base()}/proxy?url=${encodeURIComponent(url)}`);
 
 export const loadHub = () => get<HubOverview>("/api/hub");
 export const loadPlanOverview = () => get<PlanOverview>("/api/overview");
