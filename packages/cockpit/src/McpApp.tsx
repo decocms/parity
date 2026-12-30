@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
 import { TooltipProvider } from "@ui/components/tooltip.tsx";
+import { ActivityScreen } from "./components/hub-activity.tsx";
+import { AskHost, useAsk } from "./components/hub-ask.tsx";
 import { BoardScreen } from "./components/hub-board.tsx";
 import { CoverageSection } from "./components/hub-coverage.tsx";
 import { ScoreChart, roundScores } from "./components/hub-dashboard.tsx";
@@ -35,8 +37,11 @@ import {
   loadTasks,
   tool,
 } from "./lib/hub.ts";
+import { type Host, type HostContext, nextDisplayMode, takesContext } from "./lib/api.ts";
 
 type Bridge = { rpc: (m: string, p: unknown) => Promise<unknown> };
+/** `onContext`: what the host answered to a request, for the next render. */
+type HostProps = { bridge: Bridge; host: Host; onContext: (c: HostContext) => void };
 const SCREENS = [
   ["overview", "Overview"],
   ["board", "Board"],
@@ -44,6 +49,7 @@ const SCREENS = [
   ["rounds", "Rounds"],
   ["golive", "Go-live"],
   ["tasks", "Tasks"],
+  ["activity", "Activity"],
   ["waiting", "Waiting on you"],
 ] as const;
 type Screen = (typeof SCREENS)[number][0];
@@ -76,6 +82,23 @@ function Waiting({ questions, onAnswered }: { questions: Question[]; onAnswered:
   );
 }
 
+function DisplayModeButton({ bridge, host, onContext }: HostProps) {
+  const to = nextDisplayMode(host);
+  const [declined, setDeclined] = useState(false);
+  if (!to) return null;
+  const go = async () => {
+    // The host answers with the mode it settled on, which may not be the one asked for.
+    const r = (await bridge.rpc("ui/request-display-mode", { mode: to }).catch(() => null)) as { mode?: string } | null;
+    setDeclined(r?.mode !== to);
+    if (r?.mode) onContext({ displayMode: r.mode });
+  };
+  return (
+    <button type="button" onClick={() => void go()} className="shrink-0 whitespace-nowrap rounded-md border border-border px-2 py-1 text-xs text-muted-foreground hover:text-foreground">
+      {declined ? "The host declined" : to === "fullscreen" ? "Fullscreen" : "Exit fullscreen"}
+    </button>
+  );
+}
+
 /** The rounds as the browser's overview draws them. */
 function Rounds({ hub }: { hub: HubOverview }) {
   return (
@@ -90,7 +113,7 @@ function Rounds({ hub }: { hub: HubOverview }) {
   );
 }
 
-function Run({ bridge, onBack }: { bridge: Bridge; onBack?: () => void }) {
+function Run({ bridge, host, onContext, onBack }: HostProps & { onBack?: () => void }) {
   const [screen, setScreen] = useState<Screen>("overview");
   const [hub, setHub] = useState<HubOverview | null>(null);
   const [plan, setPlan] = useState<PlanOverview | null>(null);
@@ -106,7 +129,7 @@ function Run({ bridge, onBack }: { bridge: Bridge; onBack?: () => void }) {
   // What a link asked its screen to open on; the nav opens a screen on nothing.
   const [start, setStart] = useState<AppTarget | null>(null);
 
-  const [logError, setLogError] = useState(false);
+  const [logError, setLogError] = useState<boolean | null>(null); // null = not read yet
   const cursor = useRef<EventCursor | undefined>(undefined);
   const running = useRef(false);
 
@@ -185,7 +208,7 @@ function Run({ bridge, onBack }: { bridge: Bridge; onBack?: () => void }) {
   return (
     <TooltipProvider delayDuration={0}>
       <HostReads.Provider value={panelsAt}>
-      <div className="flex h-[720px] w-full flex-col overflow-hidden bg-background text-foreground">
+      <div className={`flex ${host.context.displayMode === "fullscreen" ? "h-dvh" : "h-[720px]"} w-full flex-col overflow-hidden bg-background text-foreground`}>
         <header className="flex h-11 shrink-0 items-center gap-3 border-b border-border px-3">
           {onBack && <button type="button" onClick={onBack} className="text-xs text-muted-foreground hover:text-foreground">← all</button>}
           <span className="font-semibold tracking-tight">parity</span>
@@ -201,6 +224,7 @@ function Run({ bridge, onBack }: { bridge: Bridge; onBack?: () => void }) {
               </button>
             ))}
           </nav>
+          <DisplayModeButton bridge={bridge} host={host} onContext={onContext} />
         </header>
         <main className="flex min-h-0 flex-1 flex-col overflow-auto">
           {screen === "overview" && <OverviewScreen hub={hub} plan={plan} library={library} events={events} questions={questions} onRefresh={refresh} onOpen={openLink} />}
@@ -222,6 +246,7 @@ function Run({ bridge, onBack }: { bridge: Bridge; onBack?: () => void }) {
           {screen === "tasks" && (
             <TasksScreen tasks={tasks} hub={hub} library={library} pages={plan?.pages.map((p) => p.path) ?? []} onCreated={() => void refresh()} />
           )}
+          {screen === "activity" && <ActivityScreen events={events} read={logError === null ? "loading" : logError ? "failed" : "ok"} />}
           {screen === "waiting" && <Waiting questions={questions} onAnswered={() => void refresh()} />}
         </main>
       </div>
@@ -230,18 +255,24 @@ function Run({ bridge, onBack }: { bridge: Bridge; onBack?: () => void }) {
   );
 }
 
-export function McpApp({ bridge, onMigration }: { bridge: Bridge; onMigration: (id: string | null) => void }) {
+export function McpApp({ onMigration, ...props }: HostProps & { onMigration: (id: string | null) => void }) {
   // With several migrations the first call answers with the list; one tap chooses, then every call is scoped.
   const [list, setList] = useState<MigrationCard[] | null | "loading">("loading");
   const [picked, setPicked] = useState<string | null>(null);
+  const ask = useAsk(props.bridge.rpc);
   useEffect(() => {
     void loadMigrations().then(setList);
   }, []);
   if (list === "loading") return null;
   const pick = (id: string | null) => {
     onMigration(id);
+    if (ask.on) ask.send("", null); // it belongs to the migration being left
     setPicked(id);
   };
   if (Array.isArray(list) && list.length > 1 && !picked) return <div className="p-3"><HomeScreen initial={list} onPick={pick} /></div>;
-  return <Run bridge={bridge} onBack={Array.isArray(list) && list.length > 1 ? () => pick(null) : undefined} />;
+  return (
+    <AskHost.Provider value={takesContext(props.host) ? ask : null}>
+      <Run {...props} onBack={Array.isArray(list) && list.length > 1 ? () => pick(null) : undefined} />
+    </AskHost.Provider>
+  );
 }

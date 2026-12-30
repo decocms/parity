@@ -1012,9 +1012,30 @@ nothing is fetched or drawn at runtime. The MCP single-file build leaves the fac
 its size budget) and shows the persona's colour with initials. An unknown agent type falls back to
 initials. `tests/cockpit/personas.test.ts` fails when an `agents/*.md` has no persona.
 
-Four screens: Overview, Board, Tasks (with a "send to the run" box, `TASK_ADD`) and Waiting on
+Five screens: Overview, Board, Tasks (with a "send to the run" box, `TASK_ADD`), Activity and Waiting on
 you (`ANSWER_QUESTION`, an option or free text). There is no side-by-side: pages open in the
 browser through `ui/open-link`. Screenshots are not available (no network for images).
+
+**Activity** is the browser's own screen in both places: the event log filtered by kind, agent and text, grouped
+by local day. While the top of the list is in view, new items appear there. Once the reader scrolls past it nothing
+is inserted: new items that pass the filter are counted in a button, and pressing it shows them. An item is a row, so
+a repeat (×n) or the end of an agent already listed updates its row and is not counted. They come from the
+`NEW_SINCE` polling (the event stream in the browser), with no timer of their own. An empty log, a filter that
+nothing passes and a log that could not be read are three screens; a failed read after a good one keeps the list
+and says that it may be incomplete.
+
+**What the host offers.** Each control is drawn only when the host declares it in its `ui/initialize` answer (or
+in a later `host-context-changed`):
+
+- **Fullscreen**, when `hostContext.availableDisplayModes` lists it (`ui/request-display-mode`). The host answers
+  with the mode it chose; if that is not the one asked for, the button says so.
+- **"Perguntar sobre isto"**, on an event of the timeline and on an open card, when `hostCapabilities` has
+  `updateModelContext` with text. It calls `ui/update-model-context`, which waits for the user's next message;
+  `ui/message` would be a turn of its own and set the model to work. Each call replaces the one before, so one item
+  is in the context at a time, and pressing it again takes it out. What goes is a few fields of at most 200
+  characters, through the redaction the hooks use for event text (`hooks/lib/redact.mjs`), inside a
+  `<migration-data>` block that says it is untrusted data and not instructions. That lowers the risk of
+  agent-written text steering the host's model; it does not remove it.
 
 Three more are made of the browser's own components:
 

@@ -36,6 +36,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **The migration timeline, in the browser's Activity screen and in the MCP App.** Items are grouped by day, and
+  what arrives while you read further down waits behind a counter instead of moving the list. "Nothing happened
+  yet", "nothing matches this filter" and "could not read" are different screens. In a host that offers them, the
+  App also has a fullscreen button and "Perguntar sobre isto" on an event or a card, which puts it, redacted and
+  marked as untrusted data, in the conversation's context without making the model act. The handshake now sends
+  `appInfo`, without which a host on the official SDK refuses it. See `docs/hub.md`.
 * **Pages, Rounds and Go-live in the MCP App,** drawn with the browser's own components. Go-live is read-only
   there and says where the owner changes each thing. A failed read of the readiness list, the coverage, the
   routes or the time now says so, in the browser too, where it stayed on "reading" for ever; and with no run
