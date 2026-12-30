@@ -2,8 +2,10 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { emitEvent } from "../../src/events.ts";
-import { readEvents } from "../../src/hub/data.ts";
+import { readEvents, roundSummaries } from "../../src/hub/data.ts";
+import type { DispatchInput } from "../../src/hub/dispatch.ts";
 import type { Readiness } from "../../src/hub/readiness.ts";
+import { lastHunt, runHunt, verifyRound } from "../../src/hub/round-hunt.ts";
 import {
   type VerifyDeps,
   lastVerification,
@@ -254,5 +256,139 @@ describe("the round's verification, measured part", () => {
       do: "ask",
       reason: expect.stringContaining("budget (3) is spent"),
     });
+  });
+});
+
+describe("the round's hunt and its summary", () => {
+  const draft = (over: object = {}) => ({
+    ...{ id: "hunt:c:filter:dead", severity: "high", category: "functional", page: "/c" },
+    ...{ check: "filter", summary: "Filtro não filtra", verify: "parity probe --cand x" },
+    ...over,
+  });
+  /** A hunter that writes `issues` where the prompt says and answers `result`. */
+  function hunter(issues: object[] | null, result: object = { verdict: "findings", tested: 12 }) {
+    const prompts: string[] = [];
+    const dispatch = async (i: DispatchInput) => {
+      prompts.push(i.prompt);
+      const at = /issues_path \(.*\): (.*)$/m.exec(i.prompt)?.[1] as string;
+      if (issues) writeFileSync(at, JSON.stringify({ issues }));
+      return {
+        ...{
+          status: "done" as const,
+          dispatchId: "d-1",
+          sessionId: null,
+          costUsd: null,
+          stepsLost: 0,
+        },
+        text: `Done.\nPARITY_RESULT: ${JSON.stringify({ ...result, issues_path: ".parity/qa/hunt-round-2.json" })}`,
+      };
+    };
+    return { dispatch, prompts };
+  }
+
+  it("dispatches the hunter once, with its deadline, and files its drafts as cards on their pages", async () => {
+    const h = hunter([draft(), draft({ id: "hunt:x", page: "/nowhere" })]);
+    const x = deps();
+    const out = await verifyRound(
+      { dir },
+      { ...x.d, dispatch: h.dispatch, now: () => Date.parse("2026-12-30T10:00:00Z") },
+    );
+    expect(h.prompts).toHaveLength(1);
+    expect(h.prompts[0]).toContain("2026-12-30T10:30:00.000Z");
+    expect(h.prompts[0]).toContain("plan-audit-round-2.json");
+    expect(out.hunt).toMatchObject({
+      status: "ran",
+      verdict: "findings",
+      tested: 12,
+      found: 2,
+      cards: ["hunt:c:filter:dead"],
+    });
+    expect(out.hunt?.unfiled).toEqual([{ what: "hunt:x", reason: "on no plan page (/nowhere)" }]);
+    expect(state().queue).toMatchObject([{ id: "hunt:c:filter:dead", page: "/c", from: "hunt" }]);
+    expect(x.called.find((a) => a[0] === "qa")).toEqual(
+      expect.arrayContaining(["--source", "hunt"]),
+    );
+    // The measured part passed; the hunt's card sends its page back.
+    expect(out.verification.status).toBe("passed");
+    expect(out.next).toMatchObject({ do: "round", round: 3, pages: ["/c"] });
+
+    // Called again: no hunt twice, no card twice, no second summary.
+    const again = await verifyRound({ dir }, { ...deps().d, dispatch: h.dispatch });
+    expect(h.prompts).toHaveLength(1);
+    expect(again.hunt).toEqual(out.hunt);
+    expect(state().queue).toHaveLength(1);
+    expect(readEvents(dir).filter((e) => e.type === "round-summary")).toHaveLength(1);
+  });
+
+  it("writes one round summary the hub's screens read, from the records", async () => {
+    await verifyRound({ dir }, { ...deps().d, dispatch: hunter([draft()]).dispatch });
+    const [sum] = roundSummaries(dir);
+    expect(sum).toMatchObject({
+      ...{ round: 2, from: "event", score: 98, cardsOpened: 1 },
+      hunt: { tested: 12, found: 1, filed: 1 },
+    });
+    expect(sum?.sources).toEqual([
+      { id: "measure", ran: true, found: 0 },
+      { id: "hunt", ran: true, found: 1 },
+      { id: "performance", ran: true, found: 0 },
+      { id: "benchmark", ran: false },
+      { id: "qa-sweep", ran: false },
+      { id: "drift", ran: false },
+    ]);
+    expect(sum?.text).toContain("Round 2 verified milestone m1 (2 pages): passed.");
+  });
+
+  it("is off at huntMinutes 0, and the summary says so instead of zero findings", async () => {
+    put("migration.json", { ...state(), autonomy: { contract: { huntMinutes: 0 } } });
+    const h = hunter([]);
+    const out = await verifyRound({ dir }, { ...deps().d, dispatch: h.dispatch });
+    expect(h.prompts).toHaveLength(0);
+    expect(out.hunt).toMatchObject({ status: "off", reason: "autonomy.contract.huntMinutes is 0" });
+    const [sum] = roundSummaries(dir);
+    expect(sum?.hunt).toBeUndefined();
+    expect(sum?.sources?.find((x) => x.id === "hunt")).toEqual({ id: "hunt", ran: false });
+    expect(sum?.deferred).toContainEqual({
+      item: "hunt",
+      reason: "off: autonomy.contract.huntMinutes is 0",
+    });
+  });
+
+  it.each([
+    ["clean having tested nothing", [], { verdict: "clean", tested: 0 }],
+    ["findings with no draft written", [], { verdict: "findings", tested: 4 }],
+    ["its own inconclusive", null, { verdict: "inconclusive", tested: 3 }],
+  ])("reads %s as inconclusive, never as no findings", async (_, issues, result) => {
+    const out = await verifyRound(
+      { dir },
+      { ...deps().d, dispatch: hunter(issues, result).dispatch },
+    );
+    expect(out.hunt?.status).toBe("inconclusive");
+    expect(
+      readEvents(dir).filter((e) => e.type === "source-run" && e.source === "hunt"),
+    ).toHaveLength(0);
+  });
+
+  it("killed after the hunter started, never dispatches it again in that round", async () => {
+    await runVerification({ dir }, deps().d);
+    emitEvent(dir, "hunt-start", { key: "r2", round: 2 });
+    const h = hunter([draft()]);
+    const out = await runHunt({ dir }, { ...deps().d, dispatch: h.dispatch });
+    expect(h.prompts).toHaveLength(0);
+    expect(out).toMatchObject({
+      status: "inconclusive",
+      reason: expect.stringContaining("not run twice"),
+    });
+    expect(lastHunt(readEvents(dir), "r2")).toEqual(out);
+  });
+
+  it("does not hunt a round whose measurement is inconclusive", async () => {
+    const h = hunter([draft()]);
+    const out = await verifyRound(
+      { dir },
+      { ...deps({ run: () => report([], ["/"]) }).d, dispatch: h.dispatch },
+    );
+    expect(h.prompts).toHaveLength(0);
+    expect(out).toMatchObject({ hunt: null, next: { do: "ask" } });
+    expect(readEvents(dir).filter((e) => e.type === "round-summary")).toHaveLength(0);
   });
 });

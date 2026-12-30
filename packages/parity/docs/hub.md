@@ -429,6 +429,21 @@ round is final, an inconclusive one is measured again on the next call. `nextAft
 the run does next: advance, a new round for the pages that fell or got cards, or ask a person (nothing
 measured, nothing to work on, or the fix-round budget spent).
 
+`verifyRound` (`src/hub/round-hunt.ts`) runs that, then the hunt and the round summary:
+
+- `hunter` is dispatched once per round with the instructions in `skills/dispatch/SKILL.md` (part `hunt`),
+  the audit file and a deadline of `autonomy.contract.huntMinutes` (default 30; it is stopped five minutes
+  after). `0` turns the hunt off, and the summary lists it as deferred, never as zero findings. Its answer is
+  checked in code: `clean` having tested nothing, `findings` with no draft, or its own `inconclusive` is
+  `inconclusive`. Its drafts on a plan page are filed like the triager's (`parity qa file --source hunt`,
+  then the queue); one on no plan page is listed, not filed. Killed after it started, it is not dispatched
+  again in that round: what it wrote is filed. It ends in a `hunt-end` event.
+- One `round-summary` event per round, written from these records without a model: score and run, the
+  sources that ran and what each found, the audit and hunt counts, the cards opened, what was deferred, the
+  next step and a few plain sentences.
+
+A round whose measurement is inconclusive is not hunted and gets no summary: a person is asked first.
+
 ### A Figma file as the source
 
 **Design (Figma file)** is on the Site step (for a migration with no live site) and on Kind and code. Pick a

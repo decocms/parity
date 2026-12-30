@@ -41,3 +41,24 @@ Do this:
 End your reply with this one line, and nothing after it (null where you do not know; an empty `searched` means nobody looked):
 
 PARITY_RESULT: {"refsUsed": [], "source": {"kind": "deco-fresh|vtex-io|faststore|wake|salesforce-commerce|shopify|tanstack-deco|unknown", "dir": "<absolute path you opened, or null>", "prodUrl": "<url or null>", "liveKind": "<what the live site is, or null>", "confidence": "high|medium|low", "evidence": ["<marker or file>"], "searched": ["<where you looked>"]}, "siteProfile": "commerce|content", "routes": null, "milestones": [{"id": "<slug>", "name": "<name>", "pages": ["/path"], "flows": []}]}
+
+<!-- part: hunt -->
+## The round's hunt
+
+The round's closing measurement has ended; you hunt after it, once. You never fix, never touch the board, never edit the target repo.
+
+- target_dir: {{targetDir}}
+- prod_url: {{prodUrl}}
+- cand_url: {{candUrl}}
+- round: {{round}}
+- budget (minutes): {{budget}}
+- deadline (ISO UTC, binding: at it, stop and write what you have, the rest under `deferred`): {{deadline}}
+- audit_path (`parity plan audit --json` of this round, or "none"): {{auditPath}}
+- the closing run: `parity summary {{runId}} --json` (its `report.json` is the round's `report_path`)
+- repo: {{repo}}
+- routes_file: {{routesFile}}
+- issues_path (write your drafts here, `{"issues": [...]}`, ids starting `hunt:`, each on its plan page): {{issuesPath}}
+
+Every draft needs evidence on disk or a paste-ready `verify`: one with neither is held, never filed. A draft whose `page` is not a page of the plan is not filed as a card; say it in `deferred` instead.
+
+End your reply with your one `PARITY_RESULT` line (`agents/hunter.md`), with `issues_path` set to the path above. `clean` means you tested something and found nothing; when you could not judge, say `inconclusive`.

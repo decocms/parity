@@ -80,7 +80,14 @@ export interface VerifyRecord {
   unmeasured: Said[];
   /** Flows left out because a capability is off: not run, not passed. */
   excluded: Array<{ flow: string; capability: string; reason: string }>;
-  audit?: { identical: number; differs: number; inconclusive: number; located: number } | null;
+  /** `file`: the audit's output, the hunter's `audit_path`. */
+  audit?: {
+    file: string;
+    identical: number;
+    differs: number;
+    inconclusive: number;
+    located: number;
+  } | null;
   perf?: { against: string | null; findings: number; new: number };
   budget: { fixRounds: number | null; left: boolean | null };
 }
@@ -115,11 +122,21 @@ export function lastVerification(events: Ev[], key?: string): VerifyRecord | nul
  * `round`: the pages that fell or got cards go back to their loop, in the next round. `ask`: a person decides.
  */
 export function nextAfterVerification(
-  v: VerifyRecord,
+  measured: VerifyRecord,
+  /** The round's hunt (`round-hunt.ts`): its cards send their pages back too. */
+  hunt?: { cards: string[]; cardPages: string[] } | null,
 ):
   | { do: "advance"; reason: string }
   | { do: "round"; round: number; pages: string[]; reason: string }
   | { do: "ask"; reason: string } {
+  const v = hunt?.cards.length
+    ? {
+        ...measured,
+        status: measured.status === "inconclusive" ? measured.status : ("failed" as const),
+        cards: [...measured.cards, ...hunt.cards],
+        cardPages: [...measured.cardPages, ...hunt.cardPages],
+      }
+    : measured;
   if (v.status === "passed")
     return { do: "advance", reason: `round ${v.round} verified ${v.milestone ?? "the site"}` };
   if (v.status === "inconclusive")
