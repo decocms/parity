@@ -29,7 +29,7 @@ import { componentDetail, componentShot, migrationOverview } from "./cockpit-act
 import { type CockpitContext, cockpitApi } from "./cockpit-api.ts";
 import { cockpitWriteRoute } from "./cockpit.ts";
 import { COCKPIT_HTML } from "./cockpit-html.ts";
-import { HUB_COOKIE, fileSignature, hostOf, memoizeBySignature, readBody, send, sendJson } from "./hub-util.ts";
+import { fileSignature, hostOf, isHubCookie, memoizeBySignature, readBody, send, sendJson } from "./hub-util.ts";
 import { discoverPreviews, previewTracker, probePort } from "../hub/previews.ts";
 import { assetPrefixFor, proxyRequest } from "./proxy-server.ts";
 import { streamEvents } from "./event-stream.ts";
@@ -104,8 +104,8 @@ export interface Migration {
   name: string;
   kind: "local" | "remote";
   /** Scoped routes: `path` is already relative to the migration (no `/m/<id>`). */
-  /** `admin`: the request carried the admin token (see hub.ts). Only local migrations act on it. */
-  route(req: IncomingMessage, res: ServerResponse, path: string, url: URL, scope: string, admin?: boolean): Promise<void>;
+  /** `admin`: the request may do what the admin does (see hub.ts). `by`: who is signed in, when the hub knows. Only local migrations act on them. */
+  route(req: IncomingMessage, res: ServerResponse, path: string, url: URL, scope: string, admin?: boolean, by?: string): Promise<void>;
   /** The overview the home cards are drawn from (`/api/hub`'s body); null = unreachable. */
   summary(): Promise<Record<string, unknown> | null>;
   /** The tool `name` with `args`, for the MCP endpoint; the result in the tools/call shape. */
@@ -169,6 +169,7 @@ export function localMigration(opts: LocalSource, version: string): Migration {
     url: URL,
     scope: string,
     admin = false,
+    by = "hub",
   ): Promise<void> => {
     if (opts.writes) {
       if (path === "/legacy" && (req.method === "GET" || req.method === "HEAD")) {
@@ -240,7 +241,7 @@ export function localMigration(opts: LocalSource, version: string): Migration {
       if (bad.length) return sendJson(res, 400, { error: `patterns must start with "/" and carry no query: ${bad.join(", ")}` });
       if (preview) return sendJson(res, 200, { preview: routesPreviewFor(opts.dir, { allow, deny }) });
       try {
-        const scope = writeRoutesScope(opts.dir, { allow, deny }, "hub");
+        const scope = writeRoutesScope(opts.dir, { allow, deny }, by);
         return sendJson(res, 200, { ok: true, scope, preview: routesPreviewFor(opts.dir, scope) });
       } catch (e) {
         return sendJson(res, 400, { error: (e as Error).message });
@@ -283,7 +284,7 @@ export function localMigration(opts: LocalSource, version: string): Migration {
       const kept = (req.headers.cookie ?? "")
         .split(";")
         .map((c) => c.trim())
-        .filter((c) => c && !c.startsWith(`${HUB_COOKIE}=`));
+        .filter((c) => c && !isHubCookie(c));
       req.headers.cookie = kept.length ? kept.join("; ") : undefined;
       return proxyRequest(req, res, target, { forceMobile, allowHost: allowProxy, proxyBase: scope, assetPrefix });
     };

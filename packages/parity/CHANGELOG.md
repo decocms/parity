@@ -7,12 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Security
+
+* **LLM calls through the Claude Agent SDK no longer have tools.** They were meant to run with none, but
+  the option used only skips the approval prompt, so the model could still read files of the machine while
+  it analysed the text of a third-party page. Calls through the Anthropic API or OpenRouter were not affected.
+
 ### Changed
 
 * **License: MIT → PolyForm Noncommercial 1.0.0, from 0.36.0.** Commercial use is reserved to deco;
   anyone else needs a written agreement. The last MIT version is **0.35.228** (`@decocms/catalog`:
   **0.1.3**), and every version up to it stays MIT. The minor bump means a `^0.35` range does not
   move to the new license on its own.
+* **Reports, console output and `--help` call the two sides prod and cand** (`run`, `vitals`, `cache`, `journey`,
+  `benchmark`, `css-trace`), no longer "Fresh" and "TanStack", which was wrong on any other migration.
+  No stored key or value changed. (#916)
+* **Prompts moved out of the code (#916).** The instructions of every LLM call are now files in
+  `skills/<feature>/SKILL.md`, shipped in the package. The text sent is unchanged. A missing file is
+  an error, never an empty prompt.
+  The prompts written for an agent followed: `MIGRATION_PROMPT.md` with its source and target
+  playbooks, `parity prompt`, the Visual Diff prompt, the section fix request, the plan workers, the
+  cockpit task and the hub's general chat. The measured data around them still comes from the code.
 
 ### Added
 
@@ -24,6 +39,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   while hidden, in place of reading everything every 10 s. An unreadable `events.jsonl` is now an error in
   `GET /api/events` too, not an empty list. `LLM_USAGE` applies `PARITY_PRICES`, and `COMPONENT_CARD`
   reads the PR state, like their routes. See `docs/hub.md`.
+* **Hub: people sign in with deco Studio (`parity hub --sign-in-org <id> --admins <list>`), off by default.**
+  Only members of that one organization get in; membership is confirmed again within 5 minutes, and access
+  stops when Studio cannot confirm it. Admins are the people the operator names; everyone else reads. With it on,
+  the shared token and the admin token open nothing (MCP clients and `parity chat say` included) and the side by
+  side is off, because the compared sites would run with the person's session. See `docs/hub.md`, "Sign in with
+  Studio".
 * **Hub settings redone on the design system, and four ways to add a Claude account.** `/settings` is now
   three tabs (Contas do Claude, Máquinas, Hub) built from `@decocms/ui` (surfaces, dialogs, sheets,
   confirmations instead of `window.confirm`/`prompt`), with the admin token behind a lock in the header.
@@ -208,6 +229,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **Hub: a host name that starts with `127.` is no longer taken for loopback.** `127.example.com` passed the
+  `Host` check that guards a hub without a token against DNS rebinding.
+* **A module that measured nothing no longer scores 100 (score v4).** A module whose checks were all
+  `skipped`, or compared nothing, entered the average as a `pass` with 100 and lifted the score:
+  `seo` at 50 beside an all-skipped `e2e` read 75, and `scenarios` did it on every run without
+  `--scenario`. It is now out of `moduleVerdicts` and of the average, and named in the new
+  `verdict.modulesNotMeasured` and on every surface that prints modules. Scores are equal or lower than
+  before; `scoreVersion` is 4, so they are not compared with v3 runs. A run in which every module
+  measured nothing is `inconclusive`.
 * **A capture no longer waits out skeleton placeholders that never clear.** The autoscroll waited up
   to 1.5 s per step for any placeholder in the document, and the screenshot wait 5 s: a page with a
   few permanent placeholders (an image overlay) paid the whole cap on every step of every capture

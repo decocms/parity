@@ -772,6 +772,75 @@ page it returns is served **under the hub**, not at the site's address:
 - The first document request (`/proxy`) carries no site cookies (they are scoped to the prefix);
   later in-page navigations through `/p/` do, but are not `viewport=mobile`.
 
+## Sign in with Studio
+
+Off by default: a hub started without it works as the rest of this page says. With it, people sign in
+with their deco Studio account, and only members of **one** Studio organization get in.
+
+```bash
+parity hub --config hub.json --public-url https://hub.example.com \
+  --sign-in-org <organization id> --admins ana@example.com,<studio user id>
+```
+
+| Flag | Env | |
+|---|---|---|
+| `--sign-in-org` | `PARITY_HUB_SIGN_IN_ORG` | The organization's **id** in Studio (`GET /api/_me/organizations` lists yours), never the slug, which can be renamed. Turns sign-in on |
+| `--admins` | `PARITY_HUB_ADMINS` | Comma-separated Studio user ids or verified emails: the hub's operators |
+| `--studio-url` | `PARITY_HUB_STUDIO_URL` | Default `https://studio.decocms.com` |
+| `--public-url` | `PARITY_HUB_PUBLIC_URL` | Required off loopback, and `https`: Studio only sends people back to `https`, or to `http` on loopback. Read once at start |
+
+These are flags or environment only, never `hub-settings.json`: the settings page must not be able to
+change who gets in. An admin or a Studio URL without an organization refuses to start. The hub answers at
+one address: a page opened at another one (`localhost`, the LAN address) is sent there, a call is refused.
+A tunnel or a proxy in front must keep the `Host` header.
+
+**The limit today: one organization, and the whole hub is its.** Migrations do not carry an organization
+yet (#909, slice b), so everyone who gets in sees every migration the hub serves. Do not name an
+organization on a hub that also holds another one's migrations.
+
+**Membership.** Studio's list of the person's organizations is the only proof. It is read at sign-in and
+again when the last confirmation is 4 minutes old and the person is using the hub. No confirmation is
+honoured after 5 minutes: a person removed in Studio is out by then, open event streams included (within
+seconds more), and when Studio does not answer, access is suspended until it does. An organization that
+enforces SSO is missing from Studio's list until the person has signed in through it, so it reads as "not a
+member". A session lasts at most 7 days; sessions live in memory, so a restart asks people to sign in again.
+
+**Roles.** An *admin* creates migrations, saves the route list, raises the budget, answers questions, sends
+tasks, talks to the general chat and changes the accounts. Everyone else is a *member*: reads and follows.
+Studio does not send the person's role today, so the admins are the ones in `--admins`. If the
+organizations list starts to carry a `role`, `owner` and `admin` count as admin (alone or in a
+comma-joined list) and any other role is a member. Hub-wide settings (webhook, chat room…) stay with the
+people in `--admins`, whatever their role. The route list records who saved it.
+
+**What stops working with sign-in on**
+
+- **The hub token and the admin token open nothing**, in a URL, a cookie or a header: a shared secret would
+  outlive the person who left. So these get `401`: MCP clients on `/mcp` (Claude, the MCP App in a host),
+  `parity chat say` (the agent cannot answer in deco.chat; the hub still posts questions and alerts there),
+  another hub that lists this one as a remote, and scripts using the bearer. Tokens issued per person or
+  organization come later; until then, keep a hub those clients need without sign-in.
+- **The side by side, the previews and any `/proxy` or `/p/` address** are refused, for local and remote
+  migrations. Compared sites are served on the hub's own origin, where their scripts could read and write the
+  hub as the person who is signed in. They come back when they have an origin of their own (#909, slice c).
+  "Ver site" opens the site's own address instead.
+- `--trust-access` cannot be combined with it. Access can stay in front, without the flag.
+
+**What stays as it is**: `/api/claude-accounts/lease` and `/report`, with a machine's own credential, and
+deco.chat's signed webhook.
+
+**How it works.** OAuth 2.1 authorization code with PKCE (S256). The hub registers itself with Studio once and
+keeps the client id in `~/.config/parity/hub-sign-in.json` (0600, no secret in it); if that client is ever
+deleted in Studio, delete the file and restart. `state` is tied to the browser by a 10-minute `Lax` cookie and
+works once. The session cookie is `HttpOnly; SameSite=Strict` (`Secure` and `__Host-` on https) and holds a
+random id, new at each sign-in; the hub keeps only its hash. Studio's tokens stay in the hub's memory: never on
+disk, in a log or in a browser, and never accepted as a login (they do not say which app they were made for).
+Every write needs the hub's own `Origin`. The only answers without a session are the app's shell and bundle,
+`/manifest.webmanifest`, `/auth/*` and the two machine doors.
+
+Two hubs on one host share cookies, because cookies ignore the port. A hub never forwards another's to a
+proxied site, but a site proxied by an open hub on `127.0.0.1` runs on the same host as a signed-in one
+there: do not run both on one machine for people you do not trust.
+
 ## Security
 
 - Loopback with no token is open (same trust as `parity cockpit`). **Any other `--host`
@@ -785,6 +854,8 @@ page it returns is served **under the hub**, not at the site's address:
 - It is **plain HTTP**: on a shared network anyone who sees the token (or the cookie) can
   read the run and send it tasks. Home network only, until you put TLS and identity
   in front: see [Reach the hub from anywhere](#reach-the-hub-from-anywhere).
+- A hub outside loopback without [sign-in](#sign-in-with-studio) still starts with only the shared token:
+  whoever has it sees every migration, and nobody can be removed without changing it for everyone.
 - It serves what is in `.parity/`; do not point `--dir` at a directory holding secrets.
 
 ## Reach the hub from anywhere
