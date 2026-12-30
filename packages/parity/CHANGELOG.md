@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   anyone else needs a written agreement. The last MIT version is **0.35.228** (`@decocms/catalog`:
   **0.1.3**), and every version up to it stays MIT. The minor bump means a `^0.35` range does not
   move to the new license on its own.
+* **Prompts moved out of the code (#916).** The instructions of every LLM call are now files in
+  `skills/<feature>/SKILL.md`, shipped in the package. The text sent is unchanged. A missing file is
+  an error, never an empty prompt.
 
 ### Added
 

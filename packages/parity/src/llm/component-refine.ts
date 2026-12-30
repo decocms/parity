@@ -2,6 +2,7 @@ import type { Page } from "playwright";
 import type { DetectedComponent } from "../types/extract.ts";
 import { callTool, isLlmAvailable } from "./client.ts";
 import { compactHtmlForSelectors } from "./html-compact.ts";
+import { skill } from "./skill.ts";
 import { wrapUntrusted } from "./untrusted.ts";
 
 /**
@@ -53,21 +54,6 @@ const RELABEL_TOOL = {
   },
 };
 
-const SYSTEM_PROMPT = `
-You are helping build an AI-ready component inventory for a from-scratch
-e-commerce storefront migration (no source code access). You're given a
-list of components a heuristic pass already detected on a page (semantic
-tags, data attributes, geometry) with a rough role guess, plus a compacted
-view of the page HTML.
-
-Your ONLY job: propose a clearer, more specific "role" label per
-component, using the surrounding HTML for context (e.g. distinguish a
-"related products" shelf from a "recently viewed" shelf, or a cookie
-banner from a hero banner). Keep names short, kebab-case, no punctuation
-besides hyphens. Return exactly one label per input selector, in the same
-order — never add, remove, merge, or split entries.
-`.trim();
-
 export async function refineComponentsWithLlm(
   page: Page,
   candidates: DetectedComponent[],
@@ -102,7 +88,7 @@ export async function refineComponentsWithLlm(
 
   const result = await callTool<{ labels?: { selector: string; role: string }[] }>({
     feature: "component-detection",
-    systemPrompt: SYSTEM_PROMPT,
+    systemPrompt: skill("component-detection"),
     userText,
     maxTokens: 1500,
     tool: {
