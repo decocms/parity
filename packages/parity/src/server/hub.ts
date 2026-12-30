@@ -35,6 +35,7 @@ import { type ChatFetch, type ChatWatched, chatClient, chatSay, chatConfig, firs
 import { wakeSession } from "../task/wake.ts";
 import { SUBSCRIPTION_REFUSED, createAccounts, createOrgAccounts } from "./hub-accounts.ts";
 import { type Logins, createLogins } from "./hub-login.ts";
+import type { ToolKind } from "./org-tools.ts";
 import { type Given, SETTING_KEYS, type SettingKey, createSettings } from "./hub-settings.ts";
 import { readQuestions } from "../questions.ts";
 import { intakeApi } from "./intake-routes.ts";
@@ -796,8 +797,8 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     if (cp) return chatConfigRoute(req, res, cp[1]);
     const ap = /^(?:\/m\/[^/]+)?\/api\/hub-accounts(?:\/(accounts|machines|login|import|probe)(?:\/([\w.-]+))?)?$/.exec(path);
     if (ap) return accountsRoute(req, res, ap[1], ap[2]);
-    const op = /^\/api\/org-accounts(?:\/(accounts|login|import|probe)(?:\/([\w.-]+))?)?$/.exec(path);
-    if (op) return orgAccountsRoute(req, res, op[1], op[2]);
+    const op = /^\/api\/org-accounts(?:\/(github|vtex-cms|nuvemshop))?(?:\/(accounts|login|import|probe)(?:\/([\w.-]+))?)?$/.exec(path);
+    if (op) return orgAccountsRoute(req, res, op[1] as ToolKind | undefined, op[2], op[3]);
     // The wizard asks before any migration exists, and the machine is one for all of them.
     if (path === "/api/capacity" && req.method === "GET" && !view.only) return sendJson(res, 200, capacityView(process.cwd()));
     if (path.startsWith("/api/intake/")) return intake(req, res, path, url);
@@ -1019,17 +1020,17 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   }
 
   /**
-   * The active organization's own Claude credentials. The organization is the session's and nothing in the
+   * The active organization's own credentials: Claude's, or a `tool`'s. The organization is the session's and nothing in the
    * request is read as one; another's credential is not in this store, so its name answers like an unused one.
    */
-  async function orgAccountsRoute(req: IncomingMessage, res: ServerResponse, kind: string | undefined, id: string | undefined) {
+  async function orgAccountsRoute(req: IncomingMessage, res: ServerResponse, tool: ToolKind | undefined, kind: string | undefined, id: string | undefined) {
     const org = people.get(req)?.org.id;
     if (!org) return sendJson(res, 404, { error: "not found" }); // no sign-in, no organizations
-    const store = orgAccounts.of(org);
+    const store = orgAccounts.of(org, tool);
     const view = () => ({ ...store.view().body, canWrite: Boolean(isAdmin(req) && store.dir) });
     if (req.method === "GET" && !kind) return sendJson(res, 200, view());
     if (!isAdmin(req)) return sendJson(res, 403, { error: "só administradores fazem isto: sua conta acompanha a migração" });
-    if (kind === "login" || kind === "import") return sendJson(res, 403, { error: SUBSCRIPTION_REFUSED });
+    if (!tool && (kind === "login" || kind === "import")) return sendJson(res, 403, { error: SUBSCRIPTION_REFUSED });
     const allowed = !kind ? "POST" : kind === "accounts" && id ? "DELETE" : kind === "probe" && id ? "POST" : null;
     if (req.method !== allowed) return sendJson(res, 405, { error: "method not allowed" });
     let r: ReturnType<typeof store.view>;

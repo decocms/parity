@@ -58,7 +58,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (`PARITY_HUB_CREDENTIALS_KEY`, or a 0600 key file made on first use) and never shown again. Subscription sign-in is
   refused for organizations. **With sign-in on, launching a migration and the general chat now run on the
   organization's key and are refused without one**; they used the machine's own login. A hub without sign-in
-  is unchanged. Git, CMS and commerce credentials are not covered yet. See `docs/hub.md`.
+  is unchanged. See `docs/hub.md`.
+* **GitHub, VTEX CMS and Nuvemshop credentials per organization (#909, part d).** Under Configurações › Credenciais,
+  with the same rules and the same encryption as the Claude keys. **Agents do not use them yet**: they keep the hub
+  machine's logins until the dispatch is wired to them. See `docs/hub.md`.
 * **The migration timeline, in the browser's Activity screen and in the MCP App.** Items are grouped by day, and
   what arrives while you read further down waits behind a counter instead of moving the list. "Nothing happened
   yet", "nothing matches this filter" and "could not read" are different screens. In a host that offers them, the

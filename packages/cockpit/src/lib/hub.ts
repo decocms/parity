@@ -986,7 +986,8 @@ export interface AccountsView {
   error?: string;
 }
 /** The hub's own pool (its operator's), or the active organization's credentials: same shapes, separate routes. */
-export type AccountsBase = "/api/hub-accounts" | "/api/org-accounts";
+export type OrgTool = "github" | "vtex-cms" | "nuvemshop";
+export type AccountsBase = "/api/hub-accounts" | "/api/org-accounts" | `/api/org-accounts/${OrgTool}`;
 export const loadAccounts = (base: AccountsBase = "/api/hub-accounts") => get<AccountsView>(base);
 
 /** A write needs the admin token. The error text comes from the server and never carries a submitted value. */
