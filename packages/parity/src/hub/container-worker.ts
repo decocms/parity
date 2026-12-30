@@ -1,0 +1,370 @@
+/**
+ * The second `Worker` (#780, #967 d): the same task and the same result as `localWorker`, run in a container
+ * of the worker image (`Dockerfile.worker`) instead of in this process's worktrees. The container is the wall
+ * the local worker's comments ask for: the agent and the target's code no longer share the hub's OS user,
+ * home, logins or state, only what is handed to that one container.
+ *
+ * What a container gets, and nothing else:
+ *   - the task, on stdin (`worker-task.ts`); an agent's own credentials in the same line, never in argv, an
+ *     image layer, a file on this disk, a `-e` value `docker inspect` would print, or a log;
+ *   - for an `argv` task (the target's own code) no credential at all: the commits it reads come as a git
+ *     bundle made here, so it never needs to reach GitHub;
+ *   - no mount: not the home, not the docker socket, not the migration's `.parity/`; a read-only root with
+ *     empty `/app`, `/tmp` and home, as a sandbox runs it; a memory, CPU and process limit; no capability;
+ *   - a name and labels that say whose it is, so that a hub that restarts removes its own orphans and only them.
+ */
+import { spawn } from "node:child_process";
+import { createHash, randomBytes } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import { hostname } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { emitEvent } from "../events.ts";
+import { CLAIM_RENEW_MS } from "../migrate/plan.ts";
+import { getPackageVersion } from "../util/version.ts";
+import { readJson } from "./data.ts";
+import { alive, claimLock, newRec, releaseLock, startOf } from "./dir-lock.ts";
+import { git, remoteDefault, targetBranch } from "./dispatch-git.ts";
+import { NoGitAccess, gitChildEnv } from "./org-git.ts";
+import { LINE, type TaskInput, type TaskOutput, takeBack } from "./worker-task.ts";
+import {
+  type LocalWorkerOptions,
+  type TaskResult,
+  type Worker,
+  type WorkerTask,
+  slugOf,
+} from "./worker.ts";
+
+export interface ContainerWorkerOptions extends Pick<LocalWorkerOptions, "credential" | "tools"> {
+  /** The migration's `.parity/`. */
+  dir: string;
+  /** The hub's clone of the target: where its remote is read and an `argv` task's bundle is made. */
+  repoDir: string;
+  /** An exact tag or digest of the worker image. */
+  image: string;
+  /** The docker CLI (or a compatible one). */
+  docker?: string;
+  memory?: string;
+  cpus?: string;
+  /** How long a stopped container has to push its WIP before it is killed. */
+  stopSeconds?: number;
+  beatMs?: number;
+  pollMs?: number;
+}
+
+/** The labels. `owner` is the migration on this machine; the pid and its start time say whether its hub lives. */
+const OWNER = "parity.worker.owner";
+const PID = "parity.worker.pid";
+const STARTED = "parity.worker.started";
+/** The Claude credential of this process, given when the organization gave none (`dispatch.ts`'s own fallback). */
+const CREDENTIAL = /^(ANTHROPIC_(API_KEY|AUTH_TOKEN|BASE_URL)|CLAUDE_CODE_OAUTH_TOKEN)$/;
+/** What the docker CLI needs to find its daemon. The hub's tokens stay out of its environment. */
+const DOCKER_ENV = /^(PATH|HOME|USER|LANG|LC_\w+|TZ|TMPDIR|DOCKER_\w+|XDG_RUNTIME_DIR)$/;
+
+export const ownerOf = (dir: string) =>
+  createHash("sha256")
+    .update(`${hostname()}\0${resolve(dir)}`)
+    .digest("hex")
+    .slice(0, 12);
+
+function run(
+  bin: string,
+  args: string[],
+  o: { input?: Buffer; onLine?: (line: string) => void; signal?: AbortSignal } = {},
+): Promise<{ code: number | null; out: string; err: string }> {
+  return new Promise((done) => {
+    const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => DOCKER_ENV.test(k)));
+    const child = spawn(bin, args, { env, stdio: ["pipe", "pipe", "pipe"] });
+    let out = "";
+    let err = "";
+    let rest = "";
+    child.stdout.setEncoding("utf8").on("data", (b: string) => {
+      if (!o.onLine) {
+        out = (out + b).slice(-(1 << 20));
+        return;
+      }
+      const lines = (rest + b).split("\n");
+      rest = lines.pop() ?? "";
+      lines.forEach(o.onLine);
+    });
+    child.stderr.setEncoding("utf8").on("data", (b: string) => {
+      err = (err + b).slice(-4000);
+    });
+    child.stdin.on("error", () => {
+      /* it ended before reading it all: its exit says why */
+    });
+    child.stdin.end(o.input);
+    child.once("error", (e) => done({ code: null, out, err: e.message }));
+    child.once("close", (code) => {
+      if (rest && o.onLine) o.onLine(rest);
+      done({ code, out: out.trim(), err: err.trim() });
+    });
+  });
+}
+
+/** Why the container worker cannot run here, or null. Asked before anything is dispatched, never by falling back. */
+export async function containerPreflight(
+  image: string | undefined,
+  docker = "docker",
+): Promise<string | null> {
+  if (!image)
+    return "PARITY_WORKER=container needs PARITY_WORKER_IMAGE, the exact tag or digest of the worker image (packages/parity/Dockerfile.worker)";
+  const v = await run(docker, ["version", "--format", "{{.Server.Version}}"]);
+  if (v.code !== 0)
+    return `the container worker needs Docker, and \`${docker} version\` failed: ${v.err || v.out}`;
+  const i = await run(docker, ["image", "inspect", "--format", "{{.Id}}", image]);
+  if (i.code !== 0)
+    return `the worker image ${image} is not on this machine: docker build -t ${image} -f packages/parity/Dockerfile.worker .`;
+  return null;
+}
+
+/** Removes the containers of this migration whose hub is gone. Another migration's, a live hub's and anybody else's stay. */
+export async function removeOrphans(dir: string, docker = "docker"): Promise<string[]> {
+  const fmt = `{{.Names}}\t{{.Label "${PID}"}}\t{{.Label "${STARTED}"}}`;
+  const ps = await run(docker, [
+    "ps",
+    "-a",
+    "--filter",
+    `label=${OWNER}=${ownerOf(dir)}`,
+    "--format",
+    fmt,
+  ]);
+  const gone = ps.out
+    .split("\n")
+    .filter(Boolean)
+    .map((l) => l.split("\t"))
+    .filter(([, pid, started]) => !alive(Number(pid), started))
+    .map(([name]) => name as string);
+  for (const name of gone) await run(docker, ["rm", "-f", name]);
+  return gone;
+}
+
+export function containerWorker(o: ContainerWorkerOptions): Worker {
+  const dir = resolve(o.dir);
+  const repoDir = resolve(o.repoDir);
+  const docker = o.docker ?? "docker";
+  const live = new Set<string>();
+  const me = { pid: String(process.pid), started: startOf(process.pid) };
+
+  /** A file lock: another process of this machine counts, and a dead one does not. */
+  async function locked<T>(lock: string, signal: AbortSignal, f: () => Promise<T>): Promise<T> {
+    mkdirSync(dirname(lock), { recursive: true });
+    const rec = newRec();
+    while (!claimLock(lock, Number.POSITIVE_INFINITY, rec)) {
+      signal.throwIfAborted();
+      await delay(o.pollMs ?? 500);
+    }
+    try {
+      return await f();
+    } finally {
+      releaseLock(lock, rec.token);
+    }
+  }
+
+  const must = async (args: string[], timeout?: number) => {
+    const r = await git(repoDir, args, timeout);
+    if (!r.ok) throw new Error(`git ${args[0]}: ${r.err}`);
+    return r.out;
+  };
+
+  /** The line on stdin, and the bytes after it. Throws with the reason a task cannot start. */
+  async function inputOf(t: WorkerTask): Promise<{ input: TaskInput; bundle?: Buffer }> {
+    const base = targetBranch(dir) ?? (await remoteDefault(repoDir, "origin"));
+    if (!base) throw new Error("origin's default branch cannot be read, so there is no base");
+    const ident = async (k: string) => (await git(repoDir, ["config", k])).out;
+    const author = {
+      name: (await ident("user.name")) || "parity",
+      email: (await ident("user.email")) || "parity@localhost",
+    };
+    const common = {
+      v: 1 as const,
+      version: getPackageVersion(),
+      task: t,
+      base,
+      author,
+      beatMs: o.beatMs,
+    };
+    if ("argv" in t.job) {
+      // The local worker's lock: two fetches into one clone fail on its refs, whichever worker asks.
+      await locked(join(dir, "worktrees", "git.lock"), new AbortController().signal, () =>
+        must(["fetch", "-q", "origin"], 120_000),
+      );
+      const refs = [base, t.branch]
+        .filter((b): b is string => !!b)
+        .map((b) => `refs/remotes/origin/${b}`);
+      const have = (await must(["for-each-ref", "--format=%(refname)", ...refs]))
+        .split("\n")
+        .filter(Boolean);
+      const state = JSON.stringify({ target: { branch: base } });
+      return {
+        input: { ...common, files: { "migration.json": state } },
+        bundle: await bundleOf(repoDir, have),
+      };
+    }
+    // An ssh remote needs a key the container does not have; the token works over https.
+    const remote = (await must(["remote", "get-url", "origin"])).replace(
+      /^(?:ssh:\/\/)?git@github\.com[:/]/,
+      "https://github.com/",
+    );
+    let token: string | undefined;
+    try {
+      token = gitChildEnv({}).GH_TOKEN ?? process.env.GH_TOKEN;
+    } catch (e) {
+      if (e instanceof NoGitAccess)
+        throw new Error(`no GitHub access for the container: ${e.message}`);
+      throw e;
+    }
+    const own = o.credential?.();
+    if (own && "error" in own) throw new Error(own.error);
+    const claude =
+      own?.env ??
+      Object.fromEntries(Object.entries(process.env).filter(([k]) => CREDENTIAL.test(k)));
+    if (!Object.keys(claude).length)
+      throw new Error(
+        "no Claude credential to give the container: the machine's own login stays on the machine",
+      );
+    const tools = o.tools?.(t.job.agent);
+    if (tools && "error" in tools) throw new Error(tools.error);
+    const files = Object.fromEntries(
+      ["migration.json", "intake.json", "capabilities.json", "routes.json"].flatMap((f) => {
+        const j = readJson(join(dir, f));
+        return j == null ? [] : [[f, JSON.stringify(j)]];
+      }),
+    );
+    return {
+      input: {
+        ...common,
+        remote,
+        files,
+        git: token,
+        claude: claude as Record<string, string>,
+        tools: tools ?? undefined,
+      },
+    };
+  }
+
+  async function inContainer(
+    t: WorkerTask,
+    signal: AbortSignal,
+    beat: () => void,
+  ): Promise<TaskResult> {
+    const { input, bundle } = await inputOf(t);
+    const name = `parity-worker-${ownerOf(dir)}-${randomBytes(4).toString("hex")}`;
+    const args = [
+      ...["run", "--rm", "-i", "--init", "--name", name],
+      ...[
+        "--label",
+        `${OWNER}=${ownerOf(dir)}`,
+        "--label",
+        `${PID}=${me.pid}`,
+        "--label",
+        `${STARTED}=${me.started}`,
+      ],
+      ...["--memory", o.memory ?? "8g", "--cpus", o.cpus ?? "2", "--pids-limit", "4096"],
+      ...["--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only"],
+      ...[
+        "--tmpfs",
+        "/app:exec,mode=1777",
+        "--tmpfs",
+        "/tmp:exec,mode=1777",
+        "--tmpfs",
+        "/home/sandbox:exec,mode=1777",
+      ],
+      ...["--env", "PARITY_WORKER_ROOT=/app", o.image, "parity", "worker-task"],
+    ];
+    const line = Buffer.from(`${JSON.stringify(input)}\n`);
+    let got: TaskOutput | undefined;
+    // Asked again while the CLI lives: a stop that came before the container existed found nothing to stop.
+    const stop = async () => {
+      for (let i = 0; i < 60 && live.has(name); i++) {
+        if ((await run(docker, ["stop", "--time", String(o.stopSeconds ?? 30), name])).code === 0)
+          return;
+        await delay(1000);
+      }
+    };
+    live.add(name);
+    const onAbort = () => void stop();
+    signal.addEventListener("abort", onAbort, { once: true });
+    if (signal.aborted) onAbort();
+    try {
+      const r = await run(docker, args, {
+        input: bundle ? Buffer.concat([line, bundle]) : line,
+        onLine: (l) => {
+          if (!l.startsWith(LINE)) return;
+          const said = JSON.parse(l.slice(LINE.length));
+          if (said.beat) beat();
+          else got = said;
+        },
+      });
+      if (!got)
+        return {
+          status: signal.aborted ? "aborted" : "failed",
+          reason: `the container ended without a result (exit ${r.code}): ${hide(r.err, input).slice(-300)}`,
+        };
+      takeBack(dir, got.files, (l) => {
+        const { type, ...data } = JSON.parse(l);
+        emitEvent(dir, type, data);
+      });
+      return got.result;
+    } finally {
+      signal.removeEventListener("abort", onAbort);
+      live.delete(name);
+      // `--rm` removes it when it ends; this is for one the CLI lost track of.
+      await run(docker, ["rm", "-f", name]);
+    }
+  }
+
+  return {
+    async run(t, { signal, beat }) {
+      const timer = setInterval(beat, o.beatMs ?? CLAIM_RENEW_MS);
+      try {
+        beat();
+        // The protocol's promise: one isolation key at a time, across this machine's processes too.
+        return await locked(join(dir, "containers", `${slugOf(t.isolation)}.lock`), signal, () => {
+          signal.throwIfAborted();
+          return inContainer(t, signal, beat);
+        });
+      } catch (e) {
+        return { status: signal.aborted ? "aborted" : "failed", reason: (e as Error).message };
+      } finally {
+        clearInterval(timer);
+      }
+    },
+    async close() {
+      for (const name of live) await run(docker, ["rm", "-f", name]);
+      // A container keeps nothing: what it did is on the remote, or it is not the task's work.
+      return [];
+    },
+  };
+}
+
+/** Local refs into bytes: no remote, no filter, none of the hub's variables. */
+function bundleOf(repoDir: string, refs: string[]): Promise<Buffer> {
+  return new Promise((done, fail) => {
+    const args = [
+      "-c",
+      "core.hooksPath=/dev/null",
+      "-C",
+      repoDir,
+      "bundle",
+      "create",
+      "-",
+      ...refs,
+    ];
+    const env = { PATH: process.env.PATH, HOME: process.env.HOME };
+    const child = spawn("git", args, { env, stdio: ["ignore", "pipe", "ignore"] });
+    const chunks: Buffer[] = [];
+    child.stdout.on("data", (c: Buffer) => chunks.push(c));
+    child.once("error", fail);
+    child.once("close", (code) =>
+      code === 0 ? done(Buffer.concat(chunks)) : fail(new Error(`git bundle exited ${code}`)),
+    );
+  });
+}
+
+/** A failure's text carries none of what was handed over. */
+const hide = (text: string, i: TaskInput) =>
+  [i.git, ...Object.values(i.claude ?? {}), ...Object.values(i.tools?.secrets ?? {})]
+    .filter((s): s is string => !!s && s.length > 3)
+    .reduce((t, s) => t.split(s).join("***"), text);
+

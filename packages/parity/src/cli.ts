@@ -1679,6 +1679,16 @@ program
       }),
   );
 
+// What a container of the worker image runs for one task (`PARITY_WORKER=container`): the task on stdin, its
+// result on stdout. Hidden: nobody types it, the hub's container worker does.
+program
+  .command("worker-task", { hidden: true })
+  .description("Run ONE worker task read from stdin and print its result (the container worker's entry point).")
+  .action(async () => {
+    const { workerTaskCommand } = await import("./hub/worker-task.ts");
+    process.exit(await workerTaskCommand());
+  });
+
 program
   .command("site")
   .description("Whole-site maps built in the background while a migration runs.")
