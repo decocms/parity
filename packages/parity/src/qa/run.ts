@@ -199,9 +199,12 @@ export function planQaRun(
   // `qa run --dir /tmp/qa-x` started inside another migration's repo must not judge this candidate
   // with that migration's plan and routes. A dir with no routes.json means no scope.
   const local = o.dir ? { routes: o.dir } : {};
-  // The owner's answer on store versus content (qa.json `site`), never a re-detection from the home
-  // page: a headless store read as content would lose the e2e module.
-  const siteProfile = qa.site ? { profile: qa.site.kind } : {};
+  // Store versus content: every runner resolves it with `resolveSiteKind`, which reads this QA's
+  // qa.json `site` first (the owner's answer) and never lets a re-detection of the home page beat
+  // it: a headless store read as content would lose the e2e module. So the runners get the dir that
+  // holds qa.json (`planDir` for run, `dir` for e2e and sweep), not a copy of the answer, and the
+  // report records `qa.json` as the source. The sweep used to get neither and detected on its own.
+  const kindDir = o.dir ? { dir: o.dir } : {};
 
   if (profile.run.base === "run") {
     if (profile.run.skipChecks?.length)
@@ -226,7 +229,6 @@ export function planQaRun(
         ...(pages?.length ? { pages: pages.join(",") } : {}),
         ...(o.dir ? { planDir: o.dir } : {}),
         ...local,
-        ...siteProfile,
         // The run's own watchdog (default 30 min) exits the whole process: give it the step's budget,
         // so a long `run` is not killed by its own cap long before `--step-timeout`.
         // 90% of it: the two firing together would let the step move on to the sweep and then have
@@ -255,7 +257,7 @@ export function planQaRun(
         failOn: "critical,high",
         open: false,
         ...local,
-        ...siteProfile,
+        ...kindDir,
       },
     });
   }
@@ -276,6 +278,7 @@ export function planQaRun(
         output: o.output,
         failOn: "critical,high",
         ...local,
+        ...kindDir,
         // Never files cards: no `board`, no `yes`. Filing is `parity sweep file`, a person's call.
       },
     });

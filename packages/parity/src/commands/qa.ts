@@ -4,8 +4,11 @@ import chalk from "chalk";
 import { STUDIO_LOGIN_HINT, studioConfigFromEnv } from "../board/studio.ts";
 import { type SweepRunInfo, fileSweepCards } from "../board/sweep-cards.ts";
 import { emitEvent } from "../events.ts";
+import { splitStoreFindings } from "../board/store-findings.ts";
+import { loadParityRc } from "../ignore/parser.ts";
+import { filingSiteKind } from "../qa/site-kind.ts";
 import type { Issue } from "../types/schema.ts";
-import { agentIssues, applyCardReview, countTotals, readCardReview } from "./sweep.ts";
+import { agentIssues, applyCardReview, countTotals, printStoreSkipped, readCardReview } from "./sweep.ts";
 
 /**
  * `parity qa file` — put any list of findings on the Studio board through the one QA core.
@@ -35,6 +38,11 @@ export interface QaFileOptions {
   round?: number;
   /** Which finding source this file is (measure, hunt, perf, benchmark, drift…), for the event. */
   source?: string;
+  /**
+   * `--site commerce|content`: the owner's answer. Without it the kind is read from `qa.json` /
+   * `.parityrc.json` / `migration.json` (`filingSiteKind`); a content site files no store cards.
+   */
+  site?: string;
 }
 
 /**
@@ -95,8 +103,17 @@ export async function qaFileCommand(opts: QaFileOptions): Promise<number> {
     for (const e of i.evidence ?? []) if (!e.path.startsWith("/")) e.path = join(dir, e.path);
   const reviewed = applyCardReview(parsed.data, review);
   const held = reviewed.held;
+  // No report here, so no recorded kind: only an answer (flag, qa.json, .parityrc.json, the
+  // migration's siteProfile) filters. Before the proof gate, so a store finding on a content site is
+  // listed as not filed for what it is, not as unproven.
+  const kind = filingSiteKind({ flag: opts.site, flagName: "--site", dir: opts.dir, rcProfile: loadParityRc().profile });
+  if (!kind.ok) {
+    console.error(chalk.red(kind.error));
+    return 2;
+  }
+  const { keep, skipped: storeSkipped, note: kindNote } = splitStoreFindings(reviewed.issues, kind.site, "--site");
   // After the review: a reviewer rewrite can add the evidence an agent's draft lacked.
-  const { proven: issues, unproven } = proofGate(reviewed.issues);
+  const { proven: issues, unproven } = proofGate(keep);
 
   const cfg = studioConfigFromEnv();
   if (!cfg) {
@@ -140,6 +157,9 @@ export async function qaFileCommand(opts: QaFileOptions): Promise<number> {
           dryRun: !opts.yes,
           held,
           unproven,
+          ...(kind.site ? { siteKind: kind.site } : {}),
+          storeFindingsSkipped: storeSkipped,
+          ...(kindNote ? { siteKindNote: kindNote } : {}),
           ...result,
           entries: result.entries.map((e) => ({
             action: e.action,
@@ -161,9 +181,10 @@ export async function qaFileCommand(opts: QaFileOptions): Promise<number> {
     }
     for (const h of held) console.log(chalk.dim(`  ${h}`));
     for (const u of unproven) console.log(chalk.yellow(`  unproven   ${u.id} — ${u.reason}`));
+    printStoreSkipped(kind.site, storeSkipped, kindNote);
     console.log(
       chalk.dim(
-        `  ${result.created} created · ${result.updated} updated · ${result.regressions} regressions · ${unproven.length} unproven (held off the board)`,
+        `  ${result.created} created · ${result.updated} updated · ${result.regressions} regressions · ${unproven.length} unproven (held off the board)${storeSkipped.length ? ` · ${storeSkipped.length} store finding(s) not filed` : ""}`,
       ),
     );
     return 0;

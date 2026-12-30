@@ -430,7 +430,7 @@ program
   )
   .option(
     "--profile <type>",
-    "Site profile: commerce | content. Scopes modules/flows/CEP. `content` (blog/custom site with no storefront) drops the e2e purchase journey, scopes flows to the homepage, and skips CEP. Auto-detected from the platform when omitted. Issues #254/#255.",
+    "Site kind: commerce | content. Scopes modules/flows/CEP. `content` (blog/custom site with no storefront) drops the e2e purchase journey, scopes flows to the homepage, and skips CEP. When omitted: qa.json `site`, then .parity/migration.json `siteProfile`, then .parityrc.json `profile`, then detection on the prod home. The source that decided is printed and written to report.json `siteKind`. Issues #254/#255.",
   )
   .action(async (opts) => {
     // --flow is just sugar for --flows with a single value
@@ -494,6 +494,10 @@ program
   .option("--viewports <list>", "Comma-separated viewports", "mobile,desktop")
   .option("--cep <cep>", "CEP for shipping calculation", "01310-100")
   .option(
+    "--profile <kind>",
+    "Site kind: commerce | content. When omitted: qa.json `site`, then .parity/migration.json `siteProfile`, then .parityrc.json `profile`, then detection on the home. An ANSWERED `content` (any of those but detection) trims the default flows to what a site without a store can exercise (each cut flow is listed in report.json `flowsSkipped`); a detected `content` is printed as a suggestion and cuts nothing; an explicit --flows runs as given. Recorded in report.json `siteKind` with the source that decided.",
+  )
+  .option(
     "--add-to-cart-timeout <ms>",
     "How long (ms) the add-to-cart step polls for a success signal before failing. Default 3000. Raise/lower to match your site's success-toast lifetime (issue #143).",
     (v) => Number(v),
@@ -548,6 +552,10 @@ const sweep = program
   )
   .option("--max-depth <n>", "Crawl link depth from the home (default 3)", (v) => Number(v))
   .option("--flows <list>", "Explicit flow list (default: every flow the config enables)")
+  .option(
+    "--profile <kind>",
+    "Site kind: commerce | content. When omitted: qa.json `site`, then .parity/migration.json `siteProfile`, then .parityrc.json `profile`, then detection on the home. `content` skips the store flows and probes (listed in report.json `flowsSkipped`); only an answered `content` (not a detected one) keeps store findings off the board. Recorded in report.json `siteKind` with the source that decided.",
+  )
   .option("--skip-adversarial", "Skip the break-it probes", false)
   .option(
     "--specs <repoDir>",
@@ -632,6 +640,10 @@ sweep.addCommand(
     .option("--min-severity <sev>", "critical|high|medium|low", "medium")
     .option("--repo <owner/name>", "Repository to put on the cards")
     .option("--artifacts-url <url>", "Public base URL for this run's artifacts")
+    .option(
+      "--profile <kind>",
+      "Site kind: commerce | content. Default: the run's recorded `siteKind`, unless a higher-precedence answer (qa.json `site`, migration.json `siteProfile`, .parityrc.json `profile`) is readable now. Only an ANSWERED `content` leaves out findings of store-only checks, flows and probes (each listed with its reason); a detected `content` files them, with a note",
+    )
     .option("--json", "Emit JSON", false)
     .action(async (opts) => {
       process.exit(await sweepFileCommand(opts));
@@ -652,6 +664,10 @@ sweep.addCommand(
     .option("--max-pages <n>", "Crawl cap", (v) => Number(v))
     .option("--min-severity <sev>", "Lowest severity filed")
     .option("--repo <owner/name>", "Repository on the cards")
+    .option(
+      "--profile <kind>",
+      "commerce | content, forwarded to the job's `parity sweep --profile` (the job's container may have no qa.json or .parityrc.json to read it from)",
+    )
     .option("--json", "Emit the payload as one JSON line", false)
     .action(async (opts) => {
       process.exit(await sweepScheduleCommand(opts));
@@ -3602,9 +3618,14 @@ qa.addCommand(
       "--source <name>",
       "Finding source (measure, hunt, perf, benchmark, drift…), carried on the event",
     )
+    .option(
+      "--site <kind>",
+      "commerce | content, as you state it. Default: qa.json `site`, then migration.json `siteProfile` (in --dir, or ./.parity), then .parityrc.json `profile`; nobody answered = nothing filtered. On `content`, findings of store-only checks, flows and probes are not filed; each is listed with its reason",
+    )
     .action(async (opts) => {
       process.exit(
         await qaFileCommand({
+          site: opts.site,
           dir: opts.dir,
           round: opts.round,
           source: opts.source,

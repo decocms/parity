@@ -40,8 +40,8 @@ import {
   type SiteProfile,
   detectPlatform,
   detectSiteProfile,
-  recordedProfile,
 } from "../learned/platform.ts";
+import { describeSiteKind, detectionEvidence, resolveSiteKind } from "../qa/site-kind.ts";
 import { promoteStepsFromFlow } from "../learned/promote.ts";
 import { type LearnedSelectors, loadLearned, saveLearned } from "../learned/repo.ts";
 import {
@@ -724,29 +724,37 @@ async function runCommandInner(
     console.log(chalk.dim(`  routes scope: allow ${routesScope.allow.join(", ")}${routesScope.deny.length ? ` · deny ${routesScope.deny.join(", ")}` : ""}`));
   }
 
-  // --- Site profile (commerce vs content) — scopes modules/flows/CEP (#254/#255) ---
+  // --- Site kind (commerce vs content) — scopes modules/flows/CEP (#254/#255) ---
   // Resolve BEFORE selection so a content site auto-drops the commerce e2e
-  // journey/PLP/PDP/CEP instead of running them empty. Explicit --profile wins;
-  // otherwise detect from the prod home (reused later for platform detection).
+  // journey/PLP/PDP/CEP instead of running them empty. One resolution for run,
+  // e2e and sweep (`resolveSiteKind`): --profile, qa.json `site`, .parityrc.json
+  // `profile`, migration.json `siteProfile`, then a golden's recorded profile,
+  // then detection on the prod home (reused later for platform detection). The
+  // rc profile is read from the FILE here: it used to be overwritten by this
+  // run's own detection before anything read it.
   // A failed fetch defaults to `commerce` — the safe, unchanged behavior.
   let earlyProdHtml: string | null = null;
-  let profile: SiteProfile;
-  const recorded = recordedProfile(resolve(opts.planDir ?? ".parity"));
-  if (opts.profile === "commerce" || opts.profile === "content") {
-    profile = opts.profile;
-  } else if (recorded) {
-    profile = recorded;
-    console.log(chalk.dim(`  profile: ${recorded} (recorded in .parity/migration.json siteProfile)`));
-  } else if (goldenRec) {
-    // Prod is not touched: the recording's resolved rc already carries the detected profile.
-    profile = goldenRec.ctx.rc.profile ?? "commerce";
-  } else {
-    const pv = (opts.viewports.split(",")[0]?.trim() as Viewport) || "mobile";
-    earlyProdHtml = await fetchHomeHtml(opts.prod, pv, pinFetchHeaders(pins.prod));
-    profile = earlyProdHtml
-      ? detectSiteProfile({ url: opts.prod, html: earlyProdHtml })
-      : "commerce";
+  const fileRc = loadParityRc();
+  const resolvedKind = await resolveSiteKind({
+    flag: opts.profile,
+    dir: opts.planDir,
+    rcProfile: fileRc.profile,
+    golden: goldenRec?.ctx.rc.profile,
+    detect: async () => {
+      const pv = (opts.viewports.split(",")[0]?.trim() as Viewport) || "mobile";
+      earlyProdHtml = await fetchHomeHtml(opts.prod, pv, pinFetchHeaders(pins.prod));
+      if (!earlyProdHtml) return null;
+      const kind = detectSiteProfile({ url: opts.prod, html: earlyProdHtml });
+      return { kind, evidence: detectionEvidence(kind) };
+    },
+  });
+  if (!resolvedKind.ok) {
+    console.error(chalk.red(`  ${resolvedKind.error}`));
+    return 2;
   }
+  const siteKind = resolvedKind.site;
+  const profile: SiteProfile = siteKind.kind;
+  console.log(chalk.dim(`  site kind: ${describeSiteKind(siteKind)}`));
   const isContentProfile = profile === "content";
   let moduleDropReason: string | undefined;
   if (isContentProfile && !opts.only && !opts.skip) {
@@ -901,7 +909,7 @@ async function runCommandInner(
   }
 
   // A golden carries the rc the recorded run resolved (prod-discovered selectors included).
-  const rc = goldenRec ? structuredClone(goldenRec.ctx.rc) : loadParityRc();
+  const rc = goldenRec ? structuredClone(goldenRec.ctx.rc) : fileRc;
   rc.profile = profile;
   // Content sites have no shipping/CEP flow — skip it (#255). Commerce keeps
   // the CLI value / .parityrc default.
@@ -2203,6 +2211,7 @@ async function runCommandInner(
             }
           : undefined,
       selectionReason: opts.why,
+      siteKind,
       moduleVerdicts: moduleVerdicts.length > 0 ? moduleVerdicts : undefined,
       acceptedFindings:
         acceptance.accepted > 0 || acceptance.stale.length > 0

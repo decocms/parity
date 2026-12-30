@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Readiness } from "../../src/hub/readiness.ts";
 import { type QaRunners, planQaRun, qaRunCommand } from "../../src/qa/run.ts";
 import { standaloneContext } from "../../src/qa/mode.ts";
+import { resolveSiteKind } from "../../src/qa/site-kind.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 /**
@@ -186,7 +187,23 @@ describe("qa run never reads older evidence as today's", () => {
     const plan = planQaRun(st.ctx, { output, dir, stepTimeoutMin: 90 });
     const run = plan.steps.find((s) => s.name === "run");
     const sweep = plan.steps.find((s) => s.name === "sweep");
-    expect(run && "opts" in run ? run.opts : null).toMatchObject({ planDir: dir, routes: dir, profile: "commerce", timeout: 81 });
-    expect(sweep && "opts" in sweep ? sweep.opts : null).toMatchObject({ routes: dir });
+    expect(run && "opts" in run ? run.opts : null).toMatchObject({ planDir: dir, routes: dir, timeout: 81 });
+    // The sweep reads the owner's kind from this dir too: it used to get neither and detected alone.
+    expect(sweep && "opts" in sweep ? sweep.opts : null).toMatchObject({ routes: dir, dir });
+  });
+
+  it("the owner's site kind reaches every runner through the one resolver, recorded as qa.json", async () => {
+    const st = standaloneContext(dir);
+    if (st?.state !== "ok") throw new Error("qa.json should be valid");
+    const plan = planQaRun(st.ctx, { output, dir, stepTimeoutMin: 90 });
+    for (const step of plan.steps) {
+      if (!("opts" in step)) continue;
+      const kindDir = "planDir" in step.opts ? step.opts.planDir : "dir" in step.opts ? step.opts.dir : undefined;
+      expect(kindDir, `${step.name} gets the QA dir`).toBe(dir);
+      // A detection that says the opposite must not be consulted at all.
+      const r = await resolveSiteKind({ dir: kindDir, detect: async () => ({ kind: "content", evidence: "x" }) });
+      expect(r.ok && r.site).toMatchObject({ kind: "commerce", source: "qa.json" });
+    }
+    expect(plan.steps.filter((s) => "opts" in s).length).toBeGreaterThanOrEqual(2);
   });
 });
