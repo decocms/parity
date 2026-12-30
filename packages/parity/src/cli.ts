@@ -1562,6 +1562,20 @@ program
       .action((opts) => {
         process.exit(loopStagnationCommand(opts));
       }),
+  )
+  .addCommand(
+    new Command("page")
+      .argument("<path>", "A page of the migration plan")
+      .description(
+        "The hub's loop for ONE page (triage, fix, gates, re-measure), experimental. Alone it only prints what the router would do next. With --run it does it: it starts paid model sessions, pushes branches and opens PRs in the target, files cards, and stops for everything only a person may do (a merge, a login, a checkout). Exits 0 stopped at its target (or only looked), 1 ended before it (the reason is printed), 2 could not run.",
+      )
+      .option("--dir <dir>", "The target's .parity/ directory", ".parity")
+      .option("--run", "Start the loop. Costs money.", false)
+      .option("--json", "Emit one-line JSON", false)
+      .action(async (page, opts) => {
+        const { loopPageCommand } = await import("./commands/loop-page.ts");
+        process.exit(await loopPageCommand(page, opts));
+      }),
   );
 
 program

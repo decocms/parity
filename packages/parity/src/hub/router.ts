@@ -36,7 +36,7 @@ const MAX_GATE_CYCLES = 2;
 const MAX_CARDS_PER_ROUND = 5;
 
 /** The steps that produce the change; every other step of a route judges it. */
-const WRITERS = new Set(["fixer", "fallbacker", "perf-optimizer", "cms-writer", "porter"]);
+export const WRITERS = new Set(["fixer", "fallbacker", "perf-optimizer", "cms-writer", "porter"]);
 /** Route steps an agent does; the rest are commands the hub runs itself. */
 const JUDGE_AGENTS = new Set(["reviewer", "qa", "security"]);
 /** The full chain for a card with no route: "a default for missing data, not a classification". */
@@ -160,7 +160,10 @@ type Step = Decision extends infer D ? (D extends Decision ? Omit<D, "deferred">
 
 const NEVER = Number.NEGATIVE_INFINITY;
 const latest = (xs: Array<number | undefined>) => Math.max(NEVER, ...xs.map((x) => x ?? NEVER));
-const idOf = (c: QueueCard) => c.id ?? c.title;
+export const idOf = (c: QueueCard) => c.id ?? c.title;
+/** Has it a PR that is still its own? A closed one is not, nor one merged before the card was reopened. */
+export const hasPr = (c: RouterCard) =>
+  !!c.pr && !c.prClosed && (c.mergedAtMs === undefined || c.status === "done");
 
 /** Sorted by `keys`, ties broken by content. Never by position: position is what the caller may shuffle. */
 function sorted<T>(xs: T[], ...keys: Array<(x: T) => string | number>): T[] {
@@ -203,8 +206,6 @@ export function route(state: RouterState, results: RouterResults): Decision {
     c.page !== undefined
       ? normPath(c.page) === normPath(p.path) || c.page === p.kind
       : (p.components ?? []).some((n) => c.component !== undefined && key(n) === key(c.component));
-  const hasPr = (c: RouterCard) =>
-    !!c.pr && !c.prClosed && (c.mergedAtMs === undefined || c.status === "done");
   // A card can be on several pages, and its PR can carry another page's card: the run that works on
   // it then has the page of the loop that started it, and it is work on this page all the same.
   const mine = state.cards.filter((c) => belongs(c, row));
@@ -423,7 +424,9 @@ export function route(state: RouterState, results: RouterResults): Decision {
     const open = questions.find(
       (q) =>
         q.status === "open" &&
-        (q.blocks === blocksOf(c) || (q.blocks ?? "").split(/[\s,;]+/).includes(idOf(c))),
+        (q.blocks === blocksOf(c) ||
+          q.cards?.includes(idOf(c)) ||
+          (q.blocks ?? "").split(/[\s,;]+/).includes(idOf(c))),
     );
     if (open) return `waiting for the answer to ${open.id}`;
     if (c.id?.split(":")[1] === "perf-optimization" && state.optimizeRound !== round)
@@ -735,6 +738,27 @@ export function route(state: RouterState, results: RouterResults): Decision {
   const inTriage = (step: string) => runs.filter((r) => r.step === step && onPage(r));
   const filed = inTriage("file-findings").filter((r) => r.outcome === "ok");
   if (liveHere.length) return waitForRuns("work on the page is in flight");
+
+  // A step a person has to carry out (a merge): the change is not in the candidate yet, so a
+  // measurement now would find the same defects and spend a round on them.
+  const byHand = questions.filter(
+    (q) =>
+      q.status === "open" &&
+      q.step &&
+      (q.cards?.length
+        ? state.cards.some(
+            (c) => q.cards?.includes(idOf(c)) && cardsHere.has(idOf(c)) && !merged(c),
+          )
+        : q.page !== undefined && normPath(q.page) === page),
+  );
+  if (byHand.length)
+    return say({
+      do: "wait",
+      for: "answer",
+      on: byHand.map((q) => q.id),
+      reason: `waiting for a person: ${byHand.map((q) => q.step).join(", ")}`,
+      facts: {},
+    });
 
   // Any merge counts, not only this page's: a fix to a shared component moves pages nobody touched.
   const changedAt = latest([

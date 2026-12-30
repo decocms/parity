@@ -22,6 +22,16 @@ import { claimLock, newRec, releaseLock } from "./dir-lock.ts";
 import { commitAll, git, repoFacts, saveWip } from "./dispatch-git.ts";
 import { type DispatchInput, type DispatchResult, INHERITED, dispatch } from "./dispatch.ts";
 
+/** A name for a file or a branch. Two keys may read the same once they are one; the hash keeps them apart. */
+export const slugOf = (key: string) =>
+  `${
+    key
+      .replace(/[^\w-]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 40)
+      .toLowerCase() || "x"
+  }-${createHash("sha1").update(key).digest("hex").slice(0, 8)}`;
+
 export interface WorkerTask {
   /** The task's name in the event log; for an agent, its dispatch id. */
   id: string;
@@ -301,12 +311,7 @@ export function localWorker(o: LocalWorkerOptions): Worker {
   return {
     async run(t, { signal, beat }) {
       const timer = setInterval(beat, o.beatMs ?? CLAIM_RENEW_MS);
-      // Two keys may read the same once they are a file name; the hash keeps them apart.
-      const name = `${t.isolation
-        .replace(/[^\w.-]+/g, "-")
-        .replace(/^[-.]+|-+$/g, "")
-        .slice(0, 40)}-${createHash("sha1").update(t.isolation).digest("hex").slice(0, 8)}`;
-      const path = join(root, name);
+      const path = join(root, slugOf(t.isolation));
       try {
         beat();
         mkdirSync(root, { recursive: true });

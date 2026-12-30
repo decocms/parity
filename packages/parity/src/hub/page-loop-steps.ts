@@ -1,0 +1,286 @@
+/** How a page loop carries out one step: the agent's ceiling and prompt, or the command and what its exit code means. */
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import type { MigrationEvent } from "../events.ts";
+import type { MigrationPlan } from "../migrate/plan.ts";
+import { key } from "../migrate/plan.ts";
+import type { Json, StepOutcome } from "./page-loop-record.ts";
+import type { Decision, RouterCard } from "./router.ts";
+import { idOf } from "./router.ts";
+import { slugOf } from "./worker.ts";
+
+/**
+ * PROVISIONAL: guesses on the low side, not measurements. #911 measures what each agent really needs. An
+ * agent that hits one ends `limited`, with its work pushed, and its next attempt resumes the session.
+ */
+export const AGENT_LIMITS: Record<string, { maxTurns: number; maxBudgetUsd: number }> = {
+  triager: { maxTurns: 60, maxBudgetUsd: 3 },
+  "card-reviewer": { maxTurns: 30, maxBudgetUsd: 1 },
+  fixer: { maxTurns: 100, maxBudgetUsd: 5 },
+  fallbacker: { maxTurns: 80, maxBudgetUsd: 4 },
+  "perf-optimizer": { maxTurns: 80, maxBudgetUsd: 4 },
+  "cms-writer": { maxTurns: 60, maxBudgetUsd: 3 },
+  porter: { maxTurns: 120, maxBudgetUsd: 6 },
+  reviewer: { maxTurns: 30, maxBudgetUsd: 1 },
+  qa: { maxTurns: 50, maxBudgetUsd: 2 },
+  security: { maxTurns: 40, maxBudgetUsd: 2 },
+};
+
+export interface StepContext {
+  dir: string;
+  state: Json;
+  plan: MigrationPlan;
+  page: string;
+  /** The cards the decision is about, and their rows as the queue has them. */
+  cards: RouterCard[];
+  rows: Json[];
+  events: MigrationEvent[];
+  branch: string | null;
+  pr?: number;
+  /** The deploy of the PR's current head; null = none is known. */
+  preview?: string | null;
+}
+
+/** The findings, their review and their routes: one directory per page and round, because the review's file name is fixed. */
+export const issuesFile = (dir: string, page: string, round: number) =>
+  join(dir, "qa", `r${round}-${slugOf(page)}`, "triage.json");
+
+/** The branch the loop makes for cards that have no PR. The same cards always get the same one: it is how a later loop finds their work. */
+export const branchFor = (cards: RouterCard[]) =>
+  `parity/${slugOf(cards.map((c) => `${idOf(c)}${c.mergedAtMs ? `@${c.mergedAtMs}` : ""}`).join("+"))}`;
+
+const prodOf = (x: StepContext): string | undefined => x.state.source?.prodUrl ?? x.plan.url;
+/** The candidate the page is measured on, as `previews.ts` reads it. */
+const candOf = (x: StepContext): string | undefined =>
+  x.state.parity?.mainReference?.preview ?? x.state.parity?.preview ?? x.state.golden?.candUrl;
+const at = (base: string, page: string) => new URL(page, base).href;
+
+// ---- agents ---------------------------------------------------------------------------------------
+
+export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepContext): string {
+  const { state, dir } = x;
+  const component = x.cards.find((c) => c.component)?.component;
+  const row = x.plan.components.find((c) => component && key(c.name) === key(component));
+  const triage = d.agent === "triager" || d.agent === "card-reviewer";
+  const issues = issuesFile(dir, d.page, d.round);
+  // What sent it back: a gate's blockers, a command's output, how the last attempt ended.
+  const before = d.refs.flatMap((ref) => {
+    const id = /^dispatch:(.*)$/.exec(ref)?.[1];
+    if (!id) return [];
+    const of = x.events.filter((e) => e.id === id);
+    const said = of.find((e) => e.type === "review-verdict");
+    const end = of.find((e) => e.type === "agent-stop" || e.type === "step-stop");
+    const reasons =
+      Array.isArray(said?.reasons) && said.reasons.length
+        ? said.reasons
+        : [end?.reason ?? end?.signal];
+    return reasons.filter(Boolean).map((r) => `- ${String(end?.step ?? end?.agent ?? id)}: ${r}`);
+  });
+  const facts: Record<string, unknown> = {
+    target_dir: "the current directory",
+    plan_path: join(dir, "migration-plan.json"),
+    plan_dir: dir,
+    source_dir: state.source?.repo ?? null,
+    source_file: row?.file,
+    prod_url: prodOf(x),
+    cand_url: triage ? candOf(x) : x.preview,
+    selector: row?.selector,
+    page: d.page,
+    pages: d.page,
+    routes_file: join(dir, "routes.json"),
+    golden_dir: join(dir, "golden"),
+    ...(triage
+      ? {
+          stage: state.stage ?? "pages",
+          source_root: state.source?.repo ?? null,
+          platform: state.platform ?? state.target?.name,
+          measurement: d.refs.filter((r) => r.startsWith("run:")).join(", "),
+          issues_path: issues,
+          target_repo: state.target?.repo,
+        }
+      : {}),
+    ...(x.pr ? { pr_number: x.pr, repo: state.target?.repo } : {}),
+    ...(d.agent === "qa"
+      ? { scope: component ? "component" : "page", name: component ?? d.page }
+      : {}),
+    ...(d.agent === "fallbacker" ? { section: component } : {}),
+    ...(d.agent === "cms-writer" ? { cms_branch: state.cms?.branchId } : {}),
+    base_branch: state.target?.branch,
+    branch: x.branch,
+  };
+  return [
+    `target: ${component ? `component=${JSON.stringify(component)} ` : ""}page=${d.page}`,
+    ...(d.cards.length ? [`card: ${d.cards.join("+")}`] : []),
+    "",
+    "## Task brief",
+    `Why now: ${d.reason}. Attempt ${d.attempt}.`,
+    ...Object.entries(facts).flatMap(([k, v]) =>
+      v === undefined || v === null ? [] : [`${k}: ${v}`],
+    ),
+    ...(x.rows.length
+      ? [
+          "",
+          "Findings (each one in full in the file after `findings`, under its id):",
+          ...x.rows.map(
+            (r) => `- ${JSON.stringify({ ...r, findings: r.findings && join(dir, r.findings) })}`,
+          ),
+        ]
+      : []),
+    ...(before.length ? ["", "What came back from the last attempt:", ...before] : []),
+    "",
+    `Conventions (target repo): ${JSON.stringify(state.conventions?.rules ?? [])}`,
+    `Gates (target repo): ${JSON.stringify(state.conventions?.gates ?? [])}`,
+    ...(x.pr && !triage ? [`The branch already has PR ${x.pr}: do not open another one.`] : []),
+  ].join("\n");
+}
+
+// ---- commands -------------------------------------------------------------------------------------
+
+export type StepPlan =
+  /** The hub cannot do it safely, or cannot know what to run: a person is asked. Never a pass. */
+  | { person: string }
+  /** `parity <args>`, in the hub: it reads and writes `.parity/`. */
+  | { parity: string[][]; json: boolean }
+  /** The target's own command, in a checkout of the PR. */
+  | { argv: string[]; setup: string[] }
+  /** Nothing to compare: said as such. */
+  | { inconclusive: string };
+
+const BY_HAND: Record<string, string> = {
+  merge: "the hub does not merge yet",
+  "login-test": "the hub does not sign in with a test account yet",
+  "checkout-test": "the hub does not go through a checkout yet",
+  "security-test": "the hub does not run the break-it probes yet",
+  benchmark: "the hub does not run the benchmark yet",
+};
+
+export function planStep(d: Extract<Decision, { do: "run" }>, x: StepContext): StepPlan {
+  const { state, dir } = x;
+  const [prod, cand] = [prodOf(x), candOf(x)];
+  const noPreview = `no deploy of the current head of PR ${x.pr} is known`;
+  switch (d.step) {
+    case "build": {
+      const pm = state.conventions?.packageManager;
+      if (!/^(bun|npm|pnpm|yarn)$/.test(pm ?? ""))
+        return {
+          person: "conventions.packageManager is not recorded, so the build command is not known",
+        };
+      return { setup: [pm, "install"], argv: [pm, "run", "build"] };
+    }
+    case "gate":
+      if (!x.preview) return { person: noPreview };
+      return {
+        json: true,
+        parity: [
+          [
+            "gate",
+            "--cand",
+            x.preview,
+            "--dir",
+            dir,
+            "--pages",
+            d.page,
+            "--only",
+            d.page,
+            "--json",
+          ],
+        ],
+      };
+    case "deterministic": {
+      if (!x.preview || !prod)
+        return { person: x.preview ? "no production URL is recorded" : noPreview };
+      const selectors = x.cards.map(
+        (c) =>
+          x.plan.components.find((p) => c.component && key(p.name) === key(c.component))?.selector,
+      );
+      // The whole page would also differ by what other cards are about.
+      if (!selectors.length || selectors.some((s) => !s))
+        return { inconclusive: "a card has no component selector in the plan" };
+      return {
+        json: true,
+        parity: [...new Set(selectors as string[])].map((s) => [
+          "heatmap",
+          ...["--prod", at(prod, d.page), "--cand", at(x.preview as string, d.page)],
+          ...["--selector", s, "--out-dir", join(dir, "qa", "heatmap"), "--json"],
+        ]),
+      };
+    }
+    case "route-check":
+      return {
+        json: true,
+        parity: [["route", "check", "--dir", dir, "--pr", String(x.pr), ...repo(state), "--json"]],
+      };
+    case "measure":
+      if (!prod || !cand)
+        return { person: `no ${prod ? "candidate" : "production"} URL is recorded` };
+      // The loop's reading (`phases/parity.md`): no flow is walked, so it is never the sign-off run.
+      return {
+        json: false,
+        parity: [
+          [
+            ...["run", "--cand", cand, "--pages", d.page, "--flows", "none", "--vitals-pages", "0"],
+            // The one recording of production, when there is one: production is not hit in a fix loop.
+            ...(existsSync(join(dir, "golden"))
+              ? ["--golden", join(dir, "golden")]
+              : ["--prod", prod]),
+          ],
+        ],
+      };
+    case "file-findings":
+      if (!cand) return { person: "no candidate URL is recorded" };
+      return {
+        json: true,
+        parity: [
+          [
+            ...[
+              "qa",
+              "file",
+              "--issues",
+              issuesFile(dir, d.page, d.round),
+              "--url",
+              cand,
+              ...repo(state),
+            ],
+            ...[
+              "--min-severity",
+              "low",
+              "--yes",
+              "--dir",
+              dir,
+              "--round",
+              String(d.round),
+              "--source",
+              "triage",
+              "--json",
+            ],
+          ],
+        ],
+      };
+    default:
+      return { person: BY_HAND[d.step] ?? `the hub has no command for the step "${d.step}"` };
+  }
+}
+const repo = (state: Json) =>
+  typeof state.target?.repo === "string" ? ["--repo", state.target.repo] : [];
+
+/**
+ * What an exit code says: 0 yes, 1 no, 2 "could not judge" in every parity command. A crash also exits 1, so
+ * a yes or a no without the JSON it prints is a command that did not run.
+ */
+export function verdictOfExit(
+  r: { exit: number | null; out: string; err?: string },
+  json: boolean,
+): { outcome: StepOutcome; reason?: string } {
+  const tail = `${r.out}\n${r.err ?? ""}`.trim().slice(-500);
+  if (r.exit === null) return { outcome: "failed", reason: tail || "it did not finish" };
+  if (r.exit === 2) return { outcome: "inconclusive", reason: tail };
+  if (r.exit !== 0 && r.exit !== 1) return { outcome: "failed", reason: `exit ${r.exit}: ${tail}` };
+  if (json) {
+    try {
+      JSON.parse(r.out.slice(r.out.indexOf("{"), r.out.lastIndexOf("}") + 1));
+    } catch {
+      return { outcome: "failed", reason: `exit ${r.exit} with no result: ${tail}` };
+    }
+  }
+  return r.exit === 0 ? { outcome: "ok" } : { outcome: "changes", reason: tail };
+}

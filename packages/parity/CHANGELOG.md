@@ -31,6 +31,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **The local worker: a task on a branch, in its own git worktree (#905).** One worktree per isolation
   key, one task at a time in it, work saved to the branch, and a worktree removed only when what it
   holds is on a remote. Library only. See `docs/migrate.md`.
+* **`parity loop page <path>`: the hub's loop for one page, experimental (#905).** Alone it prints what the
+  router would do next and starts nothing. With `--run` it does it: triage, fix, gates, re-measure, until
+  the router stops. It holds the page's lease, records every decision and every step, and goes on from that
+  record after a pause or a kill. A step only a person may do (a merge, a login, a checkout) is parked as
+  a question whose answer is the step's outcome. The turn and budget limits per agent are provisional
+  until #911 measures them. `questions.jsonl` lines gain optional `step`, `cards`, `page` and `round`.
 * **Hub settings redone on the design system, and four ways to add a Claude account.** `/settings` is now
   three tabs (Contas do Claude, Máquinas, Hub) built from `@decocms/ui` (surfaces, dialogs, sheets,
   confirmations instead of `window.confirm`/`prompt`), with the admin token behind a lock in the header.

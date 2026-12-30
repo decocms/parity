@@ -29,6 +29,11 @@ const ParkLine = z.object({
   options: z.array(z.string().trim().min(1)).default([]),
   applied: z.string().trim().min(1),
   blocks: z.string().trim().min(1),
+  /** A route step a person carries out for the hub: the answer is that step's outcome (`hub/router-input.ts`). */
+  step: z.string().optional(),
+  cards: z.array(z.string()).optional(),
+  page: z.string().optional(),
+  round: z.number().optional(),
 });
 
 const AnswerLine = z.object({
@@ -51,6 +56,10 @@ export interface Question {
   options?: string[];
   applied?: string;
   blocks?: string;
+  step?: string;
+  cards?: string[];
+  page?: string;
+  round?: number;
   answer?: string;
   by?: string;
   via?: string;
@@ -93,6 +102,10 @@ export interface ParkInput {
   options?: string[];
   applied: string;
   blocks: string;
+  step?: string;
+  cards?: string[];
+  page?: string;
+  round?: number;
 }
 
 /** Park a question. Without an id, the next free `q-<phase>-<n>`. Emits `question-parked`. */

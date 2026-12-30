@@ -831,6 +831,33 @@ aborts. The local worker keeps one git worktree per key under `.parity/worktrees
   the same machine. Anywhere else the task starts a new session from the pushed work.
 - **Commands** (a build) run without the hub's credentials and leave no process behind.
 
+### One page's loop (`src/hub/page-loop.ts`)
+
+```bash
+parity loop page /            # what the router would do next; starts nothing
+parity loop page / --run      # do it: paid sessions, branches, PRs, cards
+```
+
+Experimental, and nothing starts it on its own. The loop holds the page's lease in the plan, reads the state,
+asks `route()`, carries the answer out, writes down what happened, and asks again after every start and every
+end. A second loop on the same page waits for the first.
+
+- **The record is the state.** Agents write their start and stop as before; a command writes `step-start` and
+  `step-stop {outcome}`. Outcomes are `ok`, `changes`, `inconclusive`, `failed`, `lost`; a command that could
+  not run, or that exits 0 or 1 without its result, is `failed`, and never `ok`. `route check` and `qa file`
+  count by the event they write, not by their exit code. The measurement counts by its new reading.
+- **What a person does.** The hub does not merge, sign in, check out, run the break-it probes or the
+  benchmark. It parks a question that names the step, and the loop ends `waiting`. The answer is the step's outcome: `done` passes it,
+  `failed` sends it back, and any other text counts as no verdict. A gate or a QA whose PR has no deploy of its
+  current head after 15 minutes is asked for in the same way.
+- **How it ends.** `stop` (the router's reason), `waiting` (a question is open), `paused` (the usage limit, a
+  shutdown, a lost lease), `stuck` (the same decision came again with nothing changed: it parks
+  `page <path>: loop`), `failed`. After any of them the next start reads the record and goes on. A pause does
+  not count as an attempt.
+- **Limits.** Turns and dollars per agent are one table, `AGENT_LIMITS` in `page-loop-steps.ts`. They are
+  provisional until measured (#911).
+- **Not the sign-off.** Its measurement walks no flow. Run the full `parity run` before go-live.
+
 ### Re-capturing does not revert decisions
 
 `buildMigrationPlan` writes every row `pending`, because the capture is all it knows. Running

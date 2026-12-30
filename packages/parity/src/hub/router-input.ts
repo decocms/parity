@@ -12,7 +12,7 @@ import type { MigrationEvent } from "../events.ts";
 import { normPath } from "../migrate/coverage.ts";
 import { pageScoresOfRecord } from "../migrate/page-score.ts";
 import { loadPlan } from "../migrate/plan.ts";
-import { readQuestions } from "../questions.ts";
+import { type Question, readQuestions } from "../questions.ts";
 import { resolveCapabilities } from "../scope/capabilities.ts";
 import { resolveRoutesScope } from "../scope/routes.ts";
 import { discoverRuns } from "../storage/fs.ts";
@@ -27,53 +27,121 @@ const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : n
 const time = (v: unknown) =>
   typeof v === "string" && Number.isFinite(Date.parse(v)) ? Date.parse(v) : undefined;
 
-/** What the log says ran: agents from start/stop, the two commands that leave an event of their own. */
+const OUTCOMES = ["ok", "changes", "inconclusive", "failed", "lost", "unreported"] as const;
+/** What a person's answer says about the step they did for the hub. Any other word is not a yes. */
+const byPerson = (answer = "") =>
+  /^(done|ok|passed)$/i.test(answer.trim())
+    ? "ok"
+    : /^(failed|changes|no)$/i.test(answer.trim())
+      ? "changes"
+      : "inconclusive";
+
+/**
+ * The commands of a page loop (`step-start` / `step-stop`, written by `page-loop-record.ts`).
+ * `own` are the events two of those commands write themselves. Inside a pair they are its verdict and
+ * not a second run; a pair that has none did not get to one, whatever its exit code was.
+ */
+function stepsOf(events: MigrationEvent[], own: RouterRun[]): RouterRun[] {
+  const seqOf = (r: RouterRun) => Number(r.id.split("-").at(-1));
+  const taken = new Set<string>();
+  const steps = events.flatMap((s): RouterRun[] => {
+    if (s.type !== "step-start") return [];
+    const stop = events.find((e) => e.type === "step-stop" && e.id === s.id);
+    const cards = Array.isArray(s.cards) ? s.cards.map(String) : [];
+    const step = String(s.step);
+    const round = num(s.round) ?? undefined;
+    const said = own.find(
+      (r) =>
+        r.step === step &&
+        !taken.has(r.id) &&
+        seqOf(r) > Number(s.seq) &&
+        seqOf(r) < Number(stop?.seq ?? Number.POSITIVE_INFINITY) &&
+        (step === "route-check" ? r.cards.some((c) => cards.includes(c)) : r.round === round),
+    );
+    if (said) taken.add(said.id);
+    // Stopped by us, not by its own work: it is not an attempt.
+    if (stop?.outcome === "aborted") return [];
+    let outcome = stop && (OUTCOMES.find((o) => o === stop.outcome) ?? "unreported");
+    if (outcome && outcome !== "failed" && outcome !== "lost" && WRITES_OWN.has(step))
+      outcome = said?.outcome ?? "unreported";
+    return [
+      {
+        id: String(s.id),
+        step,
+        cards,
+        page: typeof s.page === "string" ? s.page : undefined,
+        round,
+        startMs: Date.parse(s.ts),
+        stopMs: stop && Date.parse(stop.ts),
+        outcome,
+        ...(said?.missing ? { missing: said.missing } : {}),
+      },
+    ];
+  });
+  return [...steps, ...own.filter((r) => !taken.has(r.id))];
+}
+const WRITES_OWN = new Set(["route-check", "file-findings"]);
+
+/** What the log says ran: agents from start/stop, commands from theirs, and the steps a person did. */
 function runsOf(
   events: MigrationEvent[],
   cards: RouterCard[],
+  questions: Question[],
   repo: string | undefined,
   now: number,
 ): RouterRun[] {
+  // A pause (the account's limit, a shutdown, a question to the owner) is not an attempt that failed:
+  // counted as one, two usage limits in a row would park a card nobody has judged.
+  const paused = new Set(
+    events.flatMap((e) =>
+      e.type === "agent-stop" &&
+      (e.status === "aborted" || e.status === "parked" || e.limit === "usage")
+        ? [e.id]
+        : [],
+    ),
+  );
   const alive = liveRule(events, now);
   const verdicts = events.filter((e) => e.type === "review-verdict");
-  const agents = pairRuns(events).runs.map((r): RouterRun => {
-    // A gate that says "changes" stops with `ok: false`: without its verdict it would read as a dead dispatch.
-    const v = verdicts.find(
-      (e) => (r.id && e.id === r.id) || (r.agentId && e.agentId === r.agentId),
-    );
-    const outcome = v
-      ? v.verdict === "approve"
-        ? "ok"
-        : v.detail === "inconclusive"
-          ? "inconclusive"
-          : "changes"
-      : r.stopMs === undefined
-        ? alive(r)
-          ? undefined
-          : "lost"
-        : r.ok === undefined
-          ? "unreported"
-          : r.ok
-            ? "ok"
-            : "failed";
-    return {
-      id: r.key,
-      step: r.agent.replace(/^parity:/, ""),
-      // A batch names its cards joined with "+", as its PR does.
-      cards:
-        r.card
-          ?.split("+")
-          .map((c) => c.trim())
-          .filter(Boolean) ?? [],
-      page: r.page,
-      component: r.component,
-      round: r.round,
-      startMs: r.startMs,
-      stopMs: r.stopMs,
-      outcome,
-    };
-  });
-  const commands = events.flatMap((e): RouterRun[] => {
+  const agents = pairRuns(events)
+    .runs.filter((r) => !paused.has(r.id))
+    .map((r): RouterRun => {
+      // A gate that says "changes" stops with `ok: false`: without its verdict it would read as a dead dispatch.
+      const v = verdicts.find(
+        (e) => (r.id && e.id === r.id) || (r.agentId && e.agentId === r.agentId),
+      );
+      const outcome = v
+        ? v.verdict === "approve"
+          ? "ok"
+          : v.detail === "inconclusive"
+            ? "inconclusive"
+            : "changes"
+        : r.stopMs === undefined
+          ? alive(r)
+            ? undefined
+            : "lost"
+          : r.ok === undefined
+            ? "unreported"
+            : r.ok
+              ? "ok"
+              : "failed";
+      return {
+        id: r.key,
+        step: r.agent.replace(/^parity:/, ""),
+        // A batch names its cards joined with "+", as its PR does.
+        cards:
+          r.card
+            ?.split("+")
+            .map((c) => c.trim())
+            .filter(Boolean) ?? [],
+        page: r.page,
+        component: r.component,
+        round: r.round,
+        startMs: r.startMs,
+        stopMs: r.stopMs,
+        outcome,
+      };
+    });
+  const own = events.flatMap((e): RouterRun[] => {
     const at = Date.parse(e.ts);
     const base = { id: `${e.type}-${e.seq}`, startMs: at, stopMs: at };
     if (e.type === "findings-filed" && e.source === "triage")
@@ -103,7 +171,23 @@ function runsOf(
       },
     ];
   });
-  return [...agents, ...commands];
+  const people = questions.flatMap((q): RouterRun[] => {
+    const at = time(q.ts);
+    if (q.status !== "answered" || !q.step || at === undefined) return [];
+    return [
+      {
+        id: q.id,
+        step: q.step,
+        cards: Array.isArray(q.cards) ? q.cards : [],
+        page: q.page,
+        round: q.round,
+        startMs: at,
+        stopMs: at,
+        outcome: byPerson(q.answer),
+      },
+    ];
+  });
+  return [...agents, ...stepsOf(events, own), ...people];
 }
 
 export interface LoadOptions {
@@ -114,11 +198,11 @@ export interface LoadOptions {
   /** Injected by tests; read from the machine otherwise. */
   capacity?: CapacityReport;
   /**
-   * The commands this loop ran (`measure`, `build`, `gate`, `merge`…). No event says today that one
-   * of them started or ended for a card, so whoever carries the decisions out has to hand them back:
-   * without them a command that keeps failing has no attempt to count.
+   * What the caller has in flight. The log learns of a task only when it really begins (a worktree is
+   * made first), and another process's newer session makes a live one look lost: for these ids the
+   * caller's word wins over the log's.
    */
-  commands?: RouterRun[];
+  inFlight?: RouterRun[];
 }
 
 /** Throws when the migration, its plan or the page cannot be read: an unreadable state is not an empty one. */
@@ -138,6 +222,8 @@ export function loadRouterInput(
     throw new Error(plan ? `the plan has no page ${page}` : `no migration-plan.json in ${dir}`);
 
   const events = readEvents(dir);
+  const questions = readQuestions(dir);
+  const inFlight = o.inFlight ?? [];
   const repo = typeof state.target?.repo === "string" ? state.target.repo : undefined;
   const cards = queueOf(dir, state).flatMap((raw): RouterCard[] => {
     const c = parseQueueItem(raw);
@@ -184,8 +270,13 @@ export function loadRouterInput(
       optimizeRound: num(state.perf?.optimizeRound),
       plan,
       cards,
-      runs: [...runsOf(events, cards, repo, o.now), ...(o.commands ?? [])],
-      questions: readQuestions(dir),
+      runs: [
+        ...runsOf(events, cards, questions, repo, o.now).filter(
+          (r) => !inFlight.some((f) => f.id === r.id),
+        ),
+        ...inFlight,
+      ],
+      questions,
       decisions: Array.isArray(state.decisions) ? state.decisions : [],
       routes: resolveRoutesScope(dir),
       capabilities: resolveCapabilities(dir),

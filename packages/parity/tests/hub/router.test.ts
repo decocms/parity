@@ -921,6 +921,24 @@ describe("what must hold", () => {
   });
 });
 
+describe("a step a person does for the hub", () => {
+  const pr = { status: "in_review" as const, pr: "9" };
+  const go = (s: Partial<RouterState>) => route(base(s), measured());
+  const asked = { ...parked("page /: merge of PR 9 (C)"), step: "merge", cards: ["C"], page: "/" };
+
+  it("holds its card and the page's measurement until the answer, and no other card", () => {
+    expect(line(go({ cards: [card("C", pr)], questions: [asked] }))).toBe(
+      "wait answer [q-router-1]",
+    );
+    expect(
+      line(go({ cards: [card("C", pr), card("D", { component: "Hero" })], questions: [asked] })),
+    ).toBe("dispatch fixer [D] r0 #1");
+    // Merged on GitHub before anybody answered: there is nothing left to wait for.
+    const merged = card("C", { ...pr, status: "done", mergedAtMs: min(50) });
+    expect(line(go({ cards: [merged], questions: [asked] }))).toBe("run measure [] #1");
+  });
+});
+
 describe("loadRouterInput", () => {
   let tmp: ReturnType<typeof makeTmpDir>;
   beforeEach(() => {

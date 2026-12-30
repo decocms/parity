@@ -1,0 +1,218 @@
+/**
+ * What a page loop writes down. `router-input.ts` is its reader, and the two have to agree: an ending the
+ * reader does not understand is a step that runs for ever, or one that passes without having passed.
+ */
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
+import { brief } from "../../../../hooks/lib/redact.mjs";
+import { proofGate } from "../commands/qa.ts";
+import { agentIssues, applyCardReview, readCardReview } from "../commands/sweep.ts";
+import { emitEvent } from "../events.ts";
+import { normPath } from "../migrate/coverage.ts";
+import { writeStateAtomic } from "../migrate/state-file.ts";
+import { pairRuns } from "../timeline/compute.ts";
+import { readEvents, readJson } from "./data.ts";
+import { withWriteLock } from "./dir-lock.ts";
+import { patchOverlay } from "./queue-overlay.ts";
+import { type RouterCard, type RouterRun, idOf } from "./router.ts";
+
+// biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
+export type Json = Record<string, any>;
+/** `aborted`: we stopped it, so it counts as no attempt. */
+export type StepOutcome = NonNullable<RouterRun["outcome"]> | "aborted";
+
+// ---- migration.json -------------------------------------------------------------------------------
+
+function patchState(dir: string, keys: string[], f: (state: Json) => void): void {
+  withWriteLock(dir, () => {
+    const state = JSON.parse(readFileSync(join(dir, "migration.json"), "utf8")) as Json;
+    f(state);
+    writeStateAtomic(dir, state);
+  });
+  for (const key of keys) emitEvent(dir, "state-set", { key, by: "page-loop" });
+}
+
+export function setRound(dir: string, round: number): void {
+  if (Number(readJson<Json>(join(dir, "migration.json"))?.round ?? 0) >= round) return;
+  patchState(dir, ["round"], (s) => {
+    s.round = Math.max(Number(s.round) || 0, round);
+  });
+}
+
+/**
+ * `state.gates[<pr>]`, which is what `parity route check` judges the diff against. Written whole, from the
+ * runs that judged THIS diff, just before that check: a gate left there by an earlier version of the PR
+ * would be an approval nobody gave.
+ */
+export function setGates(
+  dir: string,
+  pr: number,
+  route: string[],
+  runs: RouterRun[],
+  cards: RouterCard[],
+): void {
+  const ids = new Set(cards.map(idOf));
+  const gate: Json = { pr, route: route.map((step) => ({ step })), steps: {} };
+  for (const step of route) {
+    const last = runs.filter((r) => r.step === step && r.cards.some((c) => ids.has(c))).at(-1);
+    // No run and still past: the router took the approval recorded before this loop.
+    const ok = last ? last.outcome === "ok" : cards.every((c) => c.recorded.includes(step));
+    if (step === "reviewer") gate.review = ok ? "approved" : "changes";
+    else if (step === "security") gate.security = ok ? "approved" : "changes";
+    else if (step === "qa") gate.qa = ok ? "identical" : "differs";
+    else if (step === "deterministic")
+      gate.qa ??= { mode: "deterministic", verdict: ok ? "identical" : "inconclusive" };
+    else gate.steps[step] = ok ? "passed" : "failed";
+  }
+  patchState(dir, ["gates"], (s) => {
+    s.gates = { ...s.gates, [pr]: gate };
+  });
+}
+
+// ---- steps ----------------------------------------------------------------------------------------
+
+export function startStep(
+  dir: string,
+  s: { id: string; step: string; cards: string[]; page: string; round: number },
+): void {
+  emitEvent(dir, "step-start", s);
+}
+
+export function stopStep(
+  dir: string,
+  s: { id: string; step: string; page: string; outcome: StepOutcome; reason?: string },
+): void {
+  emitEvent(dir, "step-stop", { ...s, reason: s.reason && brief(s.reason, 600) });
+}
+
+/** An agent's end, when its dispatch did not write one: it never started, or its worker is gone. */
+export function closeAgent(
+  dir: string,
+  a: { id: string; agent: string; cards?: string[]; page: string; round?: number },
+  status: string,
+  reason = "",
+): void {
+  const mine = readEvents(dir).filter((e) => e.id === a.id);
+  if (mine.some((e) => e.type === "agent-stop")) return;
+  const agent = `parity:${a.agent.replace(/^parity:/, "")}`;
+  const about = { agent, id: a.id, card: a.cards?.join("+") || undefined, round: a.round };
+  if (!mine.some((e) => e.type === "agent-start"))
+    emitEvent(dir, "agent-start", { ...about, page: a.page, source: "page-loop" });
+  emitEvent(dir, "agent-stop", {
+    ...about,
+    ok: false,
+    status,
+    signal: `${status}: ${brief(reason, 140)}`,
+    reason: brief(reason, 300),
+    source: "page-loop",
+  });
+}
+
+/**
+ * Close what an earlier loop of this page left open. Only the holder of the page's lease may: it is what
+ * says the earlier loop is gone. Without this the page would wait for a dead agent for hours.
+ */
+export function closeLost(dir: string, page: string): number {
+  const events = readEvents(dir);
+  const here = (p: unknown) => typeof p === "string" && normPath(p) === normPath(page);
+  const ours = new Set(
+    events.flatMap((e) => (e.type === "agent-start" && e.source === "dispatch" ? [e.id] : [])),
+  );
+  const why = "its loop ended without closing it";
+  const agents = pairRuns(events).runs.filter(
+    (r) => r.stopMs === undefined && r.id && ours.has(r.id) && here(r.page),
+  );
+  for (const r of agents)
+    closeAgent(
+      dir,
+      { id: r.id as string, agent: r.agent, page, round: r.round, cards: r.card?.split("+") },
+      "lost",
+      why,
+    );
+  const stopped = new Set(events.flatMap((e) => (e.type === "step-stop" ? [e.id] : [])));
+  const steps = events.filter((e) => e.type === "step-start" && !stopped.has(e.id) && here(e.page));
+  for (const e of steps)
+    stopStep(dir, { id: String(e.id), step: String(e.step), page, outcome: "lost", reason: why });
+  return agents.length + steps.length;
+}
+
+// ---- cards ----------------------------------------------------------------------------------------
+
+/** Put a PR on the cards it carries. By the branch the loop made: a finding's id cannot be read back from a branch name. */
+export function linkPr(dir: string, cards: RouterCard[], pr: number): void {
+  const raw = (readJson<Json>(join(dir, "migration.json"))?.queue ?? []) as Json[];
+  patchOverlay(
+    dir,
+    Object.fromEntries(
+      cards.map((c) => {
+        const row = raw.find((r) => (r?.id ?? r?.title) === idOf(c));
+        const was = {
+          pr: row?.pr ?? null,
+          status: row?.status ?? null,
+          prState: row?.prState ?? null,
+        };
+        return [idOf(c), { pr: String(pr), status: "in_review", prState: "open", was }];
+      }),
+    ),
+  );
+  for (const c of cards)
+    emitEvent(dir, "card-pr-linked", { card: idOf(c), pr, by: "page-loop", via: "branch" });
+}
+
+/** The triager plans each card's route in its reply; the filing comes two steps later, maybe in another process. */
+export function saveRoutes(issues: string, text = ""): void {
+  const line = text
+    .split("\n")
+    .filter((l) => l.includes("PARITY_RESULT:"))
+    .at(-1);
+  try {
+    const { routes } = JSON.parse(line?.replace(/^.*?PARITY_RESULT:\s*/, "") ?? "");
+    if (routes) writeFileSync(routesFile(issues), JSON.stringify(routes, null, 2));
+  } catch {
+    /* no routes to read: the cards then get the full chain, which is the default for missing data */
+  }
+}
+const routesFile = (issues: string) => join(dirname(issues), "routes.json");
+
+/** The filed findings as cards of the queue. A finding already there is left alone; one that was done comes back as a new card. */
+export function addCards(dir: string, issues: string, page: string, round: number): string[] {
+  const raw = JSON.parse(readFileSync(issues, "utf8"));
+  const parsed = agentIssues.parse(Array.isArray(raw) ? raw : raw?.issues);
+  const review = readCardReview(dirname(issues));
+  const routes = existsSync(routesFile(issues)) ? (readJson<Json>(routesFile(issues)) ?? {}) : {};
+  const { proven } = proofGate(applyCardReview(parsed, review).issues, (p) =>
+    existsSync(p.startsWith("/") ? p : join(dirname(issues), p)),
+  );
+  const added: string[] = [];
+  patchState(dir, ["queue"], (s) => {
+    const queue: Json[] = Array.isArray(s.queue) ? s.queue : [];
+    const overlay = readJson<Json>(join(dir, "queue-sync.json"))?.cards ?? {};
+    for (const i of proven) {
+      if (review.hold.has(i.id)) continue;
+      const had = queue.filter((c) => c?.id === i.id || String(c?.id).startsWith(`${i.id}@r`));
+      const done = (c: Json) => (overlay[c.id]?.status ?? c.status) === "done";
+      if (had.some((c) => !done(c))) continue;
+      const id = had.length ? `${i.id}@r${round}` : i.id;
+      if (had.some((c) => c.id === id)) continue;
+      const plan = routes[i.id] ?? {};
+      queue.push({
+        id,
+        title: i.summary,
+        status: "todo",
+        severity: i.severity,
+        page: i.page || page,
+        component: i.check || undefined,
+        kind: plan.kind,
+        route: plan.route,
+        routeReason: plan.routeReason,
+        round,
+        from: "triage",
+        // Where the finding is written in full, for the agent that fixes it.
+        findings: `${relative(dir, issues)}#${i.id}`,
+      });
+      added.push(id);
+    }
+    s.queue = queue;
+  });
+  return added;
+}

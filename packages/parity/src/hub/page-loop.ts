@@ -1,0 +1,587 @@
+/**
+ * One page's loop, running (#905): triage → fix → gates → re-measure, until the router says stop.
+ *
+ * It decides nothing. It holds the page's lease, asks `route()`, carries the answer out, writes down what
+ * happened, and asks again after EVERY start and every end: what may run beside a task is only known once
+ * that task counts. Everything the next answer depends on is on disk, so a loop that was killed goes on
+ * where its record stops.
+ *
+ * What the hub cannot do safely yet (a merge, a login, a checkout) is asked of a person, who answers with
+ * the step's outcome. It is never skipped, and never read as passed.
+ *
+ * Nothing starts this on its own: `parity loop page <path> --run` does.
+ */
+import { randomUUID } from "node:crypto";
+import { mkdirSync } from "node:fs";
+import { hostname } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { queueSync } from "../commands/queue.ts";
+import { emitEvent } from "../events.ts";
+import {
+  CLAIM_RENEW_MS,
+  CLAIM_TTL_MS,
+  type MigrationPlan,
+  claimRow,
+  heartbeat,
+  loadPlan,
+  releaseRow,
+  savePlan,
+} from "../migrate/plan.ts";
+import { type ParkInput, parkQuestion, readQuestions } from "../questions.ts";
+import { openSteps } from "../steps/ledger.ts";
+import { readEvents, readJson } from "./data.ts";
+import { withWriteLock } from "./dir-lock.ts";
+import {
+  type Json,
+  addCards,
+  closeAgent,
+  closeLost,
+  linkPr,
+  saveRoutes,
+  setGates,
+  setRound,
+  startStep,
+  stopStep,
+} from "./page-loop-record.ts";
+import {
+  AGENT_LIMITS,
+  type StepContext,
+  branchFor,
+  issuesFile,
+  planStep,
+  promptFor,
+  verdictOfExit,
+} from "./page-loop-steps.ts";
+import { ghCall } from "./pr-state.ts";
+import { queueOf } from "./queue-overlay.ts";
+import { prNumbers } from "./queue.ts";
+import { loadRouterInput } from "./router-input.ts";
+import {
+  type Decision,
+  type RouterCard,
+  type RouterRun,
+  type RouterState,
+  WRITERS,
+  hasPr,
+  idOf,
+  route,
+} from "./router.ts";
+import { type TaskResult, type Worker, type WorkerTask, runProcess } from "./worker.ts";
+
+/** What the loop asks GitHub. Every one throws when it cannot answer: "no PR" and "no reply" are not the same. */
+export interface GitHub {
+  /** Catch the queue up with what was merged or closed since. */
+  sync(): Promise<unknown>;
+  /** The open PR of a branch. */
+  find(branch: string): Promise<number | null>;
+  head(pr: number): Promise<{ branch: string; sha: string }>;
+  /** Where that exact commit is deployed. An older deploy would judge other code. */
+  preview(sha: string): Promise<string | null>;
+}
+
+export interface PageLoopDeps {
+  worker: Worker;
+  /** `parity <args>`, for the steps that read and write `.parity/`. */
+  parity: (
+    args: string[],
+    signal: AbortSignal,
+  ) => Promise<{ exit: number | null; out: string; err?: string }>;
+  github: GitHub;
+  /** The rest is injected by tests. */
+  input?: typeof loadRouterInput;
+  now?: () => number;
+  pollMs?: number;
+  renewMs?: number;
+}
+
+export interface PageLoopOutcome {
+  /**
+   * `stop`: the router's (`why`). `waiting`: a person has to answer. `paused`: a limit, a shutdown or a lost
+   * lease; the next start goes on. `stuck`: it stopped making progress and asked. `failed`: it could not go on.
+   */
+  end: "stop" | "waiting" | "paused" | "stuck" | "failed";
+  why?: string;
+  reason: string;
+  /** The open questions it leaves. */
+  questions: string[];
+  /** What it carried out, in order. */
+  decisions: string[];
+  /** Worktrees that stayed, because their work is nowhere else. */
+  kept: Array<{ path: string; why: string }>;
+  /** Its decisions in the step ledger: `steps/<id>.jsonl`. */
+  loopId: string;
+}
+
+/** A page takes far fewer. Past this, something repeats in a way the check below does not see. */
+const MAX_DECISIONS = 400;
+/** How long a deploy may take before a person is asked: 15 minutes at the default poll. */
+const PREVIEW_POLLS = 60;
+type Action = Extract<Decision, { do: "dispatch" | "run" }>;
+type End = Pick<PageLoopOutcome, "end" | "why" | "reason">;
+
+const stepOf = (d: Action) => (d.do === "dispatch" ? d.agent : d.step);
+export const nameOf = (d: Decision): string =>
+  d.do === "dispatch" || d.do === "run"
+    ? `${d.do} ${stepOf(d)} [${d.cards.join(",")}] r${d.round} #${d.attempt}`
+    : d.do === "park"
+      ? `park ${d.question.blocks}`
+      : d.do === "wait"
+        ? `wait ${d.for}`
+        : `stop ${d.why}`;
+
+export async function runPageLoop(
+  o: { dir: string; page: string; signal?: AbortSignal },
+  deps: PageLoopDeps,
+): Promise<PageLoopOutcome> {
+  const dir = resolve(o.dir);
+  const now = deps.now ?? Date.now;
+  const pollMs = deps.pollMs ?? 15_000;
+  const loopId = `loop-${randomUUID()}`;
+  // One name per loop, not per process: two loops of one hub must not take each other's lease for theirs.
+  const worker = `${hostname()}/${loopId}`;
+  const halt = new AbortController();
+  const signal = o.signal ? AbortSignal.any([o.signal, halt.signal]) : halt.signal;
+  const inFlight = new Map<string, { run: RouterRun; ended: Promise<void> }>();
+  const decisions: string[] = [];
+  let ending: End | null = null;
+  const finish = (e: End) => {
+    ending ??= e;
+  };
+  const nap = (ms: number) => delay(ms, undefined, { signal }).catch(() => {});
+
+  // ---- the page's lease -----------------------------------------------------------------------------
+  const onPlan = <T>(f: (plan: MigrationPlan) => T): T =>
+    withWriteLock(dir, () => {
+      const plan = loadPlan(dir);
+      if (!plan) throw new Error(`no migration-plan.json in ${dir}`);
+      const out = f(plan);
+      savePlan(dir, plan);
+      return out;
+    });
+  async function claim(): Promise<string | null> {
+    for (;;) {
+      if (signal.aborted) return null;
+      const got = onPlan((p) => claimRow(p, o.page, worker, now()));
+      if (!got) throw new Error(`the plan has no page ${o.page}`);
+      if (got !== "held") return got.token;
+      await nap(pollMs);
+    }
+  }
+
+  const token = await claim();
+  if (!token)
+    return {
+      end: "paused",
+      reason: "stopped while another worker held the page",
+      questions: [],
+      decisions,
+      kept: [],
+      loopId,
+    };
+  emitEvent(dir, "claim", { page: o.page, by: worker });
+  /** Throws nothing: a plan that cannot be read now is read again at the next beat, well inside the lease. */
+  const renew = () => {
+    try {
+      if (onPlan((p) => heartbeat(p, o.page, token, now())) === "ok") return;
+      finish({ end: "paused", reason: "another worker took the page over" });
+      halt.abort(new Error("the page's lease is lost"));
+    } catch (e) {
+      console.error(`[page-loop] ${o.page}: the lease was not renewed: ${(e as Error).message}`);
+    }
+  };
+  const beat = setInterval(renew, deps.renewMs ?? CLAIM_RENEW_MS);
+  const ledger = openSteps(dir, loopId);
+
+  // ---- carrying a decision out ----------------------------------------------------------------------
+  /** `ended`: a task of ours that is over, for its own last look at the record. */
+  const load = (ended?: string) =>
+    (deps.input ?? loadRouterInput)(dir, o.page, {
+      now: now(),
+      worker,
+      inFlight: [...inFlight.values()].map((f) => f.run).filter((r) => r.id !== ended),
+    });
+
+  /** Ask a person to do the step. The answer comes back as the step's outcome. */
+  const handOver = (d: Action, pr: number | undefined, why: string) => {
+    const step = stepOf(d);
+    const what = `${step}${pr ? ` of PR ${pr}` : ""}${d.cards.length ? ` (${d.cards.join(", ")})` : ""}`;
+    ask({
+      kind: "hard-stop",
+      phase: "router",
+      question: `Page ${d.page}, step ${what}: ${why}. Do it and answer "done", or "failed" if it did not pass.${step === "merge" ? " Merge only after its checks are green, and answer once the candidate serves the merged code." : ""}`,
+      options: ["done", "failed"],
+      applied: "blocked",
+      blocks: `page ${d.page}: ${what}`,
+      ...{ step, cards: d.cards, page: d.page, round: d.round },
+    });
+  };
+  const ask = (q: ParkInput) => {
+    const r = parkQuestion(dir, q);
+    if (!r.ok) throw new Error(`the question could not be written: ${r.error}`);
+  };
+
+  /** Hand a task to the worker and stop believing in it when it stops beating. */
+  async function lend(task: WorkerTask): Promise<TaskResult> {
+    const own = new AbortController();
+    // Counted in our own ticks and not in time: after the machine slept, both of us were away.
+    let missed = 0;
+    let timer: NodeJS.Timeout | undefined;
+    const silent = new Promise<TaskResult>((done) => {
+      timer = setInterval(() => {
+        if (++missed < CLAIM_TTL_MS / CLAIM_RENEW_MS) return;
+        own.abort(new Error("the worker stopped answering"));
+        done({ status: "lost", reason: "the worker stopped answering" });
+      }, deps.renewMs ?? CLAIM_RENEW_MS);
+    });
+    try {
+      const lease = {
+        signal: AbortSignal.any([signal, own.signal]),
+        beat: () => {
+          missed = 0;
+        },
+      };
+      return await Promise.race([deps.worker.run(task, lease), silent]);
+    } finally {
+      clearInterval(timer);
+    }
+  }
+
+  /** The PR a writer opened, put on its cards. Without it the router would send the writer again. */
+  async function link(state: RouterState): Promise<void> {
+    const ran = state.runs.filter((r) => WRITERS.has(r.step) && r.outcome !== undefined);
+    const seen = new Set<string>();
+    for (const r of ran) {
+      const cards = state.cards.filter(
+        (c) => r.cards.includes(idOf(c)) && c.status !== "done" && !hasPr(c),
+      );
+      const branch = branchFor(cards);
+      if (!cards.length || seen.has(branch)) continue;
+      seen.add(branch);
+      const pr = await deps.github.find(branch);
+      if (pr) linkPr(dir, cards, pr);
+    }
+  }
+
+  async function agent(
+    d: Extract<Action, { do: "dispatch" }>,
+    id: string,
+    x: StepContext,
+  ): Promise<void> {
+    const write = WRITERS.has(d.agent);
+    const limits = AGENT_LIMITS[d.agent];
+    const by = { id, agent: d.agent, cards: d.cards, page: d.page, round: d.round };
+    if (!limits) return closeAgent(dir, by, "failed", `no limits are set for the agent ${d.agent}`);
+    const issues = issuesFile(dir, d.page, d.round);
+    if (d.agent === "triager") {
+      setRound(dir, d.round);
+      mkdirSync(dirname(issues), { recursive: true });
+    }
+    const out = await lend({
+      id,
+      isolation: d.isolation,
+      branch: x.branch,
+      write,
+      job: {
+        agent: d.agent,
+        prompt: promptFor(d, x),
+        ...limits,
+        task: {
+          page: d.page,
+          round: d.round,
+          attempt: d.attempt,
+          card: d.cards.join("+") || undefined,
+          component: x.cards.find((c) => c.component)?.component,
+        },
+      },
+    });
+    if (d.agent === "triager" && out.status === "done") saveRoutes(issues, out.text);
+    closeAgent(dir, by, out.status, out.reason);
+    if (write) await link(load(id).state);
+    // The router reads the tokens from the last `budget-usage`, and this is what writes it.
+    if (x.state.budget?.tokens) await deps.parity(["budget", "--dir", dir, "--json"], signal);
+    if (out.status === "parked")
+      finish({ end: "waiting", reason: out.reason ?? `${d.agent} waits for the owner` });
+    else if (out.limit === "usage")
+      finish({
+        end: "paused",
+        why: "usage-limit",
+        reason: `${out.reason}${out.resetAt ? ` (until ${out.resetAt})` : ""}`,
+      });
+  }
+
+  async function command(
+    d: Extract<Action, { do: "run" }>,
+    id: string,
+    x: StepContext,
+    state: RouterState,
+  ): Promise<void> {
+    const step = { id, step: d.step, page: d.page };
+    const plan = planStep(d, x);
+    if ("person" in plan) return handOver(d, x.pr, plan.person);
+    // The real clock, as in the report it is compared with.
+    const since = Date.now();
+    startStep(dir, { ...step, cards: d.cards, round: d.round });
+    try {
+      if ("inconclusive" in plan)
+        return stopStep(dir, { ...step, outcome: "inconclusive", reason: plan.inconclusive });
+      if (d.step === "route-check" && x.pr)
+        setGates(dir, x.pr, (d.facts.steps as string[]) ?? [], state.runs, x.cards);
+      let said: ReturnType<typeof verdictOfExit> = { outcome: "failed", reason: "nothing ran" };
+      if ("argv" in plan) {
+        const r = await lend({
+          id,
+          isolation: d.isolation,
+          branch: x.branch,
+          write: false,
+          job: plan,
+        });
+        said =
+          r.status === "done"
+            ? r.exit === 0
+              ? { outcome: "ok" }
+              : { outcome: "changes", reason: r.output?.slice(-500) }
+            : { outcome: r.status === "lost" ? "lost" : "failed", reason: r.reason };
+      } else
+        for (const args of plan.parity) {
+          said = verdictOfExit(await deps.parity(args, signal), plan.json);
+          if (said.outcome !== "ok") break;
+        }
+      if (d.step === "measure") {
+        // A page below its target also exits 1. What counts is whether there is a new reading of it.
+        const reading = load().results.reading;
+        if (!reading || reading.atMs < since) said = { ...said, outcome: "failed" };
+        else said = { outcome: reading.score === null ? "inconclusive" : "ok" };
+      }
+      // Its event is what the router counts as filed; cards without one would skip the filing.
+      const filed = readEvents(dir).some(
+        (e) => e.type === "findings-filed" && Date.parse(e.ts) >= since,
+      );
+      if (d.step === "file-findings" && said.outcome === "ok" && filed)
+        addCards(dir, issuesFile(dir, d.page, d.round), d.page, d.round);
+      stopStep(dir, {
+        ...step,
+        ...said,
+        ...(signal.aborted ? { outcome: "aborted" as const } : {}),
+      });
+    } catch (e) {
+      stopStep(dir, {
+        ...step,
+        outcome: signal.aborted ? "aborted" : "failed",
+        reason: (e as Error).message,
+      });
+    }
+  }
+
+  async function carry(d: Action, id: string, state: RouterState): Promise<void> {
+    const raw = readJson<Json>(join(dir, "migration.json")) ?? {};
+    const cards = state.cards.filter((c) => d.cards.includes(idOf(c)));
+    const lead = cards[0];
+    const pr = lead && hasPr(lead) ? prNumbers(lead.pr, raw.target?.repo).at(-1) : undefined;
+    const step = stepOf(d);
+    let head: { branch: string; sha: string } | undefined;
+    let preview: string | null = null;
+    try {
+      if (pr) head = await deps.github.head(pr);
+      if (head && /^(gate|deterministic|qa)$/.test(step))
+        // The deploy of a commit pushed a moment ago is still being made.
+        for (let i = 0; !preview && i < PREVIEW_POLLS && !signal.aborted; i++) {
+          if (i) await nap(pollMs);
+          preview = await deps.github.preview(head.sha);
+        }
+    } catch (e) {
+      // GitHub did not say what there is to judge: an attempt that failed, and the router bounds those.
+      const reason = `PR ${pr} could not be read: ${(e as Error).message}`;
+      if (d.do === "dispatch")
+        return closeAgent(
+          dir,
+          { id, agent: d.agent, cards: d.cards, page: d.page, round: d.round },
+          "failed",
+          reason,
+        );
+      startStep(dir, { id, step, cards: d.cards, page: d.page, round: d.round });
+      return stopStep(dir, { id, step, page: d.page, outcome: "failed", reason });
+    }
+    const x: StepContext = {
+      dir,
+      state: raw,
+      plan: state.plan,
+      page: d.page,
+      cards,
+      rows: (queueOf(dir, raw) as Json[]).filter((r) =>
+        d.cards.includes(String(r?.id ?? r?.title)),
+      ),
+      events: readEvents(dir),
+      branch: head?.branch ?? (WRITERS.has(step) ? branchFor(cards) : null),
+      pr,
+      preview,
+    };
+    if (step === "qa" && !preview)
+      return handOver(d, pr, `no deploy of the current head of PR ${pr} is known`);
+    if (step === "cms-writer" && !raw.cms?.branchId)
+      return handOver(
+        d,
+        pr,
+        "no CMS branch is recorded, and the hub does not write to the live one",
+      );
+    return d.do === "dispatch" ? agent(d, id, x) : command(d, id, x, state);
+  }
+
+  function start(d: Action, state: RouterState): void {
+    const id = `${d.do === "dispatch" ? "d" : "c"}-${randomUUID()}`;
+    const run: RouterRun = {
+      id,
+      step: stepOf(d),
+      cards: d.cards,
+      page: d.page,
+      round: d.round,
+      startMs: now(),
+    };
+    const ended = carry(d, id, state)
+      .catch((e) => finish({ end: "failed", reason: `${stepOf(d)}: ${(e as Error).message}` }))
+      .finally(() => inFlight.delete(id));
+    inFlight.set(id, { run, ended });
+  }
+
+  // ---- the loop -------------------------------------------------------------------------------------
+  /**
+   * The same decision on the same record would be carried out for ever: its last ending was written in a way
+   * the router does not read. Its own runs are left out, because they are what did not count.
+   */
+  const asked = new Set<string>();
+  const repeats = (d: Action, s: ReturnType<typeof load>): boolean => {
+    const own = (r: RouterRun) => r.step === stepOf(d) && r.cards.join() === d.cards.join();
+    const k = JSON.stringify([
+      nameOf(d),
+      d.refs,
+      s.state.cards.map((c) => [idOf(c), c.status, c.pr, c.mergedAtMs, c.recorded]),
+      s.state.questions.map((q) => [q.id, q.status]),
+      s.state.runs.filter((r) => !own(r)).map((r) => [r.id, r.outcome]),
+      s.results.reading,
+    ]);
+    if (asked.has(k)) return true;
+    asked.add(k);
+    return false;
+  };
+  const stuckOn = `page ${o.page}: loop`;
+
+  try {
+    emitEvent(dir, "page-loop-start", { page: o.page, id: loopId, by: worker });
+    closeLost(dir, o.page);
+    const old = readQuestions(dir).find((q) => q.status === "open" && q.blocks === stuckOn);
+    if (old) finish({ end: "waiting", reason: `${old.id} is open: ${old.question}` });
+    else {
+      await deps.github.sync();
+      await link(load().state);
+    }
+    let last = "";
+    while (!ending && !signal.aborted) {
+      // Before every start and not only on the timer: after the machine slept, the page may be another's.
+      renew();
+      if (signal.aborted) break;
+      const input = load();
+      const d = route(input.state, input.results);
+      const line = JSON.stringify([nameOf(d), d.reason]);
+      // A wait is asked again at every poll; the ledger needs it once.
+      if (d.do !== "wait" || line !== last)
+        ledger.record({ type: "router-decision", decision: d, reason: d.reason, state: d.facts });
+      last = line;
+      if (d.do === "stop") finish({ end: "stop", why: d.why, reason: d.reason });
+      else if (d.do === "wait") {
+        const ours = [...inFlight.values()].map((f) => f.ended);
+        if (!ours.length && d.for === "answer")
+          finish({ end: "waiting", why: d.for, reason: d.reason });
+        // Someone else's work, or the machine, frees up without telling us: look again after a while.
+        else await Promise.race([...ours, nap(pollMs)]);
+      } else {
+        decisions.push(nameOf(d));
+        const stuck = (d.do !== "park" && repeats(d, input)) || decisions.length > MAX_DECISIONS;
+        if (stuck) {
+          const why = `"${nameOf(d)}" was decided again although nothing it depends on changed`;
+          ask({
+            ...{
+              kind: "hard-stop",
+              phase: "router",
+              options: ["retry", "stop"],
+              applied: "blocked",
+            },
+            blocks: stuckOn,
+            question: `The loop of page ${o.page} makes no progress: ${why}. Look at ${loopId} in the step ledger, then start it again?`,
+          });
+          finish({ end: "stuck", reason: why });
+        } else if (d.do === "park") ask(d.question);
+        else start(d, input.state);
+      }
+    }
+  } catch (e) {
+    finish({ end: "failed", reason: (e as Error).message });
+  }
+  const aborted = () => String((signal.reason as Error)?.message ?? signal.reason);
+  let end: End = { end: "failed", reason: "" };
+  let kept: PageLoopOutcome["kept"] = [];
+  try {
+    // Nothing new starts; what runs ends by itself, or by the signal, and is written down either way.
+    while (inFlight.size) await Promise.all([...inFlight.values()].map((f) => f.ended));
+    kept = await deps.worker
+      .close()
+      .catch((e) => [{ path: "worktrees", why: (e as Error).message }]);
+  } finally {
+    end = ending ?? { end: "paused", why: "stopped", reason: aborted() };
+    clearInterval(beat);
+    emitEvent(dir, "page-loop-end", {
+      page: o.page,
+      id: loopId,
+      ...end,
+      kept: kept.length ? kept : undefined,
+    });
+    try {
+      if (onPlan((p) => releaseRow(p, o.page, token)) === "ok")
+        emitEvent(dir, "claim-released", { page: o.page });
+    } catch (e) {
+      console.error(`[page-loop] ${o.page}: the lease runs out by itself: ${(e as Error).message}`);
+    }
+    await ledger.close();
+  }
+  const questions = readQuestions(dir)
+    .filter((q) => q.status === "open")
+    .map((q) => q.id);
+  return { ...end, questions, decisions, kept, loopId };
+}
+
+// ---- the real ones ----------------------------------------------------------------------------------
+
+export function github(dir: string, repoDir: string, repo?: string): GitHub {
+  const at = repo ? ["--repo", repo] : [];
+  const json = async (args: string[]) => JSON.parse(await ghCall(args, repoDir, 30_000));
+  const api = `repos/${repo ?? "{owner}/{repo}"}/deployments`;
+  return {
+    sync: () => queueSync(dir),
+    find: async (branch) =>
+      (
+        await json(["pr", "list", ...at, "--head", branch, "--state", "open", "--json", "number"])
+      )[0]?.number ?? null,
+    head: async (pr) => {
+      const r = await json(["pr", "view", String(pr), ...at, "--json", "headRefName,headRefOid"]);
+      if (!r.headRefName || !r.headRefOid) throw new Error(`gh did not name the head of PR ${pr}`);
+      return { branch: r.headRefName, sha: r.headRefOid };
+    },
+    preview: async (sha) => {
+      for (const d of (await json(["api", `${api}?sha=${sha}`])).slice(0, 5)) {
+        const s = (await json(["api", `${api}/${d.id}/statuses`]))[0];
+        if (s?.state === "success" && /^https?:\/\//.test(s.environment_url ?? ""))
+          return s.environment_url;
+      }
+      return null;
+    },
+  };
+}
+
+/** This same CLI, as its own process: a step that crashes or hangs must not take the loop with it. */
+export const parityProcess =
+  (dir: string): PageLoopDeps["parity"] =>
+  (args, signal) =>
+    // From the target's root, where `parity run` leaves its reports and the hub looks for them.
+    runProcess([process.execPath, ...process.execArgv, resolve(process.argv[1] ?? ""), ...args], {
+      cwd: dirname(resolve(dir)),
+      signal,
+    });
