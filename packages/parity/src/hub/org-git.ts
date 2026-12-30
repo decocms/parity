@@ -9,30 +9,38 @@
  * the machine's login again. Here the scope is set once at each entry, and every call below reads it.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
-import { createHash } from "node:crypto";
 import { type ChildEnv, toolsEnv } from "../server/org-tools.ts";
 
 /** The organization's GitHub token, or why there is none. */
 export type GitAccess = { token: string } | { error: string };
 
 /**
+ * The way to an organization's GitHub, and whose it is. `org` answers without the credential: calling the getter
+ * opens it, and writes its use down.
+ */
+export type OrgGit = (() => GitAccess) & { org?: () => string | undefined };
+
+/**
  * Asked at each call, never kept: a loop runs for hours, and a credential the organization replaced or removed
  * must stop being used at once. Lazy too: a request's scope is set before anyone knows if it will reach GitHub.
  */
-const scope = new AsyncLocalStorage<() => GitAccess>();
+const scope = new AsyncLocalStorage<OrgGit>();
 
-export function withGitAccess<T>(access: (() => GitAccess) | undefined, f: () => T): T {
+export function withGitAccess<T>(access: OrgGit | undefined, f: () => T): T {
   if (!access) return f();
   return scope.run(access, f);
 }
 
-/** Whose answer a cached GitHub read is: one organization's must not be served to another. "" outside a scope. */
-export function gitScopeKey(): string {
-  const access = scope.getStore()?.();
+/**
+ * Whose answer a cached GitHub read is: one organization's must not be served to another. By the organization and
+ * not by its credential: a cache is read at every badge, and one without a credential is still not another one.
+ * "" outside a scope; null = a scope that names no organization, whose answers are nobody else's.
+ */
+export function gitScopeKey(): string | null {
+  const access = scope.getStore();
   if (!access) return "";
-  return "error" in access
-    ? "none:"
-    : `${createHash("sha256").update(access.token).digest("hex").slice(0, 16)}:`;
+  const org = access.org?.();
+  return org ? `org:${org}:` : null;
 }
 
 export class NoGitAccess extends Error {}

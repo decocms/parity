@@ -36,7 +36,7 @@ import {
   tripAccount,
 } from "../agent-runtime/token-pool.mjs";
 import { credentialsOf } from "../hub/agent-grants.ts";
-import type { GitAccess } from "../hub/org-git.ts";
+import type { GitAccess, OrgGit } from "../hub/org-git.ts";
 import { type CredentialBox, CredentialLocked, credentialBox } from "./credential-box.ts";
 import { type ChildEnv, TOOLS, TOOL_KINDS, type ToolKind, readTool, toolsEnv } from "./org-tools.ts";
 
@@ -835,6 +835,10 @@ export function createOrgAccounts(o: { dir?: string; key?: string; keyFile?: str
       const t = this.toolsFor(org, { github: true });
       return "error" in t ? t : { token: t.secrets.GH_TOKEN as string };
     },
+    /** `gitFor` as a scope (`withGitAccess`): asked at each call, with the organization readable without it. */
+    gitOf(org: () => string | undefined): OrgGit {
+      return Object.assign(() => this.gitFor(org()), { org });
+    },
     /**
      * A Claude session the hub starts for an organization outside a page loop (the project form's launch, the
      * general chat). It runs `git` and `gh` itself, so GitHub is required; the CMS and the catalog's store are
@@ -856,7 +860,7 @@ export function createOrgAccounts(o: { dir?: string; key?: string; keyFile?: str
         credential,
         tools,
         /** The hub's own `git` and `gh` around the loop: fetch, push, PR and deploy lookups. */
-        git: () => this.gitFor(org),
+        git: this.gitOf(() => org),
         /** What no page can be finished without: asked before the page is claimed, not as two failed dispatches and a question. */
         missing: (): string | undefined => [credential(), tools("reviewer")].flatMap((c) => ("error" in c ? [c.error] : [])).join("; ") || undefined,
       };

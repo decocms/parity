@@ -124,7 +124,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (#909).** These are the worktree fetch, the push of unfinished work, the page loop's PR and deploy reads and its
   `parity` steps, and the board's PR badges. The project-form launch and the general chat now need that credential
   too (`409` without it). The machine's logins are never the fallback, in the webhook's and
-  the chat's polls either, and one organization's cached PR states are never served to another. Nothing changes
+  the chat's polls either, and one organization's cached PR states are never served to another, with or without a
+  credential; reading that cache does not open the credential. Nothing changes
   without sign-in.
 
 * **The go-live steps in the hub (#965 g).** `runGoLiveSources` runs source drift, the benchmark and the QA sweep

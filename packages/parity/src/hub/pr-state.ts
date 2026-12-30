@@ -187,7 +187,8 @@ export function parseGhPr(n: number, raw: unknown): PrInfo {
   };
 }
 
-const key = (ctx: PrCtx, n: number) => `${gitScopeKey()}${ctx.repo ?? ctx.cwd ?? ""}#${n}`;
+/** With no organization to tell apart, the migration does: its disk entries are adopted into this memory. */
+const key = (ctx: PrCtx, n: number) => `${gitScopeKey() ?? `none:${ctx.dir ?? ""}:`}${ctx.repo ?? ctx.cwd ?? ""}#${n}`;
 
 /** Answers of one batch of lookups, written to disk together once the batch ends (`warmPrs`). */
 type Batch = { infos: PrInfo[]; closed: boolean };
