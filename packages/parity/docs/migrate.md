@@ -850,6 +850,49 @@ aborts. The local worker keeps one git worktree per key under `.parity/worktrees
   changes what a later one installs. When a command ends, its process group is stopped, but a child that
   called `setsid` is in another group and goes on. Another OS user or a sandbox is the wall for all of these.
 
+### One page's loop (`src/hub/page-loop.ts`)
+
+```bash
+parity loop page /            # what the router would do next; starts nothing
+parity loop page / --run      # do it: paid sessions, branches, PRs, cards
+```
+
+Experimental, and nothing starts it on its own. The loop holds the page's lease in the plan, reads the state,
+asks `route()`, carries the answer out, writes down what happened, and asks again after every start and every
+end. A second loop on the same page waits for the first.
+
+- **The record is the state.** Agents write their start and stop as before; a command writes `step-start` and
+  `step-stop {outcome}`. Outcomes are `ok`, `changes`, `inconclusive`, `failed`, `lost`; a command that could
+  not run, or that exits 0 or 1 without its result, is `failed`, and never `ok`. `route check` and `qa file`
+  count by the event they write, not by their exit code. The measurement counts by its new reading.
+- **What a person does.** The hub does not merge, sign in, check out, run the break-it probes or the
+  benchmark. It parks a question that names the step, and the loop ends `waiting`. The answer is the step's outcome: `done` passes it,
+  `failed` sends it back, and any other text counts as no verdict. A gate or a QA whose PR has no deploy of its
+  current head after 15 minutes is asked for in the same way. A deploy whose status is `failure` or `error` is not
+  waited for: the step counts as refused, and the writer gets the deploy's log URL.
+- **What the triager is told.** The loop runs `parity summary` itself and puts the answer in the brief, with the
+  page's own issues and its score (the run's score is about every page). It is framed as data. A summary that
+  cannot be read is a failed step: no triager is sent without one.
+- **A page that did not change.** It is triaged again once when the last triage filed no card; after a second empty
+  one the loop asks a person, and the question names the measured issues that no open card names. When its cards
+  are all accepted or deferred, the loop stops and names them, with the issues they do not cover. A card covers an
+  issue when its finding quotes the issue's id.
+- **How it ends.** `stop` (the router's reason), `waiting` (a question is open), `paused` (the usage limit, a
+  shutdown, a lost lease), `stuck` (the same decision came again with nothing changed: it parks
+  `page <path>: loop`; the answer `retry` lets the next start go on, and any other keeps it stopped), `failed`. After any of them the next start reads the record and goes on. A pause does
+  not count as an attempt.
+- **Whose Claude account.** A migration with an `orgId` in `~/.config/parity/hub.json` runs on its organization's
+  key, from the hub's store, and stops before it claims the page when there is none. So does any migration while
+  `PARITY_HUB_SIGN_IN_ORG` is set. The command cannot see a hub started with the `--sign-in-org` flag or with
+  another `--config`. Otherwise it is the machine's pool or login, as for every other command.
+- **Whose GitHub account.** With `GH_TOKEN` in the environment of `parity loop page`, its agents use that token
+  too, for `gh` and for `git push` to `https://github.com` remotes. Without it they use the account `gh` is
+  logged in to on the machine. The token goes to the agent's process and to no file, argument or URL of parity,
+  and the step ledger redacts it. Claude Code's own session file does not: an agent that prints it leaves it there.
+- **Limits.** Turns and dollars per agent are one table, `AGENT_LIMITS` in `page-loop-steps.ts`. They are
+  provisional until measured (#911).
+- **Not the sign-off.** Its measurement walks no flow. Run the full `parity run` before go-live.
+
 ### Re-capturing does not revert decisions
 
 `buildMigrationPlan` writes every row `pending`, because the capture is all it knows. Running

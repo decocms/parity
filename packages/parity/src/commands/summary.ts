@@ -51,7 +51,7 @@ export interface Summary {
 }
 
 const RANK: Record<Issue["severity"], number> = { critical: 0, high: 1, medium: 2, low: 3 };
-const oneLine = (s: string, n = 140) => {
+export const oneLine = (s: string, n = 140) => {
   const t = s.replace(/\s+/g, " ").trim();
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
 };

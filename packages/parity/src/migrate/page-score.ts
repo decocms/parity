@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { FAIL_SCORE_CAP, capTriggers, computeScore } from "../engine/verdict.ts";
 import { discoverRuns } from "../storage/fs.ts";
+import type { Issue } from "../types/schema.ts";
 import { compared, hostOf, normPath } from "./coverage.ts";
 import type { PageReading, Together } from "./milestones.ts";
 import { loadPlan } from "./plan.ts";
@@ -87,14 +88,18 @@ function* eligibleRuns(dir: string, output: string, keep?: (r: RawRun) => boolea
   }
 }
 
+/** The findings a page's score is made of. */
+export const issuesOn = (r: RawRun, path: string): Issue[] =>
+  (Array.isArray(r.issues) ? r.issues : []).filter(
+    (i: RawRun) =>
+      typeof i?.page === "string" && normPath(i.page.replace(/::[^:]*$/, "")) === normPath(path),
+  );
+
 /** One page's score in one run that compared it; `null` when that run has no usable verdict. */
 function scoreIn(r: RawRun, path: string): number | null {
   const v = r.verdict;
   if (!v || v.status === "inconclusive" || typeof v.score !== "number") return null;
-  const mine = (Array.isArray(r.issues) ? r.issues : []).filter(
-    (i: RawRun) =>
-      typeof i?.page === "string" && normPath(i.page.replace(/::[^:]*$/, "")) === normPath(path),
-  );
+  const mine = issuesOn(r, path);
   const { score } = computeScore(mine, { pagesAnalyzed: Math.max(1, r.viewports?.length ?? 1) });
   return capTriggers([], mine).length ? Math.min(score, FAIL_SCORE_CAP) : score;
 }

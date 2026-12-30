@@ -16,6 +16,27 @@ import { realpathSync } from "node:fs";
 import { join } from "node:path";
 import { readJson } from "./data.ts";
 
+/**
+ * What an agent reaches GitHub with: this process's own `GH_TOKEN`, for `gh` and for `git push`. Without it an
+ * agent uses the account `gh` is logged in to, which may be another person's; so there is nothing to give, and
+ * that stays as it is. git takes the token from `gh`, whatever helper (a keychain) the user has set: the
+ * settings travel in the environment and name the helper, never the token.
+ */
+export function githubEnv(): Record<string, string> | undefined {
+  const token = process.env.GH_TOKEN;
+  if (!token) return undefined;
+  const helper = "credential.https://github.com.helper";
+  return {
+    GH_TOKEN: token,
+    GIT_CONFIG_COUNT: "2",
+    // An empty one drops the helpers named before it.
+    GIT_CONFIG_KEY_0: helper,
+    GIT_CONFIG_VALUE_0: "",
+    GIT_CONFIG_KEY_1: helper,
+    GIT_CONFIG_VALUE_1: "!gh auth git-credential",
+  };
+}
+
 interface GitResult {
   ok: boolean;
   out: string;

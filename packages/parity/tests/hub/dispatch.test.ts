@@ -400,6 +400,39 @@ describe("the usage ledger", () => {
   });
 });
 
+describe("an organization's credential", () => {
+  // A pool and a login are there to fall back to, and neither may be touched.
+  const poolCalls = () => {
+    vi.stubEnv("PARITY_HUB_URL", "http://127.0.0.1:1");
+    vi.stubEnv("PARITY_MACHINE_TOKEN", ["pmt", "test"].join("_"));
+    vi.stubEnv("ANTHROPIC_API_KEY", "the-operators");
+    const fetched = vi.fn(async () => new Response("{}", { status: 500 }));
+    vi.stubGlobal("fetch", fetched);
+    return fetched;
+  };
+  it("is the one the agent runs on, and the pool hears nothing of it", async () => {
+    const pool = poolCalls();
+    const sdk = fakeSdk([INIT, success()]);
+    const credential = () => ({
+      label: "main",
+      env: { ANTHROPIC_API_KEY: "the-orgs", PARITY_HUB_URL: undefined },
+    });
+    const out = await dispatch(r.input({ credential }), sdk.deps);
+    expect(out.status).toBe("done");
+    expect(sdk.seen[0]?.options.env?.ANTHROPIC_API_KEY).toBe("the-orgs");
+    expect(pool).not.toHaveBeenCalled();
+  });
+  it("its error ends the dispatch: no other account is leased", async () => {
+    const pool = poolCalls();
+    const sdk = fakeSdk([INIT, success()]);
+    const credential = () => ({ error: "no key for this organization" });
+    const out = await dispatch(r.input({ credential }), sdk.deps);
+    expect(out).toMatchObject({ status: "failed", reason: "no key for this organization" });
+    expect(sdk.seen).toHaveLength(0);
+    expect(pool).not.toHaveBeenCalled();
+  });
+});
+
 describe("the hub's account pool", () => {
   const hub = (status: number, body: unknown) => {
     vi.stubEnv("PARITY_HUB_URL", "http://127.0.0.1:1");

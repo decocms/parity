@@ -160,6 +160,24 @@ describe("parity route check", () => {
     expect(routeCheckCommand({ dir: tmp.path, card: "c1", pr: "7", diffFiles: f })).toBe(0);
   });
 
+  it("a step added to the PR's own route counts when it passed, and only then", () => {
+    const planned = ["fixer", "deterministic", "merge"].map(step);
+    const f = join(tmp.path, "d.diff");
+    writeFileSync(f, cssDiff);
+    const logged = vi.spyOn(console, "log").mockImplementation(() => {});
+    const check = (gate: object) => {
+      const qa = { mode: "deterministic", verdict: "identical" };
+      writeFileSync(join(tmp.path, "migration.json"), JSON.stringify({ queue: [{ id: "c1", title: "t", route: planned }], gates: { "7": { qa, ...gate } } }));
+      const code = routeCheckCommand({ dir: tmp.path, card: "c1", pr: "7", diffFiles: f, json: true });
+      return [code, JSON.parse(String(logged.mock.calls.at(-1)?.[0])).missing.map((m: { step: string; state: string }) => `${m.step} ${m.state}`)];
+    };
+    const route = ["gate", "deterministic"].map(step);
+    expect(check({ route, steps: { gate: "passed" } })).toEqual([0, []]);
+    expect(check({ route: ["gate", "deterministic"], steps: { gate: "passed" } })).toEqual([0, []]);
+    expect(check({ route, steps: { gate: "failed" } })).toEqual([1, ["gate not-recorded"]]);
+    expect(check({ steps: { gate: "passed" } })).toEqual([1, ["gate not-on-route"]]);
+  });
+
   it("no route or no diff cannot judge (exit 2)", () => {
     expect(run([], cssDiff).code).toBe(2);
     expect(run(STYLE_ROUTE, "").code).toBe(2);

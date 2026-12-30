@@ -95,6 +95,8 @@ describe("prompts live in skills/, not in the code (#916)", () => {
       ["report/visual-prompt-builder.ts", "_No visual comparison ran in this run"],
       // Asks a person at the terminal, not an agent.
       ["engine/interactive-module-prompt.ts", "  Type numbers to UNCHECK"],
+      // The label above the findings of a task: the data follows it.
+      ["hub/page-loop-steps.ts", "Findings (each one in full"],
     ];
     // The detector sees each shape it exists for, and not a comment or a short label.
     expect(agentText("a.ts", 'const lines = ["You are a parity worker."];')).toHaveLength(1);
