@@ -14,6 +14,7 @@ import { type Server, createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { unpublishedRead } from "../../src/hub/unpublished.ts";
 import { CredentialLocked, credentialBox } from "../../src/server/credential-box.ts";
 import { SUBSCRIPTION_REFUSED, createOrgAccounts } from "../../src/server/hub-accounts.ts";
 import { type HubOptions, startHub } from "../../src/server/hub.ts";
@@ -868,6 +869,74 @@ echo '{}'
     expect(ran()).toEqual([]);
   });
 
+  it("the webhook's poll asks GitHub as the migration's organization, never as the machine", async () => {
+    const bin = join(tmp.path, "fake-bin");
+    const seen = join(tmp.path, "gh-seen");
+    mkdirSync(bin);
+    mkdirSync(seen);
+    writeFileSync(join(bin, "gh"), `#!/bin/sh\nenv > '${seen}'/"$$"\necho '{}'\n`, { mode: 0o755 });
+    vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
+    vi.stubEnv("GH_TOKEN", "gho_RECOGNIZABLE_OF_THE_OPERATOR");
+    // A clean worktree with a commit no remote has, whose branch has a PR: what makes a poll ask GitHub.
+    for (const id of ["alpha", "bravo"] as const) {
+      const target = join(tmp.path, "targets", id);
+      const wt = join(target, ".parity", "worktrees", "fix-card");
+      mkdirSync(target, { recursive: true });
+      const g = (...a: string[]) =>
+        execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...a], {
+          cwd: target,
+        });
+      g("init", "-q");
+      g("commit", "-q", "--allow-empty", "-m", "work");
+      g("worktree", "add", "-q", "-b", "fix-card", wt);
+      writeFileSync(
+        join(dirs[id], "migration.json"),
+        JSON.stringify({
+          phase: "fix",
+          target: { repo: `acme/${id}`, dir: target },
+          gates: { card: { branch: "fix-card", pr: 51 } },
+        }),
+      );
+    }
+    const only = (id: "alpha" | "bravo", org: typeof A): Partial<HubOptions> => ({
+      migrations: [{ id, dir: dirs[id], orgId: org.id }],
+      signIn: { org: org.id, studioUrl: studio.url, admins: ["user_boss"], now: () => clock },
+    });
+    const ran = () => readdirSync(seen).map((f) => readFileSync(join(seen, f), "utf8"));
+    const polled = (id: "alpha" | "bravo") =>
+      vi.waitFor(
+        () => {
+          expect(existsSync(join(tmp.path, `${id}-notified.json`))).toBe(true);
+          expect(unpublishedRead(dirs[id]).readAt).not.toBeNull();
+        },
+        { timeout: 8_000, interval: 50 },
+      );
+    const polling = (id: "alpha" | "bravo") => ({
+      notifyUrl: "https://hooks.example.com/x",
+      notifyPost: async () => true,
+      notifyFile: join(tmp.path, `${id}-notified.json`),
+    });
+
+    // No GitHub credential: the worktree is read, and no `gh` starts.
+    await start({ ...only("alpha", A), ...polling("alpha") });
+    await polled("alpha");
+    expect(unpublishedRead(dirs.alpha).items).toHaveLength(1);
+    await hub.close();
+    expect(ran()).toEqual([]);
+
+    // Added on a hub without this migration: a page load there would read the worktree first, and the poll would not.
+    await start({ ...only("bravo", B), migrations: [{ id: "x", dir: dirs.alpha, orgId: B.id }] });
+    await addTool(await as(B, "admin"), "github", "of-b", { token: GH_B });
+    await hub.close();
+    await start({ ...only("bravo", B), ...polling("bravo") });
+    await polled("bravo");
+    await vi.waitFor(() => expect(ran().join()).toContain("PATH="), { timeout: 8_000 });
+    expect(ran()).toHaveLength(1); // of both polls: a late `gh` of the first one would show here
+    expect(ran()[0]).toContain(`GH_TOKEN=${GH_B}\n`);
+    expect(ran()[0]).not.toContain("OF_THE_OPERATOR");
+    rmSync(seen, { recursive: true }); // it holds the token the checks after each test look for on disk
+  });
+
   it("the general chat runs on it too", async () => {
     const out = join(tmp.path, "child-env");
     const bin = join(tmp.path, "claude");
@@ -904,7 +973,11 @@ echo '{}'
     const [hash, oauth, gh, ssh] = readFileSync(out, "utf8").trim().split("\n") as string[];
     expect(hash).toContain(createHash("sha256").update(KEY_A).digest("hex"));
     expect(oauth).toBe("0");
-    expect(gh).toContain(createHash("sha256").update(TOOL_BODY.github.token as string).digest("hex"));
+    expect(gh).toContain(
+      createHash("sha256")
+        .update(TOOL_BODY.github.token as string)
+        .digest("hex"),
+    );
     expect(ssh).toBe("0");
   });
 

@@ -9,6 +9,7 @@
  * the machine's login again. Here the scope is set once at each entry, and every call below reads it.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
+import { createHash } from "node:crypto";
 import { type ChildEnv, toolsEnv } from "../server/org-tools.ts";
 
 /** The organization's GitHub token, or why there is none. */
@@ -23,6 +24,15 @@ const scope = new AsyncLocalStorage<() => GitAccess>();
 export function withGitAccess<T>(access: (() => GitAccess) | undefined, f: () => T): T {
   if (!access) return f();
   return scope.run(access, f);
+}
+
+/** Whose answer a cached GitHub read is: one organization's must not be served to another. "" outside a scope. */
+export function gitScopeKey(): string {
+  const access = scope.getStore()?.();
+  if (!access) return "";
+  return "error" in access
+    ? "none:"
+    : `${createHash("sha256").update(access.token).digest("hex").slice(0, 16)}:`;
 }
 
 export class NoGitAccess extends Error {}

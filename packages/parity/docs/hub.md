@@ -399,8 +399,11 @@ organization's credential, never the hub's own.
 - **Preflight** (`targetPreflight`, also callable on its own): refused when the branch the run writes to is
   the default branch and is not protected (classic protection, or a ruleset with a pull-request rule), or when
   that cannot be read. With no `target.branch` on record, the run writes to the default branch.
-- **Actions off** (`target.actions: "disabled"`, checked after the write); when it cannot be switched off, a
-  question is parked and the run goes on. **`conventions.packageManager`** from the lockfile of the
+- **Actions off** (`target.actions: "disabled"`, checked after the write). On a repository the run created it is
+  automatic. On one that already existed it turns off somebody's workflows, so the contract has to name it
+  (`disable-actions:<owner>/<name>` in `autonomy.authorized`) or the run waits, before its first push, for the
+  answer to `repo-setup: disable-actions:<owner>/<name>`: `disable` or `keep on`. When it cannot be switched
+  off, a question is parked and the run goes on. **`conventions.packageManager`** from the lockfile of the
   migration branch, else the `packageManager` field; two lockfiles are asked, none is left unrecorded.
 
 Values already on record are kept. Not here yet: the template copy and the starter theme, and

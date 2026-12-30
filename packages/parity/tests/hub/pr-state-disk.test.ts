@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { componentCard, warmCardPr } from "../../src/hub/card.ts";
+import { withGitAccess } from "../../src/hub/org-git.ts";
 import { peekPr, prCtx, setGhRunner, warmPrs } from "../../src/hub/pr-state.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
@@ -64,6 +65,38 @@ describe("pr-state disk cache", () => {
     // one rewrite: every entry carries the same stamp
     expect(new Set(Object.values<{ at: number }>(disk(dir).prs).map((e) => e.at)).size).toBe(1);
     tmp.cleanup();
+  });
+});
+
+describe("pr-state memory cache", () => {
+  it("one organization's answer is not served to another that names the same repository", async () => {
+    const ctx = { repo: "acme/shared" };
+    // One runner for both: setting another one empties the cache this is about.
+    let up = true;
+    setGhRunner(async () => {
+      if (!up) throw new Error("no access");
+      return ghJson({ state: "MERGED", title: "of A" });
+    });
+    await withGitAccess(
+      () => ({ token: "a" }),
+      () => warmPrs(ctx, [7]),
+    );
+    up = false;
+    for (const access of [{ token: "b" }, { error: "no credential" }])
+      await withGitAccess(
+        () => access,
+        async () => {
+          await warmPrs(ctx, [7]);
+          expect(peekPr(ctx, 7)).toEqual({ number: 7, state: "unknown" });
+        },
+      );
+    // A's own is still there.
+    expect(
+      withGitAccess(
+        () => ({ token: "a" }),
+        () => peekPr(ctx, 7).title,
+      ),
+    ).toBe("of A");
   });
 });
 

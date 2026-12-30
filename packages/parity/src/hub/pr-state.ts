@@ -3,7 +3,7 @@ import { closeSync, existsSync, openSync, readSync, renameSync, statSync, writeF
 import { basename, dirname, join } from "node:path";
 import { readJson } from "./data.ts";
 import { withWriteLock } from "./dir-lock.ts";
-import { gitChildEnv } from "./org-git.ts";
+import { gitChildEnv, gitScopeKey } from "./org-git.ts";
 
 /**
  * A card's PR as GitHub says it right now. The hub never trusts `queue[].pr` alone: a number says
@@ -187,7 +187,7 @@ export function parseGhPr(n: number, raw: unknown): PrInfo {
   };
 }
 
-const key = (ctx: PrCtx, n: number) => `${ctx.repo ?? ctx.cwd ?? ""}#${n}`;
+const key = (ctx: PrCtx, n: number) => `${gitScopeKey()}${ctx.repo ?? ctx.cwd ?? ""}#${n}`;
 
 /** Answers of one batch of lookups, written to disk together once the batch ends (`warmPrs`). */
 type Batch = { infos: PrInfo[]; closed: boolean };

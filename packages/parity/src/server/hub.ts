@@ -1379,9 +1379,14 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     server.listen(opts.port ?? 4400, host, () => ready());
   });
   const addr = server.address() as AddressInfo;
+  // The two polls belong to no request, so nobody set a scope for them (org-git.ts): each migration is read as its
+  // own organization, and whatever else a poll reaches is refused instead of running on the machine's logins.
+  const summaryOf = (s: LocalSource, m: Migration) =>
+    withGitAccess(signIn ? () => orgAccounts.gitFor(s.orgId) : undefined, () => m.summary()).catch(() => null);
+  const noOrg = signIn ? () => ({ error: "this poll belongs to no organization" }) : undefined;
   // ponytail: polls the migrations the hub started with; a launched one is watched after a restart.
   // Always running, idle until a webhook is set: the settings page sets (or removes) it while the hub runs.
-  const stopNotify = startNotifier({
+  const stopNotify = withGitAccess(noOrg, () => startNotifier({
     url: () => settings.get("notifyUrl"),
     post: opts.notifyPost,
     file: opts.notifyFile ?? join(homedir(), ".config", "parity", "notified.json"),
@@ -1393,7 +1398,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       Promise.all(
         announced.map(async (s) => {
           const m = byId.get(s.id);
-          const sum = m ? await m.summary().catch(() => null) : null;
+          const sum = m ? await summaryOf(s, m) : null;
           return {
             id: s.id,
             name: m?.name ?? s.id,
@@ -1404,8 +1409,8 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
           };
         }),
       ),
-  });
-  const stopChat = startChatSink({
+  }));
+  const stopChat = withGitAccess(noOrg, () => startChatSink({
     cfg: chatCfg,
     fetch: opts.chatFetch,
     file: chatFile,
@@ -1414,12 +1419,12 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       Promise.all(
         announced.map(async (s): Promise<ChatWatched> => {
           const m = byId.get(s.id);
-          const sum = m ? await m.summary().catch(() => null) : null;
+          const sum = m ? await summaryOf(s, m) : null;
           const rs = (sum?.runState ?? null) as { status?: string; reason?: string } | null;
           return { id: s.id, name: m?.name ?? s.id, dir: s.dir, runStatus: rs?.status, runReason: rs?.reason };
         }),
       ),
-  });
+  }));
   return {
     port: addr.port,
     url: listening(),
