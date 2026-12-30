@@ -173,6 +173,23 @@ export function getTarget(name: string): Target | undefined {
   return Object.hasOwn(TARGETS, name) ? TARGETS[name] : undefined;
 }
 
+/** The pair's transpiler, or why it has none. Pure: the run router reads it to order the phases. */
+export function transpilerFor(
+  source: string | undefined,
+  target: string | undefined,
+): { transpiler: Transpiler } | { reason: string } {
+  const t = target ? getTarget(target) : undefined;
+  if (!source) return { reason: "no source kind is recorded (source.kind)" };
+  if (!t) return { reason: `no registered target is recorded (${target ?? "none"})` };
+  const transpiler =
+    t.transpilers && Object.hasOwn(t.transpilers, source) ? t.transpilers[source] : undefined;
+  return transpiler
+    ? { transpiler }
+    : {
+        reason: `no mechanical transpiler exists from ${source} to ${t.id}: every component is ported`,
+      };
+}
+
 /** The registered target whose checkout this is, by its own `detect`; null = none says so. */
 export function detectTarget(dir: string): Target | null {
   const seen = new Set<Target>(Object.values(TARGETS));
@@ -199,5 +216,9 @@ export function targetUsesPlatformLogin(target: string | undefined): boolean {
 export function listTargets(): Array<{ id: string; label: string; platformLogin: boolean }> {
   const seen = new Map<string, Target>();
   for (const t of Object.values(TARGETS)) seen.set(t.id, t);
-  return [...seen.values()].map((t) => ({ id: t.id, label: t.label, platformLogin: t.platformLogin === true }));
+  return [...seen.values()].map((t) => ({
+    id: t.id,
+    label: t.label,
+    platformLogin: t.platformLogin === true,
+  }));
 }

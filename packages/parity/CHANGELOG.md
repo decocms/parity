@@ -99,6 +99,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   history, no `.env*`) when the branch has no code yet, and commits what it produced; any other pair goes to
   porting, and the event says so. It refuses a second run, ported work, a branch with other code and the source
   repository itself.
+* **Workflows and the transpiler join the run (#966 e, f).** `workflows`, `transpile` and `migrate-script` are
+  phases of steps in the run loop, for both callers, on the organization's credentials. A pair with a transpiler
+  runs it in `migrate-script`, then `conventions`, then `workflows`; any other pair goes `workflows` →
+  `transpile` → `porting`.
 * **Steps that write code share the migration branch (#966).** `template-bootstrap`, `workflows` and the
   transpiler work in a worktree of `origin/<target.branch>` and publish with one plain push, or a PR a person
   merges when the migration branch is the default one (`src/hub/branch-tree.ts`). Every porter is cut from that

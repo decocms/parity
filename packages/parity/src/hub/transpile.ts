@@ -25,12 +25,14 @@ import { join, resolve } from "node:path";
 import { emitEvent } from "../events.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { getSource } from "../migrate/sources/index.ts";
-import { type Target, type Transpiler, getTarget } from "../migrate/targets/index.ts";
+import { type Target, getTarget, transpilerFor } from "../migrate/targets/index.ts";
 import { type BranchTree, branchTarget, codeIn, onMigrationBranch } from "./branch-tree.ts";
 import { contractGate } from "./contract.ts";
 import { readEvents, readJson } from "./data.ts";
 import { said } from "./target-repo.ts";
 import { runProcess } from "./worker.ts";
+
+export { transpilerFor };
 
 // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
 type Json = Record<string, any>;
@@ -80,23 +82,6 @@ export interface TranspileDeps {
    * variables taken out of it whatever it is.
    */
   env: NodeJS.ProcessEnv;
-}
-
-/** The pair's transpiler, or why it has none. */
-export function transpilerFor(
-  source: string | undefined,
-  target: string | undefined,
-): { transpiler: Transpiler } | { reason: string } {
-  const t = target ? getTarget(target) : undefined;
-  if (!source) return { reason: "no source kind is recorded (source.kind)" };
-  if (!t) return { reason: `no registered target is recorded (${target ?? "none"})` };
-  const transpiler =
-    t.transpilers && Object.hasOwn(t.transpilers, source) ? t.transpilers[source] : undefined;
-  return transpiler
-    ? { transpiler }
-    : {
-        reason: `no mechanical transpiler exists from ${source} to ${t.id}: every component is ported`,
-      };
 }
 
 const isDir = (p: string) => {

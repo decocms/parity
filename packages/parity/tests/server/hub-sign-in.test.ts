@@ -1039,7 +1039,9 @@ describe("hub: sign in with Studio", () => {
       "porting",
       "target-repo",
       "template",
+      "transpile",
       "verification",
+      "workflows",
     ]);
     expect(await view()).toMatchObject({ inHub: true });
 

@@ -5,7 +5,8 @@
  *
  * What holds:
  *   - It runs once the target has code: the second step of `template-bootstrap`, after the template copy or the
- *     adoption of a branch that already had code. A `deco-fresh` source has none until `migrate-script`.
+ *     adoption of a branch that already had code. A `deco-fresh` source has none until `migrate-script`, where
+ *     it runs again after the transpiler.
  *   - An empty answer is a failure with its reason: no file read, no rule, or no gate. A brief with no gates
  *     lets a port that breaks the target's build through.
  *   - Scout reads a worktree of the migration branch as origin has it, removed at the end: the checkout may be
@@ -20,7 +21,7 @@ import { emitEvent } from "../events.ts";
 import { skillPart } from "../llm/skill.ts";
 import { writeStateAtomic } from "../migrate/state-file.ts";
 import { contractGate } from "./contract.ts";
-import { readJson } from "./data.ts";
+import { readEvents, readJson } from "./data.ts";
 import { withWriteLock } from "./dir-lock.ts";
 import { readResult } from "./discovery.ts";
 import {
@@ -90,7 +91,11 @@ export async function runConventions(
     return end({ status: "failed", reason: `cannot read ${join(dir, "migration.json")}` });
   if (state.conventions?.rules?.length && state.conventions?.gates?.length)
     return end({ status: "recorded", recorded: [], kept: ["rules", "gates"] });
-  if (state.source?.kind === "deco-fresh")
+  // In `template-bootstrap` the branch has no code yet; in `migrate-script`, after the transpiler, it has.
+  if (
+    state.source?.kind === "deco-fresh" &&
+    !readEvents(dir).some((e) => e.type === "transpile-end" && e.status === "transpiled")
+  )
     return end({
       status: "skipped",
       reason: "the source is deco-fresh: the target has no code until migrate-script",

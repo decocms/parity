@@ -1019,6 +1019,16 @@ asks again. One answer at a time: run a page's loop, move the phase, park a ques
   `conventions-end`): `scout` with `find-conventions` on a worktree of `target.branch`, its answer read with zod
   (files read, `rules`, `gates`, `packageManager`), recorded only where nothing is. No file, no rule or no gate
   is a failure. With both steps through, the phase moves to `workflows`.
+- **Workflows, the transpiler and the script.** `workflows` runs `runWorkflows` (`workflows-end`, `done`),
+  `transpile` runs the pick, `runTranspile` (`transpile-end`, `transpiled` or `none`), and `migrate-script` runs
+  the transpiler. Both work on the migration branch ([hub.md](hub.md#workflows-and-previews)). The order depends
+  on the pair (`transpilerFor` in `src/migrate/targets/index.ts`). A pair without a transpiler goes `workflows`
+  → `transpile` (which records `none`) → `porting`. A pair with one (`deco-fresh` → `tanstack-deco`) has no
+  target tree before the transpiler ran, so its `workflows` and `transpile` visits run no step, and
+  `migrate-script` runs the transpiler, then `conventions` (skipped in `template-bootstrap` for that source),
+  then `workflows`, then moves to `build-green`. A pair nobody recorded runs the pick, which fails with the reason
+  instead of going to porting. A transpiler that went through is never run again, even when the run comes back to
+  `migrate-script`.
 - **Navigation strategy.** `nav-strategy` runs `runNavStrategy` (`src/hub/nav-strategy.ts`, `nav-strategy-end`):
   by default (`autonomy.contract.navigation: "as-source"`) each route keeps what production does. `parity nav-modes`
   measures it (`qa/nav-strategy/measured.json`), what the owner recorded wins, and a route nothing could tell is

@@ -13,6 +13,7 @@
  */
 import { normPath } from "../migrate/coverage.ts";
 import { type MigrationPlan, type PageStatus, isExpired } from "../migrate/plan.ts";
+import { transpilerFor } from "../migrate/targets/index.ts";
 import type { ParkInput, Question } from "../questions.ts";
 import { type RoutesResolution, inScope } from "../scope/routes.ts";
 import type { nextAfterVerification } from "./round-verify.ts";
@@ -51,6 +52,10 @@ export const STEP_ENDS = {
   conventions: { event: "conventions-end", done: ["recorded", "skipped"] },
   /** `runNavStrategy` (`nav-strategy.ts`): SPA or full reload per route, and the cards of what must change. */
   "nav-strategy": { event: "nav-strategy-end", done: ["decided", "skipped"] },
+  /** `runWorkflows` (`workflows.ts`): deploy workflows out, the worker's identity, hosting through deployer. */
+  workflows: { event: "workflows-end", done: ["done"] },
+  /** `runTranspile` (`transpile.ts`): the pair's transpiler on the migration branch, or that it has none. */
+  transpile: { event: "transpile-end", done: ["transpiled", "none"] },
 } as const satisfies Record<string, { event: string; done: readonly string[] }>;
 export type StepId = keyof typeof STEP_ENDS;
 /**
@@ -118,6 +123,8 @@ export interface RunState {
   } | null;
   /** The last round the run opened (`round-start`): a loop of one of its pages from before it was the last round's. */
   roundStart: { round: number; atMs: number; pages: string[] } | null;
+  /** `source.kind` and the target's id (`target.platform`): whether the pair has a transpiler orders the setup. */
+  pair: { source: string | null; target: string | null };
   /**
    * By normalized path: the page's newest measurement (the ruler its loop stops on; `score: null` = no
    * usable verdict) and its target (its milestone's, else the contract's; null = none recorded).
@@ -217,24 +224,6 @@ const BY_HAND: Record<string, { file: string; todo: string; next: string[]; issu
     next: ["repo-setup"],
     issue: "#966",
   },
-  workflows: {
-    file: "workflows.md",
-    todo: "scaffold the CI files (inactive) and set up the preview deploys",
-    next: ["transpile"],
-    issue: "#966",
-  },
-  transpile: {
-    file: "transpile.md",
-    todo: "pick the mechanical transpiler of the pair, if there is one, and record which row applied",
-    next: ["migrate-script", "porting"],
-    issue: "#966",
-  },
-  "migrate-script": {
-    file: "porting.md",
-    todo: "run the pair's migration script",
-    next: ["build-green"],
-    issue: "#966",
-  },
   "framework-upgrade": {
     file: "framework-upgrade.md",
     todo: "move the site to the framework's next major with the upstream script, and turn its report into cards",
@@ -283,7 +272,15 @@ const LOOP_PHASES = [
  * question waits on it by id. Every step spends the budget the contract states, so none runs before the owner
  * confirmed it.
  */
-const BY_STEPS: Record<string, { steps: StepId[]; next: (s: RunState) => string }> = {
+const BY_STEPS: Record<
+  string,
+  {
+    steps: StepId[] | ((s: RunState) => StepId[]);
+    next: (s: RunState) => string;
+    /** Why a visit that runs no step goes straight on. */
+    none?: (s: RunState) => string;
+  }
+> = {
   discovery: { steps: ["discovery"], next: () => "reconcile" },
   reconcile: { steps: ["plan"], next: () => "repo-setup" },
   "repo-setup": {
@@ -293,7 +290,29 @@ const BY_STEPS: Record<string, { steps: StepId[]; next: (s: RunState) => string 
   },
   "template-bootstrap": { steps: ["template", "conventions"], next: () => "workflows" },
   "nav-strategy": { steps: ["nav-strategy"], next: () => "triage" },
+  // A pair with a transpiler has no target tree before it ran: `wrangler.jsonc`, whose identity `workflows`
+  // sets, is the transpiler's output. Its `workflows` and `conventions` run in `migrate-script`, after it
+  // (`phases/transpile.md`, "Order").
+  workflows: {
+    steps: (s) => (transpiler(s) ? [] : ["workflows"]),
+    next: () => "transpile",
+    none: (s) => `${pairOf(s)} has a transpiler: workflows runs after it, in migrate-script`,
+  },
+  // The pick. A pair with none records it (`none`, or a failure for a pair nobody recorded): "no mechanical
+  // path" is an answer, "we did not look" is not.
+  transpile: {
+    steps: (s) => (transpiler(s) ? [] : ["transpile"]),
+    next: (s) => (transpiler(s) ? "migrate-script" : "porting"),
+    none: (s) => `${pairOf(s)} has the transpiler ${transpiler(s)}: it runs in migrate-script`,
+  },
+  "migrate-script": { steps: ["transpile", "conventions", "workflows"], next: () => "build-green" },
 };
+const pairOf = (s: RunState) => `${s.pair.source ?? "unknown"} → ${s.pair.target ?? "unknown"}`;
+/** The pair's transpiler by name; null = none, or a pair not recorded. */
+function transpiler(s: RunState): string | null {
+  const t = transpilerFor(s.pair.source ?? undefined, s.pair.target ?? undefined);
+  return "transpiler" in t ? t.transpiler.name : null;
+}
 /**
  * The phases porting runs, each with where the run goes once it says `ported`: nothing in scope is pending, the
  * target builds, and the batch is merged. After the green build comes a fork (`content`, or `framework-upgrade`
@@ -448,17 +467,23 @@ export function runRoute(state: RunState): RunDecision {
   function steps(id: string): RunDecision {
     const spec = BY_STEPS[id] as (typeof BY_STEPS)[string];
     if (!state.confirmed) return contract();
-    // Only this visit's: an end from before the phase was set back here is not this one's answer.
+    // Only this visit's: an end from before the phase was set back here is not this one's answer. But a
+    // transpiler that went through went through for the migration: run again over the code after it, it refuses.
     const endsOf = (step: StepId) =>
-      (state.steps[step] ?? []).filter((d) => d.atMs >= (state.phaseAtMs ?? 0));
-    const step = spec.steps.find((s) => endsOf(s).at(-1)?.status !== "done");
+      (state.steps[step] ?? []).filter(
+        (d) => d.atMs >= (state.phaseAtMs ?? 0) || (step === "transpile" && d.status === "done"),
+      );
+    const list = typeof spec.steps === "function" ? spec.steps(state) : spec.steps;
+    const step = list.find((s) => endsOf(s).at(-1)?.status !== "done");
     if (!step)
       return say({
         do: "step",
         step: "phase",
         to: spec.next(state),
-        reason: `${spec.steps.join(", ")} went through`,
-        facts: Object.fromEntries(spec.steps.map((s) => [s, endsOf(s).at(-1)?.atMs])),
+        reason: list.length
+          ? `${list.join(", ")} went through`
+          : (spec.none?.(state) ?? "no step to run"),
+        facts: Object.fromEntries(list.map((s) => [s, endsOf(s).at(-1)?.atMs])),
       });
     const ends = endsOf(step);
     const last = ends.at(-1);

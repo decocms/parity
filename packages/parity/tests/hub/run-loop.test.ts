@@ -468,8 +468,20 @@ describe("phases of steps", () => {
     const conventions = vi.fn(async () =>
       emitEvent(s.dir, "conventions-end", { status: "recorded" }),
     );
+    const workflows = vi.fn(async () => emitEvent(s.dir, "workflows-end", { status: "done" }));
+    const transpile = vi.fn(async () =>
+      emitEvent(s.dir, "transpile-end", { status: "none", next: "porting" }),
+    );
     const more = await run({
-      steps: { discovery, plan, "target-repo": target, template, conventions },
+      steps: {
+        discovery,
+        plan,
+        "target-repo": target,
+        template,
+        conventions,
+        workflows,
+        transpile,
+      },
     });
     // No end on record is no discovery: it runs again, then each phase of steps in turn, up to one by hand.
     expect(more.decisions).toEqual([
@@ -482,12 +494,16 @@ describe("phases of steps", () => {
       "template #1",
       "conventions #1",
       "phase workflows",
-      "park run: phase workflows",
+      "workflows #1",
+      "phase transpile",
+      "transpile #1",
+      "phase porting",
+      "park run: phase porting",
     ]);
     same(more.decisions);
-    const steps = [discovery, plan, target, template, conventions];
-    expect(steps.map((f) => f.mock.calls.length)).toEqual([1, 1, 1, 1, 1]);
-    expect(state().phase).toBe("workflows");
+    const steps = [discovery, plan, target, template, conventions, workflows, transpile];
+    expect(steps.map((f) => f.mock.calls.length)).toEqual([1, 1, 1, 1, 1, 1, 1]);
+    expect(state().phase).toBe("porting");
   });
 
   it("ports after the preflight, builds green in its own phase, then asks which side of the fork follows", async () => {
