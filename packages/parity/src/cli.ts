@@ -2973,7 +2973,7 @@ program
 const capabilities = program
   .command("capabilities")
   .description(
-    "What this migration turns on and off (.parity/capabilities.json): purchase-journey, catalog, cms-content, login, perf, browser-sweep. Without the file the defaults come from siteProfile and the intake (a content site starts without purchase-journey, catalog and login). An invalid file or an unknown capability is exit 2, never 'all on'. Every edit logs a capabilities-changed event. `run`, `e2e`, `sweep`, `check` and `readiness` obey it and report what is off as excluded, never as a pass; agent dispatch does not read it yet. See docs/capabilities.md.",
+    "What this migration turns on and off (.parity/capabilities.json): purchase-journey, catalog, cms-content, login, perf, browser-sweep. Without the file the defaults come from siteProfile and the intake (a content site starts without purchase-journey, catalog and login). An invalid file or an unknown capability is exit 2, never 'all on'. Every edit logs a capabilities-changed event. `run`, `e2e`, `sweep`, `check` and `readiness` obey it and report what is off as excluded, never as a pass; the hub's dispatch refuses an agent that is off; the plugin's does not read it yet. See docs/capabilities.md.",
   )
   // Without this the parent takes a subcommand's --dir and the edit lands in ./.parity instead.
   .enablePositionalOptions()

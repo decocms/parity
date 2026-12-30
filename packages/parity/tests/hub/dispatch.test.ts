@@ -433,6 +433,36 @@ describe("an organization's credential", () => {
   });
 });
 
+describe("an agent whose capability is off", () => {
+  const off = (json: string) => writeFileSync(join(r.dir, "capabilities.json"), json);
+  const PERF_OFF = JSON.stringify({ enabled: { perf: false }, reasons: { perf: "not now" } });
+  it("is refused before anything starts, with the reason", async () => {
+    off(PERF_OFF);
+    const sdk = fakeSdk([INIT, success()]);
+    await expect(dispatch(r.input({ agent: "perf-optimizer" }), sdk.deps)).rejects.toThrow(
+      /perf-optimizer was not started: capability perf is off \(not now\)/,
+    );
+    expect(sdk.seen).toHaveLength(0);
+    expect(r.events("agent-start")).toHaveLength(0);
+  });
+  it.each(["{", '{"enabled":{"nope":false}}'])("an invalid file denies: %s", async (json) => {
+    off(json);
+    const sdk = fakeSdk([INIT, success()]);
+    await expect(dispatch(r.input(), sdk.deps)).rejects.toThrow(/invalid/);
+    expect(sdk.seen).toHaveLength(0);
+  });
+  it.each([
+    ["another capability's agent", "fixer", PERF_OFF],
+    ["the agent, with its capability on", "perf-optimizer", '{"enabled":{"perf":true}}'],
+    ["the agent, with no file", "perf-optimizer", null],
+  ])("does not refuse %s", async (_, agent, json) => {
+    if (json) off(json);
+    expect((await dispatch(r.input({ agent }), fakeSdk([INIT, success()]).deps)).status).toBe(
+      "done",
+    );
+  });
+});
+
 describe("the hub's account pool", () => {
   const hub = (status: number, body: unknown) => {
     vi.stubEnv("PARITY_HUB_URL", "http://127.0.0.1:1");

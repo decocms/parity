@@ -94,6 +94,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   before it is saved. Saving needs the admin token and logs `capabilities-changed {by: "hub"}`; an
   invalid file is an error, never "all on". Go-live lists excluded items with their reason, apart from
   what passed. New: `GET|PUT /api/capabilities`, `POST /api/capabilities/preview`, MCP `CAPABILITIES`.
+* **The hub's `dispatch()` refuses an agent whose capability is off (#903, part c),** before anything starts and
+  with the recorded reason. An invalid `capabilities.json` refuses every agent. The plugin's own dispatch does
+  not read it yet. See `docs/capabilities.md`.
 * **Pages, Rounds and Go-live in the MCP App,** drawn with the browser's own components. Go-live is read-only
   there and says where the owner changes each thing. A failed read of the readiness list, the coverage, the
   routes or the time now says so, in the browser too, where it stayed on "reading" for ever; and with no run
