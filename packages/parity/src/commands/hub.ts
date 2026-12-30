@@ -4,6 +4,7 @@ import chalk from "chalk";
 import { isLoopback, startHub } from "../server/hub.ts";
 import { DEFAULT_CONFIG, resolveSources } from "../server/hub-config.ts";
 import { DEFAULT_SETTINGS_FILE, type SettingKey } from "../server/hub-settings.ts";
+import { KEY_ENV } from "../server/credential-box.ts";
 
 /**
  * `parity hub` — the run on a phone. See src/server/hub.ts for why this is its
@@ -70,6 +71,9 @@ export async function hubCommand(opts: HubCommandOptions): Promise<number> {
     publicUrl: opts.publicUrl !== undefined ? "flag" : "env",
     ...Object.fromEntries(Object.keys(chatGiven).map((k) => [k, "env" as const])),
   };
+  // Read once and dropped: every process the hub starts inherits its environment, agents included.
+  const credentialsKey = process.env[KEY_ENV];
+  delete process.env[KEY_ENV];
   let handle: Awaited<ReturnType<typeof startHub>>;
   let sources: ReturnType<typeof resolveSources>;
   try {
@@ -101,6 +105,8 @@ export async function hubCommand(opts: HubCommandOptions): Promise<number> {
       settingsFile: DEFAULT_SETTINGS_FILE,
       accountsDir: join(dirname(DEFAULT_SETTINGS_FILE), "claude-accounts"),
       localCredentialFile: join(dirname(DEFAULT_SETTINGS_FILE), "machine-token"),
+      credentialsKey,
+      credentialsKeyFile: join(dirname(DEFAULT_SETTINGS_FILE), "hub-credentials.key"),
       settingsGiven,
       launchRoot: opts.launchRoot,
       configPath: opts.config ?? DEFAULT_CONFIG,

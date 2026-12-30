@@ -42,17 +42,19 @@ export interface LaunchOptions {
   confirmAs?: string;
   pluginDir?: string;
   now?: () => Date;
+  /** The Claude credential the session runs on (undefined = unset that variable). Without it, the machine's own login. */
+  env?: Record<string, string | undefined>;
 }
 
 /** Injected so tests never touch tmux, git or the disk. */
 export interface Exec {
-  run(cmd: string[], cwd?: string): { status: number; stdout: string };
+  run(cmd: string[], cwd?: string, input?: string): { status: number; stdout: string };
   exists(path: string): boolean;
 }
 
 export const realExec: Exec = {
-  run(cmd, cwd) {
-    const r = spawnSync(cmd[0] as string, cmd.slice(1), { cwd, encoding: "utf8", timeout: 600_000 });
+  run(cmd, cwd, input) {
+    const r = spawnSync(cmd[0] as string, cmd.slice(1), { cwd, input, encoding: "utf8", timeout: 600_000 });
     return { status: r.status ?? 1, stdout: r.stdout ?? "" };
   },
   exists: existsSync,
@@ -145,7 +147,10 @@ export function planLaunch(opts: LaunchOptions, exec: Exec): LaunchPlan {
     if (!exec.exists(design.file)) throw new Error(`source.design.file not found: ${design.file}`);
     steps.push({ what: "import the design (.fig)", cmd: ["design-import", design.file, join(targetDir, ".parity")] });
   }
+  const env = Object.entries(opts.env ?? {});
   const claude = [
+    // Names only, never a value: the plan is printed and its commands end up in error messages.
+    ...(env.length ? ["env", ...env.flatMap(([k, v]) => (v === undefined ? ["-u", k] : []))] : []),
     "claude",
     "--model",
     "opus",
@@ -155,6 +160,9 @@ export function planLaunch(opts: LaunchOptions, exec: Exec): LaunchPlan {
     dir,
     "--add-dir",
     pluginDir,
+    // Claude Code asks once whether to use a key it finds in the environment, and "no" means the machine's own
+    // login. The helper outranks that login, so the session runs on the key it was given whatever the answer.
+    ...(opts.env?.ANTHROPIC_API_KEY ? ["--settings", '{"apiKeyHelper":"printenv ANTHROPIC_API_KEY"}'] : []),
   ];
   steps.push(
     {
@@ -195,6 +203,16 @@ async function sendWhenIdle(exec: Exec, session: string): Promise<string> {
   return "pane-not-idle";
 }
 
+/**
+ * `new-session` with variables of its own, over stdin: `-e KEY=value` on the command line would show the
+ * credential in `ps`, and the client's environment becomes every later session's when it starts the server.
+ */
+function newSession(cmd: string[], env: Record<string, string | undefined>): { cmd: string[]; input: string } {
+  const [tmux, verb, ...rest] = cmd as [string, string, ...string[]];
+  const vars = Object.entries(env).flatMap(([k, v]) => (v === undefined ? [] : ["-e", `${k}=${v}`]));
+  return { cmd: [tmux, "start-server", ";", "source-file", "-"], input: `${[verb, ...vars, ...rest].map(shq).join(" ")}\n` };
+}
+
 export async function launchMigration(opts: LaunchOptions, exec: Exec = realExec): Promise<LaunchResult> {
   const plan = planLaunch(opts, exec);
   for (const step of plan.steps) {
@@ -209,7 +227,8 @@ export async function launchMigration(opts: LaunchOptions, exec: Exec = realExec
     } else if (step.what.startsWith("send ")) {
       return { plan, migrate: await sendWhenIdle(exec, plan.session) };
     } else {
-      const r = exec.run(step.cmd, step.cwd);
+      const s = opts.env && step.cmd[1] === "new-session" ? newSession(step.cmd, opts.env) : { cmd: step.cmd, input: undefined };
+      const r = exec.run(s.cmd, step.cwd, s.input);
       if (r.status !== 0) throw new Error(`${step.what} failed: ${step.cmd.join(" ")}`);
     }
   }

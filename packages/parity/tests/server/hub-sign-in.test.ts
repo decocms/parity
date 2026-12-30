@@ -17,61 +17,13 @@ import { loadHubConfig } from "../../src/server/hub-config.ts";
 import { isAdminRole, secureOrigin } from "../../src/server/hub-sign-in.ts";
 import { isHubCookie, isLoopback } from "../../src/server/hub-util.ts";
 import { type HubOptions, startHub } from "../../src/server/hub.ts";
+import { Browser } from "../helpers/browser.ts";
 import { fakeStudio } from "../helpers/fake-studio.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 const TOKEN = "hub-token-1234";
 const ADMIN = "admin-token-1234";
 const MIN = 60_000;
-
-/** The least a browser does: keeps cookies (dropping expired ones) and never follows a redirect by itself. Remembers all it received. */
-class Browser {
-  jar = new Map<string, string>();
-  setCookies: string[] = [];
-  received = "";
-  constructor(readonly origin: string) {}
-  async go(path: string, init: RequestInit & { headers?: Record<string, string> } = {}) {
-    const url = new URL(path, this.origin);
-    const r = await fetch(url, {
-      ...init,
-      redirect: "manual",
-      headers: {
-        ...(url.origin === this.origin
-          ? { cookie: [...this.jar].map(([k, v]) => `${k}=${v}`).join("; ") }
-          : {}),
-        ...init.headers,
-      },
-    });
-    if (url.origin === this.origin) {
-      for (const c of r.headers.getSetCookie()) {
-        this.setCookies.push(c);
-        const [k, v] = (c.split(";")[0] as string).split("=") as [string, string];
-        if (/Max-Age=0/.test(c)) this.jar.delete(k);
-        else this.jar.set(k, v);
-      }
-      if (!r.headers.get("content-type")?.includes("event-stream"))
-        this.received += `${JSON.stringify([...r.headers])}${await r.clone().text()}`;
-    }
-    return r;
-  }
-  write(path: string, method = "POST", body: unknown = {}) {
-    return this.go(path, {
-      method,
-      headers: { origin: this.origin, "content-type": "application/json" },
-      body: JSON.stringify(body),
-    });
-  }
-  /** /auth/login, then Studio, and the callback URL it sends back; not opened yet. */
-  async askStudio(ret = "/"): Promise<string> {
-    const a = await this.go(`/auth/login?return=${encodeURIComponent(ret)}`);
-    const b = await this.go(a.headers.get("location") as string);
-    return b.headers.get("location") as string;
-  }
-  async signIn(ret?: string) {
-    return (await this.go(await this.askStudio(ret))).headers.get("location");
-  }
-  session = async () => (await this.go("/auth/session")).json();
-}
 
 describe("hub: sign in with Studio", () => {
   let tmp: ReturnType<typeof makeTmpDir>;
@@ -96,6 +48,8 @@ describe("hub: sign in with Studio", () => {
       notifyFile: join(tmp.path, "notified.json"),
       draftsDir: join(tmp.path, "drafts"),
       settingsFile: join(tmp.path, "hub-settings.json"),
+      accountsDir: join(tmp.path, "accounts"),
+      credentialsKeyFile: join(tmp.path, "credentials.key"),
       signIn: {
         org: "org_example",
         studioUrl: studio.url,
@@ -567,7 +521,7 @@ describe("hub: sign in with Studio", () => {
   const patterns = [
     ...source.matchAll(/\/(?:\\.|[^/\n])+\/\.(?:exec|test)\((?:path|rest)\)|path\.match\(/g),
   ];
-  const PATTERNS = 23;
+  const PATTERNS = 24;
   const sampled = [
     "/api/claude-accounts/lease",
     "/api/claude-accounts/report",
@@ -586,6 +540,11 @@ describe("hub: sign in with Studio", () => {
     "/api/hub-accounts/login",
     "/api/hub-accounts/import",
     "/api/hub-accounts/probe/x",
+    "/api/org-accounts",
+    "/api/org-accounts/accounts/x",
+    "/api/org-accounts/login",
+    "/api/org-accounts/import",
+    "/api/org-accounts/probe/x",
     "/api/chat/say",
     "/hub-shots/s-abc.png",
     "/p/https/www.example.com/x",
@@ -733,6 +692,16 @@ describe("hub: sign in with Studio", () => {
       { id: "far", name: SECRET, url: "http://127.0.0.1:9" },
     ];
   };
+  /** The agents of an organization only start on its own credential. */
+  const giveKey = async () =>
+    expect(
+      (
+        await b.write("/api/org-accounts", "POST", {
+          label: "main",
+          token: "sk-ant-api03-not-a-real-key",
+        })
+      ).status,
+    ).toBe(200);
   const event = (type: string) => JSON.stringify({ ts: "2026-01-01T00:00:00Z", type });
   const FORGED = {
     query: `orgId=${B.id}&org=${B.id}&migration=zebra`,
@@ -988,6 +957,7 @@ describe("hub: sign in with Studio", () => {
     };
     await start({ ...options, migrations: several() }, { org: BOTH });
     await b.signIn();
+    await giveKey();
     expect(await launch("shop")).toBe("shop");
     // A name another organization has is not refused (that would tell) and never answers with its id.
     expect(await launch("zebra")).toBe("zebra-2");
@@ -1065,6 +1035,7 @@ describe("hub: sign in with Studio", () => {
     expect((await b.go("/api/chat")).status).toBe(200);
     // On for one organization, and told only of that one's migrations.
     vi.stubEnv("PARITY_CLAUDE_BIN", "true");
+    await giveKey();
     expect((await b.write("/api/chat", "POST", { text: "oi" })).status).toBe(200);
     vi.unstubAllEnvs();
     const told = readFileSync(join(tmp.path, "chat", "system.txt"), "utf8");
