@@ -21,11 +21,13 @@ export function readsOf(hub: HubOverview | null, plan: PlanOverview | null, libr
 }
 
 export interface AppTarget {
-  screen: "board" | "pages" | "waiting" | "golive";
+  screen: "board" | "pages" | "waiting" | "golive" | "sessions";
   /** The page whose worksheet opens. */
   sheet?: string;
   card?: string;
   lens?: "work" | "components";
+  /** A session and one of its calls: the step that asked for an approval. */
+  step?: { session: string; call: string };
 }
 /** Where the App opens a link of the overview or of the go-live list; null = it has no screen for it. */
 export function appTarget(link: string): AppTarget | null {

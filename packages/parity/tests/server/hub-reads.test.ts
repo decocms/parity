@@ -154,6 +154,15 @@ describe("the tool answers what the route answers", () => {
         { ts: at(7), type: "commit", message: "port the Header" },
       ),
     );
+    write(
+      "questions.jsonl",
+      lines({
+        id: "q-approval-aaaa-1",
+        ts: at(6),
+        status: "open",
+        question: "porter wants to deploy",
+      }),
+    );
     write("routes.json", { allow: ["/", "/shoes/**"], deny: [] });
     write("milestones.json", {});
     write(
@@ -228,6 +237,7 @@ describe("the tool answers what the route answers", () => {
   /** One request per route with a tool, and something of the fixture its body must carry: two empty answers are equal too. */
   const SAMPLES: Record<string, string> = {
     "/api/agents": "porter",
+    "/api/approvals": "porter wants to deploy",
     "/api/capabilities": "purchase-journey",
     "/api/capacity": "slots",
     "/api/card?name=Header": "Header",
@@ -317,6 +327,7 @@ describe("the tool answers what the route answers", () => {
       "QA_CHECKLIST",
       "AGENTS_REPORT",
       "ROUTES_SCOPE",
+      "APPROVALS",
     ]);
     for (const [name, v] of appOnly) expect(v, String(name)).toEqual(["app"]);
   });

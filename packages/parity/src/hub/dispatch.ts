@@ -539,6 +539,8 @@ async function consume(
         task: repo.branch ?? repo.root,
         phase: input.task?.phase,
         blocks: input.task?.card ?? input.task?.page ?? id,
+        dispatchId: id,
+        toolUseId: call.toolUseID,
       });
     } catch (e) {
       a = {

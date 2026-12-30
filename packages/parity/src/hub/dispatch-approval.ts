@@ -12,9 +12,9 @@
  * "approve" (or a removed `approval-resolved` line) is taken as the owner's.
  */
 import { createHash } from "node:crypto";
-import { redact } from "../../../../hooks/lib/redact.mjs";
+import { redact, redactValue } from "../../../../hooks/lib/redact.mjs";
 import { emitEvent } from "../events.ts";
-import { parkQuestion, readQuestions } from "../questions.ts";
+import { approvalPrefix, isYes, parkQuestion, readQuestions } from "../questions.ts";
 import { readEvents } from "./data.ts";
 import type { Verdict } from "./dispatch-policy.ts";
 
@@ -33,6 +33,9 @@ export interface ApprovalRequest {
   phase?: string;
   /** What stands still until the answer: a card, a page. */
   blocks: string;
+  /** The step that asks, so that the screen can open it. */
+  dispatchId?: string;
+  toolUseId?: string;
 }
 
 export type ApprovalAnswer =
@@ -58,14 +61,14 @@ export function askOwner(dir: string, r: ApprovalRequest): ApprovalAnswer {
   const hash = createHash("sha256")
     .update(JSON.stringify([r.task, r.tool, input, ...(cwd ? [cwd] : [])]))
     .digest("hex");
-  const prefix = `q-approval-${hash.slice(0, 16)}-`;
+  const prefix = approvalPrefix(hash);
   const asked = readQuestions(dir).filter((q) => q.id.startsWith(prefix));
   const last = asked.at(-1);
   if (last?.status === "open") return { state: "parked", id: last.id };
   if (last) {
     const by = String(last.by ?? "unknown");
     const answer = String(last.answer ?? "").trim();
-    if (answer.toLowerCase() !== "approve") return { state: "denied", id: last.id, by, answer };
+    if (!isYes(answer)) return { state: "denied", id: last.id, by, answer };
     const spent = readEvents(dir).some((e) => e.type === "approval-resolved" && e.id === last.id);
     if (!spent)
       return emitEvent(dir, "approval-resolved", {
@@ -97,6 +100,18 @@ export function askOwner(dir: string, r: ApprovalRequest): ApprovalAnswer {
     options: ["approve", "deny"],
     applied: "blocked",
     blocks: r.blocks,
+    approval: {
+      action: r.verdict.action,
+      reason: redact(r.verdict.reason),
+      tool: r.tool,
+      cwd,
+      input: redactValue(input) as Record<string, unknown>,
+      agent: r.agent,
+      task: r.task,
+      at: new Date().toISOString(),
+      dispatchId: r.dispatchId,
+      toolUseId: r.toolUseId,
+    },
   });
   return q.ok ? { state: "parked", id: q.value.id } : { state: "refused", reason: q.error };
 }

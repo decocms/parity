@@ -130,6 +130,8 @@ export function routeToTool(path: string): { name: string; args: Record<string, 
       return { name: "NEW_SINCE", args: {}, unwrap: (v) => (v as { items?: unknown[] }).items ?? null };
     case "/api/sessions/chat":
       return { name: "SESSION_CHAT", args: { key: "", ...Object.fromEntries(u.searchParams) } };
+    case "/api/approvals":
+      return { name: "APPROVALS", args: {} };
     case "/api/coverage":
       return { name: "COVERAGE", args: {} };
     case "/api/scenarios":

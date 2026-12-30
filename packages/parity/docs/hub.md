@@ -707,7 +707,7 @@ Two appends, one screenshot and (behind the admin token) a launch or a design up
 | owner task (page form, `TASK_ADD`) | `<dir>/inbox.jsonl` | `{"id":"t-<ulid>","ts","text","from":"owner","via":"web\|mcp"}` plus optional `component`, `page`, `selector`, `side`, `viewport`, `screenshot` (`hub-shots/<name>.png` only) |
 | screenshot for a task (`POST /api/shot`) | `<dir>/hub-shots/s-<id>.png` | a PNG, prod and cand side by side |
 | upload a Figma file (`POST /api/intake/design`, **admin token**) | `<drafts>/<slug>-<sha256:12>.fig` | the raw `.fig`, streamed, capped |
-| answer a parked question (`ANSWER_QUESTION`) | `<dir>/questions.jsonl` + a `question-answered` event | the line `/parity:decide` writes: `{"id","ts","status":"answered","answer","by":"user"}` |
+| answer a parked question (`ANSWER_QUESTION`) | `<dir>/questions.jsonl` + a `question-answered` event | the line `/parity:decide` writes: `{"id","ts","status":"answered","answer","by":"user"}`, with the signed-in person as `by`; `revision` (from `QUESTIONS`) refuses the answer when the question changed, and an approval requires it |
 
 | raise the fix-round budget (`POST /api/budget`, **admin token**) | `<dir>/inbox.jsonl` + a `budget-request` event | `{"id","ts","text","from":"owner","via":"hub","kind":"budget","fixRounds":<new total>,"reason"?}`; the total must exceed the current one |
 | edit the route allow-list (`PUT /api/routes`, **admin token**) | `<dir>/routes.json` (atomic) + a `routes-changed` event | `{"allow":[…],"deny":[…],"updatedBy":"hub","updatedAt"}`; an empty or malformed `allow` is a 400 and nothing is written. `GET /api/routes` (hub token) returns `none\|valid\|invalid` plus an in/out preview of plan pages and already-seen routes; `POST /api/routes/preview` previews a draft and writes nothing. The cockpit's "Rotas do escopo" section edits it; semantics in [scope.md](scope.md) |
@@ -1197,8 +1197,8 @@ nothing is fetched or drawn at runtime. The MCP single-file build leaves the fac
 its size budget) and shows the persona's colour with initials. An unknown agent type falls back to
 initials. `tests/cockpit/personas.test.ts` fails when an `agents/*.md` has no persona.
 
-Six screens: Overview, Board, Tasks (with a "send to the run" box, `TASK_ADD`), Activity, Sessions (the browser's
-own screen, with each agent's conversation through `SESSION_CHAT {key, before?, call?}`) and Waiting on
+Seven screens: Overview, Board, Tasks (with a "send to the run" box, `TASK_ADD`), Activity, Sessions (the browser's
+own screen, with each agent's conversation through `SESSION_CHAT {key, before?, call?}`), Approvals (below) and Waiting on
 you (`ANSWER_QUESTION`, an option or free text). There is no side-by-side: pages open in the
 browser through `ui/open-link`. Screenshots are not available (no network for images).
 
@@ -1209,6 +1209,24 @@ a repeat (×n) or the end of an agent already listed updates its row and is not 
 `NEW_SINCE` polling (the event stream in the browser), with no timer of their own. An empty log, a filter that
 nothing passes and a log that could not be read are three screens; a failed read after a good one keeps the list
 and says that it may be incomplete.
+
+**Aprovações** is the same screen in the browser (`?v=approvals`) and in the App: what an agent may not do without
+your yes. It reads `GET /api/approvals` (`APPROVALS`, `src/hub/approvals.ts`):
+
+- **Each request** has its risk (a deploy, a CMS publish; one that was not recorded says so), the call as it would
+  run (a command with its directory, or a tool with each argument), and a link to the step that asked. Credentials
+  are taken out by the redaction of the conversation. An agent the hub ran has no transcript in the log, so its
+  conversation and that step come from its step ledger (`.parity/steps/<dispatchId>.jsonl`).
+- **Who decided:** a person (the signed-in e-mail; without sign-in the record does not name anybody) or a
+  delegation (a `decision` event with `delegated: true`, which nobody was asked about).
+- **An answer is for what was on screen.** It carries the `revision` of the content that was read. The hub refuses
+  one whose content changed, and an answer to an approval that names no revision. The first answer wins; whoever
+  comes second is told, and sees that decision in place of the buttons. With sign-in only an administrator of the
+  migration's organization answers, and the server is what refuses the others.
+- **Four states:** nothing to approve now, nothing ever recorded, could not read, and a record with lines that do
+  not parse (a request may be missing).
+
+A recorded yes is still a line in a file of the agent's OS user: a guard, not a proof ([migrate.md](migrate.md)).
 
 **What the host offers.** Each control is drawn only when the host declares it in its `ui/initialize` answer (or
 in a later `host-context-changed`):
@@ -1250,7 +1268,7 @@ route's. Two fields are the route's alone: `writes` in `/api/context`, and `unco
 
 These tools exist for the App and declare `_meta.ui.visibility: ["app"]`, so a host with MCP Apps keeps
 them out of the model's list: `NEW_SINCE`, `SESSION_CHAT`, `COVERAGE`, `SCENARIOS`, `QA_CHECKLIST`,
-`AGENTS_REPORT`, `ROUTES_SCOPE`. A client that does not know the extension lists them like any other;
+`AGENTS_REPORT`, `ROUTES_SCOPE`, `APPROVALS`. A client that does not know the extension lists them like any other;
 they only read.
 
 **What is new: `NEW_SINCE {since?, mark?, limit?}`.** The cursor is the stream's `seq`, the line number

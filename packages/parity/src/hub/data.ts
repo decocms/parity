@@ -13,7 +13,7 @@ import { mergedSeen, peekPr, prCtx } from "./pr-state.ts";
 import { type MigrationEvent, emitEvent } from "../events.ts";
 import { openHalts } from "../halts.ts";
 import { belongsTo, unpublishedRead } from "./unpublished.ts";
-import { answerQuestion as answerQuestionLine, readQuestions } from "../questions.ts";
+import { answerQuestion as answerQuestionLine, isApproval, readQuestions } from "../questions.ts";
 import { discoverRuns, loadRunDir } from "../storage/fs.ts";
 import { type TaskContext, appendBudgetRequest } from "../task/inbox.ts";
 import { type Run, pairRuns, parseEvents } from "../timeline/compute.ts";
@@ -409,9 +409,15 @@ export function answerQuestion(
   dir: string,
   id: string,
   answer: string,
+  opts: { by?: string; revision?: string } = {},
 ): { ok: true } | { ok: false; error: string } {
   if (!id || !answer.trim()) return { ok: false, error: "id and answer are required" };
-  const r = answerQuestionLine(dir, id, answer.trim(), { via: "hub" });
+  const r = answerQuestionLine(dir, id, answer.trim(), {
+    via: "hub",
+    by: opts.by,
+    // An approval runs something: whoever answers one says which content they read. "" matches none.
+    revision: opts.revision || (isApproval(id) ? "" : undefined),
+  });
   return r.ok ? { ok: true } : r;
 }
 

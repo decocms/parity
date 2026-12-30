@@ -6,6 +6,7 @@
  * route) and `POST /api/shot`. `parity cockpit` adds the plan writes (`setComponentStatus`), offered
  * only when `/api/context` says `writes`.
  */
+import type { ApprovalItem, ApprovalsView } from "../../../parity/src/hub/approvals.ts";
 import { type StreamStatus, httpBase, source } from "./api.ts";
 import { canCompare, signedIn } from "./session.ts";
 
@@ -227,7 +228,13 @@ export interface Question {
   options?: string[];
   applied?: string;
   blocks?: string;
+  /** Names the content on screen: sent back with the answer, which is refused when the question changed since. */
+  revision?: string;
 }
+
+/** `GET /api/approvals` (packages/parity/src/hub/approvals.ts). */
+export type { ApprovalItem, ApprovalsView };
+export const loadApprovals = () => get<ApprovalsView>("/api/approvals");
 
 /**
  * `writes`: served as `parity cockpit` (loopback), so the plan-decision controls are live. Absent or

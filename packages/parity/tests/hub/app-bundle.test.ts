@@ -3,13 +3,19 @@ import { readFileSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, extname, join } from "node:path";
 import { chromium } from "playwright";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { S } from "../../../cockpit/src/lib/strings.ts";
 import { hubAppHtml } from "../../src/hub/app.ts";
+import { dispatch } from "../../src/hub/dispatch.ts";
 import { hubTools } from "../../src/hub/tools.ts";
 import { HUB_HTML } from "../../src/hub/ui.ts";
+import { readQuestions } from "../../src/questions.ts";
 import { DENIED_TEXT } from "../../src/server/hub-sign-in.ts";
+import { startHub } from "../../src/server/hub.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
+import { INIT, fakeSdk, rig, success } from "./dispatch.rig.ts";
+
+vi.unmock("../../src/llm/providers/claude-agent-sdk.ts");
 
 // The real build, into a temp dir: the document a host would be handed.
 const tmp = makeTmpDir("mcp-app-");
@@ -93,7 +99,7 @@ describe("ui://parity/hub resource", () => {
  * The real view in an iframe, against a host whose answers the test sets. The view polls every 10 s: the
  * page's clock is Playwright's, so a poll is one `runFor`.
  */
-describe("a poll that fails, in a host", () => {
+describe("the App in a host", () => {
   const overview = {
     hasState: true,
     state: null,
@@ -136,10 +142,15 @@ describe("a poll that fails, in a host", () => {
     HUB_CONTEXT: { prodUrl: null, candUrl: null, hasPlan: false },
   };
   const DOWN = { fail: "MCP error -32001: Request timed out" };
-  const open = async (answers: Record<string, unknown>) => {
+  /** @param hub answers the tool calls in place of `answers`, as a host's MCP client does */
+  const open = async (
+    answers: Record<string, unknown>,
+    hub?: (params: unknown) => Promise<unknown>,
+  ) => {
     const browser = await chromium.launch();
     const page = await browser.newPage();
     await page.clock.install();
+    if (hub) await page.exposeFunction("toHub", hub);
     await page.setContent(
       "<iframe sandbox='allow-scripts' style='width:1200px;height:800px'></iframe>",
     );
@@ -150,10 +161,11 @@ describe("a poll that fails, in a host", () => {
       const w = window as unknown as {
         answers: Record<string, unknown>;
         calls: Array<{ name: string; arguments: Record<string, unknown> }>;
+        toHub?: (params: unknown) => Promise<unknown>;
       };
       w.calls = [];
       const frame = document.querySelector("iframe") as HTMLIFrameElement;
-      window.addEventListener("message", (e) => {
+      window.addEventListener("message", async (e) => {
         const m = e.data;
         if (m?.id === undefined || !m.method) return;
         let result: unknown = w.answers[m.method] ?? {};
@@ -167,6 +179,7 @@ describe("a poll that fails, in a host", () => {
           result = a.fail
             ? { isError: true, content: [{ type: "text", text: a.fail }] }
             : { content: [{ type: "text", text: JSON.stringify(a) }] };
+          if (w.toHub) result = await w.toHub(m.params);
         }
         frame.contentWindow?.postMessage({ jsonrpc: "2.0", id: m.id, result }, "*");
       });
@@ -303,6 +316,151 @@ describe("a poll that fails, in a host", () => {
         .toEqual({ content: [] });
     } finally {
       await browser.close();
+    }
+  }, 60_000);
+
+  it("from the App alone: opens a running agent, reads one of its calls, and answers its approval", async () => {
+    vi.stubEnv("PARITY_HUB_URL", "");
+    const r = rig();
+    const DEPLOY = "wrangler deploy --env preview";
+    const said = (content: unknown[], type = "assistant") =>
+      ({
+        type,
+        session_id: "s",
+        parent_tool_use_id: null,
+        message: { id: `m-${content.length}`, model: "claude-haiku-4-5", content },
+      }) as unknown as typeof INIT;
+    let end = () => {};
+    const ending = new Promise<void>((done) => {
+      end = done;
+    });
+    const verdicts: string[] = [];
+    const agent = fakeSdk(async function* (_, call) {
+      yield INIT;
+      yield said([{ type: "text", text: "Looking at the menu first." }]);
+      yield said([
+        { type: "tool_use", id: "toolu_ls", name: "Bash", input: { command: "ls src" } },
+      ]);
+      yield said([{ type: "tool_result", tool_use_id: "toolu_ls", content: "menu.tsx" }], "user");
+      yield said([{ type: "tool_use", id: "toolu_x", name: "Bash", input: { command: DEPLOY } }]);
+      verdicts.push((await call("Bash", { command: DEPLOY })).behavior);
+      await ending;
+      yield success();
+    });
+    const running = dispatch(r.input({ task: { card: "7" } }), agent.deps);
+    const hub = await startHub({ port: 0, uiDir: "", migrations: [{ id: "acme", dir: r.dir }] });
+    const { browser, view } = await open({}, async (params) => {
+      const res = await fetch(`${hub.url}/mcp`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params }),
+      });
+      return ((await res.json()) as { result: unknown }).result;
+    });
+    try {
+      await vi.waitFor(() => expect(readQuestions(r.dir)).toHaveLength(1));
+      const id = String(readQuestions(r.dir)[0]?.id);
+      await view.getByRole("button", { name: "Sessions" }).click();
+      await view.getByText(S.sessions.runningNow).waitFor();
+      await view.getByText("Looking at the menu first.").waitFor();
+      const line = view.getByText("Bash · ls src").last();
+      await line.click();
+      await view.getByText("menu.tsx").waitFor();
+
+      await view.getByRole("button", { name: S.nav.approvals }).click();
+      const request = view.getByTestId(id);
+      await request.getByText(DEPLOY, { exact: true }).waitFor();
+      expect(await request.innerText()).toContain(S.approvals.risk.deploy);
+      // The exact step that asked, with its input.
+      await request.getByRole("button", { name: S.approvals.step }).click();
+      await view.getByTestId("asked-step").getByText(`command: ${DEPLOY}`).waitFor();
+
+      await view.getByRole("button", { name: S.nav.approvals }).click();
+      await request.getByRole("button", { name: S.approvals.approve }).click();
+      await request.getByText(S.approvals.status.approved).waitFor();
+      expect(await request.getByRole("button", { name: S.approvals.approve }).count()).toBe(0);
+      await view.getByText(S.approvals.nothingPending).waitFor();
+      expect(readQuestions(r.dir)).toMatchObject([{ id, status: "answered", answer: "approve" }]);
+      end();
+      await running;
+      // The answer is worth something: the next dispatch runs that call.
+      await dispatch(r.input({ task: { card: "7" } }), agent.deps);
+      expect(verdicts).toEqual(["deny", "allow"]);
+    } finally {
+      end();
+      await running;
+      await browser.close();
+      await hub.close();
+      r.cleanup();
+      vi.unstubAllEnvs();
+    }
+  }, 60_000);
+
+  it("shows the decision taken elsewhere in place of the buttons, and three different empties", async () => {
+    const item = {
+      id: "q-approval-aaaa-1",
+      action: "deploy",
+      reason: null,
+      status: "pending",
+      preview: { type: "command", command: "wrangler deploy", cwd: "", options: null },
+      agent: "fixer",
+      task: "fix/7",
+      blocks: "7",
+      askedAt: "2026-01-01T00:00:00Z",
+      revision: "r1",
+      step: null,
+    };
+    const decision = {
+      by: "person",
+      name: "ana@example.com",
+      via: "hub",
+      at: null,
+      answer: "deny",
+    };
+    const { browser, page, view, answer, calls } = await open({
+      ...good,
+      APPROVALS: { items: [item], torn: 0 },
+      ANSWER_QUESTION: { fail: `question ${item.id} is already answered` },
+    });
+    const poll = async (a: Record<string, unknown>) => {
+      await answer({ ...good, ...a });
+      await page.clock.runFor(31_000);
+    };
+    try {
+      await view.getByRole("button", { name: S.nav.approvals }).click();
+      const approve = view.getByRole("button", { name: S.approvals.approve });
+      await approve.waitFor();
+      // Somebody else was first: the refusal brings their decision, not a second answer.
+      await answer({
+        ...good,
+        APPROVALS: { items: [{ ...item, status: "denied", decision }], torn: 0 },
+        ANSWER_QUESTION: { fail: `question ${item.id} is already answered` },
+      });
+      await approve.click();
+      await view.getByText(S.approvals.person("ana@example.com")).waitFor();
+      expect(await view.getByText(S.approvals.late).count()).toBe(1);
+      expect(await approve.count()).toBe(0);
+      expect((await calls()).find((c) => c.name === "ANSWER_QUESTION")?.arguments).toMatchObject({
+        id: item.id,
+        answer: "approve",
+        revision: "r1",
+      });
+      expect(await view.getByText(S.approvals.nothingPending).count()).toBe(1);
+
+      await poll({ APPROVALS: { items: [], torn: 0 } });
+      await view.getByText(S.approvals.neverAsked).waitFor();
+      await poll({ APPROVALS: { items: [], torn: 2 } });
+      await view.getByText(S.approvals.torn(2)).waitFor();
+      expect(await view.getByText(S.approvals.neverAsked).count()).toBe(0);
+    } finally {
+      await browser.close();
+    }
+    const down = await open({ ...good, APPROVALS: DOWN });
+    try {
+      await down.view.getByRole("button", { name: S.nav.approvals }).click();
+      await down.view.getByText(S.approvals.failed).waitFor();
+    } finally {
+      await down.browser.close();
     }
   }, 60_000);
 });

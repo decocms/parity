@@ -12,12 +12,40 @@
  * open question it can never match to an answer. Every writer goes through zod here.
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
 import { emitEvent } from "./events.ts";
+import { withWriteLock } from "./hub/dir-lock.ts";
 
 /** Where the answer came from: so a review can tell a CLI answer from a click. */
 const ANSWER_VIA = ["cli", "cockpit", "hub", "chat"] as const;
+
+/** What an agent's call that waits for the owner is made of, for the Approvals screen. Redacted by who writes it. */
+export const ApprovalCall = z.object({
+  /** `deploy`, `cms-publish`: the policy's action, which is the risk. */
+  action: z.string(),
+  /** Why the policy stopped it. */
+  reason: z.string(),
+  tool: z.string(),
+  /** `Bash`: relative to the worktree, "" = its root. */
+  cwd: z.string().optional(),
+  input: z.record(z.string(), z.unknown()),
+  agent: z.string(),
+  task: z.string(),
+  /** When it was asked: an answer's `ts` replaces the line's own in every reader. */
+  at: z.string(),
+  /** The step that asked: its dispatch and its tool call, in that dispatch's ledger. */
+  dispatchId: z.string().optional(),
+  toolUseId: z.string().optional(),
+});
+export type ApprovalCall = z.infer<typeof ApprovalCall>;
+
+const APPROVAL = "q-approval-";
+export const approvalPrefix = (hash: string) => `${APPROVAL}${hash.slice(0, 16)}-`;
+export const isApproval = (id: string) => id.startsWith(APPROVAL);
+/** The one word that is a yes to an approval; `askOwner` and every screen read it here. */
+export const isYes = (answer: unknown) => String(answer ?? "").trim().toLowerCase() === "approve";
 
 const ParkLine = z.object({
   id: z.string().regex(/^q-[\w.-]+$/, "id must look like q-<phase>-<n>"),
@@ -34,6 +62,7 @@ const ParkLine = z.object({
   cards: z.array(z.string()).optional(),
   page: z.string().optional(),
   round: z.number().optional(),
+  approval: ApprovalCall.optional(),
 });
 
 const AnswerLine = z.object({
@@ -60,6 +89,7 @@ export interface Question {
   cards?: string[];
   page?: string;
   round?: number;
+  approval?: ApprovalCall;
   answer?: string;
   by?: string;
   via?: string;
@@ -70,8 +100,12 @@ export interface Question {
 const file = (dir: string) => join(dir, "questions.jsonl");
 
 /** Last line per id wins; an answer keeps the question text it answers. A torn line is skipped. */
-export function readQuestions(dir: string): Question[] {
+export const readQuestions = (dir: string): Question[] => readQuestionLines(dir).questions;
+
+/** The same, and how many lines did not parse: one of them may be a question nobody will see. */
+export function readQuestionLines(dir: string): { questions: Question[]; torn: number } {
   const byId = new Map<string, Question>();
+  let torn = 0;
   const text = existsSync(file(dir)) ? readFileSync(file(dir), "utf8") : "";
   for (const line of text.split("\n")) {
     if (!line.trim()) continue;
@@ -79,11 +113,18 @@ export function readQuestions(dir: string): Question[] {
       const q = JSON.parse(line) as Question;
       if (typeof q.id === "string" && q.id) byId.set(q.id, { ...byId.get(q.id), ...q });
     } catch {
-      /* torn line — the hook counts these; a reader here just skips */
+      torn++;
     }
   }
-  return [...byId.values()];
+  return { questions: [...byId.values()], torn };
 }
+
+/** Names what a person was shown: a question whose content changed since has another one. */
+export const questionRevision = (q: Question): string =>
+  createHash("sha256")
+    .update(JSON.stringify([q.id, q.kind, q.question, q.options, q.applied, q.blocks, q.approval]))
+    .digest("hex")
+    .slice(0, 16);
 
 type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 const zodError = (e: z.ZodError) =>
@@ -106,6 +147,7 @@ export interface ParkInput {
   cards?: string[];
   page?: string;
   round?: number;
+  approval?: ApprovalCall;
 }
 
 /** Park a question. Without an id, the next free `q-<phase>-<n>`. Emits `question-parked`. */
@@ -132,12 +174,20 @@ export function answerQuestion(
   dir: string,
   id: string,
   answer: string,
-  opts: { by?: string; via?: string; note?: string } = {},
+  /** `revision`: of what the person was shown (`questionRevision`). Refused when the question is no longer that one. */
+  opts: { by?: string; via?: string; note?: string; revision?: string } = {},
 ): Result<z.infer<typeof AnswerLine>> {
-  const q = readQuestions(dir).find((x) => x.id === id);
-  if (!q) return { ok: false, error: `no question ${id}` };
-  if (q.status !== "open")
-    return { ok: false, error: `question ${id} is already ${q.status ?? "closed"}` };
+  const refusal = (): string | null => {
+    const q = readQuestions(dir).find((x) => x.id === id);
+    if (!q) return `no question ${id}`;
+    if (q.status !== "open") return `question ${id} is already ${q.status ?? "closed"}`;
+    if (opts.revision !== undefined && opts.revision !== questionRevision(q))
+      return `question ${id} is not the one that was shown: read it again`;
+    return null;
+  };
+  // Before the lock too: a directory that does not exist cannot be locked, only waited for.
+  const early = refusal();
+  if (early) return { ok: false, error: early };
   const parsed = AnswerLine.safeParse({
     id,
     ts: new Date().toISOString(),
@@ -148,7 +198,14 @@ export function answerQuestion(
     note: opts.note,
   });
   if (!parsed.success) return { ok: false, error: zodError(parsed.error) };
-  append(dir, parsed.data);
+  // The last line wins in every reader, so a second answer (the CLI, while the hub writes its own)
+  // must see the first one and stay out.
+  const late = withWriteLock(dir, () => {
+    const why = refusal();
+    if (!why) append(dir, parsed.data);
+    return why;
+  });
+  if (late) return { ok: false, error: late };
   // The event log is read by agents: a display name typed in a chat is not put there.
   emitEvent(dir, "question-answered", { id, via: parsed.data.via, ...(parsed.data.via === "chat" ? {} : { by: parsed.data.by }) });
   return { ok: true, value: parsed.data };

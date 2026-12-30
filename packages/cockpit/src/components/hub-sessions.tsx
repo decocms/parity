@@ -7,7 +7,7 @@
  * run that has not started its agents, and neither may look like the other. A list or a conversation
  * that could not be read is a third one, and says so.
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Button } from "@ui/components/button.tsx";
 import { readOnly } from "../lib/session.ts";
@@ -41,12 +41,18 @@ export function StreamPill({ status }: { status: StreamStatus | null }) {
 }
 
 /** @param failed the last read of the list failed; `data` is what an earlier one brought, if any
- *  @param beat the caller's own polling, counted: with it the conversation is read on each beat and sets no timer */
-export function SessionsScreen({ data, failed, stream, runStatus, beat }: { data: SessionsView | null; failed: boolean; stream: StreamStatus | null; runStatus: string; beat?: number }) {
+ *  @param beat the caller's own polling, counted: with it the conversation is read on each beat and sets no timer
+ *  @param start the session and the call a link asked for; in the browser they are in the address */
+export function SessionsScreen({ data, failed, stream, runStatus, beat, start }: { data: SessionsView | null; failed: boolean; stream: StreamStatus | null; runStatus: string; beat?: number; start?: { session: string; call: string } }) {
   const entries = data?.groups.flatMap((g) => g.entries) ?? [];
   // The picked session is `?session=<key>`: a link can point at one agent's conversation. A key the
   // list no longer has falls through to the default below.
-  const [pick, setPick] = useUrlState("session", text);
+  const [pick, setKey] = useUrlState("session", text, start?.session);
+  const [call, setCall] = useUrlState("call", text, start?.call);
+  const setPick = (key: string) => {
+    setKey(key);
+    setCall("");
+  };
   const sel = entries.find((e) => e.key === pick) ?? entries.find((e) => e.state === "running" && e.role !== "orchestrator") ?? entries[0];
   const running = entries.filter((e) => e.state === "running");
   const [open, setOpen] = useState<Set<string>>(new Set());
@@ -98,7 +104,13 @@ export function SessionsScreen({ data, failed, stream, runStatus, beat }: { data
           </>
         )}
       </aside>
-      <section className="min-h-0 overflow-auto p-4 xl:overflow-hidden">{sel ? <Detail key={sel.key} e={sel} beat={beat} /> : <Empty>{data && entries.length ? S.sessions.pick : ""}</Empty>}</section>
+      <section className="min-h-0 overflow-auto p-4 xl:overflow-hidden">{/* The call is of the picked session: with that one off the list, no other may stand in for it. */}
+        {call && data && sel?.key !== pick ? (
+          <>
+            <p className="text-sm text-muted-foreground">{S.approvals.gone}</p>
+            <AskedStep key={call} session={pick} call={call} running={false} onClose={() => setCall("")} />
+          </>
+        ) : sel ? <Detail key={sel.key} e={sel} beat={beat} step={call && sel.key === pick ? <AskedStep key={call} session={pick} call={call} running={sel.state === "running"} onClose={() => setCall("")} /> : null} /> : <Empty>{data && entries.length ? S.sessions.pick : ""}</Empty>}</section>
     </div>
   );
 }
@@ -128,7 +140,7 @@ function Row({ e, sel, onPick, role }: { e: Entry; sel: Entry | undefined; onPic
 }
 
 /** The chosen session: its conversation with the composer under it, its events beside it. */
-function Detail({ e, beat }: { e: Entry; beat?: number }) {
+function Detail({ e, beat, step }: { e: Entry; beat?: number; step?: ReactNode }) {
   const { reload, ...conversation } = useChat(e, beat);
   const { chat } = conversation;
   const models = chat?.models ?? [];
@@ -162,6 +174,7 @@ function Detail({ e, beat }: { e: Entry; beat?: number }) {
             Trabalho só nesta máquina em <span className="font-mono">{w.worktree}</span>: {unpublishedText(w)}
           </p>
         ))}
+        {step}
         <Chat e={e} {...conversation} />
         {e.role !== "system" && <Send e={e} model={model} onSent={reload} />}
       </div>
@@ -398,21 +411,51 @@ export function Tools({ rows, live, running, load }: { rows: ToolRow[]; live: bo
   );
 }
 
+/** The call an approval's link opens, wherever it is in the conversation. */
+function AskedStep({ session, call, running, onClose }: { session: string; call: string; running: boolean; onClose: () => void }) {
+  const load = useCallback((id: string) => loadCall(session, id), [session]);
+  return (
+    <section data-testid="asked-step" className="mt-3 max-h-80 shrink-0 overflow-auto rounded-lg border border-border p-3 text-xs">
+      <div className="flex items-center gap-2">
+        <h4 className="font-semibold">{S.approvals.asked}</h4>
+        <button type="button" onClick={onClose} className="ml-auto text-muted-foreground hover:text-foreground">{S.approvals.close}</button>
+      </div>
+      <CallBody id={call} load={load} pending={running ? S.sessions.callPending : S.sessions.callNoResult} answered={false} />
+    </section>
+  );
+}
+
+/** One call's whole input and output. `answered`: its result arrived, which is worth another read. */
+function CallBody({ id, load, pending, answered }: { id: string; load: (id: string) => Promise<SessionCall | null>; pending: string; answered: boolean }) {
+  const [full, setFull] = useState<SessionCall | null | undefined>(undefined);
+  const read = useCallback(async () => {
+    const c = await load(id);
+    setFull((prev) => c ?? prev ?? null);
+  }, [id, load]);
+  useEffect(() => void read(), [read, answered]);
+  return (
+    <div className="my-1 space-y-1 rounded-md bg-muted p-2 font-mono text-foreground">
+      {full === undefined ? S.sessions.callLoading : full === null ? (
+        <>
+          <span role="alert" className="text-tone-bad">{S.sessions.callFailed}</span>{" "}
+          <button type="button" className="underline" onClick={() => void read()}>{S.sessions.retry}</button>
+        </>
+      ) : (
+        <>
+          <Part title={S.sessions.callInput} text={full.input} none={S.sessions.orphanText} />
+          <Part title={S.sessions.callOutput} text={full.output} none={pending} />
+        </>
+      )}
+    </div>
+  );
+}
+
 /** One tool call and its result, together. Opening it reads both in full. */
 function Call({ call, result, running, load, onOpen }: { call?: ChatItem; result?: ChatItem; running: boolean; load?: (id: string) => Promise<SessionCall | null>; onOpen: () => void }) {
   const [open, setOpen] = useState(false);
-  const [full, setFull] = useState<SessionCall | null | undefined>(undefined);
   const id = call?.callId ?? result?.callId;
   const pending = running ? S.sessions.callPending : S.sessions.callNoResult;
   const error = result?.kind === "error";
-  const read = useCallback(async () => {
-    const c = id && load ? await load(id) : null;
-    setFull((prev) => c ?? prev ?? null);
-  }, [id, load]);
-  // Read again when the result of an open call arrives.
-  useEffect(() => {
-    if (open) void read();
-  }, [open, read, !!result]);
   const line = (
     <>
       <span className={`min-w-0 truncate ${error ? "text-tone-bad" : ""}`} title={call?.text}>{call ? call.text : S.sessions.orphan}</span>
@@ -425,21 +468,7 @@ function Call({ call, result, running, load, onOpen }: { call?: ChatItem; result
       {id && load ? (
         <details onToggle={(x) => { setOpen(x.currentTarget.open); if (x.currentTarget.open) onOpen(); }}>
           <summary className="flex cursor-pointer list-none gap-2 hover:text-foreground">{line}</summary>
-          {open && (
-            <div className="my-1 space-y-1 rounded-md bg-muted p-2 text-foreground">
-              {full === undefined ? S.sessions.callLoading : full === null ? (
-                <>
-                  <span role="alert" className="text-tone-bad">{S.sessions.callFailed}</span>{" "}
-                  <button type="button" className="underline" onClick={() => void read()}>{S.sessions.retry}</button>
-                </>
-              ) : (
-                <>
-                  <Part title={S.sessions.callInput} text={full.input} none={S.sessions.orphanText} />
-                  <Part title={S.sessions.callOutput} text={full.output} none={pending} />
-                </>
-              )}
-            </div>
-          )}
+          {open && <CallBody id={id} load={load} pending={pending} answered={!!result} />}
         </details>
       ) : (
         <div className="flex gap-2">{line}</div>

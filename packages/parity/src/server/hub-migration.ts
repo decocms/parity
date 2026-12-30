@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { NODE_ID, clampScale, designOf, renderCached } from "../design/open.ts";
+import { approvalsView } from "../hub/approvals.ts";
 import { componentCard, warmCardPr, warmQueuePrs } from "../hub/card.ts";
 import { defaultOutput, hubOverview, newSince, readEventsOrThrow, readJsonl, requestBudget, roundText } from "../hub/data.ts";
 import { sessionsView } from "../hub/sessions.ts";
@@ -155,8 +156,8 @@ export function localMigration(opts: LocalSource, version: string): Migration {
   const allowProxy = (h: string) =>
     proxyHosts.has(h) ||
     tracker.origins().some((o) => o === h || o.replace(/^127\.0\.0\.1/, "localhost") === h);
-  const rpcOpts = (via: "web" | "mcp") => ({
-    tools: hubTools(ctx, via),
+  const rpcOpts = (via: "web" | "mcp", by?: string) => ({
+    tools: hubTools(ctx, via, by),
     serverInfo: { name: "parity-hub", version },
     allowWrites: false,
     protocolVersions: SUPPORTED_PROTOCOLS,
@@ -386,7 +387,7 @@ export function localMigration(opts: LocalSource, version: string): Migration {
             arguments: args as Record<string, unknown>,
           },
         },
-        rpcOpts("web"),
+        rpcOpts("web", by === "hub" ? undefined : by),
       );
       if (r?.error) return sendJson(res, 404, { error: r.error.message });
       return sendJson(res, 200, r?.result);
@@ -476,15 +477,17 @@ export function localMigration(opts: LocalSource, version: string): Migration {
         const call = params.get("call");
         if (!call) {
           try {
-            return { status: 200, body: sessionChat(events, key, readTasks(opts.dir).tasks, params.get("before") || undefined) };
+            return { status: 200, body: sessionChat(events, key, readTasks(opts.dir).tasks, params.get("before") || undefined, opts.dir) };
           } catch (e) {
             if (e instanceof BadCursor) return { status: 400, body: { error: e.message } };
             throw e;
           }
         }
-        const c = sessionCall(events, key, call);
+        const c = sessionCall(events, key, call, opts.dir);
         return c ? { status: 200, body: c } : { status: 404, body: { error: `no call "${call}" in this session's transcript` } };
       }
+      case "/api/approvals":
+        return { status: 200, body: approvalsView(opts.dir) };
       // The rows the overview leaves out (it is polled): the coverage list asks for them on its own.
       case "/api/coverage":
         return { status: 200, body: loadCoverage(opts.dir, output) };

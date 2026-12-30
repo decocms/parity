@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
 import { TooltipProvider } from "@ui/components/tooltip.tsx";
 import { ActivityScreen } from "./components/hub-activity.tsx";
+import { ApprovalsScreen, pendingApprovals } from "./components/hub-approvals.tsx";
 import { AskHost, useAsk } from "./components/hub-ask.tsx";
 import { BoardScreen } from "./components/hub-board.tsx";
 import { CoverageSection } from "./components/hub-coverage.tsx";
@@ -54,6 +55,7 @@ const SCREENS = [
   ["tasks", "Tasks"],
   ["activity", "Activity"],
   ["sessions", "Sessions"],
+  ["approvals", S.nav.approvals],
   ["waiting", "Waiting on you"],
 ] as const;
 type Screen = (typeof SCREENS)[number][0];
@@ -62,11 +64,13 @@ type Screen = (typeof SCREENS)[number][0];
 function Waiting({ questions, onAnswered }: { questions: Question[]; onAnswered: () => void }) {
   const open = questions.filter((q) => q.status === "open");
   const [text, setText] = useState<Record<string, string>>({});
+  const [err, setErr] = useState<Record<string, string>>({});
   // Not a <form>: a host's sandbox has no `allow-forms`, and a blocked submit does nothing, silently.
-  const send = async (id: string) => {
+  const send = async ({ id, revision }: Question) => {
     const answer = text[id]?.trim();
     if (!answer) return;
-    await tool("ANSWER_QUESTION", { id, answer });
+    const r = await tool<object>("ANSWER_QUESTION", { id, answer, revision });
+    if ("error" in r) return setErr((e) => ({ ...e, [id]: String(r.error) }));
     setText((t) => ({ ...t, [id]: "" }));
     onAnswered();
   };
@@ -77,9 +81,10 @@ function Waiting({ questions, onAnswered }: { questions: Question[]; onAnswered:
         <div key={q.id} className="space-y-2">
           <ul><QuestionCard q={q} onAnswered={onAnswered} /></ul>
           <div className="flex gap-2">
-            <input aria-label={`answer ${q.id}`} value={text[q.id] ?? ""} onChange={(e) => setText((t) => ({ ...t, [q.id]: e.target.value }))} onKeyDown={(e) => e.key === "Enter" && void send(q.id)} placeholder="Or answer in your own words" className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1.5 text-sm" />
-            <Button size="sm" onClick={() => void send(q.id)}>Answer</Button>
+            <input aria-label={`answer ${q.id}`} value={text[q.id] ?? ""} onChange={(e) => setText((t) => ({ ...t, [q.id]: e.target.value }))} onKeyDown={(e) => e.key === "Enter" && void send(q)} placeholder="Or answer in your own words" className="min-w-0 flex-1 rounded-md border border-border bg-background px-2 py-1.5 text-sm" />
+            <Button size="sm" onClick={() => void send(q)}>Answer</Button>
           </div>
+          {err[q.id] && <p role="alert" className="text-xs text-tone-bad">{err[q.id]}</p>}
         </div>
       ))}
     </div>
@@ -240,7 +245,7 @@ function Run({ bridge, host, onContext, onBack, onRefused }: HostProps & { onBac
   // The rounds and the pages' statuses are folded from the event log: without it "none yet" would be a guess.
   const at = logError ? FAILED : answered;
   const st = hub?.runState.status ?? "no-events";
-  const openQs = questions.filter((q) => q.status === "open").length;
+  const badges: Partial<Record<Screen, number>> = { waiting: questions.filter((q) => q.status === "open").length, approvals: pendingApprovals(questions) };
   return (
     <TooltipProvider delayDuration={0}>
       <HostReads.Provider value={panelsAt}>
@@ -254,9 +259,9 @@ function Run({ bridge, host, onContext, onBack, onRefused }: HostProps & { onBac
           </span>
           <nav className="ml-auto flex min-w-0 gap-0.5 overflow-x-auto [scrollbar-width:none] rounded-lg bg-muted p-[3px]" aria-label="screens">
             {SCREENS.map(([id, label]) => (
-              <button key={id} type="button" onClick={() => { setStart(null); setScreen(id); }} data-active={screen === id} className="whitespace-nowrap rounded-md px-2.5 py-1 text-xs text-muted-foreground data-[active=true]:bg-background data-[active=true]:text-foreground data-[active=true]:shadow-sm">
+              <button key={id} type="button" onClick={() => { setStart(null); setScreen(id); }} data-active={screen === id} className="shrink-0 whitespace-nowrap rounded-md px-2.5 py-1 text-xs text-muted-foreground data-[active=true]:bg-background data-[active=true]:text-foreground data-[active=true]:shadow-sm">
                 {label}
-                {id === "waiting" && openQs > 0 && <span className="ml-1 rounded-full bg-warning/20 px-1.5 text-xs text-tone-warn">{openQs}</span>}
+                {badges[id] ? <span className="ml-1 rounded-full bg-warning/20 px-1.5 text-xs text-tone-warn">{badges[id]}</span> : null}
               </button>
             ))}
           </nav>
@@ -284,7 +289,8 @@ function Run({ bridge, host, onContext, onBack, onRefused }: HostProps & { onBac
             <TasksScreen tasks={tasks} hub={hub} library={library} pages={plan?.pages.map((p) => p.path) ?? []} onCreated={() => void refresh()} />
           )}
           {screen === "activity" && <ActivityScreen events={events} read={logError === null ? "loading" : logError ? "failed" : "ok"} />}
-          {screen === "sessions" && <SessionsScreen data={sessions} failed={sessionsFailed} stream="polling" runStatus={st} beat={beat} />}
+          {screen === "sessions" && <SessionsScreen data={sessions} failed={sessionsFailed} stream="polling" runStatus={st} beat={beat} start={start?.step} />}
+          {screen === "approvals" && <ApprovalsScreen beat={reads} onAnswered={() => void refresh()} onStep={(step) => { setStart({ screen: "sessions", step }); setScreen("sessions"); }} />}
           {screen === "waiting" && <Waiting questions={questions} onAnswered={() => void refresh()} />}
         </main>
       </div>
