@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { routeCheckCommand } from "../../src/commands/route.ts";
 import { readJsonl } from "../../src/hub/data.ts";
 import { dispatch } from "../../src/hub/dispatch.ts";
 import { type PageLoopDeps, github, nameOf, runPageLoop } from "../../src/hub/page-loop.ts";
@@ -184,6 +185,34 @@ describe("what a step's ending reads back as", () => {
     // The second check is told about it: the record it judges against has the approval.
     const state = JSON.parse(readFileSync(join(s.dir, "migration.json"), "utf8"));
     expect(state.gates[7]).toMatchObject({ security: "approved", review: "approved" });
+  });
+
+  it("route-check: the real one accepts the step it asked for, once that step passed", async () => {
+    // The triager's route has no `gate`, and the policy wants one on every change.
+    const route = LIGHT.filter((r) => r.step !== "gate");
+    s = site({
+      queue: [card("C-1", { ...pr, route })],
+      gates: { 7: { qa: { mode: "deterministic", verdict: "identical" } } },
+    });
+    const diff = join(s.dir, "d.diff");
+    writeFileSync(diff, "diff --git a/src/a.css b/src/a.css\n-  top: 1px;\n+  top: 2px;\n");
+    // It asks `gh` for the PR's head: nothing here may reach the real one.
+    writeFileSync(join(s.dir, "gh"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    vi.stubEnv("PATH", `${s.dir}:${process.env.PATH}`);
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    s.commands["route check"] = [
+      () => ({
+        exit: routeCheckCommand({ dir: s.dir, pr: "7", diffFiles: diff, json: true }),
+      }),
+    ];
+    const out = await loop();
+    vi.restoreAllMocks();
+    expect(short(out.decisions)).toEqual([
+      "route-check [C-1] r0 #1",
+      "gate [C-1] r0 #1",
+      "route-check [C-1] r0 #1",
+      "merge [C-1] r0 #1",
+    ]);
   });
 
   it("measure: only a new reading counts, whatever the exit code", async () => {
