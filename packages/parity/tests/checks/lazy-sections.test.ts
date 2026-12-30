@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { lazySectionPresence, normalizeSectionId } from "../../src/checks/lazy-sections.ts";
+import { coverage } from "../../src/engine/verdict.ts";
 import type { NetworkEntry } from "../../src/types/schema.ts";
 import { makeContext } from "../helpers/make-context.ts";
 import { makePageCapture } from "../helpers/make-page-capture.ts";
@@ -94,7 +95,22 @@ describe("lazySectionPresence", () => {
         candPages: [makePageCapture({ url: "https://x.com/", side: "cand", network: [] })],
       }),
     );
-    expect(r.status).toBe("pass");
+    expect(r.status).toBe("skipped");
+    expect(r.summary).toMatch(/^nothing compared/);
+    // Neutral for the run: a stack without lazy sections must not read as a coverage hole.
+    expect(coverage([r]).notJudgedInScope).toEqual([]);
+  });
+
+  it("some pairs have no lazy section: judges the others and says how many", () => {
+    const pages = (side: "prod" | "cand") => [
+      makePageCapture({ url: "https://x.com/", side, network: [net({ decoSection: "Hero" })] }),
+      makePageCapture({ url: "https://x.com/about", side, network: [] }),
+    ];
+    const r = lazySectionPresence(
+      makeContext({ prodPages: pages("prod"), candPages: pages("cand") }),
+    );
+    expect(r).toMatchObject({ status: "pass", compared: 1, passed: 1, inconclusive: 1 });
+    expect(r.summary).toMatch(/1 of 2 page pair/);
   });
 
   describe("issue #118: bundler extension drift (render vs render.ts)", () => {
@@ -108,7 +124,7 @@ describe("lazySectionPresence", () => {
       expect(normalizeSectionId("hero.v2")).toBe("hero.v2");
     });
 
-    it("passes when prod chunk is `render` (Fresh) and cand is `render.ts` (Vite)", () => {
+    it("raises nothing when prod chunk is `render` (Fresh) and cand is `render.ts` (Vite)", () => {
       const r = lazySectionPresence(
         makeContext({
           prodPages: [
@@ -127,7 +143,7 @@ describe("lazySectionPresence", () => {
           ],
         }),
       );
-      expect(r.status).toBe("pass");
+      expect(r.status).toBe("skipped"); // both ids are reserved names: no section was identified
       expect(r.issues).toHaveLength(0);
     });
   });
@@ -323,7 +339,7 @@ describe("lazySectionPresence", () => {
         }),
       );
       expect(r.issues.find((i) => i.id.includes("lazy:missing"))).toBeUndefined();
-      expect(r.status).toBe("pass");
+      expect(r.status).toBe("skipped");
     });
 
     it("still flags a real section id whose fallback segment is NOT reserved", () => {
@@ -393,6 +409,19 @@ describe("lazySectionPresence", () => {
         const note = r.issues.find((i) => i.id.startsWith("lazy:v8-no-async"));
         expect(note?.inconclusive).toBe(true);
       }
+    });
+
+    it("an expected v8 difference is a compared page, not a hole in the coverage", () => {
+      const plain = (side: "prod" | "cand") =>
+        makePageCapture({ url: "https://x.com/plain", side, network: [] });
+      const r = lazySectionPresence(
+        makeContext({
+          prodPages: [...prod(), plain("prod")],
+          candPages: [...cand(), plain("cand")],
+          rc: { candMajor: 8 },
+        }),
+      );
+      expect(r).toMatchObject({ status: "warn", compared: 1, inconclusive: 1 });
     });
 
     it("floor: the same pages with an unknown candidate major still fail", () => {

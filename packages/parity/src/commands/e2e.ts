@@ -236,8 +236,8 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
   const homeHtml = await fetchHomeHtml(opts.url, primaryViewport);
   if (homeHtml) {
     platform = detectPlatform({ url: opts.url, html: homeHtml });
-    if (platform !== "custom" && !opts.json) {
-      console.log(chalk.dim(`  Detected platform: ${platform}`));
+    if (!opts.json) {
+      console.log(chalk.dim(`  Detected platform: ${platform === "custom" ? "unknown" : platform}`));
     }
   }
   const wantsAutoSelectors = opts.autoSelectors !== false && isLlmAvailable();

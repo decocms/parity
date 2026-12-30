@@ -37,6 +37,7 @@ export function printReadiness(r: Readiness): void {
   // Excluded items are not counted anywhere below: they are shown so "not judged" is never mistaken for "judged fine".
   for (const x of r.excluded ?? []) console.log(`${chalk.dim("excl")}  ${chalk.dim(`${x.label} — fora da conta: ${x.reason}`)}`);
   if (r.cutover) console.log(`${chalk.dim("note")}  Itens da virada (${r.cutover.status}) — ${r.cutover.detail}; valem com --cutover`);
+  if (r.cutoverNote) console.log(`${chalk.dim("note")}  Itens da virada — ${r.cutoverNote}`);
   const n = r.items.filter((i) => i.status === "pass").length;
   console.log(r.ready ? chalk.green(`\nready (${n}/${r.items.length})`) : chalk.red(`\nnot ready (${n}/${r.items.length} pass)`));
 }

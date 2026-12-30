@@ -3,7 +3,8 @@ import { useState } from "react";
 import { Button } from "@ui/components/button.tsx";
 import { type HubOverview, type LibComponent, type OwnerTask, addTask, ago, canShots, shotUrl } from "../lib/hub.ts";
 import { CardsList } from "./hub-loop.tsx";
-import { Section } from "./hub-parts.tsx";
+import { readOnly } from "../lib/session.ts";
+import { ReadOnlyNote, Section } from "./hub-parts.tsx";
 
 /** received → queued / deferred(reason) → in-progress → done(PR). `sent` is only what the hub knows: nobody acknowledged it yet. */
 const FLOW = ["sent", "received", "queued", "in-progress", "done"] as const;
@@ -74,7 +75,7 @@ export function TasksScreen({ tasks, hub, library, pages, onCreated }: { tasks: 
     <div className="mx-auto grid w-full max-w-6xl gap-4 p-3 sm:p-4 lg:grid-cols-2 lg:items-start">
       <div className="space-y-4">
         <Section title="Suas tarefas">
-          <NewTask library={library} pages={pages} onCreated={onCreated} />
+          {readOnly() ? <ReadOnlyNote /> : <NewTask library={library} pages={pages} onCreated={onCreated} />}
         </Section>
         {tasks.length > 0 ? (
           <ul className="space-y-2">

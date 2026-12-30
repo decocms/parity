@@ -81,6 +81,8 @@ more than `serverFnFloodBudget` (default 10) requests matching
 `serverFnPattern` (default `"_serverFn"`, TanStack Start's server-fn route
 convention — override it if your framework uses a different one). The check
 skips cleanly on sites where the pattern never matches (e.g. Fresh/non-SPA).
+Zero matches on hover is a pass only where the listing shows the pattern is in
+use: a TanStack page (default pattern only), or a matching request on page load.
 
 `coupon.invalidCode` overrides the default code used by the `apply-invalid-coupon`
 step. `coupon.validCode` is opt-in: when set, the cart-interactions flow also

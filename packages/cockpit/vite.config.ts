@@ -47,6 +47,7 @@ export default defineConfig({
       "/proxy": quiet(HUB),
       "/hub-shots": quiet(HUB),
       "/m": quiet(HUB),
+      "/auth": quiet(HUB),
     },
   },
   // Emitted assets are embedded into the parity CLI's dist and served by the

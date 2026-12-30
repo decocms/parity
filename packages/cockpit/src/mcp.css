@@ -1,0 +1,6 @@
+/* The MCP App's stylesheet. Tailwind writes a class for every name it finds in the design system, and the App is
+   one file with a size budget: it scans only the components the App draws. tests/hub/app-bundle.test.ts names
+   the class when one is missing here. */
+@import "./styles.css";
+@source not "../vendor/decocms-ui/components";
+@source "../vendor/decocms-ui/components/{badge,button,tooltip}.tsx";

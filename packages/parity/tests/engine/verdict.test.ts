@@ -11,6 +11,7 @@ import {
   derivePagesAnalyzed,
   explainCompositeScore,
 } from "../../src/engine/verdict.ts";
+import { scoreChecks } from "../../src/engine/score-run.ts";
 import type { CheckResult, Issue } from "../../src/types/schema.ts";
 import { makeContext } from "../helpers/make-context.ts";
 import { makeIssue } from "../helpers/make-run.ts";
@@ -429,7 +430,7 @@ describe("computeCompositeVerdict", () => {
     expect(verdict.status).toBe("fail");
     expect(verdict.score).toBe(Math.round((mv[0]!.score + mv[1]!.score) / 2));
     expect(verdict.score).toBeGreaterThan(FAIL_SCORE_CAP);
-    expect(verdict.scoreVersion).toBe(3);
+    expect(verdict.scoreVersion).toBe(4);
   });
 
   it("a live critical anywhere caps the composite at 79", () => {
@@ -457,6 +458,79 @@ describe("computeCompositeVerdict", () => {
     const composite = computeCompositeVerdict(computeModuleVerdicts(checks, []), checks, []);
     expect(composite.checksRun).toBe(2);
     expect(composite.checksFailed).toBe(1);
+  });
+});
+
+describe("a module that measured nothing", () => {
+  const seoIssues = Array.from({ length: 3 }, (_, n) =>
+    makeIssue({ id: `s${n}`, check: "meta-seo-parity", severity: "high" }),
+  );
+  const seo = makeCheck({ name: "meta-seo-parity", status: "fail", issues: seoIssues });
+  const score = (checks: CheckResult[]) => scoreChecks(checks, {}, { prodPages: [], candPages: [] });
+  const alone = score([seo]).verdict;
+
+  const nothing: Array<[string, CheckResult[]]> = [
+    [
+      "every check skipped",
+      ["login-flow", "search-results"].map((name) => makeCheck({ name, status: "skipped" })),
+    ],
+    [
+      "nothing compared, units withheld",
+      [makeCheck({ name: "plp-sorting", status: "skipped", compared: 0, inconclusive: 1 })],
+    ],
+    [
+      "a warn that compared nothing, carrying only an inconclusive finding",
+      [
+        makeCheck({
+          name: "plp-sorting",
+          status: "warn",
+          compared: 0,
+          inconclusive: 1,
+          issues: [makeIssue({ check: "plp-sorting", severity: "high", inconclusive: true })],
+        }),
+      ],
+    ],
+  ];
+
+  it.each(nothing)("%s: does not move the composite, is not a pass, is named", (_, e2e) => {
+    const { verdict, moduleVerdicts } = score([seo, ...e2e]);
+    expect(alone.score).toBe(50);
+    expect(verdict.score).toBe(50);
+    expect(verdict.status).toBe("fail");
+    expect(moduleVerdicts.map((m) => m.module)).toEqual(["seo"]);
+    expect(verdict.modulesRun).toEqual(["seo"]);
+    expect(verdict.modulesNotMeasured).toEqual(["e2e"]);
+  });
+
+  it.each(nothing)("%s: alone, the run is inconclusive with score 0", (_, e2e) => {
+    const { verdict } = score(e2e);
+    expect(verdict.status).toBe("inconclusive");
+    expect(verdict.score).toBe(0);
+    expect(verdict.modulesNotMeasured).toEqual(["e2e"]);
+  });
+
+  it("one real pass among skips keeps the module in the score (false-positive guard)", () => {
+    const { verdict, moduleVerdicts } = score([
+      seo,
+      makeCheck({ name: "login-flow" }),
+      makeCheck({ name: "search-results", status: "skipped" }),
+    ]);
+    expect(verdict.score).toBe(75);
+    expect(moduleVerdicts.map((m) => [m.module, m.status, m.score])).toEqual([
+      ["e2e", "pass", 100],
+      ["seo", "fail", 50],
+    ]);
+    expect(verdict.modulesNotMeasured).toBeUndefined();
+  });
+
+  it("a failed check or a live finding is evidence even with nothing compared", () => {
+    const threw = score([makeCheck({ name: "login-flow", status: "fail", compared: 0 })]);
+    expect(threw.moduleVerdicts.map((m) => [m.status, m.score])).toEqual([["fail", 79]]);
+    expect(threw.verdict.status).toBe("fail");
+    const issues = [makeIssue({ check: "login-flow", severity: "high" })];
+    const live = score([makeCheck({ name: "login-flow", status: "skipped", issues })]);
+    expect(live.moduleVerdicts.length).toBe(1);
+    expect(live.moduleVerdicts[0]!.score).toBeLessThan(100);
   });
 });
 

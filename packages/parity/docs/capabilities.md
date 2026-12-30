@@ -45,7 +45,9 @@ platform", and must not silence the listing and product page checks.
 - **It holds decisions only.** A capability it does not name keeps following the defaults, so a
   `siteProfile` recorded later still applies.
 - **Invalid is an error.** Corrupt JSON or an unknown capability exits 2. It is never read as "all on".
-  The same goes for a corrupt `migration.json` or `intake.json`, since the defaults come from them.
+  The same goes for a `migration.json` or `intake.json` that is corrupt or not a JSON object, and for a
+  `siteProfile` other than `content`, `commerce` or `null` (not decided yet), since the defaults come
+  from them.
 - **Off always has a reason.** The writer refuses to turn something off without one.
 
 ## `parity capabilities`

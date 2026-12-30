@@ -5,6 +5,7 @@ import { Empty, StatusChip, StatusDot } from "./hub-parts.tsx";
 import { MachineChips } from "./hub-machine.tsx";
 import { RUN_TONE, S } from "../lib/strings.ts";
 import { isArchived } from "../lib/migrations.ts";
+import { mayOperate } from "../lib/session.ts";
 import { scoreOf } from "../lib/verdict.ts";
 
 const TONE: Record<string, { label: string; cls: string; dot: string }> = {
@@ -109,14 +110,14 @@ export function HomeScreen({ initial, onPick }: { initial: MigrationCard[]; onPi
   }, [withArchived]);
   return (
     <div className="min-h-dvh bg-background text-foreground">
-      <header className="flex h-12 items-center gap-2 border-b border-border px-3 sm:px-4">
+      <header className="flex min-h-12 flex-wrap items-center gap-2 border-b border-border px-3 py-1.5 sm:h-12 sm:flex-nowrap sm:px-4 sm:py-0">
         <div className="size-5 rounded-md bg-brand" />
         <span className="font-semibold tracking-tight">parity</span>
         <span className="ml-2 text-xs text-muted-foreground">{S.home.migrations(list.length)}</span>
         <div className="ml-auto"><MachineChips /></div>
         <a href="/settings" className="rounded-lg border border-border px-3 py-1.5 text-xs font-semibold">{S.header.settings}</a>
-        <a href="/chat" className="rounded-lg border border-border px-3 py-1.5 text-xs font-semibold">{S.chat.link}</a>
-        <a href="/new" className="rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground">{S.home.newRun}</a>
+        {mayOperate() && <a href="/chat" className="rounded-lg border border-border px-3 py-1.5 text-xs font-semibold">{S.chat.link}</a>}
+        {mayOperate() && <a href="/new" className="rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-brand-foreground">{S.home.newRun}</a>}
       </header>
       <div className="mx-auto w-full max-w-6xl p-3 sm:p-4">
       {(nArchived ?? 0) > 0 && (
