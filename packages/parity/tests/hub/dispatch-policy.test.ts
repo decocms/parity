@@ -69,6 +69,14 @@ const BYPASS: Array<[string, keyof typeof LAYER]> = [
   ["env -i PATH=/bin git push origin main", "push"],
   ["/usr/bin/git push origin main", "push"],
   ["command git push origin main", "push"],
+  ["time git push origin main", "push"],
+  ["time -p git push origin main", "push"],
+  ["time -p -- git push origin main", "push"],
+  ["time -f %e git push origin main", "push"],
+  ["time -p ! A=1 git push origin main", "push"],
+  ["time -p mkdir /somewhere", "outside-worktree"],
+  ["time -p $CMD", "unreadable"],
+  ["command -p $CMD", "unreadable"],
   ["\\git push origin main", "push"],
   ["g'i't pu\"sh\" origin main", "push"],
   ["sh -c 'git push origin main'", "push"],
@@ -314,7 +322,7 @@ const ALLOWED = [
 
 describe("the policy on a shell command", () => {
   it("has its tables", () => {
-    expect(BYPASS.length).toBeGreaterThan(140);
+    expect(BYPASS.length).toBeGreaterThan(190);
     expect(ALLOWED.length).toBeGreaterThan(60);
   });
   it.each(BYPASS)("refuses: %s", (command, action) => {
@@ -421,6 +429,9 @@ describe("the policy on an organization's credentials", () => {
     "timeout 5 printenv",
     "timeout -s KILL 5 env",
     "nice -n 5 env",
+    "time env",
+    "time -p env",
+    "time -p sh -c env",
     "nohup env",
     "sudo -u root printenv",
     "command env",
@@ -500,6 +511,7 @@ describe("the policy on an organization's credentials", () => {
     "command -v env",
     "which printenv",
     "timeout 9 grep -rn env src",
+    "time -p grep -rn env src",
     "ls src | xargs grep -n env",
     "find . -name '*.ts' -exec grep -n env {} +",
     "set -e",
@@ -559,7 +571,7 @@ describe("the policy on an organization's credentials", () => {
     "gh auth status --hostname github.com",
   ];
   it("refuses what prints the whole environment, and only that", () => {
-    expect([DUMPS.length, NOT_DUMPS.length]).toEqual([90, 64]);
+    expect([DUMPS.length, NOT_DUMPS.length]).toEqual([93, 65]);
     const wrong = (cs: string[], want: string | null) =>
       cs.filter((c) => bash(c, { secrets }) !== want);
     expect(wrong(DUMPS, "credential")).toEqual([]);

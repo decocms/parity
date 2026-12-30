@@ -400,7 +400,7 @@ const LAUNCHERS =
   /^(env|sudo|doas|command|builtin|exec|nohup|setsid|time|timeout|gtimeout|nice|ionice|stdbuf|caffeinate|xargs|parallel|watch|flock|script|npx|bunx|pnpx|bun|npm|pnpm|yarn|corepack|parity)$/;
 const KNOWN =
   /^(env|find|git|gh|hub|wrangler|parity|vtex-cms|catalog|vtex|vercel|netlify|eval|pkill|killall|fuser|kill|curl|wget|tee|cp|mv|rm|ln|rsync|sed|dd|touch|truncate|install|node|bun|deno|python[\d.]*|perl|ruby|xargs|npm|pnpm|yarn|make|((ba|z|da|k|fi)?sh))$/;
-const RESERVED = /^([{}!]|if|then|else|elif|do|while|until|time|fi|done|for|case|esac|in|coproc)$/;
+const RESERVED = /^([{}!]|if|then|else|elif|do|while|until|fi|done|for|case|esac|in|coproc)$/;
 /** Code handed to an interpreter inline is not parsed, only searched. */
 const INLINE_RISK =
   /\bgit\b[\s\S]{0,60}\bpush\b|\bgh\b[\s\S]{0,60}\bmerge\b|\/merge\b|mergePullRequest|wrangler[\s\S]{0,40}deploy|allow-main/;
@@ -489,7 +489,9 @@ function shell(command: string, p: Policy, approvals: Verdict[], from: string | 
       else if (words[0] && ASSIGNS.test(words[0].text)) {
         setsProgram(words[0], x);
         words = words.slice(1);
-      } else if (words[0] && RESERVED.test(words[0].text)) words = words.slice(1);
+      } else if (words[0]?.text === "time")
+        words = launched(words) ?? []; // `-p` is an option of `time`, not the program
+      else if (words[0] && RESERVED.test(words[0].text)) words = words.slice(1);
       else break;
     }
     if (!words.length) continue;
@@ -526,7 +528,10 @@ function run(given: Word[], c: ShellCommand, x: Ctx): void {
     /^(i|install|add|remove|why|view|info)$/.test(words[1]?.text ?? "")
   )
     return;
-  if (words[1]?.dynamic && /^(env|command|exec|nohup|time|xargs|npx|bunx)$/.test(launcher))
+  if (
+    (words[1]?.dynamic || launched(words)?.[0]?.dynamic) &&
+    /^(env|command|exec|nohup|time|xargs|npx|bunx)$/.test(launcher)
+  )
     refuse("unreadable", "the program it runs is only known to the shell. Write it out.");
   for (let i = 1; i < words.length; i++)
     if (KNOWN.test(nameOf(words[i]))) program(words.slice(i), c, x);
