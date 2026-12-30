@@ -36,6 +36,7 @@ import {
   tripAccount,
 } from "../../../../hooks/lib/token-pool.mjs";
 import { type CredentialBox, CredentialLocked, credentialBox } from "./credential-box.ts";
+import { type ChildEnv, TOOLS, TOOL_KINDS, type ToolKind, readTool, toolsEnv } from "./org-tools.ts";
 
 /**
  * The Claude accounts the sandboxes use, kept on the HUB (the hub is the source of truth, one hub
@@ -56,7 +57,8 @@ import { type CredentialBox, CredentialLocked, credentialBox } from "./credentia
  * the org id>/`, with the tokens encrypted (credential-box.ts). The pool above stays the operator's. Two
  * directories, and not an owner field on each account, because then no lookup, listing, name clash or
  * lease can reach across: a machine's `lease` reads the pool and the pool only, and the only thing that
- * hands out an organization's credential is `credentialFor(org)`.
+ * hands out an organization's credential is `credentialFor(org)`. Its GitHub, CMS and commerce credentials
+ * (org-tools.ts) are the same store once more, one per kind in `.<kind>/` below it, and leave by `toolsFor(org)`.
  */
 type Result = { status: number; body: Record<string, unknown> };
 interface Machine {
@@ -122,13 +124,13 @@ export interface Accounts {
   lease(machine: Machine, body: unknown): Result;
   report(machine: Machine, body: unknown): Result;
   /** An organization's credential for a process the hub starts. The operator's pool has none to give this way. */
-  credential(): OrgCredential;
+  credential(name?: string): OrgCredential;
 }
 
 /** What starting an agent for an organization needs: `env` goes to the child's environment only (undefined = unset). */
-export type OrgCredential = { label: string; env: Record<string, string | undefined> } | { error: string };
+export type OrgCredential = { label: string; env: ChildEnv } | { error: string };
 /** What an organization may do with its own: add, check, remove. Machines, leases and sign-ins are the operator's. */
-export type OrgAccounts = Pick<Accounts, "dir" | "view" | "addAccount" | "removeAccount" | "probe" | "credential">;
+export type OrgAccounts = Pick<Accounts, "dir" | "view" | "addAccount" | "removeAccount" | "probe">;
 
 export const SUBSCRIPTION_REFUSED =
   "uma organização usa o Claude com uma API key: login com assinatura (Pro, Max, Team) fica desligado aqui enquanto a Anthropic não aprovar esse uso por escrito";
@@ -213,15 +215,17 @@ export function readRateLimit(h: { get(name: string): string | null }): Pick<Liv
   return { status: g("status"), claim: g("representative-claim"), h5: win("5h"), d7: win("7d") };
 }
 
-export function createAccounts(o: { dir?: string; localCredentialFile?: string; now?: () => number; readLocalCredential?: LocalCredentialReader; probeFetch?: typeof fetch; org?: { id: string; box: CredentialBox } }): Accounts {
+export function createAccounts(o: { dir?: string; localCredentialFile?: string; now?: () => number; readLocalCredential?: LocalCredentialReader; probeFetch?: typeof fetch; org?: { id: string; box: CredentialBox; kind?: ToolKind } }): Accounts {
   const dir = o.dir;
   const now = o.now ?? Date.now;
+  const kind = o.org?.kind;
+  const who = kind ? TOOLS[kind].who : "a Anthropic";
   const lastSeenWrite = new Map<string, number>();
   const leases = new Map<string, number[]>();
 
   // The two ways a token touches the disk. An organization's is never there in the clear.
-  const putToken = (label: string, token: string) => writeToken(dir as string, label, o.org ? o.org.box.seal(o.org.id, label, token.trim()) : token);
-  const readToken = (label: string) => (o.org ? o.org.box.open(o.org.id, label, tokenOf(dir as string, label)) : tokenOf(dir as string, label));
+  const putToken = (label: string, token: string) => writeToken(dir as string, label, o.org ? o.org.box.seal(o.org.id, label, token.trim(), kind) : token);
+  const readToken = (label: string) => (o.org ? o.org.box.open(o.org.id, label, tokenOf(dir as string, label), kind) : tokenOf(dir as string, label));
 
   const prepare = () => mkdirSync(dir as string, { recursive: true, mode: 0o700 });
   const audit = (event: string, fields: Record<string, unknown>) => {
@@ -367,12 +371,14 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
     if (!dir) return noDir();
     // An organization's is a name and a key: the pool's routing fields mean nothing to it.
     const b = o.org ? { label: body.label, token: body.token } : body;
-    if (o.org && (source !== "apiKey" || /^\s*sk-ant-oat/.test(String(b.token)))) return err(403, SUBSCRIPTION_REFUSED);
+    const tool = kind ? readTool(kind, body) : null;
+    if (o.org && !tool && (source !== "apiKey" || /^\s*sk-ant-oat/.test(String(b.token)))) return err(403, SUBSCRIPTION_REFUSED);
     if (!validLabel(b.label)) return err(400, "label: letras, números, ponto, hífen ou sublinhado (até 40), sem espaços");
     const label = b.label as string;
+    if (tool && "error" in tool) return err(400, tool.error);
     if (!validToken(b.token)) return err(400, TOKEN_HINT);
-    const isKey = (b.token as string).trim().startsWith(API_PREFIX);
-    if (source === "apiKey" && !isKey) return err(400, `token: uma API key começa com ${API_PREFIX}`);
+    const isKey = !tool && (b.token as string).trim().startsWith(API_PREFIX);
+    if (source === "apiKey" && !tool && !isKey) return err(400, `token: uma API key começa com ${API_PREFIX}`);
     if (source !== "apiKey" && isKey) return err(400, "token: isso é uma API key; use a aba API key");
     if (tokenFileExists(dir, label)) return err(409, `a conta "${label}" já existe`);
     const meta = readMeta(dir);
@@ -380,12 +386,13 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
     if (typeof a === "string") return err(400, a);
     prepare();
     try {
-      putToken(label, b.token as string);
+      putToken(label, tool ? tool.secret : (b.token as string));
     } catch (e) {
       if (e instanceof CredentialLocked) return err(503, e.message);
       throw e;
     }
-    save(meta, label, { ...a, source, addedAt: new Date(now()).toISOString(), ...(expiresAt ? { expiresAt } : {}) });
+    const until = expiresAt ?? tool?.expiresAt;
+    save(meta, label, { ...a, source, addedAt: new Date(now()).toISOString(), ...(until ? { expiresAt: until } : {}) });
     if (!o.org && !activeLabel(dir)) repoint(dir, label);
     audit("account-added", { label, source });
     return ok({ label });
@@ -447,6 +454,7 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
 
     addAccount(body) {
       const b = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
+      if (kind) return add(b, "token");
       const source = b.source === undefined ? (o.org ? "apiKey" : "token") : b.source;
       if (o.org && source !== "apiKey") return err(403, SUBSCRIPTION_REFUSED);
       if (source !== "token" && source !== "apiKey") return err(400, "source: token ou apiKey (login e importação têm rotas próprias)");
@@ -625,14 +633,15 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
         try {
           const token = readToken(label);
           // `error`: a redirect must not carry the key anywhere else. The body is never read, as below.
-          const r = await (o.probeFetch ?? fetch)(KEY_CHECK_URL, { headers: { "x-api-key": token, "anthropic-version": "2023-06-01" }, redirect: "error", signal: AbortSignal.timeout(15_000) });
+          const check = kind ? TOOLS[kind].check(JSON.parse(token)) : { url: KEY_CHECK_URL, headers: { "x-api-key": token, "anthropic-version": "2023-06-01" } };
+          const r = await (o.probeFetch ?? fetch)(check.url, { headers: check.headers, redirect: "error", signal: AbortSignal.timeout(15_000) });
           status = r.status;
         } catch (e) {
           if (e instanceof CredentialLocked) return err(503, e.message);
-          return err(502, "não deu para falar com a Anthropic agora: tente de novo em instantes");
+          return err(502, `não deu para falar com ${who} agora: tente de novo em instantes`);
         }
         // Anything else (a 403, a 429, an outage) says nothing about the key: it is neither accepted nor refused.
-        if (status !== 200 && status !== 401) return err(502, `a Anthropic não confirmou a chave (HTTP ${status}): tente de novo em instantes`);
+        if (status !== 200 && status !== 401) return err(502, `${who} não confirmou a chave (HTTP ${status}): tente de novo em instantes`);
         if (!tokenFileExists(dir, label)) return err(404, "conta desconhecida"); // removed meanwhile
         const invalid = status === 401;
         writeLive({ ...readLive(), [label]: { at: new Date(t).toISOString(), invalid, status: null, claim: null, h5: null, d7: null } });
@@ -726,26 +735,36 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
       return ok({ label: sel.to, token: readToken(sel.to), planType: a?.type ?? "other" });
     },
 
-    credential() {
+    credential(name) {
       if (!dir || !o.org) return { error: "nenhuma credencial de organização neste hub" };
       const lives = readLive();
+      const { accounts } = readMeta(dir);
       const why: string[] = [];
-      for (const label of listLabels(dir)) {
+      const labels = listLabels(dir).filter((l) => name === undefined || l === name);
+      // Two Claude keys do the same job. Two of these are two stores or two accounts: picking one writes to the wrong one.
+      if (kind && labels.length > 1) return { error: `há mais de uma credencial para ${who} (${labels.join(", ")}): diga qual usar` };
+      for (const label of labels) {
         if (lives[label]?.invalid) {
-          why.push(`"${label}": a Anthropic recusou a chave na última verificação`);
+          why.push(`"${label}": ${who} recusou a chave na última verificação`);
+          continue;
+        }
+        if (Date.parse(accounts[label]?.expiresAt ?? "") <= now()) {
+          why.push(`"${label}": expirou`);
           continue;
         }
         try {
           const token = readToken(label);
           noteLease("hub", label, now());
           audit("credential", { label });
-          return { label, env: orgEnv(token) };
+          return { label, env: kind ? TOOLS[kind].env(JSON.parse(token)) : orgEnv(token) };
         } catch (e) {
           if (!(e instanceof CredentialLocked)) throw e;
           why.push(`"${label}": ${e.message}`);
         }
       }
-      const missing = "falta uma API key válida do Claude para esta organização: um admin dela adiciona uma em Configurações › Contas do Claude";
+      const missing = kind
+        ? `falta uma credencial válida para ${who}${name === undefined ? "" : ` com o nome "${name}"`} nesta organização: um admin dela adiciona uma em Configurações › Credenciais`
+        : "falta uma API key válida do Claude para esta organização: um admin dela adiciona uma em Configurações › Contas do Claude";
       return { error: why.length ? `${missing} (${why.join("; ")})` : missing };
     },
 
@@ -785,12 +804,26 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
 export function createOrgAccounts(o: { dir?: string; key?: string; keyFile?: string; now?: () => number; probeFetch?: typeof fetch }) {
   const root = o.dir ? join(o.dir, ".orgs") : undefined;
   const box = root ? credentialBox({ dir: root, key: o.key, keyFile: o.keyFile }) : null;
-  const of = (org: string): OrgAccounts =>
-    createAccounts(root && box ? { dir: join(root, sha(org)), org: { id: org, box }, now: o.now, probeFetch: o.probeFetch } : {});
+  const store = (org: string, kind?: ToolKind) =>
+    createAccounts(root && box ? { dir: join(root, sha(org), kind ? `.${kind}` : ""), org: { id: org, box, kind }, now: o.now, probeFetch: o.probeFetch } : {});
   return {
-    of,
+    of: store as (org: string, kind?: ToolKind) => OrgAccounts,
     /** THE way to a credential for work on an organization's migration: that org's, or why there is none. Never another's, never the operator's. */
-    credentialFor: (org: string | undefined): OrgCredential => (org ? of(org).credential() : { error: "esta migração não tem organização, então nenhuma credencial serve a ela" }),
+    credentialFor: (org: string | undefined): OrgCredential => (org ? store(org).credential() : { error: "esta migração não tem organização, então nenhuma credencial serve a ela" }),
+    /**
+     * The same for its tools: the environment of a child that needs the ones in `want`, or everything that is
+     * missing. The value is the credential's name, or `true` for "the only one"; with several, `true` is refused.
+     * A tool not asked for is taken out of that environment, never left to the machine's.
+     *
+     * Only the environment: `gh`, `vtex-cms` and git keep logins in files too, which a child asked to work
+     * without one of these can still read. NOT called by any dispatch yet.
+     */
+    toolsFor(org: string | undefined, want: Partial<Record<ToolKind, string | true>>): { env: ChildEnv } | { error: string } {
+      if (!org) return { error: "esta migração não tem organização, então nenhuma credencial serve a ela" };
+      const got = TOOL_KINDS.flatMap((k) => (want[k] === undefined ? [] : [store(org, k).credential(want[k] === true ? undefined : want[k])]));
+      const missing = got.flatMap((c) => ("error" in c ? [c.error] : []));
+      return missing.length ? { error: missing.join("; ") } : { env: toolsEnv(Object.assign({}, ...got.map((c) => ("env" in c ? c.env : {})))) };
+    },
     problem: () => box?.problem() ?? null,
   };
 }
