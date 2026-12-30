@@ -78,8 +78,6 @@ const ALLOWED: Array<[file: string, text: RegExp, why: string]> = [
   ],
   ["report/deck-html.ts", /powered by deco/, "the vendor's name, not a stack"],
   ["report/html-template.ts", /deco site family/, "a comment about the palette"],
-  ["report/prompt-builder.ts", /./, "(c) agent prompt"],
-  ["report/visual-prompt-builder.ts", /registerSections/, "(c) agent prompt"],
   [
     "commands/cache-gap.ts",
     /^\.deco$|\/deco\/(meta|invoke)/,
