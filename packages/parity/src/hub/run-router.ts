@@ -9,7 +9,7 @@
  *
  * A phase the hub has no code for yet is asked of a person, who does it and answers with the phase the run
  * goes to next. It is never skipped and never read as passed: the run waits on that answer. A phase gets code
- * by getting a line in `BY_CODE`, and losing its row in `BY_HAND`.
+ * by getting a line in `BY_CODE` (or `BY_STEPS`, for a phase made of steps), and losing its row in `BY_HAND`.
  */
 import { normPath } from "../migrate/coverage.ts";
 import { type MigrationPlan, type PageStatus, isExpired } from "../migrate/plan.ts";
@@ -33,12 +33,26 @@ export interface PageLoopRun {
   resetMs?: number;
 }
 
-/** One discovery, from its `discovery-end` event. */
-export interface DiscoveryRun {
+/**
+ * The steps of the run that are code, each with the event that ends it and the statuses of that event that
+ * mean it went through. Pure data, read by `run-router-input.ts` to turn each end into a `StepRun`.
+ */
+export const STEP_ENDS = {
+  /** `runDiscovery` (`discovery.ts`): scout maps the source, and code records what holds of its answer. */
+  discovery: { event: "discovery-end", done: ["discovered"] },
+  /** `runPlan` (`plan-step.ts`): capture of the routes in scope, merged into the plan. */
+  plan: { event: "plan-end", done: ["planned"] },
+  /** `runTargetRepo` (`target-repo.ts`): adopt or create the repository, its branch, Actions off. */
+  "target-repo": { event: "target-repo-end", done: ["ready"] },
+} as const satisfies Record<string, { event: string; done: readonly string[] }>;
+export type StepId = keyof typeof STEP_ENDS;
+
+/** One step's end, from its event. `done`: one of the statuses that event calls a success. */
+export interface StepRun {
   atMs: number;
-  status: "discovered" | "waiting" | "failed";
+  status: "done" | "waiting" | "failed";
   reason?: string;
-  /** `waiting`: the question it parked for the owner. */
+  /** `waiting`: the question it parked for a person. */
   question?: string;
 }
 
@@ -61,8 +75,10 @@ export interface RunState {
   routes: RoutesResolution;
   questions: Question[];
   loops: PageLoopRun[];
-  /** Each discovery's end (`discovery-end`), oldest first. A discovery killed before its end left none. */
-  discoveries: DiscoveryRun[];
+  /** Each step's ends, oldest first. A step killed before its end left none. */
+  steps: Partial<Record<StepId, StepRun[]>>;
+  /** `state.kind`: the migration's kind (`framework-upgrade` forks after repo-setup). */
+  kind: string | null;
   /**
    * By normalized path: the page's newest measurement (the ruler its loop stops on; `score: null` = no
    * usable verdict) and its target (its milestone's, else the contract's; null = none recorded).
@@ -108,8 +124,8 @@ export type RunDecision = {
       to: PageStatus;
     }
   | { do: "page"; page: string; attempt: number }
-  /** `runDiscovery`: scout maps the source, and code records what holds of its answer. */
-  | { do: "discover"; attempt: number }
+  /** One step of `STEP_ENDS`; its end event is its record. */
+  | { do: "run"; step: StepId; attempt: number }
   | { do: "park"; question: ParkInput }
   | {
       do: "wait";
@@ -148,22 +164,11 @@ const KIND_ORDER = ["home", "plp", "pdp"];
  * machine of SKILL.md; a fork lists both sides, and the person names the one that applies).
  */
 const BY_HAND: Record<string, { file: string; todo: string; next: string[]; issue?: string }> = {
-  reconcile: {
-    file: "reconcile.md",
-    todo: "build or merge migration-plan.json with `parity migrate`, `parity plan merge` and `parity plan notes`",
-    next: ["repo-setup"],
-    issue: "#966",
-  },
+  // The client's notes are proposals that only a person turns into decisions (`reconcile.md`): by hand.
   "client-notes": {
     file: "reconcile.md",
     todo: "bring the client's notes into the plan with `parity plan notes`",
     next: ["repo-setup"],
-    issue: "#966",
-  },
-  "repo-setup": {
-    file: "repo-setup.md",
-    todo: "create the target repository, turn its Actions off, and record its conventions with conventions.packageManager",
-    next: ["template-bootstrap", "framework-upgrade"],
     issue: "#966",
   },
   "template-bootstrap": {
@@ -250,12 +255,27 @@ const LOOP_PHASES = [
   "source-drift",
 ];
 
-/** Where the run goes once discovery recorded the source (the phase machine of SKILL.md). */
-const AFTER_DISCOVERY = "reconcile";
+/**
+ * The phases that are steps in code: their steps in order, each run until it goes through, then where the run
+ * goes (the phase machine of SKILL.md). Two failures in a row of one step ask a person; a step that parked a
+ * question waits on it by id. Every step spends the budget the contract states, so none runs before the owner
+ * confirmed it.
+ */
+const BY_STEPS: Record<string, { steps: StepId[]; next: (s: RunState) => string }> = {
+  discovery: { steps: ["discovery"], next: () => "reconcile" },
+  reconcile: { steps: ["plan"], next: () => "repo-setup" },
+  "repo-setup": {
+    steps: ["target-repo"],
+    // `framework-upgrade.md`: an upgrade in place has a scaffold already, and goes there instead.
+    next: (s) => (s.kind === "framework-upgrade" ? "framework-upgrade" : "template-bootstrap"),
+  },
+};
+/** Where a step's own question waits when its end names none (a discovery from before it recorded the id). */
+const PARKS: Partial<Record<StepId, string>> = { discovery: "discovery: source" };
 
 /** Every phase id this router answers for. A test holds it to the orchestrator's list. */
 export const RUN_PHASES: readonly string[] = [
-  "discovery",
+  ...Object.keys(BY_STEPS),
   ...Object.keys(BY_HAND),
   ...LOOP_PHASES,
   "done",
@@ -370,7 +390,7 @@ export function runRoute(state: RunState): RunDecision {
   /** Phases with code. Adding one is a line here; its row leaves `BY_HAND`. */
   const BY_CODE: Record<string, () => RunDecision> = {
     done: () => say({ do: "stop", why: "done", reason: "the migration is done", facts: {} }),
-    discovery: () => discovery(),
+    ...Object.fromEntries(Object.keys(BY_STEPS).map((p) => [p, () => steps(p)])),
     ...Object.fromEntries(LOOP_PHASES.map((p) => [p, () => pages()])),
   };
   const coded = BY_CODE[phase];
@@ -392,10 +412,11 @@ export function runRoute(state: RunState): RunDecision {
     `the phase "${phase}" is unknown`,
   );
 
-  // ---- discovery ---------------------------------------------------------------------------
-  function discovery(): RunDecision {
-    // Discovery dispatches scout, which spends the budget the contract states (`discovery.ts`), and only the
-    // owner confirms it: a question here would be answered by anyone with "retry" and change nothing.
+  // ---- a phase of steps ---------------------------------------------------------------------
+  function steps(id: string): RunDecision {
+    const spec = BY_STEPS[id] as (typeof BY_STEPS)[string];
+    // A step dispatches or writes on the budget the contract states, and only the owner confirms it: a
+    // question here would be answered by anyone with "retry" and change nothing.
     if (!state.confirmed)
       return say({
         do: "wait",
@@ -405,36 +426,36 @@ export function runRoute(state: RunState): RunDecision {
           'the run contract is not confirmed as autonomous: the owner confirms it in the hub, under "Contrato da execução" on the migration\'s overview',
         facts: {},
       });
-    // Only this visit's: a discovery from before the phase was set back to discovery is not this one's answer.
-    const ends = state.discoveries.filter((d) => d.atMs >= (state.phaseAtMs ?? 0));
-    const last = ends.at(-1);
-    const about = { discovery: last ? { at: last.atMs, status: last.status } : null };
-    if (last?.status === "discovered")
+    // Only this visit's: an end from before the phase was set back here is not this one's answer.
+    const endsOf = (step: StepId) =>
+      (state.steps[step] ?? []).filter((d) => d.atMs >= (state.phaseAtMs ?? 0));
+    const step = spec.steps.find((s) => endsOf(s).at(-1)?.status !== "done");
+    if (!step)
       return say({
         do: "step",
         step: "phase",
-        to: AFTER_DISCOVERY,
-        reason: "discovery recorded the source, the routes and the milestones",
-        facts: about,
+        to: spec.next(state),
+        reason: `${spec.steps.join(", ")} went through`,
+        facts: Object.fromEntries(spec.steps.map((s) => [s, endsOf(s).at(-1)?.atMs])),
       });
+    const ends = endsOf(step);
+    const last = ends.at(-1);
+    const about = { [step]: last ? { at: last.atMs, status: last.status } : null };
     let why = !last
-      ? "no discovery ran in this phase yet"
-      : `the last discovery failed: ${last.reason ?? ""}`;
+      ? `${step} did not run in this phase yet`
+      : `the last ${step} failed: ${last.reason ?? ""}`;
     if (last?.status === "waiting") {
-      // The source gate is the owner's: the discovery parked it and goes on once it is answered.
+      const parks = PARKS[step];
       const q = last.question
         ? questions.find((x) => x.id === last.question)
-        : questions.filter((x) => x.blocks === "discovery: source" && at(x) <= last.atMs).at(-1);
+        : questions.filter((x) => x.blocks === parks && at(x) <= last.atMs).at(-1);
       if (!q || q.status === "open")
-        return waitFor(
-          q ? [q.id] : [],
-          `discovery waits for the owner: ${last.reason ?? ""}`,
-          about,
-        );
-      why = `${q.id} was answered "${q.answer}" after the last discovery parked it`;
+        return waitFor(q ? [q.id] : [], `${step} waits for a person: ${last.reason ?? ""}`, about);
+      why = `${q.id} was answered "${q.answer}" after the last ${step} parked it`;
     }
     // Bounded as a page is: twice in a row, then a person, whose "retry" counts from its answer.
-    const q = asked("run: discovery");
+    const blocks = `run: ${step}`;
+    const q = asked(blocks);
     const since = q?.status === "answered" && answer(q) === "retry" ? at(q) : 0;
     let failed = 0;
     for (const d of [...ends].reverse()) {
@@ -443,7 +464,7 @@ export function runRoute(state: RunState): RunDecision {
     }
     if (failed >= MAX_FAILED) {
       if (q?.status === "open")
-        return waitFor([q.id], `${failed} discoveries failed in a row`, about);
+        return waitFor([q.id], `${step} failed ${failed} times in a row`, about);
       if (q && answer(q) !== "retry")
         return say({
           do: "stop",
@@ -452,14 +473,14 @@ export function runRoute(state: RunState): RunDecision {
           facts: { question: q.id },
         });
       return park(
-        "run: discovery",
-        `${failed} discoveries in a row failed, the last with: ${last?.reason ?? ""}. Fix what stops it, then answer "retry", or "stop".`,
-        `${failed} discoveries failed in a row`,
+        blocks,
+        `${step} failed ${failed} times in a row, the last with: ${last?.reason ?? ""}. Fix what stops it, then answer "retry", or "stop".`,
+        `${step} failed ${failed} times in a row`,
         ["retry", "stop"],
         about,
       );
     }
-    return say({ do: "discover", attempt: ends.length + 1, reason: why, facts: about });
+    return say({ do: "run", step, attempt: ends.length + 1, reason: why, facts: about });
   }
 
   // ---- the pages, one at a time ------------------------------------------------------------

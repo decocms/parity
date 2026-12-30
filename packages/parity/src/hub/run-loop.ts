@@ -23,13 +23,21 @@ import { claimLock, newRec, releaseLock, withWriteLock } from "./dir-lock.ts";
 import { patchState } from "./page-loop-record.ts";
 import type { PageLoopOutcome } from "./page-loop.ts";
 import { leaseHolder, loadRunInput, runLease } from "./run-router-input.ts";
-import { type RunDecision, runRoute } from "./run-router.ts";
+import { type RunDecision, type StepId, runRoute } from "./run-router.ts";
 
 export interface RunLoopDeps {
   /** One page's loop, to its end. `runPageLoopIn` in the CLI and the hub; a script in tests. */
   page: (page: string, signal: AbortSignal) => Promise<PageLoopOutcome>;
-  /** Discovery, to its end. `runDiscovery` in the CLI and the hub; its `discovery-end` is the record. */
-  discover?: (signal: AbortSignal) => Promise<unknown>;
+  /**
+   * Each step of the run, to its end (`run-steps.ts` in the CLI and the hub). Its end event is the record the
+   * router reads, whatever this returns.
+   */
+  steps: Partial<Record<StepId, (signal: AbortSignal) => Promise<unknown>>>;
+  /**
+   * `targetPreflight`: null when the run may write to the target's branch, else why not. Asked before every
+   * step or page loop that writes to the target; a refusal parks a question, never passes.
+   */
+  preflight: (signal: AbortSignal) => Promise<string | null>;
   /** The rest is injected by tests. */
   input?: typeof loadRunInput;
   now?: () => number;
@@ -52,6 +60,10 @@ export interface RunLoopOutcome {
   runId: string;
 }
 
+/** The steps that write to the target repository; the target-repo step runs its own preflight. */
+const WRITES_TARGET: ReadonlySet<StepId> = new Set<StepId>([]);
+const PREFLIGHT = "run: preflight";
+
 /** A run of a dozen pages takes a few dozen; past this, something repeats in a way the check below misses. */
 const MAX_DECISIONS = 500;
 type End = Pick<RunLoopOutcome, "end" | "why" | "reason">;
@@ -63,8 +75,8 @@ export const runNameOf = (d: RunDecision): string =>
       : `${d.step} ${d.page}`
     : d.do === "page"
       ? `page ${d.page} #${d.attempt}`
-      : d.do === "discover"
-        ? `discover #${d.attempt}`
+      : d.do === "run"
+        ? `${d.step} #${d.attempt}`
         : d.do === "park"
           ? `park ${d.question.blocks}`
           : d.do === "wait"
@@ -254,12 +266,28 @@ export async function runRunLoop(
           break;
         }
         asked.add(key);
+        if (d.do === "page" || (d.do === "run" && WRITES_TARGET.has(d.step))) {
+          // Asked again at each write: a protection can be removed while the run goes on.
+          const refused = await deps.preflight(signal);
+          if (refused) {
+            const open = readQuestions(dir).find(
+              (q) => q.blocks === PREFLIGHT && q.status === "open",
+            );
+            if (!open)
+              ask({
+                ...{ kind: "hard-stop", phase: "run", options: ["retry"], applied: "blocked" },
+                blocks: PREFLIGHT,
+                question: `The run does not write to the target: ${refused}. Fix it, then answer "retry".`,
+              });
+            finish({ end: "waiting", why: "answer", reason: `preflight: ${refused}` });
+            break;
+          }
+        }
         if (d.do === "park") ask(d.question);
-        else if (d.do === "discover") {
-          if (!deps.discover)
-            throw new Error("this run loop was started with no way to run discovery");
-          // Its `discovery-end` is its record: the router reads it, whatever this returns.
-          await deps.discover(signal);
+        else if (d.do === "run") {
+          const step = deps.steps[d.step];
+          if (!step) throw new Error(`this run loop was started with no way to run ${d.step}`);
+          await step(signal);
         } else if (d.do === "step" && d.step !== "phase") pageStep(d);
         else if (d.do === "step") {
           const from = (d.facts.phase as string | undefined) ?? null;

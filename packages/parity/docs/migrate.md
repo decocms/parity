@@ -971,7 +971,17 @@ asks again. One answer at a time: run a page's loop, move the phase, park a ques
   parked, and runs discovery again once it is answered; a failure runs it once more, and two in a row park
   `run: discovery`, which only `retry` goes on from. A discovery killed before its end left none, so it runs
   again. Only this visit's ends count: setting the phase back to `discovery` starts it over.
-- **Phases with no code yet.** Setup, porting, the round's verification and go-live are parked as a
+- **Plan and target repository.** `reconcile` and `repo-setup` are steps the same way: `reconcile` runs
+  `runPlan` (`plan-end`, `planned` moves to `repo-setup`), and `repo-setup` runs `runTargetRepo`
+  (`target-repo-end`, `ready` moves to `template-bootstrap`, or to `framework-upgrade` when `state.kind` is
+  `framework-upgrade`). The same rules hold: the contract first, a parked question waited on by its id, two
+  failures in a row ask a person. Each step runs on the organization's credentials when people sign in; with no
+  GitHub credential the step fails with the reason. `client-notes` stays a person's: a client's note is a
+  proposal only a person turns into a decision.
+- **Preflight.** Before a page loop (or a step) writes to the target, the loop asks `targetPreflight`: a run that
+  would write to an unprotected default branch, or that cannot tell, parks `run: preflight` and waits; it is
+  asked again at the next write, and never passes on a refusal.
+- **Phases with no code yet.** The rest of setup, porting, the round's verification and go-live are parked as a
   hard-stop naming the phase and its file under `skills/migration-orchestrator/phases/`. The person does the
   work and answers with the next phase (where the phase machine forks, both are offered); the loop then writes
   `phase` and a `phase-change`. An answer from before the run entered the phase does not count.

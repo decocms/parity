@@ -8,7 +8,7 @@ import { runPageLoop } from "../../src/hub/page-loop.ts";
 import { type RunLoopDeps, runNameOf, runRunLoop } from "../../src/hub/run-loop.ts";
 import { runLease } from "../../src/hub/run-router-input.ts";
 import { MAX_LIMIT_TRIES, runRoute } from "../../src/hub/run-router.ts";
-import { answerQuestion, readQuestions } from "../../src/questions.ts";
+import { answerQuestion, parkQuestion, readQuestions } from "../../src/questions.ts";
 import { site } from "./page-loop.rig.ts";
 
 vi.unmock("../../src/llm/providers/claude-agent-sdk.ts");
@@ -83,7 +83,10 @@ function measure(id: string, page: string, score: number) {
 const pages: RunLoopDeps["page"] = (page, signal) =>
   runPageLoop({ dir: s.dir, page, signal }, s.deps);
 const run = (over: Partial<RunLoopDeps> = {}, signal?: AbortSignal) =>
-  runRunLoop({ dir: s.dir, signal }, { page: pages, pollMs: 5, ...over });
+  runRunLoop(
+    { dir: s.dir, signal },
+    { page: pages, steps: {}, preflight: async () => null, pollMs: 5, ...over },
+  );
 const answer = (id: string, text: string) =>
   expect(answerQuestion(s.dir, id, text, { by: "user" }).ok).toBe(true);
 const state = () => JSON.parse(readFileSync(join(s.dir, "migration.json"), "utf8"));
@@ -400,7 +403,7 @@ describe("a pause that is no limit", () => {
   // A shutdown in a page loop stops this loop too: "killed at any point" covers the start after it.
 });
 
-describe("discovery", () => {
+describe("phases of steps", () => {
   /** A discovery that writes only its end, as `runDiscovery` does last. */
   const ends = (...status: Array<"discovered" | "failed">) =>
     vi.fn(async () => {
@@ -419,32 +422,87 @@ describe("discovery", () => {
       emitEvent(s.dir, "discovery-start", { agent: "scout" });
       stop.abort(new Error("killed"));
     });
-    const cut = await run({ discover: killed }, stop.signal);
+    const cut = await run({ steps: { discovery: killed } }, stop.signal);
     expect(cut).toMatchObject({ end: "paused", why: "stopped" });
-    expect(cut.decisions).toEqual(["discover #1"]);
+    expect(cut.decisions).toEqual(["discovery #1"]);
 
     asked.length = 0;
-    const discover = ends("discovered");
-    const more = await run({ discover });
-    // No end on record is no discovery: it runs again, then the phase moves on, and reconcile has no code yet.
-    expect(more.decisions).toEqual(["discover #1", "phase reconcile", "park run: phase reconcile"]);
+    const discovery = ends("discovered");
+    // The plan and the target repository, each writing only its end, as `runPlan` and `runTargetRepo` do last.
+    const plan = vi.fn(async () => emitEvent(s.dir, "plan-end", { status: "planned" }));
+    const target = vi.fn(async () => emitEvent(s.dir, "target-repo-end", { status: "ready" }));
+    const more = await run({ steps: { discovery, plan, "target-repo": target } });
+    // No end on record is no discovery: it runs again, then each phase of steps in turn, up to one by hand.
+    expect(more.decisions).toEqual([
+      "discovery #1",
+      "phase reconcile",
+      "plan #1",
+      "phase repo-setup",
+      "target-repo #1",
+      "phase template-bootstrap",
+      "park run: phase template-bootstrap",
+    ]);
     same(more.decisions);
-    expect(discover).toHaveBeenCalledTimes(1);
-    expect(state().phase).toBe("reconcile");
+    expect([discovery, plan, target].map((f) => f.mock.calls.length)).toEqual([1, 1, 1]);
+    expect(state().phase).toBe("template-bootstrap");
+  });
+
+  it("waits on the question a step parked, by id, and runs it again once it is answered", async () => {
+    s = site({ phase: "repo-setup" }, ["/"]);
+    // As `runTargetRepo` parks it, before its end.
+    const parked = parkQuestion(s.dir, {
+      kind: "hard-stop",
+      phase: "repo-setup",
+      question: "create it?",
+      options: ["create"],
+      applied: "blocked",
+      blocks: "repo-setup: create-repo:acme/store",
+    });
+    if (!parked.ok) throw new Error(parked.error);
+    const q = parked.value.id;
+    const target = vi
+      .fn(async () => emitEvent(s.dir, "target-repo-end", { status: "ready" }))
+      .mockImplementationOnce(async () =>
+        emitEvent(s.dir, "target-repo-end", {
+          status: "waiting",
+          reason: "no repo",
+          questionId: q,
+        }),
+      );
+    const first = await run({ steps: { "target-repo": target } });
+    expect(first).toMatchObject({ end: "waiting", why: "answer", decisions: ["target-repo #1"] });
+    expect(first.reason).toContain("no repo");
+    answer(q, "create");
+    const second = await run({ steps: { "target-repo": target } });
+    expect(second.decisions.slice(0, 2)).toEqual(["target-repo #2", "phase template-bootstrap"]);
+  });
+
+  it("parks the preflight's refusal before a page loop writes to the target, and never passes it", async () => {
+    s = site({}, ["/"]);
+    const page = vi.fn(async () => ({}) as never);
+    const preflight = vi.fn(async () => "main is the default branch and it is not protected");
+    const out = await run({ page, preflight });
+    expect(page).not.toHaveBeenCalled();
+    expect(out).toMatchObject({ end: "waiting", why: "answer" });
+    expect(readQuestions(s.dir)).toMatchObject([{ blocks: "run: preflight", status: "open" }]);
+    // Started again with the question open: asked once, still refused, still nothing written.
+    await run({ page, preflight });
+    expect(readQuestions(s.dir).length).toBe(1);
+    expect(page).not.toHaveBeenCalled();
   });
 
   it("asks a person after two failed discoveries in a row, and waits for the contract without asking anyone", async () => {
     s = site({ phase: "discovery" }, ["/"]);
-    const discover = ends("failed", "failed");
-    const out = await run({ discover });
-    expect(out.decisions).toEqual(["discover #1", "discover #2", "park run: discovery"]);
+    const discovery = ends("failed", "failed");
+    const out = await run({ steps: { discovery } });
+    expect(out.decisions).toEqual(["discovery #1", "discovery #2", "park run: discovery"]);
     expect(out).toMatchObject({ end: "waiting" });
     expect(readQuestions(s.dir).at(-1)?.question).toContain("no PARITY_RESULT line");
 
     s.cleanup();
     s = site({ phase: "discovery", autonomy: { mode: "autonomous" } }, ["/"]);
     const none = ends();
-    const wait = await run({ discover: none });
+    const wait = await run({ steps: { discovery: none } });
     expect(wait).toMatchObject({ end: "waiting", why: "contract", decisions: [] });
     expect(none).not.toHaveBeenCalled();
     expect(readQuestions(s.dir)).toEqual([]);

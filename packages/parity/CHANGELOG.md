@@ -54,6 +54,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   question while the others go on. A batch is one PR. The run loop does not call it yet.
 * **The green build in the hub (#967 b).** After porting, and after a merge, code builds the target. A red build
   goes to `builder` with its log, three times at most, then to a person. A build that wrote nothing is not green.
+* **The run loop runs the plan and the target repository (#966 c, d).** `reconcile` and `repo-setup` are steps of
+  `parity loop run --run` and the hub's run, in the same shape as discovery, on the organization's credentials.
+  Before a page loop writes to the target, a preflight refusal parks `run: preflight`; it never passes.
 
 ### Security
 

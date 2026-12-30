@@ -1,10 +1,10 @@
 /** `parity loop run`: what the hub's run loop would do next, and with `--run` the loop itself (#965). */
 import { resolve } from "node:path";
 import { closedApprovals } from "../hub/approval-seal.ts";
-import { runDiscovery } from "../hub/discovery.ts";
 import { type RunLoopOutcome, runNameOf, runRunLoop } from "../hub/run-loop.ts";
 import { loadRunInput } from "../hub/run-router-input.ts";
 import { runRoute } from "../hub/run-router.ts";
+import { runSteps } from "../hub/run-steps.ts";
 import { OUTSIDE_HUB, orgAccess, runPageLoopIn } from "./loop-page.ts";
 
 /** Exit 0: it stopped because the migration is done (or only looked). 1: it ended before that. 2: it could not run. */
@@ -39,14 +39,12 @@ export async function loopRunCommand(opts: {
             approvals: access ? closedApprovals(OUTSIDE_HUB) : undefined,
             signal,
           }),
-        discover: (signal) =>
-          runDiscovery({
-            dir,
-            credential: access?.credential,
-            tools: access?.tools,
-            approvals: access ? closedApprovals(OUTSIDE_HUB) : undefined,
-            signal,
-          }),
+        ...runSteps(dir, {
+          credential: access?.credential,
+          tools: access?.tools,
+          git: access?.git,
+          approvals: access ? closedApprovals(OUTSIDE_HUB) : undefined,
+        }),
       },
     );
     const more = out.questions.map((q) => `  open question: ${q}`);
