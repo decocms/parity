@@ -59,4 +59,15 @@ describe("vtex source cache", () => {
     await vtexGet("https://s.test", "/a");
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
+
+  it("--refresh accepts an entry the file system stamped a few ms before the run started", async () => {
+    await vtexGet("https://s.test", "/a");
+    const started = Date.now();
+    const dir = join(".parity/catalog/cache/vtex");
+    const t = new Date(started - 5);
+    for (const f of readdirSync(dir)) utimesSync(join(dir, f), t, t);
+    setCachePolicy({ refresh: true }, started);
+    await vtexGet("https://s.test", "/a");
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
 });

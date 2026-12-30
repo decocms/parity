@@ -1,3 +1,4 @@
+import { skill } from "../../llm/skill.ts";
 import type { Source } from "./types.ts";
 
 /**
@@ -14,8 +15,7 @@ export const liveOnly: Source = {
     components: [],
     notes: ["No source repo — component inventory comes entirely from the live capture."],
   }),
-  playbook: `## Source: live site only
-There is no source repo. Every component is reconstructed from the live capture
-(screenshots, computed styles, suggested Tailwind, interaction hints). Treat the
-captured HTML/computed-styles as the source of truth for structure and styling.`,
+  get playbook() {
+    return skill("migration-prompt", "source-live-only.md");
+  },
 };

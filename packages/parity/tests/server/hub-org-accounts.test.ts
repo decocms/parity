@@ -1,0 +1,850 @@
+import { execFileSync } from "node:child_process";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { type Server, createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { CredentialLocked, credentialBox } from "../../src/server/credential-box.ts";
+import { SUBSCRIPTION_REFUSED, createOrgAccounts } from "../../src/server/hub-accounts.ts";
+import { type HubOptions, startHub } from "../../src/server/hub.ts";
+import { TOOL_KINDS, type ToolKind } from "../../src/server/org-tools.ts";
+import { Browser } from "../helpers/browser.ts";
+import { fakeStudio } from "../helpers/fake-studio.ts";
+import { makeTmpDir } from "../helpers/tmp-dir.ts";
+
+const A = { id: "org_a", slug: "acme", name: "Acme" };
+const B = { id: "org_b", slug: "store-b", name: "Store B" };
+const KEY_A = "sk-ant-api03-RECOGNIZABLE-OF-A-0001";
+const KEY_B = "sk-ant-api03-RECOGNIZABLE-OF-B-0002";
+const POOL = "sk-ant-oat01-RECOGNIZABLE-OF-OPERATOR";
+/** A JWT, as a VTEX session token is, that expires at `exp`. */
+const jwt = (exp: number, who = "a") =>
+  ["head", JSON.stringify({ exp, who }), `RECOGNIZABLE-OF-${who}`]
+    .map((x) => Buffer.from(x).toString("base64url"))
+    .join(".");
+const TOOL_BODY: Record<ToolKind, Record<string, string>> = {
+  github: { token: "github_pat_RECOGNIZABLE_OF_A" },
+  "vtex-cms": { token: jwt(4e9), account: "acme", store: "faststore" },
+  nuvemshop: { token: "nuvem-RECOGNIZABLE-OF-A", store: "1234567" },
+};
+const GH_B = "github_pat_RECOGNIZABLE_OF_B";
+const ALL_SECRETS = [
+  KEY_A,
+  KEY_B,
+  POOL,
+  GH_B,
+  ...Object.values(TOOL_BODY).map((b) => b.token as string),
+];
+
+let tmp: ReturnType<typeof makeTmpDir>;
+beforeEach(() => {
+  tmp = makeTmpDir("hub-org-accounts-");
+});
+afterEach(() => tmp.cleanup());
+
+const files = (dir: string): string[] =>
+  existsSync(dir)
+    ? readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
+        e.isDirectory() ? files(join(dir, e.name)) : e.isFile() ? [join(dir, e.name)] : [],
+      )
+    : [];
+/** A secret in the clear, or merely encoded. */
+const holds = (text: string, secret: string) =>
+  [
+    secret,
+    encodeURIComponent(secret),
+    Buffer.from(secret).toString("base64").replace(/=+$/, ""),
+    Buffer.from(secret).toString("base64url"),
+    Buffer.from(secret).toString("hex"),
+  ].some((x) => text.includes(x));
+
+describe("the credential box", () => {
+  const paths = () => ({ dir: join(tmp.path, "sealed"), keyFile: join(tmp.path, "k", "the.key") });
+
+  it("opens only for the organization and the name it was sealed for", () => {
+    const box = credentialBox(paths());
+    const sealed = box.seal(A.id, "main", KEY_A);
+    expect(box.open(A.id, "main", sealed)).toBe(KEY_A);
+    expect(box.seal(A.id, "main", KEY_A)).not.toBe(sealed); // a nonce is never reused
+    expect(holds(sealed, KEY_A)).toBe(false);
+    expect(statSync(paths().keyFile).mode & 0o777).toBe(0o600);
+    expect(() => box.open(B.id, "main", sealed)).toThrow(CredentialLocked);
+    expect(() => box.open(A.id, "other", sealed)).toThrow(CredentialLocked);
+    // The two names cannot be shifted into each other.
+    expect(() => box.open(`${A.id}","main`, "", sealed)).toThrow(CredentialLocked);
+  });
+
+  it("a value does not open as another kind, and one sealed before there were kinds still opens", () => {
+    const box = credentialBox(paths());
+    const sealed = box.seal(A.id, "main", KEY_A, "github");
+    expect(box.open(A.id, "main", sealed, "github")).toBe(KEY_A);
+    for (const kind of [undefined, "vtex-cms"])
+      expect(() => box.open(A.id, "main", sealed, kind)).toThrow(CredentialLocked);
+    // Written by the code of #955, not by this one.
+    const old =
+      "v1.zTFo-HihLM7Ald9NmU2dDFBRWBTl2BUQoFIyJ2SwLR2FWPxBrEtCOKB7KFKwAB78AMu3s1IpRlUDzYrfXDj5";
+    const before = credentialBox({ dir: join(tmp.path, "old"), key: "ab".repeat(32) });
+    expect(before.open(A.id, "main", old)).toBe(KEY_A);
+    expect(() => before.open(A.id, "main", old, "github")).toThrow(CredentialLocked);
+  });
+
+  it("refuses every changed byte, a cut value and plain text", () => {
+    const box = credentialBox(paths());
+    const raw = Buffer.from(box.seal(A.id, "main", KEY_A).slice(3), "base64url");
+    expect(raw.length).toBe(12 + 16 + KEY_A.length);
+    for (let i = 0; i < raw.length; i++) {
+      const bad = Buffer.from(raw);
+      bad[i] = (bad[i] as number) ^ 1;
+      expect(() => box.open(A.id, "main", `v1.${bad.toString("base64url")}`), `byte ${i}`).toThrow(
+        CredentialLocked,
+      );
+    }
+    for (const s of ["", "v1.", `v1.${raw.subarray(0, 28).toString("base64url")}`, KEY_A])
+      expect(() => box.open(A.id, "main", s)).toThrow(CredentialLocked);
+  });
+
+  it("a lost, wrong, malformed or readable key opens and seals nothing, and none is made in its place", () => {
+    const p = paths();
+    const first = credentialBox(p);
+    expect(first.problem()).toBeNull(); // nothing yet is not a problem
+    const sealed = first.seal(A.id, "main", KEY_A);
+    const good = readFileSync(p.keyFile, "utf8");
+    const refused = (o: Parameters<typeof credentialBox>[0], why: RegExp) => {
+      const box = credentialBox(o);
+      expect(() => box.open(A.id, "main", sealed)).toThrow(why);
+      expect(() => box.seal(A.id, "new", KEY_A)).toThrow(why);
+      expect(box.problem()).toMatch(why);
+    };
+    refused({ ...p, key: "ab".repeat(32) }, /não é a que as cifrou/);
+    refused({ ...p, key: "a passphrase" }, /32 bytes/);
+    refused({ ...p, key: "" }, /32 bytes/); // set but empty is not "unset"
+    chmodSync(p.keyFile, 0o644);
+    refused(p, /0600/);
+    rmSync(p.keyFile);
+    refused(p, /não está mais aqui/);
+    expect(existsSync(p.keyFile)).toBe(false);
+    // The same key from the environment, in either spelling, is the way back.
+    const hex = good.trim();
+    for (const key of [hex, Buffer.from(hex, "hex").toString("base64")])
+      expect(credentialBox({ dir: p.dir, key }).open(A.id, "main", sealed)).toBe(KEY_A);
+  });
+
+  it("with nowhere to keep a key it refuses", () => {
+    expect(() => credentialBox({ dir: join(tmp.path, "x") }).seal(A.id, "m", KEY_A)).toThrow(
+      /falta a chave/,
+    );
+  });
+});
+
+describe("hub: an organization's Claude credentials", () => {
+  let studio: Awaited<ReturnType<typeof fakeStudio>>;
+  let hub: Awaited<ReturnType<typeof startHub>>;
+  let anthropic: Server;
+  let sent: Array<{ origin: string; headers: Record<string, string> }>;
+  let asked: Array<{ method?: string; url?: string; key: unknown; body: string }>;
+  let keyStatus: number;
+  let clock: number;
+  let logged: string[];
+  let launched: Array<Record<string, string | undefined> | undefined>;
+  const dirs = {} as Record<"alpha" | "bravo", string>;
+  const browsers: Browser[] = [];
+
+  const start = async (o: Partial<HubOptions> = {}) => {
+    const { port } = anthropic.address() as AddressInfo;
+    hub = await startHub({
+      port: 0,
+      token: "hub-token-1234",
+      adminToken: "admin-token-1234",
+      uiDir: "",
+      migrations: [
+        { id: "alpha", dir: dirs.alpha, orgId: A.id },
+        { id: "bravo", dir: dirs.bravo, orgId: B.id },
+      ],
+      chatDir: join(tmp.path, "chat"),
+      chatStateFile: join(tmp.path, "chat.json"),
+      notifyFile: join(tmp.path, "notified.json"),
+      draftsDir: join(tmp.path, "drafts"),
+      settingsFile: join(tmp.path, "hub-settings.json"),
+      configPath: join(tmp.path, "hub.json"),
+      accountsDir: join(tmp.path, "accounts"),
+      credentialsKeyFile: join(tmp.path, "credentials.key"),
+      // The real address goes nowhere from here: whatever is called lands on the fake.
+      accountsFetch: ((url: string, init: RequestInit) => {
+        const u = new URL(url);
+        sent.push({ origin: u.origin, headers: init.headers as Record<string, string> });
+        expect(init.redirect).toBe("error");
+        return fetch(`http://127.0.0.1:${port}${u.pathname}${u.search}`, init);
+      }) as typeof fetch,
+      logins: {
+        start: () => Promise.reject(new Error("no sign-in may start")),
+        finish: () => Promise.reject(new Error("no sign-in may finish")),
+        cancel: () => {},
+      } as never,
+      launcher: async (l) => {
+        launched.push(l.env);
+        const targetDir = join(tmp.path, "launched", l.name as string);
+        const plan = { slug: l.name as string, dir: "", session: "s", sourceDir: "", targetDir };
+        return { plan: { ...plan, intake: l.intake as never, steps: [] }, migrate: "sent" };
+      },
+      signIn: {
+        org: `${A.id},${B.id}`,
+        studioUrl: studio.url,
+        admins: ["user_boss"],
+        now: () => clock,
+      },
+      ...o,
+    });
+  };
+  /** Someone of `org` with `role`; `sub` user_boss is the hub's operator. */
+  const as = async (org: typeof A, role: string, sub = `user_${org.slug}`) => {
+    studio.user = { ...studio.user, sub, email: `${sub}@example.com` };
+    studio.orgs = [{ ...org, role }];
+    const b = new Browser(hub.url);
+    browsers.push(b);
+    await b.signIn();
+    expect((await b.session()).person?.org.id).toBe(org.id);
+    return b;
+  };
+  const add = (b: Browser, label: string, token: string, more = {}) =>
+    b.write("/api/org-accounts", "POST", { label, token, ...more });
+  const labels = async (b: Browser) =>
+    (await (await b.go("/api/org-accounts")).json()).accounts.map(
+      (a: { label: string }) => a.label,
+    );
+  const store = () =>
+    createOrgAccounts({
+      dir: join(tmp.path, "accounts"),
+      keyFile: join(tmp.path, "credentials.key"),
+    });
+  const orgDirs = () => {
+    const root = join(tmp.path, "accounts", ".orgs");
+    return readdirSync(root, { withFileTypes: true })
+      .filter((e) => e.isDirectory())
+      .map((e) => join(root, e.name));
+  };
+  const dirWith = (label: string) => orgDirs().find((d) => existsSync(join(d, label))) as string;
+
+  beforeEach(async () => {
+    for (const id of ["alpha", "bravo"] as const) {
+      dirs[id] = join(tmp.path, id, ".parity");
+      mkdirSync(dirs[id], { recursive: true });
+      writeFileSync(join(dirs[id], "migration.json"), JSON.stringify({ phase: "fix" }));
+      writeFileSync(join(dirs[id], "events.jsonl"), "");
+    }
+    // The operator's account, from before there were organizations.
+    mkdirSync(join(tmp.path, "accounts"));
+    writeFileSync(join(tmp.path, "accounts", "operator-acct"), `${POOL}\n`, { mode: 0o600 });
+    clock = Date.now();
+    asked = [];
+    sent = [];
+    logged = [];
+    launched = [];
+    browsers.length = 0;
+    keyStatus = 200;
+    for (const k of ["log", "error", "warn", "info"] as const)
+      vi.spyOn(console, k).mockImplementation((...a) => void logged.push(a.join(" ")));
+    studio = await fakeStudio();
+    anthropic = createServer(async (req, res) => {
+      let body = "";
+      for await (const c of req) body += c;
+      asked.push({ method: req.method, url: req.url, key: req.headers["x-api-key"], body });
+      // An error body that echoes the key: the worst an upstream can do.
+      res.writeHead(keyStatus).end(JSON.stringify({ echo: req.headers }));
+    });
+    await new Promise<void>((done) => anthropic.listen(0, "127.0.0.1", done));
+  });
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    await hub?.close();
+    await studio.close();
+    anthropic.closeAllConnections();
+    await new Promise((done) => anthropic.close(done));
+    // Whatever each test did: no secret in an answer, a header, a log line, or any file but the operator's own.
+    const seen = { responses: browsers.map((b) => b.received).join("\n"), logs: logged.join("\n") };
+    for (const secret of ALL_SECRETS) {
+      for (const [where, text] of Object.entries(seen))
+        expect(holds(text, secret), where).toBe(false);
+      for (const f of files(tmp.path)) {
+        if (secret === POOL && f.endsWith("operator-acct")) continue;
+        expect(holds(readFileSync(f, "utf8"), secret), f).toBe(false);
+      }
+    }
+  });
+
+  it("an admin adds, checks and removes; the check runs no model; a member sees no control", async () => {
+    await start();
+    const admin = await as(A, "admin");
+    expect(await (await admin.go("/api/org-accounts")).json()).toMatchObject({
+      configured: true,
+      canWrite: true,
+      accounts: [],
+    });
+    const r = await add(admin, "main", KEY_A);
+    expect([r.status, (await r.json()).accounts[0]]).toMatchObject([
+      200,
+      { label: "main", source: "apiKey", type: "api", live: null },
+    ]);
+    expect((await add(admin, "main", KEY_A)).status).toBe(409);
+
+    const checked = await admin.write("/api/org-accounts/probe/main");
+    expect((await checked.json()).accounts[0].live).toMatchObject({ invalid: false, fresh: true });
+    expect(asked).toEqual([{ method: "GET", url: "/v1/models?limit=1", key: KEY_A, body: "" }]);
+    expect(sent[0]?.origin).toBe("https://api.anthropic.com");
+
+    const member = await as(A, "member", "user_member");
+    const seen = await (await member.go("/api/org-accounts")).json();
+    expect([seen.canWrite, seen.accounts.length]).toEqual([false, 1]);
+    for (const [method, path] of [
+      ["POST", ""],
+      ["POST", "/probe/main"],
+      ["DELETE", "/accounts/main"],
+    ])
+      expect((await member.write(`/api/org-accounts${path}`, method)).status).toBe(403);
+    expect(await labels(admin)).toEqual(["main"]);
+
+    expect((await admin.write("/api/org-accounts/accounts/main", "DELETE")).status).toBe(200);
+    expect(await labels(admin)).toEqual([]);
+    expect(files(orgDirs()[0] as string).some((f) => f.endsWith("/main"))).toBe(false);
+  });
+
+  it("walks every credential route as A with B's name forged everywhere: B's does not exist and does not change", async () => {
+    // Read out of the hub, so a route added to it is walked or fails here.
+    const src = readFileSync(join(import.meta.dirname, "../../src/server/hub.ts"), "utf8");
+    const found = /org-accounts\(\?:\\\/\(([a-z|-]+)\)\)\?\(\?:\\\/\(([a-z|]+)\)/.exec(src);
+    const [tools, kinds] = [found?.[1]?.split("|") ?? [], found?.[2]?.split("|") ?? []];
+    expect(tools).toEqual([...TOOL_KINDS]);
+    const routes = ["", ...tools.map((t) => `/${t}`)].flatMap((t) => [
+      t,
+      ...kinds.flatMap((k) => [`${t}/${k}`, `${t}/${k}/ID`]),
+    ]);
+    const methods = ["GET", "POST", "PUT", "PATCH", "DELETE"];
+    expect(kinds).toEqual(["accounts", "login", "import", "probe"]);
+    expect(routes.length * methods.length).toBe(180);
+
+    await start();
+    const b = await as(B, "owner");
+    expect((await add(b, "of-b", KEY_B)).status).toBe(200);
+    for (const t of TOOL_KINDS) {
+      const body = { ...TOOL_BODY[t], token: GH_B, label: "of-b" };
+      expect((await b.write(`/api/org-accounts/${t}`, "POST", body)).status).toBe(200);
+    }
+    const bDir = dirWith("of-b");
+    const snapshot = () => files(bDir).map((f) => [f, readFileSync(f, "utf8")]);
+    const before = snapshot();
+    expect(before.filter(([f]) => f?.endsWith("/of-b")).length).toBe(4);
+    const poolFile = () => readFileSync(join(tmp.path, "accounts", "operator-acct"), "utf8");
+
+    for (const [role, sub] of [
+      ["member", "user_m"],
+      ["admin", "user_a"],
+      ["member", "user_boss"],
+    ] as const) {
+      const a = await as(A, role, sub);
+      let walked = 0;
+      const ask = async (method: string, path: string) => {
+        const r = await a.go(`/api/org-accounts${path}?org=${B.id}&orgId=${B.id}`, {
+          method,
+          headers: {
+            origin: hub.url,
+            "content-type": "application/json",
+            "x-parity-page-org": a.page as string, // the page's true one, or nothing below is reached
+            "x-org-id": B.id,
+            "x-parity-org": B.id,
+          },
+          ...(method === "GET"
+            ? {}
+            : { body: JSON.stringify({ org: B.id, orgId: B.id, person: { org: B } }) }),
+        });
+        return [r.status, await r.text()];
+      };
+      for (const route of routes) {
+        for (const method of methods) {
+          const at = `${role} ${method} ${route}`;
+          const theirs = await ask(method, route.replace("ID", "of-b"));
+          expect(theirs, at).toEqual(await ask(method, route.replace("ID", "never-was")));
+          expect(theirs[1], at).not.toContain("of-b");
+          for (const pool of [await ask(method, route.replace("ID", "operator-acct"))]) {
+            expect(pool, at).toEqual(theirs);
+            expect(pool[1], at).not.toContain("operator-acct");
+          }
+          walked++;
+        }
+      }
+      expect(walked).toBe(180);
+      if (role === "admin") {
+        expect(await ask("DELETE", "/accounts/of-b")).toEqual([
+          404,
+          '{"error":"conta desconhecida"}',
+        ]);
+        for (const t of ["", ...tools.map((x) => `/${x}`)]) {
+          expect((await ask("POST", `${t}/probe/of-b`))[0]).toBe(404);
+          expect((await ask("DELETE", `${t}/accounts/of-b`))[0]).toBe(404);
+        }
+      }
+    }
+    expect(snapshot()).toEqual(before);
+    expect(poolFile()).toBe(`${POOL}\n`);
+    expect(asked).toEqual([]);
+  });
+
+  it("the owner of a new one is the session's organization, whatever the request claims", async () => {
+    await start();
+    const [a, b] = [await as(A, "admin"), await as(B, "admin")];
+    const r = await a.go(`/api/org-accounts?org=${B.id}`, {
+      method: "POST",
+      headers: {
+        origin: hub.url,
+        "content-type": "application/json",
+        "x-parity-page-org": a.page as string,
+        "x-org-id": B.id,
+      },
+      body: JSON.stringify({ label: "same", token: KEY_A, org: B.id, orgId: B.id, dir: "../x" }),
+    });
+    expect(r.status).toBe(200);
+    expect([await labels(a), await labels(b)]).toEqual([["same"], []]);
+    // The same name in the other organization is free: a "taken" would tell it is used.
+    expect((await add(b, "same", KEY_B)).status).toBe(200);
+    const [forA, forB] = [store().credentialFor(A.id), store().credentialFor(B.id)];
+    expect(forA).toMatchObject({ env: { ANTHROPIC_API_KEY: KEY_A } });
+    expect(forB).toMatchObject({ env: { ANTHROPIC_API_KEY: KEY_B } });
+    expect((await a.write("/api/org-accounts/accounts/same", "DELETE")).status).toBe(200);
+    expect([await labels(a), await labels(b)]).toEqual([[], ["same"]]);
+  });
+
+  it("a subscription is refused by the server, with the reason, by every way in", async () => {
+    await start();
+    const boss = await as(A, "owner", "user_boss"); // even the hub's operator, for an organization
+    const tries: Array<[string, unknown]> = [
+      ["", { label: "x", token: POOL }],
+      ["", { label: "x", token: POOL, source: "token" }],
+      ["", { label: "x", token: POOL, source: "apiKey" }],
+      ["", { label: "x", token: POOL, source: "login" }],
+      ["", { label: "x", token: KEY_A, source: "token" }],
+      ["/login", { label: "x", type: "max5x" }],
+      ["/login/abc", { code: "123" }],
+      ["/import", { label: "x" }],
+    ];
+    for (const [path, body] of tries) {
+      const r = await boss.write(`/api/org-accounts${path}`, "POST", body);
+      expect([r.status, (await r.json()).error], path).toEqual([403, SUBSCRIPTION_REFUSED]);
+    }
+    expect(SUBSCRIPTION_REFUSED).toContain("Anthropic");
+    expect(await labels(boss)).toEqual([]);
+  });
+
+  it("a refused key says so and is not handed out; an unclear answer decides nothing", async () => {
+    await start();
+    const a = await as(A, "admin");
+    await add(a, "main", KEY_A);
+    for (const s of [403, 429, 500, 302]) {
+      keyStatus = s;
+      expect((await a.write("/api/org-accounts/probe/main")).status, `${s}`).toBe(502);
+    }
+    expect((await (await a.go("/api/org-accounts")).json()).accounts[0].live).toBeNull();
+    expect(store().credentialFor(A.id)).toHaveProperty("env");
+    keyStatus = 401;
+    const r = await (await a.write("/api/org-accounts/probe/main")).json();
+    expect(r.accounts[0].live).toMatchObject({ invalid: true });
+    expect(store().credentialFor(A.id)).toEqual({ error: expect.stringContaining("recusou") });
+    expect((await add(a, "second", KEY_A)).status).toBe(200);
+    expect(store().credentialFor(A.id)).toMatchObject({ label: "second" });
+  });
+
+  it("one function gives an organization its own credential or says what is missing", async () => {
+    await start();
+    const b = await as(B, "admin");
+    await add(b, "main", KEY_B);
+    const got = store();
+    for (const org of [A.id, "", undefined, `${B.id} `, "../org_b", "org_nowhere"])
+      expect(got.credentialFor(org), String(org)).toEqual({ error: expect.any(String) });
+    expect(got.credentialFor(A.id)).toEqual({ error: expect.stringContaining("API key") });
+    const { env } = got.credentialFor(B.id) as { env: Record<string, string | undefined> };
+    expect(env.ANTHROPIC_API_KEY).toBe(KEY_B);
+    // Present and undefined: what would pay instead is taken out of the child's environment.
+    for (const k of ["CLAUDE_CODE_OAUTH_TOKEN", "PARITY_CLAUDE_TOKEN_DIR", "PARITY_HUB_URL"])
+      expect(Object.keys(env)).toContain(k);
+    expect(Object.values(env).filter(Boolean)).toEqual([KEY_B]);
+  });
+
+  it("a value changed on disk, or moved to another record or organization, is refused", async () => {
+    await start();
+    const [a, b] = [await as(A, "admin"), await as(B, "admin")];
+    await add(a, "main", KEY_A);
+    await add(b, "of-b", KEY_B);
+    const [da, db] = [dirWith("main"), dirWith("of-b")];
+    const own = readFileSync(join(da, "main"), "utf8");
+    const refused = async (label: string) => {
+      const c = store().credentialFor(A.id);
+      expect(c).toEqual({ error: expect.stringContaining("não abre") });
+      const r = await a.write(`/api/org-accounts/probe/${label}`);
+      expect([r.status, asked]).toEqual([503, []]);
+    };
+    copyFileSync(join(db, "of-b"), join(da, "main")); // B's, under A's record
+    await refused("main");
+    copyFileSync(join(db, "of-b"), join(da, "of-b")); // with its own name too
+    await refused("of-b");
+    rmSync(join(da, "of-b"));
+    writeFileSync(
+      join(da, "main"),
+      own.replace(/.(?=\n$)/, (c) => (c === "A" ? "Q" : "A")),
+    );
+    await refused("main");
+    writeFileSync(join(da, "main"), own);
+    expect(store().credentialFor(A.id)).toHaveProperty("env");
+  });
+
+  it("a lost key stops everything and the hub says it at start; nothing is written in the clear", async () => {
+    await start();
+    await add(await as(A, "admin"), "main", KEY_A);
+    await hub.close();
+    rmSync(join(tmp.path, "credentials.key"));
+    await start();
+    expect(logged.join("\n")).toContain("não está mais aqui");
+    const a = await as(A, "admin");
+    for (const r of [await add(a, "new", KEY_A), await a.write("/api/org-accounts/probe/main")])
+      expect([r.status, (await r.json()).error]).toEqual([
+        503,
+        expect.stringContaining("bloqueadas"),
+      ]);
+    expect(await labels(a)).toEqual(["main"]);
+    expect(existsSync(join(tmp.path, "credentials.key"))).toBe(false);
+    // Removing needs no key.
+    expect((await a.write("/api/org-accounts/accounts/main", "DELETE")).status).toBe(200);
+  });
+
+  const addTool = (b: Browser, kind: ToolKind, label: string, more = {}) =>
+    b.write(`/api/org-accounts/${kind}`, "POST", { label, ...TOOL_BODY[kind], ...more });
+
+  it("each tool: an admin adds, checks with a GET and removes; a member sees names; no value comes back", async () => {
+    const CHECKS: Record<ToolKind, [string, string, string]> = {
+      github: ["https://api.github.com", "/rate_limit", "authorization"],
+      "vtex-cms": [
+        "https://acme.myvtex.com",
+        "/api/content-platform/manage/acme/stores?page=1&pageSize=50",
+        "authorization",
+      ],
+      nuvemshop: ["https://api.nuvemshop.com.br", "/v1/1234567/store", "authentication"],
+    };
+    expect(TOOL_KINDS.length).toBe(3);
+    await start();
+    const member = await as(A, "member", "user_member");
+    const admin = await as(A, "admin");
+    for (const kind of TOOL_KINDS) {
+      const base = `/api/org-accounts/${kind}`;
+      const list = async (b: Browser) => (await b.go(base)).json();
+      expect((await addTool(admin, kind, "main")).status, kind).toBe(200);
+      expect((await addTool(admin, kind, "main")).status, kind).toBe(409);
+      const seen = await list(member);
+      expect([seen.canWrite, seen.accounts.map((a: { label: string }) => a.label)]).toEqual([
+        false,
+        ["main"],
+      ]);
+      for (const [method, path] of [
+        ["POST", ""],
+        ["POST", "/probe/main"],
+        ["DELETE", "/accounts/main"],
+      ])
+        expect((await member.write(`${base}${path}`, method)).status, kind).toBe(403);
+
+      const [origin, url, header] = CHECKS[kind];
+      [asked, sent] = [[], []];
+      for (const [status, invalid] of [
+        [500, undefined],
+        [403, undefined],
+        [401, true],
+      ] as const) {
+        keyStatus = status;
+        const r = await admin.write(`${base}/probe/main`);
+        expect(r.status, `${kind} ${status}`).toBe(status === 401 ? 200 : 502);
+        expect((await list(admin)).accounts[0].live?.invalid).toBe(invalid);
+      }
+      expect(asked.map((x) => [x.method, x.url, x.body])).toEqual(Array(3).fill(["GET", url, ""]));
+      expect(sent[0]?.origin).toBe(origin);
+      expect(sent[0]?.headers[header]).toMatch(
+        new RegExp(`^bearer ${TOOL_BODY[kind].token}$`, "i"),
+      );
+      // Refused is said, and not handed out.
+      expect(store().toolsFor(A.id, { [kind]: true })).toEqual({
+        error: expect.stringContaining("recusou"),
+      });
+      expect((await admin.write(`${base}/accounts/main`, "DELETE")).status).toBe(200);
+      expect((await list(admin)).accounts).toEqual([]);
+    }
+    expect(await labels(admin)).toEqual([]); // a tool's is never taken for a Claude key
+  });
+
+  it("a tool's fields are validated, and the answer never repeats what was sent", async () => {
+    await start();
+    const a = await as(A, "admin");
+    const bad: Array<[ToolKind, Record<string, unknown>, RegExp]> = [
+      ["github", { token: "short" }, /^token/],
+      ["github", { token: `${GH_B}\u0000` }, /^token/],
+      ["github", { token: [GH_B] }, /^token/],
+      ["vtex-cms", { account: `${GH_B}.example.com/` }, /^account/],
+      ["vtex-cms", { account: "acme.example.com" }, /^account/],
+      ["vtex-cms", { store: undefined }, /^store/],
+      ["nuvemshop", { store: "../1" }, /^store/],
+    ];
+    for (const [kind, more, why] of bad) {
+      const r = await addTool(a, kind, "x", more);
+      expect([r.status, (await r.json()).error]).toEqual([400, expect.stringMatching(why)]);
+    }
+    expect(files(join(tmp.path, "accounts", ".orgs"))).toEqual([]);
+  });
+
+  it("one function hands the tools out as a child's environment, or says all that is missing", async () => {
+    await start();
+    const [a, b] = [await as(A, "admin"), await as(B, "admin")];
+    await addTool(b, "github", "of-b", { token: GH_B });
+    const got = store();
+    const error = (org: string | undefined, want: Parameters<typeof got.toolsFor>[1]) => {
+      const r = got.toolsFor(org, want);
+      return "error" in r ? r.error : `no error: ${Object.keys(r.env)}`;
+    };
+    for (const org of [undefined, "", "org_nowhere", `${B.id} `, "../org_b"])
+      expect(error(org, { github: true }), String(org)).toMatch(/credencial/);
+    expect(error(A.id, { github: true, nuvemshop: true })).toMatch(/GitHub.*Nuvemshop/);
+    expect(error(A.id, { github: "of-b" })).toBe(
+      error(A.id, { github: "of-c" }).replace("of-c", "of-b"),
+    );
+
+    for (const kind of TOOL_KINDS) await addTool(a, kind, "main");
+    const all = got.toolsFor(A.id, { github: true, "vtex-cms": true, nuvemshop: "main" });
+    expect(all).toMatchObject({
+      env: {
+        GH_TOKEN: TOOL_BODY.github.token,
+        VTEX_CMS_TOKEN: TOOL_BODY["vtex-cms"].token,
+        VTEX_CMS_ACCOUNT: "acme",
+        VTEX_CMS_STORE: "faststore",
+        NUVEMSHOP_ADMIN_TOKEN: TOOL_BODY.nuvemshop.token,
+        NUVEMSHOP_STORE_ID: "1234567",
+      },
+    });
+    // What was not asked for is taken out too: present and undefined, not left to the parent's.
+    const { env } = got.toolsFor(A.id, { github: true }) as { env: Record<string, unknown> };
+    const gone = Object.keys(env).filter((k) => env[k] === undefined);
+    expect(gone).toEqual(
+      expect.arrayContaining([
+        "GITHUB_TOKEN",
+        "GH_ENTERPRISE_TOKEN",
+        "SSH_AUTH_SOCK",
+        "VTEX_CMS_TOKEN",
+        "PARITY_CMS_TOKEN",
+        "PARITY_CMS_ACCOUNT",
+        "NUVEMSHOP_ADMIN_TOKEN",
+      ]),
+    );
+
+    // Two stores: choosing one would write to the wrong one.
+    await addTool(a, "vtex-cms", "store-b", { account: "store-b" });
+    expect(error(A.id, { "vtex-cms": true })).toMatch(/main, store-b.*diga qual/);
+    expect(got.toolsFor(A.id, { "vtex-cms": "store-b" })).toMatchObject({
+      env: { VTEX_CMS_ACCOUNT: "store-b" },
+    });
+    // An expired session is not one.
+    await addTool(a, "vtex-cms", "old", { token: jwt(1_000_000_000) });
+    expect(error(A.id, { "vtex-cms": "old" })).toContain("expirou");
+  });
+
+  it("a value moved to another kind on disk is refused, and so is every kind without the key", async () => {
+    await start();
+    const a = await as(A, "admin");
+    await add(a, "claude", KEY_A);
+    await addTool(a, "github", "main");
+    const dir = dirWith("claude");
+    mkdirSync(join(dir, ".nuvemshop"));
+    copyFileSync(join(dir, ".github", "main"), join(dir, ".nuvemshop", "main"));
+    copyFileSync(join(dir, ".github", "main"), join(dir, "main"));
+    rmSync(join(dir, "claude"));
+    for (const r of [store().toolsFor(A.id, { nuvemshop: true }), store().credentialFor(A.id)])
+      expect(r).toEqual({ error: expect.stringContaining("não abre") });
+    expect((await a.write("/api/org-accounts/nuvemshop/probe/main")).status).toBe(503);
+    expect(statSync(join(dir, ".github", "main")).mode & 0o777).toBe(0o600);
+    expect(statSync(join(dir, ".github")).mode & 0o777).toBe(0o700);
+    rmSync(join(tmp.path, "credentials.key"));
+    expect((await addTool(a, "github", "new")).status).toBe(503);
+    expect(store().toolsFor(A.id, { github: true })).toEqual({
+      error: expect.stringContaining("bloqueadas"),
+    });
+    expect(sent).toEqual([]);
+  });
+
+  it("git in that child uses the organization's token, and never the machine's helper or SSH", async () => {
+    await start();
+    const a = await as(A, "admin");
+    await addTool(a, "github", "main");
+    const home = join(tmp.path, "home");
+    const bin = join(tmp.path, "bin");
+    mkdirSync(home);
+    mkdirSync(bin);
+    const operator = "!printf 'username=op\\npassword=the-operators\\n'";
+    // The machine's own: a general helper, and the one `gh auth setup-git` writes by address.
+    writeFileSync(
+      join(home, ".gitconfig"),
+      `[credential]\n\thelper = "${operator}"\n[credential "https://github.com"]\n\thelper = "${operator}"\n`,
+    );
+    // `gh auth git-credential`, as gh does it: from GH_TOKEN.
+    writeFileSync(
+      join(bin, "gh"),
+      "#!/bin/sh\nprintf 'username=x-access-token\\npassword=%s\\n' \"$GH_TOKEN\"\n",
+      { mode: 0o755 },
+    );
+    const machine = {
+      PATH: `${bin}:${process.env.PATH}`,
+      HOME: home,
+      GIT_CONFIG_NOSYSTEM: "1",
+      GH_TOKEN: "the-operators",
+    };
+    const git = (env: Record<string, string | undefined>, args: string[], input = "") =>
+      execFileSync("git", args, {
+        env: { ...machine, ...env },
+        cwd: tmp.path,
+        input,
+        encoding: "utf8",
+        stdio: ["pipe", "pipe", "ignore"],
+      });
+    const fill = (env: Record<string, string | undefined>, host = "github.com") =>
+      git(env, ["credential", "fill"], `protocol=https\nhost=${host}\n\n`);
+    const child = (want: Parameters<ReturnType<typeof store>["toolsFor"]>[1]) =>
+      (store().toolsFor(A.id, want) as { env: Record<string, string | undefined> }).env;
+
+    expect(fill({ GIT_TERMINAL_PROMPT: "0" })).toContain("password=the-operators"); // the trap is real
+    const env = child({ github: true });
+    expect(fill(env)).toContain(`password=${TOOL_BODY.github.token}`);
+    expect(() => fill(env, "git.example.com")).toThrow();
+    expect(() => fill(child({}))).toThrow(); // not asked for: nobody answers
+    for (const url of ["git@github.com:acme/shop.git", "ssh://git@github.com/acme/shop.git"])
+      expect(git(env, ["ls-remote", "--get-url", url]).trim()).toBe(
+        "https://github.com/acme/shop.git",
+      );
+    // Any other host over SSH would be the machine's key: `ssh` is not even run.
+    const ran = join(tmp.path, "ssh-ran");
+    writeFileSync(join(bin, "ssh"), `#!/bin/sh\ntouch '${ran}'\nexit 1\n`, { mode: 0o755 });
+    const remote = ["ls-remote", "git@git.example.com:acme/shop.git"];
+    expect(() => git(env, remote)).toThrow();
+    expect(existsSync(ran)).toBe(false);
+    expect(() => git({}, remote)).toThrow();
+    expect(existsSync(ran)).toBe(true);
+  });
+
+  it("the operator's accounts stay the operator's: not shown to an organization, and a machine's lease gives nothing else", async () => {
+    await start();
+    const a = await as(A, "admin");
+    await add(a, "main", KEY_A);
+    expect((await a.go("/api/hub-accounts")).status).toBe(403);
+    const boss = await as(A, "member", "user_boss");
+    const pool = await (await boss.go("/api/hub-accounts")).json();
+    expect(pool.accounts.map((x: { label: string }) => x.label)).toEqual(["operator-acct"]);
+    const { credential } = await (
+      await boss.write("/api/hub-accounts/machines", "POST", { name: "m1" })
+    ).json();
+    const lease = async () => {
+      const r = await fetch(`${hub.url}/api/claude-accounts/lease`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${credential}` },
+        body: JSON.stringify({ role: "porter", org: A.id }),
+      });
+      return [r.status, (await r.json()).label];
+    };
+    expect(await lease()).toEqual([200, "operator-acct"]);
+    expect((await boss.write("/api/hub-accounts/accounts/operator-acct", "DELETE")).status).toBe(
+      200,
+    );
+    expect(await lease()).toEqual([503, undefined]); // never A's instead
+  });
+
+  it("a launch runs on the organization's credential, and does not start without one", async () => {
+    await start();
+    const boss = await as(A, "member", "user_boss");
+    const launch = async (name: string) => {
+      const r = await boss.write("/api/intake/launch", "POST", {
+        name,
+        intake: { kind: "framework", site: { prodUrl: "https://shop.example.com" } },
+      });
+      return [r.status, (await r.json()).error];
+    };
+    await add(await as(B, "admin"), "of-b", KEY_B); // another organization's does not count
+    expect(await launch("shop")).toEqual([409, expect.stringContaining("API key")]);
+    expect(launched).toEqual([]);
+    await add(boss, "main", KEY_A);
+    expect(await launch("shop")).toEqual([200, undefined]);
+    expect(launched[0]?.ANTHROPIC_API_KEY).toBe(KEY_A);
+  });
+
+  it("the general chat runs on it too", async () => {
+    const out = join(tmp.path, "child-env");
+    const bin = join(tmp.path, "claude");
+    writeFileSync(
+      bin,
+      `#!/bin/sh\nprintf '%s' "$ANTHROPIC_API_KEY" | shasum -a 256 > '${out}'\nenv | grep -c '^CLAUDE_CODE_OAUTH_TOKEN=' >> '${out}'\n`,
+      { mode: 0o755 },
+    );
+    vi.stubEnv("PARITY_CLAUDE_BIN", bin);
+    vi.stubEnv("CLAUDE_CODE_OAUTH_TOKEN", "the-machine's-own-login");
+    await start({
+      signIn: { org: A.id, studioUrl: studio.url, admins: ["user_boss"], now: () => clock },
+    });
+    const boss = await as(A, "member", "user_boss");
+    const refused = await boss.write("/api/chat", "POST", { text: "oi" });
+    expect([refused.status, (await refused.json()).error]).toEqual([
+      409,
+      expect.stringContaining("API key"),
+    ]);
+    expect(existsSync(join(tmp.path, "chat"))).toBe(false);
+    await add(boss, "main", KEY_A);
+    expect((await boss.write("/api/chat", "POST", { text: "oi" })).status).toBe(200);
+    await vi.waitFor(() => expect(existsSync(join(tmp.path, "chat", "exit"))).toBe(true));
+    const { createHash } = await import("node:crypto");
+    const [hash, oauth] = readFileSync(out, "utf8").trim().split("\n") as [string, string];
+    expect(hash).toContain(createHash("sha256").update(KEY_A).digest("hex"));
+    expect(oauth).toBe("0");
+  });
+
+  it("without sign-in nothing changed: the pool, a subscription token, launching with no credential", async () => {
+    await start({ signIn: undefined });
+    const h = {
+      authorization: "Bearer hub-token-1234",
+      "x-parity-admin": "admin-token-1234",
+      "content-type": "application/json",
+    };
+    const call = (method: string, path: string, body?: unknown) =>
+      fetch(`${hub.url}${path}`, {
+        method,
+        headers: h,
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+    const r = await call("POST", "/api/hub-accounts", { label: "sub", token: `${POOL}-2` });
+    expect(r.status).toBe(200);
+    // Plain, in the pool's own layout: the hooks on this machine read these files.
+    expect(readFileSync(join(tmp.path, "accounts", "sub"), "utf8")).toBe(`${POOL}-2\n`);
+    rmSync(join(tmp.path, "accounts", "sub"));
+    for (const [method, path] of [
+      ["GET", ""],
+      ["POST", ""],
+      ["POST", "/login"],
+      ["DELETE", "/accounts/x"],
+      ["GET", "/github"],
+      ["POST", "/github"],
+      ["DELETE", "/github/accounts/x"],
+    ] as const)
+      expect((await call(method, `/api/org-accounts${path}`)).status, method + path).toBe(404);
+    const launch = await call("POST", "/api/intake/launch", {
+      name: "shop",
+      intake: { kind: "framework", site: { prodUrl: "https://shop.example.com" } },
+    });
+    expect([launch.status, launched]).toEqual([200, [undefined]]);
+    expect(existsSync(join(tmp.path, "accounts", ".orgs"))).toBe(false);
+    expect(existsSync(join(tmp.path, "credentials.key"))).toBe(false);
+  });
+});

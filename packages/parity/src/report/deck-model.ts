@@ -43,7 +43,8 @@ export interface DeckTile {
 
 export interface DeckModule {
   module: string;
-  score: number;
+  /** `null` = the module measured nothing; drawn as `—`, never as a number. */
+  score: number | null;
   status: string;
   tone: DeckTile["tone"];
 }
@@ -239,12 +240,20 @@ export function buildDeckModel(run: Run, plan: MigrationPlan | null = null): Dec
         tone: v.checksFailed > 0 ? "bad" : "good",
       },
     ],
-    modules: (run.moduleVerdicts ?? []).map((m) => ({
-      module: m.module,
-      score: m.score,
-      status: m.status,
-      tone: toneForStatus(m.status),
-    })),
+    modules: [
+      ...(run.moduleVerdicts ?? []).map((m) => ({
+        module: m.module,
+        score: m.score,
+        status: m.status,
+        tone: toneForStatus(m.status),
+      })),
+      ...(v.modulesNotMeasured ?? []).map((module) => ({
+        module,
+        score: null,
+        status: "not measured",
+        tone: "neutral" as const,
+      })),
+    ],
     findings,
     findingsOmitted: Math.max(0, ranked.length - findings.length),
     visual: run.visualDiff

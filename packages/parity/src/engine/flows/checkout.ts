@@ -243,8 +243,7 @@ export async function flowCheckout(ctx: FlowContext): Promise<FlowResult> {
       await record(
         {
           verdict: "inconclusive",
-          summary:
-            "Checkout: nem identificação nem perfil detectados — checkout não é o VTEX padrão?",
+          summary: "Checkout: nem identificação nem perfil detectados",
           url: page.url(),
         },
         t,

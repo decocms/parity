@@ -8,6 +8,7 @@
  */
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
+import { readOnly } from "../lib/session.ts";
 import { type ChatItem, type SessionChat, type SessionsView, type StreamStatus, addTask, loadChat } from "../lib/hub.ts";
 import { source } from "../lib/api.ts";
 import { text } from "../lib/url-state.ts";
@@ -16,7 +17,7 @@ import { Md } from "../lib/md.tsx";
 import { S } from "../lib/strings.ts";
 import { AgentAvatar, agentName } from "./agent-avatar.tsx";
 import { activityRows } from "./hub-activity.tsx";
-import { Empty, Skeleton, StatusChip, StatusDot } from "./hub-parts.tsx";
+import { Empty, ReadOnlyNote, Skeleton, StatusChip, StatusDot } from "./hub-parts.tsx";
 import { lostText, unpublishedText } from "../lib/time.ts";
 
 const DOT: Record<string, string> = { running: "running", halted: "paused", lost: "stopped", finished: "idle" };
@@ -365,6 +366,7 @@ function Send({ e, model, onSent }: { e: Entry; model?: string; onSent: () => vo
     setText("");
     onSent();
   };
+  if (readOnly()) return <div className="mx-auto w-full max-w-3xl pt-3"><ReadOnlyNote /></div>;
   const cmd = `parity task add ${JSON.stringify(text || "…")} --to ${toOrch ? "orchestrator" : e.key}`;
   return (
     <div className="mx-auto w-full max-w-3xl pt-3">

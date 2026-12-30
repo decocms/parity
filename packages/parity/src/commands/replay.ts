@@ -107,6 +107,9 @@ export async function replayCommand(dir: string, opts: ReplayOptions): Promise<n
   if (v.notJudgedInScope?.length) {
     say(`     in scope but nothing compared: ${v.notJudgedInScope.join(", ")}`);
   }
+  if (v.modulesNotMeasured?.length) {
+    say(`     modules not measured (out of the score): ${v.modulesNotMeasured.join(", ")}`);
+  }
   say(`     issues: ${v.critical} critical · ${v.high} high · ${v.medium} medium · ${v.low} low`);
   say(
     chalk.dim(
