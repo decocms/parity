@@ -26,7 +26,7 @@ import { emitEvent } from "../events.ts";
 import { type Intake, parseIntake } from "../intake/schema.ts";
 import { skillPart } from "../llm/skill.ts";
 import { writeStateAtomic } from "../migrate/state-file.ts";
-import { parkQuestion } from "../questions.ts";
+import { parkQuestion, readQuestions } from "../questions.ts";
 import { resolveRoutesScope, writeRoutesScope } from "../scope/routes.ts";
 import { contractGate } from "./contract.ts";
 import { readJson } from "./data.ts";
@@ -128,6 +128,9 @@ const isDir = (p: string) => {
   }
 };
 
+/** What a parked source question blocks: how its answer is found again. */
+const SOURCE_QUESTION = "discovery: source";
+
 type Git = (cwd: string, args: string[]) => { status: number; stdout: string };
 const realGit: Git = (cwd, args) => {
   const r = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", timeout: 30_000 });
@@ -189,6 +192,21 @@ function readIntake(dir: string): Intake | null {
   }
 }
 
+/**
+ * The owner's last answer to the parked source question, or null when it settles nothing: none was given, or it
+ * names a directory that is not there, and the question is asked again.
+ */
+function sourceRuling(dir: string): "use it" | "live-only" | { dir: string } | null {
+  const q = readQuestions(dir)
+    .filter((x) => x.blocks === SOURCE_QUESTION && x.status === "answered")
+    .sort((a, b) => String(a.ts).localeCompare(String(b.ts)))
+    .at(-1);
+  const said = q?.answer?.trim() ?? "";
+  const word = said.toLowerCase();
+  if (word === "use it" || word === "live-only") return word;
+  return isAbsolute(said) && isDir(said) && !TARGET_NAME.test(basename(said)) ? { dir: said } : null;
+}
+
 /** The last discovery's end, for the run router's input: what is on record, never a guess. */
 export function lastDiscovery(
   events: Array<{ type: string; [k: string]: unknown }>,
@@ -222,8 +240,14 @@ export async function runDiscovery(
     return end({ status: "failed", reason: `cannot read ${join(dir, "migration.json")}` });
   const intake = readIntake(dir);
   const prodUrl: string | undefined = state.source?.prodUrl ?? intake?.site.prodUrl;
+  // What the owner answered when an earlier discovery parked the source: it settles this one, over the intake.
+  const ruling = sourceRuling(dir);
   const sourceDir: string | undefined =
-    state.source?.repo && isDir(state.source.repo) ? state.source.repo : intake?.source?.dir;
+    ruling && typeof ruling === "object"
+      ? ruling.dir
+      : state.source?.repo && isDir(state.source.repo)
+        ? state.source.repo
+        : intake?.source?.dir;
   const codeAccess = intake?.source?.design
     ? "design"
     : (intake?.source?.codeAccess ?? "not stated");
@@ -277,17 +301,19 @@ export async function runDiscovery(
 
   // ---- the source gate: the owner's words, read against what scout found ----------------------------
   const said = intake?.source;
+  const liveOnly = ruling ? ruling === "live-only" : said?.codeAccess === "none";
   const confirmed: string | null = state.source?.confirmed
     ? null // settled already: kept
     : said?.design
       ? "design"
-      : said?.codeAccess === "none"
+      : liveOnly
         ? "live-only"
         : sourceDir || a.source.dir
           ? "repo"
           : null;
   const contradicts =
     !state.source?.confirmed &&
+    !ruling &&
     said?.codeAccess === "none" &&
     (a.source.dir !== null || a.source.kind === "deco-fresh");
   if (contradicts || (!state.source?.confirmed && confirmed === null)) {
@@ -297,10 +323,10 @@ export async function runDiscovery(
     const q = parkQuestion(dir, {
       kind: "hard-stop",
       phase: "discovery",
-      question: `Source of the migration: ${why}. Use the repository, give another one, or confirm live-only (every component rebuilt from the live site).`,
-      options: ["use it", "another repository", "live-only"],
+      question: `Source of the migration: ${why}. ${a.source.dir ? 'Answer "use it", the' : "Answer with the"} absolute path of a checkout on this machine, or "live-only" (every component rebuilt from the live site).`,
+      options: [...(a.source.dir ? ["use it"] : []), "live-only"],
       applied: "blocked",
-      blocks: "discovery: source",
+      blocks: SOURCE_QUESTION,
     });
     if (!q.ok)
       return end({
@@ -342,7 +368,7 @@ export async function runDiscovery(
     const repo = sourceDir ?? a.source.dir ?? undefined;
     const found: Json = {
       prodUrl: prodUrl ?? a.source.prodUrl ?? undefined,
-      kind: said?.design ? "figma" : said?.codeAccess === "none" ? "live-only" : a.source.kind,
+      kind: said?.design ? "figma" : liveOnly ? "live-only" : a.source.kind,
       liveKind: a.source.liveKind ?? undefined,
       repo: confirmed === "repo" ? repo : undefined,
       confirmed: confirmed ?? undefined,

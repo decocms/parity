@@ -334,6 +334,7 @@ the instructions in `skills/dispatch/SKILL.md` (part `discovery`) and checks its
   nothing is written;
 - the source gate is the owner's: a repository found where the form said there is no code, or no source
   found where the form said nothing, is parked as a hard stop (`discovery: source`) and the run waits.
+  The answer settles the next discovery: `use it`, the absolute path of a checkout on this machine, or `live-only`.
 
 Each run ends with a `discovery-end {status, reason?, recorded?, kept?, question?, dispatch}` event (`question`: the one a `waiting` discovery parked, which the run loop waits for). The run loop calls it in the `discovery` phase ([migrate.md](migrate.md#a-whole-migrations-loop-srchubrun-loopts)).
 

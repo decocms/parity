@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readEvents } from "../../src/hub/data.ts";
 import { lastDiscovery, readScoutAnswer, runDiscovery } from "../../src/hub/discovery.ts";
-import { readQuestions } from "../../src/questions.ts";
+import { answerQuestion, readQuestions } from "../../src/questions.ts";
 import { INIT, failure, fakeSdk, git, rig, success } from "./dispatch.rig.ts";
 
 vi.unmock("../../src/llm/providers/claude-agent-sdk.ts");
@@ -269,6 +269,31 @@ describe("discovery in the hub", () => {
       liveKind: "deco-fresh",
     });
     expect(state().source.snapshot).toBeUndefined();
+  });
+
+  it("the owner's answer to the parked source settles the next discovery, instead of the same question again", async () => {
+    const ask = async (reply: string) => {
+      setup(undefined, {
+        site: { prodUrl: "https://www.example.com" },
+        source: { codeAccess: "none" },
+      });
+      rmSync(join(r.dir, "questions.jsonl"), { force: true });
+      const first = await run(scout(answer()));
+      if (first.status !== "waiting") throw new Error(`expected a question, got ${first.status}`);
+      expect(readQuestions(r.dir).at(-1)?.options).toEqual(["use it", "live-only"]);
+      expect(answerQuestion(r.dir, first.questionId, reply, { by: "owner" }).ok).toBe(true);
+      return run(scout(answer()));
+    };
+    expect((await ask("use it")).status).toBe("discovered");
+    expect(state().source).toMatchObject({ confirmed: "repo", repo: source, kind: "deco-fresh" });
+    expect((await ask(source)).status).toBe("discovered");
+    expect(state().source).toMatchObject({ confirmed: "repo", repo: source });
+    expect((await ask("live-only")).status).toBe("discovered");
+    expect(state().source).toMatchObject({ confirmed: "live-only", kind: "live-only" });
+    expect(state().source.repo).toBeUndefined();
+    // A directory that is not there settles nothing: asked again, never guessed.
+    expect((await ask(join(source, "gone"))).status).toBe("waiting");
+    expect(state().source).toBeUndefined();
   });
 
   it("reads only the last result line, and refuses a relative directory", () => {
