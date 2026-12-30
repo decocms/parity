@@ -421,13 +421,14 @@ every page of the active milestone (or of the plan, with none) it runs:
 - the closing `parity run` with the flows `purchase-journey,plp,pdp,search`, against the golden when there
   is one. A flow a capability turned off is left out and listed as `excluded` with its reason, never passed.
   The run is declared the round's measurement (`source-run {source: "measure", runId}`) only when it compared
-  every page on both sides and, on a hosted candidate with the perf capability on, judged a perf check (a
-  run with no perf reading is measured again on the next call, never reused);
+  every page on both sides. On a hosted candidate with the perf capability on, a run that judged no perf check
+  still fails the round on a page below target, with perf in `unmeasured`; when nothing else fails, the round is
+  `inconclusive`, the run is not declared, and the next call runs again;
 - `parity plan audit` on the components of those pages (`qa/plan-audit-round-<n>.json`);
 - readiness scoped to the milestone, judged on the round's items (cards, flows, components, coverage); the
   go-live items (qa-sweep, drift, the site index...) wait for go-live;
 - the perf regression: the closing run's `web-vitals-*`, `cache-coverage` and `network-summary-delta`
-  findings, each marked new or not against the last declared closing run. Each one on a plan page becomes a
+  findings, each marked new or not against the last declared closing run that judged perf. Each one on a plan page becomes a
   card through `parity qa file` (`--source verify`) and the queue, behind the triager's proof gate.
 
 It ends in one `verify-end` event: `passed`; `failed` with the pages below target (`fell`), the failing

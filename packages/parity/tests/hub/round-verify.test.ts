@@ -12,6 +12,7 @@ import {
   nextAfterVerification,
   runVerification,
 } from "../../src/hub/round-verify.ts";
+import { loadRunInput } from "../../src/hub/run-router-input.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 let tmp: ReturnType<typeof makeTmpDir>;
@@ -65,7 +66,12 @@ function report(
   const id = `r-${++runs}`;
   put(`runs/${id}/report.json`, {
     // Never two in one millisecond: the newest reading of a page is picked by time.
-    ...{ timestamp: new Date(Date.now() + runs).toISOString(), viewports: ["mobile"], issues, checks },
+    ...{
+      timestamp: new Date(Date.now() + runs).toISOString(),
+      viewports: ["mobile"],
+      issues,
+      checks,
+    },
     ...{ prodUrl: "https://shop.example.com", candUrl: "https://cand.example.com" },
     ...{ flowCaptures: [side("prod"), side("cand")], verdict: { status: "pass", score: 98 } },
   });
@@ -277,6 +283,89 @@ describe("the round's verification, measured part", () => {
     const then = deps();
     expect((await runVerification({ dir }, then.d)).status).toBe("passed");
     expect([...first.verbs(), ...then.verbs()].filter((x) => x === "run --cand")).toHaveLength(2);
+  });
+
+  describe("a closing run with no perf reading", () => {
+    const NO_PERF = [{ name: "web-vitals-mobile", status: "inconclusive" }];
+    const eight = Array.from({ length: 8 }, (_, i) => ({
+      ...{ id: `d${i}`, severity: "high", category: "visual", page: "/c", check: "dom" },
+      summary: `finding ${i}`,
+    }));
+    const declared = () =>
+      readEvents(dir)
+        .filter((e) => e.type === "source-run" && e.source === "measure")
+        .map((e) => e.runId);
+
+    it("still fails the round on a page below target, says perf was not measured, and is final", async () => {
+      const x = deps({ run: () => report(eight, PAGES, NO_PERF) });
+      const v = await runVerification({ dir }, x.d);
+      expect(v).toMatchObject({
+        ...{ status: "failed", fell: [{ page: "/c", target: 90 }] },
+        unmeasured: [{ what: "perf" }],
+      });
+      expect(v.perf).toBeUndefined();
+      expect(x.verbs()).toEqual(["run --cand", "plan audit"]);
+      expect(nextAfterVerification(v)).toMatchObject({
+        ...{ do: "round", round: 3, pages: ["/c"] },
+        reason: expect.stringContaining("not measured: perf"),
+      });
+      expect(declared()).toEqual([v.runId]);
+      const again = deps();
+      expect(await runVerification({ dir }, again.d)).toEqual(v);
+      expect(again.called).toHaveLength(0);
+
+      // The next round measures again, and this run is no baseline for its perf.
+      put("migration.json", { ...state(), round: 3 });
+      const next = deps({ run: () => report([vitals()]) });
+      const v3 = await runVerification({ dir }, next.d);
+      expect(next.verbs()).toContain("run --cand");
+      expect(v3.runId).not.toBe(v.runId);
+      expect(v3.perf).toEqual({ against: null, findings: 1, new: 1 });
+    });
+
+    it("the hunt and the router take that round as ended: its pages go back", async () => {
+      put("migration.json", {
+        ...state(),
+        autonomy: {
+          ...{ mode: "autonomous", confirmedAt: "2026-12-30T10:00:00.000Z" },
+          contract: { huntMinutes: 0 },
+        },
+      });
+      emitEvent(dir, "verify-round-start", { key: "r2:m1" });
+      await verifyRound({ dir }, deps({ run: () => report(eight, PAGES, NO_PERF) }).d);
+      const s = loadRunInput(dir, { now: Date.now() }).verification;
+      expect(s?.next).toMatchObject({ do: "round", round: 3, pages: ["/c"] });
+      expect(s?.fell).toMatchObject([{ page: "/c" }]);
+      const sum = readEvents(dir).find((e) => e.type === "round-summary");
+      expect(sum?.sources).toContainEqual({ id: "measure", ran: true, found: 8 });
+      expect(sum?.sources).toContainEqual({ id: "performance", ran: false });
+      expect(sum?.deferred).toContainEqual({
+        ...{ item: "perf", reason: expect.stringContaining("not measured") },
+      });
+    });
+
+    it("alone, everything read from it is read again from the next run", async () => {
+      await runVerification({ dir }, deps({ run: () => report([], PAGES, NO_PERF) }).d);
+      expect(declared()).toEqual([]);
+      const x = deps({ run: () => report([vitals()]) }, ready([["cards", "fail"]]));
+      const v = await runVerification({ dir }, x.d);
+      // Neither the old readiness nor the old "nothing to file" stands for the new run; the audit does.
+      expect(x.verbs()).toEqual(["run --cand", "qa file"]);
+      expect(v).toMatchObject({ status: "failed", failing: ["cards"], cards: ["lcp-worse"] });
+      expect(declared()).toEqual([v.runId]);
+    });
+
+    it("over the whole site, an earlier round's score is not read as this one's", async () => {
+      const score = ready([
+        ["components", "pass"],
+        ["score", "fail"],
+      ]);
+      const x = deps({ run: () => report([], PAGES, NO_PERF) }, score);
+      const v = await runVerification({ dir, milestone: null }, x.d);
+      expect(v).toMatchObject({ status: "inconclusive", failing: [] });
+      const then = await runVerification({ dir, milestone: null }, deps({}, score).d);
+      expect(then).toMatchObject({ status: "failed", failing: ["score"] });
+    });
   });
 
   it("does not loop past the fix-round budget: a person decides", async () => {

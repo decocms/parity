@@ -52,6 +52,12 @@ const ROUND_ITEMS = new Set([
 /** `phases/parity.md`, "Source: perf regression": the checks that read cand worse than prod (vitals per viewport). */
 const PERF = /^(web-vitals-.+|cache-coverage|network-summary-delta)$/;
 const isPerf = (name: unknown) => typeof name === "string" && PERF.test(name);
+/** Did this run judge any of them? One that did not says nothing about perf, not "no regressions". */
+const judgedPerf = (r: Json | null): boolean =>
+  (Array.isArray(r?.checks) ? r.checks : []).some(
+    (c: Json) => isPerf(c?.name) && c.status !== "inconclusive" && c.status !== "skipped",
+  ) ||
+  (Array.isArray(r?.issues) ? r.issues : []).some((i: Json) => isPerf(i?.check) && !i.inconclusive);
 
 export type VerifyStatus = "passed" | "failed" | "inconclusive";
 type StepName = "measure" | "audit" | "readiness" | "file";
@@ -152,7 +158,7 @@ export function nextAfterVerification(
       reason: `the verification of round ${v.round} measured nothing it can stand on: ${v.unmeasured.map((u) => `${u.what} (${u.reason})`).join("; ")}`,
     };
   const pages = [...new Set([...v.fell.map((f) => f.page), ...v.cardPages])].sort();
-  const what = `${v.fell.length} page(s) below target, ${v.cards.length} card(s), failing: ${v.failing.join(", ") || "none"}`;
+  const what = `${v.fell.length} page(s) below target, ${v.cards.length} card(s), failing: ${v.failing.join(", ") || "none"}${v.unmeasured.length ? `, not measured: ${v.unmeasured.map((u) => u.what).join(", ")}` : ""}`;
   // The budget is the owner's: spent, the run does not loop again on its own (delegated or not).
   if (v.budget.left === false)
     return {
@@ -194,9 +200,20 @@ export async function runVerification(o: VerifyOptions, deps: VerifyDeps): Promi
     },
     budget: { fixRounds, left: fixRounds === null ? null : round < fixRounds },
   };
+  let found = 0;
+  /** The round's closing run, once: readiness and every screen read the score from it. */
+  const isDeclared = () =>
+    readEvents(dir).some(
+      (e) => e.type === "source-run" && e.source === "measure" && e.runId === rec.runId,
+    );
+  const declare = () => {
+    if (!isDeclared())
+      emitEvent(dir, "source-run", { round, source: "measure", runId: rec.runId, found });
+  };
   const end = (): VerifyRecord => {
     const failed = rec.fell.length || rec.failing.length || rec.cards.length;
     rec.status = failed ? "failed" : rec.unmeasured.length ? "inconclusive" : "passed";
+    if (rec.runId && rec.status !== "inconclusive") declare();
     emitEvent(dir, "verify-end", { ...rec });
     return rec;
   };
@@ -220,9 +237,18 @@ export async function runVerification(o: VerifyOptions, deps: VerifyDeps): Promi
 
   // Steps that ended with a reading are taken from the record, not run again.
   const done = new Map<StepName, Json>();
-  for (const e of readEvents(dir) as Ev[])
-    if (e.type === "verify-step" && e.key === key && e.outcome === "ok")
+  for (const e of readEvents(dir) as Ev[]) {
+    if (e.key !== key) continue;
+    if (e.type === "verify-step" && e.outcome === "ok")
       done.set(e.step as StepName, e.data as Json);
+    // A try that ended with no perf reading needs another run, or the round could never leave `inconclusive`; and
+    // what was read from the old run goes with it. The audit is of the plan, not of a run: it stands.
+    if (
+      e.type === "verify-end" &&
+      (e.unmeasured as Said[] | undefined)?.some((u) => u.what === "perf")
+    )
+      for (const s of ["measure", "readiness", "file"] as const) done.delete(s);
+  }
   const step = async (name: StepName, run: () => Promise<{ ok: boolean; data: Json }>) => {
     const had = done.get(name);
     if (had) return had;
@@ -256,7 +282,15 @@ export async function runVerification(o: VerifyOptions, deps: VerifyDeps): Promi
     const before = new Set(discoverRuns(dir, output).map((x) => x.id));
     const r = await deps.parity(
       [
-        ...["run", "--cand", cand, "--pages", rec.pages.join(","), "--flows", flows.join(",") || "none"],
+        ...[
+          "run",
+          "--cand",
+          cand,
+          "--pages",
+          rec.pages.join(","),
+          "--flows",
+          flows.join(",") || "none",
+        ],
         ...["--vitals-pages", devServer ? "0" : "1", "--llm", "none", "--plan-dir", dir],
         // The one recording of production, as the page loop measures: production is not hit when there is one.
         ...(existsSync(join(dir, "golden")) ? ["--golden", join(dir, "golden")] : ["--prod", prod]),
@@ -292,36 +326,22 @@ export async function runVerification(o: VerifyOptions, deps: VerifyDeps): Promi
           reason: `run ${run.id} did not compare ${missed.join(", ")} on both sides`,
         },
       };
-    // Judged here, not after the step: a run with no perf reading saved as `ok` would be reused by every retry
-    // and the round could never leave `inconclusive`. A dev server is never timed (said below, it does not
-    // hold the round); with the perf capability off nothing is asked of the run.
-    const perfJudged =
-      (Array.isArray(report.checks) ? report.checks : []).some(
-        (c: Json) => isPerf(c?.name) && c.status !== "inconclusive" && c.status !== "skipped",
-      ) ||
-      (Array.isArray(report.issues) ? report.issues : []).some(
-        (i: Json) => isPerf(i?.check) && !i.inconclusive,
-      );
-    if (!off.perf && !devServer && !perfJudged)
-      return {
-        ok: false,
-        data: {
-          runId: run.id,
-          what: "perf",
-          reason: `the closing run ${run.id} judged no web-vitals, cache-coverage or network-summary-delta`,
-        },
-      };
-    // Declared once, as the round's closing run: readiness and every screen read the score from it.
-    emitEvent(dir, "source-run", {
-      ...{ round, source: "measure", runId: run.id },
-      found: Array.isArray(report.issues) ? report.issues.length : 0,
-    });
-    return { ok: true, data: { runId: run.id, score: verdict.score } };
+    return {
+      ok: true,
+      data: {
+        ...{ runId: run.id, score: verdict.score },
+        found: Array.isArray(report.issues) ? report.issues.length : 0,
+        // With no perf reading, its pages are still read: one below target fails the round whatever perf would say.
+        // When nothing else fails, perf holds the round (step 4) and the next call runs again. A dev server is never
+        // timed, and with the perf capability off nothing is asked of the run.
+        ...(off.perf || devServer || judgedPerf(report) ? {} : { noPerf: true }),
+      },
+    };
   });
-  if (!measured.runId || measured.reason)
-    return not(String(measured.what ?? "measure"), String(measured.reason));
+  if (!measured.runId || measured.reason) return not("measure", String(measured.reason));
   rec.runId = measured.runId as string;
   rec.score = measured.score as number;
+  found = Number(measured.found) || 0;
   const readings = pageScoresOfRecord(dir, output, rec.pages);
   for (const page of rec.pages) {
     const r = readings.get(page);
@@ -331,6 +351,8 @@ export async function runVerification(o: VerifyOptions, deps: VerifyDeps): Promi
       rec.unmeasured.push({ what: `page ${page}`, reason: "no target is recorded for it" });
     else if (r.score < target) rec.fell.push({ page, score: r.score, target });
   }
+  // Before readiness, which reads the declared run. One with no perf reading is the round's only if the round fails.
+  if (!measured.noPerf || off.perf || rec.fell.length) declare();
 
   // ---- 2. the plan audit, on the components of these pages ----------------------------------------
   const names = [
@@ -390,7 +412,10 @@ export async function runVerification(o: VerifyOptions, deps: VerifyDeps): Promi
       ...(m ? { pages: m.resolved, flows: m.flows, unresolvedPages: m.missing } : {}),
     });
     // With no milestone the site's score is the round's too; a milestone's pages are judged in `fell`.
-    const items = r.items.filter((i) => ROUND_ITEMS.has(i.id) || (!m && i.id === "score"));
+    // Undeclared, readiness would read an earlier round's score as this one's: it is judged with the next run.
+    const items = r.items.filter(
+      (i) => ROUND_ITEMS.has(i.id) || (!m && i.id === "score" && isDeclared()),
+    );
     if (!items.length)
       return { ok: false, data: { reason: "readiness judged no item of this scope" } };
     const unknown = items.some((i) => i.status === "unknown");
@@ -413,11 +438,14 @@ export async function runVerification(o: VerifyOptions, deps: VerifyDeps): Promi
   const runs = discoverRuns(dir, output);
   const reportOf = (id: string | undefined) =>
     readJson<Json>(runs.find((x) => x.id === id)?.reportPath ?? "");
+  // Against one that judged perf: beside a run that did not, every finding would read as new.
   const before = (readEvents(dir) as Ev[])
     .filter(
       (e) => e.type === "source-run" && e.source === "measure" && e.runId && e.runId !== rec.runId,
     )
-    .at(-1)?.runId as string | undefined;
+    .map((e) => e.runId as string)
+    .reverse()
+    .find((id) => judgedPerf(reportOf(id)));
   const perfOf = (r: Json | null): Issue[] =>
     (Array.isArray(r?.issues) ? r.issues : []).filter(
       (i: Json) => isPerf(i?.check) && !i.inconclusive && !i.accepted,
@@ -425,12 +453,10 @@ export async function runVerification(o: VerifyOptions, deps: VerifyDeps): Promi
   const perf = off.perf ? [] : perfOf(reportOf(rec.runId));
   if (off.perf) rec.excluded.push({ flow: "perf", capability: "perf", reason: off.perf.reason });
   else {
-    const judged = (reportOf(rec.runId)?.checks ?? []).some(
-      (c: Json) => isPerf(c?.name) && c.status !== "inconclusive" && c.status !== "skipped",
-    );
+    const judged = judgedPerf(reportOf(rec.runId));
     // A dev server is never timed, and a run hosted only at go-live measures one all along: said in the summary
-    // (`phases/parity.md`), it does not hold the round. On a hosted candidate, no reading is a hole in this round
-    // (the measure step refuses such a run; this still catches one it kept while the perf capability was off).
+    // (`phases/parity.md`), it does not hold the round. On a hosted candidate, no reading is a hole in this round:
+    // alone it leaves the round `inconclusive`, and the next call measures again.
     if (!judged && !perf.length && devServer)
       rec.unfiled.push({ what: "perf", reason: "not judged: the candidate is a dev server" });
     else if (!judged && !perf.length)
@@ -442,10 +468,10 @@ export async function runVerification(o: VerifyOptions, deps: VerifyDeps): Promi
     // Absent when nothing was judged: zero findings would read as "no perf regressions".
     if (judged || perf.length)
       rec.perf = {
-      against: before ?? null,
-      findings: perf.length,
-      new: perf.filter((i) => !old.has(i.id)).length,
-    };
+        against: before ?? null,
+        findings: perf.length,
+        new: perf.filter((i) => !old.has(i.id)).length,
+      };
   }
 
   // ---- 5. the findings, as cards the page loop takes --------------------------------------------------
