@@ -1,12 +1,16 @@
 import { existsSync, readFileSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import chalk from "chalk";
-import { STUDIO_LOGIN_HINT, studioConfigFromEnv } from "../board/studio.ts";
+import { STUDIO_LOGIN_HINT, type StudioConfig, type ToolCaller, studioConfigFromEnv } from "../board/studio.ts";
 import { type SweepRunInfo, fileSweepCards } from "../board/sweep-cards.ts";
 import { emitEvent } from "../events.ts";
 import { splitStoreFindings } from "../board/store-findings.ts";
 import { loadParityRc } from "../ignore/parser.ts";
 import { filingSiteKind } from "../qa/site-kind.ts";
+import { OVERLAY_FILE } from "../hub/queue-overlay.ts";
+import { BOARD_READ_TIMEOUT_MS, syncBoardCards } from "../qa/board-cards.ts";
+import { standaloneContext } from "../qa/mode.ts";
+import { qaSite } from "../qa/runs.ts";
 import type { Issue } from "../types/schema.ts";
 import { agentIssues, applyCardReview, countTotals, printStoreSkipped, readCardReview } from "./sweep.ts";
 
@@ -192,4 +196,69 @@ export async function qaFileCommand(opts: QaFileOptions): Promise<number> {
     console.error(chalk.red(err instanceof Error ? err.message : String(err)));
     return 1;
   }
+}
+
+export interface QaCardsSyncOptions {
+  dir: string;
+  /** Seconds to wait for the board before recording the read as failed. */
+  timeout?: number;
+  json?: boolean;
+}
+
+/**
+ * `parity qa cards sync` — read the Studio board for this QA's candidate and write what it saw into
+ * `<dir>/queue-sync.json` (`qa/board-cards.ts`), which standalone readiness's `cards` item then reads
+ * instead of the newest run's findings. Read-only on the board. Every attempt is recorded, a failed
+ * one included: the reader must say "the board could not be read", never fall back in silence.
+ * Exit 0 the board was read (an empty board too), 2 it could not be (no qa.json, no candidate, no
+ * Studio login, an error or a timeout).
+ */
+export async function qaCardsSyncCommand(
+  opts: QaCardsSyncOptions,
+  deps: { cfg?: StudioConfig | null; call?: ToolCaller; now?: () => Date } = {},
+): Promise<number> {
+  const dir = resolve(opts.dir);
+  const out = (o: Record<string, unknown>) => opts.json && console.log(JSON.stringify(o));
+  const ctx = standaloneContext(dir);
+  if (!ctx || ctx.state === "invalid") {
+    const why = existsSync(join(dir, "migration.json"))
+      ? `${dir} holds a migration: its cards are migration.json's queue (parity queue sync), not this command's`
+      : !ctx
+        ? `no qa.json in ${dir} (parity qa init)`
+        : `qa.json is invalid: ${ctx.errors.slice(0, 3).join("; ")}`;
+    out({ ok: false, error: why });
+    if (!opts.json) console.error(chalk.red(why));
+    return 2;
+  }
+  const site = qaSite(ctx.ctx.qa);
+  const cfg = deps.cfg === undefined ? studioConfigFromEnv() : deps.cfg;
+  const { record, rows } = await syncBoardCards(dir, site, {
+    cfg,
+    call: deps.call,
+    now: deps.now,
+    timeoutMs: opts.timeout && opts.timeout > 0 ? opts.timeout * 1000 : BOARD_READ_TIMEOUT_MS,
+  });
+  const file = join(dir, OVERLAY_FILE);
+  const open = rows.filter((r) => r.status !== "done");
+  const hot = open.filter((r) => r.severity === "high" || r.severity === "critical");
+  out({ ...record, file, open: open.length, openHot: hot.length });
+  if (opts.json) return record.ok ? 0 : 2;
+  if (!record.ok) {
+    console.error(chalk.red(`board not read: ${record.error}${cfg ? "" : ` (${STUDIO_LOGIN_HINT})`}`));
+    console.error(chalk.dim(`recorded in ${file}: readiness reads \`cards\` as unknown until a sync succeeds`));
+    return 2;
+  }
+  console.log(
+    `board read: ${record.read} card(s), ${record.matched} of ${record.site} (${open.length} open, ${hot.length} high/critical open), ${record.otherHosts} filed under other hosts, ${record.unattributed} with no parity marker (neither is read)`,
+  );
+  if (!record.filed)
+    console.log(
+      chalk.yellow(
+        `no card of ${record.site} on the board: readiness passes \`cards\` only when the newest run has no high/critical finding, and says so; a high finding must be filed first (parity sweep --board studio --yes, or parity qa file --issues <file> --url ${record.site ? `https://${record.site}` : "<candidate>"} --yes)`,
+      ),
+    );
+  if (record.otherHosts)
+    console.log(chalk.dim(`${record.otherHosts} marked card(s) belong to other hosts: findings filed with --url pointing elsewhere (prod, another store) are not this candidate's`));
+  console.log(chalk.dim(`written to ${file}`));
+  return 0;
 }

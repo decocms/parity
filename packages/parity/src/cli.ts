@@ -130,7 +130,7 @@ import { prCommand } from "./commands/pr.ts";
 import { inventoryCommand } from "./commands/inventory.ts";
 import { probeCommand } from "./commands/probe.ts";
 import { promptCommand } from "./commands/prompt.ts";
-import { qaFileCommand } from "./commands/qa.ts";
+import { qaCardsSyncCommand, qaFileCommand } from "./commands/qa.ts";
 import { qaAttestCommand, qaInitCommand, qaProfilesCommand, qaShowCommand } from "./qa/init.ts";
 import { defaultQaRunners, qaRunCommand } from "./qa/run.ts";
 import { qaMilestoneCommand } from "./qa/milestone.ts";
@@ -3642,6 +3642,23 @@ qa.addCommand(
     }),
 );
 
+const qaCards = new Command("cards").description(
+  "The Studio board as standalone QA reads it: `sync` writes the board's cards for this QA's candidate into <dir>/queue-sync.json, and `parity readiness` then judges `cards` from the board instead of the newest run's findings.",
+);
+qaCards.addCommand(
+  new Command("sync")
+    .description(
+      "Read the Studio board (read-only) and write this QA's cards into <dir>/queue-sync.json: only cards carrying the marker `parity sweep --board` and `parity qa file` write for the candidate host in qa.json (a card a person typed is counted, never attributed). Every attempt is recorded, a failed one too, so readiness says the board could not be read instead of falling back. Readiness reads `cards` as unknown while the last read failed, was of another candidate, is older than the newest run or than 48 h, or misses a high finding of the newest run; a high finding whose card went done before the run fails as a regression. `parity qa run` re-reads the board when a sync exists. Exit 0 read (an empty board too), 2 not read.",
+    )
+    .option("--dir <path>", "The dir holding qa.json", ".parity")
+    .option("--timeout <s>", "Seconds to wait for the board before recording a failed read", (v) => Number(v), 60)
+    .option("--json", "Emit one line of JSON: the read's record, the file, open and open high/critical counts", false)
+    .action(async (opts) => {
+      process.exit(await qaCardsSyncCommand({ dir: opts.dir, timeout: opts.timeout, json: opts.json }));
+    }),
+);
+qa.addCommand(qaCards);
+
 const qaChecklist = new Command("checklist").description(
   "The QA checklist (.parity/qa/checklist.json): every human-judged item of a site's QA, by section — pages, features, third parties, forms, routes and SEO, performance, security, and the device-only scenarios no emulator reproduces (VoiceOver, iOS Low Power Mode, a link tapped inside WhatsApp/Instagram/Facebook). Items backed by checks show the newest run's verdict as a suggestion, never as the status. Once started it is the go-live item `qa-checklist`: unknown while anything is open, fail on a failure. See docs/qa-checklist.md.",
 );
@@ -3757,7 +3774,7 @@ qa.addCommand(
 qa.addCommand(
   new Command("run")
     .description(
-      "Measure and judge a standalone QA in one go. Reads <dir>/qa.json, runs what the profile says (`parity run` against the live site, or `parity e2e` for a new site; then `parity sweep` when the profile has one), writes <dir>/readiness.json and exits with the SAME code as `parity readiness` (0 ready, 1 something fails, 2 something could not be judged). It never decides pass or fail itself: the runs are judged by the readiness reader, so a run of another site, prod against itself, or a run that compared too few pages still counts for nothing, and an item no run covered stays `unknown`, never a pass. A step that throws or never returns leaves that evidence stale, so the exit is never 0 then. Never files board cards. See docs/qa-profiles.md.",
+      "Measure and judge a standalone QA in one go. Reads <dir>/qa.json, runs what the profile says (`parity run` against the live site, or `parity e2e` for a new site; then `parity sweep` when the profile has one), writes <dir>/readiness.json and exits with the SAME code as `parity readiness` (0 ready, 1 something fails, 2 something could not be judged). It never decides pass or fail itself: the runs are judged by the readiness reader, so a run of another site, prod against itself, or a run that compared too few pages still counts for nothing, and an item no run covered stays `unknown`, never a pass. A step that throws or never returns leaves that evidence stale, so the exit is never 0 then. Never files board cards; once `parity qa cards sync` has run, it re-reads the board after its steps (a failed re-read is a step error). See docs/qa-profiles.md.",
     )
     .option("--dir <path>", "The dir holding qa.json", ".parity")
     .option("--output <dir>", "Where runs are written and read (default <dir>/parity-output)")

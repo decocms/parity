@@ -206,4 +206,60 @@ describe("qa run never reads older evidence as today's", () => {
     }
     expect(plan.steps.filter((s) => "opts" in s).length).toBeGreaterThanOrEqual(2);
   });
+
+  describe("board re-read (once `parity qa cards sync` has run)", () => {
+    const boardRecord = () =>
+      writeFileSync(
+        join(dir, "queue-sync.json"),
+        JSON.stringify({ cards: {}, board: { source: "studio", syncedAt: "2026-12-28T00:00:00.000Z", ok: true, site: "cand.example", read: 0 } }),
+      );
+    const order: string[] = [];
+    const freshRunners = (board?: QaRunners["board"]): QaRunners => ({
+      run: vi.fn(async () => {
+        order.push("run");
+        land("2026-12-29T00-01-00-000Z");
+        return 0;
+      }),
+      e2e: vi.fn(async () => 0),
+      sweep: vi.fn(async () => {
+        order.push("sweep");
+        land("2026-12-29T00-02-00-000Z");
+        return 0;
+      }),
+      ...(board ? { board } : {}),
+    });
+    beforeEach(() => {
+      order.length = 0;
+    });
+
+    it("re-reads the board after the steps, so the run it just wrote is not newer than the sync", async () => {
+      boardRecord();
+      const board = vi.fn(async () => {
+        order.push("board");
+        return { source: "studio" as const, syncedAt: new Date().toISOString(), ok: true };
+      });
+      expect(await go(freshRunners(board))).toBe(0);
+      expect(order).toEqual(["run", "sweep", "board"]);
+      expect(board).toHaveBeenCalledWith(dir, { prodHost: "prod.example", candHost: "cand.example" });
+      expect(snap().qaRun.steps.map((x: { name: string }) => x.name)).toEqual(["run", "sweep", "board-sync"]);
+    });
+
+    it("FALSE PASS guard: a failed re-read is a step error, never exit 0 or ready, whatever readiness says", async () => {
+      boardRecord();
+      const board = vi.fn(async () => ({ source: "studio" as const, syncedAt: new Date().toISOString(), ok: false, error: "HTTP 502" }));
+      expect(await go(freshRunners(board))).toBe(2);
+      const s = snap();
+      expect(s.ready).toBe(false);
+      expect(s.qaRun.steps.at(-1)).toMatchObject({ name: "board-sync", error: expect.stringContaining("502") });
+      // a reader that throws is the same
+      boardRecord();
+      expect(await go(freshRunners(vi.fn(async () => Promise.reject(new Error("boom")))))).toBe(2);
+    });
+
+    it("never touches the board when no sync was ever made", async () => {
+      const board = vi.fn();
+      expect(await go(freshRunners(board as never))).toBe(0);
+      expect(board).not.toHaveBeenCalled();
+    });
+  });
 });

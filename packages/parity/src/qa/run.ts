@@ -8,7 +8,9 @@ import { type Readiness, readiness, readinessExit } from "../hub/readiness.ts";
 import { MILESTONE_ID, type QaContract, normalizePages, siteKey } from "./contract.ts";
 import { loadMilestones } from "../commands/milestones.ts";
 import { type StandaloneContext, standaloneContext } from "./mode.ts";
+import { type BoardSyncRecord, readBoardSync } from "./board-cards.ts";
 import { type ItemId, STORE_ONLY_ITEMS, type QaProfile } from "./profiles.ts";
+import { type QaSite, qaSite } from "./runs.ts";
 import { listRuns } from "../storage/fs.ts";
 
 /**
@@ -29,9 +31,25 @@ export interface QaRunners {
   run: (opts: RunOptions) => Promise<number>;
   e2e: (opts: E2eCommandOptions) => Promise<number>;
   sweep: (opts: SweepCommandOptions) => Promise<number>;
+  /**
+   * Re-read the Studio board (`qa/board-cards.ts`). Called only when a board sync already exists:
+   * readiness then reads `cards` from the board, and a sync older than the run this command just
+   * wrote is `unknown` by rule, so without it `qa run` could never be ready again after the first
+   * sync. Absent = the real reader (bounded, failure recorded).
+   */
+  board?: (dir: string, site: QaSite) => Promise<BoardSyncRecord>;
 }
 
-type QaStepName = "run" | "e2e" | "sweep";
+/** The real board re-read: the same one `parity qa cards sync` does, bounded by its own timeout. */
+async function defaultBoardSync(dir: string, site: QaSite): Promise<BoardSyncRecord> {
+  const [{ syncBoardCards }, { studioConfigFromEnv }] = await Promise.all([
+    import("./board-cards.ts"),
+    import("../board/studio.ts"),
+  ]);
+  return (await syncBoardCards(dir, site, { cfg: studioConfigFromEnv() })).record;
+}
+
+type QaStepName = "run" | "e2e" | "sweep" | "board-sync";
 
 type QaStepPlan =
   | { name: "run"; opts: RunOptions }
@@ -519,6 +537,25 @@ export async function qaRunCommand(
     } finally {
       cap.cancel();
     }
+  }
+
+  // A board sync on disk means readiness reads `cards` from the board, and the one on disk predates
+  // the run just written: re-read it. A failed re-read is recorded by the sync (readiness then says
+  // why `cards` is unknown) and is a step error here, so the exit is never 0 on it.
+  if (readBoardSync(dir)) {
+    const t0 = Date.now();
+    if (!opts.json) console.log("\n▶ qa run: board-sync (Studio)");
+    try {
+      const rec = await (r.board ?? defaultBoardSync)(dir, qaSite(ctx.qa));
+      results.push(
+        rec.ok
+          ? { name: "board-sync", seconds: Math.round((Date.now() - t0) / 1000) }
+          : { name: "board-sync", error: `board not read: ${rec.error ?? "no reason recorded"}`, seconds: Math.round((Date.now() - t0) / 1000) },
+      );
+    } catch (e) {
+      results.push({ name: "board-sync", error: e instanceof Error ? e.message : String(e), seconds: Math.round((Date.now() - t0) / 1000) });
+    }
+    if (!opts.json && results.at(-1)?.error) console.error(`board-sync: ${results.at(-1)?.error}`);
   }
 
   // The same reading `parity readiness --dir <dir> --output <output> [--milestone <id>]` gives, never
