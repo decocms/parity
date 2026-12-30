@@ -8,7 +8,7 @@ interface GitResult {
   err: string;
 }
 /** With the hub's own environment: the agent's has no git credential in it. */
-const git = (cwd: string, args: string[], timeout = 15_000) =>
+export const git = (cwd: string, args: string[], timeout = 15_000) =>
   new Promise<GitResult>((done) =>
     execFile(
       "git",
@@ -95,6 +95,27 @@ const KEEP_OUT = [
   "**/.npmrc",
 ];
 
+/** Commit everything but `KEEP_OUT`. Returns why it could not. */
+export async function commitAll(root: string, message: string): Promise<string | null> {
+  const added = await git(root, [
+    "add",
+    "-A",
+    "--",
+    ".",
+    ...KEEP_OUT.map((g) => `:(exclude,glob)${g}`),
+    ":(exclude).parity",
+  ]);
+  if (!added.ok) return `git add: ${added.err}`;
+  if ((await git(root, ["diff", "--cached", "--quiet"])).ok) return null;
+  // No hooks and no signature: a WIP does not pass a lint, and a passphrase prompt would hang a shutdown.
+  const done = await git(
+    root,
+    ["-c", "commit.gpgsign=false", "commit", "--no-verify", "-q", "-m", message],
+    60_000,
+  );
+  return done.ok ? null : `git commit: ${done.err}`;
+}
+
 /** Commit what the agent left and push it to the task's own branch. Never throws, never forces. */
 export async function saveWip(repo: RepoFacts, message: string): Promise<Wip> {
   const { root, branch } = repo;
@@ -108,24 +129,8 @@ export async function saveWip(repo: RepoFacts, message: string): Promise<Wip> {
       `${branch} may not be pushed: it is a default branch, or no remote's default is known`,
     );
 
-  const added = await git(root, [
-    "add",
-    "-A",
-    "--",
-    ".",
-    ...KEEP_OUT.map((g) => `:(exclude,glob)${g}`),
-    ":(exclude).parity",
-  ]);
-  if (!added.ok) return problem(`git add: ${added.err}`);
-  if (!(await git(root, ["diff", "--cached", "--quiet"])).ok) {
-    // No hooks and no signature: a WIP does not pass a lint, and a passphrase prompt would hang a shutdown.
-    const done = await git(
-      root,
-      ["-c", "commit.gpgsign=false", "commit", "--no-verify", "-q", "-m", message],
-      60_000,
-    );
-    if (!done.ok) return problem(`git commit: ${done.err}`);
-  }
+  const failed = await commitAll(root, message);
+  if (failed) return problem(failed);
   const status = await git(root, ["status", "--porcelain", "-z"]);
   wip.left = status.out
     .split("\0")

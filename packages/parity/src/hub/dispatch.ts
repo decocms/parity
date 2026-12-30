@@ -38,6 +38,8 @@ import { LAYER, type Policy, type Verdict, judge } from "./dispatch-policy.ts";
 export interface DispatchInput {
   /** The migration's `.parity/`. */
   dir: string;
+  /** The caller's own id for this dispatch (`d-…`), so it can follow it in the log before it ends. Made here when absent. */
+  id?: string;
   /** A file name in agents/, without `.md`. */
   agent: string;
   prompt: string;
@@ -152,7 +154,7 @@ export function loadAgent(name: string, agentsDir?: string): AgentFile {
 // ---- its environment ------------------------------------------------------------------------------
 
 /** What a process needs to run at all. Everything else in the hub's environment stays in the hub. */
-const INHERITED =
+export const INHERITED =
   /^(PATH|HOME|USER|LOGNAME|SHELL|LANG|LC_\w+|TZ|TERM|SSH_AUTH_SOCK|XDG_\w+|CLAUDE_CONFIG_DIR|PLAYWRIGHT_BROWSERS_PATH|NODE_EXTRA_CA_CERTS|SSL_CERT_(FILE|DIR)|(HTTPS?|NO|https?|no)_(PROXY|proxy))$/;
 /** The process's own Claude credential, used only when the hub leased none. */
 const CREDENTIAL = /^(ANTHROPIC_(API_KEY|AUTH_TOKEN|BASE_URL)|CLAUDE_CODE_OAUTH_TOKEN)$/;
@@ -242,7 +244,7 @@ export async function dispatch(
   const base = state?.target?.branch;
   const repo = await repoFacts(input.cwd, typeof base === "string" ? base : undefined);
 
-  const id = `d-${randomUUID()}`;
+  const id = input.id ?? `d-${randomUUID()}`;
   const controller = new AbortController();
   const abort = (why: string) => controller.abort(new Error(why));
   const onAbort = () =>
