@@ -34,6 +34,7 @@ import { capabilitiesOff, offMessage, offOwner } from "../scope/capabilities.ts"
 import { resolveRoutesScope } from "../scope/routes.ts";
 import type { OrgCredential } from "../server/hub-accounts.ts";
 import { openSteps } from "../steps/ledger.ts";
+import type { ApprovalVerifier } from "./approval-seal.ts";
 import { readJsonl } from "./data.ts";
 import { type ApprovalAnswer, askOwner } from "./dispatch-approval.ts";
 import { type RepoFacts, type Wip, repoFacts, saveWip, targetBranch } from "./dispatch-git.ts";
@@ -74,6 +75,11 @@ export interface DispatchInput {
    * the only one: its error ends the dispatch, and neither the hub's pool nor this process's own login is used.
    */
   credential?: () => OrgCredential;
+  /**
+   * Who may say yes to an approval (`approval-seal.ts`). The hub's seal when the hub runs it with sign-in on;
+   * closed in another process with sign-in on; absent without sign-in, where the line is taken as the owner's.
+   */
+  approvals?: ApprovalVerifier;
   /** External servers. The name decides the tool names, so it must be the one in the front matter (`plugin_parity_context7`). */
   mcpServers?: Options["mcpServers"];
   signal?: AbortSignal;
@@ -533,18 +539,22 @@ async function consume(
     const where = cwds.get(call.toolUseID);
     let a: ApprovalAnswer;
     try {
-      a = askOwner(dir, {
-        verdict: v,
-        tool: toolName,
-        cwd: where && relative(repo.root, realpathSync(where)),
-        input: args,
-        agent: input.agent,
-        task: repo.branch ?? repo.root,
-        phase: input.task?.phase,
-        blocks: input.task?.card ?? input.task?.page ?? id,
-        dispatchId: id,
-        toolUseId: call.toolUseID,
-      });
+      a = askOwner(
+        dir,
+        {
+          verdict: v,
+          tool: toolName,
+          cwd: where && relative(repo.root, realpathSync(where)),
+          input: args,
+          agent: input.agent,
+          task: repo.branch ?? repo.root,
+          phase: input.task?.phase,
+          blocks: input.task?.card ?? input.task?.page ?? id,
+          dispatchId: id,
+          toolUseId: call.toolUseID,
+        },
+        input.approvals,
+      );
     } catch (e) {
       a = {
         state: "refused",

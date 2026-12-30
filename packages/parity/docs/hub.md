@@ -707,7 +707,7 @@ Two appends, one screenshot and (behind the admin token) a launch or a design up
 | owner task (page form, `TASK_ADD`) | `<dir>/inbox.jsonl` | `{"id":"t-<ulid>","ts","text","from":"owner","via":"web\|mcp"}` plus optional `component`, `page`, `selector`, `side`, `viewport`, `screenshot` (`hub-shots/<name>.png` only) |
 | screenshot for a task (`POST /api/shot`) | `<dir>/hub-shots/s-<id>.png` | a PNG, prod and cand side by side |
 | upload a Figma file (`POST /api/intake/design`, **admin token**) | `<drafts>/<slug>-<sha256:12>.fig` | the raw `.fig`, streamed, capped |
-| answer a parked question (`ANSWER_QUESTION`) | `<dir>/questions.jsonl` + a `question-answered` event | the line `/parity:decide` writes: `{"id","ts","status":"answered","answer","by":"user"}`, with the signed-in person as `by`; `revision` (from `QUESTIONS`) refuses the answer when the question changed, and an approval requires it |
+| answer a parked question (`ANSWER_QUESTION`) | `<dir>/questions.jsonl` + a `question-answered` event | the line `/parity:decide` writes: `{"id","ts","status":"answered","answer","by":"user"}`, with the signed-in person as `by`; `revision` (from `QUESTIONS`) refuses the answer when the question changed, and an approval requires it. With sign-in, an approval is answered only by a signed-in admin, and the line carries the hub's `seal` (see Aprovações) |
 
 | raise the fix-round budget (`POST /api/budget`, **admin token**) | `<dir>/inbox.jsonl` + a `budget-request` event | `{"id","ts","text","from":"owner","via":"hub","kind":"budget","fixRounds":<new total>,"reason"?}`; the total must exceed the current one |
 | edit the route allow-list (`PUT /api/routes`, **admin token**) | `<dir>/routes.json` (atomic) + a `routes-changed` event | `{"allow":[…],"deny":[…],"updatedBy":"hub","updatedAt"}`; an empty or malformed `allow` is a 400 and nothing is written. `GET /api/routes` (hub token) returns `none\|valid\|invalid` plus an in/out preview of plan pages and already-seen routes, and `canEdit`: whether this hub would take the save (signed in: you are an admin; otherwise it has an `--admin-token`, which the page sends only with the save), false through another hub; `POST /api/routes/preview` previews a draft and writes nothing. The cockpit's "Rotas do escopo" section edits it; semantics in [scope.md](scope.md) |
@@ -1226,7 +1226,30 @@ your yes. It reads `GET /api/approvals` (`APPROVALS`, `src/hub/approvals.ts`):
 - **Four states:** nothing to approve now, nothing ever recorded, could not read, and a record with lines that do
   not parse (a request may be missing).
 
-A recorded yes is still a line in a file of the agent's OS user: a guard, not a proof ([migrate.md](migrate.md)).
+**Who can say yes (#905).** The agent runs as the same OS user as the hub: it can write any file, run any script
+and read every token on disk. What that means depends on sign-in, and the screen says which one you are in:
+
+- **With sign-in,** only an administrator signed in on this screen answers an approval (the `/mcp` endpoint and the
+  chat are refused). The hub seals the answer: an HMAC (Node's `crypto`) over the migration's directory, the
+  question, the call as the request records it and the decision, under a key made at start that is never written
+  anywhere. It goes in the answer line as `seal`. A dispatch the hub itself runs takes a yes only with a valid seal
+  that it has not used, and it keeps the used ones in the same memory as the key. A line a script writes, an old
+  answer replayed or copied onto another question, a request edited to look harmless, an answer copied from
+  another migration, a no turned into a yes, or a removed `approval-resolved` event: each is refused, recorded as
+  an `approval-refused {id, why}` event, and the approval is asked again. **After a restart of the hub, every
+  approval is asked again.**
+- **Where the loop runs.** Only a dispatch in the hub's own process can check a seal, so an admin starts the page
+  loop from the hub: `POST /m/<id>/api/loop/page {"page": "/"}` (admin, sign-in only; `202 {started}`, `409` while one
+  runs or when the organization has no Claude credential, `404` for a page not in the plan). A hub that stops ends
+  its loops, and the page is claimed again by the next start. `parity loop page --run` is another process with no
+  key, and every way to reach the hub's memory from there (its address, its token, a file it writes) is one the
+  agent can rewrite. So with sign-in it takes no yes and asks for none: the call is refused with a reason. Whether
+  sign-in is on is read there from `hub.json` and `PARITY_HUB_SIGN_IN_ORG`, which that process cannot protect
+  either: run loops that need an approval from the hub. Nothing here protects against a change to parity's own
+  code on disk, nor against a script that calls the deploy itself; for that, an unattended run holds no
+  credential that can deploy or publish.
+- **Without sign-in,** nobody is verified. Any answer line counts as the owner's, as before, including one a script
+  of the agent wrote: a guard, not a proof ([migrate.md](migrate.md)).
 
 **What the host offers.** Each control is drawn only when the host declares it in its `ui/initialize` answer (or
 in a later `host-context-changed`):

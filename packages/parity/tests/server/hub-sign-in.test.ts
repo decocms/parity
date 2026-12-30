@@ -12,10 +12,12 @@ import { createServer, request } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { runPageLoopIn } from "../../src/commands/loop-page.ts";
 import { signEvent } from "../../src/hub/chat-bot.ts";
 import { askOwner } from "../../src/hub/dispatch-approval.ts";
 import { OWNER_WRITE_TOOLS, hubTools } from "../../src/hub/tools.ts";
 import { parkQuestion, readQuestions } from "../../src/questions.ts";
+import { createOrgAccounts } from "../../src/server/hub-accounts.ts";
 import { loadHubConfig } from "../../src/server/hub-config.ts";
 import { isAdminRole, secureOrigin } from "../../src/server/hub-sign-in.ts";
 import { isHubCookie, isLoopback } from "../../src/server/hub-util.ts";
@@ -23,6 +25,12 @@ import { type HubOptions, startHub } from "../../src/server/hub.ts";
 import { Browser } from "../helpers/browser.ts";
 import { fakeStudio } from "../helpers/fake-studio.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
+
+// No page loop runs here: only what the hub starts one with.
+vi.mock("../../src/commands/loop-page.ts", async (original) => ({
+  ...(await original<typeof import("../../src/commands/loop-page.ts")>()),
+  runPageLoopIn: vi.fn(() => new Promise(() => {})),
+}));
 
 const TOKEN = "hub-token-1234";
 const ADMIN = "admin-token-1234";
@@ -854,6 +862,38 @@ describe("hub: sign in with Studio", () => {
     expect(after.items).toMatchObject([
       { id, decision: { by: "person", name: "ana@example.com", via: "hub" } },
     ]);
+    // A person's answer carries the hub's seal, and the screen says a yes is only that (#905).
+    expect(after.sealed).toBe(true);
+    expect(readQuestions(dir).find((q) => q.id === id)?.seal).toMatch(/^v1\.[\w-]+\.[\w-]+$/);
+    // The loop that can take it runs in the hub, started by an admin, on a page of the plan.
+    const loop = await b.write("/m/alpha/api/loop/page", "POST", { page: "/nowhere" });
+    expect([loop.status, (await loop.json()).error]).toEqual([
+      404,
+      "the plan has no page /nowhere",
+    ]);
+    studio.orgs = [A];
+    await b.signIn();
+    const member = await b.write("/m/alpha/api/loop/page", "POST", { page: "/" });
+    expect([member.status, (await member.json()).code]).toEqual([403, "role"]);
+  });
+
+  it("a page is one loop however its slashes are typed, under the plan's own path", async () => {
+    await start({ migrations: several() }, { org: BOTH, admins: ["user_boss"] });
+    writeFileSync(join(dir, "migration-plan.json"), JSON.stringify({ pages: [{ path: "/x" }] }));
+    const store = createOrgAccounts({
+      dir: join(tmp.path, "accounts"),
+      keyFile: join(tmp.path, "credentials.key"),
+    });
+    const token = "sk-ant-api03-EXAMPLE";
+    expect(store.of(A.id).addAccount({ label: "main", token }).status).toBe(200);
+    studio.orgs = [{ ...A, role: "admin" }];
+    await b.signIn();
+    b.page = A.id;
+    const loop = (page: string) => b.write("/m/alpha/api/loop/page", "POST", { page });
+    const first = await loop("/x/");
+    expect([first.status, await first.json()]).toEqual([202, { started: "/x" }]);
+    for (const again of ["/x", "/x/", "x"]) expect((await loop(again)).status, again).toBe(409);
+    expect(vi.mocked(runPageLoopIn).mock.calls.map((c) => c[1])).toEqual(["/x"]);
   });
 
   for (const [who, [orgs, admins]] of Object.entries(PEOPLE)) {

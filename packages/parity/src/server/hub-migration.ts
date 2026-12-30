@@ -5,6 +5,7 @@ import { existsSync, readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
 import { NODE_ID, clampScale, designOf, renderCached } from "../design/open.ts";
+import type { ApprovalSeal } from "../hub/approval-seal.ts";
 import { approvalsView } from "../hub/approvals.ts";
 import { componentCard, warmCardPr, warmQueuePrs } from "../hub/card.ts";
 import { defaultOutput, hubOverview, newSince, readEventsOrThrow, readJsonl, requestBudget, roundText } from "../hub/data.ts";
@@ -126,7 +127,8 @@ export interface Migration {
   callTool(name: string, args: Record<string, unknown>): Promise<ToolResult>;
 }
 
-export function localMigration(opts: LocalSource, version: string): Migration {
+/** @param seal the hub's, when people sign in: it seals an approval answered by one of them. */
+export function localMigration(opts: LocalSource, version: string, seal?: ApprovalSeal): Migration {
   const readState = (): { source?: { prodUrl?: string } } | null => {
     try {
       return JSON.parse(readFileSync(join(opts.dir, "migration.json"), "utf8"));
@@ -158,7 +160,7 @@ export function localMigration(opts: LocalSource, version: string): Migration {
     proxyHosts.has(h) ||
     tracker.origins().some((o) => o === h || o.replace(/^127\.0\.0\.1/, "localhost") === h);
   const rpcOpts = (via: "web" | "mcp", by?: string) => ({
-    tools: hubTools(ctx, via, by),
+    tools: hubTools(ctx, via, by, seal),
     serverInfo: { name: "parity-hub", version },
     allowWrites: false,
     protocolVersions: SUPPORTED_PROTOCOLS,
@@ -492,7 +494,7 @@ export function localMigration(opts: LocalSource, version: string): Migration {
         return c ? { status: 200, body: c } : { status: 404, body: { error: `no call "${call}" in this session's transcript` } };
       }
       case "/api/approvals":
-        return { status: 200, body: approvalsView(opts.dir) };
+        return { status: 200, body: approvalsView(opts.dir, { sealed: !!seal }) };
       // The rows the overview leaves out (it is polled): the coverage list asks for them on its own.
       case "/api/coverage":
         return { status: 200, body: loadCoverage(opts.dir, output) };

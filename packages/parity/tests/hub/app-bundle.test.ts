@@ -419,7 +419,7 @@ describe("the App in a host", () => {
     };
     const { browser, page, view, answer, calls } = await open({
       ...good,
-      APPROVALS: { items: [item], torn: 0 },
+      APPROVALS: { items: [item], torn: 0, sealed: false },
       ANSWER_QUESTION: { fail: `question ${item.id} is already answered` },
     });
     const poll = async (a: Record<string, unknown>) => {
@@ -430,10 +430,12 @@ describe("the App in a host", () => {
       await view.getByRole("button", { name: S.nav.approvals }).click();
       const approve = view.getByRole("button", { name: S.approvals.approve });
       await approve.waitFor();
+      // Without sign-in nobody is verified, and the screen says so where the buttons are.
+      expect(await view.getByText(S.approvals.unsealed).count()).toBe(1);
       // Somebody else was first: the refusal brings their decision, not a second answer.
       await answer({
         ...good,
-        APPROVALS: { items: [{ ...item, status: "denied", decision }], torn: 0 },
+        APPROVALS: { items: [{ ...item, status: "denied", decision }], torn: 0, sealed: false },
         ANSWER_QUESTION: { fail: `question ${item.id} is already answered` },
       });
       await approve.click();
@@ -447,10 +449,12 @@ describe("the App in a host", () => {
       });
       expect(await view.getByText(S.approvals.nothingPending).count()).toBe(1);
 
-      await poll({ APPROVALS: { items: [], torn: 0 } });
+      await poll({ APPROVALS: { items: [], torn: 0, sealed: false } });
       await view.getByText(S.approvals.neverAsked).waitFor();
-      await poll({ APPROVALS: { items: [], torn: 2 } });
+      await poll({ APPROVALS: { items: [], torn: 2, sealed: true } });
       await view.getByText(S.approvals.torn(2)).waitFor();
+      expect(await view.getByText(S.approvals.sealed).count()).toBe(1);
+      expect(await view.getByText(S.approvals.unsealed).count()).toBe(0);
       expect(await view.getByText(S.approvals.neverAsked).count()).toBe(0);
     } finally {
       await browser.close();

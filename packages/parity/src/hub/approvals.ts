@@ -4,6 +4,8 @@
  * `decision` event with `delegated: true`, which nobody was asked about and the owner may still reverse.
  *
  * As everywhere in `.parity/`, WHO is what the line says: the agent runs as the same OS user (#905).
+ * With sign-in, that is still what this screen shows, but a dispatch the hub runs takes a yes only with
+ * the hub's seal (`approval-seal.ts`); `sealed` tells the screen which of the two the person is in.
  */
 import {
   ApprovalCall,
@@ -51,6 +53,11 @@ export interface ApprovalsView {
   items: ApprovalItem[];
   /** Lines of `questions.jsonl` that do not parse: a request may be in one of them. */
   torn: number;
+  /**
+   * True: people sign in, and only an answer given here by a signed-in admin can let an agent's call run, in a
+   * dispatch the hub started. False: no person is verified, and any line in `questions.jsonl` counts as the owner's.
+   */
+  sealed: boolean;
 }
 
 const str = (v: unknown) => (typeof v === "string" && v ? v : null);
@@ -121,7 +128,7 @@ function ofQuestion(q: Question): ApprovalItem {
 }
 
 /** Throws when a file cannot be read: that is not "nothing to approve". */
-export function approvalsView(dir: string): ApprovalsView {
+export function approvalsView(dir: string, o: { sealed?: boolean } = {}): ApprovalsView {
   const { questions, torn } = readQuestionLines(dir);
   const asked = questions.filter((q) => isApproval(q.id)).map(ofQuestion);
   const delegated = readEventsOrThrow(dir)
@@ -159,5 +166,6 @@ export function approvalsView(dir: string): ApprovalsView {
       ),
     ],
     torn,
+    sealed: o.sealed === true,
   };
 }

@@ -40,7 +40,7 @@ const raw = (line: object) =>
 
 describe("the list", () => {
   it("nothing recorded is an empty list, a torn line is counted, and an unreadable file throws", () => {
-    expect(approvalsView(dir)).toEqual({ items: [], torn: 0 });
+    expect(approvalsView(dir)).toEqual({ items: [], torn: 0, sealed: false });
     // A question of the run is not an approval.
     parkQuestion(dir, {
       kind: "judgement",
@@ -50,7 +50,7 @@ describe("the list", () => {
       blocks: "x",
     });
     appendFileSync(join(dir, "questions.jsonl"), '{"id":"q-appro\n');
-    expect(approvalsView(dir)).toEqual({ items: [], torn: 1 });
+    expect(approvalsView(dir)).toEqual({ items: [], torn: 1, sealed: false });
     const bad = join(tmp.path, "bad");
     mkdirSync(join(bad, "questions.jsonl"), { recursive: true });
     expect(() => approvalsView(bad)).toThrow();

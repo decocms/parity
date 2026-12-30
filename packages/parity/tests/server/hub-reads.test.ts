@@ -44,6 +44,7 @@ const WRITES = [
   "/api/chat/say",
   "/api/claude-accounts/",
   "/api/coverage/waive",
+  "/api/loop/page",
   "/api/plan/component/selector",
   "/api/plan/page",
   "/api/qa/checklist/record",

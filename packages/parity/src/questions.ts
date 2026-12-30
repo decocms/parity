@@ -74,6 +74,8 @@ const AnswerLine = z.object({
   via: z.enum(ANSWER_VIA),
   /** Untrusted context that came with the answer (a chat denial's reason). Never the answer itself. */
   note: z.string().trim().min(1).max(500).optional(),
+  /** The hub's seal of an approval's answer (`hub/approval-seal.ts`). Only that hub, while it runs, can check it. */
+  seal: z.string().min(1).optional(),
 });
 
 export interface Question {
@@ -94,6 +96,7 @@ export interface Question {
   by?: string;
   via?: string;
   note?: string;
+  seal?: string;
   [k: string]: unknown;
 }
 
@@ -175,10 +178,19 @@ export function answerQuestion(
   id: string,
   answer: string,
   /** `revision`: of what the person was shown (`questionRevision`). Refused when the question is no longer that one. */
-  opts: { by?: string; via?: string; note?: string; revision?: string } = {},
+  /** `seal`: made from the question as it is when the answer is written, under the lock. */
+  opts: {
+    by?: string;
+    via?: string;
+    note?: string;
+    revision?: string;
+    seal?: (q: Question, answer: string) => string | undefined;
+  } = {},
 ): Result<z.infer<typeof AnswerLine>> {
+  let shown: Question | undefined;
   const refusal = (): string | null => {
     const q = readQuestions(dir).find((x) => x.id === id);
+    shown = q;
     if (!q) return `no question ${id}`;
     if (q.status !== "open") return `question ${id} is already ${q.status ?? "closed"}`;
     if (opts.revision !== undefined && opts.revision !== questionRevision(q))
@@ -202,8 +214,11 @@ export function answerQuestion(
   // must see the first one and stay out.
   const late = withWriteLock(dir, () => {
     const why = refusal();
-    if (!why) append(dir, parsed.data);
-    return why;
+    if (why) return why;
+    const seal = opts.seal && shown && opts.seal(shown, parsed.data.answer);
+    if (seal) parsed.data.seal = seal;
+    append(dir, parsed.data);
+    return null;
   });
   if (late) return { ok: false, error: late };
   // The event log is read by agents: a display name typed in a chat is not put there.
