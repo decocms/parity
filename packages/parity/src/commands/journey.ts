@@ -556,8 +556,8 @@ h2{font-size:13px;font-weight:600;margin:32px 0 12px 0;text-transform:uppercase;
 </style></head><body>
 <h1>parity journey ${headerStatus}</h1>
 <div class="urls">
-  <span class="legend"><span class="swatch prod"></span>prod (Fresh): ${escapeHtml(opts.prod)}</span><br/>
-  <span class="legend"><span class="swatch cand"></span>cand (TanStack): ${escapeHtml(opts.cand)}</span><br/>
+  <span class="legend"><span class="swatch prod"></span>prod: ${escapeHtml(opts.prod)}</span><br/>
+  <span class="legend"><span class="swatch cand"></span>cand: ${escapeHtml(opts.cand)}</span><br/>
   <span style="color:var(--muted);font-size:12px">CEP: ${escapeHtml(opts.cep)}</span>
 </div>
 ${viewports
