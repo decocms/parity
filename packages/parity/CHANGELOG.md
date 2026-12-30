@@ -65,6 +65,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the chat's polls either, and one organization's cached PR states are never served to another. Nothing changes
   without sign-in.
 
+* **The hub's gate compares a page's height with production's recording.** Without it, a fix that brought a page
+  back to production's height was refused as a page cut short.
 * **LLM calls through the Claude Agent SDK no longer have tools.** They were meant to run with none, but
   the option used only skips the approval prompt, so the model could still read files of the machine while
   it analysed the text of a third-party page. Calls through the Anthropic API or OpenRouter were not affected.
