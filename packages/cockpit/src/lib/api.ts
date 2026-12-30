@@ -159,6 +159,7 @@ export const BROWSER_ONLY: Record<string, string> = {
   "/api/stream": "an open SSE stream: NEW_SINCE reads the same log by the same cursor",
   "/api/previews": SIDE,
   "/api/embeddable": SIDE,
+  "/api/pane": SIDE,
   "/api/design/pages": `${SIDE} (a model has DESIGN_PAGES)`,
   "/api/design/frame": IMAGE,
   "/api/scenarios/shot": IMAGE,

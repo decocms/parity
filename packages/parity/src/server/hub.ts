@@ -39,6 +39,7 @@ import { type Given, SETTING_KEYS, type SettingKey, createSettings } from "./hub
 import { readQuestions } from "../questions.ts";
 import { intakeApi } from "./intake-routes.ts";
 import { DENIED_TEXT, type Person, type SignInOptions, createSignIn, secureOrigin } from "./hub-sign-in.ts";
+import { compareAddress, createCompare } from "./hub-compare.ts";
 import { HUB_COOKIE, cookieOf, isLoopback, readBody, send, sendJson } from "./hub-util.ts";
 import type { ServerHandle } from "./proxy-server.ts";
 
@@ -92,6 +93,8 @@ export interface HubOptions {
   access?: AccessConfig;
   /** People sign in with Studio (src/server/hub-sign-in.ts). On, the shared token and the admin token open nothing. */
   signIn?: SignInOptions;
+  /** With `signIn`: the origin the compared sites are served from (src/server/hub-compare.ts). Unset, the side by side is refused. */
+  compareUrl?: string;
   /** Production URL for the side-by-side panes (default: migration.json `source.prodUrl`). */
   prodUrl?: string;
   /** Candidate URL for the side-by-side panes. */
@@ -255,7 +258,17 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   const publicOrigin = publicUrl ? secureOrigin(publicUrl, "--public-url with sign-in") : null;
   const listening = () => `http://${host.includes(":") ? `[${host}]` : host}:${(server.address() as AddressInfo).port}`;
   const hubOrigin = () => publicOrigin ?? listening();
-  const signIn = opts.signIn ? createSignIn(opts.signIn, hubOrigin) : null;
+  if (opts.compareUrl !== undefined && !opts.signIn) throw new Error("--compare-url only makes sense with sign-in (--sign-in-org): without it the side by side already works");
+  const paneAt = opts.compareUrl !== undefined ? compareAddress(opts.compareUrl.trim(), publicOrigin ?? `http://${host.includes(":") ? `[${host}]` : host}`) : null;
+  // The hub answers both addresses on its one port, so without something in front the port is this one.
+  if (paneAt && !publicOrigin && opts.port !== 0 && Number(new URL(paneAt.origin("x")).port || 80) !== (opts.port ?? 4400)) throw new Error(`--compare-url must name the hub's own port, ${opts.port ?? 4400}`);
+  const signIn = opts.signIn ? createSignIn(opts.signIn, hubOrigin, paneAt ? { compare: true } : {}) : null;
+  if (paneAt && !paneAt.wild && signIn && signIn.orgs.length > 1) {
+    signIn.close();
+    throw new Error("--compare-url with several organizations needs a host per migration, like https://*.compare.example.net: on one origin the sites of one organization could read what another's stored in the browser");
+  }
+  const compare = paneAt && signIn ? createCompare(paneAt, signIn, hubOrigin, opts.signIn?.now) : null;
+  const appCsp = compare ? APP_CSP.replace("frame-src 'self'", `frame-src 'self' ${compare.source}`) : APP_CSP;
   /** Who is behind each request, once the gate in `handle` has let it through. */
   const people = new WeakMap<IncomingMessage, Person>();
   const viaAccess = opts.access ? accessVerifier(opts.access) : null;
@@ -336,7 +349,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       "cache-control": rel.startsWith("assets/") ? "private, max-age=31536000, immutable" : "no-store",
       "x-content-type-options": "nosniff",
       "x-frame-options": "DENY",
-      ...(rel === "index.html" ? { "content-security-policy": APP_CSP } : {}),
+      ...(rel === "index.html" ? { "content-security-policy": appCsp } : {}),
     });
     res.end(readFileSync(file));
     return true;
@@ -687,6 +700,13 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     const url = new URL(req.url ?? "/", "http://hub");
     const path = url.pathname;
+    // Before anything else: at the compared sites' address there is no hub.
+    if (compare?.names(req)) {
+      return compare.serve(req, res, (person, id) => {
+        people.set(req, person);
+        return viewOf(req).get(id);
+      });
+    }
     // The two machine doors carry their own credential and are reached at whatever address the machine has.
     const mr = /^\/api\/claude-accounts\/(lease|report)$/.exec(path);
     const chatDoor = /^(?:\/m\/[^/]+)?\/api\/chat\/bot$/.test(path);
@@ -822,6 +842,15 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     // `/new` is a screen of the app, not a file.
     if ((req.method === "GET" || req.method === "HEAD") && serveApp(res, !scope ? shellPath(rest) : rest)) return;
     if (!mig) return sendJson(res, 404, { error: "not found" });
+    // Where a pane is: its origin, or (`?url=`) a redirect that opens that site there.
+    if (compare && rest === "/api/pane") {
+      if (req.method !== "GET") return sendJson(res, 405, { error: "GET only" }, { allow: "GET" });
+      const site = url.searchParams.get("url");
+      if (site === null) return sendJson(res, 200, { origin: compare.origin(mig) });
+      const to = compare.enter(req, mig, site, url.searchParams.get("viewport"));
+      if (!to) return sendJson(res, 401, { error: DENIED_TEXT.ended, code: "ended" });
+      return void res.writeHead(302, { location: to, "cache-control": "no-store", "referrer-policy": "no-referrer" }).end();
+    }
     const who = people.get(req);
     return mig.route(req, res, rest, url, scope, isAdmin(req), who && (who.email ?? who.id));
   };
@@ -846,6 +875,11 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     const reads = req.method === "GET" || req.method === "HEAD";
     // Whatever this origin answers, only the app's own page (which sets its own policy) may run script on it.
     res.setHeader("content-security-policy", "sandbox; default-src 'none'");
+    // A page of a sibling subdomain (the compared sites may be on one) is same-site: the Strict cookie comes with
+    // its requests. It cannot read the answers, but could show our images or time our reads. Only opening a page passes.
+    const from = req.headers["sec-fetch-site"];
+    const ours = from === "same-origin" || from === "none";
+    if (from !== undefined && !ours && !(reads && req.headers["sec-fetch-dest"] === "document")) return refuse(403, "cross-origin request refused", "origin");
     const c = await auth.check(req);
     if ("why" in c) {
       // The app's shell and bundle are the same for everyone and hold no data; the sign-in screen is in them.
@@ -864,9 +898,14 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     const scoped = /^\/m\/([^/]+)(?:\/|$)/.exec(path)?.[1];
     if (scoped !== undefined && !viewOf(req).get(scoped)) return refuse(404, "not found", "not-found");
     if (!reads && !auth.sameOrigin(req)) return refuse(403, "cross-origin request refused", "origin");
-    // The compared sites run their own scripts on this origin, where the session is: they could read and
-    // write the hub as the person. Refused until they are served from an origin of their own (#909, slice c).
-    if (/^\/(?:proxy$|p(?:\/|$))/.test(rest)) return refuse(403, "o lado a lado e as prévias ficam desligados quando o hub usa login: os sites comparados rodariam com a sua sessão", "proxy");
+    // The compared sites run their own scripts, and on this origin the session is: they could read and write the
+    // hub as the person. They are served from an origin of their own, or not at all.
+    if (/^\/(?:proxy$|p(?:\/|$))/.test(rest) || (!compare && rest === "/api/pane")) {
+      return refuse(403, compare ? "os sites comparados abrem no endereço deles, não no do hub" : "o lado a lado e as prévias ficam desligados quando o hub usa login: os sites comparados rodariam com a sua sessão. Quem opera o hub liga com --compare-url (PARITY_HUB_COMPARE_URL), um endereço só para eles", "proxy");
+    }
+    // A grant is for the page that asked: a compared site could otherwise open another migration's pane as the
+    // person and, on the same origin as it, read that pane.
+    if (rest === "/api/pane" && !ours) return refuse(403, "cross-origin request refused", "origin");
     // Launching, the general chat and the Claude accounts act on the whole machine, where every organization's
     // files are: the operator's, who already has that reach, until each org has its own (#909, slice d).
     // The unscoped capacity reads the state of whatever directory the hub was started in.
