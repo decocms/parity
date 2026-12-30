@@ -11,19 +11,21 @@
  *   - Findings become cards through the triager's own path (`parity qa file`, then `addCards`). A finding no
  *     page loop can take (on no plan page) is said, and holds the go-live too: a person decides it.
  *   - `source.snapshot` is never written. Only `source.reconciledTo` moves, and only once every changed file
- *     since it is a card: what is past it is accounted for (`phases/source-drift.md`, Step 4).
+ *     since it is a card, or a person said what becomes of the ones no component is built from (`phases/
+ *     source-drift.md`, Step 4).
  *
  * Not here: the `sweeper` and `card-reviewer` agents of the sweep (the command's findings are filed as they
  * are), `deco-reconcile`'s manifest (a changed file is mapped to the plan component built from it), and a
  * Figma source's `parity design changes`.
  */
-import { mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { noiseWarning } from "../engine/benchmark.ts";
 import type { BenchmarkReport } from "../engine/benchmark.ts";
 import { emitEvent } from "../events.ts";
 import { normPath } from "../migrate/coverage.ts";
 import { type MigrationPlan, loadPlan, key as nameKey } from "../migrate/plan.ts";
+import { parkQuestion, readQuestions } from "../questions.ts";
 import { discoverRuns } from "../storage/fs.ts";
 import type { Issue } from "../types/schema.ts";
 import { defaultOutput, readEvents, readJson } from "./data.ts";
@@ -46,6 +48,13 @@ export interface SourceReading {
   unfiled: Said[];
   /** The run or report it read, for a person to open. */
   ref?: string;
+  /**
+   * Drift: the source head up to which every changed file a component is built from is a card. The next reading
+   * starts there, so a card is not filed twice while the files left over wait on `question`.
+   */
+  cardedTo?: string;
+  /** The question this source parked itself; once answered, the source is read again in the round. */
+  question?: string;
 }
 
 export interface GoLiveSourcesRecord {
@@ -76,18 +85,22 @@ export function lastGoLiveSources(events: Ev[], key?: string): GoLiveSourcesReco
 }
 
 /** What comes after the sources, for the run router. Pure. */
-export function nextAfterGoLiveSources(
-  r: GoLiveSourcesRecord,
-):
+export function nextAfterGoLiveSources(r: GoLiveSourcesRecord):
   | { do: "advance"; reason: string }
   | { do: "round"; round: number; pages: string[]; reason: string }
-  | { do: "ask"; reason: string } {
+  | {
+      do: "ask";
+      reason: string;
+      /** What a source parked itself: its answer is what moves it, so the run waits on these first. */
+      questions: string[];
+    } {
   const held = r.sources.flatMap((s) =>
     s.status === "inconclusive"
       ? [`${s.source} could not judge (${s.reason})`]
       : s.unfiled.map((u) => `${s.source}: ${u.what} (${u.reason})`),
   );
-  if (held.length) return { do: "ask", reason: `go-live is held: ${held.join("; ")}` };
+  const questions = r.sources.flatMap((s) => (s.question ? [s.question] : []));
+  if (held.length) return { do: "ask", reason: `go-live is held: ${held.join("; ")}`, questions };
   const pages = [...new Set(r.sources.flatMap((s) => s.cardPages))].sort();
   const cards = r.sources.reduce((n, s) => n + s.cards.length, 0);
   if (cards)
@@ -122,13 +135,18 @@ export async function runGoLiveSources(
   const round = Number(state.round) || 0;
   const key = `g${round}`;
   const events = readEvents(dir) as Ev[];
+  const questions = readQuestions(dir);
+  /** A reading that waited on its own question, now answered: read again, or the answer moves nothing. */
+  const answered = (r: SourceReading) =>
+    !!r.question && questions.some((q) => q.id === r.question && q.status === "answered");
   const ended = lastGoLiveSources(events, key);
-  if (ended && ended.status !== "inconclusive") return ended;
+  if (ended && ended.status !== "inconclusive" && !ended.sources.some(answered)) return ended;
   const kept = new Map<GoLiveSource, SourceReading>();
   for (const e of events)
     if (e.type === "golive-source" && e.key === key) {
       const r = e.reading as SourceReading;
-      if (r.status !== "inconclusive") kept.set(r.source, r);
+      if (r.status !== "inconclusive" && !answered(r)) kept.set(r.source, r);
+      else kept.delete(r.source);
     }
 
   const plan = loadPlan(dir);
@@ -155,8 +173,43 @@ export async function runGoLiveSources(
   const SOURCES: Record<GoLiveSource, () => Promise<SourceReading>> = {
     // ---- source drift: what the source shipped since the cut (or the last reconciliation) -----------
     drift: async () => {
+      // A head whose components are all cards, with files left over for a person: until the answer, the same
+      // reading again (its cards are not filed twice); "ported" or "deferred" accounts for them, and moves the
+      // base past that head. Read from `reconciledTo` instead, each round would card the same commits again.
+      const pending = events
+        .filter(
+          (e) => e.type === "golive-source" && (e.reading as SourceReading)?.source === "drift",
+        )
+        .map((e) => e.reading as SourceReading)
+        .filter((x) => x.cardedTo)
+        .at(-1);
+      const carded = pending?.cardedTo;
+      let from: string[] = [];
+      let left: Said[] = [];
+      if (carded && state.source?.reconciledTo?.sha !== carded) {
+        const q = questions.filter((x) => x.blocks === driftBlocks(carded)).at(-1);
+        const said = q?.answer?.trim().toLowerCase();
+        if (said === "ported" || said === "deferred") {
+          reconciled(dir, carded);
+          // Recorded, never silent: what the owner left out of the migration, by name.
+          emitEvent(dir, "drift-accounted", {
+            head: carded,
+            answer: said,
+            question: q?.id,
+            files: (pending?.unfiled ?? []).map((u) => u.what),
+          });
+        } else if (q?.status === "open")
+          return reading("drift", {
+            ...{ status: "findings", found: 0, ref: pending?.ref, cardedTo: carded },
+            ...{ unfiled: pending?.unfiled ?? [], question: q.id },
+          });
+        else {
+          from = ["--base", carded];
+          left = pending?.unfiled ?? [];
+        }
+      }
       const r = await deps.parity(
-        ["drift", "--state", join(dir, "migration.json"), "--json"],
+        ["drift", "--state", join(dir, "migration.json"), ...from, "--json"],
         signal,
       );
       const out = parse(r.out);
@@ -168,12 +221,12 @@ export async function runGoLiveSources(
           reason: out?.error?.message ?? `parity drift said nothing (exit ${r.exit}): ${tail(r)}`,
         });
       const head = String(out.head.sha);
-      if (!out.commits) {
+      if (!out.commits && !left.length) {
         reconciled(dir, head);
         return reading("drift", { status: "clean", found: 0, ref: head });
       }
       const files = (out.files ?? []) as Array<{ path: string; oldPath?: string }>;
-      const unfiled: Said[] = [];
+      const unfiled: Said[] = [...left];
       const byComponent = new Map<string, string[]>();
       for (const f of files) {
         const c = plan?.components.find(
@@ -205,11 +258,26 @@ export async function runGoLiveSources(
       }
       const filed = issues.length ? await file("drift", issues) : { cards: [], cardPages: [] };
       if ("reason" in filed) return reading("drift", { reason: filed.reason, unfiled });
-      // Everything up to `head` is now a card: the next reading starts there. Not with a file left over.
-      if (!unfiled.length) reconciled(dir, head);
+      const found = {
+        status: "findings",
+        found: Number(out.commits) + left.length,
+        ref: head,
+      } as const;
+      // Everything up to `head` is now a card: the next reading starts there.
+      if (!unfiled.length) {
+        reconciled(dir, head);
+        return reading("drift", { ...found, cards: filed.cards, cardPages: filed.cardPages });
+      }
+      // Files no component is built from: one question, and what it is answered moves the base (above).
+      const q = parkQuestion(dir, {
+        ...{ kind: "hard-stop", phase: "go-live", applied: "blocked", blocks: driftBlocks(head) },
+        question: `The source changed ${unfiled.length} file(s) since ${out.base} that no component of the plan is built from: ${unfiled.map((u) => u.what).join(", ")}. Port what the site needs from \`git -C ${out.source} diff ${out.base}..${head} -- <file>\` into the target and answer "ported", or answer "deferred" to leave them out of this migration (recorded by name).`,
+        options: ["ported", "deferred"],
+      });
       return reading("drift", {
-        ...{ status: "findings", found: Number(out.commits), ref: head },
-        ...{ cards: filed.cards, cardPages: filed.cardPages, unfiled },
+        ...found,
+        ...{ cards: filed.cards, cardPages: filed.cardPages, unfiled, cardedTo: head },
+        ...(q.ok ? { question: q.value.id } : {}),
       });
     },
 
@@ -289,10 +357,13 @@ export async function runGoLiveSources(
           (e.reading as SourceReading)?.source === "qa-sweep" &&
           (e.reading as SourceReading).status !== "inconclusive",
       );
-      const target = state.target?.dir ?? dirname(dir);
+      const target = resolve(dirname(dir), state.target?.dir ?? ".");
+      // The suite is the tests the fixes of sweep cards committed. With none (a clean sweep, or fixes that wrote
+      // no test) `sweep regress` exits 2 every round, and the go-live would never pass: the full sweep judges.
+      const suite = existsSync(join(target, "tests", "qa"));
       let issues: Issue[];
       let ref: string | undefined;
-      if (swept) {
+      if (swept && suite) {
         const r = await deps.parity(
           ["sweep", "regress", "--url", cand, "--specs", target, "--json"],
           signal,
@@ -410,6 +481,9 @@ export async function fileFindings(
     x.issues.find((i) => id === i.id || id.startsWith(`${i.id}@r`))?.page ?? "";
   return { cards, cardPages: [...new Set(cards.map(pageOf).filter(Boolean))] };
 }
+
+/** The drift source's own question about the files left over at `head`. */
+const driftBlocks = (head: string) => `go-live: drift ${head}`;
 
 /** `source.reconciledTo`, never `source.snapshot`: the cut stays the cut. */
 function reconciled(dir: string, sha: string): void {

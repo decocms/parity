@@ -6,6 +6,7 @@ import {
   nextAfterGoLiveSources,
   runGoLiveSources,
 } from "../../src/hub/go-live-sources.ts";
+import { answerQuestion, readQuestions } from "../../src/questions.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 let tmp: ReturnType<typeof makeTmpDir>;
@@ -15,6 +16,14 @@ const put = (name: string, v: unknown) => {
   writeFileSync(join(dir, name), JSON.stringify(v));
 };
 const state = () => JSON.parse(readFileSync(join(dir, "migration.json"), "utf8"));
+/** The target's regression suite, as the fixes of sweep cards commit it. */
+const suite = () => mkdirSync(join(tmp.path, "tests", "qa"), { recursive: true });
+/** Every card closed, as the fix loop leaves them before the next round's sources. */
+const closeCards = () =>
+  put("migration.json", {
+    ...state(),
+    queue: state().queue.map((c: object) => ({ ...c, status: "done" })),
+  });
 const SNAPSHOT = { sha: "aaaaaaa1111111", at: "2026-01-01T00:00:00.000Z" };
 
 beforeEach(() => {
@@ -246,6 +255,7 @@ describe("the go-live sources", () => {
     expect((await runGoLiveSources({ dir }, third.d)).status).toBe("passed");
     expect(third.verbs()).toEqual([]);
     // The next round: the suite, not a second full sweep.
+    suite();
     put("migration.json", { ...state(), round: 5 });
     const next = deps({
       ...CLEAN,
@@ -300,5 +310,85 @@ describe("the go-live sources", () => {
       { what: "s1", reason: "on no plan page (https://cand.example.com/elsewhere)" },
     ]);
     expect(nextAfterGoLiveSources(r).do).toBe("ask");
+  });
+
+  it("after a clean sweep, a target with no regression suite is swept again, not held for ever", async () => {
+    // Round 4: the sweep finds nothing; the benchmark files one card.
+    const four = await runGoLiveSources(
+      { dir },
+      deps({ ...CLEAN, benchmark: { exit: 0, writes: () => bench([step("home-to-plp", 1500)]) } })
+        .d,
+    );
+    expect(four.sources[2]).toMatchObject({ status: "clean" });
+    expect(nextAfterGoLiveSources(four)).toMatchObject({ do: "round", round: 5 });
+    // Round 5, the card closed, nothing in tests/qa: `sweep regress` would exit 2 every round.
+    closeCards();
+    put("migration.json", { ...state(), round: 5 });
+    const x = deps(CLEAN);
+    const five = await runGoLiveSources({ dir }, x.d);
+    expect(x.verbs()).toEqual(["drift", "benchmark", "sweep"]);
+    expect(five.status).toBe("passed");
+  });
+
+  it("with a suite in the target, a regression run that ran nothing still holds", async () => {
+    await runGoLiveSources({ dir }, deps(CLEAN).d);
+    suite();
+    put("migration.json", { ...state(), round: 5 });
+    const x = deps({
+      ...CLEAN,
+      regress: {
+        exit: 2,
+        out: JSON.stringify({ issues: [{ id: "sweep:regression:none-ran", inconclusive: true }] }),
+      },
+    });
+    const r = await runGoLiveSources({ dir }, x.d);
+    expect(x.verbs()).toContain("regress");
+    expect(r.sources[2]).toMatchObject({ status: "inconclusive" });
+    expect(r.status).toBe("inconclusive");
+  });
+
+  it("a file outside the plan is one question: its component's card is not filed again, and the answer moves the base", async () => {
+    const changed = drift({
+      commits: 1,
+      files: [
+        { path: "sections/Hero.tsx", status: "M", group: "sections" },
+        { path: "README.md", status: "M", group: "(root)" },
+      ],
+    });
+    const four = await runGoLiveSources(
+      { dir },
+      deps({ ...CLEAN, drift: { exit: 1, out: changed } }).d,
+    );
+    expect(four.sources[0]).toMatchObject({
+      cards: ["drift:bbbbbbb:hero"],
+      cardedTo: "bbbbbbb2222222",
+    });
+    const asked = readQuestions(dir);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toMatchObject({ blocks: "go-live: drift bbbbbbb2222222", status: "open" });
+    expect(asked[0]?.question).toContain("README.md");
+    expect(nextAfterGoLiveSources(four)).toMatchObject({ do: "ask", questions: [asked[0]?.id] });
+    // Rounds 5 and 6, the Hero card closed, the question still open: the same commits file nothing again.
+    for (const round of [5, 6]) {
+      closeCards();
+      put("migration.json", { ...state(), round });
+      const x = deps({ ...CLEAN, drift: { exit: 1, out: changed } });
+      const r = await runGoLiveSources({ dir }, x.d);
+      expect(x.verbs(), `round ${round}`).not.toContain("drift");
+      expect(r.sources[0]?.cards, `round ${round}`).toEqual([]);
+      expect(nextAfterGoLiveSources(r).do, `round ${round}`).toBe("ask");
+    }
+    expect(state().queue.map((c: { id: string }) => c.id)).toEqual(["drift:bbbbbbb:hero"]);
+    expect(readQuestions(dir)).toHaveLength(1);
+    expect(state().source.reconciledTo).toBeUndefined();
+    // Answered: read again in the same round, from the head everything was accounted to.
+    expect(answerQuestion(dir, String(asked[0]?.id), "deferred").ok).toBe(true);
+    const x = deps({ ...CLEAN, drift: { exit: 0, out: drift() } });
+    const r = await runGoLiveSources({ dir }, x.d);
+    expect(x.verbs()).toEqual(["drift"]);
+    expect(r.sources[0]).toMatchObject({ status: "clean" });
+    expect(r.status).toBe("passed");
+    expect(state().source.reconciledTo.sha).toBe("bbbbbbb2222222");
+    expect(state().source.snapshot).toEqual(SNAPSHOT);
   });
 });
