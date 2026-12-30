@@ -13,7 +13,7 @@ import { type PageKind, classifyPath } from "../engine/sitemap-discover.ts";
 import { detectComponents } from "../extract/detect-components.ts";
 import { extractComponent } from "../extract/extract-component.ts";
 import { componentDirName } from "../extract/naming.ts";
-import { type Platform, type SiteProfile, detectPlatform, recordedProfile } from "../learned/platform.ts";
+import { type Platform, type SiteProfile, detectPlatform, recordedProfile, siteProfileWithEvidence } from "../learned/platform.ts";
 import {
   type FetchBytesOrReason,
   browserFetchBytes,
@@ -37,7 +37,6 @@ import {
   decidePageKind,
   discoverRoutesFromLinks,
   fetchRobotsViaPage,
-  siteProfileWithEvidence,
 } from "../migrate/routes.ts";
 import {
   isGlobalRole,
@@ -426,7 +425,7 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
         const recorded = recordedProfile(resolve(".parity"));
         ({ profile, evidence: profileEvidence } = recorded
           ? { profile: recorded, evidence: `recorded in .parity/migration.json siteProfile (${recorded})` }
-          : siteProfileWithEvidence(opts.url, homeHtml));
+          : siteProfileWithEvidence({ url: opts.url, html: homeHtml }));
         ({ pages: resolvedPages, auto: autoPages } = await resolvePages(
           page,
           opts.url,

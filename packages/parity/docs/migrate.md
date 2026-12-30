@@ -119,7 +119,7 @@ things to port).
 department as well as a content page (only the obvious ones, such as `/about` and
 `/blog`, are `other` by name). A storefront kind (`plp`,
 `pdp`) is only assigned when the site profile (the one `parity run` uses:
-`commerce` / `content`, from the commerce backend and platform signals in the
+`commerce` / `content`, from the commerce backend, platform and cart/buy signals in the
 home HTML) is `commerce`. On a `content` site those pages are `other`, and the
 decision is written to `pages[].kindEvidence` so a reader can see what was
 considered. On a content site `category-auto` and `pdp-auto` are skipped (there is

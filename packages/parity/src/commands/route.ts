@@ -121,7 +121,7 @@ export function recorded(step: string, g: Json): boolean {
   return PASSED.test(String(g.steps?.[step] ?? ""));
 }
 
-function findGate(state: Json | null, pr: string): Json | null {
+export function findGate(state: Json | null, pr: string): Json | null {
   for (const [k, v] of Object.entries(state ?? {})) {
     if (!/^gates/.test(k) || !v || typeof v !== "object") continue;
     if (v[pr] && typeof v[pr] === "object") return v[pr];

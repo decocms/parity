@@ -39,8 +39,8 @@ import {
   type Platform,
   type SiteProfile,
   detectPlatform,
-  detectSiteProfile,
   recordedProfile,
+  siteProfileWithEvidence,
 } from "../learned/platform.ts";
 import { promoteStepsFromFlow } from "../learned/promote.ts";
 import { type LearnedSelectors, loadLearned, saveLearned } from "../learned/repo.ts";
@@ -743,9 +743,9 @@ async function runCommandInner(
   } else {
     const pv = (opts.viewports.split(",")[0]?.trim() as Viewport) || "mobile";
     earlyProdHtml = await fetchHomeHtml(opts.prod, pv, pinFetchHeaders(pins.prod));
-    profile = earlyProdHtml
-      ? detectSiteProfile({ url: opts.prod, html: earlyProdHtml })
-      : "commerce";
+    const detected = siteProfileWithEvidence({ url: opts.prod, html: earlyProdHtml ?? undefined });
+    profile = detected.profile;
+    console.log(chalk.dim(`  profile: ${profile} (${detected.evidence})`));
   }
   const isContentProfile = profile === "content";
   let moduleDropReason: string | undefined;
@@ -975,9 +975,7 @@ async function runCommandInner(
   if (goldenRec) platform = goldenPlatform(goldenRec);
   if (prodHomeHtml) {
     platform = detectPlatform({ url: opts.prod, html: prodHomeHtml });
-    if (platform !== "custom") {
-      console.log(chalk.dim(`  Detected platform: ${platform}`));
-    }
+    console.log(chalk.dim(`  Detected platform: ${platform === "custom" ? "unknown" : platform}`));
   }
   const prodHost = hostOf(opts.prod);
   let promotedCount = 0;

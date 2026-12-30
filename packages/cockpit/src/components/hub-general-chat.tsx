@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { MachineChips } from "./hub-machine.tsx";
 import { Button } from "@ui/components/button.tsx";
 import type { ChatItem } from "../lib/hub.ts";
-import { adminSeed, signedIn } from "../lib/session.ts";
+import { adminSeed, hubFetch, signedIn } from "../lib/session.ts";
 import { S } from "../lib/strings.ts";
 import { Said, Tools, turns } from "./hub-sessions.tsx";
 
@@ -14,10 +14,12 @@ interface View {
 }
 
 // Unscoped on purpose: the general chat belongs to the hub, not to a migration.
-async function load(): Promise<View | null> {
+async function load(): Promise<View | string | null> {
   try {
-    const r = await fetch("/api/chat");
-    return r.ok ? ((await r.json()) as View) : null;
+    const r = await hubFetch("/api/chat");
+    if (r.ok) return (await r.json()) as View;
+    // Who may use it depends on the role and on how many organizations the hub serves: the hub says which.
+    return r.status === 403 ? (((await r.json()) as { error?: string }).error ?? null) : null;
   } catch {
     return null;
   }
@@ -25,7 +27,7 @@ async function load(): Promise<View | null> {
 
 async function post(text: string, admin: string): Promise<string | null> {
   try {
-    const r = await fetch("/api/chat", {
+    const r = await hubFetch("/api/chat", {
       method: "POST",
       headers: { "content-type": "application/json", "x-parity-admin": admin },
       body: JSON.stringify({ text }),
@@ -58,6 +60,7 @@ export function GeneralChat() {
 /** The hub's own conversation, about every migration and none in particular. */
 export function GeneralChatPane() {
   const [view, setView] = useState<View | null | undefined>(undefined);
+  const [refused, setRefused] = useState<string | null>(null);
   const [text, setText] = useState("");
   const [admin, setAdmin] = useState(() => adminSeed(sessionStorage.getItem(KEY) ?? ""));
   const [err, setErr] = useState<string | null>(null);
@@ -69,7 +72,9 @@ export function GeneralChatPane() {
     let live = true;
     const go = async () => {
       const v = await load();
-      if (live) setView((p) => v ?? p ?? null);
+      if (!live) return;
+      setRefused(typeof v === "string" ? v : null);
+      setView((p) => (typeof v === "string" ? null : (v ?? p ?? null)));
     };
     void go();
     if (!running && !tick) return () => { live = false; };
@@ -100,7 +105,7 @@ export function GeneralChatPane() {
         {view === undefined ? (
           <p className="text-sm text-muted-foreground">{S.sessions.chatLoading}</p>
         ) : view === null ? (
-          <p className="text-sm text-muted-foreground">{S.chat.failed}</p>
+          <p className="text-sm text-muted-foreground">{refused ?? S.chat.failed}</p>
         ) : !items.length ? (
           <p className="mx-auto max-w-3xl text-sm text-muted-foreground">{S.chat.empty}</p>
         ) : (
@@ -119,8 +124,8 @@ export function GeneralChatPane() {
         <div ref={end} />
       </div>
       <div className="mx-auto w-full max-w-3xl px-4 pb-4">
-        {view && !view.canSend ? (
-          <p className="text-xs text-muted-foreground">{signedIn() ? S.chat.adminsOnly : S.chat.off}</p>
+        {refused ? null : view && !view.canSend ? (
+          <p className="text-xs text-muted-foreground">{S.chat.off}</p>
         ) : (
           <div className="rounded-2xl border border-border bg-card p-3 focus-within:border-foreground/30">
             <textarea
