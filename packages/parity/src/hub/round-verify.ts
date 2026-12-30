@@ -352,8 +352,10 @@ export async function runVerification(o: VerifyOptions, deps: VerifyDeps): Promi
       rec.unmeasured.push({ what: `page ${page}`, reason: "no target is recorded for it" });
     else if (r.score < target) rec.fell.push({ page, score: r.score, target });
   }
-  // Before readiness, which reads the declared run. One with no perf reading is the round's only if the round fails.
-  if (!measured.noPerf || off.perf || rec.fell.length) declare();
+  // Before readiness, which reads the declared run. One with no perf reading is the round's only if the round fails:
+  // on a page below target or, over the whole site, on its own score (readiness then says `score`).
+  const low = !m && rec.score < Number(state.parity?.target);
+  if (!measured.noPerf || off.perf || rec.fell.length || low) declare();
 
   // ---- 2. the plan audit, on the components of these pages ----------------------------------------
   const names = [
