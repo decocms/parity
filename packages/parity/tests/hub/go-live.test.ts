@@ -1,0 +1,179 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { emitEvent } from "../../src/events.ts";
+import { type GoLiveDeps, HAND_OVER, runGoLive } from "../../src/hub/go-live.ts";
+import { answerQuestion, readQuestions } from "../../src/questions.ts";
+import { makeTmpDir } from "../helpers/tmp-dir.ts";
+
+let tmp: ReturnType<typeof makeTmpDir>;
+let dir: string;
+
+beforeEach(() => {
+  tmp = makeTmpDir();
+  dir = join(tmp.path, ".parity");
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, "migration.json"),
+    JSON.stringify({
+      ...{ phase: "go-live", round: 4 },
+      source: { prodUrl: "https://shop.example.com" },
+      target: { repo: "acme/store", branch: "parity/migration" },
+    }),
+  );
+  emitEvent(dir, "golive-sources-end", { key: "g4", round: 4, status: "passed", sources: [] });
+  emitEvent(dir, "perf-opt-end", {
+    status: "improved",
+    reason: "rose 9",
+    kept: true,
+    branch: "parity/perf-optimization",
+    pr: 7,
+  });
+});
+afterEach(() => tmp.cleanup());
+
+type Item = [string, "pass" | "fail" | "unknown"];
+const readiness = (items: Item[], exit = items.every(([, s]) => s === "pass") ? 0 : 1) => ({
+  exit,
+  out: JSON.stringify({
+    ready: exit === 0,
+    items: items.map(([id, status]) => ({ id, status, label: id, detail: id })),
+  }),
+});
+const READY_BUT_CUTOVER: Item[] = [
+  ["cards", "pass"],
+  ["coverage", "pass"],
+  ["cutover", "unknown"],
+];
+
+function deps(o: { readiness: { exit: number; out: string }; prs?: object[] }) {
+  const gh: string[][] = [];
+  const parity: string[][] = [];
+  const d: GoLiveDeps = {
+    env: { GH_TOKEN: "org-token" },
+    parity: async (args) => {
+      parity.push(args);
+      return o.readiness;
+    },
+    run: async (argv, x) => {
+      expect(x.env).toEqual({ GH_TOKEN: "org-token" });
+      gh.push(argv);
+      const [, a, b] = argv;
+      if (a === "repo") return { exit: 0, out: "main\n", err: "" };
+      if (a === "pr" && b === "list") return { exit: 0, out: JSON.stringify(o.prs ?? []), err: "" };
+      if (a === "pr" && b === "create")
+        return { exit: 0, out: "https://github.com/acme/store/pull/12\n", err: "" };
+      return { exit: 1, out: "", err: "unexpected" };
+    },
+  };
+  return { d, gh, parity, verbs: () => gh.map((a) => a.slice(1, 3).join(" ")) };
+}
+
+describe("the go-live gate and hand-over", () => {
+  it("does not start before the go-live sources passed this round", async () => {
+    writeFileSync(
+      join(dir, "migration.json"),
+      JSON.stringify({ round: 5, target: { repo: "acme/store" } }),
+    );
+    const x = deps({ readiness: readiness(READY_BUT_CUTOVER) });
+    const r = await runGoLive({ dir }, x.d);
+    expect(r).toMatchObject({ status: "inconclusive" });
+    expect(r.reason).toContain("not run");
+    expect(x.parity).toEqual([]);
+  });
+
+  it("an item readiness could not judge, or no item at all, is not a pass: no PR", async () => {
+    const a = deps({
+      readiness: readiness(
+        [
+          ["cards", "pass"],
+          ["coverage", "unknown"],
+        ],
+        2,
+      ),
+    });
+    expect(await runGoLive({ dir }, a.d)).toMatchObject({
+      status: "inconclusive",
+      unknown: ["coverage"],
+    });
+    const b = deps({ readiness: readiness([], 0) });
+    expect((await runGoLive({ dir }, b.d)).reason).toBe("readiness judged no item");
+    expect([...a.verbs(), ...b.verbs()]).toEqual([]);
+  });
+
+  it("a failing item is not ready, and opens nothing", async () => {
+    const x = deps({
+      readiness: readiness([
+        ["cards", "fail"],
+        ["cutover", "unknown"],
+      ]),
+    });
+    expect(await runGoLive({ dir }, x.d)).toMatchObject({
+      status: "not-ready",
+      failing: ["cards"],
+    });
+    expect(x.verbs()).toEqual([]);
+  });
+
+  it("opens the go-live PR to the default branch, parks one question per person's item once, and never merges", async () => {
+    const x = deps({ readiness: readiness(READY_BUT_CUTOVER) });
+    const r = await runGoLive({ dir }, x.d);
+    expect(x.parity[0]).toEqual(["readiness", "--dir", dir, "--cutover", "--json"]);
+    expect(r).toMatchObject({ status: "waiting", pr: { number: 12 } });
+    expect(r.reason).toContain("cutover items");
+    const create = x.gh.find((a) => a[2] === "create") ?? [];
+    expect(create.slice(create.indexOf("--base"), create.indexOf("--base") + 4)).toEqual([
+      "--base",
+      "main",
+      "--head",
+      "parity/migration",
+    ]);
+    expect(x.gh.flat()).not.toContain("merge");
+    const qs = readQuestions(dir);
+    expect(HAND_OVER.length).toBe(3);
+    expect(qs.map((q) => q.blocks)).toEqual(HAND_OVER.map((i) => `go-live: ${i}`));
+    expect(qs.every((q) => q.status === "open" && q.kind === "hard-stop")).toBe(true);
+    expect(qs[1]?.question).toContain("gh api repos/acme/store/actions/permissions --jq .enabled");
+    // Again: the PR is found, nothing is opened or parked twice.
+    const y = deps({
+      readiness: readiness(READY_BUT_CUTOVER),
+      prs: [{ number: 12, url: "u", state: "OPEN" }],
+    });
+    await runGoLive({ dir }, y.d);
+    expect(y.verbs()).toEqual(["repo view", "pr list"]);
+    expect(readQuestions(dir)).toHaveLength(3);
+  });
+
+  it("is done only when the gate passes with the cutover and the owner did all three", async () => {
+    const prs = [{ number: 12, url: "u", state: "OPEN" }];
+    const all: Item[] = [
+      ["cards", "pass"],
+      ["cutover", "pass"],
+    ];
+    await runGoLive({ dir }, deps({ readiness: readiness(all), prs }).d);
+    const qs = readQuestions(dir);
+    for (const q of qs.slice(0, 2)) expect(answerQuestion(dir, q.id, "done").ok).toBe(true);
+    const r = await runGoLive({ dir }, deps({ readiness: readiness(all), prs }).d);
+    expect(r).toMatchObject({ status: "waiting" });
+    expect(r.reason).toContain("dns");
+    answerQuestion(dir, qs[2]?.id as string, "done");
+    expect(await runGoLive({ dir }, deps({ readiness: readiness(all), prs }).d)).toMatchObject({
+      status: "done",
+    });
+  });
+
+  it("an owner's stop, or a go-live PR a person closed, is not worked around", async () => {
+    await runGoLive({ dir }, deps({ readiness: readiness(READY_BUT_CUTOVER) }).d);
+    answerQuestion(dir, readQuestions(dir)[0]?.id as string, "stop");
+    const prs = [{ number: 12, url: "u", state: "OPEN" }];
+    expect(
+      await runGoLive({ dir }, deps({ readiness: readiness(READY_BUT_CUTOVER), prs }).d),
+    ).toMatchObject({ status: "failed" });
+    const closed = deps({
+      readiness: readiness(READY_BUT_CUTOVER),
+      prs: [{ number: 12, url: "u", state: "CLOSED" }],
+    });
+    expect(await runGoLive({ dir }, closed.d)).toMatchObject({ status: "failed" });
+    expect(closed.verbs()).not.toContain("pr create");
+  });
+});
