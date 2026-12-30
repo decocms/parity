@@ -50,9 +50,11 @@ export function parseShell(src: string): ShellCommand[] {
       if (close === undefined) throw new Error("unclosed backtick");
       out.push(...parseShell(src.slice(i + 1, close).replace(/\\([`$\\])/g, "$1")));
       i = close + 1;
+      w.text += "$()";
     } else if (src[i + 1] === "(") {
       i += 2;
       list(")");
+      w.text += "$()"; // the hole stays visible: `$(…)a.ts` is not the path `a.ts`
     } else if (!/[\w{*@#?!$'"-]/.test(src[i + 1] ?? "")) {
       w.text += src[i++]; // a lone `$` is a character
       return;

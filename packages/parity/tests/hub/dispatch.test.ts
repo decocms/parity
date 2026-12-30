@@ -291,6 +291,19 @@ describe("the prohibitions, in a dispatch", () => {
     expect(said).toEqual(["deny", "deny", "allow", "deny"]);
     expect(denials(out.dispatchId)).toHaveLength(3);
   });
+  it("reads a relative path from the directory of the shell that runs it, the runner's too", async () => {
+    const said: string[] = [];
+    const sdk = fakeSdk(async function* (_, call) {
+      yield INIT;
+      const runner = { id: "sub-1", type: "parity:runner" };
+      const write = { command: "echo x > a.txt" };
+      said.push((await call("Bash", write, runner, r.path)).behavior);
+      said.push((await call("Bash", write)).behavior);
+      yield success();
+    });
+    await dispatch(r.input(), sdk.deps);
+    expect(said).toEqual(["deny", "allow"]);
+  });
   it("refuses a call the policy fails on", async () => {
     let behavior = "";
     await dispatch(

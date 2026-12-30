@@ -70,7 +70,12 @@ type Agent = (o: Options, call: ReturnType<typeof caller>) => AsyncGenerator<SDK
  */
 const caller =
   (o: Options) =>
-  async (tool: string, input: Record<string, unknown>, sub?: { id: string; type: string }) => {
+  async (
+    tool: string,
+    input: Record<string, unknown>,
+    sub?: { id: string; type: string },
+    cwd = String(o.cwd),
+  ) => {
     const signal = new AbortController().signal;
     let asked = false;
     for (const m of o.hooks?.PreToolUse ?? [])
@@ -80,7 +85,7 @@ const caller =
             hook_event_name: "PreToolUse",
             session_id: SESSION,
             transcript_path: "",
-            cwd: String(o.cwd),
+            cwd,
             tool_name: tool,
             tool_input: input,
             tool_use_id: "toolu_x",
