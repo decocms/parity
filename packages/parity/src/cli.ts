@@ -133,6 +133,7 @@ import { promptCommand } from "./commands/prompt.ts";
 import { qaFileCommand } from "./commands/qa.ts";
 import { qaAttestCommand, qaInitCommand, qaProfilesCommand, qaShowCommand } from "./qa/init.ts";
 import { defaultQaRunners, qaRunCommand } from "./qa/run.ts";
+import { qaMilestoneCommand } from "./qa/milestone.ts";
 import { QA_PROFILE_IDS } from "./qa/profiles.ts";
 import { replayCommand } from "./commands/replay.ts";
 import { reportCommand } from "./commands/report.ts";
@@ -3672,7 +3673,7 @@ qa.addCommand(
     .option("--pages <paths>", 'Comma-separated paths to compare, e.g. "/,/p/x" (normalised: /a and /a/ are one page). The score, cards and coverage items read these')
     .option("--target <score>", "Score the candidate must reach (0-100). No default")
     .option("--dir <path>", "Where qa.json goes", ".parity")
-    .option("--force", "Replace an existing qa.json (its attestations go with it)", false)
+    .option("--force", "Replace an existing qa.json (its attestations and milestones go with it)", false)
     .option("--json", "Emit JSON", false)
     .action(async (opts) => {
       process.exit(
@@ -3705,6 +3706,25 @@ qa.addCommand(
     }),
 );
 qa.addCommand(
+  new Command("milestone")
+    .description(
+      "Add, change or remove one milestone in qa.json (what ships first: pages, the flows readiness judges for it, an optional target). Edits only `milestones`, never the rest of the contract or its attestations. In standalone QA these come before intake.json in `parity milestones`, `parity readiness --milestone <id>` and `parity qa run --scope <id>`. A path qa.json does not list, or a page kind (home, pdp: needs a plan), is accepted, said, and reported as missing by every reader, never dropped. Refused in a dir that holds a migration.json.",
+    )
+    .argument("<id>", "Milestone id: letters, digits, '.', '_' or '-' (it is what --scope takes)")
+    .option("--name <text>", "Display name (default: the id, or the current name)")
+    .option("--pages <list>", "Comma-separated paths (/cart) or page kinds (home, pdp). Required to create; replaces the list")
+    .option("--flows <list>", 'Comma-separated flows readiness judges for it (purchase-journey, login, checkout); "" for none. Replaces the list')
+    .option("--target <score>", "Score its pages must reach together (0-100)")
+    .option("--remove", "Remove the milestone (the last one removed drops the field)", false)
+    .option("--dir <path>", "The dir holding qa.json", ".parity")
+    .option("--json", "Emit JSON", false)
+    .action((id, opts) => {
+      process.exit(
+        qaMilestoneCommand({ dir: opts.dir, id, name: opts.name, pages: opts.pages, flows: opts.flows, target: opts.target, remove: opts.remove, json: opts.json }),
+      );
+    }),
+);
+qa.addCommand(
   new Command("show")
     .description("Print qa.json, validated. Exits 2 when it is absent or invalid, listing every error.")
     .option("--dir <path>", "The dir holding qa.json", ".parity")
@@ -3721,8 +3741,8 @@ qa.addCommand(
     .option("--dir <path>", "The dir holding qa.json", ".parity")
     .option("--output <dir>", "Where runs are written and read (default <dir>/parity-output)")
     .option(
-      "--scope <paths>",
-      "Comma-separated site PATHS only, e.g. /,/p/x (no URL, host, query, glob, `a->b` pair or file): narrows the `run` to those pages. A narrower run informs but does not close the score, which needs every page in qa.json. Not for new-site (e2e) and skips the sweep, which crawls everything",
+      "--scope <paths|milestone>",
+      "Comma-separated site PATHS, e.g. /,/p/x (no URL, host, query, glob, `a->b` pair or file), or one milestone id (`parity milestones`; qa.json's first): narrows the `run` to those pages. A milestone runs the qa.json pages it resolves to and readiness is judged scoped to it (its pages and flows, like `readiness --milestone`); what it names that resolves to no page is reported, never dropped. An unknown id, or a milestone that resolves to no page, exits 2 before a browser starts. A narrower run informs but does not close the score, which needs every page in qa.json. Not for new-site (e2e) and skips the sweep, which crawls everything",
     )
     .option("--no-sweep", "Skip the sweep step (readiness then judges the sweep already on disk, if any)")
     .option("--step-timeout <min>", "Give up waiting for a step (run, e2e or sweep) that does not return after this many minutes; the step is recorded as an error and what it left on disk is still judged", (v) => Number(v), 90)

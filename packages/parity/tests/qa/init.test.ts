@@ -467,4 +467,20 @@ describe("parity qa CLI wiring", () => {
       "qa owner",
     );
   });
+
+  it("qa milestone passes every flag through (id, --name, --pages, --flows, --target, --remove)", async () => {
+    const dir = join(tmp.path, ".parity");
+    await cli("qa", "init", "--dir", dir, "--kind", "fresh-to-tanstack", "--url", "https://prod.example", "--cand", "https://cand.example", "--site", "commerce", "--pages", "/,/cart", "--json");
+    expect(
+      await cli("qa", "milestone", "cart", "--dir", dir, "--name", "Carrinho", "--pages", "/cart/,pdp", "--flows", "purchase-journey,checkout", "--target", "90", "--json"),
+    ).toBe(0);
+    expect(JSON.parse(readFileSync(join(dir, "qa.json"), "utf8")).milestones).toEqual([
+      { id: "cart", name: "Carrinho", pages: ["/cart", "pdp"], flows: ["purchase-journey", "checkout"], target: 90 },
+    ]);
+    // a flow nothing judges, and an empty --target, reach the command as typed and are refused
+    expect(await cli("qa", "milestone", "cart", "--dir", dir, "--flows", "purchse-journey", "--json")).toBe(2);
+    expect(await cli("qa", "milestone", "cart", "--dir", dir, "--target", "", "--json")).toBe(2);
+    expect(await cli("qa", "milestone", "cart", "--dir", dir, "--remove", "--json")).toBe(0);
+    expect("milestones" in JSON.parse(readFileSync(join(dir, "qa.json"), "utf8"))).toBe(false);
+  });
 });

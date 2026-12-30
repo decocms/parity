@@ -275,6 +275,96 @@ describe("parity qa run", () => {
       expect(readSnapshot().qaRun.scope).toEqual(["/a"]);
     });
 
+    describe("a milestone id from qa.json", () => {
+      const milestone = (over: Record<string, unknown> = {}) => ({
+        id: "cart",
+        name: "Carrinho",
+        pages: ["/a", "/b"],
+        flows: ["purchase-journey"],
+        ...over,
+      });
+
+      it("narrows `run` to the pages it resolves to and judges readiness scoped to it", async () => {
+        write({ pages: ["/", "/a", "/b"], milestones: [milestone()] });
+        const { runners, calls } = fake();
+        await go({ scope: "cart" }, runners);
+        expect(calls.map((c) => c.step)).toEqual(["run"]);
+        expect(calls[0]!.opts.pages).toBe("/a,/b");
+        const snap = readSnapshot();
+        expect(snap.qaRun.scope).toEqual(["/a", "/b"]);
+        expect(snap.qaRun.milestone).toEqual({ id: "cart", pages: ["/a", "/b"], flows: ["purchase-journey"], missing: [] });
+        // the reading is the milestone's, as `parity readiness --milestone cart` gives it
+        expect(snap.items.find((i: { id: string }) => i.id === "coverage").label).toMatch(/marco/);
+      });
+
+      it("a paths list keeps working beside milestones", async () => {
+        write({ pages: ["/", "/a", "/b"], milestones: [milestone()] });
+        const { runners, calls } = fake();
+        await go({ scope: "/b" }, runners);
+        expect(calls[0]!.opts.pages).toBe("/b");
+        expect(readSnapshot().qaRun.milestone).toBeUndefined();
+      });
+
+      it("an unknown id exits 2 before any browser starts, naming the ids there are", async () => {
+        write({ pages: ["/", "/a"], milestones: [milestone()] });
+        const { runners, calls } = fake();
+        const load = vi.fn(async () => runners);
+        expect(await go({ scope: "carrt" }, load as never)).toBe(2);
+        expect(load).not.toHaveBeenCalled();
+        expect(calls).toEqual([]);
+        expect(readdirSync(dir)).toEqual(["qa.json"]);
+        expect(out.join(" ")).toMatch(/no milestone has that id.*cart/);
+      });
+
+      it("EMPTY guard: a milestone that resolves to no qa.json page (kinds only, unlisted paths) runs nothing", async () => {
+        // without this guard `run` gets no --pages and discovers pages on its own: a run of pages
+        // nobody named, read back as this milestone's
+        write({ pages: ["/"], milestones: [milestone({ pages: ["home", "pdp", "/not-listed"] })] });
+        const { runners, calls } = fake();
+        expect(await go({ scope: "cart" }, runners)).toBe(2);
+        expect(calls).toEqual([]);
+        expect(readdirSync(dir)).toEqual(["qa.json"]);
+        expect(out.join(" ")).toMatch(/resolves to no page of qa\.json \(no plan: a page kind cannot resolve.*\(unresolved: home, pdp, \/not-listed\)/);
+      });
+
+      it("FALSE POSITIVE guard: a clean milestone run never closes go-live (the score and the sweep need more)", async () => {
+        // the run compared /a cleanly, and only /a: the milestone's own items read clean, but the
+        // score needs every qa.json page and the sweep was skipped, so the reading is not ready
+        const atA = (r: Record<string, unknown>) =>
+          JSON.parse(JSON.stringify(r).replace(/"(url|finalUrl)":"https:\/\/(prod|cand)\.example\/?"/g, '"$1":"https://$2.example/a"'));
+        write({ pages: ["/", "/a"], milestones: [milestone({ pages: ["/a"], flows: [] })] });
+        const { runners } = fake({ run: atA(PAIRED()) });
+        const code = await go({ scope: "cart", json: false }, runners);
+        const snap = readSnapshot();
+        expect(snap.items.find((i: { id: string }) => i.id === "cards").status).toBe("pass"); // the milestone itself is clean
+        expect(snap.ready).toBe(false);
+        expect(code).not.toBe(0);
+        expect(out.join("\n")).toMatch(/A milestone scope never closes go-live/);
+      });
+
+      it("UNRESOLVED guard: what the milestone names that no page covers is reported and never read as clean", async () => {
+        write({ pages: ["/"], milestones: [milestone({ pages: ["/", "pdp"], flows: [] })] });
+        const { runners, calls } = fake();
+        const code = await go({ scope: "cart" }, runners);
+        expect(calls[0]!.opts.pages).toBe("/");
+        const snap = readSnapshot();
+        expect(snap.qaRun.milestone.missing).toEqual(["pdp"]);
+        const byId = Object.fromEntries(snap.items.map((i: { id: string; status: string }) => [i.id, i.status]));
+        // the fixture run compared "/" cleanly: only the unresolved kind keeps these from passing
+        expect(byId.coverage).not.toBe("pass");
+        expect(byId.cards).not.toBe("pass");
+        expect(snap.ready).toBe(false);
+        expect(code).not.toBe(0);
+      });
+
+      it("the default milestone (page kinds) cannot resolve without a plan: refused, never a full run", async () => {
+        write({ pages: ["/"] });
+        const { runners, calls } = fake();
+        expect(await go({ scope: "purchase" }, runners)).toBe(2);
+        expect(calls).toEqual([]);
+      });
+    });
+
     it("refuses a scope for a profile that runs e2e, which cannot be narrowed: never ignored in silence", async () => {
       write({ profile: "new-site", prodUrl: undefined });
       const { runners, calls } = fake();
