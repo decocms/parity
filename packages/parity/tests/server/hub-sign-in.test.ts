@@ -1036,6 +1036,7 @@ describe("hub: sign in with Studio", () => {
       "discovery",
       "nav-strategy",
       "plan",
+      "porting",
       "target-repo",
       "template",
     ]);

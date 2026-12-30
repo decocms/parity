@@ -52,6 +52,13 @@ export const STEP_ENDS = {
   "nav-strategy": { event: "nav-strategy-end", done: ["decided", "skipped"] },
 } as const satisfies Record<string, { event: string; done: readonly string[] }>;
 export type StepId = keyof typeof STEP_ENDS;
+/**
+ * What a `run` decision may run: a step of `STEP_ENDS`, or porting (`runPortingIn`, for the phases `porting` and
+ * `build-green`). Porting is not a line of `STEP_ENDS`: its end can be the usage limit with a reset time, and it
+ * leaves several questions of its own (one per component, the budget, the batch's PR) where a step parks one.
+ * Its record is the page loop's shape instead, read by the same rules (`limitOf`, two failures, an answer).
+ */
+export type RunStep = StepId | "porting";
 
 /** One step's end, from its event. `done`: one of the statuses that event calls a success. */
 export interface StepRun {
@@ -83,6 +90,11 @@ export interface RunState {
   loops: PageLoopRun[];
   /** Each step's ends, oldest first. A step killed before its end left none. */
   steps: Partial<Record<StepId, StepRun[]>>;
+  /**
+   * Each porting, from its `porting-start` / `porting-end`, oldest first; no `end` = it was killed. `questions`:
+   * the ones open when it ended, which it may be waiting on although another part of the run parked them.
+   */
+  porting: Array<Omit<PageLoopRun, "page"> & { questions?: string[] }>;
   /** `state.kind`: the migration's kind (`framework-upgrade` forks after repo-setup). */
   kind: string | null;
   /**
@@ -130,8 +142,8 @@ export type RunDecision = {
       to: PageStatus;
     }
   | { do: "page"; page: string; attempt: number }
-  /** One step of `STEP_ENDS`; its end event is its record. */
-  | { do: "run"; step: StepId; attempt: number }
+  /** One step of `STEP_ENDS`, or porting; its end event is its record. */
+  | { do: "run"; step: RunStep; attempt: number }
   | { do: "park"; question: ParkInput }
   | {
       do: "wait";
@@ -195,22 +207,10 @@ const BY_HAND: Record<string, { file: string; todo: string; next: string[]; issu
     next: ["build-green"],
     issue: "#966",
   },
-  porting: {
-    file: "porting.md",
-    todo: "port each pending component of the plan",
-    next: ["build-green"],
-    issue: "#967",
-  },
   "framework-upgrade": {
     file: "framework-upgrade.md",
     todo: "move the site to the framework's next major with the upstream script, and turn its report into cards",
     next: ["build-green", "content"],
-  },
-  "build-green": {
-    file: "porting.md",
-    todo: "get the target's build green",
-    next: ["content", "framework-upgrade"],
-    issue: "#967",
   },
   content: {
     file: "content.md",
@@ -266,12 +266,19 @@ const BY_STEPS: Record<string, { steps: StepId[]; next: (s: RunState) => string 
   "template-bootstrap": { steps: ["template", "conventions"], next: () => "workflows" },
   "nav-strategy": { steps: ["nav-strategy"], next: () => "triage" },
 };
+/**
+ * The phases porting runs, each with where the run goes once it says `ported`: nothing in scope is pending, the
+ * target builds, and the batch is merged. After the green build comes a fork (`content`, or `framework-upgrade`
+ * when the target's framework major is behind), which only a person can tell: null asks.
+ */
+const BY_PORTING: Record<string, string | null> = { porting: "build-green", "build-green": null };
 /** Where a step's own question waits when its end names none (a discovery from before it recorded the id). */
 const PARKS: Partial<Record<StepId, string>> = { discovery: "discovery: source" };
 
 /** Every phase id this router answers for. A test holds it to the orchestrator's list. */
 export const RUN_PHASES: readonly string[] = [
   ...Object.keys(BY_STEPS),
+  ...Object.keys(BY_PORTING),
   ...Object.keys(BY_HAND),
   ...LOOP_PHASES,
   "done",
@@ -387,6 +394,7 @@ export function runRoute(state: RunState): RunDecision {
   const BY_CODE: Record<string, () => RunDecision> = {
     done: () => say({ do: "stop", why: "done", reason: "the migration is done", facts: {} }),
     ...Object.fromEntries(Object.keys(BY_STEPS).map((p) => [p, () => steps(p)])),
+    ...Object.fromEntries(Object.entries(BY_PORTING).map(([p, then]) => [p, () => porting(then)])),
     ...Object.fromEntries(LOOP_PHASES.map((p) => [p, () => pages()])),
   };
   const coded = BY_CODE[phase];
@@ -411,17 +419,7 @@ export function runRoute(state: RunState): RunDecision {
   // ---- a phase of steps ---------------------------------------------------------------------
   function steps(id: string): RunDecision {
     const spec = BY_STEPS[id] as (typeof BY_STEPS)[string];
-    // A step dispatches or writes on the budget the contract states, and only the owner confirms it: a
-    // question here would be answered by anyone with "retry" and change nothing.
-    if (!state.confirmed)
-      return say({
-        do: "wait",
-        for: "contract",
-        on: ["autonomy.confirmedAt"],
-        reason:
-          'the run contract is not confirmed as autonomous: the owner confirms it in the hub, under "Contrato da execução" on the migration\'s overview',
-        facts: {},
-      });
+    if (!state.confirmed) return contract();
     // Only this visit's: an end from before the phase was set back here is not this one's answer.
     const endsOf = (step: StepId) =>
       (state.steps[step] ?? []).filter((d) => d.atMs >= (state.phaseAtMs ?? 0));
@@ -449,34 +447,183 @@ export function runRoute(state: RunState): RunDecision {
         return waitFor(q ? [q.id] : [], `${step} waits for a person: ${last.reason ?? ""}`, about);
       why = `${q.id} was answered "${q.answer}" after the last ${step} parked it`;
     }
-    // Bounded as a page is: twice in a row, then a person, whose "retry" counts from its answer.
+    const ended = ends.map((d) => ({ ...d, failed: d.status === "failed" }));
+    return (
+      failedTwice(step, ended, about) ??
+      say({ do: "run", step, attempt: ends.length + 1, reason: why, facts: about })
+    );
+  }
+
+  // ---- shared by the phases that run code --------------------------------------------------------
+  /**
+   * A step dispatches or writes on the budget the contract states, and only the owner confirms it: a question
+   * here would be answered by anyone with "retry" and change nothing.
+   */
+  function contract(): RunDecision {
+    return say({
+      do: "wait",
+      for: "contract",
+      on: ["autonomy.confirmedAt"],
+      reason:
+        'the run contract is not confirmed as autonomous: the owner confirms it in the hub, under "Contrato da execução" on the migration\'s overview',
+      facts: {},
+    });
+  }
+  /** Bounded as a page is: twice in a row, then a person, whose "retry" counts from its answer. Null = go on. */
+  function failedTwice(
+    step: RunStep,
+    ends: Array<{ atMs: number; failed: boolean; reason?: string }>,
+    about: Record<string, unknown>,
+  ): RunDecision | null {
     const blocks = `run: ${step}`;
     const q = asked(blocks);
     const since = q?.status === "answered" && answer(q) === "retry" ? at(q) : 0;
     let failed = 0;
     for (const d of [...ends].reverse()) {
-      if (d.status !== "failed" || d.atMs < since) break;
+      if (!d.failed || d.atMs < since) break;
       failed++;
     }
-    if (failed >= MAX_FAILED) {
-      if (q?.status === "open")
-        return waitFor([q.id], `${step} failed ${failed} times in a row`, about);
-      if (q && answer(q) !== "retry")
+    if (failed < MAX_FAILED) return null;
+    if (q?.status === "open")
+      return waitFor([q.id], `${step} failed ${failed} times in a row`, about);
+    if (q && answer(q) !== "retry")
+      return say({
+        do: "stop",
+        why: "owner",
+        reason: `${q.id} was answered "${q.answer}"`,
+        facts: { question: q.id },
+      });
+    return park(
+      blocks,
+      `${step} failed ${failed} times in a row, the last with: ${ends.at(-1)?.reason ?? ""}. Fix what stops it, then answer "retry", or "stop".`,
+      `${step} failed ${failed} times in a row`,
+      ["retry", "stop"],
+      about,
+    );
+  }
+  /** Ends on the usage limit in a row, since the owner's last "retry" of `run: limit`: past a dozen, a person. */
+  function limitStreak(runs: Array<{ startMs: number; end?: string; why?: string }>): number {
+    const lq = asked("run: limit", 0);
+    const since = lq?.status === "answered" && answer(lq) === "retry" ? at(lq) : 0;
+    let streak = 0;
+    for (const l of runs.filter((l) => l.startMs >= since).reverse()) {
+      if (l.end !== "paused" || l.why !== "usage-limit") break;
+      streak++;
+    }
+    return streak;
+  }
+
+  // ---- porting and the green build ----------------------------------------------------------------
+  /**
+   * `runPortingIn` until it says `ported`, by its record (`porting-end`): a wait for a person, the usage limit
+   * and failures are read as a page loop's are. `then`: the phase after it; null = a person names it.
+   */
+  function porting(then: string | null): RunDecision {
+    if (!state.confirmed) return contract();
+    // Only this visit's: `ported` before `build-green` was entered says nothing of the build after a merge.
+    const runs = sorted(
+      state.porting.filter((r) => r.startMs >= (state.phaseAtMs ?? 0)),
+      (r) => r.startMs,
+      (r) => r.id,
+    );
+    const last = runs.at(-1);
+    const about = {
+      porting: last ? { id: last.id, end: last.end ?? null, why: last.why ?? null } : null,
+    };
+    const again = (reason: string, extra: Record<string, unknown> = {}) =>
+      say({
+        do: "run",
+        step: "porting",
+        attempt: runs.length + 1,
+        reason,
+        facts: { ...about, ...extra },
+      });
+    if (!last) return again("porting did not run in this phase yet");
+    const ended = last.stopMs ?? last.startMs;
+    if (last.end === "stop" && last.why === "ported") {
+      if (then)
+        return say({
+          do: "step",
+          step: "phase",
+          to: then,
+          reason: `${last.id}: ${last.reason ?? ""}`,
+          facts: about,
+        });
+      return byHand(
+        `run: phase ${phase}`,
+        `The target builds and nothing in scope is left to port (${last.reason ?? last.id}). What comes next is a fork only a person tells: "content" moves the CMS content (${PHASES_DIR}/content.md); "framework-upgrade" first, when the target's framework major is behind (${PHASES_DIR}/framework-upgrade.md).`,
+        `${last.id} ported everything in scope and the build is green`,
+        ["content", "framework-upgrade"],
+        ended,
+      );
+    }
+    // A wait for a person, or the owner's "no" to it: what moves it is an answer given after it ended, to a
+    // question that was open then or that porting asked (its own are `porting: ...`).
+    if (last.end === "waiting" || (last.end === "stop" && last.why === "owner")) {
+      const its = questions.filter(
+        (q) => last.questions?.includes(q.id) || q.blocks?.startsWith("porting:"),
+      );
+      const answered = its.find((q) => q.status === "answered" && at(q) > ended);
+      if (answered)
+        return again(`${answered.id} was answered after ${last.id} ended "${last.end}"`, {
+          question: answered.id,
+        });
+      if (last.end === "stop")
         return say({
           do: "stop",
           why: "owner",
-          reason: `${q.id} was answered "${q.answer}"`,
-          facts: { question: q.id },
+          reason: `porting stopped: ${last.reason ?? ""}`,
+          facts: about,
         });
-      return park(
-        blocks,
-        `${step} failed ${failed} times in a row, the last with: ${last?.reason ?? ""}. Fix what stops it, then answer "retry", or "stop".`,
-        `${step} failed ${failed} times in a row`,
-        ["retry", "stop"],
-        about,
+      const open = its.filter((q) => q.status === "open").map((q) => q.id);
+      if (open.length)
+        return waitFor(open, `porting waits for a person: ${last.reason ?? ""}`, about);
+      return need(
+        "run: porting",
+        `Porting ended waiting (${last.reason ?? ""}) and no question of it is open. Look at ${last.id} in the step ledger.`,
+        `${last.id} ended waiting with nothing to wait for`,
       );
     }
-    return say({ do: "run", step, attempt: ends.length + 1, reason: why, facts: about });
+    // The account is out: the same rule as a page loop's, on porting's own record.
+    if (last.end === "paused" && last.why === "usage-limit") {
+      const streak = limitStreak(runs);
+      if (streak >= MAX_LIMIT_TRIES)
+        return need(
+          "run: limit",
+          `${streak} portings in a row ended on the account's usage limit, the last with: ${last.reason ?? ""}. Free an account or wait for the reset, then answer "retry".`,
+          `${streak} portings in a row hit the usage limit`,
+        );
+      const limit = limitOf(last);
+      const until = new Date(limit.until).toISOString();
+      if (now < limit.until)
+        return say({
+          do: "wait",
+          for: "limit",
+          on: [last.id],
+          until: limit.until,
+          reason: `porting hit the usage limit: ${last.reason ?? ""}; ${limit.how} at ${until}`,
+          facts: { ...about, until, how: limit.how },
+        });
+      return again(`porting hit the usage limit, and ${limit.how} now`, { until });
+    }
+    // A shutdown (`stopped`) or a kill (no end) goes on from the record; anything else ended without porting.
+    const failed = (r: (typeof runs)[number]) =>
+      r.end === "failed" ||
+      r.end === "stuck" ||
+      (r.end === "paused" && r.why !== "usage-limit" && r.why !== "stopped");
+    const ends = runs.map((r) => ({
+      atMs: r.stopMs ?? r.startMs,
+      failed: failed(r),
+      reason: r.reason,
+    }));
+    return (
+      failedTwice("porting", ends, about) ??
+      again(
+        last.end === undefined
+          ? `${last.id} ended without a record`
+          : `${last.id} ended "${last.end}"${last.why ? ` (${last.why})` : ""}: ${last.reason ?? ""}`,
+      )
+    );
   }
 
   // ---- the pages, one at a time ------------------------------------------------------------
@@ -645,13 +792,7 @@ export function runRoute(state: RunState): RunDecision {
       // after the limit lifted would wait on it for ever.
       const limit = last?.end === "paused" && last.why === "usage-limit" ? limitOf(last) : null;
       if (limit) {
-        const lq = asked("run: limit", 0);
-        const since = lq?.status === "answered" && answer(lq) === "retry" ? at(lq) : 0;
-        let streak = 0;
-        for (const l of loops.filter((l) => l.startMs >= since).reverse()) {
-          if (l.end !== "paused" || l.why !== "usage-limit") break;
-          streak++;
-        }
+        const streak = limitStreak(loops);
         if (streak >= MAX_LIMIT_TRIES)
           return need(
             "run: limit",
@@ -771,7 +912,10 @@ export function runRoute(state: RunState): RunDecision {
 }
 
 /** When a loop that ended on the usage limit may be tried again, and from what. */
-function limitOf(l: PageLoopRun): { until: number; how: "it resets" | "it is probed" } {
+function limitOf(l: Pick<PageLoopRun, "startMs" | "stopMs" | "resetMs">): {
+  until: number;
+  how: "it resets" | "it is probed";
+} {
   const stopped = l.stopMs ?? l.startMs;
   return l.resetMs !== undefined && l.resetMs > stopped
     ? { until: l.resetMs, how: "it resets" }

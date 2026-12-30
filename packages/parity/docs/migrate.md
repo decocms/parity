@@ -978,6 +978,15 @@ asks again. One answer at a time: run a page's loop, move the phase, park a ques
   failures in a row ask a person. Each step runs on the organization's credentials when people sign in; with no
   GitHub credential the step fails with the reason. `client-notes` stays a person's: a client's note is a
   proposal only a person turns into a decision.
+- **Porting and the green build.** `porting` and `build-green` run `runPorting` (`src/hub/porting.ts`), after the
+  preflight, and read its `porting-end` (only this visit's): `stop/ported` moves `porting` to `build-green`; in
+  `build-green` the same loop builds the target at its head, and `ported` there parks `run: phase build-green` for
+  a person to name the fork, `content` or `framework-upgrade` (never guessed). `waiting` waits on the questions it
+  left open (`questions` on its end) and its own (`porting: ...`), and runs it again once one is answered after it
+  ended. `paused/usage-limit` waits until its `resetAt`, or the probe, as a page loop does. `failed`, `stuck` and
+  any other `paused` count as failures: two in a row park `run: porting`, which only `retry` goes on from. A
+  shutdown (`paused/stopped`) or a kill goes on from the record. `stop/owner` stops the run until porting's own
+  question is answered again.
 - **Template bootstrap.** `template-bootstrap` runs `runTemplateBootstrap` (`src/hub/template-bootstrap.ts`,
   `template-end`). In a worktree of its own it copies the target's template (`bootstrap.template` in
   `src/migrate/targets/index.ts`, its current default branch) and the starter theme the capture wrote (to

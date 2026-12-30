@@ -23,7 +23,7 @@ import { claimLock, newRec, releaseLock, withWriteLock } from "./dir-lock.ts";
 import { patchState } from "./page-loop-record.ts";
 import type { PageLoopOutcome } from "./page-loop.ts";
 import { leaseHolder, loadRunInput, runLease } from "./run-router-input.ts";
-import { type RunDecision, type StepId, runRoute } from "./run-router.ts";
+import { type RunDecision, type RunStep, runRoute } from "./run-router.ts";
 
 export interface RunLoopDeps {
   /** One page's loop, to its end. `runPageLoopIn` in the CLI and the hub; a script in tests. */
@@ -32,7 +32,7 @@ export interface RunLoopDeps {
    * Each step of the run, to its end (`run-steps.ts` in the CLI and the hub). Its end event is the record the
    * router reads, whatever this returns.
    */
-  steps: Partial<Record<StepId, (signal: AbortSignal) => Promise<unknown>>>;
+  steps: Partial<Record<RunStep, (signal: AbortSignal) => Promise<unknown>>>;
   /**
    * `targetPreflight`: null when the run may write to the target's branch, else why not. Asked before every
    * step or page loop that writes to the target; a refusal parks a question, never passes.
@@ -61,7 +61,7 @@ export interface RunLoopOutcome {
 }
 
 /** The steps that write to the target repository; the target-repo step runs its own preflight. */
-const WRITES_TARGET: ReadonlySet<StepId> = new Set<StepId>(["template"]);
+const WRITES_TARGET: ReadonlySet<RunStep> = new Set<RunStep>(["template", "porting"]);
 const PREFLIGHT = "run: preflight";
 
 /** A run of a dozen pages takes a few dozen; past this, something repeats in a way the check below misses. */

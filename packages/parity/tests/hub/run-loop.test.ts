@@ -457,6 +457,33 @@ describe("phases of steps", () => {
     expect(state().phase).toBe("workflows");
   });
 
+  it("ports after the preflight, builds green in its own phase, then asks which side of the fork follows", async () => {
+    s = site({ phase: "porting" }, ["/"]);
+    let n = 0;
+    // As `runPorting` records itself: a start, then an end that says everything in scope is ported.
+    const porting = vi.fn(async () => {
+      const id = `porting-${++n}`;
+      emitEvent(s.dir, "porting-start", { id });
+      emitEvent(s.dir, "porting-end", { id, end: "stop", why: "ported", reason: "built" });
+    });
+    const refused = await run({ steps: { porting }, preflight: async () => "branch protected" });
+    expect(refused).toMatchObject({ end: "waiting", decisions: ["porting #1"] });
+    expect(porting).not.toHaveBeenCalled();
+    answer(readQuestions(s.dir).find((q) => q.blocks === "run: preflight")?.id as string, "retry");
+
+    asked.length = 0;
+    const out = await run({ steps: { porting } });
+    expect(out.decisions).toEqual([
+      "porting #1",
+      "phase build-green",
+      "porting #1",
+      "park run: phase build-green",
+    ]);
+    same(out.decisions);
+    expect(porting).toHaveBeenCalledTimes(2);
+    expect(state().phase).toBe("build-green");
+  });
+
   it("waits on the question a step parked, by id, and runs it again once it is answered", async () => {
     s = site({ phase: "repo-setup" }, ["/"]);
     // As `runTargetRepo` parks it, before its end.

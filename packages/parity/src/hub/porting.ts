@@ -561,7 +561,11 @@ export async function runPorting(
   } finally {
     const why = String((signal.reason as Error)?.message ?? signal.reason);
     end = ending ?? { end: "paused", why: "stopped", reason: why };
-    emitEvent(dir, "porting-end", { id: loopId, ...end, reason: brief(end.reason, 600) });
+    // `questions`: what it leaves open, so the run waits on those and not on whatever is open later.
+    emitEvent(dir, "porting-end", {
+      ...{ id: loopId, ...end, reason: brief(end.reason, 600) },
+      questions: openIds(),
+    });
     releaseLock(lock, rec.token);
     await ledger?.close();
   }

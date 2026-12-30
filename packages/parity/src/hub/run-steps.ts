@@ -3,15 +3,18 @@
  * (`parity loop run --run` and the hub's start). One place, so a credential one of them forgot to pass is not
  * quietly the machine's login for that step.
  */
+import { randomUUID } from "node:crypto";
 import { emitEvent } from "../events.ts";
 import type { OrgCredential, OrgTools } from "../server/hub-accounts.ts";
 import type { ApprovalVerifier } from "./approval-seal.ts";
 import { runConventions } from "./conventions.ts";
+import { readEvents } from "./data.ts";
 import { runDiscovery } from "./discovery.ts";
 import { runNavStrategy } from "./nav-strategy.ts";
 import { type GitAccess, gitChildEnv, withGitAccess } from "./org-git.ts";
 import { parityProcess } from "./page-loop.ts";
 import { runPlan } from "./plan-step.ts";
+import { type PortingOutcome, runPortingIn } from "./porting.ts";
 import type { RunLoopDeps } from "./run-loop.ts";
 import { STEP_ENDS, type StepId } from "./run-router.ts";
 import { runTargetRepo, targetPreflight } from "./target-repo.ts";
@@ -73,6 +76,16 @@ export function runSteps(dir: string, a: RunAccess): Pick<RunLoopDeps, "steps" |
             { env, parity: parityProcess(dir, a.credential) },
           ),
         ),
+      porting: (signal) =>
+        recorded(dir, () =>
+          runPortingIn(dir, {
+            credential: a.credential,
+            tools: a.tools,
+            approvals: a.approvals,
+            git: a.git,
+            signal,
+          }),
+        ),
     },
     preflight: (signal) =>
       withGitAccess(a.git, async () => {
@@ -83,4 +96,24 @@ export function runSteps(dir: string, a: RunAccess): Pick<RunLoopDeps, "steps" |
         }
       }),
   };
+}
+
+/**
+ * Porting returns before its loop writes a record when its contract gate or its lock refuses, and throws when
+ * the organization's GitHub cannot be had: either is written as its end here, so the router counts it as a
+ * failure instead of deciding the same porting again on the same record.
+ */
+async function recorded(dir: string, f: () => Promise<PortingOutcome>): Promise<void> {
+  const ends = () => readEvents(dir).filter((e) => e.type === "porting-end").length;
+  const before = ends();
+  let out: Pick<PortingOutcome, "end" | "why" | "reason">;
+  try {
+    out = await f();
+  } catch (e) {
+    out = { end: "failed", reason: (e as Error).message };
+  }
+  if (ends() > before) return;
+  const id = `porting-${randomUUID()}`;
+  emitEvent(dir, "porting-start", { id });
+  emitEvent(dir, "porting-end", { id, end: out.end, why: out.why, reason: out.reason });
 }

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { PHASE_STEPS } from "../../src/hub/data.ts";
 import {
+  LIMIT_PROBE_MS,
   type PageLoopRun,
   RUN_PHASES,
   type RunDecision,
@@ -67,6 +68,7 @@ const base = (extra: Partial<RunState> = {}): RunState => ({
   questions: [],
   loops: [],
   steps: {},
+  porting: [],
   kind: null,
   measured: measuredAt100(),
   leaseHeldBy: null,
@@ -140,6 +142,8 @@ describe("every phase has an answer", () => {
       "repo-setup": "target-repo #1",
       "template-bootstrap": "template #1",
       "nav-strategy": "nav-strategy #1",
+      porting: "porting #1",
+      "build-green": "porting #1",
     };
     let asked = 0;
     for (const phase of phases) {
@@ -307,6 +311,100 @@ describe("the setup steps after discovery", () => {
     expect(
       next({ phase: "reconcile", phaseAtMs: min(10), steps: { plan: [end(5, "done")] } }),
     ).toBe("plan #1");
+  });
+});
+
+describe("porting and the green build", () => {
+  type Port = RunState["porting"][number];
+  const port = (id: string, at: number, end?: Port["end"], extra: Partial<Port> = {}): Port => ({
+    id,
+    startMs: min(at),
+    ...(end ? { stopMs: min(at + 5), end, reason: `${end} ${extra.why ?? ""}` } : {}),
+    ...extra,
+  });
+  const ported = (id: string, at: number) => port(id, at, "stop", { why: "ported" });
+
+  it("ports, then builds green in its own phase, then asks a person which side of the fork follows", () => {
+    expect(next({ phase: "porting" })).toBe("porting #1");
+    expect(next({ phase: "porting", porting: [ported("p1", 5)] })).toBe("step phase → build-green");
+    // `ported` from the porting phase says nothing of the build after the phase changed.
+    const after = { phase: "build-green", phaseAtMs: min(11), porting: [ported("p1", 5)] };
+    expect(next(after)).toBe("porting #1");
+    const green = { ...after, porting: [ported("p1", 5), ported("p2", 12)] };
+    const d = runRoute(base(green));
+    expect(line(d)).toBe("park run: phase build-green");
+    if (d.do === "park")
+      expect(d.question.options).toEqual(["content", "framework-upgrade", "stop"]);
+    // Never guessed: the person's answer is where it goes, and one from before the build is not taken.
+    const said = (at: number, a: string) => [q("q-f", "run: phase build-green", at, a)];
+    expect(next({ ...green, questions: said(20, "framework-upgrade") })).toBe(
+      "step phase → framework-upgrade",
+    );
+    expect(next({ ...green, questions: said(15, "content") })).toBe("park run: phase build-green");
+  });
+
+  it("waits on the questions it left, and goes on once one is answered after it ended", () => {
+    const waiting = [port("p1", 5, "waiting", { questions: ["q-a"] })];
+    // q-b is porting's own, q-c another part of the run's: not porting's to wait on.
+    const open = [
+      q("q-a", "porting: budget", 3),
+      q("q-b", "porting: component Hero", 4),
+      q("q-c", "run: page /", 4),
+    ];
+    expect(next({ phase: "porting", porting: waiting, questions: open })).toBe(
+      "wait answer [q-a q-b]",
+    );
+    const answered = [q("q-a", "x", 20, "retry"), q("q-c", "run: page /", 20, "retry")];
+    expect(next({ phase: "porting", porting: waiting, questions: answered })).toBe("porting #2");
+    // An answer from before it ended was read by it already.
+    const before = [q("q-a", "x", 7, "retry")];
+    expect(next({ phase: "porting", porting: waiting, questions: before })).toBe(
+      "park run: porting",
+    );
+  });
+
+  it("waits out the usage limit by the page loops' rule, then ports again", () => {
+    const limited = [port("p1", 5, "paused", { why: "usage-limit", resetMs: min(120) })];
+    expect(next({ phase: "porting", porting: limited, now: min(60) })).toBe("wait limit [p1]");
+    expect(next({ phase: "porting", porting: limited, now: min(121) })).toBe("porting #2");
+    // No reset time on record: probed after LIMIT_PROBE_MS, never "a later start".
+    const probe = [port("p1", 5, "paused", { why: "usage-limit" })];
+    const d = runRoute(base({ phase: "porting", porting: probe, now: min(30) }));
+    expect(d).toMatchObject({ do: "wait", for: "limit", until: min(10) + LIMIT_PROBE_MS });
+  });
+
+  it("asks a person after two failures in a row, a lost lock included, and stops on the owner's no", () => {
+    expect(next({ phase: "porting", porting: [port("p1", 5, "failed")] })).toBe("porting #2");
+    // A shutdown or a kill goes on from the record.
+    expect(
+      next({
+        phase: "porting",
+        porting: [port("p1", 5, "paused", { why: "stopped" }), port("p2", 20)],
+      }),
+    ).toBe("porting #3");
+    const two = [port("p1", 5, "failed"), port("p2", 20, "paused")];
+    expect(next({ phase: "porting", porting: two })).toBe("park run: porting");
+    expect(
+      next({ phase: "porting", porting: two, questions: [q("q-r", "run: porting", 30, "retry")] }),
+    ).toBe("porting #3");
+    const owner = [port("p1", 5, "stop", { why: "owner", questions: ["q-o"] })];
+    expect(
+      next({ phase: "porting", porting: owner, questions: [q("q-o", "porting: budget", 4)] }),
+    ).toBe("stop owner");
+    // The way back from the owner's no is porting's own question again, answered.
+    expect(
+      next({
+        phase: "porting",
+        porting: owner,
+        questions: [q("q-o", "porting: budget", 20, "retry")],
+      }),
+    ).toBe("porting #2");
+  });
+
+  it("does not port before the owner confirmed the contract", () => {
+    expect(next({ phase: "build-green", confirmed: false })).toBe(
+      "wait contract [autonomy.confirmedAt]",
+    );
   });
 });
 

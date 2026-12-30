@@ -54,29 +54,36 @@ export function loadRunInput(dirIn: string, o: { now: number; self?: string }): 
     .map((h) => Date.parse(h.resetAt as string))
     .filter(Number.isFinite)
     .at(-1);
-  const loops = events.flatMap((s): PageLoopRun[] => {
-    if (s.type !== "page-loop-start" || typeof s.page !== "string") return [];
-    const e = events.find((x) => x.type === "page-loop-end" && x.id === s.id);
-    const str = (v: unknown) => (typeof v === "string" ? v : undefined);
-    return [
-      {
-        id: String(s.id),
-        page: s.page,
-        startMs: Date.parse(s.ts),
-        ...(e
-          ? {
-              stopMs: Date.parse(e.ts),
-              end: ENDS.has(String(e.end)) ? (e.end as PageLoopRun["end"]) : "failed",
-              why: str(e.why),
-              reason: str(e.reason),
-              ...(e.why === "usage-limit"
-                ? { resetMs: Date.parse(str(e.resetAt) ?? "") || haltReset }
-                : {}),
-            }
-          : {}),
-      },
-    ];
-  });
+  const str = (v: unknown) => (typeof v === "string" ? v : undefined);
+  /** A loop's run from its start and end events: the page loop's, and porting's, which ends the same way. */
+  const runsOf = (start: string, endType: string) =>
+    events.flatMap((s) => {
+      if (s.type !== start) return [];
+      const e = events.find((x) => x.type === endType && x.id === s.id);
+      return [
+        {
+          id: String(s.id),
+          page: str(s.page),
+          startMs: Date.parse(s.ts),
+          ...(e
+            ? {
+                stopMs: Date.parse(e.ts),
+                end: ENDS.has(String(e.end)) ? (e.end as PageLoopRun["end"]) : "failed",
+                why: str(e.why),
+                reason: str(e.reason),
+                ...(e.why === "usage-limit"
+                  ? { resetMs: Date.parse(str(e.resetAt) ?? "") || haltReset }
+                  : {}),
+                ...(Array.isArray(e.questions) ? { questions: e.questions.map(String) } : {}),
+              }
+            : {}),
+        },
+      ];
+    });
+  const loops = runsOf("page-loop-start", "page-loop-end").flatMap(
+    ({ page, questions: _, ...r }) => (page ? [{ ...r, page }] : []),
+  );
+  const porting = runsOf("porting-start", "porting-end").map(({ page: _, ...r }) => r);
   const steps = Object.fromEntries(
     Object.entries(STEP_ENDS).map(([step, end]) => [
       step,
@@ -135,6 +142,7 @@ export function loadRunInput(dirIn: string, o: { now: number; self?: string }): 
     questions: readQuestions(dir),
     loops,
     steps,
+    porting,
     kind: typeof state.kind === "string" && state.kind ? state.kind : null,
     measured,
     leaseHeldBy: leaseHolder(dir, o.self),
