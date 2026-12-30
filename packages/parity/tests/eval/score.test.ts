@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { freshClone } from "../../src/eval/run.ts";
 import { combine, judgeAcceptance, scoreCommit, unusableRun } from "../../src/eval/score.ts";
 import { serverErrors } from "../../src/eval/server-errors.ts";
 import { type LoadedTask, hashGolden, loadTask } from "../../src/eval/task.ts";
@@ -229,6 +230,37 @@ describe("scoreCommit", () => {
     const lost = await score("f".repeat(40));
     expect(lost).toMatchObject({ outcome: "inconclusive", score: null });
     expect(lost.reasons[0]).toContain("checkout failed");
+  });
+
+  it("scores a commit from the clone `eval run` worked in, which has no reference", async () => {
+    const clone = at("clone");
+    mkdirSync(clone);
+    freshClone(clone, at("repo"), sha.start as string, sha.reference as string);
+    execFileSync("git", [
+      "-C",
+      clone,
+      "fetch",
+      "-q",
+      "--depth=1",
+      at("repo"),
+      sha.honest as string,
+    ]);
+    // The agent's commit: the honest port's files, on top of the start, in the clone only.
+    execFileSync("git", ["-C", clone, "checkout", "FETCH_HEAD", "--", "."]);
+    execFileSync("git", ["-C", clone, "-c", "commit.gpgsign=false", "commit", "-qm", "port"]);
+    const commit = execFileSync("git", ["-C", clone, "rev-parse", "HEAD"], {
+      encoding: "utf8",
+    }).trim();
+    const r = await scoreCommit({
+      loaded: load({ acceptance: { command: "cat spec.txt", files: ["spec.txt"] } }),
+      commit,
+      side: "plugin",
+      repo: clone,
+      outDir: at("out"),
+      cli: [process.execPath, at("cli.mjs")],
+    });
+    expect(r).toMatchObject({ outcome: "pass", acceptance: "pass", commit });
+    rmSync(clone, { recursive: true, force: true });
   });
 });
 

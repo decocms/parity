@@ -1,10 +1,11 @@
 # `parity eval`: measure two agents on the same work
 
 `parity eval` answers "is side B better than side A" with numbers: same tasks, same starting commit,
-repeated runs. It does not run an agent and does not call a model. It scores commits that already
-exist and compares the scores.
+repeated runs. `run` runs one side's agent on a task and scores the commit it ends in. `score` and
+`report` call no model: they score commits that already exist and compare the scores.
 
 ```bash
+parity eval run ./tasks/home/task.json --side plugin --plugin ~/parity --plugin-commit <40-char sha>
 parity eval score ./tasks/home/task.json --commit <40-char sha> --side plugin --metrics ./run.json
 parity eval report --baseline plugin --challenger hub
 ```
@@ -24,7 +25,8 @@ error.
 | `pages`, `heldOutPages` | Paths that are scored. Held-out pages (optional) must not be shown to the agent |
 | `viewports`, `flows` | As in `parity run`. No `flows` means no flow runs |
 | `golden` | `{ path, sha256 }` of a `parity run --record` directory. **Leave it out while production is not recorded**: every score is then `inconclusive: golden not recorded` |
-| `prompt`, `models`, `budgetUsd` | What the agent gets. Stored for the side that runs it; `score` does not read them |
+| `prompt`, `models`, `budgetUsd` | What the agent gets: `run` uses the first model for the session, and `budgetUsd` is its cost cap. `score` does not read them |
+| `maxTurns`, `maxMinutes` | The turn limit and the time cap of `run`, which refuses a task without them. `score` does not read them |
 | `targetScore` | Score to reach. Optional when `acceptance` decides |
 | `serve` | `{ install?, build?, start }`, shell commands run in the checkout. `start` must listen on `$PORT` |
 | `acceptance` | Optional `{ command, files? }`. `command` runs while the candidate is served, with `$BASE_URL`. `files` are first restored from `reference`. [List every file that shapes the run](#the-acceptance-command) |
@@ -71,10 +73,59 @@ script. The installed runner still comes from the candidate's `package.json` and
 A skipped test, or one that Playwright calls `flaky` (it failed, then passed on a retry), is
 `inconclusive`. Other runners may retry without saying so in their summary: turn retries off there.
 
+## What `run` does
+
+`parity eval run <task> --side plugin --plugin <dir> --plugin-commit <sha>` runs the agent of one side
+on the task, then scores the commit it ends in as `score` does, and appends one line to `--results`.
+
+1. **The same start for both sides.** A new directory gets the `start` commit alone, fetched by URL:
+   no history, no remote, no ref but `main`. The run checks that the reference is not in it before the
+   agent starts.
+2. **Nothing of this machine.** The session has no settings file (`settingSources: []`), its own empty
+   `CLAUDE_CONFIG_DIR` (no memory, skills, plugins or login of yours), no MCP server
+   (`strictMcpConfig`), an empty `HOME` and [the candidate's short list of variables](#what-the-candidate-can-see).
+   The Claude credential comes from `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN` in your environment,
+   and is kept out of the agent's shell.
+3. **The pins.** The model is the task's first one, and each model in `models` is set as the default of
+   its family (`ANTHROPIC_DEFAULT_OPUS_MODEL`…), so a plugin agent that asks for `haiku` gets the pinned
+   Haiku. The turn limit is `maxTurns`. `budgetUsd` is passed to the SDK and also checked against the
+   price table of this repository after every message, and `maxMinutes` is checked by a timer. A cap
+   ends the session and keeps what was recorded.
+4. **Side `plugin`.** `--plugin` is a checkout of this repository, at `--plugin-commit` with no local
+   change, loaded as the session's only plugin. A bare `parity` in the session is that checkout's
+   `packages/parity/dist/cli.js`, or a command that fails when it is not built, never the one on your
+   `PATH`.
+5. **Side `hub`** cannot run fix tasks yet and says so: the page loop works on a page of a migration,
+   with the plan, the findings of `parity run`, a pushed branch, a PR and its preview deploy. A fix
+   task has none of these. Running a single fixer dispatch instead would measure one agent, not the hub.
+6. **Refused calls.** `WebFetch` and `WebSearch` are off, and a call whose input names the task's
+   directory, the results directory, the golden, the task's repository or the reference commit is
+   refused, as are `git push`, `gh` and `publish`. A question for a person (`AskUserQuestion`) is refused
+   and counted as an intervention.
+
+| How it ends | Result line |
+| --- | --- |
+| The session ends, or hits a cap, and `HEAD` is a new commit | That commit is scored. `side`, `sideVersion` (the plugin commit) and the metrics are in the line |
+| The same, with no commit | `fail`: the agent produced no commit. `commit` is `none-<run id>`, so two such runs are not merged |
+| The session broke: an error, no result message, the account's usage limit | `inconclusive`, with what it spent |
+| It never started: hub side, no `maxTurns`/`maxMinutes`, no credential, the plugin off its pin, the clone failed | No line. Exit 2 with `could not run: <why>` |
+
+The metrics of a run are `costUsd`, `wallSeconds`, `dispatches` (calls of `Agent` or `Task`),
+`interventions`, `tokens` (by model) and `exit` (`completed`, `max-turns`, `budget`, `time`, `error`,
+`lost`, `usage-limit`). When the cost is only a floor (the session was cut before its result, or a
+model has no price), it is `costFloorUsd` and `costUsd` is absent, so `report` treats the cost as
+missing. The record of the run (`run.json`, the session's steps) is in `runs/` beside the results
+file. The clone is deleted.
+
+Nothing is pushed: the clone has no remote and the agent has no token. **This is not a sandbox either.**
+The agent runs as your user with the network open, so it can read a file by its absolute path or find
+a public reference on the web by a name the guard does not know. Uncommitted changes are not scored.
+
 ## What `score` does
 
 1. Checks that the golden exists and its hash is the pinned one.
-2. Fetches the commit into a new temporary directory, with your git credentials (SSH agent, token). The
+2. Fetches the commit into a new temporary directory, with your git credentials (SSH agent, token), from
+   `--repo` or the task's `repo`. The start and the reference always come from the task's `repo`. The
    agent's working tree is never read. A fetch that takes more than 15 minutes is stopped.
 3. Installs, builds and serves it on a free port, in [an environment of its own](#what-the-candidate-can-see).
 4. Runs `parity run --golden` on it, with no model call and no learning. It runs from the task file's

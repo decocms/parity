@@ -161,6 +161,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   fresh server. A second clean attempt is the result; a second 5xx is a `fail` that names the requests. Both
   scores stay in the result (`retry`, `serverErrors`), a 5xx that production gives too does not count, and
   `parity eval report` shows how many results needed a retry.
+* **`parity eval run`** runs one side's agent on an eval task and scores the commit it ends in. The agent
+  starts from a fresh clone of the start commit with no path to the reference, in a session with none of
+  the machine's settings, memory, skills or MCP servers, and with the task's model, budget, turns and
+  minutes. Every started run is recorded with its tokens, cost, wall time, dispatches and interventions. A
+  run with no commit is a fail, and a session that broke is inconclusive. Side `hub` cannot run fix tasks
+  yet and says so. See docs/eval.md. (#911)
 * **Prices for `claude-opus-5-6` and `claude-sonnet-5-6`** in the default price table (list prices of
   2026-12-29), so `parity usage` and `parity agents` no longer report their dispatches as unpriced.
 * **Claude accounts managed from the hub (`/settings`, "Contas do Claude").** The hub keeps the accounts

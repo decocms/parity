@@ -133,7 +133,7 @@ function toolDirs(): Record<string, string> {
  * an empty HOME, because ~/.npmrc, ~/.claude and ~/.config/parity hold credentials. This removes
  * what code finds by default. It is not a sandbox: the same user can still read an absolute path.
  */
-function candidateEnv(home: string, extra: Record<string, string>): NodeJS.ProcessEnv {
+export function candidateEnv(home: string, extra: Record<string, string>): NodeJS.ProcessEnv {
   const keep = ["PATH", "USER", "SHELL", "TMPDIR", "LANG", "LC_ALL"];
   return {
     ...Object.fromEntries(keep.map((k) => [k, process.env[k]])),
@@ -186,10 +186,14 @@ const userGitEnv = (): NodeJS.ProcessEnv => ({
   GIT_TERMINAL_PROMPT: "0",
 });
 
-/** Only the commits involved, one level deep: a storefront's history is much larger than its tree. */
+/**
+ * Only the commits involved, one level deep: a storefront's history is much larger than its tree.
+ * The start and the reference come from the task's repository: the one the commit is in (the clone
+ * `parity eval run` worked in) has no reference, by design.
+ */
 function checkout(
   dir: string,
-  repo: string,
+  repos: { commit: string; task: string },
   commit: string,
   task: EvalTask,
   timeout?: number,
@@ -197,8 +201,14 @@ function checkout(
   // GIT_TERMINAL_PROMPT does not stop ssh, which asks for a passphrase on the terminal and waits.
   const user = { env: userGitEnv(), timeout };
   git(user, dir, "init", "-q");
-  const wanted = [...new Set([commit, task.start, task.reference])];
-  git(user, dir, "fetch", "-q", "--no-tags", "--depth=1", "--", repo, ...wanted);
+  const ruler = [task.start, task.reference];
+  const fetch = (repo: string, shas: string[]) =>
+    git(user, dir, "fetch", "-q", "--no-tags", "--depth=1", "--", repo, ...new Set(shas));
+  if (repos.commit === repos.task) fetch(repos.task, [commit, ...ruler]);
+  else {
+    fetch(repos.commit, [commit]);
+    fetch(repos.task, ruler);
+  }
   git(user, dir, "checkout", "-q", "--detach", commit);
 }
 
@@ -372,10 +382,11 @@ export async function scoreCommit(o: ScoreOptions): Promise<EvalResult> {
     mkdirSync(src);
     const home = join(work, "home");
     mkdirSync(home);
-    const from = o.repo ? resolveRepo(o.repo, process.cwd()) : resolveRepo(task.repo, taskDir);
+    const taskRepo = resolveRepo(task.repo, taskDir);
+    const from = o.repo ? resolveRepo(o.repo, process.cwd()) : taskRepo;
     log(`checkout ${o.commit.slice(0, 8)}`);
     try {
-      checkout(src, from, o.commit, task, o.gitTimeoutMs);
+      checkout(src, { commit: from, task: taskRepo }, o.commit, task, o.gitTimeoutMs);
     } catch (err) {
       const why = String((err as { stderr?: string }).stderr || (err as Error).message);
       return end("inconclusive", `checkout failed: ${lastLines(why)}`);
@@ -582,7 +593,7 @@ const scoreOf = (unusable: string | null, run: Run | null) =>
   unusable || !run ? null : run.verdict.score;
 
 /** A URL or `git@host:` address stays as it is; a relative path is relative to who wrote it. */
-const resolveRepo = (repo: string, from: string) =>
+export const resolveRepo = (repo: string, from: string) =>
   /^[a-z+]+:\/\/|^[^/]+@[^/]+:/.test(repo) ? repo : resolve(from, repo);
 
 function onlyRun(out: string): Run | null {

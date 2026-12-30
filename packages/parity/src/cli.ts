@@ -60,7 +60,7 @@ import { routesAddCommand, routesRemoveCommand, routesSetCommand, routesShowComm
 import { scenariosCommand } from "./commands/scenarios.ts";
 import { qaChecklistAddCommand, qaChecklistInitCommand, qaChecklistListCommand, qaChecklistRecordCommand } from "./commands/qa-checklist.ts";
 import { e2eCommand } from "./commands/e2e.ts";
-import { evalReportCommand, evalScoreCommand } from "./commands/eval.ts";
+import { evalReportCommand, evalRunCommand, evalScoreCommand } from "./commands/eval.ts";
 import { eventCommand } from "./commands/event.ts";
 import { execCommand } from "./commands/exec.ts";
 import { knowledgeGapCommand, knowledgeGapsCommand } from "./commands/knowledge.ts";
@@ -3422,8 +3422,23 @@ program
 const evalCmd = program
   .command("eval")
   .description(
-    "Measure two agents on the same fixed tasks. `score` judges one finished commit, `report` compares the results. Neither runs an agent or calls a model. See docs/eval.md.",
+    "Measure two agents on the same fixed tasks. `run` runs one side's agent on a task and scores the commit it ends in, `score` judges one finished commit, `report` compares the results. Only `run` calls a model. See docs/eval.md.",
   );
+
+evalCmd
+  .command("run")
+  .description(
+    "Run one side's agent on a task: a fresh clone of the start commit with no path to the reference, a session with no settings, memory, skills or MCP servers of this machine, and the task's model, budget, turns and minutes. The commit it ends in is scored like `score`. No commit is a fail of the agent, a session that broke is inconclusive, and both stay in --results with their cost. Nothing is pushed. Side hub cannot run fix tasks yet and says so. Exits 0 pass, 1 fail, 2 inconclusive or could not run.",
+  )
+  .argument("<task>", "Task file (JSON), with maxTurns and maxMinutes")
+  .requiredOption("--side <name>", "plugin or hub")
+  .option("--plugin <dir>", "Side plugin: a checkout of this repository, loaded as the only plugin")
+  .option("--plugin-commit <sha>", "Side plugin: the commit --plugin must be at, with no local change")
+  .option("--results <file>", "Results file, appended to", "./parity-output/eval/results.jsonl")
+  .option("--json", "Print the result line instead of text", false)
+  .action(async (task: string, opts) => {
+    process.exit(await evalRunCommand({ ...opts, task }));
+  });
 
 evalCmd
   .command("score")
