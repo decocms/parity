@@ -13,6 +13,10 @@ export type Porter = (o: { cwd: string; prompt: string; component: string; file:
   | Promise<string>;
 export const OK = 'PARITY_RESULT: {"ok": true, "provenance": "built", "notes": "ported"}';
 
+/** Fails while `red` is in the tree, and writes its output like a real one. */
+const BUILD =
+  "test ! -e red || { echo Cannot resolve ./gone; exit 1; }; mkdir -p dist && echo x > dist/a.js";
+
 /** Write, commit and push, as a porter is told to. */
 export function commit(cwd: string, files: Record<string, string>, push = true): string {
   for (const [f, body] of Object.entries(files)) {
@@ -82,7 +86,7 @@ export function store(state: Record<string, unknown> = {}) {
     conventions: { packageManager: "bun", rules: ["no-inline-style"], gates: ["test ! -e broken"] },
     ...state,
   });
-  put(r.work, "package.json", { name: "store", private: true });
+  put(r.work, "package.json", { name: "store", private: true, scripts: { build: BUILD } });
   git(r.work, "add", "-A");
   git(r.work, "commit", "-qm", "package");
   git(r.work, "push", "-q", "origin", "trunk");
@@ -93,6 +97,7 @@ export function store(state: Record<string, unknown> = {}) {
   const prs: Array<{
     pr: number;
     branch: string;
+    title: string;
     body: string;
     state: "open" | "merged" | "closed";
   }> = [];

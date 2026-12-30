@@ -179,6 +179,7 @@ export function runsOf(events: MigrationEvent[]): PortRun[] {
       {
         ...{ id: String(s.id), step: s.step as PortRun["step"], startMs: Date.parse(s.ts) },
         ...(typeof s.component === "string" ? { component: s.component } : {}),
+        ...(typeof s.sha === "string" ? { sha: s.sha } : {}),
         ...(typeof s.slot === "number" ? { slot: s.slot } : {}),
         ...(e
           ? {
@@ -193,23 +194,27 @@ export function runsOf(events: MigrationEvent[]): PortRun[] {
   });
 }
 
-/** `sha`: where its branch was after the last landing. The last batch, while its work is not in the target. */
-export function batchOf(events: MigrationEvent[]): (PortBatch & { sha?: string }) | null {
+/** `sha`: where its branch was after the last landing or fix. The last batch, while its work is not in the target. */
+export function batchOf(
+  events: MigrationEvent[],
+): (PortBatch & { sha?: string; files: string[] }) | null {
   const b = events.filter((e) => e.type === "port-batch").at(-1);
   const mine = events.filter((e) => b && e.batch === b.batch);
   if (!b || mine.some((e) => e.type === "port-merged")) return null;
   const landed = mine.filter(
     (e) => e.type === "port-end" && e.step === "land" && e.outcome === "ok",
   );
+  const moved = mine.filter(
+    (e) => e.type === "port-end" && e.sha && (e.step === "builder" || landed.includes(e)),
+  );
   const pr = mine.filter((e) => e.type === "port-pr").at(-1)?.pr as number | undefined;
   return {
     ...{ id: String(b.batch), branch: String(b.branch), pr },
     landed: [...new Set(landed.map((e) => String(e.component)))],
     closed: mine.some((e) => e.type === "port-closed" && e.pr === pr),
-    sha: landed
-      .map((e) => e.sha as string | undefined)
-      .filter(Boolean)
-      .at(-1),
+    files: [...new Set(landed.flatMap((e) => (e.file ? [String(e.file)] : [])))],
+    fixed: moved.some((e) => e.step === "builder"),
+    sha: moved.at(-1)?.sha as string | undefined,
   };
 }
 

@@ -1,5 +1,6 @@
 /**
- * Porting, running (#967 a): one `porter` per pending component of the pages in scope, landed by code.
+ * Porting, running (#967): one `porter` per pending component of the pages in scope, landed by code, then the
+ * target's build, with a `builder` while it is red.
  *
  * It decides nothing: `routePorting` does, from the record. This holds the lease, carries each answer out,
  * writes down what happened and asks again. The record is `port-start` / `port-end` in the event log, the
@@ -9,7 +10,7 @@
  * batch's branch. Nothing starts this on its own: `runPorting` is what the run loop calls for the phase.
  */
 import { randomBytes, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { agentKitRoot } from "../agent-kit.ts";
@@ -17,6 +18,7 @@ import { brief } from "../agent-runtime/redact.mjs";
 import { capacityExitCode } from "../commands/capacity.ts";
 import { emitEvent, emitStatusChange } from "../events.ts";
 import { skillPart } from "../llm/skill.ts";
+import { UNTRUSTED_DATA_RULE, wrapUntrusted } from "../llm/untrusted.ts";
 import {
   type PlanComponent,
   key,
@@ -43,6 +45,7 @@ import { portingGit } from "./porting-git.ts";
 import { type PortingInput, batchOf, loadPorting, runsOf, targetFile } from "./porting-input.ts";
 import { type PortingDecision, routePorting } from "./porting-router.ts";
 import { ghCall } from "./pr-state.ts";
+import { redactSecrets } from "./redact.ts";
 import {
   type LocalWorkerOptions,
   type TaskResult,
@@ -82,15 +85,17 @@ const PM = /^(bun|npm|pnpm|yarn)$/;
 const nameOf = (d: PortingDecision): string =>
   d.do === "port"
     ? `port ${d.component} #${d.attempt}`
-    : d.do === "land" || d.do === "skip"
-      ? `${d.do} ${d.component}`
-      : d.do === "park"
-        ? `park ${d.question.blocks}`
-        : d.do === "wait"
-          ? `wait ${d.for}`
-          : d.do === "stop"
-            ? `stop ${d.why}`
-            : d.do;
+    : d.do === "build" || d.do === "builder"
+      ? `${d.do} ${d.sha.slice(0, 8)}`
+      : d.do === "land" || d.do === "skip"
+        ? `${d.do} ${d.component}`
+        : d.do === "park"
+          ? `park ${d.question.blocks}`
+          : d.do === "wait"
+            ? `wait ${d.for}`
+            : d.do === "stop"
+              ? `stop ${d.why}`
+              : d.do;
 
 /** The last porting's end, for the run router's input: what is on record, never a guess. */
 export function lastPorting(
@@ -131,7 +136,7 @@ export async function runPorting(
   if (!claimLock(lock, Number.POSITIVE_INFINITY, rec))
     return over({ end: "paused", reason: "another porting loop runs this migration" });
 
-  const ledger = openSteps(dir, loopId);
+  let ledger: ReturnType<typeof openSteps> | undefined;
   const inFlight = new Map<string, Promise<void>>();
   let ending: End | null = null;
   const finish = (e: End) => {
@@ -157,16 +162,29 @@ export async function runPorting(
       const n = readEvents(dir).filter((e) => e.type === "port-batch").length + 1;
       const id = `port-${n}-${randomBytes(3).toString("hex")}`;
       emitEvent(dir, "port-batch", { batch: id, branch: `parity/${id}` });
-      b = { id, branch: `parity/${id}`, landed: [] };
+      b = { id, branch: `parity/${id}`, landed: [], files: [] };
     }
     const there = await g.remote(b.branch);
-    if (there) return { ...b, sha: there };
+    if (there && (b.landed.length || b.fixed)) return { ...b, sha: there };
     // Deleted on the remote, by a closed PR for example: what landed on it is still in this clone.
     const sha = b.sha ?? (await g.remote(await baseBranch()));
     if (!sha) throw new Error("the target's base branch is not on the remote");
-    await g.push(sha, b.branch);
+    // With nothing on it yet it moves to where the target is now. Refused = a stopped builder left work there.
+    if (there !== sha)
+      try {
+        await g.push(sha, b.branch);
+      } catch (e) {
+        if (!there) throw e;
+        return { ...b, sha: there };
+      }
     return { ...b, sha };
   }
+  const headOf = async (s: PortingInput) => {
+    if (s.batch?.landed.length || s.batch?.fixed) return (await batch()).sha;
+    const sha = await g.remote(await baseBranch());
+    if (!sha) throw new Error("the target's base branch is not on the remote");
+    return sha;
+  };
   const componentBranch = (b: { branch: string }, name: string) => `${b.branch}-${slugOf(name)}`;
   const checkBranch = (b: { branch: string }) => `${b.branch}-check`;
 
@@ -203,10 +221,16 @@ export async function runPorting(
         ? found.pr
         : await deps.github.open({
             ...{ branch: b.branch, base },
-            title: `feat: port ${b.landed.length} component${b.landed.length === 1 ? "" : "s"}`,
+            title: b.landed.length
+              ? `feat: port ${b.landed.length} component${b.landed.length === 1 ? "" : "s"}`
+              : "fix: make the build pass",
             body: [
-              `Ported from the source, one commit range and one merge per component:\n\n${list(b.landed)}`,
-              "The target's gates passed on this branch after each of them. How they look against production is measured after the merge, page by page.",
+              ...(b.landed.length
+                ? [
+                    `Ported from the source, one commit range and one merge per component:\n\n${list(b.landed)}`,
+                  ]
+                : []),
+              `The target builds at ${s.head ?? "the last commit that was built"}, and its gates passed after each component. How the pages look against production is measured after the merge.`,
               ...(left.length ? [`Left out by the owner:\n\n${list(left)}`] : []),
               ...(s.missing.length
                 ? [`Named by the milestone and not in the plan:\n\n${list(s.missing)}`]
@@ -358,6 +382,89 @@ export async function runPorting(
     });
   }
 
+  // ---- the build --------------------------------------------------------------------------------------
+  const buildLog = (sha: string) => join(dir, "briefs", `port-build-${sha.slice(0, 12)}.log`);
+
+  /** The target's build at `sha`. Green = it exited 0 on that very commit, and wrote something. */
+  async function build(sha: string, s: PortingInput): Promise<void> {
+    const b = s.batch?.landed.length || s.batch?.fixed ? s.batch : null;
+    const files = batchOf(readEvents(dir))?.files ?? [];
+    start({ batch: b?.id, step: "build", sha }, async (id) => {
+      // A fix that takes a component out builds too.
+      for (const file of files)
+        if (!(await g.size(sha, file)))
+          return { outcome: "rejected", reason: `${file} was ported and is gone from the branch` };
+      const pm = s.state.conventions?.packageManager;
+      if (!PM.test(pm ?? ""))
+        return { outcome: "error", reason: "conventions.packageManager is not recorded" };
+      const script = [
+        '[ "$(git rev-parse HEAD)" = "$1" ] || exit 97',
+        // HOME is an empty directory of this task (`commandEnv`).
+        'touch "$HOME/.before" || exit 97',
+        `(${pm} run build) || exit 1`,
+        'find . \\( -name node_modules -o -name .git \\) -prune -o -type f -newer "$HOME/.before" -print | grep . >/dev/null || exit 98',
+      ].join("\n");
+      const r = await lend({
+        ...{ id, isolation: "port-check", branch: b?.branch ?? null, write: false },
+        job: { setup: [pm, "install"], argv: ["sh", "-c", script, "build", sha] },
+      });
+      if (r.status !== "done") return { outcome: "error", reason: r.reason ?? r.status };
+      if (r.exit === 0) return { outcome: "ok" };
+      if (r.exit === 97) return { outcome: "error", reason: `the checkout was not at ${sha}` };
+      if (r.exit === 98)
+        return {
+          outcome: "error",
+          reason: "the build exited 0 and wrote no file: it built nothing",
+        };
+      const log = redactSecrets(r.output ?? "").slice(-200_000);
+      mkdirSync(join(dir, "briefs"), { recursive: true });
+      writeFileSync(buildLog(sha), log);
+      return { outcome: "rejected", reason: log.slice(-1_200) || "it failed and printed nothing" };
+    });
+  }
+
+  /** It works on the batch's branch itself: nothing else runs beside it, and the build judges what it did. */
+  async function fixBuild(
+    d: Extract<PortingDecision, { do: "builder" }>,
+    s: PortingInput,
+  ): Promise<void> {
+    const b = await batch();
+    const pm = s.state.conventions?.packageManager;
+    const why = s.runs.filter((r) => r.step === "build" && r.sha === d.sha).at(-1)?.reason ?? "";
+    const log = existsSync(buildLog(d.sha)) ? readFileSync(buildLog(d.sha), "utf8") : why;
+    const prompt = [
+      `build_cmd: ${pm} run build`,
+      `dev_cmd: ${pm} run dev`,
+      `branch: ${b.branch}`,
+      ...(log === why ? [] : [`log_file: ${buildLog(d.sha)}`]),
+      `Conventions (target repo): ${JSON.stringify(s.state.conventions?.rules ?? [])}`,
+      "",
+      skillPart("dispatch", "building", { attempt: d.attempt }),
+      "",
+      UNTRUSTED_DATA_RULE,
+      "error_output, its end:",
+      wrapUntrusted("build log", log.slice(-6_000)),
+    ].join("\n");
+    const limits = AGENT_LIMITS.builder as { maxTurns: number; maxBudgetUsd: number };
+    start({ batch: b.id, step: "builder" }, async (id) => {
+      const out = await lend({
+        ...{ id, isolation: "port-check", branch: b.branch, write: true },
+        job: {
+          ...{ agent: "builder", prompt, ...limits },
+          task: { phase: "build-green", attempt: d.attempt },
+        },
+      });
+      const end = dispatched(id, "builder", out);
+      const sha = await g.tip(b.branch);
+      if (!sha || sha === b.sha)
+        return end.outcome === "ok"
+          ? { ...end, outcome: "failed", reason: "the builder committed nothing" }
+          : end;
+      if (sha !== (await g.remote(b.branch))) await g.push(sha, b.branch);
+      return { ...end, sha };
+    });
+  }
+
   function setStatus(
     name: string,
     to: "done" | "skipped",
@@ -385,10 +492,17 @@ export async function runPorting(
 
   // ---- the loop ---------------------------------------------------------------------------------------
   try {
+    // Nothing may throw between the lease and its release: in the hub the process lives on, and so would the lease.
+    ledger = openSteps(dir, loopId);
     emitEvent(dir, "porting-start", { id: loopId });
     // Only the holder of the lease may: it is what says that nobody works on these any more.
     for (const e of runsOf(readEvents(dir)).filter((r) => r.outcome === undefined)) {
-      closeOpenAgent(e.id, "porter", "lost", "its loop ended without closing it");
+      closeOpenAgent(
+        e.id,
+        e.step === "builder" ? "builder" : "porter",
+        "lost",
+        "its loop ended without closing it",
+      );
       const was = readEvents(dir).find((x) => x.type === "port-start" && x.id === e.id);
       // Killed between the plan and this event: the row is `done` only when it had landed.
       const row = loadPlan(dir)?.components.find((c) => c.name === e.component);
@@ -402,6 +516,8 @@ export async function runPorting(
     let last = "";
     while (!ending && !signal.aborted) {
       const s = load();
+      // Read when nothing of ours can move it. What becomes of a closed PR is the owner's to say first.
+      if (!inFlight.size && !s.batch?.closed) s.head = await headOf(s);
       const d = routePorting(s);
       // A wait is asked again at every poll; the ledger needs it once.
       const line = JSON.stringify(d);
@@ -426,6 +542,8 @@ export async function runPorting(
             note: `left out by the owner (${d.question})`,
           });
         else if (d.do === "pr") await openPr(s);
+        else if (d.do === "build") await build(d.sha, s);
+        else if (d.do === "builder") await fixBuild(d, s);
         else if (d.do === "land") await land(d, s);
         else await port(d, s);
       }
@@ -445,7 +563,7 @@ export async function runPorting(
     end = ending ?? { end: "paused", why: "stopped", reason: why };
     emitEvent(dir, "porting-end", { id: loopId, ...end, reason: brief(end.reason, 600) });
     releaseLock(lock, rec.token);
-    await ledger.close();
+    await ledger?.close();
   }
   return over(end, kept);
 }

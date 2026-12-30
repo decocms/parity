@@ -174,9 +174,13 @@ describe("facts decide, not the porter's word", () => {
     s.cleanup();
     s = store({ conventions: { packageManager: "bun", gates: [] } });
     s.only("Hero");
-    await s.run(good);
-    // This target has no build script, so that is a no, and not a pass.
-    expect(s.ends("land")[0]).toMatchObject({ outcome: "rejected", reason: /build/ });
+    await s.run((o) => {
+      if (s.seen.length === 1) return commit(o.cwd, { [o.file]: "x", red: "" });
+      git(o.cwd, "rm", "-q", "red");
+      return good(o);
+    });
+    expect(s.ends("land").map((e) => e.outcome)).toEqual(["rejected", "ok"]);
+    expect(s.ends("land")[0]?.reason).toContain("Cannot resolve ./gone");
   });
 });
 
@@ -314,6 +318,86 @@ describe("a PR closed without a merge", () => {
     expect(s.prs).toHaveLength(2);
     // The branch was deleted with it, and the work is back.
     expect(s.at(s.batch(), "src/sections/Hero.tsx")).toContain("Hero");
+  });
+});
+
+describe("the build", () => {
+  /** Lands with the gates green and the build red. */
+  const breaks: Porter = ({ cwd, file }) => commit(cwd, { [file]: "x", red: "" });
+  const isBuilder = (o: { component: string }) => o.component === "undefined";
+
+  it("goes to the builder with its log, and the PR waits for green", async () => {
+    s.only("Hero");
+    let prsThen = -1;
+    await s.run((o) => {
+      if (!isBuilder(o)) return breaks(o);
+      prsThen = s.prs.length;
+      // The first try changes something that does not help.
+      if (s.seen.length === 2) return commit(o.cwd, { "a.ts": "x" });
+      git(o.cwd, "rm", "-q", "red");
+      return commit(o.cwd, { "b.ts": "x" });
+    });
+    expect(prsThen).toBe(0);
+    expect(s.seen[1]?.prompt).toContain("Cannot resolve ./gone");
+    expect(s.ends("build").map((e) => e.outcome)).toEqual(["rejected", "rejected", "ok"]);
+    expect(s.prs).toHaveLength(1);
+    expect(s.at(s.batch(), "b.ts")).toBe("x");
+    // The same commit is not built again.
+    await s.run(good);
+    expect(s.ends("build")).toHaveLength(3);
+  });
+
+  it("asks a person after three tries, whatever the builder says", async () => {
+    s.only("Hero");
+    const out = await s.run((o) => (isBuilder(o) ? OK : breaks(o)));
+    expect(out).toMatchObject({ end: "waiting" });
+    expect(s.seen).toHaveLength(4);
+    expect(open()).toMatchObject([
+      { blocks: "porting: build", question: expect.stringContaining("Cannot resolve ./gone") },
+    ]);
+    expect(s.prs).toEqual([]);
+  });
+
+  it("does not take a fix that removes what was ported", async () => {
+    s.only("Hero");
+    await s.run((o) => {
+      if (!isBuilder(o)) return breaks(o);
+      if (s.seen.length > 2) return OK;
+      git(o.cwd, "rm", "-q", "red", "src/sections/Hero.tsx");
+      return commit(o.cwd, {});
+    });
+    expect(s.ends("build")[1]).toMatchObject({ outcome: "rejected" });
+    expect(s.ends("build")[1]?.reason).toContain("Hero.tsx was ported and is gone");
+    expect(s.prs).toEqual([]);
+  });
+
+  it("is never green when it built nothing", async () => {
+    const page = [{ path: "/", kind: "home", status: "pending", components: ["Hero"] }];
+    s.plan({ pages: page }, [s.row("Hero", "page", { status: "done" })]);
+    commit(s.work, { "package.json": '{"scripts": {"build": "echo skipped"}}' });
+    expect(await s.run(good)).toMatchObject({ end: "waiting" });
+    expect(s.ends("build").map((e) => e.outcome)).toEqual(["error", "error"]);
+    expect(open()).toMatchObject([
+      { blocks: "porting: build", question: expect.stringContaining("built nothing") },
+    ]);
+    expect(s.seen).toEqual([]);
+  });
+
+  it("fixes a target that a merge broke, in a PR of its own", async () => {
+    const page = [{ path: "/", kind: "home", status: "pending", components: ["Hero"] }];
+    s.plan({ pages: page }, [s.row("Hero", "page", { status: "done" })]);
+    commit(s.work, { red: "" });
+    await s.run((o) => {
+      git(o.cwd, "rm", "-q", "red");
+      return commit(o.cwd, { "b.ts": "x" });
+    });
+    expect(s.prs).toMatchObject([{ branch: s.batch(), title: "fix: make the build pass" }]);
+    expect(s.at("trunk", "red")).toBe("");
+    git(s.work, "fetch", "-q");
+    git(s.work, "merge", "-q", `origin/${s.batch()}`);
+    git(s.work, "push", "-q", "origin", "trunk");
+    (s.prs[0] as { state: string }).state = "merged";
+    expect(await s.run(good)).toMatchObject({ end: "stop", why: "ported" });
   });
 });
 

@@ -31,6 +31,15 @@ Port the one component above. The hub measured and looked up everything it could
 - When the last attempt ended in a merge conflict, run `git fetch origin {{batch}}` and `git merge origin/{{batch}}` first (the only merge you may make), and keep what both sides added.
 - What you cannot port because something is missing (a file, a value, access) goes in `notes`, with `"ok": false`.
 
+<!-- part: building -->
+## This build
+
+`build_cmd` fails at the head of this branch. This is attempt {{attempt}}. Make it pass.
+- The end of the log is below; when there is a `log_file`, all of it is there. Fix the first error first: the others often follow from it.
+- Fix the cause in the code. Never delete a ported component or its registration, replace one with a stub, switch a check off, or change what `build_cmd` runs.
+- Commit on this branch and push it. Do not open a pull request. The hub runs the build again on your commit, and that run is what counts.
+- When it cannot pass from here (a missing variable, a service that does not answer), commit nothing and say so in `notes`, with `"ok": false`.
+
 <!-- part: discovery -->
 ## Discovery
 

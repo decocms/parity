@@ -105,4 +105,3 @@ export function portingGit(repoDir: string) {
 
   return { remote, push, tip, size, prepare };
 }
-export type PortingGit = ReturnType<typeof portingGit>;

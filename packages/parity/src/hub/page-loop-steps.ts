@@ -25,6 +25,7 @@ export const AGENT_LIMITS: Record<string, { maxTurns: number; maxBudgetUsd: numb
   "perf-optimizer": { maxTurns: 80, maxBudgetUsd: 4 },
   "cms-writer": { maxTurns: 60, maxBudgetUsd: 3 },
   porter: { maxTurns: 120, maxBudgetUsd: 6 },
+  builder: { maxTurns: 80, maxBudgetUsd: 4 },
   reviewer: { maxTurns: 30, maxBudgetUsd: 1 },
   qa: { maxTurns: 50, maxBudgetUsd: 2 },
   security: { maxTurns: 40, maxBudgetUsd: 2 },

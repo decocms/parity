@@ -1,10 +1,10 @@
 /**
- * What the porting loop does next (#967 a): a pure function of the record. `porting-input.ts` reads the record,
+ * What the porting loop does next (#967): a pure function of the record. `porting-input.ts` reads the record,
  * `porting.ts` carries the answer out.
  *
  * One branch per batch. Each component is ported on a branch of its own, and CODE lands it on the batch's
- * branch, one at a time, after the target's gates passed there. When nothing in scope is left, the batch is one
- * PR, which a person merges, as in the page loop. A PR per component would make each one wait for a person to
+ * branch, one at a time, after the target's gates passed there. When nothing in scope is left and that branch
+ * builds, the batch is one PR, which a person merges, as in the page loop. A PR per component would make each one wait for a person to
  * merge what it imports, and conflict on the files that register sections; stacked PRs per page break when the
  * first one is squashed.
  */
@@ -15,6 +15,8 @@ import type { ParkInput, Question } from "../questions.ts";
 const MAX_ATTEMPTS = 2;
 /** Counted apart: the port was good, and another one landed on the same lines first. */
 const MAX_CONFLICTS = 2;
+/** How often the builder may try on one red build before a person looks (`phases/porting.md`). */
+const MAX_BUILDERS = 3;
 /** How often in a row a check may give no verdict at all before a person is asked. */
 const MAX_ERRORS = 2;
 
@@ -31,7 +33,9 @@ export interface PortComponent {
 
 export interface PortRun {
   id: string;
-  step: "port" | "land";
+  step: "port" | "land" | "build" | "builder";
+  /** The commit a build judged. */
+  sha?: string;
   component?: string;
   /** The checkout a port ran in: its unfinished work is there. */
   slot?: number;
@@ -39,7 +43,7 @@ export interface PortRun {
   /**
    * Undefined = running. A port: `ok`, `failed` (its own ceiling too), and what is no attempt: `lost`,
    * `aborted`, `usage`, `parked`. A landing: `ok`, `rejected` (the facts or a gate say no), `conflict`, and
-   * what judged nothing: `error`, `lost`, `aborted`.
+   * what judged nothing: `error`, `lost`, `aborted`. A build has a landing's, a builder a port's.
    */
   outcome?: string;
   reason?: string;
@@ -53,6 +57,8 @@ export interface PortBatch {
   branch: string;
   /** The components that landed on it. */
   landed: string[];
+  /** The builder changed something on it. */
+  fixed?: boolean;
   pr?: number;
   /** GitHub says that PR was closed without a merge. */
   closed?: boolean;
@@ -73,6 +79,8 @@ export interface PortingState {
   runs: PortRun[];
   questions: Question[];
   batch: PortBatch | null;
+  /** The commit that has to build: the batch's, or the target's own when no batch holds work. Null = not read now. */
+  head?: string | null;
   maxParallel: number;
   /** Has the machine room for one more agent? Asked only when it matters: the answer costs a few processes. */
   admits: () => boolean;
@@ -88,6 +96,8 @@ export type PortingDecision =
   | { do: "port"; component: string; attempt: number; slot: number }
   | { do: "land"; component: string; port: string }
   | { do: "skip"; component: string; question: string }
+  | { do: "build"; sha: string }
+  | { do: "builder"; sha: string; attempt: number }
   | { do: "pr" }
   | { do: "park"; question: ParkInput }
   | { do: "wait"; for: "answer" | "running" | "machine"; reason: string }
@@ -105,7 +115,7 @@ const plural = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
 
 /** What is spent since `sinceMs`. A dispatch with no price counts as its whole ceiling, a running one too. */
 export function spentOf(s: Pick<PortingState, "runs" | "ceiling">, sinceMs = 0): PortLimits {
-  const paid = s.runs.filter((r) => r.step !== "land" && r.startMs > sinceMs);
+  const paid = s.runs.filter((r) => /^(port|builder)$/.test(r.step) && r.startMs > sinceMs);
   return {
     usd: paid.reduce((n, r) => n + (r.costUsd ?? s.ceiling.usd), 0),
     turns: paid.reduce((n, r) => n + (r.turns ?? s.ceiling.turns), 0),
@@ -158,6 +168,26 @@ export function routePorting(s: PortingState): PortingDecision {
 
   const scope = settled(stopper("porting: scope", ["retry"], () => s.scope ?? null));
   if (scope) return scope;
+
+  /** What forbids one more agent, for what is `left` to do; null = nothing. */
+  const funds = (left: string): PortingDecision | null => {
+    const tokens = stopper("porting: tokens", ["retry", "stop"], () =>
+      budgetVerdict(s.tokens.limit, s.tokens.used) === "spent"
+        ? `The migration's token budget is spent (${s.tokens.used} of ${s.tokens.limit}) with ${left}. Raise budget.tokens, then answer "retry".`
+        : null,
+    );
+    if (tokens) return tokens;
+    return stopper("porting: budget", ["retry", "stop"], (since) => {
+      const used = spentOf(s, since);
+      const fits =
+        used.usd + s.ceiling.usd <= s.limits.usd &&
+        used.turns + s.ceiling.turns <= s.limits.turns &&
+        used.dispatches < s.limits.dispatches;
+      return fits
+        ? null
+        : `Porting is at its limit with ${left}: $${used.usd.toFixed(2)} of $${s.limits.usd}, ${used.turns} of ${s.limits.turns} turns, ${used.dispatches} of ${s.limits.dispatches} dispatches, and one more may take $${s.ceiling.usd}. "retry" allows as much again.`;
+    });
+  };
 
   // ---- where each component stands --------------------------------------------------------------------
   const open = s.components
@@ -223,23 +253,8 @@ export function routePorting(s: PortingState): PortingDecision {
   // ---- porting ----------------------------------------------------------------------------------------
   const todo = live.filter((o) => !o.land && !(o.last && o.last.outcome === undefined));
   if (todo.length) {
-    const tokens = stopper("porting: tokens", ["retry", "stop"], () =>
-      budgetVerdict(s.tokens.limit, s.tokens.used) === "spent"
-        ? `The migration's token budget is spent (${s.tokens.used} of ${s.tokens.limit}) with ${plural(todo.length, "component")} left. Raise budget.tokens, then answer "retry".`
-        : null,
-    );
-    if (tokens) return settled(tokens) as PortingDecision;
-    const spent = stopper("porting: budget", ["retry", "stop"], (since) => {
-      const used = spentOf(s, since);
-      const fits =
-        used.usd + s.ceiling.usd <= s.limits.usd &&
-        used.turns + s.ceiling.turns <= s.limits.turns &&
-        used.dispatches < s.limits.dispatches;
-      return fits
-        ? null
-        : `Porting is at its limit with ${plural(todo.length, "component")} left: $${used.usd.toFixed(2)} of $${s.limits.usd}, ${used.turns} of ${s.limits.turns} turns, ${used.dispatches} of ${s.limits.dispatches} dispatches, and one more may take $${s.ceiling.usd}. "retry" allows as much again.`;
-    });
-    if (spent) return settled(spent) as PortingDecision;
+    const spent = settled(funds(`${plural(todo.length, "component")} left`));
+    if (spent) return spent;
     const away = live.filter((o) => !todo.includes(o));
     const pick = merging && todo.includes(merging) ? merging : choose(s.components, todo, away);
     if (!pick || running.length >= s.maxParallel) return busy();
@@ -258,12 +273,20 @@ export function routePorting(s: PortingState): PortingDecision {
       `${plural(open.length, "component")} left, each with an open question: ${open.map((o) => `${o.c.name} (${o.q?.id})`).join(", ")}`,
     );
 
+  const red = s.head ? build(s.head) : null;
+  if (red) return red;
+
   // ---- the batch's PR ---------------------------------------------------------------------------------
   const b = s.batch;
-  if (!b?.landed.length)
-    return { do: "stop", why: "ported", reason: "no component in scope is pending" };
+  if (!b || !(b.landed.length || b.fixed)) {
+    const reason = "no component in scope is pending, and the target builds";
+    return { do: "stop", why: "ported", reason };
+  }
   if (!b.pr) return { do: "pr" };
-  const what = `PR ${b.pr} with ${plural(b.landed.length, "ported component")}`;
+  const holds = b.landed.length
+    ? plural(b.landed.length, "ported component")
+    : "a fix of the build";
+  const what = `PR ${b.pr} with ${holds}`;
   if (b.closed) {
     const shut = `porting: closed PR ${b.pr}`;
     // The new PR has another number, so this "retry" is spent once.
@@ -280,6 +303,37 @@ export function routePorting(s: PortingState): PortingDecision {
   if (q?.status === "open") return wait("answer", `${q.id} is open: ${q.question}`);
   const how = `${what} is ready: merge it, answer "merged", and start the run again.`;
   return { do: "park", question: ask(merge, how, ["merged"]) };
+
+  /** What to do until `sha` builds; null = it does. Only an `ok` on this very commit says so. */
+  function build(sha: string): PortingDecision | null {
+    const builds = s.runs.filter((r) => r.step === "build");
+    const last = builds.filter((r) => r.sha === sha).at(-1);
+    if (last?.outcome === "ok") return null;
+    const green = builds.filter((r) => r.outcome === "ok").at(-1)?.startMs ?? 0;
+    let attempt = 1;
+    const stuck = stopper("porting: build", ["retry", "stop"], (retried) => {
+      const since = Math.max(green, retried);
+      const recent = builds.filter((r) => r.startMs > since).reverse();
+      const judged = recent.findIndex((r) => r.outcome !== "error");
+      const silent = judged < 0 ? recent.length : judged;
+      const reason = (recent[0] ?? last)?.reason ?? "no reason was given";
+      const tried = s.runs.filter(
+        (r) => r.step === "builder" && r.startMs > since && /^(ok|failed)$/.test(r.outcome ?? ""),
+      );
+      attempt = tried.length + 1;
+      if (silent >= MAX_ERRORS)
+        return `The target's build gave no verdict ${plural(silent, "time")} in a row, so nothing can be called green. The last time: ${reason}`;
+      return last?.outcome === "rejected" && attempt > MAX_BUILDERS
+        ? `The target does not build at ${sha.slice(0, 8)} after ${plural(tried.length, "attempt")} of the builder. The end of its log: ${reason.slice(-900)}`
+        : null;
+    });
+    if (stuck) return stuck;
+    if (last?.outcome !== "rejected") return { do: "build", sha };
+    const spent = funds("a build that fails");
+    if (spent) return spent;
+    if (!s.admits()) return wait("machine", "the machine has no room for one more agent");
+    return { do: "builder", sha, attempt };
+  }
 }
 
 /** The next component that can be ported beside `away`, the ones that are on their way to the batch's branch. */

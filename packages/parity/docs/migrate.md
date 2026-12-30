@@ -906,7 +906,7 @@ end. A second loop on the same page waits for the first.
   provisional until measured (#911).
 - **Not the sign-off.** Its measurement walks no flow. Run the full `parity run` before go-live.
 
-### Porting (`src/hub/porting.ts`)
+### Porting and the green build (`src/hub/porting.ts`)
 
 `runPortingIn(dir, options)` ports what the active milestone needs. Nothing starts it on its own, and the run
 loop does not call it yet. It holds `.parity/porting.lock` while its process lives, asks `routePorting()`
@@ -922,7 +922,12 @@ loop does not call it yet. It holds `.parity/porting.lock` while its process liv
 - **Ported is a fact.** Each component has a branch of its own. Code checks that its file is in the commits and
   not empty, merges it into the batch's branch, runs `conventions.gates` there (`<pm> run build` when none is
   recorded), and only then moves the batch's branch and sets the row `done`. One lands at a time.
-- **One PR per batch.** With nothing left, the batch (`parity/port-<n>-<id>`) becomes one PR to `target.branch`,
+- **The build is green, or a person looks.** With nothing left to port, code runs `<pm> run build` on the batch's
+  branch, or on the target's when no batch holds work (after a merge). Green is exit 0 on that very commit with
+  files written; a build that wrote nothing gives no verdict. A red one goes to `builder` with its log, three
+  times at most, and a fix that drops a ported file is red too. Twice no verdict (an install that fails) is a
+  question, not the builder's work.
+- **One PR per batch.** With nothing left and the build green, the batch (`parity/port-<n>-<id>`) becomes one PR to `target.branch`,
   and a person merges it. GitHub says that it is merged, not the answer.
 - **Questions.** A component with no known source (`retry`, `from-capture`, `skip`), or with two failed attempts
   (`retry`, `skip`). The others go on; the PR waits for all of them.
