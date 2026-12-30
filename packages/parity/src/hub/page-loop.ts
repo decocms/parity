@@ -118,6 +118,8 @@ export interface PageLoopOutcome {
 const MAX_DECISIONS = 400;
 /** How long a deploy may take before a person is asked: 15 minutes at the default poll. */
 const PREVIEW_POLLS = 60;
+/** How often one read of GitHub is asked before its failure is the answer. */
+const GH_TRIES = 3;
 type Action = Extract<Decision, { do: "dispatch" | "run" }>;
 type End = Pick<PageLoopOutcome, "end" | "why" | "reason">;
 
@@ -553,9 +555,20 @@ export async function runPageLoop(
 
 // ---- the real ones ----------------------------------------------------------------------------------
 
-export function github(dir: string, repoDir: string, repo?: string): GitHub {
+export function github(dir: string, repoDir: string, repo?: string, retryMs = 2_000): GitHub {
   const at = repo ? ["--repo", repo] : [];
-  const json = async (args: string[]) => JSON.parse(await ghCall(args, repoDir, 30_000));
+  // biome-ignore lint/suspicious/noExplicitAny: what gh prints, by command
+  type Reply = any;
+  /** Only reads go through here, so asking again is safe. The last failure is thrown: it is never "none". */
+  const json = async (args: string[], tries = GH_TRIES): Promise<Reply> => {
+    try {
+      return JSON.parse(await ghCall(args, repoDir, 30_000));
+    } catch (e) {
+      if (tries <= 1) throw e;
+      await delay(retryMs);
+      return json(args, tries - 1);
+    }
+  };
   const api = `repos/${repo ?? "{owner}/{repo}"}/deployments`;
   return {
     sync: () => queueSync(dir),

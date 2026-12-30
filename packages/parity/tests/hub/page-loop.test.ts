@@ -604,10 +604,36 @@ describe("GitHub", () => {
       if (!k) throw new Error(`gh: ${line}`);
       return JSON.stringify(said[k]);
     });
-    const gh = github(s.dir, s.work, "acme/store");
+    const gh = github(s.dir, s.work, "acme/store", 1);
     expect(await gh.preview("abc")).toBe("https://one.example.com");
     expect(await gh.preview("new")).toBeNull();
     expect(await gh.find("parity/x")).toBeNull();
     await expect(gh.head(7)).rejects.toThrow(/pr view 7/);
+  });
+
+  it("asks again when a read failed, a few times, and never reads the failure as no PR", async () => {
+    s = site();
+    let fail = 1;
+    let calls = 0;
+    setGhRunner(async () => {
+      calls++;
+      if (fail-- > 0) throw new Error("HTTP 502");
+      return '[{"number": 7}]';
+    });
+    const gh = github(s.dir, s.work, "acme/store", 1);
+    expect(await gh.find("parity/x")).toBe(7);
+    expect(calls).toBe(2);
+    calls = 0;
+    fail = Number.POSITIVE_INFINITY;
+    await expect(gh.find("parity/x")).rejects.toThrow(/502/);
+    expect(calls).toBe(3);
+    // An answer is an answer: "none" is not asked twice.
+    calls = 0;
+    setGhRunner(async () => {
+      calls++;
+      return "[]";
+    });
+    expect(await gh.find("parity/x")).toBeNull();
+    expect(calls).toBe(1);
   });
 });
