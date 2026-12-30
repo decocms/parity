@@ -2,13 +2,15 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { loadPlan } from "../migrate/plan.ts";
 import { loadSiteIndex } from "../migrate/site-index.ts";
+import { GO_LIVE_NOTES } from "../migrate/state-layout.ts";
 import { standaloneContext } from "../qa/mode.ts";
-import { standaloneReadiness } from "../qa/readiness.ts";
+import { standaloneGate, standaloneReadiness } from "../qa/readiness.ts";
 import { interruptedFlows } from "../qa/runs.ts";
 import { scoreOfRecord } from "../migrate/score.ts";
 import { llmFeatureHealth } from "../llm/usage.ts";
 import { defaultOutput, readEvents, readJson, readJsonl, readQuestions } from "./data.ts";
 import { checklistReadinessItem, cutoverReadinessItem } from "../qa/checklist.ts";
+import { type Capability, capabilitiesOff } from "../scope/capabilities.ts";
 import { parseQueue } from "./queue.ts";
 import { queueOf } from "./queue-overlay.ts";
 import {
@@ -39,8 +41,8 @@ export interface Readiness {
   checkedAt: string;
   items: ReadinessItem[];
   /**
-   * Standalone QA only (`qa/readiness.ts`): the items the profile turned off, each with its reason.
-   * Absent in migration mode. An excluded item is never in `items` and never a pass.
+   * The items the QA profile (standalone, `qa/readiness.ts`) or the capability registry turned off,
+   * each with its reason. Absent in a migration with nothing off. An excluded item is never in `items` and never a pass.
    */
   excluded?: ExcludedItem[];
   /**
@@ -48,6 +50,11 @@ export interface Readiness {
    * Reported apart and never part of `ready`, unless asked with `cutover: true`: then it is an item.
    */
   cutover?: Pick<ReadinessItem, "status" | "detail">;
+  /**
+   * Only with `cutover: true` and nothing to judge: says that no cutover item was noted, so a gate
+   * that compared nothing does not read as one that passed. Never part of `ready`.
+   */
+  cutoverNote?: string;
   /** Standalone QA only: the profile and site kind this reading was judged under. */
   standalone?: {
     profile: string;
@@ -94,12 +101,71 @@ export interface ReadinessOptions {
 }
 
 export function readiness(dir: string, opts: ReadinessOptions = {}): Readiness {
-  const r = judged(dir, opts);
-  const cutover = cutoverReadinessItem(dir);
-  if (!cutover) return r;
+  const r = withoutOffCapabilities(dir, () => judged(dir, opts), opts.now);
+  const noted = cutoverReadinessItem(dir);
+  const unmoved = opts.cutover ? unmovedNotesItem(dir) : null;
+  // Both are read: one note moved and done says nothing about the ones left in migration.json. A
+  // checklist failure stays a failure; anything else waits for the notes.
+  const cutover = noted && unmoved ? { ...(noted.status === "fail" ? noted : unmoved), detail: `${noted.detail}; ${unmoved.detail}` } : (noted ?? unmoved);
+  if (!cutover) return opts.cutover ? { ...r, cutoverNote: "nenhum item da virada foi anotado: nada foi conferido aqui" } : r;
   if (!opts.cutover) return { ...r, cutover: { status: cutover.status, detail: cutover.detail } };
   const item = { ...cutover, evidence: cutover.evidence && evidenceShown(dir)(cutover.evidence) };
   return { ...r, ready: r.ready && cutover.status === "pass", items: [...r.items, item] };
+}
+
+/** What each capability answers for. An item not here is judged whatever the registry says. */
+const ITEM_CAPABILITY: Partial<Record<string, Capability>> = {
+  login: "login",
+  checkout: "purchase-journey",
+  "purchase-journey": "purchase-journey",
+  "qa-sweep": "browser-sweep",
+  perf: "perf",
+};
+
+/** Move the items of a capability that is off to `excluded`: they neither pass nor hold `ready` back. */
+function withoutOffCapabilities(dir: string, judge: () => Readiness, now = new Date()): Readiness {
+  let off: ReturnType<typeof capabilitiesOff>;
+  try {
+    off = capabilitiesOff(dir);
+  } catch (e) {
+    // What applies is not known, so nothing can be judged: one `unknown` item, as for a broken qa.json.
+    const item: ReadinessItem = { id: "capabilities", label: "Registro de capacidades legível", status: "unknown", detail: (e as Error).message };
+    return { ready: false, checkedAt: now.toISOString(), items: [item] };
+  }
+  const r = judge();
+  const reasonOf = (i: ReadinessItem) => {
+    const c = ITEM_CAPABILITY[i.id];
+    return c && off[c] && `capacidade ${c} desligada: ${off[c].reason}`;
+  };
+  const excluded = r.items.flatMap((i) => {
+    const reason = reasonOf(i);
+    return reason ? [{ id: i.id, label: i.label, reason }] : [];
+  });
+  if (!excluded.length) return r;
+  const items = r.items.filter((i) => !reasonOf(i));
+  const ready = r.standalone ? standaloneGate(items) : items.every((i) => i.status === "pass");
+  return { ...r, ready, items, excluded: [...(r.excluded ?? []), ...excluded] };
+}
+
+/**
+ * Go-live notes that never reached the checklist: older runs kept them in migration.json, under a key
+ * nothing reads. Without this the gate for `done` passes over them. A migration.json that does not
+ * parse may hold them too, so it is `unknown`, not "no notes".
+ */
+function unmovedNotesItem(dir: string): ReadinessItem | null {
+  const file = join(dir, "migration.json");
+  if (!existsSync(file)) return null;
+  const item = (detail: string): ReadinessItem => ({ id: "cutover", label: "Itens da virada verificados", status: "unknown", detail, evidence: file });
+  const state = readJson<unknown>(file);
+  if (!state || typeof state !== "object" || Array.isArray(state)) return item("migration.json ilegível: não dá para saber se há notas de go-live nele");
+  const name = new RegExp(GO_LIVE_NOTES.pattern, "i");
+  const left = Object.entries(state)
+    .filter(([k]) => name.test(k))
+    .map(([k, v]) => ({ k, n: typeof v === "string" ? Number(v.trim() !== "") : Object.keys(v ?? {}).length }))
+    .filter(({ n }) => n > 0);
+  if (!left.length) return null;
+  const total = left.reduce((sum, { n }) => sum + n, 0);
+  return item(`${total} nota(s) de go-live ainda em migration.json (${left.map(({ k }) => k).join(", ")}): mova cada uma com \`parity qa checklist add <id> --section cutover --label <o que verificar>\` e, depois de mover todas, apague a chave`);
 }
 
 function judged(dir: string, opts: ReadinessOptions): Readiness {

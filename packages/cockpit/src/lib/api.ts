@@ -9,6 +9,8 @@
  *
  * lib/hub.ts is the only caller; screens never know which source is live.
  */
+import { AUTH_EVENT, hubFetch, signedIn } from "./session.ts";
+
 export interface ToolText {
   isError?: boolean;
   text: string;
@@ -41,7 +43,7 @@ export const httpSource: Source = {
   kind: "http",
   async json(path) {
     try {
-      const r = await fetch(`${httpBase()}${path}`);
+      const r = await hubFetch(`${httpBase()}${path}`);
       return r.ok ? await r.json() : null;
     } catch {
       return null;
@@ -49,7 +51,7 @@ export const httpSource: Source = {
   },
   async text(path) {
     try {
-      const r = await fetch(`${httpBase()}${path}`);
+      const r = await hubFetch(`${httpBase()}${path}`);
       return r.ok ? await r.text() : null;
     } catch {
       return null;
@@ -57,12 +59,12 @@ export const httpSource: Source = {
   },
   async call(name, args) {
     try {
-      const r = await fetch(`${httpBase()}/api/tool/${name}`, {
+      const r = await hubFetch(`${httpBase()}/api/tool/${name}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(args),
       });
-      if (!r.ok) return { isError: true, text: `HTTP ${r.status}` };
+      if (!r.ok) return { isError: true, text: ((await r.json().catch(() => null)) as { error?: string } | null)?.error ?? `HTTP ${r.status}` };
       const out = (await r.json()) as { isError?: boolean; content?: Array<{ text?: string }> };
       return { isError: out.isError, text: out.content?.[0]?.text ?? "" };
     } catch (err) {
@@ -78,7 +80,11 @@ export const httpSource: Source = {
     const es = new EventSource(`${httpBase()}/events${since ? `?since=${since}` : ""}`);
     es.onopen = () => onStatus?.("live");
     // EventSource retries by itself after an error; the pill says so until onopen fires again.
-    es.onerror = () => onStatus?.("reconnecting");
+    es.onerror = () => {
+      onStatus?.("reconnecting");
+      // The hub cuts the stream when the session ends or moves to another organization: the gate looks before it reopens.
+      if (signedIn()) globalThis.dispatchEvent?.(new Event(AUTH_EVENT));
+    };
     es.onmessage = (m) => {
       try {
         // The line on disk carries no seq (readers number lines); the stream sends it as the SSE id.
@@ -153,6 +159,7 @@ export const BROWSER_ONLY: Record<string, string> = {
   "/api/stream": "an open SSE stream: NEW_SINCE reads the same log by the same cursor",
   "/api/previews": SIDE,
   "/api/embeddable": SIDE,
+  "/api/pane": SIDE,
   "/api/design/pages": `${SIDE} (a model has DESIGN_PAGES)`,
   "/api/design/frame": IMAGE,
   "/api/scenarios/shot": IMAGE,
@@ -175,6 +182,7 @@ export const BROWSER_ONLY: Record<string, string> = {
   "/api/hub-settings": SETTINGS,
   "/api/hub-chat": SETTINGS,
   "/api/hub-accounts": SETTINGS,
+  "/api/org-accounts": "an organization's credentials: they are managed by its admin, signed in, on the settings page",
   "/api/chat": "the general chat runs an agent on the hub's machine, with the admin token; a host has its own conversation",
   "/api/intake/": "the new-migration wizard: launching takes the admin token",
 };
@@ -235,6 +243,31 @@ async function bridgeCallUnscoped(rpc: (m: string, p: unknown) => Promise<unknow
   }
 }
 
+/** The parts of the host's answer to `ui/initialize` that the App uses. */
+export interface HostContext {
+  theme?: "light" | "dark";
+  displayMode?: string;
+  availableDisplayModes?: string[];
+}
+export interface HostCapabilities {
+  /** Which kinds of content `ui/update-model-context` takes. */
+  updateModelContext?: Record<string, unknown>;
+}
+export interface Host {
+  context: HostContext;
+  capabilities: HostCapabilities;
+}
+/** The mode the fullscreen button leads to; null = the host does not offer it, so there is no button. */
+export function nextDisplayMode({ context }: Host): "inline" | "fullscreen" | null {
+  const to = context.displayMode === "fullscreen" ? "inline" : "fullscreen";
+  return context.availableDisplayModes?.includes(to) ? to : null;
+}
+/** The host takes text as context for its conversation. An empty declaration names no kind it refuses. */
+export function takesContext({ capabilities }: Host): boolean {
+  const c = capabilities.updateModelContext;
+  return !!c && ("text" in c || Object.keys(c).length === 0);
+}
+
 /**
  * The host side of the MCP Apps handshake (SEP-1865): `ui/initialize`, then the `initialized`
  * notification — the host sends nothing to the view before it. Requests the host makes of the view
@@ -267,11 +300,13 @@ export function createBridge(parent: Window, self: Window, onNotification: (meth
   async function init() {
     const r = await rpc("ui/initialize", {
       protocolVersion: "2026-01-26",
+      // The schema's name is `appInfo`: a host on the official SDK refuses the handshake without it.
+      appInfo: { name: "parity-hub", version: "1" },
       clientInfo: { name: "parity-hub", version: "1" },
-      appCapabilities: {},
+      appCapabilities: { availableDisplayModes: ["inline", "fullscreen"] },
     });
     notify("ui/notifications/initialized");
-    return (r ?? {}) as { hostContext?: { theme?: "light" | "dark" } };
+    return (r ?? {}) as { hostContext?: HostContext; hostCapabilities?: HostCapabilities };
   }
   return { rpc, notify, init };
 }

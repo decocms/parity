@@ -6,6 +6,11 @@ import {
 } from "../../../src/checks/lib/plp-sort-order.ts";
 
 describe("extractOrderedProductHrefs", () => {
+  it("reads /produto/ links, and leaves categories, page links and /products itself out", () => {
+    const html = `<a href="/products"></a><a href="/produtos/camisas"></a><a href="/shirts/p/2"></a><a href="/produto/b"></a><a href="/produto/a?cor=1"></a>`;
+    expect(extractOrderedProductHrefs(html)).toEqual(["/produto/b", "/produto/a"]);
+  });
+
   it("extracts /p hrefs in DOM order, deduped", () => {
     const html = `
       <a href="/product-a/p">A</a>

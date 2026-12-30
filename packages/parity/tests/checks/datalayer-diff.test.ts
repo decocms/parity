@@ -211,4 +211,23 @@ describe("analytics sink", () => {
     "https://shop.example.com/out?u=https://www.google-analytics.com/g/collect",
     "https://evilgoogle-analytics.com/g/collect",
   ])("lets %s through", (u) => expect(ANALYTICS_SINK_URL.test(u)).toBe(false));
+
+  it("with purchase-journey off, only the e-commerce events are left out, and that is said", () => {
+    const pv = { event: "page_view", keys: [] };
+    const off = (p: FlowCapture, c: FlowCapture) =>
+      datalayerDiff({
+        ...makeContext({ prodFlows: [p], candFlows: [c], viewports: ["mobile"] }),
+        capabilitiesOff: { "purchase-journey": { reason: "siteProfile: content", source: "default" } },
+      });
+    const excluded = { capability: "purchase-journey", reason: "siteProfile: content", part: "e-commerce events" };
+
+    const lost = off(flow("prod", { pdp: [ev("view_item"), pv] }), flow("cand", { pdp: [ev("x")] }));
+    expect(lost.issues.map((i) => i.id)).toEqual(["datalayer-diff:missing:mobile/purchase-journey/pdp:page_view"]);
+    expect(lost).toMatchObject({ status: "warn", excluded });
+
+    // Only commerce events on the page: nothing was compared, so it is not a pass.
+    const none = off(flow("prod", { pdp: [ev("view_item")] }), flow("cand", { pdp: [ev("view_item")] }));
+    expect(none).toMatchObject({ status: "skipped", issues: [], excluded });
+    expect(none.summary).toContain("e-commerce events excluded: purchase-journey is off");
+  });
 });

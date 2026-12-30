@@ -18,6 +18,7 @@ import { REPORT_CSS, REPORT_JS, THEME_BOOT } from "./html-template.ts";
 import { escapeHtml as esc, humanKey, relPath, renderIssueHtml } from "./issue-html.ts";
 import { buildVisualPrompt } from "./visual-prompt-builder.ts";
 import { notComparedText } from "./visual-split.ts";
+import { excludedLines, isExcluded } from "../scope/capabilities.ts";
 import { evidenceMeta } from "./evidence-version.ts";
 import { renderWaterfall } from "./waterfall.ts";
 
@@ -141,6 +142,14 @@ function renderDashboard(run: Run): string {
       ${
         v.notJudgedInScope?.length
           ? `<div class="verdict-sub" style="color:var(--state-warn)">In scope but nothing compared: ${esc(v.notJudgedInScope.join(", "))}</div>`
+          : ""
+      }
+      ${excludedLines(run.checks)
+        .map((l) => `<div class="verdict-sub">Excluded, not judged: ${esc(l)}</div>`)
+        .join("")}
+      ${
+        v.modulesNotMeasured?.length
+          ? `<div class="verdict-sub">Modules not measured (out of the score): ${esc(v.modulesNotMeasured.join(", "))}</div>`
           : ""
       }
       <div class="verdict-meta">
@@ -399,7 +408,9 @@ function journeyTile(run: Run, pj: CheckResult): Tile {
 function buildTiles(run: Run): Tile[] {
   const tiles: Tile[] = [];
 
-  const pj = run.checks.find((c) => c.name === "purchase-journey-flow");
+  // An excluded check gets no tile: with nothing to count, a tile reads as green.
+  const checks = run.checks.filter((c) => !isExcluded(c));
+  const pj = checks.find((c) => c.name === "purchase-journey-flow");
   if (pj) tiles.push(journeyTile(run, pj));
 
   // Cache
@@ -417,7 +428,7 @@ function buildTiles(run: Run): Tile[] {
   }
 
   // Vitals
-  const vitals = run.checks.find((c) => c.name === "web-vitals-mobile");
+  const vitals = checks.find((c) => c.name === "web-vitals-mobile");
   if (vitals) {
     const s = splitFindings(vitals.issues);
     tiles.push({
@@ -559,7 +570,7 @@ function renderCheckDetailPanel(check: CheckResult, run: Run, runDir: string): s
       <a class="back-link" href="#summary">← Dashboard</a>
       <h2><code>${esc(check.name)}</code></h2>
       <div class="check-detail-meta">
-        <span class="status-pill status-${check.status}">${check.status}</span>
+        <span class="status-pill status-${check.status}">${isExcluded(check) ? "excluded" : check.status}</span>
         <span class="dim">${check.durationMs}ms</span>
         <span class="dim">${check.issues.length} issue${check.issues.length !== 1 ? "s" : ""}</span>
       </div>
@@ -746,7 +757,7 @@ function renderChecksTable(run: Run): string {
             (c) => `
           <tr>
             <td><code>${esc(c.name)}</code></td>
-            <td><span class="status-pill status-${c.status}">${c.status}</span></td>
+            <td><span class="status-pill status-${c.status}">${isExcluded(c) ? "excluded" : c.status}</span></td>
             <td class="num">${c.issues.length}</td>
             <td title="passed / compared units; — = this check does not count">${esc(describeCounts(c) ?? "—")}</td>
             <td class="num">${c.durationMs}ms</td>
@@ -879,7 +890,7 @@ function renderVitalsPanel(run: Run): string {
           ${metricRow("CLS (Cumulative Layout Shift)", entry.prod?.cls, entry.cand?.cls, "score", true)}
         </tbody>
       </table>
-      <div class="hint">prod = Fresh (source of truth) · cand = TanStack · green Δ = cand better than prod · red Δ = regression</div>
+      <div class="hint">prod = source of truth · cand = candidate · green Δ = cand better than prod · red Δ = regression</div>
     </div>`;
   });
   return renderAgenticNav(run) + cards.join("") + renderVitalsOpportunities(run);
@@ -1309,7 +1320,7 @@ function renderCachePanel(run: Run): string {
         <div class="hero-meta">${(report.totalBytes / 1024).toFixed(0)} KB total</div>
       </div>
     </div>
-    <div class="hint">Focus on cand — prod (Fresh) is reference only. Opportunity = static-asset/image/font with hash in URL that is MISS in cand.</div>
+    <div class="hint">Focus on cand — prod is reference only. Opportunity = static-asset/image/font with hash in URL that is MISS in cand.</div>
   </div>
 
   ${renderCategoryBreakdown(report)}

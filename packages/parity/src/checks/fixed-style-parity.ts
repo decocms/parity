@@ -410,6 +410,6 @@ function toIssue(
     summary: `[${pair.viewport}] ${count > 1 ? `${count}x ` : ""}${describeFixed(c)} ${count > 1 ? "are" : "is"} styled differently from prod: ${worst.map((d) => d.text).join("; ")}${extra > 0 ? ` (+${extra} smaller)` : ""}`,
     details: `${diffs.map((d) => d.text).join("\n")}\nSame box on both sides (prod ${JSON.stringify(p.rect)}, cand ${JSON.stringify(c.rect)})${count > 1 ? `; ${count} elements on this page share this exact box and difference` : ""}; recorded at load, scrollY 0, which is why the pixel diff does not see an element that is hidden or faded until a scroll. z-index prod ${p.zIndex} / cand ${c.zIndex} is recorded but not judged. Page URL: ${pair.cand.url}`,
     suggestedFix:
-      "Compare the element's computed background-color and backdrop-filter on prod and cand in devtools (Computed tab) and port the one the finding names; Tailwind v3 -> v4 renames (`backdrop-blur-*`, `bg-white/10`) are the usual cause.",
+      "Compare the element's computed background-color and backdrop-filter on prod and cand in devtools (Computed tab) and port the one the finding names.",
   };
 }

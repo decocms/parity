@@ -798,6 +798,12 @@ export const CheckResult = z.object({
   inconclusive: z.number().int().nonnegative().optional(),
   /** What one unit is: `page-pair` | `flow-step` | ... A free string so a newer unit still parses here. */
   unit: z.string().optional(),
+  /**
+   * Left out because the migration turned `capability` off (`.parity/capabilities.json`). The check
+   * did not run: `status` is `skipped`, and it counts in no verdict, score or total. With `part`, the
+   * check ran and only that part was left out, so the rest of the result counts as usual.
+   */
+  excluded: z.object({ capability: z.string(), reason: z.string(), part: z.string().optional() }).optional(),
 });
 export type CheckResult = z.infer<typeof CheckResult>;
 
@@ -999,7 +1005,7 @@ export const Verdict = z.object({
   /**
    * Formula version that produced `score`. Absent/1 = legacy linear
    * formula (saturated at 0 on real runs); 2 = per-page normalization +
-   * exponential decay. Deltas are only shown between same-version runs.
+   * exponential decay; later ones: see `SCORE_VERSION`. Deltas are only shown between same-version runs.
    */
   scoreVersion: z.number().optional(),
   /** Page-pair count the score was normalized over (score v2). */
@@ -1028,6 +1034,12 @@ export const Verdict = z.object({
    */
   modulesRun: z.array(z.string()).optional(),
   /**
+   * Modules whose checks ran but measured nothing (all skipped, or nothing compared): no entry in
+   * `moduleVerdicts`, no weight in `score` (since score v4; before, each one entered as a 100).
+   * Listed here so the absence is said, never read as a pass. Absent when there is none.
+   */
+  modulesNotMeasured: z.array(z.string()).optional(),
+  /**
    * Modules an automatic decision (not the user, not `--skip`) dropped from
    * this run — e.g. `e2e` dropped because the site auto-detected as
    * `content` profile. Distinct from a module that ran and found nothing:
@@ -1047,9 +1059,9 @@ export type Verdict = z.infer<typeof Verdict>;
  * shape but scoped to one module's checks/issues; see
  * `computeModuleVerdicts` in src/engine/verdict.ts.
  *
- * Deliberately has no `inconclusive`, unlike `Verdict`: `computeModuleVerdicts` only emits an entry
- * for a module that has at least one check, so "measured nothing" cannot be reached here — a module
- * with no checks is absent from the list rather than present with an empty verdict.
+ * Deliberately has no `inconclusive`, unlike `Verdict`: a module that measured nothing is absent
+ * from the list and named in `verdict.modulesNotMeasured`. Widening this enum instead would make
+ * every older CLI throw on the whole report (`Run.parse`).
  */
 export const ModuleVerdict = z.object({
   module: z.string(),

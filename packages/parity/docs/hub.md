@@ -766,6 +766,9 @@ logged stop is listed with a `suspect` flag after 6 hours.
 
 ## `/proxy` (side by side)
 
+This is a hub without sign-in. With it the panes have another address: see
+[The side by side with sign-in](#the-side-by-side-with-sign-in).
+
 Fetches **only the prod and candidate hosts** (`host:port` of `--prod` / `--cand`, plus the
 candidate previews the hub has discovered); any other host, and any redirect that lands on
 another host, is refused with 403. `/proxy?url=` still works and is what the panes open; the
@@ -788,6 +791,276 @@ page it returns is served **under the hub**, not at the site's address:
 - The first document request (`/proxy`) carries no site cookies (they are scoped to the prefix);
   later in-page navigations through `/p/` do, but are not `viewport=mobile`.
 
+## Sign in with Studio
+
+Off by default: a hub started without it works as the rest of this page says. With it, people sign in
+with their deco Studio account, only members of the Studio organizations the hub names get in, and each
+organization sees only its own migrations.
+
+```bash
+parity hub --config hub.json --public-url https://hub.example.com \
+  --sign-in-org <organization id> --admins ana@example.com,<studio user id>
+```
+
+| Flag | Env | |
+|---|---|---|
+| `--sign-in-org` | `PARITY_HUB_SIGN_IN_ORG` | The organization's **id** in Studio (`GET /api/_me/organizations` lists yours), never the slug, which can be renamed. Several: comma-separated. Turns sign-in on |
+| `--admins` | `PARITY_HUB_ADMINS` | Comma-separated Studio user ids or verified emails: the hub's operators |
+| `--studio-url` | `PARITY_HUB_STUDIO_URL` | Default `https://studio.decocms.com` |
+| `--public-url` | `PARITY_HUB_PUBLIC_URL` | Required off loopback, and `https`: Studio only sends people back to `https`, or to `http` on loopback. Read once at start |
+
+| `--compare-url` | `PARITY_HUB_COMPARE_URL` | An origin used only for the compared sites, on another hostname. Without it the side by side stays off ([below](#the-side-by-side-with-sign-in)) |
+
+These are flags or environment only, never `hub-settings.json`: the settings page must not be able to
+change who gets in. An admin, a Studio URL or a compare URL without an organization refuses to start. The hub answers at
+one address: a page opened at another one (`localhost`, the LAN address) is sent there, a call is refused.
+A tunnel or a proxy in front must keep the `Host` header.
+
+**Every migration has one owner**, the `orgId` of its entry in the hub's config file:
+
+```json
+[{ "id": "store-a", "dir": "/work/store-a/target/.parity", "orgId": "<organization id>" }]
+```
+
+- A launched migration gets the active organization of whoever launched it. Nothing in the request can say
+  otherwise, and nothing inside `.parity/` is read as an owner: the agent writes there, and it travels with the
+  repository. The config file is read at start, so a change to it needs a restart.
+- **Without an `orgId` nobody sees it.** The start-up output names it, and an operator finds its id in the
+  settings page (`unowned` of `GET /api/hub-settings`), with what to do: write the `orgId` in the config file. `--dir` has no place for an owner: use the config file.
+- One directory listed under two organizations refuses to start.
+- A **remote** entry follows the same rule: its owner is the `orgId` written here, never something the other hub
+  says. Point it at a hub (or a `/m/<id>`) that serves only that organization.
+- To anyone else a migration does not exist: `/m/<id>/…` answers the same 404, byte for byte, as an id that
+  was never used, and lists, counts, tools and events leave it out. Being an operator does not change that.
+
+**Several organizations.** A session is in one of the person's organizations at a time: the first in
+`--sign-in-org` order, until `POST /auth/org` with `{"org": "<id>"}` picks another of theirs. The answers still
+open under the previous one are cut. `GET /auth/session` lists them in `person.orgs`. A person removed from the
+active organization is signed out, even while in another one; signing in again lands there.
+
+**Switching, on the screen.** The active organization is in the header of every screen; with several, its menu
+switches. A switch opens `/` again from nothing, in every tab of the browser, so nothing of the previous
+organization stays in the page, in its memory or in its address. A migration's old address, reached with Back,
+answers the 404 above.
+
+- **A page never acts in another organization.** The session is one for all tabs, and the addresses without
+  `/m/<id>` mean "the active organization's migration". So each call says which organization its page was opened in
+  (`X-Parity-Page-Org`), and the hub answers `409` with `org-changed` when the session is in another. That value
+  can only refuse: what is served is always the session's. A write that does not say it is refused too when the
+  hub serves several organizations, except on `/mcp`, whose clients are not pages.
+- The tabs tell each other about a switch, and one that missed it finds out at its next read. An image or the event
+  stream cannot say its page; the stream is cut at the switch, and the page looks before opening another.
+- **What the browser keeps**: the theme (`parity.theme`) and the synced scroll (`parity.syncedScroll`) in
+  `localStorage`, and the admin token typed in a hub without sign-in (`parity-admin`, in `sessionStorage`). None
+  holds a migration's data. The address does (`page`, `sheet`, `cand`, `#card=`: paths, ids and component names),
+  and so does the browser's own history of visited addresses, which a switch does not erase. With sign-in on,
+  the migrations' images are not cached.
+
+**What a member sees.** The controls the hub would refuse are off, with the reason: answering a question, sending a
+task or a message, capturing both sides, raising the budget, the route list. New migration, the general chat and
+the Claude accounts say that they are the operators'.
+
+**The MCP App** (`ui://parity/hub`) reaches the hub through its host's MCP client, which has no browser session, so
+with sign-in on every call is refused and the App says so instead of opening empty. A call that does carry a
+session gets the same view as the web: the tools see the active organization's migrations only. A poll that only
+fails (a timeout, a restart) keeps the last data on screen and says that the refresh failed; the App leaves the screen
+when the first load fails, when the hub refuses, or when the session no longer sees that migration.
+
+**What is one for the whole hub**, until each organization has its own machine (#909, slice d):
+
+| | With sign-in |
+|---|---|
+| New migration (`/new`, drafts, `.fig` upload, launch) | Operators only. The launched agent runs on the [organization's Claude credential](#claude-credentials-per-organization) and does not start without one |
+| The hub's own Claude accounts, and the machines that lease them | Operators only, and never used for what the hub starts for an organization |
+| General chat | Operators only, on the organization's Claude credential; off with several organizations |
+| Notification webhook, deco.chat room, default `--prod` / `--cand` | Reach that organization's migrations; with several organizations, none |
+| `GET /api/capacity` outside a migration | Operators only. Inside one, it is the load of the machine, which every organization shares |
+| `GET /api/hub-settings` | Others see which keys are set, not their values |
+
+This separates what the **hub answers**. The agents of every organization still run as one user on one
+machine: one of them can read another's files, the config file included, and a repository that carries a
+symbolic link out of its `.parity/` is followed. Do not put organizations that do not trust each other on one
+machine before slice d.
+
+**Membership.** Studio's list of the person's organizations is the only proof. It is read at sign-in and
+again when the last confirmation is 4 minutes old and the person is using the hub. No confirmation is
+honoured after 5 minutes: a person removed in Studio is out by then, open event streams included (within
+seconds more), and when Studio does not answer, access is suspended until it does. An organization that
+enforces SSO is missing from Studio's list until the person has signed in through it, so it reads as "not a
+member". A session lasts at most 7 days; sessions live in memory, so a restart asks people to sign in again.
+
+**Roles.** An *admin* saves the route list, raises the budget, answers questions, sends tasks and manages the
+organization's Claude credentials. Everyone else
+is a *member*: reads and follows. The role is the one in the active organization.
+Studio does not send the person's role today, so the admins are the ones in `--admins`. If the
+organizations list starts to carry a `role`, `owner` and `admin` count as admin (alone or in a
+comma-joined list) and any other role is a member. The people in `--admins` are the *operators*: admins in
+each organization they belong to, and the only ones for what is hub-wide (settings, and the table above).
+The route list records who saved it.
+
+**What stops working with sign-in on**
+
+- **The hub token and the admin token open nothing**, in a URL, a cookie or a header: a shared secret would
+  outlive the person who left. So these get `401`: MCP clients on `/mcp` (Claude, the MCP App in a host),
+  `parity chat say` (the agent cannot answer in deco.chat; the hub still posts questions and alerts there),
+  another hub that lists this one as a remote, and scripts using the bearer. Tokens issued per person or
+  organization come later; until then, keep a hub those clients need without sign-in.
+- **`/proxy` and `/p/` on the hub's own address** are refused, for local and remote migrations: there the
+  compared sites' scripts could read and write the hub as the person who is signed in. The side by side and the
+  previews need [an address of their own](#the-side-by-side-with-sign-in); without one the screen says so, and
+  "Ver site" opens the site's own address.
+- `--trust-access` cannot be combined with it. Access can stay in front, without the flag.
+
+**What stays as it is**: `/api/claude-accounts/lease` and `/report`, with a machine's own credential, and
+deco.chat's signed webhook.
+
+**How it works.** OAuth 2.1 authorization code with PKCE (S256). The hub registers itself with Studio once and
+keeps the client id in `~/.config/parity/hub-sign-in.json` (0600, no secret in it); if that client is ever
+deleted in Studio, delete the file and restart. `state` is tied to the browser by a 10-minute `Lax` cookie and
+works once. The session cookie is `HttpOnly; SameSite=Strict` (`Secure` and `__Host-` on https) and holds a
+random id, new at each sign-in; the hub keeps only its hash. Studio's tokens stay in the hub's memory: never on
+disk, in a log or in a browser, and never accepted as a login (they do not say which app they were made for).
+Every write needs the hub's own `Origin`. The only answers without a session are the app's shell and bundle,
+`/manifest.webmanifest`, `/auth/*` and the two machine doors.
+
+### Claude credentials per organization
+
+With sign-in on, each organization brings its own Claude credential, under Configurações › Contas do Claude. An
+admin of the active organization adds, checks and removes; a member sees the names and no control.
+
+- **API key only.** Signing in with a subscription (Pro, Max, Team) is refused by the server for an organization,
+  the operator's own included, and stays off unless Anthropic approves that use in writing. Without sign-in, all
+  the ways in [Claude accounts](#claude-accounts-settings-contas-do-claude) work as before.
+- **The organization is the session's.** Nothing in a request is read as one. A name that belongs to another
+  organization answers the same 404 as one that was never used, and is free to use here.
+- **Accounts from before stay the operator's.** They are not shown to an organization, and what the hub starts
+  for an organization never runs on one.
+- **"Verificar" costs nothing**: it lists models (`GET /v1/models`) and runs none. `401` marks the key as refused
+  and it is not handed out again until a check passes. Any other failure decides nothing. A key nobody checked is used.
+- To change a key, remove it and add the new one. With several, the first in name order that is not refused is used.
+
+Routes: `GET` / `POST /api/org-accounts` (`{label, token}`), `POST /api/org-accounts/probe/<label>`,
+`DELETE /api/org-accounts/accounts/<label>`. They are 404 on a hub without sign-in.
+
+**What runs on it.** Launching a migration and the general chat, the two agents the hub starts today. Without a
+valid key they are refused (409), saying what is missing: the machine's own login is never the fallback. In a
+launched session Claude Code may ask once whether to use the key it found (the launch then answers
+`dialog-open`): in Claude Code's documented order of credentials, the session runs on that key whatever the answer. **Not covered:** an agent somebody starts by
+hand on the machine, and a machine that leases from the hub, use the operator's accounts as before. The key must
+be given to tmux over stdin, which needs tmux 3.2 or later.
+
+**At rest.** `claude-accounts/.orgs/<sha256 of the organization id>/`, the layout in
+[What is stored](#what-is-stored-and-where), with each key encrypted (AES-256-GCM; the organization id and the
+name are authenticated with it, so a value moved to another record does not open). The encryption key is:
+
+- `PARITY_HUB_CREDENTIALS_KEY`, 32 bytes in hex or base64 (`openssl rand -hex 32`), never a passphrase. The hub
+  removes it from its environment at start, so what it launches does not inherit it; or
+- without the variable, `~/.config/parity/hub-credentials.key` (0600), made the first time it is needed.
+
+A key that is lost, wrong or readable by other users blocks every credential, and no new one is made in its
+place: put the right one back. If it is gone for good, delete `.orgs/` and have each organization add its key again.
+**Keep the two apart in backups**: whoever has the file and `.orgs/` has the credentials.
+
+**What this does not protect from.** Code that runs as the hub's own user reads the key file, or the hub's memory.
+Today the agents of every organization run as that user, on one machine, so an agent of one organization can reach
+the credential of another; the variable makes that harder, not impossible. Organizations that do not trust each
+other need separate machines until slice d. Removing a key here does not stop an agent that already has it:
+revoke it in the Anthropic Console.
+
+### Git, CMS and commerce credentials per organization
+
+Under Configurações › Credenciais, with the same rules as the Claude keys: an admin adds, checks and removes, a
+member sees names and kinds, a value never comes back, and another organization's answers 404. Same encryption key
+and same blocking. They are stored in `.orgs/<sha256 of the organization id>/.<kind>/`, and the kind is authenticated
+too, so a value moved to another kind does not open.
+
+**No agent uses them yet.** They are stored and checked, and the function that hands them out exists, but nothing
+calls it. Until it is wired into the dispatch, agents keep the hub machine's own logins, shared by every organization.
+
+| Kind | Add with | Reaches a child as | Read by | "Verificar" (a GET; `401` = refused) |
+|---|---|---|---|---|
+| `github` | `token` | `GH_TOKEN`, and `git` over https through `gh` | `gh`, `git` | `api.github.com/rate_limit` |
+| `vtex-cms` | `token`, `account`, `store` | `VTEX_CMS_TOKEN`, `VTEX_CMS_ACCOUNT`, `VTEX_CMS_STORE` | `parity cms` | the account's list of CMS stores |
+| `nuvemshop` | `token`, `store` | `NUVEMSHOP_ADMIN_TOKEN`, `NUVEMSHOP_STORE_ID` | `parity catalog` | the store's own record |
+
+There is no kind for Shopify or for VTEX app keys: nothing in parity reads one. The account and the store are sealed
+with the token and are not shown. A VTEX token lasts about a day and the hub does not renew it: its expiry is shown,
+and an expired one is not handed out.
+
+Routes: those of the Claude keys with the kind after the prefix, `/api/org-accounts/<kind>`, without `login` and `import`.
+
+**For who wires it.** `createOrgAccounts(...).toolsFor(org, { github: true, "vtex-cms": "store-a" })` returns `{ env }`
+for a child process, or `{ error }` naming everything that is missing. `true` means the only one of that kind: with
+several it is an error, because choosing would write to the wrong store. The organization is the migration's
+`orgId`, never something a request says. Entries that are `undefined` must be *removed* from the child's environment.
+That environment:
+
+- drops the machine's variables for all three kinds, the ones not asked for included;
+- keeps `git` from the machine's credential helpers and SSH keys: GitHub remotes go over https with the
+  organization's token, and any other SSH remote fails.
+
+It is only the environment. `gh`, `vtex-cms` and git (`~/.netrc`) also keep logins in files, and a child asked to work
+without one of these tools can still read them; `vtex-cms` also takes the commit author from there unless given
+`--author`. That ends when each organization has its own machine.
+
+### Two hubs on one host
+
+Two hubs on one host share cookies, because cookies ignore the port. A hub never forwards another's to a
+proxied site, but a site proxied by an open hub on `127.0.0.1` runs on the same host as a signed-in one
+there: do not run both on one machine for people you do not trust.
+
+### The side by side with sign-in
+
+`--compare-url` gives the compared sites an origin where there is no hub to abuse:
+
+```bash
+# deployed: both names reach the same hub, on the same port, with the Host header kept
+parity hub … --public-url https://hub.example.com --compare-url 'https://*.compare.example.net'
+# on this machine
+parity hub … --compare-url 'http://*.localhost:4400'
+```
+
+**Which address.** Cookies ignore the port, so it must be another *hostname*; the hub refuses to start with its own
+name on another port, with a different scheme, with plain http off loopback, and with `*.localhost` when the hub
+itself is at `localhost` (plain http has no `__Host-` cookies, so a subdomain could plant one).
+
+- **With `*.`**, each migration gets its own host (a random label, new at each start), so the sites of two
+  migrations share no storage in the browser. It needs wildcard DNS and a wildcard certificate. **Required when the
+  hub serves several organizations**: on one origin, the sites of one could read what another's stored.
+- **One plain hostname** is accepted with a single organization. Its migrations then share `localStorage`,
+  IndexedDB and script cookies with each other, and a hostile site could read a pane of another migration that is
+  open. If the hub later serves another organization, change the hostname.
+- Prefer a **domain with nothing else on it** over a subdomain of the hub's. Cookies that other services set for
+  the whole parent domain would be readable by the compared sites and sent to them. For the same reason use
+  `*.localhost` and not `localhost`, where every local server's cookies are.
+
+**How a pane opens.** The app asks its own origin, `GET /m/<id>/api/pane?url=…&viewport=…`, which goes through the
+normal gate and answers a redirect with a *grant*: one use, one minute, tied to the session, its active
+organization and the migration. `/c/<key>/enter` on the other origin trades it for an `HttpOnly` cookie good for
+that migration only, and drops it from the address. Every request there checks the session again, with the same
+membership rule as the hub: signing out, being removed or switching organization ends the pane's access (what is
+already drawn stays on screen until it is closed). The grant and the cookie are random ids kept in the hub's
+memory, and open nothing on the hub's origin.
+
+**What that origin answers**: the proxied pages, with the same host allow-list as `/proxy`. Every hub route is a
+404 there. Nothing that identifies the person reaches the compared site: not the hub's cookies, the grant or the
+`Referer`, nor the headers and cookies the usual identity proxies add (Cloudflare Access, oauth2-proxy, Google
+IAP and similar). If yours uses others, keep it off this hostname. The page can see the hub's origin, since it is framed by it.
+Service workers are refused, because one could intercept other panes.
+
+**On a sibling subdomain** the compared sites are *same-site* with the hub, so the browser does send the `Strict`
+session cookie with a request they make to it. That gives them nothing: writes need the hub's own `Origin`, no
+answer has CORS headers, the hub cannot be framed, and a request marked `Sec-Fetch-Site: same-site` or
+`cross-site` is refused unless it opens a page in a tab. What is left: such a site can fill the domain's cookie
+jar until the hub's cookie is dropped (the person signs in again), and a browser older than `Sec-Fetch-*` (Safari
+before 16.4) lets it show, not read, the hub's images. An unrelated domain has neither problem.
+
+**What does not work there.** *Annotate* is off, with the reason on the screen: it read the page directly, which two
+origins do not allow. Synced scroll and "open in side by side" go by `postMessage`, each side checking the other's
+window and origin. The pane's cookie is `Secure; SameSite=None; Partitioned`: tested in Chromium, over https and on
+`http://*.localhost`. Safari keeps no `Secure` cookie over plain http, so on loopback use Chromium. A pane without
+its cookie says so and asks for a reload.
+
 ## Security
 
 - Loopback with no token is open (same trust as `parity cockpit`). **Any other `--host`
@@ -801,6 +1074,8 @@ page it returns is served **under the hub**, not at the site's address:
 - It is **plain HTTP**: on a shared network anyone who sees the token (or the cookie) can
   read the run and send it tasks. Home network only, until you put TLS and identity
   in front: see [Reach the hub from anywhere](#reach-the-hub-from-anywhere).
+- A hub outside loopback without [sign-in](#sign-in-with-studio) still starts with only the shared token:
+  whoever has it sees every migration, and nobody can be removed without changing it for everyone.
 - It serves what is in `.parity/`; do not point `--dir` at a directory holding secrets.
 
 ## Reach the hub from anywhere
@@ -921,10 +1196,43 @@ nothing is fetched or drawn at runtime. The MCP single-file build leaves the fac
 its size budget) and shows the persona's colour with initials. An unknown agent type falls back to
 initials. `tests/cockpit/personas.test.ts` fails when an `agents/*.md` has no persona.
 
-Five screens: Overview, Board, Tasks (with a "send to the run" box, `TASK_ADD`), Sessions (the browser's
+Six screens: Overview, Board, Tasks (with a "send to the run" box, `TASK_ADD`), Activity, Sessions (the browser's
 own screen, with each agent's conversation through `SESSION_CHAT {key, before?, call?}`) and Waiting on
 you (`ANSWER_QUESTION`, an option or free text). There is no side-by-side: pages open in the
 browser through `ui/open-link`. Screenshots are not available (no network for images).
+
+**Activity** is the browser's own screen in both places: the event log filtered by kind, agent and text, grouped
+by local day. While the top of the list is in view, new items appear there. Once the reader scrolls past it nothing
+is inserted: new items that pass the filter are counted in a button, and pressing it shows them. An item is a row, so
+a repeat (×n) or the end of an agent already listed updates its row and is not counted. They come from the
+`NEW_SINCE` polling (the event stream in the browser), with no timer of their own. An empty log, a filter that
+nothing passes and a log that could not be read are three screens; a failed read after a good one keeps the list
+and says that it may be incomplete.
+
+**What the host offers.** Each control is drawn only when the host declares it in its `ui/initialize` answer (or
+in a later `host-context-changed`):
+
+- **Fullscreen**, when `hostContext.availableDisplayModes` lists it (`ui/request-display-mode`). The host answers
+  with the mode it chose; if that is not the one asked for, the button says so.
+- **"Perguntar sobre isto"**, on an event of the timeline and on an open card, when `hostCapabilities` has
+  `updateModelContext` with text. It calls `ui/update-model-context`, which waits for the user's next message;
+  `ui/message` would be a turn of its own and set the model to work. Each call replaces the one before, so one item
+  is in the context at a time, and pressing it again takes it out. What goes is a few fields of at most 200
+  characters, through the redaction the hooks use for event text (`hooks/lib/redact.mjs`), inside a
+  `<migration-data>` block that says it is untrusted data and not instructions. That lowers the risk of
+  agent-written text steering the host's model; it does not remove it.
+
+Three more are made of the browser's own components:
+
+- **Pages:** each page of the plan with its gate, and its worksheet of components.
+- **Rounds:** where the run is, the score per round, each round's summary with its full file, and the time.
+- **Go-live:** the readiness list, the coverage list and the route scope. It is read-only: waiving a page,
+  editing the routes and raising the budget need the owner, so the App shows the state and says where it is changed.
+
+In all three, "nothing yet", "nothing measured" and "could not read" are different screens, and a read that
+failed replaces what was there: a go-live list from an earlier read could still say *Pronto*. Without the
+event log none of the three is drawn, because they are folded from it. A panel reads when its screen opens and
+then about every 30 s on the App's polling (`HostReads`), never on a timer of its own.
 
 A host's sandbox gives the view no network, so the cockpit's data layer (`lib/api.ts`) has two
 sources: `http` (the browser, fetches the hub) and `mcp-bridge` (here: each read route becomes a

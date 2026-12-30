@@ -3,12 +3,13 @@ import { interruptedFlows } from "../qa/runs.ts";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { allowsEverything, inScope, scopeOrExit } from "../scope/routes.ts";
+import { capabilitiesDir, capabilitiesOffOrExit, excludedLines, offMessage, offOwner } from "../scope/capabilities.ts";
 import chalk from "chalk";
 import ora from "ora";
 import { renameSync } from "node:fs";
 import type { Browser, Video } from "playwright";
 import { aggregateAudit, runAuditForPage } from "../audit/index.ts";
-import { ALL_CHECKS, type CheckContext } from "../checks/index.ts";
+import { ALL_CHECKS, type CheckContext, excludedByCapability } from "../checks/index.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
 import { installVitalsCollector } from "../engine/collect.ts";
 import { type CrawlOptions, type CrawlSummary, crawlSite } from "../engine/crawl.ts";
@@ -37,6 +38,8 @@ export interface E2eCommandOptions {
   /** Site profile decided by the caller (e.g. `sweep`); beats `.parityrc.json` `profile`. */
   profile?: "commerce" | "content";
   flows: string;
+  /** `flows` was worked out by a caller, not typed: same meaning as `RunOptions.derived`. */
+  derived?: boolean;
   viewports: string;
   cep: string;
   /** Add-to-cart confirmation deadline in ms (overrides rc.addToCartConfirmMs). Issue #143. */
@@ -161,6 +164,24 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
   }
   const routesScope = scopeOrExit({ routes: opts.routes });
   let flows = parseFlows(opts.flows);
+  const capabilitiesOff = capabilitiesOffOrExit(capabilitiesDir(opts.routes));
+  const offFlows = flows.flatMap((flow) => {
+    const owner = offOwner(capabilitiesOff, "flows", flow);
+    return owner ? [{ flow, owner }] : [];
+  });
+  if (offFlows.length > 0) {
+    // Same rule as `run` (`offRequests`): naming what a decision turned off is an error, a default is
+    // dropped out loud, and a request with nothing left is not a run.
+    const refused = offFlows.filter(
+      (x) => !opts.derived && opts.flows?.trim() && (x.owner.source === "file" || offFlows.length === flows.length),
+    );
+    for (const x of refused) console.error(chalk.red(`  ✖ ${offMessage(`flow ${x.flow}`, x.owner)}`));
+    if (refused.length > 0) return 2;
+    flows = flows.filter((f) => !offFlows.some((x) => x.flow === f));
+    if (!opts.json)
+      for (const x of offFlows)
+        console.log(chalk.yellow(`  flow ${x.flow} excluded: ${x.owner.capability} is off (${x.owner.reason})`));
+  }
   if (routesScope) {
     // Flows click through nav/category/PDP links, which a URL filter cannot bound; only the home
     // flow can be pinned, and only when the home is in scope.
@@ -236,8 +257,8 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
   const homeHtml = await fetchHomeHtml(opts.url, primaryViewport);
   if (homeHtml) {
     platform = detectPlatform({ url: opts.url, html: homeHtml });
-    if (platform !== "custom" && !opts.json) {
-      console.log(chalk.dim(`  Detected platform: ${platform}`));
+    if (!opts.json) {
+      console.log(chalk.dim(`  Detected platform: ${platform === "custom" ? "unknown" : platform}`));
     }
   }
   const wantsAutoSelectors = opts.autoSelectors !== false && isLlmAvailable();
@@ -439,7 +460,7 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
   const auditSpinner = opts.json
     ? null
     : ora("Audit checks (vitals/console/network/images/seo)…").start();
-  const auditResults = allPages.map(runAuditForPage);
+  const auditResults = allPages.map((p) => runAuditForPage(p, { vitals: !capabilitiesOff.perf }));
   const audit = aggregateAudit(auditResults);
   if (auditSpinner) auditSpinner.succeed(`${audit.totals.issues} audit issue(s)`);
 
@@ -456,11 +477,12 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
     ignore,
     outDir: paths.screenshotsDir,
     viewports,
+    capabilitiesOff,
   };
   const flowCheckResults: CheckResult[] = [];
   for (const check of ALL_CHECKS) {
     try {
-      const r = await check(checkCtx);
+      const r = excludedByCapability(check, checkCtx) ?? (await check(checkCtx));
       flowCheckResults.push(r);
     } catch (err) {
       flowCheckResults.push({
@@ -476,6 +498,8 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
   const flowIssues = flowCheckResults.flatMap((r) => r.issues);
   if (checkSpinner)
     checkSpinner.succeed(`${flowCheckResults.length} check(s), ${flowIssues.length} flow issue(s)`);
+
+  const excluded = excludedLines(flowCheckResults);
 
   // ─── Aggregate + write report ───
   const durationMs = Date.now() - startedAt;
@@ -500,6 +524,7 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
     url: opts.url,
     generatedAt: new Date().toISOString(),
     durationMs,
+    excluded,
   });
   writeFileSync(paths.reportHtml, html, "utf8");
   writeRunReportJson(paths.runDir, {
@@ -551,6 +576,7 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
     );
   } else {
     printSummary(enriched, paths.reportHtml);
+    for (const line of excluded) console.log(chalk.dim(`  excluded: ${line}`));
   }
 
   const worstSev =

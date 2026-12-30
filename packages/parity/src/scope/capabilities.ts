@@ -1,11 +1,14 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { z } from "zod";
 import { emitEvent } from "../events.ts";
+import { recordedProfile } from "../learned/platform.ts";
+import type { CheckResult, FlowName } from "../types/schema.ts";
 
 /**
  * What a migration turns on and off (`<dir>/.parity/capabilities.json`): the ONE registry, and the
- * one map from a capability to the checks and agents it owns.
+ * one map from a capability to the checks, flows and agents it owns. A flow is listed only when no
+ * baseline check needs it (`search` is not: `search-presence` reads it).
  *
  * Same contract as `routes.json`: opt-in, one reader (`parity capabilities --json`), one writer
  * (`parity capabilities set|enable|disable`), and an invalid file is an error, never "all on".
@@ -19,6 +22,7 @@ export const CAPABILITIES = {
   "purchase-journey": {
     description: "cart, minicart and checkout",
     checks: ["purchase-journey-flow", "cart-reveal-mode-divergence", "cart-interactions-flow", "checkout-panels"],
+    flows: ["purchase-journey", "cart-interactions", "checkout"],
     agents: [],
   },
   catalog: {
@@ -33,13 +37,17 @@ export const CAPABILITIES = {
       "plp-sorting",
       "plp-controls",
     ],
+    flows: ["plp", "pdp"],
     agents: ["catalog-migrator"],
   },
-  "cms-content": { description: "writing content to the target CMS", checks: [], agents: ["cms-writer"] },
-  login: { description: "sign-in and the account area", checks: ["login-flow"], agents: [] },
-  perf: { description: "Web Vitals and performance work", checks: ["web-vitals-mobile"], agents: ["perf-optimizer"] },
-  "browser-sweep": { description: "the `parity sweep` probes", checks: ["sweep-flows"], agents: ["sweeper"] },
-} as const satisfies Record<string, { description: string; checks: readonly string[]; agents: readonly string[] }>;
+  "cms-content": { description: "writing content to the target CMS", checks: [], flows: [], agents: ["cms-writer"] },
+  login: { description: "sign-in and the account area", checks: ["login-flow"], flows: ["login", "account-area"], agents: [] },
+  perf: { description: "Web Vitals and performance work", checks: ["web-vitals-mobile"], flows: [], agents: ["perf-optimizer"] },
+  "browser-sweep": { description: "the `parity sweep` probes", checks: ["sweep-flows"], flows: ["adversarial"], agents: ["sweeper"] },
+} as const satisfies Record<
+  string,
+  { description: string; checks: readonly string[]; flows: readonly FlowName[]; agents: readonly string[] }
+>;
 
 export type Capability = keyof typeof CAPABILITIES;
 const IDS = Object.keys(CAPABILITIES) as [Capability, ...Capability[]];
@@ -157,16 +165,27 @@ function readJson(file: string): unknown {
   }
 }
 
+/** A record the defaults come from. Absent is fine; `null`, a list or a string would read as "nothing recorded" = all on. */
+// biome-ignore lint/suspicious/noExplicitAny: both files are read raw, so an older intake never throws here
+function readRecord(file: string): any {
+  const raw = readJson(file);
+  if (raw !== undefined && (typeof raw !== "object" || raw === null || Array.isArray(raw)))
+    throw new InvalidFile(file, "not a JSON object");
+  return raw;
+}
+
 /**
  * Why each capability starts off. Absent = on: only a recorded answer turns something off.
  * `scope.catalog: false` is NOT read: it means "do not move the catalog between platforms", which
  * most stores answer, and it must not silence the listing and product page checks.
  */
 function offByDefault(dir: string): Partial<Record<Capability, string>> {
-  // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
-  const state = readJson(join(dir, "migration.json")) as any;
-  // biome-ignore lint/suspicious/noExplicitAny: read raw so an older intake never throws here
-  const intake = readJson(join(dir, "intake.json")) as any;
+  const stateFile = join(dir, "migration.json");
+  const state = readRecord(stateFile);
+  const intake = readRecord(join(dir, "intake.json"));
+  // null is the seeded value, before discovery decides. Anything else is a typo, not "a store".
+  if (![undefined, null, "content", "commerce"].includes(state?.siteProfile))
+    throw new InvalidFile(stateFile, `siteProfile is ${JSON.stringify(state.siteProfile)}, expected "content" or "commerce"`);
   const off: Partial<Record<Capability, string>> = {};
   if ((state?.accounts?.loginTest ?? intake?.accounts?.loginTest) === "none") off.login = "intake: accounts.loginTest is none";
   if (intake?.scope?.cmsContent === false) off["cms-content"] = "intake: scope.cmsContent is false";
@@ -248,4 +267,73 @@ export function writeCapabilities(dir: string, change: Record<string, boolean>, 
   const flat = (c: Record<Capability, CapabilityState>) => Object.fromEntries(IDS.map((id) => [id, c[id].enabled]));
   const from = flat(before.capabilities);
   emitEvent(dir, "capabilities-changed", { by: opts.by, from, to: { ...from, ...change } });
+}
+
+/** Every capability that is off, with the reason each report shows. Empty = nothing is excluded. */
+export type CapabilitiesOff = Partial<Record<Capability, { reason: string; source: "file" | "default" }>>;
+
+/**
+ * What a run in `dir` must leave out. Empty when the registry is not in force: no capabilities.json
+ * and no recorded `siteProfile`, i.e. outside a migration or before discovery decided. Throws on an
+ * invalid registry.
+ */
+export function capabilitiesOff(dir: string): CapabilitiesOff {
+  const r = resolveCapabilities(dir);
+  if (r.state === "invalid") throw new InvalidFile(r.file, r.reason);
+  if (r.state === "none" && !recordedProfile(dir)) return {};
+  return Object.fromEntries(
+    IDS.filter((id) => !r.capabilities[id].enabled).map((id) => {
+      const { reason = "no reason recorded", source } = r.capabilities[id];
+      return [id, { reason, source }];
+    }),
+  );
+}
+
+/** The migration a single-site command belongs to: where its `--routes` points, else the cwd's `.parity`. */
+export const capabilitiesDir = (routes?: string): string =>
+  !routes ? ".parity" : routes.endsWith(".json") ? dirname(routes) : routes;
+
+/** For CLI entry points: what is off, or exit 2 with the reason when the registry is invalid. */
+export function capabilitiesOffOrExit(dir: string): CapabilitiesOff {
+  try {
+    return capabilitiesOff(dir);
+  } catch (e) {
+    if (!(e instanceof InvalidFile)) throw e;
+    console.error(`\n  ✖ ${e.message}. Nothing ran: an invalid registry is never read as "all on" (see parity capabilities)\n`);
+    process.exit(2);
+  }
+}
+
+/** The capability that turned this check or flow off, or undefined when it applies. */
+export function offOwner(off: CapabilitiesOff | undefined, kind: "checks" | "flows", name: string) {
+  for (const id of IDS) {
+    const state = off?.[id];
+    if (state && (CAPABILITIES[id][kind] as readonly string[]).includes(name)) return { capability: id, ...state };
+  }
+  return undefined;
+}
+
+/** The flows someone turned ON in the file, whatever the site is. A default "on" is not a decision. */
+export function flowsTurnedOn(dir: string): ReadonlySet<string> {
+  const r = resolveCapabilities(dir);
+  if (r.state !== "valid") return new Set();
+  return new Set(IDS.filter((id) => r.file?.enabled[id]).flatMap((id) => [...CAPABILITIES[id].flows]));
+}
+
+/** How to undo it: the answer to every request for something that is off. Flags only narrow a run. */
+export const offMessage = (what: string, o: { capability: string; reason: string }) =>
+  `${what}: capability ${o.capability} is off (${o.reason}). A flag never turns it back on; use \`parity capabilities enable ${o.capability}\``;
+
+/** The whole check was left out. `part` means it ran and only that part was. */
+export const isExcluded = (c: Pick<CheckResult, "excluded">): boolean => Boolean(c.excluded && !c.excluded.part);
+
+/** One line per capability: what it left out of these results and why. */
+export function excludedLines(checks: Pick<CheckResult, "name" | "excluded">[]): string[] {
+  const by = new Map<string, string[]>();
+  for (const { name, excluded: e } of checks) {
+    if (!e) continue;
+    const key = `${e.capability} off (${e.reason})`;
+    by.set(key, [...(by.get(key) ?? []), e.part ? `${name} (${e.part})` : name]);
+  }
+  return [...by].map(([key, names]) => `${key}: ${names.join(", ")}`);
 }

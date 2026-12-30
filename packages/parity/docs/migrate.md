@@ -116,9 +116,10 @@ things to port).
 ### Page kinds and the site profile
 
 `classifyPath` reads URL shape, and a single-segment slug fits a store
-department as well as an "about" or "blog" page. A storefront kind (`plp`,
+department as well as a content page (only the obvious ones, such as `/about` and
+`/blog`, are `other` by name). A storefront kind (`plp`,
 `pdp`) is only assigned when the site profile (the one `parity run` uses:
-`commerce` / `content`, from the commerce backend and platform signals in the
+`commerce` / `content`, from the commerce backend, platform and cart/buy signals in the
 home HTML) is `commerce`. On a `content` site those pages are `other`, and the
 decision is written to `pages[].kindEvidence` so a reader can see what was
 considered. On a content site `category-auto` and `pdp-auto` are skipped (there is
@@ -766,10 +767,30 @@ learned-selectors.json
 | --- | --- | --- |
 | `migration-plan.json` | 8 KB | **yes** — decisions + progress |
 | `migration.json` (orchestrator state) | small | no — phase/round/budget, machine-local, conflicts on every run |
+| `steps/<dispatchId>.jsonl` | grows | no — what agents read and ran in the target; see below |
 | `manifest.json` | 7.1 MB | no — regenerable capture |
 | `capture.json` | 7.0 MB | no — regenerable capture |
 | `report.html` | 4.0 MB | no — regenerable, screenshots inlined |
 | `learned-selectors.json`, `.parity-cache/` | — | no — caches |
+
+### The step ledger (`.parity/steps/`)
+
+One file per dispatch run over the Claude Agent SDK, one JSON line per step: text, reasoning, tool
+start and end, permissions, API retries, rate limits, compaction, subagents, router decisions and the
+result with its cost. `events.jsonl` keeps the milestones of the run; this is what an agent did
+between two of them. The writer and the reader are `packages/parity/src/steps/ledger.ts`; no command
+or hub screen reads it yet.
+
+- **Identity.** Every step has `dispatchId`, a `seq` that only grows inside the dispatch (also after a
+  restart), `toolUseId` and `parentAgent` (null on the main thread).
+- **Secrets** are redacted before the write, and only then is a field cut to 64 K
+  characters (counted after redaction). `truncated` names each cut field with its original size in
+  bytes. Redaction prefers too much: a long hash or id in a command is replaced too.
+- **Gaps are reported.** A failed write is queued and retried in order. What is given up becomes a
+  `steps-lost {dispatchId, count}` line in the ledger and in `events.jsonl`; a corrupt or torn line and
+  a jump in `seq` are reported as gaps by the reader. A message type the SDK adds later is an `unknown`
+  step.
+- **Never committed.** The rule above covers it, and the directory carries its own `.gitignore`.
 
 ### Re-capturing does not revert decisions
 

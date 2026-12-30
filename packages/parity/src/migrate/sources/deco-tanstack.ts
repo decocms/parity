@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { skill } from "../../llm/skill.ts";
 import type { Source, SourceComponent, SourceInventory } from "./types.ts";
 import { walkFiles } from "./walk.ts";
 
@@ -110,14 +111,9 @@ export const decoTanstack: Source = {
   label: "Deco (TanStack Start)",
   detect: (dir) => detectDecoTanstackMajor(dir) !== null,
   inventory,
-  playbook: `## Source: Deco on TanStack Start
-Sections live in \`src/sections/*.tsx\` (React); saved content in \`.deco/blocks/*.json\`.
-**v7** (@decocms/blocks 7, @decocms/tanstack): the framework packages own the worker,
-invoke (\`/deco/invoke\` keys in generated \`invoke.gen.ts\`), the manifest (\`manifest.gen.ts\`)
-and async section rendering. **v8**: that is site code — \`.deco/index.ts\` (block map),
-\`src/server/*.functions.ts\` (one \`createServerFn\` per invoke key), the site's own worker
-entry and cache; no async rendering. Read the major from \`package.json\` /
-\`.deco/schema.gen.json\` (\`blocksMajor\`) before assuming either layout.`,
+  get playbook() {
+    return skill("migration-prompt", "source-deco-tanstack.md");
+  },
 };
 
 /** The TanStack packages `@decocms/tanstack` binds to. */

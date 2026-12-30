@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { type MenuLinkVisit, isNotFoundText, menuLinkIssues } from "../../src/engine/menu-audit.ts";
+import {
+  type MenuLinkVisit,
+  isNotFoundText,
+  menuLinkIssues,
+  productPathsOnPage,
+} from "../../src/engine/menu-audit.ts";
 
 const visit = (o: Partial<MenuLinkVisit> & { text: string; path: string }): MenuLinkVisit => ({
   link: { href: `https://shop.example${o.path}`, text: o.text, menu: o.link?.menu ?? "desktop" },
@@ -92,6 +97,33 @@ describe("menuLinkIssues", () => {
   it("a link that never answered is inconclusive, not broken", () => {
     const [i] = menuLinkIssues([visit({ text: "Outlet", path: "/outlet", status: 0 })]);
     expect(i?.inconclusive).toBe(true);
+  });
+});
+
+describe("which links of a menu page are products", () => {
+  it("the menu's own /produtos/ categories do not fill an empty listing; its products do", () => {
+    const menu = new Set(["/produtos/camisas", "/black-friday-2025", "/blue-shirt/p"]);
+    const paths = ["/produtos/camisas/", "/black-friday-2025", "/shirts/p/2", "/products"];
+    expect([...productPathsOnPage(paths, menu)]).toEqual([]);
+    expect([
+      ...productPathsOnPage([...paths, "/blue-shirt/p", "/produtos/camisa-azul"], menu),
+    ]).toEqual(["/blue-shirt/p", "/produtos/camisa-azul"]);
+  });
+
+  it("no product recognised anywhere in the menu is 'could not tell', not N empty categories", () => {
+    const visits = [
+      visit({ text: "Camisas", path: "/camisas", products: 0 }),
+      visit({ text: "Bolsas", path: "/bolsas", products: 0 }),
+    ];
+    const issues = menuLinkIssues(visits);
+    expect(issues).toHaveLength(2);
+    expect(issues.every((i) => i.inconclusive && i.severity === "low")).toBe(true);
+    // One category that does show products proves the rule reads this store: the empty one is real.
+    const known = menuLinkIssues([...visits, visit({ text: "Sapatos", path: "/sapatos" })]);
+    expect(known.map((i) => [i.severity, i.inconclusive])).toEqual([
+      ["high", undefined],
+      ["high", undefined],
+    ]);
   });
 });
 

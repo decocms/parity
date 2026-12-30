@@ -60,6 +60,7 @@ import { routesAddCommand, routesRemoveCommand, routesSetCommand, routesShowComm
 import { scenariosCommand } from "./commands/scenarios.ts";
 import { qaChecklistAddCommand, qaChecklistInitCommand, qaChecklistListCommand, qaChecklistRecordCommand } from "./commands/qa-checklist.ts";
 import { e2eCommand } from "./commands/e2e.ts";
+import { evalReportCommand, evalScoreCommand } from "./commands/eval.ts";
 import { eventCommand } from "./commands/event.ts";
 import { execCommand } from "./commands/exec.ts";
 import { knowledgeGapCommand, knowledgeGapsCommand } from "./commands/knowledge.ts";
@@ -220,9 +221,9 @@ program
   )
   .option(
     "--prod <url>",
-    "Production URL (source of truth, e.g. Fresh site). Omit for a single site — the run will point you to `parity e2e` (issue #141).",
+    "Production URL (source of truth). Omit for a single site — the run will point you to `parity e2e` (issue #141).",
   )
-  .requiredOption("--cand <url>", "Candidate URL (migrated site, e.g. TanStack)")
+  .requiredOption("--cand <url>", "Candidate URL (migrated site)")
   .option(
     "--preset <name>",
     "Bundle of defaults: smoke (fast, ~30s, no LLM) | full (deep audit) | ci (CI-tuned)",
@@ -240,7 +241,7 @@ program
   )
   .option(
     "--prod-cookie <name=value>",
-    "Cookie set on every prod browser context and plain request; repeatable. Pins prod to one A/B variant (e.g. a Fresh-vs-TanStack bucket cookie) so the run does not compare whichever build each fresh context drew. Values are redacted in logs and report.json.",
+    "Cookie set on every prod browser context and plain request; repeatable. Pins prod to one A/B variant (e.g. the bucket cookie of an old-vs-new build split) so the run does not compare whichever build each fresh context drew. Values are redacted in logs and report.json.",
     collectCookie,
     [],
   )
@@ -343,7 +344,7 @@ program
   )
   .option(
     "--accept-prod-quirks",
-    "Demote prod-side cart-empty journey failures (VTEX session quirk) from failed to skipped. The cart-reveal-mode-divergence check still emits critical if prod/cand markup intents differ, so this flag never masks a real regression. See issue #12.",
+    "Demote prod-side cart-empty journey failures (the session loses the cart between pages) from failed to skipped. The cart-reveal-mode-divergence check still emits critical if prod/cand markup intents differ, so this flag never masks a real regression. See issue #12.",
     false,
   )
   .option(
@@ -430,9 +431,11 @@ program
   )
   .option(
     "--profile <type>",
-    "Site profile: commerce | content. Scopes modules/flows/CEP. `content` (blog/custom site with no storefront) drops the e2e purchase journey, scopes flows to the homepage, and skips CEP. Auto-detected from the platform when omitted. Issues #254/#255.",
+    "Site profile: commerce | content. Scopes modules/flows/CEP. `content` (blog/custom site with no storefront) drops the e2e purchase journey, scopes flows to the homepage, and skips CEP. Auto-detected from the prod home page when omitted. Issues #254/#255.",
   )
-  .action(async (opts) => {
+  .action(async (opts, cmd: Command) => {
+    // `--flows purchase-journey` equals the default: only commander knows whether it was typed.
+    opts.flowsGiven = opts.flow !== undefined || cmd.getOptionValueSource("flows") === "cli";
     // --flow is just sugar for --flows with a single value
     if (opts.flow) {
       opts.flows = opts.flow;
@@ -2234,7 +2237,7 @@ program
   .option("--no-auto-selectors", "Skip LLM-based selector discovery")
   .option(
     "--accept-prod-quirks",
-    "Demote prod-side cart-empty journey failures (VTEX session quirk) from failed to skipped. The cart-reveal-mode-divergence check still emits critical if prod/cand markup intents differ, so this flag never masks a real regression. See issue #12.",
+    "Demote prod-side cart-empty journey failures (the session loses the cart between pages) from failed to skipped. The cart-reveal-mode-divergence check still emits critical if prod/cand markup intents differ, so this flag never masks a real regression. See issue #12.",
     false,
   )
   .option("--pt", "Tell the LLM to respond in Brazilian Portuguese. Issue #67.")
@@ -2254,15 +2257,15 @@ program
   )
   .description(
     [
-      "User Navigation Benchmark: warm before/after story for a Fresh→TanStack migration.",
+      "User Navigation Benchmark: warm before/after story for a migration.",
       "Simulates a real journey (home → PLP → scroll/paginate → PDP → switch variant) on",
       "both sites, hovering to prefetch and warming caches first, times each phase, records",
       "a HAR, measures Web Vitals with Lighthouse, and emits ONE self-contained HTML report",
       "(PT/EN toggle) you can share with a client.",
     ].join("\n"),
   )
-  .requiredOption("--prod <url>", "Production URL (Fresh — the 'before')")
-  .requiredOption("--cand <url>", "Candidate URL (TanStack — the 'after')")
+  .requiredOption("--prod <url>", "Production URL (the 'before')")
+  .requiredOption("--cand <url>", "Candidate URL (the 'after')")
   .option("--viewports <list>", "mobile,desktop (pick one or both)", "mobile,desktop")
   .option("--warmup-runs <n>", "Journey passes to warm caches before measuring", "2")
   .option("--measured-runs <n>", "Measured passes per side (median, kills variance)", "3")
@@ -2278,7 +2281,7 @@ program
   )
   .option(
     "--journey <type>",
-    "Journey shape: commerce (home→PLP→PDP→variant) | content (home→page A→page B, for blog/custom sites with no PLP/PDP). Auto-detected from the platform when omitted. Issue #251.",
+    "Journey shape: commerce (home→PLP→PDP→variant) | content (home→page A→page B, for blog/custom sites with no PLP/PDP). Auto-detected from the prod home page when omitted. Issue #251.",
   )
   .option(
     "--pages <paths>",
@@ -2354,7 +2357,7 @@ program
 program
   .command("css-trace")
   .description(
-    "Inspect which CSS rules (from which stylesheets) are affecting a DOM element. Single URL mode lists every matched rule; --prod + --cand mode diffs computed styles between Fresh and TanStack sides.",
+    "Inspect which CSS rules (from which stylesheets) are affecting a DOM element. Single URL mode lists every matched rule; --prod + --cand mode diffs computed styles between the prod and cand sides.",
   )
   .option("--url <url>", "Single URL to inspect (mutually exclusive with --prod/--cand)")
   .option("--prod <url>", "Production URL (for comparison mode)")
@@ -2822,7 +2825,7 @@ program
     (v: string, prev: string[]) => [...prev, v],
     [] as string[],
   )
-  .option("--config <file>", "JSON list of migrations, local ({id,name,dir}) or another hub ({id,name,url,token}). Default: ~/.config/parity/hub.json when no --dir is given")
+  .option("--config <file>", "JSON list of migrations, local ({id,name,dir}) or another hub ({id,name,url,token}); `orgId` is the owner when people sign in. Default: ~/.config/parity/hub.json when no --dir is given")
   .option("--output <dir>", "Directory holding runs/ (default: <dir>/parity-output)")
   .option("--host <host>", "Interface to bind. Anything but loopback requires --token.", "127.0.0.1")
   .option("--port <port>", "Port to bind", "4400")
@@ -2836,6 +2839,10 @@ program
   .option("--cand <url>", "Candidate URL for the side-by-side panes. The panes proxy only the prod and candidate hosts.")
   .option("--notify-url <url>", "Incoming webhook (Slack, Google Chat, Discord…) told about each new parked question and each run that stops, so the owner hears without opening the hub (or PARITY_HUB_NOTIFY_URL)")
   .option("--public-url <url>", "The hub's public address, linked from each notification (or PARITY_HUB_PUBLIC_URL)")
+  .option("--sign-in-org <id>", "People sign in with deco Studio, and only members of this organization (its Studio id, not the slug; several: comma-separated) get in, each to its own migrations (`orgId` in the config file) (or PARITY_HUB_SIGN_IN_ORG). The hub token and the admin token stop working, and the side by side needs --compare-url. Off loopback it needs an https --public-url. See docs/hub.md")
+  .option("--admins <list>", "With --sign-in-org: who may change things, as comma-separated Studio user ids or verified emails (or PARITY_HUB_ADMINS). Everyone else in the organization only reads")
+  .option("--studio-url <url>", "With --sign-in-org: the Studio to sign in with (or PARITY_HUB_STUDIO_URL; default https://studio.decocms.com)")
+  .option("--compare-url <url>", "With --sign-in-org: an origin used only for the compared sites, on another hostname than the hub's, e.g. https://compare.example.net or, one host per migration (required with several organizations), https://*.compare.example.net; on this machine http://*.localhost:4400 (or PARITY_HUB_COMPARE_URL). Without it the side by side and the previews stay off")
   .option("--include-archived", "List the migrations marked \"archived\": true in the config too (default: counted on the home, not listed, never read)")
   .action(async (opts) => {
     process.exit(
@@ -2843,6 +2850,10 @@ program
         notifyUrl: opts.notifyUrl,
         publicUrl: opts.publicUrl,
         includeArchived: opts.includeArchived,
+        signInOrg: opts.signInOrg,
+        admins: opts.admins,
+        studioUrl: opts.studioUrl,
+        compareUrl: opts.compareUrl,
         dir: opts.dir,
         config: opts.config,
         output: opts.output,
@@ -2948,32 +2959,39 @@ program
 const capabilities = program
   .command("capabilities")
   .description(
-    "What this migration turns on and off (.parity/capabilities.json): purchase-journey, catalog, cms-content, login, perf, browser-sweep. Without the file the defaults come from siteProfile and the intake (a content site starts without purchase-journey, catalog and login). An invalid file or an unknown capability is exit 2, never 'all on'. Every edit logs a capabilities-changed event. The registry is recorded and shown; checks and dispatch do not read it yet. See docs/capabilities.md.",
+    "What this migration turns on and off (.parity/capabilities.json): purchase-journey, catalog, cms-content, login, perf, browser-sweep. Without the file the defaults come from siteProfile and the intake (a content site starts without purchase-journey, catalog and login). An invalid file or an unknown capability is exit 2, never 'all on'. Every edit logs a capabilities-changed event. `run`, `e2e`, `sweep`, `check` and `readiness` obey it and report what is off as excluded, never as a pass; agent dispatch does not read it yet. See docs/capabilities.md.",
   )
   // Without this the parent takes a subcommand's --dir and the edit lands in ./.parity instead.
   .enablePositionalOptions()
+  // A mistyped subcommand is an argument to the default action, which would print the state and exit 0.
+  .allowExcessArguments(false)
   .option("--dir <path>", "The migration's .parity directory", ".parity")
   .option("--json", "Emit one-line JSON, with the checks and agents each capability owns", false)
   .action((opts) => process.exit(capabilitiesShowCommand(opts)));
 const capabilitiesEdit = (cmd: Command) =>
   cmd
     .option("--reason <why>", "Shown wherever the capability is reported as excluded (required to turn one off)")
-    .option("--dir <path>", "The migration's .parity directory", ".parity")
+    // No default here: it would hide a --dir given before the subcommand, and the edit would land in ./.parity.
+    .option("--dir <path>", "The migration's .parity directory (default: .parity)")
     .option("--by <who>", "Recorded in capabilities-changed (default: $PARITY_AGENT or cli)");
+const capabilitiesEditOpts = (opts: { dir?: string; reason?: string; by?: string }) => ({
+  ...opts,
+  dir: opts.dir ?? capabilities.opts<{ dir: string }>().dir,
+});
 capabilities.addCommand(
   capabilitiesEdit(new Command("enable").description("Turn capabilities on").argument("<capability...>")).action((ids, opts) =>
-    process.exit(capabilitiesToggleCommand(ids, true, opts)),
+    process.exit(capabilitiesToggleCommand(ids, true, capabilitiesEditOpts(opts))),
   ),
 );
 capabilities.addCommand(
   capabilitiesEdit(new Command("disable").description("Turn capabilities off; needs --reason").argument("<capability...>")).action(
-    (ids, opts) => process.exit(capabilitiesToggleCommand(ids, false, opts)),
+    (ids, opts) => process.exit(capabilitiesToggleCommand(ids, false, capabilitiesEditOpts(opts))),
   ),
 );
 capabilities.addCommand(
   capabilitiesEdit(
     new Command("set").description("Decide all of them at once: the named ones on, every other one off").argument("<capability...>"),
-  ).action((ids, opts) => process.exit(capabilitiesSetCommand(ids, opts))),
+  ).action((ids, opts) => process.exit(capabilitiesSetCommand(ids, capabilitiesEditOpts(opts)))),
 );
 
 program
@@ -3010,7 +3028,7 @@ program
   .option("--output <path>", "Parity output dir holding runs/ (default: <dir>/parity-output; standalone QA also looks at the parity-output next to <dir>)")
   .option("--min-identical <pct>", "Share of in-use components that must be measured identical", "90")
   .option("--milestone <id>", "Judge only a milestone's pages and flows (see `parity milestones`); site-wide items stay and are marked")
-  .option("--cutover", "Also judge the checklist's `cutover` items, which can only be verified while the site switches over. The gate for calling a migration done; without it they are shown and do not count", false)
+  .option("--cutover", "Also judge the checklist's `cutover` items, which can only be verified while the site switches over. The gate for calling a migration done; without it they are shown and do not count. Go-live notes left in migration.json, or one that cannot be read, keep the item unknown (exit 2) until every note is moved and the key deleted; with nothing noted anywhere, a note (`cutoverNote` in --json) says so. See docs/qa-checklist.md", false)
   .option("--json", "Emit one-line JSON", false)
   .action((opts) => {
     process.exit(
@@ -3385,6 +3403,41 @@ program
   .option("--json", "JSON instead of compact text", false)
   .action(async (opts) => {
     process.exit(await inventoryCommand(opts));
+  });
+
+const evalCmd = program
+  .command("eval")
+  .description(
+    "Measure two agents on the same fixed tasks. `score` judges one finished commit, `report` compares the results. Neither runs an agent or calls a model. See docs/eval.md.",
+  );
+
+evalCmd
+  .command("score")
+  .description(
+    "Score one finished commit: check it out in a clean directory, build and serve it, run `parity run --golden` against the task's frozen production, check that it does not proxy, embed or paste production, and run the task's acceptance command. Appends one line to --results. Exits 0 pass, 1 fail, 2 inconclusive (golden missing or changed, acceptance skipped, nothing measured).",
+  )
+  .argument("<task>", "Task file (JSON). It can be outside the repository; its directory is the parity config")
+  .requiredOption("--commit <sha>", "Full SHA of the commit to score")
+  .requiredOption("--side <name>", "Who produced the commit: plugin, hub, reference, start")
+  .option("--repo <url|path>", "Where to fetch the commit from (default: the task's repo)")
+  .option("--metrics <file>", "JSON with what the agent's run took: costUsd, wallSeconds, firstPassApproval, dispatches")
+  .option("--results <file>", "Results file, appended to", "./parity-output/eval/results.jsonl")
+  .option("--json", "Print the result line instead of text", false)
+  .action(async (task: string, opts) => {
+    process.exit(await evalScoreCommand({ ...opts, task }));
+  });
+
+evalCmd
+  .command("report")
+  .description(
+    "Median, spread between repeats and cost per page that reached the target, per task and side, with every run that did not pass listed, and the decision: the challenger wins only when it is worse on nothing. A difference smaller than the spread is a tie; fewer than 2 repeats is inconclusive. Exits 0 decided, 2 inconclusive.",
+  )
+  .option("--results <file>", "Results file", "./parity-output/eval/results.jsonl")
+  .option("--baseline <side>", "Side to beat", "plugin")
+  .option("--challenger <side>", "Side that has to win", "hub")
+  .option("--json", "Emit JSON instead of a Markdown table", false)
+  .action((opts) => {
+    process.exit(evalReportCommand(opts));
   });
 
 program

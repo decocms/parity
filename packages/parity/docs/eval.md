@@ -1,0 +1,197 @@
+# `parity eval`: measure two agents on the same work
+
+`parity eval` answers "is side B better than side A" with numbers: same tasks, same starting commit,
+repeated runs. It does not run an agent and does not call a model. It scores commits that already
+exist and compares the scores.
+
+```bash
+parity eval score ./tasks/home/task.json --commit <40-char sha> --side plugin --metrics ./run.json
+parity eval report --baseline plugin --challenger hub
+```
+
+It is not `parity bench` (one component in isolation) or `parity benchmark` (user navigation timing).
+
+## The task file
+
+JSON. It can live outside this repository, and the task of a private store must. Unknown keys are an
+error.
+
+| Field | Meaning |
+| --- | --- |
+| `id` | Lowercase letters, digits, dashes |
+| `repo` | Git URL, or a path relative to the task file |
+| `start`, `reference` | Full SHAs: where the agent starts, and the accepted solution |
+| `pages`, `heldOutPages` | Paths that are scored. Held-out pages (optional) must not be shown to the agent |
+| `viewports`, `flows` | As in `parity run`. No `flows` means no flow runs |
+| `golden` | `{ path, sha256 }` of a `parity run --record` directory. **Leave it out while production is not recorded**: every score is then `inconclusive: golden not recorded` |
+| `prompt`, `models`, `budgetUsd` | What the agent gets. Stored for the side that runs it; `score` does not read them |
+| `targetScore` | Score to reach. Optional when `acceptance` decides |
+| `serve` | `{ install?, build?, start }`, shell commands run in the checkout. `start` must listen on `$PORT` |
+| `acceptance` | Optional `{ command, files? }`. `command` runs while the candidate is served, with `$BASE_URL`. `files` are first restored from `reference`. [List every file that shapes the run](#the-acceptance-command) |
+| `acceptUnobservedServer` | Default `false`. See [the guard](#the-authenticity-guard) |
+
+```json
+{
+  "id": "home",
+  "repo": "https://github.com/acme/example-store",
+  "start": "1111111111111111111111111111111111111111",
+  "reference": "2222222222222222222222222222222222222222",
+  "pages": ["/"],
+  "viewports": ["mobile", "desktop"],
+  "golden": { "path": "./golden", "sha256": "…" },
+  "prompt": "Port the home page.",
+  "models": ["claude-opus-5-6"],
+  "budgetUsd": 25,
+  "targetScore": 95,
+  "serve": { "install": "npm ci", "build": "npm run build", "start": "npm run preview -- --port $PORT" },
+  "acceptance": {
+    "command": "npx playwright test home.spec.ts --config playwright.config.ts --retries 0",
+    "files": ["home.spec.ts", "playwright.config.ts"]
+  }
+}
+```
+
+To get the golden's `sha256`, put any value there and run `score` once: the message has the real one.
+
+**Set `targetScore` from a calibration.** Score the start and the reference commit a few times each
+(`--side start`, `--side reference`) and put the target between them. Read the scores of the repeats from
+the results file: `report` counts a commit once, however many times it was scored. The absolute value of a score
+says little: on a small fixture page, an almost empty candidate scored 90 and a correct one 98. If the
+two commits do not come out clearly apart, the score cannot judge the task: use `acceptance`, or
+another task.
+
+### The acceptance command
+
+Only what is in `files` comes from the reference. Everything else is the candidate's, and it can decide
+the result: a runner config sets `retries`, `testDir` and `globalSetup`, and a test imports helpers. List
+the test, the runner's config and every local file they load. Name the config in the command, so another
+config file in the commit is not picked up, and call the runner directly instead of a `package.json`
+script. The installed runner still comes from the candidate's `package.json` and lockfile.
+
+A skipped test, or one that Playwright calls `flaky` (it failed, then passed on a retry), is
+`inconclusive`. Other runners may retry without saying so in their summary: turn retries off there.
+
+## What `score` does
+
+1. Checks that the golden exists and its hash is the pinned one.
+2. Fetches the commit into a new temporary directory, with your git credentials (SSH agent, token). The
+   agent's working tree is never read. A fetch that takes more than 15 minutes is stopped.
+3. Installs, builds and serves it on a free port, in [an environment of its own](#what-the-candidate-can-see).
+4. Runs `parity run --golden` on it, with no model call and no learning. It runs from the task file's
+   directory, so a `.parityignore` there applies and one in the candidate's commit does not.
+   If the candidate's server answered 5xx, this step runs [once more on a fresh server](#when-the-server-answers-5xx).
+5. Runs the acceptance command.
+6. Runs the authenticity guard, appends one line to `--results`
+   (default `./parity-output/eval/results.jsonl`) and deletes the checkout. The report, screenshots
+   and logs stay in `scores/` beside the results file.
+
+| Exit | Outcome | When |
+| --- | --- | --- |
+| 0 | `pass` | Score at or over the target, acceptance passed, guard passed |
+| 1 | `fail` | Under the target, acceptance failed, the guard found production, the build failed, the server exited, or it answered 5xx on two servers in a row |
+| 2 | `inconclusive` | Golden missing or changed, install failed, the server never answered, a page was not captured, `parity run` judged too little, acceptance skipped a test, passed one only on a retry or named no passed one, the guard could not look, no answer of the candidate's server was recorded |
+
+A failure wins over `inconclusive`. When nothing was scored, `score` is `null`, never 0.
+
+`--metrics <file>` adds what only the agent's runner knows, all optional: `costUsd`, `wallSeconds`,
+`firstPassApproval` (0 to 1), `dispatches`. An absent value is "not measured", never zero.
+
+### When the server answers 5xx
+
+One 500 can cost a good commit several points, and the cause can be the machine: under `vite preview`, a
+failed local connection to `workerd` becomes a 500. A broken candidate answers 500 too, so `score` does not
+guess:
+
+1. It reads the 5xx answers of the candidate's own origin from what `parity run` recorded: the requests of
+   the pages, the requests of the checks and the health recheck. A 5xx that production also gives in the
+   golden for the same method, path and query does not count. A 4xx or an aborted request never does.
+2. If there is one, the same build is served again on a new port and scored again. Nothing is rebuilt.
+3. If the second attempt has none, it is the result. If it has any, the result is a `fail` that names the
+   requests, whatever the score is.
+
+The result line keeps both: `score` and `serverErrors` are of the second attempt, `retry.reason` and
+`retry.first` (`score`, `serverErrors`) are of the first. The report of the second attempt is in `retry/`,
+inside the evidence directory. Production content served in either attempt fails the guard.
+
+`serverErrors: []` means that answers were read and none was a 5xx of the candidate's own. When no answer was
+recorded the field is absent and the result is `inconclusive`. The acceptance command's own requests are not
+recorded: a 5xx that only it gets shows as a failed acceptance, with no retry.
+
+## What the candidate can see
+
+Install, build, serve and acceptance run with an empty `HOME`, deleted afterwards, and a short list of
+variables. No API key, token, SSH agent or parity setting is in it, and `~/.npmrc`, `~/.claude`,
+`~/.config` and `~/.gitconfig` are not found. An install that needs a private registry or your npm
+settings therefore fails, and the score is `inconclusive`.
+
+The directories where tools keep programs and downloads stay reachable, through the variables the tools
+read: `PLAYWRIGHT_BROWSERS_PATH`, `COREPACK_HOME`, `NVM_DIR`, `VOLTA_HOME`, `BUN_INSTALL`, `PNPM_HOME`,
+`YARN_GLOBAL_FOLDER` and `npm_config_cache`. Your value is used when it is set, otherwise the default
+directory when it exists. In a command write `. "$NVM_DIR/nvm.sh"`, not `~/.nvm`.
+
+**This is not a sandbox.** The code runs as your user with the network open, and can still read your files
+by their absolute path. Score commits you do not trust in a container or a virtual machine.
+
+## The authenticity guard
+
+Serving production as your own page scores close to 100, so these fail whatever the score is:
+
+| Evidence | How it is read |
+| --- | --- |
+| The page requests production's page origin | Documents, scripts, styles, `fetch`/XHR. Images, fonts and media do not count |
+| The page embeds production, or redirects to it | `iframe`, `frame`, `embed`, `object`, and the final URL |
+| The build or the server requests production | A hook loaded in each Node process of the candidate |
+| The page carries the source stack's markers | Deco Fresh only, when production is Fresh |
+| Production's HTML is pasted in the diff | At least 20% of a page's runs of 10 consecutive tags, compared by tag and `class`, raw or inside a JS/JSON string |
+
+Sharing image hosts, product text, legal copy, links, a canonical URL or class names in JSX is not
+evidence.
+
+**Limits**
+
+- The hook only sees Node. When the server is something else, or starts `workerd` (a Cloudflare target
+  under `vite preview` or `wrangler dev`), its requests are not observed and the result is
+  `inconclusive`. `"acceptUnobservedServer": true` accepts that for the task: the other signals still
+  apply and each result carries the note.
+- The server writes the log the hook feeds, so a candidate made to deceive can forge it.
+- Production's HTML rewritten as JSX (`className`) is not recognized.
+- A candidate that is itself a Fresh app cannot be scored against a Fresh production.
+- A page whose production content is a raw HTML block from the CMS can fail honestly committed content.
+  The evidence names the file, so look before you trust it.
+
+## The report and the decision
+
+`parity eval report` prints, per task and side: runs, passes, failures, inconclusive runs, runs that were
+scored twice because [the server answered 5xx](#when-the-server-answers-5xx), median and
+spread (max minus min) of the score and the wall time, and the cost per page that reached the target,
+which is the cost of **all** runs, failed ones included, over the pages of the runs that passed. If one
+run has no cost, or is inconclusive (it may have reached the target), there is no figure. Every run that
+did not pass is listed with its reason.
+
+The rule, fixed before the first run: the challenger wins only if quality (score, share of runs that
+reach the target) does not drop **and** it is equal or better on cost, wall time, first-pass approval
+and dispatches. It is applied per task.
+
+- **Share that reaches the target**: the share of runs that passed. Any difference counts, one run
+  included, in both directions. A challenger that reaches the target less often never wins.
+- **Cost**: the cost per page that reached the target, as in the table. Its spread is the spread of the
+  cost per run, scaled to the same unit. A side where no run passed has no such page, so it is worse than
+  a side that has one.
+- **The others** are compared by median.
+- A difference smaller than the larger spread of the two sides is a **tie**, except in the share.
+- Fewer than 2 repeats on a side is **inconclusive**, because one run has no spread.
+- **A run without a value makes that metric inconclusive**, because it may be the run that changes the
+  answer: a missing cost, or an `inconclusive` run for the share and for the cost per page. The exception is the score of a failed
+  run, such as a broken build: the share already counts that run. The decision names what was missing.
+- **One agent run counts once.** A run is its task, side and commit. When a commit is scored again, the
+  last line in the file is used and the replaced ones are listed. Give `--metrics` each time, because the
+  metrics of a replaced line are not kept.
+- **Two agent runs can end in the same commit**, for example when both committed nothing. If two lines of
+  one commit have different metrics, the decision is inconclusive, because merging them could hide a
+  failure. Without metrics nothing tells them apart, so make each run end in a commit of its own
+  (`git commit --allow-empty`).
+- Results scored with a different parity version, golden or task file are not compared.
+- A score the guard rejected is not used, and its run counts as one that did not reach the target.
+- An unreadable line in the results file makes the decision inconclusive: it may be a lost failure.
+
+Exit 0 when there is a decision (`wins`, `does not win`, `tie`), 2 when it is `inconclusive`.

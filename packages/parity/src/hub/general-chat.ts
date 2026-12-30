@@ -18,6 +18,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileS
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { skillPart } from "../llm/skill.ts";
 import { alive } from "./dir-lock.ts";
 import { type ChatItem, newestItems, parseChat } from "./chat.ts";
 
@@ -61,14 +62,7 @@ export function chatSystemPrompt(migrations: ChatMigration[]): string {
   const rows = migrations.length
     ? migrations.map((m) => `- ${m.name} (id ${m.id}): ${m.dir}`).join("\n")
     : "- (none yet)";
-  return [
-    "You are the parity hub's general assistant, talking to the owner of these site migrations from the hub's chat screen. Reply in the owner's language, plainly; your text is what they read.",
-    "Migrations this hub serves (each dir is a target repo's .parity):",
-    rows,
-    "To tell a running migration's orchestrator something or ask it a question: `parity task add \"<text>\" --dir <dir> --to orchestrator` (it answers in that migration's Sessões chat). New work for a migration: `parity task add \"<text>\" --dir <dir>` (an owner task; `parity task ls --dir <dir>` shows its status).",
-    "For status, read the files instead of guessing: <dir>/migration.json (phase, round), `parity plan status --dir <dir>`, the tail of <dir>/events.jsonl, <dir>/questions.jsonl (open questions).",
-    "Never edit a migration's state files by hand and never answer its parked questions for the owner: say what you found and what you would do.",
-  ].join("\n");
+  return skillPart("general-chat", "system", { migrations: rows });
 }
 
 export function generalChat(root: string) {
@@ -91,7 +85,7 @@ export function generalChat(root: string) {
     return { items: newestItems(items, MAX_ITEMS), running: running(s), ...(error ? { error } : {}) };
   }
 
-  function send(text: string, migrations: ChatMigration[]): { ok: true } | { ok: false; error: string; status: number } {
+  function send(text: string, migrations: ChatMigration[], env: Record<string, string | undefined> = {}): { ok: true } | { ok: false; error: string; status: number } {
     if (!text.trim()) return { ok: false, error: "empty message", status: 400 };
     mkdirSync(root, { recursive: true });
     const prev = read(file);
@@ -123,7 +117,7 @@ export function generalChat(root: string) {
     // Gone before the child exists: a stale exit file would read as "this turn already ended".
     rmSync(exitFile, { force: true });
     const sh = `${args.join(" ")} >> ${q(stream)} 2> ${q(stderr)}; echo $? > ${q(exitFile)}`;
-    const child = spawn("sh", ["-c", sh], { cwd: homedir(), detached: true, stdio: "ignore", env: process.env });
+    const child = spawn("sh", ["-c", sh], { cwd: homedir(), detached: true, stdio: "ignore", env: { ...process.env, ...env } });
     child.unref();
     writeFileSync(file, `${JSON.stringify({ ...s, started: true, pid: child.pid }, null, 2)}\n`);
     return { ok: true };

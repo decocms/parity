@@ -157,6 +157,10 @@ export const PARITY_ENTRIES: readonly LayoutItem[] = [
     noDuplicate: "a capabilities key in migration.json",
   }),
   file("events.jsonl", "`parity event`, the hooks", "parity state get events.jsonl --type <type> --since 6h --limit 50 --json", { neverReadWhole: true }),
+  internal("steps/", "the process that runs a dispatch over the Agent SDK (`openSteps`, src/steps/ledger.ts): <dispatchId>.jsonl, every step of one dispatch, redacted; read by the hub through `readSteps` / `readStep`, never committed", {
+    neverReadWhole: true,
+    noDuplicate: "events.jsonl — it keeps the milestones of the run, not the steps of an agent",
+  }),
   file("questions.jsonl", "`parity question add|answer`", "parity question list --json"),
   file("feedback.jsonl", "`parity feedback record`", "parity feedback list --json", { neverReadWhole: true }),
   file("feedback-filed.json", "`parity feedback file`", "parity feedback list --json"),
@@ -223,6 +227,9 @@ export const PATTERN_ENTRIES: readonly RegExp[] = [
 // Where a known-wrong copy belongs
 // ---------------------------------------------------------------------------------------------
 
+/** Named because `parity readiness --cutover` also looks for it: notes left here were never judged. */
+export const GO_LIVE_NOTES = { pattern: "^go-?live-?(notes?|checklist)$", home: "the `cutover` section of qa/checklist.json (`parity qa checklist add <id> --section cutover --label <what to verify>`, gated by `parity readiness --cutover`)" };
+
 /**
  * Hints for the names agents actually invented, matched case-insensitively against a top-level
  * `migration.json` key or an entry of `.parity/`. First match wins. Plain regex sources so the hook
@@ -238,7 +245,7 @@ export const MISPLACED: readonly { pattern: string; home: string }[] = [
   { pattern: "^migration-plan.+\\.json$", home: "migration-plan.json (merge with `parity plan merge`)" },
   { pattern: "\\.local\\.json$", home: "the file it shadows (the registered one is the only copy)" },
   { pattern: "\\.(pid|log)$", home: "jobs/<name>.pid / jobs/<name>.log" },
-  { pattern: "^go-?live-?(notes?|checklist)$", home: "the `cutover` section of qa/checklist.json (`parity qa checklist add <id> --section cutover --label <what to verify>`, gated by `parity readiness --cutover`)" },
+  GO_LIVE_NOTES,
   { pattern: "^routing-?conflicts?$", home: "a parked question (`parity question add`), then `state.decisions` once the owner answers (`parity state append decisions`)" },
   { pattern: "^lock-?files?(-?rules?)?$", home: "`conventions.rules`, which porter and fixer receive verbatim" },
 ];

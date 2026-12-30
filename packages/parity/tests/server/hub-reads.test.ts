@@ -14,6 +14,13 @@ import { initChecklist } from "../../src/qa/checklist.ts";
 import { startHub } from "../../src/server/hub.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
+// The machine is measured on every request: its load may change between the route's answer and the tool's.
+vi.mock("../../src/commands/capacity.ts", async (original) => {
+  const real = await original<typeof import("../../src/commands/capacity.ts")>();
+  let once: ReturnType<typeof real.measure> | undefined;
+  return { ...real, measure: (dir: string) => (once ??= real.measure(dir)) };
+});
+
 const SERVER = join(import.meta.dirname, "..", "..", "src", "server");
 
 /** Every `/api/…` path the server's code names, in a string or in a regex. Comments do not count. */
@@ -45,8 +52,8 @@ const WRITES = [
   "/api/tool/",
   "/api/tool/CARDS",
 ];
-/** Not routes: the server hands what starts like this to a function that names each route in full. */
-const GROUPS = ["/api/design/"];
+/** Not routes: a prefix the server hands to a function that names each route in full, and deco Studio's own API. */
+const GROUPS = ["/api/design/", "/api/_me/organizations"];
 
 const concrete = (r: string) => (r.endsWith("/") ? `${r}x` : r);
 const isWrite = (r: string) => WRITES.includes(r) || GROUPS.includes(r);

@@ -53,6 +53,9 @@ const APP_ONLY = { _meta: { ui: { visibility: ["app"] } } };
 const str = (a: Record<string, unknown>, k: string) =>
   typeof a[k] === "string" ? (a[k] as string) : "";
 
+/** What a signed-in member may not call: these two reach the running agent. Every other tool the hub runs is a read. */
+export const OWNER_WRITE_TOOLS: ReadonlySet<string> = new Set(["ANSWER_QUESTION", "TASK_ADD"]);
+
 /**
  * The hub's own tools plus the stdio set, unchanged. Only two of them write —
  * `ANSWER_QUESTION` and `TASK_ADD` — and each appends one line to a file the

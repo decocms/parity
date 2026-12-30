@@ -1,9 +1,10 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
-import { type LibComponent, type Preview, addTask, takeShot } from "../lib/hub.ts";
+import { type LibComponent, type Preview, addTask, loadPaneOrigin, takeShot } from "../lib/hub.ts";
 import { type ElLike, resolveComponent } from "../lib/resolve.ts";
 import { type AnchoredNote, ComparePanes } from "./compare-panes.tsx";
 import { DesignPane, useDesignPages } from "./design-pane.tsx";
+import { canCompare, signedIn } from "../lib/session.ts";
 import { S } from "../lib/strings.ts";
 import { Empty } from "./hub-parts.tsx";
 
@@ -40,6 +41,11 @@ export function SideBySide({ prodUrl, candUrl, previews, candId, onCand, onResca
   const [created, setCreated] = useState(0);
   const [failed, setFailed] = useState<string | null>(null);
   const [nonce, setNonce] = useState(0);
+  // undefined: asking. null: no answer.
+  const [paneOrigin, setPaneOrigin] = useState<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (signedIn() && canCompare()) void loadPaneOrigin().then(setPaneOrigin, () => setPaneOrigin(null));
+  }, [nonce]);
   const design = useDesignPages();
   const hasDesign = (design?.length ?? 0) > 0;
   const libRef = useRef(library);
@@ -124,14 +130,25 @@ export function SideBySide({ prodUrl, candUrl, previews, candId, onCand, onResca
           {inflight > 0 && <span className="text-muted-foreground">Criando {inflight > 1 ? `${inflight} tasks` : "task"}…</span>}
           {failed && <button type="button" onClick={() => setFailed(null)} className="text-tone-bad" title="Fechar">Task não criada: {failed} ✕</button>}
           {created > 0 && <button type="button" onClick={onOpenTasks} className="text-tone-ok underline-offset-2 hover:underline">{created > 1 ? `${created} tasks criadas` : "Task criada"} · ver em Tasks →</button>}
-          {!inflight && !failed && !created && <span className="hidden text-muted-foreground sm:block">Toque em Annotate e clique em um elemento</span>}
+          {!inflight && !failed && !created && !signedIn() && <span className="hidden text-muted-foreground sm:block">Toque em Annotate e clique em um elemento</span>}
         </span>
       </div>
       <div className="flex min-h-0 flex-1 flex-col md:flex-row">
         <div className="flex min-h-[55%] min-w-0 flex-1 flex-col md:min-h-0">
           {/* Keyed by URL on purpose: a new page must drop the open note card and the annotate mode of
               the old one. What the person chose (viewport, width, mode) is in the URL, so it survives. */}
-          <ComparePanes key={`${prodAt}|${candAt}|${nonce}`} prodUrl={prodAt} candUrl={candAt} focusSelector={focus ?? null} onNote={onNote} resolve={resolve} />
+          {!canCompare() ? (
+            <div className="mx-auto max-w-md p-8 text-center" data-testid="side-off">
+              <p className="text-sm font-medium">{S.side.signedIn}</p>
+              <p className="mt-1 text-sm text-muted-foreground">{S.side.signedInWhy}</p>
+              <p className="mt-4 flex justify-center gap-2">
+                {prodAt && <Button variant="outline" asChild><a href={prodAt} target="_blank" rel="noreferrer">Produção</a></Button>}
+                {candAt && <Button variant="outline" asChild><a href={candAt} target="_blank" rel="noreferrer">Candidato</a></Button>}
+              </p>
+            </div>
+          ) : signedIn() && !paneOrigin ? (
+            <p className="p-8 text-center text-sm text-muted-foreground">{paneOrigin === null ? S.side.paneFailed : S.loading}</p>
+          ) : <ComparePanes paneOrigin={paneOrigin} key={`${prodAt}|${candAt}|${nonce}`} prodUrl={prodAt} candUrl={candAt} focusSelector={focus ?? null} onNote={onNote} resolve={resolve} />}
         </div>
         {/* The design is a third pane beside prod and candidate, or stands in for prod when there is none. */}
         {hasDesign && design && (

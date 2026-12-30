@@ -7,11 +7,12 @@ import { type Codec, readParam, withParam } from "./url-state.ts";
  * Writes use replaceState: a viewport toggle or a keystroke in a filter is not a Back step — only a
  * screen change pushes (App's `setScreen`), and Back to it restores these via popstate.
  * One owner per key: two components holding the same key would not see each other's writes.
+ * `start` opens on a value the address does not carry: a view in an MCP host has no address of its own.
  */
-export function useUrlState<T>(key: string, codec: Codec<T>): [T, (v: T) => void] {
+export function useUrlState<T>(key: string, codec: Codec<T>, start?: T): [T, (v: T) => void] {
   const ref = useRef(codec);
   ref.current = codec;
-  const [v, setV] = useState(() => readParam(location.search, key, codec));
+  const [v, setV] = useState(() => start ?? readParam(location.search, key, codec));
   useEffect(() => {
     const on = () => setV(readParam(location.search, key, ref.current));
     addEventListener("popstate", on);

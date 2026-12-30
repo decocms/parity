@@ -308,6 +308,55 @@ describe("plpPagination — fetch-based fallback (no step data)", () => {
     });
   });
 
+  it("reads /produto/ products: a repeated page 2 is a finding, not silence", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async (u: string) =>
+          new Response(
+            u.includes("cand.")
+              ? `<a href="/produto/a"></a><a href="/produto/b"></a>`
+              : [1, 2]
+                  .map(
+                    (n) =>
+                      `<a href="/produto/${n}${new URL(u).searchParams.get("page") ?? 1}"></a>`,
+                  )
+                  .join(""),
+            { status: 200 },
+          ),
+      ),
+    );
+    const r = await plpPagination(
+      makeContext({
+        prodFlows: [pjFlow("prod", "https://prod.example.com/shirts")],
+        candFlows: [pjFlow("cand", "https://cand.example.com/shirts")],
+      }),
+    );
+    expect(r.issues.filter((i) => !i.inconclusive).map((i) => i.id)).toEqual([
+      "plp-pagination:cand:page2-identical",
+      "plp-pagination:cand:page3-identical",
+    ]);
+  });
+
+  it("FALSE POSITIVE: category menu and page links that repeat on every page are not products", async () => {
+    const chrome = `<a href="/products"></a><a href="/produtos/camisas"></a><a href="/produtos/calcas"></a><a href="/shirts/p/2"></a><a href="/shirts/p/3"></a>`;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(chrome, { status: 200 })),
+    );
+    const r = await plpPagination(
+      makeContext({
+        prodFlows: [pjFlow("prod", "https://prod.example.com/shirts")],
+        candFlows: [pjFlow("cand", "https://cand.example.com/shirts")],
+      }),
+    );
+    expect(r.issues.filter((i) => !i.inconclusive)).toEqual([]);
+    expect(r.status).toBe("skipped");
+    expect(r.summary).toContain(
+      "2 link(s) such as /produtos/camisas may be products or categories",
+    );
+  });
+
   it("one product link on page 1 is a shelf on a content page, not a listing", async () => {
     vi.stubGlobal(
       "fetch",
