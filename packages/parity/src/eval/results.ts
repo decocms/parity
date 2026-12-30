@@ -15,6 +15,25 @@ export const RunMetrics = z
     /** Share of reviews approved at the first attempt, 0 to 1. */
     firstPassApproval: z.number().min(0).max(1).optional(),
     dispatches: z.number().int().nonnegative().optional(),
+    /** `parity eval run`: a person had to answer (headless, each one was refused and counted). */
+    interventions: z.number().int().nonnegative().optional(),
+    /** Tokens by model, as the session reported them. */
+    tokens: z
+      .record(
+        z.string(),
+        z.object({
+          input: z.number(),
+          output: z.number(),
+          cacheRead: z.number(),
+          cacheWrite: z.number(),
+          cacheWrite1h: z.number().optional(),
+        }),
+      )
+      .optional(),
+    /** What the tokens cost at least, when the exact cost is unknown (a cut session, an unpriced model). `costUsd` is then absent. */
+    costFloorUsd: z.number().nonnegative().optional(),
+    /** How the agent's session ended (`completed`, `max-turns`, `budget`, `time`, `error`, `lost`, `usage-limit`). */
+    exit: z.string().optional(),
   })
   .strict();
 export type RunMetrics = z.infer<typeof RunMetrics>;
@@ -27,6 +46,8 @@ const EvalResult = z.object({
   task: z.string(),
   /** Who produced the commit: `plugin`, `hub`, `reference`… */
   side: z.string(),
+  /** What exactly ran on that side, such as the plugin's commit. */
+  sideVersion: z.string().optional(),
   commit: z.string(),
   outcome: Outcome,
   /** Why it is not a pass, most important first. */

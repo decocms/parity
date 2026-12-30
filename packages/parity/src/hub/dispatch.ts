@@ -288,7 +288,7 @@ interface Heard {
   text?: string;
   tokens: Map<string, { model: string; usage: RawUsage }>;
 }
-interface RawUsage {
+export interface RawUsage {
   input_tokens?: number | null;
   output_tokens?: number | null;
   cache_read_input_tokens?: number | null;
@@ -720,16 +720,16 @@ function outcome(
   return { ...base, status: "lost", reason: "the stream ended without a result message" };
 }
 
-/** Its one line in the usage ledger. The router's ceilings are the caller's; this only counts. */
-function spent(
-  dir: string,
-  input: DispatchInput,
-  heard: Heard,
-  o: { id: string; agent: string; model?: string; ms: number; out: DispatchResult },
-): Pick<DispatchResult, "costUsd" | "costPartial"> {
-  if (!heard.sessionId && !heard.result) return { costUsd: null }; // no process ever answered
-  let models: ModelTokens = {};
-  for (const [key, u] of Object.entries(heard.result?.modelUsage ?? {})) {
+/**
+ * Tokens by model: the result's `modelUsage` when it has any, else the sum of what the messages said.
+ * The second is a floor (`floor`), from a session cut before its result, and a floor is better than "nothing".
+ */
+export function sessionTokens(
+  result: SDKResultMessage | null,
+  messages: Map<string, { model: string; usage: RawUsage }>,
+): { models: ModelTokens; floor: boolean } {
+  const models: ModelTokens = {};
+  for (const [key, u] of Object.entries(result?.modelUsage ?? {})) {
     const split =
       (u.cacheCreationEphemeral5mInputTokens ?? 0) + (u.cacheCreationEphemeral1hInputTokens ?? 0);
     models[u.canonicalModel ?? key.replace(/\[.*\]$/, "")] = {
@@ -743,22 +743,32 @@ function spent(
         : {}),
     };
   }
-  let floor = false;
   if (Object.values(models).some((t) => t.input + t.output + t.cacheRead + t.cacheWrite > 0))
-    models = sinceResume(models, readJsonl(join(dir, "llm-usage.jsonl")), input.resume);
-  else {
-    // Cut before its result: what the messages said is a floor, and a floor is better than "nothing".
-    floor = heard.tokens.size > 0;
-    models = {};
-    for (const { model, usage } of heard.tokens.values()) {
-      models[model] ??= { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-      const t = models[model];
-      t.input += usage.input_tokens ?? 0;
-      t.output += usage.output_tokens ?? 0;
-      t.cacheRead += usage.cache_read_input_tokens ?? 0;
-      t.cacheWrite += usage.cache_creation_input_tokens ?? 0;
-    }
+    return { models, floor: false };
+  const sum: ModelTokens = {};
+  for (const { model, usage } of messages.values()) {
+    sum[model] ??= { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+    const t = sum[model];
+    t.input += usage.input_tokens ?? 0;
+    t.output += usage.output_tokens ?? 0;
+    t.cacheRead += usage.cache_read_input_tokens ?? 0;
+    t.cacheWrite += usage.cache_creation_input_tokens ?? 0;
   }
+  return { models: sum, floor: messages.size > 0 };
+}
+
+/** Its one line in the usage ledger. The router's ceilings are the caller's; this only counts. */
+function spent(
+  dir: string,
+  input: DispatchInput,
+  heard: Heard,
+  o: { id: string; agent: string; model?: string; ms: number; out: DispatchResult },
+): Pick<DispatchResult, "costUsd" | "costPartial"> {
+  if (!heard.sessionId && !heard.result) return { costUsd: null }; // no process ever answered
+  const session = sessionTokens(heard.result, heard.tokens);
+  const floor = session.floor;
+  let models = session.models;
+  if (!floor) models = sinceResume(models, readJsonl(join(dir, "llm-usage.jsonl")), input.resume);
   const { attempt, phase, round, page, card, component } = input.task ?? {};
   try {
     const line = appendAgentUsage(dir, {

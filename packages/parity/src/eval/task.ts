@@ -41,6 +41,9 @@ const EvalTask = z
     prompt: z.string().min(1),
     models: z.array(z.string()).min(1),
     budgetUsd: z.number().positive(),
+    /** Ceilings of `parity eval run`. Optional here so `score` keeps reading older tasks; `run` refuses a task without them. */
+    maxTurns: z.number().int().positive().optional(),
+    maxMinutes: z.number().positive().optional(),
     /** Optional only when `acceptance` decides (a task that improves on production). */
     targetScore: z.number().min(0).max(100).optional(),
     /** Shell commands, run in the checkout with `PORT` set. `start` must listen on it. */
