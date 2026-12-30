@@ -256,6 +256,18 @@ describe("the commands", () => {
     expect(r.stdout + r.stderr).toContain(says);
     expect(r.stdout + r.stderr).not.toContain(REFUSED);
   }, 30_000);
+  it.each([
+    ["the capability turned on", { "purchase-journey": true }, true],
+    ["nothing turned on", {}, false],
+    ["only the sweep turned on", { "browser-sweep": true }, false],
+  ])("run on a content site answered in qa.json, %s", (_, enabled, keeps) => {
+    const answered = { ...qa("fresh-to-tanstack"), site: { kind: "content", evidence: "x" } };
+    const r = cli({ "capabilities.json": { enabled }, "qa.json": answered }, "run", ...pair);
+    expect(r.stdout).toContain("site kind: content");
+    expect(r.stdout.includes("e2e module dropped")).toBe(!keeps);
+    // The other store capabilities go off, as on a migration that recorded it.
+    expect(r.stdout.match(/capability off: [\w-]+/g) ?? []).toEqual(keeps ? ["capability off: catalog", "capability off: login"] : []);
+  }, 30_000);
   it("qa run with an invalid registry runs nothing", () => {
     const r = cli({ ...broken, "qa.json": qa("fresh-to-tanstack") }, "qa", "run", "--json");
     expect(JSON.parse(r.stdout).error).toContain("capabilities.json is invalid");

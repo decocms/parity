@@ -19,18 +19,22 @@ import { afterAll, vi } from "vitest";
  * directory (a download, not a credential); the env vars that move a default elsewhere are dropped.
  */
 const home = mkdtempSync(join(tmpdir(), "parity-test-home-"));
-process.env.PLAYWRIGHT_BROWSERS_PATH ||= join(
-  homedir(),
-  process.platform === "darwin" ? "Library/Caches" : ".cache",
-  "ms-playwright",
-);
+// On Windows that directory is under %LOCALAPPDATA%, which does not move with the home.
+if (process.platform !== "win32")
+  process.env.PLAYWRIGHT_BROWSERS_PATH ||= join(
+    homedir(),
+    process.platform === "darwin" ? "Library/Caches" : ".cache",
+    "ms-playwright",
+  );
 process.env.HOME = home;
+process.env.USERPROFILE = home; // what `homedir()` reads on Windows
 for (const k of [
   "PARITY_HOME",
   "PARITY_ACCOUNTS_DIR",
   "PARITY_LESSONS_HOME",
   "CLAUDE_CONFIG_DIR",
   "DECOCMS_HOME",
+  "XDG_CONFIG_HOME", // where the `git` and `gh` a test starts look before the home
 ])
   delete process.env[k];
 afterAll(() => rmSync(home, { recursive: true, force: true }));
