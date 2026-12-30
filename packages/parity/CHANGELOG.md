@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+* **The package carries the agent prompts and their knowledge (#907).** `dist/agent-kit/` holds `agents/*.md`,
+  the `source-*` / `target-*` playbooks, `skills/knowledge/` and the other skills the prompts name, so the
+  hub's dispatch works from an npm install with no parity checkout. In a checkout it still reads them from the
+  repository root. Each dispatch now tells the agent where those plugin-relative paths resolve.
 * **License: MIT → PolyForm Noncommercial 1.0.0, from 0.36.0.** Commercial use is reserved to deco;
   anyone else needs a written agreement. The last MIT version is **0.35.228** (`@decocms/catalog`:
   **0.1.3**), and every version up to it stays MIT. The minor bump means a `^0.35` range does not

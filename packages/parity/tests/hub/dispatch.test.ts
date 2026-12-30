@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { agentKitRoot } from "../../src/agent-kit.ts";
 import { dispatch, loadAgent, stopDispatches } from "../../src/hub/dispatch.ts";
 import { readSteps } from "../../src/steps/ledger.ts";
 import { INIT, SESSION, SUCCESS, failure, fakeSdk, git, rig, success } from "./dispatch.rig.ts";
@@ -68,6 +69,12 @@ describe("what the SDK is given", () => {
     expect(o?.hooks?.PreToolUse?.[0]?.matcher).toBeUndefined();
     expect(String(o?.systemPrompt)).toContain("# fixer");
     expect(String(o?.systemPrompt)).toContain("git push origin HEAD:refs/heads/fix/7-menu");
+    // The prompt names knowledge by plugin-relative paths; the worktree is the target's, so the
+    // dispatch says where they resolve, and they do.
+    const kit = agentKitRoot();
+    expect(String(o?.systemPrompt)).toContain(`${kit}/skills/knowledge-map/SKILL.md`);
+    expect(String(o?.systemPrompt)).toMatch(/`skills\/knowledge-map\/SKILL\.md`/);
+    expect(existsSync(join(kit, "skills/knowledge-map/SKILL.md"))).toBe(true);
     expect(Object.keys(o?.agents ?? {})).toEqual(["runner", "parity:runner"]);
     expect(o?.env).toMatchObject({ PARITY_AGENT: "fixer", EXTRA: "1", ANTHROPIC_API_KEY: "x" });
     expect(o?.env?.PATH).toBe(process.env.PATH);
