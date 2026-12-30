@@ -186,6 +186,11 @@ export interface PlanPage {
    * last time a later measurement did, with the status the row went back to.
    */
   closed?: PageClosed;
+  /**
+   * How links to this route navigate, decided once in the `nav-strategy` phase: a client-side transition or a
+   * full reload. Read by whoever writes a link to it. Absent = nobody decided, which is not `reload`.
+   */
+  navigation?: { mode: "spa" | "reload"; reason: string };
 }
 
 export interface PageClosed {
@@ -671,6 +676,7 @@ export function mergePlanDecisions(
     if (prev?.claim) page.claim = prev.claim;
     // What closed (or reopened) the page: without it a carried `done` reads as a person's and is never reopened.
     if (prev?.closed) page.closed = prev.closed;
+    if (prev?.navigation) page.navigation = prev.navigation;
   }
 
   // Same rule for pages: a decided page the capture stopped sampling keeps its

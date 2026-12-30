@@ -65,6 +65,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **The target's conventions in the hub (#966 d).** After the template, `scout` with `find-conventions` records
   `conventions.rules` and `conventions.gates`, the ones every porter and fixer is briefed with. An empty answer
   is a failure with its reason.
+* **Navigation strategy in the hub (#967 c).** `nav-strategy` is a step of the run: `spa-strategist` decides SPA or
+  full reload per route in scope, code checks that none is missing, unknown or outside the scope, and the decision
+  goes on the page's row of `migration-plan.json` (`navigation`), never over a recorded one. Plain `<a>` links to
+  SPA routes, and a catch-all that answers 200, become cards on the pages that show them.
 * **Workflows and previews in the hub (#966 e).** `runWorkflows` removes the deploy workflows a target must not
   have and gives the worker its own identity (`name`, `DECO_SITE_NAME`; nothing else in `wrangler.jsonc`
   moves), in one local commit, then hosts the site through `deployer` as `target.hosting` says. The create runs

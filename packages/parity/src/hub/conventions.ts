@@ -29,7 +29,7 @@ import {
   type DispatchResult,
   dispatch,
 } from "./dispatch.ts";
-import { type Run, said, tools } from "./target-repo.ts";
+import { type Run, type Tools, said, tools } from "./target-repo.ts";
 import { runProcess } from "./worker.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
@@ -63,6 +63,14 @@ export interface ConventionsDeps extends DispatchDeps {
   env: NodeJS.ProcessEnv;
   run?: Run;
   dispatch?: (input: DispatchInput, deps: DispatchDeps) => Promise<DispatchResult>;
+}
+
+/** `branch` as origin has it now, checked out at `tree`, for an agent that only reads. The caller removes it. */
+export async function worktreeOf(git: Tools["git"], branch: string, tree: string) {
+  const fetched = await git("fetch", "-q", "origin");
+  return fetched.exit === 0
+    ? git("worktree", "add", "-q", "--detach", tree, `refs/remotes/origin/${branch}`)
+    : fetched;
 }
 
 export async function runConventions(
@@ -99,11 +107,7 @@ export async function runConventions(
   const work = mkdtempSync(join(tmpdir(), "parity-conventions-"));
   const tree = join(work, "tree");
   try {
-    const fetched = await git("fetch", "-q", "origin");
-    const added =
-      fetched.exit === 0
-        ? await git("worktree", "add", "-q", "--detach", tree, `refs/remotes/origin/${t.branch}`)
-        : fetched;
+    const added = await worktreeOf(git, t.branch, tree);
     if (added.exit !== 0)
       return end({
         status: "failed",

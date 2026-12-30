@@ -1,0 +1,319 @@
+/**
+ * The `nav-strategy` phase in the hub (#967 c): `spa-strategist` decides, per route of the plan, a client-side
+ * transition (`spa`) or a full reload (`reload`), and code checks the answer and records it. It replaces the
+ * dispatch `skills/migration-orchestrator/phases/porting.md` ("nav-strategy") had an LLM make in a chat.
+ *
+ * What holds:
+ *   - Every route in scope is decided and none outside it. A partial or empty answer is a failure with its
+ *     reason and records nothing.
+ *   - A decision's home is the page's row in `migration-plan.json` (`navigation`): `porter` and `fixer` read that
+ *     file already, and a re-capture keeps it. A row that has one keeps it.
+ *   - What has to change (plain `<a>` to a `spa` route, a catch-all that answers 200) becomes cards on the pages it
+ *     touches, through the triager's own path. The decision is recorded after they are filed: a run killed in
+ *     between asks again and files no card twice, while the other order would lose the cards.
+ *   - "Nothing to change" is said only with a reason, unless the target has no `<a>` at all.
+ *   - The agent reads a worktree of the migration branch as origin has it, removed at the end; it writes nothing.
+ */
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { z } from "zod";
+import { emitEvent } from "../events.ts";
+import { skillPart } from "../llm/skill.ts";
+import { normPath } from "../migrate/coverage.ts";
+import { type PlanPage, loadPlan, savePlan } from "../migrate/plan.ts";
+import { parkQuestion, readQuestions } from "../questions.ts";
+import { filterInScope, resolveRoutesScope } from "../scope/routes.ts";
+import type { Issue } from "../types/schema.ts";
+import { contractGate } from "./contract.ts";
+import { type ConventionsDeps, type ConventionsOptions, worktreeOf } from "./conventions.ts";
+import { readJson } from "./data.ts";
+import { withWriteLock } from "./dir-lock.ts";
+import { readResult } from "./discovery.ts";
+import { type DispatchResult, dispatch } from "./dispatch.ts";
+import { fileFindings } from "./go-live-sources.ts";
+import type { Json } from "./page-loop-record.ts";
+import { candidateOf } from "./page-loop-steps.ts";
+import type { PageLoopDeps } from "./page-loop.ts";
+import { said, tools } from "./target-repo.ts";
+import { runProcess } from "./worker.ts";
+
+/** PROVISIONAL, as `AGENT_LIMITS`: a read of the routes and of the components that hold links. */
+const LIMITS = { maxTurns: 40, maxBudgetUsd: 2 };
+/** An opening `<a>` tag, for `git grep -E`: `<article>` and `<aside>` are not one. */
+const ANCHOR = "<a([[:space:]>]|$)";
+/** What the agent's question blocks: how its answer is found again. */
+const QUESTION = "nav-strategy: decision";
+
+const text = z.string().trim().min(1);
+const Answer = z.object({
+  /** The agent's own field for what only the owner decides (`agents/spa-strategist.md`). */
+  blocked: z.string().trim().nullish(),
+  routes: z
+    .array(z.object({ path: text, mode: z.enum(["spa", "reload"]), reason: text }))
+    .default([]),
+  /** The files with a plain `<a>` to a `spa` route, the routes it goes to, and one page that shows it. */
+  links: z.array(z.object({ file: text, to: z.array(text).min(1), page: text })).default([]),
+  /** Why no link has to change; required when none is listed and the target has some. */
+  nothingToChange: z.string().trim().nullish(),
+  /** A catch-all route that answers 200 for a path that does not exist. */
+  soft404: z.object({ file: text, why: text }).nullish(),
+});
+type Answer = z.infer<typeof Answer>;
+
+export type NavStrategyOutcome =
+  | {
+      status: "decided";
+      spa: number;
+      reload: number;
+      cards: string[];
+      /** Files with an `<a>` the agent did not name: left as they are, and said. */
+      unlisted: string[];
+      reason?: string;
+      dispatchId?: string;
+    }
+  | { status: "skipped"; reason: string }
+  | { status: "waiting"; reason: string; questionId: string; dispatchId?: string }
+  | { status: "failed"; reason: string; dispatchId?: string };
+
+export interface NavStrategyDeps extends ConventionsDeps {
+  /** `parity <args>`: `parityProcess(dir)` in the hub, a script in tests. */
+  parity: PageLoopDeps["parity"];
+}
+
+export async function runNavStrategy(
+  o: ConventionsOptions,
+  deps: NavStrategyDeps,
+): Promise<NavStrategyOutcome> {
+  const dir = resolve(o.dir);
+  const signal = o.signal ?? new AbortController().signal;
+  let dispatchId: string | undefined;
+  const end = (out: NavStrategyOutcome): NavStrategyOutcome => {
+    const full = dispatchId ? { ...out, dispatchId } : out;
+    emitEvent(dir, "nav-strategy-end", full);
+    return full;
+  };
+  const failed = (reason: string) => end({ status: "failed", reason });
+
+  const gate = contractGate(dir);
+  if (gate) return failed(`nav-strategy did not start: ${gate}`);
+  const state = readJson<Json>(join(dir, "migration.json"));
+  if (!state) return failed(`cannot read ${join(dir, "migration.json")}`);
+  const scope = resolveRoutesScope(dir);
+  if (scope.state === "invalid") return failed(`routes.json is invalid: ${scope.reason}`);
+  const pages = filterInScope(
+    (loadPlan(dir)?.pages ?? []).filter((p) => p.status !== "skipped"),
+    scope.state === "valid" ? scope.scope : null,
+    (p) => p.path,
+  ).kept;
+  if (!pages.length) return failed("the plan has no page in scope, so there is no route to decide");
+  // One page that stands for a template (`/blog/:slug`) is many routes.
+  if (pages.length === 1 && !pages[0]?.template)
+    return end({ status: "skipped", reason: `the site has a single route, ${pages[0]?.path}` });
+  if (pages.every((p) => p.navigation))
+    return end({
+      ...{ status: "decided", ...count(pages), cards: [], unlisted: [] },
+      reason: "every route in scope was already decided",
+    });
+  const t: Json = state.target ?? {};
+  if (!t.repo || !t.dir || !t.branch)
+    return failed(
+      "target.repo, target.dir and target.branch are not all recorded: repo-setup records them",
+    );
+  // Before the dispatch, not after it: without it the cards cannot be filed, and the answer would be lost.
+  const cand = candidateOf(state);
+  if (!cand)
+    return failed("no candidate URL is recorded (parity.preview), and a card names its site");
+
+  const asked = readQuestions(dir)
+    .filter((q) => q.blocks === QUESTION)
+    .at(-1);
+  if (asked?.status === "open")
+    return end({ status: "waiting", reason: `${asked.id} is open`, questionId: asked.id });
+
+  const run = deps.run ?? ((argv, x) => runProcess(argv, x));
+  const { git } = tools(t.dir, { env: deps.env, run }, signal);
+  const work = mkdtempSync(join(tmpdir(), "parity-nav-"));
+  const tree = join(work, "tree");
+  try {
+    const added = await worktreeOf(git, t.branch, tree);
+    if (added.exit !== 0)
+      return failed(`no worktree of ${t.branch} for spa-strategist to read: ${said(added)}`);
+    const inTree = tools(tree, { env: deps.env, run }, signal).git;
+    // `git grep` exits 1 when nothing matches, which is an answer; anything else is not.
+    const grep = await inTree("grep", "-lzE", ANCHOR, "--", "*.tsx", "*.jsx");
+    if (grep.exit !== 0 && grep.exit !== 1)
+      return failed(`the target's links cannot be listed: ${said(grep)}`);
+    const anchors = grep.out.split("\0").filter(Boolean);
+
+    emitEvent(dir, "nav-strategy-start", { agent: "spa-strategist", routes: pages.length });
+    let res: DispatchResult;
+    try {
+      res = await (deps.dispatch ?? dispatch)(
+        {
+          dir,
+          agent: "spa-strategist",
+          prompt: skillPart("dispatch", "nav-strategy", {
+            platform: t.platform ?? state.platform ?? "unknown",
+            siteProfile: state.siteProfile ?? "unknown",
+            prodUrl: state.source?.prodUrl ?? "none",
+            routes: pages
+              .map(({ path, kind, template, navigation }) =>
+                JSON.stringify({ path, kind, template, decided: navigation?.mode }),
+              )
+              .join("\n"),
+            anchors: anchors.join("\n") || "none",
+            owner: asked ? JSON.stringify({ asked: asked.question, answer: asked.answer }) : "none",
+          }),
+          cwd: tree,
+          ...LIMITS,
+          task: { phase: "nav-strategy" },
+          credential: o.credential,
+          tools: o.tools,
+          approvals: o.approvals,
+          signal,
+        },
+        { sdk: deps.sdk, agentsDir: deps.agentsDir, abortGraceMs: deps.abortGraceMs },
+      );
+    } catch (e) {
+      return failed(`spa-strategist could not be dispatched: ${(e as Error).message}`);
+    }
+    dispatchId = res.dispatchId;
+    if (res.status !== "done")
+      return failed(`spa-strategist ${res.status}: ${res.reason ?? "no reason given"}`);
+    const read = readResult<Answer>(
+      "spa-strategist",
+      res.text,
+      Answer as unknown as z.ZodType<Answer>,
+    );
+    if ("reason" in read) return failed(read.reason);
+    const a = read.data;
+
+    if (a.blocked) {
+      // Once: an answer that did not settle it would be asked for ever, at the price of a dispatch each time.
+      if (asked)
+        return failed(
+          `${asked.id} was answered "${asked.answer}", and it still asks: ${a.blocked}`,
+        );
+      const q = parkQuestion(dir, {
+        ...{ kind: "judgement", phase: "nav-strategy", options: [], applied: "blocked" },
+        question: a.blocked.slice(0, 2000),
+        blocks: QUESTION,
+      });
+      if (!q.ok) return failed(`the question could not be parked: ${q.error}`);
+      const reason = "spa-strategist left a choice to the owner";
+      return end({ status: "waiting", reason, questionId: q.value.id });
+    }
+
+    const checked = check(a, pages, anchors);
+    if ("reason" in checked) return failed(`spa-strategist's answer is refused: ${checked.reason}`);
+    if (a.soft404 && (await inTree("cat-file", "-e", `HEAD:${a.soft404.file}`)).exit !== 0)
+      return failed(`spa-strategist's answer is refused: no file ${a.soft404.file} in the target`);
+
+    const issues = issuesOf(a, checked.links, pages[0] as PlanPage, cand);
+    const filed = issues.length
+      ? await fileFindings(
+          {
+            ...{ dir, issues, cand, state, round: Number(state.round) || 0 },
+            ...{ source: "nav-strategy", folder: "nav-strategy" },
+          },
+          deps,
+          signal,
+        )
+      : { cards: [] };
+    if ("reason" in filed) return failed(filed.reason);
+
+    const rows = withWriteLock(dir, () => {
+      const plan = loadPlan(dir);
+      if (!plan) return null;
+      const decided = plan.pages.filter((p) => {
+        const d = checked.modes.get(normPath(p.path));
+        if (d) p.navigation ??= d;
+        return !!d;
+      });
+      savePlan(dir, plan);
+      return decided;
+    });
+    if (!rows) return failed("the plan could not be read again to record the decision");
+    const named = new Set(checked.links.map((l) => l.file));
+    return end({
+      ...{ status: "decided", ...count(rows), cards: filed.cards },
+      unlisted: anchors.filter((f) => !named.has(f)),
+      ...(checked.links.length
+        ? {}
+        : { reason: a.nothingToChange || "no link of the target has to change" }),
+    });
+  } finally {
+    await git("worktree", "remove", "--force", tree);
+    rmSync(work, { recursive: true, force: true });
+  }
+}
+
+const count = (pages: PlanPage[]) => ({
+  spa: pages.filter((p) => p.navigation?.mode === "spa").length,
+  reload: pages.filter((p) => p.navigation?.mode === "reload").length,
+});
+
+type Links = Answer["links"];
+
+/** The answer against the routes it was asked about and the files that do hold a link. Pure. */
+function check(
+  a: Answer,
+  pages: PlanPage[],
+  anchors: string[],
+): { modes: Map<string, NonNullable<PlanPage["navigation"]>>; links: Links } | { reason: string } {
+  const asked = new Map(pages.map((p) => [normPath(p.path), p]));
+  const modes = new Map<string, NonNullable<PlanPage["navigation"]>>();
+  for (const { path, mode, reason } of a.routes) {
+    const row = asked.get(normPath(path));
+    if (!row) return { reason: `${path} is not a route it was asked about` };
+    if (modes.has(normPath(path))) return { reason: `${path} is decided twice` };
+    // What is recorded wins over the answer, here too: the links are judged by the decision that holds.
+    modes.set(normPath(path), row.navigation ?? { mode, reason });
+  }
+  const left = pages.filter((p) => !modes.has(normPath(p.path))).map((p) => p.path);
+  if (left.length) return { reason: `no decision for ${left.join(", ")}` };
+
+  const links = new Map<string, Links[number]>();
+  for (const l of a.links) {
+    if (!anchors.includes(l.file)) return { reason: `${l.file} holds no <a> in the target` };
+    const page = asked.get(normPath(l.page))?.path;
+    if (!page) return { reason: `${l.file} is on ${l.page}, which is not a route in scope` };
+    const not = l.to.find((r) => modes.get(normPath(r))?.mode !== "spa");
+    if (not) return { reason: `${l.file} links to ${not}, which is not a spa route` };
+    // One file is one card's: two pages' fixers on the same file would collide.
+    const had = links.get(l.file);
+    links.set(l.file, { ...l, page, ...had, to: [...new Set([...(had?.to ?? []), ...l.to])] });
+  }
+  const spa = [...modes.values()].some((m) => m.mode === "spa");
+  if (spa && anchors.length && !links.size && !a.nothingToChange)
+    return {
+      reason: `it lists no link to change and does not say why, and ${anchors.length} file(s) hold an <a>`,
+    };
+  return { modes, links: [...links.values()] };
+}
+
+/** One card per page that shows the links, and one for the soft 404, on the first page. */
+function issuesOf(a: Answer, links: Links, first: PlanPage, cand: string): Issue[] {
+  const quote = (f: string) => `'${f.replace(/'/g, "'\\''")}'`;
+  const about = { severity: "medium", category: "functional" } as const;
+  const issues: Issue[] = [...new Set(links.map((l) => l.page))].map((page) => {
+    const mine = links.filter((l) => l.page === page);
+    return {
+      ...{ id: `nav:links:${normPath(page)}`, ...about, page, check: "navigation" },
+      summary: `${mine.length} file(s) shown on ${page} link to SPA routes with a plain <a>: every click reloads the page`,
+      details: skillPart("dispatch", "nav-links", {
+        files: mine.map((l) => `- ${l.file}: ${l.to.join(", ")}`).join("\n"),
+      }),
+      verify: `git grep -nE '${ANCHOR}' -- ${mine.map((l) => quote(l.file)).join(" ")}  # expected: no link to a route listed above`,
+    };
+  });
+  if (a.soft404)
+    issues.push({
+      ...{ id: "nav:soft-404", ...about, page: first.path, check: "soft-404" },
+      summary: `${a.soft404.file} answers 200 for a page that does not exist`,
+      details: `${a.soft404.why}\nFile: ${a.soft404.file}`,
+      verify: `curl -s -o /dev/null -w '%{http_code}\\n' ${new URL("/parity-no-such-page", cand).href}  # expected: 404`,
+    });
+  return issues;
+}

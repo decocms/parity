@@ -990,6 +990,14 @@ asks again. One answer at a time: run a page's loop, move the phase, park a ques
   `conventions-end`): `scout` with `find-conventions` on a worktree of `target.branch`, its answer read with zod
   (files read, `rules`, `gates`, `packageManager`), recorded only where nothing is. No file, no rule or no gate
   is a failure. With both steps through, the phase moves to `workflows`.
+- **Navigation strategy.** `nav-strategy` runs `runNavStrategy` (`src/hub/nav-strategy.ts`, `nav-strategy-end`):
+  `spa-strategist`, on a worktree of `target.branch`, decides `spa` or `reload` for every plan page in scope. A
+  missing, repeated, unknown or out-of-scope route is a failure and records nothing. The decision is `navigation
+  {mode, reason}` on the page's row of `migration-plan.json`; a row that has one keeps it, and a re-capture carries
+  it. The files whose plain `<a>` leads to a `spa` route become one card per page that shows them, and a catch-all
+  that answers 200 becomes one too (`qa/nav-strategy/findings.json`, `parity qa file`), so the candidate URL has to
+  be recorded. The page loops fix them. A choice the agent leaves to the owner is parked once. A plan with one
+  route is `skipped`. Then the phase moves to `triage`.
 - **Preflight.** Before a page loop (or a step) writes to the target, the loop asks `targetPreflight`: a run that
   would write to an unprotected default branch, or that cannot tell, parks `run: preflight` and waits; it is
   asked again at the next write, and never passes on a refusal.

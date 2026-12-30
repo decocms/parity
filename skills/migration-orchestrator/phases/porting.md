@@ -152,6 +152,10 @@ the build is red: park it with the last error (`blocks`: everything after
 leaves nothing downstream to measure.
 
 ### nav-strategy
+**In the hub this is code**: `runNavStrategy` (`packages/parity/src/hub/nav-strategy.ts`) dispatches
+`spa-strategist`, checks its answer, records `navigation` on each page's row of `migration-plan.json` and files
+the links to convert (and a soft-404) as cards. The steps below are what a plugin session does by hand.
+
 Migrated sites arrive with plain `<a href>` everywhere → every navigation is a
 full reload, never an SPA transition. Spawn `spa-strategist` with `target_dir`,
 `platform`, and the discovered routes. It returns a per-route plan

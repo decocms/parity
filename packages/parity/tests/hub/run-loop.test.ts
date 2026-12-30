@@ -555,15 +555,18 @@ describe("what it never does", () => {
   });
 
   it("skips a phase it has no code for: it asks, and the answer moves it", async () => {
-    s = site({ phase: "nav-strategy" }, ["/"]);
+    s = site({ phase: "content" }, ["/"]);
     s.scores.splice(0, 1, 100);
     const page = vi.fn(pages);
     const out = await run({ page });
-    expect(out.decisions).toEqual(["park run: phase nav-strategy"]);
+    expect(out.decisions).toEqual(["park run: phase content"]);
     expect(page).not.toHaveBeenCalled();
-    answer(out.questions[0] as string, "triage");
-    const more = await run({ page });
+    answer(out.questions[0] as string, "nav-strategy");
+    const nav = async () => emitEvent(s.dir, "nav-strategy-end", { status: "decided" });
+    const more = await run({ page, steps: { "nav-strategy": nav } });
     expect(more.decisions).toEqual([
+      "phase nav-strategy",
+      "nav-strategy #1",
       "phase triage",
       "page / #1",
       "close /",

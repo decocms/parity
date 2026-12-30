@@ -139,6 +139,7 @@ describe("every phase has an answer", () => {
       reconcile: "plan #1",
       "repo-setup": "target-repo #1",
       "template-bootstrap": "template #1",
+      "nav-strategy": "nav-strategy #1",
     };
     let asked = 0;
     for (const phase of phases) {
