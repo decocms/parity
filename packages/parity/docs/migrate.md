@@ -906,6 +906,38 @@ end. A second loop on the same page waits for the first.
   provisional until measured (#911).
 - **Not the sign-off.** Its measurement walks no flow. Run the full `parity run` before go-live.
 
+### A whole migration's loop (`src/hub/run-loop.ts`)
+
+```bash
+parity loop run               # what the run router would do next; starts nothing
+parity loop run --run         # do it, page after page
+```
+
+Experimental, and nothing starts it on its own. It holds the run's lease (`.parity/run-loop.lock`, for as long
+as its process lives), asks `runRoute()` (`src/hub/run-router.ts`), carries the answer out, writes it down and
+asks again. One answer at a time: run a page's loop, move the phase, park a question, wait, or stop.
+
+- **Pages.** In the loop phases (`triage`, `fix`, `parity`), one page at a time: the active milestone's pages,
+  then the other milestones', then the rest of the plan by kind (`home`, `plp`, `pdp`, the rest). A page is
+  closed when its loop stopped at its target, or the plan says `done` or `skipped`. A page whose loop ended on a
+  question waits for that answer while the next page runs. Two failed loops of one page in a row ask a person.
+  An empty plan, or one wholly outside the routes, is a question and never a finished run.
+- **Phases with no code yet.** Discovery, setup, porting, the round's verification and go-live are parked as a
+  hard-stop naming the phase and its file under `skills/migration-orchestrator/phases/`. The person does the
+  work and answers with the next phase (where the phase machine forks, both are offered); the loop then writes
+  `phase` and a `phase-change`. An answer from before the run entered the phase does not count.
+- **The record is the state.** The page loops' `page-loop-start` / `page-loop-end`, the questions and the
+  phase are all it reads, so a killed loop goes on where its record stops. The same decision on an unchanged
+  record is not carried out again: the loop parks `run: loop` and ends `stuck`.
+- **The usage limit.** A page loop that ends on the account's limit does not end the run: it waits, holding the
+  lease, until the reset time the refusal gave (the pool's earliest free account included, else an open
+  usage-limit halt's), or with none, 30 minutes after that loop ended, when the next page loop is the probe. It
+  writes `run-loop-wait {for: "limit", until}` once per wait, for the screens. Killed while waiting, the next
+  start finds the same time in the same record. Twelve page loops in a row on the limit park `run: limit`, and
+  only `retry` goes on. A page loop that lost its page's lease counts as a failed one (two in a row ask a
+  person); one stopped by a shutdown stops this loop too, and is run again by the next start.
+- **What it does not do yet.** Merge (a person, as in the page loop), or start from the hub's launch (#965 e).
+
 ### Re-capturing does not revert decisions
 
 `buildMigrationPlan` writes every row `pending`, because the capture is all it knows. Running

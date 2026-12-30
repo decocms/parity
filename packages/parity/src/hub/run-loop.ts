@@ -1,0 +1,219 @@
+/**
+ * A whole migration's loop (#965): pages in order, and around them the phases, until the run router says stop.
+ *
+ * It decides nothing. It holds the run's lease, asks `runRoute()`, carries the answer out, writes down what
+ * happened, and asks again. Everything the next answer depends on is on disk (the state, the plan, the
+ * questions, each page loop's start and end), so a loop that was killed goes on where its record stops.
+ *
+ * A page is closed by the page loop, called in this process and awaited: one page at a time, as
+ * `phases/pages.md` says. Merging stays with a person, as it does in the page loop.
+ *
+ * Nothing starts this on its own: `parity loop run --run` does.
+ */
+import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { hostname } from "node:os";
+import { resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { emitEvent } from "../events.ts";
+import { type ParkInput, parkQuestion, readQuestions } from "../questions.ts";
+import { openSteps } from "../steps/ledger.ts";
+import { claimLock, newRec, releaseLock } from "./dir-lock.ts";
+import { patchState } from "./page-loop-record.ts";
+import type { PageLoopOutcome } from "./page-loop.ts";
+import { leaseHolder, loadRunInput, runLease } from "./run-router-input.ts";
+import { type RunDecision, runRoute } from "./run-router.ts";
+
+export interface RunLoopDeps {
+  /** One page's loop, to its end. `runPageLoopIn` in the CLI and the hub; a script in tests. */
+  page: (page: string, signal: AbortSignal) => Promise<PageLoopOutcome>;
+  /** The rest is injected by tests. */
+  input?: typeof loadRunInput;
+  now?: () => number;
+  pollMs?: number;
+}
+
+export interface RunLoopOutcome {
+  /**
+   * `stop`: the router's (`why`). `waiting`: a person has to answer. `paused`: a shutdown, or another loop
+   * holds the run; the next start goes on. A usage limit does not end it: it waits, holding the lease. `stuck`: it stopped making progress and asked.
+   * `failed`: it could not go on.
+   */
+  end: "stop" | "waiting" | "paused" | "stuck" | "failed";
+  why?: string;
+  reason: string;
+  questions: string[];
+  /** What it carried out, in order. */
+  decisions: string[];
+  /** Its decisions in the step ledger: `steps/<id>.jsonl`. */
+  runId: string;
+}
+
+/** A run of a dozen pages takes a few dozen; past this, something repeats in a way the check below misses. */
+const MAX_DECISIONS = 500;
+type End = Pick<RunLoopOutcome, "end" | "why" | "reason">;
+
+export const runNameOf = (d: RunDecision): string =>
+  d.do === "step"
+    ? `phase ${d.to}`
+    : d.do === "page"
+      ? `page ${d.page} #${d.attempt}`
+      : d.do === "park"
+        ? `park ${d.question.blocks}`
+        : d.do === "wait"
+          ? `wait ${d.for}`
+          : `stop ${d.why}`;
+
+export async function runRunLoop(
+  o: { dir: string; signal?: AbortSignal },
+  deps: RunLoopDeps,
+): Promise<RunLoopOutcome> {
+  const dir = resolve(o.dir);
+  const now = deps.now ?? Date.now;
+  const pollMs = deps.pollMs ?? 15_000;
+  const runId = `run-${randomUUID()}`;
+  const by = `${hostname()}/${runId}`;
+  const signal = o.signal ?? new AbortController().signal;
+  const decisions: string[] = [];
+  const nap = (ms: number) => delay(ms, undefined, { signal }).catch(() => {});
+  const openIds = () =>
+    readQuestions(dir)
+      .filter((q) => q.status === "open")
+      .map((q) => q.id);
+
+  // ---- the run's lease ------------------------------------------------------------------------------
+  // Held for as long as this process lives, with no time limit: a run lasts days, and the hub runs it on
+  // one machine, where a dead process is told by its pid. Each page has its own heartbeat lease besides.
+  const lock = runLease(dir);
+  const rec = { ...newRec(), by };
+  if (!claimLock(lock, Number.POSITIVE_INFINITY, rec))
+    return {
+      end: "paused",
+      reason: `${leaseHolder(dir) ?? "another run loop"} runs this migration`,
+      questions: openIds(),
+      decisions,
+      runId,
+    };
+  const holds = () => {
+    try {
+      return JSON.parse(readFileSync(lock, "utf8")).token === rec.token;
+    } catch {
+      return false;
+    }
+  };
+  const ledger = openSteps(dir, runId);
+  const ask = (q: ParkInput) => {
+    const r = parkQuestion(dir, q);
+    if (!r.ok) throw new Error(`the question could not be written: ${r.error}`);
+  };
+
+  /**
+   * The same decision on the same record would be carried out for ever: what it did was written in a way the
+   * router does not read. A decision's facts are the record it was made from (the page's last loop, the
+   * question it read), so the same pair twice means nothing it depends on moved.
+   */
+  const asked = new Set<string>();
+  const stuckOn = "run: loop";
+  let ending: End | null = null;
+  const finish = (e: End) => {
+    ending ??= e;
+  };
+
+  try {
+    emitEvent(dir, "run-loop-start", { id: runId, by });
+    // As in the page loop: only a "retry" goes on after it said it made no progress.
+    const old = readQuestions(dir)
+      .filter((q) => q.blocks === stuckOn)
+      .at(-1);
+    if (old?.status === "open")
+      finish({ end: "waiting", why: "answer", reason: `${old.id} is open: ${old.question}` });
+    else if (old && old.answer?.trim().toLowerCase() !== "retry") {
+      const reason = `${old.id} was answered "${old.answer}"`;
+      ask({
+        ...{ kind: "hard-stop", phase: "run", options: ["retry", "stop"], applied: "blocked" },
+        blocks: stuckOn,
+        question: `The run loop was started again, and it stays stopped because ${reason}. Go on with it?`,
+      });
+      finish({ end: "stop", why: "owner", reason });
+    }
+    let last = "";
+    while (!ending && !signal.aborted) {
+      if (!holds()) {
+        finish({ end: "paused", reason: "the run's lease was taken or removed" });
+        break;
+      }
+      const d = runRoute((deps.input ?? loadRunInput)(dir, { now: now(), self: rec.token }));
+      const line = JSON.stringify([runNameOf(d), d.reason]);
+      // A wait is asked again at every poll; the ledger needs it once.
+      if (d.do !== "wait" || line !== last)
+        ledger.record({ type: "router-decision", decision: d, reason: d.reason, state: d.facts });
+      // Said once per wait, with until when: the screens show it, and a run killed meanwhile finds the same
+      // time again in the record it came from.
+      if (d.do === "wait" && d.for === "limit" && line !== last)
+        emitEvent(dir, "run-loop-wait", {
+          id: runId,
+          for: d.for,
+          ...(d.until ? { until: new Date(d.until).toISOString() } : {}),
+          reason: d.reason,
+        });
+      last = line;
+      if (d.do === "stop") finish({ end: "stop", why: d.why, reason: d.reason });
+      else if (d.do === "wait") {
+        if (d.for === "answer") finish({ end: "waiting", why: d.for, reason: d.reason });
+        // The usage limit lifts by itself, at a time on record or at a probe: held for, with the lease, and asked
+        // again at each poll in between (a person may free an account meanwhile). Someone else's loop frees the
+        // page or the run without telling us: look again after a while.
+        else await nap(d.until ? Math.max(0, Math.min(pollMs, d.until - now())) : pollMs);
+      } else {
+        decisions.push(runNameOf(d));
+        const key = JSON.stringify([runNameOf(d), d.facts]);
+        if (asked.has(key) || decisions.length > MAX_DECISIONS) {
+          const why = `"${runNameOf(d)}" was decided again although nothing it depends on changed`;
+          ask({
+            ...{ kind: "hard-stop", phase: "run", options: ["retry", "stop"], applied: "blocked" },
+            blocks: stuckOn,
+            question: `The run loop makes no progress: ${why}. Look at ${runId} in the step ledger, then start it again?`,
+          });
+          finish({ end: "stuck", reason: why });
+          break;
+        }
+        asked.add(key);
+        if (d.do === "park") ask(d.question);
+        else if (d.do === "step") {
+          const from = (d.facts.phase as string | undefined) ?? null;
+          patchState(
+            dir,
+            ["phase"],
+            (s) => {
+              s.phase = d.to;
+            },
+            "run-loop",
+          );
+          emitEvent(dir, "phase-change", { phase: d.to, from, by: "run-loop", reason: d.reason });
+        } else {
+          patchState(
+            dir,
+            ["currentPage"],
+            (s) => {
+              s.currentPage = d.page;
+            },
+            "run-loop",
+          );
+          // Its own start and end are its record: the router reads them, whatever it returns here.
+          await deps.page(d.page, signal);
+        }
+      }
+    }
+  } catch (e) {
+    finish({ end: "failed", reason: (e as Error).message });
+  }
+  const end: End = ending ?? {
+    end: "paused",
+    why: "stopped",
+    reason: String((signal.reason as Error)?.message ?? signal.reason ?? "stopped"),
+  };
+  emitEvent(dir, "run-loop-end", { id: runId, ...end });
+  releaseLock(lock, rec.token);
+  await ledger.close();
+  return { ...end, questions: openIds(), decisions, runId };
+}

@@ -87,6 +87,7 @@ read whole — not with `cat`, not with the Read tool.
 | `frozen` | — (not read by agents) | the owner (a manual flag file `parity watch` honours) |  |
 | `paused.json` | `parity loop state --json` | the on-limit hook |  |
 | `loop.json` | `parity loop state --json` | the autonomy-loop Stop hook — never edit |  |
+| `run-loop.lock` | — (not read by agents) | `parity loop run --run` (src/hub/run-loop.ts): the run's lease, held while that process lives |  |
 | `pane.json` | — (not read by agents) | the autonomy-loop hook |  |
 | `context-restart.lock` | — (not read by agents) | the context-restart hook |  |
 | `resume.log` ⚠ grows | — (not read by agents) | the resume spawner |  |

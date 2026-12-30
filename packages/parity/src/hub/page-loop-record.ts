@@ -23,13 +23,18 @@ export type StepOutcome = NonNullable<RouterRun["outcome"]> | "aborted";
 
 // ---- migration.json -------------------------------------------------------------------------------
 
-function patchState(dir: string, keys: string[], f: (state: Json) => void): void {
+export function patchState(
+  dir: string,
+  keys: string[],
+  f: (state: Json) => void,
+  by = "page-loop",
+): void {
   withWriteLock(dir, () => {
     const state = JSON.parse(readFileSync(join(dir, "migration.json"), "utf8")) as Json;
     f(state);
     writeStateAtomic(dir, state);
   });
-  for (const key of keys) emitEvent(dir, "state-set", { key, by: "page-loop" });
+  for (const key of keys) emitEvent(dir, "state-set", { key, by });
 }
 
 export function setRound(dir: string, round: number): void {
