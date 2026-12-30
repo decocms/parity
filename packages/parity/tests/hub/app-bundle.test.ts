@@ -93,7 +93,7 @@ describe("a poll that fails, in a host", () => {
     ],
     TASK_LIST: [],
     COMPONENTS: [],
-    EVENTS_TAIL: { events: [] },
+    NEW_SINCE: { items: [], next: 0, mark: null, reset: false, more: false },
     HUB_CONTEXT: { prodUrl: null, candUrl: null, hasPlan: false },
   };
   const DOWN = { fail: "MCP error -32001: Request timed out" };
@@ -117,7 +117,9 @@ describe("a poll that fails, in a host", () => {
       window.addEventListener("message", (e) => {
         const m = e.data;
         if (m?.id === undefined || !m.method) return;
-        let result: unknown = {};
+        let result: unknown = w.answers[m.method] ?? {};
+        if (m.method === "ui/update-model-context")
+          w.calls.push({ name: m.method, arguments: m.params });
         if (m.method === "tools/call") {
           w.calls.push(m.params);
           const a = (w.answers[m.params.name] ?? w.answers["*"] ?? { fail: "none" }) as {
@@ -172,7 +174,7 @@ describe("a poll that fails, in a host", () => {
 
       await answer(good);
       await page.clock.runFor(10_500);
-      await view.getByText(S.mcp.stale).waitFor({ state: "detached" });
+      await view.getByText(S.mcp.stale).waitFor({ state: "detached", timeout: 5_000 });
       // Named even when it is the only one.
       expect((await calls()).find((c) => c.name === "RUN_OVERVIEW")?.arguments).toEqual({
         migration: "acme",
@@ -216,6 +218,52 @@ describe("a poll that fails, in a host", () => {
       await first.view.getByTestId("refused").waitFor();
     } finally {
       await first.browser.close();
+    }
+  }, 60_000);
+
+  it("keeps the asked item through a change of the host's context, and leaves when the hub refuses", async () => {
+    const { browser, page, view, answer, calls } = await open({
+      ...good,
+      NEW_SINCE: {
+        items: [{ ts: "2026-01-01T00:00:00Z", type: "commit", message: "port the Header", seq: 1 }],
+        next: 1,
+        mark: null,
+        reset: false,
+        more: false,
+      },
+      "ui/initialize": { hostCapabilities: { updateModelContext: { text: {} } }, hostContext: {} },
+    });
+    const named = async (name: string) => (await calls()).filter((c) => c.name === name);
+    try {
+      await view.getByRole("button", { name: "Activity" }).click();
+      await view.getByRole("button", { name: S.ask.about }).first().click();
+      await view.getByRole("button", { name: S.ask.on }).waitFor();
+      expect(await named("ui/update-model-context")).toHaveLength(1);
+
+      // A host says so on every resize: it is not a reason to load the App again.
+      const lists = (await named("MIGRATIONS_LIST")).length;
+      await page.evaluate(() =>
+        document.querySelector("iframe")?.contentWindow?.postMessage(
+          {
+            jsonrpc: "2.0",
+            method: "ui/notifications/host-context-changed",
+            params: { theme: "dark" },
+          },
+          "*",
+        ),
+      );
+      await view.locator("html.dark").waitFor({ state: "attached" });
+      await page.clock.runFor(500);
+      expect(await named("MIGRATIONS_LIST")).toHaveLength(lists);
+
+      await answer({ "*": { fail: `HTTP 401: {"code":"ended"}` } });
+      await page.clock.runFor(10_500);
+      await view.getByTestId("refused").waitFor();
+      await expect
+        .poll(async () => (await named("ui/update-model-context")).at(-1)?.arguments)
+        .toEqual({ content: [] });
+    } finally {
+      await browser.close();
     }
   }, 60_000);
 });

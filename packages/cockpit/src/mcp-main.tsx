@@ -6,6 +6,8 @@ import "./styles.css";
 
 // The host owns the iframe: handshake first (it sends nothing before `initialized`), then render.
 let migration: string | null = null;
+// One function for every render: the App loads again when it changes, and a host changes its context on every resize.
+const onMigration = (id: string | null) => void (migration = id);
 let host: Host = { context: {}, capabilities: {} };
 const bridge = createBridge(window.parent, window, (method, params) => {
   if (method === "ui/notifications/host-context-changed") onContext(params as HostContext);
@@ -16,7 +18,7 @@ const root = createRoot(document.getElementById("root")!);
 const mount = () =>
   root.render(
     <StrictMode>
-      <McpApp bridge={bridge} host={host} onContext={onContext} onMigration={(id) => (migration = id)} />
+      <McpApp bridge={bridge} host={host} onContext={onContext} onMigration={onMigration} />
     </StrictMode>,
   );
 /** The host sends only what changed. */
