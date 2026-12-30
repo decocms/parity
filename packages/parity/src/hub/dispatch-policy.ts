@@ -18,7 +18,7 @@
 import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, posix, relative, resolve, sep } from "node:path";
 import { bare, delegationReason } from "../agent-runtime/delegation.mjs";
 import { routesReason } from "../agent-runtime/routes-scope.mjs";
 import { blocksForever, deployReason, killReason } from "../agent-runtime/shell-guard.mjs";
@@ -118,6 +118,7 @@ export function judge(
       typeof file === "string"
         ? mustBeInside(file, cwd, p)
         : refuse("unreadable", "no file path in the call.");
+    if (p.secrets && readsProcess(input, cwd)) refuse("credential", WHOLE_ENV);
     const outside = /browser_/.test(tool) ? routesReason(tool, input, p.routes) : null;
     if (outside) refuse("route-scope", outside);
     if (tool.startsWith("mcp__") && !tool.startsWith("mcp__parity__")) {
@@ -155,8 +156,9 @@ const TOOL_ONLY =
   "`gh`, `git`, `parity cms` and `parity catalog` read their credential themselves, and it is the only one for this task. Run the tool without naming, printing or replacing it; if the tool is refused, say so in your reply.";
 const LOGIN = [...TAKEN_OUT, "GH_CONFIG_DIR"].join("|");
 const TOKEN = TAKEN_OUT.filter((k) => k.endsWith("_TOKEN")).join("|");
+const LOGIN_NAME = new RegExp(`^(${LOGIN})$`);
 const LOGIN_USE = new RegExp(
-  `\\$\\{?[!#]?(${TOKEN})\\b|\\b(${LOGIN})=|\\benv\\.(${LOGIN})\\b|\\b(unset|printenv|environ)\\b[^\\n;|&]*\\b(${LOGIN})\\b|\\benv\\s+(-[a-zA-Z]*[iu]|--(ignore-environment|unset))`,
+  `\\$\\{?[!#]?(${TOKEN})\\b|\\b(${LOGIN})=|\\b(env|ENV)(\\.|(\\?\\.)?\\[\\s*["'\`]|\\{\\s*["']?)(${LOGIN})\\b|\\b(unset|printenv|environ|getenv)\\b[^\\n;|&]*\\b(${LOGIN})\\b|\\benv\\s+(-[a-zA-Z]*[iu]|--(ignore-environment|unset))`,
 );
 /**
  * A request made by hand with the token would pass every approval below, which read the commands of the tools.
@@ -164,6 +166,175 @@ const LOGIN_USE = new RegExp(
  */
 const handlesCredential = (command: string, secrets: Record<string, string>) =>
   LOGIN_USE.test(command) || Object.values(secrets).some((v) => command.includes(v));
+
+const WHOLE_ENV =
+  "this prints the whole environment, and the organization's credential is in it. Read one variable by its name: `printenv NODE_ENV`, `process.env.NODE_ENV`.";
+
+/** `/proc/<pid>/environ`, and a glob that finds it. */
+const PROC_ENV =
+  /^\/proc\/(self|thread-self|[\d$*?[{][^/]*)\/(task\/[^/]+\/)?(environ|(e[a-z]*)?[*?[{][^/]*)$/;
+/** `if=/proc/…` and curl's `@/proc/…` name the file too. */
+const isProcEnv = (path: string, cwd: string | null) =>
+  PROC_ENV.test(posix.resolve(cwd ?? "/", path.replace(/^[^/]*[=@](?=\/)/, "")));
+
+/** The same file through a tool that takes a path. A search of `/proc/<pid>` reads it without naming it. */
+function readsProcess(input: Record<string, unknown>, cwd: string): boolean {
+  if (typeof input.file_path === "string" && isProcEnv(input.file_path, cwd)) return true;
+  return (
+    typeof input.path === "string" &&
+    (isProcEnv(input.path, cwd) ||
+      /^\/proc(\/(self|thread-self|\d+))?$/.test(posix.resolve(cwd, input.path)))
+  );
+}
+
+/** Per launcher, the short options whose value is the next word, and how many operands come before the program. */
+const WRAPS: Record<string, [valued: string, operands?: number]> = {
+  env: ["uCP"],
+  command: [""],
+  builtin: [""],
+  exec: ["a"],
+  sudo: ["ugpCDhRrTtU"],
+  doas: ["uC"],
+  nohup: [""],
+  setsid: [""],
+  time: ["fo"],
+  timeout: ["sk", 1],
+  gtimeout: ["sk", 1],
+  nice: ["n"],
+  ionice: ["cnp"],
+  stdbuf: ["ioe"],
+  caffeinate: ["tw"],
+  xargs: ["nPsLdEaRSIJ"],
+  parallel: ["jnNLIa"],
+  watch: ["n"],
+  flock: ["wE", 1],
+  script: ["", 1],
+  npx: ["p"],
+  bunx: ["p"],
+  pnpx: ["p"],
+  npm: ["w"],
+  pnpm: ["CF"],
+  yarn: [""],
+  bun: [""],
+  parity: [""],
+};
+const LONG_VALUED =
+  /^--(signal|kill-after|adjustment|unset|chdir|user|group|max-\w+|delimiter|arg-file|jobs|package|workspace|filter|prefix|cwd|dir)$/;
+
+/**
+ * The command a launcher runs; empty when it was given none, null when `words` is no launcher.
+ * `run` tries every word a launcher holds instead, which would read `timeout 9 grep env` as a run of `env`.
+ */
+function launched(words: Word[]): Word[] | null {
+  const name = nameOf(words[0]);
+  const wrap = Object.hasOwn(WRAPS, name) ? WRAPS[name] : undefined;
+  if (!wrap) return null;
+  const [valued, before = 0] = wrap;
+  let i = 1;
+  for (; words[i]?.text.startsWith("-"); i++) {
+    const a = (words[i] as Word).text;
+    if (name === "command" && /^-[a-z]*[vV]/.test(a)) return null; // it looks a program up
+    const split = name === "env" ? /^(?:-[iv0]*S|--split-string(?:=|$))(.*)$/s.exec(a) : null;
+    if (split) {
+      const text = split[1] || words[++i]?.text || "";
+      return launched([
+        words[0] as Word,
+        ...(parseShell(text)[0]?.words ?? []),
+        ...words.slice(i + 1),
+      ]);
+    }
+    if (LONG_VALUED.test(a) || (valued && new RegExp(`^-[a-zA-Z0-9]*[${valued}]$`).test(a))) i++;
+  }
+  if (name === "env") while (ASSIGNS.test(words[i]?.text ?? "")) i++;
+  if (/^(npm|pnpm|yarn|bun|parity)$/.test(name)) {
+    if (!/^(exec|x|run|run-script|dlx)$/.test(words[i]?.text ?? "")) return null;
+    for (i++; words[i]?.text.startsWith("-"); ) i++;
+  }
+  return words.slice(i + before);
+}
+
+/** A read of the environment that names no variable, by the language of the inline code. */
+const JS_ENV =
+  // `const { PORT } = process.env` names what it takes.
+  new RegExp(
+    `(?<!\\{(?![^{}]*\\b(?:${TOKEN})\\b)[^{}.]*\\}\\s*=\\s*)\\b(process|Bun|import\\.meta)\\s*(\\??\\.\\s*env\\b|\\[\\s*["'\`]env["'\`]\\s*\\])(?![\\w$])(?!\\s*(\\?\\.|\\.|\\[))|\\bDeno\\.env\\.toObject\\b`,
+  );
+const INLINE_ENV: Array<[RegExp, RegExp]> = [
+  [/^(node|bun|deno|tsx|ts-node)$/, JS_ENV],
+  [
+    /^python[\d.]*$/,
+    /(?<!\bimport\s[\w\s,(]*)(?<!["']\s+(not\s+)?in\s+(os\.)?)\benvironb?\b(?!\s*(\[|\.(get|pop|setdefault)\b))/,
+  ],
+  [/^ruby$/, /\bENV\b(?!\s*(\[|\.(fetch|key\?|has_key\?|include\?|delete|store|values_at|slice)))/],
+  [/^perl$/, /%\s*\{?\s*(::|main::)?ENV\b/],
+];
+
+/** The code an interpreter was handed: after `-e`/`-c`/`-p`/`eval`, or on its input when it runs no file. */
+function inlineCode(args: Word[], c: ShellCommand, all: string): string {
+  const argv = texts(args);
+  const runsFile = operands(args).length > 0 && !argv.includes("-");
+  const stdin = runsFile ? "" : (c.stdin?.text ?? (argv.every((a) => a === "-") ? all : ""));
+  // `bun run rg -e …`: the option belongs to another program.
+  const at = /^(run|x|exec|test)$/.test(argv[0] ?? "")
+    ? -1
+    : argv.findIndex((a) => /^(-\w*[ecpE]|--(eval|print)\b|eval$)/.test(a));
+  return [...(at < 0 ? [] : argv.slice(at)), stdin].join("\n");
+}
+
+/** `ps e`, `ps auxe`, `ps -E`: the environment of each process. `ps -e` is every process, and `-o etime` a column. */
+function psPrintsEnv(argv: string[]): boolean {
+  return argv.some((a, i) => {
+    if (/(^|[,=])environ\b/.test(a)) return true;
+    if (/^(-[a-zA-Z]*[oOpuUgGtCsSk]|[a-zA-Z]*[oOptUk]|--[a-z]+)$/.test(argv[i - 1] ?? ""))
+      return false;
+    if (/^-[a-zA-Z]/.test(a)) return a.replace(/[oOpuUgGtCsSk].*$/, "").includes("E");
+    return /^[a-zA-Z]/.test(a) && a.replace(/[oOptUk].*$/, "").includes("e");
+  });
+}
+
+/** Whether this command prints every variable, the credential with them, without naming one. */
+function printsEnvironment(given: Word[], c: ShellCommand, x: Ctx): boolean {
+  // Only a shell runs `set`; `npm run set` is a script of that name.
+  let inShell = true;
+  for (let words: Word[] | null = given; words; words = launched(words)) {
+    const [bin, ...args] = words;
+    if (!bin) return false;
+    const name = nameOf(bin);
+    const argv = texts(args);
+    const none = !argv.some((a) => !/^[-+]/.test(a));
+    if (name === "env" && launched(words)?.length === 0) return true;
+    if (name === "printenv" && none) return true;
+    if (name === "ps" && psPrintsEnv(argv)) return true;
+    if (inShell) {
+      if (name === "set" && !argv.length) return true;
+      if (name === "export" && (none || argv.some((a) => /^-[a-z]*p/.test(a)))) return true;
+      if (/^(declare|typeset)$/.test(name)) {
+        // `-f` and `-F` print functions.
+        if (none && !argv.some((a) => /^-[a-zA-Z]*[fF]/.test(a))) return true;
+        if (argv.some((a) => /^-[a-zA-Z]*p/.test(a)) && argv.some((a) => LOGIN_NAME.test(a)))
+          return true;
+      }
+      if (name === "compgen" && /(^|\s)-([a-z]*[ve]|A\s*(variable|export))\b/.test(argv.join(" ")))
+        return true;
+    }
+    const whole = INLINE_ENV.find(([lang]) => lang.test(name))?.[1];
+    if (whole) {
+      const code = inlineCode(args, c, x.all);
+      if (whole.test(code) || /\/proc\/[^/\s]+\/environ\b/.test(code)) return true;
+    }
+    if (!/^(command|builtin|time)$/.test(name)) inShell = false;
+  }
+  return false;
+}
+
+/** The files a command names, without the pattern of a search: that one is text. */
+function filesNamed({ words, reads }: ShellCommand): Word[] {
+  const at = words.findIndex((w) => /^([efz]?grep|rg|ag)$/.test(nameOf(w)));
+  if (at < 0 || words.some((w) => /^(-\w*[ef]|--(regexp|file)\b)/.test(w.text)))
+    return [...words, ...reads];
+  const pattern = operands(words.slice(at + 1))[0];
+  return [...words.filter((w) => w !== pattern), ...reads];
+}
 
 // ---- files --------------------------------------------------------------------------------------
 
@@ -301,6 +472,8 @@ function shell(command: string, p: Policy, approvals: Verdict[], from: string | 
   const all = commands.map((c) => texts(c.words).join(" ")).join("\n");
   let cwd = from;
   for (const c of commands) {
+    if (p.secrets && filesNamed(c).some((w) => isProcEnv(w.text, cwd)))
+      refuse("credential", WHOLE_ENV);
     for (const w of c.writes) writable(w, cwd, p);
     if (
       c.words.some((w) =>
@@ -341,6 +514,7 @@ function setsProgram(w: Word, x: Ctx): void {
 
 /** One simple command, and every known program that a launcher in it runs. */
 function run(given: Word[], c: ShellCommand, x: Ctx): void {
+  if (x.p.secrets && printsEnvironment(given, c, x)) refuse("credential", WHOLE_ENV);
   const words = fed(given);
   program(words, c, x);
   // `env X=1 timeout 60 git push`, `parity exec -- git push`.
@@ -578,7 +752,8 @@ function gh(name: string, args: Word[], x: Ctx): undefined {
   if (
     x.p.secrets &&
     group?.text === "auth" &&
-    (cmd !== "auth status" || argv.some((a) => /^(-t|--show-token)/.test(a)))
+    // `-at` is `-a -t`; what follows `-h` in a cluster is the host's name.
+    (cmd !== "auth status" || argv.some((a) => /^(-[^-h]*t|--show-token)/.test(a)))
   )
     refuse("credential", TOOL_ONLY);
   if (group?.text === "api") {

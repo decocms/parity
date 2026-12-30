@@ -1013,8 +1013,11 @@ what its work needs, from one table (`AGENT_CREDENTIALS` in `src/hub/agent-grant
 - **The organization is the migration's `orgId`.** With two credentials of one kind the dispatch stops too: nothing
   records yet which one a migration uses, and the hub does not choose where to write.
 - **The machine's logins are taken out**, for the agents that get nothing too.
-- **The agent may use it only through its tool.** A command that names, prints or replaces the token, or carries its
-  value, is refused, and so are `gh auth` (except `status`) and `git credential`. A CMS publish, a deploy, and here also
+- **The agent may use it only through its tool.** A command whose text names, prints or replaces the token, carries its
+  value, or prints the whole environment (`env`, `export -p`, `/proc/*/environ`, `ps e`, inline code that reads all of
+  `process.env`) is refused, and so are `gh auth` (except `status`) and `git credential`. **This reads the text of the
+  command and is not a sandbox**: a script the agent writes to a file and runs can still read its environment, and so can
+  a form of command the policy does not know. A CMS publish, a deploy, and here also
   `parity catalog load`, `rollback`, `import` and `assets` with `--yes`, wait for the owner's approval.
 - **It is only in the agent's process**: in no file, argument, URL or event of parity. The step ledger takes the exact
   value out of what the agent prints. Claude Code's own session file does not.

@@ -15,6 +15,8 @@ export interface ShellCommand {
   words: Word[];
   /** Files it writes through `>`, `>>`, `&>`… */
   writes: Word[];
+  /** Files it reads through `<`. */
+  reads: Word[];
   /** What a heredoc or a here-string feeds it. */
   stdin?: Word;
 }
@@ -64,7 +66,7 @@ export function parseShell(src: string): ShellCommand[] {
 
   /** Commands up to `close` (or the end of the text when there is none). */
   function list(close?: ")"): void {
-    let cmd: ShellCommand = { words: [], writes: [] };
+    let cmd: ShellCommand = { words: [], writes: [], reads: [] };
     let word: Word | null = null;
     let target: "write" | "read" | "stdin" | "heredoc" | null = null;
     const heredocs: Array<{ cmd: ShellCommand; end: string; quoted: boolean; tabs: boolean }> = [];
@@ -77,6 +79,7 @@ export function parseShell(src: string): ShellCommand[] {
     const endWord = () => {
       if (!word) return;
       if (target === "write") cmd.writes.push(word);
+      else if (target === "read") cmd.reads.push(word);
       else if (target === "stdin") cmd.stdin = word;
       else if (target === "heredoc")
         heredocs.push({ cmd, end: word.text, quoted: wasQuoted, tabs: heredocTabs });
@@ -87,9 +90,15 @@ export function parseShell(src: string): ShellCommand[] {
     };
     const endCommand = () => {
       endWord();
-      if (cmd.words.length || cmd.writes.length || cmd.stdin || heredocs.some((h) => h.cmd === cmd))
+      if (
+        cmd.words.length ||
+        cmd.writes.length ||
+        cmd.reads.length ||
+        cmd.stdin ||
+        heredocs.some((h) => h.cmd === cmd)
+      )
         out.push(cmd);
-      cmd = { words: [], writes: [] };
+      cmd = { words: [], writes: [], reads: [] };
     };
     while (i < src.length) {
       const c = src[i] as string;
