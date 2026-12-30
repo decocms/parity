@@ -583,5 +583,7 @@ export const parityProcess =
     // From the target's root, where `parity run` leaves its reports and the hub looks for them.
     runProcess([process.execPath, ...process.execArgv, resolve(process.argv[1] ?? ""), ...args], {
       cwd: dirname(resolve(dir)),
+      // Parity's own code, not the target's: it reads the hub's login, the test accounts and the browsers.
+      env: process.env,
       signal,
     });

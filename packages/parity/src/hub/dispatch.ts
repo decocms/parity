@@ -31,8 +31,8 @@ import { DEAD_TEXT, LIMIT_TEXT, leaseCredential } from "../llm/providers/claude-
 import { type ModelTokens, appendAgentUsage, priceLines, sinceResume } from "../llm/usage.ts";
 import { resolveRoutesScope } from "../scope/routes.ts";
 import { openSteps } from "../steps/ledger.ts";
-import { readJson, readJsonl } from "./data.ts";
-import { type RepoFacts, type Wip, repoFacts, saveWip } from "./dispatch-git.ts";
+import { readJsonl } from "./data.ts";
+import { type RepoFacts, type Wip, repoFacts, saveWip, targetBranch } from "./dispatch-git.ts";
 import { LAYER, type Policy, type Verdict, judge } from "./dispatch-policy.ts";
 
 export interface DispatchInput {
@@ -240,9 +240,7 @@ export async function dispatch(
   const runner = def.tools.includes("Agent") ? loadAgent("runner", deps.agentsDir) : null;
   // #903 (c) goes here: an agent, or a tool of `def.tools`, whose capability is off is refused before anything starts.
   const dir = resolve(input.dir);
-  const state = readJson<{ target?: { branch?: unknown } }>(join(dir, "migration.json"));
-  const base = state?.target?.branch;
-  const repo = await repoFacts(input.cwd, typeof base === "string" ? base : undefined);
+  const repo = await repoFacts(input.cwd, targetBranch(dir));
 
   const id = input.id ?? `d-${randomUUID()}`;
   const controller = new AbortController();

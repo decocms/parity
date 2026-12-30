@@ -12,14 +12,14 @@
  */
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { hostname } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { hostname, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { CLAIM_RENEW_MS } from "../migrate/plan.ts";
 import { readJson } from "./data.ts";
 import { claimLock, newRec, releaseLock } from "./dir-lock.ts";
-import { commitAll, git, repoFacts, saveWip } from "./dispatch-git.ts";
+import { commitAll, git, pushableTo, repoFacts, saveWip, targetBranch } from "./dispatch-git.ts";
 import { type DispatchInput, type DispatchResult, INHERITED, dispatch } from "./dispatch.ts";
 
 /** A name for a file or a branch. Two keys may read the same once they are one; the hash keeps them apart. */
@@ -43,7 +43,11 @@ export interface WorkerTask {
   write: boolean;
   job:
     | Pick<DispatchInput, "agent" | "prompt" | "maxTurns" | "maxBudgetUsd" | "task">
-    /** `setup` makes `argv` possible (an install): when it fails, `argv` judged nothing. */
+    /**
+     * The target's own code, which an agent may have written: it gets `commandEnv` and never a credential.
+     * The hub's own commands (`parity`, `gh`) are not tasks: the hub runs them with `runProcess`.
+     * `setup` makes `argv` possible (an install): when it fails, `argv` judged nothing.
+     */
     | { argv: string[]; setup?: string[] };
 }
 
@@ -70,17 +74,20 @@ export interface Worker {
 
 const OUTPUT_CAP = 8 << 20;
 
-/** One command in its own process group, so that stopping it stops what it started. `exit: null` = it did not run to an end. */
+/**
+ * One command in its own process group, so that stopping it stops what it started. `exit: null` = it did not run to an end.
+ * `env` has no default: `process.env` holds the hub's credentials, so a caller that hands them over has to write it.
+ */
 export function runProcess(
   argv: string[],
-  o: { cwd: string; signal: AbortSignal; env?: NodeJS.ProcessEnv; timeoutMs?: number },
+  o: { cwd: string; signal: AbortSignal; env: NodeJS.ProcessEnv; timeoutMs?: number },
 ): Promise<{ exit: number | null; out: string; err: string }> {
   return new Promise((done) => {
     const [bin = "", ...args] = argv;
     if (o.signal.aborted) return done({ exit: null, out: "", err: "aborted before it started" });
     const child = spawn(bin, args, {
       cwd: o.cwd,
-      env: o.env ?? process.env,
+      env: o.env,
       detached: true,
       stdio: ["ignore", "pipe", "pipe"],
     });
@@ -131,6 +138,33 @@ export function runProcess(
   });
 }
 
+/**
+ * What code that an agent wrote runs with. `HOME` is an empty directory of the task, because the hub's machine
+ * token, the Claude login, `~/.npmrc`, `~/.ssh` and `gh`'s login are all found through it. The XDG directories
+ * then follow `HOME`. This hides them, it does not lock them: the same OS user can still open an absolute path.
+ *
+ * ponytail: one package cache per migration, so a build can poison what a later one installs, but not the
+ * user's own cache. A cache per task is the way out, at the price of a full download each time.
+ */
+function commandEnv(home: string, cache: string): NodeJS.ProcessEnv {
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([k]) => INHERITED.test(k) && !/^(SSH_AUTH_SOCK|CLAUDE_CONFIG_DIR|XDG_\w+)$/.test(k),
+    ),
+  );
+  return {
+    ...env,
+    HOME: home,
+    BUN_INSTALL_CACHE_DIR: join(cache, "bun"),
+    npm_config_cache: join(cache, "npm"),
+    // pnpm keeps its store here; the name of its store setting differs between its versions.
+    PNPM_HOME: join(cache, "pnpm"),
+    YARN_CACHE_FOLDER: join(cache, "yarn"),
+    YARN_GLOBAL_FOLDER: join(cache, "yarn-berry"),
+    COREPACK_HOME: join(cache, "corepack"),
+  };
+}
+
 // ---- the local worker -----------------------------------------------------------------------------
 
 export interface LocalWorkerOptions {
@@ -138,8 +172,6 @@ export interface LocalWorkerOptions {
   dir: string;
   /** The clone of the target repo the worktrees belong to. */
   repoDir: string;
-  /** `target.branch`; the remote's own default when the migration names none. */
-  base?: string;
   /** Injected by tests. */
   dispatch?: (input: DispatchInput) => Promise<DispatchResult>;
   beatMs?: number;
@@ -212,14 +244,18 @@ export function localWorker(o: LocalWorkerOptions): Worker {
   /** The worktree, holding what the task has to see. Throws rather than lose what is in it. */
   async function prepare(path: string, t: WorkerTask): Promise<void> {
     await must(repoDir, ["fetch", "-q", "origin"], 120_000);
+    const target = targetBranch(dir);
     const base =
-      o.base ??
+      target ??
       (await must(repoDir, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"])).replace(
         /^origin\//,
         "",
       );
-    if (t.write && (!t.branch || t.branch === base))
-      throw new Error(`a task may not write to ${t.branch ?? "the base branch"}`);
+    // Asked before it works, with the answer that decides its push at the end.
+    if (t.write && !(t.branch && (await pushableTo(repoDir, t.branch, target)).length))
+      throw new Error(
+        `a task may not write to ${t.branch ?? "the base branch"}: it is a default branch, or no remote's default is known`,
+      );
     const remote =
       t.branch && (await has(`refs/remotes/origin/${t.branch}`)) ? `origin/${t.branch}` : null;
     if (!existsSync(path)) {
@@ -230,9 +266,9 @@ export function localWorker(o: LocalWorkerOptions): Worker {
     // Its own unfinished work, uncommitted files included: the killed dispatch never got to push it.
     if (!(t.write && on === t.branch)) {
       if (on === null) await setAside(path);
-      else {
+      else if (await unsaved(path)) {
         const wip = await saveWip(
-          await repoFacts(path, base),
+          await repoFacts(path, target),
           "wip: left in the worktree by an earlier task",
         );
         if (wip.problem) throw new Error(`${path} holds work that is on no remote: ${wip.problem}`);
@@ -291,21 +327,28 @@ export function localWorker(o: LocalWorkerOptions): Worker {
     { argv, setup }: { argv: string[]; setup?: string[] },
     signal: AbortSignal,
   ): Promise<TaskResult> {
-    // An agent wrote the code this runs: none of the hub's credentials are in its environment.
-    const env = Object.fromEntries(
-      Object.entries(process.env).filter(([k]) => INHERITED.test(k) && k !== "SSH_AUTH_SOCK"),
-    );
-    for (const c of setup ? [setup, argv] : [argv]) {
-      const r = await runProcess(c, { cwd: path, signal, env });
-      const output = `${r.out}\n${r.err}`.trim();
-      if (r.exit === null || (c === setup && r.exit !== 0))
-        return {
-          status: signal.aborted ? "aborted" : "failed",
-          reason: `\`${c.join(" ")}\` ${r.exit === null ? "did not finish" : `exited ${r.exit}`}: ${output.slice(-300)}`,
-        };
-      if (c === argv) return { status: "done", exit: r.exit, output };
+    const home = mkdtempSync(join(tmpdir(), "parity-home-"));
+    // No worktree's name begins with a dot.
+    const env = commandEnv(home, join(root, ".cache"));
+    try {
+      for (const c of setup ? [setup, argv] : [argv]) {
+        const r = await runProcess(c, { cwd: path, signal, env });
+        const output = `${r.out}\n${r.err}`.trim();
+        if (r.exit === null || (c === setup && r.exit !== 0))
+          return {
+            status: signal.aborted ? "aborted" : "failed",
+            reason: `\`${c.join(" ")}\` ${r.exit === null ? "did not finish" : `exited ${r.exit}`}: ${output.slice(-300)}`,
+          };
+        if (c === argv) return { status: "done", exit: r.exit, output };
+      }
+      return { status: "failed", reason: "no command to run" };
+    } finally {
+      try {
+        rmSync(home, { recursive: true, force: true, maxRetries: 3 });
+      } catch {
+        /* a process that left the group still writes in it: the command's answer stands */
+      }
     }
-    return { status: "failed", reason: "no command to run" };
   }
 
   return {

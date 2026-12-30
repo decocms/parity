@@ -1,5 +1,5 @@
-import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type DispatchInput, type DispatchResult, dispatch } from "../../src/hub/dispatch.ts";
 import { type WorkerTask, localWorker, runProcess } from "../../src/hub/worker.ts";
@@ -42,7 +42,7 @@ const done = (over: Partial<DispatchResult> = {}): DispatchResult => ({
   ...over,
 });
 const make = (fake: (i: DispatchInput) => Promise<DispatchResult>) =>
-  localWorker({ dir: r.dir, repoDir: r.work, base: "trunk", dispatch: fake, pollMs: 5 });
+  localWorker({ dir: r.dir, repoDir: r.work, dispatch: fake, pollMs: 5 });
 const commit = (cwd: string, file: string, text = "x\n") => {
   writeFileSync(join(cwd, file), text);
   git(cwd, "add", "-A");
@@ -177,6 +177,77 @@ describe("the local worker", () => {
     expect(out.output).not.toContain("PARITY_FAKE_SECRET");
   });
 
+  it("does not lead that code to the credentials in the user's home", async () => {
+    const home = join(r.path, "home");
+    const token = join(home, ".config", "parity", "machine-token");
+    const files = [token, join(home, ".claude", ".credentials.json"), join(home, ".npmrc")];
+    for (const f of files) {
+      mkdirSync(dirname(f), { recursive: true });
+      writeFileSync(f, "TOKEN\n");
+    }
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("XDG_CONFIG_HOME", join(home, ".config"));
+    vi.stubEnv("XDG_DATA_HOME", join(home, ".config"));
+    vi.stubEnv("CLAUDE_CONFIG_DIR", join(home, ".claude"));
+    vi.stubEnv("SSH_AUTH_SOCK", join(home, "agent.sock"));
+    const read = [
+      "sh",
+      "-c",
+      `cat ~/.config/parity/machine-token ~/.npmrc "$XDG_CONFIG_HOME/parity/machine-token" \
+        "$XDG_DATA_HOME/parity/machine-token" "$CLAUDE_CONFIG_DIR/.credentials.json" 2>/dev/null
+      env; echo "home=$HOME"; touch "$HOME/writable" && echo wrote`,
+    ];
+    // The same command with the hub's own environment finds all five, so it does look in the right places.
+    const signal = new AbortController().signal;
+    const open = await runProcess(read, { cwd: r.dir, env: process.env, signal });
+    expect(open.out.match(/^TOKEN$/gm)).toHaveLength(5);
+
+    const out = await make(async () => done()).run(
+      task({ branch: null, write: false, job: { argv: read } }),
+      lease(),
+    );
+    expect(out).toMatchObject({ status: "done", exit: 0, output: expect.stringMatching(/wrote$/) });
+    expect(out.output).not.toContain("TOKEN");
+    expect(out.output).not.toContain(home);
+    const scratch = /^home=(.+)$/m.exec(out.output ?? "")?.[1] as string;
+    expect(scratch).toContain("parity-home-");
+    expect(existsSync(scratch)).toBe(false);
+  });
+
+  it("refuses a writer on every branch dispatch would not push", async () => {
+    writeFileSync(join(r.dir, "migration.json"), JSON.stringify({ target: { branch: "release" } }));
+    push(r.work, "release");
+    let ran = 0;
+    const w = make(async () => {
+      ran++;
+      return done();
+    });
+    for (const branch of ["main", "master", "release", "trunk"])
+      expect(await w.run(task({ branch }), lease())).toMatchObject({
+        status: "failed",
+        reason: expect.stringContaining(`may not write to ${branch}`),
+      });
+    expect(ran).toBe(0);
+    expect((await w.run(task(), lease())).status).toBe("done");
+  });
+
+  it("goes on from a clean worktree whose branch may not be pushed any more", async () => {
+    let at = "";
+    const w = make(async (i) => {
+      at = i.cwd;
+      return done();
+    });
+    expect((await w.run(task(), lease())).status).toBe("done");
+    // The migration takes the branch as its base afterwards.
+    push(r.work, "parity/hero");
+    writeFileSync(
+      join(r.dir, "migration.json"),
+      JSON.stringify({ target: { branch: "parity/hero" } }),
+    );
+    expect((await w.run(task({ branch: "parity/other" }), lease())).status).toBe("done");
+    expect(git(at, "symbolic-ref", "--short", "HEAD")).toBe("parity/other");
+  });
+
   it("runs work with one isolation key one at a time, whoever asks", async () => {
     const busy = new Map<string, number>();
     let most = 0;
@@ -253,7 +324,7 @@ describe("the local worker", () => {
   it("beats while it waits and works, and an abort ends both", async () => {
     let beats = 0;
     const stop = new AbortController();
-    const w = localWorker({ dir: r.dir, repoDir: r.work, base: "trunk", beatMs: 5, pollMs: 5 });
+    const w = localWorker({ dir: r.dir, repoDir: r.work, beatMs: 5, pollMs: 5 });
     const run = w.run(task({ branch: null, write: false, job: { argv: ["sleep", "60"] } }), {
       signal: stop.signal,
       beat: () => beats++,
@@ -283,6 +354,7 @@ describe("runProcess", () => {
     const stop = new AbortController();
     const run = runProcess(["sh", "-c", `sleep 60 & echo $! > ${file}; wait`], {
       cwd: r.dir,
+      env: process.env,
       signal: stop.signal,
     });
     await waitFor(() => existsSync(file) && readFileSync(file, "utf8").endsWith("\n"));
@@ -294,6 +366,7 @@ describe("runProcess", () => {
     rmSync(file);
     const out = await runProcess(["sh", "-c", `sleep 60 & echo $! > ${file}; echo hi`], {
       cwd: r.dir,
+      env: process.env,
       signal: new AbortController().signal,
     });
     expect(out).toMatchObject({ exit: 0, out: "hi\n" });

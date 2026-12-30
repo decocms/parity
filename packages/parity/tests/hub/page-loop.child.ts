@@ -26,7 +26,7 @@ const sdk = fakeSdk(async function* (o) {
 await runPageLoop(
   { dir, page: "/" },
   {
-    worker: localWorker({ dir, repoDir, base: "trunk", dispatch: (i) => dispatch(i, sdk.deps) }),
+    worker: localWorker({ dir, repoDir, dispatch: (i) => dispatch(i, sdk.deps) }),
     github: { sync: async () => {}, find: async () => null, head: no, preview: no },
     parity: no,
     input: roomyInput,

@@ -396,7 +396,7 @@ describe("the page's lease", () => {
 describe("with the real worker", () => {
   const CHILD = join(import.meta.dirname, "page-loop.child.ts");
   const real = (dispatch?: Parameters<typeof localWorker>[0]["dispatch"]) =>
-    localWorker({ dir: s.dir, repoDir: s.work, base: "trunk", dispatch, pollMs: 5 });
+    localWorker({ dir: s.dir, repoDir: s.work, dispatch, pollMs: 5 });
 
   for (const machine of ["the same machine", "another machine"])
     it(`goes on from what a killed loop left, on ${machine}`, async () => {

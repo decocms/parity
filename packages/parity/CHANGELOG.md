@@ -30,7 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   so both use one copy. See `docs/migrate.md`.
 * **The local worker: a task on a branch, in its own git worktree (#905).** One worktree per isolation
   key, one task at a time in it, work saved to the branch, and a worktree removed only when what it
-  holds is on a remote. Library only. See `docs/migrate.md`.
+  holds is on a remote. A build runs with an empty `HOME` and its own package cache. Library only. See `docs/migrate.md`.
 * **`parity loop page <path>`: the hub's loop for one page, experimental (#905).** Alone it prints what the
   router would do next and starts nothing. With `--run` it does it: triage, fix, gates, re-measure, until
   the router stops. It holds the page's lease, records every decision and every step, and goes on from that
