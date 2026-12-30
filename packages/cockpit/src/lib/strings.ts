@@ -331,6 +331,10 @@ export const S = {
     gone: "Esta sessão não está mais na lista; o passo ainda pode ser lido.",
     asked: "O passo que pediu a aprovação",
     close: "Fechar",
+    sealed:
+      "Só um administrador conectado aprova aqui, e o hub assina essa resposta. Uma chamada aprovada roda uma vez, e só num loop que o próprio hub iniciou. Se o hub reiniciar, cada aprovação é pedida de novo.",
+    unsealed:
+      "Este hub não tem login, então não verifica quem responde. Qualquer resposta escrita no arquivo de perguntas conta como a do dono, inclusive uma escrita por um script do próprio agente. Com login, só uma pessoa aprova.",
   },
   waiting: {
     title: "Esperando você",

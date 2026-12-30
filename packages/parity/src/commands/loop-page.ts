@@ -2,8 +2,15 @@
 import { existsSync, realpathSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { type ApprovalVerifier, closedApprovals } from "../hub/approval-seal.ts";
 import { readJson } from "../hub/data.ts";
-import { github, nameOf, parityProcess, runPageLoop } from "../hub/page-loop.ts";
+import {
+  type PageLoopOutcome,
+  github,
+  nameOf,
+  parityProcess,
+  runPageLoop,
+} from "../hub/page-loop.ts";
 import { loadRouterInput } from "../hub/router-input.ts";
 import { route } from "../hub/router.ts";
 import { localWorker } from "../hub/worker.ts";
@@ -38,6 +45,44 @@ export function orgCredential(
   return () => orgs.credentialFor(entry?.orgId);
 }
 
+/**
+ * The loop with everything it runs on. `approvals`: the hub passes its seal; this command passes none
+ * without sign-in and a closed one with it (`loopPageCommand`).
+ */
+export function runPageLoopIn(
+  dir: string,
+  page: string,
+  o: {
+    credential?: () => OrgCredential;
+    approvals?: ApprovalVerifier;
+    signal: AbortSignal;
+  },
+): Promise<PageLoopOutcome> {
+  const target = dirname(dir);
+  const repo = readJson<{ target?: { repo?: string } }>(`${dir}/migration.json`)?.target?.repo;
+  return runPageLoop(
+    { dir, page, signal: o.signal },
+    {
+      worker: localWorker({
+        dir,
+        repoDir: target,
+        credential: o.credential,
+        approvals: o.approvals,
+      }),
+      parity: parityProcess(dir, o.credential),
+      github: github(dir, target, repo),
+    },
+  );
+}
+
+/**
+ * Where people sign in, a yes is a seal only the hub's memory can check, and this process is not the hub. Every
+ * way to reach that memory from here (its address, its token, a file it writes) is one the agent can rewrite, so
+ * here no yes is taken: the loop that needs one is started from the hub.
+ */
+export const OUTSIDE_HUB =
+  "people sign in on this hub: an approval is taken only by a page loop the hub started (POST /api/loop/page), not by `parity loop page --run`";
+
 /** Exit 0: it stopped at its target (or only looked). 1: it ended before that. 2: it could not run. */
 export async function loopPageCommand(
   page: string,
@@ -59,19 +104,15 @@ export async function loopPageCommand(
     const first = credential?.();
     // Said once and before the page is claimed, not as two failed dispatches and a question.
     if (first && "error" in first) throw new Error(first.error);
-    const target = dirname(dir);
-    const repo = readJson<{ target?: { repo?: string } }>(`${dir}/migration.json`)?.target?.repo;
     const stop = new AbortController();
     for (const s of ["SIGINT", "SIGTERM", "SIGHUP"] as const)
       process.once(s, () => stop.abort(new Error(`stopped by ${s}`)));
-    const out = await runPageLoop(
-      { dir, page, signal: stop.signal },
-      {
-        worker: localWorker({ dir, repoDir: target, credential }),
-        parity: parityProcess(dir, credential),
-        github: github(dir, target, repo),
-      },
-    );
+    // The same test that picks the organization's credential: sign-in is on for this migration.
+    const out = await runPageLoopIn(dir, page, {
+      credential,
+      approvals: credential ? closedApprovals(OUTSIDE_HUB) : undefined,
+      signal: stop.signal,
+    });
     const more = [
       ...out.questions.map((q) => `  open question: ${q}`),
       ...out.kept.map((k) => `  kept ${k.path}: ${k.why}`),

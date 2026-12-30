@@ -13,7 +13,15 @@ import { mergedSeen, peekPr, prCtx } from "./pr-state.ts";
 import { type MigrationEvent, emitEvent } from "../events.ts";
 import { openHalts } from "../halts.ts";
 import { belongsTo, unpublishedRead } from "./unpublished.ts";
-import { answerQuestion as answerQuestionLine, isApproval, readQuestions } from "../questions.ts";
+import {
+  ApprovalCall,
+  type Question,
+  answerQuestion as answerQuestionLine,
+  isApproval,
+  isYes,
+  readQuestions,
+} from "../questions.ts";
+import { type ApprovalSeal, approvalContent } from "./approval-seal.ts";
 import { discoverRuns, loadRunDir } from "../storage/fs.ts";
 import { type TaskContext, appendBudgetRequest } from "../task/inbox.ts";
 import { type Run, pairRuns, parseEvents } from "../timeline/compute.ts";
@@ -404,17 +412,45 @@ export { type Question, forAgent, readQuestions } from "../questions.ts";
 
 const openQuestions = (dir: string) => readQuestions(dir).filter((q) => q.status === "open");
 
-/** The hub's answer: the same validated line `parity question answer` writes, `via: "hub"`. */
+/**
+ * The hub's answer: the same validated line `parity question answer` writes, `via: "hub"`.
+ * `seal`: people sign in. An approval is then answered only by one of them (`by`; the role was checked
+ * before this), and the answer carries the hub's seal: what a dispatch the hub runs takes as a yes.
+ */
 export function answerQuestion(
   dir: string,
   id: string,
   answer: string,
-  opts: { by?: string; revision?: string } = {},
+  opts: { by?: string; revision?: string; seal?: ApprovalSeal } = {},
 ): { ok: true } | { ok: false; error: string } {
   if (!id || !answer.trim()) return { ok: false, error: "id and answer are required" };
+  const { seal, by } = opts;
+  const sealing = seal && isApproval(id);
+  if (sealing && !by)
+    return {
+      ok: false,
+      error: "with sign-in, an approval is answered by a signed-in admin on the hub's Approvals screen",
+    };
   const r = answerQuestionLine(dir, id, answer.trim(), {
     via: "hub",
-    by: opts.by,
+    by,
+    ...(sealing && by
+      ? {
+          seal: (q: Question, a: string) => {
+            // A request that does not say what it runs has nothing to bind a yes to: it gets none.
+            const call = ApprovalCall.safeParse(q.approval).data;
+            return call
+              ? seal.sign({
+                  dir,
+                  id,
+                  content: approvalContent(call),
+                  decision: isYes(a) ? "approve" : "deny",
+                  by,
+                })
+              : undefined;
+          },
+        }
+      : {}),
     // An approval runs something: whoever answers one says which content they read. "" matches none.
     revision: opts.revision || (isApproval(id) ? "" : undefined),
   });

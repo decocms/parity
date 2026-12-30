@@ -813,7 +813,9 @@ checkout: the npm package does not carry `agents/`.
   (`/parity:decide`, the hub). No answer is never a yes. `approve` covers one run of exactly that call,
   with all its arguments, in that directory. The policy refuses the commands by which an agent would
   answer itself, but the answer is a line in a file the agent's OS user can write: a script that writes it
-  is not seen. So a recorded yes is a guard, not a proof that a person gave it.
+  is not seen. So without sign-in a recorded yes is a guard, not a proof that a person gave it. With
+  sign-in, a dispatch the hub runs takes only a yes the hub sealed for a signed-in admin, once, and
+  `parity loop page --run` takes none (see "Who can say yes" in [hub.md](hub.md)).
 - **How it ends.** `done` (only with a success result), `failed`, `limited` (budget, turns or the account's
   limit, with the reset time), `parked`, `aborted` or `lost` (no result at all). What was not finished is
   committed and pushed to the task's branch, without `.env*` and key files, and the session id is in

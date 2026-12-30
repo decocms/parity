@@ -14,7 +14,10 @@ import { intakeGaps } from "../intake/gaps.ts";
 import { type LaunchOptions, type LaunchResult, launchMigration } from "../intake/launch.ts";
 import { parseIntake } from "../intake/schema.ts";
 import { type SiteDirectory, fleetDirectoryFromEnv, searchSites, webDirectory } from "../intake/site-directory.ts";
+import { runPageLoopIn } from "../commands/loop-page.ts";
+import { type ApprovalSeal, createApprovalSeal } from "../hub/approval-seal.ts";
 import { HUB_UI_MIME, HUB_UI_URI, OWNER_WRITE_TOOLS, hubTools } from "../hub/tools.ts";
+import { findPage, loadPlan } from "../migrate/plan.ts";
 import { defaultUiDir, hubAppHtml } from "../hub/app.ts";
 import { HUB_HTML } from "../hub/ui.ts";
 import { type AccessConfig, accessVerifier } from "./access-jwt.ts";
@@ -215,14 +218,14 @@ function urgency(c: {
   return 6;
 }
 
-function toMigration(s: LocalSource | RemoteSource, version: string): Migration {
+function toMigration(s: LocalSource | RemoteSource, version: string, seal?: ApprovalSeal): Migration {
   if (!ID.test(s.id)) throw new Error(`migration id "${s.id}" must be lowercase letters, digits and dashes`);
   if (isRemote(s)) {
     if (!/^https?:\/\//.test(s.url)) throw new Error(`remote "${s.id}" needs an http(s) url`);
     return remoteMigration(s);
   }
   if (!dirExists(s.dir)) throw new Error(`no such directory for "${s.id}": ${s.dir}`);
-  return localMigration(s, version);
+  return localMigration(s, version, seal);
 }
 
 /** A `.part` untouched this long is a crashed upload, not a slow one. */
@@ -264,6 +267,8 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   // The hub answers both addresses on its one port, so without something in front the port is this one.
   if (paneAt && !publicOrigin && opts.port !== 0 && Number(new URL(paneAt.origin("x")).port || 80) !== (opts.port ?? 4400)) throw new Error(`--compare-url must name the hub's own port, ${opts.port ?? 4400}`);
   const signIn = opts.signIn ? createSignIn(opts.signIn, hubOrigin, paneAt ? { compare: true } : {}) : null;
+  // With people, an approval is theirs: sealed under a key that exists only in this process (#905).
+  const seal = signIn ? createApprovalSeal() : undefined;
   if (paneAt && !paneAt.wild && signIn && signIn.orgs.length > 1) {
     signIn.close();
     throw new Error("--compare-url with several organizations needs a host per migration, like https://*.compare.example.net: on one origin the sites of one organization could read what another's stored in the browser");
@@ -299,10 +304,10 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   // `/m/<id>` and one click away (`?archived=1`): archiving hides, it does not delete. One whose
   // directory is gone is dropped rather than refusing to start: that is what archiving is for.
   const isArchived = (s: LocalSource | RemoteSource) => s.archived === true && !opts.includeArchived;
-  const list = sources.filter((s) => !isArchived(s)).map((s) => toMigration(s, version));
+  const list = sources.filter((s) => !isArchived(s)).map((s) => toMigration(s, version, seal));
   const archivedList = sources.filter(isArchived).flatMap((s) => {
     try {
-      return [toMigration(s, version)];
+      return [toMigration(s, version, seal)];
     } catch {
       return [];
     }
@@ -674,7 +679,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
         mkdirSync(dir, { recursive: true });
         if (!byId.has(id)) {
           const src: LocalSource = { id, name: parsed.site.brand ?? id, dir, prodUrl: parsed.site.prodUrl, ...(orgId ? { orgId } : {}) };
-          const m = toMigration(src, version);
+          const m = toMigration(src, version, seal);
           list.push(m);
           byId.set(id, m);
           chatMigrations.push({ id, name: src.name ?? id, dir, orgId });
@@ -852,9 +857,48 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       if (!to) return sendJson(res, 401, { error: DENIED_TEXT.ended, code: "ended" });
       return void res.writeHead(302, { location: to, "cache-control": "no-store", "referrer-policy": "no-referrer" }).end();
     }
+    if (rest === "/api/loop/page") return pageLoopRoute(req, res, mig);
     const who = people.get(req);
     return mig.route(req, res, rest, url, scope, isAdmin(req), who && (who.email ?? who.id));
   };
+
+  /**
+   * A page loop run in this process, so that its dispatches can check the seal of a person's yes (#905): the
+   * one place an approval is taken while people sign in. Without sign-in there is no person to verify and the
+   * loop runs as `parity loop page --run`, where it always has. A restart ends these loops and forgets every
+   * yes: the page is claimed again by whoever starts it next, and each approval is asked again.
+   */
+  const loops = new Map<string, AbortController>();
+  async function pageLoopRoute(req: IncomingMessage, res: ServerResponse, mig: Migration) {
+    if (req.method !== "POST") return sendJson(res, 405, { error: "POST only" }, { allow: "POST" });
+    if (!signIn || !seal) return sendJson(res, 403, { error: "without sign-in, a page loop runs as `parity loop page --run`: there is no person here for the hub to verify" });
+    // personGate let only an admin's write through; said again where it is the whole point.
+    if (!isAdmin(req)) return sendJson(res, 403, { error: "só administradores fazem isto: sua conta acompanha a migração" });
+    const src = viewOf(req).local.find((s) => s.id === mig.id);
+    if (!src) return sendJson(res, 409, { error: "a page loop runs only on a migration on this machine" });
+    let page: unknown;
+    try {
+      page = (JSON.parse((await readBody(req)) || "{}") as { page?: unknown }).page;
+    } catch {
+      return sendJson(res, 400, { error: "invalid JSON" });
+    }
+    if (typeof page !== "string" || !page.trim()) return sendJson(res, 400, { error: "page is required: a path of the plan, like /" });
+    const dir = resolve(src.dir);
+    const plan = loadPlan(dir);
+    if (!plan || !findPage(plan, page)) return sendJson(res, 404, { error: `the plan has no page ${page}` });
+    const key = JSON.stringify([dir, page]);
+    if (loops.has(key)) return sendJson(res, 409, { error: `a loop of ${page} already runs in this hub` });
+    const credential = () => orgAccounts.credentialFor(src.orgId);
+    const first = credential();
+    if ("error" in first) return sendJson(res, 409, { error: first.error });
+    const stop = new AbortController();
+    loops.set(key, stop);
+    runPageLoopIn(dir, page, { credential, approvals: seal, signal: stop.signal })
+      .then((out) => console.error(`hub: page loop ${src.id} ${page}: ${out.end}${out.why ? ` (${out.why})` : ""}: ${out.reason}`))
+      .catch((e) => console.error(`hub: page loop ${src.id} ${page} failed: ${(e as Error).message}`))
+      .finally(() => loops.delete(key));
+    return sendJson(res, 202, { started: page });
+  }
 
   /** The page without a bundle, told the organization it is loaded in: it has no session of its own to ask. */
   const litePage = (org?: string) =>
@@ -1309,6 +1353,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       new Promise<void>((done) => {
         stopNotify();
         stopChat();
+        for (const l of loops.values()) l.abort(new Error("the hub stopped"));
         signIn?.close();
         server.closeAllConnections();
         server.close(() => done());

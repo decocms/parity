@@ -47,6 +47,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **With sign-in, an approval only a person can give (#905).** The hub seals an approval's answer given by a
+  signed-in admin (an HMAC under a key that lives only in its memory, bound to the migration, the question, the
+  call that was shown and the decision), and a dispatch the hub runs takes a yes only with an unused seal. A line
+  written by a script, a replayed or copied answer, an edited request and an edited list of used approvals are
+  refused (`approval-refused` event) and the approval is asked again; so is every approval after a hub restart.
+  New: `POST /m/<id>/api/loop/page`, a page loop run inside the hub (admin, sign-in only), `seal` on the answer
+  line, `sealed` on `GET /api/approvals`. **With sign-in, `parity loop page --run` takes no approval: the call is
+  refused, and the loop that needs one is started from the hub.** Without sign-in nothing changes, and the
+  Approvals screen now says that nobody who answers is verified.
 * **Approvals screen in the cockpit and the MCP App (#906).** What an agent may not do without your yes, pending
   and decided: the risk, the call as it would run, who decided (a person or a delegation) and a link to the step
   that asked. An answer counts only for the content that was on screen, the first of two wins, and with sign-in it

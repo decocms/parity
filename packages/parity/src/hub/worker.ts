@@ -182,6 +182,8 @@ export interface LocalWorkerOptions {
   repoDir: string;
   /** Whose Claude credential the agents run on (`DispatchInput.credential`). */
   credential?: DispatchInput["credential"];
+  /** Who may say yes to its agents' approvals (`DispatchInput.approvals`). */
+  approvals?: DispatchInput["approvals"];
   /** Injected by tests. */
   dispatch?: (input: DispatchInput) => Promise<DispatchResult>;
   beatMs?: number;
@@ -323,6 +325,7 @@ export function localWorker(o: LocalWorkerOptions): Worker {
       cwd: path,
       credential: o.credential,
       env: githubEnv(),
+      approvals: o.approvals,
       resume,
       signal,
     });

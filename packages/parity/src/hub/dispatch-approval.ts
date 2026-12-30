@@ -6,15 +6,20 @@
  * and in that directory: it is spent by the `approval-resolved` event, written before the call is
  * allowed. A no stands.
  *
- * What this cannot tell: WHO answered. `questions.jsonl` and `events.jsonl` are plain files of the OS
- * user the agent runs as, and the hub on loopback without a token takes an answer from anybody. The
- * policy refuses the commands that say they answer; a script that does it is not seen, and its
- * "approve" (or a removed `approval-resolved` line) is taken as the owner's.
+ * WHO answered is told only with `approvals` (`approval-seal.ts`): the hub's, when it runs the dispatch
+ * with sign-in on. Then a yes is a seal the hub made for a signed-in person, checked and spent in the
+ * hub's memory, and the line and the `approval-resolved` event are only the record of it.
+ *
+ * Without it nobody can tell. `questions.jsonl` and `events.jsonl` are plain files of the OS user the
+ * agent runs as, and the hub without sign-in takes an answer from anybody it lets in. The policy refuses
+ * the commands that say they answer; a script that does it is not seen, and its "approve" (or a removed
+ * `approval-resolved` line) is taken as the owner's.
  */
 import { createHash } from "node:crypto";
 import { redact, redactValue } from "../../../../hooks/lib/redact.mjs";
 import { emitEvent } from "../events.ts";
 import { approvalPrefix, isYes, parkQuestion, readQuestions } from "../questions.ts";
+import { type ApprovalVerifier, approvalContent } from "./approval-seal.ts";
 import { readEvents } from "./data.ts";
 import type { Verdict } from "./dispatch-policy.ts";
 
@@ -44,7 +49,13 @@ export type ApprovalAnswer =
   | { state: "parked"; id: string }
   | { state: "refused"; reason: string };
 
-export function askOwner(dir: string, r: ApprovalRequest): ApprovalAnswer {
+export function askOwner(
+  dir: string,
+  r: ApprovalRequest,
+  approvals?: ApprovalVerifier,
+): ApprovalAnswer {
+  // Before anything is parked: a question whose yes could never be taken here would only be noise.
+  if (approvals?.closed) return { state: "refused", reason: approvals.closed };
   const bash = r.tool === "Bash";
   if (bash && r.cwd === undefined)
     return { state: "refused", reason: "the directory it runs in is not known" };
@@ -68,17 +79,41 @@ export function askOwner(dir: string, r: ApprovalRequest): ApprovalAnswer {
   if (last) {
     const by = String(last.by ?? "unknown");
     const answer = String(last.answer ?? "").trim();
+    // A no is taken from anybody: forging one only stops the agent that forged it.
     if (!isYes(answer)) return { state: "denied", id: last.id, by, answer };
-    const spent = readEvents(dir).some((e) => e.type === "approval-resolved" && e.id === last.id);
-    if (!spent)
-      return emitEvent(dir, "approval-resolved", {
-        id: last.id,
-        kind: r.verdict.action,
-        decision: "approve",
-        agent: r.agent,
-      })
-        ? { state: "approved", id: last.id, by }
-        : { state: "refused", reason: "the approval could not be recorded as used" };
+    if (approvals) {
+      const content = approvalContent({
+        task: r.task,
+        tool: r.tool,
+        cwd,
+        input: redactValue(input),
+      });
+      const sealed = approvals.redeem(last.seal, { dir, id: last.id, content });
+      if (sealed.ok) {
+        // The record, not the authority: removing it spends nothing back.
+        emitEvent(dir, "approval-resolved", {
+          id: last.id,
+          kind: r.verdict.action,
+          decision: "approve",
+          agent: r.agent,
+          sealed: true,
+        });
+        return { state: "approved", id: last.id, by: sealed.by };
+      }
+      // Not a person's yes, or one already used: said in the log, and asked again below.
+      emitEvent(dir, "approval-refused", { id: last.id, why: sealed.why, agent: r.agent });
+    } else {
+      const spent = readEvents(dir).some((e) => e.type === "approval-resolved" && e.id === last.id);
+      if (!spent)
+        return emitEvent(dir, "approval-resolved", {
+          id: last.id,
+          kind: r.verdict.action,
+          decision: "approve",
+          agent: r.agent,
+        })
+          ? { state: "approved", id: last.id, by }
+          : { state: "refused", reason: "the approval could not be recorded as used" };
+    }
   }
   const { command, ...rest } = input;
   const shown = redact(

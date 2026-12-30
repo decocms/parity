@@ -854,6 +854,19 @@ describe("hub: sign in with Studio", () => {
     expect(after.items).toMatchObject([
       { id, decision: { by: "person", name: "ana@example.com", via: "hub" } },
     ]);
+    // A person's answer carries the hub's seal, and the screen says a yes is only that (#905).
+    expect(after.sealed).toBe(true);
+    expect(readQuestions(dir).find((q) => q.id === id)?.seal).toMatch(/^v1\.[\w-]+\.[\w-]+$/);
+    // The loop that can take it runs in the hub, started by an admin, on a page of the plan.
+    const loop = await b.write("/m/alpha/api/loop/page", "POST", { page: "/nowhere" });
+    expect([loop.status, (await loop.json()).error]).toEqual([
+      404,
+      "the plan has no page /nowhere",
+    ]);
+    studio.orgs = [A];
+    await b.signIn();
+    const member = await b.write("/m/alpha/api/loop/page", "POST", { page: "/" });
+    expect([member.status, (await member.json()).code]).toEqual([403, "role"]);
   });
 
   for (const [who, [orgs, admins]] of Object.entries(PEOPLE)) {

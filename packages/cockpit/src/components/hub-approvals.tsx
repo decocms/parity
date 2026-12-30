@@ -1,6 +1,7 @@
 /**
  * Approvals: what an agent may not do without the owner's yes. The server decides who may answer, and
- * refuses an answer to anything but the content shown here (`revision`); this screen only says so.
+ * refuses an answer to anything but the content shown here (`revision`); this screen only says so, and
+ * says whether a person is verified at all (`sealed`): without sign-in, nobody is.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
@@ -56,6 +57,7 @@ export function ApprovalsScreen({ beat, onAnswered, onStep }: { beat: unknown; o
   return (
     <div className="mx-auto w-full max-w-3xl space-y-3 p-3">
       {failed && <p role="status" className="text-xs text-tone-bad">{T.stale}</p>}
+      <p className={`text-xs ${data.sealed ? "text-muted-foreground" : "text-tone-warn"}`} data-testid="approvals-trust">{data.sealed ? T.sealed : T.unsealed}</p>
       {data.torn > 0 && <p role="alert" className="text-sm text-tone-warn">{T.torn(data.torn)}</p>}
       {!data.items.length ? data.torn === 0 && <Empty>{T.neverAsked}</Empty> : (
         <>

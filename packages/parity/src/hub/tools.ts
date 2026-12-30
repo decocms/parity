@@ -6,6 +6,7 @@ import { migrationOverview } from "../server/cockpit-actions.ts";
 import { cockpitApi } from "../server/cockpit-api.ts";
 import { wakeSession } from "../task/wake.ts";
 import { questionRevision } from "../questions.ts";
+import type { ApprovalSeal } from "./approval-seal.ts";
 import { approvalsView } from "./approvals.ts";
 import { componentCard, warmCardPr } from "./card.ts";
 import { sessionCall, sessionChat } from "./chat.ts";
@@ -65,8 +66,16 @@ export const OWNER_WRITE_TOOLS: ReadonlySet<string> = new Set(["ANSWER_QUESTION"
  * loop already reads. The plan-mutating tools stay behind `allowWrites`, which
  * the hub never turns on.
  */
-/** @param by who is signed in, when the hub knows: the name an answer is recorded under. */
-export function hubTools(ctx: ToolContext, via: "web" | "mcp", by?: string): ToolDef[] {
+/**
+ * @param by who is signed in, when the hub knows: the name an answer is recorded under.
+ * @param seal people sign in: an approval's answer must come from `by`, and carries the hub's seal.
+ */
+export function hubTools(
+  ctx: ToolContext,
+  via: "web" | "mcp",
+  by?: string,
+  seal?: ApprovalSeal,
+): ToolDef[] {
   const dir = ctx.planDir;
   return [
     ...createTools(ctx),
@@ -293,7 +302,7 @@ export function hubTools(ctx: ToolContext, via: "web" | "mcp", by?: string): Too
       description:
         "What waits for the owner's yes and what was decided: each with its risk, the call as it would run (redacted), who decided (a person or a delegation) and the step that asked. No `items` = nothing was ever recorded. `torn`: lines that could not be read, so a request may be missing.",
       inputSchema: NONE,
-      handler: () => json(approvalsView(dir)),
+      handler: () => json(approvalsView(dir, { sealed: !!seal })),
     },
     {
       name: "ANSWER_QUESTION",
@@ -306,7 +315,7 @@ export function hubTools(ctx: ToolContext, via: "web" | "mcp", by?: string): Too
         additionalProperties: false,
       },
       handler: (a) => {
-        const r = answerQuestion(dir, str(a, "id"), str(a, "answer"), { by, revision: str(a, "revision") });
+        const r = answerQuestion(dir, str(a, "id"), str(a, "answer"), { by, revision: str(a, "revision"), seal });
         // Like `parity task add`: an idle session has no Stop to deliver the answer on, so it is nudged.
         return r.ok ? json({ ok: true, id: str(a, "id"), wake: wakeSession(dir) }) : fail(r.error);
       },
