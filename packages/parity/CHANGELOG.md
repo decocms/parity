@@ -209,6 +209,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **A module that measured nothing no longer scores 100 (score v4).** A module whose checks were all
+  `skipped`, or compared nothing, entered the average as a `pass` with 100 and lifted the score:
+  `seo` at 50 beside an all-skipped `e2e` read 75, and `scenarios` did it on every run without
+  `--scenario`. It is now out of `moduleVerdicts` and of the average, and named in the new
+  `verdict.modulesNotMeasured` and on every surface that prints modules. Scores are equal or lower than
+  before; `scoreVersion` is 4, so they are not compared with v3 runs. A run in which every module
+  measured nothing is `inconclusive`.
 * **A capture no longer waits out skeleton placeholders that never clear.** The autoscroll waited up
   to 1.5 s per step for any placeholder in the document, and the screenshot wait 5 s: a page with a
   few permanent placeholders (an image overlay) paid the whole cap on every step of every capture
