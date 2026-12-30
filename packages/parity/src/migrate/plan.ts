@@ -179,6 +179,28 @@ export interface PlanPage {
   boardItemId?: string;
   /** A worker's lease on this page (see {@link claimRow}). Absent = nobody holds it. */
   claim?: PageClaim;
+  /**
+   * Set by the run loop when it wrote `done` because the page's loop reached its target: the measurement
+   * that showed it. Its presence is what makes the `done` automatic, so a later run that measures the page
+   * below `target` may reopen it; a `done` without it is a person's, and is only reported. `reopened`: the
+   * last time a later measurement did, with the status the row went back to.
+   */
+  closed?: PageClosed;
+}
+
+export interface PageClosed {
+  score: number;
+  target: number;
+  /** The run (`runs/<id>`) that measured `score`, and when it did. */
+  run: string;
+  measuredAt: string;
+  /** The page loop that stopped at target, and the run loop that wrote `done`. */
+  loop: string;
+  by: string;
+  at: string;
+  /** The status before `done`, which a reopen gives back. */
+  from: PageStatus;
+  reopened?: { run: string; score: number; target: number; at: string; to: PageStatus };
 }
 
 /**
@@ -647,6 +669,8 @@ export function mergePlanDecisions(
     // A live lease belongs to a worker mid-page; dropping it on a re-capture would let a second
     // worker claim the same row.
     if (prev?.claim) page.claim = prev.claim;
+    // What closed (or reopened) the page: without it a carried `done` reads as a person's and is never reopened.
+    if (prev?.closed) page.closed = prev.closed;
   }
 
   // Same rule for pages: a decided page the capture stopped sampling keeps its

@@ -12,7 +12,7 @@
  * by getting a line in `BY_CODE`, and losing its row in `BY_HAND`.
  */
 import { normPath } from "../migrate/coverage.ts";
-import { type MigrationPlan, isExpired } from "../migrate/plan.ts";
+import { type MigrationPlan, type PageStatus, isExpired } from "../migrate/plan.ts";
 import type { ParkInput, Question } from "../questions.ts";
 import { type RoutesResolution, inScope } from "../scope/routes.ts";
 import { sorted } from "./router.ts";
@@ -52,6 +52,14 @@ export interface RunState {
   routes: RoutesResolution;
   questions: Question[];
   loops: PageLoopRun[];
+  /**
+   * By normalized path: the page's newest measurement (the ruler its loop stops on; `score: null` = no
+   * usable verdict) and its target (its milestone's, else the contract's; null = none recorded).
+   */
+  measured: Record<
+    string,
+    { target: number | null; reading: { score: number | null; runId: string; atMs: number } | null }
+  >;
   /** Another live run loop on this migration, by name; null = none. */
   leaseHeldBy: string | null;
 }
@@ -69,6 +77,25 @@ export type RunDecision = {
   deferred: Deferred[];
 } & (
   | { do: "step"; step: "phase"; to: string }
+  | {
+      do: "step";
+      step: "close";
+      page: string;
+      /** What goes on the row as `closed`, but for who wrote it and when. */
+      closed: { score: number; target: number; run: string; measuredAt: string; loop: string };
+      /** The page the run goes to next, for `currentPage`; null = none open. */
+      next: string | null;
+      /** Every page of the active milestone is closed: the one it moves to (null = none left). */
+      milestone?: { from: string; to: string | null };
+    }
+  | {
+      do: "step";
+      step: "reopen";
+      page: string;
+      /** The later measurement below the target. */
+      reading: { run: string; score: number; target: number };
+      to: PageStatus;
+    }
   | { do: "page"; page: string; attempt: number }
   | { do: "park"; question: ParkInput }
   | {
@@ -395,6 +422,29 @@ export function runRoute(state: RunState): RunDecision {
     ))
       add(p);
 
+    const unclosed = (p: MigrationPlan["pages"][number], but: unknown) =>
+      p !== but &&
+      p.status !== "done" &&
+      p.status !== "skipped" &&
+      (!scope || inScope(normPath(p.path), scope));
+    /** Where the run goes once `row` is closed: the next open page, and the milestone if `row` was its last. */
+    const movesOn = (row: MigrationPlan["pages"][number]) => {
+      const next = order.find((p) => unclosed(p, row));
+      const left = (m: { resolved: string[] }) =>
+        m.resolved.some((path) => {
+          const p = byPath.get(normPath(path));
+          return !!p && unclosed(p, row);
+        });
+      const act = state.milestones.find((m) => m.id === state.activeMilestone);
+      const to =
+        act && !left(act)
+          ? (state.milestones.find((m) => m !== act && left(m)) ?? null)
+          : undefined;
+      return {
+        next: next ? normPath(next.path) : null,
+        ...(act && to !== undefined ? { milestone: { from: act.id, to: to?.id ?? null } } : {}),
+      };
+    };
     const loops = sorted(
       state.loops,
       (l) => l.startMs,
@@ -411,9 +461,39 @@ export function runRoute(state: RunState): RunDecision {
         continue;
       }
       considered++;
-      if (row.status === "done" || row.status === "skipped") {
-        if (row.status === "done") atTarget++;
-        else deferred.push({ page, reason: "skipped in the plan" });
+      if (row.status === "skipped") {
+        deferred.push({ page, reason: "skipped in the plan" });
+        continue;
+      }
+      const { target, reading } = state.measured[page] ?? { target: null, reading: null };
+      /** A measurement newer than `since` that puts the page below its target. */
+      const fellAfter = (since: number) =>
+        reading && reading.score !== null && target !== null && reading.atMs > since
+          ? reading.score < target
+            ? { run: reading.runId, score: reading.score, target }
+            : null
+          : null;
+      if (row.status === "done") {
+        const c = row.closed;
+        // The run loop's own `done` is a measurement, and a newer one overrules it. A person's `done` is a
+        // decision (an accepted delta, content not yet live): it stays, and is said with the number.
+        const fell = fellAfter(c ? Date.parse(c.measuredAt) : Number.NEGATIVE_INFINITY);
+        if (fell && c && fell.run !== c.run)
+          return say({
+            do: "step",
+            step: "reopen",
+            page,
+            reading: fell,
+            to: c.from === "done" ? "code" : c.from,
+            reason: `${page} was closed at ${c.score} in ${c.run}, and ${fell.run}, measured later, has it at ${fell.score}, below its target ${fell.target}`,
+            facts: { page, closedIn: c.run, reading: fell },
+          });
+        if (fell && !c)
+          deferred.push({
+            page,
+            reason: `done in the plan by hand, but ${fell.run} measures it at ${fell.score}, below its target ${fell.target}`,
+          });
+        else atTarget++;
         continue;
       }
       // Someone's page loop is on it, maybe started by hand: one page at a time, so the run waits.
@@ -433,11 +513,28 @@ export function runRoute(state: RunState): RunDecision {
         end: last?.end ?? null,
         why: last?.why ?? null,
       };
-      // ponytail: the page loop's own verdict, from its last measurement. A later merge for another page can
-      // move it again; the run's verification (#965 f) is what measures every page together.
-      if (last?.end === "stop" && last.why === "target") {
-        atTarget++;
-        continue;
+      // The page loop's own verdict, written into the plan with the measurement behind it. A measurement
+      // after it (another page's merge moved a shared component) that is below target runs the loop again.
+      const fell = last?.end === "stop" && last.why === "target" && fellAfter(last.stopMs ?? 0);
+      if (last?.end === "stop" && last.why === "target" && !fell) {
+        if (!reading || reading.score === null || target === null || reading.score < target)
+          return need(
+            `run: page ${page}`,
+            `The loop of ${page} stopped at its target (${last.reason ?? ""}), but its newest measurement (${reading ? `${reading.runId}: ${reading.score}` : "none"}) against the target ${target ?? "(none recorded)"} does not show it, so it is not written done. Measure it again, then answer "retry".`,
+            `the loop of ${page} stopped at target, and no measurement on record shows it`,
+          );
+        return say({
+          do: "step",
+          step: "close",
+          page,
+          closed: {
+            ...{ score: reading.score, target, run: reading.runId },
+            ...{ measuredAt: new Date(reading.atMs).toISOString(), loop: last.id },
+          },
+          ...movesOn(row),
+          reason: `the loop of ${page} stopped at its target: ${reading.runId} measured ${reading.score}, at or above ${target}`,
+          facts: { ...about, reading },
+        });
       }
       // The account is out for every page, not only this one. Its end is a fact (the reset time on record) or
       // the clock (a probe), never "a later start": that record never changes, and a run started again by hand
@@ -469,7 +566,7 @@ export function runRoute(state: RunState): RunDecision {
         });
       // A loop that ended on a question goes on once a question is answered after it. A stop can have left
       // one too ("measured nothing: retry?"): it is the page's to wait for, not a settled page.
-      if (last?.end === "waiting" || last?.end === "stuck" || last?.end === "stop") {
+      if (last?.end === "waiting" || last?.end === "stuck" || (last?.end === "stop" && !fell)) {
         // ponytail: any answer counts, not only this page's; a page whose own question is still open ends
         // its next loop at once, waiting again, and is then held here.
         const answered = questions.some(
@@ -526,14 +623,20 @@ export function runRoute(state: RunState): RunDecision {
         attempt: mine.length + 1,
         reason: !last
           ? `${page} is the next open page, and its loop never ran`
-          : limit
-            ? `the last loop of ${page} hit the usage limit, and it is ${limit.how === "it resets" ? "past its reset time" : "time to try the limit again"}`
-            : last.end === undefined
-              ? `the last loop of ${page} ended without a record`
-              : last.end === "waiting" || last.end === "stuck"
-                ? `a question was answered after the last loop of ${page} ended "${last.end}"`
-                : `the last loop of ${page} ended "${last.end}": ${last.reason ?? ""}`,
-        facts: limit ? { ...about, until: new Date(limit.until).toISOString() } : about,
+          : fell
+            ? `${fell.run}, measured after the last loop of ${page} stopped at target, has it at ${fell.score}, below ${fell.target}`
+            : limit
+              ? `the last loop of ${page} hit the usage limit, and it is ${limit.how === "it resets" ? "past its reset time" : "time to try the limit again"}`
+              : last.end === undefined
+                ? `the last loop of ${page} ended without a record`
+                : last.end === "waiting" || last.end === "stuck"
+                  ? `a question was answered after the last loop of ${page} ended "${last.end}"`
+                  : `the last loop of ${page} ended "${last.end}": ${last.reason ?? ""}`,
+        facts: limit
+          ? { ...about, until: new Date(limit.until).toISOString() }
+          : fell
+            ? { ...about, reading: fell }
+            : about,
       });
     }
     if (waitOn.size)

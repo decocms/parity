@@ -76,7 +76,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   empty plan is a question, not a finished run. Killed at any point, it goes on from its record, and it
   never carries the same decision out twice on the same record. On the account's usage limit it waits, holding
   the lease, until the reset time on record or the next probe, says until when (`run-loop-wait`), and goes on by
-  itself. Merging stays with a person. See `docs/migrate.md`.
+  itself. A page whose loop reached its target, with a measurement on record to show it, is written `done` in
+  the plan with that measurement (`closed`, additive; carried by `parity capture`'s merge), `currentPage` and
+  `activeMilestone` move on (`page-closed`, `milestone-change`), and a later run below target reopens it
+  (`page-reopened`); a person's `done` is never reopened. Merging stays with a person. See `docs/migrate.md`.
 * **With sign-in, an approval only a person can give (#905).** The hub seals an approval's answer given by a
   signed-in admin (an HMAC under a key that lives only in its memory, bound to the migration, the question, the
   call that was shown and the decision), and a dispatch the hub runs takes a yes only with an unused seal. A line

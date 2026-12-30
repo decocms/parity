@@ -26,6 +26,34 @@ const plan = (pages = ["/", "/b"]): MigrationPlan =>
     components: [],
   }) as unknown as MigrationPlan;
 
+/** Each page measured once at minute 0, at 100, against a target of 95. */
+const measuredAt100 = (pages = ["/", "/b"]): RunState["measured"] =>
+  Object.fromEntries(
+    pages.map((p) => [p, { target: 95, reading: { score: 100, runId: "r-0", atMs: min(0) } }]),
+  );
+/** The plan with `done` pages the run loop closed, on the minute-0 measurement. */
+const closedPlan = (done: string[], pages = ["/", "/b"]): MigrationPlan => {
+  const p = plan(pages);
+  for (const row of p.pages)
+    if (done.includes(row.path)) {
+      row.status = "done";
+      row.closed = {
+        ...{ score: 100, target: 95, run: "r-0", measuredAt: iso(0), loop: `l-${row.path}` },
+        ...{ by: "run-x", at: iso(1), from: "code" },
+      };
+    }
+  return p;
+};
+/** What the run loop does with a close: the row `done`, with its measurement. */
+const close = (p: MigrationPlan, d: RunDecision): MigrationPlan => {
+  if (d.do !== "step" || d.step !== "close") return p;
+  const next = structuredClone(p);
+  const row = next.pages.find((r) => r.path === d.page) as (typeof next.pages)[number];
+  row.closed = { ...d.closed, by: "run-x", at: iso(0), from: row.status ?? "pending" };
+  row.status = "done";
+  return next;
+};
+
 const base = (extra: Partial<RunState> = {}): RunState => ({
   now: min(600),
   phase: "fix",
@@ -38,6 +66,7 @@ const base = (extra: Partial<RunState> = {}): RunState => ({
   routes: { state: "none" },
   questions: [],
   loops: [],
+  measured: measuredAt100(),
   leaseHeldBy: null,
   ...extra,
 });
@@ -62,7 +91,7 @@ const q = (id: string, blocks: string, at: number, answer?: string): Question =>
 });
 
 function line(d: RunDecision): string {
-  if (d.do === "step") return `step phase → ${d.to}`;
+  if (d.do === "step") return d.step === "phase" ? `step phase → ${d.to}` : `${d.step} ${d.page}`;
   if (d.do === "page") return `page ${d.page} #${d.attempt}`;
   if (d.do === "wait") return `wait ${d.for} [${d.on.join(" ")}]`;
   if (d.do === "park") return `park ${d.question.blocks}`;
@@ -161,7 +190,14 @@ describe("from a plan and a candidate to every page at target", () => {
     let s = base();
     const go = (extra: Partial<RunState>) => {
       s = { ...s, ...extra };
-      seq.push(line(runRoute(s)));
+      let d = runRoute(s);
+      seq.push(line(d));
+      // As the run loop does: a close is written, and the router asked again.
+      while (d.do === "step" && d.step === "close") {
+        s = { ...s, plan: close(s.plan as MigrationPlan, d) };
+        d = runRoute(s);
+        seq.push(line(d));
+      }
     };
     go({});
     go({ loops: [loop("l1", "/", 10, "stop", "target")] });
@@ -172,7 +208,9 @@ describe("from a plan and a candidate to every page at target", () => {
     go({ phase: "done", phaseAtMs: min(41) });
     expect(seq).toEqual([
       "page / #1",
+      "close /",
       "page /b #1",
+      "close /b",
       "park run: verification",
       "step phase → go-live",
       "park run: phase go-live",
@@ -184,6 +222,7 @@ describe("from a plan and a candidate to every page at target", () => {
   it("names the pages below target in the verification question", () => {
     const d = runRoute(
       base({
+        plan: closedPlan(["/"]),
         loops: [loop("l1", "/", 10, "stop", "target"), loop("l2", "/b", 20, "stop", "budget")],
       }),
     );
@@ -195,7 +234,9 @@ describe("from a plan and a candidate to every page at target", () => {
   it("takes no verification answer given before the last page closed", () => {
     const loops = [loop("l1", "/", 10, "stop", "target"), loop("l2", "/b", 50, "stop", "target")];
     const old = [q("q-v", "run: verification", 30, "go-live")];
-    expect(next({ loops, questions: old })).toBe("park run: verification");
+    expect(next({ plan: closedPlan(["/", "/b"]), loops, questions: old })).toBe(
+      "park run: verification",
+    );
   });
 
   it("never reads an empty plan, or one wholly out of scope, as every page at target", () => {
@@ -219,11 +260,14 @@ describe("from a plan and a candidate to every page at target", () => {
     ];
     const order: string[] = [];
     const loops: PageLoopRun[] = [];
+    const measured = measuredAt100(["/c", "/p", "/a", "/"]);
+    let q = p;
     for (let i = 0; i < 4; i++) {
-      const d = runRoute(base({ plan: p, milestones, activeMilestone: "m2", loops }));
+      const d = runRoute(base({ plan: q, milestones, activeMilestone: "m2", loops, measured }));
       if (d.do !== "page") throw new Error(line(d));
       order.push(d.page);
       loops.push(loop(`l${i}`, d.page, i * 10, "stop", "target"));
+      q = close(q, runRoute(base({ plan: q, milestones, activeMilestone: "m2", loops, measured })));
     }
     expect(order).toEqual(["/p", "/a", "/", "/c"]);
   });
@@ -299,9 +343,10 @@ describe("what it waits for", () => {
       loop("l2", "/b", 20, "stop", "target"),
     ];
     const left = q("q-router-1", "page /: measurement", 14);
-    expect(next({ loops, questions: [left] })).toBe("wait answer [q-router-1]");
+    const plan = closedPlan(["/b"]);
+    expect(next({ plan, loops, questions: [left] })).toBe("wait answer [q-router-1]");
     const retried = { ...left, status: "answered", answer: "retry", ts: iso(30) };
-    expect(next({ loops, questions: [retried] })).toBe("page / #2");
+    expect(next({ plan, loops, questions: [retried] })).toBe("page / #2");
   });
 
   it("asks about a loop that ended waiting with nothing open, instead of running it for ever", () => {
@@ -317,7 +362,9 @@ describe("a page whose loop fails", () => {
     // Parked, the page waits for its answer and the next page starts.
     expect(next({ loops: failed, questions: [q("q-1", "run: page /", 30)] })).toBe("page /b #1");
     const b = [...failed, loop("l3", "/b", 40, "stop", "target")];
-    expect(next({ loops: b, questions: [q("q-1", "run: page /", 30)] })).toBe("wait answer [q-1]");
+    expect(
+      next({ plan: closedPlan(["/b"]), loops: b, questions: [q("q-1", "run: page /", 30)] }),
+    ).toBe("wait answer [q-1]");
     expect(next({ loops: failed, questions: [q("q-1", "run: page /", 30, "retry")] })).toBe(
       "page / #3",
     );
@@ -346,6 +393,7 @@ describe("what it needs before any page", () => {
 
 it("decides the same on inputs in any order", () => {
   const s = base({
+    plan: closedPlan(["/"]),
     loops: [loop("l2", "/b", 20, "waiting"), loop("l1", "/", 10, "stop", "target")],
     questions: [q("q-2", "page /b: x", 22), q("q-1", "run: phase fix", 1, "x")],
   });
@@ -357,4 +405,83 @@ it("decides the same on inputs in any order", () => {
   });
   expect(r).toEqual(d);
   expect(line(d)).toBe("wait answer [q-2]");
+});
+
+describe("a page at its target", () => {
+  it("is written done with the measurement behind it, and the run moves on, the milestone too", () => {
+    const milestones = [
+      { id: "m1", resolved: ["/"] },
+      { id: "m2", resolved: ["/b"] },
+    ];
+    const d = runRoute(
+      base({ milestones, activeMilestone: "m1", loops: [loop("l1", "/", 10, "stop", "target")] }),
+    );
+    expect(d).toMatchObject({
+      ...{ do: "step", step: "close", page: "/", next: "/b" },
+      closed: { score: 100, target: 95, run: "r-0", measuredAt: iso(0), loop: "l1" },
+      milestone: { from: "m1", to: "m2" },
+    });
+    // A milestone with a page still open stays active.
+    const wide = [{ id: "m1", resolved: ["/", "/b"] }];
+    const same = runRoute(
+      base({
+        milestones: wide,
+        activeMilestone: "m1",
+        loops: [loop("l1", "/", 10, "stop", "target")],
+      }),
+    );
+    expect(same).toMatchObject({ step: "close", next: "/b" });
+    expect(same).not.toHaveProperty("milestone");
+  });
+
+  it("is not written done on a loop's word alone: a measurement on record has to show it", () => {
+    const loops = [loop("l1", "/", 10, "stop", "target")];
+    expect(next({ loops, measured: {} })).toBe("park run: page /");
+    const low = { "/": { target: 95, reading: { score: 80, runId: "r-0", atMs: min(0) } } };
+    expect(next({ loops, measured: low })).toBe("park run: page /");
+  });
+
+  it("is reopened when a later run measures it below target, and its loop runs again", () => {
+    const fell = { target: 95, reading: { score: 82, runId: "r-9", atMs: min(100) } };
+    const loops = [loop("l1", "/", 10, "stop", "target")];
+    const d = runRoute(
+      base({ plan: closedPlan(["/"]), loops, measured: { ...measuredAt100(), "/": fell } }),
+    );
+    expect(d).toMatchObject({
+      ...{ do: "step", step: "reopen", page: "/", to: "code" },
+      reading: { run: "r-9", score: 82, target: 95 },
+    });
+    expect(d.reason).toMatch(/closed at 100 in r-0.*r-9.*82, below its target 95/);
+    // Reopened, its last loop's "target" is older than the measurement: the page is worked again.
+    expect(next({ loops, measured: { ...measuredAt100(), "/": fell } })).toBe("page / #2");
+  });
+
+  it("stays done on a measurement from before it closed, or at target", () => {
+    const loops = [loop("l1", "/", 10, "stop", "target")];
+    const old = { target: 95, reading: { score: 82, runId: "r-0", atMs: min(0) } };
+    const ok = { target: 95, reading: { score: 96, runId: "r-9", atMs: min(100) } };
+    for (const m of [old, ok])
+      expect(
+        next({ plan: closedPlan(["/"]), loops, measured: { ...measuredAt100(), "/": m } }),
+      ).toBe("page /b #1");
+  });
+
+  it("a person's done is not reopened, and its number is said, not counted at target", () => {
+    const p = plan();
+    (p.pages[0] as (typeof p.pages)[number]).status = "done";
+    const low = { target: 95, reading: { score: 82, runId: "r-9", atMs: min(100) } };
+    const d = runRoute(
+      base({
+        plan: p,
+        loops: [loop("l2", "/b", 20, "stop", "budget")],
+        measured: { ...measuredAt100(), "/": low },
+      } as Partial<RunState>),
+    );
+    expect(line(d)).toBe("park run: verification");
+    if (d.do === "park") expect(d.question.question).toContain("0 of 2 at target");
+    expect(d.deferred).toContainEqual({
+      page: "/",
+      reason: expect.stringMatching(/by hand.*r-9.*82/),
+    });
+  });
 });

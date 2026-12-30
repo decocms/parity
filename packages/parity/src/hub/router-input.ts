@@ -216,6 +216,21 @@ export interface LoadOptions {
   inFlight?: RouterRun[];
 }
 
+/** The score a page must reach: its milestone's (the active one first), else the contract's. */
+export function targetOf(
+  milestones: ReturnType<typeof loadMilestones>["milestones"],
+  // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
+  state: Record<string, any>,
+  path: string,
+): number | null {
+  const gated = milestones.filter(
+    (m) => m.resolved.includes(path) && (m.attainment || m.targetInvalid),
+  );
+  const milestone = gated.find((m) => m.id === state.activeMilestone) ?? gated[0];
+  // A milestone target that is not a score is the owner's typo to fix, not a gate to fall back from.
+  return milestone ? (milestone.attainment?.target ?? null) : num(state.parity?.target);
+}
+
 /** Throws when the migration, its plan or the page cannot be read: an unreadable state is not an empty one. */
 export function loadRouterInput(
   dirIn: string,
@@ -254,10 +269,6 @@ export function loadRouterInput(
   });
 
   const { milestones } = loadMilestones(dir, output);
-  const gated = milestones.filter(
-    (m) => m.resolved.includes(row.path) && (m.attainment || m.targetInvalid),
-  );
-  const milestone = gated.find((m) => m.id === state.activeMilestone) ?? gated[0];
 
   const read = pageScoresOfRecord(dir, output, [row.path]).get(row.path);
   const ran = read && discoverRuns(dir, output).find((r) => r.id === read.runId);
@@ -287,8 +298,7 @@ export function loadRouterInput(
       fixRounds: num(state.budget?.fixRounds),
       tokenLimit: num(state.budget?.tokens),
       maxParallel,
-      // A milestone target that is not a score is the owner's typo to fix, not a gate to fall back from.
-      target: milestone ? (milestone.attainment?.target ?? null) : num(state.parity?.target),
+      target: targetOf(milestones, state, row.path),
       confirmed: state.autonomy?.mode === "autonomous" && !!state.autonomy.confirmedAt,
       delegated: state.autonomy?.decisions === "delegated",
       stackPrs: state.budget?.stackPrs === true,

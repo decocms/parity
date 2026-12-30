@@ -41,24 +41,28 @@ function twoPages(state: object = {}) {
   s.commands.run = [
     (args) => {
       const page = args[args.indexOf("--pages") + 1] ?? "/";
-      const score = (s.scores.length > 1 ? s.scores.shift() : s.scores[0]) as number;
-      const side = (at: string) => ({
-        ...{ side: at, viewport: "mobile" },
-        pages: [{ url: `https://${at}.example.com${page}`, status: 200 }],
-      });
-      const issues = Array.from({ length: score >= 95 ? 0 : 8 }, (_, i) => ({
-        ...{ id: `i${i}`, severity: "high", category: "visual", page, check: "dom" },
-        summary: `finding ${i}`,
-      }));
-      s.put(`runs/p-${++n}/report.json`, {
-        ...{ timestamp: new Date().toISOString(), viewports: ["mobile"], issues },
-        ...{ prodUrl: "https://shop.example.com", candUrl: "https://cand.example.com" },
-        ...{ flowCaptures: [side("prod"), side("cand")], verdict: { status: "warn", score } },
-      });
+      measure(`p-${++n}`, page, (s.scores.length > 1 ? s.scores.shift() : s.scores[0]) as number);
       return { exit: 1 };
     },
   ];
   return s;
+}
+
+/** A run that compared `page`: none of its findings below 95, eight high ones under it. */
+function measure(id: string, page: string, score: number) {
+  const side = (at: string) => ({
+    ...{ side: at, viewport: "mobile" },
+    pages: [{ url: `https://${at}.example.com${page}`, status: 200 }],
+  });
+  const issues = Array.from({ length: score >= 95 ? 0 : 8 }, (_, i) => ({
+    ...{ id: `i${i}`, severity: "high", category: "visual", page, check: "dom" },
+    summary: `finding ${i}`,
+  }));
+  s.put(`runs/${id}/report.json`, {
+    ...{ timestamp: new Date().toISOString(), viewports: ["mobile"], issues },
+    ...{ prodUrl: "https://shop.example.com", candUrl: "https://cand.example.com" },
+    ...{ flowCaptures: [side("prod"), side("cand")], verdict: { status: "warn", score } },
+  });
 }
 
 /** The real page loop, in process, on the rig's scripted worker, GitHub and commands. */
@@ -84,18 +88,19 @@ describe("replay", () => {
     s.scores.splice(0, 1, 71, 100, 100);
 
     const first = await run();
-    expect(first.decisions).toEqual(["page / #1", "page /b #1"]);
+    expect(first.decisions).toEqual(["page / #1", "page /b #1", "close /b"]);
     same(first.decisions);
     // The hub merges nothing: `/` waits for a person, `/b` was closed meanwhile, and the run waits.
     expect(first).toMatchObject({ end: "waiting", why: "answer", questions: ["q-router-1"] });
     expect(readQuestions(s.dir)[0]).toMatchObject({ step: "merge", page: "/" });
-    expect(state().currentPage).toBe("/b");
+    // `/b` was closed last, and the run stands on the page still open.
+    expect(state().currentPage).toBe("/");
 
     s.github.merged();
     answer("q-router-1", "done");
     asked.length = 0;
     const second = await run();
-    expect(second.decisions).toEqual(["page / #2", "park run: verification"]);
+    expect(second.decisions).toEqual(["page / #2", "close /", "park run: verification"]);
     same(second.decisions);
     expect(second).toMatchObject({ end: "waiting", questions: ["q-parity-2"] });
     expect(readQuestions(s.dir).at(-1)?.question).toContain("2 of 2 at target");
@@ -122,6 +127,77 @@ describe("replay", () => {
   });
 });
 
+describe("pages in sequence", () => {
+  const planNow = () => JSON.parse(readFileSync(join(s.dir, "migration-plan.json"), "utf8"));
+  const events = (type: string) =>
+    readJsonl<Record<string, unknown>>(join(s.dir, "events.jsonl")).filter((e) => e.type === type);
+
+  it("writes a page done with its measurement, moves the page and the milestone on, and reopens it when a later run has it below target", async () => {
+    twoPages({
+      activeMilestone: "first",
+      milestones: [
+        { id: "first", name: "First", pages: ["/b"], flows: [] },
+        { id: "second", name: "Second", pages: ["/"], flows: [] },
+      ],
+    });
+    s.scores.splice(0, 1, 100, 100);
+    const before = planNow();
+    const out = await run();
+    expect(out.decisions).toEqual([
+      ...["page /b #1", "close /b", "page / #1", "close /"],
+      "park run: verification",
+    ]);
+
+    // Only the rows' status and their `closed` changed: the plan was merged into, not written anew.
+    const after = planNow();
+    expect({ ...after, pages: [] }).toEqual({ ...before, pages: [] });
+    expect(after.pages).toHaveLength(2);
+    for (const [i, row] of after.pages.entries()) {
+      const { status, closed, ...rest } = row;
+      const { status: was, ...kept } = before.pages[i];
+      expect([was, rest]).toEqual(["code", kept]);
+      expect(status).toBe("done");
+      expect(closed).toMatchObject({ score: 100, target: 95, by: out.runId, from: "code" });
+      expect(closed.run).toMatch(/^p-/);
+    }
+    const closes = events("page-closed");
+    expect(closes.map((e) => [e.page, e.next])).toEqual([
+      ["/b", "/"],
+      ["/", null],
+    ]);
+    expect(events("milestone-change").map((e) => [e.from, e.to, e.reason])).toEqual([
+      ["first", "second", "pages-closed"],
+      ["second", null, "pages-closed"],
+    ]);
+    expect(
+      events("status")
+        .filter((e) => e.kind === "page")
+        .map((e) => [e.name, e.to]),
+    ).toEqual([
+      ["/b", "done"],
+      ["/", "done"],
+    ]);
+    expect(state()).toMatchObject({ currentPage: null, activeMilestone: null });
+
+    // A later run measures `/` below its target: the page is reopened, said, and worked again.
+    measure("z-later", "/", 70);
+    s.scores.splice(0, s.scores.length, 100);
+    const again = await run();
+    // Its loop takes that measurement as the page's: triaged, fixed, and its merge waits for a person.
+    expect(again.decisions).toEqual(["reopen /", "page / #2"]);
+    expect(again.questions).toContain("q-router-2");
+    expect(events("page-reopened")).toEqual([
+      expect.objectContaining({ page: "/", run: "z-later", score: expect.any(Number), target: 95 }),
+    ]);
+    const row = planNow().pages.find((p: { path: string }) => p.path === "/");
+    expect(row).toMatchObject({
+      status: "code",
+      closed: { reopened: { run: "z-later", to: "code" } },
+    });
+    expect(state().currentPage).toBe("/");
+  });
+});
+
 describe("killed at any point", () => {
   it("goes on from its record after a stop in the middle of a page", async () => {
     twoPages();
@@ -141,7 +217,7 @@ describe("killed at any point", () => {
     s.agents.fixer = [fixer];
     const more = await run();
     // The same page again, from where its own record stops, then the next one.
-    expect(more.decisions).toEqual(["page / #2", "page /b #1"]);
+    expect(more.decisions).toEqual(["page / #2", "page /b #1", "close /b"]);
   });
 
   it("runs again a page whose loop died without writing its end", async () => {
@@ -149,7 +225,7 @@ describe("killed at any point", () => {
     s.scores.splice(0, 1, 100);
     emitEvent(s.dir, "page-loop-start", { page: "/", id: "loop-dead", by: "gone" });
     const out = await run();
-    expect(out.decisions).toEqual(["page / #2", "park run: verification"]);
+    expect(out.decisions).toEqual(["page / #2", "close /", "park run: verification"]);
   });
 });
 
@@ -210,7 +286,7 @@ describe("the usage limit", () => {
         return clock.now();
       },
     });
-    expect(out.decisions).toEqual(["page / #1", "page / #2", "page /b #1"]);
+    expect(out.decisions).toEqual(["page / #1", "page / #2", "page /b #1", "close /b"]);
     expect(held).toBeGreaterThan(1);
     const said = waits();
     expect(said).toHaveLength(1);
@@ -347,6 +423,11 @@ describe("what it never does", () => {
     expect(page).not.toHaveBeenCalled();
     answer(out.questions[0] as string, "triage");
     const more = await run({ page });
-    expect(more.decisions).toEqual(["phase triage", "page / #1", "park run: verification"]);
+    expect(more.decisions).toEqual([
+      "phase triage",
+      "page / #1",
+      "close /",
+      "park run: verification",
+    ]);
   });
 });
