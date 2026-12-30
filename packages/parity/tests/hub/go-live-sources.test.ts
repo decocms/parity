@@ -1,0 +1,304 @@
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  type GoLiveSourcesDeps,
+  nextAfterGoLiveSources,
+  runGoLiveSources,
+} from "../../src/hub/go-live-sources.ts";
+import { makeTmpDir } from "../helpers/tmp-dir.ts";
+
+let tmp: ReturnType<typeof makeTmpDir>;
+let dir: string;
+const put = (name: string, v: unknown) => {
+  mkdirSync(dirname(join(dir, name)), { recursive: true });
+  writeFileSync(join(dir, name), JSON.stringify(v));
+};
+const state = () => JSON.parse(readFileSync(join(dir, "migration.json"), "utf8"));
+const SNAPSHOT = { sha: "aaaaaaa1111111", at: "2026-01-01T00:00:00.000Z" };
+
+beforeEach(() => {
+  tmp = makeTmpDir();
+  dir = join(tmp.path, ".parity");
+  put("migration-plan.json", {
+    url: "https://shop.example.com",
+    timestamp: "2026-01-01T00:00:00.000Z",
+    source: { kind: "deco-fresh", label: "Fresh", dir: null, notes: [] },
+    target: { name: "tanstack-deco" },
+    pages: [
+      { path: "/", kind: "home", status: "done", components: ["Hero"] },
+      { path: "/c", kind: "plp", status: "done", components: ["Shelf"] },
+    ],
+    components: [
+      {
+        name: "Hero",
+        role: "x",
+        scope: "page",
+        origin: "x",
+        status: "done",
+        file: "sections/Hero.tsx",
+      },
+      {
+        name: "Shelf",
+        role: "x",
+        scope: "page",
+        origin: "x",
+        status: "done",
+        file: "sections/Shelf.tsx",
+      },
+    ],
+  });
+  put("migration.json", {
+    ...{ phase: "go-live", round: 4, siteProfile: "commerce" },
+    source: { prodUrl: "https://shop.example.com", repo: "/src/acme", snapshot: SNAPSHOT },
+    target: { repo: "acme/store" },
+    parity: { preview: "https://cand.example.com" },
+    queue: [],
+  });
+});
+afterEach(() => tmp.cleanup());
+
+const drift = (over: object = {}) =>
+  JSON.stringify({
+    ...{ source: "/src/acme", base: SNAPSHOT.sha, baseFrom: "snapshot" },
+    ...{
+      head: { ref: "origin/main", sha: "bbbbbbb2222222" },
+      commits: 0,
+      commitList: [],
+      files: [],
+    },
+    ...over,
+  });
+let n = 0;
+const run = (report: object) =>
+  put(`runs/x-${++n}/report.json`, { timestamp: new Date().toISOString(), ...report });
+const step = (step: string, ms: number, o: object = {}) => ({
+  ...{ step, ms, ok: true, spread: { minMs: ms - 10, maxMs: ms + 10, samples: 3 } },
+  ...o,
+});
+const bench = (cand: object[], prod: object[] = cand.map(() => step("home-to-plp", 1000))) =>
+  run({
+    viewports: ["mobile"],
+    sides: [
+      { side: "prod", viewport: "mobile", steps: prod },
+      { side: "cand", viewport: "mobile", steps: cand },
+    ],
+  });
+
+type Say = { exit: number; out?: string; writes?: () => void };
+/** Scripted commands, by verb; every call is recorded. */
+function deps(say: Record<string, Say | Say[]>) {
+  const called: string[][] = [];
+  const d: GoLiveSourcesDeps = {
+    parity: async (args) => {
+      called.push(args);
+      const verb =
+        args[0] === "sweep" && args[1] === "regress"
+          ? "regress"
+          : args.slice(0, 2).join(" ") === "qa file"
+            ? "qa"
+            : (args[0] as string);
+      const list = say[verb];
+      const s = Array.isArray(list) ? (list.shift() ?? { exit: 2 }) : (list ?? { exit: 2 });
+      s.writes?.();
+      return { exit: s.exit, out: s.out ?? "" };
+    },
+  };
+  return {
+    d,
+    verbs: () => called.map((a) => (a[0] === "sweep" && a[1] === "regress" ? "regress" : a[0])),
+  };
+}
+const CLEAN = {
+  drift: { exit: 0, out: drift() },
+  benchmark: { exit: 0, writes: () => bench([step("home-to-plp", 1000)]) },
+  sweep: { exit: 0, writes: () => run({ mode: "sweep", issues: [] }) },
+  qa: { exit: 0, out: "{}" },
+};
+
+describe("the go-live sources", () => {
+  it("pass when each one judged and found nothing, and move reconciledTo, never the snapshot", async () => {
+    const x = deps(CLEAN);
+    const r = await runGoLiveSources({ dir }, x.d);
+    expect(r.sources.map((s) => [s.source, s.status])).toEqual([
+      ["drift", "clean"],
+      ["benchmark", "clean"],
+      ["qa-sweep", "clean"],
+    ]);
+    expect(r.status).toBe("passed");
+    expect(nextAfterGoLiveSources(r).do).toBe("advance");
+    expect(state().source.snapshot).toEqual(SNAPSHOT);
+    expect(state().source.reconciledTo.sha).toBe("bbbbbbb2222222");
+  });
+
+  it("holds the go-live when drift cannot tell, and leaves the source's record as it was", async () => {
+    const x = deps({
+      ...CLEAN,
+      drift: {
+        exit: 2,
+        out: JSON.stringify({ error: { code: "fetch_failed", message: "git fetch failed" } }),
+      },
+    });
+    const r = await runGoLiveSources({ dir }, x.d);
+    expect(r.status).toBe("inconclusive");
+    expect(r.sources[0]).toMatchObject({
+      source: "drift",
+      status: "inconclusive",
+      reason: "git fetch failed",
+    });
+    const next = nextAfterGoLiveSources(r);
+    expect(next.do).toBe("ask");
+    expect(next.reason).toContain("git fetch failed");
+    expect(state().source).toEqual({
+      prodUrl: "https://shop.example.com",
+      repo: "/src/acme",
+      snapshot: SNAPSHOT,
+    });
+  });
+
+  it("turns a changed file into a card on the page its component is on; a file nobody built from holds", async () => {
+    const x = deps({
+      ...CLEAN,
+      drift: {
+        exit: 1,
+        out: drift({
+          commits: 2,
+          files: [
+            { path: "sections/Shelf.tsx", status: "M", group: "sections" },
+            { path: "static/robots.txt", status: "M", group: "static" },
+          ],
+        }),
+      },
+    });
+    const r = await runGoLiveSources({ dir }, x.d);
+    const d = r.sources[0];
+    expect(d).toMatchObject({
+      status: "findings",
+      found: 2,
+      cards: ["drift:bbbbbbb:shelf"],
+      cardPages: ["/c"],
+    });
+    expect(d?.unfiled).toEqual([
+      { what: "static/robots.txt", reason: "no component of the plan is built from it" },
+    ]);
+    expect(state().queue).toHaveLength(1);
+    expect(state().queue[0]).toMatchObject({
+      id: "drift:bbbbbbb:shelf",
+      page: "/c",
+      from: "drift",
+    });
+    // One file is not accounted for: the next reading must still see it.
+    expect(state().source.reconciledTo).toBeUndefined();
+    expect(state().source.snapshot).toEqual(SNAPSHOT);
+    expect(nextAfterGoLiveSources(r)).toMatchObject({ do: "ask" });
+  });
+
+  it("files a benchmark step slower beyond its noise, on the page of its kind", async () => {
+    const x = deps({
+      ...CLEAN,
+      benchmark: { exit: 0, writes: () => bench([step("home-to-plp", 1500)]) },
+    });
+    const r = await runGoLiveSources({ dir }, x.d);
+    expect(r.sources[1]).toMatchObject({ status: "findings", found: 1, cardPages: ["/c"] });
+    expect(nextAfterGoLiveSources(r)).toMatchObject({ do: "round", round: 5, pages: ["/c"] });
+  });
+
+  it("does not call a delta inside the passes' own spread a regression (false positive)", async () => {
+    const noisy = step("home-to-plp", 1200, { spread: { minMs: 700, maxMs: 1600, samples: 3 } });
+    const x = deps({ ...CLEAN, benchmark: { exit: 0, writes: () => bench([noisy]) } });
+    const r = await runGoLiveSources({ dir }, x.d);
+    expect(r.sources[1]).toMatchObject({ status: "clean", found: 0 });
+  });
+
+  it("a benchmark that timed nothing is not a clean one", async () => {
+    const x = deps({
+      ...CLEAN,
+      benchmark: { exit: 0, writes: () => bench([step("home-to-plp", 900, { ok: false })]) },
+    });
+    const r = await runGoLiveSources({ dir }, x.d);
+    expect(r.sources[1]).toMatchObject({ status: "inconclusive" });
+    expect(r.sources[1]?.reason).toContain("not timed: mobile home-to-plp");
+    expect(r.status).toBe("inconclusive");
+  });
+
+  it("does not time a dev server", async () => {
+    put("migration.json", { ...state(), parity: { preview: "http://localhost:3000" } });
+    const x = deps(CLEAN);
+    const r = await runGoLiveSources({ dir }, x.d);
+    expect(r.sources[1]?.reason).toContain("dev server");
+    expect(x.verbs()).not.toContain("benchmark");
+  });
+
+  it("a sweep that did not finish holds; a killed run goes on from its record, and the next round runs the suite", async () => {
+    const first = deps({
+      ...CLEAN,
+      sweep: { exit: 2, writes: () => run({ mode: "sweep", issues: [] }) },
+    });
+    const a = await runGoLiveSources({ dir }, first.d);
+    expect(a.sources[2]).toMatchObject({ status: "inconclusive" });
+    // Tried again in the round: drift and the benchmark read already, only the sweep runs.
+    const again = deps(CLEAN);
+    const b = await runGoLiveSources({ dir }, again.d);
+    expect(again.verbs()).toEqual(["sweep"]);
+    expect(b.status).toBe("passed");
+    // Passed is final for the round.
+    const third = deps(CLEAN);
+    expect((await runGoLiveSources({ dir }, third.d)).status).toBe("passed");
+    expect(third.verbs()).toEqual([]);
+    // The next round: the suite, not a second full sweep.
+    put("migration.json", { ...state(), round: 5 });
+    const next = deps({
+      ...CLEAN,
+      regress: {
+        exit: 1,
+        out: JSON.stringify({
+          issues: [
+            {
+              id: "spec:cart",
+              severity: "high",
+              category: "functional",
+              check: "regression",
+              summary: "cart is back",
+              page: "/c",
+              verify: "npx playwright test cart",
+            },
+          ],
+        }),
+      },
+    });
+    const c = await runGoLiveSources({ dir }, next.d);
+    expect(next.verbs()).toEqual(["drift", "benchmark", "regress", "qa"]);
+    expect(c.sources[2]).toMatchObject({ status: "findings", cards: ["spec:cart"] });
+    expect(state().queue.find((q: { id: string }) => q.id === "spec:cart")).toMatchObject({
+      from: "sweep",
+    });
+  });
+
+  it("a sweep finding on no plan page is said and holds, not dropped", async () => {
+    const x = deps({
+      ...CLEAN,
+      sweep: {
+        exit: 1,
+        writes: () =>
+          run({
+            mode: "sweep",
+            issues: [
+              {
+                id: "s1",
+                severity: "high",
+                category: "functional",
+                check: "x",
+                summary: "broken",
+                page: "https://cand.example.com/elsewhere",
+              },
+            ],
+          }),
+      },
+    });
+    const r = await runGoLiveSources({ dir }, x.d);
+    expect(r.sources[2]?.unfiled).toEqual([
+      { what: "s1", reason: "on no plan page (https://cand.example.com/elsewhere)" },
+    ]);
+    expect(nextAfterGoLiveSources(r).do).toBe("ask");
+  });
+});
