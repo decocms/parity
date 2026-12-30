@@ -17,6 +17,7 @@ import {
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { alive as pidAlive } from "../hub/dir-lock.ts";
+import { redactSecrets } from "../hub/redact.ts";
 import { effectiveSettings, getSettings, ghEnv, remoteRepo } from "./cockpit-settings.ts";
 
 /**
@@ -789,11 +790,8 @@ export function stopTask(planDir: string, id: string): { stopped: number } {
 
 const alive = (pid: number | undefined): boolean => !!pid && pidAlive(pid);
 
-const SECRET =
-  /(sk-[\w-]{20,}|gh[pousr]_[\w]{20,}|xox[bap]-[\w-]{10,}|Bearer\s+[\w.-]{16,}|eyJ[\w-]{10,}\.[\w-]{10,}\.[\w-]{10,})/g;
-const redact = (s: string) => s.replace(SECRET, "[redacted]");
 const clip = (s: string, n = 400) => {
-  const r = redact(s);
+  const r = redactSecrets(s);
   return r.length > n ? `${r.slice(0, n)}…` : r;
 };
 

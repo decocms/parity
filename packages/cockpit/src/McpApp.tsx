@@ -5,6 +5,7 @@ import { BoardScreen } from "./components/hub-board.tsx";
 import { HomeScreen } from "./components/hub-home.tsx";
 import { StatusDot, Empty } from "./components/hub-parts.tsx";
 import { OverviewScreen } from "./components/hub-overview.tsx";
+import { SessionsScreen } from "./components/hub-sessions.tsx";
 import { QuestionCard } from "./components/hub-waiting.tsx";
 import { TasksScreen } from "./components/hub-tasks.tsx";
 import {
@@ -16,6 +17,7 @@ import {
   type OwnerTask,
   type PlanOverview,
   type Question,
+  type SessionsView,
   loadComponents,
   loadContext,
   loadHub,
@@ -23,6 +25,7 @@ import {
   loadNewEvents,
   loadPlanOverview,
   loadQuestions,
+  loadSessions,
   loadTasks,
   tool,
 } from "./lib/hub.ts";
@@ -32,6 +35,7 @@ const SCREENS = [
   ["overview", "Overview"],
   ["board", "Board"],
   ["tasks", "Tasks"],
+  ["sessions", "Sessions"],
   ["waiting", "Waiting on you"],
 ] as const;
 type Screen = (typeof SCREENS)[number][0];
@@ -74,6 +78,12 @@ function Run({ bridge, onBack }: { bridge: Bridge; onBack?: () => void }) {
   const [questions, setQuestions] = useState<Question[]>([]);
   const [urls, setUrls] = useState<{ prodUrl: string | null; candUrl: string | null }>({ prodUrl: null, candUrl: null });
 
+  const [sessions, setSessions] = useState<SessionsView | null>(null);
+  const [sessionsFailed, setSessionsFailed] = useState(false);
+  // Counted by the polling below, so the Sessions screen reads on it and needs no timer of its own.
+  const [reads, setReads] = useState(0);
+  const [beat, setBeat] = useState(0);
+
   const [logError, setLogError] = useState(false);
   const cursor = useRef<EventCursor | undefined>(undefined);
   const running = useRef(false);
@@ -86,7 +96,21 @@ function Run({ bridge, onBack }: { bridge: Bridge; onBack?: () => void }) {
     setLibrary(lib);
     setTasks(t);
     setQuestions(q);
+    setReads((n) => n + 1);
   }, []);
+  // The list carries every agent's events: only read while its screen is open.
+  useEffect(() => {
+    if (screen !== "sessions") return;
+    let live = true;
+    void loadSessions().then((s) => {
+      if (!live) return;
+      setSessions((prev) => s ?? prev);
+      setSessionsFailed(!s);
+    });
+    return () => {
+      live = false;
+    };
+  }, [screen, reads]);
   useEffect(() => {
     void loadContext().then((c) => c && setUrls({ prodUrl: c.prodUrl, candUrl: c.candUrl }));
   }, []);
@@ -105,6 +129,7 @@ function Run({ bridge, onBack }: { bridge: Bridge; onBack?: () => void }) {
       const r = await loadNewEvents(cursor.current);
       if (mine !== turn) return;
       setLogError(!r);
+      setBeat((n) => n + 1);
       if (r) {
         cursor.current = r.cursor;
         if (r.replace) setEvents(r.items.slice(-4000));
@@ -162,6 +187,7 @@ function Run({ bridge, onBack }: { bridge: Bridge; onBack?: () => void }) {
           {screen === "tasks" && (
             <TasksScreen tasks={tasks} hub={hub} library={library} pages={plan?.pages.map((p) => p.path) ?? []} onCreated={() => void refresh()} />
           )}
+          {screen === "sessions" && <SessionsScreen data={sessions} failed={sessionsFailed} stream="polling" runStatus={st} beat={beat} />}
           {screen === "waiting" && <Waiting questions={questions} onAnswered={() => void refresh()} />}
         </main>
       </div>

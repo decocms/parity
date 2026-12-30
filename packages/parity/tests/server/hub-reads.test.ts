@@ -110,7 +110,12 @@ describe("the tool answers what the route answers", () => {
         type: "assistant",
         uuid: "u1",
         timestamp: at(9),
-        message: { content: "porting the Header" },
+        message: {
+          content: [
+            { type: "text", text: "porting the Header" },
+            { type: "tool_use", id: "t1", name: "Bash", input: { command: "bun test" } },
+          ],
+        },
       }),
     );
     write("migration.json", {
@@ -225,6 +230,8 @@ describe("the tool answers what the route answers", () => {
     "/api/scenarios": "slow-3g",
     "/api/sessions": "porter",
     "/api/sessions/chat?key=orchestrator": "porting the Header",
+    "/api/sessions/chat?key=orchestrator&call=t1": "command: bun test",
+    "/api/sessions/chat?key=orchestrator&before=0:main:t": '"older":null',
     "/api/time": "porter",
     "/api/usage": '"costUsd":0.00051',
   };
@@ -311,6 +318,9 @@ describe("the tool answers what the route answers", () => {
       });
       expect(await r.json()).toMatchObject({ isError: true });
       expect((await fetch(`${h.url}/api/events`)).status).toBe(500);
+      // "No agent ever ran" would be read out of the same silence.
+      expect((await fetch(`${h.url}/api/sessions`)).status).toBe(500);
+      expect((await fetch(`${h.url}/api/sessions/chat?key=orchestrator`)).status).toBe(500);
     } finally {
       await h.close();
       bad.cleanup();

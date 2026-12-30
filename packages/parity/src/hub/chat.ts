@@ -28,6 +28,7 @@ import { basename, dirname, join, sep } from "node:path";
 import type { MigrationEvent } from "../events.ts";
 import type { InboxItem } from "../task/inbox.ts";
 import { pairRuns } from "../timeline/compute.ts";
+import { redactSecrets, secretName } from "./redact.ts";
 
 export interface ChatItem {
   /** Stable across polls (the transcript line's `uuid` + the block's place in it): the server sends a
@@ -36,8 +37,12 @@ export interface ChatItem {
   id: string;
   ts: string;
   /** `meta` is harness text in a user turn (hook context, reminders, slash-command echoes). */
-  kind: "user" | "assistant" | "tool" | "error" | "meta";
+  kind: "user" | "assistant" | "tool" | "result" | "error" | "meta";
+  /** Empty on a `result`: what a tool answered is read one call at a time (`sessionCall`). */
   text: string;
+  /** `tool`, and the `result` or `error` that answers it: the id they share. The only thing that pairs
+   *  them: calls run in parallel, and an answer can be a page away from its call or not exist yet. */
+  callId?: string;
   /** Assistant items: the model that wrote it, as the transcript records it (`message.model`). */
   model?: string;
   /** A message the owner sent from the hub chat (inbox.jsonl), not a transcript line: a mid-turn
@@ -50,19 +55,35 @@ export interface SessionChat {
   /** Why there is no conversation, when there is none. */
   reason?: string;
   items: ChatItem[];
-  /** Only the tail of a long transcript was read. */
+  /** There is more of the transcript before these items. */
   truncated: boolean;
+  /** Send it back as `before` to get the page before this one; null = this one starts at the beginning. */
+  older: string | null;
   /** Every model that answered in what was read, in order of first use; the last is the current one. */
   models: string[];
 }
 
-const TAIL_BYTES = 4 * 1024 * 1024;
+/** One tool call in full. `input` null = the call is not in the transcript; `output` null = no result is. */
+export interface SessionCall {
+  id: string;
+  input: string | null;
+  output: string | null;
+  error: boolean;
+}
+
+/** A page stops here once it holds something, so one poll never reads a whole day's transcript. */
+const PAGE_BYTES = 4 * 1024 * 1024;
+const CHUNK = 256 * 1024;
 const MAX_ITEMS = 400;
 const CLIP = 4000;
 
 const str = (v: unknown) => (typeof v === "string" && v ? v : undefined);
 const expand = (p: string) => (p.startsWith("~") ? homedir() + p.slice(1) : p);
-const clip = (s: string) => (s.length > CLIP ? `${s.slice(0, CLIP)}…` : s);
+// Redact first: a secret cut in half no longer looks like one.
+const clip = (s: string) => {
+  const r = redactSecrets(s);
+  return r.length > CLIP ? `${r.slice(0, CLIP)}…` : r;
+};
 const projectsRoot = () =>
   join(process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude"), "projects");
 
@@ -99,18 +120,22 @@ export function chatPath(
         e.type === "agent-stop" &&
         ((run.id && e.id === run.id) || (run.agentId && e.agentId === run.agentId)),
     );
-  const own = safe(str(stop?.agentTranscript));
+  const named = str(stop?.agentTranscript);
+  const own = safe(named);
   if (own) return { path: own };
-  const parent = safe(str(starts.find((e) => e.id === run.id)?.transcript));
-  if (!parent) return { path: null, reason: "no-transcript" };
+  const dispatcher = str(starts.find((e) => e.id === run.id)?.transcript);
+  const parent = safe(dispatcher);
+  // A file the log names and nobody can read is not "none was recorded".
+  const none = { path: null, reason: named || (dispatcher && !parent) ? "unreadable" : "no-transcript" };
+  if (!parent) return none;
   const dir = join(dirname(parent), basename(parent, ".jsonl"), "subagents");
   if (run.agentId) {
     const p = safe(join(dir, `agent-${run.agentId}.jsonl`));
-    return p ? { path: p } : { path: null, reason: "no-transcript" };
+    return p ? { path: p } : none;
   }
   // A run that ended with no agentId never became an agent (denied, failed, orphaned): whatever the
   // dir gained since belongs to a later dispatch, and showing it here is one agent speaking as another.
-  if (run.stopMs !== undefined) return { path: null, reason: "no-transcript" };
+  if (run.stopMs !== undefined) return none;
   // Files born after the next dispatch from the same session may be that dispatch's, not this one's.
   const next = starts
     .map((e) => ({ ms: Date.parse(e.ts), t: str(e.transcript), id: e.id }))
@@ -141,21 +166,44 @@ export function chatPath(
   return { path: null, reason: fresh.length ? "ambiguous" : "starting" };
 }
 
-function tail(path: string): { text: string; truncated: boolean } {
-  const size = statSync(path).size;
-  const from = Math.max(0, size - TAIL_BYTES);
-  const buf = Buffer.alloc(size - from);
+/** The lines of `path` before byte `end`, last first, each with the byte it starts at. Bytes, not
+ *  characters, until a line is whole: a chunk may end inside one. */
+function* linesBack(path: string, end: number): Generator<{ at: number; text: string }> {
   const fd = openSync(path, "r");
   try {
-    readSync(fd, buf, 0, buf.length, from);
+    let rest: Buffer = Buffer.alloc(0);
+    for (let from = end; from > 0; ) {
+      const to = from;
+      from = Math.max(0, to - CHUNK);
+      const head = Buffer.alloc(to - from);
+      readSync(fd, head, 0, head.length, from);
+      const buf = Buffer.concat([head, rest]);
+      let hi = buf.length;
+      // Only the new bytes can hold a newline: `rest` is the end of a line whose start is still to come.
+      for (let nl = head.lastIndexOf(10); nl >= 0; nl = nl > 0 ? head.lastIndexOf(10, nl - 1) : -1) {
+        yield { at: from + nl + 1, text: buf.toString("utf8", nl + 1, hi) };
+        hi = nl;
+      }
+      rest = buf.subarray(0, hi);
+    }
+    yield { at: 0, text: rest.toString("utf8") };
   } finally {
     closeSync(fd);
   }
-  const text = buf.toString("utf8");
-  // A tail starts mid-line: drop the partial first one.
-  return from
-    ? { text: text.slice(text.indexOf("\n") + 1), truncated: true }
-    : { text, truncated: false };
+}
+
+/** The newest `max` items. Results are not counted: they are drawn inside their call. */
+export function newestItems(items: ChatItem[], max: number): ChatItem[] {
+  let n = 0;
+  let i = items.length;
+  while (i > 0 && n < max) if (items[--i]?.kind !== "result") n++;
+  return items.slice(i);
+}
+
+function resultText(content: unknown): string {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return "";
+  return content.map((x) => (x?.type === "text" ? x.text : `[${x?.type ?? "?"}]`)).join("\n");
 }
 
 function toolText(name: string, input: Record<string, unknown>): string {
@@ -180,70 +228,90 @@ const META =
 
 /** Fold transcript lines into chat items. Pure, for the tests. */
 export function parseChat(jsonl: string): ChatItem[] {
+  return jsonl.split("\n").flatMap(parseLine);
+}
+
+interface Line {
+  type?: string;
+  timestamp?: string;
+  uuid?: string;
+  isMeta?: boolean;
+  message?: { content?: unknown; model?: string };
+}
+const readLine = (line: string): Line | null => {
+  try {
+    const m = JSON.parse(line) as Line | null;
+    return m && (m.type === "user" || m.type === "assistant") && m.message ? m : null;
+  } catch {
+    return null; // blank, torn, or still being written
+  }
+};
+const blocksOf = (m: Line): Array<Record<string, unknown>> => {
+  const content = m.message?.content;
+  if (typeof content === "string") return [{ type: "text", text: content }];
+  return Array.isArray(content) ? content : [];
+};
+
+/** @param at where the line is, for the id of one with no `uuid`: it must not move between polls. */
+function parseLine(line: string, at: number): ChatItem[] {
   const out: ChatItem[] = [];
-  for (const [lineNo, line] of jsonl.split("\n").entries()) {
-    if (!line.trim()) continue;
-    let m: {
-      type?: string;
-      timestamp?: string;
-      uuid?: string;
-      isMeta?: boolean;
-      message?: { content?: unknown; model?: string };
-    };
-    try {
-      m = JSON.parse(line);
-    } catch {
-      continue;
+  const m = readLine(line);
+  if (!m) return out;
+  const ts = m.timestamp ?? "";
+  // `<synthetic>` marks harness-made assistant turns (an interrupted or errored call), not a model.
+  const model =
+    m.type === "assistant" && str(m.message?.model) !== "<synthetic>"
+      ? str(m.message?.model)
+      : undefined;
+  const add = (i: Omit<ChatItem, "id" | "ts">) =>
+    out.push({ id: `${m.uuid ?? `${ts}#${at}`}:${out.length}`, ts, ...i });
+  const call = (id: unknown) => (str(id) ? { callId: str(id) } : {});
+  for (const b of blocksOf(m)) {
+    if (b.type === "text" && str(b.text)) {
+      const text = b.text as string;
+      const kind =
+        m.type === "assistant" ? "assistant" : m.isMeta || META.test(text) ? "meta" : "user";
+      add({ kind, text: clip(text), ...(kind === "assistant" && model ? { model } : {}) });
+    } else if (b.type === "tool_use") {
+      const text = toolText(String(b.name), (b.input ?? {}) as Record<string, unknown>);
+      add({ kind: "tool", text: clip(text), ...call(b.id) });
+    } else if (b.type === "tool_result" && b.is_error) {
+      const text = clip(resultText(b.content) || "tool error");
+      add({ kind: "error", text, ...call(b.tool_use_id) });
+    } else if (b.type === "tool_result" && str(b.tool_use_id)) {
+      add({ kind: "result", text: "", ...call(b.tool_use_id) });
     }
-    if ((m.type !== "user" && m.type !== "assistant") || !m.message) continue;
-    const ts = m.timestamp ?? "";
-    const first = out.length;
-    // `<synthetic>` marks harness-made assistant turns (an interrupted or errored call), not a model.
-    const model =
-      m.type === "assistant" && str(m.message.model) !== "<synthetic>"
-        ? str(m.message.model)
-        : undefined;
-    const content = m.message.content;
-    const blocks: Array<Record<string, unknown>> =
-      typeof content === "string"
-        ? [{ type: "text", text: content }]
-        : Array.isArray(content)
-          ? content
-          : [];
-    for (const b of blocks) {
-      if (b.type === "text" && str(b.text)) {
-        const text = b.text as string;
-        const kind =
-          m.type === "assistant" ? "assistant" : m.isMeta || META.test(text) ? "meta" : "user";
-        out.push({
-          id: "",
-          ts,
-          kind,
-          text: clip(text),
-          ...(kind === "assistant" && model ? { model } : {}),
-        });
-      } else if (b.type === "tool_use") {
-        out.push({
-          id: "",
-          ts,
-          kind: "tool",
-          text: clip(toolText(String(b.name), (b.input ?? {}) as Record<string, unknown>)),
-        });
-      } else if (b.type === "tool_result" && b.is_error) {
-        const c = b.content;
-        const text =
-          typeof c === "string"
-            ? c
-            : Array.isArray(c)
-              ? c.map((x) => (x?.type === "text" ? x.text : "")).join("\n")
-              : "";
-        out.push({ id: "", ts, kind: "error", text: clip(text || "tool error") });
-      }
-    }
-    for (let i = first; i < out.length; i++)
-      (out[i] as ChatItem).id = `${m.uuid ?? `${ts}#${lineNo}`}:${i - first}`;
   }
   return out;
+}
+
+/** A tool's input to read: one field per line, strings as they are, credentials out by name and by shape. */
+function inputText(input: unknown): string {
+  const hide = (k: string, v: unknown) => (typeof v === "string" && secretName(k) ? "[redacted]" : v);
+  const show = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v, hide, 2));
+  if (!input || typeof input !== "object" || Array.isArray(input)) return redactSecrets(show(input) ?? "");
+  return redactSecrets(Object.entries(input).map(([k, v]) => `${k}: ${show(hide(k, v))}`).join("\n"));
+}
+
+/** One call of the session and its result, in full. Null when the transcript has neither. */
+export function sessionCall(events: MigrationEvent[], key: string, id: string): SessionCall | null {
+  const { path } = chatPath(events, key);
+  if (!path || !id) return null;
+  const out: SessionCall = { id, input: null, output: null, error: false };
+  const quoted = JSON.stringify(id);
+  for (const { text } of linesBack(path, statSync(path).size)) {
+    if (!text.includes(quoted)) continue;
+    const m = readLine(text);
+    for (const b of m ? blocksOf(m) : []) {
+      if (b.type === "tool_use" && b.id === id) out.input ??= inputText(b.input ?? {});
+      if (b.type === "tool_result" && b.tool_use_id === id && out.output === null) {
+        out.output = redactSecrets(resultText(b.content));
+        out.error = b.is_error === true;
+      }
+    }
+    if (out.input !== null && out.output !== null) break;
+  }
+  return out.input === null && out.output === null ? null : out;
 }
 
 /** The owner's hub-chat messages to `key`, as chat items. Delivered = the session was handed it
@@ -259,25 +327,58 @@ function ownerItems(events: MigrationEvent[], inbox: InboxItem[], key: string): 
     .map((i) => ({ id: `owner:${i.id}`, ts: i.ts, kind: "user", text: clip(i.text), owner: { delivered: got.has(i.id) } }));
 }
 
-export function sessionChat(events: MigrationEvent[], key: string, inbox: InboxItem[] = []): SessionChat {
+/**
+ * One page of the conversation: the newest, or the one before the cursor `before`. The cursor is the byte
+ * where the newer page starts (the file only grows, so it does not move), the transcript it belongs to (the
+ * orchestrator's changes when its session does), and the time that splits the owner's messages, which are in
+ * another file, between the two pages.
+ */
+export function sessionChat(events: MigrationEvent[], key: string, inbox: InboxItem[] = [], before?: string): SessionChat {
   const { path, reason } = chatPath(events, key);
   const mine = ownerItems(events, inbox, key);
-  if (!path || !existsSync(path))
-    return {
-      path: null,
-      reason: reason ?? "no-transcript",
-      items: mine.slice(-MAX_ITEMS),
-      truncated: false,
-      models: [],
-    };
-  const { text, truncated } = tail(path);
-  // Stable sort: a transcript line and a message with the same ts keep the transcript first.
-  const items = [...parseChat(text), ...mine].sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
-  const models = [...new Set(items.map((i) => i.model).filter((x): x is string => !!x))];
+  const none = (why: string): SessionChat => ({
+    path: null,
+    reason: why,
+    items: before ? [] : mine.slice(-MAX_ITEMS),
+    truncated: false,
+    older: null,
+    models: [],
+  });
+  if (!path || !existsSync(path)) return none(reason ?? "no-transcript");
+  const name = basename(path, ".jsonl");
+  const cursor = before === undefined ? null : /^(\d+):([^:]+):(.*)$/.exec(before);
+  let at: number;
+  const lines: ChatItem[][] = [];
+  try {
+    const size = statSync(path).size;
+    const end = cursor ? Number(cursor[1]) : size;
+    if (before !== undefined && (cursor?.[2] !== name || end > size))
+      throw new RangeError("`before` is not a cursor of this conversation");
+    at = end;
+    let n = 0;
+    for (const l of linesBack(path, end)) {
+      at = l.at;
+      const got = parseLine(l.text, l.at);
+      if (got.length) lines.push(got);
+      n += got.filter((i) => i.kind !== "result").length;
+      if (n >= MAX_ITEMS || (n > 0 && end - at >= PAGE_BYTES)) break;
+    }
+  } catch (e) {
+    if (e instanceof RangeError) throw e;
+    return none("unreadable");
+  }
+  const page = lines.reverse().flat();
+  const until = cursor?.[3];
+  const first = page[0]?.ts ?? "";
+  const from = until !== undefined && until < first ? until : first;
+  const items = [...page, ...mine.filter((i) => (at === 0 || i.ts >= from) && (until === undefined || i.ts < until))]
+    // Stable sort: a transcript line and a message with the same ts keep the transcript first.
+    .sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
   return {
     path,
-    items: items.slice(-MAX_ITEMS),
-    truncated: truncated || items.length > MAX_ITEMS,
-    models,
+    items,
+    truncated: at > 0,
+    older: at > 0 ? `${at}:${name}:${from}` : null,
+    models: [...new Set(items.map((i) => i.model).filter((x): x is string => !!x))],
   };
 }

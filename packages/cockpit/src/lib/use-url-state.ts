@@ -21,7 +21,11 @@ export function useUrlState<T>(key: string, codec: Codec<T>): [T, (v: T) => void
     (next: T) => {
       setV(next);
       const href = withParam(location.href, key, ref.current.format(next));
-      if (href !== location.href) history.replaceState(history.state, "", href);
+      try {
+        if (href !== location.href) history.replaceState(history.state, "", href);
+      } catch {
+        /* a host's `srcdoc` view has no address of its own to change: the choice lasts this view */
+      }
     },
     [key],
   );

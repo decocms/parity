@@ -1,8 +1,9 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { MigrationEvent } from "../../src/events.ts";
-import { parseChat, sessionChat } from "../../src/hub/chat.ts";
+import { parseChat, sessionCall, sessionChat } from "../../src/hub/chat.ts";
+import { redactSecrets } from "../../src/hub/redact.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 const line = (o: unknown) => JSON.stringify(o);
@@ -233,5 +234,97 @@ describe("sessionChat", () => {
     const r = sessionChat([start({ transcript: outside })], "orchestrator");
     expect(r.items).toEqual([]);
     expect(r.path).toBeNull();
+  });
+
+  const say = (i: number, text = `m${i}`) =>
+    line({ type: "assistant", uuid: `u${i}`, timestamp: `2026-01-01T00:00:${String(i).padStart(6, "0")}`, message: { content: text } });
+  const main = () => join(proj, "s1.jsonl");
+
+  it("pages walk back to the first line: every item once, in order, whatever the chunk boundaries cut", () => {
+    // Longer than a page of items, with lines longer than a read chunk and characters of several bytes.
+    const N = 1000;
+    writeFileSync(main(), `${Array.from({ length: N }, (_, i) => say(i, i % 100 ? `ção ${i}` : "é".repeat(200_000))).join("\n")}\n`);
+    const inbox = [5, 599, 600, 999].map((i) => ({ id: `o${i}`, ts: `2026-01-01T00:00:${String(i).padStart(6, "0")}`, text: "hi", from: "owner", via: "web", kind: "message" as const, to: "orchestrator" }));
+    const pages = [sessionChat([start()], "orchestrator", inbox)];
+    // What lands meanwhile moves no cursor.
+    appendFileSync(main(), `${say(N)}\n`);
+    for (let p = pages[0]; p?.older && pages.length < 10; ) {
+      p = sessionChat([start()], "orchestrator", inbox, p.older);
+      pages.unshift(p);
+    }
+    expect(pages.length).toBeGreaterThanOrEqual(3);
+    expect(pages.map((p) => p.truncated)).toEqual([false, ...pages.slice(1).map(() => true)]);
+    const all = pages.flatMap((p) => p.items);
+    expect(all.filter((i) => !i.owner).map((i) => i.id)).toEqual(Array.from({ length: N }, (_, i) => `u${i}:0`));
+    expect(all.filter((i) => i.owner).map((i) => i.id)).toEqual(["owner:o5", "owner:o599", "owner:o600", "owner:o999"]);
+    expect(all.map((i) => i.ts)).toEqual([...all.map((i) => i.ts)].sort());
+    expect(all.find((i) => i.id === "u1:0")?.text).toBe("ção 1");
+  });
+
+  it("refuses a cursor of another transcript or past the end, instead of reading from a guess", () => {
+    for (const c of ["0:other:t", "999999:s1:t", "junk"])
+      expect(() => sessionChat([start()], "orchestrator", [], c), c).toThrow(/cursor/);
+  });
+
+  it("a recorded transcript that cannot be read is not 'none was recorded'", () => {
+    const gone = [start(), ev("x", "agent-stop", { id: "a", agentTranscript: join(proj, "gone.jsonl") })];
+    expect(sessionChat(gone, "a")).toMatchObject({ path: null, reason: "unreadable" });
+    mkdirSync(join(proj, "dir.jsonl")); // opens, does not read: also as root
+    expect(sessionChat([start({ transcript: join(proj, "dir.jsonl") })], "orchestrator")).toMatchObject({ path: null, reason: "unreadable", items: [] });
+    expect(sessionChat([start({ transcript: undefined })], "a").reason).toBe("no-transcript");
+  });
+
+  const use = (id: string, input: unknown, name = "Bash") => line({ type: "assistant", uuid: `c-${id}`, timestamp: "t", message: { content: [{ type: "tool_use", id, name, input }] } });
+  const answer = (id: string, content: unknown, is_error = false) => line({ type: "user", uuid: `r-${id}`, timestamp: "t", message: { content: [{ type: "tool_result", tool_use_id: id, content, is_error }] } });
+
+  it("a call and its result share an id; the list carries no output, and one call is read in full on demand", () => {
+    const long = "x".repeat(10_000);
+    writeFileSync(main(), [
+      use("t1", { command: "echo", description: "say" }),
+      use("t2", { command: "sleep" }),
+      answer("t2", [{ type: "text", text: "boom" }, { type: "image" }], true),
+      answer("t1", long),
+      use("t3", { command: "still going" }),
+      answer("t0", "from before"),
+    ].join("\n"));
+    const items = sessionChat([start()], "orchestrator").items;
+    expect(items.map((i) => [i.kind, i.callId, i.text])).toEqual([
+      ["tool", "t1", "Bash · echo"],
+      ["tool", "t2", "Bash · sleep"],
+      ["error", "t2", "boom\n[image]"],
+      ["result", "t1", ""],
+      ["tool", "t3", "Bash · still going"],
+      ["result", "t0", ""],
+    ]);
+    const call = (id: string) => sessionCall([start()], "orchestrator", id);
+    expect(call("t1")).toEqual({ id: "t1", input: "command: echo\ndescription: say", output: long, error: false });
+    expect(call("t2")).toMatchObject({ output: "boom\n[image]", error: true });
+    expect(call("t3")).toMatchObject({ input: "command: still going", output: null });
+    expect(call("t0")).toMatchObject({ input: null, output: "from before" });
+    expect(call("nope")).toBeNull();
+  });
+
+  it("no credential leaves: not in the list, not in a call's input, not in its output", () => {
+    const key = `sk-ant-api03-${"k".repeat(40)}`;
+    writeFileSync(main(), [
+      line({ type: "user", timestamp: "t", message: { content: `use ${key}` } }),
+      use("t1", { command: `curl -H "Authorization: Bearer ${"b".repeat(30)}" https://u:hunter2@example.com`, env: { password: "hunter2" }, token: "hunter2" }, "mcp__x__call"),
+      answer("t1", `ACME_API_KEY=${"z".repeat(12)}\n{"password":"hunter2"}\nset-cookie: sid=hunter2; Path=/\ndone`),
+      answer("t9", `TOKEN: ${"q".repeat(20)}`, true),
+    ].join("\n"));
+    const out = JSON.stringify([sessionChat([start()], "orchestrator"), sessionCall([start()], "orchestrator", "t1")]);
+    for (const secret of [key, "b".repeat(30), "hunter2", "z".repeat(12), "q".repeat(20)]) expect(out).not.toContain(secret);
+    expect(out).toContain("[redacted]");
+    expect(out).toContain("done");
+  });
+});
+
+describe("redactSecrets", () => {
+  it("leaves ordinary output and code as they are", () => {
+    for (const t of ["12 tests passed, tokens: 48210 in, 512 out", "token: string;", "cookie: string", "bun run check", "https://example.com:443/a@b", "src/task-runner.ts:12:3 desk-lamp-with-a-long-name"])
+      expect(redactSecrets(t)).toBe(t);
+  });
+  it("a private key goes whole, also when the output was cut before its end", () => {
+    expect(redactSecrets("a\n-----BEGIN PRIVATE KEY-----\nMIIE\nxyz")).toBe("a\n[redacted]");
   });
 });

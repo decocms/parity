@@ -19,7 +19,7 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { alive } from "./dir-lock.ts";
-import { type ChatItem, parseChat } from "./chat.ts";
+import { type ChatItem, newestItems, parseChat } from "./chat.ts";
 
 export interface ChatMigration {
   id: string;
@@ -88,7 +88,7 @@ export function generalChat(root: string) {
       const tail = existsSync(stderr) ? readFileSync(stderr, "utf8").trim().split("\n").slice(-3).join("\n") : "";
       error = `exit ${code}${tail ? `: ${tail}` : ""}`;
     }
-    return { items: items.slice(-MAX_ITEMS), running: running(s), ...(error ? { error } : {}) };
+    return { items: newestItems(items, MAX_ITEMS), running: running(s), ...(error ? { error } : {}) };
   }
 
   function send(text: string, migrations: ChatMigration[]): { ok: true } | { ok: false; error: string; status: number } {
