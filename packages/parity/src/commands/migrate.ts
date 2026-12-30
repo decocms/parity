@@ -9,6 +9,7 @@ import { parseSitemap } from "../diff/sitemap.ts";
 import { launchBrowser, newContext } from "../engine/browser.ts";
 import { settlePage } from "../engine/collect.ts";
 import { firstProductHref } from "../migrate/pdp-discovery.ts";
+import { readSectionRendering } from "../engine/section-rendering.ts";
 import { type PageKind, classifyPath } from "../engine/sitemap-discover.ts";
 import { detectComponents } from "../extract/detect-components.ts";
 import { extractComponent } from "../extract/extract-component.ts";
@@ -782,7 +783,7 @@ async function capturePages(
     try {
       // Before the first byte, so sections the page's own loader swaps in early are labelled too.
       await trackDeferredFromStart(page);
-      await page.goto(target.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
+      const response = await page.goto(target.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
       await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
       // Deferred sections are resolved BEFORE anything is inventoried: an
       // inventory of the first paint lists placeholders and calls it a page.
@@ -818,6 +819,9 @@ async function capturePages(
         .screenshot({ fullPage: true, animations: "disabled", timeout: 15_000 })
         .catch(() => undefined);
 
+      // Before the per-component work: capturing interactions opens menus and moves carousels.
+      const rendering = await readSectionRendering(page, response, detected.map((d) => d.selector));
+
       for (const { index, repeated } of plan) {
         const component = detected[index]!;
         const global = isGlobalRole(component.role);
@@ -840,6 +844,7 @@ async function capturePages(
           theme.tokens,
           repeated,
         );
+        migrated.rendering = rendering[index];
         if (imageBudget) {
           const t0 = Date.now();
           // `assets.images` flattens every srcset width; re-read per <img> so

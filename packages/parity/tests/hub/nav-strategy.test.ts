@@ -25,7 +25,10 @@ function setPlan(pages: object[]) {
 function setState(over: Record<string, unknown> = {}) {
   put(join(r.dir, "migration.json"), {
     phase: "nav-strategy",
-    autonomy: { mode: "autonomous", confirmedAt: "2026-12-30T10:00:00.000Z" },
+    autonomy: {
+      ...{ mode: "autonomous", confirmedAt: "2026-12-30T10:00:00.000Z" },
+      contract: { navigation: "decide" },
+    },
     source: { prodUrl: "https://shop.example.com", kind: "vtex-io" },
     target: { platform: "tanstack-deco", repo: "acme/store", dir: r.work, branch: "trunk" },
     parity: { preview: "https://cand.example.com" },
@@ -64,19 +67,24 @@ const LINKS = [{ file: HEADER, to: ["/blog"], page: "/" }];
 const result = (over: Record<string, unknown> = {}) =>
   `PARITY_RESULT: ${JSON.stringify({ refsUsed: [], routes: ROUTES, links: LINKS, nothingToChange: null, soft404: null, blocked: null, ...over })}`;
 
-function agent(text: string, exit = 0) {
+function agent(text: string, exit = 0, nav: object = {}) {
   const seen: DispatchInput[] = [];
   const filed: string[][] = [];
+  const measured: string[][] = [];
   const dispatch = vi.fn(async (input: DispatchInput) => {
     seen.push(input);
     expect(existsSync(join(input.cwd, HEADER))).toBe(true);
     return { status: "done", text, dispatchId: "d-1" } as DispatchResult;
   });
   const parity = async (args: string[]) => {
+    if (args[0] === "nav-modes") {
+      measured.push(args);
+      return { exit: 0, out: JSON.stringify(nav), err: "" };
+    }
     filed.push(args);
     return { exit, out: exit ? "Studio is down" : "{}", err: "" };
   };
-  return { seen, filed, dispatch, deps: { env: process.env, dispatch, parity } };
+  return { seen, filed, measured, dispatch, deps: { env: process.env, dispatch, parity } };
 }
 const run = (a: ReturnType<typeof agent>) => runNavStrategy({ dir: r.dir }, a.deps);
 const json = (f: string) => JSON.parse(readFileSync(join(r.dir, f), "utf8"));
@@ -86,7 +94,7 @@ const nav = () =>
   );
 const NONE = [undefined, undefined, undefined];
 
-describe("the nav-strategy phase", () => {
+describe("the nav-strategy phase, with navigation: decide", () => {
   it("records a decision per route in scope and files the links as a card on their page", async () => {
     const a = agent(result({ soft404: { file: CATCH_ALL, why: "renders the 404 page with 200" } }));
     const out = await run(a);
@@ -205,5 +213,113 @@ describe("the nav-strategy phase", () => {
     setState({ parity: {} });
     expect(await run(a)).toMatchObject({ reason: expect.stringContaining("no candidate URL") });
     expect(a.dispatch).not.toHaveBeenCalled();
+  });
+});
+
+describe("the nav-strategy phase, keeping the source's navigation", () => {
+  const CARD = "src/components/Card.tsx";
+  const reading = (path: string, mode: string | null) => ({
+    ...{ path, kind: "x", mode, reason: `clicked ${path}` },
+  });
+  const MEASURED = { routes: [reading("/", "spa"), reading("/blog", "reload")] };
+  // The agent's own idea of the modes is there on purpose: nothing of it may be read.
+  const answer = (over: Record<string, unknown> = {}) =>
+    result({ links: [], reloads: [{ file: CARD, to: ["/blog"], page: "/" }], ...over });
+
+  beforeEach(() => {
+    // Confirmed before the setting existed: the default holds.
+    setState({ autonomy: { mode: "autonomous", confirmedAt: "2026-12-30T10:00:00.000Z" } });
+    commit({ [CARD]: '<><a href="/">home</a><ProductLink to="/blog">Blog</ProductLink></>\n' });
+  });
+
+  it("records what production does, and files the links that go either way", async () => {
+    const links = [{ file: CARD, to: ["/"], page: "/blog" }];
+    const a = agent(answer({ links }), 0, MEASURED);
+    expect(await run(a)).toMatchObject({
+      ...{ status: "decided", by: "source", spa: 1, reload: 1 },
+      cards: ["nav:links:/blog", "nav:reloads:/"],
+    });
+    expect(a.measured[0]).toEqual(expect.arrayContaining(["--url", "https://shop.example.com"]));
+    expect(json("migration-plan.json").pages[1].navigation).toEqual({
+      ...{ mode: "reload", reason: "as production: clicked /blog" },
+    });
+    const prompt = a.seen[0]?.prompt ?? "";
+    expect(prompt).toContain('"template":"/:slug","mode":"reload"}');
+    expect(prompt).not.toContain("heuristics of your agent file.");
+    const issues = json("qa/nav-strategy/findings.json").issues;
+    expect(issues[1].details).toContain("load the document again on production");
+  });
+
+  it.each([
+    [
+      "holds no client-side link",
+      {
+        reloads: [{ file: HEADER, to: ["/blog"], page: "/" }],
+        nothingToChange: "the anchors are right",
+      },
+    ],
+    [
+      "not a reload route",
+      { reloads: [{ file: CARD, to: ["/"], page: "/" }], nothingToChange: "the anchors are right" },
+    ],
+    ["does not say why", {}],
+  ])("refuses links that do not hold (%s)", async (why, over) => {
+    const out = await run(agent(answer(over), 0, MEASURED));
+    expect(out).toMatchObject({ status: "failed", reason: expect.stringContaining(why) });
+    expect(nav()).toEqual(NONE);
+  });
+
+  it("asks one question for what nobody could measure, and never clicks production again for it", async () => {
+    const some = { routes: [reading("/", null), reading("/blog", null)] };
+    const a = agent(answer(), 0, some);
+    expect((await run(a)).status).toBe("waiting");
+    expect((await run(a)).status).toBe("waiting");
+    expect(a.dispatch).not.toHaveBeenCalled();
+    expect(nav()).toEqual(NONE);
+    const qs = () => readQuestions(r.dir);
+    expect(qs().length).toBe(1);
+    expect(qs()[0]?.question).toContain("/blog (clicked /blog)");
+    const say = (text: string) =>
+      answerQuestion(r.dir, qs().at(-1)?.id as string, text, { by: "owner", via: "cli" });
+    // An answer that leaves one out is asked again, not guessed.
+    say("/=reload");
+    expect((await run(a)).status).toBe("waiting");
+    expect(qs().length).toBe(2);
+    say("/=reload, /blog=reload");
+    const out = await run(agent(answer({ nothingToChange: "the anchors are right" })));
+    expect(out).toMatchObject({ status: "decided", spa: 0, reload: 2 });
+    expect(a.measured.length).toBe(1);
+  });
+
+  it("does not measure what the owner recorded, and fails when production was not measured", async () => {
+    setPlan([
+      { path: "/", kind: "home", navigation: { mode: "reload", reason: "the owner's" } },
+      { path: "/blog", kind: "other" },
+    ]);
+    const a = agent(answer({ nothingToChange: "none" }), 0, {
+      routes: [reading("/", "spa"), reading("/blog", "reload")],
+    });
+    expect(await run(a)).toMatchObject({ status: "decided", spa: 0, reload: 2 });
+    setPlan([
+      { path: "/", kind: "home" },
+      { path: "/blog", kind: "other" },
+    ]);
+    const none = agent(answer(), 0, { error: "no page could be opened" });
+    expect(await run(none)).toMatchObject({
+      ...{ status: "failed", reason: expect.stringContaining("no page could be opened") },
+    });
+    expect(none.dispatch).not.toHaveBeenCalled();
+  });
+
+  it("lets the agent decide when there is no live site to keep, and says so", async () => {
+    setState({
+      autonomy: { mode: "autonomous", confirmedAt: "2026-12-30T10:00:00.000Z" },
+      source: { kind: "design" },
+    });
+    const a = agent(result());
+    expect(await run(a)).toMatchObject({
+      ...{ status: "decided", by: "agent", reason: expect.stringContaining("no live site") },
+    });
+    expect(a.measured).toEqual([]);
   });
 });

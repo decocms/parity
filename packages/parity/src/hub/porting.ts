@@ -46,6 +46,7 @@ import { type PortingInput, batchOf, loadPorting, runsOf, targetFile } from "./p
 import { type PortingDecision, routePorting } from "./porting-router.ts";
 import { ghCall } from "./pr-state.ts";
 import { redactSecrets } from "./redact.ts";
+import { sourceRules } from "./source-rules.ts";
 import {
   type LocalWorkerOptions,
   type TaskResult,
@@ -674,6 +675,7 @@ function porterPrompt(
     "",
     `Conventions (target repo): ${JSON.stringify(state.conventions?.rules ?? [])}`,
     `Gates (target repo): ${JSON.stringify(state.conventions?.gates ?? [])}`,
+    ...sourceRules(state, plan, [row]),
     "",
     skillPart("dispatch", "porting", { batch: d.batch }),
   ].join("\n");

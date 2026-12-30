@@ -1,9 +1,14 @@
 /**
- * The `nav-strategy` phase in the hub (#967 c): `spa-strategist` decides, per route of the plan, a client-side
- * transition (`spa`) or a full reload (`reload`), and code checks the answer and records it. It replaces the
- * dispatch `skills/migration-orchestrator/phases/porting.md` ("nav-strategy") had an LLM make in a chat.
+ * The `nav-strategy` phase in the hub (#967 c, #999 a): per route of the plan, a client-side transition (`spa`)
+ * or a full reload (`reload`). With `navigation: "as-source"` in the contract, the default, code measures it on
+ * production (`nav-source.ts`), and `spa-strategist` only finds the links that go the other way. With `decide` it
+ * chooses the modes too. Code checks its answer and records the decision. It replaces the dispatch
+ * `skills/migration-orchestrator/phases/porting.md` ("nav-strategy") had
+ * an LLM make in a chat.
  *
  * What holds:
+ *   - A source with no live site (a new site from a design) has no navigation to keep: `decide` applies, and the
+ *     end says so.
  *   - Every route in scope is decided and none outside it. A partial or empty answer is a failure with its
  *     reason and records nothing.
  *   - A decision's home is the page's row in `migration-plan.json` (`navigation`): `porter` and `fixer` read that
@@ -25,13 +30,14 @@ import { type PlanPage, loadPlan, savePlan } from "../migrate/plan.ts";
 import { parkQuestion, readQuestions } from "../questions.ts";
 import { filterInScope, resolveRoutesScope } from "../scope/routes.ts";
 import type { Issue } from "../types/schema.ts";
-import { contractGate } from "./contract.ts";
+import { contractGate, runSettings } from "./contract.ts";
 import { type ConventionsDeps, type ConventionsOptions, worktreeOf } from "./conventions.ts";
 import { readJson } from "./data.ts";
 import { withWriteLock } from "./dir-lock.ts";
 import { readResult } from "./discovery.ts";
 import { type DispatchResult, dispatch } from "./dispatch.ts";
 import { fileFindings } from "./go-live-sources.ts";
+import { sourceModes } from "./nav-source.ts";
 import type { Json } from "./page-loop-record.ts";
 import { candidateOf } from "./page-loop-steps.ts";
 import type { PageLoopDeps } from "./page-loop.ts";
@@ -42,18 +48,24 @@ import { runProcess } from "./worker.ts";
 const LIMITS = { maxTurns: 40, maxBudgetUsd: 2 };
 /** An opening `<a>` tag, for `git grep -E`: `<article>` and `<aside>` are not one. */
 const ANCHOR = "<a([[:space:]>]|$)";
+/** A client-side link component: `<Link>`, `<NavLink>`, `<ProductLink>`. */
+const CLIENT_LINK = "<([A-Z][A-Za-z]*)?Link([[:space:]>]|$)";
 /** What the agent's question blocks: how its answer is found again. */
 const QUESTION = "nav-strategy: decision";
 
 const text = z.string().trim().min(1);
+/** A file, the routes its links go to, and one page that shows it. */
+const Links = z.array(z.object({ file: text, to: z.array(text).min(1), page: text })).default([]);
 const Answer = z.object({
   /** The agent's own field for what only the owner decides (`agents/spa-strategist.md`). */
   blocked: z.string().trim().nullish(),
   routes: z
     .array(z.object({ path: text, mode: z.enum(["spa", "reload"]), reason: text }))
     .default([]),
-  /** The files with a plain `<a>` to a `spa` route, the routes it goes to, and one page that shows it. */
-  links: z.array(z.object({ file: text, to: z.array(text).min(1), page: text })).default([]),
+  /** The files with a plain `<a>` to a `spa` route. */
+  links: Links,
+  /** `as-source` only: the files with a client-side link to a `reload` route. */
+  reloads: Links,
   /** Why no link has to change; required when none is listed and the target has some. */
   nothingToChange: z.string().trim().nullish(),
   /** A catch-all route that answers 200 for a path that does not exist. */
@@ -64,6 +76,8 @@ type Answer = z.infer<typeof Answer>;
 export type NavStrategyOutcome =
   | {
       status: "decided";
+      /** Who the modes are from: production as measured, or the agent. */
+      by?: "source" | "agent";
       spa: number;
       reload: number;
       cards: string[];
@@ -125,10 +139,20 @@ export async function runNavStrategy(
   if (!cand)
     return failed("no candidate URL is recorded (parity.preview), and a card names its site");
 
+  const keep = runSettings(state).navigation === "as-source";
+  const prodUrl: string | undefined = state.source?.prodUrl;
+  let settled: Answer["routes"] | null = null;
+  if (keep && prodUrl) {
+    const m = await sourceModes({ dir, pages, prodUrl, signal }, deps);
+    if ("failed" in m) return failed(m.failed);
+    if ("waiting" in m) return end({ status: "waiting", reason: m.reason, questionId: m.waiting });
+    settled = m.modes;
+  }
+
   const asked = readQuestions(dir)
     .filter((q) => q.blocks === QUESTION)
     .at(-1);
-  if (asked?.status === "open")
+  if (!settled && asked?.status === "open")
     return end({ status: "waiting", reason: `${asked.id} is open`, questionId: asked.id });
 
   const run = deps.run ?? ((argv, x) => runProcess(argv, x));
@@ -140,31 +164,47 @@ export async function runNavStrategy(
     if (added.exit !== 0)
       return failed(`no worktree of ${t.branch} for spa-strategist to read: ${said(added)}`);
     const inTree = tools(tree, { env: deps.env, run }, signal).git;
+    const grep = (what: string) => inTree("grep", "-lzE", what, "--", "*.tsx", "*.jsx");
+    const plain = await grep(ANCHOR);
+    const client = settled ? await grep(CLIENT_LINK) : { exit: 0, out: "", err: "" };
     // `git grep` exits 1 when nothing matches, which is an answer; anything else is not.
-    const grep = await inTree("grep", "-lzE", ANCHOR, "--", "*.tsx", "*.jsx");
-    if (grep.exit !== 0 && grep.exit !== 1)
-      return failed(`the target's links cannot be listed: ${said(grep)}`);
-    const anchors = grep.out.split("\0").filter(Boolean);
+    for (const g of [plain, client])
+      if (g.exit !== 0 && g.exit !== 1)
+        return failed(`the target's links cannot be listed: ${said(g)}`);
+    const anchors = plain.out.split("\0").filter(Boolean);
+    const clientLinks = client.out.split("\0").filter(Boolean);
 
     emitEvent(dir, "nav-strategy-start", { agent: "spa-strategist", routes: pages.length });
+    const platform = t.platform ?? state.platform ?? "unknown";
+    const routesOf = (more: (p: PlanPage) => object) =>
+      pages
+        .map((p) =>
+          JSON.stringify({ path: p.path, kind: p.kind, template: p.template, ...more(p) }),
+        )
+        .join("\n");
     let res: DispatchResult;
     try {
       res = await (deps.dispatch ?? dispatch)(
         {
           dir,
           agent: "spa-strategist",
-          prompt: skillPart("dispatch", "nav-strategy", {
-            platform: t.platform ?? state.platform ?? "unknown",
-            siteProfile: state.siteProfile ?? "unknown",
-            prodUrl: state.source?.prodUrl ?? "none",
-            routes: pages
-              .map(({ path, kind, template, navigation }) =>
-                JSON.stringify({ path, kind, template, decided: navigation?.mode }),
-              )
-              .join("\n"),
-            anchors: anchors.join("\n") || "none",
-            owner: asked ? JSON.stringify({ asked: asked.question, answer: asked.answer }) : "none",
-          }),
+          prompt: settled
+            ? skillPart("dispatch", "nav-as-source", {
+                platform,
+                routes: routesOf((p) => ({ mode: modeOf(settled, p) })),
+                anchors: anchors.join("\n") || "none",
+                clientLinks: clientLinks.join("\n") || "none",
+              })
+            : skillPart("dispatch", "nav-strategy", {
+                platform,
+                siteProfile: state.siteProfile ?? "unknown",
+                prodUrl: prodUrl ?? "none",
+                routes: routesOf((p) => ({ decided: p.navigation?.mode })),
+                anchors: anchors.join("\n") || "none",
+                owner: asked
+                  ? JSON.stringify({ asked: asked.question, answer: asked.answer })
+                  : "none",
+              }),
           cwd: tree,
           ...LIMITS,
           task: { phase: "nav-strategy" },
@@ -187,7 +227,8 @@ export async function runNavStrategy(
       Answer as unknown as z.ZodType<Answer>,
     );
     if ("reason" in read) return failed(read.reason);
-    const a = read.data;
+    // Measured modes are not the agent's to change: what it says about them is not read.
+    const a = settled ? { ...read.data, routes: settled, blocked: null } : read.data;
 
     if (a.blocked) {
       // Once: an answer that did not settle it would be asked for ever, at the price of a dispatch each time.
@@ -205,12 +246,12 @@ export async function runNavStrategy(
       return end({ status: "waiting", reason, questionId: q.value.id });
     }
 
-    const checked = check(a, pages, anchors);
+    const checked = check(a, pages, { anchors, clientLinks });
     if ("reason" in checked) return failed(`spa-strategist's answer is refused: ${checked.reason}`);
     if (a.soft404 && (await inTree("cat-file", "-e", `HEAD:${a.soft404.file}`)).exit !== 0)
       return failed(`spa-strategist's answer is refused: no file ${a.soft404.file} in the target`);
 
-    const issues = issuesOf(a, checked.links, pages[0] as PlanPage, cand);
+    const issues = issuesOf(a, checked, pages[0] as PlanPage, cand);
     const filed = issues.length
       ? await fileFindings(
           {
@@ -237,11 +278,13 @@ export async function runNavStrategy(
     if (!rows) return failed("the plan could not be read again to record the decision");
     const named = new Set(checked.links.map((l) => l.file));
     return end({
-      ...{ status: "decided", ...count(rows), cards: filed.cards },
+      ...{ status: "decided", by: settled ? "source" : "agent" },
+      ...{ ...count(rows), cards: filed.cards },
       unlisted: anchors.filter((f) => !named.has(f)),
-      ...(checked.links.length
+      ...(checked.links.length || checked.reloads.length
         ? {}
         : { reason: a.nothingToChange || "no link of the target has to change" }),
+      ...(keep && !settled ? { reason: "no live site to measure: the agent decided" } : {}),
     });
   } finally {
     await git("worktree", "remove", "--force", tree);
@@ -254,14 +297,22 @@ const count = (pages: PlanPage[]) => ({
   reload: pages.filter((p) => p.navigation?.mode === "reload").length,
 });
 
+const modeOf = (settled: Answer["routes"] | null, p: PlanPage) =>
+  settled?.find((r) => normPath(r.path) === normPath(p.path))?.mode;
+
 type Links = Answer["links"];
+type Checked = {
+  modes: Map<string, NonNullable<PlanPage["navigation"]>>;
+  links: Links;
+  reloads: Links;
+};
 
 /** The answer against the routes it was asked about and the files that do hold a link. Pure. */
 function check(
   a: Answer,
   pages: PlanPage[],
-  anchors: string[],
-): { modes: Map<string, NonNullable<PlanPage["navigation"]>>; links: Links } | { reason: string } {
+  files: { anchors: string[]; clientLinks: string[] },
+): Checked | { reason: string } {
   const asked = new Map(pages.map((p) => [normPath(p.path), p]));
   const modes = new Map<string, NonNullable<PlanPage["navigation"]>>();
   for (const { path, mode, reason } of a.routes) {
@@ -274,40 +325,68 @@ function check(
   const left = pages.filter((p) => !modes.has(normPath(p.path))).map((p) => p.path);
   if (left.length) return { reason: `no decision for ${left.join(", ")}` };
 
-  const links = new Map<string, Links[number]>();
-  for (const l of a.links) {
-    if (!anchors.includes(l.file)) return { reason: `${l.file} holds no <a> in the target` };
-    const page = asked.get(normPath(l.page))?.path;
-    if (!page) return { reason: `${l.file} is on ${l.page}, which is not a route in scope` };
-    const not = l.to.find((r) => modes.get(normPath(r))?.mode !== "spa");
-    if (not) return { reason: `${l.file} links to ${not}, which is not a spa route` };
-    // One file is one card's: two pages' fixers on the same file would collide.
-    const had = links.get(l.file);
-    links.set(l.file, { ...l, page, ...had, to: [...new Set([...(had?.to ?? []), ...l.to])] });
+  const has = (mode: string) => [...modes.values()].some((m) => m.mode === mode);
+  const out: Checked = { modes, links: [], reloads: [] };
+  for (const [name, mode, holders, what] of [
+    ["links", "spa", files.anchors, "<a>"],
+    ["reloads", "reload", files.clientLinks, "client-side link"],
+  ] as const) {
+    const links = new Map<string, Links[number]>();
+    for (const l of a[name]) {
+      if (!holders.includes(l.file)) return { reason: `${l.file} holds no ${what} in the target` };
+      const page = asked.get(normPath(l.page))?.path;
+      if (!page) return { reason: `${l.file} is on ${l.page}, which is not a route in scope` };
+      const not = l.to.find((r) => modes.get(normPath(r))?.mode !== mode);
+      if (not) return { reason: `${l.file} links to ${not}, which is not a ${mode} route` };
+      // One file is one card's: two pages' fixers on the same file would collide.
+      const had = links.get(l.file);
+      links.set(l.file, { ...l, page, ...had, to: [...new Set([...(had?.to ?? []), ...l.to])] });
+    }
+    if (has(mode) && holders.length && !links.size && !a.nothingToChange)
+      return {
+        reason: `it lists no link to change and does not say why, and ${holders.length} file(s) hold a ${what}`,
+      };
+    out[name] = [...links.values()];
   }
-  const spa = [...modes.values()].some((m) => m.mode === "spa");
-  if (spa && anchors.length && !links.size && !a.nothingToChange)
-    return {
-      reason: `it lists no link to change and does not say why, and ${anchors.length} file(s) hold an <a>`,
-    };
-  return { modes, links: [...links.values()] };
+  return out;
 }
 
-/** One card per page that shows the links, and one for the soft 404, on the first page. */
-function issuesOf(a: Answer, links: Links, first: PlanPage, cand: string): Issue[] {
+/** One card per page and direction, and one for the soft 404, on the first page. */
+function issuesOf(a: Answer, checked: Checked, first: PlanPage, cand: string): Issue[] {
   const quote = (f: string) => `'${f.replace(/'/g, "'\\''")}'`;
   const about = { severity: "medium", category: "functional" } as const;
-  const issues: Issue[] = [...new Set(links.map((l) => l.page))].map((page) => {
-    const mine = links.filter((l) => l.page === page);
-    return {
-      ...{ id: `nav:links:${normPath(page)}`, ...about, page, check: "navigation" },
-      summary: `${mine.length} file(s) shown on ${page} link to SPA routes with a plain <a>: every click reloads the page`,
-      details: skillPart("dispatch", "nav-links", {
-        files: mine.map((l) => `- ${l.file}: ${l.to.join(", ")}`).join("\n"),
-      }),
-      verify: `git grep -nE '${ANCHOR}' -- ${mine.map((l) => quote(l.file)).join(" ")}  # expected: no link to a route listed above`,
-    };
-  });
+  const cards = (
+    links: Links,
+    o: {
+      id: string;
+      details: (files: string) => string;
+      find: string;
+      says: (n: number, page: string) => string;
+    },
+  ): Issue[] =>
+    [...new Set(links.map((l) => l.page))].map((page) => {
+      const mine = links.filter((l) => l.page === page);
+      return {
+        ...{ id: `nav:${o.id}:${normPath(page)}`, ...about, page, check: "navigation" },
+        summary: o.says(mine.length, page),
+        details: o.details(mine.map((l) => `- ${l.file}: ${l.to.join(", ")}`).join("\n")),
+        verify: `git grep -nE '${o.find}' -- ${mine.map((l) => quote(l.file)).join(" ")}  # expected: no link to a route listed above`,
+      };
+    });
+  const issues = [
+    ...cards(checked.links, {
+      ...{ id: "links", find: ANCHOR },
+      details: (files) => skillPart("dispatch", "nav-links", { files }),
+      says: (n, page) =>
+        `${n} file(s) shown on ${page} link to SPA routes with a plain <a>: every click reloads the page`,
+    }),
+    ...cards(checked.reloads, {
+      ...{ id: "reloads", find: CLIENT_LINK },
+      details: (files) => skillPart("dispatch", "nav-reloads", { files }),
+      says: (n, page) =>
+        `${n} file(s) shown on ${page} link client-side to routes that reload on production`,
+    }),
+  ];
   if (a.soft404)
     issues.push({
       ...{ id: "nav:soft-404", ...about, page: first.path, check: "soft-404" },

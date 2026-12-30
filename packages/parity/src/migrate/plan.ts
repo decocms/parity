@@ -9,7 +9,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { MigratedComponent, MigrationBundle } from "../types/migrate.ts";
+import type { MigratedComponent, MigrationBundle, SectionRendering } from "../types/migrate.ts";
 import type { DeferralReport } from "./deferred.ts";
 import { type ComponentMeasure, measureComponents, planRows } from "./progress.ts";
 import type { PlanDiscovery } from "./routes.ts";
@@ -298,6 +298,15 @@ export interface PlanComponent {
    * (scroll/intersect); `fetched` = the capture requested it directly. Absent = in the first HTML.
    */
   deferred?: "rendered" | "fetched";
+  /**
+   * Where the section's content comes from on prod, read against the server's raw HTML response (unlike
+   * `deferred`, which is about the DOM at load). `mixed` = not the same everywhere it was captured, page by page
+   * in `pages`. Absent = never read, which is not `unknown` (read, and it could not be told).
+   */
+  rendering?: {
+    mode: SectionRendering | "mixed";
+    pages?: Record<string, SectionRendering | "mixed">;
+  };
   /** Inner structures folded into this component (a list, its slides) — parts of it, not rows of their own. */
   children?: { role: string; selector: string }[];
   /** How many more were folded than `children` lists. */
@@ -450,6 +459,21 @@ export function buildMigrationPlan(input: {
     }
     return counts;
   });
+  const agreed = (seen: SectionRendering[]) =>
+    seen.every((m) => m === seen[0]) ? (seen[0] as SectionRendering) : ("mixed" as const);
+  const renderingOfRole = (k: string): Pick<PlanComponent, "rendering"> => {
+    const read = (cs: MigratedComponent[] = []) =>
+      cs.flatMap((c) => (key(c.role) === k && c.rendering ? [c.rendering] : []));
+    const seen = read(bundle.components);
+    if (!seen.length) return {};
+    const mode = agreed(seen);
+    if (mode !== "mixed") return { rendering: { mode } };
+    const pages = bundle.pages.flatMap((p) => {
+      const here = read(p.components);
+      return here.length ? [[p.path, agreed(here)] as const] : [];
+    });
+    return { rendering: { mode, pages: Object.fromEntries(pages) } };
+  };
   const pagesWith = (k: string) => perPage.filter((m) => m.has(k)).length;
   const srcByKey = new Map<string, SourceComponent>();
   for (const c of inventory.components) srcByKey.set(key(c.name), c);
@@ -497,6 +521,7 @@ export function buildMigrationPlan(input: {
       selector: lv?.selector ?? null,
       ...(c.aliases?.length ? { aliases: c.aliases } : {}),
       ...(lv?.extra ?? {}),
+      ...(lv ? renderingOfRole(k) : {}),
       ...(k !== sk && lv ? { liveName: lv.role } : {}),
       ...(lv?.extra.nameFrom === "manifest" && pagesWith(k) > 0 ? { pages: pagesWith(k) } : {}),
       reference: null,
@@ -515,6 +540,7 @@ export function buildMigrationPlan(input: {
       file: null,
       selector: c.selector,
       ...c.extra,
+      ...renderingOfRole(k),
       ...(c.extra.nameFrom === "manifest" && pagesWith(k) > 0 ? { pages: pagesWith(k) } : {}),
       reference: null,
       verified: null,
@@ -611,6 +637,8 @@ export function mergePlanDecisions(
     if (prev.reference) row.reference = prev.reference;
     if (prev.verified) row.verified = prev.verified;
     if (prev.provenance) row.provenance = prev.provenance;
+    // Measured, so the newest reading holds; a capture that did not read it does not erase the last one.
+    if (prev.rendering) row.rendering ??= prev.rendering;
     if (prev.selectorPinned && prev.selector) {
       row.selector = prev.selector;
       row.selectorPinned = true;

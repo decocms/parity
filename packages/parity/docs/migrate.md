@@ -500,6 +500,12 @@ capture:
 - `liveType`, `nameFrom` (`manifest` \| `heuristic`), `deferred` (`rendered` \|
   `fetched`), `children`, `pages` — what the page declared the component to be
   and how it was obtained; see "What the page says about itself". All optional.
+- `rendering` — `{ mode, pages? }`: whether the section's content is in the HTML prod's server sends (`server`), arrives
+  later (`deferred`), or could not be told (`unknown`). Read by looking up the section's final text, link targets and
+  images in the raw navigation response: at least 80% found is `server`, at most 20% is `deferred`, and what lies
+  between, or fewer than two of them, is `unknown`. `mixed` = not the same on every page, listed in `pages`. Absent =
+  captured before this existed. While the run contract keeps the source's rendering (`rendering: "as-source"`, the
+  default), the porter and the fixer get it with the rule to keep it, and the recorded `navigation` of every route.
 - `reference` — `{ url, selector, note }` when this component is **not** measured
   against prod. See "Deliberate divergence" below.
 - `verified` — `{ at, verdict, against, note? }`, the last recorded comparison. A
@@ -1014,10 +1020,15 @@ asks again. One answer at a time: run a page's loop, move the phase, park a ques
   (files read, `rules`, `gates`, `packageManager`), recorded only where nothing is. No file, no rule or no gate
   is a failure. With both steps through, the phase moves to `workflows`.
 - **Navigation strategy.** `nav-strategy` runs `runNavStrategy` (`src/hub/nav-strategy.ts`, `nav-strategy-end`):
+  by default (`autonomy.contract.navigation: "as-source"`) each route keeps what production does. `parity nav-modes`
+  measures it (`qa/nav-strategy/measured.json`), what the owner recorded wins, and a route nothing could tell is
+  asked in one parked question (`spa`, `reload`, or `/a=spa, /b=reload`), never guessed. `spa-strategist` is then
+  asked only for links: a plain `<a>` to a `spa` route, and a client-side link to a `reload` route. With `"decide"`,
+  or with no production URL (the end's `reason` says so),
   `spa-strategist`, on a worktree of `target.branch`, decides `spa` or `reload` for every plan page in scope. A
   missing, repeated, unknown or out-of-scope route is a failure and records nothing. The decision is `navigation
   {mode, reason}` on the page's row of `migration-plan.json`; a row that has one keeps it, and a re-capture carries
-  it. The files whose plain `<a>` leads to a `spa` route become one card per page that shows them, and a catch-all
+  it. The files whose links have to change become one card per page that shows them, and a catch-all
   that answers 200 becomes one too (`qa/nav-strategy/findings.json`, `parity qa file`), so the candidate URL has to
   be recorded. The page loops fix them. A choice the agent leaves to the owner is parked once. A plan with one
   route is `skipped`. Then the phase moves to `triage`.

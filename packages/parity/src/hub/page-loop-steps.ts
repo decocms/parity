@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { MigrationEvent } from "../events.ts";
 import { skillPart } from "../llm/skill.ts";
 import { UNTRUSTED_DATA_RULE, wrapUntrusted } from "../llm/untrusted.ts";
+import { normPath } from "../migrate/coverage.ts";
 import type { MigrationPlan } from "../migrate/plan.ts";
 import { key } from "../migrate/plan.ts";
 import { discoverRuns } from "../storage/fs.ts";
@@ -11,6 +12,7 @@ import { defaultOutput } from "./data.ts";
 import type { Json, StepOutcome } from "./page-loop-record.ts";
 import type { Decision, RouterCard } from "./router.ts";
 import { idOf } from "./router.ts";
+import { sourceRules } from "./source-rules.ts";
 import { slugOf } from "./worker.ts";
 
 /**
@@ -79,6 +81,18 @@ export function summaryArgs(dir: string, refs: string[]): string[] | null {
 }
 
 // ---- agents ---------------------------------------------------------------------------------------
+
+/** The rows the cards are about; a card that names no component may touch any section of its page. */
+function rowsOf(page: string, x: StepContext) {
+  const named = x.cards.map((c) => c.component);
+  const names = named.every(Boolean)
+    ? named
+    : x.plan.pages.find((p) => normPath(p.path) === normPath(page))?.components;
+  const keys = new Set(names?.map((n) => key(n as string)));
+  return x.plan.components.filter(
+    (c) => keys.has(key(c.name)) || (c.liveName && keys.has(key(c.liveName))),
+  );
+}
 
 export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepContext): string {
   const { state, dir } = x;
@@ -173,6 +187,7 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
     "",
     `Conventions (target repo): ${JSON.stringify(state.conventions?.rules ?? [])}`,
     `Gates (target repo): ${JSON.stringify(state.conventions?.gates ?? [])}`,
+    ...(d.agent === "fixer" ? sourceRules(state, x.plan, rowsOf(d.page, x)) : []),
     ...(x.pr && !triage ? [`The branch already has PR ${x.pr}: do not open another one.`] : []),
   ].join("\n");
 }

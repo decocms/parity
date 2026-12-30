@@ -164,3 +164,63 @@ Replace the plain `<a>` with the target's own client-side link component, only i
 {{files}}
 
 Leave external links, `#anchor` jumps, downloads and links to any other route as `<a>`. Each route's decision is `navigation` on its row in `migration-plan.json`. Use the link component and the way of passing parameters the target already uses; keep the classes, the `aria-*` attributes and the click handlers.
+
+<!-- part: nav-as-source -->
+## Links that navigate differently from production
+
+This migration keeps the navigation of its source. The mode of every route was measured on production or said by the owner, and it is settled: it replaces the heuristics of your agent file, and you do not change it. Your task is only to find the links of the target that go the other way. The current directory is the target, at the head of its migration branch. You read; you write nothing.
+
+- platform: {{platform}}
+
+`routes`, one per line, with the settled `mode`: `spa` changes the page in place, `reload` loads the document again. A route with a `template` stands for every page of that template.
+
+{{routes}}
+
+The target's files that hold a plain `<a>`, one per line:
+
+{{anchors}}
+
+The target's files that hold a client-side link component, one per line:
+
+{{clientLinks}}
+
+Do this:
+1. `links`: from the first list, only the files with a plain `<a>` to a `spa` route.
+2. `reloads`: from the second list, only the files with a client-side link to a `reload` route. A link that already forces a full load does not count.
+3. In both, `file` exactly as written, `to` the routes above it leads to (a link built from data, such as a product's URL, leads to the route that stands for its template), and `page` one route above whose page shows the file: for the header and the footer, the home. Leave out external links, `#anchor` jumps and downloads.
+4. `nothingToChange`: when a list has files and you name none of them, why. Otherwise null.
+5. `soft404`: when the catch-all route (such as `src/routes/$.tsx`) answers a page that does not exist with HTTP 200, its `file` and `why`. Otherwise null.
+
+End your reply with this one line, and nothing after it:
+
+PARITY_RESULT: {"refsUsed": [], "links": [{"file": "src/components/Header.tsx", "to": ["/blog"], "page": "/"}], "reloads": [{"file": "src/components/Card.tsx", "to": ["/checkout"], "page": "/"}], "nothingToChange": null, "soft404": null}
+
+<!-- part: nav-reloads -->
+These links load the document again on production, and this migration keeps that. Make each one a full page load, only in these files and only for links to the routes named next to each:
+
+{{files}}
+
+Use a plain `<a href>`, or the full-load option of the link component when the target already uses it. Leave links to any other route as they are. Each route's decision is `navigation` on its row in `migration-plan.json`. Keep the classes, the `aria-*` attributes and the click handlers.
+
+<!-- part: keep-navigation -->
+## Links navigate as recorded
+
+How a link to each route navigates in this migration:
+
+{{routes}}
+
+A link to a `spa` route uses the target's client-side link component. A link to a `reload` route loads the document again: a plain `<a href>`, or that component's full-load option. Follow this list even where the target's playbook prefers the other one, and leave a route that is not in it as you find it.
+
+<!-- part: keep-rendering -->
+## Sections render where production renders them
+
+Measured on production, against the HTML the server sends before any JavaScript runs:
+
+{{sections}}
+
+- `server`: its content is in the server's response. It has to be in the target's response too: no lazy wrapper, no client-only guard, no fetch in the browser for what it shows.
+- `deferred`: its content arrives later. Keep it deferred, with the placeholder production shows, and do not move it to the server.
+- `mixed`: it depends on the page; follow each page's own value.
+- `unknown`: it could not be told. Read production's HTML for the page without JavaScript before you choose, and say in your result what you saw.
+
+This holds even where the target's playbook or a performance rule says otherwise. If it cannot be kept, say so in your result instead of changing it silently.

@@ -227,21 +227,26 @@ function sameDocument(a: string, b: string): boolean {
 }
 
 /**
- * Never throws: a body that cannot be read, or that belongs to another document, yields
- * undefined, which the check reads as "cannot judge", not "server-rendered".
+ * The navigation response's HTML, or null when it cannot be read, is too large, or belongs to another document.
  *
  * The same-document guard is load-bearing. When the page redirects on the client after the
  * navigation (a locale redirect in an inline script), the response body is the document it left,
  * and measuring it against the final DOM would report every section as missing from the server.
  */
+export async function rawResponse(page: Page, response: Response | null): Promise<string | null> {
+  if (!response || !sameDocument(response.url(), page.url())) return null;
+  const raw = await response.text().catch(() => null);
+  return raw && raw.length <= MAX_RAW_CHARS ? raw : null;
+}
+
+/** Never throws: undefined is what the check reads as "cannot judge", not "server-rendered". */
 export async function readFirstViewportProbe(
   page: Page,
   response: Response | null,
 ): Promise<FirstViewportProbe | undefined> {
   try {
-    if (!response || !sameDocument(response.url(), page.url())) return undefined;
-    const raw = await response.text().catch(() => null);
-    if (!raw || raw.length > MAX_RAW_CHARS) return undefined;
+    const raw = await rawResponse(page, response);
+    if (!raw) return undefined;
     return (
       ((await page
         .evaluate(

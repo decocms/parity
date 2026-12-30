@@ -112,6 +112,7 @@ import { mcpCommand } from "./commands/mcp.ts";
 import { migrateCommand } from "./commands/migrate.ts";
 import { overlayCommand } from "./commands/overlay.ts";
 import { pairCommand, sectionArgsFromTask } from "./commands/pair.ts";
+import { navModesCommand } from "./commands/nav-modes.ts";
 import {
   planBoardCommand,
   planClaimCommand,
@@ -2802,6 +2803,19 @@ program
   .option("--json", "Emit one-line JSON", false)
   .action(async (opts) => {
     process.exit(await iosCommand(opts));
+  });
+
+program
+  .command("nav-modes")
+  .description(
+    "How links navigate on a live site: for each page of the plan in scope with no recorded `navigation`, click a real link to it and say whether the document was loaded again (`reload`) or the page changed in place (`spa`). A route it could not measure takes the mode of the other measured pages of its kind, or stays unmeasured, always with why. Exit 2 when no route got a mode.",
+  )
+  .requiredOption("--url <url>", "The site to click on (production)")
+  .option("--dir <dir>", "The migration's .parity directory (its plan and routes.json)", ".parity")
+  .option("--viewport <viewport>", "mobile | tablet | desktop", "desktop")
+  .option("--json", "Emit one-line JSON", false)
+  .action(async (opts) => {
+    process.exit(await navModesCommand(opts));
   });
 
 program

@@ -322,6 +322,10 @@ scope (stage, milestones, page order, routes, PR and fix mode, content, catalog,
 it once (`POST /api/contract/confirm`, see "What it can change"); until then the run does not go on by
 itself. `decisions` stays `owner` unless the form delegated it.
 
+`navigation` (`as-source` | `decide`) and `rendering` (`as-source` | `free`) come from the form's `scope` and default to
+`as-source`: the target navigates and renders as the source does. They are recorded in `autonomy.contract` on the
+confirmation; a contract confirmed without them reads as `as-source`.
+
 With the contract confirmed, discovery (`runDiscovery` in `src/hub/discovery.ts`) dispatches `scout` with
 the instructions in `skills/dispatch/SKILL.md` (part `discovery`) and checks its `PARITY_RESULT` in code:
 
