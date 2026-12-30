@@ -134,9 +134,10 @@ import { prCommand } from "./commands/pr.ts";
 import { inventoryCommand } from "./commands/inventory.ts";
 import { probeCommand } from "./commands/probe.ts";
 import { promptCommand } from "./commands/prompt.ts";
-import { qaFileCommand } from "./commands/qa.ts";
+import { qaCardsSyncCommand, qaFileCommand } from "./commands/qa.ts";
 import { qaAttestCommand, qaInitCommand, qaProfilesCommand, qaShowCommand } from "./qa/init.ts";
 import { defaultQaRunners, qaRunCommand } from "./qa/run.ts";
+import { qaMilestoneCommand } from "./qa/milestone.ts";
 import { QA_PROFILE_IDS } from "./qa/profiles.ts";
 import { replayCommand } from "./commands/replay.ts";
 import { reportCommand } from "./commands/report.ts";
@@ -433,7 +434,7 @@ program
   )
   .option(
     "--profile <type>",
-    "Site profile: commerce | content. Scopes modules/flows/CEP. `content` (blog/custom site with no storefront) drops the e2e purchase journey, scopes flows to the homepage, and skips CEP. Auto-detected from the prod home page when omitted. Issues #254/#255.",
+    "Site kind: commerce | content. Scopes modules/flows/CEP. `content` (blog/custom site with no storefront) drops the e2e purchase journey, scopes flows to the homepage, and skips CEP. When omitted: qa.json `site`, then .parity/migration.json `siteProfile`, then .parityrc.json `profile`, then detection on the prod home. The source that decided is printed and written to report.json `siteKind`. Issues #254/#255.",
   )
   .action(async (opts, cmd: Command) => {
     // `--flows purchase-journey` equals the default: only commander knows whether it was typed.
@@ -499,6 +500,10 @@ program
   .option("--viewports <list>", "Comma-separated viewports", "mobile,desktop")
   .option("--cep <cep>", "CEP for shipping calculation", "01310-100")
   .option(
+    "--profile <kind>",
+    "Site kind: commerce | content. When omitted: qa.json `site`, then .parity/migration.json `siteProfile`, then .parityrc.json `profile`, then detection on the home. An ANSWERED `content` (any of those but detection) trims the default flows to what a site without a store can exercise (each cut flow is listed in report.json `flowsSkipped`); a detected `content` is printed as a suggestion and cuts nothing; an explicit --flows runs as given. Recorded in report.json `siteKind` with the source that decided.",
+  )
+  .option(
     "--add-to-cart-timeout <ms>",
     "How long (ms) the add-to-cart step polls for a success signal before failing. Default 3000. Raise/lower to match your site's success-toast lifetime (issue #143).",
     (v) => Number(v),
@@ -553,6 +558,10 @@ const sweep = program
   )
   .option("--max-depth <n>", "Crawl link depth from the home (default 3)", (v) => Number(v))
   .option("--flows <list>", "Explicit flow list (default: every flow the config enables)")
+  .option(
+    "--profile <kind>",
+    "Site kind: commerce | content. When omitted: qa.json `site`, then .parity/migration.json `siteProfile`, then .parityrc.json `profile`, then detection on the home. `content` skips the store flows and probes (listed in report.json `flowsSkipped`); only an answered `content` (not a detected one) keeps store findings off the board. Recorded in report.json `siteKind` with the source that decided.",
+  )
   .option("--skip-adversarial", "Skip the break-it probes", false)
   .option(
     "--specs <repoDir>",
@@ -637,6 +646,10 @@ sweep.addCommand(
     .option("--min-severity <sev>", "critical|high|medium|low", "medium")
     .option("--repo <owner/name>", "Repository to put on the cards")
     .option("--artifacts-url <url>", "Public base URL for this run's artifacts")
+    .option(
+      "--profile <kind>",
+      "Site kind: commerce | content. Default: the run's recorded `siteKind`, unless a higher-precedence answer (qa.json `site`, migration.json `siteProfile`, .parityrc.json `profile`) is readable now. Only an ANSWERED `content` leaves out findings of store-only checks, flows and probes (each listed with its reason); a detected `content` files them, with a note",
+    )
     .option("--json", "Emit JSON", false)
     .action(async (opts) => {
       process.exit(await sweepFileCommand(opts));
@@ -657,6 +670,10 @@ sweep.addCommand(
     .option("--max-pages <n>", "Crawl cap", (v) => Number(v))
     .option("--min-severity <sev>", "Lowest severity filed")
     .option("--repo <owner/name>", "Repository on the cards")
+    .option(
+      "--profile <kind>",
+      "commerce | content, forwarded to the job's `parity sweep --profile` (the job's container may have no qa.json or .parityrc.json to read it from)",
+    )
     .option("--json", "Emit the payload as one JSON line", false)
     .action(async (opts) => {
       process.exit(await sweepScheduleCommand(opts));
@@ -3718,9 +3735,14 @@ qa.addCommand(
       "--source <name>",
       "Finding source (measure, hunt, perf, benchmark, drift…), carried on the event",
     )
+    .option(
+      "--site <kind>",
+      "commerce | content, as you state it. Default: qa.json `site`, then migration.json `siteProfile` (in --dir, or ./.parity), then .parityrc.json `profile`; nobody answered = nothing filtered. On `content`, findings of store-only checks, flows and probes are not filed; each is listed with its reason",
+    )
     .action(async (opts) => {
       process.exit(
         await qaFileCommand({
+          site: opts.site,
           dir: opts.dir,
           round: opts.round,
           source: opts.source,
@@ -3736,6 +3758,23 @@ qa.addCommand(
       );
     }),
 );
+
+const qaCards = new Command("cards").description(
+  "The Studio board as standalone QA reads it: `sync` writes the board's cards for this QA's candidate into <dir>/queue-sync.json, and `parity readiness` then judges `cards` from the board instead of the newest run's findings.",
+);
+qaCards.addCommand(
+  new Command("sync")
+    .description(
+      "Read the Studio board (read-only) and write this QA's cards into <dir>/queue-sync.json: only cards carrying the marker `parity sweep --board` and `parity qa file` write for the candidate host in qa.json (a card a person typed is counted, never attributed). Every attempt is recorded, a failed one too, so readiness says the board could not be read instead of falling back. Readiness reads `cards` as unknown while the last read failed, was of another candidate, is older than the newest run or than 48 h, or misses a high finding of the newest run; a high finding whose card went done before the run fails as a regression. `parity qa run` re-reads the board when a sync exists. Exit 0 read (an empty board too), 2 not read.",
+    )
+    .option("--dir <path>", "The dir holding qa.json", ".parity")
+    .option("--timeout <s>", "Seconds to wait for the board before recording a failed read", (v) => Number(v), 60)
+    .option("--json", "Emit one line of JSON: the read's record, the file, open and open high/critical counts", false)
+    .action(async (opts) => {
+      process.exit(await qaCardsSyncCommand({ dir: opts.dir, timeout: opts.timeout, json: opts.json }));
+    }),
+);
+qa.addCommand(qaCards);
 
 const qaChecklist = new Command("checklist").description(
   "The QA checklist (.parity/qa/checklist.json): every human-judged item of a site's QA, by section — pages, features, third parties, forms, routes and SEO, performance, security, and the device-only scenarios no emulator reproduces (VoiceOver, iOS Low Power Mode, a link tapped inside WhatsApp/Instagram/Facebook). Items backed by checks show the newest run's verdict as a suggestion, never as the status. Once started it is the go-live item `qa-checklist`: unknown while anything is open, fail on a failure. See docs/qa-checklist.md.",
@@ -3801,7 +3840,7 @@ qa.addCommand(
     .option("--pages <paths>", 'Comma-separated paths to compare, e.g. "/,/p/x" (normalised: /a and /a/ are one page). The score, cards and coverage items read these')
     .option("--target <score>", "Score the candidate must reach (0-100). No default")
     .option("--dir <path>", "Where qa.json goes", ".parity")
-    .option("--force", "Replace an existing qa.json (its attestations go with it)", false)
+    .option("--force", "Replace an existing qa.json (its attestations and milestones go with it)", false)
     .option("--json", "Emit JSON", false)
     .action(async (opts) => {
       process.exit(
@@ -3834,6 +3873,25 @@ qa.addCommand(
     }),
 );
 qa.addCommand(
+  new Command("milestone")
+    .description(
+      "Add, change or remove one milestone in qa.json (what ships first: pages, the flows readiness judges for it, an optional target). Edits only `milestones`, never the rest of the contract or its attestations. In standalone QA these come before intake.json in `parity milestones`, `parity readiness --milestone <id>` and `parity qa run --scope <id>`. A path qa.json does not list, or a page kind (home, pdp: needs a plan), is accepted, said, and reported as missing by every reader, never dropped. Refused in a dir that holds a migration.json.",
+    )
+    .argument("<id>", "Milestone id: letters, digits, '.', '_' or '-' (it is what --scope takes)")
+    .option("--name <text>", "Display name (default: the id, or the current name)")
+    .option("--pages <list>", "Comma-separated paths (/cart) or page kinds (home, pdp). Required to create; replaces the list")
+    .option("--flows <list>", 'Comma-separated flows readiness judges for it (purchase-journey, login, checkout); "" for none. Replaces the list')
+    .option("--target <score>", "Score its pages must reach together (0-100)")
+    .option("--remove", "Remove the milestone (the last one removed drops the field)", false)
+    .option("--dir <path>", "The dir holding qa.json", ".parity")
+    .option("--json", "Emit JSON", false)
+    .action((id, opts) => {
+      process.exit(
+        qaMilestoneCommand({ dir: opts.dir, id, name: opts.name, pages: opts.pages, flows: opts.flows, target: opts.target, remove: opts.remove, json: opts.json }),
+      );
+    }),
+);
+qa.addCommand(
   new Command("show")
     .description("Print qa.json, validated. Exits 2 when it is absent or invalid, listing every error.")
     .option("--dir <path>", "The dir holding qa.json", ".parity")
@@ -3845,13 +3903,13 @@ qa.addCommand(
 qa.addCommand(
   new Command("run")
     .description(
-      "Measure and judge a standalone QA in one go. Reads <dir>/qa.json, runs what the profile says (`parity run` against the live site, or `parity e2e` for a new site; then `parity sweep` when the profile has one), writes <dir>/readiness.json and exits with the SAME code as `parity readiness` (0 ready, 1 something fails, 2 something could not be judged). It never decides pass or fail itself: the runs are judged by the readiness reader, so a run of another site, prod against itself, or a run that compared too few pages still counts for nothing, and an item no run covered stays `unknown`, never a pass. A step that throws or never returns leaves that evidence stale, so the exit is never 0 then. Never files board cards. See docs/qa-profiles.md.",
+      "Measure and judge a standalone QA in one go. Reads <dir>/qa.json, runs what the profile says (`parity run` against the live site, or `parity e2e` for a new site; then `parity sweep` when the profile has one), writes <dir>/readiness.json and exits with the SAME code as `parity readiness` (0 ready, 1 something fails, 2 something could not be judged). It never decides pass or fail itself: the runs are judged by the readiness reader, so a run of another site, prod against itself, or a run that compared too few pages still counts for nothing, and an item no run covered stays `unknown`, never a pass. A step that throws or never returns leaves that evidence stale, so the exit is never 0 then. Never files board cards; once `parity qa cards sync` has run, it re-reads the board after its steps (a failed re-read is a step error). See docs/qa-profiles.md.",
     )
     .option("--dir <path>", "The dir holding qa.json", ".parity")
     .option("--output <dir>", "Where runs are written and read (default <dir>/parity-output)")
     .option(
-      "--scope <paths>",
-      "Comma-separated site PATHS only, e.g. /,/p/x (no URL, host, query, glob, `a->b` pair or file): narrows the `run` to those pages. A narrower run informs but does not close the score, which needs every page in qa.json. Not for new-site (e2e) and skips the sweep, which crawls everything",
+      "--scope <paths|milestone>",
+      "Comma-separated site PATHS, e.g. /,/p/x (no URL, host, query, glob, `a->b` pair or file), or one milestone id (`parity milestones`; qa.json's first): narrows the `run` to those pages. A milestone runs the qa.json pages it resolves to and readiness is judged scoped to it (its pages and flows, like `readiness --milestone`); what it names that resolves to no page is reported, never dropped. An unknown id, or a milestone that resolves to no page, exits 2 before a browser starts. A narrower run informs but does not close the score, which needs every page in qa.json. Not for new-site (e2e) and skips the sweep, which crawls everything",
     )
     .option("--no-sweep", "Skip the sweep step (readiness then judges the sweep already on disk, if any)")
     .option("--step-timeout <min>", "Give up waiting for a step (run, e2e or sweep) that does not return after this many minutes; the step is recorded as an error and what it left on disk is still judged", (v) => Number(v), 90)

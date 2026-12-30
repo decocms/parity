@@ -36,8 +36,32 @@ export type ScoreOfRecord =
       declared: boolean;
       caveat?: string;
       reported?: ReportedScore;
+      /** The run's own `scoreBand` (diff/score-band.ts), when it published one: how far to trust `score`. */
+      band?: ScoreBandReading;
     }
   | { measured: false; reason: string; reported?: ReportedScore };
+
+/** The part of a report's `scoreBand` a reader needs: its range and the checks that flip across runs. */
+export interface ScoreBandReading {
+  scores: number[];
+  spread: number;
+  priorRuns: number;
+  flipping: Array<{ name: string; statuses: string[] }>;
+}
+
+/** The band as the report wrote it, or undefined when absent or not the shape `parity run` writes. */
+function bandOf(r: RawRun): ScoreBandReading | undefined {
+  const b = r.scoreBand;
+  if (!b || typeof b.spread !== "number" || !Number.isFinite(b.spread) || !Array.isArray(b.scores)) return undefined;
+  return {
+    scores: b.scores.filter((n: unknown): n is number => typeof n === "number"),
+    spread: b.spread,
+    priorRuns: typeof b.priorRuns === "number" ? b.priorRuns : 0,
+    flipping: (Array.isArray(b.flipping) ? b.flipping : [])
+      .filter((f: RawRun) => f && typeof f.name === "string")
+      .map((f: RawRun) => ({ name: f.name, statuses: Array.isArray(f.statuses) ? f.statuses.map(String) : [] })),
+  };
+}
 
 /**
  * What a `round-summary` said about its own round when it carried no `runId`: the orchestrator's
@@ -137,7 +161,8 @@ export function scoreOfRecord(
   const reading = (id: string, path: string, r: RawRun, declared: boolean, caveat?: string): ScoreOfRecord => {
     const v = r.verdict;
     const score = v && v.status !== "inconclusive" && typeof v.score === "number" ? v.score : null;
-    return { measured: true, score, status: v?.status, runId: id, path, declared, ...(caveat ? { caveat } : {}) };
+    const band = score === null ? undefined : bandOf(r);
+    return { measured: true, score, status: v?.status, runId: id, path, declared, ...(caveat ? { caveat } : {}), ...(band ? { band } : {}) };
   };
 
   const runs = discoverRuns(dir, output);

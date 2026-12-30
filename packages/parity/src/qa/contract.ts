@@ -85,6 +85,36 @@ const Attestation = z.strictObject({
     .describe("siteKey of the candidate when attested. Absent (or another candidate than candUrl) and readiness does not honour it."),
 });
 
+/**
+ * A milestone id is what `qa run --scope <id>` takes, so it must never read as a path or a list:
+ * no leading `/`, no comma, no space.
+ */
+export const MILESTONE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/**
+ * The flows readiness judges for a milestone (`hub/readiness.ts`, `qa/readiness.ts`: `login`,
+ * `checkout`, `purchase-journey`). Any other name is judged by nothing: a typo'd
+ * `purchse-journey` would leave the milestone with no flow item at all, in neither `items` nor
+ * `excluded`, and its tile could read ready without the journey the owner asked for.
+ */
+export const MILESTONE_FLOWS = ["purchase-journey", "login", "checkout"] as const;
+
+/**
+ * The intake's milestone shape (`scope.milestones`, src/intake/schema.ts) with two refusals the
+ * intake does not need: a milestone must name at least one page (an empty one would scope a run or a
+ * readiness reading to nothing, which reads as nothing wrong), and its id must be usable as `--scope`.
+ */
+const QaMilestone = z.strictObject({
+  id: z.string().regex(MILESTONE_ID, "letters, digits, '.', '_' or '-', not starting with '/' (it is what --scope takes)"),
+  name: z.string().trim().min(1),
+  pages: z
+    .array(z.string().trim().min(1))
+    .min(1, "a milestone names at least one page")
+    .describe("Paths ('/cart', normalised like `pages`) or page kinds ('home','plp','pdp','cart','checkout'). Without a plan a kind never resolves: it is reported as missing, never dropped."),
+  flows: z.array(z.enum(MILESTONE_FLOWS)).describe("Flows readiness judges for this milestone, e.g. 'purchase-journey', 'login', 'checkout'."),
+  target: z.number().min(0).max(100).optional().describe("Score every page of the milestone must reach together. Absent: no score gate."),
+});
+
 const QaContractSchema = z
   .strictObject({
     version: z.literal(1),
@@ -102,6 +132,12 @@ const QaContractSchema = z
       .record(z.string(), Attestation)
       .optional()
       .describe("Human attestations, by readiness item id, for the items a profile marks `attest` (`parity qa attest`)."),
+    milestones: z
+      .array(QaMilestone)
+      .min(1, "an empty list is no milestone: remove the field instead")
+      .optional()
+      .transform((ms) => ms?.map((m) => ({ ...m, pages: [...new Set(m.pages.map((p) => (p.startsWith("/") ? normPath(p) : p)))] })))
+      .describe("What ships first (`parity qa milestone`). Read by `parity milestones` in preference to intake.json; `qa run --scope <id>` runs one."),
     createdAt: z.iso.datetime({ offset: true }),
   })
   .superRefine((c, ctx) => {
@@ -119,6 +155,13 @@ const QaContractSchema = z
       });
     if (!p.needsProd && !c.candUrl)
       ctx.addIssue({ code: "custom", path: ["candUrl"], message: `required: profile ${p.id} has no other site to read` });
+    // Two milestones with one id would make `--scope <id>` and `readiness --milestone <id>` pick
+    // whichever comes first, in silence.
+    const seen = new Set<string>();
+    for (const [i, m] of (c.milestones ?? []).entries()) {
+      if (seen.has(m.id)) ctx.addIssue({ code: "custom", path: ["milestones", i, "id"], message: `duplicate milestone id ${m.id}` });
+      seen.add(m.id);
+    }
     for (const id of Object.keys(c.attestations ?? {})) {
       const rule = p.readiness[id as keyof typeof p.readiness];
       if (!(typeof rule === "object" && "attest" in rule))

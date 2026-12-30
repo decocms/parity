@@ -272,13 +272,19 @@ export function patchOverlay(dir, patches) {
   if (!Object.keys(patches).length) return;
   // Re-read INSIDE the write lock: the detached sync and this hook both read-modify-write this file.
   withWriteLock(dir, () => {
+    // Keys other than `cards` belong to other writers (`board`, from `parity qa cards sync`): kept.
+    let rest = {};
+    try {
+      const o = JSON.parse(readFileSync(join(dir, "queue-sync.json"), "utf8"));
+      if (isRow(o)) rest = o;
+    } catch {}
     const cards = readOverlay(dir);
     for (const [id, p] of Object.entries(patches)) {
       const was = { ...cards[id]?.was, ...p.was };
       cards[id] = { ...cards[id], ...p, ...(Object.keys(was).length ? { was } : {}) };
     }
     const file = join(dir, "queue-sync.json");
-    writeFileSync(`${file}.${process.pid}.tmp`, `${JSON.stringify({ cards }, null, 2)}\n`);
+    writeFileSync(`${file}.${process.pid}.tmp`, `${JSON.stringify({ ...rest, cards }, null, 2)}\n`);
     renameSync(`${file}.${process.pid}.tmp`, file);
   });
 }

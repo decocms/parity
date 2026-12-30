@@ -122,7 +122,52 @@ export interface LaunchOptions {
  * `sinkBrowser`). `tests/engine/sink-choke-point.test.ts` fails on any other launch in `src/`.
  */
 export async function launchBrowser(opts: LaunchOptions = {}): Promise<Browser> {
-  return sinkBrowser(gateNavigations(await launchRawBrowser(opts)));
+  return finishBrowser(await launchRawBrowser(opts));
+}
+
+/** What `launchBrowser` wraps a raw browser in. Exported so the wrapping is tested without a launch. */
+export async function finishBrowser(raw: Browser, closeMs = CLOSE_DEADLINE_MS): Promise<Browser> {
+  const how = CONNECTED.has(raw) ? "connected via PARITY_BROWSER_WS" : "launched";
+  return boundClose(await sinkBrowser(gateNavigations(raw)), closeMs, how);
+}
+
+/** Browsers obtained from the shared server rather than launched here: the close warning says which. */
+const CONNECTED = new WeakSet<Browser>();
+
+/**
+ * How long `browser.close()` may take. Seen on real runs: `parity run` wrote its report and never
+ * returned, the process idle with no browser child and one Playwright socket open; after the report
+ * the only await on that path is `await browser.close()`. The mechanism is a HYPOTHESIS, not
+ * reproduced on demand (killing Chromium with SIGKILL or SIGTERM and closing returns at once): either
+ * a launched Chromium that exited on its own while Playwright waits on its temp-dir cleanup, or, with
+ * `PARITY_BROWSER_WS`, a connection whose `Disconnected` never comes. The warning names which kind of
+ * browser it was, so the next occurrence confirms or rules out one of them. On give-up a CLI command
+ * then exits, and Playwright's exit handler kills the process group; a temp profile dir whose async
+ * cleanup was cut short can be left in the OS tmp. Generous: a healthy close takes well under a second.
+ */
+export const CLOSE_DEADLINE_MS = 15_000;
+
+/**
+ * `browser.close()` that returns within `ms`. A close that fails still rejects (callers decide); one
+ * that never settles is given up on, said out loud, and the browser is left to die with the process.
+ * The timer is cleared when the close settles, so a healthy close holds nothing open.
+ */
+export function boundClose(browser: Browser, ms = CLOSE_DEADLINE_MS, how = "launched"): Browser {
+  const raw = browser.close.bind(browser);
+  browser.close = (async (o?: Parameters<Browser["close"]>[0]) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<"late">((done) => {
+      timer = setTimeout(() => done("late"), ms);
+    });
+    try {
+      const r = await Promise.race([raw(o).then(() => "closed" as const), late]);
+      if (r === "late")
+        console.warn(`  ⚠  browser.close() did not return in ${ms >= 1000 ? `${Math.round(ms / 1000)}s` : `${ms}ms`} (browser ${how}): moving on without it`);
+    } finally {
+      clearTimeout(timer);
+    }
+  }) as Browser["close"];
+  return browser;
 }
 
 /**
@@ -157,7 +202,9 @@ async function connectSharedBrowser(opts: LaunchOptions): Promise<Browser | null
   if (!ws) return null;
   if (opts.showScrollbars || opts.slowMo || opts.headless === false) return null;
   try {
-    return await chromium.connect(ws, { timeout: 10_000 });
+    const b = await chromium.connect(ws, { timeout: 10_000 });
+    CONNECTED.add(b);
+    return b;
   } catch (err) {
     console.warn(
       `  ⚠  PARITY_BROWSER_WS unreachable (${(err as Error).message.split("\n")[0]}) — launching a private browser.`,

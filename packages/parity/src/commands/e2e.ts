@@ -3,7 +3,7 @@ import { interruptedFlows } from "../qa/runs.ts";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { allowsEverything, inScope, scopeOrExit } from "../scope/routes.ts";
-import { capabilitiesDir, capabilitiesOffOrExit, excludedLines, offMessage, offOwner } from "../scope/capabilities.ts";
+import { capabilitiesDir, capabilitiesOffOrExit, excludedLines, offMessage, offOwner, profileRefusals, turnedOn } from "../scope/capabilities.ts";
 import chalk from "chalk";
 import ora from "ora";
 import { renameSync } from "node:fs";
@@ -16,7 +16,10 @@ import { type CrawlOptions, type CrawlSummary, crawlSite } from "../engine/crawl
 import { FLOW_DEADLINE_MS, runFlow } from "../engine/flows.ts";
 import { fetchHomeHtml, runSelectorDiscoveryPass } from "../engine/selector-discovery-pass.ts";
 import { loadParityIgnore, loadParityRc } from "../ignore/parser.ts";
-import { type Platform, detectPlatform } from "../learned/platform.ts";
+import { type Platform, detectPlatform, siteProfileWithEvidence } from "../learned/platform.ts";
+import { type SiteKind, describeSiteKind, isAnswer, resolveSiteKind } from "../qa/site-kind.ts";
+import { STORE_PROBES } from "../engine/flows/adversarial.ts";
+import { type SkippedFlow, offFlowSkip, splitFlowsByProfile } from "../board/store-findings.ts";
 import { promoteStepsFromFlow } from "../learned/promote.ts";
 import { loadLearned, saveLearned } from "../learned/repo.ts";
 import { isLlmAvailable } from "../llm/client.ts";
@@ -35,8 +38,12 @@ export interface E2eCommandOptions {
   /** routes.json (or its directory); default ./.parity/routes.json when present. */
   routes?: string;
   url: string;
-  /** Site profile decided by the caller (e.g. `sweep`); beats `.parityrc.json` `profile`. */
-  profile?: "commerce" | "content";
+  /** `--profile commerce|content`: the owner's answer on this command line (`resolveSiteKind`). */
+  profile?: string;
+  /** A kind the caller already resolved (`sweep`): used as is, nothing is re-read or re-detected. */
+  siteKind?: SiteKind;
+  /** The `.parity` dir holding `qa.json` / `migration.json`. Default `./.parity` (`parity qa run` passes its QA dir). */
+  dir?: string;
   flows: string;
   /** `flows` was worked out by a caller, not typed: same meaning as `RunOptions.derived`. */
   derived?: boolean;
@@ -164,7 +171,14 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
   }
   const routesScope = scopeOrExit({ routes: opts.routes });
   let flows = parseFlows(opts.flows);
-  const capabilitiesOff = capabilitiesOffOrExit(capabilitiesDir(opts.routes));
+  // One dir for the registry and the site kind: the registry's defaults come from the same record.
+  const parityDir = opts.dir ?? capabilitiesDir(opts.routes);
+  const capabilitiesOff = capabilitiesOffOrExit(parityDir);
+  const refusedProfile = profileRefusals(capabilitiesOff, opts.profile);
+  if (refusedProfile.length > 0) {
+    for (const m of refusedProfile) console.error(chalk.red(`  ✖ ${m}`));
+    return 2;
+  }
   const offFlows = flows.flatMap((flow) => {
     const owner = offOwner(capabilitiesOff, "flows", flow);
     return owner ? [{ flow, owner }] : [];
@@ -206,7 +220,38 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
 
   const rc = loadParityRc();
   rc.cep = opts.cep || rc.cep;
-  if (opts.profile) rc.profile = opts.profile;
+  const primaryViewport = viewports[0] ?? "mobile";
+  // Read before the kind: detection needs it, and platform detection below reuses it.
+  const homeHtml = await fetchHomeHtml(opts.url, primaryViewport);
+  // Store versus content (`resolveSiteKind`). `e2e` used to have no answer at all: rc.profile was
+  // whatever .parityrc.json said, so a portal ran its purchase journey and the adversarial flow's
+  // cart and checkout probes, and every one of them was a store card on its board.
+  const resolved = await resolveSiteKind({
+    decided: opts.siteKind,
+    flag: opts.profile,
+    dir: parityDir,
+    rcProfile: rc.profile,
+    detect: async () => {
+      if (!homeHtml) return null;
+      const { profile: kind, evidence } = siteProfileWithEvidence({ url: opts.url, html: homeHtml });
+      return { kind, evidence };
+    },
+  });
+  if (!resolved.ok) {
+    console.error(chalk.red(resolved.error));
+    return 2;
+  }
+  const site = resolved.site;
+  // Every check and flow reads the kind from rc (plp-pagination, the adversarial store probes), so
+  // it is set only when the kind may cut something: an answer, or the kind a sweep decided (the
+  // sweep trims on detection by its own rule and lists it). A detection in a bare `e2e` is printed
+  // and recorded as a suggestion and cuts nothing: `parity e2e --url` used to run the purchase
+  // journey of any store, and a headless store misread as content must keep it.
+  const kindCuts = Boolean(opts.siteKind) || isAnswer(site);
+  if (kindCuts) rc.profile = site.kind;
+  const trimmed = e2eFlowsForKind(flows, { explicit: opts.flows, sweep: Boolean(opts.sweep), turnedOn: turnedOn(parityDir).flows }, site);
+  flows = trimmed.flows;
+  const flowsSkipped = trimmed.skipped;
   // --add-to-cart-timeout overrides .parityrc.json addToCartConfirmMs (#143).
   if (typeof opts.addToCartTimeout === "number" && Number.isFinite(opts.addToCartTimeout)) {
     rc.addToCartConfirmMs = opts.addToCartTimeout;
@@ -229,7 +274,6 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
   const learned = loadLearned();
   const learnedBefore = JSON.stringify(learned);
   const host = hostOf(opts.url);
-  const primaryViewport = viewports[0] ?? "mobile";
 
   const failOn = (opts.failOn || "critical,high")
     .split(",")
@@ -243,7 +287,9 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
   if (!opts.json) {
     console.log(chalk.bold(`\n  parity ${opts.sweep ? "sweep" : "e2e"} ${runId}`));
     console.log(chalk.dim(`  url:       ${opts.url}`));
+    console.log(chalk.dim(`  site kind: ${describeSiteKind(site)}${kindCuts || site.kind !== "content" ? "" : " — a suggestion: only an answer (--profile, qa.json, migration.json, .parityrc.json) cuts flows"}`));
     console.log(chalk.dim(`  flows:     ${flows.join(", ")}`));
+    for (const f of flowsSkipped) console.log(chalk.yellow(`  pulado: ${f.flow} — ${f.reason}`));
     console.log(chalk.dim(`  viewports: ${viewports.join(", ")}`));
     console.log(chalk.dim(`  cep:       ${rc.cep}\n`));
   }
@@ -254,7 +300,6 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
   // undefined platform means they never apply). This is the core of #141:
   // give `e2e` the same selector automation the comparison mode has.
   let platform: Platform = "custom";
-  const homeHtml = await fetchHomeHtml(opts.url, primaryViewport);
   if (homeHtml) {
     platform = detectPlatform({ url: opts.url, html: homeHtml });
     if (!opts.json) {
@@ -533,6 +578,9 @@ export async function e2eCommand(opts: E2eCommandOptions): Promise<number> {
     url: opts.url,
     ...watchdogFields(watchdogTimedOut, E2E_TIMEOUT_MS),
     flows,
+    // Additive: which kind the run was measured under and who decided it; the filing reads it back.
+    siteKind: site,
+    ...(offFlows.length + flowsSkipped.length ? { flowsSkipped: [...offFlows.map((x) => offFlowSkip(x.flow, x.owner)), ...flowsSkipped] } : {}),
     viewports,
     cep: rc.cep,
     timestamp: new Date(startedAt).toISOString(),
@@ -636,6 +684,30 @@ function parseViewports(raw: string): Viewport[] {
     .map((s) => s.trim())
     .filter(Boolean);
   return list.filter((v): v is Viewport => v === "mobile" || v === "desktop" || v === "tablet");
+}
+
+/**
+ * The flows `e2e` runs for a site kind, and what it leaves out (report.json `flowsSkipped`). Only an
+ * ANSWERED content kind cuts: a detection is a suggestion here (see the caller). On an answer the
+ * default list loses the store flows; an explicit `--flows` is the operator's call and runs as
+ * given, but the adversarial flow still drops its store probes (rc.profile is content), so those
+ * are listed rather than silently missing. A sweep plans its own list (`planSweepFlows`) and passes
+ * it in. Pure, exported for the test.
+ */
+export function e2eFlowsForKind(
+  flows: FlowName[],
+  o: { explicit?: string; sweep: boolean; turnedOn?: ReadonlySet<string> },
+  site: SiteKind,
+): { flows: FlowName[]; skipped: SkippedFlow[] } {
+  if (o.sweep || site.kind !== "content" || !isAnswer(site)) return { flows, skipped: [] };
+  const evidence = `${site.source}: ${site.evidence}`;
+  if (o.explicit?.trim()) {
+    if (!flows.includes("adversarial")) return { flows, skipped: [] };
+    const reason = `site profile is content (${evidence}); no store to exercise`;
+    return { flows, skipped: [...STORE_PROBES].map((p) => ({ flow: `adversarial/${p}`, reason })) };
+  }
+  const split = splitFlowsByProfile(flows, site.kind, evidence, o.turnedOn);
+  return { flows: split.run as FlowName[], skipped: split.skipped };
 }
 
 function parseFlows(raw: string | undefined): FlowName[] {

@@ -88,6 +88,8 @@ export interface SweepRunInfo {
   crawl?: { visited: number; discovered: number; skippedByCap: number };
   /** `flow/probe` names the probes could not verify. */
   unverified?: string[];
+  /** Store findings a content site does not file (`splitStoreFindings`), one line each with its reason. */
+  outOfScope?: string[];
   /** What produced the findings, for the card footer. Default "parity sweep". */
   source?: string;
   trend?: {
@@ -188,10 +190,15 @@ export function issueCardBody(issue: Issue, run: SweepRunInfo): string {
  * The body as filed: the text plus the fingerprint marker. Kept out of `issueCardBody` because that
  * is what the body cap is measured on, and the marker is machinery for the next sweep, not text
  * for the owner.
+ *
+ * The finding's id rides in a second comment (`parity-finding id=`), never inside the fingerprint
+ * marker: older CLIs match that marker with `host=…-->` and would stop recognising their own cards.
+ * The id is what survives a card-reviewer rewrite (the rewrite changes the summary, so the
+ * fingerprint, but keeps the id); standalone readiness matches a run's finding to its card by either.
  */
 export function filedCardBody(issue: Issue, run: SweepRunInfo): string {
   const host = hostOf(run.url);
-  return `${issueCardBody(issue, run)}\n\n<!-- parity-sweep fp=${issueFingerprint(issue, host)} host=${host} -->`;
+  return `${issueCardBody(issue, run)}\n\n<!-- parity-sweep fp=${issueFingerprint(issue, host)} host=${host} -->\n<!-- parity-finding id=${encodeURIComponent(issue.id)} -->`;
 }
 
 function capBody(issue: Issue, run: SweepRunInfo): string {
@@ -356,6 +363,14 @@ export function summaryCardBody(
       ...run.unverified.slice(0, 15).map((u) => `- ${u}`),
     );
     if (run.unverified.length > 15) lines.push(`- … +${run.unverified.length - 15}`);
+  }
+  if (run.outOfScope?.length) {
+    lines.push(
+      "",
+      "## Fora do escopo (site de conteúdo: achados de loja não viram card)",
+      ...run.outOfScope.slice(0, 15).map((u) => `- ${u}`),
+    );
+    if (run.outOfScope.length > 15) lines.push(`- … +${run.outOfScope.length - 15}`);
   }
   if (run.reportHtml) lines.push("", `Relatório: ${run.reportHtml}`);
   return lines.join("\n");

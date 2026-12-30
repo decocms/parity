@@ -1,0 +1,184 @@
+{
+  "runId": "2026-12-29T09-00-00-000Z",
+  "mode": "sweep",
+  "url": "https://portal.example",
+  "flows": ["homepage", "plp", "pdp", "purchase-journey", "search", "cart-interactions", "spa-navigation", "login", "account-area", "adversarial", "checkout"],
+  "viewports": ["desktop"],
+  "cep": "01310-100",
+  "timestamp": "2026-12-29T09:00:00.000Z",
+  "durationMs": 412000,
+  "pages": [
+    {
+      "pageKey": "/::desktop",
+      "url": "https://portal.example",
+      "finalUrl": "https://portal.example/",
+      "viewport": "desktop",
+      "status": 200,
+      "durationMs": 8120,
+      "issues": []
+    }
+  ],
+  "allIssues": [
+    {
+      "id": "pj:desktop:add-to-cart:failed",
+      "severity": "high",
+      "category": "functional",
+      "page": "/artigos/guia-de-cuidados",
+      "check": "purchase-journey-flow",
+      "summary": "[desktop] Jornada de compra: add-to-cart falhou no candidato",
+      "details": "Nenhum botão de compra encontrado na página aberta pelo fluxo.",
+      "evidence": [{ "kind": "screenshot", "path": "screenshots/pj-add-to-cart-desktop-cand.png", "label": "add-to-cart" }]
+    },
+    {
+      "id": "cart-interactions:desktop:open-minicart:failed-cand",
+      "severity": "high",
+      "category": "functional",
+      "check": "cart-interactions-flow",
+      "summary": "[desktop] Interações de carrinho: open-minicart falhou no candidato"
+    },
+    {
+      "id": "search-results:desktop:empty",
+      "severity": "medium",
+      "category": "functional",
+      "check": "search-results",
+      "summary": "[desktop] Busca retornou 0 produtos para o termo de teste"
+    },
+    {
+      "id": "login:desktop:submit-valid-failed",
+      "severity": "high",
+      "category": "functional",
+      "check": "login-flow",
+      "summary": "[desktop] Login com credenciais válidas não chegou à área da conta"
+    },
+    {
+      "id": "plp-sorting:desktop:no-control",
+      "severity": "medium",
+      "category": "functional",
+      "page": "/especialidades",
+      "check": "plp-sorting",
+      "summary": "[desktop] Listagem sem controle de ordenação"
+    },
+    {
+      "id": "plp-pagination:interactive:cand-broken",
+      "severity": "medium",
+      "category": "seo",
+      "page": "/especialidades",
+      "check": "plp-pagination",
+      "summary": "Paginação da listagem não responde ao clique"
+    },
+    {
+      "id": "checkout-panels:not-read:desktop",
+      "severity": "medium",
+      "category": "functional",
+      "check": "checkout-panels",
+      "summary": "[desktop] Painéis do checkout não puderam ser lidos"
+    },
+    {
+      "id": "sweep:adversarial:pdp-nonexistent:/p/produto-inexistente-parity",
+      "severity": "medium",
+      "category": "functional",
+      "page": "/p/produto-inexistente-parity",
+      "check": "sweep-flows",
+      "summary": "[desktop] PDP inexistente responde 200 em vez de 404",
+      "reproduction": "1. Abrir /p/produto-inexistente-parity"
+    },
+    {
+      "id": "sweep:adversarial:checkout-direct:/checkout",
+      "severity": "high",
+      "category": "functional",
+      "page": "/checkout",
+      "check": "sweep-flows",
+      "summary": "[desktop] /checkout direto sem carrinho abre página de erro",
+      "reproduction": "1. Abrir /checkout sem itens no carrinho"
+    },
+    {
+      "id": "sweep:account-area:orders:/account/orders",
+      "severity": "medium",
+      "category": "functional",
+      "page": "/account/orders",
+      "check": "sweep-flows",
+      "summary": "[desktop] Área da conta: pedidos não carregou"
+    },
+    {
+      "id": "sweep:menu:/especialidades:empty",
+      "severity": "high",
+      "category": "functional",
+      "page": "/especialidades",
+      "check": "menu-links",
+      "summary": "[desktop] Categoria do menu \"Especialidades\" abre sem nenhum produto (/especialidades)"
+    },
+    {
+      "id": "sweep:overlay:minicart",
+      "severity": "medium",
+      "category": "visual",
+      "page": "/",
+      "check": "overlay-layout-shift",
+      "summary": "[desktop] Abrir minicart desloca a página 15px na horizontal — scroll lock sem scrollbar-gutter"
+    },
+    {
+      "id": "audit:seo:description-missing:/artigos::desktop",
+      "severity": "medium",
+      "category": "seo",
+      "page": "/artigos::desktop",
+      "check": "audit-seo",
+      "summary": "<meta name=\"description\"> ausente"
+    },
+    {
+      "id": "sweep:menu:/contato:broken",
+      "severity": "high",
+      "category": "functional",
+      "page": "/contato",
+      "check": "menu-links",
+      "summary": "[desktop] Link do menu \"Contato\" abre HTTP 404 (/contato)"
+    },
+    {
+      "id": "sweep:adversarial:path-null-byte:/%00",
+      "severity": "medium",
+      "category": "functional",
+      "page": "/%00",
+      "check": "sweep-flows",
+      "summary": "[desktop] Path com %00 responde 500"
+    },
+    {
+      "id": "sweep:adversarial:newsletter-invalid-email:/",
+      "severity": "medium",
+      "category": "functional",
+      "page": "/",
+      "check": "sweep-flows",
+      "summary": "[desktop] Newsletter aceita e-mail inválido sem aviso"
+    },
+    {
+      "id": "spa-navigation:desktop:navigate-via-spa:hydration:cand",
+      "severity": "medium",
+      "category": "functional",
+      "check": "spa-navigation-flow",
+      "summary": "[desktop] Navegação SPA dispara erro de hidratação"
+    },
+    {
+      "id": "sweep:overlay:menu",
+      "severity": "medium",
+      "category": "visual",
+      "page": "/",
+      "check": "overlay-layout-shift",
+      "summary": "[desktop] Abrir menu desloca a página 15px na horizontal — scroll lock sem scrollbar-gutter"
+    },
+    {
+      "id": "sweep:a11y:color-contrast",
+      "severity": "medium",
+      "category": "a11y",
+      "page": "/",
+      "check": "a11y-axe",
+      "summary": "[desktop] Contraste insuficiente em 12 elementos (color-contrast)"
+    }
+  ],
+  "totals": { "pages": 1, "issues": 19, "critical": 0, "high": 6, "medium": 13, "low": 0 },
+  "flowCaptures": [
+    { "flow": "homepage", "side": "cand", "viewport": "desktop", "pages": [], "steps": [{ "name": "visit-home", "status": "ok" }] },
+    { "flow": "adversarial", "side": "cand", "viewport": "desktop", "pages": [], "steps": [{ "name": "visit-home", "status": "ok" }, { "name": "pdp-nonexistent", "status": "failed" }, { "name": "checkout-direct", "status": "failed" }] }
+  ],
+  "flowChecks": [
+    { "name": "sweep-flows", "status": "fail", "severity": "high", "durationMs": 1, "summary": "6 sonda(s): 6 bug(s), 0 não verificada(s)", "issues": [] }
+  ],
+  "crawl": { "visited": 3, "discovered": 3, "skippedByCap": 0 },
+  "trend": null
+}

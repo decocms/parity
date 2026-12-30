@@ -400,16 +400,28 @@ export function offOwner(off: CapabilitiesOff | undefined, kind: "checks" | "flo
   return undefined;
 }
 
-/** The flows someone turned ON in the file, whatever the site is. A default "on" is not a decision. */
-export function flowsTurnedOn(dir: string): ReadonlySet<string> {
+/** The checks and flows someone turned ON in the file, whatever the site is. A default "on" is not a decision. */
+export function turnedOn(dir: string): { checks: ReadonlySet<string>; flows: ReadonlySet<string> } {
   const r = resolveCapabilities(dir);
-  if (r.state !== "valid") return new Set();
-  return new Set(IDS.filter((id) => r.file?.enabled[id]).flatMap((id) => [...CAPABILITIES[id].flows]));
+  const on = r.state === "valid" ? IDS.filter((id) => r.file?.enabled[id]) : [];
+  return {
+    checks: new Set(on.flatMap((id) => [...CAPABILITIES[id].checks])),
+    flows: new Set(on.flatMap((id) => [...CAPABILITIES[id].flows])),
+  };
 }
 
 /** How to undo it: the answer to every request for something that is off. Flags only narrow a run. */
 export const offMessage = (what: string, o: { capability: string; reason: string }) =>
   `${what}: capability ${o.capability} is off (${o.reason}). A flag never turns it back on; use \`parity capabilities enable ${o.capability}\``;
+
+/** `--profile commerce` typed where a store capability is off: refused by `run`, `e2e` and `sweep` alike. */
+export const profileRefusals = (off: CapabilitiesOff, profile: string | undefined): string[] =>
+  profile !== "commerce"
+    ? []
+    : (["purchase-journey", "catalog"] as const).flatMap((capability) => {
+        const o = off[capability];
+        return o ? [offMessage("--profile commerce", { capability, ...o })] : [];
+      });
 
 /** The whole check was left out. `part` means it ran and only that part was. */
 export const isExcluded = (c: Pick<CheckResult, "excluded">): boolean => Boolean(c.excluded && !c.excluded.part);

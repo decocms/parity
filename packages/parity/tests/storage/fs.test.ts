@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   createRunDir,
+  findComparableRuns,
   findPreviousRun,
   getRunPaths,
   listRuns,
@@ -216,6 +217,13 @@ describe("findPreviousRun", () => {
     writeRunFixture("2026-02-01", { partial: true, verdict: { score: 80 } });
     writeRunFixture("2026-01-01", { verdict: { score: 20 } });
     expect(findPreviousRun(dir.path, HOSTS)?.id).toBe("2026-01-01");
+  });
+
+  it("skips an inconclusive run: its score (0) is not a measurement, so it is no band or delta baseline", () => {
+    writeRunFixture("2026-02-01", { verdict: { score: 0, status: "inconclusive" } });
+    writeRunFixture("2026-01-01", { verdict: { score: 93 } });
+    expect(findPreviousRun(dir.path, HOSTS)?.id).toBe("2026-01-01");
+    expect(findComparableRuns(dir.path, HOSTS, 5).map((r) => r.id)).toEqual(["2026-01-01"]);
   });
 
   it("skips runs from a different score formula version when requested", () => {
