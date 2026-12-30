@@ -15,7 +15,7 @@ import { routeCheckCommand } from "../../src/commands/route.ts";
 import { readJsonl } from "../../src/hub/data.ts";
 import { dispatch } from "../../src/hub/dispatch.ts";
 import { setGates } from "../../src/hub/page-loop-record.ts";
-import { planStep } from "../../src/hub/page-loop-steps.ts";
+import { planStep, promptFor } from "../../src/hub/page-loop-steps.ts";
 import { type PageLoopDeps, github, nameOf, runPageLoop } from "../../src/hub/page-loop.ts";
 import { setGhRunner } from "../../src/hub/pr-state.ts";
 import { route } from "../../src/hub/router.ts";
@@ -174,8 +174,38 @@ describe("what the hub's gate compares with", () => {
     };
     expect(argv()).toContain("gate");
     expect(argv()).not.toContain("--golden");
+    // A folder with no recording in it is what `--golden` refuses: no recording either.
     mkdirSync(join(dir, "golden"), { recursive: true });
+    expect(argv()).not.toContain("--golden");
+    writeFileSync(join(dir, "golden", "context.json"), "{}");
     expect(argv()?.join(" ")).toContain(`--golden ${join(dir, "golden")}`);
+  });
+
+  it("names golden_dir to an agent only when there is a recording, so its gate can judge", () => {
+    s = site({ queue: [] });
+    const dir = s.dir;
+    const prompt = (agent: string) =>
+      promptFor(
+        {
+          ...{ do: "dispatch", agent, page: "/", round: 0, attempt: 1, cards: [], refs: [] },
+          ...{ reason: "a card", facts: {} },
+        } as never,
+        {
+          ...{ dir, state: {}, plan: { url: "https://example.com", pages: [], components: [] } },
+          ...{ page: "/", cards: [], rows: [], events: [], branch: "parity/x" },
+          preview: "http://localhost:1",
+        } as never,
+      );
+    const agents = ["fixer", "qa", "porter"];
+    expect(agents.map(prompt)).toHaveLength(3);
+    for (const p of agents.map(prompt)) {
+      expect(p).not.toMatch(/^golden_dir:/m);
+      expect(p).toContain("prod_url: https://example.com");
+    }
+    mkdirSync(join(dir, "golden"), { recursive: true });
+    expect(prompt("fixer")).not.toMatch(/^golden_dir:/m);
+    writeFileSync(join(dir, "golden", "context.json"), "{}");
+    for (const p of agents.map(prompt)) expect(p).toContain(`golden_dir: ${join(dir, "golden")}\n`);
   });
 });
 

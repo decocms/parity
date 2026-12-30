@@ -190,6 +190,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   open again (the newer of `port-pr` / `port-closed` decides), and a second closing is asked about anew
   instead of opening a PR on the first "retry". A builder killed after its push leaves a fix that the next
   start builds: the lost run's `port-end` carries where it left the batch's branch.
+* **An agent is told about `golden_dir` only when there is a recording (#995 review).** The hub's prompts
+  named `.parity/golden` whether or not it held one, and since #995 the fixer passes `--golden` to `parity gate`
+  when it is named: with no recording that is an exit 2 before any page is opened, and the fixer commits
+  nothing. One helper (`goldenDir`) decides for the prompts and the hub's own steps, by the recording's
+  `context.json`, not the folder. `fixer`, `qa` and `porter` measure against `prod_url` without it.
 * **The page loop reads its PR again after a writer (#992 review).** A PR merged or closed by a person while
   its fixer worked was judged on its frozen head, and its merge asked for again.
 * **`parity eval run` runs the plugin commit it records.** A `dist/` built at another commit, or an

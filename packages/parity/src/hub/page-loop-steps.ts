@@ -7,6 +7,7 @@ import { UNTRUSTED_DATA_RULE, wrapUntrusted } from "../llm/untrusted.ts";
 import { normPath } from "../migrate/coverage.ts";
 import type { MigrationPlan } from "../migrate/plan.ts";
 import { key } from "../migrate/plan.ts";
+import { CONTEXT_FILE } from "../storage/capture-store.ts";
 import { discoverRuns } from "../storage/fs.ts";
 import { defaultOutput } from "./data.ts";
 import type { Json, StepOutcome } from "./page-loop-record.ts";
@@ -125,7 +126,8 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
     page: d.page,
     pages: d.page,
     routes_file: join(dir, "routes.json"),
-    golden_dir: join(dir, "golden"),
+    // Only a recording that is there: an agent told to pass `--golden` gets a gate that cannot judge (exit 2).
+    golden_dir: goldenDir(dir),
     ...(triage
       ? {
           stage: state.stage ?? "pages",
@@ -321,8 +323,16 @@ export function planStep(d: Extract<Decision, { do: "run" }>, x: StepContext): S
       return { person: BY_HAND[d.step] ?? `the hub has no command for the step "${d.step}"` };
   }
 }
-const golden = (dir: string) =>
-  existsSync(join(dir, "golden")) ? ["--golden", join(dir, "golden")] : [];
+/**
+ * The one prod recording, when it holds one: the one place that decides, for the hub's steps and for every
+ * prompt that names `golden_dir`. A folder without its context is what `--golden` refuses (`bad_golden`).
+ */
+export const goldenDir = (dir: string): string | undefined =>
+  existsSync(join(dir, "golden", CONTEXT_FILE)) ? join(dir, "golden") : undefined;
+const golden = (dir: string) => {
+  const at = goldenDir(dir);
+  return at ? ["--golden", at] : [];
+};
 const repo = (state: Json) =>
   typeof state.target?.repo === "string" ? ["--repo", state.target.repo] : [];
 
