@@ -161,13 +161,29 @@ describe("the round's verification, measured part", () => {
     expect(v).toMatchObject({ status: "inconclusive", unmeasured: [{ what: "measure" }] });
   });
 
-  it("is inconclusive when the closing run judged no perf check: a dev server is not timed", async () => {
+  it("is inconclusive when the closing run of a hosted candidate judged no perf check", async () => {
     const x = deps({
       run: () => report([], PAGES, [{ name: "web-vitals-mobile", status: "inconclusive" }]),
     });
     const v = await runVerification({ dir }, x.d);
     expect(v.status).toBe("inconclusive");
     expect(v.unmeasured.map((u) => u.what)).toEqual(["perf"]);
+    expect(v.perf).toBeUndefined();
+  });
+
+  it("a dev server is not timed: said, and the round is still judged", async () => {
+    const state = JSON.parse(readFileSync(join(dir, "migration.json"), "utf8"));
+    put("migration.json", {
+      ...state,
+      parity: { ...state.parity, preview: "http://localhost:5173" },
+    });
+    const x = deps({
+      run: () => report([], PAGES, [{ name: "web-vitals-mobile", status: "inconclusive" }]),
+    });
+    const v = await runVerification({ dir }, x.d);
+    expect(v.status).toBe("passed");
+    expect(v.unfiled).toEqual([{ what: "perf", reason: expect.stringContaining("dev server") }]);
+    expect(v.perf).toBeUndefined();
   });
 
   it("judges only the round's readiness items: an unknown go-live item does not hold a round", async () => {

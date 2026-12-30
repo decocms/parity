@@ -243,13 +243,13 @@ export async function runVerification(o: VerifyOptions, deps: VerifyDeps): Promi
     else flows.push(f);
   }
   const signal = o.signal ?? new AbortController().signal;
-  const vitals = /^https?:\/\/(localhost|127\.|0\.0\.0\.0)/.test(cand) ? "0" : "1";
+  const devServer = /^https?:\/\/(localhost|127\.|0\.0\.0\.0)/.test(cand);
   const measured = await step("measure", async () => {
     const since = Date.now();
     const r = await deps.parity(
       [
-        ...["run", "--cand", cand, "--pages", rec.pages.join(","), "--flows", flows.join(",")],
-        ...["--vitals-pages", vitals, "--llm", "none", "--plan-dir", dir],
+        ...["run", "--cand", cand, "--pages", rec.pages.join(","), "--flows", flows.join(",") || "none"],
+        ...["--vitals-pages", devServer ? "0" : "1", "--llm", "none", "--plan-dir", dir],
         // The one recording of production, as the page loop measures: production is not hit when there is one.
         ...(existsSync(join(dir, "golden")) ? ["--golden", join(dir, "golden")] : ["--prod", prod]),
       ],
@@ -400,14 +400,19 @@ export async function runVerification(o: VerifyOptions, deps: VerifyDeps): Promi
     const judged = (reportOf(rec.runId)?.checks ?? []).some(
       (c: Json) => isPerf(c?.name) && c.status !== "inconclusive" && c.status !== "skipped",
     );
-    // A localhost candidate's timing and cache are not judged: no reading, never "no perf regressions".
-    if (!judged && !perf.length)
+    // A dev server is never timed, and a run hosted only at go-live measures one all along: said in the summary
+    // (`phases/parity.md`), it does not hold the round. On a hosted candidate, no reading is a hole in this round.
+    if (!judged && !perf.length && devServer)
+      rec.unfiled.push({ what: "perf", reason: "not judged: the candidate is a dev server" });
+    else if (!judged && !perf.length)
       rec.unmeasured.push({
         what: "perf",
-        reason: `the closing run ${rec.runId} judged no web-vitals, cache-coverage or network-summary-delta (a dev server is not timed)`,
+        reason: `the closing run ${rec.runId} judged no web-vitals, cache-coverage or network-summary-delta`,
       });
     const old = new Set(perfOf(reportOf(before)).map((i) => i.id));
-    rec.perf = {
+    // Absent when nothing was judged: zero findings would read as "no perf regressions".
+    if (judged || perf.length)
+      rec.perf = {
       against: before ?? null,
       findings: perf.length,
       new: perf.filter((i) => !old.has(i.id)).length,
