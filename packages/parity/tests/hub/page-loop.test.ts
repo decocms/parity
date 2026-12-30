@@ -320,6 +320,26 @@ describe("how it ends", () => {
     expect(readQuestions(s.dir)).toHaveLength(1);
   });
 
+  it("waits for the person when every card is parked, without paying for another triage", async () => {
+    s = site();
+    s.agents.fixer = [() => 'PARITY_RESULT: {"ok": false, "signal": "not reproduced"}'];
+    s.github.find = async () => null;
+    const out = await loop();
+    expect(short(out.decisions)).toEqual([
+      "measure [] r0 #1",
+      "triager [] r0 #1",
+      "card-reviewer [] r0 #1",
+      "file-findings [] r0 #1",
+      "fixer [shelf-order] r0 #1",
+      "fixer [shelf-order] r0 #2",
+      "park card shelf-order",
+    ]);
+    expect(out).toMatchObject({ end: "waiting", why: "answer", questions: ["q-router-1"] });
+    expect(out.reason).toContain("q-router-1");
+    answerQuestion(s.dir, "q-router-1", "retry", { by: "user" });
+    expect(short((await loop()).decisions)[0]).toBe("fixer [shelf-order] r0 #1");
+  });
+
   it("pauses on the account's limit, and that is no attempt", async () => {
     s = site({ queue: [card("C-1")] });
     const real = s.deps.worker;

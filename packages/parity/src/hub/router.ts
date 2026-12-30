@@ -413,6 +413,15 @@ export function route(state: RouterState, results: RouterResults): Decision {
     );
     return d ? `accepted: ${d.decision}` : undefined;
   };
+  /** Also a question another writer parked, when its `blocks` names the card. */
+  const openOn = (c: RouterCard) =>
+    questions.find(
+      (q) =>
+        q.status === "open" &&
+        (q.blocks === blocksOf(c) ||
+          q.cards?.includes(idOf(c)) ||
+          (q.blocks ?? "").split(/[\s,;]+/).includes(idOf(c))),
+    );
   const heldBack = (c: RouterCard): string | undefined => {
     if (c.status === "deferred") return c.reason ?? "deferred with no reason recorded";
     const ok = accepted(c);
@@ -420,14 +429,7 @@ export function route(state: RouterState, results: RouterResults): Decision {
     const own = asked(blocksOf(c));
     if (own?.status === "answered" && retriedAt(blocksOf(c)) === NEVER)
       return `${own.id} was answered "${own.answer}"`;
-    // Also a question another writer parked, when its `blocks` names the card.
-    const open = questions.find(
-      (q) =>
-        q.status === "open" &&
-        (q.blocks === blocksOf(c) ||
-          q.cards?.includes(idOf(c)) ||
-          (q.blocks ?? "").split(/[\s,;]+/).includes(idOf(c))),
-    );
+    const open = openOn(c);
     if (open) return `waiting for the answer to ${open.id}`;
     if (c.id?.split(":")[1] === "perf-optimization" && state.optimizeRound !== round)
       return "a perf optimization outside its one pre-go-live round";
@@ -761,13 +763,33 @@ export function route(state: RouterState, results: RouterResults): Decision {
     });
 
   // Any merge counts, not only this page's: a fix to a shared component moves pages nobody touched.
-  const changedAt = latest([
-    ...filed.map((r) => r.stopMs),
+  const candidateAt = latest([
     ...state.cards.map((c) => c.mergedAtMs),
     ...runs
       .filter((r) => r.outcome === "ok" && (r.step === "merge" || r.step === "cms-writer"))
       .map((r) => r.stopMs),
   ]);
+  // The candidate is what the last triage saw, so its findings are on cards already: measuring and triaging it
+  // again would pay for the same answer. Cards with no room this round are the exception: they need the next one.
+  const parked = mine.flatMap((c) => (merged(c) ? [] : (openOn(c) ?? [])));
+  if (
+    parked.length &&
+    !waiting &&
+    reading &&
+    reading.atMs >= candidateAt &&
+    (reading.score ?? NEVER) < (state.target as number) &&
+    latest(filed.map((r) => r.startMs)) > candidateAt
+  ) {
+    const on = [...new Set(parked.map((q) => q.id))];
+    return say({
+      do: "wait",
+      for: "answer",
+      on,
+      reason: `nothing changed since the last triage, and its open cards wait for the answer to ${on.join(", ")}`,
+      facts: {},
+    });
+  }
+  const changedAt = latest([candidateAt, ...filed.map((r) => r.stopMs)]);
   const fresh = reading && reading.atMs >= changedAt ? reading : null;
   if (fresh?.score == null) {
     const blocks = `page ${page}: measurement`;

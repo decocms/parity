@@ -395,7 +395,7 @@ describe("a caller that carries every decision out", () => {
         "park page /: measurement",
         "stop nothing-measured",
       ]);
-    // Measurement and triage work and one other step never does: the cards are parked, the rounds run out.
+    // Measurement and triage work and one other step never does: the cards are parked.
     const others = [
       "fixer",
       "gate",
@@ -413,7 +413,14 @@ describe("a caller that carries every decision out", () => {
           (step) => (step === bad ? o : "ok"),
           () => 50,
         );
-        expect([bad, o, seen.at(-1)]).toEqual([bad, o, "stop budget"]);
+        // No card gets through these: the page stays as it was, and one triage of it is enough.
+        const none = /^(fixer|route-check|merge)$/.test(bad);
+        const triages = seen.filter((l) => l.startsWith("dispatch triager")).length;
+        const end = seen.at(-1)?.replace(/ \[.*/, "");
+        expect([bad, o, end, triages]).toEqual([
+          ...[bad, o],
+          ...(none ? ["wait answer", 1] : ["stop budget", 3]),
+        ]);
       }
     // And with luck: 200 runs of mixed outcomes.
     const ends = new Set<string | undefined>();
@@ -936,6 +943,50 @@ describe("a step a person does for the hub", () => {
     // Merged on GitHub before anybody answered: there is nothing left to wait for.
     const merged = card("C", { ...pr, status: "done", mergedAtMs: min(50) });
     expect(line(go({ cards: [merged], questions: [asked] }))).toBe("run measure [] #1");
+  });
+});
+
+describe("a page whose open cards all wait for a person", () => {
+  const go = (s: Partial<RouterState>, r: Partial<RouterResults> = {}) =>
+    route(base(s), measured({ reading: { score: 71, runId: "r", atMs: min(1) }, ...r }));
+  const stuck = { cards: [card("C"), card("D")], runs: [filed(0, 2)] };
+  const both = [parked("card C"), { ...parked("card D"), id: "q-router-2" }];
+
+  it("is not measured or triaged again while nothing changed, and the wait names the questions", () => {
+    const d = go({ ...stuck, questions: both });
+    expect(line(d)).toBe("wait answer [q-router-1 q-router-2]");
+    expect(d.reason).toContain("q-router-1, q-router-2");
+  });
+
+  it("goes on when there is something new to learn or to do", () => {
+    const again = (s: Partial<RouterState>, r: Partial<RouterResults> = {}) =>
+      line(go({ ...stuck, questions: both, ...s }, r));
+    // A merge since: another page's counts, it can be the shared component.
+    const other = card("X", { page: "/p", component: "Buy", status: "done", mergedAtMs: min(10) });
+    expect(again({ cards: [...stuck.cards, other] })).toBe("run measure [] #1");
+    // Never triaged: what is wrong with the page may be on no card.
+    expect(again({ runs: [] })).toBe("dispatch triager [] r0 #1");
+    // One of them is not parked.
+    expect(again({ questions: both.slice(1) })).toBe("dispatch fixer [C] r0 #1");
+    // The page had reached its target already: the cards do not hold its stop back.
+    expect(again({}, { reading: { score: 95, runId: "r", atMs: min(1) } })).toBe(
+      "run measure [] #1",
+    );
+    expect(again({}, { reading: { score: 95, runId: "r", atMs: min(5) } })).toBe("stop target");
+    // A card had no room in this round: the next one is how it gets some.
+    const cards = ["1", "2", "3", "4", "5", "6"].map((n) =>
+      card(`K${n}`, { component: `Part${n}` }),
+    );
+    const runs = [
+      filed(0, 2),
+      ...cards
+        .slice(0, 5)
+        .map((c) => run(`f${c.id}`, "fixer", 3, "ok", { cards: [c.id as string] })),
+    ];
+    const questions = cards
+      .slice(0, 5)
+      .map((c, i) => ({ ...parked(`card ${c.id}`), id: `q-${i}` }));
+    expect(again({ cards, runs, questions })).toBe("run measure [] #1");
   });
 });
 
