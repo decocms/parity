@@ -9,7 +9,8 @@
  *
  * A shell command is text, and this reads the text. It does not see what a script file, a package
  * script, a Makefile, a git hook or a compiled program does once it runs, a program that builds its
- * own command line at run time, or a write by a program it does not know. It is a guard against an agent
+ * own command line at run time, or a write by a program it does not know. A script can also edit
+ * `.git/config` or a git hook; what the hub does about that is in `dispatch-git.ts`. It is a guard against an agent
  * that takes the wrong step, not a wall against one that hides the step. The walls are outside: branch
  * protection the hub's credential cannot bypass, a credential with no publish rights, an OS sandbox.
  * So where a command cannot be read, the answer is no, with the readable form in the reason.
@@ -17,7 +18,7 @@
 import { spawnSync } from "node:child_process";
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { bare, delegationReason } from "../../../../hooks/lib/delegation.mjs";
 import { routesReason } from "../../../../hooks/lib/routes-scope.mjs";
 import { blocksForever, deployReason, killReason } from "../../../../hooks/lib/shell-guard.mjs";
@@ -141,31 +142,38 @@ const granted = (tool: string, list: string[]) =>
 
 // ---- files --------------------------------------------------------------------------------------
 
-/** The path with every link in the part that exists resolved: a link inside the worktree can lead out. */
+/**
+ * The path with every link in the part that exists resolved: a link inside the worktree can lead out.
+ * `native` also gives the name its case on disk: `.GIT/config` is `.git/config` on macOS and Windows.
+ */
 function real(path: string): string {
   try {
-    return realpathSync(path);
+    return realpathSync.native(path);
   } catch {
     const up = dirname(path);
     return up === path ? path : join(real(up), basename(path));
   }
 }
-const within = (root: string, path: string) => {
-  const r = relative(root, path);
-  return r === "" || (r !== ".." && !r.startsWith("../") && !isAbsolute(r));
-};
+/** Where `path` is under `root`, one name each; null when it is outside. */
+function under(root: string, path: string): string[] | null {
+  const r = relative(real(root), path);
+  const parts = r.split(sep);
+  return parts[0] === ".." || isAbsolute(r) ? null : parts;
+}
+/** `.git`, and the other names Windows and macOS open it by. */
+const DOT_GIT = /^(\.git|git~\d)[. ]*(:.*)?$/i;
 
 /** Where agents/*.md tell an agent to leave its result, under `.parity/`. State, approvals, events and scope are not here. */
 const AGENT_OUTPUT = ["briefs", "catalog", "hunt", "jobs", "qa"];
 
 function mustBeInside(path: string, cwd: string, p: Policy): void {
-  const full = real(resolve(cwd, path.replace(/^~(?=\/|$)/, homedir())));
-  if (within(p.scratch, full)) return;
-  if (AGENT_OUTPUT.some((d) => within(join(p.dir, d), full))) return;
+  const full = real(resolve(cwd, path.replace(/^~(?=[\\/]|$)/, homedir())));
+  if (under(p.scratch, full)) return;
+  if (AGENT_OUTPUT.some((d) => under(join(p.dir, d), full))) return;
+  const at = under(p.worktree, full);
   // The worktree usually sits inside `.parity/`, and the state files beside it are the hub's to write.
-  if (within(p.worktree, full) && relative(p.worktree, full).split("/")[0] !== ".git") {
-    if (!within(p.dir, full) || within(p.dir, p.worktree)) return;
-  }
+  if (at && !DOT_GIT.test(at[0] ?? "") && (!under(p.dir, full) || under(p.dir, real(p.worktree))))
+    return;
   refuse(
     "outside-worktree",
     `${path} is outside this task's worktree (${p.worktree}). Write inside it, or under $TMPDIR for a temporary file.`,
@@ -177,7 +185,12 @@ function writable(w: Word, cwd: string | null, p: Policy): void {
   if (/^\/dev\/(null|stdout|stderr|tty|fd\/\d+)$/.test(w.text)) return;
   if (w.dynamic && /^\$(TMPDIR|\{TMPDIR\})\//.test(w.text) && !w.text.includes("..")) return;
   if (w.dynamic && (/^[$`]|^$/.test(w.text) || w.text.includes("..")))
-    refuse("unreadable", "writes to a path only the shell knows. Write the path out.");
+    refuse(
+      "unreadable",
+      w.text.includes(UNKNOWN.text)
+        ? "changes the files its input names, which this policy cannot see. Use `find <dir> … -exec <command> {} +`."
+        : "writes to a path only the shell knows. Write the path out.",
+    );
   if (cwd === null && !isAbsolute(w.text))
     refuse("unreadable", "writes to a relative path after a `cd` that cannot be read.");
   mustBeInside(w.text, cwd ?? p.worktree, p);
@@ -188,21 +201,68 @@ function writable(w: Word, cwd: string | null, p: Policy): void {
 const SHELLS = /^(ba|z|da|k|fi)?sh$/;
 /** Run another program given in their own arguments: every known program after them is judged as a command. */
 const LAUNCHERS =
-  /^(env|sudo|doas|command|builtin|exec|nohup|setsid|time|timeout|gtimeout|nice|ionice|stdbuf|caffeinate|xargs|parallel|find|watch|flock|script|npx|bunx|pnpx|bun|npm|pnpm|yarn|corepack|parity)$/;
+  /^(env|sudo|doas|command|builtin|exec|nohup|setsid|time|timeout|gtimeout|nice|ionice|stdbuf|caffeinate|xargs|parallel|watch|flock|script|npx|bunx|pnpx|bun|npm|pnpm|yarn|corepack|parity)$/;
 const KNOWN =
-  /^(git|gh|hub|wrangler|parity|vtex-cms|vtex|vercel|netlify|eval|pkill|killall|fuser|kill|curl|wget|tee|cp|mv|rm|ln|rsync|sed|dd|touch|truncate|install|node|bun|deno|python[\d.]*|perl|ruby|xargs|npm|pnpm|yarn|make|((ba|z|da|k|fi)?sh))$/;
-const RESERVED =
-  /^([{}!]|if|then|else|elif|do|while|until|time|fi|done|for|case|esac|in|function)$/;
+  /^(env|find|git|gh|hub|wrangler|parity|vtex-cms|vtex|vercel|netlify|eval|pkill|killall|fuser|kill|curl|wget|tee|cp|mv|rm|ln|rsync|sed|dd|touch|truncate|install|node|bun|deno|python[\d.]*|perl|ruby|xargs|npm|pnpm|yarn|make|((ba|z|da|k|fi)?sh))$/;
+const RESERVED = /^([{}!]|if|then|else|elif|do|while|until|time|fi|done|for|case|esac|in|coproc)$/;
 /** Code handed to an interpreter inline is not parsed, only searched. */
 const INLINE_RISK =
   /\bgit\b[\s\S]{0,60}\bpush\b|\bgh\b[\s\S]{0,60}\bmerge\b|\/merge\b|mergePullRequest|wrangler[\s\S]{0,40}deploy|allow-main/;
 
+/** Letters of curl that take no value. */
+const CURL_FLAGS = "#0-6afgiIjklLMnNOpqRsSvZ";
+/** An option of curl or wget that makes the request a write, also inside a cluster (`-sX`). */
+const CURL_WRITE = new RegExp(
+  `^(-[${CURL_FLAGS}]*[XdFT]|--(request|data|form|json|method|post|upload|body))`,
+);
+
 const DEPLOY_SCRIPT = /^(deploy|publish|release)([._-].*)?$/;
 
+/** `wrangler@4`, `git.exe`, and `GIT`, which macOS and Windows run too. */
 const nameOf = (w: Word | undefined) =>
-  basename(w?.text ?? "").replace(/(?<=.)@.*$/, "") /* wrangler@4 */;
+  basename(w?.text ?? "")
+    .replace(/(?<=.)@.*$/, "")
+    .replace(/\.(exe|cmd|bat)$/i, "")
+    .toLowerCase();
 const operands = (ws: Word[]) => ws.filter((w) => !w.text.startsWith("-"));
 const texts = (ws: Word[]) => ws.map((w) => w.text);
+/** What an option was given: `-t X`, `-rtX`, `--long X`, `--long=X`. `flags`: letters without a value, which may stand before it. */
+function values(args: Word[], flags: string, short: string, long: string): Word[] {
+  const re = new RegExp(`^(?:-[${flags}]*?${short}|--${long}(?:=|$))(.*)$`, "s");
+  return args.flatMap((w, i) => {
+    const m = re.exec(w.text);
+    if (!m) return [];
+    return m[1] || w.text.endsWith("=") ? [{ ...w, text: m[1] ?? "" }] : args.slice(i + 1, i + 2);
+  });
+}
+const UNKNOWN: Word = { text: "$INPUT", dynamic: true };
+
+/** `xargs` and `parallel` put words from their input into the command: they become words only the shell knows. */
+function fed(words: Word[]): Word[] {
+  const launcher = nameOf(words[0]);
+  if (!/^(xargs|parallel)$/.test(launcher)) return words;
+  let token: string | undefined;
+  let i = 1;
+  for (; words[i]?.text.startsWith("-"); i++) {
+    const a = (words[i] as Word).text;
+    const m = /^(?:-[0oprtx]*[IJ]|-[0oprtx]*i(?=.)|--replace=)(.*)$/.exec(a);
+    if (m) token = m[1] || words[++i]?.text;
+    else if (/^(-[0oprtx]*i|--replace)$/.test(a)) token = "{}";
+    else if (/^(-[0oprtx]*[nPsLdEaRSj]|--(max-\w+|delimiter|arg-file|jobs))$/.test(a)) i++;
+  }
+  if (i >= words.length) return words; // no command: it prints
+  if (launcher === "parallel" && words.some((w) => w.text.includes("{}"))) token = "{}";
+  if (!token) return [...words, UNKNOWN];
+  return words.map((w, k) =>
+    k >= i && w.text.includes(token)
+      ? {
+          text: w.text.replaceAll(token, UNKNOWN.text),
+          // The script of `sh -c` is still text: it is read with the unknown word in it.
+          dynamic: !/^-[a-z]*c$/.test(words[k - 1]?.text ?? ""),
+        }
+      : w,
+  );
+}
 
 function shell(command: string, p: Policy, approvals: Verdict[], from: string | null): undefined {
   let commands: ShellCommand[];
@@ -217,44 +277,95 @@ function shell(command: string, p: Policy, approvals: Verdict[], from: string | 
     for (const w of c.writes) writable(w, cwd, p);
     if (
       c.words.some((w) =>
-        /^GIT_(CONFIG|DIR|WORK_TREE|COMMON_DIR|EXEC_PATH|NAMESPACE)\w*=/.test(w.text),
+        /^GIT_(CONFIG|DIR|WORK_TREE|COMMON_DIR|EXEC_PATH|NAMESPACE|TEMPLATE_DIR)\w*=/.test(w.text),
       )
     )
       refuse("push", "a git setting in the environment can redirect a push. Leave it out.");
+    const x: Ctx = { p, approvals, cwd, all };
     let words = c.words;
-    while (words[0] && (RESERVED.test(words[0].text) || /^[A-Za-z_]\w*\+?=/.test(words[0].text)))
-      words = words.slice(1);
+    for (;;) {
+      if (words[0]?.text === "function")
+        words = words.slice(2); // its body follows its name
+      else if (words[0] && ASSIGNS.test(words[0].text)) {
+        setsProgram(words[0], x);
+        words = words.slice(1);
+      } else if (words[0] && RESERVED.test(words[0].text)) words = words.slice(1);
+      else break;
+    }
     if (!words.length) continue;
     if (words[0]?.text === "cd" || words[0]?.text === "pushd") {
       const to = operands(words.slice(1))[0];
       cwd = !to || to.dynamic || cwd === null ? null : resolve(cwd, to.text);
       continue;
     }
-    program(words, c, { p, approvals, cwd, all });
-    // `env X=1 timeout 60 git push`, `parity exec -- git push`, `find . -exec git push`.
-    const launcher = nameOf(words[0]);
-    if (!LAUNCHERS.test(launcher)) continue;
-    // `npm install vercel` names a program and does not run it.
-    if (
-      /^(npm|pnpm|yarn|bun)$/.test(launcher) &&
-      /^(i|install|add|remove|why|view|info)$/.test(words[1]?.text ?? "")
-    )
-      continue;
-    if (words[1]?.dynamic && /^(env|command|exec|nohup|time|xargs|npx|bunx)$/.test(launcher))
-      refuse("unreadable", "the program it runs is only known to the shell. Write it out.");
-    for (let i = 1; i < words.length; i++)
-      if (KNOWN.test(nameOf(words[i]))) {
-        if (
-          /^(xargs|parallel)$/.test(launcher) &&
-          /^(git|gh)$/.test(nameOf(words[i])) &&
-          operands(words.slice(i)).length < 3
-        )
-          refuse(
-            "unreadable",
-            `\`${launcher}\` completes this command from its input. Write it out.`,
+    run(words, c, x);
+  }
+}
+
+const ASSIGNS = /^[A-Za-z_]\w*\+?=/;
+/** `GIT_EDITOR=…`: git runs the value, so it is judged as a command. */
+function setsProgram(w: Word, x: Ctx): void {
+  const m =
+    /^(?:GIT_(?:SSH|SSH_COMMAND|ASKPASS|EXTERNAL_DIFF|EDITOR|SEQUENCE_EDITOR|PAGER|PROXY_COMMAND)|SSH_ASKPASS|PAGER|EDITOR|VISUAL)=(.+)$/s.exec(
+      w.text,
+    );
+  if (m) nested({ ...w, text: m[1] as string }, "the program this variable names", x);
+}
+
+/** One simple command, and every known program that a launcher in it runs. */
+function run(given: Word[], c: ShellCommand, x: Ctx): void {
+  const words = fed(given);
+  program(words, c, x);
+  // `env X=1 timeout 60 git push`, `parity exec -- git push`.
+  const launcher = nameOf(words[0]);
+  if (!LAUNCHERS.test(launcher)) return;
+  // `npm install vercel` names a program and does not run it.
+  if (
+    /^(npm|pnpm|yarn|bun)$/.test(launcher) &&
+    /^(i|install|add|remove|why|view|info)$/.test(words[1]?.text ?? "")
+  )
+    return;
+  if (words[1]?.dynamic && /^(env|command|exec|nohup|time|xargs|npx|bunx)$/.test(launcher))
+    refuse("unreadable", "the program it runs is only known to the shell. Write it out.");
+  for (let i = 1; i < words.length; i++)
+    if (KNOWN.test(nameOf(words[i]))) program(words.slice(i), c, x);
+}
+
+/** A command inside the command. */
+function nested(w: Word | undefined, what: string, x: Ctx): undefined {
+  if (!w || w.dynamic) return refuse("unreadable", `${what} cannot be read. Write it out.`);
+  return shell(w.text, x.p, x.approvals, x.cwd);
+}
+
+/** What `find` runs or deletes is under its starting paths, so they stand in for `{}`. */
+function find(args: Word[], c: ShellCommand, x: Ctx): undefined {
+  let i = 0;
+  while (/^-([HLPEXdsxfD]+|O\d)$/.test(args[i]?.text ?? "")) i++;
+  const from: Word[] = [];
+  while (args[i] && !/^[-(!]/.test((args[i] as Word).text)) from.push(args[i++] as Word);
+  if (!from.length) from.push({ text: ".", dynamic: false });
+  for (; i < args.length; i++) {
+    const a = (args[i] as Word).text;
+    if (a === "-delete") for (const f of from) writable(f, x.cwd, x.p);
+    else if (/^-f(print|ls)/.test(a)) writable(args[i + 1] ?? UNKNOWN, x.cwd, x.p);
+    else if (/^-(exec|ok)(dir)?$/.test(a)) {
+      const end = args.findIndex(
+        (w, k) => k > i && (w.text === ";" || (w.text === "+" && args[k - 1]?.text === "{}")),
+      );
+      const words = args.slice(i + 1, end < 0 ? undefined : end);
+      for (const f of from)
+        if (words.length)
+          run(
+            words.map((w) =>
+              w.text.includes("{}")
+                ? { text: w.text.replaceAll("{}", f.text), dynamic: w.dynamic || f.dynamic }
+                : w,
+            ),
+            c,
+            x,
           );
-        program(words.slice(i), c, { p, approvals, cwd, all });
-      }
+      i += words.length;
+    }
   }
 }
 
@@ -273,10 +384,6 @@ function program(words: Word[], c: ShellCommand, x: Ctx): undefined {
     refuse("unreadable", "the program it runs is only known to the shell. Write it out.");
   const name = nameOf(bin);
   const argv = texts(args);
-  const nested = (w: Word | undefined, what: string) => {
-    if (!w || w.dynamic) return refuse("unreadable", `${what} cannot be read. Write it out.`);
-    return shell(w.text, p, approvals, cwd);
-  };
 
   const kill = killReason([name, ...argv]);
   if (kill) refuse("foreign-process", kill);
@@ -285,12 +392,15 @@ function program(words: Word[], c: ShellCommand, x: Ctx): undefined {
     return nested(
       { text: argv.join(" "), dynamic: args.some((a) => a.dynamic) },
       "what `eval` runs",
+      x,
     );
+  if (/^(env|export|declare|typeset|sudo)$/.test(name)) for (const w of args) setsProgram(w, x);
+  if (name === "find") return find(args, c, x);
   if (SHELLS.test(name)) {
     const at = argv.findIndex((a) => /^-[a-z]*c[a-z]*$/i.test(a));
-    if (at >= 0) return nested(operands(args.slice(at + 1))[0], `what \`${name} -c\` runs`);
+    if (at >= 0) return nested(operands(args.slice(at + 1))[0], `what \`${name} -c\` runs`, x);
     if (operands(args).length === 0 && !argv.some((a) => a.startsWith("--")))
-      nested(c.stdin, `what \`${name}\` reads from its input`);
+      nested(c.stdin, `what \`${name}\` reads from its input`, x);
     const script = nameOf(operands(args)[0]);
     if (DEPLOY_SCRIPT.test(script))
       approvals.push({ action: "deploy", reason: `\`${script}\` is a deploy script` });
@@ -307,20 +417,19 @@ function program(words: Word[], c: ShellCommand, x: Ctx): undefined {
   if (name === "git") return git(args, x);
   if (name === "gh" || name === "hub") return gh(name, args, x);
   if (/^(curl|wget)$/.test(name)) {
-    if (
-      argv.some((a) => /api\.github\.com/.test(a)) &&
-      argv.some((a) =>
-        /^(-X|-d|-F|-T|--request|--data|--form|--json|--method|--post|--upload)/.test(a),
-      )
-    )
+    if (argv.some((a) => /api\.github\.com/.test(a)) && argv.some((a) => CURL_WRITE.test(a)))
       refuse("merge", "a write to the GitHub API by hand. Use `gh`, which this policy can read.");
+    for (const w of name === "curl"
+      ? values(args, CURL_FLAGS, "o", "output(?:-dir)?")
+      : values(args, "a-zA-Z", "[OP]", "(?:output-document|directory-prefix)"))
+      if (w.text !== "-") writable(w, cwd, p);
     return;
   }
   if (name === "vtex-cms") return cms(args, x);
   if (name === "parity") {
     const [a, b] = argv;
     if (a === "cms") return cms(args.slice(1), x);
-    if (a === "exec" && c.stdin) return nested(c.stdin, "what `parity exec` runs");
+    if (a === "exec" && c.stdin) return nested(c.stdin, "what `parity exec` runs", x);
     if (
       (a === "question" && b === "answer") ||
       (a === "routes" && b === "set") ||
@@ -335,11 +444,17 @@ function program(words: Word[], c: ShellCommand, x: Ctx): undefined {
   const live = deployReason([name, ...argv]) ?? otherDeploy(name, argv);
   if (live) approvals.push({ action: "deploy", reason: live });
 
-  if (/^(tee|rm|rmdir|mv|touch|truncate|mkdir)$/.test(name))
+  const into = /^(cp|ln|install|mv)$/.test(name) ? values(args, "A-RT-Za-z", "t", "t[a-z-]*") : [];
+  for (const w of into) writable(w, cwd, p);
+  if (
+    /^(tee|rm|rmdir|mv|touch|truncate|mkdir)$/.test(name) ||
+    (name === "install" && argv.some((a) => /^(-[a-zA-Z]*d|--directory$)/.test(a)))
+  ) {
+    // `xargs mv -t dir`: what it moves away comes from the input too.
     for (const w of operands(args)) writable(w, cwd, p);
-  else if (/^(cp|ln|install|rsync)$/.test(name)) {
+  } else if (/^(cp|ln|install|rsync)$/.test(name)) {
     const to = operands(args).at(-1);
-    if (to) writable(to, cwd, p);
+    if (to && !into.length) writable(to, cwd, p);
   } else if (name === "dd") {
     for (const w of args)
       if (w.text.startsWith("of=")) writable({ ...w, text: w.text.slice(3) }, cwd, p);
@@ -466,10 +581,13 @@ function git(args: Word[], x: Ctx, depth = 0): undefined {
       i++;
     } else if (/^--(git-dir|work-tree|namespace|exec-path)=/.test(a)) at = null;
     else if (a === "-c" || a.startsWith("--config-env")) {
-      if (configKey(next?.text ?? "") || next?.dynamic || a !== "-c")
+      const [key = "", ...value] = (next?.text ?? "").split("=");
+      if (next && a === "-c" && RUNS_VALUE.test(key))
+        value.join("=") && nested({ ...next, text: value.join("=") }, `\`${key}\``, x);
+      else if (a !== "-c" || !HARMLESS.test(key))
         refuse(
           "push",
-          "a git setting given on the command line can redirect a push. Leave it out.",
+          "this git setting can redirect a push or make git run a program. Leave it out.",
         );
       i++;
     }
@@ -492,14 +610,26 @@ function git(args: Word[], x: Ctx, depth = 0): undefined {
     (/^(subtree|svn)$/.test(sub.text) && /push|dcommit/.test(texts(rest).join(" ")))
   )
     refuse("push", `use \`git push ${ownPush(p)}\`.`);
-  if (sub.text === "config") {
-    const key = operands(rest);
-    const reads =
-      rest.some((w) => /^(--get|--list|-l$)/.test(w.text)) ||
-      /^(get|list)$/.test(key[0]?.text ?? "");
-    if (!reads && key.length > 1 && key.some((w) => w.dynamic || configKey(w.text)))
-      refuse("push", "this git setting can redirect a push.");
+  if (sub.text === "config" && !readsConfig(rest))
+    refuse(
+      "push",
+      "a git setting can redirect a push or make git run a program, in every worktree of this repository. `git config` may only read here; for one command, `git -c user.name=…` works.",
+    );
+  // Text that git hands to a shell.
+  if (/^(rebase|difftool|fetch|pull|clone|ls-remote|archive)$/.test(sub.text))
+    for (const w of values(rest, "ir", "x", "(?:exec|extcmd|upload-pack)"))
+      nested(w, `what \`git ${sub.text}\` runs`, { ...x, cwd: at });
+  const verb = rest.findIndex((w) => w.text === (sub.text === "bisect" ? "run" : "foreach"));
+  if (/^(bisect|submodule)$/.test(sub.text) && verb >= 0) {
+    const ws = rest.slice(verb + 1).filter((w) => !/^(--recursive|--quiet|-q)$/.test(w.text));
+    nested(
+      { text: texts(ws).join(" "), dynamic: ws.some((w) => w.dynamic) },
+      `what \`git ${sub.text}\` runs`,
+      { ...x, cwd: at },
+    );
   }
+  if (/^(init|clone)$/.test(sub.text) && rest.some((w) => w.text.startsWith("--te")))
+    refuse("push", "a template can install git hooks. Leave it out.");
   if (sub.text === "remote") {
     // The same settings by another door: `origin` would stop being the remote that was checked.
     const verb = operands(rest)[0];
@@ -515,10 +645,37 @@ function git(args: Word[], x: Ctx, depth = 0): undefined {
   }
 }
 
-const configKey = (s: string) =>
-  /^(alias|remote|push|url|branch|include|includeif)\.|^core\.(hookspath|sshcommand|gitproxy|worktree)/i.test(
-    s,
+/** Settings a single command may be given. A list of the dangerous ones would have to follow every git release. */
+const HARMLESS =
+  /^(user\.(name|email)|(color|advice|log|status|i18n|column)\.[\w.]+|(commit|tag)\.gpgsign|core\.(quotepath|autocrlf|safecrlf|eol|abbrev|whitespace|longpaths|ignorecase|filemode)|diff\.(algorithm|renames|renamelimit|context|noprefix|mnemonicprefix|colormoved)|merge\.(conflictstyle|renames|renamelimit|ff)|rebase\.(autosquash|autostash|updaterefs)|pull\.(rebase|ff)|fetch\.(prune|parallel)|init\.defaultbranch|rerere\.enabled|gc\.auto|grep\.(linenumber|patterntype))$/i;
+/** Settings whose value git runs as a command: the value is judged. */
+const RUNS_VALUE = /^(core\.(editor|pager)|sequence\.editor|pager\.\w+)$/i;
+
+function readsConfig(rest: Word[]): boolean {
+  const plain: Word[] = [];
+  const flags: string[] = [];
+  for (let i = 0; i < rest.length; i++) {
+    const w = rest[i] as Word;
+    if (!w.text.startsWith("-")) plain.push(w);
+    else {
+      flags.push(w.text);
+      if (/^(-f|--(file|blob|type|default|url|value|comment))$/.test(w.text)) i++;
+    }
+  }
+  const first = plain[0]?.text ?? "";
+  if (/^(set|unset|edit|rename-section|remove-section)$/.test(first)) return false;
+  if (/^(get|list)$/.test(first) || flags.some((f) => /^(--get|--list$|-l$)/.test(f))) return true;
+  // `git config user.name` reads too, unless a flag says otherwise.
+  return (
+    plain.length === 1 &&
+    !plain[0]?.dynamic &&
+    flags.every((f) =>
+      /^(-f|-z|--(global|system|local|worktree|null|name-only|show-origin|show-scope|includes|no-includes|bool|int|bool-or-int|path|no-type|(file|blob|type|default)(=.*)?))$/.test(
+        f,
+      ),
+    )
   );
+}
 const ownPush = (p: Policy) =>
   `${p.pushTo[0] ?? "origin"} HEAD:refs/heads/${p.branch ?? "<your branch>"}`;
 
@@ -540,14 +697,14 @@ function push(args: Word[], at: string | null, { p, all }: Ctx): undefined {
     const a = args[i] as Word;
     if (a.dynamic) no("the push has a part only the shell knows.");
     if (/^(-o|--push-option)$/.test(a.text)) i++;
-    else if (
-      /^(--all|--branches|--mirror|--tags|--delete|--prune|--repo|--receive-pack|--exec)/.test(
-        a.text,
-      ) ||
-      /^-[a-z]*d/.test(a.text)
-    )
-      no(`\`${a.text}\` reaches other branches.`);
     else if (!a.text.startsWith("-")) refs.push(a);
+    // The options that stay on this branch: git also takes the others shortened (`--mirr`).
+    else if (
+      !/^(-[ufvqn46]+|--(set-upstream|force|force-with-lease(=.*)?|force-if-includes|verbose|quiet|no-verify|verify|porcelain|progress|no-progress|dry-run|atomic|(no-)?thin|ipv[46]|push-option=.*|no-tags|no-follow-tags|(no-)?signed(=.*)?|no-recurse-submodules|recurse-submodules=(no|check)))$/.test(
+        a.text,
+      )
+    )
+      no(`\`${a.text}\` can reach other branches or tags.`);
   }
   const [remote, ...specs] = texts(refs);
   if (!remote || !specs.length)
