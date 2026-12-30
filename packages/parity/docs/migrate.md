@@ -809,7 +809,10 @@ checkout: the npm package does not carry `agents/`.
   with few rights are the wall; this is the guard in front of it. `git config` is read-only for the
   agent, and `xargs` may not run a command that changes files (use `find … -exec … {} +`).
 - **What it may do when you say so.** A CMS publish and a deploy are parked as a question
-  (`/parity:decide`, the hub). No answer is never a yes. `approve` covers one run of exactly that call.
+  (`/parity:decide`, the hub). No answer is never a yes. `approve` covers one run of exactly that call,
+  with all its arguments, in that directory. The policy refuses the commands by which an agent would
+  answer itself, but the answer is a line in a file the agent's OS user can write: a script that writes it
+  is not seen. So a recorded yes is a guard, not a proof that a person gave it.
 - **How it ends.** `done` (only with a success result), `failed`, `limited` (budget, turns or the account's
   limit, with the reset time), `parked`, `aborted` or `lost` (no result at all). What was not finished is
   committed and pushed to the task's branch, without `.env*` and key files, and the session id is in

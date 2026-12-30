@@ -1,4 +1,4 @@
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { dispatchTools } from "../../src/hub/dispatch-tools.ts";
@@ -22,15 +22,19 @@ afterEach(() => {
 const DEPLOY = "wrangler deploy --env preview";
 type Answer = { behavior: string; message?: string; interrupt?: boolean };
 /** One dispatch whose agent tries these commands. */
-async function attempt(...commands: string[]): Promise<{ out: DispatchResult; said: Answer[] }> {
+const attempt = (...commands: string[]) =>
+  calls(...commands.map((command) => ({ input: { command, description: `${Math.random()}` } })));
+async function calls(
+  ...list: Array<{ tool?: string; input: Record<string, unknown>; cwd?: string }>
+): Promise<{ out: DispatchResult; said: Answer[] }> {
   const said: Answer[] = [];
   const sdk = fakeSdk(async function* (_, call) {
     yield INIT;
-    for (const command of commands)
-      said.push(await call("Bash", { command, description: `${Math.random()}` }));
+    for (const c of list) said.push(await call(c.tool ?? "Bash", c.input, undefined, c.cwd));
     yield said.some((a) => a.interrupt) ? failure("error_during_execution") : success();
   });
-  return { out: await dispatch(r.input({ task: { card: "7" } }), sdk.deps), said };
+  const agent = list.some((c) => c.tool) ? "deployer" : "fixer";
+  return { out: await dispatch(r.input({ agent, task: { card: "7" } }), sdk.deps), said };
 }
 const answer = (text: string) => {
   const open = readQuestions(r.dir).filter((q) => q.status === "open");
@@ -71,6 +75,44 @@ it("a yes covers one run of exactly that call", async () => {
   // The one that was used is spent.
   answer("deny");
   expect((await attempt(DEPLOY)).out.status).toBe("parked");
+});
+
+it("shows and binds every argument of a tool that is not Bash", async () => {
+  const tool = "mcp__plugin_parity_deco-control-plane__SITE_CREATE";
+  const input = { site: "acme", description: "first", timeout: 5 };
+  await calls({ tool, input });
+  expect(readQuestions(r.dir)[0]?.question).toContain(JSON.stringify(input));
+  answer("approve");
+  for (const other of [{ description: "SECOND" }, { timeout: 999 }]) {
+    const { said } = await calls({ tool, input: { ...input, ...other } });
+    expect(said[0]).toMatchObject({ behavior: "deny", interrupt: true });
+    answer("deny");
+  }
+  expect((await calls({ tool, input })).said[0]?.behavior).toBe("allow");
+});
+
+it("shows and binds what changes how a command runs", async () => {
+  await calls({ input: { command: DEPLOY, run_in_background: true } });
+  expect(readQuestions(r.dir)[0]?.question).toContain('{"run_in_background":true}');
+  answer("approve");
+  expect((await calls({ input: { command: DEPLOY } })).out.status).toBe("parked");
+  answer("approve");
+  // The model's own words about a command, a longer wait and a spelled-out default change nothing.
+  const same = { command: DEPLOY, description: "x", timeout: 9, run_in_background: false };
+  expect((await calls({ input: same })).said[0]?.behavior).toBe("allow");
+});
+
+it("shows and binds the directory", async () => {
+  const app = join(r.work, "apps", "a");
+  mkdirSync(app, { recursive: true });
+  const input = { command: DEPLOY };
+  await calls({ input, cwd: app });
+  expect(readQuestions(r.dir)[0]?.question).toContain('in "apps/a"');
+  answer("approve");
+  expect((await calls({ input })).out.status).toBe("parked");
+  expect(readQuestions(r.dir).at(-1)?.question).not.toContain("apps");
+  answer("deny");
+  expect((await calls({ input, cwd: app })).said[0]?.behavior).toBe("allow");
 });
 
 it.each(["deny", "not now", "approve the other one"])(

@@ -12,7 +12,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
   EffortLevel,
@@ -515,11 +515,13 @@ async function consume(
       input: args,
       reason: `${v.action}: ${v.reason}`,
     });
+    const where = cwds.get(call.toolUseID);
     let a: ApprovalAnswer;
     try {
       a = askOwner(dir, {
         verdict: v,
         tool: toolName,
+        cwd: where && relative(repo.root, realpathSync(where)),
         input: args,
         agent: input.agent,
         task: repo.branch ?? repo.root,
