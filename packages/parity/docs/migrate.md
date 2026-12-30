@@ -978,6 +978,15 @@ asks again. One answer at a time: run a page's loop, move the phase, park a ques
   failures in a row ask a person. Each step runs on the organization's credentials when people sign in; with no
   GitHub credential the step fails with the reason. `client-notes` stays a person's: a client's note is a
   proposal only a person turns into a decision.
+- **Template bootstrap.** `template-bootstrap` runs `runTemplateBootstrap` (`src/hub/template-bootstrap.ts`,
+  `template-end`). In a worktree of its own it copies the target's template (`bootstrap.template` in
+  `src/migrate/targets/index.ts`, its current default branch) and the starter theme the capture wrote (to
+  `bootstrap.themeAt`), commits, and fast-forwards `target.branch` with a plain push; then it records
+  `conventions.packageManager` from the template's lockfile. It never writes the default branch: when
+  `target.branch` is the default branch it pushes `parity/template-bootstrap`, opens a PR into it and waits for a
+  person to merge it. A branch that already holds code (anything but a README, a licence, `.github`, git files)
+  is `adopted` as it is, and the end says what it found. A `deco-fresh` source is `skipped`: `deco-migrate`
+  scaffolds it. `bootstrapped`, `adopted` and `skipped` move the phase to `workflows`.
 - **Preflight.** Before a page loop (or a step) writes to the target, the loop asks `targetPreflight`: a run that
   would write to an unprotected default branch, or that cannot tell, parks `run: preflight` and waits; it is
   asked again at the next write, and never passes on a refusal.

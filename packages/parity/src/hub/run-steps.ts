@@ -13,6 +13,7 @@ import { runPlan } from "./plan-step.ts";
 import type { RunLoopDeps } from "./run-loop.ts";
 import { STEP_ENDS, type StepId } from "./run-router.ts";
 import { runTargetRepo, targetPreflight } from "./target-repo.ts";
+import { runTemplateBootstrap } from "./template-bootstrap.ts";
 
 export interface RunAccess {
   credential?: () => OrgCredential;
@@ -54,6 +55,8 @@ export function runSteps(dir: string, a: RunAccess): Pick<RunLoopDeps, "steps" |
         ),
       "target-repo": (signal) =>
         withEnv("target-repo", (env) => runTargetRepo({ dir, signal }, { env })),
+      template: (signal) =>
+        withEnv("template", (env) => runTemplateBootstrap({ dir, signal }, { env })),
     },
     preflight: (signal) =>
       withGitAccess(a.git, async () => {

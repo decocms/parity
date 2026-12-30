@@ -4,6 +4,14 @@ Loaded by explicit path from `skills/migration-orchestrator/SKILL.md`.
 Not a registered skill — no always-on cost.
 
 ### repo-setup / template-bootstrap
+**In the hub, both are code.** `parity loop run` runs `repo-setup` as `runTargetRepo`
+(`packages/parity/src/hub/target-repo.ts`) and `template-bootstrap` as `runTemplateBootstrap`
+(`packages/parity/src/hub/template-bootstrap.ts`): the template and the starter theme of the
+target's adapter (`bootstrap` in `src/migrate/targets/index.ts`) land as the first commit of
+`target.branch`, never on the default branch (when the migration lands there, as a PR a person
+merges), and never over a branch that already has code, which is adopted as it is. The steps
+below are what a plugin session does by hand.
+
 **Skip this whole phase in reconcile-only mode** (the target the user pointed at
 is already a scaffolded `faststore-v4`/`tanstack-deco` repo — see `reconcile`).
 Also skip when the source is `deco-fresh` (`deco-migrate` scaffolds instead).

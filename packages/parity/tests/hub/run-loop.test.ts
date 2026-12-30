@@ -431,7 +431,8 @@ describe("phases of steps", () => {
     // The plan and the target repository, each writing only its end, as `runPlan` and `runTargetRepo` do last.
     const plan = vi.fn(async () => emitEvent(s.dir, "plan-end", { status: "planned" }));
     const target = vi.fn(async () => emitEvent(s.dir, "target-repo-end", { status: "ready" }));
-    const more = await run({ steps: { discovery, plan, "target-repo": target } });
+    const template = vi.fn(async () => emitEvent(s.dir, "template-end", { status: "adopted" }));
+    const more = await run({ steps: { discovery, plan, "target-repo": target, template } });
     // No end on record is no discovery: it runs again, then each phase of steps in turn, up to one by hand.
     expect(more.decisions).toEqual([
       "discovery #1",
@@ -440,11 +441,15 @@ describe("phases of steps", () => {
       "phase repo-setup",
       "target-repo #1",
       "phase template-bootstrap",
-      "park run: phase template-bootstrap",
+      "template #1",
+      "phase workflows",
+      "park run: phase workflows",
     ]);
     same(more.decisions);
-    expect([discovery, plan, target].map((f) => f.mock.calls.length)).toEqual([1, 1, 1]);
-    expect(state().phase).toBe("template-bootstrap");
+    expect([discovery, plan, target, template].map((f) => f.mock.calls.length)).toEqual([
+      1, 1, 1, 1,
+    ]);
+    expect(state().phase).toBe("workflows");
   });
 
   it("waits on the question a step parked, by id, and runs it again once it is answered", async () => {
@@ -489,6 +494,13 @@ describe("phases of steps", () => {
     await run({ page, preflight });
     expect(readQuestions(s.dir).length).toBe(1);
     expect(page).not.toHaveBeenCalled();
+
+    // The template copy writes to the target too.
+    s.cleanup();
+    s = site({ phase: "template-bootstrap" }, ["/"]);
+    const template = vi.fn(async () => {});
+    expect(await run({ steps: { template }, preflight })).toMatchObject({ end: "waiting" });
+    expect(template).not.toHaveBeenCalled();
   });
 
   it("asks a person after two failed discoveries in a row, and waits for the contract without asking anyone", async () => {

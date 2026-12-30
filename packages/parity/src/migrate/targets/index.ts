@@ -32,6 +32,12 @@ export interface Target {
    * migration, so `login-flow` reports it as info instead of a defect.
    */
   platformLogin?: boolean;
+  /**
+   * How `template-bootstrap` scaffolds a repository with no code yet (`phases/repo-setup.md`): the public
+   * template whose tree is copied (its current default branch, not `--template`, so each migration inherits its
+   * latest fixes), and where the starter theme lands in it. Absent = this target has no template to copy.
+   */
+  bootstrap?: { template: string; themeAt: string };
   /** Framework major this target emits (`tanstack-deco`: @decocms/blocks 8). Absent: not versioned. */
   frameworkMajor?: number;
 }
@@ -56,6 +62,11 @@ const FASTSTORE_V4: Target = {
   },
   // `@faststore/cli` mandates the `--fs-*` SCSS token contract, so the output is SCSS.
   theme: { filename: "custom-theme.scss", build: buildFastStoreTheme },
+  // The playbook: "Drop it in `src/themes/`", replacing the template's example brand theme.
+  bootstrap: {
+    template: "deco-sites/storefront-faststore",
+    themeAt: "src/themes/custom-theme.scss",
+  },
   platformLogin: true,
 };
 
@@ -66,6 +77,12 @@ const FASTSTORE_NEXT: Target = {
     return skill("migration-prompt", "target-faststore-deco-file.md");
   },
   theme: { filename: "theme.css", build: buildFastStoreNextTheme },
+  // A Tailwind `@theme` block to merge into the template's own, by a porter: put beside it, imported by nothing,
+  // so the template builds as it is until then.
+  bootstrap: {
+    template: "deco-sites/faststore-next-template",
+    themeAt: "src/styles/starter-theme.css",
+  },
   platformLogin: true,
 };
 
@@ -77,6 +94,11 @@ const TANSTACK_DECO: Target = {
   },
   frameworkMajor: 8,
   theme: { filename: "theme.css", build: buildTanstackDecoTheme },
+  // As faststore-deco-file: a starting point to reconcile with the template's tokens, not a file to drop in.
+  bootstrap: {
+    template: "deco-sites/storefront-tanstack",
+    themeAt: "src/styles/starter-theme.css",
+  },
 };
 
 export const TARGETS: Record<string, Target> = {

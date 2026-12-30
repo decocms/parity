@@ -61,7 +61,7 @@ export interface RunLoopOutcome {
 }
 
 /** The steps that write to the target repository; the target-repo step runs its own preflight. */
-const WRITES_TARGET: ReadonlySet<StepId> = new Set<StepId>([]);
+const WRITES_TARGET: ReadonlySet<StepId> = new Set<StepId>(["template"]);
 const PREFLIGHT = "run: preflight";
 
 /** A run of a dozen pages takes a few dozen; past this, something repeats in a way the check below misses. */

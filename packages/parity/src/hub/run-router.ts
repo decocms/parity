@@ -44,6 +44,8 @@ export const STEP_ENDS = {
   plan: { event: "plan-end", done: ["planned"] },
   /** `runTargetRepo` (`target-repo.ts`): adopt or create the repository, its branch, Actions off. */
   "target-repo": { event: "target-repo-end", done: ["ready"] },
+  /** `runTemplateBootstrap` (`template-bootstrap.ts`): the template and the starter theme, or why none. */
+  template: { event: "template-end", done: ["bootstrapped", "adopted", "skipped"] },
 } as const satisfies Record<string, { event: string; done: readonly string[] }>;
 export type StepId = keyof typeof STEP_ENDS;
 
@@ -171,12 +173,6 @@ const BY_HAND: Record<string, { file: string; todo: string; next: string[]; issu
     next: ["repo-setup"],
     issue: "#966",
   },
-  "template-bootstrap": {
-    file: "repo-setup.md",
-    todo: "copy the target's starter theme into the repository",
-    next: ["workflows"],
-    issue: "#966",
-  },
   workflows: {
     file: "workflows.md",
     todo: "scaffold the CI files (inactive) and set up the preview deploys",
@@ -269,6 +265,7 @@ const BY_STEPS: Record<string, { steps: StepId[]; next: (s: RunState) => string 
     // `framework-upgrade.md`: an upgrade in place has a scaffold already, and goes there instead.
     next: (s) => (s.kind === "framework-upgrade" ? "framework-upgrade" : "template-bootstrap"),
   },
+  "template-bootstrap": { steps: ["template"], next: () => "workflows" },
 };
 /** Where a step's own question waits when its end names none (a discovery from before it recorded the id). */
 const PARKS: Partial<Record<StepId, string>> = { discovery: "discovery: source" };

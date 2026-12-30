@@ -94,7 +94,7 @@ export function repoSlug(v: unknown): string | null {
 const NAME = /^[\w.][\w./-]*$/;
 
 /** A gh/git caller bound to one checkout and one credential. */
-function tools(cwd: string, deps: TargetRepoDeps, signal: AbortSignal) {
+export function tools(cwd: string, deps: TargetRepoDeps, signal: AbortSignal) {
   const run = deps.run ?? ((argv, o) => runProcess(argv, o));
   const gh = (...args: string[]) => run(["gh", ...args], { cwd, env: deps.env, signal });
   // As in `dispatch-git.ts`: agents write to this checkout, so git runs here as in a repository nobody vetted.
@@ -109,8 +109,8 @@ function tools(cwd: string, deps: TargetRepoDeps, signal: AbortSignal) {
     );
   return { gh, git };
 }
-type Tools = ReturnType<typeof tools>;
-const said = (r: { out: string; err: string }) =>
+export type Tools = ReturnType<typeof tools>;
+export const said = (r: { out: string; err: string }) =>
   (r.err || r.out).trim().split("\n").slice(-2).join(" / ").slice(0, 300) || "no output";
 
 /**
@@ -436,7 +436,7 @@ const LOCKS: Array<[RegExp, string]> = [
   [/^yarn\.lock$/, "yarn"],
   [/^package-lock\.json$/, "npm"],
 ];
-async function packageManagerOf(
+export async function packageManagerOf(
   t: Tools,
   branch: string,
 ): Promise<{ pm: string } | { two?: string; reason: string }> {

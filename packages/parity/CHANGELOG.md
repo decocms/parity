@@ -57,6 +57,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **The run loop runs the plan and the target repository (#966 c, d).** `reconcile` and `repo-setup` are steps of
   `parity loop run --run` and the hub's run, in the same shape as discovery, on the organization's credentials.
   Before a page loop writes to the target, a preflight refusal parks `run: preflight`; it never passes.
+* **Template bootstrap in the hub (#966 d).** `template-bootstrap` copies the target's template and its starter
+  theme as the first commit of the migration branch, from each target's adapter (`bootstrap` in
+  `migrate/targets/index.ts`). Never on the default branch (a PR a person merges when the migration lands
+  there), never over a branch that has code: that one is adopted as it is, and the event says so.
 
 ### Security
 
