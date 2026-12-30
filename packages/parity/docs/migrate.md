@@ -814,6 +814,23 @@ checkout: the npm package does not carry `agents/`.
 - **What it records.** `agent-start` / `agent-stop` / `review-verdict` in `events.jsonl`, every message in the
   step ledger, one line in `llm-usage.jsonl`.
 
+### The worker (`src/hub/worker.ts`)
+
+A loop hands a task to a worker and does not know which machine that is. A task names an isolation key and a
+branch, never a path; git carries the work; the worker beats while it is on it, and stops when its signal
+aborts. The local worker keeps one git worktree per key under `.parity/worktrees/`:
+
+- **One at a time.** Tasks with the same key wait for each other, across processes too. A lock of a dead
+  process is taken over.
+- **Nothing is lost.** A writer starts from its branch on the remote, or from its own unfinished files when
+  they are still there. Before another branch takes the worktree, loose work is committed and pushed; when
+  that fails the task fails and the files stay. What a reading task changed (a build that rewrites generated
+  files) goes to a local ref, `refs/parity/left/<sha>`.
+- **Removed only when it is on a remote.** Otherwise it is kept and named with the reason.
+- **Resume.** A paused session is resumed only by the same agent on the same work, in the same worktree, on
+  the same machine. Anywhere else the task starts a new session from the pushed work.
+- **Commands** (a build) run without the hub's credentials and leave no process behind.
+
 ### Re-capturing does not revert decisions
 
 `buildMigrationPlan` writes every row `pending`, because the capture is all it knows. Running
