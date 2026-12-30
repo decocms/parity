@@ -77,8 +77,8 @@ export interface GitHub {
   /** The open PR of a branch. */
   find(branch: string): Promise<number | null>;
   head(pr: number): Promise<{ branch: string; sha: string }>;
-  /** Where that exact commit is deployed. An older deploy would judge other code. */
-  preview(sha: string): Promise<string | null>;
+  /** Where that exact commit is deployed. An older deploy would judge other code. Null = nothing final yet. */
+  preview(sha: string): Promise<{ url: string } | { failed: string; logUrl?: string } | null>;
 }
 
 export interface PageLoopDeps {
@@ -383,7 +383,7 @@ export async function runPageLoop(
     const pr = lead && hasPr(lead) ? prNumbers(lead.pr, raw.target?.repo).at(-1) : undefined;
     const step = stepOf(d);
     let head: { branch: string; sha: string } | undefined;
-    let preview: string | null = null;
+    let preview: Awaited<ReturnType<GitHub["preview"]>> = null;
     try {
       if (pr) head = await deps.github.head(pr);
       if (head && /^(gate|deterministic|qa)$/.test(step))
@@ -407,6 +407,12 @@ export async function runPageLoop(
       startStep(dir, { id, step, cards: d.cards, page: d.page, round: d.round });
       return stopStep(dir, { id, step, page: d.page, outcome: "failed", reason });
     }
+    if (preview && "failed" in preview) {
+      // A PR that does not deploy did not pass, whichever step was waiting for it: its writer gets the log.
+      startStep(dir, { id, step, cards: d.cards, page: d.page, round: d.round });
+      const { failed: reason, logUrl } = preview;
+      return stopStep(dir, { id, step, page: d.page, outcome: "changes", reason, logUrl });
+    }
     const x: StepContext = {
       dir,
       state: raw,
@@ -419,7 +425,7 @@ export async function runPageLoop(
       events: readEvents(dir),
       branch: head?.branch ?? (WRITERS.has(step) ? branchFor(cards) : null),
       pr,
-      preview,
+      preview: preview?.url ?? null,
     };
     if (step === "qa" && !preview)
       return handOver(d, pr, `no deploy of the current head of PR ${pr} is known`);
@@ -582,12 +588,21 @@ export function github(dir: string, repoDir: string, repo?: string, retryMs = 2_
       return { branch: r.headRefName, sha: r.headRefOid };
     },
     preview: async (sha) => {
+      let failed: { failed: string; logUrl?: string } | null = null;
+      let pending = false;
       for (const d of (await json(["api", `${api}?sha=${sha}`])).slice(0, 5)) {
         const s = (await json(["api", `${api}/${d.id}/statuses`]))[0];
         if (s?.state === "success" && /^https?:\/\//.test(s.environment_url ?? ""))
-          return s.environment_url;
+          return { url: s.environment_url };
+        if (/^(failure|error)$/.test(s?.state))
+          failed ??= {
+            failed: `the deploy of ${sha.slice(0, 8)} ended in ${s.state}${s.description ? `: ${s.description}` : ""}`,
+            logUrl: s.log_url || s.target_url || undefined,
+          };
+        else if (!/^(success|inactive)$/.test(s?.state)) pending = true;
       }
-      return null;
+      // One commit can have several deploys: while one is still being made, a failed one is not the answer.
+      return pending ? null : failed;
     },
   };
 }

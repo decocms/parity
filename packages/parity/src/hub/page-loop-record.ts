@@ -86,9 +86,27 @@ export function startStep(
 
 export function stopStep(
   dir: string,
-  s: { id: string; step: string; page: string; outcome: StepOutcome; reason?: string },
+  s: {
+    id: string;
+    step: string;
+    page: string;
+    outcome: StepOutcome;
+    reason?: string;
+    /** A page to read, apart from `reason`: the redaction there takes a long path for a secret. */
+    logUrl?: string;
+  },
 ): void {
-  emitEvent(dir, "step-stop", { ...s, reason: s.reason && brief(s.reason, 600) });
+  emitEvent(dir, "step-stop", {
+    ...s,
+    reason: s.reason && brief(s.reason, 600),
+    logUrl: s.logUrl && plainUrl(s.logUrl),
+  });
+}
+/** Without the places a URL carries a credential in: the user, the query, the fragment. */
+function plainUrl(url: string): string | undefined {
+  if (!/^https?:/.test(url) || !URL.canParse(url)) return undefined;
+  const { origin, pathname } = new URL(url);
+  return origin + pathname;
 }
 
 /** An agent's end, when its dispatch did not write one: it never started, or its worker is gone. */

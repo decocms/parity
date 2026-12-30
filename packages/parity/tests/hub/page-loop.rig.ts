@@ -158,7 +158,7 @@ export function site(state: object = {}, pages = ["/"]) {
     sync: async () => {},
     find: async () => (writers ? 7 : null),
     head: async () => HEAD,
-    preview: async () => "https://pr-7.example.com",
+    preview: async () => ({ url: "https://pr-7.example.com" }),
     merged() {
       const cards = Object.fromEntries(
         (

@@ -85,7 +85,7 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
     const reasons =
       Array.isArray(said?.reasons) && said.reasons.length
         ? said.reasons
-        : [end?.reason ?? end?.signal];
+        : [end?.reason ?? end?.signal, end?.logUrl && `its log: ${end.logUrl}`];
     return reasons.filter(Boolean).map((r) => `- ${String(end?.step ?? end?.agent ?? id)}: ${r}`);
   });
   const facts: Record<string, unknown> = {

@@ -365,6 +365,38 @@ describe("steps the hub does not do", () => {
     expect(await loop({}, stop.signal)).toMatchObject({ end: "paused", questions: [] });
   });
 
+  it("sends a PR whose deploy failed back to its writer with the log, whichever step waited for it", async () => {
+    const steps = ["gate", "deterministic", "qa"];
+    expect(steps).toHaveLength(3);
+    for (const step of steps) {
+      const route = [{ step: "fixer" }, { step }, { step: "merge" }];
+      s = site({ queue: [card("C-1", { status: "in_review", pr: "7", prState: "open", route })] });
+      let asked = 0;
+      const live = s.github.preview;
+      s.github.preview = async (sha) =>
+        asked++
+          ? live(sha)
+          : {
+              failed: "the deploy of aaaaaaaa ended in failure",
+              logUrl: "https://me:pw@ci.example.com/acme/store/actions/runs/123456789012?key=k#x",
+            };
+      const out = await loop();
+      expect(short(out.decisions).slice(0, 3)).toEqual([
+        `${step} [C-1] r0 #1`,
+        "fixer [C-1] r0 #1",
+        `${step} [C-1] r0 #1`,
+      ]);
+      // One answer was enough to go on, and nothing was started to judge a build that is not there.
+      expect(s.events("step-stop")[0]).toMatchObject({ step, outcome: "changes" });
+      const prompt = (s.tasks[0]?.job as { prompt: string }).prompt;
+      expect(s.tasks[0]?.write).toBe(true);
+      expect(prompt).toContain("ended in failure");
+      expect(prompt).toContain("https://ci.example.com/acme/store/actions/runs/123456789012\n");
+      expect(readFileSync(join(s.dir, "events.jsonl"), "utf8")).not.toMatch(/pw@|key=k/);
+      if (step !== "qa") s.cleanup();
+    }
+  });
+
   it("does not let QA judge another build than the PR's", async () => {
     const c = card("C-1", { status: "in_review", pr: "7", prState: "open" });
     s = site({ queue: [c], gates: { 7: { steps: { build: "passed" }, review: "approved" } } });
@@ -632,10 +664,37 @@ describe("GitHub", () => {
       return JSON.stringify(said[k]);
     });
     const gh = github(s.dir, s.work, "acme/store", 1);
-    expect(await gh.preview("abc")).toBe("https://one.example.com");
+    expect(await gh.preview("abc")).toEqual({ url: "https://one.example.com" });
     expect(await gh.preview("new")).toBeNull();
     expect(await gh.find("parity/x")).toBeNull();
     await expect(gh.head(7)).rejects.toThrow(/pr view 7/);
+  });
+
+  it("tells a deploy that failed from one that is still being made", async () => {
+    s = site();
+    const LOG = "https://ci.example.com/log/1";
+    const bad = { state: "failure", description: "npm ci exited 1", log_url: LOG };
+    const ok = { state: "success", environment_url: "https://one.example.com" };
+    const preview = (...latest: Array<object | null>) => {
+      setGhRunner(async (args) => {
+        const n = /deployments\/(\d+)\/statuses/.exec(args.join(" "))?.[1];
+        const s = n === undefined ? null : latest[Number(n)];
+        return JSON.stringify(n === undefined ? latest.map((_, id) => ({ id })) : s ? [s] : []);
+      });
+      return github(s.dir, s.work, "acme/store", 1).preview("a".repeat(40));
+    };
+    const failed = "the deploy of aaaaaaaa ended in failure: npm ci exited 1";
+    expect(await preview(bad)).toEqual({ failed, logUrl: LOG });
+    expect(await preview({ state: "error" })).toMatchObject({
+      failed: "the deploy of aaaaaaaa ended in error",
+    });
+    // The commit is deployed somewhere, or it still may be.
+    expect(await preview(bad, ok)).toEqual({ url: "https://one.example.com" });
+    const making = ["queued", "in_progress", "pending"].map((state) => ({ state }));
+    expect(making).toHaveLength(3);
+    for (const m of [...making, null]) expect(await preview(bad, m)).toBeNull();
+    // An old one that was taken down says nothing against the failure.
+    expect(await preview(bad, { state: "inactive" })).toMatchObject({ failed });
   });
 
   it("asks again when a read failed, a few times, and never reads the failure as no PR", async () => {
