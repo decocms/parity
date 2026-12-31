@@ -209,7 +209,6 @@ export async function runFrameworkUpgrade(
           `${bt.branch} does not depend on @decocms/blocks: there is no v7 site to upgrade`,
         );
       const env = commandEnv(join(tree.path, "..", ".home"), join(tree.path, "..", ".cache"));
-      mkdirSync(env.HOME as string, { recursive: true });
       const run = deps.run ?? runProcess;
       const sh = async (argv: string[], cwd: string) => {
         const r = await run(argv, { cwd, env, signal, timeoutMs: COMMAND_TIMEOUT_MS });

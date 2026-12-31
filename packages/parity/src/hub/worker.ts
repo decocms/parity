@@ -199,8 +199,8 @@ export function runProcess(
  * download only: a bare `--mutex` covers `yarn run` too, and a build that calls `yarn` waits for its own parent.
  */
 export function commandEnv(home: string, cache: string): NodeJS.ProcessEnv {
-  mkdirSync(cache, { recursive: true });
   const mutex = JSON.stringify(`file:${join(cache, "yarn.mutex")}`);
+  for (const d of [home, cache]) mkdirSync(d, { recursive: true });
   writeFileSync(
     join(home, ".yarnrc"),
     ["install", "add"].map((c) => `--${c}.mutex ${mutex}\n`).join(""),
