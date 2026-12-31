@@ -229,6 +229,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+* **The hub and the loops parse only what was appended to `events.jsonl` (#872).** They read the whole log a dozen
+  times per decision and per request. `readEvents` now keeps what it parsed per file and reads the new bytes only; a
+  file that was replaced, cut or rewritten is read again from the start. At 20,000 events a run decision went from
+  130 ms to 33 ms and a page decision from 75 ms to 20 ms.
 * **The package carries the agent prompts and their knowledge (#907).** `dist/agent-kit/` holds `agents/*.md`,
   the `source-*` / `target-*` playbooks, `skills/knowledge/` and the other skills the prompts name, so the
   hub's dispatch works from an npm install with no parity checkout. In a checkout it still reads them from the
