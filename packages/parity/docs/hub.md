@@ -569,7 +569,8 @@ organization's credential, never the hub's own.
   automatic. On one that already existed it turns off somebody's workflows, so the contract has to name it
   (`disable-actions:<owner>/<name>` in `autonomy.authorized`) or the run waits, before its first push, for the
   answer to `repo-setup: disable-actions:<owner>/<name>`: `disable` or `keep on`. When it cannot be switched
-  off, a question is parked and the run goes on. **`conventions.packageManager`** from the lockfile of the
+  off, on either kind of repository, the run waits on the same question and pushes nothing: switched off by hand
+  (it reads the state again), or `keep on`. **`conventions.packageManager`** from the lockfile of the
   migration branch, else the `packageManager` field; two lockfiles are asked, none is left unrecorded.
 
 Values already on record are kept. Not here yet: the template copy and the starter theme, and
