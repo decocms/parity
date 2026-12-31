@@ -23,6 +23,7 @@ import type { OptimizeBudget, OptimizeStop } from "./optimize.ts";
 import type { nextAfterGoLiveSources } from "./go-live-sources.ts";
 import type { nextAfterVerification } from "./round-verify.ts";
 import { sorted } from "./router.ts";
+import { CEILING_BLOCKS, ceilingPark } from "./run-ceiling.ts";
 import { awaitsSlice } from "./slices.ts";
 
 /** One page loop, from its `page-loop-start` / `page-loop-end` events. No `end`: it never wrote one. */
@@ -204,6 +205,11 @@ export interface RunState {
   >;
   /** Another live run loop on this migration, by name; null = none. */
   leaseHeldBy: string | null;
+  /**
+   * The run's dollar ceiling (`budget.maxUsd`, `run-ceiling.ts`), when one is set and what is spent reaches it, with
+   * the question that says so. Absent = no ceiling, or under it.
+   */
+  ceiling?: { question: string; why: string };
   /**
    * Open questions parked before the first run loop started: the plugin's, in its own words, whose answers no
    * step of this run reads.
@@ -694,6 +700,28 @@ export function runRoute(state: RunState): RunDecision {
       reason: `${state.leaseHeldBy} runs this migration`,
       facts: {},
     });
+
+  // ---- the run's dollar ceiling ------------------------------------------------------------------
+  // Before any step: at the ceiling nothing new starts. One question, whatever asked first (a dispatch refused at its
+  // door parks the same one). A number answered is the new ceiling, which the input already applied: still reached
+  // here, it was not enough, and is asked again. The contract's delegation does not decide it.
+  if (state.ceiling) {
+    const q = asked(CEILING_BLOCKS, 0);
+    if (q?.status === "open") return waitFor([q.id], state.ceiling.why, { blocks: CEILING_BLOCKS });
+    if (q && answer(q) === "stop")
+      return say({
+        do: "stop",
+        why: "owner",
+        reason: `${q.id} was answered "stop": the run stays at its spending ceiling until budget.maxUsd is raised`,
+        facts: { question: q.id },
+      });
+    return say({
+      do: "park",
+      reason: state.ceiling.why,
+      facts: { blocks: CEILING_BLOCKS, ...(q ? { retried: q.id } : {}) },
+      question: ceilingPark({ question: state.ceiling.question }),
+    });
+  }
 
   // ---- what the plugin left open --------------------------------------------------------------
   // Said once, and the run goes on as the plugin did after it parked them: each step asks what it needs itself.

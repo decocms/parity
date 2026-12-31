@@ -77,6 +77,21 @@ describe("presets are a table over existing options", () => {
     expect(buildIntake(io({ migrationOnly: true })).target).not.toHaveProperty("migrationOnly");
     expect(buildIntake(io({ ...existing })).target).not.toHaveProperty("migrationOnly");
   });
+  it("the spending ceiling: empty is no ceiling and says so; a typed amount reaches the intake as dollars", () => {
+    expect(emptyForm().maxUsd).toBe("");
+    expect(buildIntake(io()).budget).not.toHaveProperty("maxUsd");
+    expect(contractWords(io()).join(" ")).toContain("sem teto de gasto");
+    for (const [typed, usd] of [["80", 80], ["50,5", 50.5], ["US$ 120", 120]] as const) {
+      const i = parseIntake(buildIntake(io({ maxUsd: typed }))).intake;
+      expect(i?.budget?.maxUsd, typed).toBe(usd);
+    }
+    expect(contractWords(io({ maxUsd: "80" })).join(" ")).toContain("gasto total até US$ 80 (preço de tabela)");
+    // A limit that cannot be read stops the start: it must never launch as "no ceiling".
+    for (const bad of ["oitenta", "1.000", "-5", "0"])
+      expect(missing(io({ maxUsd: bad }), ready), bad).toMatchObject({ field: "maxUsd" });
+    expect(missing(io({ maxUsd: "80" }), ready)).toBeNull();
+    expect(changedOptions(io({ maxUsd: "80" }))).toEqual(["maxUsd"]);
+  });
   it("the backend sees the options the preset set, never a preset name", () => {
     const i = parseIntake(buildIntake(applyPreset(io(), "faster"))).intake;
     expect(i?.scope).toMatchObject({ navigation: "decide", rendering: "free", markup: "free" });

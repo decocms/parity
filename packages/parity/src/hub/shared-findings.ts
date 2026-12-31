@@ -42,6 +42,7 @@ import { readEvents, readJson } from "./data.ts";
 import { withWriteLock } from "./dir-lock.ts";
 import { type Json, resultOf } from "./page-loop-record.ts";
 import { prNumbers } from "./queue.ts";
+import { admitDispatch, releaseDispatch } from "./run-ceiling.ts";
 import { type RouterCard, type RouterState, WRITERS, belongs, idOf } from "./router.ts";
 import type { TaskResult, WorkerTask } from "./worker.ts";
 
@@ -378,7 +379,25 @@ export async function lendKnowing(
   signals: string[],
   lend: (t: WorkerTask) => Promise<TaskResult>,
 ): Promise<TaskResult> {
-  if ("argv" in task.job) return lend(task);
+  const job = task.job;
+  if ("argv" in job) return lend(task);
+  // The run's dollar ceiling, here too: a remote worker's `dispatch()` runs on a machine without this log.
+  const over = admitDispatch(dir, { id: task.id, maxBudgetUsd: job.maxBudgetUsd });
+  if (over)
+    return { status: "parked", reason: over.reason, questionId: over.questionId, costUsd: 0 };
+  try {
+    return await lendWith(dir, { ...task, job }, signals, lend);
+  } finally {
+    releaseDispatch(dir, task.id);
+  }
+}
+
+async function lendWith(
+  dir: string,
+  task: WorkerTask & { job: Exclude<WorkerTask["job"], { argv: string[] }> },
+  signals: string[],
+  lend: (t: WorkerTask) => Promise<TaskResult>,
+): Promise<TaskResult> {
   const { agent, prompt, task: about } = task.job;
   const { card, page, component } = about ?? {};
   const by = { dispatchId: task.id, agent, card, page, component };

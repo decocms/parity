@@ -56,6 +56,8 @@ export interface Form {
   markup: "" | "as-source" | "free";
   fixRounds: string;
   maxParallel: string;
+  /** The run's total dollar ceiling (`budget.maxUsd`); "" = no ceiling. */
+  maxUsd: string;
   mode: "" | "autonomous" | "supervised";
   /** Let the run settle as-is / upgrade itself (recorded, reversible). Off = the owner decides. */
   delegate: boolean;
@@ -87,6 +89,7 @@ const BASE = {
   prMode: "merge",
   fixRounds: "10",
   maxParallel: "3",
+  maxUsd: "",
   mode: "autonomous",
   delegate: false,
   allowCreateRepo: true,
@@ -290,6 +293,11 @@ export function newRepoName(f: Form): string {
 // ---- the intake -----------------------------------------------------------------------------------
 
 const int = (s: string) => (/^\d+$/.test(s.trim()) && Number(s) > 0 ? Number(s) : undefined);
+/** Dollars as a person types them ("50", "50,5", "US$ 50"): anything else does not start (`missing`). */
+export const dollars = (s: string) => {
+  const t = s.trim().replace(/^(us\$|\$)\s*/i, "").replace(",", ".");
+  return /^\d+(\.\d{1,2})?$/.test(t) && Number(t) > 0 ? Number(t) : undefined;
+};
 const str = (s: string) => (s.trim() ? s.trim() : undefined);
 const list = (s: string) => s.split(/[\n,]+/).map((p) => p.trim()).filter(Boolean);
 const prune = <T extends Record<string, unknown>>(o: T): T | undefined => {
@@ -345,7 +353,7 @@ export function buildIntake(f: Form): Record<string, unknown> {
       rendering: f.rendering || undefined,
       markup: f.markup || undefined,
     }),
-    budget: prune({ fixRounds: int(f.fixRounds), maxParallel: int(f.maxParallel) }),
+    budget: prune({ fixRounds: int(f.fixRounds), maxParallel: int(f.maxParallel), maxUsd: dollars(f.maxUsd) }),
     autonomy: prune({
       mode: f.mode || undefined,
       decisions: f.mode ? (f.delegate ? ("delegated" as const) : ("owner" as const)) : undefined,
@@ -362,7 +370,7 @@ export function buildIntake(f: Form): Record<string, unknown> {
 // ---- what is missing, and the words -------------------------------------------------------------
 
 /** Where the button sends the person when something is missing. */
-export type Field = "store" | "platform" | "design" | "code" | "target" | "repo" | "commerce" | "token" | "blocked";
+export type Field = "store" | "platform" | "design" | "code" | "target" | "repo" | "commerce" | "maxUsd" | "token" | "blocked";
 
 export interface Ctx {
   /** Where the detection of the current store is: not asked yet, reading, answered, or failed. */
@@ -383,6 +391,8 @@ export function missing(f: Form, ctx: Ctx): { field: Field; text: string } | nul
   // The platform decides the kind: read it, or have the person say it when the reading failed.
   if (hasSite(f) && !f.platform) return ctx.detection === "failed" ? { field: "platform", text: "Diga a plataforma da loja" } : { field: "store", text: "Ler a loja" };
   if (design && !f.designFile) return { field: "design", text: "Envie o arquivo do Figma" };
+  // A limit somebody typed and nobody can read never starts as "no limit".
+  if (f.maxUsd.trim() && !dollars(f.maxUsd)) return { field: "maxUsd", text: "Corrija o teto de gasto" };
   // No destination and no repository to ask: the site's own, on the stack it is on.
   if (f.preset === "optimize") {
     if (!f.sourceRepo.trim()) return { field: "code", text: "Informe o repositório da loja atual" };
@@ -502,7 +512,8 @@ export function contractWords(f: Form, target?: { label: string; platformLogin: 
         : "O hub mergeia sozinho, quando revisão, QA e testes passam, no repositório novo.",
   );
   if (list(f.milestonePages).length) out.push(`Primeiro marco: ${list(f.milestonePages).join(", ")}${list(f.milestoneFlows).length ? ` (fluxos ${list(f.milestoneFlows).join(", ")})` : ""}, fechado antes do resto do site.`);
-  out.push(`Orçamento: até ${f.fixRounds.trim() || "o padrão de"} rodadas de correção, ${f.maxParallel.trim() || "o padrão de"} agentes ao mesmo tempo${f.huntMinutes.trim() && f.huntMinutes.trim() !== "0" ? `, ${f.huntMinutes.trim()} minutos de caça a defeitos por rodada` : ""}.`);
+  const cap = dollars(f.maxUsd);
+  out.push(`Orçamento: até ${f.fixRounds.trim() || "o padrão de"} rodadas de correção, ${f.maxParallel.trim() || "o padrão de"} agentes ao mesmo tempo${f.huntMinutes.trim() && f.huntMinutes.trim() !== "0" ? `, ${f.huntMinutes.trim()} minutos de caça a defeitos por rodada` : ""}; ${cap ? `gasto total até US$ ${cap} (preço de tabela); ao chegar nele, nada novo começa e você escolhe um teto novo` : "sem teto de gasto"}.`);
   out.push(
     f.mode === "supervised"
       ? "Pede sua confirmação a cada decisão."

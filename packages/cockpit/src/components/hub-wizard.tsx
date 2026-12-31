@@ -50,6 +50,7 @@ import {
   contractWords,
   deriveKind,
   detected,
+  dollars,
   emptyForm,
   foundLine,
   latest,
@@ -424,6 +425,9 @@ function AllOptions({ f, set, open, setOpen }: { f: Form; set: (p: Partial<Form>
           <Group title={T.groups.pace}>
             <div className="grid grid-cols-2 gap-3">{num("fixRounds", T.rounds)}{num("maxParallel", T.agents)}</div>
             {num("huntMinutes", T.hunt, T.huntHint)}
+            <Labeled label={T.maxUsd} hint={f.maxUsd.trim() && !dollars(f.maxUsd) ? T.maxUsdBad : T.maxUsdHint} htmlFor="f-maxUsd">
+              <input id="f-maxUsd" inputMode="decimal" value={f.maxUsd} placeholder={T.maxUsdNone} onChange={(e) => set({ maxUsd: e.target.value })} className={INPUT} />
+            </Labeled>
             <Select id="f-prmode" label={T.prMode} value={f.prMode} onChange={(v) => set({ prMode: v })} options={[["merge", T.prMerge], ["stack", T.prStack]]} />
             <Check checked={f.hubMerges} onChange={(v) => set({ hubMerges: v })} label={T.hubMerges} hint={T.hubMergesHint} />
           </Group>
@@ -463,6 +467,7 @@ const FIELD_ID: Record<Field, string> = {
   target: "f-target-0",
   repo: "f-repo",
   commerce: "f-commerce",
+  maxUsd: "f-maxUsd",
   token: "f-token",
   blocked: "f-alert",
 };
@@ -529,7 +534,7 @@ export function Wizard() {
       return Boolean(el);
     };
     // A field inside the closed options exists only once they open: then on the next tick.
-    if (field === "commerce") setOptionsOpen(true);
+    if (field === "commerce" || field === "maxUsd") setOptionsOpen(true);
     if (!show()) setTimeout(show, 0);
   }
 

@@ -50,6 +50,7 @@ import type { BaselineRecord } from "./optimize.ts";
 import type { Json } from "./page-loop-record.ts";
 import { AGENT_LIMITS, candidateOf } from "./page-loop-steps.ts";
 import { type GitHub, PREVIEW_POLLS, type PageLoopDeps } from "./page-loop.ts";
+import { admitDispatch, releaseDispatch } from "./run-ceiling.ts";
 import { MIGRATION_BRANCH, type Run } from "./target-repo.ts";
 import { type Worker, runProcess } from "./worker.ts";
 
@@ -352,10 +353,15 @@ export async function runPerfOptimization(
 
   // ---- 2. perf-optimizer, once, on its own branch: the page loop's worker ------------------------------
   const dispatched = await step("dispatch", async () => {
+    const id = `perf-opt-${Date.now()}`;
+    const limits = AGENT_LIMITS["perf-optimizer"] as { maxTurns: number; maxBudgetUsd: number };
+    // The run's dollar ceiling, as at every door: this worker may be a remote one, whose `dispatch()` cannot read it.
+    const over = admitDispatch(dir, { id, maxBudgetUsd: limits.maxBudgetUsd });
+    if (over) return { ok: false, data: { reason: over.reason } };
     const out = await deps.worker.run(
       {
         ...{
-          id: `perf-opt-${Date.now()}`,
+          id,
           isolation: "perf-optimization",
           branch,
           write: true,
@@ -374,12 +380,12 @@ export async function runPerfOptimization(
             optimize,
             tried,
           }),
-          ...(AGENT_LIMITS["perf-optimizer"] as { maxTurns: number; maxBudgetUsd: number }),
+          ...limits,
           task: { phase: "go-live" },
         },
       },
       { signal, beat: () => {} },
-    );
+    ).finally(() => releaseDispatch(dir, id));
     // A limit, a stop or a lost worker is tried again; the worker resumes the session where it ran.
     const costUsd = typeof out.costUsd === "number" ? out.costUsd : null;
     if (out.status === "failed")

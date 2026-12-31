@@ -93,3 +93,24 @@ describe("the verification in the run's input", () => {
     });
   });
 });
+
+describe("the spending ceiling in the run's input (run-ceiling.ts)", () => {
+  const usage = (dir: string, costUsd: number) =>
+    writeFileSync(
+      join(dir, "llm-usage.jsonl"),
+      `${JSON.stringify({ ts: new Date().toISOString(), kind: "agent", dispatchId: "d-1", model: "m", costUsd })}\n`,
+    );
+  it("absent, or under it, is no ceiling; reached, it carries the question", () => {
+    const none = dirWith({ round: 0 });
+    usage(none, 50);
+    expect(loadRunInput(none, { now: Date.now() }).ceiling).toBeUndefined();
+    const under = dirWith({ round: 0, budget: { maxUsd: 100 } });
+    usage(under, 50);
+    expect(loadRunInput(under, { now: Date.now() }).ceiling).toBeUndefined();
+    const at = dirWith({ round: 0, budget: { maxUsd: 40 } });
+    usage(at, 50);
+    expect(loadRunInput(at, { now: Date.now() }).ceiling?.question).toMatch(
+      /spending ceiling of \$40\.00: \$50\.00 spent at list price/,
+    );
+  });
+});
