@@ -177,6 +177,7 @@ describe("every phase has an answer", () => {
       "template-bootstrap": "template #1",
       "nav-strategy": "nav-strategy #1",
       content: "content #1",
+      "framework-upgrade": "framework-upgrade #1",
       porting: "porting #1",
       "build-green": "porting #1",
       workflows: "workflows #1",
@@ -438,23 +439,111 @@ describe("porting and the green build", () => {
   });
   const ported = (id: string, at: number) => port(id, at, "stop", { why: "ported" });
 
-  it("ports, then builds green in its own phase, then asks a person which side of the fork follows", () => {
+  it("ports, then builds green in its own phase, then goes to content, or to the upgrade for a deco TanStack target", () => {
     expect(next({ phase: "porting" })).toBe("porting #1");
     expect(next({ phase: "porting", porting: [ported("p1", 5)] })).toBe("step phase → build-green");
     // `ported` from the porting phase says nothing of the build after the phase changed.
     const after = { phase: "build-green", phaseAtMs: min(11), porting: [ported("p1", 5)] };
     expect(next(after)).toBe("porting #1");
     const green = { ...after, porting: [ported("p1", 5), ported("p2", 12)] };
-    const d = runRoute(base(green));
-    expect(line(d)).toBe("park run: phase build-green");
-    if (d.do === "park")
-      expect(d.question.options).toEqual(["content", "framework-upgrade", "stop"]);
-    // Never guessed: the person's answer is where it goes, and one from before the build is not taken.
-    const said = (at: number, a: string) => [q("q-f", "run: phase build-green", at, a)];
-    expect(next({ ...green, questions: said(20, "framework-upgrade") })).toBe(
-      "step phase → framework-upgrade",
+    // Not a deco TanStack target: no major to move, and no person is asked.
+    expect(next(green)).toBe("step phase → content");
+    expect(next({ ...green, pair: { source: "vtex-io", target: "faststore-v4" } })).toBe(
+      "step phase → content",
     );
-    expect(next({ ...green, questions: said(15, "content") })).toBe("park run: phase build-green");
+    // The registry's 8 decides nothing: the deco-fresh transpiler emits a 7 tree. The step reads the branch.
+    const deco = { source: "deco-fresh", target: "tanstack-deco", frameworkMajor: 8 };
+    expect(next({ ...green, pair: deco })).toBe("step phase → framework-upgrade");
+    // Once it went through, upgraded or skipped, the next green build goes on.
+    const upgraded = { "framework-upgrade": [{ atMs: min(8), status: "done" as const }] };
+    expect(next({ ...green, pair: deco, steps: upgraded })).toBe("step phase → content");
+  });
+
+  /** Each decision carried out as the run loop does, from `phase`, until content or `max` decisions. */
+  function walk(
+    from: Partial<RunState>,
+    upgrade: { said: string; status?: "done" | "waiting"; question?: string },
+    max = 12,
+  ): string[] {
+    const seq: string[] = [];
+    let at = 20;
+    let s: Partial<RunState> = { phaseAtMs: min(at++), ...from };
+    while (seq.length < max) {
+      const d = runRoute(base(s));
+      seq.push(`${s.phase}: ${line(d)}`);
+      if (d.do === "run" && d.step === "framework-upgrade") {
+        const e = {
+          atMs: min(at++),
+          status: upgrade.status ?? ("done" as const),
+          said: upgrade.said,
+        };
+        const q = upgrade.question ? { question: upgrade.question } : {};
+        s = { ...s, steps: { ...s.steps, "framework-upgrade": [{ ...e, ...q }] } };
+      } else if (d.do === "run" && d.step === "porting")
+        s = { ...s, porting: [...(s.porting ?? []), ported(`p${at}`, at++)] };
+      else if (d.do === "step" && d.step === "phase" && d.to !== "content")
+        s = { ...s, phase: d.to, phaseAtMs: min(at++) };
+      else break;
+    }
+    return seq;
+  }
+  const DECO = { source: "deco-fresh", target: "tanstack-deco", frameworkMajor: 8 };
+
+  it("a new migration upgraded after its green build builds green again, on 8, then goes to content, once", () => {
+    const green = { phase: "build-green", pair: DECO, porting: [ported("p1", 21)] };
+    expect(walk(green, { said: "upgraded" })).toEqual([
+      "build-green: step phase → framework-upgrade",
+      "framework-upgrade: framework-upgrade #1",
+      // The green build before it was on 7: the v8 gate runs in build-green.
+      "framework-upgrade: step phase → build-green",
+      "build-green: porting #1",
+      "build-green: step phase → content",
+    ]);
+    // A branch already on 8 changed nothing that was built: straight on.
+    expect(walk(green, { said: "skipped" })).toEqual([
+      "build-green: step phase → framework-upgrade",
+      "framework-upgrade: framework-upgrade #1",
+      "framework-upgrade: step phase → content",
+    ]);
+  });
+
+  it("an upgrade run upgrades after repo-setup, then builds green, then goes to content", () => {
+    expect(
+      walk(
+        { phase: "framework-upgrade", pair: DECO, kind: "framework-upgrade" },
+        { said: "upgraded" },
+      ),
+    ).toEqual([
+      "framework-upgrade: framework-upgrade #1",
+      "framework-upgrade: step phase → build-green",
+      "build-green: porting #1",
+      "build-green: step phase → content",
+    ]);
+  });
+
+  it("a branch whose major cannot be read waits on the step's question", () => {
+    const seq = walk(
+      {
+        phase: "framework-upgrade",
+        pair: DECO,
+        questions: [q("q-framework-upgrade-1", "framework-upgrade: major", 21)],
+      },
+      { said: "waiting", status: "waiting", question: "q-framework-upgrade-1" },
+      3,
+    );
+    expect(seq.at(-1)).toBe("framework-upgrade: wait answer [q-framework-upgrade-1]");
+  });
+
+  it("runs the framework upgrade as a step, once", () => {
+    expect(next({ phase: "framework-upgrade" })).toBe("framework-upgrade #1");
+    const done = { "framework-upgrade": [{ atMs: min(5), status: "done" as const }] };
+    // An upgrade from an earlier visit still counts: run again over what came after it, it would refuse.
+    expect(next({ phase: "framework-upgrade", phaseAtMs: min(9), steps: done })).toBe(
+      "step phase → build-green",
+    );
+    expect(next({ phase: "framework-upgrade", confirmed: false })).toBe(
+      "wait contract [autonomy.confirmedAt]",
+    );
   });
 
   it("waits on the questions it left, and goes on once one is answered after it ended", () => {

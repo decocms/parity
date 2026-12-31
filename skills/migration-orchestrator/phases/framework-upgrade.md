@@ -20,6 +20,12 @@ set and the `framework-upgrade` commit on the branch skips to the manual-step ca
 The v8 rules live in the blocks skill and `skills/target-tanstack-deco/SKILL.md`; this phase
 sequences them. The script's output is **never edited by hand**: a wrong output is a card.
 
+In the hub, the run loop does steps 1–6 in code (`packages/parity/src/hub/framework-upgrade.ts`), on the migration
+branch rather than a `v8` worktree branch; step 7 is a card and a `decision`, and step 8 is `build-green`'s: after an
+upgrade the run goes back to `build-green`, then on to `content`. Whether to upgrade is read from the
+`@decocms/blocks` major the branch declares, not from the target's `frameworkMajor`; a major it cannot read is a
+parked question.
+
 ## Intake fields
 
 `upgrade.vtexInvoke` (`keep` | `v8`, default `v8`) and `upgrade.content` (`hosted` | `bundled`,

@@ -37,6 +37,8 @@ const LIST: Record<string, Where> = {
   "hub/workflows.ts": { scope: "org", calls: 1, via: /gitChildEnv\(process\.env\)/ },
   "hub/go-live.ts": { scope: "org", calls: 1, via: /env: deps\.env/ },
   "hub/go-live-perf.ts": { scope: "org", calls: 1, via: /env: deps\.env/ },
+  // The public decocms/blocks clone and its HEAD, with no credential at all: the script it holds is third-party code.
+  "hub/framework-upgrade.ts": { scope: "org", calls: 2, via: /commandEnv\(/ },
   "intake/launch.ts": { scope: "org", calls: 4, via: /isolated\(opts\.env\)/ },
   // ---- the hub, local reads ---------------------------------------------------------------------
   "hub/org-git.ts": {
@@ -91,7 +93,7 @@ describe("every git and gh the code starts", () => {
 
   it("in the hub, for an organization's migration, through the shared helper", () => {
     const org = Object.entries(LIST).filter(([, w]) => w.scope === "org");
-    expect(org.length).toBe(8);
+    expect(org.length).toBe(9);
     for (const [file, w] of org)
       if (w.scope === "org") expect(readFileSync(join(SRC, file), "utf8"), file).toMatch(w.via);
   });

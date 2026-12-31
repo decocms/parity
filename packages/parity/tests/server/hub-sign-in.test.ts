@@ -1052,6 +1052,7 @@ describe("hub: sign in with Studio", () => {
       "content",
       "conventions",
       "discovery",
+      "framework-upgrade",
       "go-live",
       "go-live-sources",
       "nav-strategy",
