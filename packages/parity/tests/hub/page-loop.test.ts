@@ -156,6 +156,31 @@ describe("a PR merged by a person while its fixer works", () => {
   });
 });
 
+describe("what the deterministic step holds a card to", () => {
+  const argv = (kinds: Array<string | undefined>, state: object) => {
+    const d = { do: "run", step: "deterministic", page: "/", round: 0 } as never;
+    const x = {
+      ...{ dir: "/x/.parity", state, preview: "http://pr.localhost:1", rows: [] },
+      plan: { url: "https://example.com", components: [{ name: "Footer", selector: "footer" }] },
+      cards: kinds.map((kind) => ({ component: "Footer", kind })),
+    } as never;
+    return (planStep(d, x) as { parity: string[][] }).parity[0]?.join(" ");
+  };
+  const main = { parity: { preview: "http://main.localhost:1" } };
+
+  it("a card about logic answers for what its PR added over the base branch, not for what was there", () => {
+    for (const kinds of [["logic"], ["perf"], ["logic", "sensitive"]])
+      expect(argv(kinds, main)).toContain("--base http://main.localhost:1/ --selector footer");
+    // No base to read: production alone, which only refuses more.
+    expect(argv(["logic"], {})).not.toContain("--base");
+  });
+
+  it("a card about how the section looks, or of no known kind, answers to production itself", () => {
+    for (const kinds of [["style"], ["logic", "style"], ["content"], ["cls-fallback"], [undefined]])
+      expect(argv(kinds, main)).not.toContain("--base");
+  });
+});
+
 describe("what the hub's gate compares with", () => {
   it("production's recorded height when there is a recording: a page brought back to it is not a page cut short", () => {
     s = site({ queue: [] });

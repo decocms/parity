@@ -202,6 +202,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **The page loop no longer refuses a fix for a visual difference the base branch already had.** The `deterministic`
+  step passes `--base` to `parity heatmap` for `logic`, `perf` and `sensitive` cards, so a fix of a response header is not sent
+  back for the footer's colour. A `style` card is still held to production itself.
 * **`parity gate --golden` judges the server HTML by its content, not only by its size.** A fix that deferred two
   whole carousels passed because the page came near production's size, though production's server sends each one's
   heading and link and defers only the products. A section that loses more than 20% of the texts and links that

@@ -262,11 +262,17 @@ export function planStep(d: Extract<Decision, { do: "run" }>, x: StepContext): S
       // The whole page would also differ by what other cards are about.
       if (!selectors.length || selectors.some((s) => !s))
         return { inconclusive: "a card has no component selector in the plan" };
+      // A fix of a header or a loader is not refused for a footer colour the base branch has too. Only `heatmap --base`
+      // can tell: it fails on what the PR added, and answers "inconclusive" when the base cannot be read. A card about
+      // how the section looks, or one that does not say, is held to production itself: on the base its own finding is
+      // there too, and subtracting it would pass a fix that changed nothing.
+      const base = x.cards.every((c) => /^(logic|perf|sensitive)$/.test(c.kind ?? "")) && cand;
       return {
         json: true,
         parity: [...new Set(selectors as string[])].map((s) => [
           "heatmap",
           ...["--prod", at(prod, d.page), "--cand", at(x.preview as string, d.page)],
+          ...(base ? ["--base", at(base, d.page)] : []),
           ...["--selector", s, "--out-dir", join(dir, "qa", "heatmap"), "--json"],
         ]),
       };
