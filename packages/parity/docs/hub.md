@@ -569,7 +569,8 @@ organization's credential, never the hub's own.
   automatic. On one that already existed it turns off somebody's workflows, so the contract has to name it
   (`disable-actions:<owner>/<name>` in `autonomy.authorized`) or the run waits, before its first push, for the
   answer to `repo-setup: disable-actions:<owner>/<name>`: `disable` or `keep on`. When it cannot be switched
-  off, a question is parked and the run goes on. **`conventions.packageManager`** from the lockfile of the
+  off, on either kind of repository, the run waits on the same question and pushes nothing: switched off by hand
+  (it reads the state again), or `keep on`. **`conventions.packageManager`** from the lockfile of the
   migration branch, else the `packageManager` field; two lockfiles are asked, none is left unrecorded.
 
 Values already on record are kept. Not here yet: the template copy and the starter theme, and
@@ -739,6 +740,67 @@ a `workflows-end {status, reason?, removed?, identity?, commit?, hosting?, produ
 
 `findPreview({dir, pr})` reads the PR's comments for the `deco-hosting` bot's preview URL: `found`, or
 `not-there` with what was read, never a pass (`preview-check` event).
+
+### Previews the hub serves itself
+
+When nothing deploys the target (the adapter's `preview.hostDeploys` is false: `faststore-deco-file`, or
+`tanstack-deco` while the control plane does not host it), the hub serves its previews (`src/hub/preview-run.ts`).
+A target whose host deploys each push keeps using that deploy, read from GitHub as before.
+
+- **One commit each.** A preview is a production build (never a dev server: the checks answer `inconclusive` on a
+  dev render) of one commit, in a worktree of its own (`worktrees/preview-<key>`), on a loopback port the kernel
+  picked. `.parity/previews.json` records its key, URL, the commit it serves, pid and directory; its log is
+  `.parity/jobs/preview-<key>.log`.
+- **What runs** comes from the target adapter and the checkout's `package.json` scripts: `<pm> install`,
+  `<pm> run build`, then `next start --port <p> --hostname 127.0.0.1` (faststore-deco-file) or
+  `vite preview --port <p> --strictPort --host 127.0.0.1` (tanstack-deco). A script the adapter does not
+  recognise is a reason, never another command.
+- **Two kinds.** The migration branch's preview is the candidate pages are measured on: recorded as
+  `parity.preview` with `parity.previewSha` and `previewBy: "hub"` (a URL a person recorded is kept), served
+  instead of asking `run: candidate`, and rebuilt when the branch's head moves (after a merge). A task's preview
+  (`task:<branch>`) is reserved for a porter or fixer as `cand_url`, served by its own `parity preview up` after each
+  commit, and reused by the gate, the deterministic step and QA of the same commit; a later head rebuilds it on
+  the same URL, never a second server. It is stopped when the task ends or parks.
+- **Untrusted code.** Install, build and server run with the command environment of the target's own build step
+  (an empty `HOME`, none of the hub's tokens), the server in its own process group. A server is stopped only when
+  its recorded pid is alive AND runs in its recorded directory (`/proc` on Linux, `lsof` on macOS), never by name
+  or port. The run loop closes every preview on record when it takes the run's lease (a dead holder's left-overs)
+  and before it lets the lease go.
+- **Bounded.** At most `budget.maxPreviews` (default 4) at once, and only when `parity capacity` admits one more;
+  readiness has a 120 s deadline. A refused start says why where the preview was needed.
+- **A failed build or start** is the author's finding: the gate, deterministic or QA step of that commit ends
+  `changes` with the log's end, as a failed deploy does.
+
+Not covered yet: on a container worker the agent runs where the hub's registry and clone are not, so its
+`parity preview up` finds no reserved key and its self check reports "not measured"; the gate, deterministic and QA
+steps still get the hub's preview of the pushed head. macOS's `lsof` path is written, not exercised by the tests.
+
+### The author's self check (#1078 gap 6)
+
+A porter and a fixer measure their own component before handing over. The brief carries `cand_url` (the task's
+preview), `preview_key` and `golden_dir`, and a `## Self check` section with the commands filled in by code
+(`src/hub/self-check.ts`): `parity preview up`, then `parity heatmap --golden … --selector …` on the component
+(mobile and desktop; prod cut from the recording, so only the candidate loads) and `parity probe … --console --text`
+on each page it is on (up to six). Only where the component calls for it: `locate` (which element is it on each
+side), `states` (the capture saw hover, focus or motion on it), `overlay` (it holds a minicart or search trigger),
+`inventory` (it is on a listing or product page) and, for a porter, `bench` (no page of the candidate renders it
+yet). `pair` is not offered: it reads production live, and `locate --golden` answers the same question from the
+recording.
+
+At most two corrections, then the author hands over with `selfCheck` in its `PARITY_RESULT` (`measured`,
+`verdict`, `corrections`, `remaining`, `pages`). No preview, no recording or no selector: "not measured", never a
+pass. It approves nothing: QA judges again on its own. The fixer starts from the finding that sent it back: the
+deterministic step's reason is now the heatmap's findings and placement, not the JSON's tail.
+
+The hub stores it with the work: `selfCheck` on the porter's `port-end` event, and a `self-check` event after each
+fixer (`{id, agent, cards, page, round, component, on, measured, why?, corrections?, verdict?, remaining?, pages?}`).
+With the existing `port-start`/`port-end` times, `agent-start`/`agent-stop`, the `llm-usage.jsonl` lines (tokens
+by `dispatchId`) and the review and QA verdicts, minutes and tokens to approval, rounds and corrections are computed
+per component.
+
+**The A/B switch:** `"selfCheck": false` in `migration.json` turns it off for porters and fixers (no task preview,
+and the brief says not to run it), so the same components can be ported both ways. The hub reads it; no form offers
+it. QA, the gate and the deterministic step run either way.
 
 ### The transpiler
 

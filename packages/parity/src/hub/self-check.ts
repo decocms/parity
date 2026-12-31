@@ -1,0 +1,161 @@
+/**
+ * The author's own check of what it ported or fixed (#1078 gap 6), as the brief gives it: the exact commands, filled
+ * in here from the plan row, its pages and what the capture saw, so the prompt carries no list of rules to pick from.
+ *
+ * A real run's rejections were mostly what one look of the author's own would have shown (a meta tag, a product page
+ * that crashed on mobile), while whole-page comparison was noise (page heights differ for reasons that are not the
+ * PR's). So the check is about the component (`heatmap --selector` against the recording) and about every page it is
+ * on loading at all, bounded to two corrections. It approves nothing: QA's verdict is the only approval, and an
+ * author's green is never copied into it.
+ */
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { type PlanComponent, key } from "../migrate/plan.ts";
+import type { InteractionHint, MigrationBundle } from "../types/migrate.ts";
+import { readJson } from "./data.ts";
+import { slugOf } from "./worker.ts";
+
+export interface SelfCheckInput {
+  agent: "porter" | "fixer";
+  /** `selfCheck` in migration.json is not false. */
+  on: boolean;
+  /** The task's preview, reserved by the hub (`preview-run.ts`). */
+  preview?: { url: string; key: string };
+  planDir: string;
+  goldenDir?: string;
+  prodUrl?: string;
+  component: string;
+  /** Prod's selector of the component, from the plan. */
+  selector?: string | null;
+  /** The pages the component is on, with their kind. */
+  pages: Array<{ path: string; kind?: string }>;
+  /** What the capture saw of its interactive elements. */
+  interactions?: InteractionHint[];
+}
+
+/** A global component is on every page: these many are loaded, the rest are QA's page-level judgement. */
+const MAX_PAGES = 6;
+/** The commerce affordances that open a panel over the page (`learned/repo.ts`). */
+const OVERLAY_KEYS = new Set(["minicartTrigger", "searchTrigger"]);
+
+const q = (s: string) => `'${s.replace(/'/g, "'\\''")}'`;
+const at = (base: string, path: string) => new URL(path, base).href;
+
+export function selfCheckBrief(o: SelfCheckInput): string {
+  const result = (why: string) =>
+    `Put \`"selfCheck": {"measured": false, "why": "${why}"}\` in your PARITY_RESULT. Never call it passed.`;
+  if (!o.on)
+    return [
+      "## Self check: off",
+      "This run measures ports without it, to compare. Do not run it.",
+      result("off for this run"),
+    ].join("\n");
+  if (!o.preview || !o.goldenDir || !o.prodUrl || !o.selector)
+    return [
+      "## Self check: not measured",
+      `Nothing here can measure your work: ${
+        !o.preview
+          ? "the hub serves no preview of your branch"
+          : !o.goldenDir
+            ? "no recording of production exists"
+            : !o.prodUrl
+              ? "no production URL is recorded"
+              : "the plan has no selector for this component"
+      }. Hand over without it.`,
+      result("not measured: nothing to measure on"),
+    ].join("\n");
+  const { url: cand, key } = o.preview;
+  const first = o.pages[0]?.path ?? "/";
+  const pages = o.pages.slice(0, MAX_PAGES);
+  const out = `${o.planDir}/qa/self-check`;
+  const root = "'<your component's root on your side>'";
+  const lines = [
+    "## Self check: measure what you changed, then hand over",
+    `Your preview: ${cand} (\`cand_url\`). It serves one commit, built for production. After each commit, run:`,
+    `    parity preview up --dir ${o.planDir} --key ${q(key)}`,
+    "It rebuilds that URL at your HEAD and prints the commit it serves. Exit 1 = your commit does not build or start: the log's end is printed, and it is yours to fix.",
+    "",
+    "1. Your component, mobile and desktop, production from the recording:",
+    `    parity heatmap --golden ${o.goldenDir} --prod ${at(o.prodUrl, first)} --cand ${at(cand, first)} --selector ${q(o.selector)} --cand-selector ${root} --out-dir ${out}`,
+    "   Its findings are your work list: each names the element, the property, production's value and yours. `[placement]` is your component's own box (x, width) against production's. `[placement, not judged]` is a shift from what sits above it, or a neighbour's margin: name it, leave it.",
+    `2. Every page it is on loads, mobile and desktop: no error status, no new console error, no blank page${o.pages.length > MAX_PAGES ? ` (the first ${MAX_PAGES} of ${o.pages.length}; QA judges the rest)` : ""}:`,
+    ...pages.map(
+      (p) =>
+        `    parity probe --cand ${cand} --golden ${o.goldenDir} --page ${q(p.path)} --console --text`,
+    ),
+  ];
+  const more = toolsFor(o, cand, first, root);
+  if (more.length)
+    lines.push(
+      "",
+      "Also, because this component calls for it (each answers one question):",
+      ...more,
+    );
+  lines.push(
+    "",
+    "Fix what these name, at most two corrections, then hand over. Not pixel perfection: a difference that belongs to another component, to the page's height or to content that varies is named and left.",
+    "Put what you measured in your PARITY_RESULT:",
+    '`"selfCheck": {"measured": true, "verdict": "identical|differs|inconclusive", "corrections": <0-2>, "remaining": ["<each difference left, and why it is not this component\'s>"], "pages": [{"path": "<path>", "loads": true}]}`',
+    "Exit 2 from heatmap is `inconclusive`, never a pass. Your check approves nothing: QA judges again on its own.",
+  );
+  return lines.join("\n");
+}
+
+/** The few commands that apply to THIS component, chosen by what the plan and the capture say about it. */
+function toolsFor(o: SelfCheckInput, cand: string, first: string, root: string): string[] {
+  const prod = o.prodUrl as string;
+  const out: string[] = [];
+  // Which element is it on each side, when the heatmap matches nothing on yours or more than one.
+  out.push(
+    `- Which element is it on each side: \`parity locate --golden ${o.goldenDir} --cand ${at(cand, first)} --label ${q(o.component)} --plan-dir ${o.planDir}\``,
+  );
+  const live = o.interactions ?? [];
+  if (live.some((i) => i.hasHoverRule || i.hasFocusRule || i.animation))
+    out.push(
+      `- Hover, focus and motion (prod has them on its elements; reads prod live): \`parity states --prod ${at(prod, first)} --cand ${at(cand, first)} --prod-selector ${q(o.selector as string)} --cand-selector ${root}\``,
+    );
+  const trigger = live.find((i) => i.e2eKey && OVERLAY_KEYS.has(i.e2eKey));
+  if (trigger)
+    out.push(
+      `- Opening its panel must not move the page (prod's trigger is \`${trigger.selector}\`): \`parity overlay --url ${at(cand, first)} --trigger '<your trigger>'\``,
+    );
+  for (const kind of ["plp", "pdp"]) {
+    const page = o.pages.find((p) => p.kind === kind);
+    if (page)
+      out.push(
+        `- The ${kind === "plp" ? "listing" : "product page"}'s structure (cards, prices, facets / variants, buy button; reads prod live): \`parity inventory --kind ${kind} --cand ${cand} --prod ${prod} --page ${q(page.path)}\``,
+      );
+  }
+  if (o.agent === "porter")
+    out.push(
+      `- When no page of yours renders it yet (heatmap: 0 matches on your side), measure it alone, through the target's \`/__parity/bench\` route (skills/knowledge/parity/bench-harness.md): \`parity bench --component ${q(o.component)} --cand ${cand} --prod ${at(prod, first)} --prod-selector ${q(o.selector as string)}\``,
+    );
+  return out;
+}
+
+/** The component's entry of the newest capture that has it, in a file of its own: the bundle is megabytes. */
+export function captureOf(
+  dir: string,
+  row: PlanComponent,
+): { file: string; interactions: InteractionHint[] } | null {
+  const runs = join(dir, "migrate");
+  const names = [row.name, row.liveName ?? row.name].map(key);
+  const dirs = [dir, ...(existsSync(runs) ? readdirSync(runs).map((d) => join(runs, d)) : [])];
+  const found = dirs
+    .flatMap((at) => {
+      const bundle = readJson<MigrationBundle>(join(at, "manifest.json"));
+      const seen = bundle?.components?.filter((c) => !c.synthetic) ?? [];
+      // The bundle has no names of its own: the plan took each row's selector from it.
+      const entry =
+        seen.find((c) => row.selector && c.selector === row.selector) ??
+        seen.find((c) => names.includes(key(c.role)));
+      return bundle && entry ? [{ at, entry, when: String(bundle.timestamp) }] : [];
+    })
+    .sort((a, b) => a.when.localeCompare(b.when))
+    .at(-1);
+  if (!found) return null;
+  const file = join(dir, "briefs", `port-${slugOf(row.name)}.json`);
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, JSON.stringify({ ...found.entry, paths_are_under: found.at }, null, 2));
+  return { file, interactions: found.entry.interactions ?? [] };
+}
