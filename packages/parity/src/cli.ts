@@ -3345,7 +3345,7 @@ program
   .option("--pages-file <path>", "File of paths, one per line")
   .option(
     "--golden <dir>",
-    "A --record recording: its pages, and prod's page height and control count, so a change toward prod is an improvement",
+    "A --record recording: its pages, and prod's page height, control count and server HTML (size and content), so a change toward prod is an improvement",
   )
   .option("--viewports <list>", "mobile,tablet,desktop", "mobile,desktop")
   .option("--dir <path>", "Directory holding gate-baseline.json (the target's .parity)", ".parity")

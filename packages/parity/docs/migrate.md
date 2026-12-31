@@ -1117,7 +1117,7 @@ without a converter: it reads the plugin's records where they are, and rewrites 
   PR's recorded gates are not asked again, `done` and `deferred` cards stay, a page the plugin closed is not run
   again, and `golden/` is the recording the gates use. The plugin's one perf optimization
   is not run a second time, once its cards are in the queue or the summary of its round (`perf.optimizeRound`) is on
-  record; taken over before that, the hub runs its own. Before go-live the sources are measured again: the plugin's
+  record, or the round before it says `performance` found nothing; taken over before that, the hub runs its own. Before go-live the sources are measured again: the plugin's
   readings are not taken as the hub's pass.
 - **End the plugin's session first.** The loop ends `paused`, before it routes anything, while a plugin session
   lives in the tmux pane `pane.json` names; the plugin's main thread, in turn, dispatches nothing while the loop's

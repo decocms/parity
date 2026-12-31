@@ -116,6 +116,14 @@ describe("judgeGate: false positives stay quiet", () => {
     expect(on(95, 110).cells[0]?.reason).toMatch(/130 -> 95, below prod's 110/);
     expect(on(106, 180).exit).toBe(1);
     expect(on(106).exit).toBe(1);
+    // Near prod on both sides: ten controls lost, and further from prod than before.
+    const past = judgeGate({
+      observations: [obs(entry({ interactive: 100 }))],
+      baseline: baseline(entry({ interactive: 115 })),
+      goldenInteractive: { [gateKey("/", "mobile")]: 110 },
+    });
+    expect(past).toMatchObject({ exit: 1 });
+    expect(past.cells[0]?.reason).toMatch(/115 -> 100, away from prod's 110/);
   });
   it("server HTML that shrinks to prod's size is an improvement with --golden, a collapse is not", () => {
     const on = (now: number, prod?: number, was = 474_000) =>
@@ -135,6 +143,11 @@ describe("judgeGate: false positives stay quiet", () => {
   });
   it("server HTML is judged by the content prod sends, when both sides were read", () => {
     const header = ["Menu", "/new", "/sale", "/login"];
+    // Every document here is its header, and one section with the rest.
+    const doc = (all: string[]) => [
+      { name: "header", items: all.filter((x) => header.includes(x)) },
+      { name: "Carousel", items: all.filter((x) => !header.includes(x)) },
+    ];
     // Prod sends a carousel's heading and link and defers its products.
     const carousel = ["Gift guide", "/gift-guide", "See all"];
     const products = Array.from({ length: 40 }, (_, i) => `/product-${i}`);
@@ -144,9 +157,12 @@ describe("judgeGate: false positives stay quiet", () => {
       o: { prod?: string[][]; was?: string[] } = {},
     ) =>
       judgeGate({
-        observations: [obs(entry({ htmlBytes: bytes, content: now }))],
+        observations: [obs(entry({ htmlBytes: bytes, content: now && doc(now) }))],
         baseline: baseline(
-          entry({ htmlBytes: 474_000, content: o.was ?? [...header, ...carousel, ...products] }),
+          entry({
+            htmlBytes: 474_000,
+            content: doc(o.was ?? [...header, ...carousel, ...products]),
+          }),
         ),
         goldenHtml: { [gateKey("/", "mobile")]: 197_000 },
         goldenContent: { [gateKey("/", "mobile")]: o.prod ?? [header, carousel] },
@@ -172,6 +188,43 @@ describe("judgeGate: false positives stay quiet", () => {
     expect(on(header, 20_000, thin).exit).toBe(1);
     expect(on(null).cells[0]?.judgedOn).not.toContain("server-content");
     expect(on(null, 20_000).exit).toBe(1);
+    // Nothing collapsed, so no other rule would say that this one did not run.
+    const unread = on(null, 400_000);
+    expect(unread).toMatchObject({ exit: 0 });
+    expect(unread.cells[0]?.reason).toMatch(/not compared: it was not read on this run/);
+    expect(on(header, 470_000, thin).cells[0]?.reason).toMatch(/holds too little of prod's/);
+  });
+  it("lost content is looked for in its own section, whatever the rest of the page did", () => {
+    const menu = ["Menu", "/new", "/sale", "/gift-guide", "/login"];
+    const gifts = ["Gift guide", "/gift-guide", "See all"];
+    const shelf = (n: number) => Array.from({ length: 20 }, (_, i) => `/p-${n + i}`);
+    const doc = (o: { gifts?: string[] | null; n?: number; more?: string[] }) => [
+      { name: "header", items: menu },
+      ...(o.gifts === null ? [] : [{ name: "Gifts", items: o.gifts ?? gifts }]),
+      { name: "Shelf", items: ["Best sellers", ...shelf(o.n ?? 0)] },
+      { name: "", items: o.more ?? [] },
+    ];
+    const on = (was: Parameters<typeof doc>[0], now: Parameters<typeof doc>[0], prod = gifts) =>
+      judgeGate({
+        observations: [obs(entry({ content: doc(now) }))],
+        baseline: baseline(entry({ content: doc(was) })),
+        goldenContent: { [gateKey("/", "mobile")]: [menu, prod, ["Best sellers"]] },
+      });
+    // Two of three gone while the shelf rotates: twenty new links elsewhere replace nothing here.
+    const cut = on({}, { gifts: ["See all"], n: 100 });
+    expect(cut).toMatchObject({ exit: 1 });
+    expect(cut.cells[0]?.reason).toMatch(/2 texts and links prod's sends: "Gift guide"/);
+    // The whole section gone: its link is still in the menu, and was sent here too.
+    expect(on({}, { gifts: null, n: 100 }).cells[0]?.reason).toMatch(/3 texts and links/);
+    // Another campaign in the same place, all of it new.
+    const other = on({}, { gifts: ["Summer", "/summer", "View all"] });
+    expect(other).toMatchObject({ exit: 0 });
+    expect(other.cells[0]?.reason).toMatch(/not compared: Gifts holds other content now/);
+    // Moved out of its section, and still on the page.
+    expect(on({}, { gifts: [], more: gifts }).exit).toBe(0);
+    // Prod defers a section whose links its menu sends too: what left is not something prod sends there.
+    const tiles = ["/new", "/sale", "/login", "Tiles"];
+    expect(on({ gifts: tiles }, { gifts: [] }, []).exit).toBe(0);
   });
   it("a shelf with other products, a stock label and another host are not lost content", () => {
     const shelf = (n: number) => [
@@ -180,8 +233,8 @@ describe("judgeGate: false positives stay quiet", () => {
     ];
     const on = (was: string[], now: string[]) =>
       judgeGate({
-        observations: [obs(entry({ content: now }))],
-        baseline: baseline(entry({ content: was })),
+        observations: [obs(entry({ content: [{ name: "Shelf", items: now }] }))],
+        baseline: baseline(entry({ content: [{ name: "Shelf", items: was }] })),
         goldenContent: { [gateKey("/", "mobile")]: [shelf(0)] },
       });
     expect(on(shelf(0), shelf(0)).cells[0]).toMatchObject({ verdict: "unchanged" });
@@ -200,7 +253,11 @@ describe("judgeGate: false positives stay quiet", () => {
         }),
         { candUrl: `https://${host}` },
       ).entry?.content;
-    expect(read("cand.example.com", "10,90")).toEqual(["/p-1", "Shoe", "R$ # today"]);
+    expect(read("cand.example.com", "10,90")).toEqual([
+      { name: "a", items: ["/p-1", "Shoe"] },
+      { name: "p", items: ["R$ # today"] },
+      { name: "", items: [] },
+    ]);
     expect(read("www.example.com", "7,50")).toEqual(read("cand.example.com", "10,90"));
   });
   it("an error the baseline already had is not new; its resolution is an improvement", () => {

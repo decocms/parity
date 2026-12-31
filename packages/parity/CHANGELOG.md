@@ -205,6 +205,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **The page loop no longer refuses a fix for a visual difference the base branch already had.** The `deterministic`
   step passes `--base` to `parity heatmap` for `logic`, `perf` and `sensitive` cards, so a fix of a response header is not sent
   back for the footer's colour. A `style` card is still held to production itself.
+* **`parity gate --golden` compares content section by section, and says when it did not.** New products elsewhere on
+  the page no longer hide a section that lost its heading and link, a link the menu also holds no longer counts as
+  kept, and a section whose campaign changed is no longer a loss. A cell whose server content was not compared says
+  why. A drop in controls near production's count is excused only when it did not move away from it, and an answer of
+  production that is not 2xx, or a page with fewer than three controls, is no reading of production.
+* **A plugin run whose optimization found nothing does not get a second one from the hub.** The round before
+  `perf.optimizeRound` says so in its summary.
+* **The hub no longer takes itself for the plugin's session** after a session opened and closed in its own terminal.
 * **`parity gate --golden` judges the server HTML by its content, not only by its size.** A fix that deferred two
   whole carousels passed because the page came near production's size, though production's server sends each one's
   heading and link and defers only the products. A section that loses more than 20% of the texts and links that
