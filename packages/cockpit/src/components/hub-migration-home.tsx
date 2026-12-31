@@ -7,7 +7,7 @@ import { Button } from "@ui/components/button.tsx";
  *
  * What the card says comes from `homeState` (lib/home.ts), a pure function the tests pin. This file draws it.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from "react";
 import { componentSeries } from "../lib/component-series.ts";
 import {
   type HomeState,
@@ -855,6 +855,7 @@ export function MigrationHome({
   questions,
   onRefresh,
   onOpen,
+  measure,
 }: {
   home: HomeState;
   ctl: RunControl;
@@ -866,6 +867,8 @@ export function MigrationHome({
   questions: Question[];
   onRefresh: () => void;
   onOpen?: (link: string) => void;
+  /** "Medir agora", from the web app only (`hub-measure.tsx`). */
+  measure?: ReactNode;
 }) {
   const ms = useMilestones(hub);
   const refresh = () => {
@@ -890,6 +893,7 @@ export function MigrationHome({
       {hub && (
         <>
           <Progress hub={hub} plan={plan} questions={questions} ms={ms} admin={inHost() || readOnly() ? "" : ctl.admin} />
+          {measure}
           {(home.kind === "working" || home.kind === "setting-up") && (
             <Now hub={hub} events={eventsRead === "failed" ? null : events} />
           )}

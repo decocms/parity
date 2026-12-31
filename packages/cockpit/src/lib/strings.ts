@@ -283,6 +283,8 @@ export const S = {
     claim: "página reservada",
     "claim-released": "página liberada",
     "claim-wait": "página ocupada, esperando liberar",
+    "measure-now-start": "medição pedida à mão",
+    "measure-now-end": "medição à mão terminou",
     "orphans-ended": "processos que sobraram do hub anterior encerrados",
     "feedback-recorded": "problema do parity anotado",
     "stale-process": "processo esquecido",
@@ -960,6 +962,19 @@ export const S = {
     designTokenFirst: "Digite o token de admin no fim da página para enviar o arquivo.",
   },
   /** The first screen of a migration (#1075). The state card's sentences are `lib/home.ts`'s, tested there. */
+  /** "Medir agora" (#907): a reading asked by hand, outside the round. */
+  measure: {
+    title: "Medir agora",
+    what: "Uma leitura fora da rodada: não muda plano, cards nem veredito.",
+    milestone: "Marco atual",
+    cache: "Cache da candidata",
+    go: "Medir",
+    stop: "Parar",
+    running: "Medindo…",
+    out: { inconclusive: "não julgou", failed: "falhou", stopped: "parada" } as Record<string, string>,
+    found: (n: number) => `${n} achado${n === 1 ? "" : "s"}`,
+    report: "relatório",
+  },
   mig: {
     aria: "o que acontece agora",
     technical: "Ver o motivo técnico",

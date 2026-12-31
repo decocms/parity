@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { openDesign } from "../design/provider.ts";
 import { McpHttpClient, publishFig, remoteConfig } from "../design/remote.ts";
 import { openFigBlob } from "../design/fig/zip.ts";
-import { dirExists } from "../hub/data.ts";
+import { dirExists, readJson } from "../hub/data.ts";
 import { intakeGaps } from "../intake/gaps.ts";
 import { type LaunchOptions, type LaunchResult, launchMigration, slugFor } from "../intake/launch.ts";
 import { confirmContract, contractView } from "../hub/contract.ts";
@@ -38,7 +38,10 @@ import {
   localMigration,
   remoteMigration,
 } from "./hub-migration.ts";
-import { capacityView } from "../hub/milestones.ts";
+import { capacityView, machineCapacity } from "../hub/milestones.ts";
+import { measureArgs, measureNow, measureRefusal, measureView, pagesOf, readingRun } from "../hub/measure-now.ts";
+import { parityProcess } from "../hub/page-loop.ts";
+import { runPathsFor } from "../storage/fs.ts";
 import { type ChatMigration, generalChat } from "../hub/general-chat.ts";
 import { withGitAccess } from "../hub/org-git.ts";
 import { postWebhook, startNotifier, webhookBody } from "../hub/notify.ts";
@@ -971,6 +974,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     if (rest === "/api/loop/run") return runLoopRoute(req, res, mig, null);
     if (rest === "/api/loop/run/start") return runLoopRoute(req, res, mig, "start");
     if (rest === "/api/loop/run/pause") return runLoopRoute(req, res, mig, "pause");
+    if (rest === "/api/measure-now" || rest.startsWith("/api/measure-now/")) return measureRoute(req, res, mig, rest);
     const who = people.get(req);
     return mig.route(req, res, rest, url, scope, isAdmin(req), who && (who.email ?? who.id), undefined, mayAdmin(req));
   };
@@ -1054,6 +1058,67 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     const started = await startRunLoop(src);
     // `fix`: what is missing is an account the person connects in the settings, as the launch's answer says it.
     return started.ok ? sendJson(res, 202, { started: mig.id }) : sendJson(res, 409, { error: started.error, ...(started.accounts ? { fix: "accounts" } : {}) });
+  }
+
+  /**
+   * "Medir agora" (#907, `src/hub/measure-now.ts`): one measurement per migration at a time, in this process so it can
+   * be stopped. Gated as the run loop is (an admin: the role, or the admin token). A read for anyone the hub lets in.
+   */
+  const measuring = new Map<string, { id: string; stop: AbortController }>();
+  async function measureRoute(req: IncomingMessage, res: ServerResponse, mig: Migration, rest: string) {
+    const src = viewOf(req).local.find((s) => s.id === mig.id);
+    if (!src) return sendJson(res, 409, { error: "a medição roda só numa migração desta máquina" });
+    const dir = resolve(src.dir);
+    const report = /^\/api\/measure-now\/report\/([\w-]+)\/(.+)$/.exec(rest);
+    if (report) {
+      if (req.method !== "GET") return sendJson(res, 405, { error: "GET only" }, { allow: "GET" });
+      const run = readingRun(dir, report[1] as string);
+      const file = run && resolve(run, normalize(report[2] as string));
+      if (!run || !file?.startsWith(run + sep)) return sendJson(res, 404, { error: "no such file in that reading" });
+      // `parity run` writes report.json only; the HTML is rendered from it the first time someone opens it.
+      if (file === join(run, "report.html") && existsSync(join(run, "report.json"))) (await import("../commands/report.ts")).ensureReportHtml(runPathsFor(run));
+      if (!existsSync(file) || !statSync(file).isFile()) return sendJson(res, 404, { error: "no such file in that reading" });
+      const type: Record<string, string> = { ".html": "text/html; charset=utf-8", ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp", ".json": "application/json", ".css": "text/css" };
+      // The report shows text the compared sites served: its scripts run, but reach nothing (no fetch, no form, no frame).
+      const csp = "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; frame-ancestors 'none'";
+      return void res.writeHead(200, { "content-type": type[extname(file)] ?? "application/octet-stream", "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": csp }).end(readFileSync(file));
+    }
+    const live = measuring.get(dir);
+    if (rest === "/api/measure-now" && req.method === "GET") return sendJson(res, 200, { asks: measureView(dir, live?.id), canAsk: mayAdmin(req) });
+    if (req.method !== "POST") return sendJson(res, 405, { error: "GET or POST" }, { allow: "GET, POST" });
+    if (!adminOn(req)) return sendJson(res, 403, { error: "medir agora está desligado: inicie o hub com --admin-token (ou PARITY_HUB_ADMIN_TOKEN)" });
+    if (!isAdmin(req)) return sendJson(res, 403, { error: signIn ? "só administradores fazem isto: sua conta acompanha a migração" : "the admin token is required to measure (x-parity-admin)" });
+    const who = people.get(req);
+    if (rest === "/api/measure-now/stop") {
+      if (!live) return sendJson(res, 409, { error: "nenhuma medição roda agora" });
+      live.stop.abort(new Error(`stopped in the hub${who ? ` by ${who.email ?? who.id}` : ""}`));
+      return sendJson(res, 202, { stopping: live.id });
+    }
+    if (rest !== "/api/measure-now") return sendJson(res, 404, { error: "not found" });
+    let b: { kind?: unknown; scope?: unknown; page?: unknown };
+    try {
+      b = JSON.parse((await readBody(req)) || "{}");
+    } catch {
+      return sendJson(res, 400, { error: "invalid JSON" });
+    }
+    const kind = b.kind === "cache" ? "cache" : b.kind === "parity" ? "parity" : null;
+    const scope = b.scope === "milestone" ? "milestone" : b.scope === "page" ? "page" : null;
+    if (!kind || !scope) return sendJson(res, 400, { error: "kind (parity | cache) e scope (page | milestone) são obrigatórios" });
+    if (live) return sendJson(res, 409, { error: "uma medição desta migração já roda: espere ela acabar ou pare-a" });
+    const pages = pagesOf(dir, scope, typeof b.page === "string" ? b.page : undefined);
+    if (typeof pages === "string") return sendJson(res, 409, { error: pages });
+    const args = measureArgs(dir, kind, pages);
+    if ("refused" in args) return sendJson(res, 409, { error: args.refused });
+    const why = measureRefusal(dir, pages, Date.now(), machineCapacity(dir, readJson<{ budget?: { maxParallel?: number } }>(join(dir, "migration.json"))?.budget?.maxParallel));
+    if (why) return sendJson(res, 409, { error: why });
+    const id = `m-${Date.now().toString(36)}`;
+    const stop = new AbortController();
+    measuring.set(dir, { id, stop });
+    // No credential: `--llm none` calls no model, and neither command touches git.
+    measureNow(dir, { id, kind, scope, pages, by: who ? (who.email ?? who.id) : "admin" }, args, parityProcess(dir), stop.signal)
+      .then((r) => console.error(`hub: measurement ${src.id} ${id}: ${r.outcome}${r.reason ? `: ${r.reason}` : ""}`))
+      .finally(() => measuring.delete(dir));
+    return sendJson(res, 202, { started: id });
   }
 
   /**

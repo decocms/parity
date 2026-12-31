@@ -479,8 +479,9 @@ export const goldenDir = (dir: string, pages: string[] = []): string | undefined
   const has = Array.isArray(held) && new Set(held.map(normPath));
   return has && pages.some((p) => !has.has(normPath(p))) ? undefined : join(dir, "golden");
 };
+// `page` may be a comma list (`--pages`): a measurement asked by hand for a milestone (`measure-now.ts`) is one run.
 const golden = (dir: string, page: string) => {
-  const at = goldenDir(dir, [page]);
+  const at = goldenDir(dir, page.split(","));
   return at ? ["--golden", at] : [];
 };
 const repo = (state: Json) =>

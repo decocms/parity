@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Measure now, from the hub (#907).** An admin asks, on the migration's first screen, for a parity run of one page
+  or of the current milestone (the page loop's own measurement) or for the cache probe of the candidate. It is a
+  reading: its run goes to `.parity/readings/`, where nothing that scores looks, it writes two events with who asked
+  and nothing else, it is refused with the reason while a page loop holds a page or the machine has no room, and it
+  can be stopped. The result shows when, the score, the findings and the report; a run that could not judge says so.
+  See "Measuring on demand" in docs/hub.md.
 * **A guide from the 0.x plugin to 1.0 (#907).** `docs/moving-to-1.0.md`: where each `/parity:*` command went,
   how to continue a migration the plugin started in the hub, installing the hub from npm, and what was dropped. The
   message a 1.x CLI gives a 0.x plugin links it.

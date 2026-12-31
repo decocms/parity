@@ -28,12 +28,12 @@ they appear. "Not yet" means nothing in 1.0 does that job today.
 | `/parity:resume` | Hub: **Retomar** on the first screen. CLI: `parity loop run --dir <target>/.parity --run`. The hub goes on from the record in `.parity/`. It does not read `rounds/handover.md`. |
 | `/parity:status` | Hub: the first screen and **Visão geral** (phase, rounds, score, coverage, agents, open questions). CLI: `parity state get phase --dir <target>/.parity`, `parity coverage --dir <target>/.parity`, `parity question list --open --dir <target>/.parity`, and `parity drift` run in the target repo. |
 | `/parity:decide` | Hub: the first screen shows the open question with its options as buttons (**Esperando você**). CLI: `parity question answer <id> <answer> --dir <target>/.parity`. The plugin's command also applied the answer to the plan. For a question the plugin parked, you do that part by hand (see below). |
-| `/parity:validate` | The run measures each page itself, in each page loop. On demand, CLI: `parity run --prod <url> --cand <url>`, or `parity benchmark`. Hub: **Lado a lado** shows the two sites side by side. A button in the hub that measures on demand: **not yet**. |
+| `/parity:validate` | The run measures each page itself, in each page loop. On demand, CLI: `parity run --prod <url> --cand <url>`, or `parity benchmark`. Hub: **Lado a lado** shows the two sites side by side. Hub: **Medir agora** on the migration's first screen measures one page or the current milestone, as the page loop does, as a reading outside the round ([hub.md](hub.md#measuring-on-demand-907)). |
 | `/parity:reconcile` | Hub: before go-live, the run checks the source repo for changes since the cut (`source-drift`) and turns them into cards. A change no page of the plan can take waits for you. CLI: `parity drift` lists what moved. A reconcile on demand mid-run, with an agent that ports each file: **not yet**. |
 | `/parity:report` (stakeholder deck or one-pager) | **Not yet.** `parity report <runId>` opens the HTML report of one run, which is not the stakeholder deck. |
 | `/parity:sweep` | CLI: `parity sweep --url <url>` (crawl, flows, checks, cards with `--board studio --yes`). Before go-live the hub runs the QA sweep as a step of the run. The `sweeper` and `card-reviewer` agent pass on top of the findings: **not yet**. `parity sweep schedule` prints the monthly job's payload. Creating that job for you: **not yet**. |
 | `/parity:catalog` | Hub: the `catalog` phase is a step of the run. It plans, asks you to approve the plan, then loads and verifies. CLI: `parity catalog …`, unchanged. |
-| `/parity:cache-gap` | CLI: `parity cache probe --url <candidate>` (`parity cache-gap` is the old name for the same command). In the hub: **not yet**. |
+| `/parity:cache-gap` | CLI: `parity cache probe --url <candidate>` (`parity cache-gap` is the old name for the same command). Hub: **Medir agora**, choice **Cache da candidata**. |
 
 ## Continue a migration the plugin started
 
@@ -168,4 +168,3 @@ Sign-in with deco Studio, Slack notices and running behind a public address are 
 | The stakeholder deck or one-pager (`/parity:report`) | Not replaced yet. `parity report <runId>` opens a run's HTML report. |
 | The `sweeper` agent's pass on a sweep, and creating the monthly sweep job | Run `parity sweep --url <url>` and review its findings yourself. Create the job from the payload `parity sweep schedule` prints. |
 | A reconcile on demand with one agent per changed file (`/parity:reconcile`) | Check with `parity drift`. Port small changes by hand, or let the pre-go-live drift check turn them into cards. |
-| A cache probe from inside the migration (`/parity:cache-gap`) | Run `parity cache probe --url <candidate>`. |

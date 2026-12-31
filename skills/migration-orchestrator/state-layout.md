@@ -126,5 +126,6 @@ read whole — not with `cat`, not with the Read tool.
 | `design/` | `parity design pages` | `parity design` |  |
 | `catalog/` | — (not read by agents) | `parity catalog` |  |
 | `hub-shots/` | — (not read by agents) | `parity hub` |  |
+| `readings/` | — (not read by agents) | `parity hub` (Medir agora): runs an admin asked for by hand; a reading, never the round's, so no score reader looks here |  |
 | `blocks-ref/` | — (not read by agents) | framework-upgrade phase (shallow clone) |  |
 | `attic/` | — (not read by agents) | the owner moves leftovers here; the doctor ignores it |  |
