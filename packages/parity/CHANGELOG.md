@@ -183,6 +183,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **The run loop takes over a run the plugin started (#907).** Porting reads a `partial` component as still to
+  build, not finished; the plugin's one perf optimization (`perf.optimizeRound`) is not run again at go-live;
+  `parity loop run --run` refuses to start beside a live plugin session in its pane, as the hub's start did; a
+  contract the plugin confirmed as `supervised` parks one question naming how to hand it over, instead of
+  waiting on a confirmation the hub refuses; questions left open before the first run loop are listed once.
+  See "Taking over a run the plugin started" in `docs/migrate.md`.
+
 * **Go-live sources that could hold a run for ever (#997 review).** After a clean sweep, a target with no
   `tests/qa` suite is swept again instead of failing `sweep regress` every round. One changed source file no
   plan component is built from no longer files the same drift card every round: what was carded is not filed

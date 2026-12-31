@@ -54,6 +54,8 @@ export type PerfOptStatus =
   | "unmeasured"
   | "nothing"
   | "failed"
+  /** The plugin ran it (`state.perf.optimizeRound`), and its cards went through that round's fix loop. */
+  | "plugin"
   /** Not ended: tried again on the next call, from its records. */
   | "inconclusive";
 
@@ -88,8 +90,19 @@ export interface PerfOptDeps {
 type Ev = { type: string; [k: string]: unknown };
 type Step = "evidence" | "dispatch" | "pr" | "after";
 
-export function lastPerfOptimization(events: Ev[]): PerfOptRecord | null {
+/**
+ * The last end, or the plugin's: a migration the plugin conducted ran its one optimization inside a round and
+ * recorded only `state.perf.optimizeRound` (`phases/parity.md`, "set once, never reset"). A second one would
+ * dispatch the optimizer again and open a second PR for a run that allows one.
+ */
+export function lastPerfOptimization(events: Ev[], state?: Json | null): PerfOptRecord | null {
   const e = events.filter((x) => x.type === "perf-opt-end").at(-1);
+  const round = state?.perf?.optimizeRound;
+  if (!e && typeof round === "number")
+    return {
+      ...{ status: "plugin", kept: false, branch: PERF_BRANCH },
+      reason: `the plugin ran the run's one perf optimization for round ${round} (state.perf.optimizeRound)`,
+    };
   if (!e) return null;
   const { ts: _t, type: _y, seq: _s, ...rec } = e;
   return rec as unknown as PerfOptRecord;
@@ -103,7 +116,7 @@ export async function runPerfOptimization(
   const output = o.output ?? defaultOutput(dir);
   const signal = o.signal ?? new AbortController().signal;
   const events = readEvents(dir) as Ev[];
-  const ended = lastPerfOptimization(events);
+  const ended = lastPerfOptimization(events, readJson<Json>(join(dir, "migration.json")));
   if (ended && ended.status !== "inconclusive") return ended;
   const rec: PerfOptRecord = {
     status: "inconclusive",

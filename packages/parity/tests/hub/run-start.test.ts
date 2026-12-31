@@ -1,6 +1,7 @@
+import { spawn } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emitEvent } from "../../src/events.ts";
 import { pluginSession, runStartRefusal, runView } from "../../src/hub/run-start.ts";
 import { parkQuestion } from "../../src/questions.ts";
@@ -49,6 +50,46 @@ describe("may the hub start the run loop", () => {
     expect(seen).toEqual(["%3 /tmp/s"]);
     // A pane that is gone conducts nothing.
     expect(pluginSession(dir, none)).toBeNull();
+  });
+});
+
+describe("a pane.json its session left behind", () => {
+  afterEach(() => vi.unstubAllEnvs());
+  const pane = (prints: string) => {
+    const tmux = join(tmp.path, "tmux");
+    writeFileSync(tmux, `#!/bin/sh\necho "${prints}"\n`, { mode: 0o755 });
+    vi.stubEnv("PARITY_TMUX_BIN", tmux);
+    writeFileSync(join(dir, "pane.json"), JSON.stringify({ pane: "%3", socket: "/tmp/s" }));
+  };
+
+  it("is no conductor once the pane is back at its shell, and is one while a script runs the session", () => {
+    vi.stubEnv("TMUX_PANE", "%9");
+    pane("%3 1 claude");
+    expect(pluginSession(dir)).toContain("tmux pane %3");
+    const idle = spawn("sleep", ["30"]);
+    try {
+      pane(`%3 ${idle.pid} zsh`);
+      expect(pluginSession(dir)).toBeNull();
+      // This process has a child (`idle`), as a script that started the session does.
+      pane(`%3 ${process.pid} bash`);
+      expect(pluginSession(dir)).toContain("tmux pane %3");
+    } finally {
+      idle.kill();
+    }
+  });
+
+  it("is no conductor when the hub itself was started in that terminal, but is inside a Claude session", () => {
+    pane("%3 1 bun");
+    vi.stubEnv("TMUX_PANE", "%3");
+    vi.stubEnv("TMUX", "/tmp/s,1,0");
+    vi.stubEnv("CLAUDECODE", "");
+    expect(pluginSession(dir)).toBeNull();
+    vi.stubEnv("CLAUDECODE", "1");
+    expect(pluginSession(dir)).toContain("tmux pane %3");
+    // The same pane id on another tmux server is another pane.
+    vi.stubEnv("CLAUDECODE", "");
+    vi.stubEnv("TMUX", "/tmp/other,1,0");
+    expect(pluginSession(dir)).toContain("tmux pane %3");
   });
 });
 

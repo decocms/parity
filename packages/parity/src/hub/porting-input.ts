@@ -243,15 +243,18 @@ export function loadPorting(dirIn: string, admits: () => boolean): PortingInput 
   const own = state.budget?.porting ?? {};
   return {
     ...{ plan, state, sourceDir, missing, scope, admits },
-    components: rows.map(
-      (c): PortComponent => ({
+    components: rows.map((c): PortComponent => {
+      // `partial` is half-wired (a plugin's port that left the registration out, `plan.ts`): still to build,
+      // as `disposition` says. Read as finished, porting would say `ported` over it.
+      const todo = c.status === "pending" || c.status === "partial";
+      return {
         name: c.name,
         global: c.scope === "global",
-        todo: c.status === "pending",
+        todo,
         files: c.file && sourceDir ? sourceClosure(sourceDir, c.file) : [],
-        unknown: c.status === "pending" ? unknownSource(c, sourceDir, live) : undefined,
-      }),
-    ),
+        unknown: todo ? unknownSource(c, sourceDir, live) : undefined,
+      };
+    }),
     runs: runsOf(events),
     questions: readQuestions(dir),
     batch: batchOf(events),

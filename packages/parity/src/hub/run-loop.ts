@@ -24,6 +24,7 @@ import { patchState } from "./page-loop-record.ts";
 import type { PageLoopOutcome } from "./page-loop.ts";
 import { leaseHolder, loadRunInput, runLease } from "./run-router-input.ts";
 import { type RunDecision, type RunStep, runRoute } from "./run-router.ts";
+import { type PaneAlive, pluginSession } from "./run-start.ts";
 
 export interface RunLoopDeps {
   /** One page's loop, to its end. `runPageLoopIn` in the CLI and the hub; a script in tests. */
@@ -40,6 +41,7 @@ export interface RunLoopDeps {
   preflight: (signal: AbortSignal) => Promise<string | null>;
   /** The rest is injected by tests. */
   input?: typeof loadRunInput;
+  paneAlive?: PaneAlive;
   now?: () => number;
   pollMs?: number;
 }
@@ -123,6 +125,16 @@ export async function runRunLoop(
       decisions,
       runId,
     };
+  // The plugin's session holds no lease file, only its pane (`run-start.ts`). Asked here and not only by the hub's
+  // start: `parity loop run --run` comes in by this door too, and two conductors on one migration undo each other.
+  const plugin = pluginSession(dir, deps.paneAlive);
+  if (plugin) {
+    releaseLock(lock, rec.token);
+    return {
+      ...{ end: "paused", reason: `${plugin}: end that session before the hub conducts it` },
+      ...{ questions: openIds(), decisions, runId },
+    };
+  }
   const holds = () => {
     try {
       return JSON.parse(readFileSync(lock, "utf8")).token === rec.token;

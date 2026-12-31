@@ -5,8 +5,8 @@
  * Two conductors can exist for one migration, and only one may act:
  *   - the hub's run loop, which holds `.parity/run-loop.lock` while its process lives (`leaseHolder`);
  *   - a Claude Code session running `/parity:migrate` (the plugin), which holds no lease file. Its trace is
- *     `pane.json`, written by the autonomy Stop hook with the tmux pane it lives in: a pane tmux still has is a
- *     session that can conduct at its next turn.
+ *     `pane.json`, written by the autonomy Stop hook with the tmux pane it lives in: a pane tmux still has,
+ *     and that is not back at a shell, is a session that can conduct at its next turn.
  * The hub refuses to start while the plugin's pane lives, and the plugin's dispatch guard
  * (`hooks/delegation-guard.mjs`) refuses every dispatch of the main thread while the run loop's lease is live.
  * Each side reads the other's mark, so whichever started first keeps the migration.
@@ -19,16 +19,27 @@ import { contractGate } from "./contract.ts";
 import { readEvents } from "./data.ts";
 import { leaseHolder } from "./run-router-input.ts";
 
-/** Whether tmux still has a pane: `display-message` fails on one that is gone. Injected by tests. */
+/** Whether a pane still holds a session: tmux has it, and it is not back at a shell. Injected by tests. */
 export type PaneAlive = (pane: string, socket?: string) => boolean;
+const FORMAT = "#{pane_id} #{pane_pid} #{pane_current_command}";
+/**
+ * A pane back at its prompt: the session in it ended, and nothing deletes `pane.json` when one does. The name is
+ * not enough (a session a script started reads as `bash` too), so the shell must also have no child.
+ */
+const SHELL = /^-?(ba|z|fi|da|k)?sh$/;
 const realPaneAlive: PaneAlive = (pane, socket) => {
   const bin = process.env.PARITY_TMUX_BIN ?? "tmux";
   const r = spawnSync(
     bin,
-    [...(socket ? ["-S", socket] : []), "display-message", "-p", "-t", pane, "#{pane_id}"],
+    [...(socket ? ["-S", socket] : []), "display-message", "-p", "-t", pane, FORMAT],
     { encoding: "utf8", timeout: 10_000 },
   );
-  return r.status === 0 && r.stdout.trim().length > 0;
+  const [id, pid = "", command = ""] = r.status === 0 ? r.stdout.trim().split(" ") : [];
+  if (!id) return false;
+  // `pgrep` ends 1 when nothing matches; any other end is not a reading, and the pane counts as live.
+  return !(
+    SHELL.test(command) && spawnSync("pgrep", ["-P", pid], { timeout: 10_000 }).status === 1
+  );
 };
 
 /** The plugin session that conducts this migration, said in words; null = none live. */
@@ -41,6 +52,10 @@ export function pluginSession(dir: string, paneAlive: PaneAlive = realPaneAlive)
   }
   if (typeof rec.pane !== "string" || !rec.pane) return null;
   const socket = typeof rec.socket === "string" && rec.socket ? rec.socket : undefined;
+  // This very process runs in that pane, and not inside a Claude session (which sets CLAUDECODE for its
+  // commands): the person ended the session and started the hub in the same terminal.
+  const own = process.env.TMUX_PANE === rec.pane && !process.env.CLAUDECODE;
+  if (own && (!socket || process.env.TMUX?.split(",")[0] === socket)) return null;
   if (!paneAlive(rec.pane, socket)) return null;
   return `a Claude Code session in tmux pane ${rec.pane} conducts this migration with /parity:migrate (pane.json${typeof rec.ts === "string" ? `, ${rec.ts}` : ""})`;
 }

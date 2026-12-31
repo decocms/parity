@@ -245,14 +245,19 @@ export const keepsRendering = (dir: string) => {
 };
 
 /**
+ * A contract confirmed as supervised (the plugin's "approve step by step") cannot be confirmed again in the hub,
+ * which refuses a confirmed one: what the owner does instead, said wherever the run refuses to go on.
+ */
+export const SUPERVISED = `every step waits for a person, and the hub runs only an autonomous contract. To hand the run to the hub, the owner sets the mode: \`parity state merge autonomy --json '{"mode":"autonomous"}' --dir <the migration's .parity>\`; or the plugin keeps conducting it`;
+
+/**
  * Why a run may not start by itself, or null. The gate the run loop's start asks (#965 e): only a
  * confirmed contract lets the hub go on without a person, and a supervised one never does.
  */
 export function contractGate(dir: string): string | null {
   const a = readJson<Json>(join(dir, "migration.json"))?.autonomy;
   if (!a?.confirmedAt) return "the run contract is not confirmed: the owner confirms it in the hub";
-  if (a.mode !== "autonomous")
-    return "the run contract is supervised: every step waits for a person";
+  if (a.mode !== "autonomous") return `the run contract is supervised: ${SUPERVISED}`;
   return null;
 }
 
