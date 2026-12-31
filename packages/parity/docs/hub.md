@@ -1236,7 +1236,11 @@ order:
    numbers}`, `OptimizeStop`):
    - `target`: the lowest Lighthouse performance over the page-viewports measured (the last kept round's after, else
      the baseline) reaches the target, and every one of them has a score: with one in `notMeasured` the target is not
-     known to be reached, and the rounds go on. A baseline at the target starts no round at all.
+     known to be reached, and the rounds go on. The count is over the baseline's pages: one a kept round left out
+     counts too, and so does one measured before that came back empty from the last kept round (its old score is of
+     the page before the change; the next round measures it again). When all that is missing is pages the baseline
+     could not measure on any viewport, no round will measure them: the run stops as `inconclusive`, with their names.
+     A baseline at the target starts no round at all.
    - `exhausted`: the round found no cause left that no earlier round tried (`nothing` with no `cause`).
    - `no-gain`: the last two rounds both kept nothing (flat, worse, changed, an empty commit or a failed agent).
    - `rounds`, `time`, `money`: the budget's rounds ran; its minutes passed since the phase began (a wait for a merge

@@ -1737,6 +1737,25 @@ describe("an optimize run (#1069)", () => {
       expect(line(at(0, []))).toBe("perf-optimization #1");
     });
 
+    it("a score equal to the target reaches it; a page not measured keeps the other stops", () => {
+      const lowest = { score: 90, at: "/ (mobile)", measured: 4, notMeasured: 0, from: "round 0" };
+      expect(stopOf(at(0, [], {}, { lowest }))?.kind).toBe("target");
+      const partly = { ...lowest, measured: 3, notMeasured: 1, neverMeasured: [] };
+      const spent = at(0, [ended(0, "flat")], {}, { lowest: partly, spentUsd: 21 });
+      expect(stopOf(spent)?.kind).toBe("money");
+    });
+
+    it("with only pages no round can measure missing, it stops as inconclusive, and names them", () => {
+      const shoe = ["/p/shoe (mobile)", "/p/shoe (desktop)"];
+      const lowest = { score: 95, at: "/ (mobile)", measured: 2, notMeasured: 2, from: "baseline" };
+      const stop = stopOf(at(0, [], {}, { lowest: { ...lowest, neverMeasured: shoe } }));
+      expect(stop).toMatchObject({ kind: "inconclusive", numbers: { notMeasured: 2, lowest: 95 } });
+      expect(stop?.reason).toContain("/p/shoe");
+      // One more missing than those: a round can still measure it.
+      const more = { ...lowest, measured: 1, notMeasured: 3, neverMeasured: shoe };
+      expect(line(at(0, [], {}, { lowest: more }))).toBe("perf-optimization #1");
+    });
+
     it("waits for a kept round's merge before the next round, and a stop ends the rounds", () => {
       const kept = [ended(0, "improved", { gain: 9 })];
       const parked = at(0, kept);
