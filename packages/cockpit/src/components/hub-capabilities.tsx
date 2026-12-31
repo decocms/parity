@@ -8,7 +8,8 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
 import { type CapabilitiesPreview, type CapabilitiesView, type CapabilityAffected, type CapabilityRow, loadCapabilities, previewCapabilities, saveCapabilities } from "../lib/hub.ts";
-import { capabilityOrigin } from "../lib/readiness.ts";
+import { capabilityLabel, capabilityOrigin } from "../lib/readiness.ts";
+import { S } from "../lib/strings.ts";
 import { adminSeed, asksAdminToken, signedIn } from "../lib/session.ts";
 import { Section, Skeleton, StatusChip } from "./hub-parts.tsx";
 
@@ -41,15 +42,17 @@ function Affected({ title, items }: { title: string; items: CapabilityAffected[]
   );
 }
 
-function Row({ c, on, siteProfile, locked, onToggle }: { c: CapabilityRow; on: boolean; siteProfile: string | null; locked: boolean; onToggle: () => void }) {
+function Row({ c, on, siteProfile, inForce, locked, onToggle }: { c: CapabilityRow; on: boolean; siteProfile: string | null; inForce: boolean; locked: boolean; onToggle: () => void }) {
+  const [name, what] = capabilityLabel(c);
   return (
     <li className="flex items-start gap-3 py-2.5 text-sm">
-      <input type="checkbox" className="mt-1" checked={on} disabled={locked} onChange={onToggle} aria-label={`${c.id} ligada`} />
+      <input type="checkbox" className="mt-1" checked={on} disabled={locked} onChange={onToggle} aria-label={`${name} ligada`} />
       <div className="min-w-0 flex-1">
-        <div><b className="font-mono text-xs">{c.id}</b> <span className="text-muted-foreground">{c.description}</span></div>
+        <div title={c.id}><b>{name}</b> <span className="text-muted-foreground">{what}</span></div>
         <div className="text-xs text-muted-foreground">{capabilityOrigin(c, siteProfile)}</div>
       </div>
-      <StatusChip tone={on !== c.enabled ? "warn" : c.enabled ? "ok" : "neutral"}>{on !== c.enabled ? (on ? "vai ligar" : "vai desligar") : c.enabled ? "ligada" : "desligada"}</StatusChip>
+      {/* Not in force, a run does everything: "desligada" would be false until a decision is saved. */}
+      <StatusChip tone={on !== c.enabled ? "warn" : c.enabled ? "ok" : "neutral"}>{on !== c.enabled ? (on ? "vai ligar" : "vai desligar") : c.enabled ? "ligada" : inForce ? "desligada" : S.capabilities.offOnSave}</StatusChip>
     </li>
   );
 }
@@ -108,9 +111,9 @@ export function CapabilitiesSection() {
   const cls = "rounded-md border border-border bg-background px-2 py-1.5 text-sm";
   return (
     <Section title={TITLE} id="capabilities" right={v.updatedBy ? `última mudança: ${v.updatedBy}${v.updatedAt ? `, ${new Date(v.updatedAt).toLocaleString("pt-BR")}` : ""}` : undefined}>
-      {!v.inForce && <p className="text-xs text-muted-foreground">Sem <code>capabilities.json</code> e sem perfil do site registrado: hoje nada é desligado, mesmo o que aparece desligado abaixo. Salvar uma decisão faz a lista inteira valer.</p>}
+      {!v.inForce && <p className="text-xs text-muted-foreground">{S.capabilities.notInForce}</p>}
       <ul className="divide-y divide-border">
-        {v.capabilities.map((c) => <Row key={c.id} c={c} on={draft[c.id] ?? c.enabled} siteProfile={v.siteProfile} locked={locked} onToggle={() => toggle(c)} />)}
+        {v.capabilities.map((c) => <Row key={c.id} c={c} on={draft[c.id] ?? c.enabled} siteProfile={v.siteProfile} inForce={v.inForce} locked={locked} onToggle={() => toggle(c)} />)}
       </ul>
       {locked && <p className="text-xs text-muted-foreground">Somente leitura aqui: {v.canEdit ? "só administradores mudam as capacidades, pela tela ou" : "edite no hub da máquina da migração, pelo navegador, ou"} com <code>parity capabilities enable|disable</code>.</p>}
       {dirty && (

@@ -13,8 +13,8 @@ export const S = {
     state: { running: "rodando", finished: "terminou", lost: "perdido (sessão encerrada)", halted: "parado" } as Record<string, string>,
     // "Subagente", not "nada": the orchestrator entry can be `rodando` right below this card.
     nothingRunning: "Nenhum subagente rodando agora",
-    nothingRunningSub: (status: string) => `run: ${status}`,
-    neverRan: "Nenhum agente rodou ainda neste run.",
+    nothingRunningSub: (status: string) => `migração: ${status}`,
+    neverRan: "Nenhum agente rodou ainda nesta migração.",
     pick: "Escolha uma sessão à esquerda.",
     transcript: "Transcrição",
     noTranscript: "o hook não registrou transcrição para esta sessão",
@@ -22,8 +22,8 @@ export const S = {
     noTimeline: "Nenhum evento desta sessão no log.",
     hidden: (n: number, type: string) => `+${n} ${type} ocultos`,
     send: "Enviar mensagem",
-    sendHint: "Vai para a caixa de entrada do run (inbox.jsonl); o orquestrador lê a cada turno.",
-    sendPlaceholder: "Mensagem para o run sobre esta sessão…",
+    sendHint: "Vai para a caixa de entrada da migração (inbox.jsonl); o orquestrador lê a cada turno.",
+    sendPlaceholder: "Mensagem para a migração sobre esta sessão…",
     sent: "Enviada",
     copyCmd: "Ou pela linha de comando:",
     chat: "Conversa",
@@ -38,7 +38,7 @@ export const S = {
     olderLoading: "Lendo mensagens mais antigas…",
     olderFailed: "Não foi possível ler as mensagens mais antigas. Tentar de novo",
     olderMoved: "A conversa continuou em outro arquivo. Recarregar a página mais recente",
-    listFailed: "Não foi possível ler as sessões deste run. Isso não quer dizer que nenhum agente rodou.",
+    listFailed: "Não foi possível ler as sessões desta migração. Isso não quer dizer que nenhum agente rodou.",
     listStale: "A última atualização falhou; mostrando a lista lida antes.",
     retry: "Tentar de novo",
     callInput: "Entrada",
@@ -110,7 +110,7 @@ export const S = {
     "no-events": "Sem eventos",
   } as Record<string, string>,
   tile: {
-    runState: "Estado do run",
+    runState: "Estado da migração",
     score: "Nota de paridade",
     round: "Rodada",
     components: "Componentes",
@@ -124,9 +124,9 @@ export const S = {
   },
   tip: {
     score: "Nota da medição de fechamento declarada pelo orquestrador (o run ao lado). Sem uma declarada, o run completo mais novo contra a prod, marcado como não declarado. Runs contra o site antigo e runs parciais nunca contam.",
-    round: "Cada rodada é uma volta de triagem, correção e verificação. O orçamento limita quantas voltas o run pode dar.",
+    round: "Cada rodada é uma volta de triagem, correção e verificação. O orçamento limita quantas voltas a migração pode dar.",
     components: "Porcentagem dos componentes em uso que foram medidos como idênticos, aceitos ou dispensados. Zero costuma significar “ainda sem medição”, não “errado”.",
-    readiness: "Itens do checklist de go-live que pertencem a este marco: ok, falharam ou ainda sem medição.",
+    readiness: "Itens do checklist de go-live que pertencem a este marco: ok, bloqueando ou ainda sem medição.",
     flows: "Jornadas de usuário (carrinho, checkout, login) testadas de ponta a ponta na candidata. Conta as que passaram.",
     openCards: "Achados e tarefas ainda abertos que tocam as páginas deste marco.",
     queue: "Fila de achados dos agentes, não são tarefas suas.",
@@ -197,7 +197,7 @@ export const S = {
     },
   },
   section: {
-    where: "Onde o run está",
+    where: "Onde a migração está",
     now: "Agora",
     waiting: "Esperando você",
     scores: "Nota ao longo das rodadas",
@@ -212,7 +212,7 @@ export const S = {
     today: "Hoje",
     yesterday: "Ontem",
     waiting: (n: number) => (n === 1 ? "↑ 1 item novo" : `↑ ${n} itens novos`),
-    none: "Nada aconteceu ainda: o log deste run está vazio.",
+    none: "Nada aconteceu ainda: o log desta migração está vazio.",
     noMatch: (n: number) => `Nenhum item passa neste filtro (${n} ${n === 1 ? "evento lido" : "eventos lidos"}).`,
     clear: "Limpar filtros",
     showNoise: "Incluir ruído",
@@ -354,7 +354,7 @@ export const S = {
     "fix-round-budget": "acabaram as rodadas do orçamento",
     "token-budget": "acabou o orçamento de tokens: só você aumenta",
     "parked-only": "só sobraram perguntas para você",
-    "not-autonomous": "o contrato do run nunca foi confirmado",
+    "not-autonomous": "o contrato da migração nunca foi confirmado",
     "foreign-reentry": "parado por uma sessão que ele não começou",
     "resume-gave-up": "desistiu de esperar o limite de uso liberar",
     "stale-background": "um agente em segundo plano ficou mudo",
@@ -410,14 +410,15 @@ export const S = {
     noRound: "Nenhuma rodada fechou ainda.",
     scores: "A nota aparece depois que duas rodadas forem medidas.",
     noEvents: "Nenhum evento encontrado.",
-    reading: "Lendo o run",
+    reading: "Lendo a migração",
     noAgent: "Nenhum agente rodando.",
   },
   ms: {
     active: "ativo",
     readiness: "Prontidão para go-live",
     readinessValue: (pass: number, total: number) => `${pass} de ${total} itens ok`,
-    fail: (n: number) => `${n} falharam`,
+    // Says what the go-live list next to it calls the same items ("Bloqueando · n"), and agrees with one.
+    fail: (n: number) => `${n} bloqueando`,
     unknown: (n: number) => `${n} sem medição`,
     excluded: (n: number) => `${n} fora da conta`,
     flows: "Jornadas testadas",
@@ -474,6 +475,53 @@ export const S = {
     seePage: "Ver página",
     seeCoverage: "Ver cobertura", seeChecklist: "Abrir checklist",
     answer: "Responder",
+    technical: "Ver o motivo técnico",
+    /**
+     * Two items named after a command or a file, said by their `id`. Only a migration's reading: standalone QA
+     * names its own items (`qa/readiness.ts`) and is shown as it came.
+     */
+    itemLabel: {
+      "qa-sweep": "Varredura final de QA sem achado aberto",
+      drift: "Mudanças da loja atual desde o corte já trazidas",
+    } as Record<string, string>,
+    /**
+     * A reason the server names by `code` (`readiness-parts.ts`) because its sentence names a command or a file;
+     * that sentence stays under "Ver o motivo técnico". An unknown code shows the sentence as it came.
+     */
+    reason: {
+      "no-target": "Nenhuma nota-alvo foi definida",
+      "site-index-never": "O mapa das páginas do site ainda não foi feito",
+      "plan-no-pages": "Nada foi comparado: o plano ainda não tem páginas",
+      "login-never": "O teste de login ainda não rodou",
+      "checkout-never": "O teste de checkout até o Pix ainda não rodou",
+      "purchase-journey-never": "A jornada de compra ainda não rodou na candidata",
+      "sweep-never": "A varredura final de QA ainda não rodou",
+      "drift-never": "Ninguém conferiu ainda o que mudou na loja atual desde o corte",
+      "drift-live-only": "Sem o código da loja atual, não há como ver o que mudou nela desde o corte",
+    } as Record<string, string>,
+  },
+  /** The capabilities in "Detalhes" (hub-capabilities.tsx): a label per id, the id in its tooltip; an unknown id shows itself. */
+  capabilities: {
+    label: {
+      "purchase-journey": ["Carrinho e checkout", "carrinho, minicarrinho e checkout"],
+      catalog: ["Catálogo", "busca, listagens e páginas de produto, e a mudança do catálogo"],
+      "cms-content": ["Conteúdo do CMS", "escrever o conteúdo no CMS da loja nova"],
+      login: ["Login", "entrar na conta e a área do cliente"],
+      perf: ["Performance", "Web Vitals e o trabalho de performance"],
+      "browser-sweep": ["Varredura final de QA", "as sondagens da varredura no navegador"],
+    } as Record<string, [string, string]>,
+    /** A default's reason, by `reasonCode` (scope/capabilities.ts). */
+    why: {
+      "login-test-none": "o formulário diz que não há teste de login",
+      "cms-content-off": "o formulário diz que o conteúdo do CMS não entra",
+      "content-site": "o site é de conteúdo, não uma loja",
+    } as Record<string, string>,
+    /**
+     * With the registry not in force (`inForce: false`, scope/capabilities.ts) a run leaves nothing out: what shows
+     * off is what saving one decision would turn off, so the chip says that instead of "desligada".
+     */
+    notInForce: "Esta lista ainda não vale: sem uma decisão salva e sem o tipo de site definido, a migração roda tudo, inclusive o que aparece abaixo como desligado ao salvar. Salvar qualquer decisão faz a lista inteira valer.",
+    offOnSave: "desliga ao salvar",
   },
   read: {
     failed: "Não foi possível ler. Isso não quer dizer que não há nada, nem que está tudo certo.",
@@ -500,7 +548,10 @@ export const S = {
     routes: "Somente leitura aqui: a lista é alterada no cockpit do navegador, com o token de admin. Na linha de comando:",
   },
   where: {
-    setupDone: "Setup pronto",
+    setupDone: "Preparação pronta",
+    /** The loop's centre: the stage in words, then which round of how many (hub-loop.tsx). */
+    centre: (stage: string | undefined, round: number | string, total: number) =>
+      `${stage ? stageWord(stage) : "estágio não registrado"} · rodada ${round} de ${total}`,
     round: (n: number | string, step?: string) => `Rodada ${n}${step ? `: ${step}` : ""}`,
     details: "Ver detalhes do loop",
     hideDetails: "Ocultar detalhes",
@@ -519,7 +570,7 @@ export const S = {
     risk: {
       deploy: "Altera o site hospedado.",
       "cms-publish": "Altera o conteúdo publicado.",
-      delegated: "Ninguém foi consultado: o contrato do run delegou decisões como esta.",
+      delegated: "Ninguém foi consultado: o contrato da migração delegou decisões como esta.",
     } as Record<string, string>,
     riskUnknown: "O risco deste pedido não foi registrado: leia o pedido inteiro antes de responder.",
     riskLabel: "Risco:",
@@ -558,7 +609,7 @@ export const S = {
     close: "Fechar",
     question: (id: string) => `Pergunta ${id}`,
     clientNote: "O cliente escreveu:",
-    ranWith: "O run seguiu com:",
+    ranWith: "A migração seguiu com:",
     ownAnswer: "Ou escreva a sua resposta…",
     send: "Enviar",
   },
@@ -659,7 +710,7 @@ export const S = {
     annotateOff: "Anotar fica desligado aqui: os sites rodam em outro endereço, e o hub não lê o que você clica neles. Descreva o ponto em Tarefas.",
     noPreview: "Nenhum preview da candidata está rodando",
     why: "O lado a lado compara a produção com a candidata rodando na máquina da migração. Sem um servidor de preview no ar não há o que mostrar.",
-    whyStopped: "O run está parado, então nenhum agente vai subir o preview sozinho.",
+    whyStopped: "A migração está parada, então nenhum agente vai subir o preview sozinho.",
     todo: "Suba o servidor da candidata (por exemplo, bun run dev no repositório alvo) e procure de novo.",
     noPages: "O plano ainda não tem páginas para comparar.",
     noPagesTodo: "Rode o plano da migração (parity plan) e volte.",
@@ -1004,7 +1055,12 @@ export const S = {
     contractUnconfirmed: "Ainda não confirmado: começar confirma o que está aqui.",
     raw: "Ver os valores técnicos",
     rawHide: "Esconder os valores técnicos",
-    fromWord: { state: "registrado", qa: "do perfil de QA", intake: "do formulário", default: "padrão", unset: "não definido" } as Record<string, string>,
+    /**
+     * Where a contract value came from (`ContractItem.from`, hub/contract.ts). `state` is migration.json, which a
+     * person (the confirmation, the budget dialog) or an agent (discovery) may have written: "por você" would not
+     * be true of every row, so it says where the value is, not who chose it. `default` is a documented default.
+     */
+    fromWord: { state: "salvo na migração", qa: "do perfil de QA", intake: "do formulário", default: "valor padrão", unset: "não definido" } as Record<string, string>,
     group: { source: "Origem e destino", scope: "Escopo", budget: "Orçamento", autonomy: "Autonomia" } as Record<string, string>,
     seeRaw: "ver valor técnico",
   },
@@ -1029,6 +1085,8 @@ export function phaseWord(p: string): string {
 }
 export const eventWord = (t: string): string => S.event[t] || t;
 export const stopWord = (r: string): string => S.stopReason[r] || r;
+/** The contract's `stage` (`pages`, `components`, `polish`) in words; an unknown one as written. */
+export const stageWord = (st: string): string => S.form.stages[st] ?? st;
 /** PT-BR word for a raw status; an unknown one is shown as written, never swallowed. */
 export const statusWord = (s: string): string => S.cardStatus[s] ?? s;
 export const statusTone = (s: string): Tone => STATUS_TONE[s] ?? "neutral";

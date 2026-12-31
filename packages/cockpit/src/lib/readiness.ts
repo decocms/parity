@@ -31,18 +31,40 @@ export function readinessAction(i: ReadinessItem): { label: string; link: string
   return null; // `run:<id>` points at a report the hub does not render
 }
 
+/** An item's name on screen: two server labels name a command or a file and are said by `id`, in a migration only. */
+export const readinessLabel = (i: Pick<ReadinessItem, "id" | "label">, r: Pick<Readiness, "standalone">): string =>
+  (!r.standalone && S.ready.itemLabel[i.id]) || i.label;
+
+/**
+ * An item's reason in plain words, and the server's own sentence for the disclosure when they differ. Keyed by
+ * the stable `code`, never by the sentence: an unknown or absent code shows the sentence as it came, never blank.
+ */
+export function readinessReason(i: Pick<ReadinessItem, "detail" | "code">): { text: string; technical?: string } {
+  const plain = i.code ? S.ready.reason[i.code] : undefined;
+  return plain ? { text: plain, technical: i.detail } : { text: i.detail };
+}
+
 /** The headline. `runs`: how many runs the coverage ledger read. With none, "not yet" is not a finding: nothing was measured. */
 export function readinessHead(r: Readiness, runs?: number): { tone: Tone; label: string } {
   if (!r.items.length || (!r.ready && runs === 0)) return { tone: "neutral", label: S.ready.nothing };
   return r.ready ? { tone: "ok", label: S.ready.yes } : { tone: "bad", label: S.ready.no };
 }
 
-/** Where a capability's state comes from: a decision, a recorded answer, the profile, or nothing at all. */
-export function capabilityOrigin(c: Pick<CapabilityRow, "source" | "reason">, siteProfile: string | null): string {
-  if (c.source === "file") return `arquivo${c.reason ? `: ${c.reason}` : ""}`;
-  if (c.reason) return `padrão (${c.reason})`;
-  return siteProfile ? `padrão do perfil do site (siteProfile: ${siteProfile})` : "sem registro: ligada por padrão";
+/**
+ * Where a capability's state comes from: a decision someone saved (with their reason, as they wrote it), or a
+ * default and why. A default's reason is said by its `reasonCode`; an older server's sentence shows as it came.
+ */
+export function capabilityOrigin(c: Pick<CapabilityRow, "source" | "reason" | "reasonCode">, siteProfile: string | null): string {
+  if (c.source === "file") return `decisão salva${c.reason ? `: ${c.reason}` : ""}`;
+  const why = (c.reasonCode && S.capabilities.why[c.reasonCode]) || c.reason;
+  if (why) return `valor padrão: ${why}`;
+  const site = siteProfile === "content" ? "um site de conteúdo" : siteProfile === "commerce" ? "uma loja" : siteProfile;
+  return site ? `valor padrão para ${site}` : "valor padrão: ligada";
 }
+
+/** A capability's name and what it covers; an id with no label shows itself and the server's description. */
+export const capabilityLabel = (c: Pick<CapabilityRow, "id" | "description">): [string, string] =>
+  S.capabilities.label[c.id] ?? [c.id, c.description];
 
 /**
  * "N de M itens ok", plus "K fora da conta" when the QA profile or the capability registry excluded

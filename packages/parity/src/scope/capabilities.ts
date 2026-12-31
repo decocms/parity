@@ -142,7 +142,8 @@ const FileSchema = z.object({
   updatedAt: z.string().optional(),
 });
 type CapabilitiesFile = z.infer<typeof FileSchema>;
-type Off = Partial<Record<Capability, string>>;
+/** Why a capability starts off: the sentence the CLI prints, and a stable `code` the hub words by. */
+type Off = Partial<Record<Capability, { reason: string; code: string }>>;
 
 interface CapabilityState {
   enabled: boolean;
@@ -150,6 +151,8 @@ interface CapabilityState {
   source: "file" | "default";
   /** Why it is off, or why it is on when the file says so. */
   reason?: string;
+  /** A default's reason as a stable code (`login-test-none`, `cms-content-off`, `content-site`); absent for a decision in the file. */
+  reasonCode?: string;
 }
 
 interface Resolved {
@@ -201,10 +204,10 @@ function offByDefault(dir: string, content = false): Off {
   if (![undefined, null, "content", "commerce"].includes(state?.siteProfile))
     throw new InvalidFile(stateFile, `siteProfile is ${JSON.stringify(state.siteProfile)}, expected "content" or "commerce"`);
   const off: Off = {};
-  if ((state?.accounts?.loginTest ?? intake?.accounts?.loginTest) === "none") off.login = "intake: accounts.loginTest is none";
-  if (intake?.scope?.cmsContent === false) off["cms-content"] = "intake: scope.cmsContent is false";
+  if ((state?.accounts?.loginTest ?? intake?.accounts?.loginTest) === "none") off.login = { reason: "intake: accounts.loginTest is none", code: "login-test-none" };
+  if (intake?.scope?.cmsContent === false) off["cms-content"] = { reason: "intake: scope.cmsContent is false", code: "cms-content-off" };
   if (content || state?.siteProfile === "content")
-    for (const c of ["purchase-journey", "catalog", "login"] as const) off[c] = content ? "site kind: content" : "siteProfile: content";
+    for (const c of ["purchase-journey", "catalog", "login"] as const) off[c] = { reason: content ? "site kind: content" : "siteProfile: content", code: "content-site" };
   return off;
 }
 
@@ -212,12 +215,14 @@ function resolved(file: CapabilitiesFile | undefined, off: Off): Resolved {
   const capabilities = Object.fromEntries(
     IDS.map((id): [Capability, CapabilityState] => {
       const decided = file?.enabled[id];
-      const reason = decided === undefined ? off[id] : file?.reasons[id];
+      const reason = decided === undefined ? off[id]?.reason : file?.reasons[id];
+      const reasonCode = decided === undefined ? off[id]?.code : undefined;
       return [
         id,
         {
           enabled: decided ?? !(id in off),
           source: decided === undefined ? "default" : "file",
+          ...(reasonCode ? { reasonCode } : {}),
           // A hand-edited file can turn something off without saying why; say that, never nothing.
           ...(reason ? { reason } : decided === false ? { reason: `no reason recorded in ${FILE}` } : {}),
         },
