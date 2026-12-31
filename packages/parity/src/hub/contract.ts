@@ -31,6 +31,8 @@ import { writeStateAtomic } from "../migrate/state-file.ts";
 import { resolveRoutesScope } from "../scope/routes.ts";
 import { readJson } from "./data.ts";
 import { withWriteLock } from "./dir-lock.ts";
+import { RUNS } from "./go-live-perf.ts";
+import { OPTIMIZE_BRANCH, OPTIMIZE_PAGES, OPTIMIZE_VIEWPORTS } from "./optimize.ts";
 import { MIGRATION_BRANCH, repoSlug } from "./target-repo.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
@@ -129,7 +131,14 @@ export function contractView(dir: string): ContractView {
   if (src?.design) add("source", "design-mode", undefined, src.design.mode);
   add("source", "target", state.target?.platform, i.target?.id);
   add("source", "target-repo", state.target?.repo, i.target?.repo);
-  add("source", "target-branch", state.target?.branch, i.target?.branch);
+  // An optimize run works on a branch of its own, never on `parity/migration` (`target-repo.ts` cuts it).
+  add(
+    "source",
+    "target-branch",
+    state.target?.branch,
+    i.target?.branch,
+    (state.kind ?? i.kind) === "optimize" ? OPTIMIZE_BRANCH : undefined,
+  );
   add("source", "target-commerce", state.target?.commerce, i.target?.commerce);
   if (!intakeGaps(i).notApplicable.includes("hosting"))
     add("source", "hosting", state.target?.hosting, i.target?.hosting, "start");
@@ -138,6 +147,13 @@ export function contractView(dir: string): ContractView {
     add("source", "upgrade-vtex-invoke", undefined, i.upgrade?.vtexInvoke, "v8");
     add("source", "upgrade-content", undefined, i.upgrade?.content, "hosted");
   }
+  const optimize = (state.kind ?? i.kind) === "optimize";
+  // What the baseline measures and where the work lands, said before anyone confirms an optimize run (`optimize.ts`).
+  if (optimize)
+    add("scope", "optimize-pages", undefined, undefined, {
+      ...{ perTemplate: 1, floor: OPTIMIZE_PAGES.floor, ceiling: OPTIMIZE_PAGES.ceiling },
+      ...{ viewports: [...OPTIMIZE_VIEWPORTS], runs: Number(RUNS), branch: OPTIMIZE_BRANCH },
+    });
 
   add("scope", "stage", state.stage, i.scope?.stage, "pages");
   add("scope", "pages", undefined, i.scope?.pages);
@@ -422,6 +438,12 @@ export function confirmContract(
     if (missing.length) {
       state.target = { ...t, ...Object.fromEntries(missing) };
       written.push("target");
+    }
+    // The run router forks on `state.kind`. Only an optimize run is recorded here: the hub's other kinds route as
+    // they did before this was written, and changing that is a decision of its own.
+    if (state.kind === undefined && fresh("kind") === "optimize") {
+      state.kind = "optimize";
+      written.push("kind");
     }
     state.intake = { path: join(dir, "intake.json"), confirmedBy: { who: o.by, at } };
     written.push("intake");

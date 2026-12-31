@@ -423,3 +423,39 @@ describe("the run contract", () => {
     err.mockRestore();
   });
 });
+
+describe("an optimize run's contract (#1069)", () => {
+  const OPT = {
+    site: { prodUrl: "https://www.example.com" },
+    kind: "optimize",
+    source: { codeAccess: "repo", repo: "acme/store" },
+    target: { id: "tanstack-deco", repo: "acme/store" },
+  };
+
+  it("says how many pages the baseline measures, where the work lands, and records the kind", () => {
+    const dir = setup({ phase: "discovery" }, OPT);
+    expect(item(dir, "optimize-pages")).toMatchObject({
+      from: "default",
+      value: { perTemplate: 1, floor: 3, ceiling: 8, viewports: ["mobile", "desktop"], runs: 3 },
+    });
+    expect(item(dir, "target-branch")).toMatchObject({ value: "parity/optimize", from: "default" });
+    expect(show(item(dir, "optimize-pages") as never)).toContain("de 3 a 8");
+    expect(item(dir, "hosting")).toBeUndefined();
+    const r = confirmContract(dir, { revision: contractView(dir).revision, by: "owner" });
+    expect(r.ok).toBe(true);
+    expect(state(dir)).toMatchObject({
+      kind: "optimize",
+      target: { repo: "acme/store", branch: "parity/optimize" },
+    });
+  });
+
+  it("a migration's contract is as before: no baseline item, and no kind written at confirmation", () => {
+    const dir = setup();
+    expect(item(dir, "optimize-pages")).toBeUndefined();
+    expect(item(dir, "target-branch")).toMatchObject({ from: "unset" });
+    expect(confirmContract(dir, { revision: contractView(dir).revision, by: "owner" }).ok).toBe(
+      true,
+    );
+    expect(state(dir)).not.toHaveProperty("kind");
+  });
+});

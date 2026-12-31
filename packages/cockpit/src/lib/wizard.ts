@@ -7,13 +7,15 @@
  * screen and become answers only because the person saw them and pressed Start.
  *
  * A preset is a table over options that already exist (`PRESETS`), never a mode of its own: the backend
- * sees `navigation`, `rendering`, `markup` and `source.design.mode`, as if each had been set by hand.
+ * sees `navigation`, `rendering`, `markup` and `source.design.mode`, as if each had been set by hand. One preset
+ * is also a kind: "optimize" migrates nothing (#1069), so it decides the kind, the destination (the stack the site
+ * is on) and the repository (the site's own), and the form hides those questions instead of asking them.
  */
 import { DEFAULT_MILESTONE } from "../../../parity/src/migrate/milestones.ts";
 import { S } from "./strings.ts";
 
 export type Kind = "framework" | "storefront-replatform" | "commerce-backend-swap" | "new-site";
-export type PresetId = "as-is" | "faster" | "figma";
+export type PresetId = "as-is" | "faster" | "figma" | "optimize";
 /** What the detection can name (`DetectedPlatform` in intake/detect.ts), or "" before it answered. */
 export type Platform = "" | "vtex-io" | "deco-fresh" | "deco-tanstack" | "faststore" | "wake" | "shopify" | "unknown";
 
@@ -109,6 +111,9 @@ export const PRESETS: Record<PresetId, Pick<Form, "navigation" | "rendering" | "
   "as-is": { navigation: "as-source", rendering: "as-source", markup: "as-source", designMode: "" },
   faster: { navigation: "decide", rendering: "free", markup: "free", designMode: "" },
   figma: { navigation: "as-source", rendering: "as-source", markup: "free", designMode: "redesign" },
+  // Production's code changes in place: the run measures each change against the page before it on screen and in
+  // its content (`go-live-perf.ts`), so where a section renders is free and the HTML structure too.
+  optimize: { navigation: "as-source", rendering: "free", markup: "free", designMode: "" },
 };
 
 type Options = typeof BASE & (typeof PRESETS)[PresetId];
@@ -242,6 +247,26 @@ export const stackOf = (p: Platform): string | undefined => (!p || p === "unknow
 
 const designUsed = (f: Form) => f.preset === "figma" && f.designFile !== "";
 
+/**
+ * The stack an optimize run keeps, as the target the registry names it by; undefined = none, or more than one
+ * (a FastStore site may be either FastStore target, and a guess would brief the agents for the wrong one).
+ */
+export const OPTIMIZE_TARGET: Partial<Record<Platform, string>> = { "deco-tanstack": "tanstack-deco" };
+/** The stacks an optimize run supports: the ones a target puts a store on. */
+const OPTIMIZE_PLATFORMS = new Set(Object.values(PLATFORM_OF_TARGET));
+/** The branch an optimize run works on (`OPTIMIZE_BRANCH` in src/hub/optimize.ts). */
+export const OPTIMIZE_BRANCH = "parity/optimize";
+
+/**
+ * Why "only make it faster" cannot be offered for this form, or null. It changes the site's own code: with no
+ * repository there is nothing to change, and a stack no target knows has no playbook to change it with.
+ */
+export function optimizeBlocked(f: Pick<Form, "sourceRepo" | "platform">): string | null {
+  if (!f.sourceRepo.trim()) return S.form.optimizeNeedsRepo;
+  if (f.platform && f.platform !== "unknown" && !OPTIMIZE_PLATFORMS.has(f.platform)) return S.form.optimizeNeedsStack;
+  return null;
+}
+
 /** The kind of migration from what the form says; "" = it cannot tell, and discovery asks. */
 export function deriveKind(f: Pick<Form, "platform" | "targetId" | "prodUrl" | "preset" | "designFile" | "designMode">): "" | Kind {
   if (f.preset === "figma" && f.designFile && (!f.prodUrl.trim() || f.designMode === "new-site")) return "new-site";
@@ -250,7 +275,7 @@ export function deriveKind(f: Pick<Form, "platform" | "targetId" | "prodUrl" | "
   if (PLATFORM_OF_TARGET[f.targetId] === f.platform) return "commerce-backend-swap";
   return "storefront-replatform";
 }
-export const kindOf = (f: Form): "" | Kind => f.kind || deriveKind(f);
+export const kindOf = (f: Form): "" | Kind | "optimize" => (f.preset === "optimize" ? "optimize" : f.kind || deriveKind(f));
 
 /** deco Fresh to deco TanStack is a transpile of the code: without it there is nothing to run. */
 export const needsCode = (f: Form) => kindOf(f) === "framework";
@@ -278,7 +303,9 @@ export function buildIntake(f: Form): Record<string, unknown> {
   const mPages = list(f.milestonePages);
   const mFlows = list(f.milestoneFlows);
   const kind = kindOf(f);
-  const existing = f.repoMode === "existing";
+  const optimize = kind === "optimize";
+  // An optimize run's repository is the site's own, on a branch of its own (the schema holds the two the same).
+  const existing = f.repoMode === "existing" && !optimize;
   return {
     ...(kind ? { kind } : {}),
     site: prune({ prodUrl: str(f.prodUrl), brand: str(f.brand) }) ?? {},
@@ -296,17 +323,19 @@ export function buildIntake(f: Form): Record<string, unknown> {
           })
         : undefined,
     }),
-    target: prune({
-      id: str(f.targetId),
-      repo: existing ? str(f.targetRepo) : undefined,
-      branch: existing ? str(f.targetBranch) : undefined,
-      migrationOnly: existing && f.migrationOnly ? true : undefined,
-      commerce: f.commerce || undefined,
-    }),
+    target: optimize
+      ? prune({ id: OPTIMIZE_TARGET[f.platform], repo: str(f.sourceRepo), branch: OPTIMIZE_BRANCH })
+      : prune({
+          id: str(f.targetId),
+          repo: existing ? str(f.targetRepo) : undefined,
+          branch: existing ? str(f.targetBranch) : undefined,
+          migrationOnly: existing && f.migrationOnly ? true : undefined,
+          commerce: f.commerce || undefined,
+        }),
     scope: prune({
       code: true as const,
-      cmsContent: f.cmsContent || undefined,
-      catalog: f.catalog || undefined,
+      cmsContent: (!optimize && f.cmsContent) || undefined,
+      catalog: (!optimize && f.catalog) || undefined,
       pages: pages.length ? pages : undefined,
       // Both cleared = "no priority": discovery then asks, instead of this writing an empty milestone.
       milestones: mPages.length || mFlows.length ? [{ id: DEFAULT_MILESTONE.id, name: DEFAULT_MILESTONE.name, pages: mPages, flows: mFlows }] : undefined,
@@ -322,7 +351,7 @@ export function buildIntake(f: Form): Record<string, unknown> {
       decisions: f.mode ? (f.delegate ? ("delegated" as const) : ("owner" as const)) : undefined,
       onDoubt: f.mode ? ("conservative" as const) : undefined,
       // By name, as the hard stop is lifted (`target-repo.ts`): only the repository this screen showed.
-      authorized: f.allowCreateRepo && !existing ? [`create-repo:${newRepoName(f)}`] : undefined,
+      authorized: f.allowCreateRepo && !existing && !optimize ? [`create-repo:${newRepoName(f)}`] : undefined,
       huntMinutes: f.huntMinutes.trim() === "0" ? 0 : int(f.huntMinutes),
       merge: f.hubMerges ? ("hub" as const) : ("person" as const),
     }),
@@ -354,6 +383,12 @@ export function missing(f: Form, ctx: Ctx): { field: Field; text: string } | nul
   // The platform decides the kind: read it, or have the person say it when the reading failed.
   if (hasSite(f) && !f.platform) return ctx.detection === "failed" ? { field: "platform", text: "Diga a plataforma da loja" } : { field: "store", text: "Ler a loja" };
   if (design && !f.designFile) return { field: "design", text: "Envie o arquivo do Figma" };
+  // No destination and no repository to ask: the site's own, on the stack it is on.
+  if (f.preset === "optimize") {
+    if (!f.sourceRepo.trim()) return { field: "code", text: "Informe o repositório da loja atual" };
+    if (optimizeBlocked(f)) return { field: "store", text: S.form.optimizeNeedsStack };
+    return ctx.needsToken ? { field: "token", text: "Digite o token de admin" } : null;
+  }
   if (!f.targetId) return { field: "target", text: "Escolha o destino" };
   if (needsCode(f) && !f.sourceRepo.trim()) return { field: "code", text: "Informe o repositório da loja atual" };
   if (f.repoMode === "existing" && !REPO.test(f.targetRepo.trim())) return { field: "repo", text: "Informe o repositório (dono/nome)" };
@@ -386,6 +421,7 @@ export const PRESET_WORD: Record<PresetId, string> = {
   "as-is": "igual ao atual",
   faster: "igual, só que mais rápido",
   figma: "redesign pelo Figma",
+  optimize: "só otimizar, sem migrar",
 };
 
 /** What the detection found, as words. Only what the hub returned: an unknown is said as unknown. */
@@ -413,6 +449,10 @@ export function foundLine(d: Found): string {
 
 /** The sentence above the button: what Start will do, in one or two sentences. */
 export function summary(f: Form, targetLabel?: string): string {
+  if (f.preset === "optimize") {
+    const site = f.platform ? PLATFORM_WORD[f.platform] : brandOf(f.prodUrl) || "A loja";
+    return `${site}: ${S.form.optimizeSummary(f.sourceRepo.trim() || "o repositório da loja", OPTIMIZE_BRANCH)}`;
+  }
   const from = designUsed(f) && !hasSite(f) ? "Do arquivo do Figma" : f.platform ? PLATFORM_WORD[f.platform] : brandOf(f.prodUrl) || "A loja";
   const n = changedOptions(f).length;
   const how = `${PRESET_WORD[f.preset]}${n ? `, com ${n} ${n === 1 ? "ajuste" : "ajustes"}` : ""}`;
@@ -438,6 +478,7 @@ export function contractWords(f: Form, target?: { label: string; platformLogin: 
     }
   })();
   const kind = kindOf(f);
+  if (kind === "optimize") return S.form.optimizeContract(f.brand.trim() || host, host, f.sourceRepo.trim(), OPTIMIZE_BRANCH);
   const out: string[] = [];
   out.push(host ? `Migrar ${f.brand.trim() || host} (${host})${kind ? `: ${KIND_WORD[kind]}` : ""}.` : `Construir ${f.brand.trim() || f.designName || "o site"} a partir do arquivo do Figma.`);
   if (designUsed(f)) {

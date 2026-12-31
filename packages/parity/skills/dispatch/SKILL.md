@@ -241,6 +241,22 @@ Every page is closed and the go-live sources found nothing left to fix. This is 
 
 Skip what you cannot attribute to our own code, and say so under `skipped`. Changing nothing is a valid answer: an empty `applied` is better than a transform you cannot tie to an opportunity below.
 
+<!-- part: perf-optimization-site -->
+## Make the site faster, changing nothing a visitor sees
+
+This site is not being migrated: the current directory is the site's own repository, on a branch of its own, and its production is the reference. The hub measured one page per template on phone and desktop, and the opportunities below are the costliest causes it found. Apply transforms from your catalog to them, one per commit, on this branch. You do not open a PR and you do not measure the result: the hub opens the PR, waits for its deploy, times it against the page before it in one run, and compares it with that page. A change is kept only when the score rose beyond the noise AND nothing changed on screen or in the content: same layout, same text, same images, same links. Lazy-loading what is above the fold, dropping a section, or changing what a visitor reads is never a performance fix here.
+
+- target_dir: {{targetDir}}
+- prod_url: {{prodUrl}}
+- cand_url (the page before your changes): {{candUrl}}
+- pages measured: {{pages}}
+- the measurement these opportunities come from: `{{vitalsDir}}/vitals.json` and its `report.json`
+- base_branch: {{baseBranch}}
+- conventions (this repository): {{conventions}}
+- gates (this repository): {{gates}}
+
+Skip what you cannot attribute to this repository's code, and say so under `skipped`. Changing nothing is a valid answer: an empty `applied` is better than a transform you cannot tie to an opportunity below.
+
 <!-- part: nav-strategy -->
 ## Navigation strategy
 

@@ -23,6 +23,7 @@ import { runGoLive } from "./go-live.ts";
 import { runGolden } from "./golden-step.ts";
 import { runInventory } from "./inventory-step.ts";
 import { runNavStrategy } from "./nav-strategy.ts";
+import { runBaseline, runFinalMeasure } from "./optimize.ts";
 import {
   type GitAccess,
   NoGitAccess,
@@ -145,6 +146,27 @@ export function runSteps(dir: string, a: RunAccess): Pick<RunLoopDeps, "steps" |
           await runGolden({ dir, signal }, { parity: parityProcess(dir, a.credential) });
         } catch (e) {
           emitEvent(dir, STEP_ENDS.golden.event, {
+            status: "failed",
+            reason: (e as Error).message,
+          });
+        }
+      },
+      // An optimize run's two measurements: production and previews over plain HTTP, no GitHub and no model.
+      baseline: async (signal) => {
+        try {
+          await runBaseline({ dir, signal }, { parity: parityProcess(dir, a.credential) });
+        } catch (e) {
+          emitEvent(dir, STEP_ENDS.baseline.event, {
+            status: "failed",
+            reason: (e as Error).message,
+          });
+        }
+      },
+      "final-measure": async (signal) => {
+        try {
+          await runFinalMeasure({ dir, signal }, { parity: parityProcess(dir, a.credential) });
+        } catch (e) {
+          emitEvent(dir, STEP_ENDS["final-measure"].event, {
             status: "failed",
             reason: (e as Error).message,
           });

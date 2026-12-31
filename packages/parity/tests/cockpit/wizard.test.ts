@@ -18,6 +18,7 @@ import {
   matchStoreRows,
   missing,
   newRepoName,
+  optimizeBlocked,
   otherStore,
   recommendedTarget,
   summary,
@@ -61,10 +62,12 @@ describe("presets are a table over existing options", () => {
     expect(back).toMatchObject({ prodUrl: io().prodUrl, targetId: "faststore-v4", platform: "vtex-io" });
   });
   it("every preset has the hub merge by itself, and switched off a person merges (#1078)", () => {
-    const presets = ["as-is", "faster", "figma"] as const;
+    const presets = ["as-is", "faster", "figma", "optimize"] as const;
     expect(presets).toHaveLength(Object.keys(PRESETS).length);
     for (const p of presets) {
-      const i = parseIntake(buildIntake(applyPreset(io(), p))).intake;
+      // Only make it faster changes the site's own code: it is an intake only with its repository.
+      const f = p === "optimize" ? io({ sourceRepo: "acme/store" }) : io();
+      const i = parseIntake(buildIntake(applyPreset(f, p))).intake;
       expect(i?.autonomy?.merge, p).toBe("hub");
     }
     expect(buildIntake(io({ hubMerges: false })).autonomy).toMatchObject({ merge: "person" });
@@ -277,5 +280,71 @@ describe("the recommended destination comes selected", () => {
     expect(next).toMatchObject({ targetId: "", platform: "", brand: "example" });
     const other = { platform: "wake", faststore: { target: "faststore-v4" } };
     expect([recommendedTarget(other), detected(next, other).targetId]).toEqual([undefined, ""]);
+  });
+});
+
+describe("only make it faster (#1069)", () => {
+  /** A deco TanStack site with its repository: what an optimize run needs. */
+  const site = (over: Partial<Form> = {}): Form =>
+    applyPreset(
+      {
+        ...emptyForm(),
+        prodUrl: "https://www.acme.com.br/",
+        brand: "acme",
+        platform: "deco-tanstack",
+        sourceRepo: "acme/store",
+        ...over,
+      },
+      "optimize",
+    );
+
+  it("is not the default, and is offered only with the site's repository and a stack we support", () => {
+    expect(emptyForm().preset).toBe("as-is");
+    expect(optimizeBlocked(site())).toBeNull();
+    expect(optimizeBlocked(site({ sourceRepo: "" }))).toBe(S.form.optimizeNeedsRepo);
+    expect(optimizeBlocked(site({ platform: "vtex-io" }))).toBe(S.form.optimizeNeedsStack);
+    expect(optimizeBlocked(site({ platform: "faststore" }))).toBeNull();
+    expect(missing(site({ sourceRepo: "" }), ready)).toMatchObject({ field: "code" });
+  });
+
+  it("sends the site's own repository as source and target, on a branch of its own, and creates nothing", () => {
+    const raw = buildIntake(
+      site({ repoMode: "existing", targetRepo: "acme/other", allowCreateRepo: true }),
+    );
+    const i = parseIntake(raw).intake;
+    expect(i).toBeDefined();
+    expect(i).toMatchObject({
+      kind: "optimize",
+      source: { repo: "acme/store", codeAccess: "repo" },
+      target: { id: "tanstack-deco", repo: "acme/store", branch: "parity/optimize" },
+    });
+    expect(i?.target?.branch).not.toBe("main");
+    expect(i?.autonomy?.authorized).toBeUndefined();
+    expect(i?.scope?.cmsContent).toBeUndefined();
+    // FastStore may be either target: none is guessed.
+    expect(buildIntake(site({ platform: "faststore" })).target).not.toHaveProperty("id");
+  });
+
+  it("needs no destination nor repository answer to start: the same clicks as a migration", () => {
+    // No target picked, no repository mode touched: the store, its repository and this choice are enough.
+    expect(missing(site({ targetId: "" }), ready)).toBeNull();
+    expect(missing(site({ targetId: "" }), { ...ready, needsToken: true })).toMatchObject({
+      field: "token",
+    });
+  });
+
+  it("says what it does and what it leaves out, in words", () => {
+    expect(summary(site())).toContain("parity/optimize");
+    const words = contractWords(site()).join(" ");
+    expect(words).toContain("nada é migrado");
+    expect(words).toContain("de 3 a 8 páginas");
+    expect(words).toContain("não medida");
+    expect(words).toContain("não necessários");
+  });
+
+  it("a migration's intake is as before: no kind optimize, no branch of its own", () => {
+    const i = parseIntake(buildIntake(io())).intake;
+    expect(i?.kind).toBe("storefront-replatform");
+    expect(i?.target).not.toHaveProperty("branch");
   });
 });

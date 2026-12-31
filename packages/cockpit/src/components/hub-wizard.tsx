@@ -58,6 +58,7 @@ import {
   missing,
   needsCode,
   newRepoName,
+  optimizeBlocked,
   otherStore,
   recommendedTarget,
   slugOf,
@@ -102,11 +103,11 @@ function Labeled({ label, hint, children, htmlFor }: { label: ReactNode; hint?: 
 }
 
 /** A real radio inside a card: arrows move between them, the ring shows where the keyboard is. */
-function RadioCard({ name, checked, onChange, title, line, badge, id, children }: { name: string; checked: boolean; onChange: () => void; title: string; line?: string; badge?: ReactNode; id?: string; children?: ReactNode }) {
+function RadioCard({ name, checked, onChange, title, line, badge, id, children, disabled }: { name: string; checked: boolean; onChange: () => void; title: string; line?: string; badge?: ReactNode; id?: string; children?: ReactNode; disabled?: boolean }) {
   return (
-    <label className={`flex min-h-11 cursor-pointer flex-col gap-1 rounded-xl border p-3 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/50 ${checked ? "border-brand bg-brand/10" : "border-border bg-card hover:bg-accent/40"}`}>
+    <label className={`flex min-h-11 flex-col gap-1 rounded-xl border p-3 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/50 ${disabled ? "cursor-not-allowed border-dashed border-border opacity-70" : checked ? "cursor-pointer border-brand bg-brand/10" : "cursor-pointer border-border bg-card hover:bg-accent/40"}`}>
       <span className="flex items-start gap-2">
-        <input id={id} type="radio" name={name} checked={checked} onChange={onChange} className="mt-1 size-4 shrink-0 accent-brand" />
+        <input id={id} type="radio" name={name} checked={checked} onChange={onChange} disabled={disabled} className="mt-1 size-4 shrink-0 accent-brand" />
         <span className="min-w-0 flex-1">
           <span className="block text-sm font-semibold">{title}</span>
           {line && <span className="mt-0.5 block text-xs text-muted-foreground">{line}</span>}
@@ -390,6 +391,8 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
 function AllOptions({ f, set, open, setOpen }: { f: Form; set: (p: Partial<Form>) => void; open: boolean; setOpen: (v: boolean) => void }) {
   const n = changedOptions(f).length;
   const derived = deriveKind(f);
+  /** Only make it faster: no kind to pick, no new store's backend, content or catalog, no repository to create. */
+  const opt = f.preset === "optimize";
   const [draft, setDraft] = useState<string | null>(null);
   const num = (k: "fixRounds" | "maxParallel" | "huntMinutes", label: string, hint?: string) => (
     <Labeled label={label} hint={hint} htmlFor={`f-${k}`}>
@@ -404,15 +407,15 @@ function AllOptions({ f, set, open, setOpen }: { f: Form; set: (p: Partial<Form>
       </summary>
       <div className="grid gap-6 border-t border-border p-4 sm:grid-cols-2">
         <Group title={T.groups.scope}>
-          <Select id="f-kind" label={T.kind} value={f.kind} onChange={(v) => set({ kind: v })} options={[["", derived ? T.kindAuto(KIND_WORD[derived]) : T.kindUnknown], ...(Object.keys(KIND_WORD) as Kind[]).map((k): [Kind, string] => [k, KIND_WORD[k]])]} />
+          {!opt && <Select id="f-kind" label={T.kind} value={f.kind} onChange={(v) => set({ kind: v })} options={[["", derived ? T.kindAuto(KIND_WORD[derived]) : T.kindUnknown], ...(Object.keys(KIND_WORD) as Kind[]).map((k): [Kind, string] => [k, KIND_WORD[k]])]} />}
           <Labeled label={T.brand} htmlFor="f-brand"><input id="f-brand" value={f.brand} onChange={(e) => set({ brand: e.target.value })} className={INPUT} /></Labeled>
-          <Select id="f-commerce" label={T.commerce} value={f.commerce} onChange={(v) => set({ commerce: v })} options={[["", T.commerceSame], ["vtex", "VTEX"], ["nuvemshop", "Nuvemshop"]]} />
+          {!opt && <Select id="f-commerce" label={T.commerce} value={f.commerce} onChange={(v) => set({ commerce: v })} options={[["", T.commerceSame], ["vtex", "VTEX"], ["nuvemshop", "Nuvemshop"]]} />}
           <Select id="f-navigation" label={T.navigation} value={f.navigation} onChange={(v) => set({ navigation: v })} options={[["as-source", T.navAsSource], ["decide", T.navDecide]]} />
           <Select id="f-rendering" label={T.rendering} value={f.rendering} onChange={(v) => set({ rendering: v })} options={[["as-source", T.renderAsSource], ["free", T.renderFree]]} />
           <Select id="f-markup" label={T.markup} value={f.markup} onChange={(v) => set({ markup: v })} options={[["as-source", T.markupAsSource], ["free", T.markupFree], ["", T.markupNone]]} />
           <Select id="f-stage" label={T.stage} value={f.stage} onChange={(v) => set({ stage: v })} options={(["pages", "components", "polish"] as const).map((k): [Form["stage"], string] => [k, T.stages[k] ?? k])} />
-          <Check checked={f.cmsContent} onChange={(v) => set({ cmsContent: v })} label={T.cms} />
-          <Check checked={f.catalog} onChange={(v) => set({ catalog: v })} label={T.catalog} />
+          {!opt && <Check checked={f.cmsContent} onChange={(v) => set({ cmsContent: v })} label={T.cms} />}
+          {!opt && <Check checked={f.catalog} onChange={(v) => set({ catalog: v })} label={T.catalog} />}
           <Labeled label={T.milestone(DEFAULT_MILESTONE.name)} hint={T.milestoneHint} htmlFor="f-mpages"><input id="f-mpages" value={f.milestonePages} onChange={(e) => set({ milestonePages: e.target.value })} className={INPUT} /></Labeled>
           <Labeled label={T.flows} htmlFor="f-mflows"><input id="f-mflows" value={f.milestoneFlows} onChange={(e) => set({ milestoneFlows: e.target.value })} className={INPUT} /></Labeled>
           <Labeled label={T.pages} hint={T.pagesHint} htmlFor="f-pages"><input id="f-pages" value={f.pages} placeholder="/, /cart" onChange={(e) => set({ pages: e.target.value })} className={INPUT} /></Labeled>
@@ -427,7 +430,7 @@ function AllOptions({ f, set, open, setOpen }: { f: Form; set: (p: Partial<Form>
           <Group title={T.groups.autonomy}>
             <Select id="f-mode" label={T.mode} value={f.mode} onChange={(v) => set({ mode: v })} options={[["autonomous", T.modeAuto], ["supervised", T.modeSupervised]]} />
             {f.mode === "autonomous" && <Check checked={f.delegate} onChange={(v) => set({ delegate: v })} label={T.delegate} hint={T.delegateHint} />}
-            {f.repoMode === "new" && <Check checked={f.allowCreateRepo} onChange={(v) => set({ allowCreateRepo: v })} label={T.createRepo} hint={T.createRepoHint} />}
+            {f.repoMode === "new" && !opt && <Check checked={f.allowCreateRepo} onChange={(v) => set({ allowCreateRepo: v })} label={T.createRepo} hint={T.createRepoHint} />}
             <Labeled label={T.notes} htmlFor="f-notes"><textarea id="f-notes" rows={2} value={f.notes} onChange={(e) => set({ notes: e.target.value })} className={`${INPUT} h-auto py-2`} /></Labeled>
           </Group>
           <Group title={T.groups.accounts}>
@@ -515,6 +518,7 @@ export function Wizard() {
   const gap = missing(f, { detection: det.s, needsToken, blocked });
   const changed = changedOptions(f).length;
   const intake = useMemo(() => buildIntake(f), [f]);
+  const optimize = f.preset === "optimize";
 
   function goTo(field: Field) {
     if (field === "store" && f.prodUrl && !f.platform && det.s === "idle") return void detect(f.prodUrl);
@@ -571,7 +575,8 @@ export function Wizard() {
               {f.preset !== "figma" && <button type="button" onClick={() => { setF((x) => applyPreset(x, "figma")); goTo("design"); }} className="inline-flex min-h-11 items-center text-sm text-muted-foreground underline underline-offset-2 hover:text-foreground">{T.figmaLink}</button>}
             </Block>
 
-            <Block n={2} title={T.target}>
+            {/* Only make it faster keeps the stack the site is on: there is no destination to choose. */}
+            {!optimize && <Block n={2} title={T.target}>
               <div role="radiogroup" aria-labelledby="b2-h" className="grid gap-2 sm:grid-cols-3">
                 {(targets ?? []).map((t, i) => {
                   const here = f.platform !== "" && PLATFORM_OF_TARGET[t.id] === f.platform;
@@ -581,15 +586,17 @@ export function Wizard() {
                 })}
               </div>
               {recommended && f.targetId === recommended && <p className="text-xs text-muted-foreground" data-testid="recommended">{T.recommendedWhy[recommended]}</p>}
-            </Block>
+            </Block>}
 
-            <Block n={3} title={T.how}>
-              <div role="radiogroup" aria-labelledby="b3-h" className="grid gap-2 sm:grid-cols-3">
-                {(["as-is", "faster", "figma"] as PresetId[]).map((p) => {
+            <Block n={optimize ? 2 : 3} id="b3" title={T.how}>
+              <div role="radiogroup" aria-labelledby="b3-h" className="grid gap-2 sm:grid-cols-2">
+                {(["as-is", "faster", "figma", "optimize"] as PresetId[]).map((p) => {
                   const [title, line] = T.preset[p] ?? [p, ""];
                   const mine = f.preset === p;
+                  // Not offered where it cannot run: the card says what it needs instead (#1069).
+                  const why = p === "optimize" && !mine ? optimizeBlocked(f) : null;
                   return (
-                    <RadioCard key={p} name="preset" checked={mine} onChange={() => setF((x) => applyPreset(x, p))} title={title} line={line}
+                    <RadioCard key={p} id={p === "optimize" ? "f-optimize" : undefined} name="preset" checked={mine} disabled={why !== null} onChange={() => setF((x) => applyPreset(x, p))} title={title} line={why ?? line}
                       badge={mine && changed > 0 ? (
                         <>
                           <span className="text-xs text-tone-info">{T.custom(changed)}</span>
@@ -603,7 +610,7 @@ export function Wizard() {
               {f.preset === "figma" && <DesignUpload f={f} set={set} caps={caps} token={token} />}
             </Block>
 
-            <Block n={4} title={T.where}>
+            {!optimize && <Block n={4} title={T.where}>
               <div role="radiogroup" aria-labelledby="b4-h" className="grid gap-2 sm:grid-cols-2">
                 <RadioCard name="repo" checked={f.repoMode === "new"} onChange={() => set({ repoMode: "new" })} title={T.newRepo} line={T.newRepoLine} />
                 <RadioCard name="repo" checked={f.repoMode === "existing"} onChange={() => set({ repoMode: "existing" })} title={T.existing} line={T.existingLine} />
@@ -619,7 +626,7 @@ export function Wizard() {
                   {f.hubMerges && <div className="sm:col-span-2"><Check checked={f.migrationOnly} onChange={(v) => set({ migrationOnly: v })} label={T.migrationOnly} hint={T.migrationOnlyHint} /></div>}
                 </div>
               )}
-            </Block>
+            </Block>}
 
             <AllOptions f={f} set={set} open={optionsOpen} setOpen={setOptionsOpen} />
           </div>
@@ -650,7 +657,7 @@ export function Wizard() {
                 </div>
               )}
               <Button variant="brand" size="xl" className="w-full font-semibold sm:ml-auto sm:w-auto sm:min-w-56" aria-describedby={error ? "f-error" : undefined} type="submit" disabled={busy} data-testid="start">
-                {busy ? T.starting : gap ? gap.text : T.start}
+                {busy ? T.starting : gap ? gap.text : optimize ? T.startOptimize : T.start}
               </Button>
             </div>
             {error && <p id="f-error" role="alert" className="text-sm text-tone-bad">{error}</p>}
