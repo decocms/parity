@@ -90,10 +90,11 @@ describe("judgeGate: each regression kind blocks (exit 1)", () => {
 
 describe("judgeGate: false positives stay quiet", () => {
   it("an uncaught error the baseline has on another page is said, not blocked; any other new one still is", () => {
-    const thrown = (key: string) => ({
+    const thrown = (key: string, script: string | null = "/assets/cart.js") => ({
       cls: "uncaught" as const,
       key: `uncaught:${key}`,
       text: "",
+      ...(script ? { script } : {}),
     });
     const at = (errors: GateEntry["errors"], pdp: GateEntry["errors"]) =>
       judgeGate({
@@ -115,6 +116,10 @@ describe("judgeGate: false positives stay quiet", () => {
     );
     expect(both.exit).toBe(1);
     expect(both.cells[0]?.reason).toBe("new uncaught: x is undefined");
+    // A generic message from another script is another defect, and so is one whose script is not known.
+    const generic = "x is not a function";
+    expect(at([thrown(generic, "/assets/menu.js")], [thrown(generic)]).exit).toBe(1);
+    expect(at([thrown(generic, null)], [thrown(generic, null)]).exit).toBe(1);
     // A section that crashes here is this page's defect, wherever else it already crashed.
     expect(at([crash("Shelf")], [crash("Shelf")]).exit).toBe(1);
   });
@@ -503,6 +508,47 @@ describe("gateErrors: the classifier's keys, third parties and noise", () => {
     ...(location ? { location } : {}),
   });
   const page = "https://shop.example.com/";
+  it("an uncaught error names its script, the same one after a rebuild moved its hash and line", () => {
+    const script = (at: string) =>
+      gateErrors([E("cart is not ready", `at f (https://shop.example.com${at})`)], page)[0]?.script;
+    expect(script("/assets/cart-Bx3kQ9_z.js:1:20")).toBe("/assets/cart.js");
+    expect(script("/assets/cart-9aZ-k2Lm.js?v=2:7:1")).toBe("/assets/cart.js");
+    expect(script("/assets/menu-Bx3kQ9_z.js:1:20")).toBe("/assets/menu.js");
+    // Next.js: 16 hexadecimal characters, after a dash or a dot.
+    for (const hash of ["1a2b3c4d5e6f7a8b", "8b7a6f5e4d3c2b1a"]) {
+      const chunk = "/_next/static/chunks/";
+      expect(script(`${chunk}webpack-${hash}.js:1:20`)).toBe(`${chunk}webpack.js`);
+      expect(script(`${chunk}cart.${hash}.js:1:20`)).toBe(`${chunk}cart.js`);
+    }
+    // A last word of eight letters is a name, not a hash.
+    expect(script("/assets/shop-products.js:1:1")).toBe("/assets/shop-products.js");
+    expect(script("/assets/shop-checkout.js:1:1")).toBe("/assets/shop-checkout.js");
+  });
+  it("one message thrown by two scripts is two errors, whichever comes first", () => {
+    const from = (f: string) =>
+      E("x is not a function", `at f (https://shop.example.com/assets/${f}.js:1:2)`);
+    const known = gateErrors([from("cart")], page);
+    expect(known).toHaveLength(1);
+    for (const order of [
+      ["cart", "menu"],
+      ["menu", "cart"],
+    ]) {
+      const errors = gateErrors(order.map(from), page);
+      expect(errors.map((e) => e.script).sort()).toEqual(["/assets/cart.js", "/assets/menu.js"]);
+      const r = judgeGate({
+        observations: [obs(entry({ errors }))],
+        baseline: {
+          formatVersion: 1,
+          entries: {
+            [gateKey("/", "mobile")]: entry(),
+            [gateKey("/p", "mobile")]: entry({ errors: known }),
+          },
+        },
+      });
+      expect(r.exit).toBe(1);
+      expect(r.cells[0]?.reason).toContain("new uncaught: x is not a function");
+    }
+  });
   it("a section crash is keyed by the section, so a moved line number is the same defect", () => {
     const a = gateErrors(
       [E('Section "site/sections/Shelf.tsx" crashed: boom at X (a.js:10:5)')],
