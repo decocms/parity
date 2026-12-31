@@ -14,7 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   only the agent's model, its runner's and Claude Code's background Haiku, clamps `max_tokens` to 64,000, and meters
   `usage` from JSON and streamed answers without holding a byte back. Past `2 × maxBudgetUsd + $2` it refuses with a
   clear 403. A model with no price is charged the dearest rate, and an unread answer its bound, never zero. A grant
-  has at most 16 calls open at once, since each is charged when it ends. What a
+  has at most 16 requests open at once, since each is charged when it ends; the slot is taken before the body is read,
+  and the bodies one grant holds in the hub are capped at 128 MB. A `model` not shaped like an API id is refused, and
+  the request goes upstream as it was parsed and checked, never as raw bytes. What a
   task's relay metered and refused goes to a `model-relay-usage` event, beside (never added to) the dispatch's usage.
   An upstream error is read only as far as it is passed on. See `docs/hub.md`, "The model relay".
 

@@ -54,6 +54,14 @@ const MAX_ERROR = 64 << 10;
 /** A request is read whole, to see its model: a full context with images is some MB. Past this it is refused. */
 const MAX_REQUEST = 64 << 20;
 /**
+ * The most request bytes one grant may have held in the hub at once. The hub runs every migration's loops and the
+ * cockpit, and the container's memory limit is not the hub's: without this, a shell holding the token could open
+ * its 16 slots with an upload of `MAX_REQUEST` each. A few calls with a full context stay far under it.
+ */
+const MAX_BUFFERED = 128 << 20;
+/** What a model id looks like. Anything else is refused before it is forwarded, metered or written to the spend. */
+const MODEL_ID = /^claude-[a-z0-9.-]{1,80}$/;
+/**
  * The most output one call may ask for. Claude Code asks for less (its own cap, `CLAUDE_CODE_MAX_OUTPUT_TOKENS`);
  * a client that asks for more is clamped, not refused: the call still works, it just cannot be one huge bill.
  */
@@ -62,6 +70,7 @@ export const MAX_OUTPUT_TOKENS = 64_000;
  * How many calls of one grant may be open at once. A call is charged when it ends, so without this a stolen token
  * could open hundreds before the first was counted; with it a grant overshoots its ceiling by these at most. An
  * agent, its runners and the background Haiku stay well under it; one more is told to come back, not refused.
+ * The slot is taken before the body is read, and `count_tokens` takes one too: each holds its body in the hub.
  */
 export const MAX_OPEN_CALLS = 16;
 /** A JSON answer is kept, beside what is passed on, up to this to read its `usage`; a bigger one is charged its bound. */
@@ -124,8 +133,10 @@ interface Grant {
   until: number;
   limits: GrantLimits;
   spend: RelaySpend;
-  /** Model calls sent and not charged yet. */
+  /** Requests open, `count_tokens` too, from before their body is read until their answer is charged. */
   open: number;
+  /** Bytes of request bodies the open requests hold. */
+  buffered: number;
 }
 
 /** What `usage` of an answer says. `message_delta`'s counts are the running totals, so a later one replaces. */
@@ -332,7 +343,8 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
       return { refused: "the request is not JSON, so its model cannot be read" };
     }
     const model = typeof req?.model === "string" ? req.model : "";
-    if (!modelAllowed(model, g.limits.models)) {
+    // An alias passes any `claude-haiku-…`: the shape bounds the name a call the client left unread is keyed by.
+    if (!MODEL_ID.test(model) || !modelAllowed(model, g.limits.models)) {
       const name = model.slice(0, 100) || "(none)";
       if (!g.spend.refused.includes(name) && g.spend.refused.length < 20)
         g.spend.refused.push(name);
@@ -346,6 +358,9 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
         refused: `the hub's model relay ended this task's grant: it metered $${g.spend.usd.toFixed(2)} of model spend, over the $${g.limits.maxUsd.toFixed(2)} this task may reach`,
       };
     }
+    // A `max_tokens` the API might read as a number but the meter cannot (`"999999"`) would go past the cap.
+    if (req.max_tokens !== undefined && typeof req.max_tokens !== "number")
+      return { refused: "max_tokens is not a number, so the relay cannot bound the call" };
     const asked = typeof req.max_tokens === "number" ? req.max_tokens : 0;
     const cap = Math.min(asked || MAX_OUTPUT_TOKENS, MAX_OUTPUT_TOKENS);
     if (asked > cap) {
@@ -354,35 +369,51 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
       const t = req.thinking as { budget_tokens?: unknown } | undefined;
       if (typeof t?.budget_tokens === "number" && t.budget_tokens >= cap) t.budget_tokens = cap - 1;
     }
+    // Always the parsed request, never the raw bytes: with a repeated key `JSON.parse` keeps the last, and the API
+    // might read another one. What goes upstream is what was checked.
+    const body = Buffer.from(JSON.stringify(req));
     // The bound of an answer whose usage is not read: every byte of the request a token, all of `max_tokens` out.
-    const bound: Usage = { input_tokens: raw.length, output_tokens: cap };
-    return { body: asked > cap ? Buffer.from(JSON.stringify(req)) : raw, model, bound };
+    const bound: Usage = { input_tokens: body.length, output_tokens: cap };
+    return { body, model, bound };
   };
 
-  async function readBody(req: IncomingMessage): Promise<Buffer | null> {
+  /** The body, or the status it is refused with: one too big, or one past what its grant may hold at once. */
+  async function readBody(g: Grant, req: IncomingMessage, held: { bytes: number }) {
     const parts: Buffer[] = [];
-    let size = 0;
     for await (const c of req) {
-      size += (c as Buffer).length;
-      if (size > MAX_REQUEST) return null;
+      const n = (c as Buffer).length;
+      if (held.bytes + n > MAX_REQUEST) return 413;
+      if (g.buffered + n > MAX_BUFFERED) return 429;
+      held.bytes += n;
+      g.buffered += n;
       parts.push(c as Buffer);
     }
     return Buffer.concat(parts);
   }
 
   async function forward(g: Grant, req: IncomingMessage, res: ServerResponse, path: string) {
-    const raw = await readBody(req);
-    if (!raw) return err(res, 413, `a request over ${MAX_REQUEST >> 20} MB is not passed on`);
-    const a = admit(g, path, raw);
-    if ("refused" in a) return err(res, 403, a.refused as string);
-    if (!a.model) return send(g, a, req, res, path);
+    // Before a byte of the body is read: a slow upload holds its slot, so a grant holds 16 bodies at most.
     if (g.open >= MAX_OPEN_CALLS)
       return err(res, 429, `this task has ${MAX_OPEN_CALLS} model calls open; try again`, true);
     g.open++;
+    const held = { bytes: 0 };
     try {
+      const raw = await readBody(g, req, held);
+      if (raw === 413)
+        return err(res, 413, `a request over ${MAX_REQUEST >> 20} MB is not passed on`);
+      if (raw === 429)
+        return err(
+          res,
+          429,
+          `this task's open requests hold ${MAX_BUFFERED >> 20} MB; try again`,
+          true,
+        );
+      const a = admit(g, path, raw);
+      if ("refused" in a) return err(res, 403, a.refused as string);
       await send(g, a, req, res, path);
     } finally {
       g.open--;
+      g.buffered -= held.bytes;
     }
   }
 
@@ -509,6 +540,7 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
           spentOut: false,
         },
         open: 0,
+        buffered: 0,
       };
       grants.add(g);
       return {

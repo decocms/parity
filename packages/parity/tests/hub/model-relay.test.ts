@@ -369,7 +369,7 @@ describe("what a grant may spend (#1025 review)", () => {
     const sent = JSON.parse((up.hits[0] as Hit).body);
     expect(sent.max_tokens).toBe(MAX_OUTPUT_TOKENS);
     expect(sent.thinking.budget_tokens).toBeLessThan(MAX_OUTPUT_TOKENS);
-    // Under the cap the request goes as it came, byte for byte.
+    // Under the cap it goes as it was parsed: for a request with no repeated key, the bytes it came as.
     await post(relay.url, token);
     expect((up.hits[1] as Hit).body).toBe(CALL);
   });
@@ -490,6 +490,110 @@ describe("what a grant may spend (#1025 review)", () => {
     await new Promise((done) => up.server.close(done));
     expect((await post(relay.url, token)).status).toBe(502);
     expect(spent().calls).toBe(1);
+  });
+
+  it("forwards the request it checked: a repeated key goes as the one that was read", async () => {
+    const { up, relay, token } = await rig();
+    // `JSON.parse` keeps the last `model`: the API must not be handed the first one the grant never checked.
+    const twice = '{"model":"claude-opus-5-5","model":"claude-sonnet-5-5","max_tokens":1000}';
+    expect((await post(relay.url, token, { body: twice })).status).toBe(200);
+    expect(up.hits).toHaveLength(1);
+    expect((up.hits[0] as Hit).body).toBe('{"model":"claude-sonnet-5-5","max_tokens":1000}');
+    // A `max_tokens` the meter cannot read as a number is not bounded by the cap, so it does not go.
+    const text = '{"model":"claude-sonnet-5-5","max_tokens":"999999"}';
+    expect((await post(relay.url, token, { body: text })).status).toBe(403);
+    expect(up.hits).toHaveLength(1);
+  });
+
+  it("keeps nothing long in the spend from a model name, even for a call its client left", async () => {
+    const { up, relay, token, spent } = await rig(() => {});
+    // Any `claude-haiku-…` passes the haiku alias, so only the shape keeps the name short.
+    const model = `claude-haiku-${"x".repeat(200)}`;
+    const stop = new AbortController();
+    const call = post(relay.url, token, {
+      body: JSON.stringify({ model, max_tokens: 10 }),
+      signal: stop.signal,
+    });
+    const res = await Promise.race([call, settle().then(() => null)]);
+    stop.abort();
+    await call.catch(() => null);
+    await settle();
+    expect(res?.status).toBe(403);
+    expect(up.hits).toEqual([]);
+    const s = spent();
+    const names = [...Object.keys(s.models), ...s.unpriced, ...s.refused];
+    expect(names).toHaveLength(1);
+    for (const name of names) expect(name.length).toBeLessThanOrEqual(100);
+  });
+
+  it("takes a request's slot before its body: a 17th upload is refused before a byte of it is read", async () => {
+    const { up, relay, token } = await rig();
+    const { hostname, port } = new URL(relay.url);
+    const upload = async (target: string, body: string) => {
+      const socket = connect(Number(port), hostname);
+      await new Promise((done) => socket.once("connect", done));
+      socket.write(
+        `POST ${target} HTTP/1.1\r\nhost: x\r\nauthorization: Bearer ${token}\r\ncontent-length: 1000000\r\n\r\n${body}`,
+      );
+      return socket;
+    };
+    // Bodies that never end; count_tokens holds a body in the hub too, so it takes a slot like a model call.
+    const held = await Promise.all(
+      Array.from({ length: MAX_OPEN_CALLS }, (_, i) =>
+        upload(i % 2 ? "/v1/messages/count_tokens" : "/v1/messages", "{"),
+      ),
+    );
+    expect(held).toHaveLength(MAX_OPEN_CALLS);
+    await settle();
+    // The 17th sends its head and not one byte of its body, and is still answered.
+    const last = await upload("/v1/messages", "");
+    let head = "";
+    for await (const c of last) {
+      head += c;
+      if (head.includes("\r\n")) break;
+    }
+    last.destroy();
+    expect(head).toMatch(/^HTTP\/1\.1 429/);
+    for (const socket of held) socket.destroy();
+    await settle();
+    expect(up.hits).toEqual([]);
+    // The slots come back when the uploads go.
+    expect((await post(relay.url, token)).status).toBe(200);
+  });
+
+  it("caps the bytes a grant's open requests hold in the hub, and gives them back", async () => {
+    const { up, relay, token } = await rig();
+    const { hostname, port } = new URL(relay.url);
+    // Three uploads of 60 MB that never end: the third goes past 128 MB.
+    const chunk = Buffer.alloc(1 << 20, 0x20);
+    const sockets = await Promise.all(
+      [0, 1, 2].map(async () => {
+        const socket = connect(Number(port), hostname);
+        await new Promise((done) => socket.once("connect", done));
+        socket.write(
+          `POST /v1/messages HTTP/1.1\r\nhost: x\r\nauthorization: Bearer ${token}\r\ncontent-length: ${61 << 20}\r\n\r\n`,
+        );
+        let head = "";
+        socket.on("data", (c) => {
+          head += c;
+        });
+        const closed = new Promise((done) => socket.once("close", done));
+        socket.on("error", () => {});
+        return { socket, closed, head: () => head };
+      }),
+    );
+    for (let i = 0; i < 60; i++)
+      for (const { socket } of sockets)
+        if (!socket.destroyed && !socket.write(chunk))
+          await new Promise((done) => socket.once("drain", done).once("close", done));
+    // Each refused one is cut or told to come back; at least one of the three was, and none reached the API.
+    const refused = sockets.filter((s) => s.socket.destroyed || /^HTTP\/1\.1 429/.test(s.head()));
+    expect(refused.length).toBeGreaterThanOrEqual(1);
+    expect(up.hits).toEqual([]);
+    for (const { socket } of sockets) socket.destroy();
+    await Promise.all(sockets.map((s) => s.closed));
+    await settle();
+    expect((await post(relay.url, token)).status).toBe(200);
   });
 
   it("prices a model with no price at the dearest rate, never at zero", () => {

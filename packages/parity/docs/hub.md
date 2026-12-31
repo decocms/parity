@@ -1104,9 +1104,15 @@ container without capabilities gives neither. So the key does not go into the co
   - **Models.** A `POST /v1/messages` passes only for the agent's `model:`, its runner's (when it has the `Agent`
     tool), and `haiku`, which Claude Code calls for its own background work (session titles, among others). An
     alias (`sonnet`) stands for its family, since Claude Code resolves it to an id; an id passes at any date. Any
-    other model is a 403 that names it, and nothing reaches the API. An agent with no `model:` is refused a container.
-    `count_tokens` costs nothing and is not checked.
-  - **`max_tokens`** is clamped to 64,000, and a thinking budget under it. A request over 64 MB is a 413, and a 17th model call open at once a 429 that says to try again.
+    other model, or a `model` not shaped like an API id (`claude-` and at most 80 of `a-z0-9.-`), is a 403 that names
+    it, and nothing reaches the API. An agent with no `model:` is refused a container. `count_tokens` costs nothing and
+    is not checked.
+  - **`max_tokens`** is clamped to 64,000, and a thinking budget under it; one that is not a number is a 403. What
+    goes upstream is always the request as the relay parsed and checked it, re-serialised: a repeated key reaches the
+    API as the one that was checked. A request over 64 MB is a 413.
+  - **What one grant may hold in the hub.** Each request takes one of its grant's 16 slots before its body is read,
+    `count_tokens` too, so a 17th request open at once is a 429 that says to try again, before a byte of it is held.
+    The bodies a grant's open requests hold are capped at 128 MB together; past it, a 429 too.
   - **Spend.** The relay reads `usage` from a JSON answer, and from `message_start` and `message_delta` in a stream,
     on the side: each chunk goes on before it is read, and a chunk it cannot read never holds the answer. It prices
     by `src/llm/prices.ts`, over and never under: a model with no price, or a prompt past its table's rates, at the
