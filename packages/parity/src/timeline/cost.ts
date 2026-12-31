@@ -88,6 +88,12 @@ export interface CostPart {
     /** Seconds by kind of worker. */
     byKind: Record<string, number>;
   };
+  /**
+   * Time tasks waited in the queue for a joined worker (`wait:worker`), apart from the machine time they then took:
+   * waiting is no machine's work, and no price. Absent when no joined worker took or waited for anything here; null
+   * when joined workers worked but no wait was recorded (a log from before it was): unknown, never zero.
+   */
+  workerWait?: { seconds: number; tasks: number } | null;
   /** model + machine; null when any part of it is unknown (`knownUsd` is then a floor). */
   totalUsd: number | null;
   knownUsd: number;
@@ -207,7 +213,25 @@ export function costOf(
     }
   }
 
+  // ---- the wait for a joined worker, by the worker that then took the task ("(none)" when none did)
+  for (const s of spans) {
+    if (s.kind !== "wait:worker" || s.ms === undefined) continue;
+    const keyOf: Record<CostBy, string | undefined> = {
+      page: s.page,
+      card: s.card,
+      phase: s.phase,
+      role: s.role,
+      worker: s.worker,
+      step: "wait:worker",
+    };
+    for (const p of by ? [total, rowOf(keyOf[by])] : [total]) {
+      const w = p.workerWait ?? { seconds: 0, tasks: 0 };
+      p.workerWait = { seconds: w.seconds + s.ms / 1000, tasks: w.tasks + 1 };
+    }
+  }
+
   const settle = (p: CostPart) => {
+    if (p.workerWait === undefined && p.machine.byKind.joined !== undefined) p.workerWait = null;
     const kinds = Object.entries(p.machine.byKind).filter(([, s]) => s > 0);
     const unpriced = kinds.filter(([k]) => !machinePrices[k]).length;
     p.machine.price = !kinds.length
@@ -253,6 +277,10 @@ export function costOf(
       notes.push(
         `no price set for "${w.kind}" workers: their ${Math.round(w.seconds)} s are shown, the price reads "not set"`,
       );
+  if (total.workerWait === null)
+    notes.push(
+      "joined workers ran tasks here, but no wait for one is recorded (written before the wait was): not recorded, not zero",
+    );
   if (total.machine.open)
     notes.push(
       `${total.machine.open} worker task(s) never closed (a killed process?): not timed, not priced`,

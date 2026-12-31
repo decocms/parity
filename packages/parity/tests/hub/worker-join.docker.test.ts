@@ -316,8 +316,8 @@ describe.skipIf(!!why)(`joined workers in containers${why ? ` (skipped: ${why})`
 
   /**
    * The same fake work on one, two and three workers: six tasks of `MEASURE_S` seconds. What held them is read from
-   * what the hub already writes: each task's span on its worker, and the spans its worker gave back (checkout,
-   * command). The wait in the queue is not written by the hub, so it is taken here, from the lend to the task's start.
+   * what the hub writes: each task's wait in the queue for a worker (`wait:worker`), its span on its worker, and the
+   * spans its worker gave back (checkout, command), never from this test's own clock.
    */
   it.runIf(!!process.env.PARITY_JOIN_MEASURE)(
     "measures one, two and three workers on the same work",
@@ -330,9 +330,8 @@ describe.skipIf(!!why)(`joined workers in containers${why ? ` (skipped: ${why})`
         for (const name of names) start(name);
         expect(await waitFor(() => joined().length === n, 60_000)).toBe(true);
         const t0 = Date.now();
-        const sent = new Map<string, number>();
         const tasks = Array.from({ length: 6 }, (_, i) => task(`m${n}-${i}`, MEASURE_S));
-        for (const t of tasks) sent.set(t.id, Date.now());
+        const sent = new Set(tasks.map((t) => t.id));
         const out = await drive(tasks);
         const wall = Date.now() - t0;
         expect(out.map((x) => x.status)).toEqual(Array(6).fill("done"));
@@ -349,9 +348,11 @@ describe.skipIf(!!why)(`joined workers in containers${why ? ` (skipped: ${why})`
                   (e.type === "span" && sent.has(String(e.task)))),
             )
             .map((e) => Number(e.ms));
-        const waits = events
-          .filter((e) => e.type === "worker-task-start")
-          .map((e) => Date.parse(String(e.ts)) - (sent.get(String(e.id)) as number));
+        // One of each per task: a measure that read none would print an average of nothing.
+        const waits = ms("wait:worker");
+        expect(waits).toHaveLength(6);
+        expect(ms("checkout")).toHaveLength(6);
+        expect(ms("command")).toHaveLength(6);
         const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
         const fmt = (xs: number[]) =>
           `${xs.length}× avg ${Math.round(sum(xs) / Math.max(1, xs.length))} ms`;

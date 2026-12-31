@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { renderCost } from "../../src/commands/cost.ts";
 import type { MigrationEvent } from "../../src/events.ts";
 import type { UsageLine } from "../../src/llm/usage.ts";
 import { type CostReport, costOf, hourlyUsd, parseMachinePrices } from "../../src/timeline/cost.ts";
@@ -171,5 +172,53 @@ describe("parity cost", () => {
 
   it("says there is nothing to cost rather than a zero total", () => {
     expect(costOf([ev(0, "note")], [], {})).toMatchObject({ noData: true });
+  });
+
+  describe("the wait for a joined worker", () => {
+    const joined = (n: string) => ({ worker: `joined-${n}`, workerKind: "joined", cpus: 2 });
+    const wait = (min: number, ms: number, about: Record<string, unknown>) =>
+      ev(min, "span", { kind: "wait:worker", ms, result: "ok", ...about });
+
+    it("is said apart from the machine's work, per worker, and adds nothing to the price", () => {
+      const r = ok(
+        costOf(
+          [
+            wait(0, 90_000, { task: "a", name: "busy", ...joined("a") }),
+            ...task("a", 2, 1, joined("a")),
+            wait(0, 30_000, { task: "b", ...joined("b") }),
+            ...task("b", 1, 0.5, joined("b")),
+            // Nobody took it: its wait is still the run's, under no worker.
+            wait(3, 10_000, { task: "c", result: "fallback" }),
+          ],
+          [],
+          { by: "worker", machinePrices: { joined: { usdPerHour: 1 } } },
+        ),
+      );
+      expect(r.rows.length).toBe(3);
+      expect(r.total.workerWait).toEqual({ seconds: 130, tasks: 3 });
+      expect(r.total.machine.seconds).toBe(5400);
+      expect(r.total.totalUsd).toBeCloseTo(1.5);
+      expect(r.rows.find((x) => x.key === "joined-a")).toMatchObject({
+        machine: { seconds: 3600 },
+        workerWait: { seconds: 90, tasks: 1 },
+      });
+      expect(r.rows.find((x) => x.key === "(none)")?.workerWait).toEqual({ seconds: 10, tasks: 1 });
+      expect(renderCost(r)).toMatch(/total .*waiting for a worker 0h02m \(3 task\(s\)\)/);
+      expect(renderCost(r)).toMatch(/joined-b .*waiting for a worker 30\.0s \(1 task\(s\)\)/);
+    });
+
+    it("reads not recorded when joined workers worked and no wait was written, never zero", () => {
+      const r = ok(costOf([...task("a", 0, 1, joined("a"))], [], { by: "worker" }));
+      expect(r.total.workerWait).toBeNull();
+      expect(r.rows.find((x) => x.key === "joined-a")?.workerWait).toBeNull();
+      expect(r.notes.join("\n")).toMatch(/no wait for one is recorded.*not recorded, not zero/);
+      expect(renderCost(r)).toMatch(/total .*waiting for a worker not recorded/);
+    });
+
+    it("is not said at all where no joined worker ever was", () => {
+      const r = ok(costOf([...task("l", 0, 1, local)], [], {}));
+      expect(r.total).not.toHaveProperty("workerWait");
+      expect(renderCost(r)).not.toMatch(/waiting for a worker/);
+    });
   });
 });
