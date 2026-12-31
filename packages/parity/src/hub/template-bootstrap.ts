@@ -17,7 +17,15 @@
  *     is the caller's, and tests make no network call. A template can be a private repository, so that credential
  *     has to read it too: asked before the copy, and a refusal names the access to grant.
  */
-import { cpSync, existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { emitEvent } from "../events.ts";
@@ -176,7 +184,16 @@ export async function runTemplateBootstrap(
           rmSync(work, { recursive: true, force: true });
         }
         mkdirSync(dirname(join(tree.path, themeAt)), { recursive: true });
-        cpSync(theme, join(tree.path, themeAt));
+        // The FastStore template's `custom-theme.scss` is its entry: it loads the base tokens, the fonts and the
+        // component overrides. The starter is a `.theme` of brand tokens only, so it goes after them and wins
+        // where it says something, instead of taking every other token of the template away.
+        const at = join(tree.path, themeAt);
+        if (existsSync(at))
+          writeFileSync(
+            at,
+            `${readFileSync(at, "utf8").trimEnd()}\n\n${readFileSync(theme, "utf8")}`,
+          );
+        else cpSync(theme, at);
         const staged = await tree.git("add", "-A");
         const made =
           staged.exit === 0

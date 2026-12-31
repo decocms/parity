@@ -118,7 +118,7 @@ const file = (dir: string) => join(dir, "questions.jsonl");
 /** Last line per id wins; an answer keeps the question text it answers. A torn line is skipped. */
 export const readQuestions = (dir: string): Question[] => readQuestionLines(dir).questions;
 
-/** The same, and how many lines did not parse: one of them may be a question nobody will see. */
+/** The same, and how many lines name no question (cut, or with no id): one may be a question nobody will see. */
 export function readQuestionLines(dir: string): { questions: Question[]; torn: number } {
   const byId = new Map<string, Question>();
   let torn = 0;
@@ -127,7 +127,8 @@ export function readQuestionLines(dir: string): { questions: Question[]; torn: n
     if (!line.trim()) continue;
     try {
       const q = JSON.parse(line) as Question;
-      if (typeof q.id === "string" && q.id) byId.set(q.id, { ...byId.get(q.id), ...q });
+      if (typeof q?.id === "string" && q.id) byId.set(q.id, { ...byId.get(q.id), ...q });
+      else torn++;
     } catch {
       torn++;
     }
