@@ -291,9 +291,29 @@ describe("parity tools", () => {
     );
     expect(r.output.bySource.reduce((a, s) => a + s.share, 0)).toBeCloseTo(1);
     expect(r.output.sameCard).toEqual([
-      { card: "c-1", targets: 1, reads: 2, dispatches: ["d-fix-1", "d-qa-1"] },
+      { card: "c-1", targets: 1, files: 1, pages: 0, reads: 2, dispatches: ["d-fix-1", "d-qa-1"] },
     ]);
     expect(r.output.largest[0]).toMatchObject({ program: "parity heatmap", chars: 70_000 });
+  });
+
+  it("counts a page fetched by several agents of a card apart from a file they read", () => {
+    const m = migration(dir);
+    m.dispatch("d-1", "fixer", { card: "c-9" })
+      .bash("curl -s https://www.example.com/p")
+      .read("src/A.tsx")
+      .done();
+    m.dispatch("d-2", "qa", { card: "c-9" })
+      .bash("curl -s https://www.example.com/p")
+      .bash("curl -s https://www.example.com/q")
+      .done();
+    // Another card's agent fetching the same page shares nothing with this one.
+    m.dispatch("d-3", "qa", { card: "c-8" }).bash("curl -s https://www.example.com/q").done();
+    const same = report().output.sameCard;
+    expect(same).toHaveLength(1);
+    expect(same[0]).toEqual({
+      ...{ card: "c-9", targets: 1, files: 0, pages: 1, reads: 2 },
+      dispatches: ["d-1", "d-2"],
+    });
   });
 
   it("no command text, URL, path or output leaves the ledger", () => {

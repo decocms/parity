@@ -1381,7 +1381,8 @@ command text, URL, path or output is printed; a file or page read again is a sho
   line: one cause behind many calls.
 - **Where the text agents read came from**: the output split by source, the shell by purpose (`parity`, `read-code`,
   `git-gh`, `fetch-store`, `measure-script`, `build-test`, `other`) and every other tool by name; the largest calls,
-  the targets read most often, and the same file or page read by several agents of one card. Reading code is work:
+  the targets read most often, and per card the files read and the pages fetched by more than one of its agents
+  (`sameCard[].files`, `.pages`; `targets` is both). Reading code is work:
   it is its own line, not waste.
 - **Told to use and left**: the commands each dispatch's agent file and brief name (recorded on `agent-start` as
   `expects`; an older dispatch reads today's agent file and says so). For each one not used, the reason the code knows
