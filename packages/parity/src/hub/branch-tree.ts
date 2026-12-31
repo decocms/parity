@@ -14,11 +14,17 @@
  *   - That branch of the step's own (`pr.head`, `parity/<step>`) may be there from an earlier attempt, cut from an
  *     older default branch, where a plain push is refused every time. With a PR open from it, the step waits on
  *     that PR and pushes nothing. With none, it alone is replaced, with a lease on the commit just read.
+ *   - The steps run third-party code here (the transpiler's commands, an agent), and the worktree shares the
+ *     checkout's `.git/config`: a filter they plant runs on the step's next `git add`. So git runs `untrusted`
+ *     (`tools`): `add`, `diff`, `commit` with no credential and none of the hub's variables, `fetch`, `push` and
+ *     `ls-remote` through `remoteEnv`. What stays: that filter still runs, as the hub's OS user, with its `HOME`
+ *     (`dispatch-git.ts` says what only another user or a sandbox stops).
  */
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parkQuestion, readQuestions } from "../questions.ts";
+import { plainEnv } from "./dispatch-git.ts";
 import { type Run, type Tools, said, tools } from "./target-repo.ts";
 import { runProcess } from "./worker.ts";
 
@@ -68,10 +74,10 @@ export type Published = { status: "pushed"; pushed: boolean; head: string } | Wa
 export interface BranchTree {
   /** The worktree's path. */
   path: string;
-  /** `git` in the worktree, with the caller's credential. */
+  /** `git` in the worktree: the caller's credential for `fetch`, `push`, `ls-remote` alone (`tools`, `untrusted`). */
   git: Tools["git"];
   gh: Tools["gh"];
-  /** Any other command, in the worktree, with the caller's credential. */
+  /** Any other command, in the worktree, with no credential. */
   run: (argv: string[]) => ReturnType<Run>;
   /** The commit the worktree was cut at: `origin/<branch>` when the step started. */
   base: string;
@@ -110,7 +116,7 @@ export async function onMigrationBranch<R>(
   });
   if (viaPr && open) return waiting(open.id);
   const run: Run = o.run ?? ((argv, x) => runProcess(argv, x));
-  const { git, gh } = tools(t.dir, { env: o.env, run }, o.signal);
+  const { git, gh } = tools(t.dir, { env: o.env, run }, o.signal, { untrusted: true });
   const fetched = await git("fetch", "-q", "origin");
   if (fetched.exit !== 0)
     return { status: "failed", reason: `git fetch origin failed: ${said(fetched)}` };
@@ -127,7 +133,7 @@ export async function onMigrationBranch<R>(
     );
     if (added.exit !== 0)
       return { status: "failed", reason: `no worktree of ${t.branch}: ${said(added)}` };
-    const w = tools(path, { env: o.env, run }, o.signal);
+    const w = tools(path, { env: o.env, run }, o.signal, { untrusted: true });
     const head = async () => (await w.git("rev-parse", "HEAD")).out.trim();
     const base = await head();
     let published = base;
@@ -192,7 +198,8 @@ export async function onMigrationBranch<R>(
         return { status: "failed", reason: `the question could not be parked: ${q.error}` };
       return waiting(q.value.id);
     };
-    const inTree = (argv: string[]) => run(argv, { cwd: path, env: o.env, signal: o.signal });
+    const inTree = (argv: string[]) =>
+      run(argv, { cwd: path, env: plainEnv(o.env), signal: o.signal });
     return await work({ path, git: w.git, gh: w.gh, run: inTree, base, publish });
   } finally {
     await git("worktree", "remove", "--force", path);

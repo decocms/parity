@@ -31,6 +31,8 @@ import { parkQuestion, readQuestions } from "../questions.ts";
 import { contractGate } from "./contract.ts";
 import { readEvents, readJson } from "./data.ts";
 import { withWriteLock } from "./dir-lock.ts";
+import { untrustedEnv } from "./dispatch-git.ts";
+import { NoGitAccess } from "./org-git.ts";
 import { runProcess } from "./worker.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
@@ -95,20 +97,36 @@ export function repoSlug(v: unknown): string | null {
 
 const NAME = /^[\w.][\w./-]*$/;
 
-/** A gh/git caller bound to one checkout and one credential. */
-export function tools(cwd: string, deps: TargetRepoDeps, signal: AbortSignal) {
+/**
+ * A gh/git caller bound to one checkout and one credential. `untrusted`: an agent or a third-party command runs,
+ * or ran, in this checkout or a worktree of it (they share `.git/config`), so git's environment is split as in
+ * `dispatch-git.ts` (`untrustedEnv`): the credential only for a command that talks to the remote, and only when no
+ * setting of the repository can read it. `gh` is left as it is: with `--repo` and `--head` it reads git's settings
+ * and runs `git remote -v`, none of which starts a program a setting names.
+ */
+export function tools(
+  cwd: string,
+  deps: TargetRepoDeps,
+  signal: AbortSignal,
+  o: { untrusted?: boolean } = {},
+) {
   const run = deps.run ?? ((argv, o) => runProcess(argv, o));
   const gh = (...args: string[]) => run(["gh", ...args], { cwd, env: deps.env, signal });
   // As in `dispatch-git.ts`: agents write to this checkout, so git runs here as in a repository nobody vetted.
-  const git = (...args: string[]) =>
-    run(
+  const git = async (...args: string[]) => {
+    let env = deps.env;
+    if (o.untrusted)
+      try {
+        env = await untrustedEnv(cwd, args, deps.env);
+      } catch (e) {
+        if (!(e instanceof NoGitAccess)) throw e;
+        return { exit: 1, out: "", err: e.message };
+      }
+    return run(
       ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-C", cwd, ...args],
-      {
-        cwd,
-        env: deps.env,
-        signal,
-      },
+      { cwd, env, signal },
     );
+  };
   return { gh, git };
 }
 export type Tools = ReturnType<typeof tools>;
@@ -161,11 +179,48 @@ export async function targetPreflight(
   );
   const def = await defaultBranchOf(t, repo);
   // No branch on record: the worker cuts tasks from the default branch, so that is where the run writes.
-  return branchPreflight(t, {
+  const branch = await branchPreflight(t, {
     repo,
     branch: state.target?.branch ?? def ?? "",
     defaultBranch: def,
   });
+  if (branch) return branch;
+  const scope = await workflowScope(t);
+  if ("refused" in scope) return scope.refused;
+  // Said once, never a refusal: most credentials the hub holds (an App, a fine-grained token) do not say it.
+  if ("unknown" in scope && !readEvents(dir).some((e) => e.type === "credential-scope"))
+    emitEvent(dir, "credential-scope", {
+      scope: "workflow",
+      status: "unknown",
+      reason: scope.unknown,
+    });
+  return null;
+}
+
+/**
+ * Whether the credential may write a workflow file. GitHub refuses a push that adds, changes or removes a file
+ * under `.github/workflows/` without the `workflow` scope (a classic token) or workflows write (a fine-grained
+ * token, an App), and the template copy and the transpiler's output carry some: without this, the push after a
+ * transpiler's half hour is the first to find out. Only a classic token says its scopes (`X-OAuth-Scopes`).
+ */
+export async function workflowScope(
+  t: Pick<Tools, "gh">,
+): Promise<{ ok: true } | { refused: string } | { unknown: string }> {
+  const r = await t.gh("api", "-i", "/");
+  if (r.exit !== 0) return { unknown: `the credential's scopes cannot be read: ${said(r)}` };
+  // At the start of a line: `Access-Control-Expose-Headers` names the header too.
+  const m = /^x-oauth-scopes:[ \t]*(.*)$/im.exec(r.out);
+  if (!m)
+    return {
+      unknown:
+        "the credential does not say its scopes (a fine-grained token or an App): whether it may write workflow files is known at the first push that carries one",
+    };
+  const scopes = (m[1] ?? "").split(",").map((x) => x.trim());
+  return scopes.includes("workflow")
+    ? { ok: true }
+    : {
+        refused: `the GitHub credential has no \`workflow\` scope (it has: ${scopes.filter(Boolean).join(", ") || "none"}), and the run pushes workflow files: add the scope, or use a fine-grained token or App with workflows write`,
+      };
 }
 
 async function defaultBranchOf(t: Tools, repo: string): Promise<string | null> {

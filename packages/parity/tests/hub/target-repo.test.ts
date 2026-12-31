@@ -296,6 +296,27 @@ describe("the target repository as a step of the run", () => {
       expect((await runTargetRepo({ dir }, ruleset.deps)).status).toBe("ready");
     });
 
+    it("refuses a credential that says it has no `workflow` scope, and says once when it cannot tell", async () => {
+      setState({}, { branch: MIGRATION_BRANCH });
+      const headers = (scopes: string) => ({
+        out: `HTTP/2.0 200 OK\nAccess-Control-Expose-Headers: X-OAuth-Scopes\n${scopes}\n\n{}`,
+      });
+      const classic = fake([["gh api -i /", headers("X-Oauth-Scopes: repo, read:org")]]);
+      expect(await targetPreflight({ dir }, classic.deps)).toContain(
+        "no `workflow` scope (it has: repo, read:org)",
+      );
+      const ok = fake([["gh api -i /", headers("X-Oauth-Scopes: repo, workflow")]]);
+      expect(await targetPreflight({ dir }, ok.deps)).toBeNull();
+      // A fine-grained token or an App: no header. Said, not refused, and said once.
+      const unsaid = () => readEvents(dir).filter((e) => e.type === "credential-scope");
+      expect(unsaid()).toHaveLength(0);
+      for (let i = 0; i < 2; i++)
+        expect(
+          await targetPreflight({ dir }, fake([["gh api -i /", headers("")]]).deps),
+        ).toBeNull();
+      expect(unsaid()).toEqual([expect.objectContaining({ scope: "workflow", status: "unknown" })]);
+    });
+
     it("with no branch on record the run writes to the default branch, and is judged so", async () => {
       expect(await targetPreflight({ dir }, fake().deps)).toContain("it is not protected");
       setState({}, { branch: MIGRATION_BRANCH });

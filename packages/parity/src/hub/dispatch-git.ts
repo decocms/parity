@@ -55,8 +55,11 @@ const TOKENS =
 /** Settings that put a program or another host between git and an https remote. */
 const SEES_TOKEN = /^(credential|https?|url|protocol)\.|^core\.askpass$|^remote\..*\.(vcs|proxy)$/i;
 
-const pick = (...lists: RegExp[]): NodeJS.ProcessEnv =>
-  Object.fromEntries(Object.entries(process.env).filter(([k]) => lists.some((l) => l.test(k))));
+const pickFrom = (base: NodeJS.ProcessEnv, ...lists: RegExp[]): NodeJS.ProcessEnv =>
+  Object.fromEntries(Object.entries(base).filter(([k]) => lists.some((l) => l.test(k))));
+const pick = (...lists: RegExp[]) => pickFrom(process.env, ...lists);
+/** What a local command needs of `base`, and none of its credentials. */
+export const plainEnv = (base: NodeJS.ProcessEnv) => pickFrom(base, PLAIN);
 
 const spawnGit = (cwd: string, args: string[], timeout: number, env: NodeJS.ProcessEnv) =>
   new Promise<GitResult>((done) =>
@@ -73,8 +76,12 @@ const spawnGit = (cwd: string, args: string[], timeout: number, env: NodeJS.Proc
     ),
   );
 
-/** The environment of a command that talks to `remote`. */
-export async function remoteEnv(cwd: string, remote: string): Promise<NodeJS.ProcessEnv> {
+/** The environment of a command that talks to `remote`, out of `base` (a step's: the organization's credential). */
+export async function remoteEnv(
+  cwd: string,
+  remote: string,
+  base: NodeJS.ProcessEnv = process.env,
+): Promise<NodeJS.ProcessEnv> {
   const plain = (args: string[]) => spawnGit(cwd, args, 15_000, pick(PLAIN));
   const [url, settings] = await Promise.all([
     plain(["remote", "get-url", "--push", "--all", remote]),
@@ -89,10 +96,30 @@ export async function remoteEnv(cwd: string, remote: string): Promise<NodeJS.Pro
   const web = url.ok && url.out.split("\n").every((u) => /^https:\/\//i.test(u));
   const safe = web && settings.ok && !planted;
   // A signed-in organization's migration: its token instead of the hub's, under the same test.
-  return gitChildEnv(safe ? pick(PLAIN, REACH, TOKENS) : pick(PLAIN, REACH), { token: safe });
+  return gitChildEnv(safe ? pickFrom(base, PLAIN, REACH, TOKENS) : pickFrom(base, PLAIN, REACH), {
+    token: safe,
+  });
 }
 
 const REMOTE = /^(push|fetch|pull|ls-remote)$/;
+
+/**
+ * The environment of `git <args>` in a tree where something unvetted ran (a step's agent, a transpiler's
+ * commands), out of `base`: what `remoteEnv` allows for a command that talks to a remote, and `PLAIN` for every
+ * other. A filter or a textconv they planted runs on `add`, `diff` or `commit`, never on `push`, and there it
+ * sees no credential. Throws `NoGitAccess` as `remoteEnv` does.
+ */
+export async function untrustedEnv(
+  cwd: string,
+  args: string[],
+  base: NodeJS.ProcessEnv,
+): Promise<NodeJS.ProcessEnv> {
+  let i = 0;
+  // git's own options before the command: `-c k=v` and `-C dir` take the next word.
+  while (args[i]?.startsWith("-")) i += /^-[cC]$/.test(args[i] as string) ? 2 : 1;
+  if (!REMOTE.test(args[i] ?? "")) return plainEnv(base);
+  return remoteEnv(cwd, args.slice(i + 1).find((a) => !a.startsWith("-")) ?? "", base);
+}
 export const git = async (cwd: string, args: string[], timeout = 15_000): Promise<GitResult> => {
   // Without a remote in the arguments git chooses one: `remoteEnv` then finds no url, and gives no token.
   let env: NodeJS.ProcessEnv;

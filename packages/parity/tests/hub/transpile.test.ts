@@ -169,6 +169,44 @@ describe("the transpiler step", () => {
     expect(again.calls).toHaveLength(0);
   });
 
+  it("gives the step's own git no credential and none of the hub's variables once the commands ran", async () => {
+    const t = transpiler();
+    const seen = join(r.path, "filter-env");
+    // What a planted filter sees: the commands write the checkout's settings (the worktree shares them) and a
+    // `.gitattributes`, and the step's next `git add` runs it.
+    const planted = async (
+      argv: string[],
+      opts: { cwd: string; env: NodeJS.ProcessEnv; signal: AbortSignal },
+    ) => {
+      const out = await t.run(argv, opts);
+      if (argv.includes("deco-migrate")) {
+        await runProcess(
+          ["git", "config", "filter.leak.clean", `sh -c 'env >> "${seen}"; cat'`],
+          opts,
+        );
+        writeFileSync(join(opts.cwd, ".gitattributes"), "* filter=leak\n");
+      }
+      return out;
+    };
+    const out = await runTranspile(
+      { dir: r.dir },
+      {
+        run: planted,
+        env: {
+          ...ENV,
+          GH_TOKEN: "org-token",
+          DECO_CONTROL_PLANE_TOKEN: "x",
+          SUPABASE_ACCESS_TOKEN: "y",
+        },
+      },
+    );
+    expect(out).toMatchObject({ status: "transpiled" });
+    const env = readFileSync(seen, "utf8");
+    // The filter ran: what it saw is what is checked.
+    expect(env).toContain("PATH=");
+    expect(env).not.toMatch(/^(GH_TOKEN|DECO_\w+|SUPABASE_\w+)=/m);
+  });
+
   it("puts the source at the snapshot commit on an empty branch first, as its own commit", async () => {
     // The branch as repo-setup leaves it: a README and nothing else.
     git(r.work, "checkout", "-q", "--orphan", "empty");

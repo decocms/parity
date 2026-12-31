@@ -24,6 +24,7 @@ import { verifyRound } from "./round-hunt.ts";
 import { verifyKey } from "./round-verify.ts";
 import type { RunLoopDeps } from "./run-loop.ts";
 import { STEP_ENDS, type StepId } from "./run-router.ts";
+import { runScaffold } from "./scaffold.ts";
 import { runTargetRepo, targetPreflight } from "./target-repo.ts";
 import { runTemplateBootstrap } from "./template-bootstrap.ts";
 import { runTranspile } from "./transpile.ts";
@@ -124,6 +125,13 @@ export function runSteps(dir: string, a: RunAccess): Pick<RunLoopDeps, "steps" |
           ),
         ),
       transpile: (signal) => withEnv("transpile", (env) => runTranspile({ dir, signal }, { env })),
+      scaffold: (signal) =>
+        withEnv("scaffold", (env) =>
+          runScaffold(
+            { dir, credential: a.credential, tools: a.tools, approvals: a.approvals, signal },
+            { env },
+          ),
+        ),
       // The go-live, in the order the router asks for it. Each writes its own end; what throws is written as one
       // here, so the router counts it instead of deciding the same try again on the same record.
       "go-live-sources": (signal) =>

@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **The scaffold's checklist runs in `migrate-script` (#1003 review).** After the transpiler, a `scaffold` step does
+  the "Post-`deco-migrate` checklist" of `phases/porting.md` that nothing did since the by-hand todo left: code
+  writes `public/_headers` (`/assets/*` immutable), and one `builder` renames a `Deco` theme block to `Theme`,
+  flattens the Google Fonts loader and makes the costly scaffolded workflows opt-in when Actions is on. Each item is a
+  `decision` event, done or not needed, with why; one nobody did fails the step by name. It runs once per migration.
 * **The container worker (#967 d, #780).** `PARITY_WORKER=container` with `PARITY_WORKER_IMAGE=<tag>` runs each
   task of a loop (an agent, or the target's install, build and gates) in its own container of the worker image
   (`Dockerfile.worker`) instead of in the hub's worktrees: the same `Worker` protocol, git as the transport, a
@@ -146,6 +151,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   limit in `docs/hub.md`: the image's one user cannot run the agent's tools as another. The hub reads at most 32 MB
   per stdout line (past it the line is dropped and the task fails) and 4 MB per file a container gives back, with
   `--log-driver none`, so a container can no longer stall the hub or fill its disk through its output.
+* **A step's own git no longer hands its credential to what ran in its worktree (#1003 review).** After the
+  transpiler's commands or an agent ran in the worktree of `template-bootstrap`, `workflows` or the transpiler, the
+  step's `git add` ran a filter they could have planted with the organization's `GH_TOKEN` and every variable of the
+  hub. Now `add`, `diff` and `commit` there run with no credential, and `fetch`, `push` and `ls-remote` through the
+  planted-settings check of `remoteEnv`, as a dispatch's git does.
 * **With sign-in, the hub's own `git` and `gh` calls for a migration use its organization's GitHub credential
   (#909).** These are the worktree fetch, the push of unfinished work, the page loop's PR and deploy reads and its
   `parity` steps, and the board's PR badges. The project-form launch and the general chat now need that credential
@@ -209,6 +219,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **The hub's page-loop and run-loop routes refuse a worker this machine cannot run (#1009 review).** They answer
   409 with the reason, as `parity loop page|run --run` do. Before, the page loop answered 202 and the reason reached
   only stderr, and the run loop ran its machine steps before failing.
+* **A credential without the `workflow` scope is refused before the first write (#1003 review).** The template copy
+  and the transpiler's output carry workflow files, which GitHub refuses at the push: the preflight of each step that
+  writes now refuses a classic token whose scopes lack `workflow`. A fine-grained token or an App does not say its
+  permissions; the run records that once (`credential-scope`) and goes on.
+* **`phases/porting.md` no longer runs `deco-migrate` in the source repository (#1003 review).** It points at
+  `phases/transpile.md`: on the migration branch, over the snapshot's archive.
 * **Go-live sources that could hold a run for ever (#997 review).** After a clean sweep, a target with no
   `tests/qa` suite is swept again instead of failing `sweep regress` every round. One changed source file no
   plan component is built from no longer files the same drift card every round: what was carded is not filed

@@ -59,6 +59,8 @@ export const STEP_ENDS = {
   workflows: { event: "workflows-end", done: ["done"] },
   /** `runTranspile` (`transpile.ts`): the pair's transpiler on the migration branch, or that it has none. */
   transpile: { event: "transpile-end", done: ["transpiled", "none"] },
+  /** `runScaffold` (`scaffold.ts`): what the transpiler's scaffold misses, each item a `decision`. */
+  scaffold: { event: "scaffold-end", done: ["done"] },
 } as const satisfies Record<string, { event: string; done: readonly string[] }>;
 export type StepId = keyof typeof STEP_ENDS;
 /**
@@ -340,7 +342,10 @@ const BY_STEPS: Record<
     next: (s) => (transpiler(s) ? "migrate-script" : "porting"),
     none: (s) => `${pairOf(s)} has the transpiler ${transpiler(s)}: it runs in migrate-script`,
   },
-  "migrate-script": { steps: ["transpile", "conventions", "workflows"], next: () => "build-green" },
+  "migrate-script": {
+    steps: ["transpile", "scaffold", "conventions", "workflows"],
+    next: () => "build-green",
+  },
 };
 const pairOf = (s: RunState) => `${s.pair.source ?? "unknown"} → ${s.pair.target ?? "unknown"}`;
 /** The pair's transpiler by name; null = none, or a pair not recorded. */
@@ -521,9 +526,12 @@ export function runRoute(state: RunState): RunDecision {
     if (!state.confirmed) return contract();
     // Only this visit's: an end from before the phase was set back here is not this one's answer. But a
     // transpiler that went through went through for the migration: run again over the code after it, it refuses.
+    // So did its scaffold's fixes, which a second run would decide again over what came after.
     const endsOf = (step: StepId) =>
       (state.steps[step] ?? []).filter(
-        (d) => d.atMs >= (state.phaseAtMs ?? 0) || (step === "transpile" && d.status === "done"),
+        (d) =>
+          d.atMs >= (state.phaseAtMs ?? 0) ||
+          ((step === "transpile" || step === "scaffold") && d.status === "done"),
       );
     const list = typeof spec.steps === "function" ? spec.steps(state) : spec.steps;
     const step = list.find((s) => endsOf(s).at(-1)?.status !== "done");

@@ -1057,6 +1057,7 @@ describe("hub: sign in with Studio", () => {
       "perf-optimization",
       "plan",
       "porting",
+      "scaffold",
       "target-repo",
       "template",
       "transpile",

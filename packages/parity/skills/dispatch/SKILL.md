@@ -113,6 +113,21 @@ The hub has already set the worker's `name` and `vars.DECO_SITE_NAME` to the sit
 
 End your reply with the one `PARITY_RESULT` line of your agent file, and nothing after it.
 
+<!-- part: scaffold -->
+## The scaffold's gaps
+
+`deco-migrate` has just transpiled this tree. Fix what its scaffold is known to miss: these items, and only these: {{items}}. The hub has written `public/_headers` already. Every fix is idempotent: run twice, it changes nothing the second time.
+- `theme-block`: the migrator skips block types it does not resolve, so a theme saved as `.deco/blocks/Deco.json` renders in the browser's default font. Rename it to `.deco/blocks/Theme.json`, and update what refers to the block by its old name. `Theme.json` does not exist yet: the hub checked.
+- `font-flattened`: a block uses the Google Fonts loader (`website/loaders/fonts/googleFonts.ts`). Flatten its value to `{ "family": …, "styleSheet": … }` where it is not in that shape already; `not-needed` when it is.
+- `ci-opt-in`: Actions is on for this repository, and these scaffolded workflows run on every PR: {{workflows}}. Make each run only with a label on the PR, or only on `main`.
+- After `theme-block` or `font-flattened`, run `{{packageManager}} run generate`, so `.deco/sections.gen.ts` and `.deco/meta.gen.json` match.
+
+Do not commit, push or open a pull request: the hub commits what you leave in this worktree, and checks the rename and the workflow files on disk. Never touch `.deco/blocks/Theme.json` when it was there before you. An item you could not do is `not-done`, with why.
+
+End your reply with this one line, and nothing after it:
+
+PARITY_RESULT: {"items": [{"id": "theme-block|font-flattened|ci-opt-in", "status": "done|not-needed|not-done", "why": "<what you changed, or why nothing>"}]}
+
 <!-- part: perf-optimization -->
 ## The one optimization before go-live
 

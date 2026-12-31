@@ -173,14 +173,14 @@ export async function runNavStrategy(
     return end({ status: "waiting", reason: `${open.id} is open`, questionId: open.id });
 
   const run = deps.run ?? ((argv, x) => runProcess(argv, x));
-  const { git } = tools(t.dir, { env: deps.env, run }, signal);
+  const { git } = tools(t.dir, { env: deps.env, run }, signal, { untrusted: true });
   const work = mkdtempSync(join(tmpdir(), "parity-nav-"));
   const tree = join(work, "tree");
   try {
     const added = await worktreeOf(git, t.branch, tree);
     if (added.exit !== 0)
       return failed(`no worktree of ${t.branch} for spa-strategist to read: ${said(added)}`);
-    const inTree = tools(tree, { env: deps.env, run }, signal).git;
+    const inTree = tools(tree, { env: deps.env, run }, signal, { untrusted: true }).git;
     const grep = (what: string) => inTree("grep", "-lzE", what, "--", "*.tsx", "*.jsx");
     const plain = await grep(ANCHOR);
     const client = settled ? await grep(CLIENT_LINK) : { exit: 0, out: "", err: "" };

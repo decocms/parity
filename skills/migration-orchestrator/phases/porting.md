@@ -4,17 +4,12 @@ Loaded by explicit path from `skills/migration-orchestrator/SKILL.md`.
 Not a registered skill — no always-on cost.
 
 ### migrate-script (deco-fresh only)
-Via `runner` (run in SOURCE repo dir — deco-migrate transforms it in-place):
-```
-npx -p @decocms/blocks-cli deco-migrate --verbose 2>&1 | tail -100
-```
-Then run `bun run generate` to ensure all generated files (`.deco/sections.gen.ts`,
-`.deco/meta.gen.json`) are up-to-date before typecheck:
-```
-bun run generate 2>&1 | tail -20
-```
-Note: deco-fresh sites have no `package.json` — skip `bun run predev`. The
-Bootstrap phase of `deco-migrate` creates `package.json` and runs install.
+Run `deco-migrate` as `phases/transpile.md` says ("`deco-fresh` → `tanstack-deco`"):
+on the migration branch of the target, over `git archive` of `source.snapshot.sha`,
+then `bun run generate`. **Never in the source repository**: it rewrites the tree it
+runs in, and the snapshot and drift reads depend on that checkout. The hub's
+`migrate-script` does this (`transpile`), then the checklist below (`scaffold`).
+
 **Site name.** `deco-migrate` has named a site after the scaffold's working directory.
 Via `runner`, before `build-green`, read `<target.dir>/wrangler.jsonc` (top-level `name`
 and `vars.DECO_SITE_NAME`) and the `--site` flag in the `generate` script. All three must
@@ -22,7 +17,8 @@ equal the site slug (`target.site`, else the live host's slug). A mismatch: fix 
 values (builder) and say so; do not ship the folder name.
 
 **Post-`deco-migrate` checklist.** The scaffold has known gaps (tracked upstream in
-`decocms/blocks`). Via `runner`,
+`decocms/blocks`). The hub's `scaffold` step does items 1-3 (`src/hub/scaffold.ts`; the
+builder's part is `packages/parity/skills/dispatch/SKILL.md`, part `scaffold`). By hand, via `runner`,
 before `build-green`, check each and fix with `builder`. Every fix is **idempotent** (a
 second run changes nothing) and is **recorded**, never silent: one
 `parity event decision --data '{"surface":"scaffold","decision":"<id>","why":"<what changed>"}'`

@@ -1266,7 +1266,7 @@ what its work needs, from one table (`AGENT_CREDENTIALS` in `src/hub/agent-grant
 
 | Credential | Agents |
 |---|---|
-| `github` | `builder`, `fallbacker`, `fixer`, `perf-optimizer`, `porter`, `qa`, `reviewer`, `security` |
+| `github` (a classic token needs `repo` and `workflow`; a fine-grained token or an App, contents and workflows write) | `builder`, `fallbacker`, `fixer`, `perf-optimizer`, `porter`, `qa`, `reviewer`, `security` |
 | `vtex-cms` | `cms-writer` |
 | `nuvemshop` | `catalog-migrator` |
 | none | every other agent, the `triager` included |
@@ -1290,6 +1290,13 @@ what its work needs, from one table (`AGENT_CREDENTIALS` in `src/hub/agent-grant
 logins taken out the same way: the fetch of an agent's worktree, the push of unfinished work, the reads of PRs and
 deploys in a page loop, the `parity` steps the loop runs, and the PR badges of the board and of a card. Without the
 credential they fail with the reason and nothing runs on the machine's login instead: a badge stays grey.
+In the worktree of a step that writes code (`template-bootstrap`, `workflows`, the transpiler), where third-party
+code or an agent ran, only `fetch`, `push` and `ls-remote` carry it, and only when no setting of the repository can
+read it; `add`, `diff` and `commit` run with no credential and none of the hub's variables, so a filter planted
+there sees neither. Before each step that writes, the preflight refuses a classic token without the `workflow`
+scope: the template copy and the transpiler's output carry workflow files, which GitHub refuses at the push. A
+fine-grained token or an App does not say its permissions; the run records that once (`credential-scope`, `unknown`)
+and goes on.
 
 **The migration launched from the project form and the general chat** are not dispatches. They are Claude sessions
 that run `git` and `gh` themselves, so with sign-in they need the organization's GitHub credential as well as its
