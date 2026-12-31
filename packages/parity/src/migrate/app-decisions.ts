@@ -17,13 +17,15 @@
  *     inside a row other apps share takes nothing out: leaving the row out would drop what the others draw.
  *   - The block tree not read is said (`state: "not-read"`), never shown as a store with no apps.
  */
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { emitEvent } from "../events.ts";
 import { readEvents } from "../halts.ts";
+import { withWriteLock } from "../hub/dir-lock.ts";
 import { parkQuestion, readQuestions } from "../questions.ts";
 import type { ExpectedDivergence } from "../types/schema.ts";
 import { type Inventory, type InventoryApp, loadInventory } from "./inventory.ts";
+import { writeStateAtomic } from "./state-file.ts";
 import { mapVtexBlocksToFastStore } from "./vtex/faststore-map.ts";
 
 export const APP_DECISIONS = ["reuse", "port", "leave-out"] as const;
@@ -315,10 +317,13 @@ export function decideApp(
     by: opts.by,
   };
   emitEvent(dir, "decision", entry);
-  if (state) {
-    state.decisions = [...(Array.isArray(state.decisions) ? state.decisions : []), entry];
-    writeFileSync(join(dir, "migration.json"), `${JSON.stringify(state, null, 2)}\n`);
-  }
+  // Read again under the lock: the hub's own loop writes this file while the owner decides on the screen.
+  if (state)
+    withWriteLock(dir, () => {
+      const now = readState(dir) ?? state;
+      now.decisions = [...(Array.isArray(now.decisions) ? now.decisions : []), entry];
+      writeStateAtomic(dir, now);
+    });
   return { app, decision, why, delegated: opts.delegated };
 }
 
@@ -390,6 +395,26 @@ export const notCoveredLine = (n: NotCovered[]): string =>
     ? `does not cover: ${n.map((x) => `${x.section} (app ${x.app}: ${x.why})`).join(", ")}`
     : "";
 
+/** The inventory section a plan component is, by any of its names. */
+function sectionOf(inv: Inventory | null, names: string[]) {
+  const keys = names.filter(Boolean).map((n) => n.toLowerCase());
+  return inv?.sections.find((s) =>
+    [s.id, s.component, s.block].some((x) => x && keys.includes(x.toLowerCase())),
+  );
+}
+
+/** The app that ships this component itself, when the OWNER left it out: nothing of it is to be built. */
+export function leftOutAppOf(
+  view: AppsView,
+  inv: Inventory | null,
+  names: string[],
+): AppRow | undefined {
+  const app = sectionOf(inv, names)?.app;
+  return app
+    ? view.apps.find((a) => a.id === appId(app) && a.decision === "leave-out" && a.by === "owner")
+    : undefined;
+}
+
 /**
  * The apps a plan component comes from, by the names the inventory progress matches a row by: the app that
  * ships its section (`nested: false`), then the non-native apps inside it (a widget in a layout row). Native
@@ -400,11 +425,7 @@ export function appsOfComponent(
   inv: Inventory | null,
   names: string[],
 ): Array<{ app: AppRow; nested: boolean }> {
-  if (!inv) return [];
-  const keys = names.filter(Boolean).map((n) => n.toLowerCase());
-  const section = inv.sections.find((s) =>
-    [s.id, s.component, s.block].some((x) => x && keys.includes(x.toLowerCase())),
-  );
+  const section = sectionOf(inv, names);
   if (!section) return [];
   const ownId = section.app ? appId(section.app) : null;
   return view.apps

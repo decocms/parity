@@ -337,13 +337,13 @@ export async function waiveCoveragePage(path: string, reason: string): Promise<{
     return { error: (err as Error).message };
   }
 }
-/** The owner's decision on one app (`POST /api/inventory/app`, cockpit only): `decideApp`, as a waiver is written. */
-export async function decideApp(app: string, decision: string, reason: string): Promise<{ ok: true } | { error: string }> {
+/** The owner's decision on one app (`POST /api/inventory/app`): the local cockpit takes it as is, the hub with the admin token. */
+export async function decideApp(app: string, decision: string, reason: string, admin = ""): Promise<{ ok: true } | { error: string }> {
   if (source().kind !== "http") return { error: "decisions happen in the local cockpit, not inside a host" };
   try {
     const r = await hubFetch(`${base()}/api/inventory/app`, {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", ...(admin && admin !== "session" ? { "x-parity-admin": admin } : {}) },
       body: JSON.stringify({ app, decision, reason }),
     });
     if (r.ok) return { ok: true };

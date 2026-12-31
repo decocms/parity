@@ -413,11 +413,14 @@ function Progress({
   plan,
   questions,
   ms,
+  admin,
 }: {
   hub: HubOverview;
   plan: PlanOverview | null;
   questions: Question[];
   ms: ReturnType<typeof useMilestones>;
+  /** Empty = nobody here may change an app's decision. */
+  admin: string;
 }) {
   // `tick`: re-read after an app's decision changes here, not a minute later.
   const [tick, setTick] = useState(0);
@@ -508,7 +511,7 @@ function Progress({
           </table>
         </div>
       )}
-      <AppsBlock view={inv?.apps} onChanged={() => setTick((t) => t + 1)} />
+      <AppsBlock view={inv?.apps} admin={admin} onChanged={() => setTick((t) => t + 1)} />
     </Section>
   );
 }
@@ -880,7 +883,7 @@ export function MigrationHome({
       />
       {hub && (
         <>
-          <Progress hub={hub} plan={plan} questions={questions} ms={ms} />
+          <Progress hub={hub} plan={plan} questions={questions} ms={ms} admin={inHost() || readOnly() ? "" : ctl.admin} />
           {(home.kind === "working" || home.kind === "setting-up") && (
             <Now hub={hub} events={eventsRead === "failed" ? null : events} />
           )}

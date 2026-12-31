@@ -2,8 +2,8 @@
  * The store's apps and the decision on each (#1067), under the page table. Three rules the block keeps:
  * - a block tree nobody read is said as "não lidos", never as a store with no apps;
  * - a suggestion is marked as the hub's, apart from what the owner decided;
- * - the change control renders only when `/api/context` says `writes` (the loopback cockpit), as the
- *   coverage waiver: on the hub the route does not exist, so a button there could only fail.
+ * - the change control renders only where the write can pass: the loopback cockpit (`/api/context` says
+ *   `writes`), or the hub for its admin (`admin`), as the run's own buttons.
  */
 import { useEffect, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
@@ -24,7 +24,7 @@ export function appWhy(a: AppRow): string {
   return A.whyReuse(host ? (URL.canParse(host) ? new URL(host).hostname : host) : a.name);
 }
 
-function Change({ a, onDone }: { a: AppRow; onDone: () => void }) {
+function Change({ a, admin, onDone }: { a: AppRow; admin: string; onDone: () => void }) {
   const [open, setOpen] = useState(false);
   const [decision, setDecision] = useState<string>(a.decision ?? "port");
   const [reason, setReason] = useState("");
@@ -34,7 +34,7 @@ function Change({ a, onDone }: { a: AppRow; onDone: () => void }) {
       <Button variant="outline" size="sm" onClick={() => setOpen(true)}>{A.change}</Button>
     );
   async function send() {
-    const r = await decideApp(a.id, decision, reason);
+    const r = await decideApp(a.id, decision, reason, admin);
     if ("error" in r) return setMsg(r.error);
     setOpen(false);
     onDone();
@@ -52,7 +52,7 @@ function Change({ a, onDone }: { a: AppRow; onDone: () => void }) {
   );
 }
 
-export function AppsBlock({ view, onChanged }: { view: AppsView | null | undefined; onChanged: () => void }) {
+export function AppsBlock({ view, admin, onChanged }: { view: AppsView | null | undefined; admin: string; onChanged: () => void }) {
   const [writes, setWrites] = useState(false);
   useEffect(() => {
     void contextOnce().then((x) => setWrites(x?.writes === true));
@@ -99,7 +99,7 @@ export function AppsBlock({ view, onChanged }: { view: AppsView | null | undefin
                   </td>
                   <td className="py-2 pl-2 text-xs">
                     {appWhy(a)}
-                    {writes && <Change a={a} onDone={onChanged} />}
+                    {(writes || admin) && <Change a={a} admin={admin} onDone={onChanged} />}
                   </td>
                 </tr>
               ))}
