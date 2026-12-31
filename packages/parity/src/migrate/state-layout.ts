@@ -191,6 +191,7 @@ export const PARITY_ENTRIES: readonly LayoutItem[] = [
   internal("queue-sync.write.lock", "the queue hooks"),
   file("gate-baseline.json", "`parity gate --update-baseline`", "parity gate --json"),
   file("site-index.json", "`parity site index`", "parity site index status"),
+  file("inventory.json", "`parity inventory --prod` (the hub's `inventory` step): routes, templates, sections, apps", "parity inventory --progress --json"),
   internal("site-index.lock", "`parity site index`"),
   internal("report-brand.json", "`parity report` (cache)"),
   file("cms-sweep-plan.json", "unknown writer; read by `parity plan audit`", "parity plan audit --json"),

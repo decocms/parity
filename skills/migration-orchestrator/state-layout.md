@@ -100,6 +100,7 @@ read whole — not with `cat`, not with the Read tool.
 | `queue-sync.write.lock` | — (not read by agents) | the queue hooks |  |
 | `gate-baseline.json` | `parity gate --json` | `parity gate --update-baseline` |  |
 | `site-index.json` | `parity site index status` | `parity site index` |  |
+| `inventory.json` | `parity inventory --progress --json` | `parity inventory --prod` (the hub's `inventory` step): routes, templates, sections, apps |  |
 | `site-index.lock` | — (not read by agents) | `parity site index` |  |
 | `report-brand.json` | — (not read by agents) | `parity report` (cache) |  |
 | `cms-sweep-plan.json` | `parity plan audit --json` | unknown writer; read by `parity plan audit` |  |

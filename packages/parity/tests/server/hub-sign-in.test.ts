@@ -1057,6 +1057,7 @@ describe("hub: sign in with Studio", () => {
       "framework-upgrade",
       "go-live",
       "go-live-sources",
+      "inventory",
       "nav-strategy",
       "perf-optimization",
       "plan",

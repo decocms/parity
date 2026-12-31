@@ -15,7 +15,14 @@ import { runLease } from "../../src/hub/run-router-input.ts";
 import { MAX_LIMIT_TRIES, runRoute } from "../../src/hub/run-router.ts";
 import type { Run } from "../../src/hub/target-repo.ts";
 import { answerQuestion, parkQuestion, readQuestions } from "../../src/questions.ts";
-import { site } from "./page-loop.rig.ts";
+import { site as rig } from "./page-loop.rig.ts";
+
+/** The rig's site with the inventory on record: these tests are about the run after it (its own are at the end). */
+const site = (...a: Parameters<typeof rig>) => {
+  const r = rig(...a);
+  emitEvent(r.dir, "inventory-end", { status: "complete", reason: "the fixture's" });
+  return r;
+};
 
 vi.unmock("../../src/llm/providers/claude-agent-sdk.ts");
 
@@ -993,5 +1000,120 @@ describe("the whole run", () => {
     expect(reopened[0]).not.toHaveProperty("score");
     const card = state().queue.find((c: { id: string }) => c.id === "benchmark:mobile:home-load");
     expect(card).toMatchObject({ page: "/", from: "benchmark", round: 1 });
+  });
+});
+
+describe("the inventory beside the setup (#1066)", () => {
+  const inventoryEnds = () =>
+    readJsonl(join(s.dir, "events.jsonl")).filter((e) => e.type === "inventory-end");
+
+  it("starts first, and repo-setup and the template run while it does", async () => {
+    s = rig({ phase: "repo-setup" }, ["/"]);
+    const order: string[] = [];
+    let release = () => {};
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    const inventory = vi.fn(async () => {
+      order.push("inventory start");
+      await held;
+      order.push("inventory end");
+      emitEvent(s.dir, "inventory-end", { status: "complete", reason: "the fixture's" });
+    });
+    const step = (name: string, event: string, status: string, then?: () => void) =>
+      vi.fn(async () => {
+        order.push(name);
+        emitEvent(s.dir, event, { status });
+        then?.();
+      });
+    // Workflows waits on a person, so the run ends there; the inventory is released only by the last setup step.
+    const workflows = vi.fn(async () => {
+      const q = parkQuestion(s.dir, {
+        ...{ kind: "hard-stop", phase: "workflows", question: "deploy?", options: ["ok"] },
+        ...{ applied: "blocked", blocks: "workflows: deploy" },
+      });
+      if (!q.ok) throw new Error(q.error);
+      emitEvent(s.dir, "workflows-end", {
+        status: "waiting",
+        reason: "deploy",
+        question: q.value.id,
+      });
+    });
+    const out = await run({
+      steps: {
+        inventory,
+        "target-repo": step("target-repo", "target-repo-end", "ready"),
+        template: step("template", "template-end", "bootstrapped"),
+        conventions: step("conventions", "conventions-end", "recorded", release),
+        workflows,
+      },
+    });
+    expect(out.decisions.slice(0, 5)).toEqual([
+      "inventory #1",
+      "target-repo #1",
+      "phase template-bootstrap",
+      "template #1",
+      "conventions #1",
+    ]);
+    // Beside, not before: both setup steps ran while the inventory was still running.
+    expect(order.indexOf("inventory start")).toBe(0);
+    expect(order.indexOf("target-repo")).toBeLessThan(order.indexOf("inventory end"));
+    expect(order.indexOf("template")).toBeLessThan(order.indexOf("inventory end"));
+    expect(inventory).toHaveBeenCalledTimes(1);
+    // The loop ended with its end on record, so the next one reads it as done.
+    expect(out.end).toBe("waiting");
+    expect(inventoryEnds()).toHaveLength(1);
+  });
+
+  it("triage waits for it: no page is worked before its end", async () => {
+    s = rig({}, ["/"]);
+    const order: string[] = [];
+    const inventory = vi.fn(async () => {
+      await delay(30);
+      order.push("inventory end");
+      emitEvent(s.dir, "inventory-end", {
+        status: "partial",
+        left: 4,
+        reason: "partial: the time bound",
+      });
+    });
+    const preflight = vi.fn(async () => {
+      order.push("page preflight");
+      return "stop here";
+    });
+    const out = await run({ steps: { inventory }, preflight });
+    expect(out.decisions).toEqual(["inventory #1", "page / #1"]);
+    expect(order).toEqual(["inventory end", "page preflight"]);
+    const waits = readJsonl(join(s.dir, "steps", `${out.runId}.jsonl`)).filter(
+      (e) => e.type === "router-decision" && (e.decision as { do?: string })?.do === "wait",
+    );
+    expect(waits.length).toBeGreaterThan(0);
+    expect(JSON.stringify(waits[0])).toContain("needs the inventory");
+  });
+
+  it("a failed inventory is tried once more, then stops the run before triage with its reason", async () => {
+    s = rig({}, ["/"]);
+    const inventory = vi.fn(async () => {
+      emitEvent(s.dir, "inventory-end", { status: "failed", reason: "no route could be read" });
+    });
+    const page = vi.fn(async () => ({}) as never);
+    const out = await run({ steps: { inventory }, page });
+    expect(inventory).toHaveBeenCalledTimes(2);
+    expect(page).not.toHaveBeenCalled();
+    expect(out).toMatchObject({ end: "waiting", why: "answer" });
+    const q = readQuestions(s.dir).find((x) => x.blocks === "run: inventory");
+    expect(q?.question).toContain("no route could be read");
+  });
+
+  it("a step that throws is written as a failed end, never waited on for ever", async () => {
+    s = rig({ phase: "repo-setup" }, ["/"]);
+    const inventory = vi.fn(async () => {
+      throw new Error("boom");
+    });
+    const target = vi.fn(async () => {
+      emitEvent(s.dir, "target-repo-end", { status: "waiting", reason: "stop here" });
+    });
+    await run({ steps: { inventory, "target-repo": target } });
+    expect(inventoryEnds()).toMatchObject([{ status: "failed", reason: "boom" }]);
   });
 });

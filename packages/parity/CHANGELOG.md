@@ -19,6 +19,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   form. New intake option `scope.markup` (`as-source` | `free`): keep production's HTML structure as an aim, never
   with extra code. See `docs/hub.md`, "New migration".
 
+* **The inventory first: every route and section of the store, and how much of it is migrated (#1066).**
+  `parity inventory --prod <url>` (no `--kind`) reads production without a browser or a model: routes from every
+  child sitemap, the navigation, one level of links from each template and the platform's declared routes, each
+  with where it was found, its status and its redirect; templates (page kind + ordered sections, never split by
+  content or a phone-only row) from a bounded sample per kind; sections with their VTEX IO block id and app; apps
+  with `decision: null`; and what a migration forgets (landing pages, unlinked sitemap pages, unlisted links,
+  redirects, errors, pages not read). It writes `.parity/inventory.json`, is bounded in time, requests at once,
+  delay and pages, and says `partial` when a bound stops it. `--progress` gives % migrated per template and for
+  the store (each template once), with each page's parity score, left-out sections beside and never counted, and
+  "not measured" when nothing is. In the hub it is the run's first step, run beside repo-setup and the template;
+  triage and porting wait for it, and a failed one stops the run before triage with its reason.
+  `GET /api/inventory` and the `INVENTORY` tool serve it.
+
 * **A hub starts with no migration (#1065).** `parity hub` on a machine without one stopped with "no such directory";
   now it starts empty and says where the first migration is created.
   A launch that fails removes the folder it made, so the same store can be launched again.
