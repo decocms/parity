@@ -1724,12 +1724,15 @@ describe("an optimize run (#1069)", () => {
       d.do === "step" && d.step === "phase" && d.to === "final-measure" ? (d.stop ?? null) : null;
 
     it("does not start a round on a baseline at the target, and says so with its numbers", () => {
-      const lowest = { score: 93, at: "/ (mobile)", measured: 4, notMeasured: 1, from: "baseline" };
+      const lowest = { score: 93, at: "/ (mobile)", measured: 4, notMeasured: 0, from: "baseline" };
       const d = at(0, [], {}, { lowest });
       expect(stopOf(d)).toMatchObject({
         kind: "target",
-        numbers: { target: 90, lowest: 93, at: "/ (mobile)", notMeasured: 1 },
+        numbers: { target: 90, lowest: 93, at: "/ (mobile)", notMeasured: 0 },
       });
+      // One page not measured: it may be the slow one, so the target is not known to be reached.
+      const partly = { ...lowest, measured: 3, notMeasured: 1 };
+      expect(line(at(0, [], {}, { lowest: partly }))).toBe("perf-optimization #1");
       // Below it, the first round runs.
       expect(line(at(0, []))).toBe("perf-optimization #1");
     });

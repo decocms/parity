@@ -1166,8 +1166,8 @@ order:
 2. **A stop that is a fact**, written with its numbers on the phase change to `final-measure` (`stop: {kind, reason,
    numbers}`, `OptimizeStop`):
    - `target`: the lowest Lighthouse performance over the page-viewports measured (the last kept round's after, else
-     the baseline) reaches the target; page-viewports with no score are counted in `notMeasured`, never read as
-     passing. A baseline at the target starts no round at all.
+     the baseline) reaches the target, and every one of them has a score: with one in `notMeasured` the target is not
+     known to be reached, and the rounds go on. A baseline at the target starts no round at all.
    - `exhausted`: the round found no cause left that no earlier round tried (`nothing` with no `cause`).
    - `no-gain`: the last two rounds both kept nothing (flat, worse, changed, an empty commit or a failed agent).
    - `rounds`, `time`, `money`: the budget's rounds ran; its minutes passed since the phase began (a wait for a merge
