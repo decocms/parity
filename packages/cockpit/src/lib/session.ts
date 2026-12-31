@@ -17,6 +17,8 @@ export interface Me {
 }
 export interface HubSession {
   signIn: boolean;
+  /** Without sign-in: this browser opened the address `parity hub` printed, so the hub knows it as the admin. */
+  admin?: boolean;
   person?: Me;
   why?: Why;
   /** The compared sites have an origin of their own, so the side by side works signed in. */
@@ -29,7 +31,29 @@ export const signedIn = () => current.signIn;
 /** Signed in, the hub serves the compared sites only if it was given another origin for them. */
 export const canCompare = () => !current.signIn || current.compare === true;
 /** What the "admin token" fields start with. Signed in there is no such token: the role is the server's to check, and this only enables the buttons. */
-export const adminSeed = (stored = "") => (current.signIn ? (current.person?.admin ? "session" : "") : stored);
+export const adminSeed = (stored = "") => (current.signIn ? (current.person?.admin ? "session" : "") : current.admin ? localKey() : stored);
+
+/**
+ * The half of a local admin's session that is not the cookie (hub-local-admin.ts says why there are two). It arrives
+ * in the address, once, and is sent where the admin token is. Unlike the token it is kept across tabs: alone it opens nothing.
+ */
+const LOCAL_KEY = "parity-admin-key";
+function localKey(): string {
+  try {
+    const got = /^#admin=([\w-]+)$/.exec(globalThis.location?.hash ?? "")?.[1];
+    if (got) {
+      localStorage.setItem(LOCAL_KEY, got);
+      history.replaceState(null, "", location.pathname + location.search);
+    }
+    return globalThis.localStorage?.getItem(LOCAL_KEY) ?? "";
+  } catch {
+    return ""; // no storage: this browser types the token
+  }
+}
+/** Whether a screen asks for the admin token: not when the hub already knows this browser, by its sign-in or by the one-time address. */
+export const asksAdminToken = () => !current.signIn && !current.admin;
+/** The compared sites have an origin of their own, reached by message: where the session is, their scripts must not run. */
+export const panesApart = () => current.signIn || current.admin === true;
 
 /** Signed in, only an admin writes: everyone else gets the reason instead of a button the hub refuses. */
 export const readOnly = () => current.signIn && !current.person?.admin;
@@ -47,7 +71,7 @@ export async function loadSession(): Promise<HubSession | null> {
     // A proxy in front of a hub that is restarting: not the hub's word about sign-in.
     if (r.status >= 500) return null;
     const b = r.ok ? ((await r.json().catch(() => null)) as HubSession | null) : null;
-    const next = b?.signIn ? b : { signIn: false };
+    const next: HubSession = b?.signIn ? b : { signIn: false, ...(b?.admin && localKey() ? { admin: true } : {}) };
     pageOrg ??= next.person?.org.id ?? null;
     // This page keeps saying who it was loaded for until it is gone: the gate takes it down.
     if (!movedAway(next)) current = next;

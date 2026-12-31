@@ -529,7 +529,7 @@ export function refusalWords(refusal: string): string {
 
 const TARGET_WORD: Record<string, string> = {
   "faststore-v4": "FastStore v4",
-  "faststore-deco-file": "FastStore com decofile",
+  "faststore-deco-file": "FastStore com CMS da deco",
   "tanstack-deco": "deco TanStack",
 };
 const STACK_WORD: Record<string, string> = {

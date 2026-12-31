@@ -2938,7 +2938,7 @@ program
   .option("--host <host>", "Interface to bind. Anything but loopback requires --token.", "127.0.0.1")
   .option("--port <port>", "Port to bind", "4400")
   .option("--token <token>", "Shared secret (or PARITY_HUB_TOKEN). Web: ?token= once, then a cookie. MCP: Authorization: Bearer.")
-  .option("--admin-token <token>", "Second secret that allows LAUNCHING a migration from the wizard (or PARITY_HUB_ADMIN_TOKEN). Unset: the wizard can draft but not launch. Must differ from --token.")
+  .option("--admin-token <token>", "Second secret that allows LAUNCHING a migration from the wizard (or PARITY_HUB_ADMIN_TOKEN). Unset: only the browser that opens the one-time address printed on 127.0.0.1 can launch. Must differ from --token.")
   .option("--trust-access", "Behind Cloudflare Access: accept a valid Cf-Access-Jwt-Assertion instead of the token for the web app and /mcp (never for launching). Needs --access-team and --access-aud.")
   .option("--access-team <team>", "Access team name, <team>.cloudflareaccess.com (or PARITY_ACCESS_TEAM)")
   .option("--access-aud <aud>", "AUD tag of the Access application (or PARITY_ACCESS_AUD)")

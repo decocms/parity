@@ -76,7 +76,7 @@ export async function hubCommand(opts: HubCommandOptions): Promise<number> {
   };
   // Read once and dropped: every process the hub starts inherits its environment, agents included.
   const credentialsKey = process.env[KEY_ENV];
-  delete process.env[KEY_ENV];
+  for (const k of [KEY_ENV, "PARITY_HUB_ADMIN_TOKEN"]) delete process.env[k];
   let handle: Awaited<ReturnType<typeof startHub>>;
   let sources: ReturnType<typeof resolveSources>;
   try {
@@ -104,6 +104,7 @@ export async function hubCommand(opts: HubCommandOptions): Promise<number> {
       compareUrl,
       access: opts.trustAccess && team && aud ? { team, aud } : undefined,
       adminToken,
+      localAdmin: true,
       prodUrl: opts.prod,
       candUrl: opts.cand,
       settingsFile: DEFAULT_SETTINGS_FILE,
@@ -143,9 +144,20 @@ export async function hubCommand(opts: HubCommandOptions): Promise<number> {
     if (orgs.length > 1) console.log(chalk.yellow("  ⚠ several organizations: the notification webhook, the deco.chat room, the hub's general chat and the default --prod/--cand are off, because each is one for the whole hub."));
     if (!admins.length) console.log(chalk.yellow("  ⚠ no admin: everyone who signs in can only read. Name them with --admins (Studio user id or email)."));
   } else console.log(chalk.dim(`  mcp    ${handle.url}/mcp  (Authorization: Bearer <token>)`));
+  if (handle.adminAddress) {
+    // Into a pipe or a log file it would be a secret on disk, where the agents of this machine can read it.
+    if (process.stdout.isTTY) {
+      const print = (at?: string) => console.log(`  admin  ${at}\n${chalk.dim(`         open it here once, within 10 minutes: that browser is then the admin, with no token to type. A new address: kill -USR2 ${process.pid}`)}`);
+      print(handle.adminAddress);
+      // A signal and not a key: a hub in the background that reads its terminal is stopped by the shell. Whoever
+      // sends it learns nothing, the address goes to this terminal.
+      process.on("SIGUSR2", () => print(handle.renewAdminAddress?.()));
+    }
+    else console.log(chalk.dim("  admin  no one-time address: it is printed only to a terminal (use --admin-token, or run the hub in one)"));
+  }
   if (!sources.length) {
     // Launching is refused without one, and it can also come from the settings page.
-    const canLaunch = org || createSettings({ file: DEFAULT_SETTINGS_FILE, given: {} }).get("adminToken") || adminToken;
+    const canLaunch = org || (handle.adminAddress && process.stdout.isTTY) || createSettings({ file: DEFAULT_SETTINGS_FILE, given: {} }).get("adminToken") || adminToken;
     console.log(`  no migration yet: open the address above to start the first one${canLaunch ? "" : " (launching needs --admin-token or PARITY_HUB_ADMIN_TOKEN)"}`);
   }
   for (const s of sources) {

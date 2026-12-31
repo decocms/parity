@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
 import { type CapabilitiesPreview, type CapabilitiesView, type CapabilityAffected, type CapabilityRow, loadCapabilities, previewCapabilities, saveCapabilities } from "../lib/hub.ts";
 import { capabilityOrigin } from "../lib/readiness.ts";
-import { adminSeed, signedIn } from "../lib/session.ts";
+import { adminSeed, asksAdminToken, signedIn } from "../lib/session.ts";
 import { Section, Skeleton, StatusChip } from "./hub-parts.tsx";
 
 const TITLE = "Capacidades da migração";
@@ -125,7 +125,7 @@ export function CapabilitiesSection() {
               <Affected title="Volta a rodar" items={preview.starts} />
               {preview.stops.length + preview.starts.length === 0 && <p className="text-xs">Nada muda no que roda hoje: só a decisão fica registrada.</p>}
               <div className="flex flex-wrap items-center gap-2">
-                {!signedIn() && <input type="password" value={admin} onChange={(e) => setAdmin(e.target.value)} autoComplete="off" placeholder="Token de admin" aria-label="Token de admin" className={cls} />}
+                {asksAdminToken() && <input type="password" value={admin} onChange={(e) => setAdmin(e.target.value)} autoComplete="off" placeholder="Token de admin" aria-label="Token de admin" className={cls} />}
                 <Button variant="brand" size="sm" disabled={!admin} onClick={save}>Salvar</Button>
               </div>
             </div>

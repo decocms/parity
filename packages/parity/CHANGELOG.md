@@ -26,6 +26,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `states`, `overlay`, `inventory`, `bench`). At most two corrections, `selfCheck` in `PARITY_RESULT`, stored on
   `port-end` and in a `self-check` event; it approves nothing. `"selfCheck": false` in `migration.json` turns it off
   to measure both ways. A fixer sent back by the deterministic step gets the findings, not the JSON's tail.
+* **Fewer things to type in the hub's setup form (#1065).** For a store read as VTEX IO the recommended FastStore
+  target comes selected, with its reason; one click changes it, and no later read changes a person's pick. On
+  `127.0.0.1` without sign-in, `parity hub` prints an address that works once, for 10 minutes: the browser that opens it
+  is the admin, and no screen asks it for the token. Only directly (no proxy, no tunnel), only on a terminal, and a
+  write needs the cookie, a key other ports do not receive, and the hub's own `Origin`. After that sign-in the side by
+  side opens on `http://*.localhost:<port>`, because the compared sites' scripts must not run where the session is
+  (*Annotate* is then off at that address). The hub also drops `PARITY_HUB_ADMIN_TOKEN` from the environment its agents
+  inherit. The admin token works as before. See `docs/hub.md`.
 
 * **A VTEX IO page and its FastStore port are compared by structure (#1067, #482).** `server-html-parity` splits each
   page by its own platform's section roots (VTEX IO's app CSS handles, FastStore's `data-fs-*` and `data-section`,
