@@ -834,6 +834,37 @@ page of the active milestone is closed, and once more at the end over what is le
 ended only with its `verify-end`, its `hunt-end` and its `round-summary`; a try without them was killed, and
 runs again from its record.
 
+### Measuring on demand (#907)
+
+What `/parity:validate` and `/parity:cache-gap` did in the plugin. On the migration's first screen, **Medir agora**
+takes one page of the plan or the current milestone (`activeMilestone`), and one of two commands:
+
+- **Nota de paridade**: the page loop's own measurement (`planStep`'s `measure`, `src/hub/page-loop-steps.ts`),
+  `parity run --cand <candidate> --pages <pages> --flows none --vitals-pages 0 --llm none`, against the recording
+  when it holds every page asked, against production otherwise. A milestone is one run over its pages.
+- **Cache da candidata**: `parity cache probe --url <candidate> --urls <pages> --json`. Its `verdict.score` is not a
+  parity score, so only its findings are shown.
+
+Both take the candidate from the migration's record (`candidateOf`), never from the request, and add one flag,
+`--output <.parity>/readings`. That folder is the whole guarantee that a reading stays a reading: the page router's
+`reading`, the round's closing run (round verification takes the newest run that was not there before it started)
+and the score of record all look in the migration's output and in `.parity/runs/`, and a run asked by hand there
+while the loop measures would be taken for the loop's own. Nothing changes the plan, a card or a verdict; the record
+is two events, `measure-now-start {id, kind, scope, pages, by}` and `measure-now-end {id, kind, by, outcome, score?,
+findings?, runId?, reason?}`, with `by` the signed-in person or `admin`.
+
+It does not race the run. It is refused, with the reason, when a page asked is held by its page loop (the plan's
+lease, as `claim-wait` reads it: who holds it), when the machine has no room (`parity capacity`, the check the page
+loop waits on), or when another measurement of the migration runs in this hub. A refusal is said, never queued.
+
+The screen shows the last five: when, which command, the pages, who asked, then the score and the number of
+findings, or **não julgou** (a verdict that is missing or inconclusive, a probe cut short by its request ceiling or by
+a deploy mid-probe), **falhou** (no report), **parada**. A start the hub never ended (a restart) reads as stopped.
+While one runs it says **Medindo…** and offers **Parar**. **relatório** opens the run's report, rendered from
+`report.json` on first open, served sandboxed, with its images inside it, so its scripts reach neither the hub nor the network (`GET
+/api/measure-now/report/<id>/report.html`; the file is found from the reading's own end event, never from the path).
+The control is in the web app only; the MCP app has no admin to send.
+
 ### What the loop records about parity itself (#606)
 
 When a page loop or the run loop ends, the hub reads its own record (`events.jsonl`) and writes to
@@ -2024,6 +2055,7 @@ Two appends, one screenshot and (behind the admin token) a launch or a design up
 | raise the fix-round budget (`POST /api/budget`, **admin token**) | `<dir>/inbox.jsonl` + a `budget-request` event | `{"id","ts","text","from":"owner","via":"hub","kind":"budget","fixRounds":<new total>,"reason"?}`; the total must exceed the current one |
 | edit the route allow-list (`PUT /api/routes`, **admin token**) | `<dir>/routes.json` (atomic) + a `routes-changed` event | `{"allow":[…],"deny":[…],"updatedBy":"hub","updatedAt"}`; an empty or malformed `allow` is a 400 and nothing is written. `GET /api/routes` (hub token) returns `none\|valid\|invalid` plus an in/out preview of plan pages and already-seen routes, and `canEdit`: whether this hub would take the save (signed in: you are an admin; otherwise it has an `--admin-token`, which the page sends only with the save), false through another hub; `POST /api/routes/preview` previews a draft and writes nothing. The cockpit's "Rotas do escopo" section edits it; semantics in [scope.md](scope.md) |
 | confirm the run contract (`POST /api/contract/confirm`, **admin token**; signed in: an owner or admin of the organization) | `<dir>/migration.json` (`autonomy`, and `stage`, `budget`, `qa.fixMode`, `intake`, and `target.platform`, `target.repo` as `owner/name`, `target.commerce`, `target.hosting` where state had none) + `state-set` and `contract-confirmed {by, mode, revision, decisions}` events | body `{"revision"}` from `GET /api/contract`, which shows source, scope, budget and autonomy (`mode` included: a recorded one wins over the intake's) with where each value comes from (`state`, `intake`, `default`, `unset`; a null PR limit that is not `unset` is "no limit"), `canConfirm` (false through another hub) and `open`: what still needs the owner. Refused (409) when the contract, or anything in the intake, changed since it was shown, when an item is open (no intake, an invalid one, a source nobody settled), or when it is already confirmed; a value already in state is kept. `autonomy.decisions` is `owner` unless the intake said `delegated`. Until it is confirmed (`autonomy.mode: autonomous` + `confirmedAt`) the run does not go on by itself. An agent cannot confirm it: the dispatch policy refuses `parity state … autonomy` and this route, and `parity state` writes no `autonomy` with `PARITY_AGENT` set. The cockpit's "Contrato da execução" section shows and confirms it |
+| measure now (`POST /api/measure-now` `{kind: "parity"\|"cache", scope: "page"\|"milestone", page?}`, **admin token**; signed in: an admin; `POST /api/measure-now/stop`) | `<dir>/readings/runs/<run>/` + `measure-now-start` and `measure-now-end` events | a run in its own folder, read by nothing that scores (see "Measuring on demand"); refused (409) with the reason when a page asked is held by its loop, the machine has no room, another measurement runs, or the record has no candidate. `GET /api/measure-now` (anyone the hub lets in) returns `{asks, canAsk}`. A migration on this machine only. No CLI verb and no MCP tool |
 | turn a capability on or off (`PUT /api/capabilities`, **admin token**) | `<dir>/capabilities.json` (atomic) + a `capabilities-changed {by: "hub", from, to}` event | body `{"enabled":{"perf":false},"reason":"…"}`: only what changes, and a reason to turn anything off. `GET /api/capabilities` (hub token, MCP `CAPABILITIES`) returns `none\|valid\|invalid` with each state and its source (a default's reason also as a `reasonCode`: `login-test-none`, `cms-content-off`, `content-site`), and over HTTP `canEdit` (false through another hub: a remote migration is read-only there); `POST /api/capabilities/preview` answers `{stops, starts}` for the same body and writes nothing. An invalid file is a 409 on both: the hub never replaces it. The cockpit's "Capacidades da migração" section edits it; semantics in [capabilities.md](capabilities.md) |
 
 The budget is the owner's: it needs the same `x-parity-admin` token as launching (the hub token

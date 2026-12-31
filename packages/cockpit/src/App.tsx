@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Activity, BarChart01, CheckCircle, ClockRewind, Columns03, Grid01, MessageChatCircle, Moon01, RefreshCcw01, Settings01, Signal01, SwitchHorizontal01, Sun, Users01, Zap } from "@untitledui/icons";
 import { AuthGate } from "./components/auth-gate.tsx";
-import { mayOperate } from "./lib/session.ts";
+import { mayOperate, readOnly } from "./lib/session.ts";
+import { MeasureNow } from "./components/hub-measure.tsx";
 import { ChatDrawer } from "./components/chat-drawer.tsx";
 import { SettingsPage } from "./components/hub-settings.tsx";
 import { usePoll } from "./components/hub-time.tsx";
@@ -358,7 +359,7 @@ function RunApp({ migrations, name }: { migrations: MigrationCard[] | null; name
           )}
         </nav>
         <main className="flex min-h-0 flex-1 flex-col overflow-auto">
-          {screen === "overview" && <MigrationHome home={home} ctl={ctl} hub={hub} plan={plan} library={library} events={events} eventsRead={eventsRead} questions={questions} onRefresh={refresh} onOpen={openLink} />}
+          {screen === "overview" && <MigrationHome home={home} ctl={ctl} hub={hub} plan={plan} library={library} events={events} eventsRead={eventsRead} questions={questions} onRefresh={refresh} onOpen={openLink} measure={<MeasureNow pages={pages} admin={readOnly() ? "" : ctl.admin} />} />}
           {screen === "board" && (
             <BoardScreen
               hub={hub}

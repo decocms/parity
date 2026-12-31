@@ -222,6 +222,7 @@ export const PARITY_ENTRIES: readonly LayoutItem[] = [
   file("design/", "`parity design`", "parity design pages"),
   internal("catalog/", "`parity catalog`"),
   internal("hub-shots/", "`parity hub`"),
+  internal("readings/", "`parity hub` (Medir agora): runs an admin asked for by hand; a reading, never the round's, so no score reader looks here"),
   internal("blocks-ref/", "framework-upgrade phase (shallow clone)"),
   internal("attic/", "the owner moves leftovers here; the doctor ignores it"),
 ];
