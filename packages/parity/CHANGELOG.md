@@ -88,6 +88,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Optimize runs read browser memory, and a round can target it (#1069).** `parity vitals --memory` adds, per page
+  and viewport, the JS heap after a forced garbage collection, DOM nodes and event listeners once the page settled,
+  and their growth after leaving and coming back 3 times in the same document (a likely leak in a client-side
+  router): a median and a spread over at least 5 fresh loads, and two readings differ only when those bands do not
+  overlap. Fewer than 2 readings is inconclusive, never zero. An
+  optimize run measures it in its baseline, its rounds and its final measurement; a page that leaks is the cause
+  `memory-leak`, kept only when memory falls beyond the noise, rises nowhere, the score does not fall and the page
+  looks the same; a faster round that holds more memory beyond the noise is not kept. The round card shows the heap
+  before and after. A run recorded before this goes on as before. The worker's memory is not measured (docs/hub.md
+  says what it would take).
+
 * **An optional spending ceiling for the whole run (`budget.maxUsd`, #908).** Porting had a dollar limit and the fix
   rounds only a count, so nobody could say "this migration may spend at most X". The setup form has **Teto de gasto
   (US$)** next to the other limits (empty = sem teto, the default), the contract shows it, and the intake and

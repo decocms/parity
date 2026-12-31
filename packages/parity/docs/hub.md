@@ -1141,7 +1141,7 @@ The phases: discovery, reconcile (the inventory beside it, the plan, production 
 
 | Phase | Steps | What it does |
 | --- | --- | --- |
-| `baseline` | `conventions`, `baseline` | the repository's rules, then `runBaseline` (`src/hub/optimize.ts`): one example per inventory template, the most read first, filled up to the floor with more examples of the biggest ones, capped at the ceiling; one `parity vitals` run with Lighthouse on both viewports and production on both sides. Per page and viewport: Lighthouse performance, LCP, CLS, TBT (the long tasks' blocking time), transferred and JavaScript bytes, and the gap between the two sides (the page's noise). A page with no Lighthouse score is listed in `notMeasured`, never a zero; nothing measured is `failed` |
+| `baseline` | `conventions`, `baseline` | the repository's rules, then `runBaseline` (`src/hub/optimize.ts`): one example per inventory template, the most read first, filled up to the floor with more examples of the biggest ones, capped at the ceiling; one `parity vitals` run with Lighthouse on both viewports and production on both sides. Per page and viewport: Lighthouse performance, LCP, CLS, TBT (the long tasks' blocking time), transferred and JavaScript bytes, the gap between the two sides (the page's noise), and browser memory (`memory`, from `parity vitals --memory`: the JS heap after a forced garbage collection, DOM nodes and listeners, and their growth after leaving and coming back, each a median and spread over its own loads). A page with no Lighthouse score is listed in `notMeasured`, never a zero; nothing measured is `failed` |
 | `optimization` | `perf-optimization`, once per round | the go-live's perf optimization (`go-live-perf.ts`) with these seams: one cause per round, the costliest opportunity no earlier round tried; the pages are the baseline's, and so are the opportunities until a round is kept; "before" is the candidate when one is recorded, else production, and after a kept round that round's deploy, measured again; each viewport is judged on its own (`<page> (<viewport>)`); and a gain beyond the noise is kept only when a `parity run` of the PR's deploy against the page before the RUN finds no critical or high difference (`visualChange`), else `changed`. Two tries of one round that ended nothing ask a person. See [the rounds](#the-rounds-of-an-optimize-run) |
 | `final-measure` | `final-measure` | `runFinalMeasure`: production against the deploy of the last kept round (it holds every kept round before it) in one run, the same pages and viewports; nothing kept is `unchanged`, with the last round's reason (or the stop's, when no round ran), and times nothing. The record carries the `stop` and `rounds: {ended, kept}` |
 
@@ -1183,6 +1183,30 @@ No cause twice: a round dispatches only the costliest opportunity whose `id` no 
 kept or not. Earlier rounds' causes, with how each ended and what the hub measured, go into the agent's data as a
 `tried` block. Each round has its own branch (`parity/perf-optimization`, then `-r1`, `-r2`…).
 
+**Memory (#1069).** Every `parity vitals` of an optimize run (baseline, each round's before and after, the final
+measurement) passes `--memory` (docs/cli.md, `parity vitals --memory`), and the page's `memory` rides next to its
+score. It is a cause and a guard, under the same rules as the score:
+
+- A page-viewport whose memory grew beyond its noise after leaving and coming back is the cause `memory-leak` (one per
+  run, like any cause id), ranked with Lighthouse's opportunities by bytes (its heap growth). The agent is told what a
+  leak on a route change looks like.
+- A `memory-leak` round is kept only when memory fell beyond the noise on some page-viewport and rose on none
+  (`compareMemory`: the bands median ± spread do not overlap, and beyond `MEMORY_FLOOR`), the score fell on no page beyond its own
+  noise, and the visual check passes. Memory moving inside the noise is `flat`; a side with no memory reading is
+  `unmeasured`, never a gain.
+- A score round whose memory rose beyond the noise is `worse`, not kept. When memory was not read on both sides (a
+  run recorded before this, or every page inconclusive), a score round is judged on its score alone, as before, and
+  its reason says memory was not judged.
+- `perf-opt-end`'s `after` gains `memory` (`{"<page> (<viewport>)": {before, after}}`); the round card shows the heap
+  in MB before and after next to the score. A run with none recorded goes on and draws as before.
+- The stop `target` is still the Lighthouse score only: a leak on a site already at the target starts no round.
+
+**The worker's memory is not measured.** Nothing local reads it: a Cloudflare Worker's memory is reported only by
+Cloudflare (the dashboard's and the GraphQL analytics' memory by `scriptName`, with the account's token), `wrangler
+dev` runs workerd without a per-request memory figure, and `wrangler tail` carries none. Measuring it would take the
+account's analytics API (credentials the hub does not hold for a client's account) and a load against a deploy, or an
+instrumented local workerd: neither exists in parity or the targets' tooling today.
+
 "Before" for the score is where the last kept round left the page (its PR's deploy); the visual check always compares
 with the page before the run, so small changes can't add up across rounds without anyone seeing them.
 
@@ -1190,7 +1214,7 @@ The overview draws each round as a round card (`roundSummaries` from the round's
 each page and viewport before and after, the mean as the card's score and change), and why the rounds stopped above
 them (`optimizeStop`).
 
-Not in this slice (next): memory in the browser and in the worker, a scheduled run over the starter templates, and
+Not in this slice (next): memory in the worker (see above), a scheduled run over the starter templates, and
 PageSpeed's remote API as the ruler (`parity vitals --psi`).
 
 ### The client-notes phase

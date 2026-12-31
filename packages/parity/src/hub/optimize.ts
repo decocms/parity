@@ -20,14 +20,19 @@
  *     final measurement times the deploy of the LAST kept round, which holds every kept round before it (each was
  *     merged before the next one was cut), and carries the stop the router recorded.
  *
- * Not here (#1069, next): memory in the browser and in the worker, a scheduled run over the starter templates, and
- * PageSpeed's remote API (`parity vitals --psi`) as the ruler.
+ *   - Browser memory rides in the same run (`parity vitals --memory`, `engine/memory.ts`): each reading carries the
+ *     page's own median and spread over its loads, so it needs no second side to know its noise. A reading from
+ *     before this field has no `memory`, and everything here reads it as "not recorded", as before.
+ *
+ * Not here (#1069, next): memory in the worker (nothing local measures it), a scheduled run over the starter
+ * templates, and PageSpeed's remote API (`parity vitals --psi`) as the ruler.
  */
 import { dirname, join, resolve } from "node:path";
 import { emitEvent } from "../events.ts";
 import { normPath } from "../migrate/coverage.ts";
 import { type Inventory, loadInventory } from "../migrate/inventory.ts";
 import { discoverRuns } from "../storage/fs.ts";
+import type { MemoryReading } from "../types/schema.ts";
 import { contractGate } from "./contract.ts";
 import { defaultOutput, readEvents, readJson } from "./data.ts";
 import { RUNS, perfOptEnds } from "./go-live-perf.ts";
@@ -75,6 +80,8 @@ export interface Reading {
   tbt: number | null;
   transferBytes: number | null;
   jsBytes: number | null;
+  /** Browser memory (`MemoryReading`); absent on a run recorded before it, null fields when too few loads read. */
+  memory?: MemoryReading;
 }
 /** By page, by viewport; null = not measured. */
 export type Readings = Record<string, Record<string, Reading | null>>;
@@ -170,6 +177,7 @@ export function readingsOf(report: Json, side: string, pages: string[]): Reading
         ...{ lcp: num(c.vitals?.lcp), cls: num(c.vitals?.cls), tbt: num(c.vitals?.tbt) },
         transferBytes: sum(net),
         jsBytes: sum(net.filter((n) => n.resourceType === "script")),
+        ...(c.memory && typeof c.memory === "object" ? { memory: c.memory as MemoryReading } : {}),
       };
     }
   }
@@ -194,7 +202,8 @@ async function vitals(
   const r = await deps.parity(
     [
       ...["vitals", "--prod", o.prod, "--cand", o.cand, "--urls", o.pages.join(",")],
-      ...["--viewports", OPTIMIZE_VIEWPORTS.join(","), "--runs", RUNS, "--output", output],
+      ...["--viewports", OPTIMIZE_VIEWPORTS.join(","), "--runs", RUNS],
+      ...["--memory", "--output", output],
     ],
     o.signal,
   );
