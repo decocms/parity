@@ -61,6 +61,12 @@ export interface TaskInput {
   golden?: number;
   /** The source's cut: a tar of it follows the line (and the recording's), and lands in the task's `source/`. */
   source?: string;
+  /**
+   * A joined worker's task (`joined-workers.ts`): bytes of a git bundle of the hub's clone, first after the line, which
+   * is the task's remote. It reaches no GitHub: what the task pushes lands in a bare repository of its own, and its
+   * branch goes back as `TaskOutput.commits`, for the hub to push.
+   */
+  code?: number;
 }
 
 /** What it prints on stdout. Anything else there is somebody else's output. */
@@ -80,10 +86,14 @@ export interface TaskOutput {
   files: Record<string, string>;
   /** The files of `back`, by the same paths. */
   back?: Record<string, string>;
+  /** With `TaskInput.code`: a git bundle (base64) of the task's branch as it pushed it, when it moved. */
+  commits?: string;
 }
 
 /** A file it gives back, and the text of a result: what keeps its one line under the hub's cap. */
 export const GIVEN_CAP = 4 << 20;
+/** The commits a joined worker gives back, as a bundle: the hub reads no more than this of one. */
+export const COMMITS_CAP = 64 << 20;
 
 export async function runWorkerTask(
   raw: Buffer,
@@ -125,8 +135,10 @@ export async function runWorkerTask(
     }
   const back = (input.back ?? []).filter(safeRel);
   for (const rel of back) mkdirSync(dirname(join(dir, rel)), { recursive: true });
-  const after = nl + 1 + (input.golden ?? 0);
-  if (input.golden) await untar(raw.subarray(nl + 1, after), join(dir, GOLDEN_AT));
+  // The code's bundle comes first when it has a size of its own; without one (a container's `argv` task) it is the rest.
+  const code = nl + 1 + (input.code ?? 0);
+  const after = code + (input.golden ?? 0);
+  if (input.golden) await untar(raw.subarray(code, after), join(dir, GOLDEN_AT));
   if (input.source) await untar(raw.subarray(after), join(root, SOURCE_AT));
   if (!("argv" in input.task.job)) input.task.job.prompt = land(input.task.job.prompt);
   for (const [name, text] of Object.entries(input.files))
@@ -144,8 +156,22 @@ export async function runWorkerTask(
   const at = (...args: string[]) => must(["-C", repoDir, ...args]);
   await at("config", "user.name", input.author.name);
   await at("config", "user.email", input.author.email);
+  const bare = join(root, "origin.git");
+  /** What the bare repository held of the task's branch before the task: what the hub already has. */
+  let sent: string[] = [];
   if (input.remote) await at("remote", "add", "origin", input.remote);
-  else {
+  else if (input.code) {
+    const bundle = join(root, "in.bundle");
+    writeFileSync(bundle, raw.subarray(nl + 1, code));
+    // A remote the task can push to, as it pushes to GitHub: its default is the base, so the base stays unwritable.
+    await must(["init", "-q", "--bare", bare]);
+    await must(["-C", bare, "fetch", "-q", bundle, "+refs/remotes/origin/*:refs/heads/*"]);
+    await must(["-C", bare, "symbolic-ref", "HEAD", `refs/heads/${input.base}`]);
+    await at("remote", "add", "origin", bare);
+    sent = (await git(bare, ["for-each-ref", "--format=%(objectname)", "refs/heads"])).out
+      .split("\n")
+      .filter(Boolean);
+  } else {
     const bundle = join(root, "in.bundle");
     writeFileSync(bundle, raw.subarray(nl + 1));
     await at("remote", "add", "origin", bundle);
@@ -189,11 +215,41 @@ export async function runWorkerTask(
       files: {},
     };
   const cut = (s?: string) => s?.slice(-GIVEN_CAP / 4);
+  let commits: string | undefined;
+  if (input.code && input.task.write && input.task.branch) {
+    const got = await branchBundle(bare, input.task.branch, sent);
+    if (typeof got === "string") return { result: { status: "failed", reason: got }, files: {} };
+    commits = got?.toString("base64");
+  }
   return {
     result: { ...result, output: cut(result.output), reason: cut(result.reason) },
     files,
     back: given,
+    ...(commits ? { commits } : {}),
   };
+}
+
+/**
+ * The task's branch as it pushed it into its bare remote, without what the hub sent: undefined when it did not move,
+ * a string when it cannot be given back.
+ */
+async function branchBundle(
+  bare: string,
+  branch: string,
+  sent: string[],
+): Promise<Buffer | string | undefined> {
+  const tip = await git(bare, ["rev-parse", "-q", "--verify", `refs/heads/${branch}^{commit}`]);
+  if (!tip.ok || sent.includes(tip.out)) return undefined;
+  const file = `${bare}.out.bundle`;
+  const made = await git(
+    bare,
+    ["bundle", "create", file, `refs/heads/${branch}`, ...sent.map((s) => `^${s}`)],
+    120_000,
+  );
+  if (!made.ok) return `git bundle: ${made.err}`;
+  const bytes = readFileSync(file);
+  if (bytes.length > COMMITS_CAP) return `its commits are over ${COMMITS_CAP >> 20} MB as a bundle`;
+  return bytes;
 }
 
 /** A tree from the bytes after the line. Its paths come from the hub's own `git archive` or `tar`. */
@@ -273,6 +329,8 @@ export function takeBack(
   got: TaskOutput,
   back: string[] = [],
   unmap = (text: string) => text,
+  /** Who ran it, added to each line taken back (a joined worker's name): cost and time compared per worker. */
+  by: Record<string, unknown> = {},
 ): string | null {
   if ("argv" in t.job) return null;
   const { agent } = t.job;
@@ -299,11 +357,12 @@ export function takeBack(
   const usage = lines("llm-usage.jsonl")
     .filter((u) => u.kind === "agent" && u.dispatchId === t.id && bare(u.agent) === agent)
     .at(-1);
-  if (usage) appendFileSync(join(dir, "llm-usage.jsonl"), `${JSON.stringify(usage)}\n`);
+  if (usage)
+    appendFileSync(join(dir, "llm-usage.jsonl"), `${JSON.stringify({ ...usage, ...by })}\n`);
   const verdicts = own.filter((e) => e.type === "review-verdict").length;
   if (verdicts > 1)
     return `its container gave back ${verdicts} verdicts for one task: something in there wrote one, and none is believed`;
-  for (const { type, ...data } of own) emitEvent(dir, String(type), data);
+  for (const { type, ...data } of own) emitEvent(dir, String(type), { ...data, ...by });
   for (const rel of back) {
     const text = got.back?.[rel];
     if (typeof text !== "string") continue;

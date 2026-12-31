@@ -197,6 +197,8 @@ export const BROWSER_ONLY: Record<string, string> = {
   "/api/intake/": "the new-migration wizard: launching takes the admin token",
   "/api/loop/run": "the run loop is started and paused in the browser, by an admin (signed in, or with the admin token)",
   "/api/contract": "the run contract is read where it is confirmed: in the browser, by the owner (admin token or an owner's session)",
+  "/api/workers": "the workers joined to this hub live in its process, not in the migration's files a host's tools read",
+  "/api/worker/relay/": "a joined worker's model relay: its agent calls it with its task's token, no page reads it",
 };
 
 /**

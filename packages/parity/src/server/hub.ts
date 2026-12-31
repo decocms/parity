@@ -18,6 +18,7 @@ import { type SiteDirectory, fleetDirectoryFromEnv, searchSites, webDirectory } 
 import { runPageLoopIn } from "../commands/loop-page.ts";
 import { readToolUsage } from "../commands/tools.ts";
 import { runRunLoop } from "../hub/run-loop.ts";
+import { type JoinBoard, joinBoard } from "../hub/joined-workers.ts";
 import { runSteps } from "../hub/run-steps.ts";
 import { runStartRefusal, runView } from "../hub/run-start.ts";
 import { workerKind, workerRefusal } from "../hub/container-worker.ts";
@@ -44,6 +45,7 @@ import { postWebhook, startNotifier, webhookBody } from "../hub/notify.ts";
 import { type ChatFetch, type ChatWatched, chatClient, chatSay, chatConfig, firstDelivery, handleEvent, readChat, readChatState, startChatSink, testChat, verifyEvent, writeChatConfig } from "../hub/chat-bot.ts";
 import { wakeSession } from "../task/wake.ts";
 import { SUBSCRIPTION_REFUSED, createAccounts, createOrgAccounts } from "./hub-accounts.ts";
+import { relayDoor, workerDoor } from "./hub-workers.ts";
 import { type Logins, createLogins } from "./hub-login.ts";
 import type { ToolKind } from "./org-tools.ts";
 import { type Given, SETTING_KEYS, type SettingKey, createSettings } from "./hub-settings.ts";
@@ -158,6 +160,8 @@ export interface HubOptions {
   logins?: Logins;
   /** Where "Usar nesta máquina" writes this host's machine credential (0600); `parity hub` sets `~/.config/parity/machine-token`. */
   localCredentialFile?: string;
+  /** Where workers that join (`parity worker join`) and the loops of this process meet; the process's own by default. Tests give theirs. */
+  joinBoard?: JoinBoard;
   /** The deco.chat bot (src/hub/chat-bot.ts): given by flag/env like the notify URL, or set on the settings page. */
   chatUrl?: string;
   chatRoom?: string;
@@ -794,7 +798,10 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     // The two machine doors carry their own credential and are reached at whatever address the machine has.
     const mr = /^\/api\/claude-accounts\/(lease|report)$/.exec(path);
     const chatDoor = /^(?:\/m\/[^/]+)?\/api\/chat\/bot$/.test(path);
-    if (!hostOk(req) && !(signIn && (mr || chatDoor))) {
+    // A worker on another machine (#1071): its credential, or its lease's relay token, is checked behind these.
+    const wr = /^\/m\/([^/]+)\/api\/worker\/(join|poll|renew|deliver|leave)$/.exec(path);
+    const rr = /^\/api\/worker\/relay\/([0-9a-f]{32})(\/.*)$/.exec(path);
+    if (!hostOk(req) && !(signIn && (mr || chatDoor || wr || rr))) {
       // `localhost` for `127.0.0.1`, or the LAN address: a page goes to the one address, anything else is refused.
       if (signIn && req.method === "GET" && !path.startsWith("/api/")) return void res.writeHead(302, { location: `${hubOrigin()}${path}${url.search}`, "cache-control": "no-store" }).end();
       return sendJson(res, 403, { error: "bad Host header" });
@@ -820,6 +827,8 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     // A sandbox machine asks for an account with ITS credential, not the hub token: it is authenticated
     // here, before the token gate, and nowhere else.
     if (mr) return machineRoute(req, res, mr[1] as "lease" | "report");
+    if (wr) return workerRoute(req, res, decodeURIComponent(wr[1] as string), wr[2] as string);
+    if (rr) return relayRoute(req, res, rr[1] as string, rr[2] as string, url.search);
 
     // deco.chat delivers replies here, signed: the signature is the credential, so this sits before the token gate.
     if (chatDoor) return chatBotRoute(req, res);
@@ -949,6 +958,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       if (!to) return sendJson(res, 401, { error: DENIED_TEXT.ended, code: "ended" });
       return void res.writeHead(302, { location: to, "cache-control": "no-store", "referrer-policy": "no-referrer" }).end();
     }
+    if (rest === "/api/workers" || rest === "/api/workers/remove") return workersRoute(req, res, mig, rest);
     if (rest === "/api/loop/page") return pageLoopRoute(req, res, mig);
     if (rest === "/api/loop/run") return runLoopRoute(req, res, mig, null);
     if (rest === "/api/loop/run/start") return runLoopRoute(req, res, mig, "start");
@@ -1184,6 +1194,35 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     }
     const r = action === "lease" ? accounts.lease(machine, body) : accounts.report(machine, body);
     return sendJson(res, r.status, r.body);
+  }
+
+  const board = opts.joinBoard ?? joinBoard;
+  const workerRoute = workerDoor({
+    authenticate: (c) => accounts.authenticate(c),
+    board,
+    migrations: () => chatMigrations,
+  });
+  const relayRoute = relayDoor(board);
+
+  /** The joined workers of one migration, for its screen, and the button that removes one (an admin's). */
+  async function workersRoute(req: IncomingMessage, res: ServerResponse, mig: Migration, rest: string) {
+    const src = viewOf(req).local.find((s) => s.id === mig.id);
+    if (!src) return sendJson(res, 404, { error: "a joined worker works on a migration on this machine" });
+    if (rest === "/api/workers") {
+      if (req.method !== "GET") return sendJson(res, 405, { error: "GET only" }, { allow: "GET" });
+      return sendJson(res, 200, { ...board.view(src.dir), canRemove: isAdmin(req) });
+    }
+    if (req.method !== "POST") return sendJson(res, 405, { error: "POST only" }, { allow: "POST" });
+    if (!isAdmin(req)) return sendJson(res, 403, { error: "só administradores fazem isto: sua conta acompanha a migração" });
+    let b: { worker?: unknown; when?: unknown };
+    try {
+      b = JSON.parse((await readBody(req)) || "{}");
+    } catch {
+      return sendJson(res, 400, { error: "invalid JSON" });
+    }
+    if (typeof b.worker !== "string" || (b.when !== "after" && b.when !== "now")) return sendJson(res, 400, { error: "worker e when (after | now) são obrigatórios" });
+    if (!board.remove(src.dir, b.worker, b.when)) return sendJson(res, 404, { error: "esse worker não está nesta migração" });
+    return sendJson(res, 200, { ok: true });
   }
 
   /** The accounts screen. Reading is for anyone the hub lets in and never carries a token; every write is the admin's. */

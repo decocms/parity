@@ -63,13 +63,20 @@ import { type ChildEnv, TOOLS, TOOL_KINDS, type ToolKind, readTool, toolsEnv } f
  * (org-tools.ts) are the same store once more, one per kind in `.<kind>/` below it, and leave by `toolsFor(org)`.
  */
 type Result = { status: number; body: Record<string, unknown> };
-interface Machine {
+export interface Machine {
   id: string;
   name: string;
   hash: string;
   createdAt: string;
   lastSeen?: string;
   revokedAt?: string;
+  /** Past it the credential is refused, as a revoked one is. */
+  expiresAt?: string;
+  /**
+   * The organization whose migrations its workers may join (`parity worker join`). Absent = the operator's: it joins
+   * only a migration that has no organization, which is every migration of a hub without sign-in.
+   */
+  org?: string;
   /** Accounts this machine may lease (empty/absent = all). */
   labels?: string[];
   /** Roles this machine may ask for (empty/absent = any). */
@@ -566,9 +573,20 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
         if (typeof list === "string") return err(400, `${k}: ${list}`);
         scope[k] = list;
       }
-      machines.push({ id, name, hash: sha(secret), createdAt: new Date(now()).toISOString(), ...scope });
+      const b = (body ?? {}) as Record<string, unknown>;
+      const org = b.org === undefined ? undefined : str(b.org, 100);
+      if (b.org !== undefined && !org) return err(400, "org: o id da organização (até 100 caracteres)");
+      const days = b.expiresInDays;
+      if (days !== undefined && !(Number.isInteger(days) && (days as number) >= 1 && (days as number) <= 365))
+        return err(400, "expiresInDays: de 1 a 365 dias");
+      const expiresAt = days === undefined ? undefined : new Date(now() + (days as number) * 24 * HOUR_MS).toISOString();
+      machines.push({
+        ...{ id, name, hash: sha(secret), createdAt: new Date(now()).toISOString(), ...scope },
+        ...(org ? { org } : {}),
+        ...(expiresAt ? { expiresAt } : {}),
+      });
       writeMachines(machines);
-      audit("machine-created", { machine: id, name });
+      audit("machine-created", { machine: id, name, ...(org ? { org } : {}), ...(expiresAt ? { expiresAt } : {}) });
       // The only time the credential exists in clear: it is stored as a hash.
       return ok({ machine: { id, name }, credential: `pmt_${id}.${secret}` });
     },
@@ -688,6 +706,7 @@ export function createAccounts(o: { dir?: string; localCredentialFile?: string; 
       const machine = machines.find((x) => x.id === m[1]);
       if (!machine || machine.revokedAt || !same(machine.hash, sha(m[2] as string))) return null;
       const t = now();
+      if (machine.expiresAt && Date.parse(machine.expiresAt) <= t) return null;
       if (t - (lastSeenWrite.get(machine.id) ?? 0) > SEEN_EVERY_MS) {
         lastSeenWrite.set(machine.id, t);
         machine.lastSeen = new Date(t).toISOString();

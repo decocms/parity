@@ -16,6 +16,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **A worker on another computer joins a running migration (#1071, first slice).** `parity worker join --hub <url>
+  --migration <id>` signs in with a machine credential, says what it has and asks for work; only outgoing connections.
+  It gets what a container worker gets, with the code as a git bundle both ways: the hub pushes what comes back, and no
+  GitHub token or model key leaves the hub. A worker that stops answering loses its task after its lease, and the task
+  goes back as `lost`; a late answer is refused and changes nothing. A task that needs a browser never goes to a worker
+  without one, and the hub's own worker takes what no joined worker can. The migration's first screen lists each joined
+  computer and what it is doing, with buttons to take it out after its task or now. Machine credentials take an
+  organization (`org`) and an expiry (`expiresInDays`), both optional. Events say which worker did each task
+  (`worker`, `workerKind: joined`), additive. See docs/hub.md, "Workers that join".
+
 * **A card's agents start from what its earlier agents read and measured (#1081).** On one card of a real run,
   its agents read the same 45 files 150 times and fetched one production address 32 times. Each dispatch of a card
   now gets a section, under 6,000 characters, that code builds without a model call. Reviewer, security, QA and a

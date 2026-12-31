@@ -1008,6 +1008,38 @@ export async function confirmContract(admin: string, revision: string): Promise<
   }
 }
 
+/** One computer joined with `parity worker join` (packages/parity/src/hub/joined-workers.ts, `JoinedView`). */
+export interface JoinedWorkerView {
+  id: string;
+  name: string;
+  memoryGB?: number;
+  cpus?: number;
+  browser: boolean;
+  roles: string[];
+  parallel: number;
+  joinedAt: string;
+  seenAt: string;
+  leaving: "after" | "now" | null;
+  tasks: Array<{ task: string; role: string; card?: string; page?: string; since: string }>;
+}
+/** `GET /api/workers`: the computers joined to this migration, in the hub's memory. Not in a host (no tool reads it). */
+export const loadJoinedWorkers = () =>
+  inHost() ? Promise.resolve(null) : get<{ workers: JoinedWorkerView[]; queued: number; canRemove: boolean }>("/api/workers");
+/** The screen's button: take a joined computer out after its current task, or now (its task goes back to the queue). */
+export async function removeJoinedWorker(worker: string, when: "after" | "now", admin: string): Promise<{ error?: string }> {
+  try {
+    const r = await hubFetch(`${base()}/api/workers/remove`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...(admin && admin !== "session" ? { "x-parity-admin": admin } : {}) },
+      body: JSON.stringify({ worker, when }),
+    });
+    const j = await r.json().catch(() => ({}));
+    return r.ok ? {} : { error: j?.error ?? `HTTP ${r.status}` };
+  } catch (e) {
+    return { error: (e as Error).message };
+  }
+}
+
 /** `GET /api/loop/run` (packages/parity/src/hub/run-start.ts): the migration's run loop, from its record. */
 export type RunRead = RunView & { inHub: boolean };
 export const loadRun = () => get<RunRead>("/api/loop/run");
