@@ -4,6 +4,13 @@ import { readEvents } from "../hub/data.ts";
 import { runFindings, sharingStats, statsLine, withdrawFinding } from "../hub/shared-findings.ts";
 import { acceptCandidate, readFinished, renderFinished, viewOf } from "../learned/candidates.ts";
 import { addLesson, isLive, retireLesson, withdrawEvidence } from "../learned/lessons.ts";
+import {
+  MIN_MIGRATIONS,
+  readRepeats,
+  renderRepeats,
+  viewOf as repeatsView,
+  writeDrafts,
+} from "../learned/repeats.ts";
 import { draftKnowledge, mergedLessons, promoteLessons } from "../learned/shared-lessons.ts";
 
 /**
@@ -160,4 +167,30 @@ export function lessonAcceptCommand(id: string, folders: string[]): number {
     `${chalk.green("✓")} ${id} ${r.added ? "added to" : r.rows ? "merged into" : "already in"} ${r.path}: ${r.rows} evidence row(s) from ${r.migrations} migration(s)`,
   );
   return 0;
+}
+
+/**
+ * What finished migrations repeat: failures and review/QA defects grouped across `.parity/` folders, each with the
+ * gap the record shows. Exits 1 when a folder could not be read (an error, never "nothing found"), 2 with no repeat
+ * or too few migrations, 0 otherwise. `--drafts` writes for a person; nothing is adopted.
+ */
+export function lessonRepeatsCommand(
+  folders: string[],
+  opts: { min?: string; knowledge?: string; drafts?: string; json?: boolean },
+): number {
+  const min = Number(opts.min ?? MIN_MIGRATIONS);
+  if (!Number.isInteger(min) || min < 1)
+    return fail(`--min must be a positive integer, got ${opts.min}`);
+  const r = readRepeats(folders, { min, knowledge: opts.knowledge });
+  if (opts.json) console.log(JSON.stringify(repeatsView(r), null, 2));
+  else console.log(renderRepeats(r));
+  if (opts.drafts && r.groups.length) {
+    const w = writeDrafts(r, folders, opts.drafts);
+    if ("error" in w) return fail(w.error);
+    console.error(
+      `${w.written.length} draft(s) written to ${resolve(opts.drafts)}, for a person to review`,
+    );
+  }
+  if (r.folders.some((f) => f.error)) return 1;
+  return r.groups.length ? 0 : 2;
 }
