@@ -135,6 +135,8 @@ folders, and groups what repeats in at least `--min` (2) migrations.
 - **Floors.** Fewer than `--min` folders with events says "too few migrations" and calls nothing repeating; a problem
   seen in fewer migrations is counted, not listed. A folder that is missing or whose record cannot be read is an
   error for that folder (exit 1), never "nothing found"; an empty result says how many failures and defects it read.
+  A record with no gate's verdict (the plugin's own) says its defects are "unknown", never 0, and how many agent stops
+  gave no result.
 - **Drafts.** `--drafts <dir>` writes one markdown per group: the facts, the gap and what it asks of a person
   (write a file, route an existing one, amend one that was read), with the "when / do" left for them. Text is scrubbed
   as `candidates` scrubs it, and the page paths of every plan read come out first. The folder may not be inside one

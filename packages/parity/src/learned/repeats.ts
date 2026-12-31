@@ -49,7 +49,8 @@ export interface RepeatFolder {
   stack?: string;
   events: number;
   failures: number;
-  defects: number;
+  /** Null = the record holds no gate's verdict, so nothing says how many there were. */
+  defects: number | null;
   /** Why it could not be read: never "nothing found". */
   error?: string;
   notes: string[];
@@ -249,6 +250,20 @@ function readFolder(path: string, n: number) {
   out.hits = hitsOf(events, base, folder.notes);
   folder.failures = out.hits.filter((h) => h.type === "failure").length;
   folder.defects = out.hits.filter((h) => h.type === "defect").length;
+  // The plugin's records hold no verdict, and most of its stops say no result: "0" there is not "none".
+  if (
+    events.length &&
+    !events.some((e) => e.type === "review-verdict" || e.type === "card-followup")
+  ) {
+    folder.defects = null;
+    folder.notes.push("no gate's verdict on record: its review/QA defects are not known");
+  }
+  const stops = events.filter((e) => e.type === "agent-stop");
+  const mute = stops.filter((e) => typeof e.ok !== "boolean" && e.status === undefined).length;
+  if (mute)
+    folder.notes.push(
+      `${mute} of ${stops.length} agent stops say no result: not counted as failures`,
+    );
   return out;
 }
 
@@ -485,7 +500,7 @@ export function renderRepeats(r: Repeats): string {
     const who = f.origin ? ` ${f.origin}${f.stack ? `, ${f.stack.replace("__", " → ")}` : ""}` : "";
     const what = f.error
       ? `ERROR: ${f.error}`
-      : `${f.events} events, ${f.failures} failure(s), ${f.defects} defect(s)`;
+      : `${f.events} events, ${f.failures} failure(s), ${f.defects ?? "unknown"} defect(s)`;
     lines.push(`  folder ${f.n}${who}: ${what}`);
     for (const note of f.notes) lines.push(`    ${note}`);
   }
@@ -502,7 +517,8 @@ export function renderRepeats(r: Repeats): string {
   }
   if (!v.groups.length) {
     const f = v.folders.reduce((s, x) => s + x.failures, 0);
-    const dd = v.folders.reduce((s, x) => s + x.defects, 0);
+    const judged = v.folders.filter((x) => x.defects !== null);
+    const dd = judged.length ? judged.reduce((s, x) => s + (x.defects ?? 0), 0) : "unknown";
     lines.push(
       `Nothing repeats in ${v.min}+ migrations: ${v.migrations} read, ${f} failure(s) and ${dd} defect(s), ${v.single} problem(s) seen in fewer.`,
     );

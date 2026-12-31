@@ -260,6 +260,18 @@ describe("readRepeats: floors and errors", () => {
     log.mockRestore();
   });
 
+  it("a record with no gate's verdict says its defects are not known, never 0 (the plugin's records)", () => {
+    const stop = ev("agent-stop", { agent: "parity:fixer", id: "d1", card: "C1" });
+    const r = readRepeats([migration("acme", [stop]), migration("store-b", [stop])], { knowledge });
+    expect(r.folders.map((f) => f.defects)).toEqual([null, null]);
+    expect(renderRepeats(r)).toContain("unknown defect(s)");
+    expect(r.folders[0]?.notes.join()).toContain("1 of 1 agent stops say no result");
+    const judged = ev("review-verdict", { by: "reviewer", card: "C1", verdict: "approved" });
+    expect(readRepeats([migration("store-c", [judged])], { knowledge }).folders[0]?.defects).toBe(
+      0,
+    );
+  });
+
   it("an unreadable folder is an error for that folder, never 'nothing found'", () => {
     const a = migration("acme", [failed("d-a1", "C-1", "acme")]);
     const b = migration("store-b", [failed("d-b1", "C-9", "store-b")]);
