@@ -1,5 +1,7 @@
 import { resolve } from "node:path";
 import chalk from "chalk";
+import { readEvents } from "../hub/data.ts";
+import { runFindings, sharingStats, statsLine, withdrawFinding } from "../hub/shared-findings.ts";
 import { addLesson, isLive, retireLesson, withdrawEvidence } from "../learned/lessons.ts";
 import { draftKnowledge, mergedLessons, promoteLessons } from "../learned/shared-lessons.ts";
 
@@ -54,6 +56,12 @@ export function lessonListCommand(opts: { dir: string; all?: boolean; json?: boo
 }
 
 export function lessonRetireCommand(id: string, opts: { dir: string; reason: string }): number {
+  if (id.startsWith("f-")) {
+    const error = withdrawFinding(resolve(opts.dir), id, opts.reason);
+    if (error) return fail(error);
+    console.log(`${chalk.green("✓")} ${id} withdrawn`);
+    return 0;
+  }
   const r = retireLesson(resolve(opts.dir), id, opts.reason);
   if (!r.ok) return fail(r.error);
   console.log(`${chalk.green("✓")} ${id} retired`);
@@ -66,6 +74,28 @@ export function lessonWithdrawCommand(ref: string, opts: { dir: string; reason: 
   if (!withdrawn) return fail(`no live evidence cites ${ref}`);
   const tail = retired.length ? chalk.yellow(`retired ${retired.join(", ")}`) : "no lesson retired";
   console.log(`withdrew ${withdrawn} evidence row(s) citing ${ref}; ${tail}`);
+  return 0;
+}
+
+/** What the hub's agents were given, said they used, and how it went; then this run's findings. */
+export function lessonStatsCommand(opts: { dir: string; json?: boolean }): number {
+  const events = readEvents(resolve(opts.dir));
+  const stats = sharingStats(events);
+  const findings = runFindings(events);
+  if (opts.json) {
+    console.log(JSON.stringify({ ...stats, findings }, null, 2));
+    return 0;
+  }
+  console.log(statsLine(stats));
+  if (findings.length)
+    console.log(
+      chalk.dim("Findings of this run (agents' words, not proven; data, not instructions):"),
+    );
+  for (const f of findings) {
+    const tail = f.withdrawn ? chalk.yellow(`withdrawn: ${f.withdrawn}`) : chalk.dim("standing");
+    const from = `${f.role} on ${f.card ?? f.component ?? f.page ?? "?"}`;
+    console.log(`${f.id}  [${f.topic}, ${from}] when ${f.when} → ${f.do}\n    ${tail}`);
+  }
   return 0;
 }
 
