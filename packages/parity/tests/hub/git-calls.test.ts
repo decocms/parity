@@ -56,6 +56,7 @@ const LIST: Record<string, Where> = {
     calls: 1,
     why: "a diff of two commits the source checkout has",
   },
+  "hub/porting-git.ts": { scope: "local", calls: 1, why: "objects written from stdin, in the clone" },
   "hub/unpublished.ts": { scope: "local", calls: 1, why: "a worktree's status" },
   "hub/container-worker.ts": { scope: "local", calls: 1, why: "a bundle of a local checkout" },
   "hub/dispatch-policy.ts": { scope: "local", calls: 1, why: "the branch a checkout is on" },
