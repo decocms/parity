@@ -7,8 +7,10 @@ description: The one index of every skill and knowledge file in this plugin, gro
 
 Start here, then read only the 1-3 files below that match your card. Paths are
 absolute from `${CLAUDE_PLUGIN_ROOT}` (a subagent's cwd is the target repo). A
-file may appear under more than one task. For third-party library APIs the map
-is not enough: check current docs through Context7 (see your agent's own rules).
+file may appear under more than one task. The map does not cover public
+libraries: when you write or rule on a call, option or config key that the target
+repo does not already use the same way, check its current docs with Context7 if
+you have it (your own rules say when).
 
 **Nothing here matches your card, or a file you were sent to does not cover it?**
 Log the miss (through `runner` if you have no shell), then go on without it:

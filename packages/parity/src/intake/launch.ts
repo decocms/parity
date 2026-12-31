@@ -104,13 +104,15 @@ export function findPluginDir(explicit?: string, from = import.meta.dirname): st
 export function planLaunch(opts: LaunchOptions, exec: Exec): LaunchPlan {
   const { intake, errors } = parseIntake(opts.intake);
   if (!intake) throw new Error(`invalid intake:\n${errors.join("\n")}`);
-  const pluginDir = findPluginDir(opts.pluginDir);
-  if (!pluginDir) throw new Error("cannot find the parity plugin directory; pass --plugin-dir");
+  // The hub's run loop needs neither the plugin nor tmux: an install from npm has no plugin checkout (#907).
+  const plugin = opts.conductor !== "hub";
+  const pluginDir = plugin ? findPluginDir(opts.pluginDir) : null;
+  if (plugin && !pluginDir) throw new Error("cannot find the parity plugin directory; pass --plugin-dir");
   const slug = slugFor(intake, opts.name);
   const dir = resolve((opts.root ?? join(homedir(), "migrations")).replace(/^~(?=\/|$)/, homedir()), slug);
   const session = `migration-${slug}`;
   if (exec.exists(dir)) throw new Error(`${dir} already exists`);
-  if (exec.run(["tmux", "has-session", "-t", session]).status === 0)
+  if (plugin && exec.run(["tmux", "has-session", "-t", session]).status === 0)
     throw new Error(`tmux session ${session} already exists`);
 
   const sourceDir = join(dir, "source");
@@ -171,7 +173,7 @@ export function planLaunch(opts: LaunchOptions, exec: Exec): LaunchPlan {
     "--add-dir",
     dir,
     "--add-dir",
-    pluginDir,
+    pluginDir as string,
     // Claude Code asks once whether to use a key it finds in the environment, and "no" means the machine's own
     // login. The helper outranks that login, so the session runs on the key it was given whatever the answer.
     ...(opts.env?.ANTHROPIC_API_KEY ? ["--settings", '{"apiKeyHelper":"printenv ANTHROPIC_API_KEY"}'] : []),

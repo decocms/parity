@@ -172,6 +172,7 @@ import { stepCollector } from "./engine/probe-steps.ts";
 import { loadParityRc } from "./ignore/parser.ts";
 import { regressionIssues, runRegressionSpecs } from "./engine/regression-specs.ts";
 import { getPackageVersion } from "./util/version.ts";
+import { enforcePluginHandshake } from "./plugin-handshake.ts";
 
 const program = new Command();
 
@@ -4306,5 +4307,7 @@ const invoked = (() => {
   }
 })();
 if (invoked) {
+  // Before any command runs: a 0.x plugin calling a 1.x CLI must not half-run (#907).
+  enforcePluginHandshake(getPackageVersion());
   program.parseAsync(process.argv);
 }
