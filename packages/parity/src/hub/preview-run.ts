@@ -295,7 +295,8 @@ export async function ensurePreview(dir: string, o: EnsureOptions): Promise<Prev
       return { refused: `${others.length} previews already run (budget.maxPreviews is ${max})` };
     const room =
       o.admits ?? (() => capacityExitCode(machineCapacity(dir, state.budget?.maxParallel)) === 0);
-    if (!room())
+    // The first task's preview never asks: with no room it would be refused for good, and the task judged without one.
+    if (others.some((p) => p.kind === "task") && !room())
       return { refused: "the machine has no room for another preview (parity capacity)" };
     // Refreshed, never doubled: the old server goes before the new one takes its port.
     if (rec?.pid && isOurs(rec, cwdOf)) await killGroup(rec.pid);

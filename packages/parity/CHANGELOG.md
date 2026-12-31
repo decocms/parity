@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **A machine with little free memory no longer holds the porting forever, saying nothing (#908).** The hub asked
+  `parity capacity` before the first agent too: on a 16 GB laptop with other programs open it waited for room that no
+  task of its own would ever free. The first agent, and the first task's preview, start without asking, as the page
+  loop's already did; the check decides only whether another one goes beside them.
 * **A hub killed in the middle of a run is taken over at once, and the run goes on (#908).** A killed hub's page lease
   kept the next one waiting 90 s, saying nothing; its agents and `parity` children went on running beside the new
   ones; a line of `questions.jsonl` cut by the kill stopped the next start, and one of `events.jsonl` swallowed the
