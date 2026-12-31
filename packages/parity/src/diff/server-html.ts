@@ -283,7 +283,7 @@ export interface Unsettled {
  * what the rendered page shows and the server did not send counts against it, so content that differs from one visit
  * to the next does not. A shared link counts when the server sent it to fewer sections than hold it here: a drawer
  * or a carousel that repeats it inside one section lost nothing. And it counts against the sections whose own content
- * came later too, when there is one.
+ * mostly came later too, when there is one.
  */
 export function onlyOnServerOf(
   from: ServerDoc,
@@ -320,8 +320,11 @@ export function onlyOnServerOf(
   const one = (x: string) => holders.get(x) === 1;
   // A late item that several sections hold is late in one of them, not in each: a menu both servers sent whole is
   // not in doubt because a later tile section repeats its links. It goes to the holders whose own content is late
-  // too, and to every holder when none is: then nothing tells which one it was.
-  const ownLate = new Set(rest.filter((s) => s.all.some((x) => one(x) && late(x))));
+  // too, and to every holder when none is: then nothing tells which one it was. Only a holder that is mostly late can
+  // take it: a header whose greeting alone comes later is not where the tiles' links went.
+  const mostlyLate = (all: string[]) =>
+    all.filter((x) => !late(x)).length / all.length < t.sent && all.some((x) => one(x) && late(x));
+  const ownLate = new Set(rest.filter((s) => mostlyLate(s.all)));
   const claimed = new Set(
     rest.flatMap((s) => (ownLate.has(s) ? s.all.filter((x) => !one(x) && late(x)) : [])),
   );

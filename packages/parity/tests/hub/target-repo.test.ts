@@ -305,6 +305,16 @@ describe("the target repository as a step of the run", () => {
       expect(await targetPreflight({ dir }, classic.deps)).toContain(
         "no `workflow` scope (it has: repo, read:org)",
       );
+      // The same token with an ssh remote: the push goes with the user's key.
+      const over = (url: string) =>
+        fake([
+          ["gh api -i /", headers("X-Oauth-Scopes: repo, read:org")],
+          ["git remote get-url --push --all origin", { out: `${url}\n` }],
+        ]);
+      const ssh = over("git@github.com:acme/store.git");
+      expect(await targetPreflight({ dir }, ssh.deps)).toBeNull();
+      const https = over("https://github.com/acme/store.git");
+      expect(await targetPreflight({ dir }, https.deps)).toContain("no `workflow` scope");
       const ok = fake([["gh api -i /", headers("X-Oauth-Scopes: repo, workflow")]]);
       expect(await targetPreflight({ dir }, ok.deps)).toBeNull();
       // A fine-grained token or an App: no header. Said, not refused, and said once.

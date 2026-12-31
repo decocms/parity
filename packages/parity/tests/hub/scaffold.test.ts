@@ -210,6 +210,26 @@ describe("the scaffold's checklist after the transpiler", () => {
     expect(q).toContain("migrate-script: theme-block-conflict");
   });
 
+  it("asks about the two theme blocks once the step went through, not on a try that failed", async () => {
+    transpiled({ theme: true });
+    setup({ actions: "disabled" });
+    const asked = () =>
+      existsSync(join(r.dir, "questions.jsonl"))
+        ? readFileSync(join(r.dir, "questions.jsonl"), "utf8").trim().split("\n").length
+        : 0;
+    const lost = builder([{ id: "font-flattened", status: "not-done", why: "no idea" }]);
+    for (let i = 0; i < 2; i++)
+      expect(
+        await runScaffold({ dir: r.dir }, { env: ENV, dispatch: lost.dispatch }),
+      ).toMatchObject({ status: "failed" });
+    expect(asked()).toBe(0);
+    const ok = builder([{ id: "font-flattened", status: "not-needed", why: "in that shape" }]);
+    expect(await runScaffold({ dir: r.dir }, { env: ENV, dispatch: ok.dispatch })).toMatchObject({
+      status: "done",
+    });
+    expect(asked()).toBe(1);
+  });
+
   it("an item the builder did not do, or a rename it did not make, fails by name and pushes nothing", async () => {
     transpiled();
     setup();

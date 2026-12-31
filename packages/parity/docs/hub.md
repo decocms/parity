@@ -1294,8 +1294,8 @@ In the worktree of a step that writes code (`template-bootstrap`, `workflows`, t
 code or an agent ran, only `fetch`, `push` and `ls-remote` carry it, and only when no setting of the repository can
 read it; `add`, `diff` and `commit` run with no credential and none of the hub's variables, so a filter planted
 there sees neither. Before each step that writes, the preflight refuses a classic token without the `workflow`
-scope: the template copy and the transpiler's output carry workflow files, which GitHub refuses at the push. A
-fine-grained token or an App does not say its permissions; the run records that once (`credential-scope`, `unknown`)
+scope: the template copy and the transpiler's output carry workflow files, which GitHub refuses at the push. An
+`origin` pushed over ssh uses the user's key and is not checked. A fine-grained token or an App does not say its permissions; the run records that once (`credential-scope`, `unknown`)
 and goes on.
 
 **The migration launched from the project form and the general chat** are not dispatches. They are Claude sessions

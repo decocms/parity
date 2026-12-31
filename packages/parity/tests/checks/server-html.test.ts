@@ -191,6 +191,18 @@ describe("a section nobody can settle", () => {
     }
   });
 
+  it("names the late tiles, not a header of which only the greeting comes later", () => {
+    const links = Array.from({ length: 30 }, (_, i) => `<a href="/c${i}">Category ${i}</a>`);
+    const menu = (hi: string) => `<header class="top"><nav>${links.join("")}</nav>${hi}</header>`;
+    const tiles = (l: string) => `<section class="tiles"><h2>Shop by category</h2>${l}</section>`;
+    const all = menu("<p>Hello, sign in</p>") + tiles(links.slice(0, 4).join("")) + FAQ;
+    const r = check({ raw: all }, { raw: menu("") + tiles("") + FAQ, live: all });
+    expect(r.status).toBe("warn");
+    expect(unsettled(r)[0]?.details).toContain("Shop by category (");
+    expect(unsettled(r)[0]?.details).not.toContain("Category 9");
+    expect(sections(r)).toMatchObject({ unsettled: 1 });
+  });
+
   it("is not said of the menu when the section that shares its links is a finding already", () => {
     const own = LATE.replace(
       "</section>",

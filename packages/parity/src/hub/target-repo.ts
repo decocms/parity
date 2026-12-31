@@ -185,6 +185,10 @@ export async function targetPreflight(
     defaultBranch: def,
   });
   if (branch) return branch;
+  // Over ssh the push goes with the user's key, and the token's scopes say nothing of it.
+  const url = await t.git("remote", "get-url", "--push", "--all", "origin");
+  const urls = url.exit === 0 ? url.out.trim().split("\n").filter(Boolean) : [];
+  if (urls.length && !urls.some((u) => /^https?:/i.test(u))) return null;
   const scope = await workflowScope(t);
   if ("refused" in scope) return scope.refused;
   // Said once, never a refusal: most credentials the hub holds (an App, a fine-grained token) do not say it.

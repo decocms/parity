@@ -222,10 +222,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   only stderr, and the run loop ran its machine steps before failing.
 * **`server-html:sections-unsettled` no longer names a section both servers sent whole (#1010 review).** A late
   link that several sections hold counted against each of them, so a header sent in full was listed next to the tile
-  section that repeats its links. It now counts against the sections whose own content is late too.
+  section that repeats its links. It now counts against the sections that
+  are themselves mostly late, when there is one.
 * **A credential without the `workflow` scope is refused before the first write (#1003 review).** The template copy
   and the transpiler's output carry workflow files, which GitHub refuses at the push: the preflight of each step that
-  writes now refuses a classic token whose scopes lack `workflow`. A fine-grained token or an App does not say its
+  writes now refuses a classic token whose scopes lack `workflow`, unless `origin` is pushed over ssh. A fine-grained token or an App does not say its
   permissions; the run records that once (`credential-scope`) and goes on.
 * **`phases/porting.md` no longer runs `deco-migrate` in the source repository (#1003 review).** It points at
   `phases/transpile.md`: on the migration branch, over the snapshot's archive.

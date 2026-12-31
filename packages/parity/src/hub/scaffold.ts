@@ -200,14 +200,6 @@ export async function runScaffold(
           status: "not-needed",
           why: `${BLOCKS}/Theme.json exists, so Deco.json was not renamed over it: kept the existing Theme.json`,
         });
-        parkQuestion(dir, {
-          kind: "judgement",
-          phase: "migrate-script",
-          question: `The scaffold has both ${BLOCKS}/Deco.json and Theme.json. The run kept Theme.json and left Deco.json as it is. Compare the two: should anything of Deco.json move into Theme.json?`,
-          options: ["keep", "merge by hand"],
-          applied: "kept the existing Theme.json",
-          blocks: "migrate-script: theme-block-conflict",
-        });
       } else pending.push("theme-block");
       const blockFiles = existsSync(at(BLOCKS))
         ? readdirSync(at(BLOCKS)).filter((f) => f.endsWith(".json"))
@@ -338,6 +330,16 @@ export async function runScaffold(
       }
       const pub = await tree.publish();
       if (pub.status === "failed") return failed(pub.reason);
+      // Asked once the step went through, as the decisions are said: a try that failed asks nothing.
+      if (deco && theme)
+        parkQuestion(dir, {
+          kind: "judgement",
+          phase: "migrate-script",
+          question: `The scaffold has both ${BLOCKS}/Deco.json and Theme.json. The run kept Theme.json and left Deco.json as it is. Compare the two: should anything of Deco.json move into Theme.json?`,
+          options: ["keep", "merge by hand"],
+          applied: "kept the existing Theme.json",
+          blocks: "migrate-script: theme-block-conflict",
+        });
       for (const i of items)
         emitEvent(dir, "decision", {
           surface: "scaffold",
