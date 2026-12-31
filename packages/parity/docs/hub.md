@@ -943,8 +943,9 @@ packages/parity/Dockerfile.worker .`): a container whose parity is another versi
   (no history, no `.env*`, nobody's uncommitted edits). The brief is rewritten to where both land. What the agent was
   asked to write into `.parity/` comes back to the path the hub named: the triager's `issues_path` and the card
   reviewer's `review_path`. Some briefs are **refused before a container starts**, and the task fails with the reason:
-  one that names any other file of this machine, one that names the source when no cut is recorded, and one whose
-  files are over 64 MB (a porter whose capture is a large run).
+  one that names any other file of this machine or climbs out of those folders (`..`, a link), one that names the
+  source when no cut is recorded, and one whose files are over 64 MB (a porter whose capture is a large run). The
+  golden recording goes in whole as a tar of its own, up to 512 MB.
 - Every agent also gets the migration's `gate-baseline.json`, which no brief names: a fixer gates each commit
   against it, and without it stops unpushed (`needs: gate-baseline`). A baseline it accepts in there
   (`--update-baseline`) is not given back.
@@ -953,8 +954,10 @@ packages/parity/Dockerfile.worker .`): a container whose parity is another versi
   other kinds' and other agents' lines. **It does not tell this task's real lines from forged ones.** The code in
   the container (the agent's shell, the target's code, a gate's commands on the branch) runs as the same user as the
   dispatch, and can read the task's id and write a `review-verdict` under it. What is stopped: a second verdict or a
-  second result fails the task, and none of its events is kept, and only the dispatch's last usage line counts. What
-  is not stopped: a forged verdict from a gate that wrote none, such as one that crashed first. Running the agent's
+  second result fails the task, and none of its events is kept; a verdict from a gate that did not end as done, or
+  from a container that did not exit 0, is not kept; and only the dispatch's last usage line counts. What is not
+  stopped: a process that a gate's command leaves running can rewrite the real verdict (or that usage line) before it
+  is read, so any gate that runs the branch's code can be made to approve. Running the agent's
   tools as a second user that cannot write `.parity/` would stop it, and the image's one user, with no capability,
   cannot switch. The local worker is no better: there the same code can write the hub's own `.parity/`. Its step
   ledger stays in the container, and a command gives back only its output.

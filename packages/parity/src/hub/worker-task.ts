@@ -20,7 +20,7 @@ import { dirname, join } from "node:path";
 import { emitEvent } from "../events.ts";
 import { getPackageVersion } from "../util/version.ts";
 import { closedApprovals } from "./approval-seal.ts";
-import { HERE, PARITY_AT, SOURCE_AT, safeRel } from "./container-brief.ts";
+import { GOLDEN_AT, HERE, PARITY_AT, SOURCE_AT, safeRel } from "./container-brief.ts";
 import { git } from "./dispatch-git.ts";
 import { withGitAccess } from "./org-git.ts";
 import {
@@ -52,7 +52,9 @@ export interface TaskInput {
   ship?: Record<string, string>;
   /** What the agent was asked to write under `.parity/`: given back after it. */
   back?: string[];
-  /** The source's cut: a tar of it follows the line, and lands in the task's `source/`. */
+  /** Bytes of the golden recording's tar, first after the line. It lands in the task's `.parity/golden`. */
+  golden?: number;
+  /** The source's cut: a tar of it follows the line (and the recording's), and lands in the task's `source/`. */
   source?: string;
 }
 
@@ -111,7 +113,9 @@ export async function runWorkerTask(
     }
   const back = (input.back ?? []).filter(safeRel);
   for (const rel of back) mkdirSync(dirname(join(dir, rel)), { recursive: true });
-  if (input.source) await untar(raw.subarray(nl + 1), join(root, SOURCE_AT));
+  const after = nl + 1 + (input.golden ?? 0);
+  if (input.golden) await untar(raw.subarray(nl + 1, after), join(dir, GOLDEN_AT));
+  if (input.source) await untar(raw.subarray(after), join(root, SOURCE_AT));
   if (!("argv" in input.task.job)) input.task.job.prompt = land(input.task.job.prompt);
   for (const [name, text] of Object.entries(input.files))
     if (/^[\w.-]+$/.test(name)) writeFileSync(join(dir, name), text);
@@ -179,7 +183,7 @@ export async function runWorkerTask(
   };
 }
 
-/** The source's tree from the bytes after the line. Its paths come from the hub's own `git archive`. */
+/** A tree from the bytes after the line. Its paths come from the hub's own `git archive` or `tar`. */
 function untar(bytes: Buffer, to: string): Promise<void> {
   mkdirSync(to, { recursive: true });
   return new Promise((done, fail) => {
@@ -190,7 +194,7 @@ function untar(bytes: Buffer, to: string): Promise<void> {
     });
     child.once("error", fail);
     child.once("close", (code) =>
-      code === 0 ? done() : fail(new Error(`tar of the source exited ${code}: ${err}`)),
+      code === 0 ? done() : fail(new Error(`tar -x exited ${code}: ${err}`)),
     );
     child.stdin.end(bytes);
   });
@@ -237,17 +241,18 @@ export async function workerTaskCommand(
  * this dispatch, and only its last one, which the dispatch writes as it ends.
  *
  * It does not tell this task's real lines from forged ones under the same id: code in there can read the id and
- * write a `review-verdict`. What it stops is a second one: a task with more than one verdict is failed and none of
- * its events is kept, so a forged approval can only take the place of a verdict the gate never wrote. Nor does it
- * stop a forged single verdict from a gate that crashed first. Only another user for the agent's tools would, and the
- * image's one user with no capability cannot switch (`docs/hub.md`).
+ * write a `review-verdict`. What it stops: a second one (the task fails and none of its events is kept), and one from
+ * a gate that did not end as `done`, which writes none: a command that kills its own gate gains nothing. What it does
+ * not stop: a process left running that rewrites the real verdict, or the last usage line, in place before the entry
+ * reads the file. Only another user for the agent's tools would, and the image's one user with no capability cannot
+ * switch (`docs/hub.md`).
  *
  * Returns why the task failed, or null. `back` is the hub's own list of paths: the container names none.
  */
 export function takeBack(
   dir: string,
   t: WorkerTask,
-  got: Pick<TaskOutput, "files" | "back">,
+  got: TaskOutput,
   back: string[] = [],
   unmap = (text: string) => text,
 ): string | null {
@@ -270,6 +275,7 @@ export function takeBack(
   const bare = (name: unknown) => String(name).replace(/^parity:/, "");
   const own = lines("events.jsonl").filter(({ type, ...data }) => {
     const key = Object.hasOwn(OWN_EVENTS, String(type)) && OWN_EVENTS[String(type)];
+    if (type === "review-verdict" && got.result?.status !== "done") return false;
     return key && data[key] === t.id && bare(data.agent ?? data.by ?? agent) === agent;
   });
   const usage = lines("llm-usage.jsonl")

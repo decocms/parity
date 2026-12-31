@@ -148,10 +148,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   filter keeps out other tasks', other kinds' and other agents' lines. It cannot tell a task's real lines from lines
   that code in its container (the agent's shell, the target's code, a gate's commands on the branch) writes under the
   same id. Now a second `review-verdict` or a second result fails the task and keeps none of its events, and only the
-  dispatch's last usage line is kept. A forged verdict from a gate that wrote none still passes. That is a stated
-  limit in `docs/hub.md`: the image's one user cannot run the agent's tools as another. The hub reads at most 32 MB
+  dispatch's last usage line is kept. A verdict counts only from a gate that ended as done, in a container that
+  exited 0. A process that a gate's command leaves running can still rewrite the real verdict. That is a stated limit in `docs/hub.md`: the image's one user cannot run the agent's tools as another. The hub reads at most 32 MB
   per stdout line (past it the line is dropped and the task fails) and 4 MB per file a container gives back, with
   `--log-driver none`, so a container can no longer stall the hub or fill its disk through its output.
+* **A brief cannot make the hub send files from outside `.parity/` to a container (#1013 review).** A path with `..`,
+  or through a link, is refused. A golden recording, which every page-loop brief names, no longer hits the 64 MB cap.
 * **A step's own git no longer hands its credential to what ran in its worktree (#1003 review).** After the
   transpiler's commands or an agent ran in the worktree of `template-bootstrap`, `workflows` or the transpiler, the
   step's `git add` ran a filter they could have planted with the organization's `GH_TOKEN` and every variable of the

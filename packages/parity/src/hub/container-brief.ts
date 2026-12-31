@@ -7,6 +7,8 @@
  *   - a path in the source repository is read at the migration's cut (`source.snapshot.sha`), which goes in as
  *     a `git archive`. That is the same tree the transpiler copies, without the history and never an `.env*`;
  *   - the brief and those files are rewritten to where both land (`HERE`, which the entry replaces with its own root);
+ *   - the golden recording goes in whole, as a tar of its own: it is a full `run --record`, over what the line holds,
+ *     and what reads it finds its files beside it, whatever machine recorded them;
  *   - any other path of this machine that the brief names refuses the task, with the path. A new path in a brief
  *     then fails loudly. It does not leave an agent reading files that are not there while its push still counts.
  *
@@ -23,6 +25,8 @@ import { defaultOutput, readJson } from "./data.ts";
 export const HERE = "/parity-task";
 /** Where `.parity/`, the runs and the source land under the task's root. */
 export const PARITY_AT = ".parity";
+/** The recording's folder, under `.parity/` on both sides (`goldenDir`). */
+export const GOLDEN_AT = "golden";
 const OUTPUT_AT = "parity-output";
 export const SOURCE_AT = "source";
 /** What an agent writes into `.parity/` for the hub to read next: the brief's line that names it. */
@@ -32,6 +36,8 @@ const WRITES: Record<string, string[]> = {
 };
 /** It travels in one JSON line on stdin, in base64. A capture is a few MB; past this a container is not the place. */
 const MAX_SHIP = 64 << 20;
+/** A recording's cap: ten pages at three viewports, twice, are some hundred MB. It is held in memory on both ends. */
+const MAX_GOLDEN = 512 << 20;
 /** A file this big is data (a bundle, an image), not a brief: shipped as it is, never read for paths. */
 const MAX_SCANNED = 4 << 20;
 
@@ -43,6 +49,8 @@ export interface Shipment {
   back: string[];
   /** What comes back names the container's paths: the same text with the hub's. */
   unmap: (text: string) => string;
+  /** The brief names the golden recording: the hub's `.parity/golden`, sent as a tar. */
+  golden: boolean;
   /** Set when the brief names a path in the source repository. */
   source?: { repo: string; sha: string };
 }
@@ -87,18 +95,23 @@ export function shipBrief(
   const files: Record<string, string> = {};
   let size = 0;
   let source = false;
+  let golden = false;
+  let outside = "";
+  const recording = join(dir, GOLDEN_AT);
   const queue: Array<{ path: string; r: (typeof roots)[number] }> = [];
   const seen = new Set<string>();
   /** The text with each root's paths rewritten; what they name under `.parity/` is queued. */
   const map = (text: string) =>
     text.replace(pattern, (_, root: string, rest: string) => {
       const r = roots.find((x) => x.hub === root) as (typeof roots)[number];
+      // A container writes files the hub sends on: `<.parity>/../.env` in one would be read here and shipped.
+      if (rest.split("/").includes("..")) outside ||= `${root}${rest}`;
       if (r.at === SOURCE_AT) source = true;
       else queue.push({ path: join(r.hub, rest), r });
       return `${HERE}/${r.at}${rest}`;
     });
-  /** The first path of this machine that is not under a root, in text already mapped. */
-  const left = (text: string) => text.match(HUB_PATH)?.find((p) => onThisMachine(p));
+  /** The first path of this machine that is not under a root, or that climbs out of one, in text already mapped. */
+  const left = (text: string) => outside || text.match(HUB_PATH)?.find((p) => onThisMachine(p));
 
   const out = map(prompt);
   const stray = left(out);
@@ -112,6 +125,13 @@ export function shipBrief(
     // A root itself is never walked: `.parity/` holds every worktree, and the container's own `.parity/` stands
     // for it with the four files it always gets.
     if (!st || st.isSymbolicLink() || path === r.hub) continue;
+    // The path itself is no link; a folder on the way to it can be one.
+    if (!under(realpathSync(r.hub), realpathSync(path)))
+      return { refused: `the brief names ${path}, which a link takes out of ${r.hub}` };
+    if (under(recording, path)) {
+      golden = true;
+      continue;
+    }
     if (st.isDirectory()) {
       for (const f of readdirSync(path)) queue.push({ path: join(path, f), r });
       continue;
@@ -132,6 +152,8 @@ export function shipBrief(
     }
     files[join(r.at, relative(r.hub, path))] = bytes.toString("base64");
   }
+  if (golden && sizeOf(recording) > MAX_GOLDEN)
+    return { refused: `the golden recording (${recording}) is over ${MAX_GOLDEN >> 20} MB` };
   if (source && !(repo && typeof sha === "string" && /^[0-9a-f]{40}$/.test(sha)))
     return {
       refused:
@@ -144,6 +166,7 @@ export function shipBrief(
   return {
     prompt: out,
     files,
+    golden,
     back,
     unmap: (text) =>
       roots.reduce(
@@ -154,6 +177,13 @@ export function shipBrief(
     ...(source ? { source: { repo: repo as string, sha: sha as string } } : {}),
   };
 }
+
+const sizeOf = (path: string): number => {
+  const st = lstatSync(path);
+  return st.isDirectory()
+    ? readdirSync(path).reduce((n, f) => n + sizeOf(join(path, f)), 0)
+    : st.size;
+};
 
 /** A path from the line, under a root: never absolute, never above it. */
 export const safeRel = (rel: string) =>
