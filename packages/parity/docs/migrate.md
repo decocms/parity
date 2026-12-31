@@ -932,11 +932,15 @@ loop does not call it yet. It holds `.parity/porting.lock` while its process liv
   none is recorded), and only then moves the batch's branch and sets the row `done`. One lands at a time. A gate
   that fails with the port and passed on the batch before it rejects the port. A gate that failed on the batch
   already (a tree right after the transpiler) cannot judge it: the port lands, its `land` event names those gates
-  in `redBefore`, and the PR lists them. Each gate's exit is recorded per git tree (`port-gates`), so the batch is
-  asked only when a gate fails, once per tree, and a landing killed after its check is not judged again.
+  in `redBefore`, and the PR lists them. Wherever gates run, all of them run, in order: a gate can read what an
+  earlier one writes (a code generator, then the type check), and alone it would fail on the batch too and excuse
+  the port. Each gate's exit is recorded per git tree (`port-gates`, `full: true`; a record without it is from
+  before that rule and is not read), so the batch is asked only when a gate fails, once per tree, and a landing
+  killed after its check is not judged again. Every exit is printed again on the script's last line, so a
+  container that gives back only the tail of the output still has them all.
 - **The build is green, or a person looks.** With nothing left to port, code runs `<pm> run build` on the batch's
-  branch, or on the target's when no batch holds work (after a merge), then every gate not already seen passing on
-  that tree. Green is exit 0 on that very commit with files written, and every gate passing; a build that wrote
+  branch, or on the target's when no batch holds work (after a merge), then every gate, in order, unless all of them
+  were already seen passing on that tree. Green is exit 0 on that very commit with files written, and every gate passing; a build that wrote
   nothing gives no verdict, and a failing gate is red like the build. A red one goes to `builder` with its log, three
   times at most, and a fix that drops a ported file is red too. Twice no verdict (an install that fails) is a
   question, not the builder's work.

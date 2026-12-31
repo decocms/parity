@@ -95,7 +95,7 @@ export const ownerOf = (dir: string) =>
 function run(
   bin: string,
   args: string[],
-  o: { input?: Buffer; onLine?: (line: string) => void; signal?: AbortSignal } = {},
+  o: { input?: Buffer | Buffer[]; onLine?: (line: string) => void; signal?: AbortSignal } = {},
 ): Promise<{ code: number | null; out: string; err: string; over?: boolean }> {
   return new Promise((done) => {
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => DOCKER_ENV.test(k)));
@@ -133,9 +133,18 @@ function run(
     child.stdin.on("error", () => {
       /* it ended before reading it all: its exit says why */
     });
-    child.stdin.end(o.input);
+    // A list is written part by part and emptied as it goes: a golden recording can be hundreds of MB, and one copy
+    // concatenated, or a part still referenced, is held for the container's whole run, once per container.
+    const parts = Array.isArray(o.input) ? o.input : o.input ? [o.input] : [];
+    const pump = () => {
+      for (let b = parts.shift(); b; b = parts.shift())
+        if (!child.stdin.write(b)) return void child.stdin.once("drain", pump);
+      child.stdin.end();
+    };
+    pump();
     child.once("error", (e) => done({ code: null, out, err: e.message }));
     child.once("close", (code) => {
+      parts.length = 0;
       if (rest && !skip && o.onLine) o.onLine(rest);
       done({ code, out: out.trim(), err: err.trim(), over });
     });
@@ -340,7 +349,8 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
   /** The line on stdin, and the bytes after it. Throws with the reason a task cannot start. */
   async function inputOf(t: WorkerTask): Promise<{
     input: TaskInput;
-    bundle?: Buffer;
+    /** In stdin's order; `run` empties it as it writes. */
+    bundle?: Buffer[];
     ship?: Shipment;
     key?: { apiKey: string; upstream: string };
   }> {
@@ -373,7 +383,7 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
       const state = JSON.stringify({ target: { branch: base } });
       return {
         input: { ...common, files: { "migration.json": state } },
-        bundle: await gitBytes(repoDir, ["bundle", "create", "-", ...have]),
+        bundle: [await gitBytes(repoDir, ["bundle", "create", "-", ...have])],
       };
     }
     // An ssh remote needs a key the container does not have; the token works over https.
@@ -426,7 +436,7 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
         source: ship.source?.sha,
       },
       // The cut, not the working tree (someone's uncommitted edits), and never an `.env*` (`transpile.ts`).
-      bundle: Buffer.concat([
+      bundle: [
         ...(golden ? [golden] : []),
         ...(ship.source
           ? [
@@ -436,7 +446,7 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
               ]),
             ]
           : []),
-      ]),
+      ],
       ship,
       key,
     };
@@ -488,7 +498,7 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
     started: () => void,
     c: {
       input: TaskInput;
-      bundle?: Buffer;
+      bundle?: Buffer[];
       ship?: Shipment;
       name: string;
       labels: string[];
@@ -506,7 +516,9 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
       ...WALL,
       ...["--env", "PARITY_WORKER_ROOT=/app", o.image, ...(o.entry ?? ["parity", "worker-task"])],
     ];
-    const line = Buffer.from(`${JSON.stringify(input)}\n`);
+    // The line goes first in the same list, which `run` empties: no copy of the bytes behind it stays referenced.
+    const stdin = bundle ?? [];
+    stdin.unshift(Buffer.from(`${JSON.stringify(input)}\n`));
     let got: TaskOutput | undefined;
     let results = 0;
     // Asked again while the CLI lives: a stop that came before the container existed found nothing to stop.
@@ -529,7 +541,7 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
     started();
     try {
       const r = await run(docker, args, {
-        input: bundle ? Buffer.concat([line, bundle]) : line,
+        input: stdin,
         onLine: (l) => {
           if (!l.startsWith(LINE)) return;
           try {

@@ -494,7 +494,9 @@ and `error` fail, and any other status fails. `hosted` records `target.productio
 `parity.preview` when the migration branch is the default branch (the control plane deploys that branch there, so it
 is the candidate's own deploy) and no candidate is recorded. Otherwise the run router parks `run: candidate` before
 the first page; its answer is the candidate's absolute http(s) URL, which the run loop records as `parity.preview`
-(a `candidate-recorded` event), or `retry` once someone recorded it. Nothing derives the address from a host or a port. Each run ends with
+(a `candidate-recorded` event), or `retry` once someone recorded it. Nothing derives the address from a host or a port.
+On both paths an address on one of production's hosts (the plan's, `source.prodUrl` or the site index's, with or
+without `www.`) is never recorded as the candidate: every page would be compared with itself. Each run ends with
 a `workflows-end {status, reason?, removed?, identity?, commit?, hosting?, productionUrl?, dispatchIds}` event.
 
 `findPreview({dir, pr})` reads the PR's comments for the `deco-hosting` bot's preview URL: `found`, or

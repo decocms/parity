@@ -16,6 +16,7 @@ import { type MigrationPlan, type PageStatus, isExpired } from "../migrate/plan.
 import { transpilerFor } from "../migrate/targets/index.ts";
 import type { ParkInput, Question } from "../questions.ts";
 import { type RoutesResolution, inScope } from "../scope/routes.ts";
+import { candidateUrl } from "./candidate-url.ts";
 import { SUPERVISED } from "./contract.ts";
 import { devServer, heldBlocks } from "./go-live-sources.ts";
 import type { nextAfterGoLiveSources } from "./go-live-sources.ts";
@@ -109,6 +110,8 @@ export interface RunState {
   plan: MigrationPlan | null;
   /** The candidate's URL, where the page loop measures; null = none recorded. */
   candidate: string | null;
+  /** Every address production is known by (`prodUrlsOf`); absent = the plan's alone. */
+  prodUrls?: string[];
   /** In the owner's order, each with its plan pages in its own order. */
   milestones: Array<{ id: string; resolved: string[] }>;
   activeMilestone: string | null;
@@ -252,20 +255,6 @@ type Step = RunDecision extends infer D
 const PHASES_DIR = "skills/migration-orchestrator/phases";
 const CANDIDATE = "run: candidate";
 
-/**
- * The answer to "run: candidate" as a URL to record: an absolute http(s) address and nothing else; null = not one.
- * Production's own host is not one either: every page would be compared with itself and read as finished.
- */
-export function candidateUrl(answer: string | undefined, prod?: string): string | null {
-  const said = answer?.trim() ?? "";
-  if (!/^https?:\/\//i.test(said) || /\s/.test(said)) return null;
-  try {
-    const url = new URL(said);
-    return prod && URL.canParse(prod) && new URL(prod).host === url.host ? null : url.href;
-  } catch {
-    return null;
-  }
-}
 /** Same bound as the page router: try again once, then a person. */
 const MAX_FAILED = 2;
 /**
@@ -455,7 +444,8 @@ export function runRoute(state: RunState): RunDecision {
    */
   const candidate = (question: string, why: string): RunDecision => {
     const q = asked(CANDIDATE);
-    const url = q?.status === "answered" ? candidateUrl(q.answer, state.plan?.url) : null;
+    const url =
+      q?.status === "answered" ? candidateUrl(q.answer, state.prodUrls ?? state.plan?.url) : null;
     if (q && url)
       return say({
         do: "step",

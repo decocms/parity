@@ -29,6 +29,7 @@ import { type Target, detectTarget, getTarget } from "../migrate/targets/index.t
 import { workerResources } from "../migrate/targets/tanstack-deco.ts";
 import { isYes, parkQuestion, readQuestions } from "../questions.ts";
 import { type BranchTree, branchTarget, onMigrationBranch } from "./branch-tree.ts";
+import { candidateUrl, prodUrlsOf } from "./candidate-url.ts";
 import { contractGate } from "./contract.ts";
 import { readJson } from "./data.ts";
 import { withWriteLock } from "./dir-lock.ts";
@@ -539,8 +540,10 @@ export async function runWorkflows(
       // migration branch is that branch, this is the candidate's own deploy, and nothing else would record it
       // (the run parks "run: candidate"). Any other branch is not deployed there, so nothing is inferred.
       // The URL the control plane just gave, never a `kept` one: a person may have written the live domain there.
-      if (branch === defaultBranch && !s.parity?.preview) {
-        s.parity = { ...s.parity, preview: a.productionUrl };
+      // An agent's answer, so held to the rule a person's is: never one of production's hosts (the run then asks).
+      const preview = candidateUrl(a.productionUrl ?? undefined, prodUrlsOf(dir, s));
+      if (branch === defaultBranch && !s.parity?.preview && preview) {
+        s.parity = { ...s.parity, preview };
         candidate = true;
       }
       if (!kept || candidate) writeStateAtomic(dir, s);

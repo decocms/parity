@@ -1,7 +1,9 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { loadCoverage } from "../../src/migrate/coverage.ts";
 import { pageScoresOfRecord } from "../../src/migrate/page-score.ts";
+import { scoreOfRecord } from "../../src/migrate/score.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 const PROD = "https://www.example.com";
@@ -28,6 +30,16 @@ describe("page scores from runs measured with --golden", () => {
       ...over,
     });
   const score = () => pageScoresOfRecord(dir, join(dir, "no-output"), ["/"]).get("/");
+  /** The same run read by the three that decide on it: one rule (`measuredThisProd`), or a scored page stays unseen. */
+  const all = () => {
+    const out = join(dir, "no-output");
+    const site = scoreOfRecord(dir, out);
+    return {
+      page: score()?.runId ?? null,
+      coverage: loadCoverage(dir, out).pages.rows.map((r) => r.state),
+      site: site.measured ? site.runId : null,
+    };
+  };
 
   beforeEach(() => {
     tmp = makeTmpDir("page-score-");
@@ -48,6 +60,7 @@ describe("page scores from runs measured with --golden", () => {
     // What `parity run --golden` writes: the recording's prod, and where it read it.
     run("10", { prodUrl: RECORDED, golden: { dir: join(dir, "golden"), recordedAt: "x" } });
     expect(score()).toEqual({ score: expect.any(Number), runId: "10" });
+    expect(all()).toEqual({ page: "10", coverage: ["covered"], site: "10" });
   });
 
   it("still skips a run against some other site, recorded or not (false positive)", () => {
@@ -60,6 +73,7 @@ describe("page scores from runs measured with --golden", () => {
     // The recorded host with no recording at all: a live run against another host.
     run("13", { prodUrl: RECORDED });
     expect(score()).toBeUndefined();
+    expect(all()).toEqual({ page: null, coverage: ["unseen"], site: null });
   });
 
   it("with no golden recorded, a run on another host is skipped as before", () => {

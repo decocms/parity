@@ -378,17 +378,29 @@ export async function runPorting(
       closeAgent(dir, { id, agent, page: "" }, status, reason);
   };
 
-  /** Each gate's exit at `tree`, from the record: the last run of that gate there. Absent = never ran there. */
-  const gatesOn = (tree: string): Map<string, number> => {
+  /**
+   * Each gate's exit at `tree`, from the record: the last run of that gate there. Absent = never ran there. Only
+   * a run of every gate in order (`full`): a gate can read what an earlier one writes (a code generator, then the
+   * type check), and alone it fails on any tree; a record from before that rule has no `full`. `afterBuild`:
+   * the build step's too, whose gates ran after the build had written its output, so a port's check, which runs
+   * none, is not held to them.
+   */
+  const gatesOn = (tree: string, afterBuild = false): Map<string, number> => {
     const at = new Map<string, number>();
     for (const e of readEvents(dir))
-      if (e.type === "port-gates" && e.tree === tree && Array.isArray(e.gates))
+      if (
+        e.type === "port-gates" &&
+        e.tree === tree &&
+        e.full === true &&
+        (afterBuild || e.build !== true) &&
+        Array.isArray(e.gates)
+      )
         for (const r of e.gates as GateRun[])
           if (typeof r.exit === "number") at.set(r.gate, r.exit);
     return at;
   };
   /**
-   * `gates` run one by one on `branch`, which is at `sha`, and each exit is written down by tree. `error` = they
+   * Every gate, in order, on `branch`, which is at `sha`, and each exit is written down by tree. `error` = they
    * did not get to say anything; a gate that printed no exit is that too, never a pass nor a failure.
    */
   async function runGates(
@@ -410,7 +422,7 @@ export async function runPorting(
     if (r.exit === 97) return { error: `the checkout was not at ${o.sha}` };
     const read = readGates(r.output ?? "", o.gates, nonce);
     const runs = o.gates.map((gate) => ({ gate, exit: read.get(gate)?.exit ?? null }));
-    emitEvent(dir, "port-gates", { id, sha: o.sha, tree, gates: runs });
+    emitEvent(dir, "port-gates", { id, sha: o.sha, tree, gates: runs, full: true });
     const silent = runs.filter((x) => x.exit === null).map((x) => x.gate);
     if (silent.length)
       return {
@@ -441,11 +453,11 @@ export async function runPorting(
     const own = gatesOf(s.state);
     // With no gate on record the build is the least a port has to pass. "No gates" is never a pass.
     const gates = own.length ? own : [`${pm} run build`];
+    // Any gate to run is all of them, in order (`gatesOn`).
     const known = gatesOn(await g.tree(o.sha));
-    const todo = gates.filter((x) => !known.has(x));
     let logs: Map<string, string> | undefined;
-    if (todo.length) {
-      const ran = await runGates(id, { pm, branch: o.branch, sha: o.sha, gates: todo });
+    if (gates.some((x) => !known.has(x))) {
+      const ran = await runGates(id, { pm, branch: o.branch, sha: o.sha, gates });
       if ("error" in ran) return { outcome: "error", reason: ran.error };
       for (const r of ran.runs) known.set(r.gate, r.exit as number);
       logs = ran.logs;
@@ -455,10 +467,9 @@ export async function runPorting(
     // Asked of the base only when a gate is red here, and once per tree: a green batch costs no second run, and
     // the base is mostly the tree the last landing was judged on.
     const before = gatesOn(await g.tree(o.base));
-    const ask = red.filter((x) => !before.has(x));
-    if (ask.length) {
+    if (red.some((x) => !before.has(x))) {
       await g.push(o.base, o.branch, true);
-      const ran = await runGates(id, { pm, branch: o.branch, sha: o.base, gates: ask });
+      const ran = await runGates(id, { pm, branch: o.branch, sha: o.base, gates });
       if ("error" in ran)
         return { outcome: "error", reason: `on the batch before it: ${ran.error}` };
       for (const r of ran.runs) before.set(r.gate, r.exit as number);
@@ -527,11 +538,13 @@ export async function runPorting(
       const pm = s.state.conventions?.packageManager;
       if (!PM.test(pm ?? ""))
         return { outcome: "error", reason: "conventions.packageManager is not recorded" };
-      // The PR says the target passes its gates, so green is every gate too, not the build alone. One already seen
-      // green on this tree (the last landing's check, mostly) is not run again; a red one is, for its log.
+      // The PR says the target passes its gates, so green is every gate too, not the build alone. Every gate already
+      // seen green on this tree (the last landing's check, mostly) is not run again; any other runs them all, in
+      // order (`gatesOn`), a red one for its log.
       const tree = await g.tree(sha);
-      const known = gatesOn(tree);
-      const gates = gatesOf(s.state).filter((x) => known.get(x) !== 0);
+      const known = gatesOn(tree, true);
+      const all = gatesOf(s.state);
+      const gates = all.every((x) => known.get(x) === 0) ? [] : all;
       const nonce = randomBytes(8).toString("hex");
       const script = [
         '[ "$(git rev-parse HEAD)" = "$1" ] || exit 97',
@@ -565,7 +578,7 @@ export async function runPorting(
       if (!gates.length) return { outcome: "ok" };
       const read = readGates(r.output ?? "", gates, nonce);
       const runs = gates.map((gate) => ({ gate, exit: read.get(gate)?.exit ?? null }));
-      emitEvent(dir, "port-gates", { id, sha, tree, gates: runs });
+      emitEvent(dir, "port-gates", { id, sha, tree, gates: runs, full: true, build: true });
       const silent = runs.filter((x) => x.exit === null).map((x) => `\`${x.gate}\``);
       if (silent.length)
         return {
@@ -763,13 +776,17 @@ const gatesOf = (state: Json): string[] =>
   );
 /**
  * Each gate in a shell of its own, its output then a line with its exit. The line carries a nonce the gate
- * cannot know, so nothing a gate prints passes for an exit.
+ * cannot know, so nothing a gate prints passes for an exit. Every exit again on a last line: a container gives
+ * back only the tail of the output, and later gates can print enough to cut the first one's line.
  */
 export const gateScript = (gates: string[], nonce: string): string =>
   // The newline first: output that does not end in one would swallow the line.
-  gates
-    .map((c, i) => `(${c}\n) 2>&1\ns=$?; printf '\\n%s %s %s\\n' ${nonce} ${i} "$s"`)
-    .join("\n");
+  [
+    ...gates.map(
+      (c, i) => `(${c}\n) 2>&1\ns=$?; e${i}=$s; printf '\\n%s %s %s\\n' ${nonce} ${i} "$s"`,
+    ),
+    `printf '\\n%s exits %s\\n' ${nonce} "${gates.map((_, i) => `$e${i}`).join(" ")}"`,
+  ].join("\n");
 /** What `gateScript` printed: each gate's exit and the output before it. A gate with no line is absent. */
 export function readGates(
   output: string,
@@ -779,6 +796,16 @@ export function readGates(
   const out = new Map<string, { exit: number; log: string }>();
   let log: string[] = [];
   for (const line of output.split("\n")) {
+    const all = new RegExp(`^${nonce} exits ((?:\\d+ )*\\d+)$`).exec(line);
+    if (all?.[1]) {
+      // The last line: each exit, whether its own line survived or not; a log cut away is empty.
+      const exits = all[1].split(" ").map(Number);
+      if (exits.length === gates.length)
+        gates.forEach((gate, i) => {
+          out.set(gate, { exit: exits[i] as number, log: out.get(gate)?.log ?? "" });
+        });
+      continue;
+    }
     const m = new RegExp(`^${nonce} (\\d+) (\\d+)$`).exec(line);
     const gate = m ? gates[Number(m[1])] : undefined;
     if (!m || gate === undefined) {

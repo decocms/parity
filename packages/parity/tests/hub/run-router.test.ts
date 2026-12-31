@@ -934,6 +934,19 @@ describe("the candidate's URL", () => {
     expect(prod).toMatch(/^https:/);
     for (const said of ["preview.example.com", "ftp://example.com", "https://a b", `${prod}/x`])
       expect(ask(said), said).toBe("park run: candidate");
+    // Production by another of its names: www or apex, or the source's address the plan does not carry.
+    const host = new URL(prod).host;
+    const other = host.startsWith("www.") ? host.slice(4) : `www.${host}`;
+    const prodUrls = [prod, "https://shop.example.net"];
+    for (const said of [
+      `https://${other}/`,
+      "https://www.shop.example.net",
+      "https://shop.example.net",
+    ])
+      expect(
+        next({ candidate: null, prodUrls, questions: [q("q-1", "run: candidate", 5, said)] }),
+        said,
+      ).toBe("park run: candidate");
     // Once recorded, the question is history.
     expect(
       next({
