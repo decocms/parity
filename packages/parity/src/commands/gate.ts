@@ -440,6 +440,40 @@ export interface GateJudgeInput {
 const R = TOLERANCES.clickProbe.blockedShareMin.value;
 
 /**
+ * Which candidate section each baseline section became. Not the n-th of its name: a home page repeats a type (three
+ * `ProductShelf`), so when the first one's wrapper stops being server-rendered the n-th pairing measures its loss
+ * against the next shelf, whose rotated products then read as "other content" and hide it. A pair is the same name
+ * with the most items in common, the most overlapping pairs first; position only breaks a tie. What overlaps nothing
+ * is paired by place only while no section came or went: a new campaign renames, and replaces, the section it is in.
+ */
+function pairSections(was: SectionContent[], now: SectionContent[]): (number | undefined)[] {
+  const sets = now.map((s) => new Set(s.items));
+  const pairs: { i: number; j: number; common: number }[] = [];
+  was.forEach((a, i) => {
+    now.forEach((b, j) => {
+      if (a.name !== b.name) return;
+      const common = a.items.filter((x) => sets[j]?.has(x)).length;
+      if (common) pairs.push({ i, j, common });
+    });
+  });
+  pairs.sort(
+    (p, q) => q.common - p.common || Math.abs(p.i - p.j) - Math.abs(q.i - q.j) || p.i - q.i,
+  );
+  const out: (number | undefined)[] = was.map(() => undefined);
+  const taken = new Set<number>();
+  for (const { i, j } of pairs) {
+    if (out[i] !== undefined || taken.has(j)) continue;
+    out[i] = j;
+    taken.add(j);
+  }
+  if (was.length === now.length)
+    out.forEach((j, i) => {
+      if (j === undefined && !taken.has(i)) out[i] = i;
+    });
+  return out;
+}
+
+/**
  * Did the server stop sending something prod's server sends? Section by section of the baseline, whose stack marks its
  * sections as the candidate does and prod's may not. What the candidate never had is not this change's doing, and what
  * prod defers is in no section of prod's here.
@@ -461,13 +495,12 @@ function contentLost(
     holders(was.map((s) => s.items)),
     holders(now.map((s) => s.items)),
   ];
+  const pair = pairSections(was, now);
   const lost: string[] = [];
   let replaced = "";
   was.forEach((section, i) => {
-    const nth = was.slice(0, i).filter((s) => s.name === section.name).length;
-    // By place while no section came or went: a new campaign renames the section it is in.
-    const same =
-      was.length === now.length ? now[i] : now.filter((s) => s.name === section.name)[nth];
+    const j = pair[i];
+    const same = j === undefined ? undefined : now[j];
     const own = section.items.filter(inProd);
     const gone = own.filter(
       (x) =>
@@ -889,13 +922,14 @@ export function goldenPages(dir: string):
     const prod = prodPages.find(
       (p) => p.pass === "visual" && p.viewport === c.viewport && idOf(p) === idOf(c),
     );
+    // Before the height too: a challenge or error page is short, and a collapse toward it is no improvement.
+    if (!is2xx(prod?.status ?? null)) continue;
     const png = prod ? readPngSize(prod.screenshotPath) : null;
     if (png) {
       const { viewport, deviceScaleFactor: ratio = 1 } = VIEWPORT_PRESETS[c.viewport];
       const scaled = png.width >= (viewport?.width ?? 0) * ratio;
       heights[gateKey(path, c.viewport)] = png.height / (scaled ? ratio : 1);
     }
-    if (!is2xx(prod?.status ?? null)) continue;
     const controls = prod?.html ? cheerio.load(prod.html)(INTERACTIVE_SELECTOR).length : 0;
     if (controls >= T.interactiveDropMin.value) interactive[gateKey(path, c.viewport)] = controls;
     if (prod?.serverHtml) {
