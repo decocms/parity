@@ -294,7 +294,8 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     opts.migrations ??
     (opts.dir ? [{ id: "default", dir: opts.dir, output: opts.output }] : [])
   ).map(withDefaults);
-  if (!sources.length) throw new Error("no migration to serve: pass a directory or --config");
+  // An empty list is a hub about to get its first migration; saying nothing at all is a caller's mistake.
+  if (!opts.migrations && !opts.dir) throw new Error("no migration to serve: pass a directory or --config");
   if (new Set(sources.map((s) => s.id)).size !== sources.length) throw new Error("migration ids must be unique");
   if (signIn) {
     const owner = new Map<string, string | undefined>();

@@ -142,6 +142,7 @@ export async function hubCommand(opts: HubCommandOptions): Promise<number> {
     if (orgs.length > 1) console.log(chalk.yellow("  ⚠ several organizations: the notification webhook, the deco.chat room, the hub's general chat and the default --prod/--cand are off, because each is one for the whole hub."));
     if (!admins.length) console.log(chalk.yellow("  ⚠ no admin: everyone who signs in can only read. Name them with --admins (Studio user id or email)."));
   } else console.log(chalk.dim(`  mcp    ${handle.url}/mcp  (Authorization: Bearer <token>)`));
+  if (!sources.length) console.log(`  no migration yet: start one at ${handle.url}/new`);
   for (const s of sources) {
     console.log(chalk.dim(`  ${s.id.padEnd(8)} ${"dir" in s ? s.dir : `${s.url} (remote)`}`));
     if (org && !(s.orgId && orgs.includes(s.orgId))) {
