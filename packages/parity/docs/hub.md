@@ -1190,8 +1190,10 @@ With sign-in on, each task runs on its own organization's credentials (above), a
 migration's `.parity/` and worktrees. What a task of one organization can reach of another's on this machine:
 
 - **The local worker** keeps the obvious paths apart: the target's commands get an empty HOME and the migration's own
-  package cache, and an organization's agents install into that same cache (`.parity/worktrees/.cache`), not the
-  user's. Without sign-in an agent keeps the user's cache, as before. **None of this is a wall.** Every agent, install
+  package cache, and an organization's agents, whichever step starts them, install into that same cache
+  (`.parity/worktrees/.cache`), not the user's. Their yarn 1 cache is the worktree's own (`yarn-<worktree>`, or the
+  dispatch's scratch outside the worker's worktrees): two yarn 1 installs into one cache break each other, and an
+  agent's takes no lock. Without sign-in an agent keeps the user's cache, as before. **None of this is a wall.** Every agent, install
   script and gate runs as the hub's OS user, which can open another organization's clone, `.parity/`, cache, scratch
   folder, the shared Playwright browsers and the machine's logins by their path, and reach their candidate servers on
   loopback. When more than one organization has migrations on this machine and the worker is `local`, the hub says so

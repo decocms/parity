@@ -5,14 +5,13 @@ import { dirname, join } from "node:path";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { startOf } from "../../src/hub/dir-lock.ts";
-import { type DispatchInput, type DispatchResult, dispatch } from "../../src/hub/dispatch.ts";
 import {
-  type WorkerTask,
+  type DispatchInput,
+  type DispatchResult,
   cacheEnv,
-  commandEnv,
-  localWorker,
-  runProcess,
-} from "../../src/hub/worker.ts";
+  dispatch,
+} from "../../src/hub/dispatch.ts";
+import { type WorkerTask, commandEnv, localWorker, runProcess } from "../../src/hub/worker.ts";
 import { waitFor } from "../helpers/wait-for.ts";
 import { INIT, SESSION, failure, fakeSdk, git, rig, success } from "./dispatch.rig.ts";
 
@@ -571,7 +570,7 @@ describe("the local worker", () => {
   it("gives each organization's agents its migration's package cache, and the user's own without sign-in (#909)", async () => {
     vi.stubEnv("GH_TOKEN", undefined);
     const keys = Object.keys(cacheEnv("/x"));
-    expect(keys.length).toBe(6);
+    expect(keys.length).toBe(8);
     const seen: Array<Record<string, string | undefined>> = [];
     const agent = fakeSdk(async function* (o) {
       seen.push(o.env ?? {});

@@ -34,6 +34,7 @@ import {
   type DispatchResult,
   INHERITED,
   UNSHARED_INSTALL,
+  cacheEnv,
   dispatch,
 } from "./dispatch.ts";
 
@@ -206,17 +207,6 @@ export function commandEnv(home: string, cache: string): NodeJS.ProcessEnv {
   return { ...env, HOME: home, ...cacheEnv(cache), ...UNSHARED_INSTALL };
 }
 
-/** Where every package manager keeps what it downloads, and the install scripts it ran left behind. */
-export const cacheEnv = (cache: string): Record<string, string> => ({
-  BUN_INSTALL_CACHE_DIR: join(cache, "bun"),
-  npm_config_cache: join(cache, "npm"),
-  // pnpm keeps its store here; the name of its store setting differs between its versions.
-  PNPM_HOME: join(cache, "pnpm"),
-  YARN_CACHE_FOLDER: join(cache, "yarn"),
-  YARN_GLOBAL_FOLDER: join(cache, "yarn-berry"),
-  COREPACK_HOME: join(cache, "corepack"),
-});
-
 // ---- the local worker -----------------------------------------------------------------------------
 
 export interface LocalWorkerOptions {
@@ -370,15 +360,8 @@ export function localWorker(o: LocalWorkerOptions): Worker {
       credential: o.credential,
       ...(o.modelRelay ? { modelRelay: true as const } : {}),
       tools: o.tools,
-      /**
-       * `tools` is given for an organization's migration only (`forLoop`). Its agent keeps the hub's HOME (Claude
-       * Code's login and sessions are found there), so its installs would use the user's own cache, shared by every
-       * organization on this machine: a dependency's install script of one would write what another's next install
-       * runs. They use the migration's cache, the one its target's commands already fill (`commandEnv`). Without
-       * sign-in nothing changes, so nobody downloads everything again. A cache per organization does not lock it:
-       * the same OS user can still write the other's by its path (docs/hub.md, "One machine, several organizations").
-       */
-      env: o.tools ? cacheEnv(join(root, ".cache")) : githubEnv(),
+      // With sign-in on, `dispatch` gives the agent the migration's package cache (`agentEnv`).
+      env: o.tools ? undefined : githubEnv(),
       approvals: o.approvals,
       resume,
       signal,

@@ -10,9 +10,9 @@
  *     only on this machine's disk, and an unmatched `agent-start` is what says so.
  */
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import type {
   EffortLevel,
   HookCallback,
@@ -195,6 +195,47 @@ export const UNSHARED_INSTALL: Record<string, string> = {
   npm_config_package_import_method: "clone-or-copy",
   pnpm_config_package_import_method: "clone-or-copy",
 };
+/** Where every package manager keeps what it downloads, and the install scripts it ran left behind. */
+export const cacheEnv = (cache: string): Record<string, string> => ({
+  BUN_INSTALL_CACHE_DIR: join(cache, "bun"),
+  npm_config_cache: join(cache, "npm"),
+  // pnpm keeps its store here; the name of its store setting differs between its versions.
+  PNPM_HOME: join(cache, "pnpm"),
+  // ...and the address and checksum of each package, which `PNPM_HOME` does not move: left in the real HOME an
+  // agent keeps, one organization would choose what another's next install fetches. pnpm 9-10 read these names.
+  npm_config_cache_dir: join(cache, "pnpm-cache"),
+  npm_config_state_dir: join(cache, "pnpm-state"),
+  YARN_CACHE_FOLDER: join(cache, "yarn"),
+  YARN_GLOBAL_FOLDER: join(cache, "yarn-berry"),
+  COREPACK_HOME: join(cache, "corepack"),
+});
+
+/**
+ * `tools` is given for an organization's migration only (`forLoop`), and every step that starts an agent passes
+ * it, through the worker or not (scaffold's builder runs its own install). The agent keeps the hub's HOME (Claude
+ * Code's login and sessions are found there), so its installs would use the user's own cache, shared by every
+ * organization on this machine: a dependency's install script of one would write what another's next install
+ * runs. They use the migration's cache, the one its target's commands already fill (`commandEnv`). Without
+ * sign-in nothing changes, so nobody downloads everything again. A cache per organization does not lock it: the
+ * same OS user can still write the other's by its path (docs/hub.md, "One machine, several organizations").
+ *
+ * Except yarn 1's: two of its installs downloading into one cache fail each other (ENOENT in the cache), and an
+ * agent's install takes no lock, while the page loop runs several agents and the hub's setups at once. So each
+ * worktree has its own, which nothing else installs into: no lock to forget, at the price of one download per
+ * worktree. A worker's worktree runs one task at a time (its `.lock`), so its folder can outlive the dispatch. Any
+ * other tree (scaffold's, conventions', a temporary checkout, the target's own dir) may be shared or used once: its
+ * yarn 1 cache is the dispatch's scratch, and goes with it. ponytail: a worktree's folder stays until the cache goes.
+ */
+function agentCache(input: DispatchInput, scratch: string): Record<string, string> {
+  const root = join(resolve(input.dir), "worktrees");
+  const cache = join(root, ".cache");
+  const cwd = resolve(input.cwd);
+  const own = dirname(cwd) === root && !basename(cwd).startsWith(".");
+  const yarn = own ? join(cache, `yarn-${basename(cwd)}`) : join(scratch, "yarn");
+  mkdirSync(cache, { recursive: true });
+  return { ...cacheEnv(cache), YARN_CACHE_FOLDER: yarn };
+}
+
 /** The process's own Claude credential, used only when the hub leased none. */
 const CREDENTIAL = /^(ANTHROPIC_(API_KEY|AUTH_TOKEN|BASE_URL)|CLAUDE_CODE_OAUTH_TOKEN)$/;
 
@@ -218,6 +259,7 @@ function agentEnv(
     // The agent, its runner, and no deeper.
     CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: "1",
     ...UNSHARED_INSTALL,
+    ...(input.tools ? agentCache(input, scratch) : {}),
     ...input.env,
     // `gh` would read the machine's login from its own directory: this one has none.
     ...(tools ? { ...tools, GH_CONFIG_DIR: join(scratch, "gh") } : {}),

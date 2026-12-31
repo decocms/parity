@@ -10,9 +10,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Added
 
 * **An organization's agents install into their migration's cache, and the hub says when organizations share a
-  machine (#909).** With sign-in on, an agent of the local worker used the user's package caches, shared by every
-  organization, so one's install script could write what another's next install ran. Its installs now use the
-  migration's cache, the one the target's commands already fill; without sign-in nothing changes. When more than one
+  machine (#909).** With sign-in on, an agent used the user's package caches, shared by every organization, so one's
+  install script could write what another's next install ran. Its installs now use the migration's cache, the one the
+  target's commands already fill, whichever step starts it (pnpm's metadata included); yarn 1 gets a cache per
+  worktree, since two of its installs into one cache fail each other. Without sign-in nothing changes. When more than one
   organization has migrations on a hub whose worker is `local`, the start-up output and `sharedMachine` of
   `GET /api/hub-settings` (operator only) say that their tasks run as one OS user, with the container worker as the
   answer. See `docs/hub.md`, "One machine, several organizations".
