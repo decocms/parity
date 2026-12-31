@@ -1440,6 +1440,36 @@ describe("hub: sign in with Studio", () => {
     expect(await ids()).toEqual([]);
   });
 
+  it("tells the operator, and only the operator, that the local worker runs several organizations as one OS user", async () => {
+    const said = vi.spyOn(console, "error").mockImplementation(() => {});
+    const shared = async () => (await (await b.go("/api/hub-settings")).json()).sharedMachine;
+    studio.orgs = [{ ...A, role: "owner" }];
+    try {
+      await start({ migrations: several() }, { org: BOTH, admins: ["user_boss"] });
+      expect(said.mock.calls.flat().join("\n")).toContain(
+        "2 organizations have migrations on this machine",
+      );
+      await b.signIn();
+      expect(await shared()).toBeUndefined(); // an org's admin is not the machine's operator
+      studio.user = { ...studio.user, sub: "user_boss" };
+      await b.signIn();
+      expect(await shared()).toContain("PARITY_WORKER=container");
+      // Each task in its own container: nothing to warn of.
+      vi.stubEnv("PARITY_WORKER", "container");
+      expect(await shared()).toBeUndefined();
+      vi.unstubAllEnvs();
+      // One organization on this machine (B's `zebra`, an orphan and a remote): the same as before.
+      await hub.close();
+      said.mockClear();
+      await start({ migrations: several().slice(1) }, { org: BOTH, admins: ["user_boss"] });
+      await b.signIn();
+      expect(await shared()).toBeUndefined();
+      expect(said.mock.calls.flat().join("\n")).not.toContain("organizations have migrations");
+    } finally {
+      said.mockRestore();
+    }
+  });
+
   it("what is one for the whole hub is the operator's, and the general chat is off with several organizations", async () => {
     const WHOLE = [
       "GET /api/chat",
@@ -1621,7 +1651,10 @@ describe("hub without sign-in", () => {
       expect(cards.map((c: { id: string }) => c.id).sort()).toEqual(["a", "b", "c"]);
       for (const { id } of migrations)
         expect((await fetch(`${h.url}/m/${id}/api/hub`)).status).toBe(200);
-      expect((await (await fetch(`${h.url}/api/hub-settings`)).json()).unowned).toBeUndefined();
+      const settings = await (await fetch(`${h.url}/api/hub-settings`)).json();
+      expect(settings.unowned).toBeUndefined();
+      // Two orgIds, but nobody signs in: one person's machine, and nothing to warn of.
+      expect(settings.sharedMachine).toBeUndefined();
       const write = await fetch(`${h.url}/m/a/api/tool/TASK_ADD`, {
         method: "POST",
         headers: { "content-type": "application/json", "x-parity-page-org": "org_b" },
