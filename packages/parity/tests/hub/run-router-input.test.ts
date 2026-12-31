@@ -114,3 +114,60 @@ describe("the spending ceiling in the run's input (run-ceiling.ts)", () => {
     );
   });
 });
+
+describe("where an optimize run's page stands", () => {
+  const score = (performance: number) => ({ performance });
+  const baseline = (dir: string, readings: object) =>
+    emitEvent(dir, "baseline-end", { status: "measured", pages: ["/", "/p/shoe"], readings });
+  const keep = (dir: string, pages: object) =>
+    emitEvent(dir, "perf-opt-end", {
+      ...{ status: "improved", kept: true, round: 0, reason: "faster" },
+      after: { runId: "v-1", pages },
+    });
+  const lowest = (dir: string) => loadRunInput(dir, { now: Date.now() }).optimize?.lowest;
+
+  it("counts a page a kept round left out, because the baseline never measured it", () => {
+    const dir = dirWith({ kind: "optimize", round: 0 });
+    baseline(dir, {
+      "/": { mobile: score(70), desktop: score(80) },
+      "/p/shoe": { mobile: null, desktop: null },
+    });
+    const never = ["/p/shoe (mobile)", "/p/shoe (desktop)"];
+    expect(lowest(dir)).toMatchObject({
+      score: 70,
+      measured: 2,
+      notMeasured: 2,
+      neverMeasured: never,
+    });
+    keep(dir, {
+      "/ (mobile)": { before: 70, after: 95 },
+      "/ (desktop)": { before: 80, after: 97 },
+    });
+    expect(lowest(dir)).toMatchObject({
+      score: 95,
+      from: "round 0",
+      notMeasured: 2,
+      neverMeasured: never,
+    });
+  });
+
+  it("counts a reading the last kept round lost, which a next round can still take", () => {
+    const dir = dirWith({ kind: "optimize", round: 0 });
+    const both = { mobile: score(70), desktop: score(80) };
+    baseline(dir, { "/": both, "/p/shoe": both });
+    expect(lowest(dir)).toMatchObject({ measured: 4, notMeasured: 0, neverMeasured: [] });
+    const up = { before: 70, after: 95 };
+    keep(dir, {
+      "/ (mobile)": up,
+      "/ (desktop)": up,
+      "/p/shoe (mobile)": { before: 70, after: null },
+      "/p/shoe (desktop)": up,
+    });
+    expect(lowest(dir)).toMatchObject({
+      score: 95,
+      measured: 3,
+      notMeasured: 1,
+      neverMeasured: [],
+    });
+  });
+});

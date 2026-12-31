@@ -45,6 +45,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **An optimize run counts the pages nobody measured after a kept round too (#1069).** A round leaves out a page the
+  baseline could not measure, so it vanished from the count and the target read as reached. When only such pages are
+  missing, the run stops as `inconclusive` and names them, in place of spending rounds on pages at the target.
 - **hub:** a card for a change of the source carries the change itself (`.parity/qa/drift/*.patch`). An agent in a container gets the source at the migration's cut, without history, and could not run the card's `git diff` (#907, #1071).
 * **A joined worker runs a command that writes, and its commits come back (#1071).** A command task reached a joined
   worker with the code bundle itself as its remote, which has no default branch: a task that writes failed before it

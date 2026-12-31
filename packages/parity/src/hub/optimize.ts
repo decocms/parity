@@ -45,8 +45,8 @@ export const OPTIMIZE_PAGES = { floor: 3, ceiling: 8 } as const;
 export const OPTIMIZE_VIEWPORTS = ["mobile", "desktop"] as const;
 export const OPTIMIZE_BRANCH = "parity/optimize";
 /**
- * PROVISIONAL (#1069): where an optimize run's rounds end. `target`: Lighthouse performance every measured page and
- * viewport reaches (90 is where Lighthouse draws the score green); `rounds`, `minutes` (from the start of the phase
+ * PROVISIONAL (#1069): where an optimize run's rounds end. `target`: Lighthouse performance every page and viewport
+ * has a score for and reaches (90 is where Lighthouse draws the score green); `rounds`, `minutes` (from the start of the phase
  * `optimization`) and `usd` (what the rounds' agents cost; one the worker did not price counts at its ceiling) are
  * the run's limits. The contract shows them (`optimize-budget`); `budget.optimize` in the state overrides each.
  */

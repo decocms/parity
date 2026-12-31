@@ -278,6 +278,8 @@ export interface RunState {
       at: string;
       measured: number;
       notMeasured: number;
+      /** `<page> (<viewport>)` of the pages the baseline measured on no viewport: every round leaves them out. */
+      neverMeasured?: string[];
       from: string;
     } | null;
   };
@@ -1694,6 +1696,14 @@ export function runRoute(state: RunState): RunDecision {
       return {
         kind: "target",
         reason: `every page reaches ${b.target}: the lowest is ${low.at} at ${low.score} (${low.from})`,
+        numbers: { target: b.target, lowest: low.score, at: low.at, notMeasured: low.notMeasured },
+      };
+    // All that is missing is what no round measures: more rounds would spend on pages already at the target.
+    const never = low?.neverMeasured ?? [];
+    if (low && low.score >= b.target && low.notMeasured === never.length)
+      return {
+        kind: "inconclusive",
+        reason: `every page measured reaches ${b.target} (the lowest is ${low.at} at ${low.score}, ${low.from}), and the baseline could not measure ${never.join(", ")}: no round will`,
         numbers: { target: b.target, lowest: low.score, at: low.at, notMeasured: low.notMeasured },
       };
     // `nothing` with no cause: the step found none left to try (`go-live-perf.ts`).
