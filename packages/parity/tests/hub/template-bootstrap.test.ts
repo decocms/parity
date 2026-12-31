@@ -135,6 +135,35 @@ describe("template-bootstrap", () => {
     ).toBe("bootstrapped");
   });
 
+  it("keeps the FastStore template's theme entry, with the starter's brand tokens after it", async () => {
+    setState({ platform: "faststore-v4" });
+    writeFileSync(
+      join(dir, "migrate", "shop.example.com", "custom-theme.scss"),
+      ".theme {\n  --fs-color-primary-bkg: #c00;\n}\n",
+    );
+    const f = deps();
+    // The template's entry: what it loads is most of the theme.
+    f.clone.mockImplementation(async (_template: string, into: string) => {
+      mkdirSync(join(into, "src", "themes"), { recursive: true });
+      writeFileSync(join(into, "yarn.lock"), "\n");
+      writeFileSync(
+        join(into, "src", "themes", "custom-theme.scss"),
+        '@use "base";\n@use "brand/components";\n.theme {\n  @include components.apply();\n}\n',
+      );
+      return null;
+    });
+    expect(await runTemplateBootstrap({ dir }, f.deps)).toMatchObject({
+      status: "bootstrapped",
+      template: "deco-sites/storefront-faststore",
+      theme: "src/themes/custom-theme.scss",
+    });
+    const entry = git(remote, "show", `${BRANCH}:src/themes/custom-theme.scss`);
+    expect(entry).toContain('@use "base";');
+    expect(entry).toContain("@include components.apply();");
+    expect(entry.indexOf("--fs-color-primary-bkg: #c00")).toBeGreaterThan(entry.indexOf("@use"));
+    expect(state().conventions).toEqual({ packageManager: "yarn" });
+  });
+
   it("adopts a branch that already has code as it is, and says so", async () => {
     git(work, "checkout", "-q", "-b", "work", `origin/${BRANCH}`);
     writeFileSync(join(work, "package.json"), '{"name":"real-work"}\n');
