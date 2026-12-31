@@ -12,6 +12,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **A hub starts with no migration (#1065).** `parity hub` on a machine without one stopped with "no such directory";
   now it starts empty and says where the first migration is created.
 
+* **Events written during a hub dispatch name it (`dispatchId`).** A dispatched agent's commands get
+  `PARITY_DISPATCH_ID`, `emitEvent` stamps it, and the hub's approval events for that dispatch carry it. The Sessions
+  screen keys on it, so two agents of one type running together no longer share each other's events, and a command a
+  dispatched agent ran no longer shows as the orchestrator's. Older events keep the agent-name-and-window rule.
+
+* **`parity eval run --side hub` runs the hub's page loop on a task (#911).** It refused the hub side until now. The
+  task becomes a one-page migration whose queue holds one card, the task's prompt. The real loop (router, worker,
+  dispatch, `route check`) works on the same fresh clone the plugin side gets. A local bare repository is the remote,
+  a PR is a branch on it, and a preview is the PR's head built and served with the task's `serve` commands. No call
+  reaches GitHub. The run ends at the merge, which the hub hands to a person, and the PR's head is scored by the same
+  scorer as the plugin side. The task's budget, turns and minutes cap the whole loop. Tokens, cost, dispatches,
+  interventions and `firstPassApproval` are read from the hub's ledger and events. With no review verdict,
+  `firstPassApproval` is absent, never 1. See `docs/eval.md`, "Side hub".
+
+* **A launch without sign-in is conducted by the hub's run loop (#907).** It was a tmux session typed
+  `/parity:migrate`. Now every launch is `conductor: "hub"`; with no sign-in, the admin token starts and pauses the
+  run loop on the overview, and it runs as `parity loop run --run` does (the machine's logins, no seal). A hub launch
+  no longer needs the plugin's checkout or tmux. The plugin merges PRs and runs `catalog` and `stack-review`, which the
+  run loop leaves to a person, so `"conductor": "plugin"` (and `parity migrate new`) still start it by name; a migration
+  the plugin conducts stays with it. See `docs/hub.md`, "Who conducts a launch".
+
+* **A 1.x CLI called from the 0.x plugin stops with what to do (#907).** Before any command runs, a CLI of 1.0 or
+  later reads the plugin's own `plugin.json` under `CLAUDE_PLUGIN_ROOT` (the plugin's hooks) or `PARITY_PLUGIN_ROOT`
+  (written by a new SessionStart hook, `hooks/plugin-env.mjs`, for its agents' Bash commands), and, for a 0.x parity
+  plugin, exits 1 with one sentence: use `@decocms/parity@0`, or continue in the hub. A terminal, a hub dispatch and the
+  hub's own sessions are never refused; a 0.x CLI changes nothing. See `docs/hub.md`, "A 0.x plugin and a 1.x CLI".
+
+* **`heatmap --base` no longer gives up on a page whose photos are painted a shade apart.** On a page of another
+  height than production, a pull request passes when it left the base's picture alone. One capture of each decided it,
+  and Chromium paints the same photo up to 8 levels of 255 apart from one load to the next, so a fix of the page's
+  title was sent back as inconclusive. It now captures again and looks for one frame of the candidate equal to one of
+  the base, byte for byte, then compares the two without the pixels the base itself could not repeat. There is still
+  no tolerance. On macOS, an agent's here-documents (`parity exec <<'EOF'`) also work: zsh wrote them outside what
+  the sandbox lets it write.
+* **A fixer's own gate no longer stops a good fix.** The agent compares a site it serves itself with a baseline of
+  the deployed one, so a difference in how the two are served read as its regression and the card ended with no pull
+  request. The hub now tells it to look for the same reason on the base branch served the same way, and that the
+  hub's gate on the pull request is the one that counts. A reason only the change has still blocks. The temporary
+  folder of a dispatch also has a shorter name: on macOS some tools could not open their socket in it.
+
+* **A dispatch the hub refuses is on the log, and `parity agents` counts refusals (#903 c).** The hub's `dispatch()`
+  refused an agent whose capability is off, or any agent when `capabilities.json` is invalid, and left nothing behind.
+  It now writes what the plugin's hook writes for a refusal, an `agent-start` and an `agent-stop` with `ok: false` and
+  `signal: "denied"`, plus the `capability` and the `reason`. `parity agents` (and `GET /api/agents`) gives each agent
+  a `denied` count, shown as `[denied: n]`; a refusal stays out of the mean minutes.
 * **An organization's agents install into their migration's cache, and the hub says when organizations share a
   machine (#909).** With sign-in on, an agent used the user's package caches, shared by every organization, so one's
   install script could write what another's next install ran. Its installs now use the migration's cache, the one the

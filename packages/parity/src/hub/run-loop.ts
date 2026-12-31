@@ -13,11 +13,11 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { emitEvent, emitStatusChange } from "../events.ts";
 import { findPage, loadPlan, savePlan } from "../migrate/plan.ts";
-import { type ParkInput, parkQuestion, readQuestions } from "../questions.ts";
+import { type ParkInput, parkQuestion, readQuestionLines, readQuestions } from "../questions.ts";
 import { openSteps } from "../steps/ledger.ts";
 import { claimLock, newRec, releaseLock, withWriteLock } from "./dir-lock.ts";
 import { recordFeedbackSignals } from "./feedback-signals.ts";
@@ -268,6 +268,13 @@ export async function runRunLoop(
   try {
     ledger = openSteps(dir, runId);
     emitEvent(dir, "run-loop-start", { id: runId, by });
+    // A line that does not parse is read past, and it may be a question someone parked by hand (the plugin's
+    // models wrote them with a heredoc): the run would go on as if it had never been asked (#907).
+    const { torn } = readQuestionLines(dir);
+    if (torn)
+      throw new Error(
+        `${join(dir, "questions.jsonl")} has ${torn} line${torn > 1 ? "s" : ""} that do not parse: one may be an open question. Repair or remove ${torn > 1 ? "them" : "it"}, then start the run again`,
+      );
     // As in the page loop: only a "retry" goes on after it said it made no progress.
     const old = readQuestions(dir)
       .filter((q) => q.blocks === stuckOn)

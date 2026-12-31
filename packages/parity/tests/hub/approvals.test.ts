@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -302,5 +302,47 @@ describe("the conversation of an agent the hub ran", () => {
       "[2 step(s) lost here]",
       "s4",
     ]);
+  });
+  it("reads only the page asked for: a ledger too big to read whole still shows its end", () => {
+    emitEvent(dir, "agent-start", {
+      id: "d-1",
+      agent: "parity:fixer",
+      source: "dispatch",
+      task: "menu",
+    });
+    const file = join(dir, "steps", "d-1.jsonl");
+    mkdirSync(join(dir, "steps"));
+    const line = (seq: number, more: object) =>
+      `${JSON.stringify({ dispatchId: "d-1", seq, ts: new Date(Date.UTC(2026, 0, 1, 0, 0, seq)).toISOString(), toolUseId: null, parentAgent: null, ...more })}\n`;
+    writeFileSync(file, line(1, { type: "session", event: "init", model: "model-a" }));
+    // A sparse hole longer than a string can be (V8 caps one near 512 MB): the old whole-file read
+    // failed here and showed "unreadable". It costs no disk.
+    truncateSync(file, 600 * 1024 * 1024);
+    appendFileSync(
+      file,
+      [
+        "\n",
+        ...Array.from({ length: 400 }, (_, i) => line(10 + i, { type: "text", text: `say ${i}` })),
+        "{torn\n",
+        line(410, { type: "steps-lost", count: 2 }),
+        line(413, { type: "text", text: "last" }),
+        '{"dispatchId":"d-1","seq":414,"ty',
+      ].join(""),
+    );
+    const page = sessionChat(readEvents(dir), "d-1", [], undefined, dir);
+    expect(page.items).toHaveLength(400);
+    expect(page.items.slice(-5).map((i) => i.text)).toEqual([
+      "say 399",
+      // A torn line, then the 2 the writer gave up, then 2 numbers skipped. The write in progress
+      // after the last step is not a loss.
+      "[1 step(s) lost here]",
+      "[2 step(s) lost here]",
+      "[2 step(s) lost here]",
+      "last",
+    ]);
+    expect(page.models).toEqual(["model-a"]);
+    expect(page.truncated).toBe(true);
+    // The cursor is the byte the page starts at, as for a transcript.
+    expect(Number(String(page.older).split(":")[0])).toBeGreaterThan(600 * 1024 * 1024);
   });
 });

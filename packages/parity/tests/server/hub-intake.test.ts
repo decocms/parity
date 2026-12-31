@@ -118,12 +118,22 @@ describe("hub: the new-migration wizard backend", () => {
       await start({ adminToken: ADMIN });
       const r = await call("/api/intake/launch", { body: { intake, confirmAs: "Jonas" }, admin: ADMIN });
       expect(r.status).toBe(200);
-      expect(await r.json()).toMatchObject({ id: "shop-example", session: "migration-shop-example", migrate: "sent" });
-      expect(launched[0]).toMatchObject({ confirmAs: "Jonas", root: join(tmp.path, "launch") });
+      // Without sign-in the hub conducts it too (#907): no terminal session is named.
+      const body = await r.json();
+      expect(body).toMatchObject({ id: "shop-example", conductor: "hub" });
+      expect(body.session).toBeUndefined();
+      expect(launched[0]).toMatchObject({ conductor: "hub", confirmAs: "Jonas", root: join(tmp.path, "launch") });
       const ids = (await (await call("/api/migrations")).json()).map((c: { id: string }) => c.id);
       expect(ids).toContain("shop-example");
       expect((await call("/m/shop-example/api/hub")).status).toBe(200);
       expect(JSON.parse(readFileSync(join(tmp.path, "hub.json"), "utf8"))[0]).toMatchObject({ id: "shop-example" });
+    });
+    it("the plugin conducts it only when the launch asks for it by name", async () => {
+      await start({ adminToken: ADMIN });
+      const r = await call("/api/intake/launch", { body: { intake, conductor: "plugin" }, admin: ADMIN });
+      expect(await r.json()).toMatchObject({ conductor: "plugin", session: "migration-shop-example", migrate: "sent" });
+      await call("/api/intake/launch", { body: { intake, conductor: "tmux" }, admin: ADMIN });
+      expect(launched.map((o) => o.conductor)).toEqual(["plugin", "hub"]);
     });
     it("an invalid intake or a launcher failure launches nothing and registers nothing", async () => {
       await start({ adminToken: ADMIN });

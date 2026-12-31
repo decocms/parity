@@ -124,10 +124,13 @@ export function sessionsView(
   for (const r of runs.slice(-MAX_RUNS)) {
     const end = r.stopMs ?? now;
     const ids = new Set([r.id, r.agentId].filter(Boolean));
-    // ponytail: non-lifecycle events are attributed by agent name inside the run's window, so two
-    // concurrent agents of one type share them; key on a dispatch id once events carry one.
     const mine = events.filter((e, k) => {
       if (ids.has(str(e.id)) || ids.has(str(e.agentId))) return true;
+      // An event that names its dispatch (a hub dispatch's commands, its approvals) is that dispatch's and nobody
+      // else's. One that does not (older logs, the plugin's hooks) falls back to agent name inside the run's
+      // window, which two concurrent agents of one type share.
+      const d = str(e.dispatchId);
+      if (d) return ids.has(d);
       if (LIFECYCLE.has(e.type) || e.agent !== r.agent) return false;
       const t = times[k] as number;
       return t >= r.startMs && t <= end;
@@ -158,7 +161,11 @@ export function sessionsView(
     });
   }
 
-  const main = events.filter((e) => typeof e.agent !== "string" && !SYSTEM.has(e.type));
+  // A command a dispatched agent ran writes no `agent`; its `dispatchId` says it was not the orchestrator.
+  const dispatches = new Set(runs.flatMap((r) => (r.id ? [r.id] : [])));
+  const main = events.filter(
+    (e) => typeof e.agent !== "string" && !dispatches.has(str(e.dispatchId) ?? "") && !SYSTEM.has(e.type),
+  );
   const own = main.filter((e) => !NOISE_TYPES.has(e.type));
   const hidden: Record<string, number> = {};
   for (const e of main) if (NOISE_TYPES.has(e.type)) hidden[e.type] = (hidden[e.type] ?? 0) + 1;
