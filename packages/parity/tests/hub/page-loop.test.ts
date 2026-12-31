@@ -124,6 +124,59 @@ describe("replay", () => {
   });
 });
 
+describe("what the loop says about parity itself (#606)", () => {
+  /** Each writer moves the PR's head, as a real push does. */
+  const moving = () => {
+    s.github.head = async () => ({
+      branch: "parity/x",
+      sha: String(s.tasks.filter((t) => t.write).length).repeat(40),
+    });
+  };
+  const fb = () =>
+    existsSync(join(s.dir, "feedback.jsonl"))
+      ? readJsonl<{ trigger: string; agent: string }>(join(s.dir, "feedback.jsonl"))
+      : [];
+
+  it("a gate that refuses every attempt for the same reason is recorded once, at the loop's end", async () => {
+    s = site({ queue: [card("C-1", { route: LIGHT })] });
+    moving();
+    s.commands.gate = [() => ({ exit: 1, out: '{"regressions": [{"page": "/", "height": 812}]}' })];
+    const out = await loop();
+    expect(short(out.decisions).slice(0, 5)).toEqual([
+      "fixer [C-1] r0 #1",
+      "gate [C-1] r0 #1",
+      "fixer [C-1] r0 #1",
+      "gate [C-1] r0 #1",
+      GAVE_UP,
+    ]);
+    const got = fb() as Array<{ trigger: string; agent: string; evidence: string }>;
+    const gate = got.filter((f) => f.trigger === "false-positive");
+    expect(gate).toHaveLength(1);
+    expect(gate[0]?.evidence).toContain("card C-1");
+    expect(gate[0]?.agent).toBe("hub");
+    // Its question was parked although the contract delegated judgement calls: also recorded.
+    expect(got.some((f) => f.trigger === "waited-for-human")).toBe(true);
+    expect(out.feedback).toBe(got.length);
+    const end = readJsonl<{ type: string; feedback?: number }>(join(s.dir, "events.jsonl")).find(
+      (e) => e.type === "page-loop-end",
+    );
+    expect(end?.feedback).toBe(got.length);
+    // A resume reads the same record again and adds nothing.
+    expect((await loop()).feedback).toBe(0);
+    expect(fb()).toHaveLength(got.length);
+  });
+
+  it("false positive: a card refused once and then fixed records nothing", async () => {
+    s = site({ queue: [card("C-1", { route: LIGHT })] });
+    moving();
+    s.commands.gate = [() => ({ exit: 1, out: '{"regressions": 1}' }), () => ({ exit: 0 })];
+    const out = await loop();
+    expect(short(out.decisions).filter((d) => d.startsWith("gate"))).toHaveLength(2);
+    expect(out.feedback).toBe(0);
+    expect(fb()).toEqual([]);
+  });
+});
+
 describe("a PR merged by a person while its fixer works", () => {
   it("is read again after the fixer: its gates are not run, nor its merge asked for", async () => {
     s = site({ queue: [card("C-1")] });

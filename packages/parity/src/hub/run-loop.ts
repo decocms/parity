@@ -20,6 +20,7 @@ import { findPage, loadPlan, savePlan } from "../migrate/plan.ts";
 import { type ParkInput, parkQuestion, readQuestions } from "../questions.ts";
 import { openSteps } from "../steps/ledger.ts";
 import { claimLock, newRec, releaseLock, withWriteLock } from "./dir-lock.ts";
+import { recordFeedbackSignals } from "./feedback-signals.ts";
 import { patchState } from "./page-loop-record.ts";
 import type { PageLoopOutcome } from "./page-loop.ts";
 import { leaseHolder, loadRunInput, runLease } from "./run-router-input.ts";
@@ -60,6 +61,8 @@ export interface RunLoopOutcome {
   decisions: string[];
   /** Its decisions in the step ledger: `steps/<id>.jsonl`. */
   runId: string;
+  /** Feedback signals about parity it recorded at its end (`hub/feedback-signals.ts`). */
+  feedback?: number;
 }
 
 /** The steps that write to the target repository; the target-repo step runs its own preflight. */
@@ -108,6 +111,8 @@ export async function runRunLoop(
   const by = `${hostname()}/${runId}`;
   const signal = o.signal ?? new AbortController().signal;
   const decisions: string[] = [];
+  /** Feedback signals its page loops recorded. */
+  let recorded = 0;
   const nap = (ms: number) => delay(ms, undefined, { signal }).catch(() => {});
   const openIds = () =>
     readQuestions(dir)
@@ -381,7 +386,7 @@ export async function runRunLoop(
             "run-loop",
           );
           // Its own start and end are its record: the router reads them, whatever it returns here.
-          await deps.page(d.page, signal);
+          recorded += (await deps.page(d.page, signal)).feedback ?? 0;
         }
       }
     }
@@ -393,8 +398,10 @@ export async function runRunLoop(
     why: "stopped",
     reason: String((signal.reason as Error)?.message ?? signal.reason ?? "stopped"),
   };
-  emitEvent(dir, "run-loop-end", { id: runId, ...end });
+  // Its page loops recorded theirs; this catches what the run's own steps left, and counts nothing twice.
+  const feedback = recorded + recordFeedbackSignals(dir);
+  emitEvent(dir, "run-loop-end", { id: runId, ...end, feedback: feedback || undefined });
   releaseLock(lock, rec.token);
   await ledger?.close();
-  return { ...end, questions: openIds(), decisions, runId };
+  return { ...end, questions: openIds(), decisions, runId, feedback };
 }

@@ -33,6 +33,7 @@ import type { OrgCredential } from "../server/hub-accounts.ts";
 import { openSteps } from "../steps/ledger.ts";
 import { readEvents, readJson } from "./data.ts";
 import { withWriteLock } from "./dir-lock.ts";
+import { recordFeedbackSignals } from "./feedback-signals.ts";
 import { gitChildEnv } from "./org-git.ts";
 import {
   type Json,
@@ -117,6 +118,8 @@ export interface PageLoopOutcome {
   kept: Array<{ path: string; why: string }>;
   /** Its decisions in the step ledger: `steps/<id>.jsonl`. */
   loopId: string;
+  /** Feedback signals about parity it recorded at its end (`hub/feedback-signals.ts`). */
+  feedback?: number;
 }
 
 /** A page takes far fewer. Past this, something repeats in a way the check below does not see. */
@@ -338,7 +341,8 @@ export async function runPageLoop(
     if ("person" in plan) return handOver(d, x.pr, plan.person);
     // The real clock, as in the report it is compared with.
     const since = Date.now();
-    startStep(dir, { ...step, cards: d.cards, round: d.round });
+    const ran = "parity" in plan ? "parity" : "argv" in plan ? "target" : undefined;
+    startStep(dir, { ...step, cards: d.cards, round: d.round, sha: x.sha, command: ran });
     try {
       if ("inconclusive" in plan)
         return stopStep(dir, { ...step, outcome: "inconclusive", reason: plan.inconclusive });
@@ -439,6 +443,7 @@ export async function runPageLoop(
       events: readEvents(dir),
       branch: head?.branch ?? (WRITERS.has(step) ? branchFor(cards) : null),
       pr,
+      sha: head?.sha,
       preview: preview?.url ?? null,
     };
     if (step === "qa" && !preview)
@@ -571,6 +576,7 @@ export async function runPageLoop(
   const aborted = () => String((signal.reason as Error)?.message ?? signal.reason);
   let end: End = { end: "failed", reason: "" };
   let kept: PageLoopOutcome["kept"] = [];
+  let feedback = 0;
   try {
     // Nothing new starts; what runs ends by itself, or by the signal, and is written down either way.
     while (inFlight.size) await Promise.all([...inFlight.values()].map((f) => f.ended));
@@ -580,11 +586,13 @@ export async function runPageLoop(
   } finally {
     end = ending ?? { end: "paused", why: "stopped", reason: aborted() };
     clearInterval(beat);
+    feedback = recordFeedbackSignals(dir);
     emitEvent(dir, "page-loop-end", {
       page: o.page,
       id: loopId,
       ...end,
       kept: kept.length ? kept : undefined,
+      feedback: feedback || undefined,
     });
     try {
       if (onPlan((p) => releaseRow(p, o.page, token)) === "ok")
@@ -597,7 +605,7 @@ export async function runPageLoop(
   const questions = readQuestions(dir)
     .filter((q) => q.status === "open")
     .map((q) => q.id);
-  return { ...end, questions, decisions, kept, loopId };
+  return { ...end, questions, decisions, kept, loopId, feedback };
 }
 
 // ---- the real ones ----------------------------------------------------------------------------------

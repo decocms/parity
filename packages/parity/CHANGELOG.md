@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **The hub records parity's feedback signals itself (#606).** At the end of a page loop and of the run loop it
+  reads `events.jsonl` and records, through `parity feedback record`'s code and once per cause, what that log
+  proves: a gate that refused every attempt at a card for the same reason, a pass and a refusal on one commit,
+  a parity command that failed, `qa`/`reviewer` refusing what the gate passed, an agent's `probeGap`, a judgement
+  call parked although the contract delegated it, and the same delegated decision 3 times. Nothing is filed;
+  `parity loop page|run` print the count. A page loop's `step-start` now carries the PR head (`sha`) and
+  `command`. See `docs/hub.md`, "What the loop records about parity itself".
 * **The hub's own `git` and `gh` for an organization's migration reach none of the machine's files (#909 d).** Besides
   the variables, they now get an empty `GH_CONFIG_DIR` and read neither git config file (only the proxy, certificate
   and author settings are carried over), the launch's clones too. A missing credential, or one GitHub refuses, parks

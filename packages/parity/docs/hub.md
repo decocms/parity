@@ -464,6 +464,30 @@ page of the active milestone is closed, and once more at the end over what is le
 ended only with its `verify-end`, its `hunt-end` and its `round-summary`; a try without them was killed, and
 runs again from its record.
 
+### What the loop records about parity itself (#606)
+
+When a page loop or the run loop ends, the hub reads its own record (`events.jsonl`) and writes to
+`feedback.jsonl`, through the code of `parity feedback record` (agent `hub`), what that record says about
+parity. Nothing is filed: `parity feedback file` stays an explicit act. Each signal is written once per
+cause (its evidence starts with a `hub-signal:<hash>` marker that a resume finds), points at the events it
+was read from (event numbers, step, card, commit, dispatch, question), and never quotes a step's output or a
+gate's reason: those carry the store's pages, so a reason is only compared, by its fingerprint.
+
+| Signal | Trigger | Read from |
+| --- | --- | --- |
+| `gate` or `deterministic` refused every attempt at a card (2+, each a new commit after a writer) for the same reason | `false-positive` | `step-stop` |
+| `gate` or `deterministic` gave a pass and a refusal on one commit and one set of cards | `nondeterminism` | `step-start.sha` + `step-stop` |
+| a parity command the loop ran (`command: "parity"`) ended `failed` | `broken-command` | `step-stop` |
+| `qa` or `reviewer` refused a change that every `gate`/`deterministic` run since its last write passed | `missed-defect` | `review-verdict` |
+| an agent declared a `probeGap` | `missing-command` | `agent-stop` |
+| a `judgement` question parked after the contract was confirmed with `decisions: "delegated"` | `waited-for-human` | `question-parked` |
+| the same delegated decision (what and why) 3 times — our number, #606 gives none | `repeated-decision` | `decision` |
+
+Not derived, because nothing on disk records it: a finding a fixer judged not a defect, a pair inconclusive
+although both sides answered, a slow command (no per-command budget exists), spend without output, rework, and a
+measurement that drifted on an unchanged candidate. Agents still report those with `parity feedback record`.
+`parity loop page|run` print how many were recorded, and `page-loop-end` / `run-loop-end` carry `feedback`.
+
 ### Workflows and previews
 
 `runWorkflows` (`src/hub/workflows.ts`) is the `workflows` phase, on the migration branch, which has to be the
