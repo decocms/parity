@@ -29,6 +29,9 @@ case "$1" in
   ps) cat "$state/ps" 2>/dev/null ;;
   stop) [ -f "$state/$4.pid" ] && kill -TERM "$(cat "$state/$4.pid")" ;;
   run)
+    case "$*" in *parity.worker.probe=1*)
+      [ -e "$state/no-bwrap" ] && { echo "the image has no bubblewrap (bwrap)"; exit 3; }; exit 0 ;;
+    esac
     env > "$state/run-env"
     prev=; for a; do [ "$prev" = --name ] && name=$a; prev=$a; done
     echo $$ > "$state/$name.pid"
@@ -244,6 +247,22 @@ describe("the container worker", () => {
     await expect(bindWorker(opts)).rejects.toThrow(/needs Docker/);
     vi.stubEnv("PARITY_WORKER_DOCKER", join(r.path, "no-such-docker"));
     expect(await workerRefusal()).toMatch(/needs Docker/);
+    vi.stubEnv("PARITY_WORKER_DOCKER", docker);
+    rmSync(join(r.path, "down"));
+    vi.stubEnv("PARITY_WORKER_IMAGE", "parity-worker:test");
+    expect(await workerRefusal()).toBeNull();
+    // An image where Claude Code cannot start: refused before a task, never found out task by task.
+    writeFileSync(join(r.path, "no-bwrap"), "");
+    await expect(bindWorker(opts)).rejects.toThrow(
+      /no agent can start in a container of parity-worker:test: .*CLAUDE_CODE_SUBPROCESS_ENV_SCRUB.*no bubblewrap/,
+    );
+    const probe = calls()
+      .split("\n")
+      .filter((l) => l.includes("parity.worker.probe=1"));
+    expect(probe.length).toBeGreaterThan(0);
+    // The probe runs behind the same wall as a task, or it would prove nothing about one.
+    for (const flag of ["--cap-drop ALL", "no-new-privileges", "--read-only", "/home/sandbox:exec"])
+      expect(probe.at(-1)).toContain(flag);
     vi.stubEnv("PARITY_WORKER", "remote");
     expect(await workerRefusal()).toMatch(/local \(the default\) or container/);
     vi.stubEnv("PARITY_WORKER", "");
