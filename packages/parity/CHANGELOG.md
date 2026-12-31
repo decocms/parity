@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **A launch without sign-in is conducted by the hub's run loop (#907).** It was a tmux session typed
+  `/parity:migrate`. Now every launch is `conductor: "hub"`; with no sign-in, the admin token starts and pauses the
+  run loop on the overview, and it runs as `parity loop run --run` does (the machine's logins, no seal). A hub launch
+  no longer needs the plugin's checkout or tmux. The plugin merges PRs and runs `catalog` and `stack-review`, which the
+  run loop leaves to a person, so `"conductor": "plugin"` (and `parity migrate new`) still start it by name; a migration
+  the plugin conducts stays with it. See `docs/hub.md`, "Who conducts a launch".
+
 * **A 1.x CLI called from the 0.x plugin stops with what to do (#907).** Before any command runs, a CLI of 1.0 or
   later reads the plugin's own `plugin.json` under `CLAUDE_PLUGIN_ROOT` (the plugin's hooks) or `PARITY_PLUGIN_ROOT`
   (written by a new SessionStart hook, `hooks/plugin-env.mjs`, for its agents' Bash commands), and, for a 0.x parity
