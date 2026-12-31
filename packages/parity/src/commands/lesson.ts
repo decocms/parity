@@ -2,6 +2,7 @@ import { resolve } from "node:path";
 import chalk from "chalk";
 import { readEvents } from "../hub/data.ts";
 import { runFindings, sharingStats, statsLine, withdrawFinding } from "../hub/shared-findings.ts";
+import { acceptCandidate, readFinished, renderFinished, viewOf } from "../learned/candidates.ts";
 import { addLesson, isLive, retireLesson, withdrawEvidence } from "../learned/lessons.ts";
 import { draftKnowledge, mergedLessons, promoteLessons } from "../learned/shared-lessons.ts";
 
@@ -137,5 +138,26 @@ export function lessonDraftKnowledgeCommand(opts: {
     return 2;
   }
   console.log(r.markdown);
+  return 0;
+}
+
+/**
+ * Candidate lessons from finished migrations' `.parity/` folders. Reads only: exits 0 with a candidate to accept,
+ * 2 with none (an empty folder, or nothing proved, is not a list of zero lessons).
+ */
+export function lessonCandidatesCommand(folders: string[], opts: { json?: boolean }): number {
+  const r = readFinished(folders);
+  if (opts.json) console.log(JSON.stringify(viewOf(r), null, 2));
+  else console.log(renderFinished(r));
+  return r.candidates.length ? 0 : 2;
+}
+
+/** A person's yes to one candidate: into the shared home, with its evidence, through the promote path. */
+export function lessonAcceptCommand(id: string, folders: string[]): number {
+  const r = acceptCandidate(folders, id);
+  if (!r.ok) return fail(r.error);
+  console.log(
+    `${chalk.green("✓")} ${id} ${r.added ? "added to" : r.rows ? "merged into" : "already in"} ${r.path}: ${r.rows} evidence row(s) from ${r.migrations} migration(s)`,
+  );
   return 0;
 }
