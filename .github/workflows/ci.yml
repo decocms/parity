@@ -64,23 +64,11 @@ jobs:
         working-directory: packages/parity
         run: bunx playwright install --with-deps chromium chromium-headless-shell
 
-      # `--changed` resolves paths against the vitest root, which after the
-      # monorepo move is packages/parity. Running this from the repo root would
-      # find no test files at all.
-      - name: Test (changed only)
-        if: github.event_name == 'pull_request'
-        working-directory: packages/parity
-        run: bunx vitest run --changed origin/${{ github.base_ref }}
-
-      # These read the tree from disk, so `--changed` sees no import that ties them to a changed file and
-      # skips them: a pull request went in green and turned the branch red.
-      - name: Test (scans of the tree)
-        if: github.event_name == 'pull_request'
-        working-directory: packages/parity
-        run: bunx vitest run tests/plugin tests/checks/stack-neutral.test.ts tests/llm/skills.test.ts tests/ignore/config-keys.test.ts
-
-      - name: Test (all)
-        if: github.event_name != 'pull_request'
+      # The whole suite, on a pull request too. `--changed` follows imports, and many tests read the tree from
+      # disk instead (allowlists, prompts, the choke point of the browser): it skipped them, and a green pull
+      # request turned the branch red. What it saved was not
+      # steady either: 23 to 336 s, against 223 s for everything.
+      - name: Test
         run: bun run test
 
       - name: Dead code (informational)
