@@ -46,6 +46,7 @@ import {
   closeAgent,
   closeLost,
   linkPr,
+  resultOf,
   saveRoutes,
   setGates,
   setRound,
@@ -56,14 +57,25 @@ import {
   AGENT_LIMITS,
   type StepContext,
   branchFor,
+  heatmapBrief,
   issuesFile,
   planStep,
   promptFor,
+  selfCheckOf,
+  selfCheckOn,
   signalsOf,
   summaryArgs,
   verdictOfExit,
 } from "./page-loop-steps.ts";
 import { ghCall } from "./pr-state.ts";
+import {
+  ensureBranchPreview,
+  ensurePreview,
+  keyOfTask,
+  localPreviewOff,
+  reservePreview,
+  stopPreview,
+} from "./preview-run.ts";
 import { queueOf } from "./queue-overlay.ts";
 import { prNumbers } from "./queue.ts";
 import { loadRouterInput } from "./router-input.ts";
@@ -135,6 +147,10 @@ export interface PageLoopOutcome {
 const MAX_DECISIONS = 400;
 /** How long a deploy may take before a person is asked: 15 minutes at the default poll. */
 export const PREVIEW_POLLS = 60;
+/** The steps that read the migration branch's candidate (`candidateOf`): its preview is made fresh before them. */
+const CAND_STEPS = /^(measure|file-findings|triager|card-reviewer|qa|deterministic)$/;
+/** The writers that check their own work on a preview before handing it over (#1078 gap 6). */
+const SELF_CHECKERS = new Set(["fixer"]);
 /** How often one read of GitHub is asked before its failure is the answer. */
 const GH_TRIES = 3;
 type Action = Extract<Decision, { do: "dispatch" | "run" }>;
@@ -174,6 +190,9 @@ export async function runPageLoop(
   const signal = o.signal ? AbortSignal.any([o.signal, halt.signal]) : halt.signal;
   const inFlight = new Map<string, { run: RouterRun; ended: Promise<void> }>();
   const decisions: string[] = [];
+  /** The task previews this loop served or reserved: stopped at its end, whatever the end. */
+  const used = new Set<string>();
+  const repoDir = dirname(dir);
   let ending: End | null = null;
   const finish = (e: End) => {
     ending ??= e;
@@ -333,6 +352,13 @@ export async function runPageLoop(
     );
     if (d.agent === "triager" && out.status === "done") saveRoutes(issues, out.text);
     closeAgent(dir, by, out.status, out.reason);
+    // Stored with the fix, beside its dispatch: what the author measured, never an approval (QA's is the only one).
+    if (SELF_CHECKERS.has(d.agent))
+      emitEvent(dir, "self-check", {
+        ...{ id, agent: d.agent, cards: d.cards, page: d.page, round: d.round },
+        component: x.cards.find((c) => c.component)?.component,
+        ...selfCheckOf(resultOf(out.text), selfCheckOn(x.state)),
+      });
     // A person may have merged or closed its PR while it worked; read once at the start, the loop would judge
     // that PR's frozen head and ask for a merge that happened. Unread, the record stays as it was.
     if (write && x.pr)
@@ -392,7 +418,11 @@ export async function runPageLoop(
             : { outcome: r.status === "lost" ? "lost" : "failed", reason: r.reason };
       } else
         for (const args of plan.parity) {
-          said = verdictOfExit(await deps.parity(args, signal), plan.json);
+          const r = await deps.parity(args, signal);
+          said = verdictOfExit(r, plan.json);
+          // The fixer this sends back starts from these findings, not from a new search.
+          if (d.step === "deterministic" && said.outcome === "changes")
+            said.reason = heatmapBrief(r.out, args[args.indexOf("--selector") + 1]) ?? said.reason;
           if (said.outcome !== "ok") break;
         }
       if (d.step === "measure") {
@@ -476,9 +506,32 @@ export async function runPageLoop(
     const step = stepOf(d);
     let head: { branch: string; sha: string } | undefined;
     let preview: Awaited<ReturnType<GitHub["preview"]>> = null;
+    // Null = the hub serves this run's previews itself (`preview-run.ts`): nothing deploys the target.
+    const hosted = localPreviewOff(raw);
+    let previewWhy: string | undefined;
+    let previewKey: string | undefined;
     try {
       if (pr) head = await deps.github.head(pr);
-      if (head && /^(gate|deterministic|qa)$/.test(step)) {
+      // The candidate pages are measured on, at the migration branch's head: refreshed after a merge, else kept.
+      if (!hosted && CAND_STEPS.test(step)) {
+        const b = await ensureBranchPreview(dir, { repoDir, signal });
+        if (!("url" in b) && !("refused" in b && b.refused === "a preview URL is recorded"))
+          console.error(
+            `[page-loop] ${d.page}: no preview of the migration branch: ${"failed" in b ? b.failed : b.refused}`,
+          );
+      }
+      if (head && /^(gate|deterministic|qa)$/.test(step) && !hosted) {
+        // The task's own preview at the PR's head: the one its author measured on, when the head did not move.
+        previewKey = keyOfTask(head.branch);
+        used.add(previewKey);
+        const got = await ensurePreview(dir, {
+          ...{ key: previewKey, kind: "task", branch: head.branch, sha: head.sha },
+          ...{ repoDir, signal },
+        });
+        if ("url" in got) preview = { url: got.url };
+        else if ("failed" in got) preview = { failed: got.failed, logUrl: got.log };
+        else previewWhy = `the hub serves no preview of ${head.sha.slice(0, 8)}: ${got.refused}`;
+      } else if (head && /^(gate|deterministic|qa)$/.test(step)) {
         // The deploy of a commit pushed a moment ago is still being made.
         const t0 = performance.now();
         for (let i = 0; !preview && i < PREVIEW_POLLS && !signal.aborted; i++) {
@@ -495,6 +548,21 @@ export async function runPageLoop(
             sha: head.sha,
             result: preview ? "ok" : "none",
           });
+      }
+      // A writer measures what it changed on the preview of its own branch: reserved here, built by its own
+      // `parity preview up` after each commit, and the same URL the gates of that commit read afterwards.
+      const branch = head?.branch ?? (WRITERS.has(step) ? branchFor(cards) : null);
+      if (
+        !hosted &&
+        d.do === "dispatch" &&
+        SELF_CHECKERS.has(d.agent) &&
+        branch &&
+        selfCheckOn(raw)
+      ) {
+        previewKey = keyOfTask(branch);
+        used.add(previewKey);
+        const r = await reservePreview(dir, { key: previewKey, kind: "task", branch });
+        if (!preview) preview = { url: r.url };
       }
       // Stopped while waiting: nobody has said there is no deploy, so there is nothing to ask.
       if (signal.aborted) return;
@@ -531,9 +599,11 @@ export async function runPageLoop(
       pr,
       sha: head?.sha,
       preview: preview?.url ?? null,
+      previewKey,
+      previewWhy,
     };
     if (step === "qa" && !preview)
-      return handOver(d, pr, `no deploy of the current head of PR ${pr} is known`);
+      return handOver(d, pr, previewWhy ?? `no deploy of the current head of PR ${pr} is known`);
     if (step === "cms-writer" && !raw.cms?.branchId)
       return handOver(
         d,
@@ -674,6 +744,8 @@ export async function runPageLoop(
   } finally {
     end = ending ?? { end: "paused", why: "stopped", reason: aborted() };
     clearInterval(beat);
+    // The task ended or parked: its preview goes. The branch's stays for the next page.
+    for (const key of used) await stopPreview(dir, key).catch(() => false);
     learn();
     feedback = recordFeedbackSignals(dir);
     emitEvent(dir, "page-loop-end", {

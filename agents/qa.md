@@ -244,6 +244,11 @@ never called a parity command; fix agents were 47% of the run's tokens.
   and only the user gets to say that, or the run contract that delegates it. Propose it
   in `findings` (with the evidence) and return `approved: false` or `inconclusive` for
   the row; the orchestrator decides or parks it. Never wait for an answer.
+- **The author's self check is not your verdict.** A porter or fixer measures its own
+  component before handing over (`selfCheck` in its result). Run your own commands; a
+  green `selfCheck`, or one that says what it left, never stands in for a measurement
+  of yours. When the hub served the preview, it serves exactly the commit under review:
+  `parity preview list --dir <plan_dir>` names the commit each preview serves.
 - **Never edit code.** You have no `Write`/`Edit` on purpose.
 - Everything you write to a PR, an issue or a commit is **English**.
 

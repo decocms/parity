@@ -6,15 +6,21 @@ import { PNG } from "pngjs";
 import { TOLERANCES } from "../checks/tolerances.ts";
 import { diffBoxTrees } from "../diff/box-tree.ts";
 import { type BBox, analyzeHeatmapRegions } from "../diff/heatmap-regions.ts";
-import { type HotspotFinding, attributeHotspots } from "../diff/hotspot-findings.ts";
+import { type HotspotFinding, SUBPIXEL_PX, attributeHotspots } from "../diff/hotspot-findings.ts";
 import { MAX_MASK_COVERAGE, applyMask, buildNoiseMask, readPngSize } from "../diff/noise-mask.ts";
 import { notHeldToProd, viewportDelta } from "../diff/pr-delta.ts";
 import { diffScreenshots } from "../diff/visual.ts";
 import { parseCookieFlags } from "../engine/ab-detect.ts";
-import { type BoxTreeNotFound, type BoxTreeResult, readBoxTree } from "../engine/box-tree.ts";
+import {
+  type BoxTreeNotFound,
+  type BoxTreeResult,
+  NON_RENDERED,
+  readBoxTree,
+} from "../engine/box-tree.ts";
 import { type ContextOptions, launchBrowser, newContext } from "../engine/browser.ts";
 import { settlePage } from "../engine/collect.ts";
 import { goldenNote, goldenPage, pathAndQuery, usableProbe } from "../engine/golden-read.ts";
+import { type Placement, goldenSection } from "../engine/golden-section.ts";
 import { loadGolden } from "../engine/golden.ts";
 import { captureSectionScreenshot } from "../engine/section-capture.ts";
 import { postQaComment } from "../report/qa-comment.ts";
@@ -54,8 +60,10 @@ export interface HeatmapOptions {
   prod?: string;
   /**
    * A `--record` recording: prod's full-page frame, its repeat (the noise floor) and box tree come
-   * from it, so only cand is loaded. Page mode, preset viewports, no prod login/cookies only: a
-   * viewport it cannot answer is read live from prod with a note, never compared against nothing.
+   * from it, so only cand is loaded. With `selector`, prod's side is cut from that frame by the
+   * element's box in the recorded page (`engine/golden-section.ts`). Preset viewports, no prod
+   * login/cookies only: a viewport it cannot answer is read live from prod with a note, never
+   * compared against nothing.
    */
   golden?: string;
   cand: string;
@@ -130,6 +138,8 @@ export interface CaptureResult {
   /** Why the repeat capture did not happen. Absent when it did, or was not asked for. */
   repeatError?: string;
   boxTree?: BoxTreeResult | BoxTreeNotFound;
+  /** Section mode: where the element sits in the document, and the room to its neighbours. */
+  placement?: Placement;
 }
 
 export interface HeatmapViewportResult {
@@ -175,6 +185,19 @@ export interface HeatmapViewportResult {
     findings: HotspotFinding[];
     preExisting: number;
   };
+  /**
+   * Section mode: the component's box on the page against prod's. A crop of the element alone is the same picture
+   * wherever the element sits, so a component pushed sideways would compare clean without this. Additive.
+   */
+  placement?: PlacementDelta;
+}
+
+export interface PlacementDelta {
+  prod: Placement;
+  cand: Placement;
+  /** One line each, phrased for whoever fixes it. `judged`: what made the verdict differ; `named`: left as not this component's. */
+  judged: string[];
+  named: string[];
 }
 
 export interface HeatmapReport {
@@ -458,13 +481,24 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
       let why: string | null = null;
       let prodGolden: CaptureResult | undefined;
       if (rec) {
-        if (selector) why = "--selector reads one element, which a recording does not hold";
-        else if (spec.size) why = `${spec.label} is not a recorded viewport`;
+        if (spec.size) why = `${spec.label} is not a recorded viewport`;
         else if (opts.prodStorageState || opts.prodCookies?.length)
           why = "prod is read as a logged-in / pinned visitor, which the recording was not";
         else {
-          prodGolden = usableProbe(goldenPage(rec, page, spec.viewport));
+          const g = goldenPage(rec, page, spec.viewport);
+          prodGolden = usableProbe(g);
           if (!prodGolden) why = `the recording has no complete frame of ${page} at ${spec.label}`;
+          else if (selector && g) {
+            // One element: cut from the recorded frame where the recorded page has it, or read live.
+            const cut = goldenSection(
+              g,
+              prodGolden,
+              selector,
+              artifactPaths(opts.outDir, prefix, spec.label),
+            );
+            prodGolden = "why" in cut ? undefined : { ...cut.capture, placement: cut.placement };
+            if ("why" in cut) why = `\`${selector}\` cannot be placed in the recording: ${cut.why}`;
+          }
         }
         console.error(
           chalk.dim(
@@ -592,11 +626,12 @@ async function compareViewport(
 
   const [prod, cand] = await Promise.all([
     args.prodGolden
-      ? Promise.resolve({
+      ? Promise.resolve<CaptureResult>({
           side: args.prodGolden.side,
           repeatScreenshot: args.prodGolden.repeatScreenshot,
           repeatError: args.prodGolden.repeatError,
           boxTree: args.prodGolden.boxTree,
+          placement: args.prodGolden.placement,
         })
       : captureSide(browser, {
           spec,
@@ -619,7 +654,7 @@ async function compareViewport(
     }),
   ]);
 
-  return judgePair({
+  const judged = judgePair({
     spec,
     paths,
     prod: prod.side,
@@ -629,6 +664,66 @@ async function compareViewport(
     prodBoxTree: prod.boxTree,
     candBoxTree: cand.boxTree,
   });
+  return prod.placement && cand.placement
+    ? withPlacement(judged, prod.placement, cand.placement)
+    : judged;
+}
+
+/**
+ * The component's box against prod's. Sideways (x) and width are the component's own: an offset there fails a
+ * verdict that the crops alone would pass. A move down (y) and the gaps to its neighbours come from what sits
+ * above it or beside it as often as from it, so they are named and left. A page of another width moves every
+ * centred element: then x is named, not judged.
+ */
+export function withPlacement(
+  r: HeatmapViewportResult,
+  prod: Placement,
+  cand: Placement,
+): HeatmapViewportResult {
+  const judged: string[] = [];
+  const named: string[] = [];
+  const px = (n: number) => `${Math.round(n * 10) / 10}px`;
+  const dx = cand.x - prod.x;
+  const dw = cand.width - prod.width;
+  const dy = cand.y - prod.y;
+  const sameWidthPage =
+    prod.pageWidth == null ||
+    cand.pageWidth == null ||
+    Math.abs(prod.pageWidth - cand.pageWidth) <= 1;
+  if (Math.abs(dx) > SUBPIXEL_PX) {
+    const line = `it starts ${px(Math.abs(dx))} ${dx > 0 ? "right" : "left"} of prod's (x ${px(prod.x)} → ${px(cand.x)})`;
+    if (sameWidthPage) judged.push(line);
+    else
+      named.push(
+        `${line}, on a page ${px(cand.pageWidth as number)} wide against ${px(prod.pageWidth as number)}`,
+      );
+  }
+  if (Math.abs(dw) > SUBPIXEL_PX)
+    judged.push(
+      `it is ${px(Math.abs(dw))} ${dw > 0 ? "wider" : "narrower"} than prod's (width ${px(prod.width)} → ${px(cand.width)})`,
+    );
+  if (Math.abs(dy) > SUBPIXEL_PX)
+    named.push(
+      `it sits ${px(Math.abs(dy))} ${dy > 0 ? "lower" : "higher"} on the page (y ${px(prod.y)} → ${px(cand.y)}): what is above it decides that, not this component`,
+    );
+  for (const [k, label] of [
+    ["gapAbove", "above"],
+    ["gapBelow", "below"],
+  ] as const) {
+    const [a, b] = [prod[k], cand[k]];
+    if (a != null && b != null && Math.abs(b - a) > SUBPIXEL_PX)
+      named.push(
+        `the room ${label} it is ${px(b)} against prod's ${px(a)}: its own margin or its neighbour's`,
+      );
+  }
+  const placement = { prod, cand, judged, named };
+  if (!judged.length || r.verdict === "inconclusive") return { ...r, placement };
+  return {
+    ...r,
+    placement,
+    verdict: "differs",
+    reason: r.verdict === "differs" ? r.reason : `placement: ${judged.join("; ")}`,
+  };
 }
 
 /**
@@ -1153,6 +1248,7 @@ async function captureSide(browser: Browser, args: CaptureArgs): Promise<Capture
     side.matches = await loc.count();
     if (side.matches !== 1) return { side, repeatScreenshot };
     side.rect = await loc.first().boundingBox({ timeout: 3_000 });
+    const placement = await readPlacement(page, args.selector);
     const err = await captureSectionScreenshot(page, args.selector, args.outPath);
     if (err) side.error = err;
     else side.screenshot = args.outPath;
@@ -1174,6 +1270,7 @@ async function captureSide(browser: Browser, args: CaptureArgs): Promise<Capture
       if (err) repeatError = err;
       else repeatScreenshot = args.repeatPath;
     }
+    return { side, repeatScreenshot, repeatError, boxTree, ...(placement ? { placement } : {}) };
   } catch (err) {
     side.error = (err as Error).message;
     repeatError ??= (err as Error).message;
@@ -1182,6 +1279,46 @@ async function captureSide(browser: Browser, args: CaptureArgs): Promise<Capture
     await ctx.close().catch(() => undefined);
   }
   return { side, repeatScreenshot, repeatError, boxTree };
+}
+
+/**
+ * The element's box in document coordinates and the room to its element siblings, counted as `readBoxTree` counts
+ * them (the tags it skips are skipped here too), so a recorded prod and a live cand are measured alike.
+ */
+async function readPlacement(page: Page, selector: string): Promise<Placement | undefined> {
+  return page
+    .evaluate(
+      ({ sel, skip }) => {
+        const el = document.querySelector(sel);
+        if (!el) return undefined;
+        const doc = (e: Element) => {
+          const r = e.getBoundingClientRect();
+          return {
+            x: r.x + window.scrollX,
+            y: r.y + window.scrollY,
+            width: r.width,
+            height: r.height,
+          };
+        };
+        const sib = (e: Element, dir: "previousElementSibling" | "nextElementSibling") => {
+          let s = e[dir];
+          while (s && skip.includes(s.tagName.toLowerCase())) s = s[dir];
+          return s;
+        };
+        const r = doc(el);
+        const prev = sib(el, "previousElementSibling");
+        const next = sib(el, "nextElementSibling");
+        const round = (n: number) => Math.round(n * 100) / 100;
+        return {
+          ...{ x: round(r.x), y: round(r.y), width: round(r.width), height: round(r.height) },
+          gapAbove: prev ? round(r.y - (doc(prev).y + doc(prev).height)) : null,
+          gapBelow: next ? round(doc(next).y - (r.y + r.height)) : null,
+          pageWidth: document.documentElement.clientWidth,
+        };
+      },
+      { sel: selector, skip: NON_RENDERED },
+    )
+    .catch(() => undefined);
 }
 
 /**
@@ -1458,6 +1595,9 @@ function printReport(report: HeatmapReport): void {
     for (const f of v.findings.slice(0, 5)) {
       console.log(chalk.dim(`      [${f.type}] ${f.summary}`));
     }
+    for (const line of v.placement?.judged ?? []) console.log(`      [placement] ${line}`);
+    for (const line of v.placement?.named ?? [])
+      console.log(chalk.dim(`      [placement, not judged] ${line}`));
     if (v.heatmapPath && v.verdict === "differs") {
       console.log(chalk.dim(`      ${v.heatmapPath}`));
     }

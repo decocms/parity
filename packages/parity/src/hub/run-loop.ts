@@ -13,16 +13,18 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { hostname } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { emitEvent, emitStatusChange } from "../events.ts";
 import { findPage, loadPlan, savePlan } from "../migrate/plan.ts";
 import { type ParkInput, parkQuestion, readQuestionLines, readQuestions } from "../questions.ts";
 import { openSteps } from "../steps/ledger.ts";
+import { readJson } from "./data.ts";
 import { claimLock, newRec, releaseLock, withWriteLock } from "./dir-lock.ts";
 import { recordFeedbackSignals } from "./feedback-signals.ts";
 import { patchState } from "./page-loop-record.ts";
 import type { PageLoopOutcome } from "./page-loop.ts";
+import { ensureBranchPreview, localPreviewOff, stopPreviews } from "./preview-run.ts";
 import { leaseHolder, loadRunInput, runLease } from "./run-router-input.ts";
 import {
   GITHUB_BLOCKS,
@@ -160,6 +162,9 @@ export async function runRunLoop(
       ...{ questions: openIds(), decisions, runId },
     };
   }
+  // A preview on record now was left by a holder that died: only the lease's holder serves them, and it found
+  // the lease free. Closed by pid and directory (`preview-run.ts`); the branch's comes back when a step needs it.
+  await stopPreviews(dir).catch(() => []);
   const holds = () => {
     try {
       return JSON.parse(readFileSync(lock, "utf8")).token === rec.token;
@@ -180,6 +185,21 @@ export async function runRunLoop(
    */
   const asked = new Set<string>();
   const stuckOn = "run: loop";
+  /**
+   * "Where is the candidate?" is asked of a person only when the hub cannot serve it: with nothing deploying the
+   * target, the migration branch's preview is the candidate (`preview-run.ts` records it as `parity.preview`). When
+   * it does not build, the question carries why, so the person sees the log before an address is asked of them.
+   */
+  const served = async (d: Extract<RunDecision, { do: "park" }>): Promise<boolean> => {
+    if (localPreviewOff(readJson(join(dir, "migration.json")))) return false;
+    const got = await ensureBranchPreview(dir, { repoDir: dirname(dir), signal });
+    if ("url" in got) {
+      emitEvent(dir, "candidate-recorded", { url: got.url, sha: got.sha, by: "hub-preview" });
+      return true;
+    }
+    d.question.question = `${d.question.question} The hub could not serve the migration branch itself: ${"failed" in got ? got.failed : got.refused}`;
+    return false;
+  };
   let ending: End | null = null;
   const finish = (e: End) => {
     ending ??= e;
@@ -375,6 +395,8 @@ export async function runRunLoop(
             break;
           }
         }
+        if (d.do === "park" && d.question.blocks === "run: candidate" && (await served(d)))
+          continue;
         if (d.do === "park") ask(d.question);
         else if (d.do === "run") {
           const step = deps.steps[d.step];
@@ -462,6 +484,8 @@ export async function runRunLoop(
   // Its page loops recorded theirs; this catches what the run's own steps left, and counts nothing twice.
   const feedback = recorded + recordFeedbackSignals(dir);
   emitEvent(dir, "run-loop-end", { id: runId, ...end, feedback: feedback || undefined });
+  // Before the lease goes: the next holder must not find a server of ours and take it for a left-over to judge on.
+  await stopPreviews(dir).catch(() => []);
   releaseLock(lock, rec.token);
   await ledger?.close();
   return { ...end, questions: openIds(), decisions, runId, feedback };
