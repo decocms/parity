@@ -65,6 +65,7 @@ export async function hubCommand(opts: HubCommandOptions): Promise<number> {
     chatBotId: process.env.PARITY_HUB_CHAT_BOT_ID,
     chatBotToken: process.env.PARITY_HUB_CHAT_BOT_TOKEN,
     chatSigningSecret: process.env.PARITY_HUB_CHAT_SIGNING_SECRET,
+    machinePrices: process.env.PARITY_MACHINE_PRICES,
   };
   const settingsGiven: Partial<Record<SettingKey, "flag" | "env">> = {
     token: opts.token !== undefined ? "flag" : "env",

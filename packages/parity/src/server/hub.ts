@@ -156,6 +156,8 @@ export interface HubOptions {
   chatBotId?: string;
   chatBotToken?: string;
   chatSigningSecret?: string;
+  /** The price per kind of worker (`timeline/cost.ts`), JSON: given by env like the chat keys, or set on the settings page. */
+  machinePrices?: string;
   /** Test seam: the bot's HTTP calls out to deco.chat (default: a real fetch, redirects refused). */
   chatFetch?: ChatFetch;
   /** Where the bot remembers what it posted (default ~/.config/parity/chat-bot.json). */
@@ -289,7 +291,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   const hubWide = (s: LocalSource | RemoteSource) => !signIn || (signIn.orgs.length === 1 && s.orgId === signIn.orgs[0]);
   // The panes' defaults fill what a migration did not set for itself (hub.json or `--prod`); read at start.
   const withDefaults = (s: LocalSource | RemoteSource) =>
-    isRemote(s) || !hubWide(s) ? s : { ...s, prodUrl: s.prodUrl ?? settings.get("prodUrl"), candUrl: s.candUrl ?? settings.get("candUrl") };
+    isRemote(s) || !hubWide(s) ? s : { ...s, prodUrl: s.prodUrl ?? settings.get("prodUrl"), candUrl: s.candUrl ?? settings.get("candUrl"), machinePrices: () => settings.get("machinePrices") };
   const sources: Array<LocalSource | RemoteSource> = (
     opts.migrations ??
     (opts.dir ? [{ id: "default", dir: opts.dir, output: opts.output }] : [])

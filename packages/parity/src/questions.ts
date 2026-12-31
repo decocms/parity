@@ -189,7 +189,15 @@ export function parkQuestion(dir: string, input: ParkInput): Result<z.infer<type
   const parsed = ParkLine.safeParse({ ...input, id, ts: new Date().toISOString(), status: "open" });
   if (!parsed.success) return { ok: false, error: zodError(parsed.error) };
   append(dir, parsed.data);
-  emitEvent(dir, "question-parked", { id, kind: parsed.data.kind, phase: parsed.data.phase });
+  // `step` and `page` (when the question has them) tell a wait for a review apart from any other wait for a person
+  // (`timeline/spans.ts`); the question's text stays in the file.
+  emitEvent(dir, "question-parked", {
+    id,
+    kind: parsed.data.kind,
+    phase: parsed.data.phase,
+    ...(parsed.data.step ? { step: parsed.data.step } : {}),
+    ...(parsed.data.page ? { page: parsed.data.page } : {}),
+  });
   return { ok: true, value: parsed.data };
 }
 
