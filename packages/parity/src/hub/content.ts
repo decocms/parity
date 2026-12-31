@@ -89,7 +89,7 @@ const ASK_WRITE = "content: cms-write";
 const ASK_LOGIN = "content: cms login";
 const ASK_TOKENS = "content: tokens";
 const ASK_CREATE = "content: create the missing entries";
-/** Characters of pages that question lists: a question holds 2,000, and a yes covers only what was shown. */
+/** Characters of pages that question lists: a question holds 12,000, and a yes covers only what was shown. */
 const LISTED = 1000;
 const mappingOf = (page: string) => `content: mapping ${page}`;
 /** Two failures of a page and it is left `code` with the last reason: the same rule as a step's. */
@@ -175,14 +175,34 @@ function compareEntry(
       (got ? short : lacks).push(got ? `${got} of ${want} ${name}` : name);
     else unchecked.push(`section ${name}${got ? ` (${got} of ${want})` : ""}`);
   }
-  // A section moved whole into another one the target declares: that one has to be there, or the content went nowhere.
+  // A section moved whole into another one: the new name has to be there as many times as the source had of the old
+  // one, plus of its own, or the content went nowhere. Several source sections joined into one can be right (two
+  // banners made one hero), so only a move of one section into one the target declares fails on the count; a join
+  // says its numbers in `unchecked`.
+  const into = new Map<string, { to: string; from: Set<string> }>();
   for (const m of mapping) {
     if (!m.to || /[.[]/.test(m.from.replace(/\.[jt]sx?$/, ""))) continue;
     const to = sectionName(m.to);
-    const key = plain(to);
-    if (key === plain(sectionName(m.from)) || has.has(key) || !known.has(key)) continue;
-    if (!lacks.some((l) => plain(l) === key))
-      lacks.push(`${to} (${sectionName(m.from)} moved there)`);
+    const from = sectionName(m.from);
+    if (plain(to) === plain(from)) continue;
+    const g = into.get(plain(to)) ?? { to, from: new Set<string>() };
+    g.from.add(from);
+    into.set(plain(to), g);
+  }
+  for (const [key, { to, from }] of into) {
+    const froms = [...from];
+    const named = froms.join(" + ");
+    // What the entry still keeps under an old name holds that content too.
+    const got = [key, ...froms.map(plain)].reduce((n, k) => n + (has.get(k) ?? 0), 0);
+    const want = [key, ...froms.map(plain)].reduce((n, k) => n + (wants.get(k) ?? 0), 0);
+    if (!has.has(key)) {
+      if (known.has(key) && !lacks.some((l) => plain(l) === key))
+        lacks.push(`${to} (${named} moved there)`);
+    } else if (got < want) {
+      if (known.has(key) && froms.length === 1)
+        short.push(`${got} of ${want} ${to} (${named} moved there)`);
+      else unchecked.push(`section ${named} → ${to} (${got} of ${want})`);
+    }
   }
   // The source's composition stops at its first sections (`MAX_SECTIONS_PER_PAGE`): past it, nothing was compared.
   if (page.truncated) unchecked.push(`sections after the first ${page.sections.length}`);
@@ -639,7 +659,9 @@ export async function runContent(
         const q = parkQuestion(dir, {
           kind: "judgement",
           phase: "content",
-          question: `The content of ${path} needs fields mapped that the target names differently, and decisions are the owner's: ${mapping.map((m) => `${m.from} → ${m.to ?? "(no field)"} (${m.why})`).join("; ")}.${onBranch}${created} Answer "write" to write this mapping, or "leave" to leave this page's content out (the page stays code).`,
+          // What an answer leaves behind comes before the list: the chat shows 400 characters of a question and the
+          // notification 280, and a list of a few mappings would push it out of both.
+          question: `${mapping.length} field mapping(s) of ${path} wait for the owner: the target names these fields differently, and decisions are the owner's.${created}${onBranch} Answer "write" to write all ${mapping.length}, or "leave" to leave this page's content out (the page stays code). The mapping: ${mapping.map((m) => `${m.from} → ${m.to ?? "(no field)"} (${m.why})`).join("; ")}.`,
           options: ["write", "leave"],
           applied: "blocked",
           blocks: mappingOf(path),
