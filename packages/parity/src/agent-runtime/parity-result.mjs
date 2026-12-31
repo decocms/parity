@@ -31,7 +31,7 @@ export function result(text) {
 }
 
 // A blocker as text, and the key that names its finding apart from the words: its `id`, else its file and
-// rule. The line is dropped from the file: a fix above it moves it, and it is still the same finding.
+// rule. The line or range is dropped from the file: a fix above it moves it, and it is still the same finding.
 // A plain string has no key, so it can only be read as the finding it was before (`keys` in `verdictOf`).
 function blocker(x) {
   if (typeof x === "string") return x ? { text: x } : undefined;
@@ -39,7 +39,9 @@ function blocker(x) {
   const id = str(x.id)?.trim();
   const file = str(x.file)
     ?.trim()
-    .replace(/:\d+(:\d+)?$/, "");
+    .replace(/(:\d+(-\d+)?(:\d+)?|#L\d+(-L?\d+)?)$/, "")
+    .replace(/\\/g, "/")
+    .replace(/^(\.\/)+/, "");
   const rule = str(x.rule)?.trim().toLowerCase();
   const text = [str(x.rule), str(x.file), str(x.what)].filter(Boolean).join(" — ") || id;
   if (!text) return undefined;

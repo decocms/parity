@@ -28,6 +28,22 @@ describe("a gate's verdict", () => {
     ]);
   });
 
+  it.each([
+    "src/a.ts",
+    "src/a.ts:41",
+    "src/a.ts:41:7",
+    "src/a.ts:41-57",
+    "src/a.ts#L41",
+    "src/a.ts#L41-L57",
+    "./src/a.ts:60-76",
+    "src\\a.ts:41",
+  ])("reads %s as the same place", (file) => {
+    const r = verdictOf(
+      `PARITY_RESULT: ${JSON.stringify({ approved: false, blockers: [{ rule: "csrf", file, what: "x" }] })}`,
+    );
+    expect(r?.keys).toEqual(["src/a.ts|csrf"]);
+  });
+
   it("has no keys when any finding is free text, so the router reads it as a repeat", () => {
     const partial: unknown[] = [
       ["csrf — src/a.ts:1 — add the check"],
