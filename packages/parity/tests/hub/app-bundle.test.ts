@@ -47,8 +47,9 @@ describe("ui://parity/hub resource", () => {
   });
 
   it("stays inside the size budget", () => {
-    // 700 kB: the React app with its CSS, fonts left to the system stack. A font or an image slipping in blows it.
-    expect(Buffer.byteLength(html)).toBeLessThan(700_000);
+    // 710 kB: the React app with its CSS, fonts left to the system stack. A font or an image slipping in blows it.
+    // Raised from 700 kB when the run's details were put in Portuguese (#908): the base sat 630 bytes under it.
+    expect(Buffer.byteLength(html)).toBeLessThan(710_000);
   });
 
   it("carries the style of every class its components name", async () => {

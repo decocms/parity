@@ -4,7 +4,7 @@ import { activityRows, byDay, holdRows } from "../lib/activity.ts";
 import { askEvent } from "../lib/ask.ts";
 import { type HubEvent, lastSeq, tool } from "../lib/hub.ts";
 import { agentKey, agentOptions } from "../lib/personas.ts";
-import { S } from "../lib/strings.ts";
+import { S, eventWord } from "../lib/strings.ts";
 import { flag, pickFrom, text } from "../lib/url-state.ts";
 import { useUrlState } from "../lib/use-url-state.ts";
 import { AgentAvatar, agentName as personaName } from "./agent-avatar.tsx";
@@ -136,7 +136,7 @@ export function ActivityScreen({ events, read, children }: { events: HubEvent[];
             <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar" aria-label="Buscar" className={`${ctl} w-40`} />
             <select value={type} onChange={(e) => setType(e.target.value)} aria-label="Tipo" className={ctl}>
               <option value="">Todos os tipos</option>
-              {types.map((t) => <option key={t} value={t}>{t}</option>)}
+              {types.map((t) => <option key={t} value={t}>{eventWord(t)}</option>)}
             </select>
             <select value={agent} onChange={(e) => setAgent(e.target.value)} aria-label="Agente" className={ctl}>
               <option value="">Qualquer agente</option>
@@ -166,7 +166,7 @@ export function ActivityScreen({ events, read, children }: { events: HubEvent[];
                     <tr key={r.key} className={`border-t border-border align-top ${fresh.has(r.key) ? "anim-row" : ""}`}>
                       <td className="py-2 pr-3 font-mono text-xs text-muted-foreground">{when(r.ts)}</td>
                       <td className="py-2 pr-3"><span className="flex items-center gap-2 text-xs">{r.agent ? <AgentAvatar agent={r.agent} now={r.component ?? r.page} /> : <span className="size-6" />}{r.agent ? personaName(r.agent) : "—"}</span></td>
-                      <td className="py-2 pr-3"><Badge variant="outline" className="mr-1.5 text-xs">{r.type}</Badge><span className="break-words">{r.what}</span>{r.n > 1 && <span className="ml-1 text-xs text-muted-foreground">×{r.n}</span>}</td>
+                      <td className="py-2 pr-3"><Badge variant="outline" className="mr-1.5 text-xs" title={r.type}>{eventWord(r.type)}</Badge><span className="break-words">{r.what}</span>{r.n > 1 && <span className="ml-1 text-xs text-muted-foreground">×{r.n}</span>}</td>
                       <td className="py-2 pr-3"><span className="flex flex-wrap gap-1">{r.component && <Badge variant="outline" className="font-mono text-xs">{r.component}</Badge>}{r.page && <span className="font-mono text-xs text-muted-foreground">{r.page}</span>}</span></td>
                       <td className="py-2 text-xs">{r.result ? <span className={r.result.ok ? "text-tone-ok" : "text-tone-bad"}>{r.result.text}</span> : <span className="text-muted-foreground">{r.type === "agent-start" ? "em andamento" : ""}</span>}<AskButton id={`event:${r.key}`} text={() => askEvent(r)} compact /></td>
                     </tr>

@@ -15,8 +15,13 @@ const VERDICT: Record<string, string> = { pass: "text-tone-ok", fail: "text-tone
 const RULERS = "Página: o gate da página inteira passou (status da página). Componentes: quantos dos componentes desta página foram medidos contra a produção e saíram idênticos. Uma página pode estar pronta com poucos componentes medidos.";
 
 /** Production's own variation, from the recording: "not checked" never reads as "does not vary". */
-const variesWord = (v: PageVaries) =>
-  v.state === "varies" ? `varia em ${v.regions} ${v.regions === 1 ? "região" : "regiões"}` : v.state === "unsteady" ? "instável, nada é descontado" : v.state === "steady" ? "não variou entre duas cargas" : "não verificado se varia";
+const variesWord = (v: PageVaries) => {
+  const V = S.pages.varies;
+  return v.state === "varies" ? V.varies(v.regions) : v.state === "unsteady" ? V.unsteady : v.state === "steady" ? V.steady : V.unchecked;
+};
+const VARIES_TONE: Record<PageVaries["state"], string> = { steady: "text-muted-foreground", varies: "text-muted-foreground", unsteady: "text-tone-warn", unchecked: "text-muted-foreground" };
+/** Its own line: appended to the rulers' line it ran past a phone's width into a third wrapped row of one sentence. */
+const VariesLine = ({ v }: { v?: PageVaries }) => (v ? <p className={`mt-1 text-xs ${VARIES_TONE[v.state] ?? "text-muted-foreground"}`} data-testid="page-varies">{variesWord(v)}</p> : null);
 
 const gate = (status: string) => (status === "done" ? "gate ok" : status === "skipped" ? "dispensada" : status === "code" ? "código pronto, sem gate" : "sem gate");
 
@@ -54,7 +59,7 @@ export function PagesScreen({ plan, library, events, hub, onOpen, read = "ok", s
         <li key={r.path}>
           <button type="button" onClick={() => setOpen(r.path)} className="w-full rounded-xl border border-border bg-card p-3 text-left hover:bg-accent/40">
             <div className="flex items-center gap-2">
-              <span className="min-w-0 flex-1 truncate font-mono text-sm">{r.path}</span>
+              <span className="min-w-0 flex-1 truncate font-mono text-sm" title={r.path}>{r.path}</span>
               <Badge variant="outline" className="text-xs">{r.kind}</Badge>
               <StatusChip tone={statusTone(r.status)}>{statusWord(r.status)}</StatusChip>
             </div>
@@ -62,11 +67,11 @@ export function PagesScreen({ plan, library, events, hub, onOpen, read = "ok", s
               <TooltipTrigger asChild>
                 <p className="mt-1.5 text-xs text-muted-foreground">
                   página: {gate(r.status)} · componentes: {r.measure.inUse ? `${r.measure.segments.identical} de ${r.measure.inUse} medidos idênticos` : "nenhum localizado"}
-                  {r.varies && ` · produção: ${variesWord(r.varies)}`}
                 </p>
               </TooltipTrigger>
               <TooltipContent className="max-w-xs">{RULERS}</TooltipContent>
             </Tooltip>
+            <VariesLine v={r.varies} />
             {r.measure.inUse > 0 && (
               <div className="mt-2">
                 <SplitBar total={r.measure.inUse} segments={SEGMENTS.map((s) => ({ label: s.label, n: r.measure.segments[s.key], cls: s.cls }))} />
@@ -79,7 +84,7 @@ export function PagesScreen({ plan, library, events, hub, onOpen, read = "ok", s
   );
 }
 
-function PageDetail({ page, plan, library, events, hub, onBack, onSide }: { page: { path: string; kind: string; status: string; measure: ReturnType<typeof measureComponents> }; plan: PlanOverview | null; library: LibComponent[]; events: HubEvent[]; hub: HubOverview | null; onBack: () => void; onSide?: () => void }) {
+function PageDetail({ page, plan, library, events, hub, onBack, onSide }: { page: { path: string; kind: string; status: string; measure: ReturnType<typeof measureComponents>; varies?: PageVaries }; plan: PlanOverview | null; library: LibComponent[]; events: HubEvent[]; hub: HubOverview | null; onBack: () => void; onSide?: () => void }) {
   const folded = libraryRows(library, events);
   const at = new Map((plan?.components ?? []).map((c) => [c.name, c.verifiedAt]));
   const mine = library.map((c, i) => ({ c, r: folded[i]! })).filter((x) => x.c.pages.includes(page.path));
@@ -89,7 +94,7 @@ function PageDetail({ page, plan, library, events, hub, onBack, onSide }: { page
     <div className="mx-auto w-full max-w-4xl space-y-4 p-3 sm:p-4">
       <div className="flex flex-wrap items-center gap-2">
         <button type="button" onClick={onBack} className="rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent">← páginas</button>
-        <span className="min-w-0 flex-1 truncate font-mono text-sm">{page.path}</span>
+        <span className="min-w-0 flex-1 truncate font-mono text-sm" title={page.path}>{page.path}</span>
         <Badge variant="outline" className="text-xs">{page.kind}</Badge>
         {inHost() && <span className="text-xs text-muted-foreground">{S.pages.sideInBrowser}</span>}
         {onSide && <button type="button" onClick={onSide} className="rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground">{inHost() ? S.pages.openInBrowser : "ver lado a lado"}</button>}
@@ -97,6 +102,7 @@ function PageDetail({ page, plan, library, events, hub, onBack, onSide }: { page
       <section className="rounded-xl border border-border bg-card p-4 text-sm">
         <p><span className="text-muted-foreground">página:</span> {gate(page.status)}{score?.score !== undefined ? <> · último score <span className="font-mono">{score.score}</span>{score.trend ? <span className="text-muted-foreground"> ({score.trend})</span> : null}</> : <span className="text-muted-foreground"> · nenhum gate/heatmap registrado para esta página</span>}</p>
         <p className="mt-1"><span className="text-muted-foreground">componentes:</span> {page.measure.inUse ? `${page.measure.segments.identical} de ${page.measure.inUse} medidos idênticos` : "nenhum localizado"}</p>
+        <VariesLine v={page.varies} />
         <p className="mt-2 text-xs text-muted-foreground">{RULERS}</p>
         {page.measure.inUse > 0 && <div className="mt-3"><SplitBar total={page.measure.inUse} segments={SEGMENTS.map((s) => ({ label: s.label, n: page.measure.segments[s.key], cls: s.cls }))} /></div>}
       </section>

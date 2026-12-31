@@ -11,7 +11,8 @@ import type { ComponentMeasure, HubEvent, HubOverview, UsageSummary, AgentsRepor
 import { AgentAvatar, agentName } from "./agent-avatar.tsx";
 import { Empty, Section, SplitBar, Tip, useFresh } from "./hub-parts.tsx";
 import { ToolsPanel } from "./hub-tools.tsx";
-import { S } from "../lib/strings.ts";
+import { S, eventWord } from "../lib/strings.ts";
+import { eventLine } from "../lib/activity.ts";
 import { type Bucket, componentSeries } from "../lib/component-series.ts";
 
 // ── data ────────────────────────────────────────────────────────────────────────────────────────
@@ -232,7 +233,7 @@ export function ScoreChart({ pts }: { pts: RoundPoint[] }) {
         viewBox={`0 0 ${W} ${H}`}
         className="h-auto w-full"
         role="img"
-        aria-label={`Score per round: ${pts.map((p) => `${p.label} ${p.score}`).join(", ")}`}
+        aria-label={`${S.section.scores}: ${pts.map((p) => `${p.label} ${p.score}`).join(", ")}`}
         onMouseMove={(e) => {
           const r = e.currentTarget.getBoundingClientRect();
           const px = ((e.clientX - r.left) / r.width) * W;
@@ -271,9 +272,9 @@ export function ScoreChart({ pts }: { pts: RoundPoint[] }) {
 }
 
 const SERIES: Array<{ key: Bucket; label: string; fill: string }> = [
-  { key: "done", label: "done", fill: "fill-success" },
-  { key: "accepted", label: "accepted", fill: "fill-warning" },
-  { key: "remaining", label: "remaining", fill: "fill-muted-foreground/30" },
+  { key: "done", label: S.compSeries.done!, fill: "fill-success" },
+  { key: "accepted", label: S.compSeries.accepted!, fill: "fill-warning" },
+  { key: "remaining", label: S.compSeries.remaining!, fill: "fill-muted-foreground/30" },
 ];
 
 export function ComponentsChart({ series, total, measure }: { series: ReturnType<typeof componentSeries>; total: number; measure: ComponentMeasure }) {
@@ -293,10 +294,10 @@ export function ComponentsChart({ series, total, measure }: { series: ReturnType
     const lower = edge((p) => SERIES.slice(0, k).reduce((a, q) => a + p[q.key], 0)).reverse();
     return { ...s, d: `M${[...upper, ...lower].map((q) => q.map((n) => n.toFixed(1)).join(",")).join("L")}Z` };
   });
-  const day = (t: number) => new Date(t).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const day = (t: number) => new Date(t).toLocaleDateString("pt-BR", { month: "short", day: "numeric" });
   return (
     <div>
-      <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label={`Components over time: ${SERIES.map((s) => `${series.now[s.key]} ${s.label}`).join(", ")}`}>
+      <svg viewBox={`0 0 ${W} ${H}`} className="h-auto w-full" role="img" aria-label={`${S.section.compOverTime}: ${SERIES.map((s) => `${series.now[s.key]} ${s.label}`).join(", ")}`}>
         {[0, total / 2, total].map((t) => (
           <g key={t}>
             <line x1={PAD.l} x2={W - PAD.r} y1={y(t)} y2={y(t)} className="stroke-border" strokeWidth="1" />
@@ -322,24 +323,12 @@ export function ComponentsChart({ series, total, measure }: { series: ReturnType
 // ── activity ────────────────────────────────────────────────────────────────────────────────────
 
 /** Bookkeeping the table leaves out; "agent runs" brings the starts and stops back. */
+const F = S.feed;
 const NOISE = new Set(["work", "measure", "build", "test", "check", "setup", "agent-backgrounded", "run", "parity", "plan-mutation"]);
 const RUNS = new Set(["agent-start", "agent-stop"]);
 const str = (v: unknown, n = 160) => (typeof v === "string" ? v.slice(0, n) : v === undefined || v === null ? "" : String(v).slice(0, n));
 
-function what(e: HubEvent): string {
-  switch (e.type) {
-    case "decision": return str(e.text);
-    case "commit": return `${str(e.page) ? `${str(e.page)} · ` : ""}${str(e.message ?? e.sha ?? "committed", 100)}`;
-    case "phase-change": return `phase → ${str(e.phase)}${e.round ? ` (round ${str(e.round)})` : ""}`;
-    case "score": return `score ${str(e.score)} on ${str(e.page)}${e.trend ? ` · ${str(e.trend, 90)}` : ""}`;
-    case "status": return `${str(e.name)}: ${str(e.from)} → ${str(e.to)}`;
-    case "agent-start": return `started: ${str(e.task)}`;
-    case "agent-stop": return e.ok === false ? "stopped with an error" : "finished";
-    case "question-parked": return `question parked (${str(e.id)})`;
-    case "loop-stop": case "run-parked": case "paused": case "resumed": return str(e.detail ?? e.reason ?? e.type);
-    default: return ["text", "reason", "task", "name", "page"].map((k) => str(e[k], 90)).filter(Boolean).join(" · ") || e.type;
-  }
-}
+const what = eventLine;
 
 export function ActivityTable({ events }: { events: HubEvent[] }) {
   // `feed.*`, not `act.*`: the Activity screen filters the same events with its own controls.
@@ -364,7 +353,7 @@ export function ActivityTable({ events }: { events: HubEvent[] }) {
   const today = new Date().toDateString();
   const when = (ts: string) => {
     const d = new Date(ts);
-    return d.toDateString() === today ? d.toLocaleTimeString([], { hour12: false }) : `${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ${d.toLocaleTimeString([], { hour12: false, hour: "2-digit", minute: "2-digit" })}`;
+    return d.toDateString() === today ? d.toLocaleTimeString("pt-BR", { hour12: false }) : `${d.toLocaleDateString("pt-BR", { month: "short", day: "numeric" })} ${d.toLocaleTimeString("pt-BR", { hour12: false, hour: "2-digit", minute: "2-digit" })}`;
   };
   const ctl = "h-8 rounded-lg border border-input bg-background px-2 text-xs";
   return (
@@ -372,16 +361,16 @@ export function ActivityTable({ events }: { events: HubEvent[] }) {
       title={S.section.activity}
       right={
         <div className="flex flex-wrap items-center gap-2">
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search" aria-label="Search activity" className={`${ctl} w-40`} />
-          <select value={type} onChange={(e) => setType(e.target.value)} aria-label="Event type" className={ctl}>
-            <option value="">All events</option>
-            {types.map((t) => <option key={t} value={t}>{t}</option>)}
+          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={F.search} aria-label={F.searchAria} className={`${ctl} w-40`} />
+          <select value={type} onChange={(e) => setType(e.target.value)} aria-label={F.typeAria} className={ctl}>
+            <option value="">{F.allTypes}</option>
+            {types.map((t) => <option key={t} value={t}>{eventWord(t)}</option>)}
           </select>
-          <select value={agent} onChange={(e) => setAgent(e.target.value)} aria-label="Agent" className={ctl}>
-            <option value="">Any agent</option>
-            {agents.map((a) => <option key={a} value={a}>{a}</option>)}
+          <select value={agent} onChange={(e) => setAgent(e.target.value)} aria-label={F.agentAria} className={ctl}>
+            <option value="">{F.anyAgent}</option>
+            {agents.map((a) => <option key={a} value={a}>{agentName(a)}</option>)}
           </select>
-          <label className="flex items-center gap-1.5"><input type="checkbox" checked={runs} onChange={(e) => setRuns(e.target.checked)} /> agent runs</label>
+          <label className="flex items-center gap-1.5"><input type="checkbox" checked={runs} onChange={(e) => setRuns(e.target.checked)} /> {F.runs}</label>
         </div>
       }
     >
@@ -389,25 +378,27 @@ export function ActivityTable({ events }: { events: HubEvent[] }) {
         <>
           <table className="w-full table-fixed text-sm">
             <thead className="text-left text-xs uppercase tracking-wide text-muted-foreground">
-              <tr><th className="w-32 pb-2 font-medium">Time</th><th className="w-44 pb-2 font-medium">Agent</th><th className="pb-2 font-medium">What</th></tr>
+              <tr><th className="w-20 pb-2 font-medium sm:w-32">{F.when}</th><th className="hidden w-44 pb-2 font-medium sm:table-cell">{F.agent}</th><th className="pb-2 font-medium">{F.what}</th></tr>
             </thead>
             <tbody>
               {shown.map((e, i) => (
                 <tr key={`${e.ts}-${e.type}-${rows.length - i}`} className={`border-t border-border ${fresh.has(`${e.ts}-${e.type}`) ? "anim-row" : ""}`}>
                   <td className="py-2 pr-3 font-mono text-xs text-muted-foreground">{when(e.ts)}</td>
-                  <td className="py-2 pr-3 text-xs">{(() => { const a = str(e.agent ?? e.by); return a ? <span className="flex items-center gap-2"><AgentAvatar agent={a} size="sm" /><span className="truncate">{agentName(a)}</span></span> : "—"; })()}</td>
+                  <td className="hidden py-2 pr-3 text-xs sm:table-cell">{(() => { const a = str(e.agent ?? e.by); return a ? <span className="flex items-center gap-2"><AgentAvatar agent={a} size="sm" /><span className="truncate">{agentName(a)}</span></span> : "—"; })()}</td>
                   <td className="py-2">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <Badge variant="outline" className="shrink-0 text-xs">{e.type}</Badge>
-                      <span className="min-w-0 truncate" title={what(e)}>{what(e)}</span>
+                    {/* A phone has no room for the agent's column: its name goes under the line. */}
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 sm:flex-nowrap">
+                      <Badge variant="outline" className="shrink-0 text-xs" title={e.type}>{eventWord(e.type)}</Badge>
+                      <span className="min-w-0 break-words sm:truncate" title={what(e)}>{what(e)}</span>
                     </div>
+                    {str(e.agent ?? e.by) && <span className="mt-0.5 block text-xs text-muted-foreground sm:hidden">{agentName(str(e.agent ?? e.by))}</span>}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
           {rows.length > shown.length && (
-            <button type="button" onClick={() => setLimit(limit + 50)} className="mt-3 rounded-md border border-border px-3 py-1.5 text-xs hover:bg-accent">Show more ({rows.length - shown.length} older)</button>
+            <button type="button" onClick={() => setLimit(limit + 50)} className="mt-3 rounded-md border border-border px-3 py-1.5 text-xs hover:bg-accent">{F.more(rows.length - shown.length)}</button>
           )}
         </>
       ) : (

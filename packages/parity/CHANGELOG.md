@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **The run's details say what happened in Portuguese (#908).** The activity table, the round cards, the phase names
+  and the reasons a run stopped showed the log's own identifiers (`loop-stop`, `fix-round-budget`, `phase → fix`); they
+  are words now, and an event, phase or reason the hub has no word for shows its raw name, never a blank. The pages
+  screen says on its own line where production changes by itself, and the page's sheet says it too. At 390 px the
+  activity table drops the agent column for a line under the event, and a panel's title no longer wraps one letter
+  per line beside its controls.
+
 * **A VTEX IO store seen only from outside: the header, the footer and every row reach the content (#908).** The
   content step wrote no header and no footer decofile for a real store: Store Framework serialises them in the slots
   around the page (`$before_header.full`, `$after_footer`), which the capture drops, and the step read them as rows of
