@@ -20,7 +20,16 @@ let tmp: ReturnType<typeof makeTmpDir>;
 let dir: string;
 let checkout: string;
 const CONFIRMED = { mode: "autonomous", confirmedAt: "2026-12-30T10:00:00.000Z" };
-const ENV = { GH_TOKEN: "org-token", PATH: "/usr/bin" };
+/** The hub's whole environment, as the step is handed it: git and gh get only what they read of it. */
+const ENV = {
+  GH_TOKEN: "org-token",
+  PATH: "/usr/bin",
+  GIT_TERMINAL_PROMPT: "0",
+  HTTPS_PROXY: "http://proxy.example.com:3128",
+  ANTHROPIC_API_KEY: "sk-ant-of-the-hub",
+  PARITY_HUB_ADMIN_TOKEN: "admin-of-the-hub",
+};
+const { ANTHROPIC_API_KEY: _, PARITY_HUB_ADMIN_TOKEN: __, ...GIT_ENV } = ENV;
 
 beforeEach(() => {
   tmp = makeTmpDir();
@@ -92,7 +101,7 @@ describe("the target repository as a step of the run", () => {
     );
     expect(f.calls.some((c) => c.startsWith("gh repo create"))).toBe(false);
     expect(f.envs.length).toBe(f.calls.length);
-    expect(f.envs.every((e) => e === ENV)).toBe(true);
+    for (const e of f.envs) expect(e).toEqual(GIT_ENV);
     expect(state().target).toMatchObject({
       repo: "acme/store",
       branch: MIGRATION_BRANCH,

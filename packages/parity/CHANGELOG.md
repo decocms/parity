@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **The hub's own `git` and `gh` for an organization's migration reach none of the machine's files (#909 d).** Besides
+  the variables, they now get an empty `GH_CONFIG_DIR` and read neither git config file (only the proxy, certificate
+  and author settings are carried over), the launch's clones too. A missing credential, or one GitHub refuses, parks
+  one question (`run: github credential`) and the step waits on it instead of failing twice; `target-repo` gives git
+  and `gh` only what they read of the hub's environment. A test lists every `git` and `gh` the code starts and the
+  identity it runs with. See `docs/hub.md`, "Git, CMS and commerce credentials per organization".
 * **The scaffold's checklist runs in `migrate-script` (#1003 review).** After the transpiler, a `scaffold` step does
   the "Post-`deco-migrate` checklist" of `phases/porting.md` that nothing did since the by-hand todo left: code
   writes `public/_headers` (`/assets/*` immutable), and one `builder` renames a `Deco` theme block to `Theme`,

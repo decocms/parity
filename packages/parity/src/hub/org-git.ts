@@ -9,6 +9,10 @@
  * the machine's login again. Here the scope is set once at each entry, and every call below reads it.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, rmSync } from "node:fs";
+import { devNull, homedir, tmpdir } from "node:os";
+import { join } from "node:path";
 import { type ChildEnv, toolsEnv } from "../server/org-tools.ts";
 
 /** The organization's GitHub token, or why there is none. */
@@ -47,8 +51,8 @@ export class NoGitAccess extends Error {}
 
 /**
  * The environment of a hub `git`/`gh` child: `base` as the caller built it, unless this is a signed-in
- * organization's migration. Then every way to the machine's logins is taken out (`toolsEnv`) and the token
- * goes in; `token: false` = the call may not carry it (git settings the agent could have planted would read it).
+ * organization's migration. Then every way to the machine's logins is taken out (`toolsEnv`, `isolated`) and the
+ * token goes in; `token: false` = the call may not carry it (git settings the agent could have planted would read it).
  * Throws `NoGitAccess` when the organization has none: the caller fails with that, never falls back.
  */
 export function gitChildEnv(
@@ -60,11 +64,109 @@ export function gitChildEnv(
   if ("error" in access) throw new NoGitAccess(access.error);
   const given: ChildEnv = o.token === false ? {} : { GH_TOKEN: access.token };
   const env: NodeJS.ProcessEnv = { ...base };
-  // The machine's own `GIT_CONFIG_KEY_n` past the new count are ignored by git, but they are still its settings.
-  for (const k of Object.keys(env)) if (/^GIT_CONFIG_(KEY|VALUE)_\d+$/.test(k)) delete env[k];
-  for (const [k, v] of Object.entries(toolsEnv(given))) {
+  for (const [k, v] of Object.entries(isolated(toolsEnv(given), base))) {
     if (v === undefined) delete env[k];
     else env[k] = v;
   }
   return env;
 }
+
+/**
+ * `toolsEnv`'s environment, with the files where the machine keeps its logins out of reach too. Variables are not
+ * enough: `gh` falls back to the login in its config directory for any host GH_TOKEN does not cover, and git's
+ * user and system files can name a credential helper per address, an `insteadOf` to another host, an
+ * `http.extraHeader` with a token. So `gh` gets an empty directory and git neither file. What the machine needs to
+ * reach the network at all (its proxy and certificate settings) and who it commits as are carried over from those
+ * files, and nothing else; the proxy and certificate variables (`HTTPS_PROXY`, `SSL_CERT_FILE`, `GIT_SSL_CAINFO`)
+ * are the caller's and pass as they are.
+ */
+export function isolated(env: ChildEnv, base: NodeJS.ProcessEnv = process.env): ChildEnv {
+  const out: ChildEnv = { ...env };
+  // The machine's own `GIT_CONFIG_KEY_n` past the new count are ignored by git, but they are still its settings.
+  for (const k of Object.keys(base))
+    if (/^GIT_CONFIG_(KEY|VALUE)_\d+$/.test(k) && !(k in env)) out[k] = undefined;
+  let n = Number(env.GIT_CONFIG_COUNT) || 0;
+  for (const [k, v] of machineSettings()) {
+    out[`GIT_CONFIG_KEY_${n}`] = k;
+    out[`GIT_CONFIG_VALUE_${n++}`] = v;
+  }
+  return {
+    ...out,
+    GIT_CONFIG_COUNT: String(n),
+    GIT_CONFIG_GLOBAL: devNull,
+    GIT_CONFIG_SYSTEM: devNull,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_ASKPASS: "",
+    GIT_TERMINAL_PROMPT: "0",
+    GH_CONFIG_DIR: emptyGhDir(),
+    GH_PROMPT_DISABLED: "1",
+    GH_NO_UPDATE_NOTIFIER: "1",
+  };
+}
+
+/** What a signed-in child keeps of the machine's git files: how to reach the network, and the commit author. */
+const KEPT =
+  /^(http\.(proxy|sslcainfo|sslcapath|sslbackend|proxysslcainfo)|user\.(name|email)|init\.defaultbranch)$/;
+let settings: Array<[string, string]> | undefined;
+function machineSettings(): Array<[string, string]> {
+  if (settings) return settings;
+  // The user's and the system's files only, read with none of the variables that would add settings to them.
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(([k]) => !/^GIT_(CONFIG|DIR$|WORK_TREE$)/.test(k)),
+  );
+  const r = spawnSync(
+    "git",
+    ["config", "--show-scope", "-z", "--get-regexp", "^(http|user|init)\\."],
+    {
+      cwd: tmpdir(),
+      env,
+      encoding: "utf8",
+      timeout: 5000,
+    },
+  );
+  const fields = (r.stdout ?? "").split("\0");
+  settings = [];
+  for (let i = 0; i + 1 < fields.length; i += 2) {
+    const [key = "", ...value] = (fields[i + 1] as string).split("\n");
+    if (/^(system|global)$/.test(fields[i] as string) && KEPT.test(key))
+      settings.push([key, value.join("\n")]);
+  }
+  return settings;
+}
+
+/**
+ * The directory `gh` reads its settings and logins from, for these calls: one that holds none. Fixed, under the
+ * user's own parity directory, so nothing is left behind per process, and no other user of a shared `/tmp` can
+ * plant one first. A login written into it by hand is taken out at each call.
+ */
+function emptyGhDir(): string {
+  const dir = join(homedir(), ".config", "parity", "gh-none");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  rmSync(join(dir, "hosts.yml"), { force: true });
+  return dir;
+}
+
+/** Tests: read the machine's git files again. */
+export function forgetMachineSettings() {
+  settings = undefined;
+}
+
+/**
+ * Why the scope's organization cannot reach GitHub right now, or null (no scope: sign-in off, or a credential is
+ * there). Asked again at each call: a credential an admin removed in the middle of a run is gone at once.
+ */
+export function gitAccessError(): string | null {
+  const access = scope.getStore()?.();
+  return access && "error" in access ? access.error : null;
+}
+
+/** Whether a call runs for a signed-in organization's migration (its own GitHub, or none at all). */
+export const inGitScope = () => scope.getStore() !== undefined;
+
+/**
+ * What `gh` and git print when GitHub refuses the token they were given: revoked, expired, or with too little
+ * access. Retrying cannot change that answer, a person has to. GitHub's own words only: a bare `401` can be a
+ * store's page in a capture, which says nothing about this credential.
+ */
+export const REFUSED =
+  /Bad credentials|Requires authentication|gh auth login|Invalid username or (password|token)|(Authentication failed|could not read (Username|Password)) for '?https:\/\/([^\s'/]*@)?github\.com/i;

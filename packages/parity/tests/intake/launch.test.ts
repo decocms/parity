@@ -1,4 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
+import { devNull } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { writeFileSync } from "node:fs";
@@ -221,7 +222,13 @@ describe("a launch on a given credential", () => {
     await launchMigration(opts({ env: org }), spy);
     const clones = got.filter(([c]) => c === "git clone");
     expect(clones).toHaveLength(2); // source and target: the assertion below compares something
-    for (const [, e] of clones) expect(e).toBe(org);
+    for (const [, e] of clones) {
+      expect(e).toMatchObject({ ...org, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" });
+      // Neither the machine's git files nor its `gh` login: an `insteadOf` or a helper per address lives there.
+      expect(e?.GIT_CONFIG_GLOBAL).toBe(devNull);
+      expect(e?.GIT_CONFIG_NOSYSTEM).toBe("1");
+      expect(e?.GH_CONFIG_DIR).toMatch(/gh-none$/);
+    }
     for (const [c, e] of got) if (c !== "git clone" && c !== "git -C") expect(e, c).toBeUndefined();
   });
 
