@@ -1,6 +1,6 @@
 /** How a page loop carries out one step: the agent's ceiling and prompt, or the command and what its exit code means. */
 import { existsSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { MigrationEvent } from "../events.ts";
 import { skillPart } from "../llm/skill.ts";
 import { UNTRUSTED_DATA_RULE, wrapUntrusted } from "../llm/untrusted.ts";
@@ -136,6 +136,10 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
           issues_path: issues,
           target_repo: state.target?.repo,
         }
+      : {}),
+    // Named, so that a container worker gives it back (`container-brief.ts`): `qa file` reads it beside the issues.
+    ...(d.agent === "card-reviewer"
+      ? { review_path: join(dirname(issues), "card-review.json") }
       : {}),
     ...(x.pr ? { pr_number: x.pr, repo: state.target?.repo } : {}),
     ...(d.agent === "qa"

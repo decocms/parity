@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 /**
  * The inside of a container worker (`container-worker.ts`): one task in on stdin, its result out on stdout.
  * It is the local worker in a fresh clone (`localWorker`), so the checkout, the commits, the pushes and the
@@ -15,10 +16,11 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { emitEvent } from "../events.ts";
 import { getPackageVersion } from "../util/version.ts";
 import { closedApprovals } from "./approval-seal.ts";
+import { HERE, PARITY_AT, SOURCE_AT, safeRel } from "./container-brief.ts";
 import { git } from "./dispatch-git.ts";
 import { withGitAccess } from "./org-git.ts";
 import {
@@ -46,6 +48,12 @@ export interface TaskInput {
   claude?: Record<string, string>;
   tools?: { env: Record<string, string | undefined>; secrets: Record<string, string> };
   beatMs?: number;
+  /** What the brief names under `.parity/` and the runs, by path under the task's root, in base64 (`container-brief.ts`). */
+  ship?: Record<string, string>;
+  /** What the agent was asked to write under `.parity/`: given back after it. */
+  back?: string[];
+  /** The source's cut: a tar of it follows the line, and lands in the task's `source/`. */
+  source?: string;
 }
 
 /** What it prints on stdout. Anything else there is somebody else's output. */
@@ -63,6 +71,8 @@ const OWN_EVENTS: Record<string, string> = {
 export interface TaskOutput {
   result: TaskResult;
   files: Record<string, string>;
+  /** The files of `back`, by the same paths. */
+  back?: Record<string, string>;
 }
 
 export async function runWorkerTask(
@@ -85,9 +95,20 @@ export async function runWorkerTask(
       files: {},
     };
   const root = mkdtempSync(join(o.root, "task-"));
-  const dir = join(root, ".parity");
+  const dir = join(root, PARITY_AT);
   const repoDir = join(root, "repo");
   mkdirSync(dir, { recursive: true });
+  for (const [rel, b64] of Object.entries(input.ship ?? {}))
+    if (safeRel(rel)) {
+      mkdirSync(dirname(join(root, rel)), { recursive: true });
+      writeFileSync(join(root, rel), Buffer.from(b64, "base64"));
+    }
+  const back = (input.back ?? []).filter(safeRel);
+  for (const rel of back) mkdirSync(dirname(join(dir, rel)), { recursive: true });
+  if (input.source) await untar(raw.subarray(nl + 1), join(root, SOURCE_AT));
+  // The brief was written with the hub's paths mapped to `HERE`: this is where they are.
+  if (!("argv" in input.task.job))
+    input.task.job.prompt = input.task.job.prompt.split(HERE).join(root);
   for (const [name, text] of Object.entries(input.files))
     if (/^[\w.-]+$/.test(name)) writeFileSync(join(dir, name), text);
   const state = JSON.parse(input.files["migration.json"] ?? "{}") ?? {};
@@ -128,12 +149,30 @@ export async function runWorkerTask(
     input.git ? () => ({ token: input.git as string }) : undefined,
     () => worker.run(input.task, { signal: o.signal, beat: () => o.say({ beat: true }) }),
   );
-  const files = Object.fromEntries(
-    GIVEN_BACK.flatMap((f) =>
-      existsSync(join(dir, f)) ? [[f, readFileSync(join(dir, f), "utf8")]] : [],
-    ),
-  );
-  return { result, files };
+  const read = (names: string[]) =>
+    Object.fromEntries(
+      names.flatMap((f) =>
+        existsSync(join(dir, f)) ? [[f, readFileSync(join(dir, f), "utf8")]] : [],
+      ),
+    );
+  return { result, files: read(GIVEN_BACK), back: read(back) };
+}
+
+/** The source's tree from the bytes after the line. Its paths come from the hub's own `git archive`. */
+function untar(bytes: Buffer, to: string): Promise<void> {
+  mkdirSync(to, { recursive: true });
+  return new Promise((done, fail) => {
+    const child = spawn("tar", ["-x", "-C", to], { stdio: ["pipe", "ignore", "pipe"] });
+    let err = "";
+    child.stderr.on("data", (b: Buffer) => {
+      err = (err + b).slice(-500);
+    });
+    child.once("error", fail);
+    child.once("close", (code) =>
+      code === 0 ? done() : fail(new Error(`tar of the source exited ${code}: ${err}`)),
+    );
+    child.stdin.end(bytes);
+  });
 }
 
 /** `parity worker-task`: what the container runs. Exit 0 = a result was printed, whatever it says. */
@@ -173,13 +212,18 @@ export async function workerTaskCommand(
  * Appends what an agent's container gave back to the hub's `.parity/`. It is not taken at its word: what runs in
  * there (the agent's shell, the target's code) can write on the same stdout, and the event log is what the routers
  * decide from. So only the lines a dispatch writes about itself count, and only under this task's id and agent; a
- * command has nothing to give back.
+ * command has nothing to give back. `back` is the hub's own list of paths: the container names none.
  */
-export function takeBack(dir: string, t: WorkerTask, files: Record<string, unknown>): void {
+export function takeBack(
+  dir: string,
+  t: WorkerTask,
+  got: Pick<TaskOutput, "files" | "back">,
+  back: string[] = [],
+): void {
   if ("argv" in t.job) return;
   const { agent } = t.job;
   const lines = (name: string) =>
-    String(files?.[name] ?? "")
+    String(got.files?.[name] ?? "")
       .split("\n")
       .flatMap((l) => {
         try {
@@ -196,4 +240,10 @@ export function takeBack(dir: string, t: WorkerTask, files: Record<string, unkno
   }
   for (const u of lines("llm-usage.jsonl"))
     appendFileSync(join(dir, "llm-usage.jsonl"), `${JSON.stringify(u)}\n`);
+  for (const rel of back) {
+    const text = got.back?.[rel];
+    if (typeof text !== "string") continue;
+    mkdirSync(dirname(join(dir, rel)), { recursive: true });
+    writeFileSync(join(dir, rel), text);
+  }
 }

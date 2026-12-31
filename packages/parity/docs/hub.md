@@ -930,6 +930,14 @@ packages/parity/Dockerfile.worker .`): a container whose parity is another versi
   makes from its clone, so it never needs to reach GitHub.
 - No mount: not the home, not the docker socket, not `.parity/`. A read-only root with an empty `/app`, `/tmp` and
   home, as a sandbox runs it; no capability, `no-new-privileges`, a process limit.
+- What an agent's brief names goes in with it (`container-brief.ts`). A brief is built with the hub's paths. Each path
+  it names under `.parity/` or `parity-output/` is sent, and so is each path those files name in turn (a porter's
+  capture names its run). A path in the source repository is read at `source.snapshot.sha`, sent as a `git archive`
+  (no history, no `.env*`, nobody's uncommitted edits). The brief is rewritten to where both land. What the agent was
+  asked to write into `.parity/` comes back to the path the hub named: the triager's `issues_path` and the card
+  reviewer's `review_path`. Some briefs are **refused before a container starts**, and the task fails with the reason:
+  one that names any other file of this machine, one that names the source when no cut is recorded, and one whose
+  files are over 64 MB (a porter whose capture is a large run).
 - An agent's own events (`agent-start`, `agent-stop`, `review-verdict`, `steps-lost`, under its task's id) and its
   usage lines come back with the result and are appended to `.parity/`. Anything else a container says is dropped:
   the code in it can print too. Its step ledger stays in the container, and a command gives back only its output.

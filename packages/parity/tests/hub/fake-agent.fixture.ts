@@ -1,11 +1,12 @@
 /**
  * One fake agent for both workers of container-worker.test.ts: in this process for the local worker, inside the
  * fake container (container-entry.fixture.ts) for the other. It records what it was given in `<state>/agent.json`,
- * leaves an event, and commits and pushes `fix.txt` on its branch; `slow` waits for its stop instead.
+ * leaves an event, and commits and pushes `fix.txt` on its branch; `slow` waits for its stop instead, `brief`
+ * checks the paths of its brief and writes its output there.
  */
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { existsSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { emitEvent } from "../../src/events.ts";
 import type { DispatchInput, DispatchResult } from "../../src/hub/dispatch.ts";
 
@@ -29,6 +30,20 @@ export const fakeAgent =
       }),
     );
     emitEvent(i.dir, "agent-start", { id: i.id, agent: i.agent });
+    if (mode === "brief") {
+      // What it was told and which of the paths in it are not there: the walk in container-worker.test.ts.
+      const paths = i.prompt.match(/(?<![\w.:~/-])\/[\w.@+~-]+(?:\/[\w.@+~-]+)+/g) ?? [];
+      // What it is to write need not be there yet, only its folder.
+      const outs = [...i.prompt.matchAll(/^(?:issues_path|review_path): (.+)$/gm)].map((m) => m[1]);
+      const out = outs.at(-1);
+      if (out) writeFileSync(out, JSON.stringify({ issues: [], by: i.agent }));
+      const missing = paths.filter((p) => !existsSync(outs.includes(p) ? dirname(p) : p));
+      writeFileSync(
+        join(state, "brief.json"),
+        JSON.stringify({ prompt: i.prompt, paths, missing }),
+      );
+      return end("done");
+    }
     if (mode === "slow") {
       await new Promise((stop) => i.signal?.addEventListener("abort", stop, { once: true }));
       return end("aborted");

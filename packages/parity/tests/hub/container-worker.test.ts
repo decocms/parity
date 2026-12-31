@@ -1,5 +1,6 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   bindWorker,
@@ -8,6 +9,8 @@ import {
   removeOrphans,
   workerRefusal,
 } from "../../src/hub/container-worker.ts";
+import { AGENT_LIMITS, issuesFile, promptFor } from "../../src/hub/page-loop-steps.ts";
+import { porterPrompt } from "../../src/hub/porting.ts";
 import { type Worker, type WorkerTask, localWorker } from "../../src/hub/worker.ts";
 import { waitFor } from "../helpers/wait-for.ts";
 import { git, rig } from "./dispatch.rig.ts";
@@ -328,4 +331,146 @@ describe("the container worker", () => {
     await run;
     expect(beats).toBeLessThan(15);
   });
+});
+
+/**
+ * A brief is built with the hub's paths, and a container has none of the hub's disk (#1009's review). Each agent a
+ * loop dispatches gets its real brief, through the real entry, and checks inside that every path it names is there.
+ */
+describe("what a brief names reaches the container", () => {
+  const PLAN = {
+    url: "https://shop.example.com",
+    target: { name: "tanstack-deco" },
+    source: { kind: "deco-fresh" },
+    pages: [{ path: "/", kind: "home", components: ["Hero"] }],
+    components: [
+      {
+        ...{ name: "Hero", role: "Hero", scope: "page", origin: "both", status: "pending" },
+        ...{ file: "sections/Hero.tsx", selector: ".hero" },
+      },
+    ],
+  };
+  /** A migration with every kind of file a brief names: plan, routes, golden, findings, issues, a run, a capture, the source. */
+  function migration() {
+    const source = join(r.path, "source-repo");
+    mkdirSync(join(source, "sections"), { recursive: true });
+    execFileSync("git", ["init", "-q", source]);
+    writeFileSync(join(source, "sections", "Hero.tsx"), "export default 'cut'\n");
+    writeFileSync(join(source, ".env"), "SECRET=nope\n");
+    git(source, "add", "-A");
+    git(source, "-c", "user.name=qa", "-c", "user.email=qa@example.com", "commit", "-qm", "cut");
+    const sha = git(source, "rev-parse", "HEAD");
+    // After the cut: someone's edit that is not the migration's source.
+    writeFileSync(join(source, "sections", "Hero.tsx"), "export default 'later'\n");
+    const state = {
+      source: { repo: source, snapshot: { sha }, prodUrl: "https://shop.example.com" },
+      target: { repo: "acme/store", branch: "trunk" },
+      conventions: { rules: [], gates: [], packageManager: "bun" },
+      platform: "tanstack-deco",
+    };
+    const put = (rel: string, text: string | Buffer) => {
+      mkdirSync(dirname(join(r.dir, rel)), { recursive: true });
+      writeFileSync(join(r.dir, rel), text);
+    };
+    put("migration.json", JSON.stringify(state));
+    put("migration-plan.json", JSON.stringify(PLAN));
+    put("routes.json", "{}");
+    put("golden/context.json", "{}");
+    put("qa/r1-x/findings.json", '{"F-1":{}}');
+    put(relative(r.dir, issuesFile(r.dir, "/", 1)), '{"issues":[]}');
+    put(
+      "manifest.json",
+      JSON.stringify({ timestamp: "1", components: [{ selector: ".hero", role: "Hero" }] }),
+    );
+    const shot = join(r.path, "parity-output", "runs", "r1", "shot.png");
+    mkdirSync(dirname(shot), { recursive: true });
+    writeFileSync(shot, Buffer.from([0x89, 0x50, 0, 1, 2]));
+    return { state, sha, shot, source };
+  }
+  const briefOf = (agent: string, m: ReturnType<typeof migration>): string => {
+    if (agent === "porter")
+      return porterPrompt(
+        r.dir,
+        r.work,
+        {
+          ...{ plan: PLAN, state: m.state, sourceDir: m.source, missing: [], runs: [] },
+          components: [{ name: "Hero", files: ["sections/Hero.tsx"] }],
+        } as never,
+        { component: "Hero", attempt: 1, branch: "parity/hero", batch: "parity/batch" },
+      );
+    return promptFor(
+      {
+        ...{ do: "dispatch", agent, page: "/", round: 1, attempt: 1, cards: ["C-1"], refs: [] },
+        ...{ reason: "a card", facts: { score: 0.5, target: 0.9, issues: [] }, deferred: [] },
+      } as never,
+      {
+        ...{ dir: r.dir, state: m.state, plan: PLAN, page: "/", events: [], branch: "parity/x" },
+        cards: [{ id: "C-1", component: "Hero", recorded: [] }],
+        rows: [{ id: "C-1", findings: "qa/r1-x/findings.json" }],
+        ...{ pr: 7, preview: "https://pr-7.example.com" },
+        measured: `{"screenshots":["${m.shot}"]}`,
+      } as never,
+    );
+  };
+  const job = (agent: string, prompt: string) => ({ agent, prompt, maxTurns: 5, maxBudgetUsd: 1 });
+  const read = (task: WorkerTask) => WORKERS.container?.("brief").run(task, lease());
+  const looked = () => JSON.parse(readFileSync(join(r.path, "brief.json"), "utf8"));
+
+  it("ships every path of every agent's brief, mapped to where it lands in the container", async () => {
+    const m = migration();
+    const agents = [...Object.keys(AGENT_LIMITS), "porter"].filter(
+      (a, i, all) => all.indexOf(a) === i,
+    );
+    // The loops' agents: a list that came out short would be a walk over nothing.
+    expect(agents.length).toBeGreaterThanOrEqual(11);
+    for (const agent of agents) {
+      const prompt = briefOf(agent, m);
+      expect(prompt, agent).toContain(r.dir);
+      const out = await read(task({ branch: null, write: false, job: job(agent, prompt) }));
+      expect(out, agent).toMatchObject({ status: "done" });
+      const got = looked();
+      expect(got.paths.length, agent).toBeGreaterThan(0);
+      expect(got.missing, agent).toEqual([]);
+      for (const hub of [r.dir, m.source, join(r.path, "parity-output")])
+        expect(got.prompt, agent).not.toContain(hub);
+    }
+    // The source is the cut: not the edit after it, and never its `.env`.
+    const porter = briefOf("porter", m);
+    await read(task({ branch: null, write: false, job: job("porter", porter) }));
+    const at = /^source_dir: (.+)$/m.exec(looked().prompt)?.[1] as string;
+    expect(readFileSync(join(at, "sections", "Hero.tsx"), "utf8")).toBe("export default 'cut'\n");
+    expect(existsSync(join(at, ".env"))).toBe(false);
+  }, 240_000);
+
+  it("gives back what the agent was asked to write, at the hub's own path", async () => {
+    const m = migration();
+    rmSync(issuesFile(r.dir, "/", 1));
+    const prompt = briefOf("triager", m);
+    const out = await read(task({ branch: null, write: false, job: job("triager", prompt) }));
+    expect(out).toMatchObject({ status: "done" });
+    expect(JSON.parse(readFileSync(issuesFile(r.dir, "/", 1), "utf8"))).toEqual({
+      issues: [],
+      by: "triager",
+    });
+  }, 60_000);
+
+  it("refuses, before any container, a brief that names a file of this machine it does not send", async () => {
+    const m = migration();
+    writeFileSync(join(r.work, "notes.txt"), "the hub's\n");
+    const stray = `${briefOf("fixer", m)}\nread: ${join(r.work, "notes.txt")}`;
+    expect(await read(task({ job: job("fixer", stray) }))).toMatchObject({
+      status: "failed",
+      reason: expect.stringContaining(join(r.work, "notes.txt")),
+    });
+    // And the source with no cut to send it at.
+    writeFileSync(
+      join(r.dir, "migration.json"),
+      JSON.stringify({ ...m.state, source: { repo: m.source } }),
+    );
+    expect(await read(task({ job: job("porter", briefOf("porter", m)) }))).toMatchObject({
+      status: "failed",
+      reason: expect.stringContaining("source.snapshot.sha"),
+    });
+    expect(calls()).not.toMatch(/^run /m);
+  }, 60_000);
 });

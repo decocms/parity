@@ -21,6 +21,7 @@ import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { CLAIM_RENEW_MS } from "../migrate/plan.ts";
 import { getPackageVersion } from "../util/version.ts";
+import { shipBrief } from "./container-brief.ts";
 import { readJson } from "./data.ts";
 import { alive, claimLock, newRec, releaseLock, startOf } from "./dir-lock.ts";
 import { git, remoteDefault, targetBranch } from "./dispatch-git.ts";
@@ -168,7 +169,9 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
   };
 
   /** The line on stdin, and the bytes after it. Throws with the reason a task cannot start. */
-  async function inputOf(t: WorkerTask): Promise<{ input: TaskInput; bundle?: Buffer }> {
+  async function inputOf(
+    t: WorkerTask,
+  ): Promise<{ input: TaskInput; bundle?: Buffer; back?: string[] }> {
     const base = targetBranch(dir) ?? (await remoteDefault(repoDir, "origin"));
     if (!base) throw new Error("origin's default branch cannot be read, so there is no base");
     const ident = async (k: string) => (await git(repoDir, ["config", k])).out;
@@ -198,7 +201,7 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
       const state = JSON.stringify({ target: { branch: base } });
       return {
         input: { ...common, files: { "migration.json": state } },
-        bundle: await bundleOf(repoDir, have),
+        bundle: await gitBytes(repoDir, ["bundle", "create", "-", ...have]),
       };
     }
     // An ssh remote needs a key the container does not have; the token works over https.
@@ -223,6 +226,9 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
       throw new Error(
         "no Claude credential to give the container: the machine's own login stays on the machine",
       );
+    // Before any credential is read: a brief the container cannot follow is refused, not sent half-blind.
+    const ship = shipBrief(t.job.prompt, t.job.agent, dir);
+    if ("refused" in ship) throw new Error(`not sent to a container: ${ship.refused}`);
     const tools = o.tools?.(t.job.agent);
     if (tools && "error" in tools) throw new Error(tools.error);
     const files = Object.fromEntries(
@@ -234,12 +240,24 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
     return {
       input: {
         ...common,
+        task: { ...t, job: { ...t.job, prompt: ship.prompt } },
         remote,
         files,
         git: token,
         claude: claude as Record<string, string>,
         tools: tools ?? undefined,
+        ship: ship.files,
+        back: ship.back,
+        source: ship.source?.sha,
       },
+      // The cut, not the working tree (someone's uncommitted edits), and never an `.env*` (`transpile.ts`).
+      bundle: ship.source
+        ? await gitBytes(ship.source.repo, [
+            ...["archive", "--format=tar", ship.source.sha, "--", "."],
+            ":(exclude,glob)**/.env*",
+          ])
+        : undefined,
+      back: ship.back,
     };
   }
 
@@ -249,7 +267,7 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
     beat: () => void,
     started: () => void,
   ): Promise<TaskResult> {
-    const { input, bundle } = await inputOf(t);
+    const { input, bundle, back } = await inputOf(t);
     const name = `parity-worker-${ownerOf(dir)}-${randomBytes(4).toString("hex")}`;
     const args = [
       ...["run", "--rm", "-i", "--init", "--name", name],
@@ -308,7 +326,7 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
           status: signal.aborted ? "aborted" : "failed",
           reason: `the container ended without a result (exit ${r.code}): ${hide(r.err, input).slice(-300)}`,
         };
-      takeBack(dir, t, got.files);
+      takeBack(dir, t, got, back);
       return got.result;
     } finally {
       signal.removeEventListener("abort", onAbort);
@@ -342,26 +360,17 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
   };
 }
 
-/** Local refs into bytes: no remote, no filter, none of the hub's variables. */
-function bundleOf(repoDir: string, refs: string[]): Promise<Buffer> {
+/** A local git's output as bytes (a bundle, an archive): no remote, no filter, none of the hub's variables. */
+function gitBytes(repoDir: string, cmd: string[]): Promise<Buffer> {
   return new Promise((done, fail) => {
-    const args = [
-      "-c",
-      "core.hooksPath=/dev/null",
-      "-C",
-      repoDir,
-      "bundle",
-      "create",
-      "-",
-      ...refs,
-    ];
+    const args = ["-c", "core.hooksPath=/dev/null", "-C", repoDir, ...cmd];
     const env = { PATH: process.env.PATH, HOME: process.env.HOME };
     const child = spawn("git", args, { env, stdio: ["ignore", "pipe", "ignore"] });
     const chunks: Buffer[] = [];
     child.stdout.on("data", (c: Buffer) => chunks.push(c));
     child.once("error", fail);
     child.once("close", (code) =>
-      code === 0 ? done(Buffer.concat(chunks)) : fail(new Error(`git bundle exited ${code}`)),
+      code === 0 ? done(Buffer.concat(chunks)) : fail(new Error(`git ${cmd[0]} exited ${code}`)),
     );
   });
 }

@@ -1,0 +1,149 @@
+/**
+ * The one place where a brief's hub paths become a container's (#1009's review). Every loop builds its briefs
+ * with the hub's paths, and a container has none of the hub's disk. So before an agent's container starts:
+ *
+ *   - every path the brief names under the migration's `.parity/` or its runs' folder (`parity-output/`) goes in
+ *     with the task, and so does every path those files name in turn (the porter's capture names its run);
+ *   - a path in the source repository is read at the migration's cut (`source.snapshot.sha`), which goes in as
+ *     a `git archive`. That is the same tree the transpiler copies, without the history and never an `.env*`;
+ *   - the brief is rewritten to where both land (`HERE`, which the entry replaces with its own root);
+ *   - any other path of this machine that the brief names refuses the task, with the path. A new path in a brief
+ *     then fails loudly. It does not leave an agent reading files that are not there while its push still counts.
+ *
+ * What an agent was asked to write into `.parity/` (`WRITES`) is the one thing taken back, at the path the hub
+ * named. A path the container names is never used.
+ */
+import { lstatSync, readFileSync, readdirSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join, relative, resolve, sep } from "node:path";
+import { defaultOutput, readJson } from "./data.ts";
+
+/** The task's root as a shipped brief writes it. Inside, `worker-task.ts` puts its own root in its place. */
+export const HERE = "/parity-task";
+/** Where `.parity/`, the runs and the source land under the task's root. */
+export const PARITY_AT = ".parity";
+const OUTPUT_AT = "parity-output";
+export const SOURCE_AT = "source";
+/** What an agent writes into `.parity/` for the hub to read next: the brief's line that names it. */
+const WRITES: Record<string, string[]> = {
+  triager: ["issues_path"],
+  "card-reviewer": ["review_path"],
+};
+/** It travels in one JSON line on stdin, in base64. A capture is a few MB; past this a container is not the place. */
+const MAX_SHIP = 64 << 20;
+/** A file this big is data (a bundle, an image), not a brief: shipped as it is, never read for paths. */
+const MAX_SCANNED = 4 << 20;
+
+export interface Shipment {
+  prompt: string;
+  /** Files of `.parity/` and of the runs, by their path under the task's root, in base64. */
+  files: Record<string, string>;
+  /** Paths under `.parity/` the hub takes back after the task. */
+  back: string[];
+  /** Set when the brief names a path in the source repository. */
+  source?: { repo: string; sha: string };
+}
+
+const END = `[^\\s"'\`,;)\\]}>]*`;
+const literal = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const under = (root: string, p: string) => p === root || p.startsWith(root + sep);
+
+/**
+ * An absolute path of this machine that a brief names: two segments or more, so a page path (`/`, `/p/shoe`) that
+ * happens to exist is not one, and under the home or the temporary directory, where a migration's files are.
+ */
+const HUB_PATH = /(?<![\w.:~/-])\/[\w.@+~-]+(?:\/[\w.@+~-]+)+/g;
+const onThisMachine = (p: string) =>
+  (under(homedir(), p) || under(tmpdir(), p)) && !!lstatSync(p, { throwIfNoEntry: false });
+
+/** The brief and what goes with it, or why it cannot go to a container. */
+export function shipBrief(
+  prompt: string,
+  agent: string,
+  dirIn: string,
+): Shipment | { refused: string } {
+  const dir = resolve(dirIn);
+  const state = readJson<{ source?: { repo?: unknown; snapshot?: { sha?: unknown } } }>(
+    join(dir, "migration.json"),
+  );
+  const repo = typeof state?.source?.repo === "string" ? resolve(state.source.repo) : null;
+  const sha = state?.source?.snapshot?.sha;
+  const output = resolve(defaultOutput(dir));
+  // The longer root first: a source checked out inside the target's folder is still the source.
+  const roots = [
+    { hub: dir, at: PARITY_AT },
+    ...(under(dir, output) ? [] : [{ hub: output, at: OUTPUT_AT }]),
+    ...(repo && !under(dir, repo) ? [{ hub: repo, at: SOURCE_AT }] : []),
+  ].sort((a, b) => b.hub.length - a.hub.length);
+  const pattern = new RegExp(
+    `(${roots.map((r) => literal(r.hub)).join("|")})(?=[/\\s"'\`,;)\\]}>]|$)(${END})`,
+    "g",
+  );
+  const files: Record<string, string> = {};
+  let size = 0;
+  let source = false;
+  const queue: Array<{ path: string; r: (typeof roots)[number] }> = [];
+  const seen = new Set<string>();
+  /** The text with each root's paths rewritten; what they name under `.parity/` is queued. */
+  const map = (text: string) =>
+    text.replace(pattern, (_, root: string, rest: string) => {
+      const r = roots.find((x) => x.hub === root) as (typeof roots)[number];
+      if (r.at === SOURCE_AT) source = true;
+      else queue.push({ path: join(r.hub, rest), r });
+      return `${HERE}/${r.at}${rest}`;
+    });
+  /** The first path of this machine that is not under a root, in text already mapped. */
+  const left = (text: string) => text.match(HUB_PATH)?.find((p) => onThisMachine(p));
+
+  const out = map(prompt);
+  const stray = left(out);
+  if (stray)
+    return { refused: `the brief names ${stray}, which is on the hub's disk and is not sent` };
+  while (queue.length) {
+    const { path, r } = queue.pop() as (typeof queue)[number];
+    if (seen.has(path)) continue;
+    seen.add(path);
+    const st = lstatSync(path, { throwIfNoEntry: false });
+    // A root itself is never walked: `.parity/` holds every worktree, and the container's own `.parity/` stands
+    // for it with the four files it always gets.
+    if (!st || st.isSymbolicLink() || path === r.hub) continue;
+    if (st.isDirectory()) {
+      for (const f of readdirSync(path)) queue.push({ path: join(path, f), r });
+      continue;
+    }
+    if (!st.isFile()) continue;
+    size += st.size;
+    if (size > MAX_SHIP)
+      return {
+        refused: `what the brief names under .parity/ is over ${MAX_SHIP >> 20} MB (at ${path})`,
+      };
+    let bytes = readFileSync(path);
+    if (st.size <= MAX_SCANNED && !bytes.includes(0)) {
+      const text = map(bytes.toString("utf8"));
+      const stray = left(text);
+      if (stray)
+        return { refused: `${path} names ${stray}, which is on the hub's disk and is not sent` };
+      bytes = Buffer.from(text);
+    }
+    files[join(r.at, relative(r.hub, path))] = bytes.toString("base64");
+  }
+  if (source && !(repo && typeof sha === "string" && /^[0-9a-f]{40}$/.test(sha)))
+    return {
+      refused:
+        "the brief names the source repository, and no source.snapshot.sha is recorded to send it at",
+    };
+  const back = (WRITES[agent] ?? []).flatMap((k) => {
+    const p = new RegExp(`^${k}: (.+)$`, "m").exec(prompt)?.[1]?.trim();
+    return p && under(dir, resolve(p)) && resolve(p) !== dir ? [relative(dir, resolve(p))] : [];
+  });
+  return {
+    prompt: out,
+    files,
+    back,
+    ...(source ? { source: { repo: repo as string, sha: sha as string } } : {}),
+  };
+}
+
+/** A path from the line, under a root: never absolute, never above it. */
+export const safeRel = (rel: string) =>
+  !!rel && !rel.startsWith("/") && !rel.split(/[\\/]/).some((s) => s === ".." || s === "");
