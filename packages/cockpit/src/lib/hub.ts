@@ -450,7 +450,7 @@ export interface MilestonesReport {
   milestones: MilestoneView[];
 }
 export const loadMilestones = () => get<MilestonesReport>("/api/milestones");
-export type SettingKey = "notifyUrl" | "publicUrl" | "prodUrl" | "candUrl" | "adminToken" | "token" | "chatUrl" | "chatRoom" | "chatBotId" | "chatBotToken" | "chatSigningSecret";
+export type SettingKey = "notifyUrl" | "publicUrl" | "prodUrl" | "candUrl" | "adminToken" | "token" | "chatUrl" | "chatRoom" | "chatBotId" | "chatBotToken" | "chatSigningSecret" | "machinePrices";
 export interface SettingView {
   key: SettingKey;
   secret: boolean;
