@@ -14,7 +14,7 @@ const hub = (over: Partial<HubOverview> = {}): Pick<HubOverview, "runState" | "s
 const ms = (estimate: unknown): MilestonesReport =>
   ({ source: "x", hasPlan: true, active: "m1", capacity: {}, milestones: [{ id: "m1", name: "Fluxo de compra", estimate }] }) as unknown as MilestonesReport;
 
-describe("verdict strip data", () => {
+describe("verdict data", () => {
   it("answers 1: a stopped run says how long, the last event, phase and round", () => {
     const v = buildVerdict(hub(), 0, null, NOW);
     expect(v.run).toMatchObject({ status: "stopped", label: "Parado", since: "3h13", phase: "go-live", round: 10, total: 10, tone: "bad" });
@@ -27,13 +27,12 @@ describe("verdict strip data", () => {
   it("answers 2: questions and a spent budget are named together", () => {
     const v = buildVerdict(hub(), 5, null, NOW);
     expect(v.blockers.map((b) => b.kind)).toEqual(["questions", "budget"]);
-    expect(v.blockTitle).toBe("5 perguntas e o orçamento");
+    expect(v.blockers.map((b) => b.label)).toEqual(["5 perguntas", "o orçamento"]);
   });
-  it("nothing blocking says so, and one question is singular", () => {
+  it("nothing blocking is no blocker, and one question is singular", () => {
     const ok = buildVerdict(hub({ state: { phase: "x", round: 2, budget: { fixRounds: 10, used: 2 } } }), 0, null, NOW);
     expect(ok.blockers).toEqual([]);
-    expect(ok.blockTitle).toBe("Nada te bloqueia");
-    expect(buildVerdict(hub({ state: { round: 1, budget: { fixRounds: 10, used: 1 } } }), 1, null, NOW).blockTitle).toBe("1 pergunta");
+    expect(buildVerdict(hub({ state: { round: 1, budget: { fixRounds: 10, used: 1 } } }), 1, null, NOW).blockers.map((b) => b.label)).toEqual(["1 pergunta"]);
   });
   it("a waiting-owner halt is the questions again, not a second blocker", () => {
     const v = buildVerdict(hub({ runState: { status: "stopped", lastEventAt: null, ageMin: 5, reason: null, halts: [{ reason: "waiting-owner", sinceMin: 5, sentence: "" }] }, state: { round: 1, budget: { fixRounds: 10, used: 1 } } }), 2, null, NOW);

@@ -640,7 +640,7 @@ export function LaunchNote() {
         {note.accounts ? (
           <a className="inline-flex min-h-11 items-center font-semibold underline underline-offset-2" href="/settings#contas">{N.accounts}</a>
         ) : (
-          <a className="inline-flex min-h-11 items-center font-semibold underline underline-offset-2" href={note.step === "contract" ? "#run-contract" : "#run-loop"}>{note.step === "contract" ? N.contract : N.run}</a>
+          <a className="inline-flex min-h-11 items-center font-semibold underline underline-offset-2" href="#waiting-on-you">{note.step === "contract" ? N.contract : N.run}</a>
         )}
         <button type="button" className="min-h-11 text-xs underline" onClick={close}>{N.dismiss}</button>
       </p>

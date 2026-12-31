@@ -36,6 +36,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   says "structure only: products differ". A section the plan decided is left out of the page's figure and listed with
   the decision and who set it, beside the figure with it. Plan decision notes now say who set the row
   (`plan skipped (set by human): …`). A deco page on both sides comes out byte for byte as before.
+* **The first screen of a migration says what happens now and what to do (#1075).** One sentence with the store's
+  name and one button, from a pure function over what the hub already serves: *Tudo pronto para começar* with the
+  contract in words and **Começar** (confirm, then start: the form's one click); the setup steps as a live list with
+  their state and time, side by side; the page, card, agents and workers while it runs; the open question with its
+  options as buttons, right there; why and since when it stopped, with the button that solves it (Retomar, Conectar
+  conta, Aumentar orçamento); the result and the go-live PR. "Nada precisa de você" only for a run that runs with no
+  open question; what was not read is said as unknown. Then the store's % and a table of page kinds (routes, %
+  migrated, score, next step) from the inventory, then cost and time; everything else in a closed *Detalhes*, the
+  contract in words with the raw values one more click away. The header names the store and the move ("VTEX IO →
+  FastStore v4") with Pausar / Retomar, and the machine is one chip, only when it limits the run. Replaces the
+  desktop dashboard, the phone's overview, the verdict strip and the *Contrato da execução* / *Execução* sections;
+  the MCP App draws the same screen. The run loop writes `run-step-start {id, step, attempt}` before each step;
+  `/api/hub`'s `state` carries `stack` and `platform` (additive); a start refused for want of an account answers
+  `fix: "accounts"`. See `docs/hub.md`.
+
+* **Start a migration from one screen (#1065).** The hub's six-step wizard is one page: the store (detected as soon
+  as it is picked, pasted or entered), the destination, a preset (*igual ao atual*, *igual, só que mais rápido*,
+  *redesign pelo Figma*) over the existing options, where the code goes (a new repository, or a branch of an existing
+  one: `target.branch` in the intake), all other options closed, and one button. `POST /api/intake/launch` takes
+  `start: true`: it launches, confirms the contract as the request's person and starts the run, the same checks as
+  the three calls before it; a step after the launch that fails answers `started: false` with the step and the
+  migration's id, and a second launch of the same store meanwhile is refused. A hub with no migration opens on this
+  form. New intake option `scope.markup` (`as-source` | `free`): keep production's HTML structure as an aim, never
+  with extra code. See `docs/hub.md`, "New migration".
+
 * **The inventory first: every route and section of the store, and how much of it is migrated (#1066).**
   `parity inventory --prod <url>` (no `--kind`) reads production without a browser or a model: routes from every
   child sitemap, the navigation, one level of links from each template and the platform's declared routes, each
