@@ -1749,6 +1749,7 @@ program
       .option("--no-browser", "Take no task that needs a browser")
       .option("--private-http", "Allow plain http to a private network address (a home or office network you trust)")
       .option("--credential-file <path>", "A file holding the machine credential")
+      .option("--own-account", "Run agents on this computer's own Claude login, kept here and never sent; only for a migration with no organization")
       .option("--root <dir>", "Where the tasks' folders go (default: a new folder in the system's temp dir, removed at the end)")
       .action(async (opts) => {
         const { joinWorker } = await import("./commands/worker-join.ts");

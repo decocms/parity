@@ -67,6 +67,11 @@ export interface TaskInput {
    * branch goes back as `TaskOutput.commits`, for the hub to push.
    */
   code?: number;
+  /**
+   * A joined worker's agent runs on that worker's own login (`--own-account`): no `claude` comes, and the worker
+   * hands the agent the credential it holds in memory (`runWorkerTask`'s `ownAccount`).
+   */
+  ownAccount?: true;
 }
 
 /** What it prints on stdout. Anything else there is somebody else's output. */
@@ -102,6 +107,11 @@ export async function runWorkerTask(
     signal: AbortSignal;
     say: (line: { beat: true } | TaskOutput) => void;
     dispatch?: LocalWorkerOptions["dispatch"];
+    /**
+     * A joined worker's own login, held in its memory (`parity worker join --own-account`), for a task the hub sent
+     * as `ownAccount`. Absent there, the task fails: it never falls back to whatever login this machine has.
+     */
+    ownAccount?: LocalWorkerOptions["credential"];
     /** Told the deadline, once read: the command makes sure the process ends past it. */
     deadline?: (ms: number) => void;
   },
@@ -181,10 +191,18 @@ export async function runWorkerTask(
   // `githubEnv()`, what an agent reaches GitHub with when the organization gave no tools, reads it here.
   if (input.git && !input.tools) process.env.GH_TOKEN = input.git;
   const { claude, tools } = input;
+  const own = input.ownAccount && !claude && !("argv" in input.task.job);
   const worker = localWorker({
     dir,
     repoDir,
-    credential: claude ? () => ({ label: "container", env: claude }) : undefined,
+    credential: claude
+      ? () => ({ label: "container", env: claude })
+      : own
+        ? (o.ownAccount ??
+          (() => ({
+            error: "the hub sent a task for this worker's own account, and it brought none",
+          })))
+        : undefined,
     ...(claude ? { modelRelay: true as const } : {}),
     tools: tools ? () => tools : undefined,
     // A yes is a seal only the hub's memory can check, and this process is not the hub.

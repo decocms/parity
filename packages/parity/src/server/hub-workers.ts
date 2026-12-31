@@ -71,6 +71,7 @@ export function capsOf(b: Record<string, unknown>): JoinCaps | string {
     roles: roles as string[],
     parallel: parallel && Number.isInteger(parallel) && parallel >= 1 ? parallel : 1,
     version: typeof b.version === "string" ? b.version.slice(0, 40) : undefined,
+    ownAccount: b.ownAccount === true,
   };
 }
 
@@ -116,7 +117,12 @@ export function workerDoor(o: WorkerDoorOptions) {
           error: `this worker has parity ${caps.version ?? "(unknown)"} and the hub ${getPackageVersion()}: install the hub's version on the worker`,
         });
       try {
-        return sendJson(res, 200, o.board.join(machine, mig.dir, caps));
+        // The migration's organization, not the credential's: the board keeps a worker's own account only on none.
+        return sendJson(
+          res,
+          200,
+          o.board.join({ ...machine, org: mig.orgId ?? null }, mig.dir, caps),
+        );
       } catch (e) {
         return sendJson(res, 409, { error: (e as Error).message });
       }

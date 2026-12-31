@@ -1084,6 +1084,10 @@ export interface JoinedWorkerView {
   joinedAt: string;
   seenAt: string;
   leaving: "after" | "now" | null;
+  /** Whose model account its agents run on: its own (`--own-account`), or the hub's. Absent from an older hub. */
+  account?: "own" | "hub";
+  /** Its own account hit its usage limit: no agent task goes to it until then. */
+  limitedUntil?: string;
   tasks: Array<{ task: string; role: string; card?: string; page?: string; since: string }>;
 }
 /** `GET /api/workers`: the computers joined to this migration, in the hub's memory. Not in a host (no tool reads it). */

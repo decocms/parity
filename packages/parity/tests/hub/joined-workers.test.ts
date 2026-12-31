@@ -112,6 +112,104 @@ describe("the joined worker", () => {
     expect(own).toEqual(["a"]);
   });
 
+  const caps = { name: "own", browser: true, roles: [], parallel: 1, ownAccount: true };
+
+  it("keeps a worker's own account only for a migration with no organization, said as none", async () => {
+    const { r, board, own, w, lease } = setup({ CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-x" });
+    // An organization's, and a caller that did not say whose: both refused, in words.
+    for (const org of ["org_example", undefined]) {
+      const got = board.join({ id: "m1", org }, r.dir, caps);
+      expect(got.ownAccount).toEqual({
+        accepted: false,
+        reason: expect.stringContaining("organization"),
+      });
+    }
+    expect(board.view(r.dir).workers.map((x) => x.account)).toEqual(["hub", "hub"]);
+    expect(await soon(w.run(fixer("a"), lease))).toMatchObject({ output: "own" });
+    expect(own).toEqual(["a"]);
+    expect(board.join({ id: "m2", org: null }, r.dir, caps).ownAccount).toEqual({ accepted: true });
+    expect(board.view(r.dir).workers.map((x) => x.account)).toEqual(["hub", "hub", "own"]);
+  });
+
+  it("sends an agent the relay cannot carry to a worker's own account, with no login of the hub's", async () => {
+    const hubLogin = `sk-ant-oat01-${"h".repeat(30)}`;
+    const { r, board, own, w, lease } = setup({ CLAUDE_CODE_OAUTH_TOKEN: hubLogin });
+    const { worker } = board.join({ id: "m1", org: null }, r.dir, caps);
+    const run = w.run(fixer("a"), lease);
+    const offer = await take(board, "m1", worker);
+    expect(offer.body.toString("latin1")).not.toContain(hubLogin);
+    const input = JSON.parse(
+      offer.body.subarray(0, offer.body.indexOf(10)).toString(),
+    ) as TaskInput;
+    expect(input.ownAccount).toBe(true);
+    expect(input.claude).toBeUndefined();
+    expect(board.relayOf(offer.lease)).toBeNull();
+    await board.deliver(
+      "m1",
+      worker,
+      offer.lease,
+      { result: { status: "done" }, files: {} },
+      r.dir,
+    );
+    expect(await run).toMatchObject({ status: "done" });
+    expect(own).toEqual([]);
+  });
+
+  it("goes through the relay when it can, even to a worker that brought its own account", async () => {
+    const { r, board, w, lease } = setup();
+    const { worker } = board.join({ id: "m1", org: null }, r.dir, caps);
+    const run = w.run(fixer("a"), lease);
+    const offer = await take(board, "m1", worker);
+    const input = JSON.parse(
+      offer.body.subarray(0, offer.body.indexOf(10)).toString(),
+    ) as TaskInput;
+    expect(input.ownAccount).toBeUndefined();
+    expect(input.claude?.ANTHROPIC_BASE_URL).toBe(`/api/worker/relay/${offer.lease}`);
+    await board.deliver(
+      "m1",
+      worker,
+      offer.lease,
+      { result: { status: "done" }, files: {} },
+      r.dir,
+    );
+    expect(await run).toMatchObject({ status: "done" });
+  });
+
+  it("rests a worker whose own account hit its limit, and hands its task on instead of ending it `limited`", async () => {
+    const { r, board, own, w, lease } = setup({ CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-x" });
+    const { worker } = board.join({ id: "m1", org: null }, r.dir, caps);
+    const run = w.run(fixer("a"), lease);
+    const offer = await take(board, "m1", worker);
+    const resetAt = new Date(Date.now() + 3_600_000).toISOString();
+    await board.deliver(
+      "m1",
+      worker,
+      offer.lease,
+      { result: { status: "limited", limit: "usage", resetAt }, files: {} },
+      r.dir,
+    );
+    // The loops pause a whole run on `limited`: the hub's own does it instead.
+    expect(await run).toEqual({ status: "done", output: "own" });
+    expect(board.view(r.dir).workers[0]?.limitedUntil).toBe(resetAt);
+    // Resting, it is not offered the next one; commands still go to it.
+    expect(await soon(w.run(fixer("b"), lease))).toMatchObject({ output: "own" });
+    expect(own).toEqual(["a", "b"]);
+    expect(board.canServe(r.dir, { browser: false, role: "command" })).toBe(true);
+    // Its per-task budget is not its account: that one ends as it did.
+    const { worker: w2 } = board.join({ id: "m2", org: null }, r.dir, caps);
+    const run2 = w.run(fixer("c"), lease);
+    const offer2 = await take(board, "m2", w2);
+    await board.deliver(
+      "m2",
+      w2,
+      offer2.lease,
+      { result: { status: "limited", limit: "budget" }, files: {} },
+      r.dir,
+    );
+    expect(await run2).toMatchObject({ status: "limited", limit: "budget" });
+    expect(board.view(r.dir).workers.find((x) => x.id === w2)?.limitedUntil).toBeUndefined();
+  });
+
   it("knows what needs a browser: an agent with a shell or Playwright, a command that names one", () => {
     expect(needsOf(fixer("a"))).toEqual({ browser: true, role: "fixer" });
     expect(needsOf(command("b", ["bun", "run", "build"]))).toEqual({

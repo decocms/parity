@@ -142,6 +142,23 @@ describe("the hub's doors for joined workers", () => {
     await join_(cred.orgA, "other");
   });
 
+  it("takes a worker's own account only for a migration with no organization, and says why not", async () => {
+    const offered = { ...caps, ownAccount: true };
+    const plain = await (await call("/m/acme/api/worker/join", offered, cred.plain)).json();
+    expect(plain.ownAccount).toEqual({ accepted: true });
+    const org = await call("/m/other/api/worker/join", offered, cred.orgA);
+    expect(org.status).toBe(200);
+    const said = await org.json();
+    expect(said.ownAccount).toEqual({
+      accepted: false,
+      reason: expect.stringContaining("organization"),
+    });
+    expect(board.view(other).workers.find((w) => w.id === said.worker)?.account).toBe("hub");
+    expect(board.view(acme).workers.find((w) => w.id === plain.worker)?.account).toBe("own");
+    board.remove(acme, plain.worker, "now");
+    board.remove(other, said.worker, "now");
+  });
+
   it("caps every body, and refuses a worker of another version", async () => {
     const big = (n: number) => JSON.stringify({ name: "x".repeat(n) });
     expect((await call("/m/acme/api/worker/join", null, cred.plain, big(20 << 10))).status).toBe(
