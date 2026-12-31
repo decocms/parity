@@ -289,36 +289,36 @@ describe("the machine's own git and gh files, for a signed-in organization's chi
     expect(commitAuthor(direct)).toBe("Repo Person <repo@example.com>");
   });
 
-  it("the kept settings are a file of the user's alone, with no credential in it", () => {
-    // A proxy with a password in its address is a secret: it is not copied (HTTPS_PROXY passes as it is).
-    writeFileSync(
-      join(home, ".gitconfig"),
-      readFileSync(join(home, ".gitconfig"), "utf8").replace(
-        "http://proxy.example.com",
-        "http://op:hunter2@proxy.example.com",
-      ),
-    );
-    forgetMachineSettings();
-    const env = withGitAccess(
-      () => A,
-      () => gitChildEnv(process.env),
-    );
-    const file = env.GIT_CONFIG_GLOBAL as string;
-    expect(file.startsWith(home)).toBe(true);
-    expect(statSync(file).mode & 0o777).toBe(0o600);
-    const text = readFileSync(file, "utf8");
-    expect(text).toContain("Operator");
-    expect(text).not.toContain("hunter2");
-    expect(text).not.toContain("proxy.example.com");
-    expect(text).not.toContain(OPERATOR);
-    expect(text).not.toContain("operator-keychain");
-    expect(text).not.toContain("mirror.example.com");
-    // Nothing of the machine's goes in the variables either: git's own count is toolsEnv's.
-    expect(Object.keys(env).filter((k) => /^GIT_CONFIG_KEY_/.test(k)).length).toBe(
-      Number(env.GIT_CONFIG_COUNT),
-    );
-    expect(JSON.stringify(env)).not.toContain("Operator");
-  });
+  it.each(["http://op:hunter2@proxy.example.com", "op:hunter2@proxy.example.com"])(
+    "the kept settings are a file of the user's alone, with no credential in it: %s",
+    (proxy) => {
+      // A proxy with a password in its address is a secret: it is not copied (HTTPS_PROXY passes as it is).
+      writeFileSync(
+        join(home, ".gitconfig"),
+        readFileSync(join(home, ".gitconfig"), "utf8").replace("http://proxy.example.com", proxy),
+      );
+      forgetMachineSettings();
+      const env = withGitAccess(
+        () => A,
+        () => gitChildEnv(process.env),
+      );
+      const file = env.GIT_CONFIG_GLOBAL as string;
+      expect(file.startsWith(home)).toBe(true);
+      expect(statSync(file).mode & 0o777).toBe(0o600);
+      const text = readFileSync(file, "utf8");
+      expect(text).toContain("Operator");
+      expect(text).not.toContain("hunter2");
+      expect(text).not.toContain("proxy.example.com");
+      expect(text).not.toContain(OPERATOR);
+      expect(text).not.toContain("operator-keychain");
+      expect(text).not.toContain("mirror.example.com");
+      // Nothing of the machine's goes in the variables either: git's own count is toolsEnv's.
+      expect(Object.keys(env).filter((k) => /^GIT_CONFIG_KEY_/.test(k)).length).toBe(
+        Number(env.GIT_CONFIG_COUNT),
+      );
+      expect(JSON.stringify(env)).not.toContain("Operator");
+    },
+  );
 
   it("the target repository step's smaller environment keeps every one of these, and none of the hub's keys", () => {
     vi.stubEnv("ANTHROPIC_API_KEY", "sk-ant-of-the-hub");

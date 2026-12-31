@@ -138,7 +138,8 @@ function machineSettings(): Array<[string, string]> {
     if (
       /^(system|global)$/.test(fields[i] as string) &&
       KEPT.test(key) &&
-      !/:\/\/[^/]*@/.test(value.join("\n"))
+      // With or without a scheme: git takes `user:password@host` too.
+      !(key === "http.proxy" && value.join("\n").includes("@"))
     )
       settings.push([key, value.join("\n")]);
   }
