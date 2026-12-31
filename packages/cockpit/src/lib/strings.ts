@@ -961,7 +961,6 @@ export const S = {
     designRemove: "remover",
     designTokenFirst: "Digite o token de admin no fim da página para enviar o arquivo.",
   },
-  /** The first screen of a migration (#1075). The state card's sentences are `lib/home.ts`'s, tested there. */
   /** "Medir agora" (#907): a reading asked by hand, outside the round. */
   measure: {
     title: "Medir agora",
@@ -975,6 +974,7 @@ export const S = {
     found: (n: number) => `${n} achado${n === 1 ? "" : "s"}`,
     report: "relatório",
   },
+  /** The first screen of a migration (#1075). The state card's sentences are `lib/home.ts`'s, tested there. */
   mig: {
     aria: "o que acontece agora",
     technical: "Ver o motivo técnico",
