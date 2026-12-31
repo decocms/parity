@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { INHERITED } from "../src/hub/dispatch.ts";
+import { generalChat } from "../src/hub/general-chat.ts";
 import { pluginRefusal } from "../src/plugin-handshake.ts";
 import { makeTmpDir } from "./helpers/tmp-dir.ts";
 
@@ -55,6 +56,25 @@ describe("pluginRefusal (#907)", () => {
     expect(pluginRefusal({ cliVersion: "1.0.0", env, ownRoot: own })).toBeNull();
     // The same plugin from anywhere else is an old install.
     expect(pluginRefusal({ cliVersion: "1.0.0", env, ownRoot: tmp.path })).not.toBeNull();
+  });
+
+  it("lets the hub's own sessions run with an old plugin installed, which is what they load from an npm install", () => {
+    const env = { PARITY_PLUGIN_ROOT: plugin("parity", "0.40.0") };
+    expect(pluginRefusal({ cliVersion: "1.0.0", env })).toContain("/plugin");
+    expect(pluginRefusal({ cliVersion: "1.0.0", env: { ...env, PARITY_HUB_SESSION: "1" } })).toBeNull();
+  });
+
+  it("is told by the hub's chat that the session is the hub's", async () => {
+    const claude = join(tmp.path, "claude.sh");
+    const seen = join(tmp.path, "seen");
+    writeFileSync(claude, `#!/bin/sh\necho "[$PARITY_HUB_SESSION]" > ${seen}\n`, { mode: 0o755 });
+    process.env.PARITY_CLAUDE_BIN = claude;
+    try {
+      expect(generalChat(join(tmp.path, "chat")).send("hi", [])).toEqual({ ok: true });
+      await vi.waitFor(() => expect(readFileSync(seen, "utf8")).toBe("[1]\n"), { timeout: 5000 });
+    } finally {
+      delete process.env.PARITY_CLAUDE_BIN;
+    }
   });
 
   it("lets a 1.x CLI run from a terminal", () => {
