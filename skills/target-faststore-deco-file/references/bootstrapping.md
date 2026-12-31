@@ -59,5 +59,5 @@ content) and the images it downloaded (`assets/content/`). Pages become
 `Footer.json`, each section keyed `site/sections/<Name>.tsx`; images land in
 `public/content/`. What cannot be read from outside — scheduled or segmented
 content, which products a collection id holds — is listed in
-`.parity/content-open.json` with the page and block it was seen on, never
-filled in.
+the run's open items (`parity state get content-open.json --json`) with the
+page and block it was seen on, never filled in.

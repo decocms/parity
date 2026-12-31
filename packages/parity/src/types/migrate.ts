@@ -207,6 +207,13 @@ export interface MigratedPage {
   template?: string;
   /** What deferred-content resolution did on this page; absent on captures from before it existed. */
   deferral?: DeferralReport;
+  /**
+   * VTEX IO: the block-tree roots read on this page (`store.home`, `store.search#category`). `blocks.json` is merged
+   * across pages, so this is what ties a block to the page it was seen on. Absent off VTEX IO and on older captures.
+   */
+  vtexRoots?: string[];
+  /** VTEX IO: the page's own `<title>` and meta description, as served. */
+  head?: { title?: string; description?: string };
 }
 
 /** The full migration artifact (Phase 1 theme + Phase 2/3 pages/components). */

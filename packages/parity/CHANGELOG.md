@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **A VTEX IO store seen only from outside gets its pages as decofiles (`faststore-deco-file`).** On a live-only
+  run, the hub's `content` step writes what the capture read from the store's block tree (texts, banners, links,
+  shelves with their collection or search, menus, footer, title and description) as `.deco/blocks/*.json` on the
+  migration branch, and the images the capture downloaded into `public/content/`. What the outside cannot tell
+  (content under a condition or a schedule, which products a collection holds, a block no section maps, a section the
+  target has not registered) is listed in `.parity/content-open.json` with the page and block it was seen at. The
+  same capture writes the same files. The capture records each VTEX IO page's block-tree roots and `<head>`
+  (`capture.json`, additive).
+
 * **A hub starts with no migration (#1065).** `parity hub` on a machine without one stopped with "no such directory";
   now it starts empty and says where the first migration is created.
   A launch that fails removes the folder it made, so the same store can be launched again.

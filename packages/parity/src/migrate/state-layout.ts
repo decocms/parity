@@ -195,6 +195,7 @@ export const PARITY_ENTRIES: readonly LayoutItem[] = [
   internal("report-brand.json", "`parity report` (cache)"),
   file("cms-sweep-plan.json", "unknown writer; read by `parity plan audit`", "parity plan audit --json"),
   file("source-project.json", "`parity plan audit`, `design`", "parity plan audit --json"),
+  file("content-open.json", "the hub's content step on a live-only run into decofiles (src/hub/content-decofiles.ts): what the live site showed that the run cannot know or did not place, each with the page and block it was seen at", "parity state get content-open.json --json"),
   file("page-index.json", "`parity plan audit`", "parity plan audit --json"),
   file("audit-run.json", "`parity plan audit`", "parity plan audit --json"),
   file("framework-upgrade-report.md", "framework-upgrade phase (agent prose report)", null, { internal: true }),

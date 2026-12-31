@@ -1,0 +1,189 @@
+/**
+ * The `content` step for a target that keeps its content in the repository as decofiles (`faststore-deco-file`), on
+ * a run whose only source is the live site: what the capture saw on a VTEX IO store, written as `.deco/blocks/*.json`
+ * on the migration branch (`migrate/vtex/decofile.ts` decides what; this file only puts it there).
+ *
+ * What holds:
+ *   - Only a VTEX IO live site, read through its block tree (`blocks.json`). Any other live kind, or a capture that
+ *     read no tree, ends `unsourced` and says why: the pages stay `code`, nothing reads as written.
+ *   - The files land in a worktree of `origin/<target.branch>` (`branch-tree.ts`), so every porter after this sees
+ *     them. The same capture writes the same bytes: a second run commits nothing and publishes nothing.
+ *   - What the run cannot know or could not place goes to `content-open.json`, with the page and the block it was
+ *     seen at, and so does every section a written page names that the target's `.deco/index.ts` does not register
+ *     yet: the page renders without it until a porter registers it under that key.
+ */
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { normPath } from "../migrate/coverage.ts";
+import type { PlanPage } from "../migrate/plan.ts";
+import {
+  type OpenItem,
+  buildDecofiles,
+  decofileText,
+  registeredSections,
+} from "../migrate/vtex/decofile.ts";
+import type { VtexBlock } from "../migrate/vtex/runtime.ts";
+import type { MigratedPage } from "../types/migrate.ts";
+import { branchTarget, onMigrationBranch } from "./branch-tree.ts";
+import { readJson } from "./data.ts";
+import type { Json } from "./page-loop-record.ts";
+import { captureOut } from "./plan-step.ts";
+import { type Run, said } from "./target-repo.ts";
+
+export const CONTENT_OPEN = "content-open.json";
+const BRANCH = "parity/content";
+
+export type DecofileOutcome =
+  | { status: "unsourced"; reason: string }
+  | {
+      status: "written";
+      written: string[];
+      failed: [];
+      declined: [];
+      unsourced: string[];
+      commit: string | null;
+      open: number;
+    }
+  | { status: "waiting"; reason: string; questionId: string }
+  | { status: "failed"; reason: string };
+
+export async function writeLiveDecofiles(a: {
+  dir: string;
+  state: Json;
+  /** The plan's pages in scope, still to do. */
+  pages: PlanPage[];
+  env: NodeJS.ProcessEnv;
+  run?: Run;
+  signal: AbortSignal;
+}): Promise<DecofileOutcome> {
+  const { dir, state } = a;
+  const kind = state.source?.liveKind;
+  if (kind !== "vtex-io")
+    return {
+      status: "unsourced",
+      reason: `the live site is ${kind ?? "of no recorded kind (source.liveKind)"}: only a VTEX IO store's block tree is read into decofiles`,
+    };
+  const prod = state.source?.prodUrl;
+  const host = typeof prod === "string" && URL.canParse(prod) ? new URL(prod).host : "";
+  const runDir = join(captureOut(dir), host);
+  const blocks = host ? readJson<VtexBlock[]>(join(runDir, "blocks.json")) : null;
+  if (!blocks?.length)
+    return {
+      status: "unsourced",
+      reason: `the capture read no VTEX IO block tree (${join(runDir, "blocks.json")}): the plan step's capture writes it`,
+    };
+  const capture = readJson<{ pages?: MigratedPage[]; contentMap?: Record<string, string> }>(
+    join(runDir, "capture.json"),
+  );
+  const wanted = new Set(a.pages.map((p) => normPath(p.path)));
+  const set = buildDecofiles({
+    pages: (capture?.pages ?? []).filter((p) => wanted.has(normPath(p.path))),
+    blocks,
+    images: capture?.contentMap ?? {},
+  });
+  const missing = a.pages
+    .map((p) => p.path)
+    .filter((p) => !set.pages.some((w) => normPath(w.path) === normPath(p)));
+  if (!set.pages.length)
+    return {
+      status: "unsourced",
+      reason: `no page in scope was seen with a block tree (${missing.join(", ") || "none in scope"})`,
+    };
+  const t = branchTarget(state.target);
+  if ("reason" in t) return { status: "failed", reason: t.reason };
+
+  const message = `content: the live site's pages as decofiles (${set.pages.length} page(s))`;
+  const out = await onMigrationBranch<DecofileOutcome>(
+    {
+      dir,
+      target: t,
+      env: a.env,
+      ...(a.run ? { run: a.run } : {}),
+      signal: a.signal,
+      pr: {
+        head: BRANCH,
+        phase: "content",
+        what: "the decofiles of the live site",
+        title: message,
+        body: "Written by parity's content step from the capture of the live site.",
+      },
+    },
+    async (tree) => {
+      const open: OpenItem[] = [...set.open];
+      for (const [file, json] of Object.entries(set.files)) {
+        mkdirSync(dirname(join(tree.path, file)), { recursive: true });
+        writeFileSync(join(tree.path, file), decofileText(json));
+      }
+      for (const img of set.assets) {
+        const from = join(runDir, img.from);
+        if (!existsSync(from)) {
+          open.push({
+            page: null,
+            at: img.from,
+            what: `the capture's ${img.from} is gone: ${img.to} was not written`,
+          });
+          continue;
+        }
+        mkdirSync(dirname(join(tree.path, img.to)), { recursive: true });
+        copyFileSync(from, join(tree.path, img.to));
+      }
+      // A page that names a section nobody registered renders without it: said, page by page, until a porter does.
+      const index = join(tree.path, ".deco", "index.ts");
+      const known = existsSync(index) ? registeredSections(readFileSync(index, "utf8")) : null;
+      const named = [
+        ...set.pages.map((p) => ({
+          page: p.path as string | null,
+          file: p.file,
+          keys: p.sections,
+        })),
+        ...Object.entries(set.files)
+          .filter(([f]) => !set.pages.some((p) => p.file === f))
+          .map(([f, j]) => ({
+            page: null,
+            file: f,
+            keys: [(j as { __resolveType: string }).__resolveType],
+          })),
+      ];
+      for (const n of named)
+        for (const k of [...new Set(n.keys)])
+          if (!known?.has(k))
+            open.push({
+              page: n.page,
+              at: n.file,
+              what: known
+                ? `section ${k} is not registered in .deco/index.ts: port it under that key, or the page renders without it`
+                : `no .deco/index.ts in the target: whether ${k} is registered cannot be told`,
+            });
+      writeFileSync(join(dir, CONTENT_OPEN), `${JSON.stringify({ items: open }, null, 2)}\n`);
+
+      const staged = await tree.git("add", "-A");
+      if (staged.exit !== 0)
+        return { status: "failed", reason: `the decofiles could not be staged: ${said(staged)}` };
+      const changed = await tree.git("status", "--porcelain");
+      let commit: string | null = null;
+      if (changed.out.trim()) {
+        const made = await tree.git(
+          ...["-c", "commit.gpgsign=false", "commit", "--no-verify", "-q", "-m", message],
+        );
+        if (made.exit !== 0)
+          return {
+            status: "failed",
+            reason: `the decofiles could not be committed: ${said(made)}`,
+          };
+        const pub = await tree.publish();
+        if (pub.status !== "pushed") return pub;
+        commit = pub.head;
+      }
+      return {
+        status: "written",
+        written: set.pages.map((p) => p.path),
+        failed: [],
+        declined: [],
+        unsourced: missing,
+        commit,
+        open: open.length,
+      };
+    },
+  );
+  return out;
+}

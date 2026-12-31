@@ -55,6 +55,12 @@ export interface Target {
    * `cms-writer`. Absent = the content is in the repository (decofiles), and the step has nothing to write.
    */
   cms?: "vtex-cms";
+  /**
+   * How a live-only run's content reaches this target, with no source repository to copy it from: `decofiles` = the
+   * hub's `content` step writes what the capture saw as `.deco/blocks/*.json` on the migration branch
+   * (`hub/content-decofiles.ts`). Absent = such a run has no content writer for this target, and says so.
+   */
+  liveContent?: "decofiles";
 }
 
 export interface TargetWorkflows {
@@ -142,6 +148,8 @@ const FASTSTORE_NEXT: Target = {
     themeAt: "src/styles/starter-theme.css",
   },
   platformLogin: true,
+  // Its content is decofiles in the repository: a VTEX IO store seen only from outside still gets its pages.
+  liveContent: "decofiles",
 };
 
 const TANSTACK_DECO: Target = {

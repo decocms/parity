@@ -88,9 +88,11 @@ import { mapVtexBlocksToFastStore } from "../migrate/vtex/faststore-map.ts";
 import {
   type VtexBlock,
   dedupeVtexBlocks,
+  readPageHead,
   readVtexBlockTree,
   readVtexStateImages,
 } from "../migrate/vtex/runtime.ts";
+import { rootOf } from "../migrate/vtex/decofile.ts";
 import { captureInteractions } from "../migrate/interactions.ts";
 import type {
   ComponentViewportVariant,
@@ -877,7 +879,7 @@ async function capturePages(
         capturedHere.push({ migrated, componentDir });
         if (!global) pageComponents.push(migrated);
       }
-      pages.push({
+      const captured: MigratedPage = {
         url: target.url,
         path: target.path,
         kind: target.kind,
@@ -885,11 +887,16 @@ async function capturePages(
         ...(target.kindEvidence ? { kindEvidence: target.kindEvidence } : {}),
         ...(target.template ? { template: target.template } : {}),
         ...(deferral ? { deferral } : {}),
-      });
+      };
+      pages.push(captured);
 
       // VTEX IO block tree + content for THIS page (merged across pages).
       const pageBlocks = cfg.vtexScrape ? await readVtexBlockTree(page) : null;
       if (pageBlocks) {
+        // The merged tree loses which page a block came from; its root says it (`migrate/vtex/decofile.ts`).
+        captured.vtexRoots = [...new Set(pageBlocks.map((b) => rootOf(b.treePath)))];
+        const head = await readPageHead(page);
+        if (head) captured.head = head;
         const refMap = collectImageRefs(pageBlocks, cfg.baseUrl);
         for (const b of rewriteBlockUrls(pageBlocks, refMap)) {
           if (!blocksByPath.has(b.treePath)) blocksByPath.set(b.treePath, b);
