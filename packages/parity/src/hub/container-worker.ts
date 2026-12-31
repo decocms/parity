@@ -401,11 +401,15 @@ export interface TaskPayload {
  * `joined` (a worker on another machine, `joined-workers.ts`): an agent's code comes as a bundle as an `argv` task's
  * does, and no GitHub token goes with it, the hub's own least of all: the hub pushes what comes back. The
  * organization's tools still go, as to a container.
+ *
+ * `ownAccount` (a joined worker that brought its own, `--own-account`): no model key is read, and none goes; the
+ * worker runs the agent on its machine's login, which never leaves it.
  */
 export async function taskInput(
   o: Pick<ContainerWorkerOptions, "dir" | "repoDir" | "credential" | "tools" | "beatMs" | "pollMs">,
   t: WorkerTask,
   joined = false,
+  ownAccount = false,
 ): Promise<TaskPayload> {
   const dir = resolve(o.dir);
   const repoDir = resolve(o.repoDir);
@@ -467,8 +471,8 @@ export async function taskInput(
     throw e;
   }
   // Read here, and kept here: the container gets the relay's address and a token (`inContainer`).
-  const key = modelKey(o.credential);
-  if ("error" in key) throw new Error(key.error);
+  const key = ownAccount ? undefined : modelKey(o.credential);
+  if (key && "error" in key) throw new Error(key.error);
   const limits = grantLimits(t.job);
   // Before any credential is read: a brief the container cannot follow is refused, not sent half-blind.
   const ship = shipBrief(t.job.prompt, t.job.agent, dir);
@@ -503,6 +507,7 @@ export async function taskInput(
       back: ship.back,
       golden: golden?.length,
       source: ship.source?.sha,
+      ...(ownAccount ? { ownAccount: true as const } : {}),
     },
     // The cut, not the working tree (someone's uncommitted edits), and never an `.env*` (`transpile.ts`).
     bundle: [

@@ -240,7 +240,7 @@ function agentCache(input: DispatchInput, scratch: string): Record<string, strin
 }
 
 /** The process's own Claude credential, used only when the hub leased none. */
-const CREDENTIAL = /^(ANTHROPIC_(API_KEY|AUTH_TOKEN|BASE_URL)|CLAUDE_CODE_OAUTH_TOKEN)$/;
+export const CREDENTIAL = /^(ANTHROPIC_(API_KEY|AUTH_TOKEN|BASE_URL)|CLAUDE_CODE_OAUTH_TOKEN)$/;
 
 function agentEnv(
   input: DispatchInput,

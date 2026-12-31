@@ -39,6 +39,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   organization (`org`) and an expiry (`expiresInDays`), both optional. Events say which worker did each task
   (`worker`, `workerKind: joined`), additive. See docs/hub.md, "Workers that join".
 
+* **A joined worker may run agents on its own account (#1071, second slice).** `parity worker join --own-account`
+  offers this computer's Claude login: when the hub's credential cannot go through the model relay (a subscription
+  login), agent tasks go to such a worker instead of all staying on the hub's computer. The login stays on the worker,
+  in memory and in the agent's own process; the hub hears only that it is offered. Only a migration with no
+  organization takes it: an organization's refuses the offer at join, in words, on the hub. A worker whose account hits
+  its usage limit is kept off agent tasks until its reset and the task goes to another worker or the hub's own, so the
+  run does not pause. The screen says per computer whose account it uses. New events `worker-account-limited`; the
+  join answer's `ownAccount`, the view's `account` and `limitedUntil`, and `account` on `worker-task`, all additive.
+
 * **The new-migration form suggests stores from a list the organization keeps elsewhere (#1068).** An admin of the
   organization points the hub at it in Configurações (an HTTPS address that answers JSON, or one tool of an MCP server,
   with a credential and, when the list names its fields its own way, a field map), tests it ("Encontrou 42 lojas")
