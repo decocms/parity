@@ -153,14 +153,7 @@ export async function runGoLiveSources(
   const plan = loadPlan(dir);
   const prod: string | undefined = state.source?.prodUrl ?? plan?.url;
   const cand = candidateOf(state);
-  const reading = (source: GoLiveSource, over: Partial<SourceReading>): SourceReading => ({
-    source,
-    status: "inconclusive",
-    cards: [],
-    cardPages: [],
-    unfiled: [],
-    ...over,
-  });
+  const reading = readingOf;
   const file = (source: GoLiveSource, issues: Issue[]) =>
     fileFindings(
       {
@@ -173,114 +166,10 @@ export async function runGoLiveSources(
 
   const SOURCES: Record<GoLiveSource, () => Promise<SourceReading>> = {
     // ---- source drift: what the source shipped since the cut (or the last reconciliation) -----------
-    drift: async () => {
-      // A head whose components are all cards, with files left over for a person: until the answer, the same
-      // reading again (its cards are not filed twice); "ported" or "deferred" accounts for them, and moves the
-      // base past that head. Read from `reconciledTo` instead, each round would card the same commits again.
-      const pending = events
-        .filter(
-          (e) => e.type === "golive-source" && (e.reading as SourceReading)?.source === "drift",
-        )
-        .map((e) => e.reading as SourceReading)
-        .filter((x) => x.cardedTo)
-        .at(-1);
-      const carded = pending?.cardedTo;
-      let from: string[] = [];
-      let left: Said[] = [];
-      if (carded && state.source?.reconciledTo?.sha !== carded) {
-        const q = questions.filter((x) => x.blocks === driftBlocks(carded)).at(-1);
-        const said = q?.answer?.trim().toLowerCase();
-        if (said === "ported" || said === "deferred") {
-          reconciled(dir, carded);
-          // Recorded, never silent: what the owner left out of the migration, by name.
-          emitEvent(dir, "drift-accounted", {
-            head: carded,
-            answer: said,
-            question: q?.id,
-            files: (pending?.unfiled ?? []).map((u) => u.what),
-          });
-        } else if (q?.status === "open")
-          return reading("drift", {
-            ...{ status: "findings", found: 0, ref: pending?.ref, cardedTo: carded },
-            ...{ unfiled: pending?.unfiled ?? [], question: q.id },
-          });
-        else {
-          from = ["--base", carded];
-          left = pending?.unfiled ?? [];
-        }
-      }
-      const r = await deps.parity(
-        ["drift", "--state", join(dir, "migration.json"), ...from, "--json"],
-        signal,
-      );
-      const out = parse(r.out);
-      if (out?.error?.code === "live_only")
-        return reading("drift", { status: "excluded", reason: out.error.message });
-      // Exit 2 is "could not tell" (no base, a failed fetch, a rewritten history): never zero drift.
-      if (r.exit === 2 || out?.error || (r.exit !== 0 && r.exit !== 1) || !out?.head?.sha)
-        return reading("drift", {
-          reason: out?.error?.message ?? `parity drift said nothing (exit ${r.exit}): ${tail(r)}`,
-        });
-      const head = String(out.head.sha);
-      if (!out.commits && !left.length) {
-        reconciled(dir, head);
-        return reading("drift", { status: "clean", found: 0, ref: head });
-      }
-      const files = (out.files ?? []) as Array<{ path: string; oldPath?: string }>;
-      const unfiled: Said[] = [...left];
-      const byComponent = new Map<string, string[]>();
-      for (const f of files) {
-        const c = plan?.components.find(
-          (x) => x.file && (x.file === f.path || x.file === f.oldPath),
-        );
-        if (!c) unfiled.push({ what: f.path, reason: "no component of the plan is built from it" });
-        else byComponent.set(c.name, [...(byComponent.get(c.name) ?? []), f.path]);
-      }
-      const issues: Issue[] = [];
-      for (const [name, paths] of byComponent) {
-        const page = plan?.pages.find((p) =>
-          (p.components ?? []).some((n) => nameKey(n) === nameKey(name)),
-        );
-        if (!page) {
-          unfiled.push({ what: name, reason: "the component is on no plan page" });
-          continue;
-        }
-        issues.push({
-          ...{
-            id: `drift:${head.slice(0, 7)}:${nameKey(name)}`,
-            severity: "high",
-            category: "functional",
-          },
-          ...{ page: page.path, check: name },
-          summary: `The source changed ${name} after the migration cut: port the change`,
-          details: `Changed since ${out.base}: ${paths.join(", ")}`,
-          verify: `git -C ${out.source} diff ${out.base}..${head} -- ${paths.join(" ")}`,
-        });
-      }
-      const filed = issues.length ? await file("drift", issues) : { cards: [], cardPages: [] };
-      if ("reason" in filed) return reading("drift", { reason: filed.reason, unfiled });
-      const found = {
-        status: "findings",
-        found: Number(out.commits) + left.length,
-        ref: head,
-      } as const;
-      // Everything up to `head` is now a card: the next reading starts there.
-      if (!unfiled.length) {
-        reconciled(dir, head);
-        return reading("drift", { ...found, cards: filed.cards, cardPages: filed.cardPages });
-      }
-      // Files no component is built from: one question, and what it is answered moves the base (above).
-      const q = parkQuestion(dir, {
-        ...{ kind: "hard-stop", phase: "go-live", applied: "blocked", blocks: driftBlocks(head) },
-        question: `The source changed ${unfiled.length} file(s) since ${out.base} that no component of the plan is built from: ${unfiled.map((u) => u.what).join(", ")}. Port what the site needs from \`git -C ${out.source} diff ${out.base}..${head} -- <file>\` into the target and answer "ported", or answer "deferred" to leave them out of this migration (recorded by name).`,
-        options: ["ported", "deferred"],
-      });
-      return reading("drift", {
-        ...found,
-        ...{ cards: filed.cards, cardPages: filed.cardPages, unfiled, cardedTo: head },
-        ...(q.ok ? { question: q.value.id } : {}),
-      });
-    },
+    drift: () =>
+      readDrift({ dir, state, plan, events, questions, signal, as: "go-live" }, deps, (issues) =>
+        file("drift", issues),
+      ),
 
     // ---- the benchmark: the pages this migration closed, timed on both sides in one run ------------
     benchmark: async () => {
@@ -447,6 +336,154 @@ export async function runGoLiveSources(
   return rec;
 }
 
+/** A reading of `source` that judged nothing unless `over` says so. */
+const readingOf = (source: GoLiveSource, over: Partial<SourceReading>): SourceReading => ({
+  source,
+  status: "inconclusive",
+  cards: [],
+  cardPages: [],
+  unfiled: [],
+  ...over,
+});
+
+/** The drift readings on record, oldest first: the go-live's and the ones an admin asked for mid-run (`drift-now.ts`). */
+const driftReadings = (events: Ev[]) =>
+  events
+    .filter((e) => e.type === "golive-source" || e.type === "drift-now-end")
+    .map((e) => e.reading as SourceReading)
+    .filter((x) => x?.source === "drift");
+
+/**
+ * Source drift: what the source shipped since the cut (or the last reconciliation), each changed file a card on the
+ * page its component is on. Two callers, one reading: the go-live sources (`as: "go-live"`), and an admin's ask
+ * in the middle of the run (`as: "run"`, `drift-now.ts`). Both start where the other left off (`reconciledTo`, or a
+ * head whose leftover files wait on their question), so neither files a commit the other already filed.
+ */
+export async function readDrift(
+  x: {
+    dir: string;
+    state: Json;
+    plan: MigrationPlan | null;
+    events: Ev[];
+    questions: ReturnType<typeof readQuestions>;
+    signal: AbortSignal;
+    /** Who reads: the question's phase and wording, and nothing else. */
+    as: "go-live" | "run";
+  },
+  deps: GoLiveSourcesDeps,
+  file: (issues: Issue[]) => Promise<{ cards: string[]; cardPages: string[] } | { reason: string }>,
+): Promise<SourceReading> {
+  const { dir, state, plan, questions, signal } = x;
+  const reading = readingOf;
+  // A head whose components are all cards, with files left over for a person: until the answer, the same
+  // reading again (its cards are not filed twice); "ported" or "deferred" accounts for them, and moves the
+  // base past that head. Read from `reconciledTo` instead, each round would card the same commits again.
+  const pending = driftReadings(x.events)
+    .filter((r) => r.cardedTo)
+    .at(-1);
+  const carded = pending?.cardedTo;
+  let from: string[] = [];
+  let left: Said[] = [];
+  if (carded && state.source?.reconciledTo?.sha !== carded) {
+    const q = questions.filter((q) => q.blocks === driftBlocks(carded)).at(-1);
+    const said = q?.answer?.trim().toLowerCase();
+    if (said === "ported" || said === "deferred") {
+      reconciled(dir, carded, x.as);
+      // Recorded, never silent: what the owner left out of the migration, by name.
+      emitEvent(dir, "drift-accounted", {
+        head: carded,
+        answer: said,
+        question: q?.id,
+        files: (pending?.unfiled ?? []).map((u) => u.what),
+      });
+    } else if (q?.status === "open")
+      return reading("drift", {
+        ...{ status: "findings", found: 0, ref: pending?.ref, cardedTo: carded },
+        ...{ unfiled: pending?.unfiled ?? [], question: q.id },
+      });
+    else {
+      from = ["--base", carded];
+      left = pending?.unfiled ?? [];
+    }
+  }
+  const r = await deps.parity(
+    ["drift", "--state", join(dir, "migration.json"), ...from, "--json"],
+    signal,
+  );
+  const out = parse(r.out);
+  if (out?.error?.code === "live_only")
+    return reading("drift", { status: "excluded", reason: out.error.message });
+  // Exit 2 is "could not tell" (no base, a failed fetch, a rewritten history): never zero drift.
+  if (r.exit === 2 || out?.error || (r.exit !== 0 && r.exit !== 1) || !out?.head?.sha)
+    return reading("drift", {
+      reason: out?.error?.message ?? `parity drift said nothing (exit ${r.exit}): ${tail(r)}`,
+    });
+  const head = String(out.head.sha);
+  if (!out.commits && !left.length) {
+    reconciled(dir, head, x.as);
+    return reading("drift", { status: "clean", found: 0, ref: head });
+  }
+  const files = (out.files ?? []) as Array<{ path: string; oldPath?: string }>;
+  const unfiled: Said[] = [...left];
+  const byComponent = new Map<string, string[]>();
+  for (const f of files) {
+    const c = plan?.components.find((x) => x.file && (x.file === f.path || x.file === f.oldPath));
+    if (!c) unfiled.push({ what: f.path, reason: "no component of the plan is built from it" });
+    else byComponent.set(c.name, [...(byComponent.get(c.name) ?? []), f.path]);
+  }
+  const issues: Issue[] = [];
+  for (const [name, paths] of byComponent) {
+    const page = plan?.pages.find((p) =>
+      (p.components ?? []).some((n) => nameKey(n) === nameKey(name)),
+    );
+    if (!page) {
+      unfiled.push({ what: name, reason: "the component is on no plan page" });
+      continue;
+    }
+    issues.push({
+      ...{
+        id: `drift:${head.slice(0, 7)}:${nameKey(name)}`,
+        severity: "high",
+        category: "functional",
+      },
+      ...{ page: page.path, check: name },
+      summary: `The source changed ${name} after the migration cut: port the change`,
+      details: `Changed since ${out.base}: ${paths.join(", ")}`,
+      verify: `git -C ${out.source} diff ${out.base}..${head} -- ${paths.join(" ")}`,
+    });
+  }
+  const filed = issues.length ? await file(issues) : { cards: [], cardPages: [] };
+  if ("reason" in filed) return reading("drift", { reason: filed.reason, unfiled });
+  const found = {
+    status: "findings",
+    found: Number(out.commits) + left.length,
+    ref: head,
+  } as const;
+  // Everything up to `head` is now a card: the next reading starts there.
+  if (!unfiled.length) {
+    reconciled(dir, head, x.as);
+    return reading("drift", { ...found, cards: filed.cards, cardPages: filed.cardPages });
+  }
+  // Files no component is built from: one question per head, whoever read it, and what it is answered moves the
+  // base (above). Asked mid-run, the run goes on with the cards; the go-live waits on the answer.
+  const ask = `The source changed ${unfiled.length} file(s) since ${out.base} that no component of the plan is built from: ${unfiled.map((u) => u.what).join(", ")}. Port what the site needs from \`git -C ${out.source} diff ${out.base}..${head} -- <file>\` into the target and answer "ported", or answer "deferred" to leave them out of this migration (recorded by name).`;
+  const q = parkQuestion(dir, {
+    ...{ kind: "hard-stop", phase: x.as, blocks: driftBlocks(head) },
+    ...(x.as === "go-live"
+      ? { applied: "blocked", question: ask }
+      : {
+          applied: "the run goes on with the cards; the go-live waits for this answer",
+          question: `${ask} The run goes on meanwhile; the go-live waits for this answer.`,
+        }),
+    options: ["ported", "deferred"],
+  });
+  return reading("drift", {
+    ...found,
+    ...{ cards: filed.cards, cardPages: filed.cardPages, unfiled, cardedTo: head },
+    ...(q.ok ? { question: q.value.id } : {}),
+  });
+}
+
 /** Through the triager's path: `parity qa file` behind the proof gate, then the queue (`addCards`). */
 export async function fileFindings(
   x: {
@@ -493,7 +530,7 @@ export const heldBlocks = (round: number) => `run: go-live r${round}`;
 const driftBlocks = (head: string) => `go-live: drift ${head}`;
 
 /** `source.reconciledTo`, never `source.snapshot`: the cut stays the cut. */
-function reconciled(dir: string, sha: string): void {
+function reconciled(dir: string, sha: string, by = "go-live"): void {
   patchState(
     dir,
     ["source.reconciledTo"],
@@ -503,7 +540,7 @@ function reconciled(dir: string, sha: string): void {
         reconciledTo: { sha, at: new Date().toISOString(), report: null },
       };
     },
-    "go-live",
+    by,
   );
 }
 

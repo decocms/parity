@@ -17,6 +17,7 @@ import { prodUrlsOf } from "./candidate-url.ts";
 import { defaultOutput, readEvents, readJson } from "./data.ts";
 import { alive } from "./dir-lock.ts";
 import { lastPerfOptimization, perfOptEnds } from "./go-live-perf.ts";
+import { driftNowOf } from "./drift-now.ts";
 import { type GoLiveSourcesRecord, nextAfterGoLiveSources } from "./go-live-sources.ts";
 import type { Json } from "./page-loop-record.ts";
 import { lastBaseline, optimizeBudget } from "./optimize.ts";
@@ -171,6 +172,7 @@ export function loadRunInput(
     round,
     stackPrs: state.budget?.stackPrs === true,
     verification: verificationOf(events, round, activeMilestone),
+    driftNow: driftNowOf(events),
     roundStart: (() => {
       const e = events.filter((x) => x.type === "round-start").at(-1);
       const atMs = Date.parse(e?.ts ?? "");

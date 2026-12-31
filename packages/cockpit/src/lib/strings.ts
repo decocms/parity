@@ -1100,6 +1100,28 @@ export const STATUS_TONE: Record<string, Tone> = {
   ported: "info", "not-measured": "neutral", queued: "neutral", "in-progress": "info", in_progress: "info", in_review: "warn",
   deferred: "warn", resolved: "ok", merged: "ok", closed: "neutral", failed: "bad", verified: "ok", working: "ok", waiting: "warn",
 };
+/**
+ * "Trazer mudanças da origem" (#907, `hub-drift.tsx`). Outside `S` on purpose: only the web app imports it, so the
+ * MCP bundle, a few hundred bytes under its limit, never carries these words.
+ */
+export const DRIFT = {
+  title: "Trazer mudanças da origem",
+  what: "O que a origem mudou desde o último acerto vira card; a rodada seguinte trabalha as páginas deles.",
+  go: "Trazer agora",
+  liveOnly: "A origem é só o site no ar: não há commits para comparar, então não há o que trazer.",
+  state: {
+    running: "lendo a origem…",
+    waiting: "aguardando o fim da rodada: o loop lê no limite dela",
+    pending: "pedido guardado; nenhum loop roda: clique de novo para ler agora",
+  } as Record<string, string>,
+  clean: "nada mudou na origem",
+  cards: (n: number, pages: string[]) => `${n} card${n === 1 ? "" : "s"} em ${pages.join(", ")}`,
+  opened: "a rodada deles abriu",
+  next: "a próxima rodada trabalha neles",
+  question: (id: string) => `uma pergunta aguarda o dono (${id})`,
+  inconclusive: (why: string) => `não deu para saber: ${why}`,
+} as const;
+
 /** PT-BR words for a phase, an event and a stop reason; an unknown one is shown as written, never swallowed. */
 export function phaseWord(p: string): string {
   return S.phaseName[p] ?? p;

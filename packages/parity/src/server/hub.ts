@@ -39,6 +39,8 @@ import {
   remoteMigration,
 } from "./hub-migration.ts";
 import { capacityView, machineCapacity } from "../hub/milestones.ts";
+import { askDrift, driftView, liveOnly, runDriftNow } from "../hub/drift-now.ts";
+import { leaseHolder } from "../hub/run-router-input.ts";
 import { inlineImages, measureArgs, measureNow, measureRefusal, measureView, pagesOf, readingRun } from "../hub/measure-now.ts";
 import { parityProcess } from "../hub/page-loop.ts";
 import { runPathsFor } from "../storage/fs.ts";
@@ -975,6 +977,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     if (rest === "/api/loop/run/start") return runLoopRoute(req, res, mig, "start");
     if (rest === "/api/loop/run/pause") return runLoopRoute(req, res, mig, "pause");
     if (rest === "/api/measure-now" || rest.startsWith("/api/measure-now/")) return measureRoute(req, res, mig, rest);
+    if (rest === "/api/drift-now") return driftRoute(req, res, mig);
     const who = people.get(req);
     return mig.route(req, res, rest, url, scope, isAdmin(req), who && (who.email ?? who.id), undefined, mayAdmin(req));
   };
@@ -1119,6 +1122,36 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     measureNow(dir, { id, kind, scope, pages, by: who ? (who.email ?? who.id) : "admin" }, args, parityProcess(dir), stop.signal)
       .then((r) => console.error(`hub: measurement ${src.id} ${id}: ${r.outcome}${r.reason ? `: ${r.reason}` : ""}`))
       .finally(() => measuring.delete(dir));
+    return sendJson(res, 202, { started: id });
+  }
+
+  /**
+   * "Trazer mudanças da origem" (#907, `src/hub/drift-now.ts`): the ask is recorded, and read at once when no run loop
+   * goes; while one goes, its router reads it at the round's end. Gated as "Medir agora".
+   */
+  const drifting = new Map<string, string>();
+  async function driftRoute(req: IncomingMessage, res: ServerResponse, mig: Migration) {
+    const src = viewOf(req).local.find((s) => s.id === mig.id);
+    if (!src) return sendJson(res, 409, { error: "a leitura da origem roda só numa migração desta máquina" });
+    const dir = resolve(src.dir);
+    const run = runs.has(dir) || !!leaseHolder(dir);
+    const only = liveOnly(readJson(join(dir, "migration.json")));
+    if (req.method === "GET") return sendJson(res, 200, { asks: driftView(dir, drifting.get(dir), run), canAsk: mayAdmin(req), liveOnly: only, run });
+    if (req.method !== "POST") return sendJson(res, 405, { error: "GET or POST" }, { allow: "GET, POST" });
+    if (!adminOn(req)) return sendJson(res, 403, { error: "trazer mudanças da origem está desligado: inicie o hub com --admin-token (ou PARITY_HUB_ADMIN_TOKEN)" });
+    if (!isAdmin(req)) return sendJson(res, 403, { error: signIn ? "só administradores fazem isto: sua conta acompanha a migração" : "the admin token is required to read the source (x-parity-admin)" });
+    if (only) return sendJson(res, 409, { error: "a origem é só o site no ar: não há commits para comparar" });
+    if (drifting.has(dir)) return sendJson(res, 409, { error: "a leitura da origem já roda" });
+    const who = people.get(req);
+    // A second click while one waits gives back the same ask: one reading, never two cards for one change.
+    const { id } = askDrift(dir, who ? (who.email ?? who.id) : "admin");
+    if (run) return sendJson(res, 202, { asked: id, waiting: true });
+    drifting.set(dir, id);
+    // `drift-now.lock` keeps a run started meanwhile from reading the same ask; it waits for this one's end.
+    runDriftNow({ dir, id }, { parity: parityProcess(dir) })
+      .then((r) => console.error(`hub: source drift ${src.id} ${id}: ${r?.reading.status ?? "not read"}${r?.reading.reason ? `: ${r.reading.reason}` : ""}`))
+      .catch((e) => console.error(`hub: source drift ${src.id} ${id} failed: ${(e as Error).message}`))
+      .finally(() => drifting.delete(dir));
     return sendJson(res, 202, { started: id });
   }
 

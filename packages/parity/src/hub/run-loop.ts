@@ -296,6 +296,8 @@ export async function runRunLoop(
       emitEvent(dir, "round-start", {
         round: d.round,
         pages: d.pages,
+        // The source drift's asks it takes the cards of (`drift-now.ts`): read so that none opens a second round.
+        ...(d.drift ? { drift: d.drift } : {}),
         by: runId,
         reason: d.reason,
       });
