@@ -1440,6 +1440,23 @@ export const Run = z.object({
   notCovered: z
     .array(z.object({ section: z.string(), app: z.string(), why: z.string() }))
     .optional(),
+  /**
+   * Pages whose two sides show different products (#1067): by what (`declared` = `--different-product`), which
+   * product each side shows, and the findings set aside as the product's values (`PRODUCT_VALUES`: inconclusive,
+   * outside the score). `comparable: false` = nothing comparable was left, the page is not judged. Absent = none.
+   */
+  products: z
+    .array(
+      z.object({
+        page: z.string(),
+        by: z.enum(["declared", "id", "name"]),
+        prod: z.string().optional(),
+        cand: z.string().optional(),
+        notCompared: z.array(z.object({ what: z.string(), id: z.string() })),
+        comparable: z.boolean(),
+      }),
+    )
+    .optional(),
 });
 export type Run = z.infer<typeof Run>;
 

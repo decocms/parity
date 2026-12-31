@@ -30,6 +30,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   run's branch (a person merges it; the run asks) before the next round is cut from it. The visual check compares
   with the page as it was before the run, not before each round. The overview shows each round's cause, before and
   after, and why the rounds stopped.
+* **Two product pages that show different products are judged by structure across the whole run (#1067, #482).**
+  Each product page is read for whether both sides show the same product: same, different or unknown, from the
+  JSON-LD, microdata or Open Graph product ids, the name and the canonical. When they differ, the product's values
+  (Product JSON-LD values, breadcrumb depth, title and description both sides set, image and text pixels, element
+  counts) are not defects: they are kept, inconclusive and outside the score, from one list in
+  `src/diff/expected-divergence.ts`. A missing price, buy button, gallery or section, a title cand lost and anything
+  critical still count; an unknown or same product compares as before. `report.json` gains `products` (which product
+  each side shows, what was not compared, and `comparable`), a `products-differ` caveat sits under the score, a page
+  with nothing comparable left has no page score instead of 100, and the hub's brief for the page says it in one line.
 * **Only make it faster: an optimize run (#1069).** The new-migration form has a fourth choice under "Como?", "Só
   otimizar, sem migrar", offered for a site on deco TanStack or FastStore with its repository. It migrates nothing: the
   site's own repository is the source and the target (intake `kind: "optimize"`), the work goes to `parity/optimize`
