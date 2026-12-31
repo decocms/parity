@@ -91,6 +91,9 @@ const names = (text: string, sig: string) =>
   usable(sig) &&
   new RegExp(`(?<![\\w-])${sig.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`).test(text);
 
+/** A check's id or an error's code alone: it names a kind of problem, and every card of a page may have that one. */
+const broad = (sig: string) => /^[\w-]+$/.test(sig);
+
 // ---- the findings of this run -------------------------------------------------------------------------
 
 /** A card (or, in porting, a component) whose work stood on the finding. */
@@ -262,11 +265,12 @@ const fromFinding = (f: Finding): Known => ({
   from: `not proven yet, from ${f.role} on ${f.card ?? f.component ?? f.page ?? "this migration"}`,
 });
 
-/** 0 = it does not fit. 3 = the same problem, 2 = the same component (or page), 1 = how this store is run. */
+/** 0 = it does not fit. 3 = the same problem, 2 = the same check, component or page, 1 = how this store is run. */
 function fit(k: Known, to: Receiver, given: string): number {
   // A judge never hears from the ones it judges what to think of their work, only how its own role ran the store.
   if (GATES.has(to.agent)) return isSetup(k.topic) && k.role === to.agent ? 1 : 0;
-  if (k.signatures.some((s) => names(given, s))) return 3;
+  const hits = k.signatures.filter((s) => names(given, s));
+  if (hits.length) return hits.every(broad) ? 2 : 3;
   if (isSetup(k.topic)) return WRITERS.has(to.agent) || to.agent === "builder" ? 1 : 0;
   if (k.component) return to.component && key(k.component) === key(to.component) ? 2 : 0;
   return k.topic === "selector" && k.page && k.page === to.page ? 2 : 0;
@@ -315,7 +319,7 @@ export function matchKnown(
   let size = 0;
   for (const { k, score } of fits) {
     // Two answers to one problem: the first in the order stands, the other comes when that one is withdrawn.
-    const same = k.signatures[0] ?? `${k.topic} ${signatureOf(k.when)}`;
+    const same = k.signatures.find((s) => !broad(s)) ?? `${k.topic} ${signatureOf(k.when)}`;
     const text = `- ${k.id} (${k.topic}; ${k.from}): when ${k.when} → ${k.do}`;
     if (seen.has(same) || size + text.length > MAX_CHARS) continue;
     seen.add(same);

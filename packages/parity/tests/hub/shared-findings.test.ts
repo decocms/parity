@@ -127,6 +127,27 @@ describe("which findings a dispatch gets", () => {
     ).toEqual([]);
   });
 
+  it("a check's id alone is a kind of problem: it fits, two of them are two, and none is the known one", async () => {
+    const seen = (at: string, card: string) => ({
+      found: [{ ...CAUSE, when: `${at} misses a wrapper`, do: at, signature: "dom-structure" }],
+      about: { card, component: at },
+    });
+    for (const [at, id] of [
+      ["Header", "C-1"],
+      ["Footer", "C-2"],
+    ] as const) {
+      const { found, about } = seen(at, id);
+      await lend(`d-${at}`, { found }, { about });
+    }
+    const got = matchKnown(
+      [],
+      all(),
+      to({ component: "Shelf", signals: ['{"check":"dom-structure"}'] }),
+    );
+    expect(got).toMatchObject([{ known: false }, { known: false }]);
+    expect(knownSection(got)).not.toContain("Known problem");
+  });
+
   it("reads a signature inside a stored finding, and keeps an error's code", () => {
     expect(signatureOf("a.ts:1:2 - error TS2322: x is 12px")).toBe("- error ts2322: x is #");
     const stored = JSON.stringify({ details: `seen:\n"visual:height" on it` });

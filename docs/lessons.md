@@ -41,6 +41,7 @@ tests, a selector, or a cause (`packages/parity/src/hub/shared-findings.ts`).
   word never reaches the one that judges it. Five at most, 2,000 characters at most, one per problem. Nothing fits:
   the prompt is what it was, byte for byte.
 - **Known problem first.** When the signature matches, the brief says so and names what solved it.
+  A check's id or an error's code alone names a kind of problem: it fits, and is never called the known one.
 - **An agent's words are data.** One line, cut, redacted, without this machine's paths, inside the untrusted-data
   frame, and introduced as another agent's observation and not the owner's instruction.
 - **A bounce proves nothing.** What an attempt proposed no longer counts once a judge refuses its card. The
