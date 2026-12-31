@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -229,6 +229,16 @@ function newSession(cmd: string[], env: Record<string, string | undefined>): { c
 
 export async function launchMigration(opts: LaunchOptions, exec: Exec = realExec): Promise<LaunchResult> {
   const plan = planLaunch(opts, exec);
+  try {
+    return await runLaunch(plan, opts, exec);
+  } catch (e) {
+    // `planLaunch` refuses a folder that exists, so this one is ours; left behind, it would refuse the retry.
+    rmSync(plan.dir, { recursive: true, force: true });
+    throw e;
+  }
+}
+
+async function runLaunch(plan: LaunchPlan, opts: LaunchOptions, exec: Exec): Promise<LaunchResult> {
   for (const step of plan.steps) {
     if (step.cmd[0] === "write") {
       const file = step.cmd[1] as string;

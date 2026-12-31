@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 * **A hub starts with no migration (#1065).** `parity hub` on a machine without one stopped with "no such directory";
   now it starts empty and says where the first migration is created.
+  A launch that fails removes the folder it made, so the same store can be launched again.
 
 * **Events written during a hub dispatch name it (`dispatchId`).** A dispatched agent's commands get
   `PARITY_DISPATCH_ID`, `emitEvent` stamps it, and the hub's approval events for that dispatch carry it. The Sessions

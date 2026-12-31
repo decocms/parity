@@ -196,6 +196,8 @@ describe("design source", () => {
     const file = join(tmp.path, "bad.fig");
     writeFileSync(file, "not a fig");
     await expect(launchMigration(opts({ intake: di(file) }), fake({ existing: [file] }).exec)).rejects.toThrow("import the design");
+    // The person fixes the file and tries again: the folder of the failed launch would refuse them.
+    expect(existsSync(join(tmp.path, "acme-store"))).toBe(false);
   });
 });
 
