@@ -84,7 +84,9 @@ export const runNameOf = (d: RunDecision): string =>
         ? `round ${d.round} [${d.pages.join(",")}]`
         : d.step === "advance"
           ? `advance ${d.to ?? "site"}`
-          : `${d.step} ${d.page}`
+          : d.step === "candidate"
+            ? `candidate ${d.url}`
+            : `${d.step} ${d.page}`
     : d.do === "page"
       ? `page ${d.page} #${d.attempt}`
       : d.do === "run"
@@ -341,7 +343,23 @@ export async function runRunLoop(
           if (!step) throw new Error(`this run loop was started with no way to run ${d.step}`);
           await step(signal);
         } else if (d.do === "step" && (d.step === "round" || d.step === "advance")) roundStep(d);
-        else if (d.do === "step" && d.step !== "phase") pageStep(d);
+        else if (d.do === "step" && d.step === "candidate") {
+          // A person's answer: written where every reader of the candidate looks (`candidateOf`), never over one
+          // recorded meanwhile.
+          patchState(
+            dir,
+            ["parity"],
+            (s) => {
+              if (!s.parity?.preview) s.parity = { ...s.parity, preview: d.url };
+            },
+            "run-loop",
+          );
+          emitEvent(dir, "candidate-recorded", {
+            url: d.url,
+            from: d.facts.question,
+            by: "run-loop",
+          });
+        } else if (d.do === "step" && d.step !== "phase") pageStep(d);
         else if (d.do === "step") {
           const from = (d.facts.phase as string | undefined) ?? null;
           patchState(

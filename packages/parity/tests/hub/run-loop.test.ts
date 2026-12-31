@@ -213,6 +213,26 @@ describe("replay", () => {
   });
 });
 
+describe("the candidate's URL", () => {
+  it("parks for it when nothing recorded it, and records the address a person answers", async () => {
+    twoPages({ parity: { target: 95 } });
+    s.scores.splice(0, 1, 100, 100);
+    const first = await run();
+    expect(first.decisions).toEqual(["park run: candidate"]);
+    expect(first).toMatchObject({ end: "waiting", why: "answer" });
+    const [q] = readQuestions(s.dir);
+    expect(q).toMatchObject({ blocks: "run: candidate", status: "open" });
+
+    answer(q?.id as string, "https://cand.example.com");
+    const second = await run();
+    expect(second.decisions.slice(0, 2)).toEqual([
+      "candidate https://cand.example.com/",
+      "page / #1",
+    ]);
+    expect(state().parity).toEqual({ target: 95, preview: "https://cand.example.com/" });
+  });
+});
+
 describe("pages in sequence", () => {
   const planNow = () => JSON.parse(readFileSync(join(s.dir, "migration-plan.json"), "utf8"));
   const events = (type: string) =>

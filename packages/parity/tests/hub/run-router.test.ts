@@ -122,7 +122,9 @@ function line(d: RunDecision): string {
         ? `round ${d.round} [${d.pages.join(",")}]`
         : d.step === "advance"
           ? `advance ${d.to ?? "site"}`
-          : `${d.step} ${d.page}`;
+          : d.step === "candidate"
+            ? `candidate ${d.url}`
+            : `${d.step} ${d.page}`;
   if (d.do === "page") return `page ${d.page} #${d.attempt}`;
   if (d.do === "run") return `${d.step} #${d.attempt}`;
   if (d.do === "wait") return `wait ${d.for} [${d.on.join(" ")}]`;
@@ -875,6 +877,28 @@ describe("a page whose loop fails", () => {
     expect(next({ loops: failed, questions: [q("q-1", "run: page /", 30, "stop")] })).toBe(
       "page /b #1",
     );
+  });
+});
+
+describe("the candidate's URL", () => {
+  it("is what a person answers, recorded by the run loop; anything else is not an address", () => {
+    const ask = (answer?: string) =>
+      next({ candidate: null, questions: [q("q-1", "run: candidate", 5, answer)] });
+    expect(ask()).toBe("wait answer [q-1]");
+    expect(ask(" https://preview.example.com/ ")).toBe("candidate https://preview.example.com/");
+    expect(ask("http://127.0.0.1:4310")).toBe("candidate http://127.0.0.1:4310/");
+    // Recorded by hand: the run goes on, as with any `need`.
+    expect(ask("retry")).toBe("park run: candidate");
+    // Not an absolute http(s) address: never turned into one.
+    for (const said of ["preview.example.com", "ftp://example.com", "https://a b", "stop"])
+      expect(ask(said), said).toBe("stop owner");
+    // Once recorded, the question is history.
+    expect(
+      next({
+        candidate: "https://preview.example.com/",
+        questions: [q("q-1", "run: candidate", 5, "https://x.example.com")],
+      }),
+    ).not.toMatch(/candidate/);
   });
 });
 

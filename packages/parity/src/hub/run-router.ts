@@ -214,6 +214,8 @@ export type RunDecision = {
     }
   /** The round's verification sent `pages` back: the next round starts on them (`state.round`). */
   | { do: "step"; step: "round"; round: number; pages: string[] }
+  /** A person answered "run: candidate" with the candidate's URL: the run loop records it as `parity.preview`. */
+  | { do: "step"; step: "candidate"; url: string }
   /**
    * The active milestone is verified: the run moves to the next one with a page open, in a round of its own;
    * `to: null` = none, and the rest of the plan is worked and verified as the site.
@@ -240,6 +242,18 @@ type Step = RunDecision extends infer D
   : never;
 
 const PHASES_DIR = "skills/migration-orchestrator/phases";
+const CANDIDATE = "run: candidate";
+
+/** The answer to "run: candidate" as a URL to record: an absolute http(s) address and nothing else; null = not one. */
+export function candidateUrl(answer: string | undefined): string | null {
+  const said = answer?.trim() ?? "";
+  if (!/^https?:\/\//i.test(said) || /\s/.test(said)) return null;
+  try {
+    return new URL(said).href;
+  } catch {
+    return null;
+  }
+}
 /** Same bound as the page router: try again once, then a person. */
 const MAX_FAILED = 2;
 /**
@@ -425,6 +439,28 @@ export function runRoute(state: RunState): RunDecision {
     return park(blocks, `${question} Answer "retry" once it is done.`, why, ["retry", "stop"], {
       ...(q ? { retried: q.id } : {}),
     });
+  };
+  /**
+   * No candidate URL is recorded. The hub records one only where it knows it (`workflows`: the deploy of a
+   * migration branch that is the default one); otherwise only a person can say where the candidate is deployed,
+   * and their answer is the URL itself, which the run loop records. Never derived from a host or a port.
+   */
+  const candidate = (question: string, why: string): RunDecision => {
+    const q = asked(CANDIDATE);
+    const url = q?.status === "answered" ? candidateUrl(q.answer) : null;
+    if (q && url)
+      return say({
+        do: "step",
+        step: "candidate",
+        url,
+        reason: `${q.id} named the candidate: ${url}`,
+        facts: { question: q.id },
+      });
+    return need(
+      CANDIDATE,
+      `${question} Answer with its URL (http or https) and the run records it as parity.preview, or record it yourself and answer "retry".`,
+      why,
+    );
   };
   /** A phase that is done by hand: the person's answer is where the run goes next. */
   const byHand = (
@@ -762,8 +798,7 @@ export function runRoute(state: RunState): RunDecision {
         "there is no migration plan",
       );
     if (!state.candidate)
-      return need(
-        "run: candidate",
+      return candidate(
         "No candidate URL is recorded (parity.preview), so no page can be measured.",
         "no candidate URL is recorded",
       );
@@ -1051,8 +1086,7 @@ export function runRoute(state: RunState): RunDecision {
         facts: { round: r },
       });
     if (!state.candidate)
-      return need(
-        "run: candidate",
+      return candidate(
         "No candidate URL is recorded (parity.preview), so nothing can be timed or swept before go-live.",
         "no candidate URL is recorded",
       );
