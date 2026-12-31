@@ -90,6 +90,11 @@ export interface RouterRun {
    * Absent = free text, which cannot be told apart from the refusal before it.
    */
   findings?: string[];
+  /**
+   * Started by the loop that asks, in this process, and not ended: running by construction. No age makes it a ghost,
+   * or a laptop that slept past `AGENT_STALE_MS` with a fixer open would start a second one on the same card.
+   */
+  own?: boolean;
 }
 
 export interface RouterCard extends QueueCard {
@@ -245,7 +250,8 @@ export function route(state: RouterState, results: RouterResults): Decision {
     (q) => q.id,
   );
   // Past the bound it is a ghost: its process died and nobody wrote the stop.
-  const running = (r: RouterRun) => r.outcome === undefined && now - r.startMs <= AGENT_STALE_MS;
+  const running = (r: RouterRun) =>
+    r.outcome === undefined && (r.own === true || now - r.startMs <= AGENT_STALE_MS);
   const live = runs.filter(running);
   const onPage = (r: RouterRun) => r.page === undefined || normPath(r.page) === page;
   const component = (name: string | undefined) =>

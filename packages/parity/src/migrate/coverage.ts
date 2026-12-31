@@ -1,10 +1,11 @@
-import { readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { emitEvent } from "../events.ts";
 import { readEvents } from "../halts.ts";
 import { discoverRuns } from "../storage/fs.ts";
 import { type MigrationPlan, loadPlan } from "./plan.ts";
 import { type SiteIndex, loadSiteIndex } from "./site-index.ts";
+import { writeStateAtomic } from "./state-file.ts";
 
 /**
  * The coverage ledger (#770): what share of the migration surface a run ever compared. The score
@@ -416,7 +417,7 @@ export function waiveCoverage(
   emitEvent(dir, "decision", entry);
   if (state) {
     state.decisions = [...(Array.isArray(state.decisions) ? state.decisions : []), entry];
-    writeFileSync(join(dir, "migration.json"), `${JSON.stringify(state, null, 2)}\n`);
+    writeStateAtomic(dir, state);
   }
   return { page: row.path, why, delegated: opts.delegated, date, by: opts.by };
 }

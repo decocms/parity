@@ -20,6 +20,7 @@ import {
 } from "../migrate/prod-varies.ts";
 import { measureComponents, planRows } from "../migrate/progress.ts";
 import { remoteRepo } from "./cockpit-settings.ts";
+import { UNMARKED } from "../hub/hub-mark.ts";
 
 /**
  * The cockpit's writes to the plan, and the migration summary its overview
@@ -357,6 +358,7 @@ export function startReindex(planDir: string) {
     "sh",
     ["-c", `(${sh}) > ${q(join(dir, "log"))} 2>&1; echo $? > ${q(join(dir, "exit"))}`],
     {
+      env: { ...process.env, ...UNMARKED },
       detached: true,
       stdio: "ignore",
     },

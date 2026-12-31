@@ -65,6 +65,29 @@ function recordedContext(dir: string): Partial<GoldenPointer> | null {
  * usable source it drops the stale `golden.next` (an older, abandoned attempt) and restores `golden.old`.
  * A source that is `golden.next` or `golden.old` is refused: it is the call's own staging area.
  */
+/**
+ * A replace killed between its two renames left `golden.old` and `golden.next` and no `golden`: every reader then
+ * sees no recording, measures live production, and the golden step records it again. Finish it when the new one is
+ * whole, else put the old one back. Called by the run's lease holder when it starts; the next `replaceGolden` would
+ * recover too, but only once something calls it.
+ */
+export function recoverGolden(parityDir: string): "finished" | "restored" | null {
+  const dest = resolve(parityDir, GOLDEN_DIR);
+  if (existsSync(dest)) return null;
+  try {
+    // A source that holds nothing is what makes `replaceGolden` finish from `golden.next`.
+    if (recordedContext(`${dest}.next`)) {
+      replaceGolden(parityDir, `${dest}.gone`);
+      return "finished";
+    }
+    if (recordedContext(`${dest}.old`)) {
+      renameSync(`${dest}.old`, dest);
+      return "restored";
+    }
+  } catch {}
+  return null;
+}
+
 export function replaceGolden(
   parityDir: string,
   from: string,

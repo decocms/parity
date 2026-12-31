@@ -20,6 +20,7 @@ import { alive as pidAlive } from "../hub/dir-lock.ts";
 import { redactSecrets } from "../hub/redact.ts";
 import { skillPart } from "../llm/skill.ts";
 import { effectiveSettings, getSettings, ghEnv, remoteRepo } from "./cockpit-settings.ts";
+import { UNMARKED } from "../hub/hub-mark.ts";
 
 /**
  * A cockpit note that became work: two element screenshots, then a headless
@@ -579,7 +580,7 @@ function launch(
   const child = spawn("sh", ["-c", sh], {
     // The account that can reach the client's repo, for every gh call in the
     // run — through the environment, never on a command line `ps` shows.
-    env: { ...process.env, ...ghEnv(effectiveSettings(planDir, targetDir(planDir)).githubUser), PARITY_HUB_SESSION: "1" },
+    env: { ...process.env, ...ghEnv(effectiveSettings(planDir, targetDir(planDir)).githubUser), PARITY_HUB_SESSION: "1", ...UNMARKED },
     cwd: task.cwd,
     detached: true,
     stdio: "ignore",

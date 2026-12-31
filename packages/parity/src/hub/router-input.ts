@@ -323,7 +323,7 @@ export function loadRouterInput(
         ...runsOf(events, cards, questions, repo, o.now).filter(
           (r) => !inFlight.some((f) => f.id === r.id),
         ),
-        ...inFlight,
+        ...inFlight.map((r) => ({ ...r, own: true })),
       ],
       questions,
       decisions: Array.isArray(state.decisions) ? state.decisions : [],

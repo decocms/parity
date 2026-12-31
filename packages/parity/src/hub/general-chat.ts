@@ -21,6 +21,7 @@ import { fileURLToPath } from "node:url";
 import { skillPart } from "../llm/skill.ts";
 import { alive } from "./dir-lock.ts";
 import { type ChatItem, newestItems, parseChat } from "./chat.ts";
+import { UNMARKED } from "./hub-mark.ts";
 
 export interface ChatMigration {
   id: string;
@@ -117,7 +118,7 @@ export function generalChat(root: string) {
     // Gone before the child exists: a stale exit file would read as "this turn already ended".
     rmSync(exitFile, { force: true });
     const sh = `${args.join(" ")} >> ${q(stream)} 2> ${q(stderr)}; echo $? > ${q(exitFile)}`;
-    const child = spawn("sh", ["-c", sh], { cwd: homedir(), detached: true, stdio: "ignore", env: { ...process.env, ...env, PARITY_HUB_SESSION: "1" } });
+    const child = spawn("sh", ["-c", sh], { cwd: homedir(), detached: true, stdio: "ignore", env: { ...process.env, ...env, PARITY_HUB_SESSION: "1", ...UNMARKED } });
     child.unref();
     writeFileSync(file, `${JSON.stringify({ ...s, started: true, pid: child.pid }, null, 2)}\n`);
     return { ok: true };
