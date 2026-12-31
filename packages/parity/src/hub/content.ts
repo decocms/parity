@@ -120,11 +120,12 @@ const strings = (v: unknown): string[] =>
  * Whether a pulled entry is this page's and holds its content: `wrong` when it shows that it is not, `unchecked` for
  * what it cannot show. A section counts as missing only when the target declares one of that name for the content type
  * (`declared`, null = not readable) and no mapping moved it: the porter may have renamed it, and a header or a lazy
- * wrapper of the source is no section of the page's entry.
+ * wrapper of the source is no section of the page's entry. Sections are counted per name, not looked up once: a store
+ * page often has the same one several times (four shelves), and an entry with one of them lost three.
  */
 function compareEntry(
   data: Json,
-  page: { path: string; contentType: string; sections: string[] },
+  page: { path: string; contentType: string; sections: string[]; truncated?: boolean },
   declared: string[] | null,
   mapping: z.infer<typeof Mapping>,
 ): { wrong?: string; unchecked: string[] } {
@@ -145,23 +146,54 @@ function compareEntry(
   const list: Json[] = Array.isArray(data.sections)
     ? data.sections
     : Object.values(data.sections?.values ?? {});
-  const has = new Set(list.map((s) => plain(String(s?.$componentKey ?? ""))));
-  has.delete("");
-  if (page.sections.length && !has.size) return { wrong: "has no section", unchecked };
+  const count = (keys: string[]) => {
+    const n = new Map<string, number>();
+    for (const k of keys) if (k) n.set(k, (n.get(k) ?? 0) + 1);
+    return n;
+  };
+  const has = count(list.map((s) => plain(String(s?.$componentKey ?? ""))));
+  // With the declaration unreadable, nothing tells a section the target keeps outside the page (a header in the global
+  // entry) from one that was lost, so an empty entry fails rather than passes.
+  if (page.sections.length && !has.size && declared === null)
+    return { wrong: "has no section", unchecked };
   const known = new Set(declared?.map(plain));
-  const missing: string[] = [];
+  const wants = count(page.sections.map((s) => plain(sectionName(s))));
+  /** Names the entry has none of, and names it has fewer of than the source. */
+  const lacks: string[] = [];
+  const short: string[] = [];
   for (const name of new Set(page.sections.map(sectionName))) {
     const key = plain(name);
-    if (has.has(key)) continue;
+    const want = wants.get(key) ?? 0;
+    const got = has.get(key) ?? 0;
+    if (got >= want) continue;
     const moved = mapping.some(
       (m) =>
         plain(sectionName(m.from)) === key &&
         (m.to ? plain(sectionName(m.to)) !== key : !/[.[]/.test(m.from.replace(/\.[jt]sx?$/, ""))),
     );
-    if (known.has(key) && !moved) missing.push(name);
-    else unchecked.push(`section ${name}`);
+    if (known.has(key) && !moved)
+      (got ? short : lacks).push(got ? `${got} of ${want} ${name}` : name);
+    else unchecked.push(`section ${name}${got ? ` (${got} of ${want})` : ""}`);
   }
-  return missing.length ? { wrong: `lacks ${missing.join(", ")}`, unchecked } : { unchecked };
+  // A section moved whole into another one the target declares: that one has to be there, or the content went nowhere.
+  for (const m of mapping) {
+    if (!m.to || /[.[]/.test(m.from.replace(/\.[jt]sx?$/, ""))) continue;
+    const to = sectionName(m.to);
+    const key = plain(to);
+    if (key === plain(sectionName(m.from)) || has.has(key) || !known.has(key)) continue;
+    if (!lacks.some((l) => plain(l) === key))
+      lacks.push(`${to} (${sectionName(m.from)} moved there)`);
+  }
+  // The source's composition stops at its first sections (`MAX_SECTIONS_PER_PAGE`): past it, nothing was compared.
+  if (page.truncated) unchecked.push(`sections after the first ${page.sections.length}`);
+  if (!lacks.length && !short.length) return { unchecked };
+  // An empty entry, where the target declares a section the source has: nothing of the page was written.
+  if (!has.size) return { wrong: "has no section", unchecked };
+  const wrong = [
+    lacks.length ? `lacks ${lacks.join(", ")}` : "",
+    short.length ? `has ${short.join(", ")}` : "",
+  ];
+  return { wrong: wrong.filter(Boolean).join("; "), unchecked };
 }
 
 /** The sections the target's code declares for a content type: the file `parity cms doctor` reads, the same way. */
@@ -254,7 +286,7 @@ export async function runContent(
   const decofileOf = (path: string) => {
     const c = project?.pages?.find((x) => normPath(x.path) === normPath(path));
     return c && sourceDir && existsSync(join(sourceDir, c.file))
-      ? { file: join(sourceDir, c.file), sections: c.sections }
+      ? { file: join(sourceDir, c.file), sections: c.sections, truncated: c.sectionsTruncated }
       : null;
   };
   /** Left without content: `code` ("awaiting content"), unless it is further along already. */
@@ -407,9 +439,15 @@ export async function runContent(
   /** Pages the target's CMS has no entry for, and nobody was asked about yet. */
   const missing: string[] = [];
   const decline = (path: string, q: Question, what: string) => {
+    // An entry an earlier try left (created on `main`, or written on the branch) is not undone by the answer: the
+    // question said so, and the record keeps which one it is.
+    const left = records()
+      .filter((e) => e.page === path && e.entry)
+      .at(-1);
     emitEvent(dir, "content-page", {
       ...{ page: path, status: "declined", question: q.id },
-      reason: `${q.id} was answered "${q.answer}": ${what}`,
+      reason: `${q.id} was answered "${q.answer}": ${what}${left ? `; the entry ${left.entry} is left as it is` : ""}`,
+      ...(left ? { entry: left.entry, commit: left.commit ?? null } : {}),
     });
     leaveCode([path]);
     declined.push(path);
@@ -593,10 +631,15 @@ export async function runContent(
         const onBranch = a.commit
           ? ` cms-writer wrote it without waiting: it is already on the branch ${branch} (entry ${a.entry ?? "not said"}, commit ${a.commit}), and "leave" does not take it back, so restore that entry before the branch is published.`
           : "";
+        // A create reaches `main` at once: the entry stays there, empty, whatever the owner answers here.
+        const created =
+          create && a.entry
+            ? ` The entry ${a.entry} was created for this page as approved in ${cq.id}: it exists on main now, empty and with no route, and "leave" does not remove it; \`parity cms rm --entry ${a.entry} --yes\` does.`
+            : "";
         const q = parkQuestion(dir, {
           kind: "judgement",
           phase: "content",
-          question: `The content of ${path} needs fields mapped that the target names differently, and decisions are the owner's: ${mapping.map((m) => `${m.from} → ${m.to ?? "(no field)"} (${m.why})`).join("; ")}.${onBranch} Answer "write" to write this mapping, or "leave" to leave this page's content out (the page stays code).`,
+          question: `The content of ${path} needs fields mapped that the target names differently, and decisions are the owner's: ${mapping.map((m) => `${m.from} → ${m.to ?? "(no field)"} (${m.why})`).join("; ")}.${onBranch}${created} Answer "write" to write this mapping, or "leave" to leave this page's content out (the page stays code).`,
           options: ["write", "leave"],
           applied: "blocked",
           blocks: mappingOf(path),
@@ -666,7 +709,10 @@ export async function runContent(
       const seen = data
         ? compareEntry(
             data,
-            { path, contentType, sections: source.sections.map((s) => s.type) },
+            {
+              ...{ path, contentType, sections: source.sections.map((s) => s.type) },
+              truncated: source.truncated,
+            },
             declaredSections(tree, contentType),
             mapping,
           )

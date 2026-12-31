@@ -304,6 +304,23 @@ describe("the content phase", () => {
     expect(readEvents(r.dir).filter((e) => e.type === "decision")).toEqual([]);
   });
 
+  it("asks about a long mapping whole: a question that cannot be parked would fail every retry", async () => {
+    const mapping = Array.from({ length: 60 }, (_, i) => ({
+      ...{ from: `Hero.field${i}`, to: `Hero.renamed${i}` },
+      why: "the port renamed this field to the name the target's schema uses",
+    }));
+    const c = cms({
+      answer: (page) =>
+        page === "/"
+          ? result({ ok: false, entry: null, commit: null, mapping })
+          : result({ entry: ENTRY[page] }),
+    });
+    expect((await run(c)).status).not.toBe("failed");
+    const [q] = readQuestions(r.dir).filter((x) => x.blocks === "content: mapping /");
+    expect(q?.question?.length).toBeGreaterThan(2000);
+    expect(q?.question).toContain("Hero.field59");
+  });
+
   it("leaves the page code when the owner declines its mapping", async () => {
     const mapping = [{ from: "Hero.subtitle", to: null, why: "dropped as as-is" }];
     const c = cms({
@@ -425,6 +442,38 @@ describe("the content phase", () => {
       expect(asked()).toHaveLength(1);
     });
 
+    it("after an approved create, the mapping question names the entry left on main, and leave keeps it", async () => {
+      await run(cms({ answer: none }));
+      answerQuestion(r.dir, asked()[0]?.id as string, "create", { by: "owner" });
+      const mapping = [{ from: "Hero.subtitle", to: "Hero.caption", why: "renamed in the port" }];
+      const mapped = (page: string) =>
+        result({
+          ok: false,
+          entry: `new-${page.length}`,
+          commit: null,
+          mapping,
+          blocked: "the field mapping needs the owner",
+        });
+      expect(await run(cms({ answer: mapped }))).toMatchObject({ status: "waiting" });
+      const [q] = readQuestions(r.dir).filter((x) => x.blocks === "content: mapping /");
+      expect(q?.question).toContain(
+        `The entry new-1 was created for this page as approved in ${asked()[0]?.id}`,
+      );
+      expect(q?.question).toContain("exists on main now, empty and with no route");
+      expect(q?.question).toContain("parity cms rm --entry new-1 --yes");
+
+      answerQuestion(r.dir, q?.id as string, "leave", { by: "owner" });
+      await run(cms({ answer: mapped }));
+      expect(
+        pageEvents()
+          .filter((e) => e.page === "/")
+          .at(-1),
+      ).toMatchObject({
+        ...{ status: "declined", entry: "new-1" },
+        reason: expect.stringContaining("the entry new-1 is left as it is"),
+      });
+    });
+
     it("asks about a page whose run ended before the question was parked", async () => {
       emitEvent(r.dir, "content-page", { page: "/", status: "held", noEntry: true, reason: "x" });
       const c = cms();
@@ -520,6 +569,80 @@ describe("the content phase", () => {
         ...["section Shelf", "section BannerFull", "section Header", "section Lazy"],
         "rendering",
       ]);
+    });
+
+    it("counts a section the source has several times: one of four shelves is not written", async () => {
+      declare("Hero", "Shelf");
+      source("site/sections/Hero.tsx", ...Array(4).fill("site/sections/Shelf.tsx"));
+      await run(cms({ data: { "e-about": entry("/about", "Hero", "Shelf") } }));
+      expect(about()).toMatchObject({ status: "failed" });
+      expect(about()?.reason).toContain("has 1 of 4 Shelf");
+      // All four there: written.
+      put(join(r.dir, "events.jsonl"), "");
+      const four = entry("/about", "Hero", "Shelf", "Shelf", "Shelf", "Shelf");
+      await run(cms({ data: { "e-about": four } }));
+      expect(about()).toMatchObject({ status: "written" });
+    });
+
+    it("does not fail fewer repeats of a section the target does not declare, or one a mapping moved", async () => {
+      setState({}, { decisions: "delegated" });
+      declare("Hero", "Carousel");
+      source(
+        "site/sections/Hero.tsx",
+        ...Array(3).fill("site/sections/Shelf.tsx"),
+        ...Array(2).fill("site/sections/Banner.tsx"),
+      );
+      const mapping = [{ from: "Shelf", to: "Carousel", why: "the shelves merged into one" }];
+      const c = cms({
+        data: { "e-about": entry("/about", "Hero", "Carousel", "Shelf", "Banner") },
+        answer: (page) => result({ entry: ENTRY[page], mapping: page === "/about" ? mapping : [] }),
+      });
+      expect(await run(c)).toMatchObject({ status: "written", written: ["/", "/about"] });
+      expect(about()?.unchecked).toEqual([
+        ...["section Shelf (1 of 3)", "section Banner (1 of 2)"],
+        "rendering",
+      ]);
+    });
+
+    it("writes a page whose sections all live outside it, and fails it when the declaration is unreadable", async () => {
+      declare("Hero");
+      source("site/sections/Header/Header.tsx");
+      await run(cms({ data: { "e-about": entry("/about") } }));
+      expect(about()).toMatchObject({ status: "written" });
+      expect(about()?.unchecked).toContain("section Header");
+
+      // Nothing tells a header kept elsewhere from a lost section: the empty entry fails.
+      put(join(r.dir, "events.jsonl"), "");
+      git(r.work, "rm", "-rq", "cms");
+      git(r.work, "commit", "-qm", "no schema");
+      git(r.work, "push", "-q", "origin", "HEAD:trunk");
+      await run(cms({ data: { "e-about": entry("/about") } }));
+      expect(about()).toMatchObject({ status: "failed" });
+      expect(about()?.reason).toContain("has no section");
+    });
+
+    it("misses the section a mapping moved a whole section into, when the entry lacks it", async () => {
+      setState({}, { decisions: "delegated" });
+      declare("Hero", "Carousel");
+      source("site/sections/Hero.tsx", "site/sections/Shelf.tsx");
+      const mapping = [{ from: "Shelf", to: "Carousel", why: "ported under another name" }];
+      const c = cms({
+        data: { "e-about": entry("/about", "Hero") },
+        answer: (page) => result({ entry: ENTRY[page], mapping: page === "/about" ? mapping : [] }),
+      });
+      await run(c);
+      expect(about()).toMatchObject({ status: "failed" });
+      expect(about()?.reason).toContain("lacks Carousel (Shelf moved there)");
+    });
+
+    it("says the sections past a cut source composition were not compared", async () => {
+      declare("Hero");
+      const p = json("source-project.json");
+      p.pages[1].sectionsTruncated = true;
+      put(join(r.dir, "source-project.json"), p);
+      await run(cms());
+      expect(about()).toMatchObject({ status: "written" });
+      expect(about()?.unchecked).toContain("sections after the first 1");
     });
 
     it("still misses a section of which a mapping moved only a field inside it", async () => {
