@@ -685,6 +685,26 @@ describe("the content phase", () => {
       ]);
     });
 
+    it("writes two equal sections joined in one when the owner, told how many there are, approved it", async () => {
+      declare("Hero", "Banner");
+      source(...Array(2).fill("site/sections/Banner.tsx"));
+      const mapping = [{ from: "Banner", to: "Hero", why: "one hero with two slides" }];
+      const c = cms({
+        data: { "e-about": entry("/about", "Hero") },
+        answer: (page) => result({ entry: ENTRY[page], mapping: page === "/about" ? mapping : [] }),
+      });
+      await run(c);
+      const q = readQuestions(r.dir).find((x) => x.question?.includes("Banner → Hero"));
+      expect(q?.question).toContain("(one hero with two slides, 2 in the source)");
+      answerQuestion(r.dir, q?.id as string, "write", { by: "owner" });
+      await run(c);
+      const last = pageEvents()
+        .filter((e) => e.page === "/about")
+        .at(-1);
+      expect(last).toMatchObject({ status: "written" });
+      expect(last?.unchecked).toContain("section Banner → Hero (1 of 2)");
+    });
+
     it("says the sections past a cut source composition were not compared", async () => {
       declare("Hero");
       const p = json("source-project.json");
