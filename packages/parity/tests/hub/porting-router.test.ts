@@ -62,6 +62,12 @@ describe("what may run beside what", () => {
     expect(next(all, [ran("A")])).toMatchObject({ do: "wait" });
   });
 
+  it("no room in the machine holds a second one, never the first: nothing would end and free it", () => {
+    const full = { components: [comp("A"), comp("B")], admits: () => false };
+    expect(routePorting(state({ ...full, runs: [] }))).toMatchObject({ do: "port" });
+    expect(routePorting(state({ ...full, runs: [ran("A")] }))).toMatchObject({ for: "machine" });
+  });
+
   it("a component keeps its checkout, and waits for it", () => {
     const all = [comp("A"), comp("B")];
     expect(next(all, [ran("A", "failed"), ran("B")])).toMatchObject({ do: "wait" });

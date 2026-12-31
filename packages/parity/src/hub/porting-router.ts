@@ -95,7 +95,7 @@ export interface PortingState {
   /** The contract lets the hub merge the batch (`auto-merge.ts`): then the reviewer judges its head first. */
   review?: boolean;
   maxParallel: number;
-  /** Has the machine room for one more agent? Asked only when it matters: the answer costs a few processes. */
+  /** Has the machine room for one more agent beside those of this porting? The first never asks. Asked only when it matters: the answer costs a few processes. */
   admits: () => boolean;
   /** Across components, since the owner last allowed more. */
   limits: PortLimits;
@@ -278,7 +278,9 @@ export function routePorting(s: PortingState): PortingDecision {
     // git checks a branch out once, and its loose work is there: a component keeps its checkout.
     const slot = pick.slot ?? [...Array(s.maxParallel).keys()].find((k) => !taken.has(k));
     if (slot === undefined || taken.has(slot)) return busy();
-    if (!s.admits()) return wait("machine", "the machine has no room for one more agent");
+    // Never for the first (as in `router.ts`): nothing of ours would end and free the machine, so it would wait forever.
+    if (running.length && !s.admits())
+      return wait("machine", "the machine has no room for one more agent");
     const attempt = pick.failed.length + pick.conflicts + 1;
     return { do: "port", component: pick.c.name, attempt, slot };
   }
@@ -344,7 +346,6 @@ export function routePorting(s: PortingState): PortingDecision {
       return ", and the reviewer refused it naming no component of the batch, so a person decides";
     if (here.length >= MAX_ERRORS)
       return `, and the reviewer gave no verdict on ${head.slice(0, 8)} ${plural(here.length, "time")} (${here.at(-1)?.outcome}: ${here.at(-1)?.reason ?? "no reason was given"})`;
-    if (!s.admits()) return wait("machine", "the machine has no room for one more agent");
     return { do: "review", sha: head, attempt: here.length + 1 };
   }
 
@@ -375,7 +376,6 @@ export function routePorting(s: PortingState): PortingDecision {
     if (last?.outcome !== "rejected") return { do: "build", sha };
     const spent = funds("a build that fails");
     if (spent) return spent;
-    if (!s.admits()) return wait("machine", "the machine has no room for one more agent");
     return { do: "builder", sha, attempt };
   }
 }
