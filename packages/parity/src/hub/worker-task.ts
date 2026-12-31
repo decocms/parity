@@ -6,7 +6,10 @@ import { spawn } from "node:child_process";
  *
  * Its credentials come on stdin and never in its environment block: `docker inspect` prints a container's
  * `-e` values to whoever can reach the daemon, and `/proc/1/environ` shows them to every process of the
- * container. An `argv` task gets none at all: what it reads comes in a git bundle after the line.
+ * container. An `argv` task gets none at all: what it reads comes in a git bundle after the line. The model's
+ * key never comes: `claude` is the hub's relay and a token for this task (`model-relay.ts`).
+ *
+ * It ends by itself at `ttlMs`, the hub alive or not: a hub that was killed cannot stop the containers it started.
  */
 import {
   appendFileSync,
@@ -43,9 +46,11 @@ export interface TaskInput {
   /** Files of the migration's `.parity/` that a dispatch reads (scope, capabilities). */
   files: Record<string, string>;
   author: { name: string; email: string };
-  /** An agent only: the GitHub token for its fetch and push, its Claude credential, its tools. */
+  /** An agent only: the GitHub token for its fetch and push, the hub's model relay and its token, its tools. */
   git?: string;
   claude?: Record<string, string>;
+  /** When the task stops, from its start, whether its hub still lives or not (`TASK_MAX_MS`). */
+  ttlMs?: number;
   tools?: { env: Record<string, string | undefined>; secrets: Record<string, string> };
   beatMs?: number;
   /** What the brief names under `.parity/` and the runs, by path under the task's root, in base64 (`container-brief.ts`). */
@@ -87,6 +92,8 @@ export async function runWorkerTask(
     signal: AbortSignal;
     say: (line: { beat: true } | TaskOutput) => void;
     dispatch?: LocalWorkerOptions["dispatch"];
+    /** Told the deadline, once read: the command makes sure the process ends past it. */
+    deadline?: (ms: number) => void;
   },
 ): Promise<TaskOutput> {
   const nl = raw.indexOf(10);
@@ -99,6 +106,11 @@ export async function runWorkerTask(
       },
       files: {},
     };
+  // Stopped as `docker stop` stops it: the dispatch saves and pushes its WIP, and the result is printed.
+  const signal = input.ttlMs
+    ? AbortSignal.any([o.signal, AbortSignal.timeout(input.ttlMs)])
+    : o.signal;
+  if (input.ttlMs) o.deadline?.(input.ttlMs);
   const root = mkdtempSync(join(o.root, "task-"));
   const dir = join(root, PARITY_AT);
   const repoDir = join(root, "repo");
@@ -147,6 +159,7 @@ export async function runWorkerTask(
     dir,
     repoDir,
     credential: claude ? () => ({ label: "container", env: claude }) : undefined,
+    ...(claude ? { modelRelay: true as const } : {}),
     tools: tools ? () => tools : undefined,
     // A yes is a seal only the hub's memory can check, and this process is not the hub.
     approvals: closedApprovals("an approval is not taken in a container worker"),
@@ -155,7 +168,7 @@ export async function runWorkerTask(
   });
   const result = await withGitAccess(
     input.git ? () => ({ token: input.git as string }) : undefined,
-    () => worker.run(input.task, { signal: o.signal, beat: () => o.say({ beat: true }) }),
+    () => worker.run(input.task, { signal, beat: () => o.say({ beat: true }) }),
   );
   const read = (names: string[]) =>
     Object.fromEntries(
@@ -200,6 +213,9 @@ function untar(bytes: Buffer, to: string): Promise<void> {
   });
 }
 
+/** How long a task stopped by its deadline has to save and push its WIP before its process ends anyway. */
+const DEADLINE_GRACE_MS = 120_000;
+
 /** `parity worker-task`: what the container runs. Exit 0 = a result was printed, whatever it says. */
 export async function workerTaskCommand(
   o: Pick<Parameters<typeof runWorkerTask>[1], "dispatch"> = {},
@@ -221,6 +237,8 @@ export async function workerTaskCommand(
       signal: stop.signal,
       say: (line) => void say(line),
       dispatch: o.dispatch,
+      // Past the deadline the task had time to save its WIP; whatever still runs then is not waited for.
+      deadline: (ms) => setTimeout(() => process.exit(124), ms + DEADLINE_GRACE_MS).unref(),
     });
   } catch (e) {
     out = {

@@ -5,8 +5,12 @@
  * home, logins or state, only what is handed to that one container.
  *
  * What a container gets, and nothing else:
- *   - the task, on stdin (`worker-task.ts`); an agent's own credentials in the same line, never in argv, an
- *     image layer, a file on this disk, a `-e` value `docker inspect` would print, or a log;
+ *   - the task, on stdin (`worker-task.ts`); an agent's GitHub and tool credentials in the same line, never in
+ *     argv, an image layer, a file on this disk, a `-e` value `docker inspect` would print, or a log;
+ *   - never the model's key: an agent gets the address of this hub's model relay (`model-relay.ts`) and a token
+ *     that dies with its task. The relay listens on the gateway of the task's own network, which no other
+ *     container is on: one network per task, so tasks do not reach each other either;
+ *   - a deadline (`TASK_MAX_MS`) it keeps by itself: a killed hub cannot stop it, and its relay died with it;
  *   - for an `argv` task (the target's own code) no credential at all: the commits it reads come as a git
  *     bundle made here, so it never needs to reach GitHub;
  *   - no mount: not the home, not the docker socket, not the migration's `.parity/`; a read-only root with
@@ -14,7 +18,7 @@
  *   - a name and labels that say whose it is, so that a hub that restarts removes its own orphans and only them.
  */
 import { spawn } from "node:child_process";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomInt } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -25,6 +29,7 @@ import { GOLDEN_AT, type Shipment, shipBrief } from "./container-brief.ts";
 import { readJson } from "./data.ts";
 import { alive, claimLock, newRec, releaseLock, startOf } from "./dir-lock.ts";
 import { git, remoteDefault, targetBranch } from "./dispatch-git.ts";
+import { ANTHROPIC_API, type Relay, inSubnet, startRelay, subnetAt } from "./model-relay.ts";
 import { NoGitAccess, gitChildEnv } from "./org-git.ts";
 import { LINE, type TaskInput, type TaskOutput, takeBack } from "./worker-task.ts";
 import {
@@ -53,16 +58,26 @@ export interface ContainerWorkerOptions extends Pick<LocalWorkerOptions, "creden
   pollMs?: number;
   /** What the container runs; the image's own command unless a test runs the entry with a fake agent. */
   entry?: string[];
+  /** When a task's container stops by itself, and its relay token dies. */
+  maxTaskMs?: number;
 }
+
+/**
+ * The longest a task lives: its container stops by itself past it, and its relay token dies. A backstop for a hub
+ * that was killed and cannot stop what it started; a live hub stops a task on its lease long before.
+ */
+export const TASK_MAX_MS = 4 * 3600_000;
 
 /** The labels. `owner` is the migration on this machine; the pid and its start time say whether its hub lives. */
 const OWNER = "parity.worker.owner";
 const PID = "parity.worker.pid";
 const STARTED = "parity.worker.started";
-/** The label of `agentPreflight`'s container: it runs a probe, not a task. */
+/** The label of `relayPreflight`'s container and network: a probe, not a task. */
 const PROBE = "parity.worker.probe=1";
-/** The Claude credential of this process, given when the organization gave none (`dispatch.ts`'s own fallback). */
+/** The Claude credential of this process, used when the organization gave none (`dispatch.ts`'s own fallback). */
 const CREDENTIAL = /^(ANTHROPIC_(API_KEY|AUTH_TOKEN|BASE_URL)|CLAUDE_CODE_OAUTH_TOKEN)$/;
+/** Each task's network is a /28 of `PARITY_WORKER_SUBNETS` when that is set: the container and the gateway. */
+const TASK_SUBNET_BITS = 28;
 /** What the docker CLI needs to find its daemon. The hub's tokens stay out of its environment. */
 const DOCKER_ENV = /^(PATH|HOME|USER|LANG|LC_\w+|TZ|TMPDIR|DOCKER_\w+|XDG_RUNTIME_DIR)$/;
 /**
@@ -150,52 +165,146 @@ const WALL = [
   ...["--tmpfs", "/home/sandbox:exec,mode=1777"],
 ];
 
-/**
- * Why no agent can start in this image's container, or null. Every dispatch sets `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`
- * (the agent reads pages nobody vetted, so its shell must not hold the model credential), and on Linux Claude Code
- * then refuses to start without bubblewrap, which needs a user namespace. Behind `WALL` Docker gives none: every
- * agent task would fail two seconds in, each retried and then parked, before anyone read why. Asked once, in a
- * container with the same wall. The scrub is never turned off as a fallback: the credential would be in reach.
- */
-export async function agentPreflight(image: string, docker = "docker"): Promise<string | null> {
-  const probe =
-    "command -v bwrap >/dev/null || { echo 'the image has no bubblewrap (bwrap)'; exit 3; }; bwrap --ro-bind / / --unshare-pid true 2>&1";
-  const r = await run(docker, [
-    "run",
-    "--rm",
-    "--log-driver",
-    "none",
-    "--label",
-    PROBE,
-    ...WALL,
-    image,
-    "sh",
-    "-c",
-    probe,
-  ]);
-  if (r.code === 0) return null;
-  return `no agent can start in a container of ${image}: Claude Code's env scrub (CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, set by every dispatch) needs bubblewrap with a user namespace, and here ${(r.out || r.err).split("\n").at(-1) || `exit ${r.code}`}`;
+export const API_KEY_ONLY =
+  "an agent in a container reaches the model through the hub's relay, which holds an API key (ANTHROPIC_API_KEY): a subscription login or a bearer token works through a gateway only when the client itself holds it, and the container must not";
+
+/** The key the relay sends upstream and the host it sends it to, or why an agent in a container cannot have one. */
+export function modelKey(
+  credential?: LocalWorkerOptions["credential"],
+): { apiKey: string; upstream: string } | { error: string; kind?: "not-a-key" } {
+  const own = credential?.();
+  if (own && "error" in own) return { error: own.error };
+  const env =
+    own?.env ?? Object.fromEntries(Object.entries(process.env).filter(([k]) => CREDENTIAL.test(k)));
+  if (env.ANTHROPIC_API_KEY)
+    return { apiKey: env.ANTHROPIC_API_KEY, upstream: env.ANTHROPIC_BASE_URL || ANTHROPIC_API };
+  if (env.CLAUDE_CODE_OAUTH_TOKEN || env.ANTHROPIC_AUTH_TOKEN)
+    return { error: API_KEY_ONLY, kind: "not-a-key" };
+  return {
+    error:
+      "no Claude credential to give the container: the machine's own login stays on the machine",
+  };
 }
 
-/** Removes the containers of this migration whose hub is gone. Another migration's, a live hub's and anybody else's stay. */
+const labelArgs = (labels: string[]) => labels.flatMap((l) => ["--label", l]);
+
+/**
+ * A network for one task, labelled as its container is. Docker hands each network a /16 or a /20 of its default
+ * pools, and a busy machine runs out of them: with `PARITY_WORKER_SUBNETS` each takes a /28 of that range instead,
+ * a free one found by asking (docker refuses a subnet that overlaps one of its networks).
+ */
+async function createNetwork(
+  docker: string,
+  name: string,
+  labels: string[],
+): Promise<{ subnet: string; gateway: string } | { error: string }> {
+  const pool = process.env.PARITY_WORKER_SUBNETS?.trim();
+  const base = ["network", "create", "--driver", "bridge", ...labelArgs(labels)];
+  let made: Awaited<ReturnType<typeof run>> | undefined;
+  if (pool && !subnetAt(pool, TASK_SUBNET_BITS, 0))
+    return { error: `PARITY_WORKER_SUBNETS=${pool} is not an IPv4 range of /28 or wider` };
+  const room = 2 ** (TASK_SUBNET_BITS - Number(pool?.split("/")[1]));
+  for (let i = 0; i < (pool ? 16 : 1); i++) {
+    const subnet = pool ? subnetAt(pool, TASK_SUBNET_BITS, randomInt(room)) : null;
+    made = await run(docker, [...base, ...(subnet ? ["--subnet", subnet] : []), name]);
+    if (made.code === 0 || !/overlap/i.test(made.err)) break;
+  }
+  if (made?.code !== 0)
+    return {
+      error: `docker could not create the task's network: ${made?.err || made?.out}${pool ? "" : ". Docker's address pools run out on a busy machine: set PARITY_WORKER_SUBNETS to a range this machine does not use, and each task takes a /28 of it"}`,
+    };
+  const fmt = "{{range .IPAM.Config}}{{.Subnet}} {{.Gateway}};{{end}}";
+  const got = await run(docker, ["network", "inspect", "--format", fmt, name]);
+  const [subnet, gateway] =
+    got.out
+      .split(";")
+      .map((p) => p.trim().split(" "))
+      .find(([sn, gw]) => sn && gw && /^\d+\.\d+\.\d+\.\d+$/.test(gw)) ?? [];
+  if (!subnet || !gateway) {
+    await run(docker, ["network", "rm", name]);
+    return { error: `the task's network ${name} has no IPv4 gateway: ${got.err || got.out}` };
+  }
+  return { subnet, gateway };
+}
+
+/**
+ * The relay of one network: it listens on the network's gateway, which is this machine's address on it, and takes a
+ * connection only from inside its subnet. The hub never listens on every address.
+ */
+async function relayOn(
+  net: { subnet: string; gateway: string },
+  key: { apiKey: string; upstream: string },
+): Promise<Relay> {
+  try {
+    return await startRelay({
+      host: net.gateway,
+      allow: (from) => inSubnet(from, net.subnet),
+      ...key,
+    });
+  } catch (e) {
+    // Docker Desktop's networks live in its VM: their gateway is not an address of this machine.
+    throw new Error(
+      `the hub cannot listen on its task network's gateway ${net.gateway} (${(e as NodeJS.ErrnoException).code ?? (e as Error).message}): the model relay needs Docker Engine, whose networks are this machine's; Docker Desktop's are in a VM`,
+    );
+  }
+}
+
+/**
+ * Why an agent in this image's container cannot reach the hub's model relay, or null. Asked once, before anything
+ * is dispatched, in a network and behind a wall like a task's: a firewall that drops what comes from a Docker
+ * network, a Docker whose networks are not this machine's, or a pool with no subnet left would otherwise fail every
+ * agent task a few seconds in, each retried and then parked, before anyone read why.
+ */
+export async function relayPreflight(image: string, docker = "docker"): Promise<string | null> {
+  const name = `parity-worker-probe-${randomBytes(4).toString("hex")}`;
+  const me = [`${PID}=${process.pid}`, `${STARTED}=${startOf(process.pid)}`];
+  const net = await createNetwork(docker, name, [PROBE, ...me]);
+  if ("error" in net) return `no agent can run in a container: ${net.error}`;
+  let relay: Relay | undefined;
+  try {
+    relay = await relayOn(net, { apiKey: "probe", upstream: "http://127.0.0.1:9" });
+    const { token } = relay.issue(60_000);
+    const probe = `fetch(process.argv[1],{method:"HEAD",headers:{authorization:"Bearer "+process.argv[2]}}).then(r=>{console.log("relay answered "+r.status);process.exit(r.status===200?0:4)},e=>{console.log(String(e.cause?.code||e.message));process.exit(5)})`;
+    const r = await run(docker, [
+      ...["run", "--rm", "--log-driver", "none", "--network", name],
+      ...labelArgs([PROBE, ...me]),
+      ...WALL,
+      ...[image, "node", "-e", probe, `${relay.url}/api/hello`, token],
+    ]);
+    if (r.code === 0) return null;
+    return `no agent can run in a container of ${image}: it does not reach the hub's model relay at ${relay.url} on its own network (${(r.out || r.err).split("\n").at(-1) || `exit ${r.code}`}). A firewall that drops what comes from Docker's networks stops it`;
+  } catch (e) {
+    return `no agent can run in a container: ${(e as Error).message}`;
+  } finally {
+    await relay?.close();
+    await run(docker, ["network", "rm", name]);
+  }
+}
+
+/**
+ * Removes the containers and networks of this migration whose hub is gone, and the probe networks of a hub that
+ * died probing. Another migration's, a live hub's and anybody else's stay. Containers first: a network with a
+ * container on it cannot be removed.
+ */
 export async function removeOrphans(dir: string, docker = "docker"): Promise<string[]> {
-  const fmt = `{{.Names}}\t{{.Label "${PID}"}}\t{{.Label "${STARTED}"}}`;
-  const ps = await run(docker, [
-    "ps",
-    "-a",
-    "--filter",
-    `label=${OWNER}=${ownerOf(dir)}`,
-    "--format",
-    fmt,
-  ]);
-  const gone = ps.out
-    .split("\n")
-    .filter(Boolean)
-    .map((l) => l.split("\t"))
-    .filter(([, pid, started]) => !alive(Number(pid), started))
-    .map(([name]) => name as string);
+  const fmt = (name: string) => `{{.${name}}}\t{{.Label "${PID}"}}\t{{.Label "${STARTED}"}}`;
+  const dead = (out: string) =>
+    out
+      .split("\n")
+      .filter(Boolean)
+      .map((l) => l.split("\t"))
+      .filter(([, pid, started]) => !alive(Number(pid), started))
+      .map(([name]) => name as string);
+  const mine = `label=${OWNER}=${ownerOf(dir)}`;
+  const ps = await run(docker, ["ps", "-a", "--filter", mine, "--format", fmt("Names")]);
+  const gone = dead(ps.out);
   for (const name of gone) await run(docker, ["rm", "-f", name]);
-  return gone;
+  const nets = [mine, `label=${PROBE}`].map((f) =>
+    run(docker, ["network", "ls", "--filter", f, "--format", fmt("Name")]),
+  );
+  const netsGone = (await Promise.all(nets)).flatMap((n) => dead(n.out));
+  for (const name of netsGone) await run(docker, ["network", "rm", name]);
+  return [...gone, ...netsGone];
 }
 
 export function containerWorker(o: ContainerWorkerOptions): Worker {
@@ -203,6 +312,8 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
   const repoDir = resolve(o.repoDir);
   const docker = o.docker ?? "docker";
   const live = new Set<string>();
+  /** What each live task holds besides its container: its network, and an agent's relay. */
+  const held = new Map<string, () => Promise<void>>();
   const me = { pid: String(process.pid), started: startOf(process.pid) };
 
   /** A file lock: another process of this machine counts, and a dead one does not. */
@@ -227,9 +338,12 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
   };
 
   /** The line on stdin, and the bytes after it. Throws with the reason a task cannot start. */
-  async function inputOf(
-    t: WorkerTask,
-  ): Promise<{ input: TaskInput; bundle?: Buffer; ship?: Shipment }> {
+  async function inputOf(t: WorkerTask): Promise<{
+    input: TaskInput;
+    bundle?: Buffer;
+    ship?: Shipment;
+    key?: { apiKey: string; upstream: string };
+  }> {
     const base = targetBranch(dir) ?? (await remoteDefault(repoDir, "origin"));
     if (!base) throw new Error("origin's default branch cannot be read, so there is no base");
     const ident = async (k: string) => (await git(repoDir, ["config", k])).out;
@@ -275,15 +389,9 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
         throw new Error(`no GitHub access for the container: ${e.message}`);
       throw e;
     }
-    const own = o.credential?.();
-    if (own && "error" in own) throw new Error(own.error);
-    const claude =
-      own?.env ??
-      Object.fromEntries(Object.entries(process.env).filter(([k]) => CREDENTIAL.test(k)));
-    if (!Object.keys(claude).length)
-      throw new Error(
-        "no Claude credential to give the container: the machine's own login stays on the machine",
-      );
+    // Read here, and kept here: the container gets the relay's address and a token (`inContainer`).
+    const key = modelKey(o.credential);
+    if ("error" in key) throw new Error(key.error);
     // Before any credential is read: a brief the container cannot follow is refused, not sent half-blind.
     const ship = shipBrief(t.job.prompt, t.job.agent, dir);
     if ("refused" in ship) throw new Error(`not sent to a container: ${ship.refused}`);
@@ -311,7 +419,6 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
         remote,
         files,
         git: token,
-        claude: claude as Record<string, string>,
         tools: tools ?? undefined,
         ship: ship.files,
         back: ship.back,
@@ -331,6 +438,7 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
           : []),
       ]),
       ship,
+      key,
     };
   }
 
@@ -340,19 +448,60 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
     beat: () => void,
     started: () => void,
   ): Promise<TaskResult> {
-    const { input, bundle, ship } = await inputOf(t);
+    const { input, bundle, ship, key } = await inputOf(t);
     const name = `parity-worker-${ownerOf(dir)}-${randomBytes(4).toString("hex")}`;
+    const labels = [`${OWNER}=${ownerOf(dir)}`, `${PID}=${me.pid}`, `${STARTED}=${me.started}`];
+    const ttl = o.maxTaskMs ?? TASK_MAX_MS;
+    // Its own network, by the container's name: on Docker's shared bridge one task's container reached another's.
+    const net = await createNetwork(docker, name, labels);
+    if ("error" in net) throw new Error(net.error);
+    let relay: Relay | undefined;
+    let revoke = () => {};
+    const release = async () => {
+      revoke();
+      await relay?.close();
+      await run(docker, ["network", "rm", name]);
+    };
+    held.set(name, release);
+    try {
+      if (key) {
+        relay = await relayOn(net, key);
+        const grant = relay.issue(ttl);
+        revoke = grant.revoke;
+        input.claude = { ANTHROPIC_BASE_URL: relay.url, ANTHROPIC_AUTH_TOKEN: grant.token };
+      }
+      input.ttlMs = ttl;
+      return await runContainer(t, signal, beat, started, {
+        ...{ input, bundle, ship, name, labels, apiKey: key?.apiKey },
+        revoke: () => revoke(),
+      });
+    } finally {
+      held.delete(name);
+      await release();
+    }
+  }
+
+  async function runContainer(
+    t: WorkerTask,
+    signal: AbortSignal,
+    beat: () => void,
+    started: () => void,
+    c: {
+      input: TaskInput;
+      bundle?: Buffer;
+      ship?: Shipment;
+      name: string;
+      labels: string[];
+      apiKey?: string;
+      revoke: () => void;
+    },
+  ): Promise<TaskResult> {
+    const { input, bundle, ship, name } = c;
     const args = [
       // No log driver: docker would keep on this disk all a container prints while it runs.
       ...["run", "--rm", "-i", "--init", "--log-driver", "none", "--name", name],
-      ...[
-        "--label",
-        `${OWNER}=${ownerOf(dir)}`,
-        "--label",
-        `${PID}=${me.pid}`,
-        "--label",
-        `${STARTED}=${me.started}`,
-      ],
+      ...labelArgs(c.labels),
+      ...["--network", name],
       ...["--memory", o.memory ?? "8g", "--cpus", o.cpus ?? "2", "--pids-limit", "4096"],
       ...WALL,
       ...["--env", "PARITY_WORKER_ROOT=/app", o.image, ...(o.entry ?? ["parity", "worker-task"])],
@@ -369,7 +518,11 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
       }
     };
     live.add(name);
-    const onAbort = () => void stop();
+    // The lease is gone: the token goes with it, though the container still has its seconds to push its WIP.
+    const onAbort = () => {
+      c.revoke();
+      void stop();
+    };
     signal.addEventListener("abort", onAbort, { once: true });
     if (signal.aborted) onAbort();
     // From here on only the container beats: this process beating for it would hide one that hangs.
@@ -402,7 +555,7 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
       if (!got)
         return {
           status: signal.aborted ? "aborted" : "failed",
-          reason: `the container ended without a result (exit ${r.code}): ${hide(r.err, input).slice(-300)}`,
+          reason: `the container ended without a result (exit ${r.code}): ${hide(r.err, input, c.apiKey).slice(-300)}`,
         };
       // The entry prints its result and exits 0: after any other end, that line is not known to be the entry's.
       if (r.code !== 0)
@@ -438,6 +591,10 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
     },
     async close() {
       for (const name of live) await run(docker, ["rm", "-f", name]);
+      for (const [name, release] of held) {
+        await release();
+        held.delete(name);
+      }
       // A container keeps nothing: what it did is on the remote, or it is not the task's work.
       return [];
     },
@@ -466,8 +623,8 @@ function bytesOf(bin: string, args: string[]): Promise<Buffer> {
 }
 
 /** A failure's text carries none of what was handed over. */
-const hide = (text: string, i: TaskInput) =>
-  [i.git, ...Object.values(i.claude ?? {}), ...Object.values(i.tools?.secrets ?? {})]
+const hide = (text: string, i: TaskInput, apiKey?: string) =>
+  [i.git, apiKey, ...Object.values(i.claude ?? {}), ...Object.values(i.tools?.secrets ?? {})]
     .filter((s): s is string => !!s && s.length > 3)
     .reduce((t, s) => t.split(s).join("***"), text);
 
@@ -479,24 +636,32 @@ const hide = (text: string, i: TaskInput) =>
 const kind = () => process.env.PARITY_WORKER?.trim() || "local";
 const dockerBin = () => process.env.PARITY_WORKER_DOCKER?.trim() || "docker";
 
-/** Why the configured worker cannot run here, or null. */
-export async function workerRefusal(): Promise<string | null> {
+/**
+ * Why the configured worker cannot run here, or null. With the loop's credential, one that cannot go through the relay
+ * is refused too: the same answer for every agent, so said once, before anything starts. A missing one is still each
+ * task's, as it is for the local worker: the organization may add it while the loop runs.
+ */
+export async function workerRefusal(
+  o: { dir?: string; credential?: LocalWorkerOptions["credential"] } = {},
+): Promise<string | null> {
   if (kind() === "local") return null;
   if (kind() !== "container")
     return `PARITY_WORKER=${kind()}: it is local (the default) or container`;
   const image = process.env.PARITY_WORKER_IMAGE?.trim();
-  return (
-    (await containerPreflight(image, dockerBin())) ??
-    (await agentPreflight(image as string, dockerBin()))
-  );
+  const early = await containerPreflight(image, dockerBin());
+  if (early) return early;
+  const key = modelKey(o.credential);
+  if ("kind" in key && key.kind === "not-a-key") return key.error;
+  // Before the probe: a dead hub's networks hold subnets the probe's network may need.
+  if (o.dir) await removeOrphans(o.dir, dockerBin());
+  return relayPreflight(image as string, dockerBin());
 }
 
 /** The worker of a loop. Throws the refusal, before anything is dispatched: never a fallback to local. */
 export async function bindWorker(o: LocalWorkerOptions): Promise<Worker> {
   if (kind() === "local") return localWorker(o);
-  const why = await workerRefusal();
+  const why = await workerRefusal(o);
   if (why) throw new Error(why);
-  await removeOrphans(o.dir, dockerBin());
   return containerWorker({
     ...o,
     image: process.env.PARITY_WORKER_IMAGE?.trim() as string,

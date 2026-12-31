@@ -911,7 +911,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     const error = missing();
     if (error) return sendJson(res, 409, { error });
     // As `parity loop page --run` asks it: after the 202 the reason would reach only this process's stderr.
-    const worker = await workerRefusal();
+    const worker = await workerRefusal({ dir, credential });
     if (worker) return sendJson(res, 409, { error: worker });
     // Asked again: another request may have started it while Docker answered.
     if (loops.has(key)) return sendJson(res, 409, { error: `a loop of ${page} already runs in this hub` });
@@ -960,7 +960,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     const error = missing();
     if (error) return sendJson(res, 409, { error });
     // Before its first step: the loop would run the machine's own steps and fail at porting or the first page.
-    const worker = await workerRefusal();
+    const worker = await workerRefusal({ dir, credential });
     if (worker) return sendJson(res, 409, { error: worker });
     // Asked again: another request may have started it while Docker answered.
     if (runs.has(dir)) return sendJson(res, 409, { error: "the run loop already runs in this hub" });

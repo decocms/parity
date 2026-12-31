@@ -26,7 +26,7 @@ export async function loopRunCommand(opts: {
     const missing = access?.missing();
     // Said once and before the run is claimed, not as a failed page loop and a question.
     if (missing) throw new Error(missing);
-    const refused = await workerRefusal();
+    const refused = await workerRefusal({ dir, credential: access?.credential });
     if (refused) throw new Error(refused);
     const stop = new AbortController();
     for (const s of ["SIGINT", "SIGTERM", "SIGHUP"] as const)

@@ -2,7 +2,7 @@
  * One fake agent for both workers of container-worker.test.ts: in this process for the local worker, inside the
  * fake container (container-entry.fixture.ts) for the other. It records what it was given in `<state>/agent.json`,
  * leaves an event, and commits and pushes `fix.txt` on its branch; `slow` waits for its stop instead, `brief`
- * checks the paths of its brief and writes its output there, `loud` writes more log than a container may give back.
+ * checks the paths of its brief and writes its output there, `loud` writes more log than a container may give back, `relay` makes a model call on the credential it got.
  */
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -27,6 +27,8 @@ export const fakeAgent =
         tools: i.tools?.(i.agent) ?? null,
         env: i.env ?? null,
         approvals: i.approvals?.closed ?? null,
+        modelRelay: i.modelRelay ?? null,
+        procEnv: process.env,
       }),
     );
     // As the real dispatch names it (dispatch.ts): the container worker has to take it back by that name.
@@ -55,12 +57,32 @@ export const fakeAgent =
       );
       return end("done");
     }
+    if (mode === "relay") {
+      // A model call as Claude Code makes it, on what it was handed.
+      const own = i.credential?.();
+      const env = own && "env" in own ? own.env : {};
+      const res = await fetch(`${env.ANTHROPIC_BASE_URL}/v1/messages?beta=true`, {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${env.ANTHROPIC_AUTH_TOKEN}`,
+          "content-type": "application/json",
+        },
+        body: "{}",
+      });
+      writeFileSync(
+        join(state, "relay.json"),
+        JSON.stringify({ status: res.status, body: await res.text() }),
+      );
+      return end("done");
+    }
     if (mode === "loud") {
       appendFileSync(join(i.dir, "events.jsonl"), `${"x".repeat(5 << 20)}\n`);
       return end("done");
     }
     if (mode === "slow") {
-      await new Promise((stop) => i.signal?.addEventListener("abort", stop, { once: true }));
+      // Already stopped on a loaded machine: that event does not come twice.
+      if (!i.signal?.aborted)
+        await new Promise((stop) => i.signal?.addEventListener("abort", stop, { once: true }));
       return end("aborted");
     }
     const branch = git(i.cwd, "symbolic-ref", "--short", "-q", "HEAD");

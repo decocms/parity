@@ -921,27 +921,55 @@ setting of the machine, read by every process that starts a loop:
 | `PARITY_WORKER_IMAGE` | none | The exact tag or digest of the image built from `packages/parity/Dockerfile.worker`. Required with `container`. |
 | `PARITY_WORKER_DOCKER` | `docker` | The docker CLI, or a compatible one. |
 | `PARITY_WORKER_MEMORY`, `PARITY_WORKER_CPUS` | `8g`, `2` | The container's limits. The checkout and `node_modules` live in its memory (`/app` is a tmpfs), so they count too. |
+| `PARITY_WORKER_SUBNETS` | none (Docker's pools) | An IPv4 range this machine does not use (e.g. `10.231.0.0/16`). Each task's network then takes a free /28 of it. Docker's default pools give each network a /16 or a /20 and run out after about 30 networks on a busy machine. |
 
 It is the machine's because whether Docker and the image are there is the operator's fact: the run contract travels
 with a migration another hub may conduct, and an option of one command would miss the hub's own loops.
 
-**A refusal, never a fallback.** With `container`, a missing image setting, a Docker that does not answer or an image
-this machine does not have, or an image in whose container an agent cannot start, stops the loop before anything is
-dispatched, with the reason (`parity loop run --run`
-exits 2; the hub's page-loop and run-loop routes answer 409). Nothing falls back to `local`.
-The last one is a probe container behind the same wall as a task: every dispatch sets
-`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, and on Linux Claude Code then refuses to start without bubblewrap and a user
-namespace, which an unprivileged container without capabilities does not give. Today's image fails it: no agent
-runs in a container until the model credential no longer has to enter it (#967).
+**A refusal, never a fallback.** With `container`, the loop stops before anything is dispatched, with the reason, when:
+the image setting is missing, Docker does not answer, this machine does not have the image, the Claude credential is
+not an API key, or a container of the image cannot reach the hub's model relay. `parity loop run --run` exits 2; the
+hub's page-loop and run-loop routes answer 409. Nothing falls back to `local`.
+The last check is a probe: a network and a container set up as a task's, which call a relay on that network. It
+fails when a firewall drops what comes from Docker's networks, when Docker has no subnet left, or when Docker's
+networks are not this machine's (Docker Desktop, below).
+
+**The model relay: the key stays in the hub (#967 e).** The agent reads pages nobody vetted, so its shell must hold
+nothing worth stealing. On the machine, Claude Code's env scrub (`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, set by every
+dispatch) hides the credential from that shell. On Linux the scrub needs bubblewrap and a user namespace, and a
+container without capabilities gives neither. So the key does not go into the container:
+
+- For each agent task the hub starts a relay (`src/hub/model-relay.ts`, Node's `http` and `fetch`) on the gateway
+  address of that task's network, never on `0.0.0.0`. It takes connections from that network's subnet only. The
+  container gets `ANTHROPIC_BASE_URL` (the relay) and `ANTHROPIC_AUTH_TOKEN` (a random token for this task), on stdin
+  like the rest. Behind the relay the dispatch does not set the scrub; it has nothing to hide there. Every dispatch
+  outside a container still sets it.
+- The relay passes on `POST /v1/messages` and `POST /v1/messages/count_tokens` (Claude Code's gateway routes) and
+  answers Claude Code's `HEAD /api/hello` warm-up itself. Any other method or path is a 404 and never leaves the
+  machine. It checks the token in constant time and drops every credential header the client sent. It passes on
+  only a list of known headers (`anthropic-version` and `anthropic-beta` verbatim) and sets the key itself. It sends
+  to the host the hub holds (`ANTHROPIC_BASE_URL` of the credential, or `api.anthropic.com`), never to one taken from
+  the request, and follows no redirect. It streams the answer, and a client that hangs up aborts the upstream call.
+  It logs nothing. An upstream error is passed on with the key taken out of it. The `anthropic-organization-id`
+  response header is not passed on.
+- A token dies when its task ends, when its lease is lost, and in any case after `TASK_MAX_MS` (4 h). Each relay
+  holds only its own task's token.
+- **API keys only.** An organization's credential is already an API key. The machine's own `ANTHROPIC_API_KEY` works
+  too. A subscription login (`CLAUDE_CODE_OAUTH_TOKEN`) or a bearer token (`ANTHROPIC_AUTH_TOKEN`) refuses the loop.
+  Claude Code's gateway documentation allows a subscription through a gateway only when the client holds the login
+  and the gateway passes its `Authorization` on, which would put the login in the container. A relay that added the
+  login's headers itself would be posing as Claude Code.
+- Usage: the relay reports none. The figures the budgets read are the dispatch's own, from inside the container, as
+  before: the relay cannot tell what they would be worth as a check.
 
 **What a container gets.** The image is the hub's own build (`docker build -t parity-worker:<tag> -f
 packages/parity/Dockerfile.worker .`): a container whose parity is another version fails its task and says so.
 
-- The task, on stdin, to the hidden `parity worker-task` command the image already has. An agent's credentials (the
-  organization's Claude credential, or this process's `ANTHROPIC_*`; its GitHub token; its tools) are in that one line:
+- The task, on stdin, to the hidden `parity worker-task` command the image already has. An agent's credentials (its
+  GitHub token, its tools, and the relay's address and token in place of the model's key) are in that one line:
   never in the docker command line, a `-e` value `docker inspect` would show, an image layer, a file on the host or
   a log. The machine's own Claude login stays on the machine: with neither an organization credential nor an
-  `ANTHROPIC_*` variable, an agent task fails before a container starts.
+  `ANTHROPIC_API_KEY`, an agent task fails before a container starts.
 - An `argv` task (the target's own code) gets no credential at all. The commits it reads come as a git bundle the hub
   makes from its clone, so it never needs to reach GitHub.
 - No mount: not the home, not the docker socket, not `.parity/`. A read-only root with an empty `/app`, `/tmp` and
@@ -972,8 +1000,15 @@ packages/parity/Dockerfile.worker .`): a container whose parity is another versi
   ledger stays in the container, and a command gives back only its output.
 - What the hub reads back is capped: 32 MB per line of the container's stdout (past it the line is dropped and the
   task fails), 4 MB per file it gives back (more fails the task). Docker keeps no log of it (`--log-driver none`).
-- The network is Docker's default bridge: an install and an agent need the internet, so a container can also reach
-  what this machine's network offers it. The hub listens on loopback, which it cannot reach.
+- Each task has its own bridge network, created with it, removed after it, and labelled like its container. On
+  Docker's shared bridge one task's container reached another's; on its own network it reaches no other task's
+  container, and another task's relay cuts its connection. An install, git and an agent still reach the internet,
+  and whatever this machine's network offers. The hub's own server listens on loopback, which a container cannot
+  reach. A port of this machine bound to every address is reachable from a task's network, as from the old bridge.
+- **Docker Desktop (macOS, Windows) is not supported yet, and was not tested.** Its networks live in a VM, so their
+  gateway is not an address of this machine, and the hub cannot listen there. The probe refuses the loop with that
+  reason. Docker Desktop reaches the host through `host.docker.internal`, which arrives at the host's loopback with
+  no subnet to tell one task from another. Supporting it needs another way to tie a connection to its task.
 - The run's own steps (discovery, conventions, navigation, the deployer, the transpiler) and the hub's `parity`
   commands still run on the machine: only what goes through a worker is in a container.
 - An approval is never taken in a container: the seal lives in the hub's memory, so an action that needs one is
@@ -981,9 +1016,14 @@ packages/parity/Dockerfile.worker .`): a container whose parity is another versi
 - A paused session cannot be resumed: it lived in the container. The next try starts from the pushed WIP.
 
 **The lease.** The container prints a heartbeat; a stop (`signal`) or a container that stops beating gets `docker
-stop` (30 s to save and push its WIP, then killed) and is removed. Each container is labelled with its migration
-on this machine and the hub process that started it; a loop that starts removes the ones whose process is gone,
-and no other container.
+stop` (30 s to save and push its WIP, then killed) and is removed, and its relay token dies at once. Each container
+and network is labelled with its migration on this machine and the hub process that started it. A loop that starts
+removes the ones whose process is gone (containers first, then networks, and the probe's networks of a hub that
+died probing), and nothing else.
+
+**A killed hub's containers stop by themselves.** Its relays die with it, so an agent in there can no longer call
+the model, and its dispatch ends on the errors. Each container also has a deadline (`TASK_MAX_MS`, 4 h): the entry
+stops the task then as `docker stop` would, and its process ends two minutes later whatever still runs.
 
 ## What it can change
 
