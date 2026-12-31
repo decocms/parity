@@ -23,6 +23,7 @@ import type { UsageSummary } from "../../../parity/src/llm/usage.ts";
 import type { AgentsReport } from "../../../parity/src/timeline/agents.ts";
 import type { Coverage, CoverageRow } from "../../../parity/src/migrate/coverage.ts";
 import type { Inventory, InventoryProgress, TemplateProgress } from "../../../parity/src/migrate/inventory.ts";
+import type { AppRow, AppsView } from "../../../parity/src/migrate/app-decisions.ts";
 import type { CellState, ScenarioCell, ScenarioMatrix } from "../../../parity/src/hub/scenarios.ts";
 import type { ChecklistView } from "../../../parity/src/qa/checklist.ts";
 import type { LoopView } from "./loop.ts";
@@ -336,6 +337,22 @@ export async function waiveCoveragePage(path: string, reason: string): Promise<{
     return { error: (err as Error).message };
   }
 }
+/** The owner's decision on one app (`POST /api/inventory/app`, cockpit only): `decideApp`, as a waiver is written. */
+export async function decideApp(app: string, decision: string, reason: string): Promise<{ ok: true } | { error: string }> {
+  if (source().kind !== "http") return { error: "decisions happen in the local cockpit, not inside a host" };
+  try {
+    const r = await hubFetch(`${base()}/api/inventory/app`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ app, decision, reason }),
+    });
+    if (r.ok) return { ok: true };
+    const b = await r.json().catch(() => null);
+    return { error: b?.error ?? `HTTP ${r.status}` };
+  } catch (err) {
+    return { error: (err as Error).message };
+  }
+}
 /** A candidate preview the hub found running (or just stopped); see src/hub/previews.ts. */
 export interface Preview {
   id: string;
@@ -412,7 +429,9 @@ export const loadTools = () => get<ToolsReport>("/api/tools");
 
 /** `GET /api/inventory` (#1066): `inventory: null` = never run; `progress.measured: false` = not measured. */
 export type { Inventory, InventoryProgress, TemplateProgress };
-export const loadInventory = () => get<{ inventory: Inventory | null; progress: InventoryProgress }>("/api/inventory");
+/** `apps` (#1067): absent from a hub older than the apps; `state: "not-read"` is never "no apps". */
+export type { AppRow, AppsView };
+export const loadInventory = () => get<{ inventory: Inventory | null; progress: InventoryProgress; apps?: AppsView }>("/api/inventory");
 
 /**
  * `GET /api/cost` (#1072), only the fields the first screen reads. A hub without the route answers nothing, and the

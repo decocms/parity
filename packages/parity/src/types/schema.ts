@@ -1433,6 +1433,13 @@ export const Run = z.object({
       stale: z.array(ExpectedDivergence),
     })
     .optional(),
+  /**
+   * Sections the score does not cover because the owner left their app out (#1067): findings naming them
+   * are accepted (out of the headline, in `rawScore`). Said here so the number never reads as the whole page.
+   */
+  notCovered: z
+    .array(z.object({ section: z.string(), app: z.string(), why: z.string() }))
+    .optional(),
 });
 export type Run = z.infer<typeof Run>;
 

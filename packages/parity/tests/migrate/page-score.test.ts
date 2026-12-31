@@ -76,6 +76,34 @@ describe("page scores from runs measured with --golden", () => {
     expect(all()).toEqual({ page: null, coverage: ["unseen"], site: null });
   });
 
+  it("a section decided out of the score now (an app left out) stops counting; a critical on it still counts", () => {
+    json(join(dir, "migration.json"), {});
+    const issue = (severity: string, summary: string) => ({
+      id: summary,
+      severity,
+      category: "visual",
+      check: "visual-diff",
+      page: "/::desktop",
+      summary,
+    });
+    run("10", {
+      prodUrl: PROD,
+      issues: [issue("high", "footer#main differs"), issue("medium", "hero#top differs")],
+    });
+    const accept = [{ match: "footer#main", note: "app acme.footer@1.x left out" }];
+    const read = (a = accept) =>
+      pageScoresOfRecord(dir, join(dir, "no-output"), ["/"], undefined, a).get("/")?.score;
+    const all = read([]);
+    const without = read();
+    expect(typeof all).toBe("number");
+    expect(without).toBeGreaterThan(all as number);
+    // Only the medium one is left: the same as a run that never had the footer finding.
+    run("11", { prodUrl: PROD, issues: [issue("medium", "hero#top differs")] });
+    expect(read([])).toBe(without);
+    run("12", { prodUrl: PROD, issues: [issue("critical", "footer#main is gone")] });
+    expect(read()).toBe(read([]));
+  });
+
   it("with no golden recorded, a run on another host is skipped as before", () => {
     json(join(dir, "migration.json"), {});
     run("10", { prodUrl: RECORDED, golden: { dir: join(dir, "golden") } });

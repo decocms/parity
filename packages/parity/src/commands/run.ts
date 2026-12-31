@@ -15,6 +15,13 @@ import type { CheckContext } from "../checks/index.ts";
 import { type CaptureResult, probeFullPage } from "./heatmap.ts";
 import { describeModuleCounts } from "../checks/lib/counts.ts";
 import { formatAcceptedSeverities, planDecisionRules } from "../diff/expected-divergence.ts";
+import {
+  type NotCovered,
+  appLeaveOutRules,
+  appsView,
+  notCoveredBy,
+  notCoveredLine,
+} from "../migrate/app-decisions.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import type { ExpectedDivergence } from "../types/schema.ts";
 import { computeScoreBand, formatScoreBand, scoreBandCaveat } from "../diff/score-band.ts";
@@ -1043,6 +1050,16 @@ async function runCommandInner(
       console.error(chalk.yellow(`  --plan-dir: no migration-plan.json in ${opts.planDir}`));
   } catch (err) {
     console.error(chalk.yellow(`  plan decisions not read: ${(err as Error).message}`));
+  }
+  // Apps the owner left out (#1067): their own sections are accepted like an as-is row, and the run
+  // says which, beside the score. A score that drops a section unsaid reads as a covered page.
+  let notCovered: NotCovered[] = [];
+  try {
+    const apps = appsView(resolve(opts.planDir ?? ".parity"));
+    planRules = [...planRules, ...appLeaveOutRules(apps)];
+    notCovered = notCoveredBy(apps);
+  } catch (err) {
+    console.error(chalk.yellow(`  app decisions not read: ${(err as Error).message}`));
   }
 
   if (isLlmAvailable()) {
@@ -2323,6 +2340,7 @@ async function runCommandInner(
       selectionReason: opts.why,
       siteKind,
       moduleVerdicts: moduleVerdicts.length > 0 ? moduleVerdicts : undefined,
+      ...(notCovered.length ? { notCovered } : {}),
       acceptedFindings:
         acceptance.accepted > 0 || acceptance.stale.length > 0
           ? {
@@ -3022,6 +3040,8 @@ function printSummary(
       `     ${chalk.yellow("⚠")} in scope but nothing compared: ${verdict.notJudgedInScope.join(", ")}`,
     );
   }
+  if (run.notCovered?.length)
+    console.log(`     ${chalk.yellow("⚠")} ${notCoveredLine(run.notCovered)}`);
   for (const line of excludedLines(run.checks)) console.log(`     ${chalk.dim(`excluded: ${line}`)}`);
   for (const e of run.acceptedFindings?.stale ?? []) {
     console.log(

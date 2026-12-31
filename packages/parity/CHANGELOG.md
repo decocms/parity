@@ -16,6 +16,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **One decision for each app of a VTEX IO store, and sections from a left-out app out of the score (#1067).**
+  The inventory now lists, per app, the pages it shows on, the evidence (the block that names it, the script or
+  public endpoint its pages load) and the hosts it loads from; a third-party script with no block is an app of its
+  own, and a store whose block tree was not read says "not read", never "no apps". Each app has a decision:
+  `reuse`, `port` or `leave-out` (with a reason), recorded like a coverage waiver (`state.decisions` and a
+  `decision` event, `surface: "app"`). Undecided apps get a suggestion by kind (native: the target's section or
+  port; a third party with a script: reuse; the store's own: port), and the ones nothing classifies become one
+  question for the whole store, or are decided `port` under a delegation. A porter's brief names the app a
+  component comes from and its decision: a reused service is integrated from its script or endpoint, never copied
+  from its markup. A section whose app is left out leaves the page's score, and the score says what it does not
+  cover: in `parity run`'s text and report (`notCovered`), in `parity inventory --progress` and on the hub's page
+  row. The hub lists the apps with their decisions in Portuguese, and the local cockpit can change one.
 * **Shorter output from `probe` and `gate`, and heatmap regions joined by cause (#1081).** Agents were cutting
   these outputs by hand (`head -c`, `tail -8`, a file parsed with jq or python) in 108 of 140 `probe` calls and 49 of
   53 `gate` calls. The default is now a short answer: exit, verdict and summary first, then whatever could not be

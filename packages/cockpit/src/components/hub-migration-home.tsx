@@ -44,6 +44,7 @@ import { S } from "../lib/strings.ts";
 import { fmtDur } from "../lib/time.ts";
 import { buildVerdict, scoreOf } from "../lib/verdict.ts";
 import { AgentAvatar, agentName } from "./agent-avatar.tsx";
+import { AppsBlock } from "./hub-apps.tsx";
 import { CapabilitiesSection } from "./hub-capabilities.tsx";
 import { CoverageSection } from "./hub-coverage.tsx";
 import { ActivityTable, ComponentsChart, ScoreChart, roundScores } from "./hub-dashboard.tsx";
@@ -418,7 +419,9 @@ function Progress({
   questions: Question[];
   ms: ReturnType<typeof useMilestones>;
 }) {
-  const inv = usePoll(loadInventory, hub.summaries.length, 60_000);
+  // `tick`: re-read after an app's decision changes here, not a minute later.
+  const [tick, setTick] = useState(0);
+  const inv = usePoll(loadInventory, `${hub.summaries.length}|${tick}`, 60_000);
   const rows = pageRows(inv);
   const pct = inv?.progress.store.pct ?? null;
   const pagesTotal = plan?.progress?.pages.total ?? 0;
@@ -430,7 +433,7 @@ function Progress({
   );
   const eta = buildVerdict(hub, questions.filter((q) => q.status === "open").length, ms).eta;
   // Nothing measured and nothing planned: the panel would be a row of dashes.
-  if (!rows && pct === null && !pagesTotal && !score) return null;
+  if (!rows && pct === null && !pagesTotal && !score && !inv?.apps?.apps.length && inv?.apps?.state !== "not-read") return null;
   return (
     <Section title={M.progress}>
       <div className="flex flex-wrap items-end gap-x-8 gap-y-3">
@@ -486,6 +489,12 @@ function Progress({
                     <span className="block text-xs font-normal text-muted-foreground sm:hidden">
                       {r.next}
                     </span>
+                    {/* A score that left a section out says which, on the row the score is read on. */}
+                    {r.notCovered.length > 0 && (
+                      <span className="block text-xs font-normal text-tone-warn">
+                        {M.notCovered(r.notCovered.join(", "))}
+                      </span>
+                    )}
                   </td>
                   <td className="py-2 text-right tabular-nums">{r.routes ?? M.notMeasured}</td>
                   <td className="py-2 text-right tabular-nums">
@@ -499,6 +508,7 @@ function Progress({
           </table>
         </div>
       )}
+      <AppsBlock view={inv?.apps} onChanged={() => setTick((t) => t + 1)} />
     </Section>
   );
 }
