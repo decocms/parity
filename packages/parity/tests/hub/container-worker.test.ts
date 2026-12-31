@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import { dirname, join, relative } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  MAX_LINE,
   bindWorker,
   containerWorker,
   ownerOf,
@@ -472,5 +473,96 @@ describe("what a brief names reaches the container", () => {
       reason: expect.stringContaining("source.snapshot.sha"),
     });
     expect(calls()).not.toMatch(/^run /m);
+  }, 60_000);
+});
+
+describe("what a container cannot make the hub believe", () => {
+  const LINE = "parity-worker ";
+  const DONE = { status: "done", exit: 0 };
+  const ev = (o: object) => JSON.stringify({ ts: "2026-01-01T00:00:00.000Z", ...o });
+  const saying = (lines: string[]) => {
+    writeFileSync(join(r.path, "said"), `${lines.join("\n")}\n`);
+    const run = `run) cat > /dev/null; cat "$DOCKER_FAKE_STATE/said" ;;`;
+    writeFileSync(docker, `#!/bin/sh\ncase "$1" in ${run}\n*) : ;; esac\n`, { mode: 0o755 });
+    return WORKERS.container?.() as Worker;
+  };
+  const result = (events: object[], usage: object[] = []) =>
+    `${LINE}${JSON.stringify({
+      result: DONE,
+      files: {
+        "events.jsonl": events.map(ev).join("\n"),
+        "llm-usage.jsonl": usage.map((u) => JSON.stringify(u)).join("\n"),
+      },
+    })}`;
+  const gate = task({
+    job: { agent: "reviewer", prompt: "Review it", maxTurns: 5, maxBudgetUsd: 1 },
+  });
+  const log = () =>
+    existsSync(join(r.dir, "events.jsonl"))
+      ? readFileSync(join(r.dir, "events.jsonl"), "utf8").trim().split("\n")
+      : [];
+
+  it("fails a task with a second verdict, and keeps none of its events", async () => {
+    const verdict = (v: string) => ({
+      type: "review-verdict",
+      id: "d-1",
+      agent: "reviewer",
+      verdict: v,
+    });
+    const w = saying([
+      result([
+        { type: "agent-start", id: "d-1", agent: "reviewer" },
+        verdict("approve"),
+        verdict("changes"),
+      ]),
+    ]);
+    expect(await w.run(gate, lease())).toMatchObject({
+      status: "failed",
+      reason: expect.stringContaining("2 verdicts"),
+    });
+    expect(log()).toEqual([]);
+    // One verdict is the gate's.
+    await saying([result([verdict("changes")])]).run(gate, lease());
+    expect(log().map((l) => JSON.parse(l).verdict)).toEqual(["changes"]);
+  });
+
+  it("fails a task with a second result", async () => {
+    const w = saying([result([]), result([])]);
+    expect(await w.run(gate, lease())).toMatchObject({
+      status: "failed",
+      reason: expect.stringContaining("2 results"),
+    });
+  });
+
+  it("keeps only this dispatch's last usage line", async () => {
+    const u = (o: object) => ({ kind: "agent", agent: "reviewer", dispatchId: "d-1", ...o });
+    const w = saying([
+      result(
+        [],
+        [u({ input: 1e12 }), u({ dispatchId: "d-2" }), u({ agent: "fixer" }), u({ input: 5 })],
+      ),
+    ]);
+    expect(await w.run(gate, lease())).toMatchObject({ status: "done" });
+    expect(r.usage()).toEqual([u({ input: 5 })]);
+  });
+
+  it("drops a line over the cap and fails the task, without holding it whole", async () => {
+    const big = join(r.path, "big");
+    writeFileSync(big, "x".repeat(MAX_LINE + 10));
+    writeFileSync(join(r.path, "said"), `\n${result([])}\n`);
+    const run = `run) cat > /dev/null; cat "${big}" "$DOCKER_FAKE_STATE/said" ;;`;
+    writeFileSync(docker, `#!/bin/sh\ncase "$1" in ${run}\n*) : ;; esac\n`, { mode: 0o755 });
+    expect(await WORKERS.container?.().run(gate, lease())).toMatchObject({
+      status: "failed",
+      reason: expect.stringContaining(`over ${MAX_LINE >> 20} MB`),
+    });
+  }, 60_000);
+
+  it("is told so by the entry when a log it gives back is over its cap", async () => {
+    expect(await WORKERS.container?.("loud").run(task(), lease())).toMatchObject({
+      status: "failed",
+      reason: expect.stringContaining("events.jsonl is over"),
+    });
+    expect(calls()).toMatch(/^run --rm -i --init --log-driver none /m);
   }, 60_000);
 });

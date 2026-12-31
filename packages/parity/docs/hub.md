@@ -939,8 +939,17 @@ packages/parity/Dockerfile.worker .`): a container whose parity is another versi
   one that names any other file of this machine, one that names the source when no cut is recorded, and one whose
   files are over 64 MB (a porter whose capture is a large run).
 - An agent's own events (`agent-start`, `agent-stop`, `review-verdict`, `steps-lost`, under its task's id) and its
-  usage lines come back with the result and are appended to `.parity/`. Anything else a container says is dropped:
-  the code in it can print too. Its step ledger stays in the container, and a command gives back only its output.
+  dispatch's usage line come back with the result and are appended to `.parity/`. The filter keeps out other tasks',
+  other kinds' and other agents' lines. **It does not tell this task's real lines from forged ones.** The code in
+  the container (the agent's shell, the target's code, a gate's commands on the branch) runs as the same user as the
+  dispatch, and can read the task's id and write a `review-verdict` under it. What is stopped: a second verdict or a
+  second result fails the task, and none of its events is kept, and only the dispatch's last usage line counts. What
+  is not stopped: a forged verdict from a gate that wrote none, such as one that crashed first. Running the agent's
+  tools as a second user that cannot write `.parity/` would stop it, and the image's one user, with no capability,
+  cannot switch. The local worker is no better: there the same code can write the hub's own `.parity/`. Its step
+  ledger stays in the container, and a command gives back only its output.
+- What the hub reads back is capped: 32 MB per line of the container's stdout (past it the line is dropped and the
+  task fails), 4 MB per file it gives back (more fails the task). Docker keeps no log of it (`--log-driver none`).
 - The network is Docker's default bridge: an install and an agent need the internet, so a container can also reach
   what this machine's network offers it. The hub listens on loopback, which it cannot reach.
 - The run's own steps (discovery, conventions, navigation, the deployer, the transpiler) and the hub's `parity`

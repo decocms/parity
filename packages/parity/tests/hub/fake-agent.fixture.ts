@@ -2,10 +2,10 @@
  * One fake agent for both workers of container-worker.test.ts: in this process for the local worker, inside the
  * fake container (container-entry.fixture.ts) for the other. It records what it was given in `<state>/agent.json`,
  * leaves an event, and commits and pushes `fix.txt` on its branch; `slow` waits for its stop instead, `brief`
- * checks the paths of its brief and writes its output there.
+ * checks the paths of its brief and writes its output there, `loud` writes more log than a container may give back.
  */
 import { execFileSync } from "node:child_process";
-import { existsSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { emitEvent } from "../../src/events.ts";
 import type { DispatchInput, DispatchResult } from "../../src/hub/dispatch.ts";
@@ -42,6 +42,10 @@ export const fakeAgent =
         join(state, "brief.json"),
         JSON.stringify({ prompt: i.prompt, paths, missing }),
       );
+      return end("done");
+    }
+    if (mode === "loud") {
+      appendFileSync(join(i.dir, "events.jsonl"), `${"x".repeat(5 << 20)}\n`);
       return end("done");
     }
     if (mode === "slow") {

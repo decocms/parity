@@ -75,6 +75,9 @@ export interface TaskOutput {
   back?: Record<string, string>;
 }
 
+/** A file it gives back, and the text of a result: what keeps its one line under the hub's cap. */
+export const GIVEN_CAP = 4 << 20;
+
 export async function runWorkerTask(
   raw: Buffer,
   o: {
@@ -155,7 +158,21 @@ export async function runWorkerTask(
         existsSync(join(dir, f)) ? [[f, readFileSync(join(dir, f), "utf8")]] : [],
       ),
     );
-  return { result, files: read(GIVEN_BACK), back: read(back) };
+  const files = read(GIVEN_BACK);
+  const given = read(back);
+  // Over the cap the line would be cut by the hub anyway. Said here, where the file still has a name.
+  const big = Object.entries({ ...files, ...given }).find(([, t]) => t.length > GIVEN_CAP);
+  if (big)
+    return {
+      result: { status: "failed", reason: `its ${big[0]} is over ${GIVEN_CAP >> 20} MB` },
+      files: {},
+    };
+  const cut = (s?: string) => s?.slice(-GIVEN_CAP / 4);
+  return {
+    result: { ...result, output: cut(result.output), reason: cut(result.reason) },
+    files,
+    back: given,
+  };
 }
 
 /** The source's tree from the bytes after the line. Its paths come from the hub's own `git archive`. */
@@ -209,18 +226,27 @@ export async function workerTaskCommand(
 }
 
 /**
- * Appends what an agent's container gave back to the hub's `.parity/`. It is not taken at its word: what runs in
- * there (the agent's shell, the target's code) can write on the same stdout, and the event log is what the routers
- * decide from. So only the lines a dispatch writes about itself count, and only under this task's id and agent; a
- * command has nothing to give back. `back` is the hub's own list of paths: the container names none.
+ * Appends what an agent's container gave back to the hub's `.parity/`. The routers decide from the event log, and
+ * what runs in there (the agent's shell, the target's code, a gate's commands on the branch) runs as the same user
+ * as the dispatch and can write the same files. So the filter keeps out other tasks' lines, other kinds of lines and
+ * other agents': only the four a dispatch writes about itself, under this task's id and agent; usage lines only of
+ * this dispatch, and only its last one, which the dispatch writes as it ends.
+ *
+ * It does not tell this task's real lines from forged ones under the same id: code in there can read the id and
+ * write a `review-verdict`. What it stops is a second one: a task with more than one verdict is failed and none of
+ * its events is kept, so a forged approval can only take the place of a verdict the gate never wrote. Nor does it
+ * stop a forged single verdict from a gate that crashed first. Only another user for the agent's tools would, and the
+ * image's one user with no capability cannot switch (`docs/hub.md`).
+ *
+ * Returns why the task failed, or null. `back` is the hub's own list of paths: the container names none.
  */
 export function takeBack(
   dir: string,
   t: WorkerTask,
   got: Pick<TaskOutput, "files" | "back">,
   back: string[] = [],
-): void {
-  if ("argv" in t.job) return;
+): string | null {
+  if ("argv" in t.job) return null;
   const { agent } = t.job;
   const lines = (name: string) =>
     String(got.files?.[name] ?? "")
@@ -233,17 +259,23 @@ export function takeBack(
           return [];
         }
       });
-  for (const { type, ...data } of lines("events.jsonl")) {
-    const own = Object.hasOwn(OWN_EVENTS, String(type)) && OWN_EVENTS[String(type)];
-    if (!own || data[own] !== t.id || (data.agent ?? data.by ?? agent) !== agent) continue;
-    emitEvent(dir, String(type), data);
-  }
-  for (const u of lines("llm-usage.jsonl"))
-    appendFileSync(join(dir, "llm-usage.jsonl"), `${JSON.stringify(u)}\n`);
+  const own = lines("events.jsonl").filter(({ type, ...data }) => {
+    const key = Object.hasOwn(OWN_EVENTS, String(type)) && OWN_EVENTS[String(type)];
+    return key && data[key] === t.id && (data.agent ?? data.by ?? agent) === agent;
+  });
+  const usage = lines("llm-usage.jsonl")
+    .filter((u) => u.kind === "agent" && u.dispatchId === t.id && u.agent === agent)
+    .at(-1);
+  if (usage) appendFileSync(join(dir, "llm-usage.jsonl"), `${JSON.stringify(usage)}\n`);
+  const verdicts = own.filter((e) => e.type === "review-verdict").length;
+  if (verdicts > 1)
+    return `its container gave back ${verdicts} verdicts for one task: something in there wrote one, and none is believed`;
+  for (const { type, ...data } of own) emitEvent(dir, String(type), data);
   for (const rel of back) {
     const text = got.back?.[rel];
     if (typeof text !== "string") continue;
     mkdirSync(dirname(join(dir, rel)), { recursive: true });
     writeFileSync(join(dir, rel), text);
   }
+  return null;
 }
