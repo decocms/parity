@@ -343,7 +343,9 @@ describe("detect: signals with evidence", () => {
   const url = "https://www.acme.com.br/";
   it("VTEX IO: kind, alternative target, account and evidence", () => {
     const d = detectFromPage(url, '<script>window.__RUNTIME__={}</script><script src="/render-runtime.js"></script><img src="https://acme.vtexassets.com/a.png">', { "x-vtex-cache": "1" });
-    expect(d).toMatchObject({ platform: "vtex-io", suggestedKind: "storefront-replatform", alternativeTargets: ["faststore-v4"], vtexAccount: "acme" });
+    // No access stated: the FastStore target that renders without the client's account comes first.
+    expect(d).toMatchObject({ platform: "vtex-io", suggestedKind: "storefront-replatform", alternativeTargets: ["faststore-deco-file", "faststore-v4"], vtexAccount: "acme" });
+    expect(d.faststore?.target).toBe("faststore-deco-file");
     expect(d.evidence.platform).toEqual(expect.arrayContaining(["__RUNTIME__ + render-runtime", "x-vtex-cache"]));
     expect(d.evidence.vtexAccount?.length).toBe(1);
   });

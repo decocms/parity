@@ -3371,7 +3371,12 @@ The migration then reads the design through the `figma` source ([`design.md`](./
 `classifyLoginMode` as `login-flow`, fed with what a static fetch sees) and `checkout`
 (`platform | unknown | none`: only a platform signal says platform), the sitemap (size of the
 first sitemap, child count, page kinds), and `suggestedKind`, source playbook and target
-(`alternativeTargets` for a VTEX IO site). `unknown` means the signals do not say. A login that
+(`alternativeTargets` for a VTEX IO site). A VTEX IO site also gets `faststore`: which FastStore
+target to take and why (`recommendFastStoreTarget`, `src/intake/recommend.ts`). Access to the store's
+VTEX configuration decides it: `faststore-v4` renders from the client's account, `faststore-deco-file`
+with nothing but the live site, so with that access not stated, or denied, it is `faststore-deco-file`.
+`other` is the one not recommended, with what choosing it takes. The hub's `GET /api/intake/detect`
+takes what the person said as `repo=yes|none` and `config=yes|none`. `unknown` means the signals do not say. A login that
 mounts client-side reads `unknown`, not `site-code`, and a VTEX backend with no storefront
 marker is not called VTEX IO. A page cannot show the `@decocms/blocks` major, so a site on
 `deco-tanstack` gets `commerce-backend-swap` and no target unless `--dir` (a checkout, read by

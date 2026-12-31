@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Which FastStore target, and why (`recommendFastStoreTarget`, exported from `src/intake/`).** A VTEX IO store going
+  to FastStore with no access to its VTEX configuration gets `faststore-deco-file` (renders with nothing but the live
+  site); with that access, `faststore-v4`. The detection returns it as `faststore` (target, reason, and the other one
+  with what it takes), orders `alternativeTargets` by it, and the hub's `GET /api/intake/detect` reads the access the
+  person stated as `repo=yes|none` and `config=yes|none`.
+
 * **Commerce of a store nobody gave us the account of (`faststore-deco-file`).** The template step sets the VTEX
   account the detection found (the run's state, the intake's new optional `source.vtexAccount`, or the hosts in the
   capture's block tree, in that order) as `api.storeId` in `discovery.config.js`, and says where it came from or that
