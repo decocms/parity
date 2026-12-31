@@ -1,7 +1,9 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emitEvent } from "../../src/events.ts";
+import { shipBrief } from "../../src/hub/container-brief.ts";
 import { readEvents } from "../../src/hub/data.ts";
 import { askDrift, driftNowOf, driftView, liveOnly, runDriftNow } from "../../src/hub/drift-now.ts";
 import { type GoLiveSourcesDeps, runGoLiveSources } from "../../src/hub/go-live-sources.ts";
@@ -350,6 +352,48 @@ describe("the run router and an ask", () => {
     const d = runRoute({ ...s, ceiling: { question: "q", why: "spent" } });
     expect(d.do).toBe("park");
     expect(existsSync(join(dir, "qa"))).toBe(false);
+  });
+});
+
+describe("the change a card carries", () => {
+  it("goes to a container with the brief, where the source has no history to diff", async () => {
+    const src = join(tmp.path, "source");
+    mkdirSync(join(src, "sections"), { recursive: true });
+    const git = (...a: string[]) =>
+      execFileSync(
+        "git",
+        ["-C", src, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a],
+        {
+          encoding: "utf8",
+        },
+      ).trim();
+    const commit = (text: string) => {
+      writeFileSync(join(src, "sections/Shelf.tsx"), text);
+      git("add", ".");
+      git("commit", "-qm", "x");
+      return git("rev-parse", "HEAD");
+    };
+    git("init", "-q");
+    const base = commit("export const cols = 3;\n");
+    const head = commit("export const cols = 4;\n");
+    put("migration.json", {
+      ...state(),
+      source: { ...state().source, repo: src, snapshot: { sha: base } },
+    });
+    askDrift(dir, "admin");
+    const files = [{ path: "sections/Shelf.tsx", status: "M", group: "sections" }];
+    const out = drift({ source: src, base, head: { ref: "main", sha: head }, commits: 1, files });
+    await runDriftNow({ dir }, deps({ drift: { exit: 1, out }, qa: { exit: 0, out: "{}" } }).d);
+    const kept = `qa/drift/${head.slice(0, 7)}-shelf.patch`;
+    const findings = join(dir, "qa", `drift-now-${ends()[0]?.id}`, "findings.json");
+    const ship = shipBrief(`issues_path: ${findings}`, "fixer", dir);
+    if ("refused" in ship) throw new Error(ship.refused);
+    const text = (p: string) => Buffer.from(ship.files[`.parity/${p}`] ?? "", "base64").toString();
+    expect(text(kept)).toMatch(/-export const cols = 3;\n\+export const cols = 4;/);
+    // Named where it lands in the container, not where the hub keeps it.
+    expect(text(`qa/drift-now-${ends()[0]?.id}/findings.json`)).toContain(
+      `/parity-task/.parity/${kept}`,
+    );
   });
 });
 
