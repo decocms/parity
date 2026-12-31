@@ -5,7 +5,7 @@ import { emitEvent } from "../../src/events.ts";
 import { runContent } from "../../src/hub/content.ts";
 import { readEvents } from "../../src/hub/data.ts";
 import type { DispatchInput, DispatchResult } from "../../src/hub/dispatch.ts";
-import { answerQuestion, readQuestions } from "../../src/questions.ts";
+import { answerQuestion, parkQuestion, readQuestions } from "../../src/questions.ts";
 import { git, rig } from "./dispatch.rig.ts";
 
 let r: ReturnType<typeof rig>;
@@ -324,6 +324,48 @@ describe("the content phase", () => {
     const third = cms();
     expect(await run(third)).toMatchObject({ status: "failed" });
     expect(third.dispatch).not.toHaveBeenCalled();
+    // Until the person the router asks says to try again: then it is, with its two tries back.
+    const q = parkQuestion(r.dir, {
+      ...{
+        kind: "hard-stop",
+        phase: "run",
+        question: "content failed twice",
+        blocks: "run: content",
+      },
+      ...{ options: ["retry", "stop"], applied: "blocked" },
+    });
+    answerQuestion(r.dir, (q.ok && q.value.id) || "", "retry", { by: "owner" });
+    expect(await run(cms())).toMatchObject({ status: "written", written: ["/", "/about"] });
+  });
+
+  it("does not take one entry for two pages", async () => {
+    const out = await run(cms({ answer: () => result({ entry: "e-home" }) }));
+    expect(out).toMatchObject({ status: "written", written: ["/"] });
+    expect(pageEvents().at(-1)).toMatchObject({
+      ...{ page: "/about", status: "failed" },
+      reason: expect.stringContaining("already holds /"),
+    });
+  });
+
+  it("writes nothing over a snapshot that missed entries", async () => {
+    const c = cms();
+    const all = c.deps.cms;
+    c.deps.cms = async (args) =>
+      args[0] === "export"
+        ? { exit: 0, out: JSON.stringify({ dir: "x", exported: 8, failed: ["e-9"] }), err: "" }
+        : all(args);
+    expect(await run(c)).toMatchObject({ status: "failed" });
+    expect(c.dispatch).not.toHaveBeenCalled();
+    expect(json("migration.json").cms?.snapshot).toBeUndefined();
+  });
+
+  it("is not written when the owner declined every page", async () => {
+    const mapping = [{ from: "Hero.subtitle", to: null, why: "no field" }];
+    await run(cms({ answer: () => result({ ok: false, entry: null, commit: null, mapping }) }));
+    const qs = readQuestions(r.dir).filter((x) => x.blocks?.startsWith("content: mapping"));
+    expect(qs).toHaveLength(2);
+    for (const q of qs) answerQuestion(r.dir, q.id, "leave", { by: "owner" });
+    expect(await run(cms())).toMatchObject({ status: "skipped" });
   });
 
   it("tells the agent when an earlier dispatch for the page was killed with no record", async () => {

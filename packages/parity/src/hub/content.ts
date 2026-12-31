@@ -277,7 +277,7 @@ export async function runContent(
       snap = JSON.parse(out.out);
     } catch {}
     // An export with entries it could not read is not a record of what the client had: nothing is written over it.
-    if (out.exit !== 0 || typeof snap?.dir !== "string")
+    if (out.exit !== 0 || typeof snap?.dir !== "string" || snap.failed?.length)
       return failed(`the CMS snapshot was not taken, so nothing was written: ${said(out)}`);
     record({ snapshot: resolve(dirname(dir), snap.dir) });
   }
@@ -315,6 +315,12 @@ export async function runContent(
   const { git } = tools(t.dir, { env: deps.env, run: deps.run }, signal, { untrusted: true });
   const work = mkdtempSync(join(tmpdir(), "parity-content-"));
   const tree = join(work, "tree");
+  // The router asks after two failed steps in a row, and the person's "retry" there gives each page its tries back.
+  const retry = last("run: content");
+  const retriedAt =
+    retry?.status === "answered" && /^\s*retry\b/i.test(retry.answer ?? "")
+      ? Date.parse(String(retry.ts ?? "")) || 0
+      : 0;
   const written: string[] = [];
   const fails: string[] = [];
   const declined: string[] = [];
@@ -338,7 +344,7 @@ export async function runContent(
         held.push(asked);
         continue;
       }
-      const tries = mine.filter((e) => e.status === "failed");
+      const tries = mine.filter((e) => e.status === "failed" && Date.parse(e.ts) >= retriedAt);
       if (tries.length >= MAX_TRIES) {
         fails.push(`${path}: ${tries.at(-1)?.reason ?? ""}`);
         continue;
@@ -479,6 +485,17 @@ export async function runContent(
         pageEnd("failed", a.blocked ?? a.signal);
         continue;
       }
+      // One entry per page: a second page on the same entry overwrote the first one's content.
+      const other = records().find(
+        (e) => e.status === "written" && e.page !== path && e.entry === a.entry,
+      );
+      if (other) {
+        pageEnd("failed", `cms-writer wrote ${a.entry}, which already holds ${other.page}`, {
+          entry: a.entry,
+          commit: a.commit,
+        });
+        continue;
+      }
       // ---- the read back: the entry is on the branch, and push did not say it renders nothing ----------------
       if (a.rendered === false || (a.rendered !== true && a.commit)) {
         pageEnd("failed", `written as ${a.commit}, and not verified to render: ${a.signal}`, {
@@ -533,5 +550,10 @@ export async function runContent(
     );
   if (!written.length && fails.length)
     return failed(`no page's content was written: ${fails.join("; ").slice(0, 600)}`);
+  if (!written.length)
+    return end({
+      status: "skipped",
+      reason: `the owner left out the content of every page (${declined.join(", ")}): nothing was written, and the pages stay code`,
+    });
   return end({ status: "written", written, failed: fails, declined, unsourced });
 }
