@@ -202,6 +202,8 @@ export interface DiscoverOptions {
   noCache?: boolean;
   /** Override cache directory */
   cacheDir?: string;
+  /** The run's migration folder (`--plan-dir`), where its recorded stacks are read. */
+  parityDir?: string;
 }
 
 /** Labeled HTML sources fed to the LLM. Only `home` is required. */
@@ -301,7 +303,7 @@ export async function discoverSelectors(
       { url: urls.plp ?? urls.home, html: html.plp },
       { url: urls.pdp ?? urls.home, html: html.pdp },
     ]),
-    ...recordedStacks(),
+    ...recordedStacks(opts.parityDir),
   ];
   const input = await callTool<Record<string, string> & { low_confidence_keys?: string[] }>({
     feature: "selector-discovery",

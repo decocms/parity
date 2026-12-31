@@ -66,10 +66,13 @@ function resolveRunPaths(output: string, runIdOrDir: string): RunPaths {
  * their own report.html into the same layout from other renderers, and re-rendering those with the
  * run dashboard would replace a page with a different one.
  */
-export function ensureReportHtml(paths: RunPaths): { path: string; rendered: boolean } {
+export function ensureReportHtml(
+  paths: RunPaths,
+  parityDir?: string,
+): { path: string; rendered: boolean } {
   if (existsSync(paths.reportHtml)) return { path: paths.reportHtml, rendered: false };
   const run = loadRunDir(paths.runDir);
-  writeRunReportHtml(paths.runDir, renderHtmlReport(run, paths.runDir));
+  writeRunReportHtml(paths.runDir, renderHtmlReport(run, paths.runDir, parityDir));
   return { path: paths.reportHtml, rendered: true };
 }
 
@@ -190,7 +193,7 @@ export async function reportCommand(runId: string, opts: ReportCommandOptions): 
       }
     }
     try {
-      ensureReportHtml(paths);
+      ensureReportHtml(paths, opts.planDir ? resolve(opts.planDir) : undefined);
     } catch (err) {
       console.error(chalk.red(`failed to render report.html: ${(err as Error).message}`));
       return 1;
@@ -208,7 +211,7 @@ export async function reportCommand(runId: string, opts: ReportCommandOptions): 
   }
 
   try {
-    const { rendered } = ensureReportHtml(paths);
+    const { rendered } = ensureReportHtml(paths, opts.planDir ? resolve(opts.planDir) : undefined);
     console.log(`${rendered ? `${chalk.green("✓")} rendered` : "→"} ${paths.reportHtml}`);
   } catch (err) {
     console.error(chalk.red(`failed to render report.html: ${(err as Error).message}`));

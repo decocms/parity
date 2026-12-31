@@ -251,8 +251,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **The prompts of the model calls name only the stacks the run has (#916 c).** `step-recovery`, `selector-discovery`,
   `section-understanding`, `explain`, `parity prompt` and the visual-diff prompt no longer tell every site it is a
   deco Fresh → TanStack migration, nor list VTEX, Shopify and deco markup for all of them. That knowledge moved to
-  `skills/<name>/<stack>.md`, added when the stack is detected on the page (prod's platform for the purchase journey)
-  or recorded in `.parity/migration.json` (`source.kind`, `target`). An unknown stack gets the base prompt alone.
+  `skills/<name>/<stack>.md`, added when the stack is detected on the page (prod's platform for the purchase journey;
+  a deco TanStack page by the rule `parity intake` uses) or recorded in the run's `migration.json` (`--plan-dir`,
+  default `.parity`; `source.kind`, `target`). An unknown stack gets the base prompt alone.
   Measured before and after on the same inputs (a deco store, a FastStore store, an unknown store): selectors found
   are unchanged, and `explain` stopped naming stacks the store does not run.
 

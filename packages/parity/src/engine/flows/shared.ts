@@ -105,6 +105,8 @@ export interface FlowContext {
   learned?: LearnedSelectors;
   /** Optional detected platform for the prod side */
   platform?: Platform;
+  /** The run's migration folder (`--plan-dir`): its recorded stacks reach step recovery. */
+  parityDir?: string;
   /** Max LLM-driven step recoveries per flow */
   recoveryBudget?: number;
   /** Optional progress callback (each step start/end) */
@@ -772,6 +774,7 @@ export async function attemptRecovery(
     html,
     url: page.url(),
     platform: ctx.platform,
+    parityDir: ctx.parityDir,
     alreadyTried,
     diagnostics,
   });
@@ -853,6 +856,7 @@ export async function attemptStepAction(args: {
     html,
     url: page.url(),
     platform: ctx.platform,
+    parityDir: ctx.parityDir,
     alreadyTried: selectors,
   });
   if (!suggestion) {

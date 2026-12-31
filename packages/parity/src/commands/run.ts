@@ -1115,6 +1115,7 @@ async function runCommandInner(
       host: prodHost,
       refreshSelectors: opts.refreshSelectors === true,
       homeHtml: prodHomeHtml,
+      parityDir,
     });
   }
 
@@ -1237,7 +1238,7 @@ async function runCommandInner(
         partialReason: `${reason} during ${currentPhase}`,
         timings: partialTimings,
       });
-      const where = writeRunReport(paths, partial, Boolean(opts.html || opts.open));
+      const where = writeRunReport(paths, partial, Boolean(opts.html || opts.open), parityDir);
       process.stderr.write(`  report parcial:\n${where.map((l) => `  ${l}\n`).join("")}`);
       // Print the timing summary to stderr too so the shutdown path
       // surfaces it (success path prints to stdout).
@@ -1457,6 +1458,7 @@ async function runCommandInner(
             runId,
             learned,
             platform,
+            parityDir,
             recoveryBudget: 3,
             acceptProdQuirks: opts.acceptProdQuirks,
             onStep: (event) => {
@@ -2352,7 +2354,7 @@ async function runCommandInner(
     };
 
     const reportStart = performance.now();
-    const reportWhere = writeRunReport(paths, run, Boolean(opts.html || opts.open));
+    const reportWhere = writeRunReport(paths, run, Boolean(opts.html || opts.open), parityDir);
     const reportDurationMs = performance.now() - reportStart;
     // Patch the JSON with the actual `report` phase duration so
     // consumers reading `report.json.timings` see all phases. The HTML (with
@@ -3122,10 +3124,15 @@ function printSummary(
  * 17 MB on a full run (96% of it the Network tab) for a page a human opens now and then, so it is
  * rendered on demand by `parity report`. Returns the lines telling the reader where to look.
  */
-export function writeRunReport(paths: RunPaths, run: Run, html: boolean): string[] {
+export function writeRunReport(
+  paths: RunPaths,
+  run: Run,
+  html: boolean,
+  parityDir?: string,
+): string[] {
   writeRunReportJson(paths.runDir, run);
   if (html) {
-    writeRunReportHtml(paths.runDir, renderHtmlReport(run, paths.runDir));
+    writeRunReportHtml(paths.runDir, renderHtmlReport(run, paths.runDir, parityDir));
     return [`→ ${paths.reportHtml}`];
   }
   // The run dir, not the bare id: it resolves whatever --output this run used.

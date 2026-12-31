@@ -99,6 +99,8 @@ export interface RecoverInput {
   url?: string;
   /** The platform detected on prod's home. A port keeps prod's markup, so it holds for cand too. */
   platform?: Platform;
+  /** The run's migration folder (`--plan-dir`), where its recorded stacks are read. */
+  parityDir?: string;
 }
 
 /**
@@ -110,7 +112,7 @@ function recoveryStacks(input: RecoverInput) {
   return [
     stackOfPlatform(input.platform),
     ...detectedStacks([{ url: input.url ?? "about:blank", html: input.html }]),
-    ...recordedStacks(),
+    ...recordedStacks(input.parityDir),
   ].filter((s) => s !== null);
 }
 

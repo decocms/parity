@@ -268,6 +268,7 @@ export async function sectionCommand(input: SectionOptions): Promise<number> {
         markdownPath: bundlePaths.markdownPath,
         screenshotPaths,
         heatmapPath: heatmap?.wrote ? heatmapPath : undefined,
+        parityDir: opts.planDir ? resolve(opts.planDir) : undefined,
       });
     }
 
@@ -759,6 +760,7 @@ async function maybeRunLlmSummary(args: {
   markdownPath: string;
   screenshotPaths: { prod: string; cand: string };
   heatmapPath?: string;
+  parityDir?: string;
 }): Promise<string | null> {
   if (!isUnderstandingAvailable()) {
     console.warn(
@@ -773,6 +775,7 @@ async function maybeRunLlmSummary(args: {
     prodScreenshotPath: args.screenshotPaths.prod,
     candScreenshotPath: args.screenshotPaths.cand,
     heatmapPath: args.heatmapPath,
+    parityDir: args.parityDir,
   });
   return result?.summary ?? null;
 }

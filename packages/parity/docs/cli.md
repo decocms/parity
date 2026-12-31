@@ -1432,7 +1432,8 @@ being padded.
 
 **What a prompt says about the stack.** The base prompt of each call names no stack. Knowledge of one
 (deco, VTEX, Shopify, Fresh → TanStack) is in `skills/<name>/<stack>.md`, and is added only when that
-stack was detected on the page or recorded in `.parity/migration.json` (`source.kind`, `target`). An
+stack was detected on the page (a deco TanStack page by the rule `parity intake` uses) or recorded in
+the run's `migration.json` (`--plan-dir`, default `.parity`; `source.kind`, `target`). An
 unknown stack gets the base prompt alone. The system prompt is then constant per set of stacks, and
 the cache holds across the calls of one run.
 

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { type Platform, detectPlatform } from "../learned/platform.ts";
+import { isDecoTanstack } from "../migrate/sources/classify.ts";
 import { skill } from "./skill.ts";
 
 /**
@@ -31,17 +32,24 @@ export function stackOfPlatform(platform: Platform | undefined): Stack | null {
   return null;
 }
 
-/** Each page's platform, by the one detector parity has. A page with no HTML is skipped. */
+/**
+ * Each page's platform, by the one detector parity has, and `deco` for a deco TanStack page by the
+ * rule intake uses. `detectPlatform` stays blind to TanStack on purpose: learned-selectors.json is
+ * keyed by what it returns. A page with no HTML is skipped.
+ */
 export function detectedStacks(pages: Array<{ url: string; html?: string }>): Stack[] {
   return pages
-    .flatMap((p) => (p.html ? [stackOfPlatform(detectPlatform(p))] : []))
+    .flatMap((p) =>
+      p.html ? [stackOfPlatform(detectPlatform(p)), isDecoTanstack(p.html) ? "deco" : null] : [],
+    )
     .filter((s): s is Stack => s !== null);
 }
 
 /**
  * The stacks a migration recorded in `<parityDir>/migration.json`: its source kind and its target.
- * A decision beats detection, and it covers what detection cannot see: a deco site on TanStack
- * carries none of the markers that make the detector say `deco`. No file, no stack.
+ * A decision beats detection, and it covers the calls that have no page to detect from (explain,
+ * the reports, the section summary). No file, no stack.
+ * `parityDir` is the run's migration folder (`--plan-dir`); the working directory's only by default.
  */
 export function recordedStacks(parityDir = resolve(".parity")): Stack[] {
   let st: {

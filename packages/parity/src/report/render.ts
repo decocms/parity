@@ -1414,7 +1414,7 @@ function renderDiffPanel(run: Run, runDir: string): string {
   </div>`;
 }
 
-function renderVisualDiffPanel(run: Run, runDir: string): string {
+function renderVisualDiffPanel(run: Run, runDir: string, parityDir?: string): string {
   const vd = run.visualDiff;
   if (!vd || vd.results.length === 0) {
     return `
@@ -1433,7 +1433,7 @@ function renderVisualDiffPanel(run: Run, runDir: string): string {
     .map((page, idx) => renderVisualDiffPage(page, runDir, idx === 0))
     .join("");
 
-  const md = buildVisualPrompt(run, runDir, { stacks: recordedStacks() });
+  const md = buildVisualPrompt(run, runDir, { stacks: recordedStacks(parityDir) });
   const charCount = md.length;
 
   return `
@@ -1910,7 +1910,8 @@ function buildNav(run: Run): NavEntry[] {
   return entries;
 }
 
-export function renderHtmlReport(run: Run, runDir: string): string {
+/** `parityDir`: the run's migration folder (`--plan-dir`); its recorded stacks reach the prompts. */
+export function renderHtmlReport(run: Run, runDir: string, parityDir?: string): string {
   const nav = buildNav(run);
   return `<!DOCTYPE html>
 <html lang="en" data-theme="dark">
@@ -1969,7 +1970,7 @@ export function renderHtmlReport(run: Run, runDir: string): string {
         ${tabHelp(TAB_HELP.summary)}
         ${renderDashboard(run)}
       </section>
-      <section class="panel" data-panel="visualdiff">${tabHelp(TAB_HELP.visualdiff)}${renderVisualDiffPanel(run, runDir)}</section>
+      <section class="panel" data-panel="visualdiff">${tabHelp(TAB_HELP.visualdiff)}${renderVisualDiffPanel(run, runDir, parityDir)}</section>
       <section class="panel" data-panel="seo">
         ${tabHelp(TAB_HELP.seo)}
         ${renderSeoPanel(run, runDir)}

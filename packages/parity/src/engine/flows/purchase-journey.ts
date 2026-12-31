@@ -189,6 +189,7 @@ export async function flowPurchaseJourney(ctx: FlowContext): Promise<PurchaseJou
           html,
           url: page.url(),
           platform: ctx.platform,
+          parityDir: ctx.parityDir,
           alreadyTried: selFor(ctx, "productCard"),
         });
         if (suggestion) {
@@ -346,6 +347,7 @@ export async function flowPurchaseJourney(ctx: FlowContext): Promise<PurchaseJou
           html,
           url: page.url(),
           platform: ctx.platform,
+          parityDir: ctx.parityDir,
           alreadyTried: selFor(ctx, "cepInputPdp"),
         });
         if (suggestion) {
@@ -797,6 +799,7 @@ export async function flowPurchaseJourney(ctx: FlowContext): Promise<PurchaseJou
           html,
           url: page.url(),
           platform: ctx.platform,
+          parityDir: ctx.parityDir,
           alreadyTried: selFor(ctx, "cepInputCart"),
         });
         if (suggestion) {

@@ -13,7 +13,13 @@ vi.mock("../../src/llm/client.ts", () => ({
 import { discoverSelectors } from "../../src/llm/discover-selectors.ts";
 import { suggestRecovery } from "../../src/llm/recover-step.ts";
 import { skill } from "../../src/llm/skill.ts";
-import { STACK_PARTS, recordedStacks, skillFor, stackOfPlatform } from "../../src/llm/stacks.ts";
+import {
+  STACK_PARTS,
+  detectedStacks,
+  recordedStacks,
+  skillFor,
+  stackOfPlatform,
+} from "../../src/llm/stacks.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 const skills = join(import.meta.dirname, "../../skills");
@@ -153,6 +159,22 @@ describe("where the stacks come from", () => {
     expect(stackOfPlatform(undefined)).toBeNull();
   });
 
+  // The marks a deco TanStack store renders, with no Fresh marker `detectPlatform` reads.
+  const decoTanstack =
+    '<html><head><link href="https://acme.vtexassets.com/a.css"></head><body><div data-product-list><a aria-label="view product" href="/x/p">x</a></div><script>window.$_TSR={}</script></body></html>';
+
+  it("a deco TanStack page is deco, by the rule intake uses", () => {
+    const url = "https://www.example.com/";
+    expect(detectedStacks([{ url, html: decoTanstack }])).toContain("deco");
+    // No commerce, the word deco nowhere: TanStack alone is no stack.
+    const bare = '<html><body><a href="/x">x</a><script>window.$_TSR={}</script></body></html>';
+    expect(detectedStacks([{ url, html: bare }])).toEqual([]);
+    // The marks without the TanStack router state are not this rule's to judge.
+    expect(detectedStacks([{ url, html: decoTanstack.replace("window.$_TSR={}", "") }])).toEqual(
+      [],
+    );
+  });
+
   it("the run state", () => {
     expect(recordedStacks(join(tmp.path, "nowhere"))).toEqual([]);
     expect(
@@ -198,6 +220,55 @@ describe("the purchase-journey calls keep a deco store's knowledge", () => {
     expect(prompts[1]).toBe(skill("step-recovery"));
     expect(prompts[2]).toContain(".vtex-minicart-2-x-checkoutButton");
     expect(prompts[2]).not.toMatch(/deco/i);
+  });
+
+  it("step recovery: a deco TanStack page gets the deco patterns from its own markup", async () => {
+    const tsr = tanstackPage.replace(
+      "</body>",
+      '<link href="https://acme.vtexassets.com/a.css"><script>window.$_TSR={}</script></body>',
+    );
+    await suggestRecovery({
+      stepName: "open-minicart",
+      intendedAction: "open",
+      html: tsr,
+      platform: "custom",
+    });
+    await suggestRecovery({
+      stepName: "open-minicart",
+      intendedAction: "open",
+      html: '<html><body><a href="/x">x</a><script>window.$_TSR={}</script></body></html>',
+      platform: "custom",
+    });
+    expect(prompts).toHaveLength(2);
+    expect(prompts[0]).toContain("[aria-label='Sacola']");
+    expect(prompts[1]).toBe(skill("step-recovery"));
+  });
+
+  it("the recorded stacks come from the run's --plan-dir, not the working directory", async () => {
+    const planDir = join(tmp.path, "plan");
+    mkdirSync(planDir, { recursive: true });
+    writeFileSync(
+      join(planDir, "migration.json"),
+      JSON.stringify({ source: { kind: "deco-fresh" }, target: { platform: "tanstack-deco" } }),
+    );
+    const html = "<html><body><p>shop</p></body></html>";
+    await suggestRecovery({
+      stepName: "enter-pdp",
+      intendedAction: "open",
+      html,
+      parityDir: planDir,
+    });
+    await suggestRecovery({ stepName: "enter-pdp", intendedAction: "open", html });
+    await discoverSelectors(
+      { home: "https://www.example.com/" },
+      { home: html },
+      { noCache: true, cacheDir: join(tmp.path, "cache"), parityDir: planDir },
+    );
+    expect(prompts).toHaveLength(3);
+    expect(prompts[0]).toContain("Pattern Deco TanStack");
+    // The working directory holds no run state: without the folder, nothing is recorded.
+    expect(prompts[1]).toBe(skill("step-recovery"));
+    expect(prompts[2]).toContain("Deco TanStack");
   });
 
   it("selector discovery: the platform of the pages it reads", async () => {
