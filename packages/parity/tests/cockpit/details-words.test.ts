@@ -128,6 +128,7 @@ describe("the run's details say what happened in Portuguese", () => {
     const item = { id: "qa-sweep", label: "qa-sweep rodou sem achado" };
     expect(readinessLabel(item, { standalone: { profile: "p", output: "o" } })).toBe("qa-sweep rodou sem achado");
     expect(readinessLabel({ id: "brand-new", label: "Algo novo" }, {})).toBe("Algo novo");
+    expect(readinessLabel({ ...item, label: "qa-sweep rodou sem achado (site-wide)" }, {})).toBe("Varredura final de QA sem achado aberto (site inteiro)");
   });
 
   it("a milestone's count agrees in number and uses the go-live list's word", () => {

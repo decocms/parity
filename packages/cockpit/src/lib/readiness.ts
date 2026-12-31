@@ -32,8 +32,11 @@ export function readinessAction(i: ReadinessItem): { label: string; link: string
 }
 
 /** An item's name on screen: two server labels name a command or a file and are said by `id`, in a migration only. */
-export const readinessLabel = (i: Pick<ReadinessItem, "id" | "label">, r: Pick<Readiness, "standalone">): string =>
-  (!r.standalone && S.ready.itemLabel[i.id]) || i.label;
+export const readinessLabel = (i: Pick<ReadinessItem, "id" | "label">, r: Pick<Readiness, "standalone">): string => {
+  const said = !r.standalone && S.ready.itemLabel[i.id];
+  // In a reading of some pages, the server marks what still judges the whole site: the mark stays.
+  return said ? said + (i.label.endsWith(" (site-wide)") ? " (site inteiro)" : "") : i.label;
+};
 
 /**
  * An item's reason in plain words, and the server's own sentence for the disclosure when they differ. Keyed by
