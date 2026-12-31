@@ -264,12 +264,16 @@ export function takeBack(
           return [];
         }
       });
+  // The dispatch names itself `parity:<agent>` in its start, stop and usage lines, and a verdict by the bare name.
+  // Compared bare: compared as given, every real agent's own stop and cost was dropped, and the loop read each
+  // agent that worked in a container as one that failed, and its spend as nothing.
+  const bare = (name: unknown) => String(name).replace(/^parity:/, "");
   const own = lines("events.jsonl").filter(({ type, ...data }) => {
     const key = Object.hasOwn(OWN_EVENTS, String(type)) && OWN_EVENTS[String(type)];
-    return key && data[key] === t.id && (data.agent ?? data.by ?? agent) === agent;
+    return key && data[key] === t.id && bare(data.agent ?? data.by ?? agent) === agent;
   });
   const usage = lines("llm-usage.jsonl")
-    .filter((u) => u.kind === "agent" && u.dispatchId === t.id && u.agent === agent)
+    .filter((u) => u.kind === "agent" && u.dispatchId === t.id && bare(u.agent) === agent)
     .at(-1);
   if (usage) appendFileSync(join(dir, "llm-usage.jsonl"), `${JSON.stringify(usage)}\n`);
   const verdicts = own.filter((e) => e.type === "review-verdict").length;

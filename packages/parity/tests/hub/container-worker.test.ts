@@ -310,8 +310,10 @@ describe("the container worker", () => {
     const ev = (o: object) => JSON.stringify({ ts: "2026-01-01T00:00:00.000Z", ...o });
     const files = {
       "events.jsonl": [
-        ev({ type: "agent-stop", id: "d-1", agent: "fixer" }),
-        ev({ type: "agent-stop", id: "d-2", agent: "fixer" }),
+        // As the dispatch writes them: `parity:<agent>` (dispatch.ts), and a verdict `by` the bare name.
+        ev({ type: "agent-stop", id: "d-1", agent: "parity:fixer" }),
+        ev({ type: "agent-stop", id: "d-2", agent: "parity:fixer" }),
+        ev({ type: "agent-start", id: "d-1", agent: "parity:security" }),
         ev({ type: "review-verdict", id: "d-1", by: "reviewer", verdict: "approve" }),
         ev({ type: "verify-end", id: "d-1", status: "passed" }),
         ev({ type: "constructor", id: "d-1" }),
@@ -323,7 +325,9 @@ describe("the container worker", () => {
     const w = saying([`${LINE}${JSON.stringify({ result: DONE, files })}`]);
     expect(await w.run(task(), lease())).toMatchObject({ status: "done" });
     const log = () => readFileSync(join(r.dir, "events.jsonl"), "utf8").trim().split("\n");
-    expect(log().map((l) => JSON.parse(l))).toMatchObject([{ type: "agent-stop", id: "d-1" }]);
+    expect(log().map((l) => JSON.parse(l))).toMatchObject([
+      { type: "agent-stop", id: "d-1", agent: "parity:fixer" },
+    ]);
     expect(existsSync(join(r.dir, "questions.jsonl"))).toBe(false);
     expect(existsSync(join(r.dir, "migration.json"))).toBe(false);
     // A command is the target's own code from end to end: it gives back its output and nothing else.
@@ -568,11 +572,17 @@ describe("what a container cannot make the hub believe", () => {
   });
 
   it("keeps only this dispatch's last usage line", async () => {
-    const u = (o: object) => ({ kind: "agent", agent: "reviewer", dispatchId: "d-1", ...o });
+    // The dispatch's own line names `parity:<agent>` (dispatch.ts `spent`).
+    const u = (o: object) => ({ kind: "agent", agent: "parity:reviewer", dispatchId: "d-1", ...o });
     const w = saying([
       result(
         [],
-        [u({ input: 1e12 }), u({ dispatchId: "d-2" }), u({ agent: "fixer" }), u({ input: 5 })],
+        [
+          u({ input: 1e12 }),
+          u({ dispatchId: "d-2" }),
+          u({ agent: "parity:fixer" }),
+          u({ input: 5 }),
+        ],
       ),
     ]);
     expect(await w.run(gate, lease())).toMatchObject({ status: "done" });

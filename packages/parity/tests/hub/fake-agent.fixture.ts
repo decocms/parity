@@ -29,7 +29,8 @@ export const fakeAgent =
         approvals: i.approvals?.closed ?? null,
       }),
     );
-    emitEvent(i.dir, "agent-start", { id: i.id, agent: i.agent });
+    // As the real dispatch names it (dispatch.ts): the container worker has to take it back by that name.
+    emitEvent(i.dir, "agent-start", { id: i.id, agent: `parity:${i.agent}` });
     if (mode === "brief") {
       // What it was told and which of the paths in it are not there: the walk in container-worker.test.ts.
       const named = (text: string): string[] =>
