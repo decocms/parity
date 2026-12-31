@@ -633,7 +633,17 @@ What reads it:
   `report.prodVaries`. A `missing` element, anything critical, a finding only partly inside, and every finding of an
   unsteady or unchecked page still count;
 - the pages screen says per page "varia em N regiões", "instável", "não variou entre duas cargas" or "não verificado
-  se varia".
+  se varia";
+- `heatmap --golden` (the porter's and fixer's own check, and the hub's deterministic check of a fix) moves a finding the same rule explains into the
+  viewport's `prodVaries.setAside`, in the frame's px (a component's crop is moved by its box × dpr), and a viewport
+  left with nothing else is `inconclusive`, never `identical`: it asks for no correction and approves nothing
+  (`docs/cli.md`, `--golden`);
+- `parity replay` of a `run --golden --record` recording sets aside what the run did: the recording keeps the
+  golden's reading;
+- the triager gets `production_varies:` too, and does not see what the run set aside among the issues it cards
+  from (`setAsideOn`, `src/migrate/page-score.ts`, reads `report.prodVaries`; nothing is decided again): the part
+  `measured-set-aside` says how many, and their ids are inside the measurement's untrusted frame. The router's count
+  of issues no card names leaves them out as well.
 
 ### The target repository, and the branch mode
 

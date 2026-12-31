@@ -1,7 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { productionVaries } from "../../src/hub/page-loop-steps.ts";
+import { productionVaries, promptFor } from "../../src/hub/page-loop-steps.ts";
 import { PROD_VARIES_FILE, type PageVaries } from "../../src/migrate/prod-varies.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
@@ -67,5 +67,52 @@ describe("the brief about production's own variation (#908)", () => {
     const steady = productionVaries(golden, "/");
     expect(steady.fact).toMatch(/^desktop: no difference/);
     expect(steady.part).toEqual([]);
+  });
+});
+
+describe("the triager's brief, which decides what becomes a card (#908)", () => {
+  type Prompt = Parameters<typeof promptFor>;
+  const ASIDE = "visual:heatmap:/::desktop:0";
+  const triage = (facts: Record<string, unknown>, plan = { url: "https://shop.example.com" }) =>
+    promptFor(
+      {
+        ...{ do: "dispatch", agent: "triager", page: "/", round: 1, attempt: 1, cards: [] },
+        ...{ refs: [], reason: "below target", facts: { score: 80, target: 95, ...facts } },
+      } as unknown as Prompt[0],
+      {
+        ...{ dir: tmp.path, plan: { ...plan, pages: [], components: [] }, page: "/", cards: [] },
+        ...{ rows: [], events: [], branch: "b", state: {}, measured: '{"top":[]}' },
+      } as unknown as Prompt[1],
+    );
+
+  it("false positive: says how many findings the run set aside, lists them inside the untrusted frame, and where it varies", () => {
+    // A recording is there (`goldenDir` asks for its context), measured against itself.
+    writeFileSync(join(golden, "context.json"), "{}");
+    measured([{ viewport: "desktop", state: "varies", regions: [banner] }]);
+    const live = { id: "visual:heatmap:/::desktop:1", summary: "[size] banner height", cards: [] };
+    const p = triage({ issues: [live], setAside: [ASIDE], setAsideCount: 1 });
+    expect(p).toContain(
+      "1 finding(s) of this page lie wholly inside regions where production differs",
+    );
+    expect(p).toContain("Do not file a finding for them");
+    // The ids name the page's path, which the page chose: inside the measurement's frame, and nowhere else.
+    const open = p.indexOf("source=measurement>");
+    const close = p.indexOf("</", open);
+    expect(open).toBeGreaterThan(0);
+    expect(p.slice(open, close)).toContain(`set_aside_production_varies: ["${ASIDE}"]`);
+    expect(p.slice(0, open)).not.toContain(ASIDE);
+    expect(p.slice(close)).not.toContain(ASIDE);
+    expect(p).toContain("production_varies: desktop: 1 region(s) vary");
+    expect(p).toContain("## Production varies by itself on this page");
+  });
+
+  it("real defect: with nothing set aside it says nothing of it, and every listed issue stays the triage's", () => {
+    const live = { id: "visual:heatmap:/::desktop:1", summary: "[size] banner height", cards: [] };
+    const p = triage({ issues: [live] });
+    expect(p).not.toContain("set_aside_production_varies");
+    expect(p).not.toContain("lie wholly inside regions");
+    expect(p).toContain("visual:heatmap:/::desktop:1");
+    // No recording: not checked, never "does not vary".
+    expect(p).toContain("production_varies: not checked");
   });
 });

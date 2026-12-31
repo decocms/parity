@@ -4,13 +4,14 @@ import { join } from "node:path";
 import { type CheckContext, runAllChecks } from "../checks/index.ts";
 import { pairCaptures } from "../checks/lib/pairing.ts";
 import { scoreChecks } from "../engine/score-run.ts";
+import { prodVariesReport, variesMap } from "../migrate/prod-varies.ts";
 import {
   type LoadedRecording,
   UnrecordedFetchError,
   loadCheckContext,
   replayFetch,
 } from "../storage/capture-store.ts";
-import type { CheckResult, Issue, Verdict } from "../types/schema.ts";
+import type { CheckResult, Issue, Run, Verdict } from "../types/schema.ts";
 import { getPackageVersion } from "../util/version.ts";
 import { type ReplayOutcome, buildOutcome } from "./outcome.ts";
 
@@ -31,6 +32,8 @@ export interface ReplayResult {
   incomplete: boolean;
   pagePairs: number;
   outcome: ReplayOutcome;
+  /** What the recorded `run --golden` set aside as production's own variation, set aside again. Absent: no golden. */
+  prodVaries?: NonNullable<Run["prodVaries"]>;
 }
 
 /**
@@ -100,7 +103,13 @@ export async function replayRecording(
   }
 
   // Same assembly as `parity run`; see scoreChecks for what is left to run.ts.
-  const scored = scoreChecks(checks, ctx.ignore, ctx);
+  // A recording of `run --golden` keeps the golden's reading of production's own variation: the same
+  // `applyProdVariance` over the same frames, or the replay counts what the run set aside (#908).
+  const varies = rec.meta.prodVaries;
+  const scored = scoreChecks(checks, ctx.ignore, {
+    ...ctx,
+    ...(varies !== undefined ? { prodVaries: variesMap(varies) } : {}),
+  });
   return {
     checks,
     issues: scored.allIssues,
@@ -110,6 +119,9 @@ export async function replayRecording(
     unrecordedFetches: [...unrecorded].sort(),
     incomplete: unrecorded.size > 0,
     pagePairs,
+    ...(varies !== undefined && scored.prodVaries
+      ? { prodVaries: prodVariesReport(varies, scored.prodVaries) }
+      : {}),
     outcome: buildOutcome(checks, scored.allIssues, scored.verdict, getPackageVersion()),
   };
 }

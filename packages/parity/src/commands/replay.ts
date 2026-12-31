@@ -1,4 +1,5 @@
 import chalk from "chalk";
+import { prodVariesSummary } from "../migrate/prod-varies.ts";
 import {
   diffOutcome,
   formatDiff,
@@ -80,6 +81,7 @@ export async function replayCommand(dir: string, opts: ReplayOptions): Promise<n
           outcome: r.outcome,
           verdict: r.verdict,
           pagePairs: r.pagePairs,
+          ...(r.prodVaries ? { prodVaries: r.prodVaries } : {}),
           missingFiles: r.missingFiles,
           ...(diffLines ? { matches: code === 0, diff: diffLines } : {}),
         },
@@ -111,6 +113,9 @@ export async function replayCommand(dir: string, opts: ReplayOptions): Promise<n
     say(`     modules not measured (out of the score): ${v.modulesNotMeasured.join(", ")}`);
   }
   say(`     issues: ${v.critical} critical · ${v.high} high · ${v.medium} medium · ${v.low} low`);
+  // Only for a recording of `run --golden`: one of a live run never read a golden, and saying "not checked" there
+  // would be about a question it was never asked.
+  if (r.prodVaries) say(`     ${prodVariesSummary(r.prodVaries)}`);
   say(
     chalk.dim(
       `     recorded ${r.meta.recordedAt} with parity ${r.meta.parityVersion ?? "(unknown version)"}`,

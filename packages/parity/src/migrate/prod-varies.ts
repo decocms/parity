@@ -151,12 +151,15 @@ export function variesFromVisual(
 
 const pct = (n: number) => `${Math.round(n * 100)}%`;
 
-/** Which variant the recording kept, from what the hub read before it recorded (`state.golden.ab`). */
+/**
+ * Which variant the recording kept, from what the hub read before it recorded (`state.golden.ab`). It goes into a
+ * brief outside the untrusted frame, so the cookie is not named: its name is text the page chose.
+ */
 export function keptVariant(ab: GoldenPointer["ab"] | undefined): string {
   const first = "the recording's first load of each page (its prod half)";
   if (!ab) return `${first}; whether production runs an A/B test was not read`;
   if (ab.verdict === "pinned") return `${first}, pinned to one variant by .parityrc.json`;
-  if (ab.cookie) return `${first}, pinned to one variant by the cookie ${ab.cookie}`;
+  if (ab.cookie) return `${first}, pinned to one variant by the cookie that names it`;
   if (ab.verdict === "none") return `${first}; no A/B test was seen on ${ab.page}`;
   if (ab.verdict === "inconclusive")
     return `${first}; whether production runs an A/B test could not be read on ${ab.page}`;
