@@ -157,7 +157,19 @@ export async function runGoLive(o: GoLiveOptions, deps: GoLiveDeps): Promise<GoL
   // ---- what only a person does: one question each, parked once ------------------------------------
   const asked = readQuestions(dir);
   const ask = ask_(state, repo, rec.pr, base, dir);
-  for (const item of HAND_OVER) {
+  // The owner answered "keep on" at repo-setup (`target-repo.ts`) and Actions were never switched off: there is
+  // nothing to turn back on, and asking would ask again what the owner already decided, on a false premise.
+  const kept =
+    state.target?.actions !== "disabled" &&
+    /^keep\b/i.test(
+      asked
+        .filter(
+          (q) => q.blocks === `repo-setup: disable-actions:${repo}` && q.status === "answered",
+        )
+        .at(-1)
+        ?.answer?.trim() ?? "",
+    );
+  for (const item of HAND_OVER.filter((i) => i !== "actions" || !kept)) {
     const blocks = `go-live: ${item}`;
     let q = asked.filter((x) => x.blocks === blocks).at(-1);
     if (!q) {

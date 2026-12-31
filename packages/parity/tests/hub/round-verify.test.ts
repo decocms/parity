@@ -140,6 +140,28 @@ describe("the round's verification, measured part", () => {
     expect(nextAfterVerification(v).do).toBe("advance");
   });
 
+  it("runs the login and the checkout its readiness judges: a milestone's when it names them, all the site's", async () => {
+    const flowsOf = async () => {
+      const x = deps();
+      await runVerification({ dir }, x.d);
+      const run = x.called.find((a) => a[0] === "run") as string[];
+      return run[run.indexOf("--flows") + 1];
+    };
+    const at = (milestones: object, activeMilestone: string | null) => {
+      put("migration.json", {
+        ...state(),
+        milestones,
+        activeMilestone,
+        round: Number(state().round) + 1,
+      });
+    };
+    at([{ id: "m1", name: "First", pages: PAGES, flows: ["login", "homepage"], target: 90 }], "m1");
+    expect(await flowsOf()).toBe("purchase-journey,plp,pdp,search,login");
+    // The site as a whole: readiness judges both, so both run.
+    at([], null);
+    expect(await flowsOf()).toBe("purchase-journey,plp,pdp,search,login,checkout");
+  });
+
   it("compares with the recording of production only when the folder holds one", async () => {
     const against = async () => {
       const x = deps();
