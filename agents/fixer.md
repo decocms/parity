@@ -138,8 +138,8 @@ never called a parity command; fix agents were 47% of the run's tokens.
 parity gate --cand <cand_url> --dir <target>/.parity --only <the pages this change touches>
 ```
 
-Add `--golden <golden_dir>` only when the dispatch prompt gives one: the gate then knows production's height,
-and a page your fix brings back to it does not read as cut short. With no `golden_dir`, run it without the
+Add `--golden <golden_dir>` only when the dispatch prompt gives one: the gate then knows production's height
+and how many links and buttons it has, and a page your fix brings back to them does not read as cut short. With no `golden_dir`, run it without the
 flag: a `--golden` folder with no recording in it is an exit 2 before any page is opened.
 
 Run it through your own shell. Exit 0 = nothing that was fine before is broken

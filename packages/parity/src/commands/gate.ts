@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import chalk from "chalk";
+import * as cheerio from "cheerio";
 import { z } from "zod";
 import { isBlocked } from "../checks/click-blocker-parity.ts";
 import { inViewport, isDeferred } from "../checks/first-viewport-ssr.ts";
@@ -17,13 +18,14 @@ import {
   watchesCandHealth,
 } from "../engine/cand-health.ts";
 import { isColdCandidate, planCandPrime, primeCandUrls } from "../engine/cand-prime.ts";
+import { INTERACTIVE_SELECTOR } from "../engine/click-probe.ts";
 import { capturePage } from "../engine/collect.ts";
 import { loadGolden } from "../engine/golden.ts";
+import { emitEvent } from "../events.ts";
 import { loadParityIgnore } from "../ignore/parser.ts";
+import { emitMeasure } from "../measure-event.ts";
 import type { ConsoleEntry, PageCapture, Viewport } from "../types/schema.ts";
 import { Viewport as ViewportSchema } from "../types/schema.ts";
-import { emitEvent } from "../events.ts";
-import { emitMeasure } from "../measure-event.ts";
 import { isLocalhost } from "../util/localhost.ts";
 import { parsePageList } from "../util/pages.ts";
 import { GATE_TOLERANCES as T } from "./gate-tolerances.ts";
@@ -388,6 +390,8 @@ export interface GateJudgeInput {
   baseline: GateBaseline | null;
   /** Prod's page height in CSS px per `<path>::<viewport>`, from `--golden`. */
   goldenHeights?: Record<string, number>;
+  /** Prod's interactive elements over its whole page, same keys, from `--golden`. */
+  goldenInteractive?: Record<string, number>;
 }
 
 const R = TOLERANCES.clickProbe.blockedShareMin.value;
@@ -397,6 +401,7 @@ function judgeEntry(
   cur: GateEntry,
   b: GateEntry,
   prodHeight: number | undefined,
+  prodInteractive: number | undefined,
 ): { bad: string[]; good: string[]; judgedOn: string[]; skipped: string[]; unknown: string[] } {
   const unknown: string[] = [];
   const bad: string[] = [];
@@ -515,9 +520,17 @@ function judgeEntry(
     skipped.push("interactive");
   } else if (bi && ci !== null) {
     on.push("interactive");
-    const drop = bi - ci;
-    if (drop >= T.interactiveDropMin.value && drop / bi >= T.interactiveDropRel.value) {
-      bad.push(`interactive elements ${bi} -> ${ci}`);
+    const dropped = (from: number) =>
+      from - ci >= T.interactiveDropMin.value && (from - ci) / from >= T.interactiveDropRel.value;
+    if (dropped(bi)) {
+      const text = `interactive elements ${bi} -> ${ci}`;
+      // A candidate that renders controls prod does not have (a second mobile menu, every slide of a carousel) loses
+      // them when it is fixed. Only down to prod's own count: under it, something prod has is gone too. Prod's is
+      // counted over its whole page, so on a longer page than the gate reads it only excuses less.
+      const prod = unbounded ? undefined : prodInteractive;
+      if (prod === undefined) bad.push(text);
+      else if (dropped(prod)) bad.push(`${text}, below prod's ${prod}`);
+      else good.push(`${text}, toward prod's ${prod}`);
     }
   }
 
@@ -594,7 +607,12 @@ export function judgeGate(input: GateJudgeInput): GateReport {
             judgedOn: ["status", "section-crash"],
           };
     }
-    const { bad, good, judgedOn, skipped, unknown } = judgeEntry(o.entry, b, input.goldenHeights?.[o.key]);
+    const { bad, good, judgedOn, skipped, unknown } = judgeEntry(
+      o.entry,
+      b,
+      input.goldenHeights?.[o.key],
+      input.goldenInteractive?.[o.key],
+    );
     if (bad.length)
       return {
         ...cell,
@@ -700,30 +718,38 @@ const pathAndQuery = (url: string): string => {
 
 /**
  * Pages and prod heights out of a `--record` recording. Heights come from the full-page
- * screenshot's header (device pixels, divided by the viewport's pixel ratio to get CSS px, the
- * unit `scrollHeight` is in). A page whose screenshot is gone simply has no height.
+ * screenshot's header, in CSS px, the unit `scrollHeight` is in: the visual pass pins the pixel ratio to 1, so the
+ * viewport's own ratio is divided out only of an image wide enough to have been taken at it. A page whose screenshot is gone simply has no height. The interactive count is read
+ * from prod's recorded DOM with the selector the gate counts by; a DOM with none is no reading, not a count of 0.
  */
 export function goldenPages(
   dir: string,
-): { pages: string[]; heights: Record<string, number> } | { error: string } {
+):
+  | { pages: string[]; heights: Record<string, number>; interactive: Record<string, number> }
+  | { error: string } {
   const g = loadGolden(dir);
   if ("error" in g) return g;
   const { prodPages, candPages } = g.rec.ctx;
   const idOf = (p: PageCapture) => p.pairKey ?? pathAndQuery(p.url);
   const pages: string[] = [];
   const heights: Record<string, number> = {};
+  const interactive: Record<string, number> = {};
   for (const c of candPages.filter((p) => p.pass === "visual")) {
     const path = pathAndQuery(c.url);
     if (!pages.includes(path)) pages.push(path);
     const prod = prodPages.find(
       (p) => p.pass === "visual" && p.viewport === c.viewport && idOf(p) === idOf(c),
     );
-    const px = prod ? readPngSize(prod.screenshotPath)?.height : undefined;
-    if (px)
-      heights[gateKey(path, c.viewport)] =
-        px / (VIEWPORT_PRESETS[c.viewport].deviceScaleFactor ?? 1);
+    const png = prod ? readPngSize(prod.screenshotPath) : null;
+    if (png) {
+      const { viewport, deviceScaleFactor: ratio = 1 } = VIEWPORT_PRESETS[c.viewport];
+      const scaled = png.width >= (viewport?.width ?? 0) * ratio;
+      heights[gateKey(path, c.viewport)] = png.height / (scaled ? ratio : 1);
+    }
+    const controls = prod?.html ? cheerio.load(prod.html)(INTERACTIVE_SELECTOR).length : 0;
+    if (controls) interactive[gateKey(path, c.viewport)] = controls;
   }
-  return { pages, heights };
+  return { pages, heights, interactive };
 }
 
 // ---- capture ------------------------------------------------------------------------------------
@@ -870,17 +896,14 @@ export async function gateCommand(
   emitMeasure(dir, { command: "gate", seconds: (Date.now() - startedAt) / 1000, ...meta, exit });
   // A gate that could not judge for want of a baseline is never silent: `parity time` counts
   // the commits that went in under it and the round summary says so.
-  if (meta.baseline === "missing" && existsSync(dir)) emitEvent(dir, "gate-no-baseline", { cand: flags.cand });
+  if (meta.baseline === "missing" && existsSync(dir))
+    emitEvent(dir, "gate-no-baseline", { cand: flags.cand });
   return exit;
 }
 
 type GateMeta = { pages?: number; viewports?: number; baseline?: "recorded" | "missing" };
 
-async function gateCommandInner(
-  flags: GateFlags,
-  deps: GateDeps,
-  meta: GateMeta,
-): Promise<number> {
+async function gateCommandInner(flags: GateFlags, deps: GateDeps, meta: GateMeta): Promise<number> {
   if (!flags.cand) return fail(flags, "no_cand", "--cand <url> is required");
   try {
     new URL(flags.cand);
@@ -915,6 +938,7 @@ async function gateCommandInner(
   // Pages: --pages/--pages-file, else the golden's, else whatever the baseline already tracks.
   let paths: string[] | null = null;
   let heights: Record<string, number> | undefined;
+  let interactive: Record<string, number> | undefined;
   try {
     const explicit = resolveExplicitPages(flags.pagesFile, flags.pages);
     if (explicit) paths = explicit.map((p) => normalize(p.cand));
@@ -926,6 +950,7 @@ async function gateCommandInner(
     if ("error" in g) return fail(flags, "bad_golden", g.error);
     paths ??= g.pages;
     heights = g.heights;
+    interactive = g.interactive;
   }
   const only = flags.only ? parsePageList(flags.only, { fallback: [] }).map(normalize) : null;
   if (!paths && baseline) {
@@ -995,7 +1020,12 @@ async function gateCommandInner(
     return 0;
   }
 
-  const report = judgeGate({ observations: cap.observations, baseline, goldenHeights: heights });
+  const report = judgeGate({
+    observations: cap.observations,
+    baseline,
+    goldenHeights: heights,
+    goldenInteractive: interactive,
+  });
   if (flags.json) {
     console.log(
       JSON.stringify({

@@ -202,6 +202,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **`parity gate --golden` no longer refuses a fix that removes controls production never had.** A drop in links and
+  buttons is a regression only when it also ends below production's own count. The hub's gate step and the fixer
+  already pass the recording.
+* **`parity gate --golden` reads production's height on phones and tablets right.** The recording's screenshots are
+  taken at pixel ratio 1, and the height was still divided by the device's ratio, so production looked 2 to 2.6 times
+  shorter: a page cut short counted as moving toward it.
+
 * **The run loop takes over a run the plugin started (#907).** Porting reads a `partial` component as still to
   build, not finished; the plugin's one perf optimization is not run again at go-live once its cards or the
   summary of its round are on record (before, `perf.optimizeRound` alone counted, #1012 review);

@@ -16,8 +16,8 @@ import {
   updateRefusal,
   writeBaseline,
 } from "../../src/commands/gate.ts";
-import { content, deferred, probe, section } from "../helpers/make-first-viewport.ts";
 import { contentPoint, overlayPoint } from "../helpers/make-click-probe.ts";
+import { content, deferred, probe, section } from "../helpers/make-first-viewport.ts";
 import { makePageCapture } from "../helpers/make-page-capture.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
@@ -100,6 +100,21 @@ describe("judgeGate: false positives stay quiet", () => {
     expect(judge({ pageHeight: 5600 }, {}, g).exit).toBe(1);
     // Taller without prod to say which way is better: only "different from accepted".
     expect(judge({ pageHeight: 5600 }).cells[0]?.verdict).toBe("regressed");
+  });
+  it("losing controls prod never had is an improvement with --golden, down to prod's own count", () => {
+    const on = (interactive: number, prod?: number) =>
+      judgeGate({
+        observations: [obs(entry({ interactive }))],
+        baseline: baseline(entry({ interactive: 130 })),
+        ...(prod ? { goldenInteractive: { [gateKey("/", "mobile")]: prod } } : {}),
+      });
+    expect(on(106, 110).cells[0]).toMatchObject({ verdict: "improved" });
+    expect(on(106, 110).cells[0]?.reason).toMatch(/130 -> 106, toward prod's 110/);
+    // Under prod's count something prod has is gone too, however close to it the page came.
+    expect(on(95, 110)).toMatchObject({ exit: 1 });
+    expect(on(95, 110).cells[0]?.reason).toMatch(/130 -> 95, below prod's 110/);
+    expect(on(106, 180).exit).toBe(1);
+    expect(on(106).exit).toBe(1);
   });
   it("an error the baseline already had is not new; its resolution is an improvement", () => {
     const had = { errors: [crash("Shelf")] };
@@ -994,7 +1009,12 @@ describe("judgeGate: page weight", () => {
     const net = (bytes: number | null, resourceType = "script") =>
       ({ url: "https://x.test/a.js", method: "GET", status: 200, resourceType, bytes }) as never;
     const mk = (network: never[]) =>
-      makePageCapture({ side: "cand", url: "https://x.test/", finalUrl: "https://x.test/", network });
+      makePageCapture({
+        side: "cand",
+        url: "https://x.test/",
+        finalUrl: "https://x.test/",
+        network,
+      });
     const ctx: ObserveContext = { candUrl: "https://x.test", primedOk: true };
     expect(
       observe("/", "mobile", mk([net(1000), net(2000), net(9, "image")]), ctx).entry,

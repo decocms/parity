@@ -246,7 +246,7 @@ export function planStep(d: Extract<Decision, { do: "run" }>, x: StepContext): S
             d.page,
             "--only",
             d.page,
-            // Production's height: without it, a fix that brings a page back to it reads as a page cut short.
+            // Production's height and controls: without them, a fix that brings a page back to them reads as a regression.
             ...golden(dir),
             "--json",
           ],
