@@ -743,6 +743,31 @@ content, round checks) neither give nor take.
 | `lesson-learned` | a finding the record proved, now a lesson |
 | `lesson-outcome` | a merged card: closed at first pass or not, and what its writers were given and used |
 
+### What one card's agents already read and measured (#1081)
+
+The agents of one card (triager, fixer, reviewer, QA, and each retry) used to start from nothing: on one card of a
+real run they read the same 45 files 150 times and fetched one production address 32 times. A page loop now adds
+"What this card already has" to each dispatch of a card. Code builds it from what code recorded. No model writes it,
+and it calls no model. The files are under `.parity/card-packs/<card>/`, so a container worker gets them with the brief:
+
+| What | Who gets it | Where |
+| --- | --- | --- |
+| the PR's diff and changed files at the exact head being judged (GitHub's compare, from where the PR left the base) | reviewer, security, QA, and a fixer sent back | `<sha>/diff.patch`, read once per head |
+| the hub's own `gate` and `heatmap` output of that head, with the step that measured it | QA, a fixer sent back | `<sha>/<step>-<id>.json` |
+| production's page out of the golden recording, per viewport: `server` (what the server sent) and `dom` | everyone but reviewer and security | `prod-<recording>/<viewport>.{server,dom}.html` |
+| the candidate's served HTML at that head, fetched once by QA's dispatch | QA, a fixer sent back | `<sha>/cand.server.html` |
+| the paths (never contents) of the files earlier dispatches of the card opened, most opened first | everyone | from their steps ledgers |
+
+- **Independence.** A judge gets facts: the diff, the files and code's measurements. The fixer's notes and its self
+  check never go in. A writer sees beside a file the finding that names it, marked as an agent's claim, and a judge
+  does not see it. QA still judges on its own and may measure again, and says which numbers are its own.
+- **Bounds.** The added text stays under 6,000 characters. What does not fit goes to `pack-<agent>.txt`, and the
+  text names it. Everything in it is wrapped as untrusted data. Paths of the hub's disk are taken out of the saved
+  measurements, which would otherwise ship a run's folder to a container.
+- **Lifetime.** What depends on the head is kept by head commit and never invalidated. A card's folder is dropped
+  when the card is done.
+- **Measured by** `parity tools`: per card, the files read and the pages fetched by more than one of its agents.
+
 ### Workflows and previews
 
 `runWorkflows` (`src/hub/workflows.ts`) is the `workflows` phase, on the migration branch, which has to be the

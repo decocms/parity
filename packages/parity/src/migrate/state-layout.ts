@@ -208,6 +208,10 @@ export const PARITY_ENTRIES: readonly LayoutItem[] = [
   internal("qa/", "triager, hunter, orchestrator hand-off artifacts (triage-*.json, pages-*.json, sweep-r*.json, evidence): read only the path a report hands back"),
   internal("hunt/", "hunter agent hand-off artifacts (known.json, coverage.json, round-*.json, evidence): read only the path a report hands back"),
   file("cards/", "`parity card`", "parity card ls", { neverReadWhole: true }),
+  internal("card-packs/", "the page loop (src/hub/card-pack.ts): <card>/, the diff, pages and measurements a card's next agent starts from; dropped when the card is done. Read only the path a brief hands you", {
+    neverReadWhole: true,
+    noDuplicate: "cards/ — it keeps a card's thread",
+  }),
   file("runs/", "`parity run --output .parity/runs`", "parity summary --json"),
   internal("briefs/", "`briefer`: <section>.md, one brief per section; `porter`/`fixer` read only the path their dispatch hands them"),
   internal("migrate/", "`parity capture --out <target>/.parity/migrate`: <host>/ capture output; bring its plan in with `parity plan merge`, then read it with `parity plan status --json`"),

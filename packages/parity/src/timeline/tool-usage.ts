@@ -147,8 +147,15 @@ export interface ToolUsageReport {
       chars: number;
     }>;
     repeated: Array<{ target: string; kind: "file" | "url"; reads: number; dispatches: number }>;
-    /** The same file or page read by several agents of one card. */
-    sameCard: Array<{ card: string; targets: number; reads: number; dispatches: string[] }>;
+    /** The same file or page read by several agents of one card. `files` + `pages` = `targets`. */
+    sameCard: Array<{
+      card: string;
+      targets: number;
+      files: number;
+      pages: number;
+      reads: number;
+      dispatches: string[];
+    }>;
   };
   skipped: Array<{
     command: string;
@@ -783,6 +790,9 @@ function outputRows(calls: Call[]): ToolUsageReport["output"] {
       {
         card: card.split("/").slice(1).join("/"),
         targets: shared.length,
+        // A page fetched by hand is what `card-pack.ts` hands over from the recording; a file, what it names.
+        files: shared.filter(([t]) => !t.startsWith("url:")).length,
+        pages: shared.filter(([t]) => t.startsWith("url:")).length,
         reads: shared.reduce((n, [, ds]) => n + ds.size, 0),
         dispatches: [...new Set(shared.flatMap(([, ds]) => [...ds]))],
       },

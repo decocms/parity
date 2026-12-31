@@ -115,6 +115,7 @@ read whole — not with `cat`, not with the Read tool.
 | `qa/` | — (not read by agents) | triager, hunter, orchestrator hand-off artifacts (triage-*.json, pages-*.json, sweep-r*.json, evidence): read only the path a report hands back |  |
 | `hunt/` | — (not read by agents) | hunter agent hand-off artifacts (known.json, coverage.json, round-*.json, evidence): read only the path a report hands back |  |
 | `cards/` ⚠ grows | `parity card ls` | `parity card` |  |
+| `card-packs/` ⚠ grows | — (not read by agents) | the page loop (src/hub/card-pack.ts): <card>/, the diff, pages and measurements a card's next agent starts from; dropped when the card is done. Read only the path a brief hands you | cards/ — it keeps a card's thread |
 | `runs/` | `parity summary --json` | `parity run --output .parity/runs` |  |
 | `briefs/` | — (not read by agents) | `briefer`: <section>.md, one brief per section; `porter`/`fixer` read only the path their dispatch hands them |  |
 | `migrate/` | — (not read by agents) | `parity capture --out <target>/.parity/migrate`: <host>/ capture output; bring its plan in with `parity plan merge`, then read it with `parity plan status --json` |  |

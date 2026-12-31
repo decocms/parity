@@ -29,7 +29,8 @@ You receive: `pr_number`, `pr_url`, `target_dir`, `conventions`, and optionally 
 
 ## Steps
 
-1. Read the PR diff: `gh pr diff <pr_number>` (run in `target_dir`).
+1. Read the PR diff: the `diff:` file the dispatch prompt names under "What this card already has",
+   when it gives one (the head you judge); otherwise `gh pr diff <pr_number>` (run in `target_dir`).
 2. Check each changed file against `conventions.rules` (types, naming, no dead code).
 3. Run the lint/type-check gate if listed in `conventions.gates`:
    `cd <target_dir> && <gate_cmd> 2>&1 | tail -30`

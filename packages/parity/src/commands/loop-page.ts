@@ -3,6 +3,7 @@ import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { type ApprovalVerifier, closedApprovals } from "../hub/approval-seal.ts";
 import { ghMerger } from "../hub/auto-merge.ts";
+import { fetchServed } from "../hub/card-pack.ts";
 import { bindWorker, workerRefusal } from "../hub/container-worker.ts";
 import { readJson } from "../hub/data.ts";
 import { type GitAccess, withGitAccess } from "../hub/org-git.ts";
@@ -72,6 +73,7 @@ export function runPageLoopIn(
         }),
         parity: parityProcess(dir, o.credential),
         github: github(dir, target, repo),
+        fetchPage: fetchServed,
         merger: ghMerger((args) => ghCall(args, target, 60_000)),
       },
     ),

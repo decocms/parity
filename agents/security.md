@@ -46,7 +46,8 @@ You receive: `pr_number`, `pr_url`, `target_dir`, `conventions`, and optionally
 
 ## Steps
 
-1. `gh pr diff <pr_number>` in `target_dir`. Read the changed files in full, not
+1. The `diff:` file the dispatch prompt names, when it gives one; otherwise
+   `gh pr diff <pr_number>` in `target_dir`. Read the changed files in full, not
    only the hunks — an ownership check that exists three lines above the hunk
    is not a finding, and one that is missing is invisible in the hunk.
 2. Walk this checklist over every changed server function, API route, loader and

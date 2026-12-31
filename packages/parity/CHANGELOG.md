@@ -28,6 +28,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   from its markup. A section whose app is left out leaves the page's score, and the score says what it does not
   cover: in `parity run`'s text and report (`notCovered`), in `parity inventory --progress` and on the hub's page
   row. The hub lists the apps with their decisions in Portuguese, and the local cockpit can change one.
+* **A card's agents start from what its earlier agents read and measured (#1081).** On one card of a real run,
+  its agents read the same 45 files 150 times and fetched one production address 32 times. Each dispatch of a card
+  now gets a section, under 6,000 characters, that code builds without a model call. Reviewer, security, QA and a
+  fixer sent back get the PR's diff and changed files at the exact head being judged. QA and a fixer sent back also
+  get the hub's own gate and heatmap output of that head, named with the step that made it, and the candidate's served
+  HTML. Everyone but reviewer and security gets production's page from the golden recording per viewport, and every
+  dispatch gets the paths of the files the card's earlier agents opened. Judges get facts only, never the fixer's
+  notes or self check. Files live under `.parity/card-packs/<card>/` and are dropped with the card. `parity tools` now
+  splits the per-card repeated reads into files read and pages fetched (`sameCard[].files`, `.pages`, additive).
+
 * **Shorter output from `probe` and `gate`, and heatmap regions joined by cause (#1081).** Agents were cutting
   these outputs by hand (`head -c`, `tail -8`, a file parsed with jq or python) in 108 of 140 `probe` calls and 49 of
   53 `gate` calls. The default is now a short answer: exit, verdict and summary first, then whatever could not be

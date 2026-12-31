@@ -37,8 +37,16 @@ import { openSteps } from "../steps/ledger.ts";
 import { leadingWords } from "../timeline/registry.ts";
 import { spanLine } from "../timeline/spans.ts";
 import { type Merger, type Verdict, hubMerge } from "./auto-merge.ts";
+import {
+  type Changed,
+  type PackIo,
+  cardPack,
+  dropCardPacks,
+  keepMeasurement,
+} from "./card-pack.ts";
 import { readEvents, readJson } from "./data.ts";
 import { withWriteLock } from "./dir-lock.ts";
+import { git } from "./dispatch-git.ts";
 import { recordFeedbackSignals } from "./feedback-signals.ts";
 import { gitChildEnv, inGitScope } from "./org-git.ts";
 import {
@@ -103,6 +111,8 @@ export interface GitHub {
   head(pr: number): Promise<{ branch: string; sha: string }>;
   /** Where that exact commit is deployed. An older deploy would judge other code. Null = nothing final yet. */
   preview(sha: string): Promise<{ url: string } | { failed: string; logUrl?: string } | null>;
+  /** The files a PR changed from `base` to that exact commit (`card-pack.ts`). Absent: judges get no diff from the hub. */
+  compare?(base: string, sha: string): Promise<Changed[]>;
 }
 
 export interface PageLoopDeps {
@@ -113,6 +123,8 @@ export interface PageLoopDeps {
     signal: AbortSignal,
   ) => Promise<{ exit: number | null; out: string; err?: string }>;
   github: GitHub;
+  /** The body a URL serves: the candidate's HTML a card's QA is pointed at. Absent: none is saved. */
+  fetchPage?: (url: string) => Promise<string>;
   /** How the hub merges a PR the contract lets it merge (`auto-merge.ts`). Absent: a person is asked. */
   merger?: Merger;
   /** The rest is injected by tests. */
@@ -271,12 +283,23 @@ export async function runPageLoop(
     if (!r.ok) throw new Error(`the question could not be written: ${r.error}`);
   };
 
+  /** What a card's next agent is handed of what its earlier ones read and measured (`card-pack.ts`). */
+  const packIo: PackIo = {
+    compare: deps.github.compare?.bind(deps.github),
+    fetchPage: deps.fetchPage,
+    tracked: async () => {
+      const r = await git(repoDir, ["ls-files", "-z"]);
+      return r.ok ? r.out.split("\0").filter(Boolean) : [];
+    },
+  };
   const lend = (task: WorkerTask, signals: string[] = []) =>
     lendKnowing(dir, task, signals, (t) => lendTo(deps.worker, t, signal, deps.renewMs));
   /** Lessons are beside the page's work: what cannot be read or written now is looked at again by the next loop. */
   const learn = () => {
     try {
-      learnFromRecord(dir, load());
+      const input = load();
+      learnFromRecord(dir, input);
+      dropCardPacks(dir, input.state.cards);
     } catch (e) {
       console.error(`[page-loop] ${o.page}: nothing was learned: ${(e as Error).message}`);
     }
@@ -327,6 +350,12 @@ export async function runPageLoop(
       }
     }
     const known = { ...x, measured };
+    // A help, never a condition: when it breaks, the agent starts as it did before it existed.
+    const pack = await cardPack(d, known, packIo).catch((e) => {
+      console.error(`[page-loop] ${d.page}: no card pack for ${id}: ${(e as Error).message}`);
+      return "";
+    });
+    if (signal.aborted) return;
     // The commit a judge was given: a merge stands only on verdicts about the head it merges (`auto-merge.ts`).
     if (!write && x.pr && x.sha)
       emitEvent(dir, "judge-head", { id, agent: d.agent, pr: x.pr, sha: x.sha });
@@ -338,7 +367,7 @@ export async function runPageLoop(
         write,
         job: {
           agent: d.agent,
-          prompt: promptFor(d, known),
+          prompt: `${promptFor(d, known)}${pack}`,
           ...limits,
           task: {
             page: d.page,
@@ -422,9 +451,16 @@ export async function runPageLoop(
               : { outcome: "changes", reason: r.output?.slice(-500) }
             : { outcome: r.status === "lost" ? "lost" : "failed", reason: r.reason };
       } else
-        for (const args of plan.parity) {
+        for (const [n, args] of plan.parity.entries()) {
           const r = await deps.parity(args, signal);
           said = verdictOfExit(r, plan.json);
+          // What this head measured, for the card's QA and its next fixer: named to them, never measured again.
+          if (x.sha && /^(gate|deterministic)$/.test(d.step) && r.out.trim())
+            try {
+              keepMeasurement(dir, d.cards, x.sha, { step: d.step, id, exit: r.exit, n }, r.out);
+            } catch (e) {
+              console.error(`[page-loop] ${d.page}: ${id} was not kept: ${(e as Error).message}`);
+            }
           // The fixer this sends back starts from these findings, not from a new search.
           if (d.step === "deterministic" && said.outcome === "changes")
             said.reason = heatmapBrief(r.out, args[args.indexOf("--selector") + 1]) ?? said.reason;
@@ -804,6 +840,14 @@ export function github(dir: string, repoDir: string, repo?: string, retryMs = 2_
       if (!r.headRefName || !r.headRefOid) throw new Error(`gh did not name the head of PR ${pr}`);
       return { branch: r.headRefName, sha: r.headRefOid };
     },
+    compare: async (base, sha) =>
+      // Three dots: from where the PR left `base`, so what `base` gained since is not read as the PR's.
+      (await json([
+        "api",
+        `repos/${repo ?? "{owner}/{repo}"}/compare/${base}...${sha}`,
+        "--jq",
+        ".files",
+      ])) ?? [],
     preview: async (sha) => {
       let failed: { failed: string; logUrl?: string } | null = null;
       let pending = false;

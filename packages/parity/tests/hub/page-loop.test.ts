@@ -124,6 +124,34 @@ describe("replay", () => {
   });
 });
 
+describe("what one card's agents share (#1081)", () => {
+  it("hands each judge the diff of the head it judges, and the fixer sent back the head that was refused", async () => {
+    s = site({ queue: [card("C-1")] });
+    s.agents.reviewer?.unshift(
+      () => 'PARITY_RESULT: {"approved": false, "blockers": ["Shelf.tsx:4 — sort by price"]}',
+    );
+    const compared: string[] = [];
+    s.github.compare = async (base, sha) => {
+      compared.push(`${base}...${sha}`);
+      return [{ filename: "src/Shelf.tsx", status: "modified", additions: 1, deletions: 0 }];
+    };
+    await loop();
+    const prompts = (agent: string) =>
+      s.tasks.flatMap((t) => ("agent" in t.job && t.job.agent === agent ? [t.job.prompt] : []));
+    const [first, again] = prompts("fixer");
+    const judged = [...prompts("reviewer"), ...prompts("qa")];
+    expect(judged).toHaveLength(3);
+    for (const p of judged) {
+      expect(p).toContain("at the head you judge, aaaaaaaa");
+      expect(p).toContain("- modified +1 -0 src/Shelf.tsx");
+    }
+    // One read of GitHub for the head, whoever judges it.
+    expect(compared).toEqual([`trunk...${"a".repeat(40)}`]);
+    expect(first).not.toContain("What this card already has");
+    expect(again).toContain("Your last attempt was refused at aaaaaaaa");
+  });
+});
+
 describe("what the loop says about parity itself (#606)", () => {
   /** Each writer moves the PR's head, as a real push does. */
   const moving = () => {
@@ -297,7 +325,9 @@ describe("which gate counts", () => {
     expect(prompt("fixer")).toContain("look for the same reason on `trunk`");
     expect(prompt("fixer")).toContain("still blocks: fix it or revert");
     // The case it cannot tell has an action too: with none, the fixer stops and there is no pull request to judge.
-    expect(prompt("fixer")).toContain("When you could not check `trunk`, still commit, push and open");
+    expect(prompt("fixer")).toContain(
+      "When you could not check `trunk`, still commit, push and open",
+    );
     expect(prompt("fixer")).toContain("git switch --detach origin/trunk");
     expect(prompt("qa")).not.toContain("Which gate counts");
   });
