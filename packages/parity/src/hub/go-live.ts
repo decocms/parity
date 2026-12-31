@@ -238,7 +238,7 @@ function ask_(
   const premise =
     actions === "off"
       ? `GitHub Actions is off for ${repo} since repo-setup.`
-      : `Whether GitHub Actions is on for ${repo} is not recorded: \`gh api repos/${repo}/actions/permissions --jq .enabled\` says. If it is off,`;
+      : `Whether GitHub Actions is on for ${repo} is not recorded: \`gh api repos/${repo}/actions/permissions --jq .enabled\` says. If it is off:`;
   return {
     deploy: `Deploy the go-live: ${pr ? `merge PR #${pr.number} (${pr.url}) into ${base} once its checks are green, if it has any${checks}` : `the migration is already on ${base}`}, and publish the site on its production host. Check: the deploy of ${base}'s head is "success" and serves the new site. The hub merges nothing. Answer "done" once it is live, or "stop".`,
     actions: `${premise} Turn it back on, or leave it off: some organizations run no CI there because it spends their quota, and then there is nothing to do. To turn it on, first make the scaffolded perf, playwright and react-doctor workflows opt-in or ${base}-only, then run \`gh api -X PUT repos/${repo}/actions/permissions -F enabled=true\`. Check: \`gh api repos/${repo}/actions/permissions --jq .enabled\` prints true. Answer "done" in both cases, or "stop".`,
