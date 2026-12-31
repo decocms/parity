@@ -16,6 +16,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **The new-migration form suggests stores from a list the organization keeps elsewhere (#1068).** An admin of the
+  organization points the hub at it in Configurações (an HTTPS address that answers JSON, or one tool of an MCP server,
+  with a credential and, when the list names its fields its own way, a field map), tests it ("Encontrou 42 lojas")
+  and can turn it off. The form shows those stores above the other suggestions before anything is typed and narrows
+  them as the person types. The hub reads the list itself with a timeout, a size limit and a row cap, keeps the
+  answer for five minutes, and never sends the credential to the browser. Another organization sees neither the
+  stores nor that a list exists, and a hub with no list behaves as before. New routes: `GET /api/store-source/rows`,
+  `GET|PUT|DELETE /api/store-source`, `POST /api/store-source/test`.
+
 * **A card's agents start from what its earlier agents read and measured (#1081).** On one card of a real run,
   its agents read the same 45 files 150 times and fetched one production address 32 times. Each dispatch of a card
   now gets a section, under 6,000 characters, that code builds without a model call. Reviewer, security, QA and a

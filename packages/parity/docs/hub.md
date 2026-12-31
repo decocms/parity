@@ -327,7 +327,9 @@ the list, which is what the MCP App's first view shows.
 One screen (the home's **+ Nova migração**, or **+ Nova** in a migration's bar; on a hub with no migration it is
 `/` itself, for whoever may start one), top to bottom:
 
-1. **Qual loja?** One field. Typing a name lists matches from the site directories; picking one, pasting an address
+1. **Qual loja?** One field. When the organization configured [its own list of stores](#the-organizations-list-of-stores-1068),
+   those stores show first, under **Da sua lista**, as soon as the field has focus, and narrow as the person types;
+   a list that failed is said in one quiet line under the field and nothing else changes. Typing a name lists matches from the site directories; picking one, pasting an address
    or pressing Enter runs `detect` at once and shows one line (platform, commerce, account, who owns login and
    checkout, sitemap URLs) with its evidence behind **detalhes**. An answer that arrives after the person changed
    the store is dropped. A failed read says why and asks for the platform. Below it, the current store's repository:
@@ -383,6 +385,50 @@ Without sign-in the admin token is asked once, in the bar, when the page does no
 that opened [the one-time address](#the-admins-browser-on-this-machine). The page reads the one the
 chat or the settings left in the tab, and never writes it anywhere: the compared sites' panes share the hub's origin. `--launch-root` sets where
 migrations are created (default `~/migrations`).
+
+### The organization's list of stores (#1068)
+
+A hub owner often keeps the stores they work with somewhere else: a CRM, a pipeline, a spreadsheet behind an
+endpoint. An admin of the organization points the hub at it in **Configurações** (in **Credenciais** with sign-in,
+in **Hub** without it), and the form offers those stores before anything is typed. It is off until configured, one
+per organization, and nothing changes for a hub without one: `GET /api/store-source/rows` answers
+`{"configured": false}` and no other route answers differently.
+
+| Shape | The hub calls |
+| --- | --- |
+| `json` | `GET <url>` with `authorization: Bearer <credential>`; the answer is a JSON list of `{name, url, platform?, status?, logo?}` |
+| `mcp` | the server at `<url>` over streamable HTTP (`initialize`, then `tools/call` of `tool` with the fixed `args`), with the same header; the tool's `structuredContent`, or its first text block as JSON |
+
+Either can carry a field map (`list`, `name`, `url`, `platform`, `status`, `logo`; `a.b` for a field inside another),
+because every source names them its own way: `{"list": "results", "name": "title", "url": "site.domain"}`. Without
+`list` the answer is the list itself, or the only list in it.
+
+| Route | Who | Does |
+| --- | --- | --- |
+| `GET /api/store-source/rows` | anyone of the organization (without sign-in, the hub token) | the rows, from a copy kept 5 minutes per organization (a failure, 30 s): `{configured: true, rows, error?}` |
+| `GET /api/store-source` | an admin of the organization (without sign-in, the admin token) | the configuration, with `hasCredential` and never the credential |
+| `PUT /api/store-source` | the same | saves `{enabled, shape, url, tool?, args?, map?, credential?}`, all or nothing. No `credential` keeps the stored one only while the address keeps its origin; `credential: null` drops it |
+| `DELETE /api/store-source` | the same | removes the configuration and the credential |
+| `POST /api/store-source/test` | the same | reads the saved source now: `{found, dropped, sample}` or `{found: 0, error}` |
+
+What the hub enforces, in `src/server/store-source.ts`:
+
+- **The address.** `https` only. A private, loopback or link-local address, as written or as resolved, and a
+  `.local` name are refused, except on a hub without sign-in that listens on loopback, where `http` to loopback is also
+  accepted. A redirect is followed only to the same origin and only for a GET. The resolve-then-fetch check leaves the
+  DNS-rebinding window that the notifier also has.
+- **The call.** 6 s for the whole read, at most 2 MB of answer and 1000 rows.
+- **The credential** is sealed in the organizations' credential box (`<accounts>/.orgs/<sha256 of the org>/.store-source.json`;
+  without sign-in `<accounts>/.store-source.json`) and leaves the hub only in that header. Errors are a fixed sentence
+  (`HTTP 500`, `não respondeu em 6 s`, `a resposta não tem uma lista de lojas`…), never the upstream's text, which could
+  echo it.
+- **The rows are data.** Each address becomes an origin (a row with no public address is dropped and counted); name,
+  platform and state become one line without control or direction characters, bounded to 120 and 40 characters. A row
+  the person picks fills the store exactly as a typed one does, and starts the same reading; nothing else of the list
+  reaches a run or an agent's prompt. `logo` is kept only as an `https` address and is not drawn: the hub's page loads
+  no image from another origin.
+- **Isolation.** The organization is the session's, never a value in the request: another organization's member reads
+  `{"configured": false}`, the same bytes as a hub with no list, and its admin sees an empty configuration.
 
 ### Who conducts a launch (#907)
 
