@@ -366,8 +366,10 @@ paused, and the next start goes on from the record. The hub does not start it ag
 **One conductor.** A migration launched for the plugin is conducted by a Claude Code session; the hub tells them
 apart by their marks. The run loop holds `.parity/run-loop.lock` while its process lives. A plugin session holds no
 lease, but its Stop hook writes `pane.json` with the tmux pane it lives in. The hub refuses to start while that pane
-exists, unless it is back at a shell or is the terminal the hub itself was started in; in the plugin, the dispatch guard (`hooks/delegation-guard.mjs`) denies every dispatch of the main thread,
-and the autonomy Stop hook lets the session stop, while the run loop's lease names a live process.
+exists, unless it is back at a shell or is the terminal the hub itself was started in after that session; in the
+plugin, the dispatch guard (`hooks/delegation-guard.mjs`) denies every dispatch of the main thread, and the autonomy
+Stop hook lets the session stop, while the run loop's lease names a live process. A plugin session in its first turn or
+outside tmux has no mark, and agents it already dispatched go on: end it before the hub starts.
 
 ### The plan
 

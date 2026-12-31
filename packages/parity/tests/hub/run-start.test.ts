@@ -55,11 +55,11 @@ describe("may the hub start the run loop", () => {
 
 describe("a pane.json its session left behind", () => {
   afterEach(() => vi.unstubAllEnvs());
-  const pane = (prints: string) => {
+  const pane = (prints: string, ts = "2026-01-01T00:00:00Z") => {
     const tmux = join(tmp.path, "tmux");
     writeFileSync(tmux, `#!/bin/sh\necho "${prints}"\n`, { mode: 0o755 });
     vi.stubEnv("PARITY_TMUX_BIN", tmux);
-    writeFileSync(join(dir, "pane.json"), JSON.stringify({ pane: "%3", socket: "/tmp/s" }));
+    writeFileSync(join(dir, "pane.json"), JSON.stringify({ pane: "%3", socket: "/tmp/s", ts }));
   };
 
   it("is no conductor once the pane is back at its shell, and is one while a script runs the session", () => {
@@ -86,6 +86,12 @@ describe("a pane.json its session left behind", () => {
     expect(pluginSession(dir)).toBeNull();
     vi.stubEnv("CLAUDECODE", "1");
     expect(pluginSession(dir)).toContain("tmux pane %3");
+    // The hub went to the background and a session opened in its terminal: its mark is newer than this process.
+    vi.stubEnv("CLAUDECODE", "");
+    pane("%3 1 claude", new Date().toISOString());
+    expect(pluginSession(dir)).toContain("tmux pane %3");
+    pane("%3 1 bun");
+    expect(pluginSession(dir)).toBeNull();
     // The same pane id on another tmux server is another pane.
     vi.stubEnv("CLAUDECODE", "");
     vi.stubEnv("TMUX", "/tmp/other,1,0");

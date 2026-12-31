@@ -54,7 +54,7 @@ export type PerfOptStatus =
   | "unmeasured"
   | "nothing"
   | "failed"
-  /** The plugin ran it (`state.perf.optimizeRound`), and its cards went through that round's fix loop. */
+  /** The plugin ran it: its round is on record as closed, or its cards are in the queue (`pluginOptimized`). */
   | "plugin"
   /** Not ended: tried again on the next call, from its records. */
   | "inconclusive";
@@ -91,14 +91,27 @@ type Ev = { type: string; [k: string]: unknown };
 type Step = "evidence" | "dispatch" | "pr" | "after";
 
 /**
- * The last end, or the plugin's: a migration the plugin conducted ran its one optimization inside a round and
- * recorded only `state.perf.optimizeRound` (`phases/parity.md`, "set once, never reset"). A second one would
- * dispatch the optimizer again and open a second PR for a run that allows one.
+ * The round of the plugin's one optimization, once there is proof it went through. The plugin sets
+ * `state.perf.optimizeRound` to the round after the verification that starts it (`phases/parity.md`), and what it
+ * found is only cards after that round's triage, which the hub does not run. So the number alone, taken over in
+ * between, says nothing was optimized. Proof is one of its cards, or that round's summary from before the hub
+ * conducted: the hub's own rounds take the same numbers.
  */
+function pluginOptimized(events: Ev[], state?: Json | null): number | null {
+  const round = state?.perf?.optimizeRound;
+  if (typeof round !== "number") return null;
+  const queue: Array<{ id?: unknown }> = Array.isArray(state?.queue) ? state.queue : [];
+  if (queue.some((c) => String(c?.id ?? "").split(":")[1] === "perf-optimization")) return round;
+  const hub = events.findIndex((e) => e.type === "run-loop-start");
+  const before = hub < 0 ? events : events.slice(0, hub);
+  return before.some((e) => e.type === "round-summary" && Number(e.round) >= round) ? round : null;
+}
+
+/** The last end, or the plugin's (`pluginOptimized`): a second one would open a second PR in a run that allows one. */
 export function lastPerfOptimization(events: Ev[], state?: Json | null): PerfOptRecord | null {
   const e = events.filter((x) => x.type === "perf-opt-end").at(-1);
-  const round = state?.perf?.optimizeRound;
-  if (!e && typeof round === "number")
+  const round = e ? null : pluginOptimized(events, state);
+  if (round !== null)
     return {
       ...{ status: "plugin", kept: false, branch: PERF_BRANCH },
       reason: `the plugin ran the run's one perf optimization for round ${round} (state.perf.optimizeRound)`,
