@@ -297,3 +297,60 @@ function describe(
   }
   return `Difference ${where} could not be attributed to any element in the box tree — the subtree may be truncated, or the difference may sit outside it.`;
 }
+
+/** The place phrase `describe` writes; the one part of a summary that differs between regions of one cause. */
+const whereOf = (b: BBox): string => `at ${b.x},${b.y} — ${b.width}×${b.height}`;
+
+/**
+ * Findings for reading, one line per cause. A shadow, a border colour or a font on one element shows up as
+ * several regions (one per stretch of differing pixels), and each became a line that said the same property
+ * of the same element with only the place changed: five identical colour lines push the next defect off the
+ * list. Regions are joined when the deciding delta is the same element, property and both values; the line
+ * keeps every number of that delta and names the count and the largest region. A region no delta explains is
+ * never joined: what makes it a finding is where it is. The findings themselves are untouched — `pr-delta`,
+ * the visual check and the JSON read them one per region.
+ */
+export function groupFindings(
+  findings: readonly Pick<HotspotFinding, "type" | "hotspot" | "summary" | "because">[],
+): Array<{ type: FindingType; summary: string; regions: number }> {
+  const groups = new Map<
+    string,
+    { type: FindingType; first: string; at: BBox; largest: BBox; regions: number }
+  >();
+  const out: Array<{ key: string } | { type: FindingType; summary: string; regions: number }> = [];
+  for (const f of findings) {
+    const b = f.because;
+    if (!b) {
+      out.push({ type: f.type, summary: f.summary, regions: 1 });
+      continue;
+    }
+    const key = [f.type, b.key, b.prop, b.prod, b.cand].join("\u0000");
+    const g = groups.get(key);
+    if (!g) {
+      groups.set(key, {
+        type: f.type,
+        first: f.summary,
+        at: f.hotspot,
+        largest: f.hotspot,
+        regions: 1,
+      });
+      out.push({ key });
+      continue;
+    }
+    g.regions++;
+    if (f.hotspot.width * f.hotspot.height > g.largest.width * g.largest.height)
+      g.largest = f.hotspot;
+  }
+  return out.map((o) => {
+    if (!("key" in o)) return o;
+    const g = groups.get(o.key) as NonNullable<ReturnType<typeof groups.get>>;
+    if (g.regions === 1) return { type: g.type, summary: g.first, regions: 1 };
+    const where = whereOf(g.at);
+    const joined = `in ${g.regions} regions, largest ${whereOf(g.largest)}`;
+    return {
+      type: g.type,
+      summary: g.first.includes(where) ? g.first.replace(where, joined) : `${g.first} (${joined})`,
+      regions: g.regions,
+    };
+  });
+}

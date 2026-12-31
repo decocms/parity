@@ -9,6 +9,7 @@ import {
   type ProbeOptions,
   type ProbeVerdict,
   type RequestsReport,
+  type SectionPair,
   type SectionsReport,
   type SetReport,
   judgeClick,
@@ -39,6 +40,7 @@ import {
 } from "../engine/probe-steps.ts";
 import type { PageCapture, Viewport } from "../types/schema.ts";
 import { Viewport as ViewportSchema } from "../types/schema.ts";
+import { bound, fullLine, writeFull } from "./short-output.ts";
 
 /**
  * `parity probe` — answer ONE question about ONE page, fast, with numbers.
@@ -94,6 +96,8 @@ export interface ProbeFlags {
   limit?: string;
   textMax?: string;
   pretty?: boolean;
+  /** Print the full result as JSON (the shape code reads) instead of the short form. */
+  json?: boolean;
 }
 
 type Side = "prod" | "cand";
@@ -448,6 +452,272 @@ export async function liveSide(a: LiveArgs): Promise<SideRead> {
   }
 }
 
+// ---- short output ----------------------------------------------------------------------------------
+
+/** The whole answer, as `--json` prints it and as the file holds it. */
+export interface ProbeResult {
+  ok: boolean;
+  exit: 0 | 1 | 2;
+  page: string;
+  scroll: { mode: string; note?: string };
+  animations: string;
+  sources: {
+    cand?: { from: string; url: string };
+    prod?: { from: string; url: string; recordedAt?: string; age?: string; stale?: boolean };
+  };
+  sequence?: string[];
+  ordered?: boolean;
+  compared: boolean;
+  viewports: Record<string, ViewportReport>;
+  summary: string;
+  wallMs: number;
+}
+
+/** Entries listed per category in the short form; every total is printed whatever this is. */
+export const BRIEF_LIST = 5;
+
+const MODES = [
+  "sections",
+  "links",
+  "images",
+  "text",
+  "console",
+  "requests",
+  "element",
+  "click",
+] as const;
+type ModeKey = (typeof MODES)[number];
+
+const signed = (n: number) => (n > 0 ? `+${n}` : String(n));
+const hasN = (n: number | null | undefined) => (n === null || n === undefined ? "–" : String(n));
+const byCount = (m: Record<string, number> | undefined) =>
+  Object.entries(m ?? {})
+    .sort((a, b) => b[1] - a[1])
+    .map(([k, n]) => `${k} ${n}`)
+    .join(", ");
+
+/** What one mode said in one line, plus its listed entries; `null` = it matched (counted, not listed). */
+function modeLines(key: ModeKey, r: NonNullable<ViewportReport[ModeKey]>, max: number): string[] {
+  const head = (rest: string) => `  ${key} ${r.verdict}${rest ? `: ${rest}` : ""}`;
+  const more = (n: number, what: string) => (n > 0 ? [`    … ${n} more ${what}`] : []);
+  if (key === "links" || key === "images" || key === "text") {
+    const s = r as SetReport;
+    if (!s.compared) {
+      const one = s.read.prod !== null ? "prod" : "cand";
+      return [
+        head(`${s.reason ? `${s.reason}; ` : ""}read ${one} ${hasN(s.read[one])}`),
+        ...(s.items ?? []).slice(0, max).map((x) => `    · ${x}`),
+        ...more((s.read[one] ?? 0) - Math.min(max, s.items?.length ?? 0), "items"),
+      ];
+    }
+    const miss = s.totals?.missingOnCand ?? 0;
+    const extra = s.totals?.extraOnCand ?? 0;
+    const entry = (sign: string) => (e: { item: string; prod: number; cand: number }) =>
+      `    ${sign} ${e.item}${e.prod + e.cand > 1 ? ` (prod ${e.prod}, cand ${e.cand})` : ""}`;
+    return [
+      head(
+        `read prod ${s.read.prod} cand ${s.read.cand} · missing on cand ${miss}, extra on cand ${extra}${s.reason ? ` · ${s.reason}` : ""}`,
+      ),
+      ...(s.caveat ? [`    note: ${s.caveat}`] : []),
+      ...(s.missingOnCand ?? []).slice(0, max).map(entry("-")),
+      ...more(miss - Math.min(max, s.missingOnCand?.length ?? 0), "missing"),
+      ...(s.extraOnCand ?? []).slice(0, max).map(entry("+")),
+      ...more(extra - Math.min(max, s.extraOnCand?.length ?? 0), "extra"),
+      ...(s.order
+        ? [
+            `    order differs from #${s.order.firstDivergence}: prod ${JSON.stringify(s.order.prod[0] ?? null)} cand ${JSON.stringify(s.order.cand[0] ?? null)}`,
+          ]
+        : []),
+    ];
+  }
+  if (key === "sections") {
+    const s = r as SectionsReport;
+    const ph = s.pageHeight;
+    const height =
+      ph.prod !== null && ph.cand !== null
+        ? `page height prod ${ph.prod} cand ${ph.cand} (${signed(ph.cand - ph.prod)})${ph.comparable ? "" : " not comparable: the page appends on scroll"}`
+        : `page height prod ${hasN(ph.prod)} cand ${hasN(ph.cand)}`;
+    const box = (b: SectionPair["prod"]) =>
+      b ? `top ${b.top} h ${b.height}${b.placeholder ? " placeholder" : ""}` : "absent";
+    const odd = s.sections.filter(
+      (p) =>
+        !p.prod ||
+        !p.cand ||
+        Math.abs(p.delta ?? 0) > DEFAULT_PROBE_OPTIONS.heightTolPx ||
+        p.prod.placeholder !== p.cand.placeholder,
+    );
+    return [
+      head(
+        `${s.reason ? `${s.reason} · ` : ""}${height} · ${s.differing} of ${s.sections.length} sections differ`,
+      ),
+      ...(s.compared
+        ? odd
+            .slice(0, max)
+            .map(
+              (p) =>
+                `    ${p.name}: prod ${box(p.prod)} → cand ${box(p.cand)}${p.delta !== null ? ` (${signed(p.delta)})` : ""}`,
+            )
+        : []),
+      ...more(s.compared ? odd.length - Math.min(max, odd.length) : 0, "sections"),
+    ];
+  }
+  if (key === "console") {
+    const c = r as ConsoleReport;
+    const side = (n: string, x: ConsoleReport["prod"]) =>
+      x ? `${n} matched ${x.matched}` : `${n} –`;
+    const newTotal = Object.values(c.newByClass ?? {}).reduce((a, b) => a + b, 0);
+    if (!c.compared) {
+      const one = c.cand ?? c.prod;
+      return [
+        head(
+          `${c.reason ? `${c.reason} · ` : ""}${side("prod", c.prod)}, ${side("cand", c.cand)}${one ? ` (${byCount(one.byClass) || "none"})` : ""}`,
+        ),
+        ...(one?.first ?? []).slice(0, max).map((e) => `    · [${e.cls}] ${e.type}: ${e.text}`),
+        ...more((one?.distinct ?? 0) - Math.min(max, one?.first.length ?? 0), "distinct messages"),
+      ];
+    }
+    return [
+      head(
+        `NEW on cand ${newTotal}${newTotal ? ` (${byCount(c.newByClass)})` : ""} · ${side("prod", c.prod)}, ${side("cand", c.cand)}${c.resolvedOnCand ? ` · gone on cand ${c.resolvedOnCand}` : ""}`,
+      ),
+      ...c.newOnCand.slice(0, max).map((e) => `    + [${e.cls}] ${e.type}: ${e.text}`),
+      ...more(newTotal - Math.min(max, c.newOnCand.length), "new messages"),
+    ];
+  }
+  if (key === "requests") {
+    const q = r as RequestsReport;
+    const side = (n: string, x: RequestsReport["prod"]) =>
+      x ? `${n} matched ${x.matched} (${byCount(x.byStatus) || "none"})` : `${n} –`;
+    const list = (sign: string, xs: RequestsReport["missingOnCand"]) =>
+      (xs ?? []).slice(0, max).map((e) => `    ${sign} ${e.item}`);
+    const one = !q.compared ? (q.cand ?? q.prod) : null;
+    return [
+      head(`${q.reason ? `${q.reason} · ` : ""}${side("prod", q.prod)}, ${side("cand", q.cand)}`),
+      ...list("-", q.missingOnCand),
+      ...list("+", q.extraOnCand),
+      ...(one ? one.first.slice(0, max).map((e) => `    · ${e.status} ${e.url}`) : []),
+    ];
+  }
+  if (key === "element") {
+    const e = r as ElementReport;
+    const parts = [`found prod ${hasN(e.found.prod)} cand ${hasN(e.found.cand)}`];
+    if (e.delta)
+      parts.push(
+        `box Δ x ${signed(e.delta.x)} y ${signed(e.delta.y)} w ${signed(e.delta.w)} h ${signed(e.delta.h)}`,
+      );
+    if (e.textSame === false) parts.push("text differs");
+    if (e.prod && e.cand && e.prod.visible !== e.cand.visible)
+      parts.push(`visible prod ${e.prod.visible} cand ${e.cand.visible}`);
+    if (e.linksOrder) parts.push(`links order differs from #${e.linksOrder.firstDivergence}`);
+    const styles = Object.entries(e.styleDiff ?? {});
+    const one = !e.compared ? (e.cand ?? e.prod) : null;
+    return [
+      head(`${e.reason ? `${e.reason} · ` : ""}${parts.join(" · ")}`),
+      ...(one
+        ? [
+            `    ${one.tag} at x ${one.rect.x} y ${one.rect.y} w ${one.rect.w} h ${one.rect.h}${one.visible ? "" : " (hidden)"}`,
+          ]
+        : []),
+      ...styles.slice(0, max).map(([k, [p, c]]) => `    ${k}: prod ${p} → cand ${c}`),
+      ...more(styles.length - Math.min(max, styles.length), "style properties"),
+    ];
+  }
+  const k = r as ClickReport;
+  const one = !k.compared ? (k.cand ?? k.prod) : null;
+  return [
+    head(k.reason ?? ""),
+    ...(k.differences ?? []).map((d) => `    ${d}`),
+    ...(one
+      ? [
+          `    hit ${one.hit ?? "nothing"} · navigated ${one.navigated} · dialog opened ${one.dialogsAfter > one.dialogsBefore}`,
+        ]
+      : []),
+  ];
+}
+
+/** One-line count of what a matching mode read, for the "equal" line. */
+function readCount(key: ModeKey, r: NonNullable<ViewportReport[ModeKey]>): string {
+  if (key === "links" || key === "images" || key === "text") {
+    const s = r as SetReport;
+    return `${key} ${s.read.prod}/${s.read.cand}`;
+  }
+  if (key === "sections") return `sections ${(r as SectionsReport).sections.length}`;
+  if (key === "console") {
+    const c = r as ConsoleReport;
+    return `console ${c.prod?.matched ?? 0}/${c.cand?.matched ?? 0}`;
+  }
+  if (key === "requests") {
+    const q = r as RequestsReport;
+    return `requests ${q.prod?.matched ?? 0}/${q.cand?.matched ?? 0}`;
+  }
+  return key;
+}
+
+/**
+ * The default output: the verdict and summary first, what could not be judged right after them (an
+ * inconclusive read must never sit below a wall of equal lines that reads as a pass), then per
+ * viewport what differs, and what is equal as one count. Every list says how many entries it left out.
+ */
+export function probeBrief(
+  r: ProbeResult,
+  written: { path: string } | { error: string },
+  max = BRIEF_LIST,
+): string {
+  const word =
+    r.exit === 0 ? "nothing differs" : r.exit === 1 ? "differs" : "could NOT judge, not a pass";
+  const prod = r.sources.prod;
+  const src = [
+    r.sources.cand ? "cand live" : null,
+    prod
+      ? prod.from === "golden"
+        ? `prod recording (${prod.age ?? prod.recordedAt}${prod.stale ? ", STALE" : ""})`
+        : "prod live"
+      : null,
+  ]
+    .filter(Boolean)
+    .join(" vs ");
+  const lines = [
+    `probe ${r.page}: exit ${r.exit}, ${word} · ${r.summary}`,
+    `${src}${r.compared ? "" : " (one side only: nothing compared)"} · scroll ${r.scroll.mode}${r.sequence ? ` · after ${r.sequence.join(" ")}` : ""}`,
+  ];
+  const vps = Object.entries(r.viewports);
+  for (const [vp, v] of vps) {
+    for (const [s, x] of Object.entries(v.sides))
+      if (x?.unreadable) lines.push(`! ${vp} ${s} unreadable: ${x.unreadable}`);
+    for (const k of MODES) {
+      const m = v[k];
+      if (m?.verdict === "inconclusive")
+        lines.push(`! ${vp} ${k} inconclusive: ${m.reason ?? "no reason given"}`);
+    }
+  }
+  for (const [vp, v] of vps) {
+    const sides = (["prod", "cand"] as const)
+      .map((s) => {
+        const x = v.sides[s];
+        return x
+          ? `${s} ${x.status}${x.pageHeight !== null ? ` height ${x.pageHeight}` : ""}`
+          : null;
+      })
+      .filter(Boolean);
+    const ph = (["prod", "cand"] as const).map((s) => v.sides[s]?.pageHeight);
+    const dh =
+      typeof ph[0] === "number" && typeof ph[1] === "number" ? ` (${signed(ph[1] - ph[0])})` : "";
+    lines.push(`${vp}: ${sides.join(" · ")}${dh}`);
+    const equal: string[] = [];
+    for (const k of MODES) {
+      const m = v[k];
+      if (!m) continue;
+      // An inconclusive read is up top already; listing it again here would only repeat the reason.
+      if (m.verdict === "match") equal.push(readCount(k, m));
+      else if (m.verdict !== "inconclusive") lines.push(...modeLines(k, m, max));
+    }
+    if (equal.length) lines.push(`  equal: ${equal.join(", ")}`);
+    for (const x of Object.values(v.sides)) if (x?.shot) lines.push(`  shot: ${x.shot}`);
+    for (const s of v.screenshots ?? []) lines.push(`  screenshot: ${s}`);
+  }
+  return bound(lines, [fullLine(written, "--json")]);
+}
+
 // ---- command ---------------------------------------------------------------------------------------
 
 const fail = (code: string, message: string, pretty?: boolean): number => {
@@ -659,49 +929,48 @@ export async function probeCommand(
     .filter(([, n]) => n > 0)
     .map(([k, n]) => `${n} ${k}`)
     .join(", ");
-  console.log(
-    JSON.stringify(
-      {
-        ok: exit === 0,
-        exit,
-        page,
-        scroll: {
-          mode:
-            scroll.kind === "depth"
-              ? scroll.n < 0
-                ? "depth:gate-default"
-                : `depth:${scroll.n}`
-              : scroll.kind,
-          ...(scrollNote ? { note: scrollNote } : {}),
-        },
-        animations:
-          "disabled (CSS animations and transitions frozen in the browser context, as heatmap does)",
-        sources: {
-          ...(flags.cand ? { cand: { from: "live", url: flags.cand } } : {}),
-          ...(prodUrl
-            ? {
-                prod: prodFromGolden
-                  ? {
-                      from: "golden",
-                      recordedAt: loaded?.meta.recordedAt,
-                      age: g?.text,
-                      ...(g?.warn ? { stale: true } : {}),
-                      url: prodUrl,
-                    }
-                  : { from: "live", url: prodUrl },
-              }
-            : {}),
-        },
-        ...(steps.length ? { sequence: steps.map(describeStep) } : {}),
-        ...(flags.ordered ? { ordered: true } : {}),
-        compared: !!flags.cand && !!prodUrl,
-        viewports: per,
-        summary: counts || "nothing was judged",
-        wallMs: Date.now() - started,
-      },
-      null,
-      pretty ? 2 : 0,
-    ),
-  );
+  const result: ProbeResult = {
+    ok: exit === 0,
+    exit,
+    page,
+    scroll: {
+      mode:
+        scroll.kind === "depth"
+          ? scroll.n < 0
+            ? "depth:gate-default"
+            : `depth:${scroll.n}`
+          : scroll.kind,
+      ...(scrollNote ? { note: scrollNote } : {}),
+    },
+    animations:
+      "disabled (CSS animations and transitions frozen in the browser context, as heatmap does)",
+    sources: {
+      ...(flags.cand ? { cand: { from: "live", url: flags.cand } } : {}),
+      ...(prodUrl
+        ? {
+            prod: prodFromGolden
+              ? {
+                  from: "golden",
+                  recordedAt: loaded?.meta.recordedAt,
+                  age: g?.text,
+                  ...(g?.warn ? { stale: true } : {}),
+                  url: prodUrl,
+                }
+              : { from: "live", url: prodUrl },
+          }
+        : {}),
+    },
+    ...(steps.length ? { sequence: steps.map(describeStep) } : {}),
+    ...(flags.ordered ? { ordered: true } : {}),
+    compared: !!flags.cand && !!prodUrl,
+    viewports: per,
+    summary: counts || "nothing was judged",
+    wallMs: Date.now() - started,
+  };
+  const written = writeFull("probe", result);
+  // `--json` (and `--pretty`, which only ever meant JSON) is the full form, for code and for anyone who
+  // wants every entry; the default is what agents were cutting the JSON down to by hand.
+  if (flags.json || pretty) console.log(JSON.stringify(result, null, pretty ? 2 : 0));
+  else console.log(probeBrief(result, written, Math.min(BRIEF_LIST, opts.limit)));
   return exit;
 }

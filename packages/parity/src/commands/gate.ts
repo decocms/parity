@@ -31,6 +31,7 @@ import { isLocalhost } from "../util/localhost.ts";
 import { parsePageList } from "../util/pages.ts";
 import { GATE_TOLERANCES as T } from "./gate-tolerances.ts";
 import { resolveExplicitPages } from "./run.ts";
+import { bound, clip, fullLine, writeFull } from "./short-output.ts";
 
 /**
  * `parity gate` — "did this change break a page that was fine at the last accepted state?"
@@ -1093,6 +1094,65 @@ async function captureGate(
   }
 }
 
+/** Cells listed per viewport and verdict in the short form; the counts are always complete. */
+const BRIEF_CELLS = 8;
+
+/**
+ * The default text: the verdict and summary first (agents were `tail`-ing for them, and printing the
+ * exit code by hand), then what could not be judged, then per viewport the cells that moved with
+ * their reasons. Unchanged cells are one count: twenty identical lines were what pushed the verdict
+ * off a `head`.
+ */
+export function gateBrief(
+  report: GateReport,
+  written: { path: string } | { error: string },
+  cap: Pick<GateCaptureResult, "primeMs" | "captureMs">,
+): string {
+  const word =
+    report.exit === 0
+      ? "no regression"
+      : report.exit === 1
+        ? "REGRESSED"
+        : "could NOT judge, not a pass";
+  const lines = [`gate: exit ${report.exit}, ${word} · ${report.summary}`];
+  const cut = (xs: GateCell[], what: string, line: (c: GateCell) => string) => [
+    ...xs.slice(0, BRIEF_CELLS).map(line),
+    ...(xs.length > BRIEF_CELLS ? [`  … ${xs.length - BRIEF_CELLS} more ${what}`] : []),
+  ];
+  const inconclusive = report.cells.filter((c) => c.verdict === "inconclusive");
+  lines.push(
+    ...cut(
+      inconclusive,
+      "inconclusive",
+      (c) => `! inconclusive ${c.page} [${c.viewport}]: ${c.reason}`,
+    ),
+  );
+  const viewports = [...new Set(report.cells.map((c) => c.viewport))];
+  for (const vp of viewports) {
+    const mine = report.cells.filter((c) => c.viewport === vp);
+    const n = (v: GateVerdict) => mine.filter((c) => c.verdict === v).length;
+    const tally = (["regressed", "improved", "new", "inconclusive", "unchanged"] as const)
+      .filter((v) => n(v) > 0)
+      .map((v) => `${n(v)} ${v}`)
+      .join(", ");
+    lines.push(`${vp}: ${tally}`);
+    for (const v of ["regressed", "new", "improved"] as const) {
+      const xs = mine.filter((c) => c.verdict === v);
+      lines.push(
+        ...cut(xs, v, (c) => {
+          const extra = c.reasons.length > 1 ? ` (+${c.reasons.length - 1} more reason(s))` : "";
+          // The reason is clipped here, not by `bound`, so the count of the others survives a long one.
+          return `  ${v === "regressed" ? "REGRESSED" : v} ${c.page}: ${clip(c.reason, 150)}${extra}`;
+        }),
+      );
+    }
+  }
+  lines.push(
+    `prime ${(cap.primeMs / 1000).toFixed(1)}s, capture ${(cap.captureMs / 1000).toFixed(1)}s`,
+  );
+  return bound(lines, [fullLine(written, "--json")]);
+}
+
 // ---- command ------------------------------------------------------------------------------------
 
 export interface GateFlags {
@@ -1267,38 +1327,16 @@ async function gateCommandInner(flags: GateFlags, deps: GateDeps, meta: GateMeta
     goldenHtml: html,
     goldenContent: content,
   });
-  if (flags.json) {
-    console.log(
-      JSON.stringify({
-        exit: report.exit,
-        summary: report.summary,
-        counts: report.counts,
-        cells: report.cells,
-        degraded: cap.degraded,
-        timing: { primeMs: cap.primeMs, captureMs: cap.captureMs },
-      }),
-    );
-  } else {
-    for (const c of report.cells) {
-      const mark = {
-        regressed: chalk.red("REGRESSED  "),
-        improved: chalk.green("improved   "),
-        unchanged: chalk.dim("unchanged  "),
-        new: chalk.yellow("new        "),
-        inconclusive: chalk.yellow("inconclusive"),
-      }[c.verdict];
-      const ms = c.ms !== undefined ? chalk.dim(` ${(c.ms / 1000).toFixed(1)}s`) : "";
-      console.log(
-        `  ${mark} ${c.page} [${c.viewport}]  ${c.verdict === "unchanged" ? "" : c.reason}${ms}`,
-      );
-    }
-    const color = report.exit === 0 ? chalk.green : report.exit === 1 ? chalk.red : chalk.yellow;
-    console.log(color(`  ${report.summary}`));
-    console.log(
-      chalk.dim(
-        `  prime ${(cap.primeMs / 1000).toFixed(1)}s, capture ${(cap.captureMs / 1000).toFixed(1)}s`,
-      ),
-    );
-  }
+  const full = {
+    exit: report.exit,
+    summary: report.summary,
+    counts: report.counts,
+    cells: report.cells,
+    degraded: cap.degraded,
+    timing: { primeMs: cap.primeMs, captureMs: cap.captureMs },
+  };
+  const written = writeFull("gate", full);
+  if (flags.json) console.log(JSON.stringify(full));
+  else console.log(gateBrief(report, written, cap));
   return report.exit;
 }

@@ -12,8 +12,8 @@ tools: [Bash, Read, Write, Edit, Grep, Glob, mcp__plugin_parity_context7__resolv
 migration's fixed list of routes (production paths; `allow`, `deny` wins). Visit, probe, fetch, crawl
 and report ONLY paths it allows; a link that points outside is not followed, not judged and never
 becomes a finding or a card (a status check by `HEAD` is the most you may do). Never edit that
-file and never widen it: only the owner does, through `parity routes`. Check a path with
-`parity routes show --dir <target>/.parity --json` when unsure. No `routes_file` = no scope.
+file and never widen it: only the owner does. Before you probe or fetch a path the card did not name, check it
+with `parity routes show --dir <target>/.parity --json`. No `routes_file` = no scope.
 <!-- routes-scope:end -->
 
 You turn Lighthouse/PageSpeed opportunities into concrete code fixes, from a
@@ -227,7 +227,7 @@ from scratch, and your work is found by hand or not at all. So commit as you
 go, on your own branch:
 
 - After the first edit that compiles, and again before every long operation
-  (build, gates, `parity section`, a browser or Lighthouse run):
+  (build, gates, a parity measurement, a browser or Lighthouse run):
   `git add <your files> && git commit -m "wip(perf-optimizer): <task>"`, where `<task>`
   is the issue number, component or section you were given. That subject line
   is how a resume finds the owner. A pre-commit hook that rejects a half-done

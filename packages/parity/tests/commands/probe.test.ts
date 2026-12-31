@@ -1,15 +1,20 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   type SideRead,
   buildViewportReport,
   exitCodeFor,
   goldenSide,
   parseScroll,
+  type ProbeResult,
+  probeBrief,
   probeCommand,
   verdictsOf,
 } from "../../src/commands/probe.ts";
+import { SHORT_MAX } from "../../src/commands/short-output.ts";
 import { DEFAULT_PROBE_OPTIONS as opts } from "../../src/diff/probe.ts";
 import { makePageCapture } from "../helpers/make-page-capture.ts";
+import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 const html = (body: string) => `<html><body>${body}</body></html>`;
 const side = (from: "live" | "golden", body: string, over = {}): SideRead => ({
@@ -91,6 +96,14 @@ describe("parseScroll", () => {
   });
 });
 
+// Every command call writes its full result under the OS temp dir: keep these in one dir the file removes.
+const fullOut = makeTmpDir();
+beforeAll(() => vi.stubEnv("TMPDIR", fullOut.path));
+afterAll(() => {
+  vi.unstubAllEnvs();
+  fullOut.cleanup();
+});
+
 describe("probeCommand", () => {
   afterEach(() => vi.restoreAllMocks());
   const run = async (
@@ -99,7 +112,8 @@ describe("probeCommand", () => {
   ) => {
     const out: string[] = [];
     vi.spyOn(console, "log").mockImplementation((s: string) => void out.push(s));
-    const exit = await probeCommand(flags, deps);
+    // The full form: these tests read the JSON shape code callers read.
+    const exit = await probeCommand({ json: true, ...flags }, deps);
     return { exit, json: JSON.parse(out.join("")) };
   };
   it("asking for nothing, or an unknown viewport, exits 2 with a JSON error", async () => {
@@ -191,5 +205,125 @@ describe("probeCommand", () => {
     );
     expect(r.exit).toBe(0);
     expect(r.json.compared).toBe(false);
+  });
+});
+
+describe("the short output", () => {
+  afterEach(() => vi.restoreAllMocks());
+  const allModes = { ...modes, text: true, console: true };
+  const links = (n: number, prefix: string) =>
+    Array.from({ length: n }, (_, i) => `<a href='/${prefix}/${i}'>${prefix} ${i}</a>`).join("");
+  const texts = (n: number) =>
+    Array.from({ length: n }, (_, i) => `<p>block of copy number ${i}</p>`).join("");
+  const errs = (n: number, word: string) =>
+    Array.from({ length: n }, (_, i) => ({
+      type: "error" as const,
+      text: `${word} ${"z".repeat(i % 3)} failed ${String.fromCharCode(97 + (i % 26))}${Math.floor(i / 26)}x`,
+    }));
+  const result = (
+    vps: Record<string, ReturnType<typeof build>>,
+    exit: 0 | 1 | 2,
+    summary: string,
+  ): ProbeResult => ({
+    ok: exit === 0,
+    exit,
+    page: "/",
+    scroll: { mode: "depth:gate-default" },
+    animations: "disabled",
+    sources: {
+      cand: { from: "live", url: "http://c.test" },
+      prod: { from: "golden", url: "http://p.test", age: "2d ago" },
+    },
+    compared: true,
+    viewports: vps,
+    summary,
+    wallMs: 1,
+  });
+  const at = { path: "/tmp/parity-out/probe-x.json" };
+
+  it("a normal two-viewport read with a few differences is under 2,500 characters and keeps what agents cut for", () => {
+    const vp = () =>
+      build(
+        side("golden", `${links(60, "a")}<a href='/gone'>g</a>${texts(80)}`, {
+          console: errs(4, "prod noise"),
+        }),
+        side("live", `${links(60, "a")}<a href='/new'>n</a>${texts(80)}`, {
+          console: [
+            ...errs(4, "prod noise"),
+            {
+              type: "error",
+              text: "Hydration failed because the server rendered HTML didn't match the client",
+            },
+          ],
+        }),
+        allModes,
+      );
+    const r = result({ mobile: vp(), desktop: vp() }, 1, "4 differs, 2 match");
+    const out = probeBrief(r, at);
+    expect(out.length).toBeLessThan(2500);
+    expect(JSON.stringify(r).length).toBeGreaterThan(out.length * 2);
+    const lines = out.split("\n");
+    expect(lines[0]).toBe("probe /: exit 1, differs · 4 differs, 2 match");
+    expect(out).toMatch(
+      /links differs: read prod 61 cand 61 · missing on cand 1, extra on cand 1\n {4}- \/gone\n {4}\+ \/new/,
+    );
+    expect(out).toMatch(
+      /console differs: NEW on cand 1 \(hydration 1\) · prod matched 4, cand matched 5/,
+    );
+    expect(out).toMatch(/\+ \[hydration\] error: Hydration failed/);
+    expect(out).toMatch(/ {2}equal: text 140\/140/);
+    expect(lines.at(-1)).toBe("full result: /tmp/parity-out/probe-x.json (or --json)");
+  });
+
+  it("a large result stays under the hard bound and says how many entries it left out", () => {
+    const vp = () =>
+      build(
+        side("golden", `${links(400, "p")}${texts(300)}`, { console: errs(60, "prod") }),
+        side("live", `${links(400, "c")}${texts(10)}`, { console: errs(90, "cand only") }),
+        allModes,
+      );
+    const r = result({ mobile: vp(), desktop: vp(), tablet: vp() }, 1, "9 differs");
+    expect(JSON.stringify(r).length).toBeGreaterThan(20_000);
+    const out = probeBrief(r, at);
+    expect(out.length).toBeLessThanOrEqual(SHORT_MAX);
+    expect(out).toMatch(/… 395 more missing/);
+    expect(out).toMatch(/… \d+ more new messages/);
+    expect(out.split("\n").at(-1)).toBe("full result: /tmp/parity-out/probe-x.json (or --json)");
+  });
+
+  it("false positive guard: an inconclusive read is printed first and the headline is never a pass", () => {
+    const vp = () => build(side("golden", "<p>x</p>"), side("live", "<p>x</p>"), allModes);
+    const r = result({ mobile: vp(), desktop: vp() }, 2, "4 inconclusive, 2 match");
+    const lines = probeBrief(r, at).split("\n");
+    expect(lines[0]).toMatch(/^probe \/: exit 2, could NOT judge, not a pass/);
+    expect(lines[2]).toBe(
+      "! mobile links inconclusive: zero items on both sides: nothing was compared",
+    );
+    expect(lines.slice(2, 6).every((l) => l.startsWith("! "))).toBe(true);
+    // An inconclusive mode is never in the "equal" count.
+    expect(lines.filter((l) => l.includes("equal:")).join()).not.toMatch(/links|text/);
+  });
+
+  it("the command prints the short form by default and writes the full JSON to the named file", async () => {
+    const out: string[] = [];
+    vi.spyOn(console, "log").mockImplementation((s: string) => void out.push(s));
+    const live = vi.fn(async (a: { side: "prod" | "cand" }) =>
+      side(
+        "live",
+        a.side === "prod" ? "<a href='/a'>a</a><a href='/b'>b</a>" : "<a href='/a'>a</a>",
+      ),
+    );
+    const exit = await probeCommand(
+      { cand: "http://c.test", prod: "http://p.test", links: true, viewports: "mobile" },
+      { live: live as never, launch: async () => ({ close: async () => undefined }) as never },
+    );
+    expect(exit).toBe(1);
+    const text = out.join("\n");
+    expect(text).toMatch(/^probe \/: exit 1, differs · 1 differs/);
+    const path = text.match(/full result: (\S+\.json)/)?.[1] as string;
+    expect(existsSync(path)).toBe(true);
+    const full = JSON.parse(readFileSync(path, "utf8"));
+    expect(full.viewports.mobile.links.missingOnCand[0].item).toBe("/b");
+    rmSync(path);
   });
 });

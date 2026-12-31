@@ -100,7 +100,7 @@ from scratch, and your work is found by hand or not at all. So commit as you
 go, on your own branch:
 
 - After the first edit that compiles, and again before every long operation
-  (build, gates, `parity section`, a browser or Lighthouse run):
+  (build, gates, a parity measurement, a browser or Lighthouse run):
   `git add <your files> && git commit -m "wip(fallbacker): <task>"`, where `<task>`
   is the issue number, component or section you were given. That subject line
   is how a resume finds the owner. A pre-commit hook that rejects a half-done
