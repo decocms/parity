@@ -30,7 +30,7 @@ const time = (v: unknown) =>
   typeof v === "string" && Number.isFinite(Date.parse(v)) ? Date.parse(v) : undefined;
 
 /** The finding a card was made from, in the file its `findings` names (`<file>#<id>`). */
-function findingOf(dir: string, ref: unknown): unknown {
+export function findingOf(dir: string, ref: unknown): unknown {
   const [, file, id] = /^([^#]+)#(.*)$/.exec(typeof ref === "string" ? ref : "") ?? [];
   // biome-ignore lint/suspicious/noExplicitAny: an agent wrote it, as a list or as `{issues}`
   const all = file ? readJson<any>(join(dir, file)) : null;

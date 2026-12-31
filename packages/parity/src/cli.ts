@@ -103,6 +103,7 @@ import {
   lessonListCommand,
   lessonPromoteCommand,
   lessonRetireCommand,
+  lessonStatsCommand,
   lessonWithdrawCommand,
 } from "./commands/lesson.ts";
 import { listCommand, listModulesCommand } from "./commands/list.ts";
@@ -1468,6 +1469,7 @@ program
 
 program
   .command("lesson")
+  .alias("lessons")
   .description(
     "Evidence-gated lessons (`.parity/lessons.json`): a cue + an action + the run findings that proved it. `add` refuses a lesson with no evidence; `list` shows only active ones (what dispatch prompts paste); `retire` takes one out with a reason; `withdraw` removes a reversed finding's evidence and retires every lesson left with none. `plan verify <c> fail`, `plan audit` and `accept --id` withdraw automatically. With a shared home, `promote` shares lessons across migrations of the same stack, `list` merges them in marked by origin, and `draft-knowledge` prints a scrubbed draft for skills/knowledge/. See docs/lessons.md.",
   )
@@ -1496,7 +1498,7 @@ program
   )
   .addCommand(
     new Command("retire")
-      .argument("<id>", "The lesson id (l-<n>)")
+      .argument("<id>", "The lesson id (l-<n>), or a finding of this run (f-<hash>)")
       .requiredOption("--reason <why>", "Why it no longer holds — required")
       .option("--dir <dir>", "The target's .parity/", ".parity")
       .action((id, opts) => {
@@ -1513,6 +1515,17 @@ program
       .option("--dir <dir>", "The target's .parity/", ".parity")
       .action((ref, opts) => {
         process.exit(lessonWithdrawCommand(ref, opts));
+      }),
+  )
+  .addCommand(
+    new Command("stats")
+      .description(
+        "What the hub's agents were given, what they said they used, and how many cards closed at first pass with and without it; then the findings of this run. Rates only with enough closed cards on both sides.",
+      )
+      .option("--json", "Emit JSON", false)
+      .option("--dir <dir>", "The target's .parity/", ".parity")
+      .action((opts) => {
+        process.exit(lessonStatsCommand(opts));
       }),
   )
   .addCommand(

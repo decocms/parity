@@ -58,7 +58,7 @@ export interface WorkerTask {
   /** false = it only reads `branch` as the remote has it: whatever it leaves behind is not the task's work. */
   write: boolean;
   job:
-    | Pick<DispatchInput, "agent" | "prompt" | "maxTurns" | "maxBudgetUsd" | "task">
+    | Pick<DispatchInput, "agent" | "prompt" | "maxTurns" | "maxBudgetUsd" | "task" | "shares">
     /**
      * The target's own code, which an agent may have written: it gets `commandEnv` and never a credential.
      * The hub's own commands (`parity`, `gh`) are not tasks: the hub runs them with `runProcess`.
