@@ -72,7 +72,12 @@ function line(label: string, p: CostPart): string {
     mach.price === "not recorded"
       ? "not recorded"
       : `${dur(mach.seconds)}${mach.open ? ` (+${mach.open} not closed)` : ""} ${mach.price === "set" || mach.price === "no machine time" ? usd(mach.usd) : mach.price === "partial" ? `${usd(mach.usd)}+ (price partly not set)` : "price not set"}`;
-  return `  ${label.padEnd(28)} model ${model || "none"} | machine ${machine} | total ${p.totalUsd === null ? `unknown (≥ ${usd(p.knownUsd)})` : usd(p.totalUsd)}`;
+  // Waiting for a joined worker is said apart from the machine's work: no machine ran, and no price is on it.
+  const wait =
+    p.workerWait === undefined
+      ? ""
+      : ` | waiting for a worker ${p.workerWait === null ? "not recorded" : `${p.workerWait.seconds < 60 ? `${p.workerWait.seconds.toFixed(1)}s` : dur(p.workerWait.seconds)} (${p.workerWait.tasks} task(s))`}`;
+  return `  ${label.padEnd(28)} model ${model || "none"} | machine ${machine}${wait} | total ${p.totalUsd === null ? `unknown (≥ ${usd(p.knownUsd)})` : usd(p.totalUsd)}`;
 }
 
 export function renderCost(r: CostReport): string {

@@ -71,14 +71,23 @@ export function openSpan(
   };
 }
 
-/** A span the code already measured: one line, closed by construction. */
+/**
+ * A span the code already measured: one line, closed by construction. `endedAt` (epoch ms) when it ended before
+ * now: the line's `ts` is its end, as for every `span` line, so a reader places it there and nothing else changes.
+ */
 export function spanLine(
   dir: string,
   kind: string,
   ms: number,
   about: SpanAbout & { result?: string } = {},
+  endedAt?: number,
 ): void {
-  emitEvent(dir, "span", { kind, ms: Math.max(0, Math.round(ms)), ...clean(about) });
+  emitEvent(dir, "span", {
+    kind,
+    ms: Math.max(0, Math.round(ms)),
+    ...clean(about),
+    ...(endedAt === undefined ? {} : { ts: new Date(endedAt).toISOString() }),
+  });
 }
 
 /** `f` inside a span. `resultOf` names the result of a value; a throw is `failed`, or `aborted` when `signal` was. */

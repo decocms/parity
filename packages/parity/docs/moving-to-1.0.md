@@ -90,13 +90,11 @@ Run these in the target repo, the folder that holds `.parity/`.
 5. Run step 2 again until it names a step to run, then start the hub on this migration and press **Retomar**:
 
    ```bash
-   export PARITY_HUB_TOKEN=$(openssl rand -hex 16)
-   export PARITY_HUB_ADMIN_TOKEN=$(openssl rand -hex 16)
    parity hub --dir "$PWD/.parity"
    ```
 
-   Open the address it prints. **Retomar** needs the admin token: paste `$PARITY_HUB_ADMIN_TOKEN` in the field
-   beside the button. To run without the browser instead: `parity loop run --dir .parity --run`.
+   Run it in a terminal and open the `admin` address it prints: once, within 10 minutes. That browser can then press
+   **Retomar** with no token to type (see [Install and start the hub](#install-and-start-the-hub)). To run without the browser instead: `parity loop run --dir .parity --run`.
 
 ### What is kept
 
@@ -132,15 +130,16 @@ npm 11 does not run the package's install script unless you approve it, so insta
 Then start the hub. It listens on `127.0.0.1:4400` unless you pass `--host` and `--port`:
 
 ```bash
-export PARITY_HUB_TOKEN=$(openssl rand -hex 16)
-export PARITY_HUB_ADMIN_TOKEN=$(openssl rand -hex 16)
 npx parity hub --dir /path/to/target/.parity
 ```
 
-Open the address it prints (`http://127.0.0.1:4400/?token=…`). With no `--dir`, the hub lists the migrations in
+Open the `admin` address it prints (`http://127.0.0.1:4400/admin/enter?once=…`). It works once, within 10 minutes,
+and that browser can then launch, start and pause with no token to type. For a new address, use the `kill -USR2`
+command printed below it. With no `--dir`, the hub lists the migrations in
 `~/.config/parity/hub.json`, and **Nova migração** adds new ones there.
 
-The two tokens:
+You need tokens only when the hub's output is not a terminal (a pipe, a log), which prints no `admin` address, or when
+it listens outside loopback:
 
 - `PARITY_HUB_TOKEN` lets you read the hub. Anything but loopback needs it.
 - `PARITY_HUB_ADMIN_TOKEN` lets you launch, start and pause. It must differ from the hub token.
