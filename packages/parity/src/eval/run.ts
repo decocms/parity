@@ -20,12 +20,14 @@ import type {
 } from "@anthropic-ai/claude-agent-sdk";
 import { type RawUsage, sessionTokens } from "../hub/dispatch.ts";
 import { DEAD_TEXT, LIMIT_TEXT } from "../llm/providers/claude-agent-sdk.ts";
-import { priceLines } from "../llm/usage.ts";
+import { type ModelTokens, priceLines } from "../llm/usage.ts";
 import { openSteps } from "../steps/ledger.ts";
+import { loadCheckContext } from "../storage/capture-store.ts";
 import { getPackageVersion } from "../util/version.ts";
+import { type HubDeps, type HubInput, hubSide } from "./hub-side.ts";
 import type { EvalResult, Outcome, RunMetrics } from "./results.ts";
 import { type ScoreOptions, candidateEnv, resolveRepo, scoreCommit } from "./score.ts";
-import type { LoadedTask } from "./task.ts";
+import { type LoadedTask, resolveGolden } from "./task.ts";
 
 /**
  * `parity eval run`: one task, one side, one agent session, ending in a commit that `scoreCommit`
@@ -72,6 +74,8 @@ export interface RunOptions {
 
 export interface RunDeps {
   sdk?: Pick<typeof import("@anthropic-ai/claude-agent-sdk"), "query">;
+  /** Side hub: stand-ins for its dispatch, its `parity` steps and its previews (`hub-side.ts`). */
+  hub?: HubDeps;
   score?: (o: ScoreOptions) => Promise<EvalResult>;
   /** Test hooks: how long a task minute lasts, and how long an aborted stream may take to end. */
   minuteMs?: number;
@@ -86,10 +90,6 @@ export type RunEnd =
   | { kind: "could-not-run"; why: string; record?: string }
   | { kind: "result"; result: EvalResult; record: string };
 
-/** Why the hub side cannot run a fix task yet. Said, never turned into a result. */
-export const HUB_CANNOT =
-  "the hub's page loop (#905) works on one page of a migration: it reads the migration's plan and the findings of `parity run`, pushes a branch, opens a PR and waits for that PR's preview deploy each round. A fix task is a prompt on a fresh clone with no migration, no remote and no deploy, so the hub side cannot run it yet. Running one dispatch of the fixer instead would measure an agent, not the hub.";
-
 const CREDENTIAL = /^(ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|CLAUDE_CODE_OAUTH_TOKEN)$/;
 const FAMILY = { opus: "OPUS", sonnet: "SONNET", haiku: "HAIKU" } as const;
 
@@ -97,8 +97,8 @@ export async function runTask(o: RunOptions, deps: RunDeps = {}): Promise<RunEnd
   const { task, dir: taskDir } = o.loaded;
   const env = deps.env ?? process.env;
   const log = o.log ?? (() => {});
-  if (o.side === "hub") return { kind: "could-not-run", why: HUB_CANNOT };
-  if (o.side !== "plugin")
+  const hub = o.side === "hub";
+  if (!hub && o.side !== "plugin")
     return { kind: "could-not-run", why: `unknown side "${o.side}": plugin or hub` };
   if (task.maxTurns === undefined || task.maxMinutes === undefined)
     return {
@@ -111,12 +111,26 @@ export async function runTask(o: RunOptions, deps: RunDeps = {}): Promise<RunEnd
       kind: "could-not-run",
       why: "no Claude credential in the environment (ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN): the session gets an empty config directory, so the login in ~/.claude is not read",
     };
-  const plugin = o.plugin && checkPlugin(o.plugin, deps.buildPlugin ?? buildPlugin);
-  if (!plugin || "why" in plugin)
-    return {
-      kind: "could-not-run",
-      why: plugin?.why ?? "side plugin needs --plugin and --plugin-commit",
-    };
+  const checked = o.plugin && checkPlugin(o.plugin, deps.buildPlugin ?? buildPlugin);
+  if (checked && "why" in checked) return { kind: "could-not-run", why: checked.why };
+  // The hub's own code is this CLI; a pinned plugin, when given, is where its agents' prompts come from.
+  const plugin = checked || null;
+  if (!plugin && !hub)
+    return { kind: "could-not-run", why: "side plugin needs --plugin and --plugin-commit" };
+  // Production's address, for the hub's steps that compare with it. The recording itself stays the scorer's.
+  let prodUrl = "";
+  if (hub) {
+    const golden = resolveGolden(o.loaded);
+    if ("missing" in golden) return { kind: "could-not-run", why: golden.missing };
+    try {
+      prodUrl = loadCheckContext(golden.path).meta.prodUrl;
+    } catch (e) {
+      return { kind: "could-not-run", why: `golden unreadable: ${(e as Error).message}` };
+    }
+  }
+  const sideVersion = hub
+    ? `parity@${getPackageVersion()}${plugin ? ` agents@${plugin.commit}` : ""}`
+    : (plugin as { commit: string }).commit;
 
   const runId = `${task.id}-${o.side}-${Date.now()}-${randomUUID().slice(0, 8)}`;
   const record = resolve(o.outDir, runId);
@@ -145,7 +159,7 @@ export async function runTask(o: RunOptions, deps: RunDeps = {}): Promise<RunEnd
     ];
     // Every call in the clone, or every read of the plugin's skills, would carry that path and be
     // refused: the run would measure nothing.
-    const inside = [work, plugin.dir].flatMap((d) =>
+    const inside = [work, ...(plugin ? [plugin.dir] : [])].flatMap((d) =>
       evaluator.filter((p) => `${d}/`.startsWith(`${p}/`)).map((p) => [d, p]),
     )[0];
     if (inside) {
@@ -165,11 +179,14 @@ export async function runTask(o: RunOptions, deps: RunDeps = {}): Promise<RunEnd
       return { kind: "could-not-run", why, record };
     }
     // The plugin calls a bare `parity`: the pinned one, or none, never whichever this machine has.
+    // The hub's agents with no plugin call the CLI that scores.
     writeFileSync(
       join(bin, "parity"),
-      plugin.cli
+      plugin?.cli
         ? `#!/bin/sh\nexec node "${plugin.cli}" "$@"\n`
-        : `#!/bin/sh\necho "parity is not built at the pinned plugin commit" >&2\nexit 127\n`,
+        : !plugin
+          ? `#!/bin/sh\nexec ${o.cli.map((a) => `'${a.replaceAll("'", "'\\''")}'`).join(" ")} "$@"\n`
+          : `#!/bin/sh\necho "parity is not built at the pinned plugin commit" >&2\nexit 127\n`,
     );
     chmodSync(join(bin, "parity"), 0o755);
 
@@ -179,79 +196,85 @@ export async function runTask(o: RunOptions, deps: RunDeps = {}): Promise<RunEnd
         return f ? [[`ANTHROPIC_DEFAULT_${f[1]}_MODEL`, m]] : [];
       }),
     );
-    const agentEnv = {
-      ...candidateEnv(home, {
-        PATH: `${bin}:${env.PATH ?? ""}`,
-        TMPDIR: tmp,
-        // A config directory of its own: no settings, memory, skills, plugins or MCP servers of the person.
-        CLAUDE_CONFIG_DIR: join(home, ".claude"),
-        CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
-        CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1",
-        ...models,
-      }),
-      ...credential,
-    };
-    const guard = forbidden({
-      paths: evaluator,
-      reference: task.reference,
-      repo: taskRepo,
-    });
-    const prompt = `${task.prompt}\n\n${COMMIT_NOTE}`;
+    // The hub is handed the task as a card: it pushes to its PR, so the plugin's note does not apply.
+    const prompt = hub ? task.prompt : `${task.prompt}\n\n${COMMIT_NOTE}`;
+    const timeMs = task.maxMinutes * (deps.minuteMs ?? 60_000);
     const startedAt = Date.now();
     log(
-      `session: ${task.models[0]}, ${task.maxTurns} turns, $${task.budgetUsd}, ${task.maxMinutes} min`,
+      `${hub ? "page loop" : "session"}: ${task.models[0]}, ${task.maxTurns} turns, $${task.budgetUsd}, ${task.maxMinutes} min`,
     );
-    const s = await session(
-      {
-        prompt,
-        cwd: repo,
-        env: agentEnv,
-        model: task.models[0] as string,
-        maxTurns: task.maxTurns,
-        budgetUsd: task.budgetUsd,
-        timeMs: task.maxMinutes * (deps.minuteMs ?? 60_000),
-        plugin: plugin.dir,
-        guard,
-        record,
-        runId,
-      },
-      deps,
-    );
+    const s = hub
+      ? await hubRun(
+          {
+            task,
+            repo,
+            work,
+            bin,
+            home,
+            credential,
+            models,
+            ...(plugin ? { agentsDir: join(plugin.dir, "agents") } : {}),
+            cli: o.cli,
+            prodUrl,
+            timeMs,
+            record: join(record, "hub"),
+            log,
+          },
+          deps.hub,
+        )
+      : await pluginRun(
+          {
+            prompt,
+            cwd: repo,
+            env: {
+              ...candidateEnv(home, {
+                PATH: `${bin}:${env.PATH ?? ""}`,
+                TMPDIR: tmp,
+                // A config directory of its own: no settings, memory, skills, plugins or MCP servers of the person.
+                CLAUDE_CONFIG_DIR: join(home, ".claude"),
+                CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
+                CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1",
+                ...models,
+              }),
+              ...credential,
+            },
+            model: task.models[0] as string,
+            maxTurns: task.maxTurns,
+            budgetUsd: task.budgetUsd,
+            timeMs,
+            plugin: (plugin as { dir: string }).dir,
+            guard: forbidden({ paths: evaluator, reference: task.reference, repo: taskRepo }),
+            record,
+            runId,
+          },
+          deps,
+        );
     const wallSeconds = Math.round((Date.now() - startedAt) / 1000);
-    const { models: tokens, floor } = sessionTokens(s.result, s.tokens);
-    const priced = priceLines([{ kind: "agent", costUsd: null, models: tokens }]).lines[0];
-    const cost = priced?.costUsd ?? null;
-    const exact = cost !== null && !floor && !priced?.costPartial;
+    const { tokens, floor, cost } = s;
+    const exact = cost !== null && !floor && !s.costPartial;
     const metrics: RunMetrics = {
       ...(exact ? { costUsd: cost } : cost !== null ? { costFloorUsd: cost } : {}),
       wallSeconds,
+      ...(s.firstPassApproval !== undefined ? { firstPassApproval: s.firstPassApproval } : {}),
       dispatches: s.dispatches,
       interventions: s.interventions,
       tokens,
       exit: s.exit,
     };
-    // The clone's `.git` was the agent's to break; a broken one is no commit, never a lost run.
-    const read = (...a: string[]) => {
-      try {
-        return safeGit(repo, ...a).trim();
-      } catch {
-        return null;
-      }
-    };
-    const head = read("rev-parse", "--verify", "HEAD^{commit}") ?? task.start;
-    const left = read("status", "--porcelain") ?? "";
+    const head = s.head ?? task.start;
     const committed = head !== task.start;
     const unpinned = Object.keys(tokens).filter((m) => !task.models.includes(m));
     const notes = [
-      ...(left ? ["the agent left uncommitted changes, which are not scored"] : []),
+      ...(s.left ? ["the agent left uncommitted changes, which are not scored"] : []),
       ...(unpinned.length
         ? [`models the task does not pin served it: ${unpinned.join(", ")}`]
         : []),
       ...(s.denied.length ? [`refused calls: ${s.denied.length}`] : []),
+      ...s.notes,
     ];
     save({
       startedAt: new Date(startedAt).toISOString(),
-      sideVersion: plugin.commit,
+      sideVersion,
       prompt,
       model: task.models[0],
       maxTurns: task.maxTurns,
@@ -264,9 +287,10 @@ export async function runTask(o: RunOptions, deps: RunDeps = {}): Promise<RunEnd
       denied: s.denied,
       notes,
       stepsLost: s.stepsLost,
+      ...s.extra,
     });
 
-    const base = { side: o.side, sideVersion: plugin.commit };
+    const base = { side: o.side, sideVersion };
     const noScore = (outcome: Outcome, why: string, commit = `none-${runId}`): EvalResult => ({
       ts: new Date().toISOString(),
       task: task.id,
@@ -290,7 +314,7 @@ export async function runTask(o: RunOptions, deps: RunDeps = {}): Promise<RunEnd
         loaded: o.loaded,
         commit: head,
         side: o.side,
-        repo,
+        repo: s.repo,
         metrics,
         outDir: join(record, "score"),
         cli: o.cli,
@@ -310,6 +334,68 @@ export async function runTask(o: RunOptions, deps: RunDeps = {}): Promise<RunEnd
   } finally {
     rmSync(work, { recursive: true, force: true });
   }
+}
+
+// --- one side's run, as `runTask` records and scores it ---------------------------------------
+
+interface Ran {
+  exit: RunExit;
+  reason: string;
+  tokens: ModelTokens;
+  floor: boolean;
+  cost: number | null;
+  costPartial: boolean;
+  dispatches: number;
+  interventions: number;
+  firstPassApproval?: number;
+  denied: Array<{ tool: string; why: string }>;
+  stepsLost: number;
+  /** The commit to score, and where it is; null = none could be read. */
+  head: string | null;
+  repo: string;
+  left: boolean;
+  notes: string[];
+  extra: Record<string, unknown>;
+}
+
+async function pluginRun(i: SessionInput, deps: RunDeps): Promise<Ran> {
+  const s = await session(i, deps);
+  const { models: tokens, floor } = sessionTokens(s.result, s.tokens);
+  const priced = priceLines([{ kind: "agent", costUsd: null, models: tokens }]).lines[0];
+  // The clone's `.git` was the agent's to break; a broken one is no commit, never a lost run.
+  const read = (...a: string[]) => {
+    try {
+      return safeGit(i.cwd, ...a).trim();
+    } catch {
+      return null;
+    }
+  };
+  return {
+    ...{ exit: s.exit, reason: s.reason, tokens, floor },
+    cost: priced?.costUsd ?? null,
+    costPartial: !!priced?.costPartial,
+    ...{ dispatches: s.dispatches, interventions: s.interventions },
+    ...{ denied: s.denied, stepsLost: s.stepsLost },
+    head: read("rev-parse", "--verify", "HEAD^{commit}"),
+    repo: i.cwd,
+    left: !!read("status", "--porcelain"),
+    notes: [],
+    extra: {},
+  };
+}
+
+/** The hub pushes: its result is the PR's head on the local remote, and nothing is left in a clone. */
+async function hubRun(i: HubInput, deps?: HubDeps): Promise<Ran> {
+  const { costUsd, remote, loop, ...h } = await hubSide(i, deps);
+  return {
+    ...h,
+    cost: costUsd,
+    denied: [],
+    stepsLost: 0,
+    repo: remote,
+    left: false,
+    extra: { loop },
+  };
 }
 
 // --- the starting point -------------------------------------------------------------------------

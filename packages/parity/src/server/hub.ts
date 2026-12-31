@@ -294,7 +294,8 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     opts.migrations ??
     (opts.dir ? [{ id: "default", dir: opts.dir, output: opts.output }] : [])
   ).map(withDefaults);
-  if (!sources.length) throw new Error("no migration to serve: pass a directory or --config");
+  // An empty list is a hub about to get its first migration; saying nothing at all is a caller's mistake.
+  if (!opts.migrations && !opts.dir) throw new Error("no migration to serve: pass a directory or --config");
   if (new Set(sources.map((s) => s.id)).size !== sources.length) throw new Error("migration ids must be unique");
   if (signIn) {
     const owner = new Map<string, string | undefined>();
@@ -671,11 +672,11 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       const tools = signIn ? orgAccounts.sessionTools(orgId) : null;
       if (tools && "error" in tools) return sendJson(res, 409, { error: tools.error });
       try {
-        // Who conducts it. The hub, with sign-in: its run loop starts from the cockpit once the owner confirms the
-        // contract, and no terminal session is started. `conductor: "plugin"` keeps the old launch, a tmux session
-        // typed `/parity:migrate`; without sign-in that is the default, since the hub's run loop needs a person to
-        // verify (`runLoopRoute`).
-        const conductor = obj.conductor === "plugin" || obj.conductor === "hub" ? obj.conductor : signIn ? "hub" : "plugin";
+        // Who conducts it. The hub, with or without sign-in (#907): its run loop starts from the cockpit once the
+        // owner confirms the contract, and no terminal session is started. `conductor: "plugin"` keeps the old
+        // launch, a tmux session typed `/parity:migrate`, for what only the plugin does (docs/hub.md, "Who conducts
+        // a launch").
+        const conductor = obj.conductor === "plugin" ? "plugin" : "hub";
         const r = await launcher({
           intake: parsed,
           conductor,
@@ -939,8 +940,10 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       return sendJson(res, 200, { ...runView(resolve(src.dir)), inHub: runs.has(resolve(src.dir)) });
     }
     if (req.method !== "POST") return sendJson(res, 405, { error: "POST only" }, { allow: "POST" });
-    if (!signIn || !seal) return sendJson(res, 403, { error: "without sign-in, the run loop runs as `parity loop run --run`: there is no person here for the hub to verify" });
-    if (!isAdmin(req)) return sendJson(res, 403, { error: "só administradores fazem isto: sua conta acompanha a migração" });
+    // Without sign-in the admin token decides, as it does for launching, and the loop runs as `parity loop run
+    // --run` does in a terminal: on the machine's logins, with no seal, so a yes is the answer's line (#907).
+    if (!adminOn()) return sendJson(res, 403, { error: "starting the run is off: start the hub with --admin-token (or PARITY_HUB_ADMIN_TOKEN)" });
+    if (!isAdmin(req)) return sendJson(res, 403, { error: signIn ? "só administradores fazem isto: sua conta acompanha a migração" : "the admin token is required to start or pause the run (x-parity-admin)" });
     if (!src) return sendJson(res, 409, { error: "the run loop runs only on a migration on this machine" });
     const dir = resolve(src.dir);
     const who = people.get(req);
@@ -956,7 +959,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     if (runs.has(dir)) return sendJson(res, 409, { error: "the run loop already runs in this hub" });
     const refused = runStartRefusal(dir);
     if (refused) return sendJson(res, 409, { error: refused });
-    const { credential, tools, git, missing } = orgAccounts.forLoop(src.orgId);
+    const { credential, tools, git, missing } = signIn ? orgAccounts.forLoop(src.orgId) : { credential: undefined, tools: undefined, git: undefined, missing: () => undefined };
     const error = missing();
     if (error) return sendJson(res, 409, { error });
     // Before its first step: the loop would run the machine's own steps and fail at porting or the first page.

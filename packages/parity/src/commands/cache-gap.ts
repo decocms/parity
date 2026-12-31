@@ -14,6 +14,7 @@ import {
 import { resolveSitemapUrls } from "../diff/sitemap.ts";
 import { type RoutesScope, scopeOrExit, scopePathsOrExit } from "../scope/routes.ts";
 import { noise } from "../engine/noise.ts";
+import { decoRoutes } from "../engine/platforms/deco.ts";
 import { classifyPath } from "../engine/sitemap-discover.ts";
 import { computeVerdict } from "../engine/verdict.ts";
 import { extractLoaderProps, type LoaderProbe } from "../extract/loader-props.ts";
@@ -683,15 +684,17 @@ async function noInvokeSurface(
   hit: (url: string) => Promise<Sample>,
 ): Promise<string | null> {
   if (opts.candMajor === 8)
-    return "this candidate serves no /deco/invoke (deco v8 uses server functions)";
+    return `this candidate serves no ${decoRoutes.invoke} (deco v8 uses server functions)`;
   if (opts.candMajor === 7) return null;
-  const meta = await hit(new URL("/deco/meta", opts.url).toString());
-  return meta.status === 404 ? "/deco/meta answers 404: this candidate serves no /deco/invoke" : null;
+  const meta = await hit(new URL(decoRoutes.meta, opts.url).toString());
+  return meta.status === 404
+    ? `${decoRoutes.meta} answers 404: this candidate serves no ${decoRoutes.invoke}`
+    : null;
 }
 
 function loadProbes(opts: CacheGapOptions): LoaderProbe[] {
   if (!opts.dir) return [];
-  const file = join(opts.dir, ".deco", "blocks.gen.json");
+  const file = join(opts.dir, ...decoRoutes.blocksFile);
   if (!existsSync(file)) {
     console.log(chalk.yellow(`  fase 3 pulada — ${file} não existe`));
     return [];
@@ -717,7 +720,7 @@ async function probeLoader(
   concurrency: number,
   capBytes: number,
 ): Promise<LoaderResultOut> {
-  const url = new URL(`/deco/invoke/${lp.loaderKey}`, base).toString();
+  const url = new URL(`${decoRoutes.invoke}/${lp.loaderKey}`, base).toString();
   // Reproduce what `cms/resolve.ts` hands a commerce loader at render time:
   // the block's own props PLUS the injected page context. Without the latter the
   // VTEX PLP loader has nothing to resolve from and answers `null`.

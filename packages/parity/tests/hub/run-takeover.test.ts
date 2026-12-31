@@ -4,7 +4,7 @@
  * contract" of SKILL.md, the phase files), synthetic, and each is driven through `runRunLoop` with the rigs'
  * scripted agents and commands: what the hub does next is what a person would see on the screen.
  */
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stateSetCommand } from "../../src/commands/state.ts";
@@ -12,6 +12,7 @@ import { emitEvent } from "../../src/events.ts";
 import { contractView, runSettings } from "../../src/hub/contract.ts";
 import { readJsonl } from "../../src/hub/data.ts";
 import { lastPerfOptimization } from "../../src/hub/go-live-perf.ts";
+import { setGates } from "../../src/hub/page-loop-record.ts";
 import { runPageLoop } from "../../src/hub/page-loop.ts";
 import { type RunLoopDeps, runRunLoop } from "../../src/hub/run-loop.ts";
 import { runLease } from "../../src/hub/run-router-input.ts";
@@ -32,6 +33,11 @@ const POINTS = [
   "supervised contract",
   "plugin questions",
   "phases saved by an older plugin",
+  "fix card in progress",
+  "parity question open",
+  "state torn",
+  "phase lost",
+  "questions torn",
 ];
 /** Registered as each test is: the floor below counts what was collected, whatever a filter runs. */
 const registered: string[] = [];
@@ -61,6 +67,19 @@ const BUDGET = {
   ...{ maxPrFiles: 25, maxPrLines: 800, maxParallel: 5 },
 };
 
+/** SKILL.md, "State schema": recorded once by the plugin, and no step of the hub may lose or rewrite them. */
+const SNAPSHOT = {
+  ...{ sha: "b".repeat(40), branch: "main" },
+  ...{ recordedAt: "2026-01-01T00:00:00.000Z", dirty: false },
+};
+const DECISIONS = [
+  {
+    ...{ date: "2026-01-02", surface: "Hover", decision: "as-is", why: "prod has no hover state" },
+    ...{ delegated: true, reversible: true, page: "/" },
+  },
+  { date: "2026-01-03", surface: "coverage", decision: "waive", why: "behind a login", page: "/b" },
+];
+
 let cleanup: () => void = () => {};
 beforeEach(() => vi.stubEnv("PARITY_HUB_URL", ""));
 afterEach(() => {
@@ -78,6 +97,67 @@ const never = (name: string) =>
   vi.fn(async () => {
     throw new Error(`${name} ran again`);
   });
+
+/** What the plugin left that must survive the takeover: its snapshot and decisions written in, then read back. */
+function seed(dir: string) {
+  const s = state(dir);
+  s.source = { ...s.source, snapshot: SNAPSHOT, reconciledTo: null };
+  s.decisions = DECISIONS;
+  writeFileSync(join(dir, "migration.json"), JSON.stringify(s));
+  return recordOf(dir);
+}
+const recordOf = (dir: string) => ({
+  state: state(dir),
+  questions: readQuestions(dir),
+  plan: JSON.parse(readFileSync(join(dir, "migration-plan.json"), "utf8")) as {
+    pages: Array<{ path: string; status?: string }>;
+    components: Array<{ name: string; status?: string }>;
+  },
+});
+/**
+ * Nothing the plugin recorded was lost or overwritten: the snapshot, every decision, every question as it stood,
+ * every page and component (a finished one still finished), every card (a closed or parked one as it was), every
+ * gate, and the contract. Work may only move forward.
+ */
+function kept(dir: string, before: ReturnType<typeof recordOf>) {
+  const now = recordOf(dir);
+  expect(now.state.source.snapshot).toEqual(SNAPSHOT);
+  expect(now.state.decisions).toHaveLength(DECISIONS.length);
+  expect(now.state.decisions).toEqual(before.state.decisions);
+  expect(now.state.autonomy).toEqual(before.state.autonomy);
+  for (const q of before.questions)
+    expect(
+      now.questions.find((x) => x.id === q.id),
+      q.id,
+    ).toMatchObject(
+      Object.fromEntries(Object.entries(q).filter(([k]) => ["status", "answer"].includes(k))),
+    );
+  for (const [rows, key] of [
+    [before.plan.pages, "path"],
+    [before.plan.components, "name"],
+  ] as const)
+    for (const r of rows as Array<Record<string, string | undefined>>) {
+      const same = (now.plan[key === "path" ? "pages" : "components"] as typeof rows).find(
+        (x) => (x as Record<string, unknown>)[key] === r[key],
+      ) as Record<string, unknown> | undefined;
+      expect(same, `${key} ${r[key]}`).toBeDefined();
+      if (r.status === "done") expect(same?.status, `${key} ${r[key]}`).toBe("done");
+    }
+  const cards = (now.state.queue ?? []) as Array<{ id: string; status: string }>;
+  for (const c of (before.state.queue ?? []) as Array<{ id: string; status: string }>) {
+    const same = cards.find((x) => x.id === c.id);
+    expect(same, `card ${c.id}`).toBeDefined();
+    if (c.status === "done" || c.status === "deferred") expect(same?.status).toBe(c.status);
+  }
+  // A PR the hub judged again has the hub's gates and the count of qa's cycles; any other keeps what it had.
+  for (const [pr, g] of Object.entries(before.state.gates ?? {}) as Array<
+    [string, { qaCycles?: number }]
+  >) {
+    const after = now.state.gates?.[pr];
+    if (Array.isArray(after?.route)) expect(after.qaCycles, `gates of PR ${pr}`).toBe(g.qaCycles);
+    else expect(after, `gates of PR ${pr}`).toEqual(g);
+  }
+}
 
 function pluginSite(over: object, pages = ["/"]) {
   const s = site({ autonomy: AUTONOMY, budget: BUDGET, ...over }, pages);
@@ -194,6 +274,7 @@ describe("taking over a run the plugin started", () => {
       );
       phase(p.dir, "porting");
       emitEvent(p.dir, "agent-start", { id: "porter-1", agent: "porter", component: "Card" });
+      const before = seed(p.dir);
 
       const out = await loop(p.dir, { steps: { porting: () => p.run(good) } });
       expect(out.decisions).toEqual(["porting #1"]);
@@ -203,6 +284,7 @@ describe("taking over a run the plugin started", () => {
       // The batch's PR is a person's to merge, as the plugin's was.
       expect(out).toMatchObject({ end: "waiting" });
       expect(readQuestions(p.dir).map((q) => q.blocks)).toEqual(["porting: merge PR 1"]);
+      kept(p.dir, before);
     },
   );
 
@@ -245,6 +327,7 @@ describe("taking over a run the plugin started", () => {
       mkdirSync(join(s.dir, "golden"));
       writeFileSync(join(s.dir, "golden", "context.json"), "{}");
       phase(s.dir, "fix");
+      const before = seed(s.dir);
 
       const out = await loop(s.dir, {}, s);
       // Only `/`: the page the plugin closed is not run again, and nothing is triaged again.
@@ -273,6 +356,7 @@ describe("taking over a run the plugin started", () => {
           .map((q) => q.blocks)
           .sort(),
       ).toEqual(["page /: merge of PR 5 (c3)", "page /: merge of PR 7 (c1)"]);
+      kept(s.dir, before);
     },
   );
 
@@ -306,12 +390,14 @@ describe("taking over a run the plugin started", () => {
         ...{ id: "q-go-live-1", kind: "hard-stop", phase: "go-live", question: "Deploy" },
         ...{ options: ["done"], applied: "blocked", blocks: "go-live: deploy", step: "deploy" },
       });
+      const before = seed(s.dir);
       const out = await loop(s.dir, {
         steps: { "go-live-sources": sources, "perf-optimization": perf, "go-live": goLive },
       });
       expect(out.decisions).toEqual(["go-live-sources #1", "go-live #1"]);
       expect(perf).not.toHaveBeenCalled();
       expect(out).toMatchObject({ end: "waiting", questions: ["q-go-live-1"] });
+      kept(s.dir, before);
     },
   );
 
@@ -479,4 +565,193 @@ describe("taking over a run the plugin started", () => {
       expect(readQuestions(t.dir)[0]?.question).toContain('The recorded phase "polish" is none');
     },
   );
+
+  point(
+    "fix card in progress",
+    "a card the plugin's fixer left in progress with its PR open: worked on that PR, never a second one",
+    async () => {
+      const s = pluginSite({
+        ...{ phase: "fix", round: 2, currentPage: "/" },
+        // `phases/triage-fix.md`: the card moved to `in_progress` at dispatch, `pr` set once the fixer pushed;
+        // its session died before any gate was recorded.
+        queue: [
+          { id: "c1", title: "Shelf order", status: "in_progress", severity: "high", page: "/" },
+          { id: "c2", title: "Hero gap", status: "done", severity: "high", page: "/", pr: 4 },
+        ],
+        gates: { "4": { route: "logic", review: "approved", qa: "identical", qaCycles: 1 } },
+      });
+      const q = JSON.parse(readFileSync(join(s.dir, "migration.json"), "utf8"));
+      q.queue[0] = { ...q.queue[0], pr: "6", component: "Shelf", round: 2 };
+      writeFileSync(join(s.dir, "migration.json"), JSON.stringify(q));
+      phase(s.dir, "fix");
+      // Its session died hours ago with the fixer's start on record and no stop: a ghost, not a running agent
+      // (`AGENT_STALE_MS`). One younger than that is waited for, as "end that session first" says in hub.md.
+      const ago = new Date(Date.now() - 4 * 3600_000).toISOString();
+      emitEvent(s.dir, "agent-start", { ts: ago, id: "fixer-1", agent: "fixer", card: "c1" });
+      const before = seed(s.dir);
+
+      const out = await loop(s.dir, {}, s);
+      expect(out.decisions).toEqual(["page / #1"]);
+      const agents = s.tasks.map((t) => ("agent" in t.job ? t.job.agent : "build"));
+      expect(agents).not.toContain("triager");
+      // The fixer never finished: it goes on, on the branch and PR it left, and that PR is then judged.
+      expect(agents).toEqual(["fixer", "build", "reviewer", "qa"]);
+      const fixer = s.tasks.find((t) => "agent" in t.job && t.job.agent === "fixer");
+      expect(fixer && "prompt" in fixer.job ? fixer.job.prompt : "").toContain(
+        "The branch already has PR 6: do not open another one.",
+      );
+      // Every prompt about c1 names its PR, and the only merge asked is PR 6's: no second PR for one card.
+      const prompts = s.tasks.flatMap((t) =>
+        "prompt" in t.job && /\bc1\b/.test(t.job.prompt) ? [t.job.prompt] : [],
+      );
+      expect(prompts.length).toBeGreaterThan(0);
+      for (const p of prompts) expect(p).not.toMatch(/pr_number\W+7\b/);
+      expect(readQuestions(s.dir).map((x) => x.blocks)).toEqual(["page /: merge of PR 6 (c1)"]);
+      const queue = state(s.dir).queue as Array<{ id: string; status: string; pr?: string }>;
+      expect(queue.find((c) => c.id === "c1")?.pr).toBe("6");
+      expect(out).toMatchObject({ end: "waiting", why: "answer" });
+      kept(s.dir, before);
+    },
+  );
+
+  point(
+    "parity question open",
+    "in parity with the plugin's question open: asked to a person once, the decision it is about stays",
+    async () => {
+      const s = pluginSite({
+        ...{ phase: "parity", round: 2, currentPage: "/" },
+        queue: [
+          { id: "c2", title: "Hero gap", status: "done", severity: "high", page: "/", pr: 4 },
+        ],
+        parity: {
+          lastScore: 88,
+          target: 95,
+          reportPath: null,
+          preview: "https://cand.example.com",
+        },
+      });
+      phase(s.dir, "parity");
+      emitEvent(s.dir, "round-summary", { round: 1 });
+      // `phases/parity.md`, hunt step 4: a `contradicts[]` entry against an as-is decision is parked, and the
+      // decision stays in force until the owner changes it.
+      parkQuestion(s.dir, {
+        ...{ kind: "judgement", phase: "parity", options: ["keep", "change"] },
+        question:
+          "The hunter reports the missing hover on / as a defect; Hover was kept as-is. Keep it?",
+        ...{ applied: "the as-is decision stays in force", blocks: "decision: Hover" },
+      });
+      const before = seed(s.dir);
+      // The page's loop ends on a question of its own, as a merge would leave it.
+      const page = vi.fn(async () => {
+        emitEvent(s.dir, "page-loop-start", { id: "l1", page: "/" });
+        parkQuestion(s.dir, {
+          ...{ kind: "hard-stop", phase: "fix", question: "merge PR 7", options: ["done"] },
+          ...{ applied: "blocked", blocks: "page /: merge of PR 7", step: "merge" },
+        });
+        emitEvent(s.dir, "page-loop-end", { id: "l1", end: "waiting", why: "answer" });
+        return {} as never;
+      });
+      const out = await loop(s.dir, { page });
+      expect(out.decisions).toEqual(["park run: questions before the hub", "page / #1"]);
+      const asked = readQuestions(s.dir).find((x) => x.blocks === "run: questions before the hub");
+      expect(asked?.question).toContain("q-parity-1");
+      expect(readQuestions(s.dir).find((x) => x.id === "q-parity-1")?.status).toBe("open");
+      expect(state(s.dir).round).toBe(2);
+      kept(s.dir, before);
+    },
+  );
+
+  point(
+    "state torn",
+    "a migration.json or a plan cut off mid-write: stops with its reason, runs nothing, writes nothing",
+    async () => {
+      const s = pluginSite({ phase: "fix", round: 2 });
+      for (const file of ["migration.json", "migration-plan.json"]) {
+        const whole = readFileSync(join(s.dir, file), "utf8");
+        const torn = whole.slice(0, whole.length >> 1);
+        writeFileSync(join(s.dir, file), torn);
+        const page = vi.fn(async () => ({}) as never);
+        const steps = { discovery: never("discovery"), plan: never("plan") };
+        const out = await loop(s.dir, { page, steps });
+        expect(out, file).toMatchObject({ end: "failed", decisions: [] });
+        expect(out.reason).toMatch(file === "migration.json" ? /cannot read/ : /JSON/);
+        expect(page).not.toHaveBeenCalled();
+        expect(readFileSync(join(s.dir, file), "utf8")).toBe(torn);
+        writeFileSync(join(s.dir, file), whole);
+      }
+    },
+  );
+
+  point(
+    "phase lost",
+    "a state with no phase on a run past discovery: asks where it stands, never starts discovery over",
+    async () => {
+      const s = pluginSite({ phase: "fix", round: 2 });
+      phase(s.dir, "fix");
+      const before = seed(s.dir);
+      const { phase: _, ...rest } = state(s.dir);
+      writeFileSync(join(s.dir, "migration.json"), JSON.stringify(rest));
+      const steps = { discovery: never("discovery"), plan: never("plan") };
+      const out = await loop(s.dir, { steps });
+      expect(out.decisions).toEqual(["park run: phase"]);
+      expect(out).toMatchObject({ end: "waiting", why: "answer" });
+      expect(readQuestions(s.dir).at(-1)?.question).toContain("records no phase");
+      // Answered without setting it, it asks again rather than guessing.
+      const q = readQuestions(s.dir).at(-1)?.id as string;
+      expect(answerQuestion(s.dir, q, "retry", { by: "owner" }).ok).toBe(true);
+      const again = await loop(s.dir, { steps });
+      expect(again.decisions).toEqual(["park run: phase"]);
+      // A record with nothing past discovery in it is a run that has not started: no question.
+      kept(s.dir, before);
+      cleanup();
+      const t = pluginSite({ phase: undefined, round: 0 });
+      rmSync(join(t.dir, "migration-plan.json"));
+      const fresh = await loop(t.dir, {
+        steps: {
+          discovery: async () =>
+            emitEvent(t.dir, "discovery-end", { status: "waiting", reason: "scripted" }),
+        },
+      });
+      expect(fresh.decisions).toEqual(["discovery #1"]);
+    },
+  );
+
+  point(
+    "questions torn",
+    "a questions.jsonl with a line that does not parse: stops and names it, a question is never dropped unseen",
+    async () => {
+      const s = pluginSite({ phase: "fix", round: 2 });
+      parkQuestion(s.dir, {
+        ...{ kind: "hard-stop", phase: "fix", question: "merge PR 4?", options: ["done"] },
+        ...{ applied: "blocked", blocks: "merge PR 4" },
+      });
+      // A model's heredoc with an unescaped quote, before `parity question add` existed.
+      writeFileSync(
+        join(s.dir, "questions.jsonl"),
+        `${readFileSync(join(s.dir, "questions.jsonl"), "utf8")}{"id":"q-fix-9","status":"open","question":"keep "hover"?"}\n`,
+      );
+      const page = vi.fn(async () => ({}) as never);
+      const out = await loop(s.dir, { page });
+      expect(out).toMatchObject({ end: "failed", decisions: [] });
+      expect(out.reason).toContain("questions.jsonl");
+      expect(out.reason).toContain("1 line");
+      expect(page).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe("the gates of a PR the hub judges again", () => {
+  it("are the hub's alone: an approval of an earlier version is not one of this diff", () => {
+    const old = { security: "approved", steps: { heatmap: "passed" }, qaCycles: 2 };
+    const s = pluginSite({ gates: { "5": old, "6": old } });
+    setGates(s.dir, 5, ["build"], [], []);
+    const { gates } = JSON.parse(readFileSync(join(s.dir, "migration.json"), "utf8"));
+    expect(gates["5"]).toEqual({
+      pr: 5,
+      route: [{ step: "build" }],
+      steps: { build: "passed" },
+      qaCycles: 2,
+    });
+    expect(gates["6"]).toEqual(old);
+  });
 });

@@ -99,9 +99,7 @@ on the task, then scores the commit it ends in as `score` does, and appends one 
    of another commit, of a tree with changes, or one that records none is refused. `--build` runs
    `bun install --frozen-lockfile` and `bun run build` in the checkout first and records the pin; it is
    how a commit whose build predates the record (an older release) is measured.
-5. **Side `hub`** cannot run fix tasks yet and says so: the page loop works on a page of a migration,
-   with the plan, the findings of `parity run`, a pushed branch, a PR and its preview deploy. A fix
-   task has none of these. Running a single fixer dispatch instead would measure one agent, not the hub.
+5. **Side `hub`** runs the hub's real page loop: see [Side hub](#side-hub). `--plugin` is optional there.
 6. **Refused calls.** `WebFetch` and `WebSearch` are off, and a call whose input names the task's
    directory, the results directory (`results.jsonl`, `runs/`, `scores/`), the golden, the task's
    repository, the reference commit or a scoring checkout in the temporary directory
@@ -114,11 +112,11 @@ on the task, then scores the commit it ends in as `score` does, and appends one 
 | The session ends, or hits a cap, and `HEAD` is a new commit | That commit is scored. `side`, `sideVersion` (the plugin commit) and the metrics are in the line |
 | The same, with no commit | `fail`: the agent produced no commit. `commit` is `none-<run id>`, so two such runs are not merged |
 | The session broke: an error, no result message, the account's usage limit | `inconclusive`, with what it spent |
-| It never started: hub side, no `maxTurns`/`maxMinutes`, no credential, the plugin off its pin, the clone failed | No line. Exit 2 with `could not run: <why>` |
+| It never started: no `maxTurns`/`maxMinutes`, no credential, the plugin off its pin, the clone failed, side hub with no golden | No line. Exit 2 with `could not run: <why>` |
 
-The metrics of a run are `costUsd`, `wallSeconds`, `dispatches` (calls of `Agent` or `Task`),
-`interventions`, `tokens` (by model) and `exit` (`completed`, `max-turns`, `budget`, `time`, `error`,
-`lost`, `usage-limit`). When the cost is only a floor (the session was cut before its result, or a
+The metrics of a run are `costUsd`, `wallSeconds`, `dispatches` (calls of `Agent` or `Task`; on the
+hub side, agent dispatches), `interventions`, `tokens` (by model), `firstPassApproval` (hub side only,
+see below) and `exit` (`completed`, `max-turns`, `budget`, `time`, `error`, `lost`, `usage-limit`). When the cost is only a floor (the session was cut before its result, or a
 model has no price), it is `costFloorUsd` and `costUsd` is absent, so `report` treats the cost as
 missing. The record of the run (`run.json`, the session's steps) is in `runs/` beside the results
 file. The clone is deleted.
@@ -131,6 +129,49 @@ call that names the task's repository, but a push it cannot read by name would g
 **This is not a sandbox either.**
 The agent runs as your user with the network open, so it can read a file by its absolute path or find
 a public reference on the web by a name the guard does not know. Uncommitted changes are not scored.
+
+### Side hub
+
+`parity eval run <task> --side hub` gives the task to the hub's page loop (`parity loop page`), the same
+code that runs a migration. Only what is outside this machine is replaced:
+
+| In a migration | In an eval run |
+| --- | --- |
+| The target's repository on GitHub | A bare repository in the run's directory, holding the `start` commit only. The clone of step 1 is its checkout |
+| The migration's plan and queue | One page (the task's first) and one card: the task's prompt, with no route, so the router takes its default chain and `route check` adds the steps the diff needs |
+| A PR | A branch on the bare repository, numbered in the order the loop asked for it |
+| `gh pr diff`, for `route check` | The branch's diff against `main`, passed as `--diff-files` |
+| The PR's preview deploy | The PR's head, checked out, installed, built and served with the task's `serve` commands, one server at a time. A build that fails is a deploy that failed: the writer gets its log |
+| The merge | Handed to a person, as always. That question is where the run ends |
+
+What is scored is the head of the card's branch, by the same `scoreCommit` and the same CLI as the
+plugin side. With no branch, the result is a `fail` (no commit), as on the plugin side.
+
+- **The same pins.** The credential, the model defaults by family (`ANTHROPIC_DEFAULT_*_MODEL`) and
+  the empty `HOME` and `CLAUDE_CONFIG_DIR` are the plugin side's. Each agent keeps its own ceiling
+  (`AGENT_LIMITS`), cut to what the task has left: `budgetUsd` and `maxTurns` are one pool for the
+  whole loop, and `maxMinutes` stops it. A cap stops the loop, and what was pushed before it is
+  scored, as on the plugin side.
+- **The agents.** With `--plugin`, their prompts come from that checkout's `agents/` and a bare
+  `parity` is its CLI. Without it, both come from the CLI that runs the eval. `sideVersion` is
+  `parity@<version>`, plus `agents@<commit>` with `--plugin`.
+- **No GitHub.** `gh` in the agents' shell and in the loop's own `parity` steps is a command that
+  fails, `GH_CONFIG_DIR` is empty and no `GH_TOKEN` is passed. `migration.json` names no repository.
+- **The golden is needed to start.** The loop's steps compare with production, and its address is
+  read from the golden. The recording itself stays with the scorer: `parity gate` in the loop
+  measures production live, as in a migration with no recording.
+- **Metrics from the hub's records.** Tokens and cost come from the usage ledger (`llm-usage.jsonl`),
+  priced per dispatch with the same table. One dispatch with no usage makes the cost a floor.
+  `dispatches` counts agent dispatches. `interventions` counts the questions for a person other than
+  the merge. `firstPassApproval` is the share of cards on which every review verdict (reviewer, QA,
+  security) approved. A card that no judge looked at is not counted, and with none the value is
+  absent. The plugin side records no review verdict for a fix task, so its value is absent too.
+- **The evidence.** The loop's `.parity/` (events, questions, the usage ledger, the step ledger),
+  without its worktrees, is copied to `hub/` in the run's record, and `run.json` has the loop's end,
+  its decisions and its questions. The clone, the bare repository and the preview checkouts are deleted.
+
+What it does not have: the plugin side's guard on calls (the hub's agents run under the hub's own
+dispatch policy). The reference is still out of reach, because the remote never holds it.
 
 ## What `score` does
 

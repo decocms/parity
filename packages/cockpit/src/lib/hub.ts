@@ -965,10 +965,14 @@ export async function confirmContract(admin: string, revision: string): Promise<
 /** `GET /api/loop/run` (packages/parity/src/hub/run-start.ts): the migration's run loop, from its record. */
 export type RunRead = RunView & { inHub: boolean };
 export const loadRun = () => get<RunRead>("/api/loop/run");
-/** Start or pause the run loop in the hub's process: an admin's session (sign-in only). */
-export async function runAction(action: "start" | "pause"): Promise<{ error?: string }> {
+/** Start or pause the run loop in the hub's process: an admin's session, or without sign-in the admin token. */
+export async function runAction(action: "start" | "pause", admin: string): Promise<{ error?: string }> {
   try {
-    const r = await hubFetch(`${base()}/api/loop/run/${action}`, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    const r = await hubFetch(`${base()}/api/loop/run/${action}`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...(admin && admin !== "session" ? { "x-parity-admin": admin } : {}) },
+      body: "{}",
+    });
     const j = await r.json().catch(() => ({}));
     return r.ok ? {} : { error: j?.error ?? `HTTP ${r.status}` };
   } catch (e) {

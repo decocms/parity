@@ -241,6 +241,7 @@ const CREDENTIAL = /^(ANTHROPIC_(API_KEY|AUTH_TOKEN|BASE_URL)|CLAUDE_CODE_OAUTH_
 
 function agentEnv(
   input: DispatchInput,
+  id: string,
   scratch: string,
   leased: Record<string, string | undefined> | undefined,
   tools: Record<string, string | undefined> | undefined,
@@ -251,6 +252,9 @@ function agentEnv(
     ...pick(INHERITED),
     ...(leased ?? pick(CREDENTIAL)),
     TMPDIR: scratch,
+    // zsh writes a here-document to its own prefix, `/tmp/zsh`, and not to TMPDIR. The sandbox refuses it, and with
+    // it every `parity exec <<'EOF'` of the runner.
+    TMPPREFIX: join(scratch, "zsh"),
     PARITY_AGENT: input.agent,
     // The agent reads pages nobody vetted: the model credential must not be in the shell it opens.
     ...(input.modelRelay ? {} : { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1" }),
@@ -261,6 +265,9 @@ function agentEnv(
     ...UNSHARED_INSTALL,
     ...(input.tools ? agentCache(input, scratch) : {}),
     ...input.env,
+    // What the agent's commands write to events.jsonl carries it (`emitEvent`), so the Sessions view can tell two
+    // agents of one type apart. After `input.env`: the hub names the dispatch, not its caller.
+    PARITY_DISPATCH_ID: id,
     // `gh` would read the machine's login from its own directory: this one has none.
     ...(tools ? { ...tools, GH_CONFIG_DIR: join(scratch, "gh") } : {}),
   };
@@ -424,7 +431,8 @@ async function run(input: DispatchInput, deps: DispatchDeps, x: Context): Promis
   const model = input.model ?? def.model;
   const task = input.task ?? {};
   const steps = openSteps(dir, id);
-  const scratch = realpathSync(mkdtempSync(join(tmpdir(), "parity-dispatch-")));
+  // Short on purpose: tools put a unix socket under TMPDIR, and macOS refuses a path over 103 bytes.
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), "pd-")));
   const heard: Heard = { sessionId: null, result: null, usageLimit: null, tokens: new Map() };
   let out: DispatchResult = {
     status: "lost",
@@ -474,7 +482,7 @@ async function run(input: DispatchInput, deps: DispatchDeps, x: Context): Promis
           x,
           {
             ...{ steps, scratch, model, hide, secrets: given?.secrets },
-            env: agentEnv(input, scratch, account?.env, given?.env),
+            env: agentEnv(input, id, scratch, account?.env, given?.env),
           },
           heard,
         );

@@ -238,7 +238,27 @@ describe("hub sources from flags and config", () => {
     const f = join(tmp.path, "hub.json");
     writeFileSync(f, JSON.stringify([{ id: "r", url: "https://h.example" }]));
     expect(resolveSources({ dirs: [], config: f }).map((x) => x.id)).toEqual(["r"]);
-    expect(resolveSources({ dirs: [] }).map((x) => x.id)).toEqual(["default"]);
+    const cwd = process.cwd();
+    try {
+      process.chdir(tmp.path);
+      expect(resolveSources({ dirs: [] }).map((x) => x.id)).toEqual([]);
+      mkdirSync(join(tmp.path, ".parity"), { recursive: true });
+      expect(resolveSources({ dirs: [] }).map((x) => x.id)).toEqual(["default"]);
+      writeFileSync(f, "[]");
+      expect(resolveSources({ dirs: [], config: f })).toEqual([]);
+    } finally {
+      process.chdir(cwd);
+    }
+  });
+  it("starts with no migration, for the first one to come from the form", async () => {
+    const hub = await startHub({ migrations: [], port: 0 });
+    try {
+      const res = await fetch(`${hub.url}/api/migrations`);
+      expect(res.status).toBe(200);
+      expect(JSON.stringify(await res.json())).not.toContain('"id"');
+    } finally {
+      await hub.close();
+    }
   });
   it("a config plus a --dir are both served, and nothing keeps the id `default` among several", () => {
     const f = join(tmp.path, "hub.json");

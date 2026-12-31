@@ -49,7 +49,7 @@ const CLOSE_ATTEMPTS = 5;
 /** The id names a file, and it reaches the reader from a request: no separator, no dot. */
 const DISPATCH_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$/;
 
-function stepsFile(dir: string, dispatchId: string): string {
+export function stepsFile(dir: string, dispatchId: string): string {
   if (!DISPATCH_ID.test(dispatchId)) throw new Error("invalid dispatch id");
   return join(resolve(dir), "steps", `${dispatchId}.jsonl`);
 }
