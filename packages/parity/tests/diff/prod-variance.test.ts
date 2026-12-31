@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { type VaryingPage, applyProdVariance } from "../../src/diff/expected-divergence.ts";
+import {
+  type VaryingPage,
+  applyProdVariance,
+  varyingRegionOf,
+} from "../../src/diff/expected-divergence.ts";
 import { scoreChecks } from "../../src/engine/score-run.ts";
 import type { CheckResult, Issue, VisualFinding } from "../../src/types/schema.ts";
 
@@ -156,5 +160,30 @@ describe("a finding inside a region where production varies by itself (#908)", (
     expect(aside.prodVaries?.[0]?.setAside).toHaveLength(1);
     expect(aside.remainingIssues.filter((i) => !i.inconclusive)).toHaveLength(0);
     expect(plain.remainingIssues.filter((i) => !i.inconclusive)).toHaveLength(1);
+  });
+});
+
+describe("varyingRegionOf: the one rule every reader applies (#908)", () => {
+  const page: VaryingPage = { state: "varies", regions: [{ ...BANNER, type: "image-source" }] };
+  const f = (type: string, x: number, y: number, width = 100, height = 100) => ({
+    type,
+    hotspot: { x, y, width, height },
+  });
+
+  it("names the region for another image or text wholly inside it, in the frame's px or moved there by an offset", () => {
+    expect(varyingRegionOf(f("image-source", 20, 120), page)).toMatchObject({ x: 0, y: 100 });
+    // A component at 0,400 of the frame: its own 0,0 is the frame's 0,400, inside the banner (100-600).
+    expect(
+      varyingRegionOf(f("unattributed", 0, 0), page, undefined, { x: 0, y: 400 }),
+    ).not.toBeNull();
+  });
+
+  it("names none for a component that sits partly outside the region once moved, a wrong size, or a missing element", () => {
+    // Its own 0,0 inside the banner when read unmoved; at 0,550 it runs 50 px past the region's bottom.
+    expect(varyingRegionOf(f("image-source", 0, 0), page, undefined, { x: 0, y: 550 })).toBeNull();
+    expect(varyingRegionOf(f("size", 20, 120), page)).toBeNull();
+    expect(varyingRegionOf(f("missing", 20, 120), page)).toBeNull();
+    expect(varyingRegionOf(f("image-source", 20, 120), { ...page, state: "unsteady" })).toBeNull();
+    expect(varyingRegionOf(f("image-source", 20, 120), undefined)).toBeNull();
   });
 });

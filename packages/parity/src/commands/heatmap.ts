@@ -3,8 +3,10 @@ import { resolve } from "node:path";
 import chalk from "chalk";
 import type { Browser, Page } from "playwright";
 import { PNG } from "pngjs";
+import { captureKey } from "../checks/lib/pairing.ts";
 import { TOLERANCES } from "../checks/tolerances.ts";
 import { diffBoxTrees } from "../diff/box-tree.ts";
+import { type VaryingPage, varyingRegionOf } from "../diff/expected-divergence.ts";
 import { type BBox, analyzeHeatmapRegions } from "../diff/heatmap-regions.ts";
 import {
   type HotspotFinding,
@@ -28,6 +30,7 @@ import { goldenNote, goldenPage, pathAndQuery, usableProbe } from "../engine/gol
 import { type Placement, goldenSection } from "../engine/golden-section.ts";
 import { loadGolden } from "../engine/golden.ts";
 import { captureSectionScreenshot } from "../engine/section-capture.ts";
+import { readProdVaries, variesMap } from "../migrate/prod-varies.ts";
 import { postQaComment } from "../report/qa-comment.ts";
 import type { Viewport } from "../types/schema.ts";
 import { hashSelector, parseViewport } from "./section.ts";
@@ -195,6 +198,16 @@ export interface HeatmapViewportResult {
    * wherever the element sits, so a component pushed sideways would compare clean without this. Additive.
    */
   placement?: PlacementDelta;
+  /**
+   * Under `--golden` with prod from the recording: production's own variation on this page (#908) and the findings
+   * set aside as lying wholly inside it (`varyingRegionOf`), moved out of `findings`. Absent when prod was read live:
+   * another load of production, whose pixels the recording's regions do not name. Additive.
+   */
+  prodVaries?: {
+    state: VaryingPage["state"];
+    reason?: string;
+    setAside: Array<HotspotFinding & { region: VaryingPage["regions"][number] }>;
+  };
 }
 
 export interface PlacementDelta {
@@ -477,6 +490,11 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
   mkdirSync(opts.outDir, { recursive: true });
   const prefix = `heatmap-${hashSelector(`${prodUrl}|${opts.cand}|${selector ?? "page"}`)}`;
   const prodFrom: Record<string, "golden" | "live"> = {};
+  let read: Map<string, VaryingPage> | undefined;
+  const varies = () => {
+    read ??= variesMap(readProdVaries(opts.golden));
+    return read;
+  };
 
   const browser = await launchBrowser({ headless: true });
   const results: HeatmapViewportResult[] = [];
@@ -485,6 +503,7 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
       // stderr, so --json stays one parseable line on stdout.
       let why: string | null = null;
       let prodGolden: CaptureResult | undefined;
+      let varying: { key: string; offset: { x: number; y: number } } | undefined;
       if (rec) {
         if (spec.size) why = `${spec.label} is not a recorded viewport`;
         else if (opts.prodStorageState || opts.prodCookies?.length)
@@ -504,6 +523,8 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
             prodGolden = "why" in cut ? undefined : { ...cut.capture, placement: cut.placement };
             if ("why" in cut) why = `\`${selector}\` cannot be placed in the recording: ${cut.why}`;
           }
+          if (g && prodGolden)
+            varying = { key: captureKey(g.cap), offset: frameOffset(prodGolden) };
         }
         console.error(
           chalk.dim(
@@ -528,9 +549,11 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
         outDir: opts.outDir,
         prefix,
       };
+      const settle = (r: HeatmapViewportResult) =>
+        varying ? setAsideProdVaries(r, varies().get(varying.key), varying.offset) : r;
       const cand = await compareViewportSafely(browser, args);
       if (!opts.base) {
-        results.push(cand);
+        results.push(settle(cand));
         continue;
       }
       // The base goes through the same pair of captures (same prod, same viewport), so what it
@@ -560,17 +583,19 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
           masked: [at.prodMasked, at.candMasked],
         };
       });
-      const d = viewportDelta(base, cand, same);
+      // Both sides settled before the subtraction: a varying region's finding is neither the PR's nor the base's.
+      const settled = settle(cand);
+      const d = viewportDelta(settle(base), settled, same);
       results.push({
-        ...cand,
+        ...settled,
         ...noise,
         verdict: d.verdict,
         reason: d.reason,
         findings: d.introduced,
         absolute: {
-          verdict: cand.verdict,
-          reason: cand.reason,
-          findings: cand.findings,
+          verdict: settled.verdict,
+          reason: settled.reason,
+          findings: settled.findings,
           preExisting: d.preExisting,
         },
       });
@@ -604,6 +629,59 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
   else printReport(report);
 
   return exitCodeFor(verdict);
+}
+
+/**
+ * Where a finding's px start in the recorded full-page frame, which is where production's varying regions are named:
+ * the component's own box when prod is a crop of that frame (`goldenSection`: CSS px, cut at × dpr), else its origin.
+ */
+export function frameOffset(prod: Pick<CaptureResult, "side" | "placement">): {
+  x: number;
+  y: number;
+} {
+  const dpr = prod.side.devicePixelRatio || 1;
+  const at = prod.placement;
+  return at ? { x: at.x * dpr, y: at.y * dpr } : { x: 0, y: 0 };
+}
+
+/**
+ * Production's own variation on one viewport compared with the recording (#908), by the rule `run --golden` sets
+ * aside with (`varyingRegionOf`): a finding wholly inside a varying region leaves `findings` for `prodVaries.setAside`,
+ * so an author is not sent to correct a banner that rotates. Every other finding stays. A viewport that differed
+ * only by what was set aside is `inconclusive`, never `identical`: its pixels still differ, nothing showed they are
+ * the candidate's. A placement judged against prod, or a hotspot no finding explains, keeps it `differs`.
+ */
+export function setAsideProdVaries(
+  r: HeatmapViewportResult,
+  page: VaryingPage | undefined,
+  offset: { x: number; y: number },
+): HeatmapViewportResult {
+  const state = page?.state ?? "unchecked";
+  const reason = page ? page.reason : "the recording was not measured against itself";
+  const setAside: NonNullable<HeatmapViewportResult["prodVaries"]>["setAside"] = [];
+  const findings = r.findings.filter((f) => {
+    const region = varyingRegionOf(f, page, undefined, offset);
+    if (region) setAside.push({ ...f, region });
+    return !region;
+  });
+  const prodVaries = { state, ...(reason ? { reason } : {}), setAside };
+  if (!setAside.length) return { ...r, prodVaries };
+  const said = `${setAside.length} difference(s) lie wholly inside regions where production varies by itself, set aside`;
+  const onlyThose =
+    r.verdict === "differs" &&
+    !findings.length &&
+    !r.placement?.judged.length &&
+    setAside.length >= r.hotspots.length;
+  return {
+    ...r,
+    findings,
+    prodVaries,
+    ...(onlyThose
+      ? { verdict: "inconclusive" as const, reason: `${said}; nothing else differs` }
+      : r.verdict === "differs"
+        ? { reason: `${r.reason ?? "differs"}; ${said}` }
+        : {}),
+  };
 }
 
 export interface CompareArgs {
@@ -1604,6 +1682,18 @@ function printReport(report: HeatmapReport): void {
     if (causes.length > 5)
       console.log(
         chalk.dim(`      … ${causes.length - 5} more finding(s): --json lists every region`),
+      );
+    if (v.prodVaries?.setAside.length)
+      console.log(
+        chalk.dim(
+          `      production varies by itself here: ${v.prodVaries.setAside.length} finding(s) set aside (--json lists them under prodVaries)`,
+        ),
+      );
+    else if (v.prodVaries && v.prodVaries.state !== "varies" && v.prodVaries.state !== "steady")
+      console.log(
+        chalk.dim(
+          `      production's own variation: ${v.prodVaries.state}${v.prodVaries.reason ? ` (${v.prodVaries.reason})` : ""}; nothing set aside`,
+        ),
       );
     for (const line of v.placement?.judged ?? []) console.log(`      [placement] ${line}`);
     for (const line of v.placement?.named ?? [])

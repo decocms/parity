@@ -3,16 +3,16 @@
  * Apart from `router.ts` so the decision stays a pure function that a replay can feed by hand.
  */
 import { join, resolve } from "node:path";
+import { judgedNothing } from "../agent-runtime/parity-result.mjs";
 import { CAPACITY_DEFAULTS } from "../commands/capacity-tolerances.ts";
 import type { CapacityReport } from "../commands/capacity.ts";
 import { stagnation } from "../commands/loop.ts";
 import { loadMilestones } from "../commands/milestones.ts";
 import { findGate, recorded } from "../commands/route.ts";
 import { oneLine } from "../commands/summary.ts";
-import { judgedNothing } from "../agent-runtime/parity-result.mjs";
 import type { MigrationEvent } from "../events.ts";
 import { normPath } from "../migrate/coverage.ts";
-import { issuesOn, pageScoresOfRecord } from "../migrate/page-score.ts";
+import { issuesOn, pageScoresOfRecord, setAsideOn } from "../migrate/page-score.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { type Question, readQuestions } from "../questions.ts";
 import { groupIssues } from "../report/group-issues.ts";
@@ -283,14 +283,23 @@ export function loadRouterInput(
     String(c?.id ?? c?.title),
     JSON.stringify([c, findingOf(dir, c?.findings)]),
   ]);
-  const issues = () =>
-    groupIssues(issuesOn(readJson(ran?.reportPath ?? "") ?? {}, row.path)).map(({ sample }) => ({
-      id: sample.id,
-      summary: oneLine(sample.summary),
-      cards: rows.flatMap(([id, text]) =>
-        text?.includes(JSON.stringify(sample.id).slice(1, -1)) ? [id as string] : [],
-      ),
-    }));
+  // What the run set aside as production's own variation is not work: off the list a triage cards from and an
+  // unfiled issue is counted against, and said beside it (#908).
+  const measured = () => {
+    const report = readJson(ran?.reportPath ?? "") ?? {};
+    const setAside = setAsideOn(report, row.path);
+    const aside = new Set(setAside);
+    const issues = groupIssues(issuesOn(report, row.path).filter((i) => !aside.has(i.id))).map(
+      ({ sample }) => ({
+        id: sample.id,
+        summary: oneLine(sample.summary),
+        cards: rows.flatMap(([id, text]) =>
+          text?.includes(JSON.stringify(sample.id).slice(1, -1)) ? [id as string] : [],
+        ),
+      }),
+    );
+    return { issues, ...(setAside.length ? { setAside } : {}) };
+  };
   const maxParallel = num(state.budget?.maxParallel) ?? CAPACITY_DEFAULTS.maxParallel.value;
 
   return {
@@ -326,7 +335,7 @@ export function loadRouterInput(
       // A run with no readable time cannot be placed before or after a fix, so it proves nothing.
       reading:
         read?.runId && at !== undefined
-          ? { score: read.score, runId: read.runId, atMs: at, issues: issues() }
+          ? { score: read.score, runId: read.runId, atMs: at, ...measured() }
           : null,
       stagnation: stagnation(events),
       capacity: o.capacity ?? machineCapacity(dir, maxParallel),
