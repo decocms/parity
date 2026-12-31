@@ -76,6 +76,27 @@ export interface Target {
    * (`hub/content-decofiles.ts`). Absent = such a run has no content writer for this target, and says so.
    */
   liveContent?: "decofiles";
+  /**
+   * How the hub serves a checkout of this target itself, for a run where nothing deploys one (`hub/preview-run.ts`).
+   * Absent = the hub cannot serve it, and says so where a preview was needed.
+   */
+  preview?: TargetPreview;
+}
+
+/**
+ * A production build, never a dev server: what is compared or measured has to render as it will be served, and a
+ * dev server renders client-side what production serves from the server, which the checks answer `inconclusive` on.
+ */
+export interface TargetPreview {
+  /** A host deploys each push of this target by itself: the hub reads that deploy and starts nothing. */
+  hostDeploys: (state: Record<string, unknown> & { target?: { hosting?: unknown } }) => boolean;
+  /**
+   * From the checkout's `package.json` scripts: the script that builds it, and the command that serves the build on
+   * `port`, bound to loopback. Generic code never picks these by name: a script it does not recognise is a reason.
+   */
+  serve: (
+    scripts: Record<string, string>,
+  ) => { build: string; start: (port: number) => string[] } | { reason: string };
 }
 
 export interface TargetWorkflows {
@@ -147,7 +168,44 @@ const FASTSTORE_V4: Target = {
   platformLogin: true,
   // The VTEX Headless CMS: the sections are in the repository, what they say is in the Content Platform.
   cms: "vtex-cms",
+  // FastStore's own hosting builds a preview of every pull request. `@faststore/cli` serves its build from a
+  // generated `.faststore/` tree whose port flags this file has not verified, so the hub does not guess one.
+  preview: {
+    hostDeploys: () => true,
+    serve: () => ({ reason: "faststore-v4 previews come from FastStore's own hosting" }),
+  },
 };
+
+/** `next start` on the build `next build` wrote, as the template's own `start` script runs it. */
+function nextStart(scripts: Record<string, string>) {
+  if (!/^next build(\s|$)/.test(scripts.build ?? ""))
+    return { reason: `its build script is not \`next build\`: ${scripts.build ?? "none"}` };
+  if (!/^next start(\s|$)/.test(scripts.start ?? ""))
+    return { reason: `its start script is not \`next start\`: ${scripts.start ?? "none"}` };
+  // The binary itself, not the script: a port written into the script would win over one appended to it.
+  return {
+    build: "build",
+    start: (port: number) => [
+      ...["node_modules/.bin/next", "start", "--port", String(port)],
+      ...["--hostname", "127.0.0.1"],
+    ],
+  };
+}
+
+/** `vite preview` on what `vite build` wrote; `--strictPort`, so a taken port fails instead of moving. */
+function vitePreview(scripts: Record<string, string>) {
+  if (!/(^|\s)vite build(\s|$)/.test(scripts.build ?? ""))
+    return { reason: `its build script does not run \`vite build\`: ${scripts.build ?? "none"}` };
+  if (!/^vite preview(\s|$)/.test(scripts.preview ?? ""))
+    return { reason: `it has no \`vite preview\` script: ${scripts.preview ?? "none"}` };
+  return {
+    build: "build",
+    start: (port: number) => [
+      ...["node_modules/.bin/vite", "preview", "--port", String(port), "--strictPort"],
+      ...["--host", "127.0.0.1"],
+    ],
+  };
+}
 
 const FASTSTORE_NEXT: Target = {
   id: "faststore-deco-file",
@@ -167,6 +225,8 @@ const FASTSTORE_NEXT: Target = {
   platformLogin: true,
   // Its content is decofiles in the repository: a VTEX IO store seen only from outside still gets its pages.
   liveContent: "decofiles",
+  // Nothing in the template deploys it: the hub serves `next start` on loopback.
+  preview: { hostDeploys: () => false, serve: nextStart },
 };
 
 const TANSTACK_DECO: Target = {
@@ -190,6 +250,9 @@ const TANSTACK_DECO: Target = {
     identity: { file: "wrangler.jsonc", set: setWorkerIdentity },
     hostedBy: "deployer",
   },
+  // The control plane deploys every push once the deployer hosted the site; before that, or when the contract
+  // kept hosting out, the hub serves the worker build itself (`vite preview` runs it in workerd, as deployed).
+  preview: { hostDeploys: (state) => state.target?.hosting === "start", serve: vitePreview },
   transpilers: {
     // `generate` is part of it: typecheck against stale `.deco/*.gen.*` reads like a transform bug.
     "deco-fresh": {

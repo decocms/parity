@@ -1,0 +1,225 @@
+import { execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import {
+  ensurePreview,
+  isOurs,
+  keyOfTask,
+  localPreviewOff,
+  readPreviews,
+  recipeOf,
+  reservePreview,
+  stopPreview,
+  stopPreviews,
+} from "../../src/hub/preview-run.ts";
+import { makeTmpDir } from "../helpers/tmp-dir.ts";
+
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+describe("whether the hub serves a run's previews, and how", () => {
+  const state = (o: object) => ({ conventions: { packageManager: "bun" }, ...o });
+
+  it("a target whose host deploys each push keeps that deploy", () => {
+    expect(
+      localPreviewOff(state({ target: { platform: "tanstack-deco", hosting: "start" } })),
+    ).toMatch(/host deploys/);
+    expect(localPreviewOff(state({ target: { platform: "faststore-v4" } }))).toMatch(
+      /host deploys/,
+    );
+    // Hosting kept out of the contract: nothing deploys it, so the hub does.
+    expect(
+      localPreviewOff(state({ target: { platform: "tanstack-deco", hosting: "end" } })),
+    ).toBeNull();
+    expect(localPreviewOff(state({ target: { platform: "faststore-deco-file" } }))).toBeNull();
+  });
+
+  it("says why it does not, instead of serving something else", () => {
+    expect(localPreviewOff({ target: { platform: "faststore-deco-file" } })).toMatch(
+      /packageManager/,
+    );
+    expect(localPreviewOff(state({ target: { platform: "acme-stack" } }))).toMatch(
+      /no registered target/,
+    );
+    expect(localPreviewOff(null)).toMatch(/no registered target/);
+  });
+
+  it("the commands come from the adapter and the checkout's scripts: a production build, on loopback", () => {
+    const t = makeTmpDir();
+    try {
+      const write = (scripts: object) =>
+        writeFileSync(join(t.path, "package.json"), JSON.stringify({ scripts }));
+      write({ build: "next build", start: "next start", dev: "next dev" });
+      const r = recipeOf(state({ target: { platform: "faststore-deco-file" } }), t.path);
+      if ("reason" in r) throw new Error(r.reason);
+      expect([r.install, r.build, r.start(4100)]).toEqual([
+        ["bun", "install"],
+        ["bun", "run", "build"],
+        ["node_modules/.bin/next", "start", "--port", "4100", "--hostname", "127.0.0.1"],
+      ]);
+      // A start script it does not recognise is a reason, never a dev server.
+      write({ build: "next build", start: "node server.js", dev: "next dev" });
+      expect(
+        recipeOf(state({ target: { platform: "faststore-deco-file" } }), t.path),
+      ).toMatchObject({
+        reason: expect.stringMatching(/start script/),
+      });
+      write({ build: "bun run generate && vite build", preview: "vite preview" });
+      const v = recipeOf(state({ target: { platform: "tanstack-deco" } }), t.path);
+      if ("reason" in v) throw new Error(v.reason);
+      expect(v.start(4200)).toContain("--strictPort");
+      expect(v.start(4200)).toContain("127.0.0.1");
+    } finally {
+      t.cleanup();
+    }
+  });
+});
+
+describe("a process is stopped only when it is ours", () => {
+  let t: ReturnType<typeof makeTmpDir>;
+  beforeEach(() => {
+    t = makeTmpDir();
+  });
+  afterEach(() => t.cleanup());
+
+  it("a live pid running elsewhere is someone else's: its record goes, the process stays", async () => {
+    const dir = t.path;
+    const rec = await reservePreview(dir, { key: keyOfTask("parity/x"), kind: "task" });
+    // This very process: alive, and not in the preview's directory.
+    writeFileSync(
+      join(dir, "previews.json"),
+      JSON.stringify({ previews: [{ ...rec, pid: process.pid, sha: "abc1234" }] }),
+    );
+    expect(isOurs({ pid: process.pid, cwd: rec.cwd })).toBe(false);
+    expect(isOurs({ pid: process.pid, cwd: process.cwd() })).toBe(true);
+    expect(await stopPreviews(dir)).toEqual([]);
+    expect(alive(process.pid)).toBe(true);
+    expect(readPreviews(dir)).toEqual([]);
+  });
+});
+
+// A target that builds and serves in a second, with no dependency: `npm install` runs its postinstall, which puts
+// a stand-in `next` where the adapter looks for it.
+const FAKE_NEXT = `#!/usr/bin/env node
+const fs = require("node:fs");
+const [cmd, ...a] = process.argv.slice(2);
+if (cmd === "build") {
+  if (fs.existsSync("BREAK")) { console.error("boom: the build broke"); process.exit(1); }
+  process.exit(0);
+}
+const port = Number(a[a.indexOf("--port") + 1]);
+const host = a[a.indexOf("--hostname") + 1];
+if (fs.existsSync("NEVER")) setInterval(() => {}, 1000);
+else require("node:http").createServer((q, r) => r.end(fs.readFileSync("VERSION", "utf8"))).listen(port, host);
+`;
+const hasNpm = (() => {
+  try {
+    execFileSync("npm", ["--version"], { stdio: "ignore" });
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
+describe.skipIf(!hasNpm)("a preview of one commit", () => {
+  let t: ReturnType<typeof makeTmpDir>;
+  let repo: string;
+  let dir: string;
+  const g = (...args: string[]) =>
+    execFileSync("git", args, {
+      cwd: repo,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    }).trim();
+  const commit = (files: Record<string, string>) => {
+    for (const [f, text] of Object.entries(files)) writeFileSync(join(repo, f), text);
+    g("add", "-A");
+    g("-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qm", "c");
+    return g("rev-parse", "HEAD");
+  };
+  const key = keyOfTask("parity/port-1-x");
+  const ensure = (sha: string, readyMs = 20_000) =>
+    ensurePreview(dir, { key, kind: "task", sha, repoDir: repo, readyMs, admits: () => true });
+
+  beforeEach(() => {
+    t = makeTmpDir();
+    repo = t.path;
+    dir = join(repo, ".parity");
+    mkdirSync(dir);
+    writeFileSync(
+      join(dir, "migration.json"),
+      JSON.stringify({
+        target: { platform: "faststore-deco-file" },
+        conventions: { packageManager: "npm" },
+      }),
+    );
+    g("init", "-q");
+    commit({
+      ".gitignore": ".parity\nnode_modules\n",
+      "fake-next.js": FAKE_NEXT,
+      "setup.js":
+        'const fs=require("node:fs");fs.mkdirSync("node_modules/.bin",{recursive:true});fs.copyFileSync("fake-next.js","node_modules/.bin/next");fs.chmodSync("node_modules/.bin/next",0o755);',
+      "package.json": JSON.stringify({
+        name: "acme",
+        private: true,
+        scripts: { build: "next build", start: "next start", postinstall: "node setup.js" },
+      }),
+      VERSION: "one",
+    });
+  });
+  afterEach(async () => {
+    await stopPreviews(dir);
+    t.cleanup();
+  });
+
+  it("serves its commit, reuses it, and refreshes on the same URL when the commit moves, never a second server", async () => {
+    const first = await ensure(g("rev-parse", "HEAD"));
+    if (!("url" in first)) throw new Error(JSON.stringify(first));
+    expect(first.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    expect(await (await fetch(first.url)).text()).toBe("one");
+    const pid = readPreviews(dir)[0]?.pid as number;
+    expect(alive(pid)).toBe(true);
+
+    expect(await ensure(g("rev-parse", "HEAD"))).toMatchObject({ url: first.url, reused: true });
+
+    const two = commit({ VERSION: "two" });
+    const second = await ensure(two);
+    expect(second).toMatchObject({ url: first.url, sha: two, reused: false });
+    expect(await (await fetch(first.url)).text()).toBe("two");
+    expect(alive(pid)).toBe(false);
+    // One record, naming the commit it serves: what QA reads to know it measures the commit under review.
+    expect(readPreviews(dir).map((p) => [p.key, p.sha])).toEqual([[key, two]]);
+
+    expect(await stopPreview(dir, key)).toBe(true);
+    await expect(fetch(first.url)).rejects.toThrow();
+  }, 90_000);
+
+  it("a build that fails is the author's finding, with its log's end", async () => {
+    const got = await ensure(commit({ BREAK: "1" }));
+    expect(got).toMatchObject({ failed: expect.stringContaining("boom: the build broke") });
+    expect(readPreviews(dir)[0]?.pid).toBeUndefined();
+  }, 90_000);
+
+  it("a server that never answers fails at its deadline, and its process group is gone", async () => {
+    const got = await ensure(commit({ NEVER: "1" }), 3_000);
+    expect(got).toMatchObject({ failed: expect.stringMatching(/did not answer/) });
+    const out = execFileSync("ps", ["-eo", "args"], { encoding: "utf8" });
+    expect(out.split("\n").filter((l) => l.includes(join(dir, "worktrees")))).toEqual([]);
+  }, 90_000);
+
+  it("a commit that is not a commit, or a full machine, starts nothing", async () => {
+    expect(await ensure("not-a-sha")).toMatchObject({ refused: expect.any(String) });
+    const full = await ensurePreview(dir, {
+      ...{ key, kind: "task", sha: g("rev-parse", "HEAD"), repoDir: repo },
+      admits: () => false,
+    });
+    expect(full).toMatchObject({ refused: expect.stringMatching(/no room/) });
+  });
+});

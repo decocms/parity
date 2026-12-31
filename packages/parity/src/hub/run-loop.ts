@@ -23,6 +23,7 @@ import { claimLock, newRec, releaseLock, withWriteLock } from "./dir-lock.ts";
 import { recordFeedbackSignals } from "./feedback-signals.ts";
 import { patchState } from "./page-loop-record.ts";
 import type { PageLoopOutcome } from "./page-loop.ts";
+import { stopPreviews } from "./preview-run.ts";
 import { leaseHolder, loadRunInput, runLease } from "./run-router-input.ts";
 import { GITHUB_BLOCKS, type RunDecision, type RunStep, runRoute } from "./run-router.ts";
 import { type PaneAlive, pluginSession } from "./run-start.ts";
@@ -144,6 +145,9 @@ export async function runRunLoop(
       ...{ questions: openIds(), decisions, runId },
     };
   }
+  // A preview on record now was left by a holder that died: only the lease's holder serves them, and it found
+  // the lease free. Closed by pid and directory (`preview-run.ts`); the branch's comes back when a step needs it.
+  await stopPreviews(dir).catch(() => []);
   const holds = () => {
     try {
       return JSON.parse(readFileSync(lock, "utf8")).token === rec.token;
@@ -412,6 +416,8 @@ export async function runRunLoop(
   // Its page loops recorded theirs; this catches what the run's own steps left, and counts nothing twice.
   const feedback = recorded + recordFeedbackSignals(dir);
   emitEvent(dir, "run-loop-end", { id: runId, ...end, feedback: feedback || undefined });
+  // Before the lease goes: the next holder must not find a server of ours and take it for a left-over to judge on.
+  await stopPreviews(dir).catch(() => []);
   releaseLock(lock, rec.token);
   await ledger?.close();
   return { ...end, questions: openIds(), decisions, runId, feedback };
