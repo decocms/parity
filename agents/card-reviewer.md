@@ -36,7 +36,7 @@ You receive `run_dir` (a `parity sweep` run, after the `sweeper` wrote
 
 **Migration mode.** For findings from a migration (the triager's drafts, a failed pixel gate,
 the sweeper on the candidate) you receive the issues file instead of a sweep run — write
-`card-review.json` next to it — and the dry run is `parity qa file --issues <file> --url
+`card-review.json` next to it, at `review_path` when the brief gives one — and the dry run is `parity qa file --issues <file> --url
 <cand_url> [--repo R] --json`. You also get `cand_url`, `prod_url` (when unsure whether a defect
 is the migration's or the store's: check prod; pre-existing → `low` marked "pré-existente em
 produção", or hold — never a migration regression), `plan_path` (hold any card about a row marked

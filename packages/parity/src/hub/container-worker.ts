@@ -21,6 +21,7 @@ import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { CLAIM_RENEW_MS } from "../migrate/plan.ts";
 import { getPackageVersion } from "../util/version.ts";
+import { type Shipment, shipBrief } from "./container-brief.ts";
 import { readJson } from "./data.ts";
 import { alive, claimLock, newRec, releaseLock, startOf } from "./dir-lock.ts";
 import { git, remoteDefault, targetBranch } from "./dispatch-git.ts";
@@ -50,6 +51,8 @@ export interface ContainerWorkerOptions extends Pick<LocalWorkerOptions, "creden
   stopSeconds?: number;
   beatMs?: number;
   pollMs?: number;
+  /** What the container runs; the image's own command unless a test runs the entry with a fake agent. */
+  entry?: string[];
 }
 
 /** The labels. `owner` is the migration on this machine; the pid and its start time say whether its hub lives. */
@@ -60,6 +63,11 @@ const STARTED = "parity.worker.started";
 const CREDENTIAL = /^(ANTHROPIC_(API_KEY|AUTH_TOKEN|BASE_URL)|CLAUDE_CODE_OAUTH_TOKEN)$/;
 /** What the docker CLI needs to find its daemon. The hub's tokens stay out of its environment. */
 const DOCKER_ENV = /^(PATH|HOME|USER|LANG|LC_\w+|TZ|TMPDIR|DOCKER_\w+|XDG_RUNTIME_DIR)$/;
+/**
+ * The longest line read from a container. Its result line carries two given-back files of `GIVEN_CAP` each, and
+ * the code in there can print a line as long as its memory: held whole, that blocks the hub and every loop in it.
+ */
+export const MAX_LINE = 32 << 20;
 
 export const ownerOf = (dir: string) =>
   createHash("sha256")
@@ -71,21 +79,36 @@ function run(
   bin: string,
   args: string[],
   o: { input?: Buffer; onLine?: (line: string) => void; signal?: AbortSignal } = {},
-): Promise<{ code: number | null; out: string; err: string }> {
+): Promise<{ code: number | null; out: string; err: string; over?: boolean }> {
   return new Promise((done) => {
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => DOCKER_ENV.test(k)));
     const child = spawn(bin, args, { env, stdio: ["pipe", "pipe", "pipe"] });
     let out = "";
     let err = "";
     let rest = "";
+    // Past the cap, what is left of the line is dropped up to its newline, and the run says so.
+    let skip = false;
+    let over = false;
     child.stdout.setEncoding("utf8").on("data", (b: string) => {
       if (!o.onLine) {
         out = (out + b).slice(-(1 << 20));
         return;
       }
-      const lines = (rest + b).split("\n");
-      rest = lines.pop() ?? "";
-      lines.forEach(o.onLine);
+      // Only the new chunk is searched: a long line is not split again on every chunk.
+      let from = 0;
+      for (let nl = b.indexOf("\n"); nl >= 0; nl = b.indexOf("\n", from)) {
+        if (!skip && rest.length + nl - from <= MAX_LINE) o.onLine(rest + b.slice(from, nl));
+        else over = true;
+        rest = "";
+        skip = false;
+        from = nl + 1;
+      }
+      if (skip) return;
+      rest += b.slice(from);
+      if (rest.length > MAX_LINE) {
+        rest = "";
+        skip = over = true;
+      }
     });
     child.stderr.setEncoding("utf8").on("data", (b: string) => {
       err = (err + b).slice(-4000);
@@ -96,8 +119,8 @@ function run(
     child.stdin.end(o.input);
     child.once("error", (e) => done({ code: null, out, err: e.message }));
     child.once("close", (code) => {
-      if (rest && o.onLine) o.onLine(rest);
-      done({ code, out: out.trim(), err: err.trim() });
+      if (rest && !skip && o.onLine) o.onLine(rest);
+      done({ code, out: out.trim(), err: err.trim(), over });
     });
   });
 }
@@ -168,7 +191,9 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
   };
 
   /** The line on stdin, and the bytes after it. Throws with the reason a task cannot start. */
-  async function inputOf(t: WorkerTask): Promise<{ input: TaskInput; bundle?: Buffer }> {
+  async function inputOf(
+    t: WorkerTask,
+  ): Promise<{ input: TaskInput; bundle?: Buffer; ship?: Shipment }> {
     const base = targetBranch(dir) ?? (await remoteDefault(repoDir, "origin"));
     if (!base) throw new Error("origin's default branch cannot be read, so there is no base");
     const ident = async (k: string) => (await git(repoDir, ["config", k])).out;
@@ -198,7 +223,7 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
       const state = JSON.stringify({ target: { branch: base } });
       return {
         input: { ...common, files: { "migration.json": state } },
-        bundle: await bundleOf(repoDir, have),
+        bundle: await gitBytes(repoDir, ["bundle", "create", "-", ...have]),
       };
     }
     // An ssh remote needs a key the container does not have; the token works over https.
@@ -223,6 +248,9 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
       throw new Error(
         "no Claude credential to give the container: the machine's own login stays on the machine",
       );
+    // Before any credential is read: a brief the container cannot follow is refused, not sent half-blind.
+    const ship = shipBrief(t.job.prompt, t.job.agent, dir);
+    if ("refused" in ship) throw new Error(`not sent to a container: ${ship.refused}`);
     const tools = o.tools?.(t.job.agent);
     if (tools && "error" in tools) throw new Error(tools.error);
     const files = Object.fromEntries(
@@ -234,12 +262,24 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
     return {
       input: {
         ...common,
+        task: { ...t, job: { ...t.job, prompt: ship.prompt } },
         remote,
         files,
         git: token,
         claude: claude as Record<string, string>,
         tools: tools ?? undefined,
+        ship: ship.files,
+        back: ship.back,
+        source: ship.source?.sha,
       },
+      // The cut, not the working tree (someone's uncommitted edits), and never an `.env*` (`transpile.ts`).
+      bundle: ship.source
+        ? await gitBytes(ship.source.repo, [
+            ...["archive", "--format=tar", ship.source.sha, "--", "."],
+            ":(exclude,glob)**/.env*",
+          ])
+        : undefined,
+      ship,
     };
   }
 
@@ -249,10 +289,11 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
     beat: () => void,
     started: () => void,
   ): Promise<TaskResult> {
-    const { input, bundle } = await inputOf(t);
+    const { input, bundle, ship } = await inputOf(t);
     const name = `parity-worker-${ownerOf(dir)}-${randomBytes(4).toString("hex")}`;
     const args = [
-      ...["run", "--rm", "-i", "--init", "--name", name],
+      // No log driver: docker would keep on this disk all a container prints while it runs.
+      ...["run", "--rm", "-i", "--init", "--log-driver", "none", "--name", name],
       ...[
         "--label",
         `${OWNER}=${ownerOf(dir)}`,
@@ -271,10 +312,11 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
         "--tmpfs",
         "/home/sandbox:exec,mode=1777",
       ],
-      ...["--env", "PARITY_WORKER_ROOT=/app", o.image, "parity", "worker-task"],
+      ...["--env", "PARITY_WORKER_ROOT=/app", o.image, ...(o.entry ?? ["parity", "worker-task"])],
     ];
     const line = Buffer.from(`${JSON.stringify(input)}\n`);
     let got: TaskOutput | undefined;
+    let results = 0;
     // Asked again while the CLI lives: a stop that came before the container existed found nothing to stop.
     const stop = async () => {
       for (let i = 0; i < 60 && live.has(name); i++) {
@@ -297,19 +339,30 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
           try {
             const said = JSON.parse(l.slice(LINE.length));
             if (said?.beat) beat();
-            else if (said?.result) got = said;
+            else if (said?.result) {
+              results++;
+              got = said;
+            }
           } catch {
             /* the target's code can print this prefix too: a line that does not parse is not the entry's */
           }
         },
       });
+      if (r.over)
+        return { status: "failed", reason: `a line of its output was over ${MAX_LINE >> 20} MB` };
+      // The entry prints one: another is the code in there, and which of them is the entry's cannot be told.
+      if (results > 1)
+        return {
+          status: "failed",
+          reason: `the container printed ${results} results for one task`,
+        };
       if (!got)
         return {
           status: signal.aborted ? "aborted" : "failed",
           reason: `the container ended without a result (exit ${r.code}): ${hide(r.err, input).slice(-300)}`,
         };
-      takeBack(dir, t, got.files);
-      return got.result;
+      const forged = takeBack(dir, t, got, ship?.back, ship?.unmap);
+      return forged ? { status: "failed", reason: forged } : got.result;
     } finally {
       signal.removeEventListener("abort", onAbort);
       live.delete(name);
@@ -342,26 +395,17 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
   };
 }
 
-/** Local refs into bytes: no remote, no filter, none of the hub's variables. */
-function bundleOf(repoDir: string, refs: string[]): Promise<Buffer> {
+/** A local git's output as bytes (a bundle, an archive): no remote, no filter, none of the hub's variables. */
+function gitBytes(repoDir: string, cmd: string[]): Promise<Buffer> {
   return new Promise((done, fail) => {
-    const args = [
-      "-c",
-      "core.hooksPath=/dev/null",
-      "-C",
-      repoDir,
-      "bundle",
-      "create",
-      "-",
-      ...refs,
-    ];
+    const args = ["-c", "core.hooksPath=/dev/null", "-C", repoDir, ...cmd];
     const env = { PATH: process.env.PATH, HOME: process.env.HOME };
     const child = spawn("git", args, { env, stdio: ["ignore", "pipe", "ignore"] });
     const chunks: Buffer[] = [];
     child.stdout.on("data", (c: Buffer) => chunks.push(c));
     child.once("error", fail);
     child.once("close", (code) =>
-      code === 0 ? done(Buffer.concat(chunks)) : fail(new Error(`git bundle exited ${code}`)),
+      code === 0 ? done(Buffer.concat(chunks)) : fail(new Error(`git ${cmd[0]} exited ${code}`)),
     );
   });
 }

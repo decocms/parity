@@ -916,7 +916,7 @@ with a migration another hub may conduct, and an option of one command would mis
 
 **A refusal, never a fallback.** With `container`, a missing image setting, a Docker that does not answer or an image
 this machine does not have stops the loop before anything is dispatched, with the reason (`parity loop run --run`
-exits 2). Nothing falls back to `local`.
+exits 2; the hub's page-loop and run-loop routes answer 409). Nothing falls back to `local`.
 
 **What a container gets.** The image is the hub's own build (`docker build -t parity-worker:<tag> -f
 packages/parity/Dockerfile.worker .`): a container whose parity is another version fails its task and says so.
@@ -930,9 +930,26 @@ packages/parity/Dockerfile.worker .`): a container whose parity is another versi
   makes from its clone, so it never needs to reach GitHub.
 - No mount: not the home, not the docker socket, not `.parity/`. A read-only root with an empty `/app`, `/tmp` and
   home, as a sandbox runs it; no capability, `no-new-privileges`, a process limit.
+- What an agent's brief names goes in with it (`container-brief.ts`). A brief is built with the hub's paths. Each path
+  it names under `.parity/` or `parity-output/` is sent, and so is each path those files name in turn (a porter's
+  capture names its run). A path in the source repository is read at `source.snapshot.sha`, sent as a `git archive`
+  (no history, no `.env*`, nobody's uncommitted edits). The brief is rewritten to where both land. What the agent was
+  asked to write into `.parity/` comes back to the path the hub named: the triager's `issues_path` and the card
+  reviewer's `review_path`. Some briefs are **refused before a container starts**, and the task fails with the reason:
+  one that names any other file of this machine, one that names the source when no cut is recorded, and one whose
+  files are over 64 MB (a porter whose capture is a large run).
 - An agent's own events (`agent-start`, `agent-stop`, `review-verdict`, `steps-lost`, under its task's id) and its
-  usage lines come back with the result and are appended to `.parity/`. Anything else a container says is dropped:
-  the code in it can print too. Its step ledger stays in the container, and a command gives back only its output.
+  dispatch's usage line come back with the result and are appended to `.parity/`. The filter keeps out other tasks',
+  other kinds' and other agents' lines. **It does not tell this task's real lines from forged ones.** The code in
+  the container (the agent's shell, the target's code, a gate's commands on the branch) runs as the same user as the
+  dispatch, and can read the task's id and write a `review-verdict` under it. What is stopped: a second verdict or a
+  second result fails the task, and none of its events is kept, and only the dispatch's last usage line counts. What
+  is not stopped: a forged verdict from a gate that wrote none, such as one that crashed first. Running the agent's
+  tools as a second user that cannot write `.parity/` would stop it, and the image's one user, with no capability,
+  cannot switch. The local worker is no better: there the same code can write the hub's own `.parity/`. Its step
+  ledger stays in the container, and a command gives back only its output.
+- What the hub reads back is capped: 32 MB per line of the container's stdout (past it the line is dropped and the
+  task fails), 4 MB per file it gives back (more fails the task). Docker keeps no log of it (`--log-driver none`).
 - The network is Docker's default bridge: an install and an agent need the internet, so a container can also reach
   what this machine's network offers it. The hub listens on loopback, which it cannot reach.
 - The run's own steps (discovery, conventions, navigation, the deployer, the transpiler) and the hub's `parity`

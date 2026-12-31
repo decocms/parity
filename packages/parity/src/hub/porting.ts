@@ -670,7 +670,7 @@ function captureOf(dir: string, row: PlanComponent): string | null {
   return file;
 }
 
-function porterPrompt(
+export function porterPrompt(
   dir: string,
   targetDir: string,
   s: PortingInput,
