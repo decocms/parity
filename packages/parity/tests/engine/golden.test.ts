@@ -641,9 +641,9 @@ describe("goldenPages: what `parity gate --golden` reads of prod", () => {
     b.writeUInt32BE(h, 20);
     return b;
   };
-  async function read(w: number, h: number, html: string, served?: string) {
+  async function read(w: number, h: number, html: string, served?: string, status = 200) {
     const f = fixture(tmp(), { prodHtml: html });
-    for (const p of f.ctx.prodPages) p.serverHtml = served;
+    for (const p of f.ctx.prodPages) Object.assign(p, { serverHtml: served, status });
     await recorded(f);
     const files = join(f.dir, "files");
     const prods = readdirSync(files).filter((n) => /visual-_root.*prod/.test(n));
@@ -669,5 +669,10 @@ describe("goldenPages: what `parity gate --golden` reads of prod", () => {
     expect(dense.interactive).toEqual({});
     expect(dense.html).toEqual({});
     expect(dense.content).toEqual({});
+    // Fewer than a drop can be measured from: 130 -> 0 would read as "toward prod's 2".
+    expect((await read(412, 900, '<a href="/">A</a><button>B</button>')).interactive).toEqual({});
+    // A challenge page prod answered says nothing about what prod sends.
+    const refused = await read(412, 900, html, "<header>Are you a robot?</header>", 403);
+    expect(refused).toMatchObject({ interactive: {}, html: {}, content: {} });
   });
 });

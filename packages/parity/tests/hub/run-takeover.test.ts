@@ -325,6 +325,14 @@ describe("taking over a run the plugin started", () => {
       const start = { type: "run-loop-start" };
       expect(lastPerfOptimization([], state)).toBeNull();
       expect(lastPerfOptimization([{ ...summary, round: 2 }], state)).toBeNull();
+      // Nothing to optimize adds no round and no card: the round before says so, and that is the one optimization.
+      const none = (found: number) => ({
+        ...{ ...summary, round: 2 },
+        sources: [{ id: "performance", ran: true, found }],
+      });
+      expect(lastPerfOptimization([none(0), start], state)?.status).toBe("plugin");
+      expect(lastPerfOptimization([none(2), start], state)).toBeNull();
+      expect(lastPerfOptimization([start, none(0)], state)).toBeNull();
       expect(lastPerfOptimization([start, summary], state)).toBeNull();
       expect(lastPerfOptimization([summary, start], state)?.status).toBe("plugin");
       const queue = [{ id: "triage:perf-optimization:/:lcp" }];

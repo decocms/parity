@@ -22,14 +22,26 @@ import { readEvents } from "./data.ts";
 import { leaseHolder } from "./run-router-input.ts";
 
 /** Whether a pane still holds a session: tmux has it, and it is not back at a shell. Injected by tests. */
-export type PaneAlive = (pane: string, socket?: string) => boolean;
+export type PaneAlive = (pane: string, socket?: string, mine?: boolean) => boolean;
 const FORMAT = "#{pane_id} #{pane_pid} #{pane_current_command}";
 /**
  * A pane back at its prompt: the session in it ended, and nothing deletes `pane.json` when one does. The name is
  * not enough (a session a script started reads as `bash` too), so the shell must also have no child.
  */
 const SHELL = /^-?(ba|z|fi|da|k)?sh$/;
-const realPaneAlive: PaneAlive = (pane, socket) => {
+/** This process and the ones above it, up to the pane's shell. */
+function lineage(): Set<string> {
+  const out = new Set([String(process.pid)]);
+  for (let pid = process.ppid; pid > 1 && !out.has(String(pid)); ) {
+    out.add(String(pid));
+    const r = spawnSync("ps", ["-o", "ppid=", "-p", String(pid)], { encoding: "utf8" });
+    pid = Number(r.stdout?.trim()) || 0;
+  }
+  return out;
+}
+
+/** `mine`: this process runs in that pane too, and it is no session: only something beside it is. */
+const realPaneAlive: PaneAlive = (pane, socket, mine) => {
   const bin = process.env.PARITY_TMUX_BIN ?? "tmux";
   const r = spawnSync(
     bin,
@@ -38,6 +50,12 @@ const realPaneAlive: PaneAlive = (pane, socket) => {
   );
   const [id, pid = "", command = ""] = r.status === 0 ? r.stdout.trim().split(" ") : [];
   if (!id) return false;
+  if (mine) {
+    const r = spawnSync("pgrep", ["-P", pid], { encoding: "utf8", timeout: 10_000 });
+    const own = lineage();
+    if (r.status === 0) return r.stdout.split(/\s+/).some((p) => p && !own.has(p));
+    return r.status !== 1;
+  }
   // `pgrep` ends 1 when nothing matches; any other end is not a reading, and the pane counts as live.
   return !(
     SHELL.test(command) && spawnSync("pgrep", ["-P", pid], { timeout: 10_000 }).status === 1
@@ -58,9 +76,12 @@ export function pluginSession(dir: string, paneAlive: PaneAlive = realPaneAlive)
   // commands): the person ended the session and started the hub in the same terminal. Only for a mark older than
   // this process: with the hub in the background, a session opened in its terminal since writes a newer one.
   const older = Date.parse(String(rec.ts)) < Date.now() - process.uptime() * 1000;
-  const own = older && process.env.TMUX_PANE === rec.pane && !process.env.CLAUDECODE;
-  if (own && (!socket || process.env.TMUX?.split(",")[0] === socket)) return null;
-  if (!paneAlive(rec.pane, socket)) return null;
+  const mine =
+    process.env.TMUX_PANE === rec.pane &&
+    !process.env.CLAUDECODE &&
+    (!socket || process.env.TMUX?.split(",")[0] === socket);
+  if (mine && older) return null;
+  if (!paneAlive(rec.pane, socket, mine)) return null;
   return `a Claude Code session in tmux pane ${rec.pane} conducts this migration with /parity:migrate (pane.json${typeof rec.ts === "string" ? `, ${rec.ts}` : ""})`;
 }
 

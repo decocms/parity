@@ -94,8 +94,9 @@ type Step = "evidence" | "dispatch" | "pr" | "after";
  * The round of the plugin's one optimization, once there is proof it went through. The plugin sets
  * `state.perf.optimizeRound` to the round after the verification that starts it (`phases/parity.md`), and what it
  * found is only cards after that round's triage, which the hub does not run. So the number alone, taken over in
- * between, says nothing was optimized. Proof is one of its cards, or that round's summary from before the hub
- * conducted: the hub's own rounds take the same numbers.
+ * between, says nothing was optimized. Proof is one of its cards, or a summary from before the hub conducted (the
+ * hub's own rounds take the same numbers): that round's, or the one before it with nothing found to optimize, which
+ * adds no round.
  */
 function pluginOptimized(events: Ev[], state?: Json | null): number | null {
   const round = state?.perf?.optimizeRound;
@@ -104,7 +105,13 @@ function pluginOptimized(events: Ev[], state?: Json | null): number | null {
   if (queue.some((c) => String(c?.id ?? "").split(":")[1] === "perf-optimization")) return round;
   const hub = events.findIndex((e) => e.type === "run-loop-start");
   const before = hub < 0 ? events : events.slice(0, hub);
-  return before.some((e) => e.type === "round-summary" && Number(e.round) >= round) ? round : null;
+  const nothing = (e: Ev) =>
+    Number(e.round) === round - 1 &&
+    Array.isArray(e.sources) &&
+    e.sources.some((s) => s?.id === "performance" && s.ran === true && s.found === 0);
+  return before.some((e) => e.type === "round-summary" && (Number(e.round) >= round || nothing(e)))
+    ? round
+    : null;
 }
 
 /** The last end, or the plugin's (`pluginOptimized`): a second one would open a second PR in a run that allows one. */

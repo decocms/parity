@@ -1181,8 +1181,8 @@ against prod (that stays `parity run`). Flags: `--cand <url>` (required), `--pag
 `--viewports` (default `mobile,desktop`), `--dir` (default `.parity`; the baseline is
 `<dir>/gate-baseline.json`), `--only <paths>` (restrict to the pages a change touched; with a
 baseline-derived list it names the pages exactly, so a brand-new route is gated as "new"),
-`--golden <dir>` (a `--record` recording: its pages, and prod's page height and interactive
-count, so that a change toward prod is an improvement), `--update-baseline`, `--json`.
+`--golden <dir>` (a `--record` recording: its pages, and prod's page height, interactive
+count and server HTML, size and content, so that a change toward prod is an improvement), `--update-baseline`, `--json`.
 
 **What it captures** per page x viewport, with one browser and strictly sequential navigations
 (a dev server degrades under concurrent and aborted requests): HTTP status, server HTML size,
@@ -1201,9 +1201,9 @@ network/cache modules, and no prod capture.
 | status 2xx -> not 2xx, or no answer after a good prime | a console error the baseline already had; a third-party error; an app `console.error`; a 404/CSP/request-failed line |
 | a NEW section-crash / hydration / uncaught error, by stable key (a crash is keyed by its section, not its message) | height change within `heightRel` (5%) or under `heightMinPx` (100 px) |
 | page height beyond tolerance; with `--golden`, only when it moved AWAY from prod's height | height moving toward prod (reported as improved) |
-| interactive elements dropped by `interactiveDropRel` (10%) and at least `interactiveDropMin` (3); with `--golden`, only when they are also that far below prod's count | more elements; a drop that ends near prod's count (reported as improved) |
-| with `--golden`: a section prod's server sends, of whose texts and links the server HTML lost more than `contentLostShare` (20%) since the baseline | content the baseline never had, or that prod's server does not send either (it defers it); prices and other numbers; a shelf with other products in it |
-| server HTML below `htmlCollapseRatio` (50%) of the baseline; with `--golden`, unless it still has the content prod sends or, when the content could not be compared (an older baseline, too little in common), it moved toward prod's size and kept that share of it | smaller server HTML with the same content, under prod's own size too (reported as improved) |
+| interactive elements dropped by `interactiveDropRel` (10%) and at least `interactiveDropMin` (3); with `--golden`, only when they are also that far below prod's count, or further from it than the baseline was | more elements; a drop that ends near prod's count (reported as improved) |
+| with `--golden`: a section of the baseline that lost more than `contentLostShare` (20%) of the texts and links prod's server also sends | content the baseline never had, or that prod's server does not send either (it defers it); prices and other numbers; a shelf with other products in it |
+| server HTML below `htmlCollapseRatio` (50%) of the baseline; with `--golden`, unless it still has the content prod sends or, when the content could not be compared (an older baseline, too little in common), it moved toward prod's size and kept that share of it (the cell says when the content was not compared, and why) | smaller server HTML with the same content, under prod's own size too (reported as improved) |
 | a first-viewport section that was server-rendered is now deferred | |
 | a click-blocking overlay appeared (`clickProbe.blockedShareMin`) | |
 | transferred JS bytes, or server HTML bytes, grew by `weightRel` (10%) AND `weightMinBytes` (20 KB), both | growth meeting only one of the two; a page that got lighter (reported as improved) |

@@ -9,7 +9,7 @@ import { registrableDomain } from "../checks/lib/staging.ts";
 import { TOLERANCES } from "../checks/tolerances.ts";
 import { diffConsole, parseSectionCrash } from "../diff/console.ts";
 import { readPngSize } from "../diff/noise-mask.ts";
-import { type Token, contentOf, readServerHtml } from "../diff/server-html.ts";
+import { type ServerDoc, type Token, contentOf, readServerHtml } from "../diff/server-html.ts";
 import { VIEWPORT_PRESETS, launchBrowser, newContext } from "../engine/browser.ts";
 import {
   type CandProbe,
@@ -69,12 +69,17 @@ export interface GateError {
   text: string;
 }
 
+export interface SectionContent {
+  name: string;
+  items: string[];
+}
+
 /** What one page x viewport looked like. Also the baseline file's per-key record. */
 export interface GateEntry {
   status: number | null;
   htmlBytes: number | null;
-  /** Distinct texts and link targets of the server HTML (`textsAndLinks`). Null = not read, or an older baseline. */
-  content: string[] | null;
+  /** Texts and link targets of the server HTML, by section (`contentBySection`). Null = not read, or an older baseline. */
+  content: SectionContent[] | null;
   errors: GateError[];
   pageHeight: number | null;
   interactive: number | null;
@@ -143,7 +148,11 @@ export const BASELINE_FILE = "gate-baseline.json";
 const EntrySchema = z.object({
   status: z.number().nullable().default(null),
   htmlBytes: z.number().nullable().default(null),
-  content: z.array(z.string()).nullable().default(null),
+  content: z
+    .array(z.object({ name: z.string(), items: z.array(z.string()) }))
+    .nullable()
+    .default(null)
+    .catch(null),
   errors: z
     .array(
       z.object({
@@ -297,6 +306,18 @@ const textsAndLinks = (tokens: Token[]): string[] => [
   ),
 ];
 
+/** Every section of a document with what it holds, and last what is in none: content that leaves a section is still on the page. */
+function contentBySection(doc: ServerDoc): SectionContent[] {
+  const inSection = (i: number) => doc.sections.some((s) => i >= s.from && i < s.to);
+  return [
+    ...doc.sections.map((s) => ({
+      name: s.name,
+      items: textsAndLinks(doc.tokens.slice(s.from, s.to)),
+    })),
+    { name: "", items: textsAndLinks(doc.tokens.filter((_, i) => !inSection(i))) },
+  ];
+}
+
 export interface ObserveContext {
   candUrl: string;
   /** Set when the whole candidate was cold: nothing it answered can be judged. */
@@ -342,7 +363,7 @@ export function observe(
       status: cap.status,
       htmlBytes: docBytes(cap),
       content: cap.serverHtml
-        ? textsAndLinks(readServerHtml(cap.serverHtml, url, [new URL(url).host]).tokens)
+        ? contentBySection(readServerHtml(cap.serverHtml, url, [new URL(url).host]))
         : null,
       errors: gateErrors(cap.console, url, ctx.ignorePatterns),
       pageHeight: cap.gateProbe?.pageHeight ?? null,
@@ -419,29 +440,55 @@ export interface GateJudgeInput {
 const R = TOLERANCES.clickProbe.blockedShareMin.value;
 
 /**
- * Did the server stop sending something prod's server sends? Section by section of prod's, and only what the baseline
- * held too: what the candidate never had is not this change's doing, and what prod defers is in no section here.
- * Null = too little of prod's content was in the baseline, or it changed for as much new content (a shelf with other
- * products): then "nothing was lost" cannot be said either.
+ * Did the server stop sending something prod's server sends? Section by section of the baseline, whose stack marks its
+ * sections as the candidate does and prod's may not. What the candidate never had is not this change's doing, and what
+ * prod defers is in no section of prod's here.
+ * A string = why nothing can be said: too little of prod's content was in the baseline, or a section changed it for as
+ * much new content (other products, another campaign).
  */
-function contentLost(prod: string[][], was: string[], now: string[]): string[] | null {
-  const had = new Set(was);
-  const has = new Set(now);
-  const came = now.filter((x) => !had.has(x)).length;
+function contentLost(
+  prod: string[][],
+  was: SectionContent[],
+  now: SectionContent[],
+): string[] | string {
+  const holders = (sections: string[][]) => {
+    const n = new Map<string, number>();
+    for (const s of sections) for (const x of new Set(s)) n.set(x, (n.get(x) ?? 0) + 1);
+    return (x: string) => n.get(x) ?? 0;
+  };
+  const [inProd, inWas, inNow] = [
+    holders(prod),
+    holders(was.map((s) => s.items)),
+    holders(now.map((s) => s.items)),
+  ];
   const lost: string[] = [];
-  let replaced = false;
-  for (const section of prod) {
-    const own = section.filter((x) => had.has(x));
-    const gone = own.filter((x) => !has.has(x));
+  let replaced = "";
+  was.forEach((section, i) => {
+    const nth = was.slice(0, i).filter((s) => s.name === section.name).length;
+    // By place while no section came or went: a new campaign renames the section it is in.
+    const same =
+      was.length === now.length ? now[i] : now.filter((s) => s.name === section.name)[nth];
+    const own = section.items.filter(inProd);
+    const gone = own.filter(
+      (x) =>
+        !inNow(x) ||
+        // Also in the menu, and still there: lost here all the same, if prod sends it in as many places. In fewer, the
+        // place it left can be one prod defers.
+        (inNow(x) < inWas(x) && inProd(x) >= inWas(x) && !same?.items.includes(x)),
+    );
     if (own.length < T.contentMin.value || gone.length / own.length <= T.contentLostShare.value)
-      continue;
-    if (gone.length < own.length && came >= gone.length) replaced = true;
+      return;
+    const came = same?.items.filter((x) => !inWas(x)).length ?? 0;
+    if (came >= gone.length) replaced = section.name || "the page";
     else lost.push(...gone);
-  }
+  });
   if (lost.length) return [...new Set(lost)];
+  if (replaced) return `${replaced} holds other content now`;
   const all = new Set(prod.flat());
-  const covered = [...all].filter((x) => had.has(x)).length;
-  return replaced || !covered || covered / all.size < T.contentCoverage.value ? null : [];
+  const covered = [...all].filter(inWas).length;
+  return !covered || covered / all.size < T.contentCoverage.value
+    ? "the baseline holds too little of prod's"
+    : [];
 }
 
 /** Judge one entry against its baseline entry. Pure. Reasons come out most important first. */
@@ -452,7 +499,14 @@ function judgeEntry(
   prodInteractive: number | undefined,
   prodHtml: number | undefined,
   prodContent: string[][] | undefined,
-): { bad: string[]; good: string[]; judgedOn: string[]; skipped: string[]; unknown: string[] } {
+): {
+  bad: string[];
+  good: string[];
+  judgedOn: string[];
+  skipped: string[];
+  unknown: string[];
+  note?: string;
+} {
   const unknown: string[] = [];
   const bad: string[] = [];
   const good: string[] = [];
@@ -500,10 +554,16 @@ function judgeEntry(
   }
   for (const e of b.errors) if (!has.has(e.key)) good.push(`${e.cls} gone: ${e.key}`);
 
-  const lost =
-    prodContent && b.content && cur.content
-      ? contentLost(prodContent, b.content, cur.content)
-      : null;
+  const content = !prodContent
+    ? null
+    : !b.content
+      ? "the baseline has none"
+      : !cur.content
+        ? "it was not read on this run"
+        : contentLost(prodContent, b.content, cur.content);
+  const lost = Array.isArray(content) ? content : null;
+  // Said beside whatever the verdict is, and no verdict of its own: an older baseline would block every run.
+  const note = typeof content === "string" ? `server content not compared: ${content}` : undefined;
   if (lost) on.push("server-content");
   if (lost?.length)
     bad.push(
@@ -526,7 +586,7 @@ function judgeEntry(
         cur.htmlBytes >= prodHtml * share &&
         Math.abs(cur.htmlBytes - prodHtml) < Math.abs(b.htmlBytes - prodHtml);
       if (lost && !lost.length) good.push(`${text}, with the content prod sends`);
-      else if (toward) good.push(`${text}, toward prod's ${kb(prodHtml)} (content not compared)`);
+      else if (toward) good.push(`${text}, toward prod's ${kb(prodHtml)}`);
       else bad.push(prodHtml === undefined ? text : `${text}, prod has ${kb(prodHtml)}`);
     }
   }
@@ -604,6 +664,9 @@ function judgeEntry(
       const prod = unbounded ? undefined : prodInteractive;
       if (prod === undefined) bad.push(text);
       else if (dropped(prod)) bad.push(`${text}, below prod's ${prod}`);
+      // Within the tolerance of prod's count, and further from it than the baseline was.
+      else if (Math.abs(ci - prod) > Math.abs(bi - prod))
+        bad.push(`${text}, away from prod's ${prod}`);
       else good.push(`${text}, toward prod's ${prod}`);
     }
   }
@@ -626,7 +689,7 @@ function judgeEntry(
       else good.push(`${text}, toward prod's ${Math.round(prod)}`);
     }
   }
-  return { bad, good, judgedOn: on, skipped, unknown };
+  return { bad, good, judgedOn: on, skipped, unknown, note };
 }
 
 const describeScroll = (s: GateScroll | null): string =>
@@ -681,7 +744,7 @@ export function judgeGate(input: GateJudgeInput): GateReport {
             judgedOn: ["status", "section-crash"],
           };
     }
-    const { bad, good, judgedOn, skipped, unknown } = judgeEntry(
+    const { bad, good, judgedOn, skipped, unknown, note } = judgeEntry(
       o.entry,
       b,
       input.goldenHeights?.[o.key],
@@ -689,12 +752,14 @@ export function judgeGate(input: GateJudgeInput): GateReport {
       input.goldenHtml?.[o.key],
       input.goldenContent?.[o.key],
     );
+    const said = (reason: string) => (note ? `${reason} (${note})` : reason);
+    const noted = (reasons: string[]) => (note ? [...reasons, note] : reasons);
     if (bad.length)
       return {
         ...cell,
         verdict: "regressed",
         reason: bad[0] as string,
-        reasons: bad,
+        reasons: noted(bad),
         baselined: true,
         judgedOn,
       };
@@ -702,8 +767,8 @@ export function judgeGate(input: GateJudgeInput): GateReport {
       return {
         ...cell,
         verdict: "improved",
-        reason: good[0] as string,
-        reasons: good,
+        reason: said(good[0] as string),
+        reasons: noted(good),
         baselined: true,
         judgedOn,
       };
@@ -723,8 +788,8 @@ export function judgeGate(input: GateJudgeInput): GateReport {
       return {
         ...cell,
         verdict: "inconclusive",
-        reason,
-        reasons: [reason],
+        reason: said(reason),
+        reasons: noted([reason]),
         baselined: true,
         judgedOn,
       };
@@ -732,8 +797,8 @@ export function judgeGate(input: GateJudgeInput): GateReport {
     return {
       ...cell,
       verdict: "unchanged",
-      reason: "same as baseline",
-      reasons: [],
+      reason: said("same as baseline"),
+      reasons: noted([]),
       baselined: true,
       judgedOn,
     };
@@ -796,7 +861,8 @@ const pathAndQuery = (url: string): string => {
  * Pages and prod heights out of a `--record` recording. Heights come from the full-page
  * screenshot's header, in CSS px, the unit `scrollHeight` is in: the visual pass pins the pixel ratio to 1, so the
  * viewport's own ratio is divided out only of an image wide enough to have been taken at it. A page whose screenshot is gone simply has no height. The interactive count is read
- * from prod's recorded DOM with the selector the gate counts by; a DOM with none is no reading, not a count of 0.
+ * from prod's recorded DOM with the selector the gate counts by; a DOM with fewer than a drop can be measured from is no reading: any drop would be excused.
+ * An answer that is not 2xx (a bot challenge, an error page) says nothing about what prod sends.
  * The server HTML's size is of the body as recorded, unzipped: against a candidate measured zipped it can only make the gate stricter.
  */
 export function goldenPages(dir: string):
@@ -829,8 +895,9 @@ export function goldenPages(dir: string):
       const scaled = png.width >= (viewport?.width ?? 0) * ratio;
       heights[gateKey(path, c.viewport)] = png.height / (scaled ? ratio : 1);
     }
+    if (!is2xx(prod?.status ?? null)) continue;
     const controls = prod?.html ? cheerio.load(prod.html)(INTERACTIVE_SELECTOR).length : 0;
-    if (controls) interactive[gateKey(path, c.viewport)] = controls;
+    if (controls >= T.interactiveDropMin.value) interactive[gateKey(path, c.viewport)] = controls;
     if (prod?.serverHtml) {
       html[gateKey(path, c.viewport)] = Buffer.byteLength(prod.serverHtml);
       const url = prod.finalUrl || prod.url;

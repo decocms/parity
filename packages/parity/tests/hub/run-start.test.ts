@@ -88,8 +88,24 @@ describe("a pane.json its session left behind", () => {
     expect(pluginSession(dir)).toContain("tmux pane %3");
     // The hub went to the background and a session opened in its terminal: its mark is newer than this process.
     vi.stubEnv("CLAUDECODE", "");
-    pane("%3 1 claude", new Date().toISOString());
+    const now = new Date().toISOString();
+    pane("%3 1 claude", now);
     expect(pluginSession(dir)).toContain("tmux pane %3");
+    // That session ended: what is left under the shell, or in the foreground, is this process and its parents.
+    const bin = join(tmp.path, "bin");
+    mkdirSync(bin, { recursive: true });
+    const under = (...pids: number[]) =>
+      writeFileSync(join(bin, "pgrep"), `#!/bin/sh\nprintf '${pids.join("\\n")}\\n'\n`, {
+        mode: 0o755,
+      });
+    vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
+    for (const foreground of ["zsh", "bun"]) {
+      pane(`%3 77 ${foreground}`, now);
+      under(process.ppid);
+      expect(pluginSession(dir)).toBeNull();
+      under(process.ppid, 1);
+      expect(pluginSession(dir)).toContain("tmux pane %3");
+    }
     pane("%3 1 bun");
     expect(pluginSession(dir)).toBeNull();
     // The same pane id on another tmux server is another pane.
