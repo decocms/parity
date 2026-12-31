@@ -70,8 +70,25 @@ export interface Transpiler {
   /** What the event and the commit call it. */
   name: string;
   /** Run in order, in the target checkout; the first that fails ends the step. */
-  commands: string[][];
+  commands: TranspilerCommand[];
 }
+
+export interface TranspilerCommand {
+  argv: string[];
+  /**
+   * The one non-zero exit that means "it wrote the tree and left findings for a person", and the file in the tree
+   * that it wrote them to. Only that exit, and only with the target's tree and that file there, goes on; the
+   * findings are recorded, so the run never reads as a clean transpile. Every other non-zero exit is a failure.
+   */
+  findings?: { exit: number; report: string };
+}
+
+/**
+ * The `@decocms/blocks-cli` the hub's transpile step runs, pinned: an unpinned `npx` takes whatever is latest that
+ * day, and two runs over the same cut would transpile differently. Its exit codes (`findings` below) are read from
+ * this version's `scripts/migrate.ts`: re-read them when moving it.
+ */
+export const BLOCKS_CLI_VERSION = "7.90.2";
 
 /**
  * The one place the v8 package versions are pinned. `^8.4` is a floor, not a
@@ -143,8 +160,20 @@ const TANSTACK_DECO: Target = {
     "deco-fresh": {
       name: "deco-migrate",
       commands: [
-        ["npx", "-y", "-p", "@decocms/blocks-cli", "deco-migrate", "--verbose"],
-        ["bun", "run", "generate"],
+        {
+          argv: [
+            ...["npx", "-y", "-p", `@decocms/blocks-cli@${BLOCKS_CLI_VERSION}`],
+            ...["deco-migrate", "--verbose"],
+          ],
+          // Without `--strict`, exit 2 is either a layout it refuses before writing anything (no target tree:
+          // still a failure) or its smoke test failing after the tree and MIGRATION_REPORT.md were written. In the
+          // second it skips its own install and generate, which the next two commands do. 1 is a crash.
+          findings: { exit: 2, report: "MIGRATION_REPORT.md" },
+        },
+        // deco-migrate installs only when its smoke test passed: `generate` needs the dependencies either way.
+        // The lockfile it writes is part of the tree; `node_modules` never is (the step refuses it).
+        { argv: ["bun", "install"] },
+        { argv: ["bun", "run", "generate"] },
       ],
     },
   },
