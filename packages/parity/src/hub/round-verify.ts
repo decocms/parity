@@ -270,7 +270,13 @@ export async function runVerification(o: VerifyOptions, deps: VerifyDeps): Promi
     return not("flows", (e as Error).message);
   }
   const flows: string[] = [];
-  for (const f of CLOSING_FLOWS) {
+  // Readiness (step 3) judges the login and the checkout of this scope (the milestone's flows, or all of the site's)
+  // from a run that ran them, and the closing run is the only run a round makes: without them here it reads them
+  // "never ran" every round, and the round can only end unknown on them, however good the pages are.
+  const judged = m
+    ? m.flows.filter((f) => f === "login" || f === "checkout")
+    : ["login", "checkout"];
+  for (const f of [...CLOSING_FLOWS, ...judged]) {
     const owner = offOwner(off, "flows", f);
     if (owner) rec.excluded.push({ flow: f, capability: owner.capability, reason: owner.reason });
     else flows.push(f);

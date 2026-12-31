@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **A round's verification runs the login and the checkout its readiness judges (#908).** The closing run measured
+  `purchase-journey,plp,pdp,search` only, while readiness judged `login` and `checkout` from it: a round over the
+  whole site (or a milestone that names them) read both "never ran" every round, and could only end unknown and park,
+  however good its pages were. The closing run now also runs them (unless their capability is off).
+* **Go-live no longer asks to turn GitHub Actions back on when the owner kept them on at repo-setup (#908).** The
+  question asked again what the owner had answered, on a premise that was false.
 * **The run's details say what happened in Portuguese (#908).** The activity table, the round cards, the phase names
   and the reasons a run stopped showed the log's own identifiers (`loop-stop`, `fix-round-budget`, `phase → fix`); they
   are words now, and an event, phase or reason the hub has no word for shows its raw name, never a blank. The pages
