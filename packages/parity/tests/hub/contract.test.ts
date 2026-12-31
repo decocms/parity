@@ -329,6 +329,21 @@ describe("the run contract", () => {
     expect(contractView(silent).open).toEqual([]);
   });
 
+  it("the spending ceiling: unset is no ceiling and writes nothing; the form's is recorded on the confirmation", () => {
+    const none = setup();
+    expect(item(none, "max-usd")).toMatchObject({ group: "budget", value: null, from: "unset" });
+    confirmContract(none, { revision: contractView(none).revision, by: "ana@example.com" });
+    expect(state(none).budget).not.toHaveProperty("maxUsd");
+
+    const set = setup({ phase: "discovery" }, { ...INTAKE, budget: { fixRounds: 4, maxUsd: 80 } });
+    expect(item(set, "max-usd")).toMatchObject({ value: 80, from: "intake" });
+    confirmContract(set, { revision: contractView(set).revision, by: "ana@example.com" });
+    expect(state(set).budget).toMatchObject({ fixRounds: 4, maxUsd: 80 });
+    // A ceiling the owner moved since (an answer, by hand) is the contract's: the form does not take it back.
+    const moved = setup({ phase: "discovery", budget: { maxUsd: 120 } }, { ...INTAKE, budget: { maxUsd: 80 } });
+    expect(item(moved, "max-usd")).toMatchObject({ value: 120, from: "state" });
+  });
+
   it("an unreadable state is refused, never replaced by a fresh one", () => {
     const dir = setup();
     const revision = contractView(dir).revision;

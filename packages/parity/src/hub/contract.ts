@@ -201,6 +201,8 @@ export function contractView(dir: string): ContractView {
   add("budget", "fix-rounds", b.fixRounds, i.budget?.fixRounds);
   add("budget", "max-parallel", b.maxParallel, i.budget?.maxParallel);
   add("budget", "tokens", b.tokens, undefined);
+  // The run's total dollar ceiling (`run-ceiling.ts`). No default: unset is no ceiling, as before it existed.
+  add("budget", "max-usd", b.maxUsd, i.budget?.maxUsd);
   add("budget", "max-pr-files", b.maxPrFiles, i.budget?.maxPrFiles, 25);
   add("budget", "max-pr-lines", b.maxPrLines, i.budget?.maxPrLines, 800);
   // Where an optimize run's rounds stop (`OPTIMIZE_BUDGET`), said before anyone confirms one.
@@ -415,6 +417,7 @@ export function confirmContract(
       stackPrs: fresh("pr-mode"),
       fixRounds: fresh("fix-rounds"),
       maxParallel: fresh("max-parallel"),
+      maxUsd: fresh("max-usd"),
       maxPrFiles: fresh("max-pr-files"),
       maxPrLines: fresh("max-pr-lines"),
     });

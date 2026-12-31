@@ -580,6 +580,7 @@ export const ITEM_WORD: Record<string, string> = {
   "fix-rounds": "Rodadas de correção",
   "max-parallel": "Agentes ao mesmo tempo",
   tokens: "Limite de tokens",
+  "max-usd": "Teto de gasto",
   "max-pr-files": "Arquivos por PR",
   "max-pr-lines": "Linhas por PR",
   mode: "Autonomia",
@@ -645,6 +646,9 @@ export function mergeWords(v: unknown): string {
  */
 export function valueWords(i: Pick<ContractItem, "item" | "value" | "from">): string | null {
   const v = i.value;
+  // The run's dollar ceiling (`run-ceiling.ts`) has no default: unset is no ceiling, never "the run's default".
+  if (i.item === "max-usd")
+    return typeof v === "number" ? `até US$ ${v}, a preço de tabela` : "sem teto";
   if (v === null || v === undefined)
     return i.from === "unset" ? "o padrão da execução" : "sem limite";
   if (i.item === "target" && typeof v === "string") return TARGET_WORD[v] ?? null;

@@ -449,6 +449,8 @@ describe("the contract and the route, in words", () => {
     expect(valueWords({ item: "hard-stops", value: ["deploy", "delete"], from: "default" })).toBe(
       "publicar, apagar algo",
     );
+    expect(valueWords({ item: "max-usd", value: null, from: "unset" })).toBe("sem teto");
+    expect(valueWords({ item: "max-usd", value: 80, from: "state" })).toBe("até US$ 80, a preço de tabela");
     expect(valueWords({ item: "pr-mode", value: false, from: "intake" })).toBe(
       "cada correção entra sozinha",
     );

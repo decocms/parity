@@ -42,6 +42,7 @@ import { type ApprovalAnswer, askOwner } from "./dispatch-approval.ts";
 import { type RepoFacts, type Wip, repoFacts, saveWip, targetBranch } from "./dispatch-git.ts";
 import { LAYER, type Policy, type Verdict, judge } from "./dispatch-policy.ts";
 import { dispatchTools } from "./dispatch-tools.ts";
+import { admitDispatch, releaseDispatch } from "./run-ceiling.ts";
 
 export interface DispatchInput {
   /** The migration's `.parity/`. */
@@ -378,6 +379,14 @@ export async function dispatch(
     throw e;
   }
   const repo = await repoFacts(input.cwd, targetBranch(dir));
+  // The run's dollar ceiling (`run-ceiling.ts`). Checked here, and not before the await above: from this check to the
+  // `agent-start` that counts this dispatch, nothing awaits, so agents started together cannot pass on one reading.
+  const over = admitDispatch(dir, { id, maxBudgetUsd: input.maxBudgetUsd });
+  if (over)
+    return {
+      ...{ status: "parked", dispatchId: id, sessionId: null, costUsd: 0, stepsLost: 0 },
+      ...{ reason: over.reason, questionId: over.questionId },
+    };
 
   const controller = new AbortController();
   const abort = (why: string) => controller.abort(new Error(why));
@@ -394,6 +403,7 @@ export async function dispatch(
     return await ended;
   } finally {
     untrack(id);
+    releaseDispatch(dir, id);
     input.signal?.removeEventListener("abort", onAbort);
   }
 }
@@ -456,6 +466,8 @@ async function run(input: DispatchInput, deps: DispatchDeps, x: Context): Promis
       model,
       session: HUB_SESSION,
       source: "dispatch",
+      // What it may cost at most: a running dispatch, or one nobody could price, counts at it (`run-ceiling.ts`).
+      maxBudgetUsd: input.maxBudgetUsd,
       // The parity commands it was told to run, by name, as this version of its file and its brief say
       // (`parity tools`): the brief is not kept anywhere else, and the agent file changes between versions.
       expects: { agent: namedCommands(def.prompt), brief: namedCommands(input.prompt) },

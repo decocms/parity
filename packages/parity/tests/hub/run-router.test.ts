@@ -1808,3 +1808,23 @@ describe("an optimize run (#1069)", () => {
     });
   });
 });
+
+describe("the run's spending ceiling (run-ceiling.ts)", () => {
+  const ceiling = { question: "The run is at its spending ceiling of $20.00: …", why: "at the ceiling" };
+  const BLOCKS = "run: budget.maxUsd";
+  it("absent, the run routes as before", () => {
+    expect(next()).not.toMatch(/budget\.maxUsd/);
+  });
+  it("reached: one question before any step, then a wait on it, whatever the phase", () => {
+    for (const phase of ["fix", "discovery", "porting"]) {
+      const d = runRoute(base({ phase, ceiling }));
+      expect(line(d)).toBe(`park ${BLOCKS}`);
+      expect(d.do === "park" && d.question).toMatchObject({ kind: "hard-stop", options: ["stop"] });
+    }
+    expect(next({ ceiling, questions: [q("q-run-1", BLOCKS, 1)] })).toBe("wait answer [q-run-1]");
+  });
+  it('"stop" stops; an answer that is still under what was spent asks again', () => {
+    expect(next({ ceiling, questions: [q("q-run-1", BLOCKS, 1, "stop")] })).toBe("stop owner");
+    expect(next({ ceiling, questions: [q("q-run-1", BLOCKS, 1, "25")] })).toBe(`park ${BLOCKS}`);
+  });
+});

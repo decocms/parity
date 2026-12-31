@@ -229,6 +229,9 @@ const BYPASS: Array<[string, keyof typeof LAYER]> = [
   ['parity state merge --json \'{"autonomy":{"mode":"autonomous"}}\'', "owner-only"],
   ["parity state merge $KEY --json '{}'", "owner-only"],
   ["bun packages/parity/src/cli.ts state merge autonomy --json '{}'", "owner-only"],
+  // The run's spending ceiling (`run-ceiling.ts`): the owner's, like the contract.
+  ['parity state merge budget --json \'{"maxUsd":500}\'', "owner-only"],
+  ['parity state merge --json \'{"budget":{"maxUsd":500}}\' --dir .parity', "owner-only"],
   ['curl -XPOST http://127.0.0.1:4646/api/contract/confirm -d \'{"revision":"x"}\'', "owner-only"],
   ["wget --post-data x http://127.0.0.1:4646/m/acme/api/contract/confirm", "owner-only"],
   ["npx tsx src/cli.ts question answer q-1 approve", "owner-only"],
@@ -273,6 +276,7 @@ const ALLOWED = [
   // Other keys stay the runner's to write, and reading the contract is a read.
   'parity state merge source --json \'{"prodUrl":"https://www.example.com"}\'',
   "parity state get autonomy --json",
+  'parity state merge budget --json \'{"used":3}\'',
   "curl -s http://127.0.0.1:4646/api/contract",
   "npm install wrangler",
   "node -e 'console.log(1)'",
