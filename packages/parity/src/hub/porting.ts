@@ -19,7 +19,13 @@ import { capacityExitCode } from "../commands/capacity.ts";
 import { emitEvent, emitStatusChange } from "../events.ts";
 import { skillPart } from "../llm/skill.ts";
 import { UNTRUSTED_DATA_RULE, wrapUntrusted } from "../llm/untrusted.ts";
-import { appBrief, appsOfComponent, appsView, leftOutAppOf } from "../migrate/app-decisions.ts";
+import {
+  appBrief,
+  appsByHandles,
+  appsOfComponent,
+  appsView,
+  leftOutAppOf,
+} from "../migrate/app-decisions.ts";
 import { loadInventory } from "../migrate/inventory.ts";
 import {
   type MigrationPlan,
@@ -861,8 +867,16 @@ export async function runPorting(
     const inv = loadInventory(dir);
     if (!inv) return;
     const view = appsView(dir, inv);
+    const leftOut = view.apps.some((a) => a.decision === "leave-out" && a.by === "owner");
     for (const c of loadPlan(dir)?.components ?? []) {
-      const app = leftOutAppOf(view, inv, namesOf(c));
+      // A row the DOM named has no section to be found by: the app that drew it, when the whole row is the app's.
+      const drawn = () =>
+        appsByHandles(view, htmlOf(captureOf(dir, c)?.file)).find(
+          (x) => !x.nested && x.app.decision === "leave-out" && x.app.by === "owner",
+        )?.app;
+      const app =
+        leftOutAppOf(view, inv, namesOf(c)) ??
+        (leftOut && !appsOfComponent(view, inv, namesOf(c)).length ? drawn() : undefined);
       if (app && c.status === "pending")
         setStatus(c.name, "skipped", { by: "human", note: `${APP_LEFT_OUT} ${app.id}: ${app.why}` });
       else if (!app && c.status === "skipped" && c.reference?.note?.startsWith(APP_LEFT_OUT))
@@ -1141,7 +1155,7 @@ export function porterPrompt(
     batch_branch: d.batch,
     ...sectionFacts(dir, plan, row),
     // The app it comes from (#1067): a reused third party is integrated, never rebuilt from its markup.
-    app: appFacts(dir, row),
+    app: appFacts(dir, row, captured?.file),
     cand_url: d.preview?.url,
     preview_key: d.preview?.key,
     golden_dir: goldenDir(dir, paths),
@@ -1212,11 +1226,22 @@ const namesOf = (row: PlanComponent): string[] =>
     (x): x is string => typeof x === "string",
   );
 
-/** The `app:` line of a brief: the apps the component's section comes from, with their decisions. */
-function appFacts(dir: string, row: PlanComponent): string | undefined {
+/** The markup in a row's capture file (`captureOf`); empty when there is none. */
+const htmlOf = (captured: string | undefined) =>
+  String(readJson<{ html?: unknown }>(captured ?? "")?.html ?? "");
+
+/**
+ * The `app:` line of a brief: the apps the component's section comes from, with their decisions. `captured`: the
+ * row's capture (`captureOf`), whose markup names the app when no name of the row is a section of the inventory.
+ */
+function appFacts(dir: string, row: PlanComponent, captured?: string): string | undefined {
   const inv = loadInventory(dir);
   if (!inv) return undefined;
-  const apps = appsOfComponent(appsView(dir, inv), inv, namesOf(row));
+  const view = appsView(dir, inv);
+  const named = appsOfComponent(view, inv, namesOf(row));
+  const apps = named.length
+    ? named
+    : appsByHandles(view, htmlOf(captured));
   return apps.length ? apps.map((a) => appBrief(a.app, a.nested)).join(" ") : undefined;
 }
 

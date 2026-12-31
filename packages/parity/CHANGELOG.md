@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **A VTEX IO store seen only from outside: the header, the footer and every row reach the content (#908).** The
+  content step wrote no header and no footer decofile for a real store: Store Framework serialises them in the slots
+  around the page (`$before_header.full`, `$after_footer`), which the capture drops, and the step read them as rows of
+  the page. It now reads them there, and a link a desktop and a mobile menu both hold is written once. A row that gives
+  no section and said nothing (a third party's widget with no text of its own) is now an item of `content-open.json`
+  naming it, not a block that vanished; and that file keeps what an earlier slice's run recorded about its pages, where
+  each slice's run used to rewrite it with its own pages only. A porter is now told the app a component comes from, and
+  its decision, also when the DOM named the row (`reviews`) and not its block: the CSS handles of its captured markup
+  (`<vendor>-<app>-<major>-x-…`) name the app.
+  A row that only holds the app's widget is told so, and is still built when the app is left out; a row
+  the app drew whole is skipped then.
 * **QA lists every defect in one pass, and the fixer reads the whole of each.** On a real run one card was refused
   four times, each for one new defect, with a build, a review and a QA between them. QA now goes through every
   viewport and every page a shared change reaches before it answers; a verdict that names a defect goes to the fixer
@@ -20,17 +31,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   none and asks for the hand-over. The question about GitHub Actions accepts leaving them off.
 
 ### Added
-
-* **Candidate lessons from finished migrations: `parity lesson candidates <folders...>` and `parity lesson accept <id>
-  <folders...>`.** What a finished migration's agents found out stayed in its `.parity/`, so the next migration of
-  the same stack found it out again. `candidates` reads several finished records and prints, per problem (the same
-  signature a brief uses), what to look for, what to do, in how many migrations and the run, card and PR that proved
-  each, ordered by migrations, then by what the record spent finding it out. The bar is a lesson's: merged, measured
-  at the target after the merge, passed by QA, not reversed (the same code the hub learns by). An older record that
-  lacks a field is listed apart as not proven, with what it lacks. A selector or a cause needs proof in two
-  migrations. It writes nothing and calls no model; it prints no path, store name or address, and says what it read
-  (an empty folder is "empty"). A signed-in organization's migration is not read. `accept` takes one candidate into
-  the shared home with its evidence, through the promote path, marked as an agent's words.
 
 * **An optimize run keeps going until the score stops (#1069).** After a round, the run measures again and takes the
   costliest cause left, one cause per round, in the run's own rounds. It stops on a fact, written with its numbers:
@@ -50,6 +50,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   critical still count; an unknown or same product compares as before. `report.json` gains `products` (which product
   each side shows, what was not compared, and `comparable`), a `products-differ` caveat sits under the score, a page
   with nothing comparable left has no page score instead of 100, and the hub's brief for the page says it in one line.
+* **Candidate lessons from finished migrations: `parity lesson candidates <folders...>` and `parity lesson accept <id>
+  <folders...>`.** What a finished migration's agents found out stayed in its `.parity/`, so the next migration of
+  the same stack found it out again. `candidates` reads several finished records and prints, per problem (the same
+  signature a brief uses), what to look for, what to do, in how many migrations and the run, card and PR that proved
+  each, ordered by migrations, then by what the record spent finding it out. The bar is a lesson's: merged, measured
+  at the target after the merge, passed by QA, not reversed (the same code the hub learns by). An older record that
+  lacks a field is listed apart as not proven, with what it lacks. A selector or a cause needs proof in two
+  migrations. It writes nothing and calls no model; it prints no path, store name or address, and says what it read
+  (an empty folder is "empty"). A signed-in organization's migration is not read. `accept` takes one candidate into
+  the shared home with its evidence, through the promote path, marked as an agent's words.
+
 * **Only make it faster: an optimize run (#1069).** The new-migration form has a fourth choice under "Como?", "Só
   otimizar, sem migrar", offered for a site on deco TanStack or FastStore with its repository. It migrates nothing: the
   site's own repository is the source and the target (intake `kind: "optimize"`), the work goes to `parity/optimize`

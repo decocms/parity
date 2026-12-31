@@ -172,6 +172,69 @@ describe("buildDecofiles", () => {
     expect(written).not.toContain("showBadge");
   });
 
+  it("writes the header and the footer a store serialises in the slots around the page (#908)", () => {
+    // As the capture leaves them: the `$` slot itself is dropped (`readVtexBlockTree`), its blocks are kept.
+    const slotted = [
+      block("store.home/$before_header.full/header.full"),
+      block("store.home/$before_header.full/header.full/header-layout.desktop"),
+      block("store.home/$before_header.full/header.full/header-layout.desktop/menu#d"),
+      block("store.home/$before_header.full/header.full/header-layout.desktop/menu#d/menu-item#a", {
+        itemProps: { text: "Women", href: "/women" },
+      }),
+      // The same menu again in the phone's header: one link, not two.
+      block("store.home/$before_header.full/header.full/header-layout.mobile"),
+      block("store.home/$before_header.full/header.full/header-layout.mobile/menu#m"),
+      block("store.home/$before_header.full/header.full/header-layout.mobile/menu#m/menu-item#a", {
+        itemProps: { text: "Women", href: "/women" },
+      }),
+      // False positive: a slot that is not the header's holds no header link.
+      block("store.home/$before_promo-bar/link#promo", { label: "Promo", href: "/promo" }),
+      block("store.home/rich-text#promo", { text: "Free shipping" }),
+      block("store.home/$after_footer/menu#help", { title: "Help" }),
+      block("store.home/$after_footer/menu#help/menu-item#faq", {
+        itemProps: { text: "FAQ", href: "/faq" },
+      }),
+      block("store.home/$after_footer/rich-text#copy", { text: "© 2026 Acme" }),
+    ];
+    const { files, pages } = buildDecofiles({
+      pages: PAGES.slice(0, 1),
+      blocks: slotted,
+      images: {},
+    });
+    expect(files[".deco/blocks/Header.json"]).toMatchObject({
+      __resolveType: "site/sections/Header.tsx",
+      links: [{ label: "Women", href: "/women" }],
+    });
+    expect(files[".deco/blocks/Footer.json"]).toEqual({
+      __resolveType: "site/sections/Footer.tsx",
+      columns: [{ heading: "Help", links: [{ label: "FAQ", href: "/faq" }] }],
+      copyright: "© 2026 Acme",
+    });
+    // The page holds its own rows only: the layout is not a section of it.
+    expect(pages).toEqual([
+      { path: "/", file: ".deco/blocks/pages-home.json", sections: ["site/sections/RichText.tsx"] },
+    ]);
+  });
+
+  it("names a row that gives no section and said nothing, never leaves it out in silence (#908)", () => {
+    const rows = [
+      block("store.home/rich-text#promo", { text: "Free shipping" }),
+      // A third party's widget: an id, no text, nothing a section here maps.
+      {
+        ...block("store.home/reviews-carousel#home", { storeKey: "ak-1" }),
+        component: "thirdco.reviews@2.x/Reviews",
+      },
+      block("store.home/custom-countdown#black", { label: "Black Friday starts in" }),
+    ];
+    const { open, pages } = buildDecofiles({ pages: PAGES.slice(0, 1), blocks: rows, images: {} });
+    expect(pages[0]?.sections).toEqual(["site/sections/RichText.tsx"]);
+    expect(open.map((o) => `${o.at}: ${o.what.split(":")[0]}`)).toEqual([
+      "store.home/reviews-carousel#home: nothing written for reviews-carousel (thirdco.reviews@2.x)",
+      // Said once, by what already named it.
+      "store.home/custom-countdown#black: not placed",
+    ]);
+  });
+
   it("gives the same bytes for the same capture", () => {
     const a = build();
     const b = build();
