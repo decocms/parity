@@ -74,6 +74,41 @@ describe("the hub's inventory step", () => {
     expect(ends(dir)).toMatchObject([{ status: "complete" }]);
   });
 
+  it("apps nothing classifies end in ONE question for the store, named in the step's end (#1067)", async () => {
+    const dir = migration(
+      { autonomy: { ...CONFIRMED, decisions: "owner" } },
+      {
+        site: { prodUrl: "https://acme.example.com" },
+      },
+    );
+    const app = (vendor: string, name: string) => ({
+      vendor,
+      name,
+      major: 1,
+      origin: "third-party" as const,
+      sections: ["header"],
+      templates: ["home-1"],
+      decision: null,
+    });
+    const crawl = async () => ({
+      ok: true as const,
+      inventory: inv({
+        apps: [app("chatco", "chat"), app("quizco", "quiz")],
+        appsRead: { state: "read" },
+      }),
+    });
+    const out = await runInventory({ dir }, { crawl });
+    expect(out).toMatchObject({ status: "complete", apps: { asked: "q-inventory-apps-1" } });
+    const questions = readJsonl(join(dir, "questions.jsonl"));
+    expect(questions.length).toBe(1);
+    expect(questions[0]?.question).toContain("chatco.chat@1.x, quizco.quiz@1.x");
+    // Run again: the open question stands, no second one.
+    expect(await runInventory({ dir }, { crawl })).toMatchObject({
+      apps: { open: "q-inventory-apps-1" },
+    });
+    expect(readJsonl(join(dir, "questions.jsonl")).length).toBe(1);
+  });
+
   it("a partial one says the bound and what it left", async () => {
     const dir = migration({ source: { prodUrl: "https://acme.example.com" } });
     const out = await runInventory(

@@ -72,7 +72,15 @@ One server, two faces:
     its words, is one click away ("Ver o motivo técnico").
   - **How much is done**: the store's % from the inventory (`GET /api/inventory`, each page kind once), pages
     ready, the score of record and the estimate, and a table of page kinds: routes, % migrated, parity score
-    (the lowest of its templates), next step. No inventory and no plan: not drawn.
+    (the lowest of its templates), next step. No inventory and no plan: not drawn. A kind whose score leaves a
+    section out because its app was left out says so under its name ("a nota não cobre: …"). Below the table,
+    **Apps da loja**: each app, whose it is (da VTEX, de terceiro, da própria loja), where it shows, its decision
+    and who made it ("sugestão do hub" apart from "decidido por você"), and why in plain words. A block tree
+    not read reads "Os apps não foram lidos", never an empty list. In the loopback cockpit (`writes`) and,
+    on the hub, for its admin, each row has **Mudar**: `POST /api/inventory/app {app, decision, reason}` (on the
+    hub `x-parity-admin`, 403 without it), written as the owner's (never `delegated`); `leave-out` needs the
+    reason. Porting skips a pending component whose own app the owner left out, and takes it back to `pending`
+    when that decision changes: both when porting starts, so a change during it holds from the next start.
   - **Now** (agents and workers) while it runs, then **Custo e tempo** (`/api/time`, and `/api/cost` where the
     hub has it: a total with a part unpriced is "pelo menos"). A panel with nothing to say is not drawn.
   - **Detalhes**, closed and mounted only when opened: the go-live checklist, the contract item by item in
@@ -548,12 +556,17 @@ porting (`porting`, `migrate-script`, `build-green` and the fix loop's phases): 
 - `failed` (nothing read, the structure of most pages not recognised, no URL) is tried once more; a second failure
   parks `run: inventory` with the last reason when the run reaches the plan, triage or porting, never earlier: the
   setup does not need it. A failed try keeps the last good `inventory.json`.
-- Each try ends with `inventory-end {status, reason, routes?, templates?, sections?, attention?, left?}`
+- After a try that wrote `inventory.json`, the apps nothing could classify (#1067, `docs/cli.md`) go into ONE
+  question for the store (`q-inventory-apps-<n>`, judgement), not one per app; a question already open is left
+  as it is. Under `autonomy.decisions: "delegated"` they are decided `port` instead, each a `decision` event and
+  a `state.decisions` entry with `delegated: true`. The end carries `apps: {asked? | open? | decided? | error?}`.
+- Each try ends with `inventory-end {status, reason, routes?, templates?, sections?, attention?, left?, apps?}`
   (`inventory-start {prod}` before it reads), and the router's decisions about it are in the step ledger like
   any step's. It makes no model call.
 
-`GET /m/<id>/api/inventory` (and the `INVENTORY` tool) returns `{inventory, progress}`: the inventory as written
-and `parity inventory --progress`'s figures (`docs/cli.md`). `inventory: null` = never run;
+`GET /m/<id>/api/inventory` (and the `INVENTORY` tool) returns `{inventory, progress, apps}`: the inventory as written,
+`parity inventory --progress`'s figures (`docs/cli.md`) and each app with its decision (`state: read | not-read |
+no-inventory`, `apps[]` with `decision`, `by`, `why`, `how`, `excludes`, and `undecided`). `inventory: null` = never run;
 `progress.measured: false` = not measured. A template no plan page stands for is in `progress.uncovered`: the
 plan must cover the inventory. So the `plan` step asks the capture (`--pages`) for one page of each template in
 the route scope; one left with no page (it did not load) is in `plan-end`'s `uncovered: [{template, page}]`.

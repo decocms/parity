@@ -25,6 +25,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   stores nor that a list exists, and a hub with no list behaves as before. New routes: `GET /api/store-source/rows`,
   `GET|PUT|DELETE /api/store-source`, `POST /api/store-source/test`.
 
+* **One decision for each app of a VTEX IO store, and sections from a left-out app out of the score (#1067).**
+  The inventory now lists, per app, the pages it shows on, the evidence (the block that names it, the script or
+  public endpoint its pages load) and the hosts it loads from; a third-party script with no block is an app of its
+  own, and a store whose block tree was not read says "not read", never "no apps". Each app has a decision:
+  `reuse`, `port` or `leave-out` (with a reason), recorded like a coverage waiver (`state.decisions` and a
+  `decision` event, `surface: "app"`). Undecided apps get a suggestion by kind (native: the target's section or
+  port; a third party with a script: reuse; the store's own: port), and the ones nothing classifies become one
+  question for the whole store, or are decided `port` under a delegation. A porter's brief names the app a
+  component comes from and its decision: a reused service is integrated from its script or endpoint, never copied
+  from its markup. A section whose app is left out leaves the page's score, and the score says what it does not
+  cover: in `parity run`'s text and report (`notCovered`), in `parity inventory --progress` and on the hub's page
+  row. The hub lists the apps with their decisions in Portuguese, and the owner changes one there (the
+  admin token) or in the local cockpit. A component whose own app the owner left out gets no porter.
 * **A card's agents start from what its earlier agents read and measured (#1081).** On one card of a real run,
   its agents read the same 45 files 150 times and fetched one production address 32 times. Each dispatch of a card
   now gets a section, under 6,000 characters, that code builds without a model call. Reviewer, security, QA and a

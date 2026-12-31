@@ -17,6 +17,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as cheerio from "cheerio";
+import { registrableDomain } from "../checks/lib/staging.ts";
 import {
   type PlatformApp,
   type PlatformPage,
@@ -24,6 +25,7 @@ import {
   platformSections,
 } from "../engine/platforms/index.ts";
 import type { PageKind } from "../engine/sitemap-discover.ts";
+import type { NotCovered } from "./app-decisions.ts";
 import { normPath } from "./coverage.ts";
 import type { MigrationPlan } from "./plan.ts";
 
@@ -90,12 +92,31 @@ export interface AttentionItem {
   detail: string;
 }
 
-export interface InventoryApp extends PlatformApp {
+/** A host outside the store that a page loads from: a script tag, or an address the page's own code calls. */
+export interface PageHost {
+  host: string;
+  kind: "script" | "endpoint";
+  /** The first address seen on it, cut to {@link MAX_URL}: the public id a reuse needs is usually in it. */
+  url: string;
+}
+
+export interface InventoryApp extends Omit<PlatformApp, "major"> {
+  /** Absent for an app known only by the host it loads from: no block names it, so there is no version. */
+  major?: number;
   /** Where it is used: section ids (it ships the section or something inside it), or a platform slot. */
   sections: string[];
   /** The templates it is in. */
   templates: string[];
-  /** reuse / leave out / port: the owner's, in the next slice (#1067). Never decided here. */
+  /** Pages read that show it (the first few). */
+  pages?: string[];
+  /** What says it is there, one line each: the block that names it, the script or address it loads. */
+  evidence?: string[];
+  /** The hosts outside the store it loads from (scripts, public endpoints): how a reuse calls the same service. */
+  hosts?: PageHost[];
+  /**
+   * Always null here: an inventory is rewritten by each crawl, and a decision is the owner's. Decisions live
+   * in `state.decisions` and the `decision` events (`app-decisions.ts`), read beside it.
+   */
   decision: null;
 }
 
@@ -132,11 +153,20 @@ export interface Inventory {
   sections: InventorySection[];
   attention: AttentionItem[];
   apps: InventoryApp[];
+  /**
+   * Whether the apps list could be built from a block tree. `not-read` is not "no apps": a store whose
+   * tree was not in any page read has apps nobody listed, and only its script hosts are in `apps`.
+   * Absent in an inventory written before this field: read as not read unless `apps` holds a block's app.
+   */
+  appsRead?: { state: "read" | "not-read"; why?: string };
 }
 
 const MAX_MEMBERS = 50;
 const MAX_EXAMPLES = 3;
 const MAX_LINKED_FROM = 5;
+const MAX_APP_PAGES = 5;
+const MAX_EVIDENCE = 6;
+const MAX_URL = 200;
 /** A large store's sitemap lists tens of thousands of products: past this, they are counted, not kept. */
 export const MAX_ROUTES_KEPT = 5000;
 
@@ -245,6 +275,49 @@ export interface PageStructure {
   /** Absent, as `page`: the platform's markup does not say. */
   apps?: Array<{ app: PlatformApp; in: string }>;
   page?: PlatformPage;
+  /** Hosts outside the store the page loads from (`thirdPartyHosts`): set by the crawl, which knows the store's host. */
+  hosts?: PageHost[];
+}
+
+/** The platform's own hosts: its CDN and APIs serve every VTEX store, so they are no app of this one. */
+const PLATFORM_HOST =
+  /(?:^|\.)(?:vtex(?:assets|img|commercestable|commercebeta|local|-io)?|myvtex|vtexcommerce|vtexcrm|vtexinternal)\.(?:com|com\.br|net|app)$/i;
+
+/**
+ * The hosts outside the store a page loads from: each `<script src>` (a widget, a tag) and each absolute
+ * address written inside an inline script (the public endpoint a widget's own code calls, with the ids it
+ * sends). Links and images are not services the new site calls, so `href`/`img` are not read. Same
+ * registrable domain as the store, and the platform's own CDN, are not third parties.
+ */
+export function thirdPartyHosts(html: string, storeHost: string): PageHost[] {
+  const own = registrableDomain(storeHost.replace(/^www\./i, "").toLowerCase());
+  const out = new Map<string, PageHost>();
+  const add = (raw: string, kind: PageHost["kind"]) => {
+    let u: URL;
+    try {
+      u = new URL(raw.startsWith("//") ? `https:${raw}` : raw);
+    } catch {
+      return;
+    }
+    if (!/^https?:$/.test(u.protocol)) return;
+    const host = u.hostname.toLowerCase();
+    if (registrableDomain(host) === own || PLATFORM_HOST.test(host) || !host.includes(".")) return;
+    const prev = out.get(host);
+    // A script tag is stronger evidence than an address in code: it is what the widget IS.
+    if (prev && (prev.kind === "script" || kind === "endpoint")) return;
+    out.set(host, { host, kind, url: `${u.origin}${u.pathname}${u.search}`.slice(0, MAX_URL) });
+  };
+  for (const [, attrs, body] of html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)) {
+    const src = attrs?.match(/\bsrc\s*=\s*["']([^"']+)["']/i)?.[1];
+    if (src) add(src, "script");
+    // JSON blobs the platform inlines (the block tree, the state) are content, not calls the page makes.
+    else if (body && !/^\s*[{[]|__RUNTIME__|__STATE__/.test(body) && body.length < 200_000)
+      for (const [m] of body.matchAll(
+        /(?:https?:)?\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/[^\s"'`<>)\\]*)?/gi,
+      ))
+        add(m, "endpoint");
+  }
+  return [...out.values()];
 }
 
 /**
@@ -374,16 +447,55 @@ export function buildInventory(c: CrawlRecord): Inventory {
   });
 
   const apps = new Map<string, InventoryApp>();
+  const seenOn = (a: InventoryApp, path: string, template: string, line: string) => {
+    if (!a.templates.includes(template)) a.templates.push(template);
+    a.pages ??= [];
+    if (!a.pages.includes(path) && a.pages.length < MAX_APP_PAGES) a.pages.push(path);
+    a.evidence ??= [];
+    if (!a.evidence.includes(line) && a.evidence.length < MAX_EVIDENCE) a.evidence.push(line);
+  };
+  let treeRead = 0;
   for (const [path, template] of templateOf) {
     const s = c.reads.get(path)?.structure;
+    // The block tree was read when the platform's adapter handed over its apps (an empty list included).
+    if (s?.apps) treeRead++;
     const uses =
       s?.apps ?? s?.sections.flatMap((x) => (x.app ? [{ app: x.app, in: x.id }] : [])) ?? [];
     for (const { app, in: where } of uses) {
       const key = `${app.vendor}.${app.name}@${app.major}`;
       const a = apps.get(key) ?? { ...app, sections: [], templates: [], decision: null };
       if (!a.sections.includes(where)) a.sections.push(where);
-      if (!a.templates.includes(template)) a.templates.push(template);
+      seenOn(a, path, template, `block tree: ${app.vendor}.${app.name}@${app.major}.x in ${where}`);
       apps.set(key, a);
+    }
+  }
+  // Hosts the pages load from. One that names an app's vendor is that app's service (how a reuse calls it);
+  // any other is a third party of its own, known only by its host: a tag, a chat, a widget with no block.
+  const compact = (x: string) => x.toLowerCase().replace(/[^a-z0-9]/g, "");
+  for (const [path, template] of templateOf) {
+    for (const h of c.reads.get(path)?.structure?.hosts ?? []) {
+      const name = compact(h.host);
+      const owner = [...apps.values()].find(
+        (a) =>
+          a.origin !== "native" &&
+          a.major !== undefined &&
+          compact(a.vendor).length >= 4 &&
+          name.includes(compact(a.vendor)),
+      );
+      const domain = registrableDomain(h.host);
+      const a = owner ??
+        apps.get(`host:${domain}`) ?? {
+          vendor: domain,
+          name: domain,
+          origin: "third-party" as const,
+          sections: [],
+          templates: [],
+          decision: null,
+        };
+      a.hosts ??= [];
+      if (!a.hosts.some((x) => x.host === h.host)) a.hosts.push(h);
+      seenOn(a, path, template, `${h.kind}: ${h.url}`);
+      if (!owner) apps.set(`host:${domain}`, a);
     }
   }
 
@@ -478,6 +590,14 @@ export function buildInventory(c: CrawlRecord): Inventory {
     sections,
     attention,
     apps: [...apps.values()],
+    appsRead: treeRead
+      ? { state: "read" }
+      : {
+          state: "not-read",
+          why: templateOf.size
+            ? `no page read carried a block tree (${top?.[0] ?? "no platform recognised"}): its apps were not listed, only the hosts its pages load from`
+            : "no page was read",
+        },
   };
 }
 
@@ -519,6 +639,11 @@ export interface TemplateProgress {
   score: { value: number | null; page: string; runId: string } | null;
   /** A plan page stands for it; false = an open item: the plan does not cover this template. */
   covered: boolean;
+  /**
+   * Its sections the score does not cover: an app of theirs was left out (#1067). Listed beside `score`
+   * always, so a number that skipped a section never reads as the whole template. Absent = none.
+   */
+  notCovered?: NotCovered[];
 }
 
 export interface InventoryProgress {
@@ -565,6 +690,8 @@ export function inventoryProgress(
   inv: Inventory | null,
   plan: PlanLike | null,
   scores: Map<string, { score: number | null; runId: string }> = new Map(),
+  /** Sections whose app the owner left out (`notCoveredBy`): left out like a skipped row, with the app's reason. */
+  appsLeftOut: NotCovered[] = [],
 ): InventoryProgress {
   const empty = (why: string): InventoryProgress => ({
     measured: false,
@@ -605,9 +732,13 @@ export function inventoryProgress(
     const leftOut: TemplateProgress["leftOut"] = [];
     const unplanned: string[] = [];
     let migrated = 0;
+    const notCovered = appsLeftOut.filter((n) => all.includes(n.section));
     for (const id of all) {
       const row = rowFor(id);
-      if (!row) unplanned.push(id);
+      const app = notCovered.find((n) => n.section === id);
+      if (app)
+        leftOut.push({ section: id, status: "app left out", reason: `app ${app.app}: ${app.why}` });
+      else if (!row) unplanned.push(id);
       else if (LEFT_OUT.has(row.status))
         leftOut.push({
           section: id,
@@ -632,6 +763,7 @@ export function inventoryProgress(
       pct: plan && all.length ? Math.round((migrated / all.length) * 100) : null,
       score: scored?.r ? { value: scored.r.score, page: scored.page, runId: scored.r.runId } : null,
       covered: pages.length > 0,
+      ...(notCovered.length ? { notCovered } : {}),
     };
   });
   if (!plan) return { ...empty("no plan: nothing says what was migrated"), templates };

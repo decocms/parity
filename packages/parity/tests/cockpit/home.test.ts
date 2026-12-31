@@ -507,6 +507,7 @@ describe("the table of pages", () => {
       pct: 100,
       score: 100,
       next: "pronta",
+      notCovered: [],
     });
     expect(rows?.[1]).toEqual({
       kind: "pdp",
@@ -515,7 +516,22 @@ describe("the table of pages", () => {
       pct: 75,
       score: 80,
       next: "migrar 2 seções",
+      notCovered: [],
     });
+  });
+  it("a score that leaves a section out says which, once per kind, with its app (#1067)", () => {
+    const off = [
+      { section: "footer#main", app: "acme.footer@1.x", why: "the new site has its own" },
+    ];
+    const rows = pageRows({
+      inventory: { kinds: { pdp: { routes: 10 } } },
+      progress: progress([
+        t("pdp-a", "pdp", { score: { value: 95, page: "/p", runId: "r" }, notCovered: off }),
+        t("pdp-b", "pdp", { score: { value: 90, page: "/q", runId: "r" }, notCovered: off }),
+      ]),
+    });
+    expect(rows?.length).toBe(1);
+    expect(rows?.[0]?.notCovered).toEqual(["footer#main (app acme.footer@1.x)"]);
   });
   it("no inventory, or one with no template, draws no table", () => {
     expect(pageRows(null)).toBeNull();

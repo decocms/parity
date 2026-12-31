@@ -1,7 +1,8 @@
 import { readFileSync } from "node:fs";
+import { namesComponent } from "../diff/decision-match.ts";
 import { FAIL_SCORE_CAP, capTriggers, computeScore } from "../engine/verdict.ts";
 import { discoverRuns } from "../storage/fs.ts";
-import type { Issue } from "../types/schema.ts";
+import type { ExpectedDivergence, Issue } from "../types/schema.ts";
 import { compared, hostOf, measuredThisProd, normPath } from "./coverage.ts";
 import type { PageReading, Together } from "./milestones.ts";
 import { loadPlan } from "./plan.ts";
@@ -32,13 +33,19 @@ export function pageScoresOfRecord(
   paths: string[],
   /** Standalone QA: only this QA's runs (it has no plan to take the prod host from). */
   keep?: (r: RawRun) => boolean,
+  /**
+   * Sections decided out of the score NOW (an app left out, #1067), read as the run would: a finding that
+   * names one is not counted, a critical one still is. Applied at read time, so a run measured before the
+   * decision does not keep holding the page down over a section nobody will build.
+   */
+  accept: ExpectedDivergence[] = [],
 ): Map<string, PageReading> {
   const out = new Map<string, PageReading>();
   for (const { id, r, seen } of eligibleRuns(dir, output, keep)) {
     if (out.size === paths.length) break;
     for (const path of paths) {
       if (out.has(path) || seen.get(normPath(path))?.state !== "covered") continue;
-      out.set(path, { score: scoreIn(r, path), runId: id });
+      out.set(path, { score: scoreIn(r, path, accept), runId: id });
     }
   }
   return out;
@@ -95,10 +102,12 @@ export const issuesOn = (r: RawRun, path: string): Issue[] =>
   );
 
 /** One page's score in one run that compared it; `null` when that run has no usable verdict. */
-function scoreIn(r: RawRun, path: string): number | null {
+function scoreIn(r: RawRun, path: string, accept: ExpectedDivergence[] = []): number | null {
   const v = r.verdict;
   if (!v || v.status === "inconclusive" || typeof v.score !== "number") return null;
-  const mine = issuesOn(r, path);
+  const mine = issuesOn(r, path).filter(
+    (i) => i.severity === "critical" || !accept.some((rule) => namesComponent(rule, i)),
+  );
   const { score } = computeScore(mine, { pagesAnalyzed: Math.max(1, r.viewports?.length ?? 1) });
   return capTriggers([], mine).length ? Math.min(score, FAIL_SCORE_CAP) : score;
 }

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Merger } from "../../src/hub/auto-merge.ts";
 import { gateScript, lastPorting, portingGitHub, readGates } from "../../src/hub/porting.ts";
 import { setGhRunner } from "../../src/hub/pr-state.ts";
+import { decideApp } from "../../src/migrate/app-decisions.ts";
 import { answerQuestion, readQuestions } from "../../src/questions.ts";
 import { waitFor } from "../helpers/wait-for.ts";
 import { failure, git } from "./dispatch.rig.ts";
@@ -319,6 +320,34 @@ describe("facts decide, not the porter's word", () => {
     expect(await s.run(good)).toMatchObject({ end: "waiting" });
     expect(s.status()).toEqual({ Hero: "done", Card: "done", Shelf: "skipped" });
     expect(s.prs[0]?.body).toMatch(/Left out by the owner:\n\n- Shelf/);
+  });
+
+  it("no porter for a component whose app the owner left out, until that is taken back (#1067)", async () => {
+    s.only("Hero", "Shelf");
+    const app = (name: string) => ({ vendor: "acme", name, major: 1 });
+    s.put("inventory.json", {
+      sections: [
+        { id: "hero#main", component: "Hero", app: app("hero") },
+        { id: "shelf#main", component: "Shelf", app: app("shelf") },
+      ],
+      apps: [
+        { ...app("hero"), origin: "own", sections: ["hero#main"], pages: ["/"], evidence: [] },
+        { ...app("shelf"), origin: "own", sections: ["shelf#main"], pages: ["/"], evidence: [] },
+      ],
+      appsRead: { state: "read" },
+      templates: [],
+    });
+    const decide = (decision: string) =>
+      decideApp(s.dir, "acme.shelf@1.x", decision, { why: "retired", delegated: false, by: "hub" });
+    decide("leave-out");
+    await s.run(good);
+    // The other app's component, only suggested, is ported as always.
+    expect(s.seen.map((x) => x.component)).toEqual(["Hero"]);
+    expect(s.status()).toEqual({ Hero: "done", Shelf: "skipped" });
+    decide("port");
+    await s.run(good);
+    expect(s.seen.map((x) => x.component)).toEqual(["Hero", "Shelf"]);
+    expect(s.status().Shelf).toBe("done");
   });
 
   it("takes a file the target's conventions put elsewhere, and a commit nobody pushed", async () => {
