@@ -23,7 +23,7 @@ export const NO_SHARED_LESSONS = "PARITY_NO_SHARED_LESSONS";
  * nor writes it: asked here, below every door (a loop, `accept`, `plan verify`, `lesson promote`), so none forgets.
  * A hub file that cannot be read does not say whose it is, and that is a no too.
  */
-function ofAnOrganization(dir: string): boolean {
+export function ofAnOrganization(dir: string): boolean {
   if (inGitScope() || process.env[NO_SHARED_LESSONS]) return true;
   try {
     return signedInOwner(dir) !== null;
@@ -70,6 +70,13 @@ export function migrationOrigin(dir: string, state = readState(dir)): string {
   return `m-${createHash("sha256").update(key).digest("hex").slice(0, 10)}`;
 }
 
+/** `<source.kind>__<target.name>`, the name of a stack's file in the home; null before discovery recorded both. */
+export function stackOf(dir: string, state = readState(dir)): string | null {
+  const source = state?.source?.kind;
+  const target = state?.target?.name;
+  return source && target ? `${safe(source)}__${safe(target)}` : null;
+}
+
 /**
  * This migration's file in the shared home: `<home>/lessons/<source.kind>__<target.name>.json`.
  * Lessons are keyed by stack because a fix for a vtex-io → tanstack-deco port means nothing to a
@@ -81,10 +88,8 @@ export function sharedStore(
   const home = lessonsHome(dir);
   if (!home) return null;
   const state = readState(dir);
-  const source = state?.source?.kind;
-  const target = state?.target?.name;
-  if (!source || !target) return null;
-  const stack = `${safe(source)}__${safe(target)}`;
+  const stack = stackOf(dir, state);
+  if (!stack) return null;
   return {
     home,
     path: join(home, "lessons", `${stack}.json`),

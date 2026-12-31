@@ -99,7 +99,9 @@ import { iosCommand } from "./commands/ios.ts";
 import { journeyCommand } from "./commands/journey.ts";
 import { learnedStats, learnedValidate } from "./commands/learned.ts";
 import {
+  lessonAcceptCommand,
   lessonAddCommand,
+  lessonCandidatesCommand,
   lessonDraftKnowledgeCommand,
   lessonListCommand,
   lessonPromoteCommand,
@@ -1509,7 +1511,7 @@ program
   .command("lesson")
   .alias("lessons")
   .description(
-    "Evidence-gated lessons (`.parity/lessons.json`): a cue + an action + the run findings that proved it. `add` refuses a lesson with no evidence; `list` shows only active ones (what dispatch prompts paste); `retire` takes one out with a reason; `withdraw` removes a reversed finding's evidence and retires every lesson left with none. `plan verify <c> fail`, `plan audit` and `accept --id` withdraw automatically. With a shared home, `promote` shares lessons across migrations of the same stack, `list` merges them in marked by origin, and `draft-knowledge` prints a scrubbed draft for skills/knowledge/. See docs/lessons.md.",
+    "Evidence-gated lessons (`.parity/lessons.json`): a cue + an action + the run findings that proved it. `add` refuses a lesson with no evidence; `list` shows only active ones (what dispatch prompts paste); `retire` takes one out with a reason; `withdraw` removes a reversed finding's evidence and retires every lesson left with none. `plan verify <c> fail`, `plan audit` and `accept --id` withdraw automatically. With a shared home, `promote` shares lessons across migrations of the same stack, `list` merges them in marked by origin, and `draft-knowledge` prints a scrubbed draft for skills/knowledge/. `candidates` proposes lessons from finished migrations' records and `accept` takes one into the shared home. See docs/lessons.md.",
   )
   .addCommand(
     new Command("add")
@@ -1590,6 +1592,28 @@ program
       .option("--dir <dir>", "The target's .parity/", ".parity")
       .action((opts) => {
         process.exit(lessonDraftKnowledgeCommand(opts));
+      }),
+  )
+  .addCommand(
+    new Command("candidates")
+      .description(
+        "Read finished migrations' .parity/ folders and print candidate lessons for their stack, grouped by problem: what to look for, what to do, in how many migrations, and the run, card and PR that proved each. The bar is a lesson's (merged, measured at the target after the merge, passed by QA, not reversed); an older record that lacks a field is listed apart as not proven. A selector or a cause needs proof in 2 migrations. Writes nothing, no model call. Exits 2 when there is no candidate.",
+      )
+      .argument("<folders...>", "Finished migrations' .parity/ folders (or the repos holding them)")
+      .option("--json", "Emit JSON", false)
+      .action((folders, opts) => {
+        process.exit(lessonCandidatesCommand(folders, opts));
+      }),
+  )
+  .addCommand(
+    new Command("accept")
+      .description(
+        "A person's yes to one candidate from `lesson candidates`: it goes to the shared home (PARITY_LESSONS_HOME / .parityrc.json lessonsHome) with its evidence, scrubbed, marked as an agent's words. Refuses one that is not proven.",
+      )
+      .argument("<id>", "The candidate id (c-<hash>)")
+      .argument("<folders...>", "The same folders `lesson candidates` read")
+      .action((id, folders) => {
+        process.exit(lessonAcceptCommand(id, folders));
       }),
   );
 
