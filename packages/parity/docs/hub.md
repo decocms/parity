@@ -1046,26 +1046,66 @@ own repository. The intake has `source.repo` and the same `target.repo` (the sch
 lands on `target.branch`, `parity/optimize` by default (the contract's `target-branch`), cut from the default branch by
 `repo-setup` with its usual checks, and goes back only through pull requests. The confirmation records
 `state.kind: "optimize"`, which the router forks on. The contract item `optimize-pages` says what the baseline
-measures: one page per template, between 3 and 8, phone and desktop, the perf optimization's 3 runs.
+measures: one page per template, between 3 and 8, phone and desktop, the perf optimization's 3 runs. The item
+`optimize-budget` says where the rounds stop: Lighthouse performance 90 on every measured page and viewport, 5 rounds,
+240 minutes, $20 (provisional, `OPTIMIZE_BUDGET` in `src/hub/optimize.ts`; `budget.optimize` in the state overrides
+each number).
 
 The phases: discovery, reconcile (the inventory beside it, the plan, production recorded once), `repo-setup`, then:
 
 | Phase | Steps | What it does |
 | --- | --- | --- |
 | `baseline` | `conventions`, `baseline` | the repository's rules, then `runBaseline` (`src/hub/optimize.ts`): one example per inventory template, the most read first, filled up to the floor with more examples of the biggest ones, capped at the ceiling; one `parity vitals` run with Lighthouse on both viewports and production on both sides. Per page and viewport: Lighthouse performance, LCP, CLS, TBT (the long tasks' blocking time), transferred and JavaScript bytes, and the gap between the two sides (the page's noise). A page with no Lighthouse score is listed in `notMeasured`, never a zero; nothing measured is `failed` |
-| `optimization` | `perf-optimization` | the go-live's perf optimization (`go-live-perf.ts`) with four seams: its pages and opportunities are the baseline's (not measured twice); "before" is the candidate when one is recorded, else production; each viewport is judged on its own (`<page> (<viewport>)`); and a gain beyond the noise is kept only when a `parity run` of the PR's deploy against "before" finds no critical or high difference (`visualChange`), else `changed`. Two tries that ended nothing ask a person |
-| `final-measure` | `final-measure` | `runFinalMeasure`: production against the kept PR's deploy in one run, the same pages and viewports; nothing kept is `unchanged`, with the optimization's reason, and times nothing |
+| `optimization` | `perf-optimization`, once per round | the go-live's perf optimization (`go-live-perf.ts`) with these seams: one cause per round, the costliest opportunity no earlier round tried; the pages are the baseline's, and so are the opportunities until a round is kept; "before" is the candidate when one is recorded, else production, and after a kept round that round's deploy, measured again; each viewport is judged on its own (`<page> (<viewport>)`); and a gain beyond the noise is kept only when a `parity run` of the PR's deploy against the page before the RUN finds no critical or high difference (`visualChange`), else `changed`. Two tries of one round that ended nothing ask a person. See [the rounds](#the-rounds-of-an-optimize-run) |
+| `final-measure` | `final-measure` | `runFinalMeasure`: production against the deploy of the last kept round (it holds every kept round before it) in one run, the same pages and viewports; nothing kept is `unchanged`, with the last round's reason (or the stop's, when no round ran), and times nothing. The record carries the `stop` and `rounds: {ended, kept}` |
 
 Then `done`. The phase change out of `repo-setup` carries `notNeeded`: every phase that builds a new store
 (template-bootstrap, workflows, transpile, migrate-script, porting, build-green, framework-upgrade, content, catalog),
 nav-strategy, triage and go-live, each with why; the `phase-change` event keeps it, and the stepper shows them skipped.
 Ends: `baseline-end {status: measured|failed, pages, viewports, runs, runId, vitalsDir, readings, spread, notMeasured}`,
-`final-measure-end {status: measured|unchanged|failed, pr, url, runId, before, after, notMeasured}`; `perf-opt-end`
-gains `changed`, `after.url` and `visual`. The repository's GitHub Actions question of `repo-setup` is asked as for any
+`final-measure-end {status: measured|unchanged|failed, pr, url, runId, before, after, notMeasured, stop, rounds}`;
+`perf-opt-end` gains `changed`, `after.url` and `visual`, and in an optimize run `round`, `cause`, `from` (the kept
+deploy the round started from) and `costUsd`; `perf-opt-step` gains `round`. The repository's GitHub Actions question of `repo-setup` is asked as for any
 existing repository: on a live site, the answer is usually "keep on".
 
-Not in this slice: memory in the browser and in the worker, a scheduled run over the starter templates, PageSpeed's
-remote API as the ruler (`parity vitals --psi`), and more than one optimization round per run.
+#### The rounds of an optimize run
+
+The phase `optimization` runs in the rounds the run loop already has (`step: round`, `round-start`, `state.round`);
+there is no second loop. Each round's `perf-opt-step` and `perf-opt-end` carry its `round`, so a round never reads
+another's steps (the first slice's records, with none, are round 0). After a round ends, the router decides, in this
+order:
+
+1. **A round that measured nothing** (`unmeasured`: no Lighthouse score on both sides, a deploy that failed) stops
+   the rounds as `inconclusive`. It is none of the facts below and is said as such.
+2. **A stop that is a fact**, written with its numbers on the phase change to `final-measure` (`stop: {kind, reason,
+   numbers}`, `OptimizeStop`):
+   - `target`: the lowest Lighthouse performance over the page-viewports measured (the last kept round's after, else
+     the baseline) reaches the target; page-viewports with no score are counted in `notMeasured`, never read as
+     passing. A baseline at the target starts no round at all.
+   - `exhausted`: the round found no cause left that no earlier round tried (`nothing` with no `cause`).
+   - `no-gain`: the last two rounds both kept nothing (flat, worse, changed, an empty commit or a failed agent).
+   - `rounds`, `time`, `money`: the budget's rounds ran; its minutes passed since the phase began (a wait for a merge
+     counts); the rounds' agents cost its dollars (a dispatch the worker did not price counts at the agent's ceiling,
+     `AGENT_LIMITS`, as porting counts one).
+3. **Otherwise a kept round waits for its merge.** The next round is cut from the run's branch, so it builds on the
+   last kept one only after that PR is merged there. The hub does not merge it (its own merge, `auto-merge.ts`, stands
+   on a review, a QA and a build this step does not run): it parks `run: optimize merge r<N>`, answered `merged` or
+   `stop` (`stop` is `kind: owner`). A round that kept nothing has nothing to merge.
+4. Then the next round (`step: round`, on the baseline's pages).
+
+No cause twice: a round dispatches only the costliest opportunity whose `id` no earlier round of the run dispatched,
+kept or not. Earlier rounds' causes, with how each ended and what the hub measured, go into the agent's data as a
+`tried` block. Each round has its own branch (`parity/perf-optimization`, then `-r1`, `-r2`…).
+
+"Before" for the score is where the last kept round left the page (its PR's deploy); the visual check always compares
+with the page before the run, so small changes can't add up across rounds without anyone seeing them.
+
+The overview draws each round as a round card (`roundSummaries` from the round's `perf-opt-end`: cause, outcome, PR,
+each page and viewport before and after, the mean as the card's score and change), and why the rounds stopped above
+them (`optimizeStop`).
+
+Not in this slice (next): memory in the browser and in the worker, a scheduled run over the starter templates, and
+PageSpeed's remote API as the ruler (`parity vitals --psi`).
 
 ### The client-notes phase
 

@@ -457,6 +457,8 @@ export async function runRunLoop(
             ...(d.slice ? { slice: d.slice } : {}),
             // The phases it goes past, each with why: the record that none of them was skipped in silence.
             ...(d.notNeeded ? { notNeeded: d.notNeeded } : {}),
+            // Why an optimize run's rounds ended, with its numbers: what the final measurement and the screen read.
+            ...(d.stop ? { stop: d.stop } : {}),
           });
         } else {
           patchState(

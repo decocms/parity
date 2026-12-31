@@ -559,6 +559,7 @@ export const ITEM_WORD: Record<string, string> = {
   "target-commerce": "E-commerce da loja nova",
   hosting: "Quando publicar",
   "optimize-pages": "O que é medido",
+  "optimize-budget": "Até onde otimizar",
   framework: "Versão do framework",
   "upgrade-vtex-invoke": "Chamadas à VTEX",
   "upgrade-content": "Conteúdo",

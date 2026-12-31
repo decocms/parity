@@ -449,6 +449,22 @@ describe("an optimize run's contract (#1069)", () => {
     });
   });
 
+  it("says where the rounds stop, a budget in the state over the default, and only for an optimize run", () => {
+    const dir = setup({ phase: "discovery" }, OPT);
+    expect(item(dir, "optimize-budget")).toMatchObject({
+      from: "default",
+      value: { target: 90, rounds: 5, minutes: 240, usd: 20 },
+    });
+    expect(show(item(dir, "optimize-budget") as never)).toContain("meta 90");
+    const own = setup({ phase: "discovery", budget: { optimize: { rounds: 2, usd: -1 } } }, OPT);
+    // A negative limit is no limit anyone set: the default stands for it.
+    expect(item(own, "optimize-budget")).toMatchObject({
+      from: "state",
+      value: { target: 90, rounds: 2, minutes: 240, usd: 20 },
+    });
+    expect(item(setup(), "optimize-budget")).toBeUndefined();
+  });
+
   it("a migration's contract is as before: no baseline item, and no kind written at confirmation", () => {
     const dir = setup();
     expect(item(dir, "optimize-pages")).toBeUndefined();

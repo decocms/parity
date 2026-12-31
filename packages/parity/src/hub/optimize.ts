@@ -16,6 +16,10 @@
  *     benchmark notes two runs do not compare. Nothing kept is `unchanged`, said with the optimization's own reason:
  *     the site is as the baseline measured it, and nothing is timed again for nothing.
  *
+ *   - Between the two, rounds (`run-router.ts`, `optimization`): one cause each, until a stop that is a fact. The
+ *     final measurement times the deploy of the LAST kept round, which holds every kept round before it (each was
+ *     merged before the next one was cut), and carries the stop the router recorded.
+ *
  * Not here (#1069, next): memory in the browser and in the worker, a scheduled run over the starter templates, and
  * PageSpeed's remote API (`parity vitals --psi`) as the ruler.
  */
@@ -26,7 +30,7 @@ import { type Inventory, loadInventory } from "../migrate/inventory.ts";
 import { discoverRuns } from "../storage/fs.ts";
 import { contractGate } from "./contract.ts";
 import { defaultOutput, readEvents, readJson } from "./data.ts";
-import { RUNS, lastPerfOptimization } from "./go-live-perf.ts";
+import { RUNS, perfOptEnds } from "./go-live-perf.ts";
 import { inventoryProd } from "./inventory-step.ts";
 import type { Json } from "./page-loop-record.ts";
 import type { PageLoopDeps } from "./page-loop.ts";
@@ -35,6 +39,31 @@ import type { PageLoopDeps } from "./page-loop.ts";
 export const OPTIMIZE_PAGES = { floor: 3, ceiling: 8 } as const;
 export const OPTIMIZE_VIEWPORTS = ["mobile", "desktop"] as const;
 export const OPTIMIZE_BRANCH = "parity/optimize";
+/**
+ * PROVISIONAL (#1069): where an optimize run's rounds end. `target`: Lighthouse performance every measured page and
+ * viewport reaches (90 is where Lighthouse draws the score green); `rounds`, `minutes` (from the start of the phase
+ * `optimization`) and `usd` (what the rounds' agents cost; one the worker did not price counts at its ceiling) are
+ * the run's limits. The contract shows them (`optimize-budget`); `budget.optimize` in the state overrides each.
+ */
+export const OPTIMIZE_BUDGET = { target: 90, rounds: 5, minutes: 240, usd: 20 } as const;
+export type OptimizeBudget = { -readonly [K in keyof typeof OPTIMIZE_BUDGET]: number };
+// biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
+export function optimizeBudget(state: Record<string, any> | null | undefined): OptimizeBudget {
+  const own = state?.budget?.optimize ?? {};
+  const pick = (k: keyof OptimizeBudget) =>
+    typeof own[k] === "number" && own[k] >= 0 ? own[k] : OPTIMIZE_BUDGET[k];
+  return { target: pick("target"), rounds: pick("rounds"), minutes: pick("minutes"), usd: pick("usd") };
+}
+
+/**
+ * Why an optimize run's rounds ended, with the numbers it was decided on; the run router writes it on the phase
+ * change to `final-measure`. `inconclusive` is none of the facts: a round measured nothing, and the run says so.
+ */
+export interface OptimizeStop {
+  kind: "target" | "no-gain" | "rounds" | "time" | "money" | "exhausted" | "inconclusive" | "owner";
+  reason: string;
+  numbers: Record<string, number | string | null>;
+}
 
 /** One page on one viewport. Every field null = that number was not in the capture, never 0. */
 export interface Reading {
@@ -76,6 +105,10 @@ export interface FinalRecord {
   before?: Readings;
   after?: Readings;
   notMeasured?: string[];
+  /** Why the rounds ended (`OptimizeStop`), from the phase change that started this measurement. */
+  stop?: OptimizeStop;
+  /** The rounds that ended, and how many were kept. */
+  rounds?: { ended: number; kept: number };
 }
 
 export interface MeasureDeps {
@@ -245,14 +278,28 @@ export async function runFinalMeasure(
   if (gate)
     return end({ status: "failed", reason: `the final measurement did not start: ${gate}` });
   const events = readEvents(dir) as Ev[];
-  const perf = lastPerfOptimization(events, readJson<Json>(join(dir, "migration.json")));
-  if (!perf || perf.status === "inconclusive")
+  const stop = events.filter((e) => e.type === "phase-change" && e.phase === "final-measure").at(-1)
+    ?.stop as OptimizeStop | undefined;
+  const ended = perfOptEnds(events).filter((e) => e.status !== "inconclusive");
+  const last = ended.at(-1);
+  // The last KEPT round: its deploy holds every kept round before it. A round after it that kept nothing changed
+  // nothing on the branch.
+  const perf = ended.filter((e) => e.kept).at(-1);
+  const about = {
+    ...(stop ? { stop } : {}),
+    rounds: { ended: ended.length, kept: ended.filter((e) => e.kept).length },
+  };
+  // No round at all is an answer only when the router stopped before one (a baseline at the target).
+  if (!last && !stop)
     return end({ status: "failed", reason: "the perf optimization has not ended" });
-  if (!perf.kept)
+  if (!perf)
     return end({
       status: "unchanged",
-      reason: `nothing was kept (${perf.status}: ${perf.reason}): the site is as the baseline measured it`,
-      ...(perf.pr ? { pr: perf.pr } : {}),
+      reason: last
+        ? `nothing was kept (${last.status}: ${last.reason}): the site is as the baseline measured it`
+        : `no round ran (${stop?.reason}): the site is as the baseline measured it`,
+      ...(last?.pr ? { pr: last.pr } : {}),
+      ...about,
     });
   const base = lastBaseline(events);
   const prod = inventoryProd(dir);
@@ -270,11 +317,11 @@ export async function runFinalMeasure(
     pages: base.pages,
     signal,
   });
-  if ("reason" in v) return end({ status: "failed", reason: v.reason, pr: perf.pr, url });
+  if ("reason" in v) return end({ status: "failed", reason: v.reason, pr: perf.pr, url, ...about });
   const before = readingsOf(v.report, "prod", base.pages);
   const after = readingsOf(v.report, "cand", base.pages);
   const notMeasured = [...new Set([...missingIn(before), ...missingIn(after)])];
-  const rec = { pr: perf.pr, url, runId: v.run.id, before, after, notMeasured };
+  const rec = { pr: perf.pr, url, runId: v.run.id, before, after, notMeasured, ...about };
   if (notMeasured.length === total(base.pages))
     return end({
       status: "failed",

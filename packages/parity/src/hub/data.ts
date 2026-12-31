@@ -1059,6 +1059,19 @@ export interface RoundSummary {
   text?: string;
   /** rounds/ file that holds the full text. */
   file?: string;
+  /**
+   * An optimize run's round (#1069), from its `perf-opt-end`: the cause it tried, how it ended, and each page and
+   * viewport before and after, from one run. Additive; `score` / `scoreDelta` are the mean after and change.
+   */
+  optimize?: {
+    cause: string | null;
+    causeTitle?: string;
+    pr?: number;
+    status: string;
+    kept: boolean;
+    reason: string;
+    pages: Array<{ at: string; before: number | null; after: number | null }>;
+  };
 }
 
 const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
@@ -1127,6 +1140,34 @@ export function roundSummaries(dir: string, events = readEvents(dir)): RoundSumm
       file: files.has(`${round}.md`) ? `${round}.md` : undefined,
     });
   }
+  // An optimize run's rounds write no summary: their `perf-opt-end` (only those carry `round`) is the round.
+  for (const e of events) {
+    const round = num(e.round);
+    if (e.type !== "perf-opt-end" || round === undefined || e.status === "inconclusive") continue;
+    const cause =
+      e.cause && typeof e.cause === "object" ? (e.cause as Record<string, unknown>) : null;
+    const after = e.after && typeof e.after === "object" ? (e.after as Record<string, unknown>) : {};
+    const pages = Object.entries((after.pages as Record<string, Record<string, unknown>>) ?? {}).map(
+      ([at, x]) => ({ at, before: num(x?.before) ?? null, after: num(x?.after) ?? null }),
+    );
+    const both = pages.filter((x) => x.before !== null && x.after !== null);
+    const mean = (f: (x: (typeof both)[number]) => number) =>
+      both.length ? Math.round((both.reduce((n, x) => n + f(x), 0) / both.length) * 10) / 10 : undefined;
+    const title = typeof cause?.title === "string" ? cause.title : undefined;
+    byRound.set(round, {
+      ...{ round, from: "event", ts: e.ts },
+      score: mean((x) => x.after as number),
+      scoreDelta: mean((x) => (x.after as number) - (x.before as number)),
+      // Not `prs`, which the card says were merged: a round's PR is opened, and merged only when it is kept.
+      optimize: {
+        ...(num(e.pr) === undefined ? {} : { pr: e.pr as number }),
+        cause: typeof cause?.id === "string" ? cause.id : null,
+        ...(title ? { causeTitle: title } : {}),
+        ...{ status: String(e.status), kept: e.kept === true, reason: String(e.reason ?? "") },
+        pages,
+      },
+    });
+  }
   for (const f of files) {
     const m = /^(\d+)\.md$/.exec(f);
     const round = m ? Number(m[1]) : undefined;
@@ -1168,5 +1209,10 @@ export function hubOverview(dir: string, output = defaultOutput(dir), now = Date
     // How long the current step has been running: since the last phase-change.
     stepSince: lastPhaseChange?.ts ?? null,
     summaries,
+    // Why an optimize run's rounds ended, with its numbers (`OptimizeStop`); absent while they go on, or in any
+    // other run.
+    optimizeStop: [...events].reverse().find((e) => e.type === "phase-change" && e.stop)?.stop as
+      | { kind: string; reason: string; numbers: Record<string, number | string | null> }
+      | undefined,
   };
 }

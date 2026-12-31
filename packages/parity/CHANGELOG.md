@@ -32,6 +32,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (an empty folder is "empty"). A signed-in organization's migration is not read. `accept` takes one candidate into
   the shared home with its evidence, through the promote path, marked as an agent's words.
 
+* **An optimize run keeps going until the score stops (#1069).** After a round, the run measures again and takes the
+  costliest cause left, one cause per round, in the run's own rounds. It stops on a fact, written with its numbers:
+  the target reached (Lighthouse 90 on every measured page and viewport), two rounds in a row with no gain beyond the
+  noise, the contract's rounds, minutes or dollars spent (new contract item "Até onde otimizar", 5 rounds, 240
+  minutes, $20 by default), or no cause left. A round that measured nothing stops the run as inconclusive. A cause is
+  never tried twice; the next agent gets what was tried and what it measured. A kept round's PR is merged into the
+  run's branch (a person merges it; the run asks) before the next round is cut from it. The visual check compares
+  with the page as it was before the run, not before each round. The overview shows each round's cause, before and
+  after, and why the rounds stopped.
 * **Two product pages that show different products are judged by structure across the whole run (#1067, #482).**
   Each product page is read for whether both sides show the same product: same, different or unknown, from the
   JSON-LD, microdata or Open Graph product ids, the name and the canonical. When they differ, the product's values
