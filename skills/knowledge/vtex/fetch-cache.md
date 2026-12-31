@@ -54,7 +54,7 @@ import { fetchWithCache, FetchCacheOptions } from "@decocms/apps/vtex/utils/fetc
 
 // Basic usage
 const data = await fetchWithCache<ProductType>(
-  fullUrl,                    // Cache key (typically the full URL)
+  segmentCacheKey(fullUrl, cookie), // Cache key: URL + the shopper segment (see below), never the bare URL
   () => fetch(fullUrl, init), // Fetch callback (returns Response)
   { ttl: 60_000 },           // Optional: override TTL (1 min)
 );
@@ -87,6 +87,29 @@ Non-ok responses (status >= 400) throw an error. They are NOT cached. The error 
 ```typescript
 const data = await fetchWithCache<T>(url, doFetch).catch(() => fallback);
 ```
+
+---
+
+## The cache key must carry the shopper segment
+
+The `vtex_segment` cookie (base64 JSON: sales channel, `regionId`, `priceTables`, `campaigns`, locale/currency, utm) changes what Legacy Catalog and Intelligent Search return: regional seller availability, prices, promotions. If the client forwards that cookie upstream but the cache is keyed by URL alone, the first shopper's answer is served to everyone. This is invisible while the request context is not wired (no cookie is forwarded, so every call is anonymous) and appears the moment it is: a ported client that "works" in a single-region smoke test ships a cross-shopper leak.
+
+Rules:
+
+- **What is forwarded is what is keyed.** Build the outgoing `vtex_segment` once, and derive the key from that exact token (`url + separator + token`). Keying on a different parse than the one sent leaves a gap.
+- **No cookie → the plain URL**, so anonymous callers still share one entry.
+- Apply it at **every** call site that reaches `fetchWithCache`: `vtexCachedFetch` and the inline `intelligentSearch` wrapper alike. A grep for `fetchWithCache(` finding a bare URL is the bug.
+- **Forward an allow-list, not the raw cookie.** The token is client-controlled and now both goes upstream and becomes a cache key (and cache-fill surface). Keep only the fields VTEX's segment contract defines, bound length and charset, drop unknown keys, and forward nothing when the token is not a JSON object. utm fields are part of the contract (promotions read them), so they stay forwarded and therefore keyed.
+- Region ids are not always plain: legacy ids look like `v2.<hex>` and newer ones are base64 (`=`, `+`, `/`). A tight id regex silently strips the region, which collapses shoppers back into one entry. Test both shapes.
+- When a caller already supplies its own `Cookie` header, key on the segment inside that header.
+
+Likely: any page-level or edge cache in front of these calls needs the same segment in its key (and in its purge keys), for the same reason.
+
+### Verify
+
+1. `grep -rn "fetchWithCache(" src/` — every first argument should come from a segment-aware key helper, not a raw URL.
+2. Run a test that issues the same GET under two requests with different `regionId` cookies, with a counting fake fetch: expect two upstream calls, then a third identical-region request served from cache (calls = 2). Also assert a request with no cookie keys to the bare URL.
+3. Feed the key helper a `v2.<hex>` region and a base64 region with `=+/`; both must survive and produce distinct keys.
 
 ---
 
