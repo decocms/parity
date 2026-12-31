@@ -132,6 +132,21 @@ export function classifyLiveStack(html: string, cookies = ""): StackSignals {
   return { frontend: "unknown", htmx: false, commerce, evidence };
 }
 
+/**
+ * A deco storefront on TanStack Start: the TanStack router state (`$_TSR`) with a known commerce
+ * backend or the word deco on the page. It carries none of the Fresh markers `isDeco` reads, so
+ * `classifyLiveStack` says `unknown` for it. One rule for intake and for the stacks a prompt gets.
+ */
+export function isDecoTanstack(
+  html: string,
+  commerce: Commerce = detectCommerce(html, ""),
+  headers: Record<string, string> = {},
+): boolean {
+  return (
+    /\$_TSR/.test(html) && (commerce !== "unknown" || /deco/i.test(html + JSON.stringify(headers)))
+  );
+}
+
 /** One-line summary for the migrate log + the report. */
 export function describeStack(s: StackSignals): string {
   const parts = [s.frontend + (s.htmx ? " + htmx" : "")];

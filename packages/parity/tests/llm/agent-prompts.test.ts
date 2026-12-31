@@ -20,16 +20,17 @@ import { makeTmpDir } from "../helpers/tmp-dir.ts";
 /**
  * The final text of every prompt written for an agent (#916), hashed from the code at v0.36.0, when
  * the instructions still lived in it. One case per branch. Changing a prompt means changing its
- * hash here, on purpose.
+ * hash here, on purpose. The `issues` and `visual: differences` hashes changed in slice (c): their
+ * stack hints moved to `skills/<name>/<stack>.md`, sent only to a run that recorded that stack.
  */
 const SENT: Record<string, string> = {
   "migration: bare": "baf08896e555f5c4",
   "migration: every block": "3b063a69cf08e7a1",
-  "issues: none": "48cac229cbea6e26",
-  "issues: listed": "d94bd60c537d76f3",
+  "issues: none": "531fd6f9664e91af",
+  "issues: listed": "8651524c6d5024e9",
   "visual: not run": "dac012eeec70279a",
   "visual: identical": "e9211f5d7d844b19",
-  "visual: differences": "bbfa80523104a7f0",
+  "visual: differences": "6941ad68c7e1b44c",
   "section: minimal": "f57355bbf5173c5f",
   "section: everything": "13cf41ca62e4019a",
   "worker: local": "867070aee89c5331",

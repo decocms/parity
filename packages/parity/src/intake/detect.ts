@@ -2,7 +2,7 @@ import { classifyPath } from "../engine/sitemap-discover.ts";
 import { type LoginMode, classifyLoginMode } from "../engine/login/mode.ts";
 import { fetchSitemap, parseSitemap } from "../diff/sitemap.ts";
 import { detectPlatform } from "../learned/platform.ts";
-import { classifyLiveStack } from "../migrate/sources/classify.ts";
+import { classifyLiveStack, isDecoTanstack } from "../migrate/sources/classify.ts";
 
 /**
  * `parity intake detect` — research a live site from public signals, so the
@@ -118,7 +118,7 @@ export function detectFromPage(
     if (/\/api\/graphql/.test(html)) evidence.platform?.push("/api/graphql");
   } else if (s.frontend === "deco-fresh") platform = "deco-fresh";
   else if (s.frontend === "wake") platform = "wake";
-  else if (/\$_TSR/.test(html) && (s.commerce !== "unknown" || /deco/i.test(html + JSON.stringify(headers)))) {
+  else if (isDecoTanstack(html, s.commerce, headers)) {
     platform = "deco-tanstack";
     evidence.platform?.push("$_TSR");
   } else if (s.commerce === "shopify" || detectPlatform({ url, html, headers }) === "shopify") {

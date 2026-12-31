@@ -1,7 +1,8 @@
 import * as cheerio from "cheerio";
+import type { Platform } from "../learned/platform.ts";
 import { callTool } from "./client.ts";
 import { isSemanticClassToken } from "./html-compact.ts";
-import { skill } from "./skill.ts";
+import { detectedStacks, recordedStacks, skillFor, stackOfPlatform } from "./stacks.ts";
 import { wrapUntrusted } from "./untrusted.ts";
 
 export type RecoveryAction = "click" | "fill" | "press";
@@ -94,6 +95,25 @@ export interface RecoverInput {
    * problem, not a selector problem) vs never appeared at all.
    */
   diagnostics?: string;
+  /** The page's URL: with `html`, what the platform is detected from. */
+  url?: string;
+  /** The platform detected on prod's home. A port keeps prod's markup, so it holds for cand too. */
+  platform?: Platform;
+  /** The run's migration folder (`--plan-dir`), where its recorded stacks are read. */
+  parityDir?: string;
+}
+
+/**
+ * Stacks whose markup the prompt may describe: prod's platform, this page's own, and the migration's
+ * recorded source and target. Any other stack's patterns would send the model after elements that
+ * do not exist on this page (#916).
+ */
+function recoveryStacks(input: RecoverInput) {
+  return [
+    stackOfPlatform(input.platform),
+    ...detectedStacks([{ url: input.url ?? "about:blank", html: input.html }]),
+    ...recordedStacks(input.parityDir),
+  ].filter((s) => s !== null);
 }
 
 /**
@@ -109,7 +129,7 @@ export async function suggestRecovery(input: RecoverInput): Promise<RecoverySugg
     reasoning?: string;
   }>({
     feature: "step-recovery",
-    systemPrompt: skill("step-recovery"),
+    systemPrompt: skillFor("step-recovery", recoveryStacks(input)),
     userText: `Step: ${input.stepName}\nAção desejada: ${input.intendedAction}\n${input.alreadyTried?.length ? `Já tentei (não repita estes): ${input.alreadyTried.join(", ")}\n` : ""}${input.diagnostics ? `Diagnóstico: ${input.diagnostics}\n` : ""}\nHTML compactado da página NESTE momento:\n${wrapUntrusted("page-html", compacted)}`,
     maxTokens: 400,
     tool: {

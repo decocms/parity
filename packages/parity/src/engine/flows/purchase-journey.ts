@@ -187,6 +187,9 @@ export async function flowPurchaseJourney(ctx: FlowContext): Promise<PurchaseJou
           intendedAction:
             "Encontrar um link <a> que leve para a página de detalhes (PDP) de algum produto listado na PLP atual",
           html,
+          url: page.url(),
+          platform: ctx.platform,
+          parityDir: ctx.parityDir,
           alreadyTried: selFor(ctx, "productCard"),
         });
         if (suggestion) {
@@ -342,6 +345,9 @@ export async function flowPurchaseJourney(ctx: FlowContext): Promise<PurchaseJou
           intendedAction:
             "Encontre o <input> de CEP (código postal de ENDEREÇO de entrega) na PDP, usado pra CALCULAR FRETE — placeholder normalmente é 'CEP', 'Digite seu CEP', 'Cód. postal', 'Postal code', aria-label='CEP' ou name='zip'/'cep'/'postal'. **NÃO** retorne o input de CUPOM de desconto / código promocional / 'Digite o cupom' / 'Insira código' — esses são pra desconto, não pra frete.",
           html,
+          url: page.url(),
+          platform: ctx.platform,
+          parityDir: ctx.parityDir,
           alreadyTried: selFor(ctx, "cepInputPdp"),
         });
         if (suggestion) {
@@ -791,6 +797,9 @@ export async function flowPurchaseJourney(ctx: FlowContext): Promise<PurchaseJou
           intendedAction:
             "Encontre o <input> de CEP (código postal de ENDEREÇO de entrega) dentro do minicart drawer ou da página de carrinho — usado pra CALCULAR FRETE antes do checkout. Placeholder normalmente é 'CEP', 'Digite seu CEP', 'Cód. postal', 'Postal code', aria-label='CEP' ou name='zip'/'cep'/'postal'. **NÃO** retorne o input de CUPOM de desconto / 'Digite o cupom' / código promocional — esses são pra desconto, não pra frete. Também NÃO retorne campo de e-mail/newsletter.",
           html,
+          url: page.url(),
+          platform: ctx.platform,
+          parityDir: ctx.parityDir,
           alreadyTried: selFor(ctx, "cepInputCart"),
         });
         if (suggestion) {

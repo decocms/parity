@@ -105,6 +105,8 @@ export interface FlowContext {
   learned?: LearnedSelectors;
   /** Optional detected platform for the prod side */
   platform?: Platform;
+  /** The run's migration folder (`--plan-dir`): its recorded stacks reach step recovery. */
+  parityDir?: string;
   /** Max LLM-driven step recoveries per flow */
   recoveryBudget?: number;
   /** Optional progress callback (each step start/end) */
@@ -754,7 +756,7 @@ async function resolveMissingSelector(
 
 export async function attemptRecovery(
   page: Page,
-  _ctx: FlowContext,
+  ctx: FlowContext,
   stepName: string,
   intendedAction: string,
   alreadyTried: string[],
@@ -770,6 +772,9 @@ export async function attemptRecovery(
     stepName,
     intendedAction,
     html,
+    url: page.url(),
+    platform: ctx.platform,
+    parityDir: ctx.parityDir,
     alreadyTried,
     diagnostics,
   });
@@ -849,6 +854,9 @@ export async function attemptStepAction(args: {
     stepName,
     intendedAction,
     html,
+    url: page.url(),
+    platform: ctx.platform,
+    parityDir: ctx.parityDir,
     alreadyTried: selectors,
   });
   if (!suggestion) {

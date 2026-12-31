@@ -179,6 +179,8 @@ export interface SelectorDiscoveryPassOptions {
   homeHtml?: string | null;
   /** Suppress the spinner (e.g. `--json` mode). */
   quiet?: boolean;
+  /** The run's migration folder (`--plan-dir`): its recorded stacks pick the prompt's parts. */
+  parityDir?: string;
 }
 
 /**
@@ -253,7 +255,7 @@ export async function runSelectorDiscoveryPass(
     const discovered = await discoverSelectors(
       { home: url, plp: plpUrl, pdp: pdpUrl },
       { home: html, plp: plpHtml, pdp: pdpHtml },
-      { noCache: opts.refreshSelectors === true },
+      { noCache: opts.refreshSelectors === true, parityDir: opts.parityDir },
     );
     if (!discovered) {
       warn("LLM não retornou seletores; usando defaults");

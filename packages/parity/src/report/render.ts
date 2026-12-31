@@ -3,6 +3,7 @@ import { formatAcceptedSeverities } from "../diff/expected-divergence.ts";
 import { describeCounts, describeModuleCounts } from "../checks/lib/counts.ts";
 import { moduleOfCheck } from "../checks/modules.ts";
 import { FAIL_SCORE_CAP, explainCompositeScore } from "../engine/verdict.ts";
+import { recordedStacks } from "../llm/stacks.ts";
 import type {
   CheckResult,
   Issue,
@@ -1413,7 +1414,7 @@ function renderDiffPanel(run: Run, runDir: string): string {
   </div>`;
 }
 
-function renderVisualDiffPanel(run: Run, runDir: string): string {
+function renderVisualDiffPanel(run: Run, runDir: string, parityDir?: string): string {
   const vd = run.visualDiff;
   if (!vd || vd.results.length === 0) {
     return `
@@ -1432,7 +1433,7 @@ function renderVisualDiffPanel(run: Run, runDir: string): string {
     .map((page, idx) => renderVisualDiffPage(page, runDir, idx === 0))
     .join("");
 
-  const md = buildVisualPrompt(run, runDir);
+  const md = buildVisualPrompt(run, runDir, { stacks: recordedStacks(parityDir) });
   const charCount = md.length;
 
   return `
@@ -1909,7 +1910,8 @@ function buildNav(run: Run): NavEntry[] {
   return entries;
 }
 
-export function renderHtmlReport(run: Run, runDir: string): string {
+/** `parityDir`: the run's migration folder (`--plan-dir`); its recorded stacks reach the prompts. */
+export function renderHtmlReport(run: Run, runDir: string, parityDir?: string): string {
   const nav = buildNav(run);
   return `<!DOCTYPE html>
 <html lang="en" data-theme="dark">
@@ -1968,7 +1970,7 @@ export function renderHtmlReport(run: Run, runDir: string): string {
         ${tabHelp(TAB_HELP.summary)}
         ${renderDashboard(run)}
       </section>
-      <section class="panel" data-panel="visualdiff">${tabHelp(TAB_HELP.visualdiff)}${renderVisualDiffPanel(run, runDir)}</section>
+      <section class="panel" data-panel="visualdiff">${tabHelp(TAB_HELP.visualdiff)}${renderVisualDiffPanel(run, runDir, parityDir)}</section>
       <section class="panel" data-panel="seo">
         ${tabHelp(TAB_HELP.seo)}
         ${renderSeoPanel(run, runDir)}

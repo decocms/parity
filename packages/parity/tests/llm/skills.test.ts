@@ -11,12 +11,14 @@ const root = join(import.meta.dirname, "../..");
 
 // The text each call sent when it still lived in the code (v0.36.0), so moving it changed nothing.
 // Changing a prompt means changing its hash here, on purpose and with a measurement (#916, slice c).
+// Slice (c) moved the stack knowledge of explain, section-understanding, selector-discovery and
+// step-recovery to `skills/<name>/<stack>.md`; these are the bases, measured before and after.
 const SENT: Record<string, string> = {
-  explain: "68cae3d008963ef2",
-  "section-understanding": "447156fef7be962f",
+  explain: "9c5fe555c0cb201a",
+  "section-understanding": "e2cfd65c96af56df",
   "component-detection": "81e3f938ef014be9",
-  "selector-discovery": "a7763af50b1d33da",
-  "step-recovery": "fc31ac6cd3b93dfd",
+  "selector-discovery": "7d0fe803b0d978e9",
+  "step-recovery": "95afef99fb338868",
   "search-terms": "c85e5034096901d2",
   "pdp-matching": "6826c36113112bd9",
   "plp-matching": "37c1419988cb8bbb",
@@ -68,7 +70,11 @@ describe("prompts live in skills/, not in the code (#916)", () => {
       .filter(({ text }) => /from "[^"]*\/client\.ts"/.test(text)) // MCP has a callTool of its own
       .flatMap(({ text }) => [...text.matchAll(/\b(?:callTool|callMessage)(?:<[^(]*>)?\(/g)]);
     expect(invoked.length).toBe(calls.length);
-    for (const c of calls) expect(c, c.file).toMatchObject({ prompt: `skill("${c.feature}"),` });
+    // The base alone, or the base and the parts of the run's stacks (`llm/stacks.ts`).
+    for (const c of calls)
+      expect(c.prompt, c.file).toMatch(
+        new RegExp(`^(skill\\("${c.feature}"\\)|skillFor\\("${c.feature}", .+\\)),?$`),
+      );
     expect(calls.map((c) => c.feature).sort()).toEqual(Object.keys(SENT).sort());
   });
 
@@ -164,9 +170,9 @@ describe("prompts live in skills/, not in the code (#916)", () => {
     expect(hash(skill(name))).toBe(sha);
   });
 
-  it("explain asks the same question as before", () => {
+  it("explain asks the same question as before, of any migration", () => {
     expect(skill("explain", "REQUEST.md")).toBe(
-      "Faça um deep-dive técnico sobre esta issue específica de uma migração Deco. Liste causa raiz prováveis e ações concretas em ordem de probabilidade.",
+      "Faça um deep-dive técnico sobre esta issue específica desta migração. Liste causa raiz prováveis e ações concretas em ordem de probabilidade.",
     );
   });
 

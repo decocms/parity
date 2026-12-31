@@ -1,4 +1,5 @@
 import { skillPart } from "../llm/skill.ts";
+import { type Stack, stackParts } from "../llm/stacks.ts";
 import { UNTRUSTED_DATA_RULE, wrapUntrusted } from "../llm/untrusted.ts";
 import type { Issue, Run } from "../types/schema.ts";
 
@@ -21,6 +22,8 @@ export interface BuildPromptOptions {
   minSeverity?: Issue["severity"];
   /** Cap number of issues. Default: 20. */
   limit?: number;
+  /** The migration's stacks (`recordedStacks()`): what may be named as a cause. None: no stack is. */
+  stacks?: Stack[];
 }
 
 export function buildLlmPrompt(run: Run, opts: BuildPromptOptions = {}): string {
@@ -33,10 +36,10 @@ export function buildLlmPrompt(run: Run, opts: BuildPromptOptions = {}): string 
     .sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity])
     .slice(0, limit);
 
-  return buildPromptInner(run, filtered, baseIssues.length);
+  return buildPromptInner(run, filtered, baseIssues.length, opts.stacks ?? []);
 }
 
-function buildPromptInner(run: Run, issues: Issue[], totalIssues: number): string {
+function buildPromptInner(run: Run, issues: Issue[], totalIssues: number, stacks: Stack[]): string {
   const v = run.verdict;
   const sections: string[] = [];
 
@@ -82,6 +85,7 @@ ${skillPart("issues-prompt", "goal")}
 
 ${skillPart("issues-prompt", "request")}
 `);
+  for (const part of stackParts("issues-prompt", stacks)) sections.push(`${part}\n`);
 
   return sections.join("\n");
 }
