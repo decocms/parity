@@ -56,6 +56,7 @@ The hub builds this pull request and runs `parity gate` on it itself, and that r
 Port the one component above. The hub measured and looked up everything it could: open the files it lists, and do not search for others until those are read.
 - Your branch starts where the batch's branch `{{batch}}` was. Components that landed there before you are in your worktree: use the ones the source imports instead of porting them again.
 - Put the component in `target_file`. When the target's conventions name another directory for it, follow them and keep the file's name.
+- `register_as` is the exact section key the pages' content names (`site/sections/<Name>.tsx`): register the component under that key, with props shaped like `content_props`. Do not rename it. `also_ports` lists rows this one port covers.
 - Port only this component and the local files it imports that the target does not have yet. Register it the way the target registers its others.
 - Commit everything on your branch and push it. Never rewrite a commit that is pushed. Do not open a pull request: the hub opens one for the whole batch.
 - There is no deployed candidate yet. Skip `parity gate`, `parity probe` and every step that needs a `cand_url`, and do not stop for a missing gate baseline. Run the target's gates listed below yourself; the hub runs them again on your commit merged into the batch, and that run is what counts. A gate that already fails on the batch's branch without your change is not yours to fix and does not count against you: port the component, and name that gate in `notes`.

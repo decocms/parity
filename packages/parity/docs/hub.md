@@ -827,6 +827,18 @@ resetAt?}` event:
 - `limited`: the account's usage limit. The run router waits for the reset (or probes after 30 minutes), as it does
   for porting; it is never counted as a failure.
 
+On a live VTEX IO store into `faststore-deco-file` (no source repository), the step writes the decofiles itself from
+the capture's block tree (`src/hub/content-decofiles.ts`), naming the template's section keys
+(`site/sections/BannerCarousel.tsx`, `ProductShelf`, `ProductDetails`, ...). Porting decides those keys first, from
+the same code, so the porters register what the pages will name (#1078). At porting's start, `section-keys.ts`
+writes onto each plan row the keys its content will use (`sectionKeys`), and records a `section-keys {rows, added,
+unmapped, folded, props}` event. A porter is told the key to register (`register_as`), its file (`target_file`), and
+the props the decofiles carry (`content_props`). Rows that are one key (a `hero` and a `banner` that are both the
+carousel) are ported once, by the first one in porting order, and the others are `done` when it lands. A key some
+page names that no row stands for, and that the target does not register, becomes a row of its own. A row that no key
+maps keeps its own name (`sectionKeys: []`) and is an open item in `content-open.json`. Any other target or source is
+left as it was.
+
 The step publishes nothing itself, but what keeps `cms-writer` off `main` is the tools, not the credential. The
 organization's `VTEX_CMS_TOKEN` is account-wide, it is in the agent's environment, and nothing ties it to the branch. The
 CLI refuses `main` without `--allow-main`; the agent is told never to pass it; and the dispatch policy holds a command

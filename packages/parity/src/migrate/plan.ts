@@ -285,6 +285,12 @@ export interface PlanComponent {
   liveName?: string;
   /** Rows an earlier plan listed separately that a re-capture folded into this one. */
   foldedFrom?: string[];
+  /**
+   * The section keys (`site/sections/<Name>.tsx`) the content step's decofiles will name this component by, decided
+   * before porting from the same code (`migrate/vtex/decofile.ts`, `hub/section-keys.ts`). Empty = no section of the
+   * content maps it: it keeps its own name, and is an open item. Absent = not decided (any other target or source).
+   */
+  sectionKeys?: string[];
   /** Absent = the page stated it. `derived-from-file` = computed from `file`, unconfirmed until found on a page. */
   liveTypeSource?: "derived-from-file";
   /**

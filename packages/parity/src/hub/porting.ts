@@ -20,6 +20,7 @@ import { emitEvent, emitStatusChange } from "../events.ts";
 import { skillPart } from "../llm/skill.ts";
 import { UNTRUSTED_DATA_RULE, wrapUntrusted } from "../llm/untrusted.ts";
 import {
+  type MigrationPlan,
   type PlanComponent,
   key,
   loadPlan,
@@ -29,6 +30,7 @@ import {
 } from "../migrate/plan.ts";
 import { type SourceProject, findTokenFiles } from "../migrate/sources/project.ts";
 import { getTarget } from "../migrate/targets/index.ts";
+import { registeredSections, sectionName } from "../migrate/vtex/decofile.ts";
 import { commerceBrief, vtexAccountOf } from "../migrate/vtex/public-commerce.ts";
 import { type ParkInput, answerQuestion, parkQuestion, readQuestions } from "../questions.ts";
 import { openSteps } from "../steps/ledger.ts";
@@ -49,6 +51,7 @@ import { type PortingInput, batchOf, loadPorting, runsOf, targetFile } from "./p
 import { MAX_REVIEWS, type PortingDecision, routePorting } from "./porting-router.ts";
 import { ghCall } from "./pr-state.ts";
 import { redactSecrets } from "./redact.ts";
+import { assignSectionKeys, folded, portedBy } from "./section-keys.ts";
 import { lendKnowing } from "./shared-findings.ts";
 import { sourceRules } from "./source-rules.ts";
 import {
@@ -783,6 +786,15 @@ export async function runPorting(
   }
   function markDone(name: string, provenance?: "library" | "built") {
     setStatus(name, "done", { by: "orchestrator" });
+    // The rows that are the same section key as this one: ported with it, under that key (`section-keys.ts`).
+    const plan = loadPlan(dir);
+    for (const other of plan ? portedBy(plan) : [])
+      setStatus(other, "done", {
+        by: "orchestrator",
+        note: `ported with ${folded(plan as NonNullable<typeof plan>)
+          .get(other)
+          ?.join(", ")}, under the same section key`,
+      });
     if (!provenance) return;
     withWriteLock(dir, () => {
       const plan = loadPlan(dir);
@@ -800,6 +812,21 @@ export async function runPorting(
     if (!sha || sha === was.from) return undefined;
     if (sha !== (await g.remote(branch))) await g.push(sha, branch);
     return sha;
+  }
+
+  /**
+   * The section keys the content will name, on the plan's rows, before any porter starts (`section-keys.ts`). The
+   * keys the target registers are read where the next port starts: the open batch's branch, else the base.
+   */
+  async function decideSectionKeys(): Promise<void> {
+    const state = readJson<Json>(join(dir, "migration.json")) ?? {};
+    if (getTarget(state.target?.platform ?? "")?.id !== "faststore-deco-file") return;
+    const b = batchOf(readEvents(dir));
+    const at = (b && (await g.remote(b.branch))) ?? (await g.remote(await baseBranch()));
+    const index = at ? await g.show(at, ".deco/index.ts") : null;
+    const r = assignSectionKeys(dir, state, index === null ? null : registeredSections(index));
+    if (r.status === "assigned")
+      decisions.push(`section keys: ${r.added.length} added, ${r.unmapped.length} unmapped`);
   }
 
   // ---- the loop ---------------------------------------------------------------------------------------
@@ -828,6 +855,7 @@ export async function runPorting(
       });
     }
     await syncPr();
+    await decideSectionKeys();
     let last = "";
     while (!ending && !signal.aborted) {
       const s = load();
@@ -1083,6 +1111,7 @@ export function porterPrompt(
     commerce: liveVtexCommerce(dir, state, target),
     branch: d.branch,
     batch_branch: d.batch,
+    ...sectionFacts(dir, plan, row),
   };
   const before = refusals(s, d.component);
   return [
@@ -1103,6 +1132,37 @@ export function porterPrompt(
     "",
     skillPart("dispatch", "porting", { batch: d.batch }),
   ].join("\n");
+}
+
+/**
+ * What a port of the content's section keys is told (`section-keys.ts`): the key it registers, the props the
+ * decofiles carry under it, and the rows it ports with it. Nothing when the keys were not decided for this run.
+ */
+function sectionFacts(
+  dir: string,
+  plan: MigrationPlan,
+  row: PlanComponent,
+): Record<string, string> {
+  const keys = row.sectionKeys;
+  if (!keys) return {};
+  if (!keys.length)
+    return {
+      section_keys:
+        "none: no section of the content maps this component. Keep its own name; no page's decofile names it yet",
+    };
+  const props = readEvents(dir)
+    .filter((e) => e.type === "section-keys")
+    .at(-1)?.props as Record<string, string[]> | undefined;
+  const files = keys.map((k) => `src/components/sections/${sectionName(k)}.tsx`);
+  const also = [...folded(plan)].filter(([, by]) => by.includes(row.name)).map(([n]) => n);
+  return {
+    register_as: keys.join(", "),
+    section_keys: `${keys.map((k, i) => `${k} (${files[i]})`).join(", ")}: the exact key in .deco/index.ts and SECTIONS, the one the pages' decofiles name. Under another name the page renders without it`,
+    content_props: JSON.stringify(Object.fromEntries(keys.map((k) => [k, props?.[k] ?? []]))),
+    ...(also.length
+      ? { also_ports: `${also.join(", ")}: the same section key, ported once, here` }
+      : {}),
+  };
 }
 
 /**

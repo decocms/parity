@@ -29,6 +29,7 @@ import { runWorkflows } from "../../src/hub/workflows.ts";
 import { detectUrl } from "../../src/intake/detect.ts";
 import { parseIntake } from "../../src/intake/schema.ts";
 import { loadPlan } from "../../src/migrate/plan.ts";
+import { registeredSections } from "../../src/migrate/vtex/decofile.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 import { INIT, fakeSdk, git, success } from "../hub/dispatch.rig.ts";
 
@@ -383,8 +384,13 @@ describe("a VTEX IO store we have no access to, into faststore-deco-file", () =>
     reached.push("conventions", "workflows", "transpile");
 
     // ---- 7. the first ports, porters scripted ------------------------------------------------------------------------
-    const rows = loadPlan(dir)?.components ?? [];
-    expect(rows.length).toBeGreaterThan(0);
+    expect(loadPlan(dir)?.components.length).toBeGreaterThan(0);
+    // One port at a time: every scripted porter registers its key at the same line of `.deco/index.ts`, and two in
+    // parallel conflict there by design (the router's conflict path, tested on its own), which this drive is not about.
+    writeFileSync(
+      join(dir, "migration.json"),
+      JSON.stringify({ ...state(), budget: { ...state().budget, maxParallel: 1 } }),
+    );
     const prs: Array<{ pr: number; branch: string; state: "open" | "merged" | "closed" }> = [];
     const github: PortingGitHub = {
       find: async (branch) => {
@@ -410,12 +416,23 @@ describe("a VTEX IO store we have no access to, into faststore-deco-file", () =>
           credential: () => ({ label: "drive", env: {} }),
           dispatch: async (i: DispatchInput) => {
             const file = /^target_file: (.*)$/m.exec(i.prompt)?.[1] ?? "";
+            // The key the content will name it by (`section-keys.ts`), registered as the target's skill says.
+            const keys = /^register_as: (.*)$/m.exec(i.prompt)?.[1]?.split(", ") ?? [];
             files.push(file);
             const sdk = fakeSdk(async function* () {
               yield INIT;
               const at = join(i.cwd, file);
               mkdirSync(dirname(at), { recursive: true });
               writeFileSync(at, "export default function S() { return null }\n");
+              const index = join(i.cwd, ".deco/index.ts");
+              const known = registeredSections(readFileSync(index, "utf8"));
+              const add = keys
+                .filter((k) => !known.has(k))
+                .map((k) => `  "${k}": section("${k}"),\n`);
+              writeFileSync(
+                index,
+                readFileSync(index, "utf8").replace(/}\n$/, `${add.join("")}}\n`),
+              );
               git(i.cwd, "add", "-A");
               git(i.cwd, "commit", "-qm", `port ${i.task?.component}`);
               git(i.cwd, "push", "-q", "origin", "HEAD");
@@ -441,12 +458,23 @@ describe("a VTEX IO store we have no access to, into faststore-deco-file", () =>
           `${e.step} ${e.component ?? ""} ${e.outcome}: ${String(e.reason ?? "").slice(0, 400)}`,
       );
     console.log(ends.join("\n"));
-    // Every pending component ported once, landed, the batch built green, and its PR waits for a person: the hub
-    // merges nothing, so that is where a run with no one to answer stops.
-    expect(files.length, JSON.stringify(out)).toBe(rows.length);
+    // Every section key ported once, under the key the content names (rows that are one key are one port), every
+    // row done, the batch built green, and its PR waits for a person: the hub merges nothing on this contract, so
+    // that is where a run with no one to answer stops.
+    const rows = loadPlan(dir)?.components ?? [];
+    expect(files.length, JSON.stringify(out)).toBeGreaterThan(0);
+    expect(new Set(files).size, files.join(", ")).toBe(files.length);
     for (const f of files) expect(f).toMatch(/^src\/components\/sections\/[\w/]+\.tsx$/);
+    expect(files).toContain("src/components/sections/BannerCarousel.tsx");
+    // The home's rows, its layout's included; the other pages are later slices.
+    const onHome = new Set(loadPlan(dir)?.pages.find((p) => p.path === "/")?.components ?? []);
+    const homeRows = rows.filter((r) => r.scope === "global" || onHome.has(r.name));
+    expect(homeRows.length).toBeGreaterThan(0);
+    expect(homeRows.filter((r) => r.status !== "done").map((r) => r.name)).toEqual([]);
     expect(out.end).toBe("waiting");
-    expect(out.reason).toContain(`PR 1 with ${rows.length} ported components is ready`);
+    expect(out.reason).toContain(`PR 1 with ${files.length} ported components is ready`);
+    // The person merges it.
+    git(remote, "update-ref", "refs/heads/parity/migration", `refs/heads/${prs[0]?.branch}`);
 
     // ---- 8. the content, from what the capture saw --------------------------------------------------------------------
     const content = await runContent(
@@ -459,15 +487,18 @@ describe("a VTEX IO store we have no access to, into faststore-deco-file", () =>
       unsourced: [],
     });
     const home = JSON.parse(git(remote, "show", "parity/migration:.deco/blocks/pages-home.json"));
-    expect(home.sections.map((x: { __resolveType: string }) => x.__resolveType)).toContain(
-      "site/sections/BannerCarousel.tsx",
-    );
+    const homeKeys: string[] = home.sections.map((x: { __resolveType: string }) => x.__resolveType);
+    expect(homeKeys).toContain("site/sections/BannerCarousel.tsx");
+    // After porting and content, every key the home names, its layout's too, is registered: none renders blank.
+    const registered = registeredSections(git(remote, "show", "parity/migration:.deco/index.ts"));
+    const named = [...homeKeys, "site/sections/Header.tsx", "site/sections/Footer.tsx"];
+    expect(named.filter((k) => !registered.has(k))).toEqual([]);
     expect(git(remote, "show", "parity/migration:discovery.config.js")).toContain("'acme'");
     const open = JSON.parse(readFileSync(join(dir, "content-open.json"), "utf8")).items;
     expect(open.length).toBeGreaterThanOrEqual(3);
     const said = open.map((o: { what: string }) => o.what).join("\n");
     expect(said).toContain("collection 137");
-    expect(said).toContain("section site/sections/BannerCarousel.tsx is not registered");
+    expect(said).not.toContain("is not registered");
     expect(said).toMatch(/^login: /m);
     reached.push("content");
     // What the drive reached, for the report.

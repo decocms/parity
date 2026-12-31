@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **A live VTEX IO store's sections are ported under the keys its content names (#1078).** On a run into
+  `faststore-deco-file`, porting first writes onto each plan row the section key (`site/sections/<Name>.tsx`)
+  that the content step's decofiles will use, computed by the same code. The porter is told that key, its file and the
+  props the content carries. Rows that are one key are ported once. A key no row stands for becomes a row. A row
+  that maps to no key keeps its name and is an open item. Before this, `Banner` and `Shelf` were ported under their
+  detected names, and the pages rendered without them.
+
 * **What the hub writes itself lands on a migration-only repository's default branch without a person (#1078).**
   Where the contract names that branch, the template copy, the workflows, the content and the scaffold's own fixes
   are a plain push (`hub-pushed`), never forced. The scaffold's builder, the transpiler and the framework upgrade,
