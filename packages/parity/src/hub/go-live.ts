@@ -108,6 +108,8 @@ export async function runGoLive(o: GoLiveOptions, deps: GoLiveDeps): Promise<GoL
   // ---- the go-live PR, opened and never merged ------------------------------------------------------
   const repo = typeof state.target?.repo === "string" ? state.target.repo : null;
   if (!repo) return end("failed", "target.repo is not recorded");
+  const asked = readQuestions(dir);
+  const actions = actionsState(state, asked, repo);
   const branch = typeof state.target?.branch === "string" ? state.target.branch : MIGRATION_BRANCH;
   const gh = (...args: string[]) =>
     (deps.run ?? runProcess)(["gh", ...args], { cwd: join(dir, ".."), env: deps.env, signal });
@@ -144,7 +146,12 @@ export async function runGoLive(o: GoLiveOptions, deps: GoLiveDeps): Promise<GoL
     else {
       const made = await gh(
         ...["pr", "create", "--repo", repo, "--base", base, "--head", branch],
-        ...["--title", "Go-live: the migrated site", "--body", body({ dir, perf, branch, base })],
+        ...[
+          "--title",
+          "Go-live: the migrated site",
+          "--body",
+          body({ dir, perf, branch, base, actions }),
+        ],
       );
       const url = made.out.trim().split("\n").at(-1) ?? "";
       const number = Number(/\/pull\/(\d+)/.exec(url)?.[1]);
@@ -155,21 +162,10 @@ export async function runGoLive(o: GoLiveOptions, deps: GoLiveDeps): Promise<GoL
   }
 
   // ---- what only a person does: one question each, parked once ------------------------------------
-  const asked = readQuestions(dir);
-  const ask = ask_(state, repo, rec.pr, base, dir);
+  const ask = ask_(state, repo, rec.pr, base, dir, actions);
   // The owner answered "keep on" at repo-setup (`target-repo.ts`) and Actions were never switched off: there is
   // nothing to turn back on, and asking would ask again what the owner already decided, on a false premise.
-  const kept =
-    state.target?.actions !== "disabled" &&
-    /^keep\b/i.test(
-      asked
-        .filter(
-          (q) => q.blocks === `repo-setup: disable-actions:${repo}` && q.status === "answered",
-        )
-        .at(-1)
-        ?.answer?.trim() ?? "",
-    );
-  for (const item of HAND_OVER.filter((i) => i !== "actions" || !kept)) {
+  for (const item of HAND_OVER.filter((i) => i !== "actions" || actions !== "on")) {
     const blocks = `go-live: ${item}`;
     let q = asked.filter((x) => x.blocks === blocks).at(-1);
     if (!q) {
@@ -203,6 +199,27 @@ export async function runGoLive(o: GoLiveOptions, deps: GoLiveDeps): Promise<GoL
   );
 }
 
+/**
+ * What the run knows about the target's Actions: `off` when repo-setup recorded `target.actions: "disabled"`, `on`
+ * when the owner answered "keep on" there and nothing switched them off since, `unknown` otherwise (a state from
+ * before the field, or written by hand). The PR body and the questions say exactly this: "off" stated on a repo the
+ * owner kept on sends a person to turn back on what is running, and drops the checks the PR does have.
+ */
+type ActionsState = "off" | "on" | "unknown";
+function actionsState(
+  state: Json,
+  asked: ReturnType<typeof readQuestions>,
+  repo: string,
+): ActionsState {
+  if (state.target?.actions === "disabled") return "off";
+  const ruling =
+    asked
+      .filter((q) => q.blocks === `repo-setup: disable-actions:${repo}` && q.status === "answered")
+      .at(-1)
+      ?.answer?.trim() ?? "";
+  return /^keep\b/i.test(ruling) ? "on" : "unknown";
+}
+
 /** One question per item: what to do, and how to check it was done. */
 function ask_(
   state: Json,
@@ -210,16 +227,32 @@ function ask_(
   pr: { number: number; url: string } | undefined,
   base: string,
   dir: string,
+  actions: ActionsState,
 ) {
   const prod = state.source?.prodUrl ?? "the production URL";
+  const checks = {
+    off: " (with Actions off it has none)",
+    on: "",
+    unknown: " (if Actions are off it has none)",
+  }[actions];
+  const premise =
+    actions === "off"
+      ? `GitHub Actions is off for ${repo} since repo-setup.`
+      : `Whether GitHub Actions is on for ${repo} is not recorded: \`gh api repos/${repo}/actions/permissions --jq .enabled\` says. If it is off:`;
   return {
-    deploy: `Deploy the go-live: ${pr ? `merge PR #${pr.number} (${pr.url}) into ${base} once its checks are green, if it has any (with Actions off it has none)` : `the migration is already on ${base}`}, and publish the site on its production host. Check: the deploy of ${base}'s head is "success" and serves the new site. The hub merges nothing. Answer "done" once it is live, or "stop".`,
-    actions: `GitHub Actions is off for ${repo} since repo-setup. Turn it back on, or leave it off: some organizations run no CI there because it spends their quota, and then there is nothing to do. To turn it on, first make the scaffolded perf, playwright and react-doctor workflows opt-in or ${base}-only, then run \`gh api -X PUT repos/${repo}/actions/permissions -F enabled=true\`. Check: \`gh api repos/${repo}/actions/permissions --jq .enabled\` prints true. Answer "done" in both cases, or "stop".`,
+    deploy: `Deploy the go-live: ${pr ? `merge PR #${pr.number} (${pr.url}) into ${base} once its checks are green, if it has any${checks}` : `the migration is already on ${base}`}, and publish the site on its production host. Check: the deploy of ${base}'s head is "success" and serves the new site. The hub merges nothing. Answer "done" once it is live, or "stop".`,
+    actions: `${premise} Turn it back on, or leave it off: some organizations run no CI there because it spends their quota, and then there is nothing to do. To turn it on, first make the scaffolded perf, playwright and react-doctor workflows opt-in or ${base}-only, then run \`gh api -X PUT repos/${repo}/actions/permissions -F enabled=true\`. Check: \`gh api repos/${repo}/actions/permissions --jq .enabled\` prints true. Answer "done" in both cases, or "stop".`,
     dns: `Point the domain of ${prod} at the new site. Check: \`curl -sI ${prod}\` answers from the new host, then record each cutover item with \`parity qa checklist record\` until \`parity readiness --cutover --dir ${dir}\` exits 0. Answer "done", or "stop".`,
   } satisfies Record<HandOver, string>;
 }
 
-function body(x: { dir: string; perf: PerfOptRecord; branch: string; base: string }): string {
+function body(x: {
+  dir: string;
+  perf: PerfOptRecord;
+  branch: string;
+  base: string;
+  actions: ActionsState;
+}): string {
   const perf = x.perf.pr
     ? `PR #${x.perf.pr}: ${x.perf.status} (${x.perf.reason})${x.perf.kept ? "" : ". Not an improvement: do not merge it"}`
     : `${x.perf.status} (${x.perf.reason})`;
@@ -227,7 +260,12 @@ function body(x: { dir: string; perf: PerfOptRecord; branch: string; base: strin
     `Moves the migrated site from \`${x.branch}\` to \`${x.base}\`. \`parity readiness\` passes every item but the cutover, which can only be verified while the site switches over.`,
     "",
     `- Perf optimization: ${perf}.`,
-    "- Before merging: Actions are off on this repository; the questions parked for the deploy, Actions and DNS say what to do and how to check it.",
+    {
+      off: "- Before merging: Actions are off on this repository since repo-setup; the questions parked for the deploy, Actions and DNS say what to do and how to check it.",
+      on: "- Before merging: Actions are on: the owner chose to keep them on at repo-setup, so this PR's checks run. The questions parked for the deploy and DNS say what to do and how to check it.",
+      unknown:
+        "- Before merging: whether Actions are on is not recorded for this repository (Settings > Actions says); the questions parked for the deploy, Actions and DNS say what to do and how to check it.",
+    }[x.actions],
     "",
     "The hub opened this PR and never merges it.",
   ].join("\n");

@@ -55,8 +55,8 @@ export function HunterPanel() {
       title="Hunter"
       right={
         by.length ? (
-          <select value={round || String(latest?.round ?? "")} onChange={(e) => setRound(e.target.value)} className="h-7 rounded-md border border-input bg-background px-1.5 text-xs" aria-label="Hunt round">
-            {by.map((b) => <option key={b.round} value={b.round}>round {b.round} · {b.found} achados</option>)}
+          <select value={round || String(latest?.round ?? "")} onChange={(e) => setRound(e.target.value)} className="h-7 rounded-md border border-input bg-background px-1.5 text-xs" aria-label="Rodada da caça">
+            {by.map((b) => <option key={b.round} value={b.round}>rodada {b.round} · {b.found} achados</option>)}
           </select>
         ) : undefined
       }
@@ -72,7 +72,7 @@ export function HunterPanel() {
           ))}
         </ul>
       ) : hunt && hunt.round !== null ? (
-        <Empty>Round {hunt.round}: nenhum achado{tested !== undefined ? ` (${tested} células testadas)` : ""}.</Empty>
+        <Empty>Rodada {hunt.round}: nenhum achado{tested !== undefined ? ` (${tested} células testadas)` : ""}.</Empty>
       ) : failed ? (
         <p role="alert" className="py-6 text-center text-sm text-tone-bad">{S.activity.huntFailed}</p>
       ) : (
