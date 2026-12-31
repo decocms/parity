@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+* **No push while GitHub Actions are on.** When the hub cannot switch the target repository's Actions off, the run now
+  stops before the first push and asks; it used to ask and go on, spending the organization's minutes.
+
 ### Added
 
 * **The hub serves previews itself when nothing deploys the target (#1078 gap 6).** A production build of one commit

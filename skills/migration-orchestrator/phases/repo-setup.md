@@ -73,8 +73,8 @@ gh api repos/<owner>/<repo>/actions/permissions --jq .enabled   # must print fal
 Verified `false` → write `target.actions: "disabled"` to state. The workflow files
 stay in the repo; they are inert until go-live (see `workflows`). If the call fails
 (no admin rights), `[ask:hard-stop]` park "disable Actions on `<repo>` (Settings →
-Actions → Disable); the org's minutes are shared" and **continue** — it does not
-block the migration, because the run must never depend on Actions. For
+Actions → Disable); the org's minutes are shared" and **push nothing** until it reads
+`false` or the owner says to keep it on. For
 `deco-fresh` sources the repo is created by `deco-migrate`; apply this step as soon
 as it exists, before its first push.
 

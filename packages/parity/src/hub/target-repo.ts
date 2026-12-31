@@ -390,7 +390,18 @@ export async function runTargetRepo(
       .filter((q) => q.blocks === blocksActions && q.status === "answered")
       .at(-1)
       ?.answer?.trim() ?? "";
-  const keep = !ours && /^keep\b/i.test(ruling);
+  const keep = /^keep\b/i.test(ruling);
+  const stopFor = (why: string, question: string, options: string[]) => {
+    const open = openAsked(dir, blocksActions);
+    if (open) return end({ status: "waiting", reason: why, questionId: open.id });
+    const q = parkQuestion(dir, {
+      ...{ kind: "hard-stop", phase: "repo-setup", question, options },
+      ...{ applied: "blocked", blocks: blocksActions },
+    });
+    if (!q.ok)
+      return end({ status: "failed", reason: `the question could not be parked: ${q.error}` });
+    return end({ status: "waiting", reason: why, questionId: q.value.id });
+  };
   if (
     state.target?.actions !== "disabled" &&
     !ours &&
@@ -400,22 +411,12 @@ export async function runTargetRepo(
   ) {
     const now = await enabled();
     if (now.exit === 0 && now.out.trim() === "false") actions = "disabled";
-    else {
-      const why = `${repo} already existed, and the contract does not authorise switching its Actions off`;
-      const open = openAsked(dir, blocksActions);
-      if (open) return end({ status: "waiting", reason: why, questionId: open.id });
-      const q = parkQuestion(dir, {
-        kind: "hard-stop",
-        phase: "repo-setup",
-        question: `Switch GitHub Actions off on ${repo}? It turns off every workflow of the repository, deploys and scheduled ones too, until go-live. Kept on, each push of the migration runs the workflows that match it.`,
-        options: ["disable", "keep on"],
-        applied: "blocked",
-        blocks: blocksActions,
-      });
-      if (!q.ok)
-        return end({ status: "failed", reason: `the question could not be parked: ${q.error}` });
-      return end({ status: "waiting", reason: why, questionId: q.value.id });
-    }
+    else
+      return stopFor(
+        `${repo} already existed, and the contract does not authorise switching its Actions off`,
+        `Switch GitHub Actions off on ${repo}? It turns off every workflow of the repository, deploys and scheduled ones too, until go-live. Kept on, each push of the migration runs the workflows that match it.`,
+        ["disable", "keep on"],
+      );
   }
   if (state.target?.actions !== "disabled" && !actions && !keep) {
     const put = await t.gh(
@@ -426,14 +427,16 @@ export async function runTargetRepo(
       "-F",
       "enabled=false",
     );
-    const get = put.exit === 0 ? await enabled() : put;
+    // Read whatever the write said: a person without the token's rights may have switched it off by hand.
+    const get = await enabled();
     if (get.exit === 0 && get.out.trim() === "false") actions = "disabled";
-    // The run never depends on Actions, so this does not stop it; the org's minutes are shared.
+    // Not "asked and gone on": the first push is right after this, and the minutes it spends are the organization's
+    // clients'. Nothing here needs Actions; only the owner may choose to spend them.
     else
-      ask(
-        "repo-setup: actions",
-        `Actions could not be switched off on ${repo} (${said(get)}). Settings > Actions > Disable: the organization's minutes are shared, and every migration push would run its workflows.`,
-        ["done"],
+      return stopFor(
+        `Actions could not be switched off on ${repo}, and nothing is pushed while they are on`,
+        `Actions could not be switched off on ${repo} (${said(put.exit === 0 ? get : put)}). Switch them off in Settings > Actions and answer "disabled", or "keep on" to let every push of the migration run its workflows on the organization's minutes.`,
+        ["disabled", "keep on"],
       );
   }
 
