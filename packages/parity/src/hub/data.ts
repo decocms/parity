@@ -943,14 +943,16 @@ export const PHASE_STEPS: Array<{ id: string; label: string; members: string[] }
   },
   { id: "build-green", label: "build-green", members: ["build-green"] },
   { id: "nav-strategy", label: "nav-strategy", members: ["nav-strategy"] },
-  { id: "triage", label: "triage", members: ["triage"] },
-  { id: "fix", label: "fix", members: ["fix", "stack-review"] },
+  // An optimize run's phases (#1069) are its triage, fix and measure: the baseline finds what costs most, the
+  // optimization changes it, the final measurement says what is left of it.
+  { id: "triage", label: "triage", members: ["triage", "baseline"] },
+  { id: "fix", label: "fix", members: ["fix", "stack-review", "optimization"] },
   // The verification: its sources are not phases any more, but a run saved by an older plugin
   // still carries those phase names, so they fold into this step.
   {
     id: "parity",
     label: "parity",
-    members: ["parity", "performance", "benchmark", "qa-sweep", "source-drift"],
+    members: ["parity", "performance", "benchmark", "qa-sweep", "source-drift", "final-measure"],
   },
   { id: "go-live", label: "go-live", members: ["go-live"] },
   { id: "done", label: "done", members: ["done"] },

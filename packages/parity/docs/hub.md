@@ -356,8 +356,13 @@ One screen (the home's **+ Nova migração**, or **+ Nova** in a migration's bar
    | Igual ao atual (default) | `as-source` | `as-source` | `as-source` | — |
    | Igual, só que mais rápido | `decide` | `free` | `free` | — |
    | Redesign pelo Figma | `as-source` | `as-source` | `free` | `redesign` (`new-site` with no live store) |
+   | Só otimizar, sem migrar | `as-source` | `free` | `free` | — |
 
    An option changed by hand shows **personalizado (n)** on the card, and choosing the card again resets it.
+   **Só otimizar, sem migrar** is also a kind (`optimize`, [below](#an-optimize-run-1069)): it hides **Para onde?** and
+   **Onde fica o código?** (the stack and the repository are the site's own), and the kind, commerce, CMS content,
+   catalog and repository-creation options. It is offered only with the current store's repository and on a stack a
+   target puts a store on (deco TanStack, FastStore); otherwise the card is shown disabled with what it needs.
 4. **Onde fica o código?** A new repository (default; `create-repo:<owner>/<name>` is authorised by that name,
    prefilled as `repo-setup.md`'s documented default and editable) or a branch of an existing one (`target.repo`
    and `target.branch`, default `parity/migration`).
@@ -365,7 +370,8 @@ One screen (the home's **+ Nova migração**, or **+ Nova** in a migration's bar
    rendering, markup, stage, content, catalog, milestone, page order), pace and budget, autonomy, accounts, and
    **Salvar rascunho** (the hub token only; `~/.config/parity/drafts/<name>.intake.json`). The kind is derived from
    source, target and design (`deriveKind`) and shown as a word; setting it here wins.
-6. A sticky bar: the run in one or two sentences, the whole contract behind **ver tudo**, and **Começar migração**.
+6. A sticky bar: the run in one or two sentences, the whole contract behind **ver tudo**, and **Começar migração**
+   (**Começar otimização** for an optimize run).
    When something is missing the button says what and takes the person to it.
 
 When the hub already knows a run cannot start (launching is off; with sign-in, no Claude or GitHub account for the
@@ -1032,6 +1038,34 @@ gates then run on 8, and from there to `content`: an upgrade that went through i
   with a `decision` event (content stays bundled).
 - Once per migration: an upgrade on record is never run again; a branch that already has `@decocms/compat-v7` (the
   PR merged) reads the saved report instead.
+
+### An optimize run (#1069)
+
+Kind `optimize` migrates nothing: a site (or a starter template) already on a supported stack is made faster in its
+own repository. The intake has `source.repo` and the same `target.repo` (the schema refuses anything else); the work
+lands on `target.branch`, `parity/optimize` by default (the contract's `target-branch`), cut from the default branch by
+`repo-setup` with its usual checks, and goes back only through pull requests. The confirmation records
+`state.kind: "optimize"`, which the router forks on. The contract item `optimize-pages` says what the baseline
+measures: one page per template, between 3 and 8, phone and desktop, the perf optimization's 3 runs.
+
+The phases: discovery, reconcile (the inventory beside it, the plan, production recorded once), `repo-setup`, then:
+
+| Phase | Steps | What it does |
+| --- | --- | --- |
+| `baseline` | `conventions`, `baseline` | the repository's rules, then `runBaseline` (`src/hub/optimize.ts`): one example per inventory template, the most read first, filled up to the floor with more examples of the biggest ones, capped at the ceiling; one `parity vitals` run with Lighthouse on both viewports and production on both sides. Per page and viewport: Lighthouse performance, LCP, CLS, TBT (the long tasks' blocking time), transferred and JavaScript bytes, and the gap between the two sides (the page's noise). A page with no Lighthouse score is listed in `notMeasured`, never a zero; nothing measured is `failed` |
+| `optimization` | `perf-optimization` | the go-live's perf optimization (`go-live-perf.ts`) with four seams: its pages and opportunities are the baseline's (not measured twice); "before" is the candidate when one is recorded, else production; each viewport is judged on its own (`<page> (<viewport>)`); and a gain beyond the noise is kept only when a `parity run` of the PR's deploy against "before" finds no critical or high difference (`visualChange`), else `changed`. Two tries that ended nothing ask a person |
+| `final-measure` | `final-measure` | `runFinalMeasure`: production against the kept PR's deploy in one run, the same pages and viewports; nothing kept is `unchanged`, with the optimization's reason, and times nothing |
+
+Then `done`. The phase change out of `repo-setup` carries `notNeeded`: every phase that builds a new store
+(template-bootstrap, workflows, transpile, migrate-script, porting, build-green, framework-upgrade, content, catalog),
+nav-strategy, triage and go-live, each with why; the `phase-change` event keeps it, and the stepper shows them skipped.
+Ends: `baseline-end {status: measured|failed, pages, viewports, runs, runId, vitalsDir, readings, spread, notMeasured}`,
+`final-measure-end {status: measured|unchanged|failed, pr, url, runId, before, after, notMeasured}`; `perf-opt-end`
+gains `changed`, `after.url` and `visual`. The repository's GitHub Actions question of `repo-setup` is asked as for any
+existing repository: on a live site, the answer is usually "keep on".
+
+Not in this slice: memory in the browser and in the worker, a scheduled run over the starter templates, PageSpeed's
+remote API as the ruler (`parity vitals --psi`), and more than one optimization round per run.
 
 ### The client-notes phase
 

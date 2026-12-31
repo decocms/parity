@@ -19,6 +19,13 @@
  *
  * Not here: the render-location leg (`skills/knowledge/perf/render-location.md`), whose signals no Lighthouse
  * audit carries. The record says so on every run.
+ *
+ * In an optimize run (kind `optimize`, `optimize.ts`) this is the run's work, with four seams and nothing else
+ * changed: the pages and the opportunities are the baseline's (measured already, so not measured again); the side
+ * "before" is the candidate when one is recorded, else production itself, which is the code before any change;
+ * phone and desktop are judged each on its own; and a change that passed on the score is kept only when a parity run
+ * of the PR's deploy against that "before" finds no critical or high difference, on screen or in the content
+ * (`visualChange`). A faster page that looks or reads otherwise is `changed`, never `improved`.
  */
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -30,6 +37,7 @@ import { loadPlan } from "../migrate/plan.ts";
 import { discoverRuns } from "../storage/fs.ts";
 import { defaultOutput, readEvents, readJson } from "./data.ts";
 import { devServer } from "./go-live-sources.ts";
+import type { BaselineRecord } from "./optimize.ts";
 import type { Json } from "./page-loop-record.ts";
 import { AGENT_LIMITS, candidateOf } from "./page-loop-steps.ts";
 import { type GitHub, PREVIEW_POLLS, type PageLoopDeps } from "./page-loop.ts";
@@ -44,7 +52,7 @@ const FLOOR = { ms: 200, bytes: 50_000 };
  * (`agents/perf-optimizer.md`); `--runs 3` takes the median, and this is the margin left above it.
  */
 const NOISE = 5;
-const RUNS = "3";
+export const RUNS = "3";
 const LEG2 = "the render-location leg is not run by code (render-location.md)";
 
 export type PerfOptStatus =
@@ -56,6 +64,8 @@ export type PerfOptStatus =
   | "failed"
   /** The plugin ran it: its round is on record as closed, or its cards are in the queue (`pluginOptimized`). */
   | "plugin"
+  /** An optimize run: faster, but the PR's deploy differs from the page before it, on screen or in its content. */
+  | "changed"
   /** Not ended: tried again on the next call, from its records. */
   | "inconclusive";
 
@@ -67,8 +77,17 @@ export interface PerfOptRecord {
   branch: string;
   pr?: number;
   before?: { runId: string; opportunities: number };
-  /** By page: Lighthouse performance on the candidate before and after, from one run. */
-  after?: { runId: string; pages: Record<string, { before: number | null; after: number | null }> };
+  /**
+   * By page: Lighthouse performance on the candidate before and after, from one run. In an optimize run each key is
+   * `<page> (<viewport>)`, and `url` is the PR's deploy the final measurement times.
+   */
+  after?: {
+    runId: string;
+    pages: Record<string, { before: number | null; after: number | null }>;
+    url?: string;
+  };
+  /** An optimize run: the parity run of the PR's deploy against the page before it (`visualChange`). */
+  visual?: { runId: string; critical: number; high: number };
 }
 
 export interface PerfOptOptions {
@@ -88,7 +107,7 @@ export interface PerfOptDeps {
 }
 
 type Ev = { type: string; [k: string]: unknown };
-type Step = "evidence" | "dispatch" | "pr" | "after";
+type Step = "evidence" | "dispatch" | "pr" | "after" | "visual";
 
 /**
  * The round of the plugin's one optimization, once there is proof it went through. The plugin sets
@@ -181,7 +200,10 @@ export async function runPerfOptimization(
   const state = readJson<Json>(join(dir, "migration.json")) ?? {};
   const plan = loadPlan(dir);
   const prod: string | undefined = state.source?.prodUrl ?? plan?.url;
-  const cand = candidateOf(state);
+  const optimize = state.kind === "optimize";
+  const baseline = optimize ? baselineOf(events) : null;
+  // An optimize run changes production's own code: with no candidate recorded, production is the page before.
+  const cand = candidateOf(state) ?? (optimize ? prod : undefined);
   if (!plan || !prod || !cand)
     return end("unmeasured", "no plan, production or candidate URL is recorded");
   // Nothing measured on a dev server would verify a transform (`phases/parity.md`).
@@ -190,14 +212,21 @@ export async function runPerfOptimization(
       "unmeasured",
       `the candidate ${cand} is a dev server: nothing would measure the result`,
     );
-  const pages = pagesOf(plan);
-  if (!pages.length) return end("unmeasured", "no plan page is done");
+  // A page the baseline could not measure on any viewport has no "before" to beat: it is left out, and said there.
+  const pages = optimize
+    ? (baseline?.pages ?? []).filter((p) =>
+        Object.values(baseline?.readings?.[p] ?? {}).some((r) => r !== null),
+      )
+    : pagesOf(plan);
+  if (!pages.length)
+    return end("unmeasured", optimize ? "no baseline measured a page" : "no plan page is done");
   const base = typeof state.target?.branch === "string" ? state.target.branch : MIGRATION_BRANCH;
   const vitals = async (before: string, after: string) => {
     const since = Date.now();
     const r = await deps.parity(
       [
         ...["vitals", "--prod", before, "--cand", after, "--urls", pages.join(",")],
+        ...(optimize ? ["--viewports", "mobile,desktop"] : []),
         ...["--runs", RUNS, "--output", output],
       ],
       signal,
@@ -213,6 +242,21 @@ export async function runPerfOptimization(
 
   // ---- 1. the evidence: what Lighthouse says the candidate could save --------------------------------
   const evidence = await step("evidence", async () => {
+    // The baseline measured production already, with the opportunities: an optimize run does not time it twice.
+    if (baseline?.vitalsDir && baseline.runId) {
+      const read = readJson<Json>(join(baseline.vitalsDir, "vitals.json"));
+      if (!read)
+        return {
+          ok: false,
+          data: { reason: `the baseline's vitals.json is gone (${baseline.runId})` },
+        };
+      const all: Json[] = read.opportunities ?? [];
+      const worth = all.filter((x) => x.savingsMs >= FLOOR.ms || x.savingsBytes >= FLOOR.bytes);
+      return {
+        ok: true,
+        data: { runId: baseline.runId, dir: baseline.vitalsDir, opportunities: worth },
+      };
+    }
     const v = await vitals(prod, cand);
     if ("reason" in v) return { ok: false, data: { reason: v.reason } };
     const file = join(dirname(v.run.reportPath), "vitals.json");
@@ -241,7 +285,17 @@ export async function runPerfOptimization(
         },
         job: {
           agent: "perf-optimizer",
-          prompt: prompt({ state, dir, prod, cand, pages, base, evidence, opportunities }),
+          prompt: prompt({
+            state,
+            dir,
+            prod,
+            cand,
+            pages,
+            base,
+            evidence,
+            opportunities,
+            optimize,
+          }),
           ...(AGENT_LIMITS["perf-optimizer"] as { maxTurns: number; maxBudgetUsd: number }),
           task: { phase: "go-live" },
         },
@@ -265,10 +319,15 @@ export async function runPerfOptimization(
     const r = await (deps.run ?? runProcess)(
       [
         ...["gh", "pr", "create", ...repo(state), "--base", base, "--head", PERF_BRANCH],
-        ...["--title", "perf: the optimization round before go-live"],
+        ...[
+          "--title",
+          optimize
+            ? "perf: the costliest causes the baseline measured"
+            : "perf: the optimization round before go-live",
+        ],
         ...[
           "--body",
-          `Transforms from perf-optimizer on ${opportunities.length} Lighthouse opportunities (run ${evidence.runId}). The hub measures this PR's deploy against ${base}'s before it counts as an improvement. Do not merge before that.`,
+          `Transforms from perf-optimizer on ${opportunities.length} Lighthouse opportunities (run ${evidence.runId}). The hub measures this PR's deploy against ${optimize ? "the page before it, on phone and desktop, and checks that nothing on screen or in the content changed," : `${base}'s`} before it counts as an improvement. Do not merge before that.`,
         ],
       ],
       { cwd: join(dir, ".."), env: deps.env, signal },
@@ -304,14 +363,75 @@ export async function runPerfOptimization(
   if (signal.aborted) return rec;
   if (!preview) return held(`the deploy of ${head.sha.slice(0, 8)} is not ready yet`);
   if ("failed" in preview) return end("unmeasured", preview.failed);
+  const url = (preview as { url: string }).url;
   const after = await step("after", async () => {
-    const v = await vitals(cand, (preview as { url: string }).url);
+    const v = await vitals(cand, url);
     if ("reason" in v) return { ok: false, data: { reason: v.reason } };
-    return { ok: true, data: { runId: v.run.id, pages: scores(v.report, pages) } };
+    return { ok: true, data: { runId: v.run.id, pages: scores(v.report, pages, optimize) } };
   });
   if (after.reason) return held(String(after.reason));
-  rec.after = { runId: after.runId, pages: after.pages };
-  return end(...judge(rec.after.pages));
+  rec.after = { runId: after.runId, pages: after.pages, ...(optimize ? { url } : {}) };
+  const judged = judge(rec.after.pages);
+  if (!optimize || judged[0] !== "improved") return end(...judged);
+
+  // ---- 5. an optimize run: the page did not change, on screen or in its content ---------------------------
+  const visual = await step("visual", async () => {
+    const had = new Set(discoverRuns(dir, output).map((x) => x.id));
+    const r = await deps.parity(
+      [
+        ...["run", "--prod", cand, "--cand", url, "--pages", pages.join(",")],
+        ...["--flows", "none", "--vitals-pages", "0", "--llm", "none", "--output", output],
+      ],
+      signal,
+    );
+    const run = discoverRuns(dir, output)
+      .filter((x) => !had.has(x.id))
+      .sort((a, b) => b.timestamp.localeCompare(a.timestamp))[0];
+    const report = run && readJson<Json>(run.reportPath);
+    if (!run || !report)
+      return { ok: false, data: { reason: `parity run left no report (exit ${r.exit})` } };
+    return { ok: true, data: { runId: run.id, verdict: report.verdict ?? null } };
+  });
+  if (visual.reason) return held(String(visual.reason));
+  const seen = visualChange(visual.verdict);
+  if (seen.counts) rec.visual = { runId: String(visual.runId), ...seen.counts };
+  if (seen.changed === null)
+    return end("unmeasured", `${judged[1]}; but run ${visual.runId} ${seen.reason}`);
+  if (seen.changed) return end("changed", `${judged[1]}; but run ${visual.runId} ${seen.reason}`);
+  return end("improved", `${judged[1]}; run ${visual.runId} ${seen.reason}`);
+}
+
+/**
+ * Whether a parity run of the PR's deploy against the page before it saw a change: a critical or high finding is
+ * one, a lower one is the noise two live loads of one page show. `null`: it could not judge, which is never "no
+ * change". Pure.
+ */
+export function visualChange(verdict: Json | null | undefined): {
+  changed: boolean | null;
+  reason: string;
+  counts?: { critical: number; high: number };
+} {
+  if (!verdict || verdict.status === "inconclusive" || typeof verdict.critical !== "number")
+    return { changed: null, reason: "could not compare the PR's deploy with the page before it" };
+  const counts = { critical: verdict.critical, high: Number(verdict.high) || 0 };
+  const n = counts.critical + counts.high;
+  return n
+    ? {
+        changed: true,
+        counts,
+        reason: `found ${counts.critical} critical and ${counts.high} high differences against the page before it`,
+      }
+    : {
+        changed: false,
+        counts,
+        reason: "found no critical or high difference against the page before it",
+      };
+}
+
+/** The last baseline that measured something (`optimize.ts`, `lastBaseline`; read here so neither file imports the other's code). */
+function baselineOf(events: Ev[]): BaselineRecord | null {
+  const e = events.filter((x) => x.type === "baseline-end" && x.status === "measured").at(-1);
+  return e ? (e as unknown as BaselineRecord) : null;
 }
 
 /** improved / flat / worse / unmeasured, from the same run's before and after. Pure. */
@@ -334,16 +454,28 @@ export function judge(
   return ["improved", `the score rose ${mean.toFixed(1)} on average, and fell on no page`];
 }
 
-/** Lighthouse performance by page on each side: `prod` is the candidate before, `cand` after. */
-function scores(report: Json, pages: string[]) {
-  const of = (side: string, page: string): number | null => {
+/**
+ * Lighthouse performance by page on each side: `prod` is the candidate before, `cand` after. `byViewport`: one key
+ * per page and viewport (`<page> (<viewport>)`), so a phone that got slower is not hidden by a faster desktop.
+ */
+function scores(report: Json, pages: string[], byViewport = false) {
+  const of = (side: string, page: string, vp?: string): number | null => {
     for (const f of report.flowCaptures ?? [])
-      if (f.side === side)
+      if (f.side === side && (!vp || f.viewport === vp))
         for (const p of f.pages ?? [])
           if (normPath(new URL(p.url).pathname) === normPath(page))
             return typeof p.lhScores?.performance === "number" ? p.lhScores.performance : null;
     return null;
   };
+  if (byViewport)
+    return Object.fromEntries(
+      pages.flatMap((p) =>
+        ["mobile", "desktop"].map((vp) => [
+          `${p} (${vp})`,
+          { before: of("prod", p, vp), after: of("cand", p, vp) },
+        ]),
+      ),
+    );
   return Object.fromEntries(pages.map((p) => [p, { before: of("prod", p), after: of("cand", p) }]));
 }
 
@@ -363,16 +495,21 @@ function prompt(x: {
   base: string;
   evidence: Json;
   opportunities: Json[];
+  optimize: boolean;
 }): string {
+  const slots = {
+    ...{ targetDir: "the current directory", prodUrl: x.prod, candUrl: x.cand },
+    ...{ pages: x.pages.join(", "), vitalsDir: String(x.evidence.dir), baseBranch: x.base },
+    conventions: JSON.stringify(x.state.conventions?.rules ?? []),
+    gates: JSON.stringify(x.state.conventions?.gates ?? []),
+  };
   return [
     "target: perf-optimization",
     "",
-    skillPart("dispatch", "perf-optimization", {
-      ...{ targetDir: "the current directory", prodUrl: x.prod, candUrl: x.cand },
-      ...{ pages: x.pages.join(", "), vitalsDir: String(x.evidence.dir), baseBranch: x.base },
-      conventions: JSON.stringify(x.state.conventions?.rules ?? []),
-      gates: JSON.stringify(x.state.conventions?.gates ?? []),
-    }),
+    // An optimize run has its own part: no migration, and production is what the page must still look like.
+    x.optimize
+      ? skillPart("dispatch", "perf-optimization-site", slots)
+      : skillPart("dispatch", "perf-optimization", slots),
     "",
     UNTRUSTED_DATA_RULE,
     wrapUntrusted("opportunities", JSON.stringify(x.opportunities.slice(0, 20))),

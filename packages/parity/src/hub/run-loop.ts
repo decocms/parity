@@ -455,6 +455,8 @@ export async function runRunLoop(
             ...{ phase: d.to, from, by: "run-loop", reason: d.reason },
             // Which pages porting is entered for: the only record of a slice (`slices.ts`).
             ...(d.slice ? { slice: d.slice } : {}),
+            // The phases it goes past, each with why: the record that none of them was skipped in silence.
+            ...(d.notNeeded ? { notNeeded: d.notNeeded } : {}),
           });
         } else {
           patchState(

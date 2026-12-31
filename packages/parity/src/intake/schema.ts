@@ -22,10 +22,10 @@ const targetIds = listTargets().map((t) => t.id) as [string, ...string[]];
 const IntakeSchema = z.object({
   version: z.literal(INTAKE_VERSION).optional().describe("Schema version; absent reads as 1."),
   kind: z
-    .enum(["framework", "storefront-replatform", "commerce-backend-swap", "new-site", "framework-upgrade"])
+    .enum(["framework", "storefront-replatform", "commerce-backend-swap", "new-site", "framework-upgrade", "optimize"])
     .optional()
     .describe(
-      "Migration type. framework: deco Fresh to deco TanStack, with code. storefront-replatform: a hosted storefront (e.g. VTEX IO Store Framework) to FastStore or deco TanStack, often with no code access. commerce-backend-swap: keep the storefront, swap the commerce platform/app. new-site: no prior storefront code we own. framework-upgrade: a deco TanStack site moves to a newer @decocms/blocks major in place (v7 to v8); see source.framework.",
+      "Migration type. framework: deco Fresh to deco TanStack, with code. storefront-replatform: a hosted storefront (e.g. VTEX IO Store Framework) to FastStore or deco TanStack, often with no code access. commerce-backend-swap: keep the storefront, swap the commerce platform/app. new-site: no prior storefront code we own. framework-upgrade: a deco TanStack site moves to a newer @decocms/blocks major in place (v7 to v8); see source.framework. optimize: nothing is migrated; a site (or a starter template) already on a supported stack is made faster in its own repository (source.repo and target.repo are the same), on a branch of its own and pull requests.",
     ),
   site: z.object({
     prodUrl: z
@@ -285,7 +285,13 @@ const IntakeSchema = z.object({
   .refine((i) => !(i.source?.codeAccess === "none" && (i.source.repo || i.source.dir)), {
   path: ["source", "repo"],
   message: "source.repo only when there is code (codeAccess is none)",
-});
+})
+  // An optimization changes the site's own code: with no repository there is nothing to change, and with another
+  // one as the target it would be a migration under another name.
+  .refine((i) => i.kind !== "optimize" || (!!i.source?.repo && i.target?.repo === i.source.repo), {
+    path: ["target", "repo"],
+    message: "kind optimize needs source.repo, and target.repo the same repository",
+  });
 
 export type Intake = z.infer<typeof IntakeSchema>;
 

@@ -325,7 +325,7 @@ describe("intake kind and code access", () => {
 
   it("JSON Schema still renders with the cross-field rule", () => {
     const js = intakeJsonSchema() as any;
-    expect(js.properties.kind.enum).toHaveLength(5);
+    expect(js.properties.kind.enum).toHaveLength(6);
     expect(js.properties.source.properties.codeAccess.enum).toEqual(["repo", "none"]);
   });
 
@@ -407,5 +407,27 @@ describe("detectUrl (whole probe, stubbed network)", () => {
     });
     const d = await detectUrl("https://www.acme.com.br/");
     expect(d).toMatchObject({ platform: "unknown", login: "unknown", checkout: "unknown", sitemap: { present: false } });
+  });
+});
+
+describe("kind optimize (#1069)", () => {
+  const opt = {
+    site: { prodUrl: "https://www.example.com" },
+    kind: "optimize",
+    source: { codeAccess: "repo", repo: "acme/store" },
+    target: { repo: "acme/store" },
+  };
+  it("is the site's own repository, as source and target", () => {
+    expect(parseIntake(opt).errors).toEqual([]);
+    expect(parseIntake({ ...opt, target: { repo: "acme/other" } }).errors).toEqual([
+      "target.repo: kind optimize needs source.repo, and target.repo the same repository",
+    ]);
+    expect(parseIntake({ ...opt, source: { codeAccess: "none" }, target: {} }).errors).toHaveLength(
+      1,
+    );
+  });
+  it("asks nothing about hosting: the site is hosted already", () => {
+    const g = intakeGaps(parseIntake(opt).intake as never);
+    expect(g.notApplicable).toContain("hosting");
   });
 });

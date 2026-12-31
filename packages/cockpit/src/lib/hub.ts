@@ -1055,6 +1055,11 @@ export function showContractValue({ value: v, from }: Pick<ContractItem, "value"
   if (Array.isArray(v) && v.every((x) => typeof x === "string")) return v.length ? v.join(", ") : "nenhum";
   // Quem mergeia (`autonomy.contract.merge`): onde o hub mergeia, dito na tela da execução.
   if (typeof v === "object" && "by" in v) return mergeWords(v);
+  // O que a linha de base de uma otimização mede (`optimize-pages`, src/hub/contract.ts).
+  if (typeof v === "object" && "ceiling" in v) {
+    const o = v as { floor: number; ceiling: number; runs: number; branch: string };
+    return `uma página por template, de ${o.floor} a ${o.ceiling}; celular e computador; ${o.runs} execuções; trabalho na branch ${o.branch}`;
+  }
   return JSON.stringify(v);
 }
 /** The owner's one confirmation of what the screen showed (`revision`); with sign-in the session is the owner. */

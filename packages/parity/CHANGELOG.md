@@ -21,6 +21,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Only make it faster: an optimize run (#1069).** The new-migration form has a fourth choice under "Como?", "Só
+  otimizar, sem migrar", offered for a site on deco TanStack or FastStore with its repository. It migrates nothing: the
+  site's own repository is the source and the target (intake `kind: "optimize"`), the work goes to `parity/optimize`
+  and pull requests. The run takes the inventory, measures one page per template (3 to 8) on phone and desktop
+  (Lighthouse, LCP, CLS, TBT, transferred and JavaScript bytes), runs the existing perf optimization on the costliest
+  causes, keeps a change only with a gain beyond the noise and no visual or content change against the page before it,
+  and measures again at the end. The phases that build a new store are recorded as not needed, each with why. Any
+  other kind runs as before. New events `baseline-end`, `final-measure-end`; `perf-opt-end` gains the status `changed`.
 * **A worker on another computer joins a running migration (#1071, first slice).** `parity worker join --hub <url>
   --migration <id>` signs in with a machine credential, says what it has and asks for work; only outgoing connections.
   It gets what a container worker gets, with the code as a git bundle both ways: the hub pushes what comes back, and no

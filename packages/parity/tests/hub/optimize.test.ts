@@ -1,0 +1,316 @@
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { emitEvent } from "../../src/events.ts";
+import { readEvents } from "../../src/hub/data.ts";
+import { type PerfOptDeps, runPerfOptimization, visualChange } from "../../src/hub/go-live-perf.ts";
+import {
+  OPTIMIZE_PAGES,
+  baselinePages,
+  readingsOf,
+  runBaseline,
+  runFinalMeasure,
+} from "../../src/hub/optimize.ts";
+import type { WorkerTask } from "../../src/hub/worker.ts";
+import { makeTmpDir } from "../helpers/tmp-dir.ts";
+
+let tmp: ReturnType<typeof makeTmpDir>;
+let dir: string;
+const put = (name: string, v: unknown) => {
+  mkdirSync(dirname(join(dir, name)), { recursive: true });
+  writeFileSync(join(dir, name), JSON.stringify(v));
+};
+const PROD = "https://shop.example.com";
+const PREVIEW = "https://pr-7.example.com";
+
+const template = (id: string, count: number, examples: string[]) => ({
+  ...{ id, kind: id.split("-")[0], sections: [], viewportOnly: [], count, examples },
+  ...{ members: examples, of: { routes: count, read: count } },
+});
+
+beforeEach(() => {
+  tmp = makeTmpDir();
+  dir = join(tmp.path, ".parity");
+  put("migration-plan.json", {
+    url: PROD,
+    timestamp: "2026-01-01T00:00:00.000Z",
+    source: { kind: "deco-tanstack", label: "deco", dir: null, notes: [] },
+    target: { name: "tanstack-deco" },
+    pages: [{ path: "/", kind: "home", status: "code" }],
+    components: [],
+  });
+  put("migration.json", {
+    ...{ kind: "optimize", phase: "baseline", round: 0 },
+    source: { prodUrl: PROD },
+    target: { repo: "acme/store", branch: "parity/optimize" },
+    autonomy: { mode: "autonomous", confirmedAt: "2026-01-01T00:00:00.000Z" },
+  });
+  put("inventory.json", {
+    prod: PROD,
+    templates: [
+      template("home-a", 1, ["/"]),
+      template("pdp-b", 40, ["/p/shoe", "/p/hat"]),
+      template("plp-c", 12, ["/c/shoes"]),
+    ],
+  });
+});
+afterEach(() => tmp.cleanup());
+
+let n = 0;
+type Side = Record<string, Record<string, number | null>>;
+/** A `parity vitals` report: per side, per viewport, a Lighthouse score by page (null = Lighthouse read none). */
+const report =
+  (prod: Side, cand: Side = prod, opportunities: object[] = []) =>
+  () => {
+    const id = `v-${++n}`;
+    const caps = (side: "prod" | "cand", by: Side) =>
+      ["mobile", "desktop"].map((viewport) => ({
+        ...{ flow: "homepage", side, viewport },
+        pages: Object.entries(by).map(([p, v]) => ({
+          url: `https://${side}.example.com${p}`,
+          ...(v[viewport] === null || v[viewport] === undefined
+            ? {}
+            : { lhScores: { performance: v[viewport] } }),
+          vitals: { lcp: 2000, cls: 0, tbt: 300 },
+          network: [
+            { resourceType: "document", bytes: 30_000 },
+            { resourceType: "script", bytes: 200_000 },
+            { resourceType: "image", bytes: null },
+          ],
+        })),
+      }));
+    put(`runs/${id}/report.json`, {
+      timestamp: new Date().toISOString(),
+      flowCaptures: [...caps("prod", prod), ...caps("cand", cand)],
+    });
+    put(`runs/${id}/vitals.json`, { opportunities });
+  };
+/** A `parity run` report with this verdict. */
+const runReport = (verdict: object) => () => {
+  const id = `r-${++n}`;
+  put(`runs/${id}/report.json`, { timestamp: new Date().toISOString(), verdict });
+};
+const parityOf = (out: Array<() => void>, args: string[][] = []) => ({
+  args,
+  parity: async (a: string[]) => {
+    args.push(a);
+    out.shift()?.();
+    return { exit: 0, out: "" };
+  },
+});
+
+describe("the pages the baseline measures", () => {
+  it("takes one page per template, the biggest templates first, and fills up to the floor", () => {
+    const pages = baselinePages({
+      templates: [
+        template("home-a", 1, ["/"]),
+        template("pdp-b", 40, ["https://shop.example.com/p/shoe", "/p/hat"]),
+      ] as never,
+    });
+    // Two templates under a floor of three: one more page of the biggest one, never a duplicate.
+    expect(OPTIMIZE_PAGES.floor).toBe(3);
+    expect(pages).toEqual(["/p/shoe", "/", "/p/hat"]);
+  });
+
+  it("stops at the ceiling, and measures nothing when the inventory has no page", () => {
+    const many = Array.from({ length: 12 }, (_, i) => template(`t-${i}`, 12 - i, [`/t${i}`]));
+    const pages = baselinePages({ templates: many as never });
+    expect(pages).toHaveLength(OPTIMIZE_PAGES.ceiling);
+    expect(pages[0]).toBe("/t0");
+    expect(baselinePages({ templates: [template("x", 3, [])] as never })).toEqual([]);
+  });
+});
+
+describe("a reading", () => {
+  it("is null where Lighthouse read nothing: never a zero", () => {
+    const at = { "/": { mobile: 61, desktop: null } };
+    report(at)();
+    const raw = JSON.parse(readFileSync(join(dir, `runs/v-${n}/report.json`), "utf8"));
+    const r = readingsOf(raw, "prod", ["/", "/missing"]);
+    expect(r["/"]?.mobile).toEqual({
+      ...{ performance: 61, lcp: 2000, cls: 0, tbt: 300 },
+      ...{ transferBytes: 230_000, jsBytes: 200_000 },
+    });
+    expect(r["/"]?.desktop).toBeNull();
+    expect(r["/missing"]).toEqual({ mobile: null, desktop: null });
+  });
+});
+
+describe("the baseline", () => {
+  it("measures production on phone and desktop in one run, and names what it could not measure", async () => {
+    const x = parityOf([
+      report(
+        {
+          "/p/shoe": { mobile: 40, desktop: 80 },
+          "/c/shoes": { mobile: 50, desktop: null },
+          "/": { mobile: 70, desktop: 90 },
+        },
+        {
+          "/p/shoe": { mobile: 43, desktop: 80 },
+          "/c/shoes": { mobile: 50, desktop: null },
+          "/": { mobile: 70, desktop: 90 },
+        },
+      ),
+    ]);
+    const r = await runBaseline({ dir }, x);
+    expect(r.status).toBe("measured");
+    expect(r.pages).toEqual(["/p/shoe", "/c/shoes", "/"]);
+    expect(x.args[0]?.slice(0, 11)).toEqual([
+      ...["vitals", "--prod", PROD, "--cand", PROD, "--urls", "/p/shoe,/c/shoes,/"],
+      ...["--viewports", "mobile,desktop", "--runs", "3"],
+    ]);
+    expect(r.notMeasured).toEqual(["/c/shoes (desktop)"]);
+    expect(r.reason).toContain("5 of 6");
+    // The two sides are both production: their gap is the page's noise.
+    expect(r.spread?.["/p/shoe"]).toEqual({ mobile: 3, desktop: 0 });
+    expect(readEvents(dir).filter((e) => e.type === "baseline-end")).toHaveLength(1);
+  });
+
+  it("is failed, never a baseline of nothing, when no page has a score", async () => {
+    const x = parityOf([report({ "/p/shoe": { mobile: null, desktop: null } })]);
+    const r = await runBaseline({ dir }, x);
+    expect(r.status).toBe("failed");
+    expect(r.notMeasured).toHaveLength(6);
+    put("inventory.json", { prod: PROD, templates: [] });
+    expect((await runBaseline({ dir }, parityOf([]))).status).toBe("failed");
+  });
+});
+
+describe("the optimization of an optimize run", () => {
+  const OPP = { id: "unused-javascript", title: "JS", savingsMs: 900, savingsBytes: 120_000 };
+  const THREE = { "/p/shoe": { mobile: 40, desktop: 80 }, "/c/shoes": { mobile: 50, desktop: 85 } };
+  /** A baseline on record, with the opportunities its vitals.json found. */
+  async function baseline() {
+    const r = await runBaseline(
+      { dir },
+      // The third page has no score: it is left out of what the optimization judges.
+      parityOf([report({ ...THREE, "/": { mobile: null, desktop: null } }, undefined, [OPP])]),
+    );
+    expect(r.status).toBe("measured");
+  }
+  function deps(out: Array<() => void>) {
+    const x = parityOf(out);
+    const tasks: WorkerTask[] = [];
+    const d: PerfOptDeps = {
+      env: {},
+      pollMs: 0,
+      parity: x.parity,
+      worker: {
+        run: async (t) => {
+          tasks.push(t);
+          return { status: "done" };
+        },
+        close: async () => [],
+      },
+      github: {
+        find: async () => null,
+        head: async () => ({ branch: "parity/perf-optimization", sha: "abcdef1234" }),
+        preview: async () => ({ url: PREVIEW }),
+      },
+      run: async () => ({ exit: 0, out: "https://github.com/acme/store/pull/7\n", err: "" }),
+    };
+    return { d, args: x.args, tasks };
+  }
+  const faster = report(THREE, {
+    "/p/shoe": { mobile: 55, desktop: 90 },
+    "/c/shoes": { mobile: 60, desktop: 92 },
+  });
+
+  it("reads the baseline's causes, times the PR against production on both viewports, and keeps it unchanged on screen", async () => {
+    await baseline();
+    const x = deps([faster, runReport({ status: "pass", critical: 0, high: 0 })]);
+    const r = await runPerfOptimization({ dir }, x.d);
+    expect(r).toMatchObject({ status: "improved", kept: true, pr: 7 });
+    expect(r.after?.url).toBe(PREVIEW);
+    expect(Object.keys(r.after?.pages ?? {})).toEqual([
+      ...["/p/shoe (mobile)", "/p/shoe (desktop)", "/c/shoes (mobile)", "/c/shoes (desktop)"],
+    ]);
+    // Production measured once, by the baseline: the optimization times only the after.
+    expect(x.args.map((a) => a[0])).toEqual(["vitals", "run"]);
+    expect(x.args[0]?.slice(0, 5)).toEqual(["vitals", "--prod", PROD, "--cand", PREVIEW]);
+    expect(x.args[0]).toContain("mobile,desktop");
+    expect(x.args[1]?.slice(0, 5)).toEqual(["run", "--prod", PROD, "--cand", PREVIEW]);
+    const prompt = (x.tasks[0]?.job as { prompt: string }).prompt;
+    expect(prompt).toContain("unused-javascript");
+    expect(prompt).toContain("not being migrated");
+  });
+
+  it("does not keep a faster page that changed on screen or in its content", async () => {
+    await baseline();
+    const x = deps([faster, runReport({ status: "warn", critical: 0, high: 2 })]);
+    const r = await runPerfOptimization({ dir }, x.d);
+    expect(r).toMatchObject({ status: "changed", kept: false });
+    expect(r.reason).toContain("2 high");
+  });
+
+  it("does not keep a phone that got slower behind a faster desktop", async () => {
+    await baseline();
+    const x = deps([
+      report(THREE, {
+        "/p/shoe": { mobile: 30, desktop: 99 },
+        "/c/shoes": { mobile: 50, desktop: 99 },
+      }),
+    ]);
+    const r = await runPerfOptimization({ dir }, x.d);
+    expect(r).toMatchObject({ status: "worse", kept: false });
+    expect(x.args.map((a) => a[0])).toEqual(["vitals"]);
+  });
+
+  it("reads a visual check that compared nothing as unmeasured, never as unchanged", () => {
+    expect(visualChange({ status: "inconclusive", critical: 0, high: 0 }).changed).toBeNull();
+    expect(visualChange(null).changed).toBeNull();
+    expect(visualChange({ status: "pass", critical: 0, high: 0 }).changed).toBe(false);
+    expect(visualChange({ status: "fail", critical: 1, high: 0 }).changed).toBe(true);
+  });
+});
+
+describe("the final measurement", () => {
+  it("says the site is unchanged when nothing was kept, and times nothing", async () => {
+    emitEvent(dir, "perf-opt-end", {
+      ...{ status: "flat", reason: "the score moved 1.0 on average", kept: false },
+      ...{ branch: "parity/perf-optimization", pr: 7 },
+    });
+    const x = parityOf([]);
+    const r = await runFinalMeasure({ dir }, x);
+    expect(r).toMatchObject({ status: "unchanged", pr: 7 });
+    expect(r.reason).toContain("flat");
+    expect(x.args).toEqual([]);
+  });
+
+  it("times production against the kept PR's deploy, in one run", async () => {
+    await runBaseline(
+      { dir },
+      parityOf([
+        report({
+          ...{ "/p/shoe": { mobile: 40, desktop: 80 }, "/": { mobile: 70, desktop: 90 } },
+          "/c/shoes": { mobile: 50, desktop: 85 },
+        }),
+      ]),
+    );
+    emitEvent(dir, "perf-opt-end", {
+      ...{ status: "improved", reason: "rose", kept: true, branch: "parity/perf-optimization" },
+      ...{ pr: 7, after: { runId: "v-x", pages: {}, url: PREVIEW } },
+    });
+    const x = parityOf([
+      report(
+        {
+          ...{ "/p/shoe": { mobile: 40, desktop: 80 }, "/": { mobile: 70, desktop: 90 } },
+          "/c/shoes": { mobile: 50, desktop: 85 },
+        },
+        {
+          ...{ "/p/shoe": { mobile: 52, desktop: 88 }, "/": { mobile: null, desktop: 91 } },
+          "/c/shoes": { mobile: 51, desktop: 86 },
+        },
+      ),
+    ]);
+    const r = await runFinalMeasure({ dir }, x);
+    expect(r.status).toBe("measured");
+    expect(x.args[0]?.slice(0, 5)).toEqual(["vitals", "--prod", PROD, "--cand", PREVIEW]);
+    expect(r.after?.["/p/shoe"]?.mobile?.performance).toBe(52);
+    expect(r.notMeasured).toEqual(["/ (mobile)"]);
+  });
+
+  it("does not start before the optimization ended", async () => {
+    expect((await runFinalMeasure({ dir }, parityOf([]))).status).toBe("failed");
+  });
+});

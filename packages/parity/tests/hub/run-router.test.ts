@@ -188,6 +188,11 @@ describe("every phase has an answer", () => {
       transpile: "transpile #1",
       "migrate-script": "transpile #1",
       "go-live": "go-live-sources #1",
+      // An optimize run's phases (#1069): the repository's rules first, then production measured.
+      baseline: "conventions #1",
+      "final-measure": "final-measure #1",
+      // Of an optimize run only: in a run of no recorded kind it asks, never runs a perf optimization.
+      optimization: "park run: phase optimization",
     };
     let asked = 0;
     for (const phase of phases) {
@@ -1529,5 +1534,128 @@ describe("the inventory (#1066)", () => {
     // A person's retry counts from the answer.
     const retried = [q("q-inv", "run: inventory", 9, "retry")];
     expect(next({ phase: "triage", steps: twice, questions: retried })).toBe("inventory #3");
+  });
+});
+
+describe("an optimize run (#1069)", () => {
+  const done = (at: number, said = "done"): RunState["steps"][keyof RunState["steps"]] => [
+    { atMs: min(at), status: "done", said },
+  ];
+  /** The run carried out as the run loop does, from `phase` on: each step ends done, each phase change moves on. */
+  function walk(from: string, extra: Partial<RunState>, stop: string) {
+    const seq: string[] = [];
+    let steps: Partial<RunState["steps"]> = { "target-repo": done(1) };
+    let goLive = NOT_LIVE;
+    let at = 5;
+    let phaseAtMs = min(2);
+    const changes: RunDecision[] = [];
+    for (let phase = from; seq.length < 20; ) {
+      const d = runRoute(base({ phase, phaseAtMs, steps, goLive, ...extra }));
+      seq.push(`${phase}: ${line(d)}`);
+      if (d.do === "run" && d.step === "perf-optimization")
+        goLive = { ...goLive, perf: [{ atMs: min(at++), status: "flat", reason: "moved 1.0" }] };
+      else if (d.do === "run") steps = { ...steps, [d.step]: done(at++) };
+      else if (d.do === "step" && d.step === "phase") {
+        changes.push(d);
+        if (d.to === stop) break;
+        phase = d.to;
+        phaseAtMs = min(at++);
+      } else break;
+    }
+    return { seq, changes };
+  }
+
+  it("goes from the repository to the baseline, the optimization and the final measurement, and says what it did not need", () => {
+    // No candidate: production is the page before any change.
+    const { seq, changes } = walk("repo-setup", { kind: "optimize", candidate: null }, "done");
+    expect(seq).toEqual([
+      "repo-setup: step phase → baseline",
+      "baseline: conventions #1",
+      "baseline: baseline #1",
+      "baseline: step phase → optimization",
+      "optimization: perf-optimization #1",
+      "optimization: step phase → final-measure",
+      "final-measure: final-measure #1",
+      "final-measure: step phase → done",
+    ]);
+    const first = changes[0] as Extract<RunDecision, { step: "phase" }>;
+    const skipped = first.notNeeded?.map((n) => n.phase) ?? [];
+    expect(skipped.length).toBeGreaterThanOrEqual(10);
+    for (const p of [
+      "template-bootstrap",
+      "porting",
+      "content",
+      "nav-strategy",
+      "catalog",
+      "go-live",
+    ])
+      expect(skipped, p).toContain(p);
+    for (const n of first.notNeeded ?? []) expect(n.reason.length, n.phase).toBeGreaterThan(10);
+    expect(first.reason).toContain("not needed in this run: template-bootstrap");
+    // Only the first change goes past phases: the others skip nothing.
+    expect(changes.slice(1).every((c) => !("notNeeded" in c))).toBe(true);
+  });
+
+  it("a framework run still bootstraps the template, transpiles and ports, with nothing said not needed", () => {
+    const pair = { source: "deco-fresh", target: "tanstack-deco" };
+    const { seq, changes } = walk("repo-setup", { kind: "framework", pair }, "build-green");
+    expect(seq).toEqual([
+      "repo-setup: step phase → template-bootstrap",
+      "template-bootstrap: template #1",
+      "template-bootstrap: conventions #1",
+      "template-bootstrap: step phase → workflows",
+      "workflows: step phase → transpile",
+      "transpile: step phase → migrate-script",
+      "migrate-script: transpile #1",
+      "migrate-script: scaffold #1",
+      "migrate-script: conventions #1",
+      "migrate-script: workflows #1",
+      "migrate-script: step phase → build-green",
+    ]);
+    expect(changes.some((c) => "notNeeded" in c)).toBe(false);
+    // And without a transpiler, porting.
+    const other = walk(
+      "repo-setup",
+      { kind: "framework", pair: { source: "vtex-io", target: "tanstack-deco" } },
+      "porting",
+    );
+    expect(other.seq.at(-1)).toBe("transpile: step phase → porting");
+  });
+
+  it("waits for the inventory before the baseline, which reads its templates", () => {
+    const d = runRoute(
+      base({
+        phase: "baseline",
+        kind: "optimize",
+        steps: { inventory: [] },
+        running: ["inventory"],
+      }),
+    );
+    expect(line(d)).toBe("wait step [inventory]");
+  });
+
+  it("asks a person after two optimizations that ended nothing, and never times one outside an optimize run", () => {
+    const tries = [1, 2].map((m) => ({
+      atMs: min(m),
+      status: "inconclusive",
+      reason: "no deploy yet",
+    }));
+    const held = runRoute(
+      base({ phase: "optimization", kind: "optimize", goLive: { ...NOT_LIVE, perf: tries } }),
+    );
+    expect(line(held)).toBe("park run: perf-optimization");
+    const once = runRoute(
+      base({
+        phase: "optimization",
+        kind: "optimize",
+        goLive: { ...NOT_LIVE, perf: tries.slice(1) },
+      }),
+    );
+    expect(line(once)).toBe("perf-optimization #2");
+    // A migration in this phase (a hand edit) is asked about: no PR is opened on its target for it.
+    expect(next({ phase: "optimization", kind: "framework" })).toBe("park run: phase optimization");
+    expect(next({ phase: "optimization", kind: "optimize", confirmed: false })).toBe(
+      "wait contract [autonomy.confirmedAt]",
+    );
   });
 });

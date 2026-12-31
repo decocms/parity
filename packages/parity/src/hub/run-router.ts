@@ -87,6 +87,13 @@ export const STEP_ENDS = {
    * on and says what it left; `skipped` is a design with no production site.
    */
   inventory: { event: "inventory-end", done: ["complete", "partial", "skipped"] },
+  /**
+   * `runBaseline` (`optimize.ts`): an optimize run's measurement before anything changes, one page per template on
+   * phone and desktop. A baseline that measured no page is `failed`, never a baseline of nothing.
+   */
+  baseline: { event: "baseline-end", done: ["measured"] },
+  /** `runFinalMeasure` (`optimize.ts`): production against what the optimization kept; `unchanged` = it kept nothing. */
+  "final-measure": { event: "final-measure-end", done: ["measured", "unchanged"] },
 } as const satisfies Record<string, { event: string; done: readonly string[] }>;
 export type StepId = keyof typeof STEP_ENDS;
 /**
@@ -239,9 +246,18 @@ export type RunDecision = {
   facts: Record<string, unknown>;
   /** The pages this decision leaves for later, with why. */
   deferred: Deferred[];
-} & (
-  /** `slice`: the pages `porting` is entered for (`slices.ts`). */
-  | { do: "step"; step: "phase"; to: string; slice?: string[] }
+} & /**
+ * `slice`: the pages `porting` is entered for (`slices.ts`). `notNeeded`: the phases this run goes past, each with
+ * why, written on the phase change so none of them is skipped in silence (an optimize run, `NOT_NEEDED`).
+ */
+(
+  | {
+      do: "step";
+      step: "phase";
+      to: string;
+      slice?: string[];
+      notNeeded?: Array<{ phase: string; reason: string }>;
+    }
   | {
       do: "step";
       step: "close";
@@ -354,6 +370,8 @@ const BY_STEPS: Record<
     next: (s: RunState) => string;
     /** Why a visit that runs no step goes straight on. */
     none?: (s: RunState) => string;
+    /** The phases the run goes past on its way to `next`, each with why. */
+    notNeeded?: (s: RunState) => Array<{ phase: string; reason: string }>;
   }
 > = {
   discovery: { steps: ["discovery"], next: () => "reconcile" },
@@ -372,9 +390,20 @@ const BY_STEPS: Record<
     // Unless `reconcile` did it while the inventory ran.
     steps: (s) => (setUpInReconcile(s) ? [] : ["target-repo"]),
     none: () => "the target repository is set up",
-    // `framework-upgrade.md`: an upgrade in place has a scaffold already, and goes there instead.
-    next: (s) => (s.kind === "framework-upgrade" ? "framework-upgrade" : "template-bootstrap"),
+    // `framework-upgrade.md`: an upgrade in place has a scaffold already, and goes there instead. An optimize run
+    // builds no store: it measures the site as it is, and every phase that builds one is said not needed.
+    next: (s) =>
+      s.kind === "optimize"
+        ? "baseline"
+        : s.kind === "framework-upgrade"
+          ? "framework-upgrade"
+          : "template-bootstrap",
+    notNeeded: (s) => (s.kind === "optimize" ? NOT_NEEDED : []),
   },
+  // An optimize run: the repository's own rules (perf-optimizer works under them), then production measured before
+  // anything changes. The optimization and the final measurement follow (`optimization`, below).
+  baseline: { steps: ["conventions", "baseline"], next: () => "optimization" },
+  "final-measure": { steps: ["final-measure"], next: () => "done" },
   "template-bootstrap": { steps: ["template", "conventions"], next: () => "workflows" },
   "nav-strategy": { steps: ["nav-strategy"], next: () => "triage" },
   content: { steps: ["content"], next: () => "catalog" },
@@ -412,6 +441,33 @@ const BY_STEPS: Record<
     next: () => "build-green",
   },
 };
+/**
+ * What an optimize run (#1069) does not do, and why: it changes the site's own code in its own repository, so
+ * nothing of a new store is built, and production is what every page has to stay like.
+ */
+const NOT_NEEDED: Array<{ phase: string; reason: string }> = [
+  ...[
+    "template-bootstrap",
+    "workflows",
+    "transpile",
+    "migrate-script",
+    "porting",
+    "build-green",
+    "framework-upgrade",
+    "content",
+    "catalog",
+  ].map((phase) => ({
+    phase,
+    reason: "nothing is migrated: the site's own repository is the source and the target",
+  })),
+  { phase: "nav-strategy", reason: "every route keeps the navigation production has" },
+  {
+    phase: "triage",
+    reason:
+      "production is the code itself: the optimization's own measurement checks each page against it",
+  },
+  { phase: "go-live", reason: "the site is live already; the work is a branch and pull requests" },
+];
 /** The target is ready and no step that builds on it ran since: then somebody sent the run back to do it again. */
 const setUpInReconcile = (s: RunState) => {
   const repo = s.steps["target-repo"]?.at(-1);
@@ -444,6 +500,7 @@ const BY_PORTING: Record<string, (s: RunState) => string> = {
 };
 /** The phases that read the inventory: they do not start before it went through. The `plan` step reads it too. */
 const NEEDS_INVENTORY: ReadonlySet<string> = new Set([
+  "baseline",
   "porting",
   "migrate-script",
   "build-green",
@@ -459,6 +516,7 @@ export const RUN_PHASES: readonly string[] = [
   ...Object.keys(BY_HAND),
   ...LOOP_PHASES,
   "go-live",
+  "optimization",
   "done",
 ];
 
@@ -561,12 +619,7 @@ export function runRoute(state: RunState): RunDecision {
     return need(CANDIDATE, ask, why);
   };
   /** A phase that is done by hand: the person's answer is where the run goes next. */
-  const byHand = (
-    blocks: string,
-    question: string,
-    why: string,
-    next: string[],
-  ): RunDecision => {
+  const byHand = (blocks: string, question: string, why: string, next: string[]): RunDecision => {
     const q = asked(blocks);
     if (q?.status === "open") return waitFor([q.id], why);
     const said = q && answer(q);
@@ -634,6 +687,7 @@ export function runRoute(state: RunState): RunDecision {
     ),
     ...Object.fromEntries(LOOP_PHASES.map((p) => [p, () => pages()])),
     "go-live": () => goLive(),
+    optimization: () => optimization(),
   };
   // No phase reads as "start at discovery", which is right only for a run that never left it. On a record that
   // went past it (a plan, a round, a phase change on the log) the phase was lost (a hand edit, a model's rewrite
@@ -686,17 +740,25 @@ export function runRoute(state: RunState): RunDecision {
       );
     const list = typeof spec.steps === "function" ? spec.steps(state) : spec.steps;
     const step = list.find((s) => endsOf(s).at(-1)?.status !== "done");
-    if (!step)
+    if (!step) {
+      const notNeeded = spec.notNeeded?.(state) ?? [];
+      const went = list.length
+        ? `${list.join(", ")} went through`
+        : (spec.none?.(state) ?? "no step to run");
       return say({
         do: "step",
         step: "phase",
         to: spec.next(state),
-        ...(spec.next(state) === "porting" ? sliceFrom(pageOrder().find((p) => unclosed(p, null))) : {}),
-        reason: list.length
-          ? `${list.join(", ")} went through`
-          : (spec.none?.(state) ?? "no step to run"),
+        ...(spec.next(state) === "porting"
+          ? sliceFrom(pageOrder().find((p) => unclosed(p, null)))
+          : {}),
+        ...(notNeeded.length ? { notNeeded } : {}),
+        reason: notNeeded.length
+          ? `${went}; not needed in this run: ${notNeeded.map((n) => n.phase).join(", ")}`
+          : went,
         facts: Object.fromEntries(list.map((s) => [s, endsOf(s).at(-1)?.atMs])),
       });
+    }
     // Here and not by phase: a run whose plan went through already (cut before this order) waits for nothing new.
     const inv = step === "plan" ? inventory(true) : null;
     if (inv) return inv;
@@ -1376,26 +1438,8 @@ export function runRoute(state: RunState): RunDecision {
 
     // ---- 2. the one perf optimization of the run ----
     const perf = g.perf.at(-1);
-    if (!perf || perf.status === "inconclusive") {
-      const tries: Array<{ atMs: number; failed: boolean; reason?: string }> = [];
-      for (const p of [...g.perf].reverse()) {
-        if (p.status !== "inconclusive") break;
-        tries.unshift({ atMs: p.atMs, failed: true, reason: p.reason });
-      }
-      const pa = { round: r, perf: perf?.atMs ?? null };
-      return (
-        failedTwice("perf-optimization", tries, pa) ??
-        say({
-          do: "run",
-          step: "perf-optimization",
-          attempt: tries.length + 1,
-          reason: perf
-            ? `the perf optimization did not end: ${perf.reason}`
-            : "the go-live sources passed, and the run's one perf optimization did not run yet",
-          facts: pa,
-        })
-      );
-    }
+    if (!perf || perf.status === "inconclusive")
+      return perfOptimization("the go-live sources passed, and the run's one perf optimization");
 
     // ---- 3. the gate and the hand-over ----
     const ends = g.ends.filter((e) => e.atMs >= (state.phaseAtMs ?? 0));
@@ -1447,6 +1491,58 @@ export function runRoute(state: RunState): RunDecision {
         ga,
       ) ?? gate(`the last go-live ended ${last.status}: ${last.reason}`)
     );
+  }
+
+  /** The run's one perf optimization, until it ends: a try that ended nothing twice in a row asks a person. */
+  function perfOptimization(first: string): RunDecision {
+    const g = state.goLive;
+    const perf = g.perf.at(-1);
+    const tries: Array<{ atMs: number; failed: boolean; reason?: string }> = [];
+    for (const p of [...g.perf].reverse()) {
+      if (p.status !== "inconclusive") break;
+      tries.unshift({ atMs: p.atMs, failed: true, reason: p.reason });
+    }
+    const pa = { round: state.round, perf: perf?.atMs ?? null };
+    return (
+      failedTwice("perf-optimization", tries, pa) ??
+      say({
+        do: "run",
+        step: "perf-optimization",
+        attempt: tries.length + 1,
+        reason: perf
+          ? `the perf optimization did not end: ${perf.reason}`
+          : `${first} did not run yet`,
+        facts: pa,
+      })
+    );
+  }
+
+  // ---- an optimize run's work ------------------------------------------------------------------------
+  /**
+   * The optimization of an optimize run (#1069): the go-live's one perf optimization (`go-live-perf.ts`), over the
+   * baseline's pages and its costliest causes. It needs no candidate (production is the page before) and no go-live
+   * source. Once it ended, whatever it judged, the final measurement says what is left of it.
+   */
+  function optimization(): RunDecision {
+    if (!state.confirmed) return contract();
+    if (state.kind !== "optimize")
+      return need(
+        "run: phase optimization",
+        `The phase optimization belongs to a run of kind optimize, and this one is ${state.kind ?? "of no recorded kind"}. Set state.phase to the right one.`,
+        "the phase optimization in a run that is not an optimize run",
+      );
+    const blocked = github({ round: state.round });
+    if (blocked) return blocked;
+    const perf = state.goLive.perf.at(-1);
+    if (!perf || perf.status === "inconclusive")
+      return perfOptimization("the baseline is measured, and the optimization");
+    return say({
+      do: "step",
+      step: "phase",
+      to: "final-measure",
+      reason: `the optimization ended ${perf.status}: ${perf.reason}`,
+      facts: { perf: perf.atMs },
+    });
   }
 
   // ---- the round's verification ---------------------------------------------------------------------
