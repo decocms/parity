@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **A 1.x CLI called from the 0.x plugin stops with what to do (#907).** Before any command runs, a CLI of 1.0 or
+  later reads the plugin's own `plugin.json` under `CLAUDE_PLUGIN_ROOT` (the plugin's hooks) or `PARITY_PLUGIN_ROOT`
+  (written by a new SessionStart hook, `hooks/plugin-env.mjs`, for its agents' Bash commands), and, for a 0.x parity
+  plugin, exits 1 with one sentence: use `@decocms/parity@0`, or continue in the hub. A terminal, a hub dispatch and the
+  hub's own sessions are never refused; a 0.x CLI changes nothing. See `docs/hub.md`, "A 0.x plugin and a 1.x CLI".
+
 * **An organization's agents install into their migration's cache, and the hub says when organizations share a
   machine (#909).** With sign-in on, an agent used the user's package caches, shared by every organization, so one's
   install script could write what another's next install ran. Its installs now use the migration's cache, the one the

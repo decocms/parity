@@ -371,6 +371,15 @@ plugin, the dispatch guard (`hooks/delegation-guard.mjs`) denies every dispatch 
 Stop hook lets the session stop, while the run loop's lease names a live process. A plugin session in its first turn or
 outside tmux has no mark, and agents it already dispatched go on: end it before the hub starts.
 
+**A 0.x plugin and a 1.x CLI (#907).** From 1.0 the CLI refuses to run for a 0.x plugin session, before doing
+anything, with one sentence: finish the migration with the 0.x CLI (`npm i -g @decocms/parity@0`), or end the session
+and continue it in the hub. The CLI knows it from the plugin's own `.claude-plugin/plugin.json`, under the root named by
+`CLAUDE_PLUGIN_ROOT` (what Claude Code gives the plugin's hooks and whatever they spawn) or `PARITY_PLUGIN_ROOT` (what
+the plugin's SessionStart hook, `hooks/plugin-env.mjs`, writes for the commands its agents run through the Bash tool,
+where Claude Code gives nothing). Not refused: a person in a terminal (neither variable), an agent the hub dispatches
+(its environment is an allow-list that carries neither), and the hub's own Claude sessions, which load the plugin of
+the CLI's own checkout. A 0.x CLI changes nothing. A plugin older than `plugin-env.mjs` is seen only through its hooks.
+
 ### The plan
 
 With the source gate settled, `runPlan` (`src/hub/plan-step.ts`) runs `parity capture` of the routes in scope
