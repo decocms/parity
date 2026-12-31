@@ -181,6 +181,27 @@ describe("what the deterministic step holds a card to", () => {
   });
 });
 
+describe("what qa is told about a PR", () => {
+  it("the address of the site without it, so that what the page already had is not blamed on the PR", () => {
+    const prompt = (agent: string, pr?: number) =>
+      promptFor(
+        {
+          ...{ do: "dispatch", agent, page: "/", round: 0, attempt: 1, cards: [], refs: [] },
+          ...{ reason: "a card", facts: {} },
+        } as never,
+        {
+          ...{ dir: "/x/.parity", state: { parity: { preview: "http://main.localhost:1" } } },
+          plan: { url: "https://example.com", pages: [], components: [] },
+          ...{ page: "/", cards: [], rows: [], events: [], branch: "parity/x", pr },
+          preview: "http://pr.localhost:1",
+        } as never,
+      );
+    expect(prompt("qa", 7)).toContain("base_url: http://main.localhost:1\n");
+    expect(prompt("qa", 7)).toContain("cand_url: http://pr.localhost:1\n");
+    for (const p of [prompt("qa"), prompt("fixer", 7)]) expect(p).not.toMatch(/^base_url:/m);
+  });
+});
+
 describe("what the hub's gate compares with", () => {
   it("production's recorded height when there is a recording: a page brought back to it is not a page cut short", () => {
     s = site({ queue: [] });
@@ -223,6 +244,8 @@ describe("what the hub's gate compares with", () => {
       );
     const agents = ["fixer", "qa", "porter"];
     expect(agents.map(prompt)).toHaveLength(3);
+    // No PR in this task, so there is no base to subtract.
+    expect(prompt("qa")).not.toMatch(/^base_url:/m);
     for (const p of agents.map(prompt)) {
       expect(p).not.toMatch(/^golden_dir:/m);
       expect(p).toContain("prod_url: https://example.com");

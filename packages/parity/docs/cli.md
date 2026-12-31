@@ -2476,7 +2476,9 @@ viewport is `differs` only on findings cand has and base does not (matched by el
 a finding with no element, by type and a coarse position). Findings both share are counted as
 `absolute.preExisting` and never blamed; prod's own verdict stays on each viewport under `absolute`
 for the page-level question. Not-attributable is never a pass: an unreadable base, or a pixel
-difference no finding names, is `inconclusive`. The report gains `baseUrl`; without `--base`
+difference no finding names, is `inconclusive`. When base and cand both have a size prod does not, the
+two are compared with each other: the very same picture is `identical` (the PR introduced nothing, and the
+reason says prod could not be compared), anything else stays `inconclusive`. The report gains `baseUrl`; without `--base`
 nothing changes.
 
 **Three verdicts, and the third one matters most.**

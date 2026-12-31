@@ -226,6 +226,30 @@ export const DEFAULT_VIEWPORTS = "mobile,desktop";
 const MOBILE_UA_MAX_WIDTH = 767;
 
 /**
+ * Whether base and cand are pixel for pixel the same frame, when both were turned down only for not having prod's
+ * size: `size` is filled in past every other guard (page loaded, no overflow, prod stable). False = they differ, or
+ * nothing says so.
+ */
+export function samePicture(
+  base: HeatmapViewportResult,
+  cand: HeatmapViewportResult,
+  out: string,
+): boolean {
+  const sized = (r: HeatmapViewportResult) =>
+    r.verdict === "inconclusive" && !!r.size.prod && !!r.size.cand && !r.size.matched;
+  if (!sized(base) || !sized(cand) || !base.cand.screenshot || !cand.cand.screenshot) return false;
+  try {
+    const d = diffScreenshots(base.cand.screenshot, cand.cand.screenshot, out, {
+      threshold: 0,
+      maxPctDiff: 0,
+    });
+    return !d.cropped && d.diffPixels === 0 && d.width * d.height >= MIN_COMPARABLE_PIXELS;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Parse `--viewports`. Returns a string on failure rather than throwing, and
  * NEVER silently drops an entry it could not read: a typo'd `1920X1O80` that
  * quietly shrinks the sweep turns a passing run into a claim about screen sizes
@@ -419,7 +443,7 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
         candUrl: opts.base,
         prefix: `${prefix}-base`,
       });
-      const d = viewportDelta(base, cand);
+      const d = viewportDelta(base, cand, samePicture(base, cand, `${prefix}-delta.png`));
       results.push({
         ...cand,
         verdict: d.verdict,

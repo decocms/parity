@@ -229,6 +229,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **`qa` no longer refuses a PR for what the page already had.** The hub now gives it the base's address (`base_url`),
+  and `parity heatmap --base` answers `identical` when base and candidate are the same picture but both have a size
+  production does not. A fix of a page's title was refused because the page was already taller than production.
+
 * **The page loop no longer refuses a fix for a visual difference the base branch already had.** The `deterministic`
   step passes `--base` to `parity heatmap` for `logic`, `perf` and `sensitive` cards, so a fix of a response header is not sent
   back for the footer's colour. A `style` card is still held to production itself.

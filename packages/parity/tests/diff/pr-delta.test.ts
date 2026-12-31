@@ -33,6 +33,13 @@ const vp = (verdict: HeatmapViewportResult["verdict"], findings: HotspotFinding[
   }) as HeatmapViewportResult;
 
 describe("viewportDelta", () => {
+  it("is identical when base and cand are the same picture, though neither fits prod's size", () => {
+    const d = viewportDelta(vp("inconclusive"), vp("inconclusive"), true);
+    expect(d.verdict).toBe("identical");
+    expect(d.reason).toContain("prod unstable");
+    // Without that proof, two unread sides say nothing about the PR.
+    expect(viewportDelta(vp("inconclusive"), vp("inconclusive")).verdict).toBe("inconclusive");
+  });
   const themeColor = finding("main>p[0]", "color");
   const fontFace = finding("h1", "font-family", { type: "typography" });
 

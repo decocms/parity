@@ -20,6 +20,7 @@ import {
   judgeHorizontalOverflow,
   judgePair,
   parseViewports,
+  samePicture,
 } from "../../src/commands/heatmap.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
@@ -733,5 +734,37 @@ describe("horizontal overflow (#464)", () => {
       });
       expect(r.verdict).toBe("identical");
     });
+  });
+});
+
+describe("samePicture: a page that was already another size than prod", () => {
+  let t: ReturnType<typeof makeTmpDir>;
+  beforeEach(() => {
+    t = makeTmpDir();
+  });
+  afterEach(() => t.cleanup());
+  const side = (screenshot: string, over: Partial<HeatmapViewportResult> = {}) =>
+    ({
+      ...{ verdict: "inconclusive", cand: { screenshot } },
+      size: { prod: [200, 100], cand: [200, 150], matched: false },
+      ...over,
+    }) as HeatmapViewportResult;
+
+  it("is true only when base and cand are the same pixels, and both were really read", () => {
+    const [base, same, off, taller] = ["base", "same", "off", "taller"].map((n) =>
+      join(t.path, `${n}.png`),
+    ) as [string, string, string, string];
+    makePng(base, 200, 150, [9, 9, 9]);
+    makePng(same, 200, 150, [9, 9, 9]);
+    makePngWithOnePixelOff(off, 200, 150, [9, 9, 9]);
+    makePng(taller, 200, 160, [9, 9, 9]);
+    const out = join(t.path, "delta.png");
+    expect(samePicture(side(base), side(same), out)).toBe(true);
+    expect(samePicture(side(base), side(off), out)).toBe(false);
+    expect(samePicture(side(base), side(taller), out)).toBe(false);
+    // Two error pages are the same picture too: a side stopped before its size was read never counts.
+    const unread = { size: { prod: null, cand: null, matched: false } };
+    expect(samePicture(side(base, unread), side(same, unread), out)).toBe(false);
+    expect(samePicture(side(base), side(join(t.path, "none.png")), out)).toBe(false);
   });
 });

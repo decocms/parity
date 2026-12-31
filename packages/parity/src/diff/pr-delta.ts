@@ -37,8 +37,18 @@ export function findingKey(f: HotspotFinding): string {
 export function viewportDelta(
   base: HeatmapViewportResult,
   cand: HeatmapViewportResult,
+  /** Base and cand were both read, have a size prod does not, and are the same picture (`samePicture`). */
+  same = false,
 ): ViewportDelta {
   const none = { introduced: [], preExisting: 0 };
+  // A page that was already taller than prod cannot be compared with it, but a PR that left every pixel of it
+  // alone introduced nothing: refusing it for the base's height sent a fix of the page's title back twice.
+  if (same)
+    return {
+      verdict: "identical",
+      reason: `cand and base are the same picture, and neither could be compared with prod: ${cand.reason ?? "no reason given"} (already on base, not blamed on the PR)`,
+      ...none,
+    };
   if (cand.verdict === "inconclusive")
     return {
       verdict: "inconclusive",
