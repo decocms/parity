@@ -48,6 +48,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **An optional spending ceiling for the whole run (`budget.maxUsd`, #908).** Porting had a dollar limit and the fix
+  rounds only a count, so nobody could say "this migration may spend at most X". The setup form has **Teto de gasto
+  (US$)** next to the other limits (empty = sem teto, the default), the contract shows it, and the intake and
+  `parity state merge budget` take it. Before each new agent the hub checks the model's cost at list price (the usage
+  ledger, as `parity cost` reads it), with each running or unpriced dispatch counted at its own maximum. At the ceiling
+  nothing new starts, running agents finish, and the run parks one question with what was spent and on what; answering
+  it with a new ceiling goes on from the same place. An agent cannot raise it, and a delegated contract does not decide
+  it. What the overshoot can be is in `docs/hub.md`.
+
 * **The agents are told where production varies by itself (#908).** The golden recording already holds two loads of
   every page (production against itself); the hub now compares them, offline, and writes `golden/prod-varies.json`:
   per page and viewport, the regions that differ (an A/B test, a rotating banner, a shelf by recommendation), when it

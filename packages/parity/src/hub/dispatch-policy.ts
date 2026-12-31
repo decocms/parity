@@ -848,6 +848,12 @@ function ownerCommand(args: Word[]): undefined {
       "owner-only",
       "the run contract (`autonomy`) is confirmed by the owner in the hub. Say what you need in your reply.",
     );
+  // The run's dollar ceiling (`run-ceiling.ts`): the owner raises it, by answering its question or by hand.
+  if (st >= 0 && ws.slice(st + 2).some((w) => /maxUsd/.test(w.text)))
+    refuse(
+      "owner-only",
+      "the run's spending ceiling (`budget.maxUsd`) is the owner's. Say what you need in your reply.",
+    );
 }
 
 /** The deploys `deployReason` (shared with the plugin) does not list. */

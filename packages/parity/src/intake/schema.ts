@@ -213,6 +213,13 @@ const IntakeSchema = z.object({
     .object({
       fixRounds: z.number().int().positive().optional(),
       maxParallel: z.number().int().positive().optional(),
+      maxUsd: z
+        .number()
+        .positive()
+        .optional()
+        .describe(
+          "The run's total dollar ceiling, at list price; absent = no ceiling. At it nothing new starts and the owner is asked for a new one.",
+        ),
       maxPrFiles: z.number().int().positive().nullable().optional(),
       maxPrLines: z.number().int().positive().nullable().optional(),
     })

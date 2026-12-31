@@ -499,6 +499,39 @@ the instructions in `skills/dispatch/SKILL.md` (part `discovery`) and checks its
 
 Each run ends with a `discovery-end {status, reason?, recorded?, kept?, question?, dispatch}` event (`question`: the one a `waiting` discovery parked, which the run loop waits for). The run loop calls it in the `discovery` phase ([migrate.md](migrate.md#a-whole-migrations-loop-srchubrun-loopts)).
 
+### The run's spending ceiling (`budget.maxUsd`)
+
+Optional, one number in dollars for the whole run: the form's **Teto de gasto (US$)**, next to the rounds and the
+agents (empty = **sem teto**, the default), the intake's `budget.maxUsd`, or by hand,
+`parity state merge budget --json '{"maxUsd": 80}' --dir <the migration's .parity>`. The contract shows it as
+`max-usd`; unset is no ceiling, and the run is exactly what it was without one.
+
+What counts is the model's cost at list price, read from the usage ledger as `parity cost` reads it (a subscription is
+not billed per token, so on one this is what the tokens would cost, not a bill). A dispatch nobody can price (no line
+in the ledger, or a model with no price) counts at its own `maxBudgetUsd`, and so does each dispatch still running.
+A cost no ceiling bounds either (an agent start from before the field was recorded) is said as unknown, and the total
+as a floor; unknown is never read as zero. Machine time is not in it.
+
+It is checked in code before each new agent starts (`src/hub/run-ceiling.ts`): in `dispatch()`, in the door a remote
+worker's task goes through, before the go-live's perf-optimizer, and in the run router before any step. At the
+ceiling nothing new starts, the agents already running finish, and the run parks one hard stop, `run: budget.maxUsd`,
+that says what was spent and on what (by agent type). Answer it with a new ceiling (`80`, `$80`, `US$ 80,50`): the run
+writes it to `budget.maxUsd` (a `run-ceiling-set` event) and goes on from where it stood. `stop` leaves it stopped
+until the ceiling is raised by hand. A ceiling below what was already spent is accepted and simply parks the run.
+Raised by hand meanwhile, the question is answered for you (`resumed`, by `run-ceiling`).
+
+Only the owner moves it: answering a question is owner-only for an agent, the dispatch policy refuses
+`parity state … maxUsd`, and `parity state` refuses any change of `budget.maxUsd` with `PARITY_AGENT` set. The
+contract's `decisions: delegated` does not decide it either.
+
+**How far over it can go.** Each agent is let in only while what was spent, plus every running dispatch at its
+maximum, is under the ceiling; that check and the agent's start happen in one step, so agents started together do not
+pass on one reading. The run can still end above the ceiling by: the maximum of the last agent let in (it fit under
+the ceiling when it started, and may use all of its own); what an agent spends past its own maximum on its last call
+(Claude Code checks its budget after each call); parity's own LLM calls, which are counted but not stopped; and a cost
+nobody can price that no maximum bounds. Two hubs on one migration each see the other's agents only once their start
+is in the log.
+
 ### Starting the run in the hub (#965 e)
 
 The first screen's button (Começar, Retomar) and the header's Pausar run the migration's run loop (`src/hub/run-loop.ts`) in the hub's own process,

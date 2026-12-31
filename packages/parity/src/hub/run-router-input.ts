@@ -24,6 +24,7 @@ import { AGENT_LIMITS, candidateOf } from "./page-loop-steps.ts";
 import { lastHunt } from "./round-hunt.ts";
 import { type VerifyRecord, nextAfterVerification, verifyKey } from "./round-verify.ts";
 import { targetOf } from "./router-input.ts";
+import { readCeiling } from "./run-ceiling.ts";
 import {
   type PageLoopRun,
   type RunState,
@@ -193,6 +194,7 @@ export function loadRunInput(
     },
     measured,
     leaseHeldBy: leaseHolder(dir, o.self),
+    ...ceilingOfRun(dir),
     inherited: inheritedOf(events, readQuestions(dir)),
     goLive: goLiveOf(events, round, state),
     ...(state.kind === "optimize" ? { optimize: optimizeOf(events, state) } : {}),
@@ -403,4 +405,10 @@ function verificationOf(
     fell: v?.fell ?? [],
     cards: [...(v?.cards ?? []), ...(hunt?.cards ?? [])],
   };
+}
+
+/** Reached or not, after an owner's answer that names a new ceiling is written (`readCeiling` writes it). */
+function ceilingOfRun(dir: string): Pick<RunState, "ceiling"> {
+  const c = readCeiling(dir, { settle: true });
+  return c?.reached ? { ceiling: { question: c.question, why: c.why } } : {};
 }
