@@ -193,18 +193,11 @@ export function runProcess(
  * user's own cache. A cache per task is the way out, at the price of a full download each time. What the build
  * changes in its own `node_modules` does not reach that cache (`UNSHARED_INSTALL`).
  *
- * Two yarn 1 installs on one cache, both downloading, fail each other ("Integrity check failed", ENOENT in the
- * cache): its `--mutex` is read from `~/.yarnrc` and no variable, and waits for ever on a lock whose directory
- * does not exist. One killed while it holds the lock is waited out (~10 s), not for ever. For the commands that
- * download only: a bare `--mutex` covers `yarn run` too, and a build that calls `yarn` waits for its own parent.
+ * It does not keep two yarn 1 installs on one cache apart: see `command`. Not with yarn's own `--mutex` in
+ * `~/.yarnrc`: a yarn that a script of the holder starts reads it too, and waits for its own parent for ever.
  */
 export function commandEnv(home: string, cache: string): NodeJS.ProcessEnv {
-  const mutex = JSON.stringify(`file:${join(cache, "yarn.mutex")}`);
   for (const d of [home, cache]) mkdirSync(d, { recursive: true });
-  writeFileSync(
-    join(home, ".yarnrc"),
-    ["install", "add"].map((c) => `--${c}.mutex ${mutex}\n`).join(""),
-  );
   const env = Object.fromEntries(
     Object.entries(process.env).filter(
       ([k]) => INHERITED.test(k) && !/^(SSH_AUTH_SOCK|CLAUDE_CONFIG_DIR|XDG_\w+)$/.test(k),
@@ -397,10 +390,17 @@ export function localWorker(o: LocalWorkerOptions): Worker {
   ): Promise<TaskResult> {
     const home = mkdtempSync(join(tmpdir(), "parity-home-"));
     // No worktree's name begins with a dot.
-    const env = commandEnv(home, join(root, ".cache"));
+    const cache = join(root, ".cache");
+    const env = commandEnv(home, cache);
     try {
       for (const c of setup ? [setup, argv] : [argv]) {
-        const r = await runProcess(c, { cwd: path, signal, env });
+        const exec = () => runProcess(c, { cwd: path, signal, env });
+        // Two yarn 1 installs on one cache, both downloading, fail each other ("Integrity check failed", ENOENT in
+        // the cache), so they take turns, in this process or another hub's. A setup is one when it says `yarn`
+        // anywhere, shell lines included: a yarn 2+ install then waits without need, the others stay parallel.
+        // ponytail: a yarn install inside `argv` is not seen, nor one that outlives a hub killed with SIGKILL.
+        const yarn = c === setup && /\byarn\b/.test(c.join(" "));
+        const r = await (yarn ? locked(join(cache, "yarn-install.lock"), signal, exec) : exec());
         const output = `${r.out}\n${r.err}`.trim();
         if (r.exit === null || (c === setup && r.exit !== 0))
           return {
