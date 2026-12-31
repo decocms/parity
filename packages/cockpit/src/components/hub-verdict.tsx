@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Button } from "@ui/components/button.tsx";
 import type { HubOverview } from "../lib/hub.ts";
-import { S } from "../lib/strings.ts";
+import { S, phaseWord } from "../lib/strings.ts";
 import { LoopPanel } from "./hub-loop.tsx";
 import { Section } from "./hub-parts.tsx";
 
@@ -14,7 +14,8 @@ export function WhereSection({ hub }: { hub: HubOverview }) {
   const [full, setFull] = useState(false);
   const { loop, state: s } = hub;
   const compact = Boolean(loop?.setup.done && loop.rounds.length);
-  const step = hub.round?.steps.find((x) => x.state === "current")?.label;
+  const cur = hub.round?.steps.find((x) => x.state === "current");
+  const step = cur ? phaseWord(cur.id) : undefined;
   const total = loop ? Math.max(loop.budget ?? 0, loop.rounds.length) : 0;
   return (
     <Section title={S.section.where} right={s?.phase ? S.phase(s.phase) : undefined}>

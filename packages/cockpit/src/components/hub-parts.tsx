@@ -151,8 +151,9 @@ export function Stepper({ steps, nowrap }: { steps: Array<PhaseStep | RoundStep>
 export function Section({ title, right, children, id }: { title: string; right?: ReactNode; children: ReactNode; id?: string }) {
   return (
     <section id={id} className="rounded-xl border border-border bg-card">
-      <div className="flex items-center gap-2 border-b border-border px-3 py-2">
-        <h3 className="text-sm font-semibold">{title}</h3>
+      {/* Wraps: controls beside a title on a phone squeezed it into one letter per line. */}
+      <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2">
+        <h3 className="shrink-0 text-sm font-semibold">{title}</h3>
         {right && <div className="ml-auto text-xs text-muted-foreground">{right}</div>}
       </div>
       <div className="p-3">{children}</div>

@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **The run's details say what happened in Portuguese (#908).** The activity table, the round cards, the phase names
+  and the reasons a run stopped showed the log's own identifiers (`loop-stop`, `fix-round-budget`, `phase → fix`); they
+  are words now, and an event, phase or reason the hub has no word for shows its raw name, never a blank. The pages
+  screen says on its own line where production changes by itself, and the page's sheet says it too. At 390 px the
+  activity table drops the agent column for a line under the event, and a panel's title no longer wraps one letter
+  per line beside its controls.
 * **Every reader of a page's difference knows where production varies by itself (#908).** Only `parity run --golden`
   and the briefs used it. Now, by the same rule (`varyingRegionOf`): the author's own check, `heatmap --golden`, no
   longer lists another image of a rotating banner as work to correct (it is under the viewport's
