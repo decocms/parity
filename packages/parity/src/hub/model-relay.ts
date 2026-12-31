@@ -51,14 +51,41 @@ const RESPONSE_HEADERS =
   /^(content-type|request-id|retry-after|x-should-retry|anthropic-ratelimit-[\w-]+|cache-control)$/;
 /** What of an upstream error is passed on. It is read up to this and the key's length, the key taken out, then cut. */
 const MAX_ERROR = 64 << 10;
-/** A request is read whole, to see its model: a full context with images is some MB. Past this it is refused. */
-const MAX_REQUEST = 64 << 20;
+/**
+ * A request is read whole, to see its model: a full context with images is some MB. Past this it is refused, and so
+ * is a body that grows past it when the relay writes it again (`1e20` is 4 bytes in and 21 out). 32 MB is what the
+ * Messages API takes on every platform but Anthropic's own (128 MB there, platform.claude.com/docs/en/api/overview),
+ * so Claude Code's requests fit in it, and the hub's stall on a hostile parse is half that of 64 MB.
+ */
+const MAX_REQUEST = 32 << 20;
+/**
+ * The most JSON values (counted as `{`, `[` and `,` outside strings) a request may hold before it is parsed. Parsing
+ * stops the hub's one thread, and its cost is in the values, not the bytes: 32 MB of `{},` took 3 s and 1 GB here,
+ * the same 32 MB of text 0.1 s. A request of Claude Code's is mostly strings (text, base64 images) and holds some
+ * tens of thousands; at this cap a parse takes about 0.15 s, the count before it under 0.1 s.
+ */
+const MAX_VALUES = 1_000_000;
 /**
  * The most request bytes one grant may have held in the hub at once. The hub runs every migration's loops and the
  * cockpit, and the container's memory limit is not the hub's: without this, a shell holding the token could open
  * its 16 slots with an upload of `MAX_REQUEST` each. A few calls with a full context stay far under it.
  */
 const MAX_BUFFERED = 128 << 20;
+/** Whether `raw` holds more JSON values than `MAX_VALUES`, read byte by byte without building any of them. */
+function tooManyValues(raw: Buffer): boolean {
+  let n = 0;
+  let inString = false;
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i];
+    // A UTF-8 byte past ASCII is never one of these, so the bytes can be read without decoding them.
+    if (inString) {
+      if (c === 0x5c) i++;
+      else if (c === 0x22) inString = false;
+    } else if (c === 0x22) inString = true;
+    else if ((c === 0x2c || c === 0x5b || c === 0x7b) && ++n > MAX_VALUES) return true;
+  }
+  return false;
+}
 /** What a model id looks like. Anything else is refused before it is forwarded, metered or written to the spend. */
 const MODEL_ID = /^claude-[a-z0-9.-]{1,80}$/;
 /**
@@ -336,6 +363,11 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
    */
   const admit = (g: Grant, path: string, raw: Buffer) => {
     if (!path.startsWith("/v1/messages?") && path !== "/v1/messages") return { body: raw };
+    if (tooManyValues(raw))
+      return {
+        status: 413,
+        refused: `a request of more than ${MAX_VALUES} JSON values is not parsed, so it is not passed on`,
+      };
     let req: Record<string, unknown>;
     try {
       req = JSON.parse(raw.toString("utf8"));
@@ -372,6 +404,11 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
     // Always the parsed request, never the raw bytes: with a repeated key `JSON.parse` keeps the last, and the API
     // might read another one. What goes upstream is what was checked.
     const body = Buffer.from(JSON.stringify(req));
+    if (body.length > MAX_REQUEST)
+      return {
+        status: 413,
+        refused: `the request is over ${MAX_REQUEST >> 20} MB as the relay writes it, so it is not passed on`,
+      };
     // The bound of an answer whose usage is not read: every byte of the request a token, all of `max_tokens` out.
     const bound: Usage = { input_tokens: body.length, output_tokens: cap };
     return { body, model, bound };
@@ -391,6 +428,25 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
     return Buffer.concat(parts);
   }
 
+  /**
+   * The body to send, admitted, held in `held` in place of the raw one: the copy written again may be bigger, and it is
+   * the one held until the API answers. The raw buffer is not referenced past here, so it can go before the send.
+   */
+  async function readAndAdmit(
+    g: Grant,
+    req: IncomingMessage,
+    path: string,
+    held: { bytes: number },
+  ) {
+    const raw = await readBody(g, req, held);
+    if (typeof raw === "number") return raw;
+    const a = admit(g, path, raw);
+    if ("refused" in a) return a;
+    g.buffered += a.body.length - held.bytes;
+    held.bytes = a.body.length;
+    return g.buffered > MAX_BUFFERED ? 429 : a;
+  }
+
   async function forward(g: Grant, req: IncomingMessage, res: ServerResponse, path: string) {
     // Before a byte of the body is read: a slow upload holds its slot, so a grant holds 16 bodies at most.
     if (g.open >= MAX_OPEN_CALLS)
@@ -398,18 +454,17 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
     g.open++;
     const held = { bytes: 0 };
     try {
-      const raw = await readBody(g, req, held);
-      if (raw === 413)
+      const a = await readAndAdmit(g, req, path, held);
+      if (a === 413)
         return err(res, 413, `a request over ${MAX_REQUEST >> 20} MB is not passed on`);
-      if (raw === 429)
+      if (a === 429)
         return err(
           res,
           429,
           `this task's open requests hold ${MAX_BUFFERED >> 20} MB; try again`,
           true,
         );
-      const a = admit(g, path, raw);
-      if ("refused" in a) return err(res, 403, a.refused as string);
+      if ("refused" in a) return err(res, a.status ?? 403, a.refused as string);
       await send(g, a, req, res, path);
     } finally {
       g.open--;

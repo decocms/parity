@@ -1109,10 +1109,19 @@ container without capabilities gives neither. So the key does not go into the co
     is not checked.
   - **`max_tokens`** is clamped to 64,000, and a thinking budget under it; one that is not a number is a 403. What
     goes upstream is always the request as the relay parsed and checked it, re-serialised: a repeated key reaches the
-    API as the one that was checked. A request over 64 MB is a 413.
+    API as the one that was checked. A request over 32 MB is a 413, as it arrives and as the relay writes it again
+    (`1e20` is 4 bytes in and 21 out): the Messages API takes 32 MB on every platform but Anthropic's own, where it
+    takes 128 MB ([its request size limits](https://platform.claude.com/docs/en/api/overview)).
+  - **How long a request may stop the hub.** The relay parses a model call on the hub's one thread, and the cost is
+    in the count of values, not in the bytes: 32 MB of `{},` stopped it 3.1 s and 60 MB 8.5 s, where 32 MB of text
+    takes 0.1 s. So the `{`, `[` and `,` outside strings are counted first, without building anything, and a request
+    with more than a million is a 413 before it is parsed. On a 12-core machine the longest stall measured is 0.24 s
+    for one request at that limit and 0.32 s for the four a grant's 128 MB can hold at once. That is the known limit;
+    a shell holding the token can still cause that stall once per request, even with a model the grant refuses.
   - **What one grant may hold in the hub.** Each request takes one of its grant's 16 slots before its body is read,
     `count_tokens` too, so a 17th request open at once is a 429 that says to try again, before a byte of it is held.
-    The bodies a grant's open requests hold are capped at 128 MB together; past it, a 429 too.
+    The bodies a grant's open requests hold are capped at 128 MB together, each counted as it arrives and then as it
+    goes out, until the API answers; past it, a 429 too.
   - **Spend.** The relay reads `usage` from a JSON answer, and from `message_start` and `message_delta` in a stream,
     on the side: each chunk goes on before it is read, and a chunk it cannot read never holds the answer. It prices
     by `src/llm/prices.ts`, over and never under: a model with no price, or a prompt past its table's rates, at the
