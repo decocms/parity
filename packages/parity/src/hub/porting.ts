@@ -7,7 +7,7 @@
  * plan's rows, the questions and the batch's branch on the remote, so a loop that was killed goes on from there.
  *
  * A component is `done` in the plan only here, after its commits, its file and the target's gates said so on the
- * batch's branch. Nothing starts this on its own: `runPorting` is what the run loop calls for the phase.
+ * batch's branch (a gate already red there before it does not judge it: `check`). Nothing starts this on its own: `runPorting` is what the run loop calls for the phase.
  */
 import { randomBytes, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -251,6 +251,16 @@ export async function runPorting(
     const found = await deps.github.find(b.branch);
     const base = await baseBranch();
     const left = s.plan.components.filter((c) => c.status === "skipped").map((c) => c.name);
+    const blind = readEvents(dir).flatMap((e) =>
+      e.type === "port-end" &&
+      e.step === "land" &&
+      e.outcome === "ok" &&
+      e.batch === b.id &&
+      Array.isArray(e.redBefore) &&
+      e.redBefore.length
+        ? [`${e.component} (${e.redBefore.map((x) => `\`${x}\``).join(", ")})`]
+        : [],
+    );
     const list = (names: string[]) => names.map((n) => `- ${n}`).join("\n");
     const pr =
       found && found.state !== "closed"
@@ -266,7 +276,12 @@ export async function runPorting(
                     `Ported from the source, one commit range and one merge per component:\n\n${list(b.landed)}`,
                   ]
                 : []),
-              `The target builds at ${s.head ?? "the last commit that was built"}, and its gates passed after each component. How the pages look against production is measured after the merge.`,
+              `The target builds and passes its gates at ${s.head ?? "the last commit that was built"}. How the pages look against production is measured after the merge.`,
+              ...(blind.length
+                ? [
+                    `Landed while a gate already failed on the batch, so that gate could not judge it:\n\n${list(blind)}`,
+                  ]
+                : []),
               ...(left.length ? [`Left out by the owner:\n\n${list(left)}`] : []),
               ...(s.missing.length
                 ? [`Named by the milestone and not in the plan:\n\n${list(s.missing)}`]
@@ -363,29 +378,99 @@ export async function runPorting(
       closeAgent(dir, { id, agent, page: "" }, status, reason);
   };
 
-  /** The target's own commands on `branch`. `error` = they did not get to say anything. */
-  async function check(id: string, s: PortingInput, branch: string): Promise<Ended> {
-    const { packageManager: pm, gates = [] } = s.state.conventions ?? {};
+  /** Each gate's exit at `tree`, from the record: the last run of that gate there. Absent = never ran there. */
+  const gatesOn = (tree: string): Map<string, number> => {
+    const at = new Map<string, number>();
+    for (const e of readEvents(dir))
+      if (e.type === "port-gates" && e.tree === tree && Array.isArray(e.gates))
+        for (const r of e.gates as GateRun[])
+          if (typeof r.exit === "number") at.set(r.gate, r.exit);
+    return at;
+  };
+  /**
+   * `gates` run one by one on `branch`, which is at `sha`, and each exit is written down by tree. `error` = they
+   * did not get to say anything; a gate that printed no exit is that too, never a pass nor a failure.
+   */
+  async function runGates(
+    id: string,
+    o: { pm: string; branch: string; sha: string; gates: string[] },
+  ): Promise<{ error: string } | { runs: GateRun[]; logs: Map<string, string> }> {
+    const tree = await g.tree(o.sha);
+    const nonce = randomBytes(8).toString("hex");
+    const script = [
+      // A verdict filed under a tree has to be about that tree.
+      `[ "$(git rev-parse 'HEAD^{tree}')" = "${tree}" ] || exit 97`,
+      gateScript(o.gates, nonce),
+    ].join("\n");
+    const r = await lend({
+      ...{ id, isolation: "port-check", branch: o.branch, write: false },
+      job: { setup: [o.pm, "install"], argv: ["sh", "-c", script] },
+    });
+    if (r.status !== "done") return { error: r.reason ?? r.status };
+    if (r.exit === 97) return { error: `the checkout was not at ${o.sha}` };
+    const read = readGates(r.output ?? "", o.gates, nonce);
+    const runs = o.gates.map((gate) => ({ gate, exit: read.get(gate)?.exit ?? null }));
+    emitEvent(dir, "port-gates", { id, sha: o.sha, tree, gates: runs });
+    const silent = runs.filter((x) => x.exit === null).map((x) => x.gate);
+    if (silent.length)
+      return {
+        error: `${silent.map((x) => `\`${x}\``).join(", ")} printed no exit: ${(r.output ?? "").slice(-600)}`,
+      };
+    return { runs, logs: new Map([...read].map(([k, v]) => [k, v.log])) };
+  }
+
+  /**
+   * The target's own gates on the port merged into the batch (`sha`, on `branch`), against the batch's `base`.
+   * Each gate is judged alone: one that passed on the base and fails with the port rejects it. One that failed on
+   * the base already cannot say by its exit whether the port added to it (a from-scratch tree is red until the
+   * build step fixes it, and the components not ported yet are often why), so the port lands and `redBefore`
+   * names those gates; the build step runs every gate again before the PR. File names in the output are no
+   * sounder: a port that imports a component nobody ported yet errs in its own file and is not wrong.
+   */
+  async function check(
+    id: string,
+    s: PortingInput,
+    o: { branch: string; sha: string; base: string },
+  ): Promise<Ended> {
+    const { packageManager: pm } = s.state.conventions ?? {};
     if (!PM.test(pm ?? ""))
       return {
         ...{ outcome: "error" },
         reason: "conventions.packageManager is not recorded, so nothing can be installed or run",
       };
-    const own = (gates as unknown[]).filter(
-      (c): c is string => typeof c === "string" && !!c.trim(),
-    );
+    const own = gatesOf(s.state);
     // With no gate on record the build is the least a port has to pass. "No gates" is never a pass.
-    const script = (own.length ? own : [`${pm} run build`]).map((c) => `(${c}\n)`).join(" && ");
-    const r = await lend({
-      ...{ id, isolation: "port-check", branch, write: false },
-      job: { setup: [pm, "install"], argv: ["sh", "-c", script] },
-    });
-    if (r.status !== "done") return { outcome: "error", reason: r.reason ?? r.status };
-    if (r.exit === 0) return { outcome: "ok" };
-    return {
-      outcome: "rejected",
-      reason: `the target's gates failed (exit ${r.exit}): ${(r.output ?? "").slice(-1_200)}`,
-    };
+    const gates = own.length ? own : [`${pm} run build`];
+    const known = gatesOn(await g.tree(o.sha));
+    const todo = gates.filter((x) => !known.has(x));
+    let logs: Map<string, string> | undefined;
+    if (todo.length) {
+      const ran = await runGates(id, { pm, branch: o.branch, sha: o.sha, gates: todo });
+      if ("error" in ran) return { outcome: "error", reason: ran.error };
+      for (const r of ran.runs) known.set(r.gate, r.exit as number);
+      logs = ran.logs;
+    }
+    const red = gates.filter((x) => known.get(x) !== 0);
+    if (!red.length) return { outcome: "ok" };
+    // Asked of the base only when a gate is red here, and once per tree: a green batch costs no second run, and
+    // the base is mostly the tree the last landing was judged on.
+    const before = gatesOn(await g.tree(o.base));
+    const ask = red.filter((x) => !before.has(x));
+    if (ask.length) {
+      await g.push(o.base, o.branch, true);
+      const ran = await runGates(id, { pm, branch: o.branch, sha: o.base, gates: ask });
+      if ("error" in ran)
+        return { outcome: "error", reason: `on the batch before it: ${ran.error}` };
+      for (const r of ran.runs) before.set(r.gate, r.exit as number);
+    }
+    const broke = red.filter((x) => before.get(x) === 0);
+    if (!broke.length) return { outcome: "ok", redBefore: red };
+    // A verdict read from the record has no log here: the next attempt runs the gate on a new tree anyway.
+    const said = broke.map(
+      (x) =>
+        `\`${x}\` exited ${known.get(x)} and passed before this port: ${(logs?.get(x) ?? "").slice(-1_200 / broke.length)}`,
+    );
+    return { outcome: "rejected", reason: `the target's gates failed: ${said.join("\n")}` };
   }
 
   async function land(d: Extract<PortingDecision, { do: "land" }>, s: PortingInput): Promise<void> {
@@ -408,15 +493,22 @@ export async function runPorting(
           reason: `it conflicts with what landed on ${b.branch} meanwhile: ${ready.conflict}`,
         };
       const sha = "merge" in ready ? ready.merge : ready.landed;
+      let said: Ended | undefined;
       if ("merge" in ready) {
         await g.push(sha, checkBranch(b), true);
-        const said = await check(id, s, checkBranch(b));
+        said = await check(id, s, { branch: checkBranch(b), sha, base: b.sha });
         if (said.outcome !== "ok") return said;
         await g.push(sha, b.branch);
       }
       const ran = readEvents(dir).find((e) => e.type === "port-end" && e.id === d.port);
       markDone(d.component, ran?.provenance as "library" | "built" | undefined);
-      return { outcome: "ok", sha, file: ready.file };
+      // `redBefore`: gates that failed on the batch already, so they did not judge this one (`check`).
+      return {
+        outcome: "ok",
+        sha,
+        file: ready.file,
+        ...(said?.redBefore ? { redBefore: said.redBefore } : {}),
+      };
     });
   }
 
@@ -435,29 +527,61 @@ export async function runPorting(
       const pm = s.state.conventions?.packageManager;
       if (!PM.test(pm ?? ""))
         return { outcome: "error", reason: "conventions.packageManager is not recorded" };
+      // The PR says the target passes its gates, so green is every gate too, not the build alone. One already seen
+      // green on this tree (the last landing's check, mostly) is not run again; a red one is, for its log.
+      const tree = await g.tree(sha);
+      const known = gatesOn(tree);
+      const gates = gatesOf(s.state).filter((x) => known.get(x) !== 0);
+      const nonce = randomBytes(8).toString("hex");
       const script = [
         '[ "$(git rev-parse HEAD)" = "$1" ] || exit 97',
         // HOME is an empty directory of this task (`commandEnv`).
         'touch "$HOME/.before" || exit 97',
         `(${pm} run build) || exit 1`,
         'find . \\( -name node_modules -o -name .git \\) -prune -o -type f -newer "$HOME/.before" -print | grep . >/dev/null || exit 98',
+        ...(gates.length ? [gateScript(gates, nonce)] : []),
       ].join("\n");
       const r = await lend({
         ...{ id, isolation: "port-check", branch: b?.branch ?? null, write: false },
         job: { setup: [pm, "install"], argv: ["sh", "-c", script, "build", sha] },
       });
       if (r.status !== "done") return { outcome: "error", reason: r.reason ?? r.status };
-      if (r.exit === 0) return { outcome: "ok" };
       if (r.exit === 97) return { outcome: "error", reason: `the checkout was not at ${sha}` };
       if (r.exit === 98)
         return {
           outcome: "error",
           reason: "the build exited 0 and wrote no file: it built nothing",
         };
-      const log = redactSecrets(r.output ?? "").slice(-200_000);
-      mkdirSync(join(dir, "briefs"), { recursive: true });
-      writeFileSync(buildLog(sha), log);
-      return { outcome: "rejected", reason: log.slice(-1_200) || "it failed and printed nothing" };
+      const rejected = (text: string) => {
+        const log = redactSecrets(text).slice(-200_000);
+        mkdirSync(join(dir, "briefs"), { recursive: true });
+        writeFileSync(buildLog(sha), log);
+        return {
+          outcome: "rejected",
+          reason: log.slice(-1_200) || "it failed and printed nothing",
+        };
+      };
+      if (r.exit !== 0) return rejected(r.output ?? "");
+      if (!gates.length) return { outcome: "ok" };
+      const read = readGates(r.output ?? "", gates, nonce);
+      const runs = gates.map((gate) => ({ gate, exit: read.get(gate)?.exit ?? null }));
+      emitEvent(dir, "port-gates", { id, sha, tree, gates: runs });
+      const silent = runs.filter((x) => x.exit === null).map((x) => `\`${x.gate}\``);
+      if (silent.length)
+        return {
+          outcome: "error",
+          reason: `the build passed and ${silent.join(", ")} printed no exit`,
+        };
+      const red = runs.filter((x) => x.exit !== 0);
+      if (!red.length) return { outcome: "ok" };
+      return rejected(
+        red
+          .map(
+            (x) =>
+              `The build passed; the gate \`${x.gate}\` exited ${x.exit}:\n${read.get(x.gate)?.log ?? ""}`,
+          )
+          .join("\n\n"),
+      );
     });
   }
 
@@ -472,6 +596,7 @@ export async function runPorting(
     const log = existsSync(buildLog(d.sha)) ? readFileSync(buildLog(d.sha), "utf8") : why;
     const prompt = [
       `build_cmd: ${pm} run build`,
+      `gates: ${JSON.stringify(gatesOf(s.state))}`,
       `dev_cmd: ${pm} run dev`,
       `branch: ${b.branch}`,
       ...(log === why ? [] : [`log_file: ${buildLog(d.sha)}`]),
@@ -624,6 +749,47 @@ export async function runPorting(
     await ledger?.close();
   }
   return over(end, kept);
+}
+
+/** One gate's exit on a commit; null = it printed none, so nobody can say. */
+interface GateRun {
+  gate: string;
+  exit: number | null;
+}
+/** `conventions.gates`, the commands that are on record. */
+const gatesOf = (state: Json): string[] =>
+  ((state.conventions?.gates ?? []) as unknown[]).filter(
+    (c): c is string => typeof c === "string" && !!c.trim(),
+  );
+/**
+ * Each gate in a shell of its own, its output then a line with its exit. The line carries a nonce the gate
+ * cannot know, so nothing a gate prints passes for an exit.
+ */
+export const gateScript = (gates: string[], nonce: string): string =>
+  // The newline first: output that does not end in one would swallow the line.
+  gates
+    .map((c, i) => `(${c}\n) 2>&1\ns=$?; printf '\\n%s %s %s\\n' ${nonce} ${i} "$s"`)
+    .join("\n");
+/** What `gateScript` printed: each gate's exit and the output before it. A gate with no line is absent. */
+export function readGates(
+  output: string,
+  gates: string[],
+  nonce: string,
+): Map<string, { exit: number; log: string }> {
+  const out = new Map<string, { exit: number; log: string }>();
+  let log: string[] = [];
+  for (const line of output.split("\n")) {
+    const m = new RegExp(`^${nonce} (\\d+) (\\d+)$`).exec(line);
+    const gate = m ? gates[Number(m[1])] : undefined;
+    if (!m || gate === undefined) {
+      log.push(line);
+      continue;
+    }
+    // Less the newline `gateScript` put before the line.
+    out.set(gate, { exit: Number(m[2]), log: log.join("\n").replace(/\n$/, "") });
+    log = [];
+  }
+  return out;
 }
 
 const room = (dir: string) => {

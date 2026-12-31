@@ -115,5 +115,8 @@ export function portingGit(repoDir: string) {
     return isAncestor(sha, head);
   }
 
-  return { remote, push, tip, size, prepare, contains };
+  /** What the target's gates judge: two commits with one tree get one verdict, a merge made again after a kill too. */
+  const tree = (sha: string) => must(["rev-parse", `${sha}^{tree}`]);
+
+  return { remote, push, tip, size, prepare, contains, tree };
 }
