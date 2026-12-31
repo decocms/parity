@@ -834,6 +834,8 @@ describe("samePicture: a page that was already another size than prod", () => {
     const refused = [
       ask({}, ["a", "a"], "c", ["a", "masked"]),
       ask({}, ["a", "a"], "c", none),
+      // Nothing moved, so no masked copy was written now: the equal ones in the folder are an earlier run's.
+      ask({ noiseFloorPixels: 0 }, ["a", "a"], "c", ["a", "a"]),
       ask({ verdict: "differs" }, ["a", "a"], "c", ["a", "a"]),
       // Two error pages are equal too.
       ask(
