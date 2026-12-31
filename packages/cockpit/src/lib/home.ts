@@ -20,7 +20,7 @@ import type {
   Question,
   RunRead,
 } from "./hub.ts";
-import type { Tone } from "./strings.ts";
+import { S, type Tone } from "./strings.ts";
 import { budgetSpent } from "./verdict.ts";
 import { PLATFORM_WORD } from "./wizard.ts";
 
@@ -724,6 +724,8 @@ export interface PageRow {
   /** The lowest parity score among its templates: the one that holds the kind back. */
   score: number | null;
   next: string;
+  /** Sections its score leaves out because their app was left out (#1067), as `section (app x)`; empty = none. */
+  notCovered: string[];
 }
 
 /**
@@ -767,6 +769,9 @@ export function pageRows(
       pct,
       score,
       next,
+      notCovered: [
+        ...new Set(ts.flatMap((t) => (t.notCovered ?? []).map((n) => S.mig.notCoveredItem(n.section, n.app)))),
+      ],
     };
   });
 }

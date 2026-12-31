@@ -19,6 +19,8 @@ import { capacityExitCode } from "../commands/capacity.ts";
 import { emitEvent, emitStatusChange } from "../events.ts";
 import { skillPart } from "../llm/skill.ts";
 import { UNTRUSTED_DATA_RULE, wrapUntrusted } from "../llm/untrusted.ts";
+import { appBrief, appsOfComponent, appsView, leftOutAppOf } from "../migrate/app-decisions.ts";
+import { loadInventory } from "../migrate/inventory.ts";
 import {
   type MigrationPlan,
   type PlanComponent,
@@ -92,6 +94,8 @@ export type PortingOutcome = PageLoopOutcome;
 type End = Pick<PortingOutcome, "end" | "why" | "reason" | "resetAt">;
 
 /** A home and a product page take about a hundred. Past this, something repeats that the counters do not see. */
+/** Starts the note of a row skipped because its app is left out; the same words find it again. */
+const APP_LEFT_OUT = "left out with its app";
 const MAX_DECISIONS = 600;
 const PM = /^(bun|npm|pnpm|yarn)$/;
 
@@ -849,6 +853,23 @@ export async function runPorting(
       decisions.push(`section keys: ${r.added.length} added, ${r.unmapped.length} unmapped`);
   }
 
+  /**
+   * No porter for a component whose own app the owner left out (#1067), and the row comes back when the owner
+   * takes that decision back: only a row skipped HERE, known by its note, so another skip stays the owner's.
+   */
+  function skipLeftOutApps(): void {
+    const inv = loadInventory(dir);
+    if (!inv) return;
+    const view = appsView(dir, inv);
+    for (const c of loadPlan(dir)?.components ?? []) {
+      const app = leftOutAppOf(view, inv, namesOf(c));
+      if (app && c.status === "pending")
+        setStatus(c.name, "skipped", { by: "human", note: `${APP_LEFT_OUT} ${app.id}: ${app.why}` });
+      else if (!app && c.status === "skipped" && c.reference?.note?.startsWith(APP_LEFT_OUT))
+        setStatus(c.name, "pending", { by: "human", note: "its app is no longer left out" });
+    }
+  }
+
   // ---- the loop ---------------------------------------------------------------------------------------
   try {
     // Nothing may throw between the lease and its release: in the hub the process lives on, and so would the lease.
@@ -875,6 +896,7 @@ export async function runPorting(
       });
     }
     await syncPr();
+    skipLeftOutApps();
     await decideSectionKeys();
     let last = "";
     while (!ending && !signal.aborted) {
@@ -1118,6 +1140,8 @@ export function porterPrompt(
     branch: d.branch,
     batch_branch: d.batch,
     ...sectionFacts(dir, plan, row),
+    // The app it comes from (#1067): a reused third party is integrated, never rebuilt from its markup.
+    app: appFacts(dir, row),
     cand_url: d.preview?.url,
     preview_key: d.preview?.key,
     golden_dir: goldenDir(dir, paths),
@@ -1180,6 +1204,20 @@ function sectionFacts(
       ? { also_ports: `${also.join(", ")}: the same section key, ported once, here` }
       : {}),
   };
+}
+
+/** Every name a row is known by, to find its section in the inventory. */
+const namesOf = (row: PlanComponent): string[] =>
+  [row.name, row.liveType, row.liveName, ...(row.aliases ?? [])].filter(
+    (x): x is string => typeof x === "string",
+  );
+
+/** The `app:` line of a brief: the apps the component's section comes from, with their decisions. */
+function appFacts(dir: string, row: PlanComponent): string | undefined {
+  const inv = loadInventory(dir);
+  if (!inv) return undefined;
+  const apps = appsOfComponent(appsView(dir, inv), inv, namesOf(row));
+  return apps.length ? apps.map((a) => appBrief(a.app, a.nested)).join(" ") : undefined;
 }
 
 /**

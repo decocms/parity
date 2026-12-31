@@ -229,7 +229,7 @@ export function hubTools(
     {
       name: "INVENTORY",
       description:
-        "The store's inventory (`parity inventory`) and its progress: routes by template, each template's sections, what to look at (landing pages, unlinked sitemap pages, unlisted links, redirects, errors, not read) and the apps; then % migrated per template and for the store (each template once) from the plan's rows, with each page's parity score when a run measured it. `inventory: null` = never run; `progress.measured: false` = not measured, never 0% or 100%. Left-out sections are listed beside, never counted.",
+        "The store's inventory (`parity inventory`) and its progress: routes by template, each template's sections, what to look at (landing pages, unlinked sitemap pages, unlisted links, redirects, errors, not read) and the apps; then % migrated per template and for the store (each template once) from the plan's rows, with each page's parity score when a run measured it. `inventory: null` = never run; `progress.measured: false` = not measured, never 0% or 100%. Left-out sections are listed beside, never counted. `apps`: each app with its decision (reuse, port, leave-out), who made it (owner, delegated, or only `suggested`) and `undecided`; `state: not-read` = the block tree was not read, never \"no apps\".",
       inputSchema: NONE,
       handler: () => json(inventoryView(dir, ctx.output)),
     },
