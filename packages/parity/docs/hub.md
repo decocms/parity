@@ -420,9 +420,9 @@ it (`porting`, `migrate-script`, `build-green` and the fix loop's phases): there
 
 - `complete` and `partial` go on; a partial one says which bound stopped it and how many requests it left, in its
   end and in `inventory.json`. A migration from a design with no production is `skipped`, said.
-- `failed` (nothing read, no URL) is tried once more; a second failure parks `run: inventory` with the last
-  reason when the run reaches triage or porting, never earlier: the setup does not need it. A failed try keeps the
-  last good `inventory.json`.
+- `failed` (nothing read, the structure of most pages not recognised, no URL) is tried once more; a second failure
+  parks `run: inventory` with the last reason when the run reaches triage or porting, never earlier: the setup does
+  not need it. A failed try keeps the last good `inventory.json`.
 - Each try ends with `inventory-end {status, reason, routes?, templates?, sections?, attention?, left?}`
   (`inventory-start {prod}` before it reads), and the router's decisions about it are in the step ledger like
   any step's. It makes no model call.

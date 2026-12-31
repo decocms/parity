@@ -4,6 +4,7 @@ import {
   blockedPage,
   inventoryProgress,
   readStructure,
+  unrecognised,
 } from "../../src/migrate/inventory.ts";
 
 const inventory = (over: Partial<Inventory> = {}): Inventory => ({
@@ -166,7 +167,79 @@ describe("inventory progress", () => {
   });
 });
 
+/** An IO page whose tree sits in a template of its own, with a body the server left empty. */
+function splitPage(inlineAccount = false) {
+  const theme = (id: string, component: string) => ({
+    blockId: `acme.store@2.x:${id}`,
+    component,
+  });
+  const extensions = {
+    "store.home": theme("store.home", "vtex.render-runtime@8.1.0/LayoutContainer"),
+    "store.home/$before_acme-header": theme("acme-header", "acme.store@2.5.1/Header"),
+    "store.home/$around_storeWrapper": {
+      blockId: "vtex.store@2.x:storeWrapper",
+      component: "vtex.store@2.1.0/StoreWrapper",
+    },
+    "store.home/$around_storeWrapper/overlay": theme("overlay", "vtex.admin-pages@4.5.3/Overlay"),
+    "store.home/$after_footer": theme("footer", "acme.store-footer@3.2.0/Footer"),
+    "store.home/$after_pixels": {
+      blockId: "vtex.pixel-interfaces@1.x:pixels",
+      component: "vtex.render-runtime@8.1.0/ExtensionContainer",
+    },
+    "store.home/flex-layout.row#hero": theme("flex-layout.row#hero", "vtex.flex-layout@0.2.6/Flex"),
+    "store.home/visibility-layout#faq": {
+      ...theme("visibility-layout#faq", "vtex.visibility-layout@0.2.1/VisibilityLayout"),
+      props: { visible: false },
+    },
+    "store.home/$before_acme-header/search-bar": theme("search-bar", "vtex.search@2.1.0/Bar"),
+    "store.home/$after_pixels/pixel.tags": theme("pixel.tags", "thirdco.tags@1.4.0/index"),
+    "store.home/flex-layout.row#hero/reviews": theme("reviews", "thirdco.reviews@2.0.1/Stars"),
+  };
+  const runtime = JSON.stringify({ account: "acme", page: "store.home" });
+  const template = (field: string, json: string) =>
+    `<template data-type="json" data-varname="__RUNTIME__"${field}>\n <script>${json}</script>\n</template>`;
+  return `<html><body><div class="render-container"></div>
+${inlineAccount ? `<script>__RUNTIME__ = ${runtime}</script>` : template("", runtime)}
+${template(' data-field="extensions"', JSON.stringify(extensions))}
+${template(' data-field="queryData"', "[]")}</body></html>`;
+}
+
 describe("reading a page", () => {
+  it.each([false, true])(
+    "a VTEX IO tree in its own template: header first, footer last, the app from the component (account inline: %s)",
+    (inline) => {
+      const s = readStructure(splitPage(inline));
+      expect(s.platform).toBe("vtex");
+      expect(s.sections.map((x) => [x.id, x.app?.name, x.app?.origin, x.viewport])).toEqual([
+        ["acme-header", "store", "own", undefined],
+        ["flex-layout.row#hero", "flex-layout", "native", undefined],
+        // Switched off in the content, on every device: not a viewport.
+        ["visibility-layout#faq", "visibility-layout", "native", undefined],
+        ["footer", "store-footer", "own", undefined],
+      ]);
+      const used = (name: string) => s.apps?.filter((a) => a.app.name === name).map((a) => a.in);
+      expect(used("reviews")).toEqual(["flex-layout.row#hero"]);
+      expect(used("search")).toEqual(["acme-header"]);
+      expect(used("tags")).toEqual(["$after_pixels"]);
+      expect(used("render-runtime")).toEqual([]);
+    },
+  );
+
+  it("one anonymous wrapper is not a structure; one named row, or a platform's one section, is", () => {
+    const shell = readStructure(
+      `<html><body><div class="shell"><p>Text</p><a href="/a">A</a></div></body></html>`,
+    );
+    expect(unrecognised(shell)).toBeNull(); // two rows inside: walked through
+    const read = (body: string) => unrecognised(readStructure(`<html><body>${body}</body></html>`));
+    expect(read(`<div class="shell"><a href="/a">A</a></div><script></script>`)).toBeNull();
+    expect(read(`<div class="styles"></div><div class="shell"><p>Text</p></div>`)).toContain(
+      "one anonymous block (div.shell)",
+    );
+    expect(read(`<main><section class="hero">Text</section></main>`)).toBeNull();
+    expect(read(`<div></div><div data-section="hero">Text</div>`)).toBeNull();
+    expect(unrecognised({ platform: "deco", sections: [{ id: "div.x" }] })).toBeNull();
+  });
+
   it("content never changes the sections; hashed class names lose their hash", () => {
     const page = (name: string, cls: string) =>
       `<html><body><header class="Header_root__a1b2c">h</header><main><section class="${cls}"><h1>${name}</h1></section></main><footer>f</footer></body></html>`;

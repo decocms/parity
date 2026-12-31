@@ -18,8 +18,9 @@ export interface VisualPagesSample {
 
 // Whole slugs no store uses for a department. Exact on purpose: a substring list would take
 // `/trocadores` or `/blogueiras` out of the PLPs.
+// The cart and the checkout as well: `/checkout` alone has a department's shape, and is none.
 const CONTENT_SLUG =
-  /^\/(about|about-us|sobre|sobre-nos|quem-somos|institucional|contact|contact-us|contato|fale-conosco|faq|help|ajuda|blog|careers|trabalhe-conosco|privacy|privacy-policy|politica-de-privacidade|terms|terms-of-service|terms-of-use|termos-de-uso)$/;
+  /^\/(about|about-us|sobre|sobre-nos|quem-somos|institucional|contact|contact-us|contato|fale-conosco|faq|help|ajuda|blog|careers|trabalhe-conosco|privacy|privacy-policy|politica-de-privacidade|terms|terms-of-service|terms-of-use|termos-de-uso|cart|carrinho|sacola|checkout|orderplaced)$/i;
 
 /**
  * Classify a URL path as home / plp / pdp / other using cheap heuristics.

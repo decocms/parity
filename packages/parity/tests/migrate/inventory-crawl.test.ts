@@ -3,7 +3,7 @@ import { type Server, createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { storeInventoryCommand } from "../../src/commands/store-inventory.ts";
+import { describeInventory, storeInventoryCommand } from "../../src/commands/store-inventory.ts";
 import { crawlInventory } from "../../src/migrate/inventory-crawl.ts";
 import type { Inventory } from "../../src/migrate/inventory.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
@@ -363,6 +363,72 @@ describe("parity inventory: a store with no platform markup", () => {
     ]);
     expect(pdps[0]?.viewportOnly).toEqual(["section.app-banner"]);
     expect(inv.templates.map((t) => t.kind).sort()).toEqual(["home", "other", "pdp", "plp"]);
+  });
+});
+
+// ---- pages with no structure to read ------------------------------------------------------------------
+
+describe("parity inventory: a structure nobody recognises", () => {
+  /** `shells` of the eight pages are one anonymous wrapper; the rest have landmarks. */
+  const shellStore = (base: () => string, shells: number) => (path: string) => {
+    const paths = ["/", ...Array.from({ length: 7 }, (_, i) => `/pages/p${i}`)];
+    if (path === "/sitemap.xml")
+      return [200, urlset(base(), [...paths, "/login", "/checkout"])] as [number, string];
+    const i = paths.indexOf(path);
+    if (i < 0) return undefined;
+    if (path === "/pages/p6")
+      return [301, "", { location: "/pages/p0" }] as [number, string, Record<string, string>];
+    const body =
+      i >= paths.length - 1 - shells
+        ? `<div class="styles"></div><div class="render-container"><p>Page ${i}</p><a href="/pages/p1">x</a></div>`
+        : `<header class="top">Acme</header><main><section class="hero">Page ${i}</section></main>`;
+    return [200, `<html><body>${body}</body></html>`] as [number, string];
+  };
+  const run = async (shells: number) => {
+    const store = await serve(shellStore(() => store.url, shells));
+    try {
+      return {
+        r: await crawlInventory({ prod: store.url, bounds: { delayMs: 0 } }),
+        hits: store.hits,
+      };
+    } finally {
+      await store.close();
+    }
+  };
+
+  it("most pages unrecognised: fails with the count, never a complete inventory of the few read", async () => {
+    const { r } = await run(4);
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.error).toContain("the structure of 4 of the 7 pages that answered was not recognised");
+    expect(r.inventory?.templates.flatMap((t) => t.sections)).not.toContain("div.render-container");
+  });
+
+  it("a few unrecognised: those are not read; the platform's own pages are neither requested nor templates", async () => {
+    const { r, hits } = await run(2);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const inv = r.inventory;
+    expect(inv.routes.filter((x) => x.notRead?.includes("one anonymous block"))).toHaveLength(2);
+    for (const path of ["/login", "/checkout"]) {
+      const route = inv.routes.find((x) => x.path === path);
+      expect(route?.notRead).toContain("the platform's own page");
+      expect(route?.kind).not.toBe("plp");
+      expect(hits).not.toContain(path);
+    }
+    expect(inv.templates.map((t) => t.kind).sort()).toEqual(["home", "other"]);
+    // A redirect that is also an orphan is one item, and says both.
+    const p6 = inv.attention.filter((a) => a.path === "/pages/p6");
+    expect(p6).toHaveLength(1);
+    expect(p6[0]).toMatchObject({ type: "redirect" });
+    expect(p6[0]?.detail).toContain("linked from none");
+    // In the text, each type once with its count and a few examples; the JSON keeps every item.
+    const orphans = inv.attention.filter((a) => a.type === "orphan");
+    expect(orphans.length).toBeGreaterThan(3);
+    const text = describeInventory(inv).split("\n");
+    expect(text).toContain(`  orphan ${orphans.length}`);
+    expect(text).toContain(`    … ${orphans.length - 3} more`);
+    expect(text.filter((l) => l.includes("in the sitemap, linked from none")).length).toBe(4);
   });
 });
 

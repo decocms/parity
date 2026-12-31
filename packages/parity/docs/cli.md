@@ -3201,20 +3201,27 @@ before any triage (#1066). Deterministic and model-free: plain GETs of the serve
   `flex-layout.row#hero`, the declared `block` and `app: {vendor, name, major, origin}`; deco:
   `data-manifest-key`), else the page's landmarks and the rows of its main area, named by `data-section` /
   `data-component`, a digit-free id, or the first non-utility class with its hash off. `repeats` is in how
-  many templates a section is.
+  many templates a section is. On VTEX IO the header and footer are the blocks in the page's `$before_` /
+  `$after_` slots, and `app` comes from the block's `component` (its `block` id names the theme that declares
+  it). IO serves the rows of one device only, and this reads as a desktop: a phone-only row nested or at the
+  top of a page is not listed.
 - **Apps**: one row per `vendor.name@major`, `origin` `native` / `own` (the store's account) /
-  `third-party`, the sections it ships, and `decision: null`. Deciding is the next slice (#1067).
+  `third-party`, `sections` (where it is used, nested blocks included: a section id, or a platform slot such as
+  `$after_pixels` for a tag manager), `templates`, and `decision: null`. Deciding is the next slice (#1067).
 - **Attention**: `landing` (no storefront kind), `orphan` (a landing or content page in the sitemap that none
   of the pages read links to; products and categories are not judged, since this reads one level of
   listings), `unlisted` (linked, not in the sitemap), `redirect`, `error` (4xx/5xx or a soft 404, with who
-  links to it), `not-read` (a block page, a bot challenge, no answer, robots.txt, or a page whose server HTML
-  holds no section). A block page or a challenge is never an empty page or a template.
+  links to it), `not-read` (a block page, a bot challenge, no answer, robots.txt, a page whose server HTML
+  holds no section or only one anonymous wrapper, or the platform's own page: `/checkout`, `/login`, `/account`
+  are not requested). None of these is an empty page or a template. A route that redirects and is an orphan is
+  one `redirect` item. The text output shows each type with its count and three examples; `--json` and
+  `inventory.json` keep every item.
 - **Bounds**: `--max-time <s>` (600), `--concurrency <n>` (2, at most 4), `--delay <ms>` between one worker's
   requests (500; robots.txt's crawl-delay when longer, up to 10 s), `--max-pages <n>` (200). A bound that
   stops it makes it `partial: {reason, left}`; never a complete inventory with fewer routes.
 
-Exit 0 complete, 1 partial, 2 nothing read (nothing is written then: an empty inventory is not "nothing to
-migrate") or bad input.
+Exit 0 complete, 1 partial, 2 nothing read, the structure of most pages that answered not recognised, or bad
+input (nothing is written then: an empty inventory is not "nothing to migrate").
 
 `parity inventory --progress [--dir .parity] [--json]` reads `inventory.json` and the plan: per template, its
 sections against the plan's rows (a row matches by `name`, `liveType`, `liveName` or `aliases` against the

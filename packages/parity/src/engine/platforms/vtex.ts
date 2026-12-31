@@ -1,4 +1,4 @@
-import type { LoginAdapter, PlatformSection, StructureAdapter } from "./index.ts";
+import type { LoginAdapter, PlatformApp, PlatformSection, StructureAdapter } from "./index.ts";
 
 /**
  * VTEX's login, as the platform serves it: the IO login app (`vtex.login`, `vtex.my-authentication`,
@@ -44,88 +44,160 @@ export const vtexSelectors = {
   logout: "a[href*='/api/vtexid/pub/logout' i]",
 } as const;
 
+interface IoExtension {
+  blockId?: unknown;
+  component?: unknown;
+}
 interface IoRuntime {
   account?: unknown;
   page?: unknown;
-  extensions?: Record<string, { blockId?: unknown; component?: unknown } | null>;
+  extensions?: Record<string, IoExtension | null>;
 }
 
+const parsed = (json: string | undefined): Record<string, unknown> => {
+  try {
+    const v = JSON.parse(json ?? "null");
+    return v && typeof v === "object" ? v : {};
+  } catch {
+    return {};
+  }
+};
+
 /**
- * IO serializes its render runtime into the server HTML for hydration, as a JSON `<template>`
- * (`data-varname="__RUNTIME__"`) or, on older stores, an inline assignment. Read from the HTML and
+ * IO serializes its render runtime into the server HTML for hydration: whole, in one JSON
+ * `<template data-varname="__RUNTIME__">`, or split, with the big fields in templates of their own
+ * (`data-field="extensions"`, the block tree); older stores assign it inline. Read from the HTML and
  * not from `window`: the inventory fetches pages, it does not open a browser per page.
  */
 function ioRuntime(html: string): IoRuntime | null {
-  const m =
-    html.match(
-      /<template[^>]*data-varname=["']__RUNTIME__["'][^>]*>\s*<script[^>]*>([\s\S]*?)<\/script>/i,
-    ) ?? html.match(/__RUNTIME__\s*=\s*(\{[\s\S]*?\})\s*;?\s*<\/script>/);
-  if (!m?.[1]) return null;
-  try {
-    const rt = JSON.parse(m[1]) as IoRuntime;
-    return rt && typeof rt === "object" && rt.extensions && typeof rt.extensions === "object"
-      ? rt
-      : null;
-  } catch {
-    return null;
+  if (!html.includes("__RUNTIME__")) return null;
+  const rt: IoRuntime = {};
+  for (const [, attrs, json] of html.matchAll(
+    /<template([^>]*data-varname=["']__RUNTIME__["'][^>]*)>\s*<script[^>]*>([\s\S]*?)<\/script>/gi,
+  )) {
+    const field = attrs?.match(/data-field=["']([^"']+)["']/i)?.[1];
+    if (!field) Object.assign(rt, parsed(json));
+    else if (field === "extensions") rt.extensions = parsed(json) as IoRuntime["extensions"];
   }
+  // Also when only the tree has a template: the account then is in the inline assignment, and without it
+  // the store's own apps would read as third parties.
+  if (!rt.extensions || !rt.account) {
+    const inline = html.match(/__RUNTIME__\s*=\s*(\{[\s\S]*?\})\s*;?\s*<\/script>/)?.[1];
+    Object.assign(rt, { ...parsed(inline), ...rt });
+  }
+  return rt.extensions && typeof rt.extensions === "object" ? rt : null;
 }
 
 /** `vendor.app@2.x:block#instance` (a block id) or `vendor.app@2.3.1/Component` (a component path). */
 const APP_REF = /^([a-z0-9-]+)\.([a-z0-9-]+)@(\d+)\.[^:/]*[:/](.+)$/i;
 
 /**
- * Each top-level block of the page, in the runtime's order (the tree's), with the app that ships it.
- * `$`-slots (`$before_header`, `$after_footer`) are layout plumbing: their children are what renders,
- * so the walk goes through them. A `responsive-layout.mobile` row renders on phones only.
+ * The app that ships a block. `component` first: `blockId` names who DECLARED the block, and a theme
+ * redeclares nearly every block it uses, so read from it every app would be the theme. A component of
+ * the render runtime is IO's built-in container, no app: there the declarer is all there is.
+ */
+function appOf(ext: IoExtension, account: string | null): PlatformApp | undefined {
+  const ref = [ext.component, ext.blockId]
+    .filter((v): v is string => typeof v === "string" && !v.startsWith("vtex.render-runtime@"))
+    .map((v) => v.match(APP_REF))
+    .find(Boolean);
+  if (!ref) return undefined;
+  const vendor = (ref[1] as string).toLowerCase();
+  return {
+    vendor,
+    name: (ref[2] as string).toLowerCase(),
+    major: Number(ref[3]),
+    origin: vendor === "vtex" ? "native" : vendor === account ? "own" : "third-party",
+  };
+}
+
+const SLOT = /^\$(?:before|after)_/;
+
+/** The page's extensions in render order, and which of them are its top-level sections. */
+function ioTree(html: string) {
+  const rt = ioRuntime(html);
+  if (!rt?.extensions) return null;
+  const all = rt.extensions;
+  const keys = Object.keys(all);
+  const page =
+    typeof rt.page === "string" && keys.includes(rt.page)
+      ? rt.page
+      : keys.find((p) => !p.includes("/"));
+  if (!page) return null;
+  const ext = (path: string) => all[path] ?? {};
+  const declared = (path: string) => !!(ext(path).blockId || ext(path).component);
+  // The runtime lists the slots around the page before its rows, the footer's among them.
+  const rank = (path: string) => {
+    const top = path.slice(page.length + 1);
+    return top.startsWith("$before_") ? 0 : top.startsWith("$after_") ? 2 : 1;
+  };
+  const paths = keys.filter((p) => p.startsWith(`${page}/`)).sort((a, b) => rank(a) - rank(b));
+  const isSection = (path: string) => {
+    const segs = path.slice(page.length + 1).split("/");
+    const leaf = segs.at(-1) ?? "";
+    // An undeclared slot only holds its children: they are the sections.
+    let at = page;
+    for (const s of segs.slice(0, -1)) {
+      at += `/${s}`;
+      if (!s.startsWith("$") || declared(at)) return false;
+    }
+    if (!leaf.startsWith("$")) return true;
+    // `$after_pixels` holds the tag managers: apps of the page, nothing a visitor sees.
+    return SLOT.test(leaf) && declared(path) && !/^\$after_pixels(?:#|$)/.test(leaf);
+  };
+  return {
+    page,
+    paths,
+    ext,
+    sections: paths.filter(isSection),
+    account: typeof rt.account === "string" ? rt.account.toLowerCase() : null,
+  };
+}
+
+/** A section's id: its block's, without the slot it sits in. */
+const idOf = (path: string) => {
+  const leaf = path.slice(path.lastIndexOf("/") + 1).replace(SLOT, "");
+  return leaf.slice(leaf.lastIndexOf(":") + 1);
+};
+
+/**
+ * Each top-level block of the page, in render order, with the app that ships it. The `$before_` and
+ * `$after_` slots that declare a block ARE the store's header and footer; `$around_` ones wrap the page
+ * (context providers) and draw nothing. A `responsive-layout.mobile` row renders on phones only; IO
+ * leaves the other device's rows out of the tree it serves, so a read sees one device's.
+ * `visibility-layout` is not a viewport: its `visible` is an on/off switch in the content.
  */
 export const vtexStructure: StructureAdapter = {
   platform: "vtex",
   sections: (html) => {
-    const rt = ioRuntime(html);
-    if (!rt?.extensions) return null;
-    const paths = Object.keys(rt.extensions);
-    const page =
-      typeof rt.page === "string" && paths.includes(rt.page)
-        ? rt.page
-        : paths.find((p) => !p.includes("/"));
-    if (!page) return null;
-    const account = typeof rt.account === "string" ? rt.account.toLowerCase() : null;
-    const out: PlatformSection[] = [];
-    for (const path of paths) {
-      if (!path.startsWith(`${page}/`)) continue;
-      const segs = path.slice(page.length + 1).split("/");
-      const leaf = segs.at(-1) ?? "";
-      if (leaf.startsWith("$") || !segs.slice(0, -1).every((s) => s.startsWith("$"))) continue;
-      const ext = rt.extensions[path] ?? {};
-      const ref = [ext.blockId, ext.component]
-        .filter((v): v is string => typeof v === "string")
-        .map((v) => v.match(APP_REF))
-        .find(Boolean);
-      const id = leaf.includes(":") ? leaf.slice(leaf.lastIndexOf(":") + 1) : leaf;
+    const t = ioTree(html);
+    if (!t?.sections.length) return null;
+    return t.sections.map((path): PlatformSection => {
+      const ext = t.ext(path);
+      const id = idOf(path);
       const component = id.split("#")[0] ?? id;
-      const vendor = ref?.[1]?.toLowerCase();
-      out.push({
+      const app = appOf(ext, t.account);
+      return {
         id,
         component,
         ...(typeof ext.blockId === "string" ? { block: ext.blockId } : {}),
-        ...(ref && vendor
-          ? {
-              app: {
-                vendor,
-                name: (ref[2] as string).toLowerCase(),
-                major: Number(ref[3]),
-                origin: vendor === "vtex" ? "native" : vendor === account ? "own" : "third-party",
-              },
-            }
-          : {}),
+        ...(app ? { app } : {}),
         ...(/^responsive-layout\.(mobile|phone)$/.test(component)
           ? { viewport: "mobile" as const }
           : /^responsive-layout\.desktop$/.test(component)
             ? { viewport: "desktop" as const }
             : {}),
-      });
-    }
-    return out.length ? out : null;
+      };
+    });
+  },
+  apps: (html) => {
+    const t = ioTree(html);
+    if (!t) return [];
+    return t.paths.flatMap((path) => {
+      const app = appOf(t.ext(path), t.account);
+      if (!app) return [];
+      const section = t.sections.find((s) => path === s || path.startsWith(`${s}/`));
+      return [{ app, in: section ? idOf(section) : (path.split("/")[1] as string) }];
+    });
   },
 };
