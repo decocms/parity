@@ -863,6 +863,7 @@ describe("the whole run", () => {
       verification,
       "nav-strategy": end("nav-strategy-end", "decided"),
       content: end("content-end", "skipped"),
+      catalog: end("catalog-end", "skipped"),
       // The go-live's real steps, on scripted commands and GitHub.
       "go-live-sources": (signal: AbortSignal) => {
         emitEvent(s.dir, "golive-sources-start", { key: `g${Number(state().round) || 0}` });
@@ -899,7 +900,7 @@ describe("the whole run", () => {
       ...["phase template-bootstrap", "template #1", "conventions #1", "phase workflows"],
       ...["workflows #1", "phase transpile", "transpile #1"],
       ...["phase porting", "porting #1", "phase build-green", "porting #1"],
-      ...["phase content", "content #1"],
+      ...["phase content", "content #1", "phase catalog", "catalog #1"],
       ...["phase nav-strategy", "nav-strategy #1", "phase triage"],
       // Round 0: the page closes, the verification files a card on it, and it is reopened for the card.
       ...["page / #1", "close /", "verification #1", "reopen /", "round 1 [/]"],
