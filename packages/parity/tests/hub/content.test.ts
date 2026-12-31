@@ -384,12 +384,23 @@ describe("the content phase", () => {
     expect(await run(cms())).toMatchObject({ status: "skipped" });
   });
 
-  it("tells the agent when an earlier dispatch for the page was killed with no record", async () => {
+  it("tells every try after an earlier dispatch what that one left, and no first try", async () => {
+    // Killed with no record.
     emitEvent(r.dir, "content-dispatch", { page: "/", branch: "b-1" });
-    const c = cms();
+    // The first page's try fails after its push; the second page's is its first.
+    const c = cms({
+      answer: (page) => result({ entry: ENTRY[page], rendered: page === "/" ? false : true }),
+    });
     await run(c);
-    expect(c.seen[0]?.prompt).toContain("An earlier dispatch for this page ended with no record");
+    expect(c.seen[0]?.prompt).toContain("An earlier dispatch for this page");
+    expect(c.seen[0]?.prompt).toContain("entry none recorded, commit none recorded");
     expect(c.seen[1]?.prompt).not.toContain("An earlier dispatch");
+    // It has a record now, so it was not killed, and it had pushed all the same.
+    const again = cms();
+    await run(again);
+    expect(again.seen.map((s) => pageOf(s.prompt))).toEqual(["/"]);
+    expect(again.seen[0]?.prompt).toContain("entry e-home, commit c-1");
+    expect(again.seen[0]?.prompt).toContain("not verified to render");
   });
 
   it("ends limited on the usage limit, with when it resets", async () => {

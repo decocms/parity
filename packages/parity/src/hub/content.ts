@@ -19,8 +19,8 @@
  *   - A field split, renamed or dropped: `decisions: delegated` writes the conservative mapping and logs each as a
  *     delegated `decision`; `owner` parks that page's mapping, also when the agent wrote it anyway, and the other
  *     pages go on.
- *   - A page confirmed by the read back is never dispatched again; a dispatch with no record after it (killed) is
- *     told so, and diffs before it pushes. A page that failed twice is left `code` with its reason.
+ *   - A page confirmed by the read back is never dispatched again. Every other try after a first one is told how that
+ *     one ended and the entry it left, and diffs before it pushes. A page that failed twice is left `code` with why.
  *   - A written page keeps its status: `done` without a measurement is a person's decision to the run router
  *     (`run-router.ts`, "A person's `done`"), and the page loop that measures it is what closes it.
  */
@@ -384,11 +384,10 @@ export async function runContent(
         );
 
       const source = decofileOf(path) as NonNullable<ReturnType<typeof decofileOf>>;
-      // A dispatch with no record after it was killed mid-way, maybe after its push.
-      const interrupted =
-        readEvents(dir)
-          .filter((e) => /^content-(dispatch|page)$/.test(e.type) && e.page === path)
-          .at(-1)?.type === "content-dispatch";
+      // Any earlier dispatch may have pushed, one that ended `failed` or `held` too (its turns ran out, the read back
+      // did not answer), and only one that was killed leaves no record.
+      const resumed = readEvents(dir).some((e) => e.type === "content-dispatch" && e.page === path);
+      const pushed = mine.filter((e) => e.entry).at(-1);
       emitEvent(dir, "content-dispatch", { page: path, branch });
       let res: DispatchResult;
       try {
@@ -406,7 +405,15 @@ export async function runContent(
                 branch,
                 decisions: state.autonomy?.decisions === "delegated" ? "delegated" : "owner",
               }),
-              ...(interrupted ? [skillPart("dispatch", "content-resume")] : []),
+              ...(resumed
+                ? [
+                    skillPart("dispatch", "content-resume", {
+                      entry: String(pushed?.entry ?? "none recorded"),
+                      commit: String(pushed?.commit ?? "none recorded"),
+                      ended: lastRecord ? `${lastRecord.status}: ${lastRecord.reason}` : "no record",
+                    }),
+                  ]
+                : []),
               ...(approved && mq
                 ? [skillPart("dispatch", "content-approved", { id: mq.id, asked: mq.question })]
                 : []),

@@ -146,7 +146,7 @@ End your reply with this one line, and nothing after it:
 PARITY_RESULT: {"refsUsed": [], "ok": <bool>, "entry": "<entry id|null>", "contentType": "<content type|null>", "commit": "<id|null>", "rendered": <true|false|null: push's rendered.ok; null when you did not push>, "login": <bool>, "mapping": [{"from": "<section.field in the source>", "to": "<field in the target|null>", "why": "<one line>"}], "signal": "<one line>", "blocked": "<reason|null>"}
 
 <!-- part: content-resume -->
-An earlier dispatch for this page ended with no record: it may have committed already. Pull the entry and diff it before anything else, and push only what still differs.
+An earlier dispatch for this page may have committed already. The last it left: entry {{entry}}, commit {{commit}}. How it ended: {{ended}}. Unless that says the entry is not this page's, pull it from the branch and diff it before anything else, push only what still differs, and never make a second entry for the page. With no entry recorded, look for the page's entry on the branch first (`parity cms status --branch <id>`).
 
 <!-- part: content-approved -->
 The owner approved the mapping asked in {{id}}: write it as asked, and list it in `mapping`. What was asked: {{asked}}
