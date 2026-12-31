@@ -22,6 +22,7 @@ import {
   decofileText,
   registeredSections,
 } from "../migrate/vtex/decofile.ts";
+import { vtexAccountOf, vtexPublicCommerce } from "../migrate/vtex/public-commerce.ts";
 import type { VtexBlock } from "../migrate/vtex/runtime.ts";
 import type { MigratedPage } from "../types/migrate.ts";
 import { branchTarget, onMigrationBranch } from "./branch-tree.ts";
@@ -154,6 +155,17 @@ export async function writeLiveDecofiles(a: {
                 ? `section ${k} is not registered in .deco/index.ts: port it under that key, or the page renders without it`
                 : `no .deco/index.ts in the target: whether ${k} is registered cannot be told`,
             });
+      // Commerce has no content to write here, but what it cannot reach without a credential is open all the same.
+      const account = vtexAccountOf(dir, state);
+      if (account)
+        for (const what of vtexPublicCommerce(account.account).open)
+          open.push({ page: null, at: "commerce", what });
+      else
+        open.push({
+          page: null,
+          at: "commerce",
+          what: "no VTEX account was detected or recorded: product, listing, search and cart have no store to read from",
+        });
       writeFileSync(join(dir, CONTENT_OPEN), `${JSON.stringify({ items: open }, null, 2)}\n`);
 
       const staged = await tree.git("add", "-A");

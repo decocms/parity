@@ -91,6 +91,13 @@ const IntakeSchema = z.object({
         .string()
         .optional()
         .describe("Local checkout of the source (read-only). Written by the launcher."),
+      vtexAccount: z
+        .string()
+        .regex(/^[a-z0-9][a-z0-9-]{0,62}$/)
+        .optional()
+        .describe(
+          "The store's VTEX account, as `parity intake detect` found it (vtexAccount). A FastStore target reads commerce from that account's public APIs: no secret is asked.",
+        ),
       codeAccess: z
         .enum(["repo", "none"])
         .optional()

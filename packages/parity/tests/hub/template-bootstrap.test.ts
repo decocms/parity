@@ -319,3 +319,66 @@ describe("template-bootstrap", () => {
     });
   });
 });
+
+describe("the store's VTEX account (faststore-deco-file)", () => {
+  /** A config shaped as the decofile template's: its account a placeholder behind the env variable. */
+  const CONFIG =
+    "module.exports = {\n  api: {\n    storeId: process.env.VTEX_STORE_ID || 'your-vtex-account',\n  },\n}\n";
+  const withConfig = (f: ReturnType<typeof deps>, text: string | null) => {
+    const inner = f.clone.getMockImplementation();
+    f.clone.mockImplementation(async (t: string, into: string) => {
+      const r = await inner?.(t, into);
+      if (text !== null) writeFileSync(join(into, "discovery.config.js"), text);
+      return r ?? null;
+    });
+    return f;
+  };
+  const decofile = { platform: "faststore-deco-file" };
+  const live = (source: Record<string, unknown>) =>
+    setState(decofile, { source: { prodUrl: "https://shop.example.com", ...source } });
+
+  it("sets the account the detection found as the public storeId, and says where it came from", async () => {
+    live({ kind: "live-only", vtexAccount: "acme" });
+    const f = withConfig(deps(), CONFIG);
+    const out = await runTemplateBootstrap({ dir }, f.deps);
+    expect(out).toMatchObject({
+      status: "bootstrapped",
+      account: "account acme (from state) in discovery.config.js",
+    });
+    expect(git(remote, "show", `${BRANCH}:discovery.config.js`)).toContain(
+      "storeId: process.env.VTEX_STORE_ID || 'acme',",
+    );
+  });
+
+  it("reads it from the hosts of the capture when nothing recorded it", async () => {
+    live({ kind: "live-only" });
+    writeFileSync(
+      join(dir, "migrate", "shop.example.com", "blocks.json"),
+      JSON.stringify([
+        {
+          treePath: "store.home/image#1",
+          props: { src: "https://acme.vtexassets.com/arquivos/ids/1/a.jpg" },
+        },
+      ]),
+    );
+    const out = await runTemplateBootstrap({ dir }, withConfig(deps(), CONFIG).deps);
+    expect(out).toMatchObject({ account: "account acme (from capture) in discovery.config.js" });
+  });
+
+  it("false positive: with no account seen, the placeholder stays and the outcome says so", async () => {
+    live({ kind: "live-only" });
+    const out = await runTemplateBootstrap({ dir }, withConfig(deps(), CONFIG).deps);
+    expect(out).toMatchObject({ status: "bootstrapped" });
+    expect(out.status === "bootstrapped" && out.account).toContain("no VTEX account was detected");
+    expect(git(remote, "show", `${BRANCH}:discovery.config.js`)).toContain("'your-vtex-account'");
+  });
+
+  it("a config of another shape is said, never passed off as set", async () => {
+    live({ kind: "live-only", vtexAccount: "acme" });
+    const out = await runTemplateBootstrap(
+      { dir },
+      withConfig(deps(), "module.exports = {}\n").deps,
+    );
+    expect(out.status === "bootstrapped" && out.account).toContain("account acme not set");
+  });
+});

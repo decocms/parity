@@ -71,6 +71,13 @@ const SOURCE_PLAYBOOK: Partial<Record<DetectedPlatform, string>> = {
 };
 
 const first = (re: RegExp, text: string) => re.exec(text)?.[1]?.toLowerCase();
+
+/** The VTEX account a text names in its asset or backend hosts (`acme.vtexassets.com`); undefined = none. */
+export const vtexAccountIn = (text: string): string | undefined =>
+  first(/\/\/([a-z0-9-]+)\.vtexassets\.com/i, text) ??
+  first(/\/\/([a-z0-9-]+)\.vteximg\.com\.br/i, text) ??
+  first(/\/\/([a-z0-9-]+)\.vtexcommercestable\.com\.br/i, text) ??
+  first(/\/\/([a-z0-9-]+)\.myvtex\.com/i, text);
 const vtexHeaders = (h: Record<string, string>) =>
   Object.keys(h).filter((k) => k.startsWith("x-vtex")).concat(/vtex/i.test(`${h["powered-by"] ?? ""} ${h["x-powered-by"] ?? ""}`) ? ["powered-by: vtex"] : []);
 
@@ -132,11 +139,7 @@ export function detectFromPage(
   }
   if (platform === "vtex-io" && ioMarkers.length) evidence.platform?.push(...ioMarkers);
 
-  const account =
-    first(/\/\/([a-z0-9-]+)\.vtexassets\.com/i, html) ??
-    first(/\/\/([a-z0-9-]+)\.vteximg\.com\.br/i, html) ??
-    first(/\/\/([a-z0-9-]+)\.vtexcommercestable\.com\.br/i, html) ??
-    first(/\/\/([a-z0-9-]+)\.myvtex\.com/i, html);
+  const account = vtexAccountIn(html);
   const vtexAccount = account ?? (headers["x-vtex-account"] || undefined);
   if (vtexAccount) evidence.vtexAccount = [account ? "asset/backend host in the HTML" : "x-vtex-account header"];
   const decoSite =

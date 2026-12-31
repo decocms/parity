@@ -62,6 +62,18 @@ the component body means a merchant can't edit it in Studio — visually
 identical to prod, but a CMS regression `parity`'s screenshot/HTML diff
 cannot see.
 
+### Commerce — the store's public VTEX APIs, no secret
+Product, listing, search and cart read the store's public endpoints with the
+account name the detection found, which the template step sets as
+`api.storeId` in `discovery.config.js`: the catalog search
+(`/api/catalog_system/pub/products/search`, by slug, category path,
+`fq=productClusterIds:<collection>` or `ft=<term>`) and the checkout
+`orderForm` (`/api/checkout/pub/orderForm`) on
+`<account>.vtexcommercestable.com.br`. Call them from the server (a route
+handler). Nothing here asks for an app key. What needs a shopper's or the
+store's credential (login, order history) is an open item, and does not stop
+the journey up to the cart: link to the store's own login and account pages.
+
 ### Rendering — decide this BEFORE porting the first section
 CMS data renders SSR; product/search data renders CSR when the site uses a
 third-party search provider (its requests are shopper-session-dependent and

@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Commerce of a store nobody gave us the account of (`faststore-deco-file`).** The template step sets the VTEX
+  account the detection found (the run's state, the intake's new optional `source.vtexAccount`, or the hosts in the
+  capture's block tree, in that order) as `api.storeId` in `discovery.config.js`, and says where it came from or that
+  none was found. A porter of a live-only VTEX IO run is told to read product, listing, search and cart from that
+  account's public endpoints (`/api/catalog_system/pub`, `/api/checkout/pub/orderForm`): no secret is asked. Login and
+  order history are open items in `.parity/content-open.json`; neither stops the journey up to the cart.
+
 * **A VTEX IO store seen only from outside gets its pages as decofiles (`faststore-deco-file`).** On a live-only
   run, the hub's `content` step writes what the capture read from the store's block tree (texts, banners, links,
   shelves with their collection or search, menus, footer, title and description) as `.deco/blocks/*.json` on the

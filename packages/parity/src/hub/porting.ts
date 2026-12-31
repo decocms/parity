@@ -29,6 +29,7 @@ import {
 } from "../migrate/plan.ts";
 import { type SourceProject, findTokenFiles } from "../migrate/sources/project.ts";
 import { getTarget } from "../migrate/targets/index.ts";
+import { commerceBrief, vtexAccountOf } from "../migrate/vtex/public-commerce.ts";
 import { type ParkInput, answerQuestion, parkQuestion, readQuestions } from "../questions.ts";
 import { openSteps } from "../steps/ledger.ts";
 import type { MigrationBundle } from "../types/migrate.ts";
@@ -902,6 +903,8 @@ export function porterPrompt(
     routes_file: join(dir, "routes.json"),
     target: JSON.stringify({ name: target, dir: "the current directory" }),
     target_file: targetFile(targetDir, target, row) ?? "where the target's conventions put it",
+    // A store nobody gave us the account of: its public APIs are where product, listing, search and cart come from.
+    commerce: liveVtexCommerce(dir, state, target),
     branch: d.branch,
     batch_branch: d.batch,
   };
@@ -928,6 +931,19 @@ export function porterPrompt(
     "",
     skillPart("dispatch", "porting", { batch: d.batch }),
   ].join("\n");
+}
+
+/**
+ * The commerce line of a port's brief on a live-only VTEX IO run into a target that reads the store's account
+ * (`bootstrap.account` of its adapter): undefined elsewhere, and when no account was found, which the template step
+ * already said.
+ */
+function liveVtexCommerce(dir: string, state: Json, target: string | null): string | undefined {
+  if (state.source?.confirmed !== "live-only" || state.source?.liveKind !== "vtex-io")
+    return undefined;
+  if (!target || !getTarget(target)?.bootstrap?.account) return undefined;
+  const found = vtexAccountOf(dir, state);
+  return found ? commerceBrief(found) : undefined;
 }
 
 /**
