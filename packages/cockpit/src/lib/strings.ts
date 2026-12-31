@@ -161,6 +161,7 @@ export const S = {
     activity: "Atividade",
     milestones: "Marcos",
     time: "Tempo da migração",
+    tools: "Ferramentas dos agentes",
   },
   activity: {
     today: "Hoje",

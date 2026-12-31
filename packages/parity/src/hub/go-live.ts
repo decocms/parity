@@ -7,7 +7,8 @@
  *   - The gate is `parity readiness --cutover`. Exit 2, or an item it could not judge, is never a pass.
  *   - Once every item but the cutover passes, the hub opens the go-live PR from the migration branch to the
  *     default branch, and never merges it. The cutover items can only be verified while the site switches over,
- *     which needs that PR; they hold `done`, not the PR.
+ *     which needs that PR; they hold `done`, not the PR. A migration that lands on the default branch itself has
+ *     no PR to open: the hand-over is about that branch's head.
  *   - The deploy, Actions and DNS are a person's: one question each, with what to do and how to check it.
  *     OWNER DECISION PENDING (#965, "For the owner"): whether any of the three may be automated. Until it is
  *     decided, a person does all three.
@@ -122,36 +123,35 @@ export async function runGoLive(o: GoLiveOptions, deps: GoLiveDeps): Promise<GoL
   const base = def.out.trim();
   if (def.exit !== 0 || !base)
     return end("inconclusive", `the default branch of ${repo} cannot be read: ${tail(def)}`);
-  if (base === branch)
-    return end(
-      "failed",
-      `the migration branch ${branch} is the default branch: there is no PR to open`,
+  // A repository only for the migration lands every merge on its default branch: there is nothing left to merge,
+  // and the hand-over is about that branch's head.
+  if (base !== branch) {
+    const list = await gh(
+      ...["pr", "list", "--repo", repo, "--head", branch, "--base", base],
+      ...["--state", "all", "--json", "number,url,state"],
     );
-  const list = await gh(
-    ...["pr", "list", "--repo", repo, "--head", branch, "--base", base],
-    ...["--state", "all", "--json", "number,url,state"],
-  );
-  const prs = parseList(list.out);
-  if (list.exit !== 0 || !prs)
-    return end("inconclusive", `the PRs of ${branch} cannot be read: ${tail(list)}`);
-  // A closed one is a person's no: it is not opened again behind their back.
-  const had = prs.find((p) => p.state === "OPEN" || p.state === "MERGED");
-  if (!had && prs.some((p) => p.state === "CLOSED"))
-    return end(
-      "failed",
-      `the go-live PR from ${branch} was closed by a person: reopen it to go on`,
-    );
-  if (had) rec.pr = { number: had.number, url: had.url };
-  else {
-    const made = await gh(
-      ...["pr", "create", "--repo", repo, "--base", base, "--head", branch],
-      ...["--title", "Go-live: the migrated site", "--body", body({ dir, perf, branch, base })],
-    );
-    const url = made.out.trim().split("\n").at(-1) ?? "";
-    const number = Number(/\/pull\/(\d+)/.exec(url)?.[1]);
-    if (made.exit !== 0 || !number)
-      return end("inconclusive", `the go-live PR could not be opened: ${tail(made)}`);
-    rec.pr = { number, url };
+    const prs = parseList(list.out);
+    if (list.exit !== 0 || !prs)
+      return end("inconclusive", `the PRs of ${branch} cannot be read: ${tail(list)}`);
+    // A closed one is a person's no: it is not opened again behind their back.
+    const had = prs.find((p) => p.state === "OPEN" || p.state === "MERGED");
+    if (!had && prs.some((p) => p.state === "CLOSED"))
+      return end(
+        "failed",
+        `the go-live PR from ${branch} was closed by a person: reopen it to go on`,
+      );
+    if (had) rec.pr = { number: had.number, url: had.url };
+    else {
+      const made = await gh(
+        ...["pr", "create", "--repo", repo, "--base", base, "--head", branch],
+        ...["--title", "Go-live: the migrated site", "--body", body({ dir, perf, branch, base })],
+      );
+      const url = made.out.trim().split("\n").at(-1) ?? "";
+      const number = Number(/\/pull\/(\d+)/.exec(url)?.[1]);
+      if (made.exit !== 0 || !number)
+        return end("inconclusive", `the go-live PR could not be opened: ${tail(made)}`);
+      rec.pr = { number, url };
+    }
   }
 
   // ---- what only a person does: one question each, parked once ------------------------------------
@@ -187,7 +187,7 @@ export async function runGoLive(o: GoLiveOptions, deps: GoLiveDeps): Promise<GoL
   if (open.length) return end("waiting", `ready, waiting for the owner: ${open.join(", ")}`);
   return end(
     "done",
-    `the gate passes with the cutover, PR #${rec.pr.number} is open, and the owner did the hand-over`,
+    `the gate passes with the cutover, ${rec.pr ? `PR #${rec.pr.number} is open` : `the site is on ${base}`}, and the owner did the hand-over`,
   );
 }
 
@@ -195,14 +195,14 @@ export async function runGoLive(o: GoLiveOptions, deps: GoLiveDeps): Promise<GoL
 function ask_(
   state: Json,
   repo: string,
-  pr: { number: number; url: string },
+  pr: { number: number; url: string } | undefined,
   base: string,
   dir: string,
 ) {
   const prod = state.source?.prodUrl ?? "the production URL";
   return {
-    deploy: `Deploy the go-live: merge PR #${pr.number} (${pr.url}) into ${base} once its checks are green, and publish the site on its production host. Check: the deploy of ${base}'s head is "success" and serves the new site. The hub merges nothing. Answer "done" once it is live, or "stop".`,
-    actions: `Turn GitHub Actions back on for ${repo} (off since repo-setup). First make the scaffolded perf, playwright and react-doctor workflows opt-in or ${base}-only, then run \`gh api -X PUT repos/${repo}/actions/permissions -F enabled=true\`. Check: \`gh api repos/${repo}/actions/permissions --jq .enabled\` prints true. Answer "done", or "stop".`,
+    deploy: `Deploy the go-live: ${pr ? `merge PR #${pr.number} (${pr.url}) into ${base} once its checks are green, if it has any (with Actions off it has none)` : `the migration is already on ${base}`}, and publish the site on its production host. Check: the deploy of ${base}'s head is "success" and serves the new site. The hub merges nothing. Answer "done" once it is live, or "stop".`,
+    actions: `GitHub Actions is off for ${repo} since repo-setup. Turn it back on, or leave it off: some organizations run no CI there because it spends their quota, and then there is nothing to do. To turn it on, first make the scaffolded perf, playwright and react-doctor workflows opt-in or ${base}-only, then run \`gh api -X PUT repos/${repo}/actions/permissions -F enabled=true\`. Check: \`gh api repos/${repo}/actions/permissions --jq .enabled\` prints true. Answer "done" in both cases, or "stop".`,
     dns: `Point the domain of ${prod} at the new site. Check: \`curl -sI ${prod}\` answers from the new host, then record each cutover item with \`parity qa checklist record\` until \`parity readiness --cutover --dir ${dir}\` exits 0. Answer "done", or "stop".`,
   } satisfies Record<HandOver, string>;
 }

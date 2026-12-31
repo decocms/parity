@@ -392,6 +392,24 @@ export type TimeReport =
     };
 export const loadTime = () => get<TimeReport>("/api/time");
 
+/** `GET /api/tools` (src/timeline/tool-usage.ts): names and counts only. Only the fields the panel reads. */
+export type ToolsReport =
+  | { noData: true; reason: string }
+  | {
+      noData: false;
+      dispatches: { total: number; read: number };
+      shell: { calls: number };
+      commands: Array<{ command: string; calls: number; failed: number; refused: Record<string, number>; byRole: Record<string, number>; hub: { steps: number } }>;
+      hand: Array<{ kind: string; calls: number; dispatches: number; answeredBy?: string }>;
+      output: { totalChars: number; bySource: Array<{ source: string; chars: number; share: number }> };
+      skipped: Array<{ command: string; expected: number; used: number; notUsed: Record<string, number> }>;
+      neverSeen: Array<{ command: string; verdict: "never-seen" | "not-enough-runs" | "phases-never-ran"; over: { dispatches: number; migrations: number; phases: number } }>;
+      candidates: { joins: unknown[]; failing: unknown[]; scriptAfter: unknown[]; largeOutput: unknown[] };
+      late: { foundLate: Array<{ command: string; cards: number }> };
+      notes: string[];
+    };
+export const loadTools = () => get<ToolsReport>("/api/tools");
+
 /** `GET /api/inventory` (#1066): `inventory: null` = never run; `progress.measured: false` = not measured. */
 export type { Inventory, InventoryProgress, TemplateProgress };
 export const loadInventory = () => get<{ inventory: Inventory | null; progress: InventoryProgress }>("/api/inventory");

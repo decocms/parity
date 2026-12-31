@@ -236,6 +236,27 @@ describe("how a dispatch ends", () => {
     expect(stop).toMatchObject({ id: out.dispatchId, ok: true, status: "done", signal: "8px → 0" });
     expect(sdk.closed()).toBe(1);
   });
+  it("records the parity commands its file and brief name, and the tools it said it skipped", async () => {
+    const sdk = fakeSdk([
+      INIT,
+      success({
+        result:
+          'Done.\nPARITY_RESULT: {"ok": true, "toolsSkipped": [{"tool": "parity section", "why": "not-needed", "instead": "nothing"}, {"tool": "gate", "why": "because"}]}',
+      }),
+    ]);
+    await dispatch(
+      r.input({ prompt: "Measure with `parity probe --json`, then `parity route check`." }),
+      sdk.deps,
+    );
+    const [start] = r.events("agent-start");
+    expect(start?.expects).toMatchObject({ brief: [["probe"], ["route", "check"]] });
+    expect(Array.isArray((start?.expects as { agent: unknown }).agent)).toBe(true);
+    // A `why` outside the list is "not said", never guessed into one.
+    expect(r.events("agent-stop")[0]?.toolsSkipped).toEqual([
+      { tool: "section", why: "not-needed", instead: "nothing" },
+      { tool: "gate" },
+    ]);
+  });
   it("done without a verdict is not reported as a success", async () => {
     const out = await dispatch(r.input(), fakeSdk([INIT, success()]).deps);
     expect(out.status).toBe("done");

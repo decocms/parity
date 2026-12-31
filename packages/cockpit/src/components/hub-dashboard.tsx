@@ -10,6 +10,7 @@ import { SEGMENTS } from "../lib/progress.ts";
 import type { ComponentMeasure, HubEvent, HubOverview, UsageSummary, AgentsReport } from "../lib/hub.ts";
 import { AgentAvatar, agentName } from "./agent-avatar.tsx";
 import { Empty, Section, SplitBar, Tip, useFresh } from "./hub-parts.tsx";
+import { ToolsPanel } from "./hub-tools.tsx";
 import { S } from "../lib/strings.ts";
 import { type Bucket, componentSeries } from "../lib/component-series.ts";
 
@@ -121,6 +122,7 @@ export function UsageScreen({ usage, agents }: { usage: UsageSummary | null; age
         <TokenBars days={usage?.days ?? []} />
       </Section>
       {agents?.agents.length ? <AgentsTable agents={agents} /> : null}
+      <ToolsPanel />
       {([[S.usage.byRound, usage?.byRound.map((r) => ({ key: r.round, label: S.usage.round(r.round), ...r })) ?? []]] as const).map(([title, rows]) =>
         rows.length ? (
           <Section key={title} title={title}>

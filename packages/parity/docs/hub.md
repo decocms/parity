@@ -1405,6 +1405,11 @@ The Overview carries two panels and one sentence (all read-only, all also MCP to
   same JSON as `parity cost --json`. Machine seconds are priced with the settings page's `machinePrices`; none set = the time
   and `price: "not set"`, never 0. With sign-in and several organizations the hub-wide price reaches no migration, like the
   other hub-wide values. Server side only: no panel draws it yet.
+- **Ferramentas dos agentes** (`GET /api/tools`; `GET /api/tools/all` adds up every migration the request may see,
+  only the active organization's with sign-in): the parity commands the agents called (by role, failed, refused, hub
+  steps), what they did by hand, where the text they read came from, the commands they were told to use and left with
+  the reason, how many commands nobody called and over how much, and what was found late. Names and counts only, the
+  same JSON as `parity tools --json`. Drawn on the dashboard only: no MCP tool yet, so the MCP App does not show it.
 - **Capacity** (`GET /api/capacity`, `CAPACITY`; unscoped in the wizard): "esta maquina aguenta N agentes em paralelo (limitado por
   RAM/CPU)", from `decideCapacity` with `budget.maxParallel` as the ceiling. It is a reading of this machine right now: 0 slots
   while agents are already loading it is a true answer, and the estimate then assumes one at a time.
