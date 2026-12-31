@@ -14,6 +14,7 @@ import type { Json, StepOutcome } from "./page-loop-record.ts";
 import { findingOf } from "./router-input.ts";
 import type { Decision, RouterCard } from "./router.ts";
 import { idOf } from "./router.ts";
+import { captureOf, selfCheckBrief } from "./self-check.ts";
 import { sourceRules } from "./source-rules.ts";
 import { slugOf } from "./worker.ts";
 
@@ -50,6 +51,10 @@ export interface StepContext {
   sha?: string;
   /** The deploy of the PR's current head; null = none is known. */
   preview?: string | null;
+  /** The hub serves `preview` itself, under this key (`preview-run.ts`): what `parity preview up` refreshes. */
+  previewKey?: string;
+  /** Why there is no preview, when the hub said why. */
+  previewWhy?: string;
   /** What `parity summary` printed for the run a triage is about. */
   measured?: string;
 }
@@ -147,6 +152,7 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
     source_file: row?.file,
     prod_url: prodOf(x),
     cand_url: triage ? candOf(x) : x.preview,
+    preview_key: triage ? undefined : x.previewKey,
     selector: row?.selector,
     page: d.page,
     pages: d.page,
@@ -231,7 +237,38 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
       ? ["", skillPart("dispatch", "fixing", { base: state.target?.branch ?? "the base branch" })]
       : []),
     ...(d.agent === "fixer" ? sourceRules(state, x.plan, rowsOf(d.page, x)) : []),
+    ...(d.agent === "fixer" ? ["", fixerSelfCheck(d, x, row)] : []),
     ...(x.pr && !triage ? [`The branch already has PR ${x.pr}: do not open another one.`] : []),
+  ].join("\n");
+}
+
+/**
+ * The fixer's own check, on the preview the hub reserved for its branch. It starts from what sent it back (the
+ * findings above, under "What came back"), not from a new search.
+ */
+function fixerSelfCheck(
+  d: Extract<Decision, { do: "dispatch" }>,
+  x: StepContext,
+  row: MigrationPlan["components"][number] | undefined,
+): string {
+  const names = row ? [row.name, ...(row.liveName ? [row.liveName] : [])].map(key) : [];
+  const on = x.plan.pages.filter((p) => p.components?.some((c) => names.includes(key(c))));
+  const pages = (
+    on.length ? on : x.plan.pages.filter((p) => normPath(p.path) === normPath(d.page))
+  ).map((p) => ({ path: p.path, kind: p.kind }));
+  return [
+    "Start from the findings that sent this back, listed above; do not search anew for what they already name.",
+    selfCheckBrief({
+      ...{ agent: "fixer", on: selfCheckOn(x.state), planDir: x.dir },
+      ...(x.preview && x.previewKey ? { preview: { url: x.preview, key: x.previewKey } } : {}),
+      ...{
+        goldenDir: goldenDir(x.dir, [(pages[0]?.path ?? d.page) as string]),
+        prodUrl: prodOf(x),
+      },
+      ...{ component: row?.name ?? d.page, selector: row?.selector },
+      pages: pages.length ? pages : [{ path: d.page }],
+      interactions: row ? captureOf(x.dir, row)?.interactions : undefined,
+    }),
   ].join("\n");
 }
 
@@ -259,7 +296,7 @@ const BY_HAND: Record<string, string> = {
 export function planStep(d: Extract<Decision, { do: "run" }>, x: StepContext): StepPlan {
   const { state, dir } = x;
   const [prod, cand] = [prodOf(x), candOf(x)];
-  const noPreview = `no deploy of the current head of PR ${x.pr} is known`;
+  const noPreview = x.previewWhy ?? `no deploy of the current head of PR ${x.pr} is known`;
   switch (d.step) {
     case "build": {
       const pm = state.conventions?.packageManager;
@@ -307,6 +344,9 @@ export function planStep(d: Extract<Decision, { do: "run" }>, x: StepContext): S
         parity: [...new Set(selectors as string[])].map((s) => [
           "heatmap",
           ...["--prod", at(prod, d.page), "--cand", at(x.preview as string, d.page)],
+          // Prod cut from the recording: only the candidate is loaded, and production is not hit in a fix loop.
+          // Where the recording cannot place the component, heatmap reads prod live and says so.
+          ...golden(dir, d.page),
           ...(base ? ["--base", at(base, d.page)] : []),
           ...["--selector", s, "--out-dir", join(dir, "qa", "heatmap"), "--json"],
         ]),
@@ -406,4 +446,95 @@ export function verdictOfExit(
     }
   }
   return r.exit === 0 ? { outcome: "ok" } : { outcome: "changes", reason: tail };
+}
+
+// ---- the author's own check (#1078 gap 6) ---------------------------------------------------------
+
+/**
+ * The A/B switch: `selfCheck: false` in migration.json ports and fixes without the self check, so the same components
+ * can be measured both ways. Read by the hub only; no form offers it. Anything else, absent included, is on.
+ */
+export const selfCheckOn = (state: Json | null | undefined): boolean => state?.selfCheck !== false;
+
+/** What the hub stores of an author's self check: bounded, and never more than the author measured. */
+export interface SelfCheck {
+  on: boolean;
+  measured: boolean;
+  /** Why nothing was measured: no preview, no recording, the switch, or no report. */
+  why?: string;
+  corrections?: number;
+  verdict?: "identical" | "differs" | "inconclusive";
+  /** The differences it handed over, each with why it is not this component's to fix. */
+  remaining?: string[];
+  /** Pages it loaded, and whether each loaded without a crash or a blank page. */
+  pages?: Array<{ path: string; loads: boolean }>;
+}
+
+/**
+ * The `selfCheck` of a `PARITY_RESULT`, read as data. It approves nothing: QA's own verdict is the only approval,
+ * and a missing or malformed report is "not measured", never a pass.
+ */
+export function selfCheckOf(said: Json, on: boolean): SelfCheck {
+  if (!on)
+    return {
+      on,
+      measured: false,
+      why: "the run measures without the self check (selfCheck: false)",
+    };
+  const r = said?.selfCheck;
+  if (!r || typeof r !== "object")
+    return { on, measured: false, why: "the author reported no self check" };
+  const str = (v: unknown, n: number) => (typeof v === "string" ? v.slice(0, n) : undefined);
+  const measured = r.measured === true;
+  const n = Number(r.corrections);
+  const verdict = /^(identical|differs|inconclusive)$/.test(r.verdict) ? r.verdict : undefined;
+  return {
+    on,
+    measured,
+    ...(measured ? {} : { why: str(r.why, 300) ?? "not measured" }),
+    ...(Number.isInteger(n) && n >= 0 ? { corrections: Math.min(n, 9) } : {}),
+    ...(measured && verdict ? { verdict } : {}),
+    ...(Array.isArray(r.remaining)
+      ? {
+          remaining: r.remaining
+            .slice(0, 10)
+            .map((x: unknown) => str(x, 240) ?? JSON.stringify(x).slice(0, 240)),
+        }
+      : {}),
+    ...(Array.isArray(r.pages)
+      ? {
+          pages: r.pages
+            .slice(0, 20)
+            .filter((p: Json) => typeof p?.path === "string")
+            .map((p: Json) => ({ path: String(p.path).slice(0, 200), loads: p.loads === true })),
+        }
+      : {}),
+  };
+}
+
+/**
+ * What a `heatmap --json` said, as a fixer reads it: per viewport the verdict and the first findings (element,
+ * property, prod's value → the candidate's), and where the component sits. The JSON's tail, which is what an exit
+ * code's reason would otherwise carry, is a path and a pixel count: nothing to start a fix from.
+ */
+export function heatmapBrief(out: string, selector?: string): string | undefined {
+  let r: Json;
+  try {
+    r = JSON.parse(out.slice(out.indexOf("{"), out.lastIndexOf("}") + 1));
+  } catch {
+    return undefined;
+  }
+  if (!Array.isArray(r?.viewports)) return undefined;
+  const lines = [
+    `heatmap${selector ? ` ${selector}` : ""}: ${r.verdict}${r.reason ? `: ${r.reason}` : ""}`,
+  ];
+  for (const v of r.viewports as Json[]) {
+    if (v.verdict === "identical") continue;
+    lines.push(`- ${v.label}: ${v.verdict}${v.reason ? `: ${v.reason}` : ""}`);
+    for (const f of (v.findings ?? []).slice(0, 4)) lines.push(`  - [${f.type}] ${f.summary}`);
+    for (const p of v.placement?.judged ?? []) lines.push(`  - [placement] ${p}`);
+    for (const p of v.placement?.named ?? []) lines.push(`  - [not this component's] ${p}`);
+  }
+  // A step's reason is kept to 600 characters (`stopStep`): the verdict and the first findings come first.
+  return lines.join("\n").slice(0, 600);
 }

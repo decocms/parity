@@ -19,6 +19,7 @@ import { cacheGapCommand } from "./commands/cache-gap.ts";
 import { cacheCommand } from "./commands/cache.ts";
 import { browserServeCommand } from "./commands/browser.ts";
 import { capacityCommand } from "./commands/capacity.ts";
+import { previewDown, previewList, previewUp } from "./commands/preview.ts";
 import { checkCommand } from "./commands/check.ts";
 import { cockpitCommand } from "./commands/cockpit.ts";
 import { hubCommand } from "./commands/hub.ts";
@@ -2633,11 +2634,11 @@ program
   .requiredOption("--cand <url>", "Candidate URL")
   .option(
     "--golden <dir>",
-    "A --record recording: prod's full-page frame, its repeat (noise floor) and box tree come from it, so only the candidate is loaded (seconds, prod untouched). Full-page mode with preset viewports only; anything it cannot answer (--selector, a literal WxH size, --prod-cookie/--prod-storage-state, a page or viewport it lacks) reads prod live from --prod (or the recording's prod URL) and says so on stderr.",
+    "A --record recording: prod's full-page frame, its repeat (noise floor) and box tree come from it, so only the candidate is loaded (seconds, prod untouched). With --selector, prod's side is cut from that frame by the element's box in the recorded page. Preset viewports only; anything it cannot answer (a selector the recorded page does not place on exactly one element, a literal WxH size, --prod-cookie/--prod-storage-state, a page or viewport it lacks) reads prod live from --prod (or the recording's prod URL) and says so on stderr.",
   )
   .option(
     "--selector <sel>",
-    "Compare only this section instead of the whole page. Without it the comparison is full-page.",
+    "Compare only this section instead of the whole page. Without it the comparison is full-page. In section mode the element's own box is compared too: an x offset or a width change fails, a move down (what sits above it) and its gaps to its neighbours are named and left.",
   )
   .option(
     "--cand-selector <sel>",
@@ -3370,6 +3371,35 @@ program
   .action((opts) => {
     process.exit(capacityCommand(opts));
   });
+
+const preview = program
+  .command("preview")
+  .description(
+    "The previews the hub serves itself when nothing deploys the target: a production build of ONE commit, on loopback, in its own worktree, refreshed on the same URL when the commit moves. The hub reserves a task's preview and gives its URL as `cand_url`; run `up` after each commit to serve your HEAD there.",
+  );
+preview
+  .command("up")
+  .description(
+    "Build and serve the reserved preview --key at a commit (default: HEAD of the current directory, which must be a worktree of the target's clone). Exits 0 served (prints the URL and the commit), 1 its install, build or start failed (prints the log's end), 2 not started (unknown key, no recipe for the target, no room on the machine).",
+  )
+  .requiredOption("--dir <path>", "The migration's .parity directory")
+  .requiredOption("--key <key>", "The preview's key, as the brief names it")
+  .option("--sha <sha>", "The commit to serve; default HEAD of the current directory")
+  .option("--json", "One JSON line", false)
+  .action(async (opts) => process.exit(await previewUp(opts)));
+preview
+  .command("down")
+  .description("Stop the preview --key (found by pid and directory, never by name or port).")
+  .requiredOption("--dir <path>", "The migration's .parity directory")
+  .requiredOption("--key <key>", "The preview's key")
+  .option("--json", "One JSON line", false)
+  .action(async (opts) => process.exit(await previewDown(opts)));
+preview
+  .command("list")
+  .description("The previews on record: key, URL, the commit each serves, its log.")
+  .requiredOption("--dir <path>", "The migration's .parity directory")
+  .option("--json", "JSON", false)
+  .action((opts) => process.exit(previewList(opts)));
 
 program
   .command("exec")

@@ -42,13 +42,15 @@ import { remoteDefault, targetBranch } from "./dispatch-git.ts";
 import { machineCapacity } from "./milestones.ts";
 import { type GitAccess, withGitAccess } from "./org-git.ts";
 import { type Json, closeAgent, resultOf } from "./page-loop-record.ts";
-import { AGENT_LIMITS } from "./page-loop-steps.ts";
+import { AGENT_LIMITS, goldenDir, selfCheckOf, selfCheckOn } from "./page-loop-steps.ts";
 import type { PageLoopOutcome } from "./page-loop.ts";
 import { portingGit } from "./porting-git.ts";
 import { type PortingInput, batchOf, loadPorting, runsOf, targetFile } from "./porting-input.ts";
 import { type PortingDecision, routePorting } from "./porting-router.ts";
 import { ghCall } from "./pr-state.ts";
+import { keyOfTask, localPreviewOff, reservePreview, stopPreview } from "./preview-run.ts";
 import { redactSecrets } from "./redact.ts";
+import { captureOf, selfCheckBrief } from "./self-check.ts";
 import { lendKnowing } from "./shared-findings.ts";
 import { sourceRules } from "./source-rules.ts";
 import {
@@ -356,21 +358,37 @@ export async function runPorting(
     const branch = componentBranch(b, d.component);
     // Made here and not by the worker, which starts a new branch at the target's base.
     if (!(await g.remote(branch))) await g.push(b.sha, branch);
-    const prompt = porterPrompt(dir, deps.repoDir, s, { ...d, branch, batch: b.branch });
+    // Its own preview, reserved and not built: the porter serves each of its commits there (`parity preview up`).
+    // None when nothing can serve it, or when the run measures ports without the self check (`selfCheck: false`).
+    const on = selfCheckOn(s.state) && !localPreviewOff(s.state);
+    const key = keyOfTask(branch);
+    const preview = on ? await reservePreview(dir, { key, kind: "task", branch }) : undefined;
+    const prompt = porterPrompt(dir, deps.repoDir, s, {
+      ...{ ...d, branch, batch: b.branch },
+      preview: preview && { url: preview.url, key },
+    });
     const about = { batch: b.id, step: "port", component: d.component, slot: d.slot };
     const limits = AGENT_LIMITS.porter as { maxTurns: number; maxBudgetUsd: number };
     start(about, async (id) => {
-      const out = await lend(
-        {
-          ...{ id, isolation: `port-slot-${d.slot}`, branch, write: true },
-          job: {
-            ...{ agent: "porter", prompt, ...limits },
-            task: { phase: "porting", component: d.component, attempt: d.attempt },
+      try {
+        const out = await lend(
+          {
+            ...{ id, isolation: `port-slot-${d.slot}`, branch, write: true },
+            job: {
+              ...{ agent: "porter", prompt, ...limits },
+              task: { phase: "porting", component: d.component, attempt: d.attempt },
+            },
           },
-        },
-        refusals(s, d.component).map((r) => r.reason ?? ""),
-      );
-      return dispatched(id, "porter", out);
+          refusals(s, d.component).map((r) => r.reason ?? ""),
+        );
+        return {
+          ...dispatched(id, "porter", out),
+          selfCheck: selfCheckOf(resultOf(out.text), on),
+        };
+      } finally {
+        // Ended or parked, the task's preview goes: the batch is measured after its merge, not here.
+        if (preview) await stopPreview(dir, key).catch(() => false);
+      }
     });
   }
 
@@ -876,30 +894,6 @@ const text = (v: unknown) => (typeof v === "string" && v ? v : undefined);
 
 // ---- what a porter is told ----------------------------------------------------------------------------
 
-/** The component's entry of the newest capture that has it, in a file of its own: the bundle is megabytes. */
-function captureOf(dir: string, row: PlanComponent): string | null {
-  const runs = join(dir, "migrate");
-  const names = [row.name, row.liveName ?? row.name].map(key);
-  const dirs = [dir, ...(existsSync(runs) ? readdirSync(runs).map((d) => join(runs, d)) : [])];
-  const found = dirs
-    .flatMap((at) => {
-      const bundle = readJson<MigrationBundle>(join(at, "manifest.json"));
-      const seen = bundle?.components?.filter((c) => !c.synthetic) ?? [];
-      // The bundle has no names of its own: the plan took each row's selector from it.
-      const entry =
-        seen.find((c) => row.selector && c.selector === row.selector) ??
-        seen.find((c) => names.includes(key(c.role)));
-      return bundle && entry ? [{ at, entry, when: String(bundle.timestamp) }] : [];
-    })
-    .sort((a, b) => a.when.localeCompare(b.when))
-    .at(-1);
-  if (!found) return null;
-  const file = join(dir, "briefs", `port-${slugOf(row.name)}.json`);
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, JSON.stringify({ ...found.entry, paths_are_under: found.at }, null, 2));
-  return file;
-}
-
 /** How the last attempts at a component ended. */
 const refusals = (s: PortingInput, component: string) =>
   s.runs
@@ -912,7 +906,14 @@ export function porterPrompt(
   dir: string,
   targetDir: string,
   s: PortingInput,
-  d: { component: string; attempt: number; branch: string; batch: string },
+  d: {
+    component: string;
+    attempt: number;
+    branch: string;
+    batch: string;
+    /** Its own preview (`preview-run.ts`); absent = nothing serves one, or the run measures without the self check. */
+    preview?: { url: string; key: string };
+  },
 ): string {
   const { plan, state, sourceDir } = s;
   const row = plan.components.find((c) => c.name === d.component);
@@ -927,7 +928,10 @@ export function porterPrompt(
   const pages = plan.pages.filter((p) =>
     p.components?.some((c) => names.some((n) => key(n) === key(c))),
   );
+  // Only the pages it is measured on have to be in the recording.
+  const paths = pages.slice(0, 1).map((p) => p.path);
   const kit = agentKitRoot();
+  const captured = captureOf(dir, row);
   const references = [
     target && `skills/target-${getTarget(target)?.id ?? target}/SKILL.md`,
     `skills/source-${state.source?.kind ?? plan.source.kind}/SKILL.md`,
@@ -941,7 +945,7 @@ export function porterPrompt(
     source_files: files.join(", ") || undefined,
     source_project: detail ? project : undefined,
     token_files: files.length && sourceDir ? findTokenFiles(sourceDir).join(", ") : undefined,
-    capture: captureOf(dir, row),
+    capture: captured?.file,
     prod_url: state.source?.prodUrl ?? plan.url,
     pages: pages.map((p) => p.path).join(", ") || "every page",
     routes_file: join(dir, "routes.json"),
@@ -951,6 +955,9 @@ export function porterPrompt(
     commerce: liveVtexCommerce(dir, state, target),
     branch: d.branch,
     batch_branch: d.batch,
+    cand_url: d.preview?.url,
+    preview_key: d.preview?.key,
+    golden_dir: goldenDir(dir, paths),
   };
   const before = refusals(s, d.component);
   return [
@@ -970,6 +977,14 @@ export function porterPrompt(
     ...sourceRules(state, plan, [row]),
     "",
     skillPart("dispatch", "porting", { batch: d.batch }),
+    "",
+    selfCheckBrief({
+      ...{ agent: "porter", on: selfCheckOn(state), preview: d.preview, planDir: dir },
+      ...{ goldenDir: goldenDir(dir, paths), prodUrl: state.source?.prodUrl ?? plan.url },
+      ...{ component: row.name, selector: row.selector },
+      pages: pages.map((p) => ({ path: p.path, kind: p.kind })),
+      interactions: captured?.interactions,
+    }),
   ].join("\n");
 }
 
