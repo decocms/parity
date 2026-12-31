@@ -1146,6 +1146,11 @@ page names that no row stands for, and that the target does not register, become
 maps keeps its own name (`sectionKeys: []`) and is an open item in `content-open.json`. Any other target or source is
 left as it was.
 
+Porters run in parallel on this target too: each registers its key in `.deco/index.ts` and `src/sdk/deco/sections.ts`
+and runs `generate`, so any two touch the same three files. The hub lands both by code, keeping both sides' entries
+and making `.deco/schema.gen.json` again on the merged tree before the gates judge it (see "Two ports on one registry"
+in [migrate.md](migrate.md)); only a real conflict sends a port back.
+
 Where each part of a page comes from, with no CMS and no repository: the texts, images and links are the props of each
 block of the page's tree as production served it (`blocks.json`), in the tree's order, which is the order the inventory
 reads the page's sections in. The header and the footer are read from the slots IO puts them in

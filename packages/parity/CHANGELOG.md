@@ -45,6 +45,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **Two ports in parallel no longer conflict on the target's registry files (#1078).** On `faststore-deco-file` and
+  `tanstack-deco` every port adds an import and an entry to the same files and regenerates `.deco/schema.gen.json`,
+  so nearly every pair of parallel ports ended as a conflict and was ported again. A target now declares those files
+  (`landing` in `src/migrate/targets/index.ts`), and porting lands both sides by code: the additions of each side are
+  kept (the same import or key once), and the generated file is made again on the merged tree by the target's
+  generator, in the gates' own task, then committed with the landing. A side that changed a line there, any other
+  conflict, or a generator that fails is still a conflict or a refusal with its reason. See "Two ports on one
+  registry" in docs/migrate.md.
+
 - **hub:** a card for a change of the source carries the change itself (`.parity/qa/drift/*.patch`). An agent in a container gets the source at the migration's cut, without history, and could not run the card's `git diff` (#907, #1071).
 * **A joined worker runs a command that writes, and its commits come back (#1071).** A command task reached a joined
   worker with the code bundle itself as its remote, which has no default branch: a task that writes failed before it

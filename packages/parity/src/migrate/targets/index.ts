@@ -81,6 +81,24 @@ export interface Target {
    * Absent = the hub cannot serve it, and says so where a preview was needed.
    */
   preview?: TargetPreview;
+  /**
+   * The files every port of a section writes (#1078), so that two ports landed in parallel both change them: the hub
+   * lands both by code (`hub/porting-git.ts`). Absent = a conflict on any file is a conflict, and the port is redone.
+   */
+  landing?: TargetLanding;
+}
+
+interface TargetLanding {
+  /**
+   * Line lists a port only adds to (an import and one entry per section): where both sides only added lines, both
+   * are kept, the same import or key once. A side that changed or removed a line is still a conflict.
+   */
+  registries: string[];
+  /**
+   * Written by a generator from the tree, and committed: never merged, made again on the landed tree before the
+   * gates judge it. `run` = its command line, with the target's package manager.
+   */
+  generated?: { files: string[]; run: (pm: string) => string };
 }
 
 /**
@@ -174,6 +192,9 @@ const FASTSTORE_V4: Target = {
     hostDeploys: () => true,
     serve: () => ({ reason: "faststore-v4 previews come from FastStore's own hosting" }),
   },
+  // No `landing`: nothing here shows its registries as lists a port only adds lines to. Its playbook's components
+  // map is one object literal (`{ MySection }`) and its whitelists sorted JSON arrays, where an addition edits a
+  // neighbouring line; and whether what `faststore generate` writes is committed is not on record.
 };
 
 /** `next start` on the build `next build` wrote, as the template's own `start` script runs it. */
@@ -227,7 +248,16 @@ const FASTSTORE_NEXT: Target = {
   liveContent: "decofiles",
   // Nothing in the template deploys it: the hub serves `next start` on loopback.
   preview: { hostDeploys: () => false, serve: nextStart },
+  // Its playbook's "Where components go": a section is an import and an entry in each of the first two, and
+  // `generate` (`deco schema`) writes the third, which `check:deco` holds to the tree.
+  landing: {
+    registries: [".deco/index.ts", "src/sdk/deco/sections.ts"],
+    generated: { files: [".deco/schema.gen.json"], run: (pm) => `${pm} run generate` },
+  },
 };
+
+/** How each package manager runs a dependency's binary. */
+const RUNNER: Record<string, string> = { bun: "bunx", pnpm: "pnpm exec", yarn: "yarn", npm: "npx" };
 
 const TANSTACK_DECO: Target = {
   id: "tanstack-deco",
@@ -253,6 +283,15 @@ const TANSTACK_DECO: Target = {
   // The control plane deploys every push once the deployer hosted the site; before that, or when the contract
   // kept hosting out, the hub serves the worker build itself (`vite preview` runs it in workerd, as deployed).
   preview: { hostDeploys: (state) => state.target?.hosting === "start", serve: vitePreview },
+  // Its playbook's "Add a section" (blocks 8): an entry in `.deco/index.ts` and one in `src/views.ts`, then
+  // `deco schema`, through the lockfile's runner as the v8 migration's scripts run it (`deco-v8` script-steps).
+  landing: {
+    registries: [".deco/index.ts", "src/views.ts"],
+    generated: {
+      files: [".deco/schema.gen.json"],
+      run: (pm) => `${RUNNER[pm] ?? "npx"} deco schema`,
+    },
+  },
   transpilers: {
     // `generate` is part of it: typecheck against stale `.deco/*.gen.*` reads like a transform bug.
     "deco-fresh": {

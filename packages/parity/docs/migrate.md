@@ -939,6 +939,22 @@ loop does not call it yet. It holds `.parity/porting.lock` while its process liv
   before that rule and is not read), so the batch is asked only when a gate fails, once per tree, and a landing
   killed after its check is not judged again. Every exit is printed again on the script's last line, so a
   container that gives back only the tail of the output still has them all.
+- **Two ports on one registry (#1078).** On some targets every port of a section writes the same files: an import
+  and an entry in a list, and a file a generator writes from them. Two ports landed in parallel then always conflict,
+  and a conflict sends the port back to a new porter session (on its own branch, with its work, told to merge the
+  batch), which is paid for again. A target declares those files in `src/migrate/targets/index.ts` (`landing`), and
+  the landing settles them by code: in a registry where each side only added lines, both sides' lines are kept, the
+  same import or `"key":` entry once; a side that changed or removed a line there, the same key added with two
+  different lines, or a conflict in any other file stays a `conflict`. A generated file is never merged: when
+  something landed since the port began and the port touched a registry or that file, the check's task runs the
+  generator (`landing.generated.run`, with `conventions.packageManager`) on the merged tree before the gates, prints
+  the file back, and the landing commits that copy, so the batch's branch never holds a stale one. A generator that
+  fails, changes a tracked file it does not declare, writes nothing where the tree has the file, or whose copy did not
+  come back in the output refuses the landing with the reason. The landed commit keeps its `Parity-Port` trailer. A
+  target that declares nothing lands as before. Declared: `faststore-deco-file` (`.deco/index.ts`,
+  `src/sdk/deco/sections.ts`; `<pm> run generate` → `.deco/schema.gen.json`) and `tanstack-deco` (`.deco/index.ts`,
+  `src/views.ts`; `deco schema` → `.deco/schema.gen.json`). `faststore-v4` declares none: its components map and
+  whitelists are not lists a port only adds lines to.
 - **The build is green, or a person looks.** With nothing left to port, code runs `<pm> run build` on the batch's
   branch, or on the target's when no batch holds work (after a merge), then every gate, in order, unless all of them
   were already seen passing on that tree. Green is exit 0 on that very commit with files written, and every gate passing; a build that wrote
