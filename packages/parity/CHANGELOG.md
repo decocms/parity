@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **A guide from the 0.x plugin to 1.0 (#907).** `docs/moving-to-1.0.md`: where each `/parity:*` command went,
+  how to continue a migration the plugin started in the hub, installing the hub from npm, and what was dropped. The
+  message a 1.x CLI gives a 0.x plugin links it.
 * **The hub operator's own organization may work on a Claude subscription, with sign-in (#908).** `--subscription-org
   <id>` names it; every other organization still needs an API key. Checked when the credential is added and at each use.
 * **`parity lesson repeats`: what finished migrations repeat, read together (#1073).** Groups the failures and the

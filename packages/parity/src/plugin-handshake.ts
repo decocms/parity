@@ -50,6 +50,10 @@ const real = (p: string) => {
   }
 };
 
+// The guide is not in the npm package (docs/ is not published), so the address is GitHub's. It is on the default
+// branch from the release that makes the CLI 1.x, which is the only CLI that prints this.
+const GUIDE = "https://github.com/decocms/parity/blob/main/packages/parity/docs/moving-to-1.0.md";
+
 /** The one sentence that ends the process, or null to go on. */
 export function pluginRefusal(i: HandshakeInput): string | null {
   if (!(major(i.cliVersion) >= 1) || i.env.PARITY_HUB_SESSION) return null;
@@ -59,7 +63,7 @@ export function pluginRefusal(i: HandshakeInput): string | null {
     const plugin = readPluginJson(root);
     // Another plugin's hook (CLAUDE_PLUGIN_ROOT is set for every plugin) that happens to call parity.
     if (plugin?.name !== "parity" || major(plugin.version) !== 0) continue;
-    return `parity ${i.cliVersion} no longer runs from the parity Claude Code plugin ${String(plugin.version)}: finish this migration with the 0.x CLI (\`npm i -g @decocms/parity@0\`), end this session and continue it in the hub (\`parity hub\`), or, with no migration here, remove the plugin (\`/plugin\`).`;
+    return `parity ${i.cliVersion} no longer runs from the parity Claude Code plugin ${String(plugin.version)}: finish this migration with the 0.x CLI (\`npm i -g @decocms/parity@0\`), end this session and continue it in the hub (\`parity hub\`), or, with no migration here, remove the plugin (\`/plugin\`); how to move: ${GUIDE}`;
   }
   return null;
 }
