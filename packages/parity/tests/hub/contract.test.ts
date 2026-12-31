@@ -195,6 +195,63 @@ describe("the run contract", () => {
     expect(runSettings({ autonomy: { contract: { markup: "strict" } } }).markup).toBeNull();
   });
 
+  it("who merges is recorded with where: the hub only when the form says so, a person otherwise", () => {
+    // The form's choice, on an existing repository: its migration branch, never inferred later.
+    const hub = setup(undefined, {
+      ...INTAKE,
+      target: {
+        id: "tanstack-deco",
+        repo: "https://github.com/acme/store.git",
+        branch: "parity/one",
+      },
+      autonomy: { merge: "hub" },
+    });
+    expect(item(hub, "merge")).toMatchObject({
+      value: { by: "hub", repo: "acme/store", base: "parity/one" },
+      from: "intake",
+    });
+    confirmContract(hub, { revision: contractView(hub).revision, by: "ana" });
+    expect(state(hub).autonomy.contract.merge).toEqual({
+      by: "hub",
+      repo: "acme/store",
+      base: "parity/one",
+    });
+    expect(show(item(hub, "merge") as never)).toMatch(
+      /o hub mergeia sozinho em acme\/store, branch parity\/one/,
+    );
+    // A new repository: the one the contract authorises creating, on the branch repo-setup cuts.
+    const created = setup(undefined, {
+      ...INTAKE,
+      target: { id: "tanstack-deco" },
+      autonomy: { merge: "hub", authorized: ["create-repo:acme/new-store"] },
+    });
+    expect(item(created, "merge")?.value).toEqual({
+      by: "hub",
+      repo: "acme/new-store",
+      base: "parity/migration",
+    });
+    // Ticked as the migration's own: only for a repository the form names.
+    const own = setup(undefined, {
+      ...INTAKE,
+      target: { id: "tanstack-deco", repo: "acme/store", migrationOnly: true },
+      autonomy: { merge: "hub" },
+    });
+    expect(item(own, "merge")?.value).toMatchObject({ migrationOnly: true });
+    // Silent: a person merges.
+    const silent = setup();
+    expect(item(silent, "merge")).toMatchObject({ value: { by: "person" }, from: "default" });
+    confirmContract(silent, { revision: contractView(silent).revision, by: "ana" });
+    expect(state(silent).autonomy.contract.merge).toEqual({ by: "person" });
+    expect(show(item(silent, "merge") as never)).toBe("uma pessoa mergeia");
+    // Confirmed before the setting existed: the form said since is not read, and nothing is recorded.
+    const old = setup(
+      { autonomy: { mode: "autonomous", confirmedAt: "2026-01-01T00:00:00.000Z" } },
+      { ...INTAKE, autonomy: { merge: "hub" } },
+    );
+    expect(item(old, "merge")).toMatchObject({ value: { by: "person" }, from: "default" });
+    expect(state(old).autonomy.contract).toBeUndefined();
+  });
+
   it("the branch of an existing target repo reaches target.branch, where repo-setup reads it", () => {
     const dir = setup(undefined, {
       ...INTAKE,

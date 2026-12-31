@@ -113,3 +113,21 @@ export function fitChip(c: Capacity): { text: string; tone: ChipTone; title: str
   const tone: ChipTone = c.slots < 1 ? "bad" : c.unknown.length > 0 ? "unknown" : "neutral";
   return { text, tone, title: `${capacityText(c)}${c.advice ? `. ${c.advice}` : ""}` };
 }
+
+/**
+ * The header's one machine chip (#1075): shown only when the machine limits the run, as the worst of the measures
+ * with what to do about it; null when nothing limits it. An unreadable measure alone limits nothing a person can act
+ * on, so it shows nothing here; the measures stay in the chip's title when one shows.
+ */
+export function machineLimit(c: Capacity | null | undefined): { text: string; tone: "warn" | "bad"; title: string } | null {
+  const chips = machineChips(c);
+  if (!c || !chips) return null;
+  const rank = (t: ChipTone) => (t === "bad" ? 2 : t === "warn" ? 1 : 0);
+  const worst = [...chips].sort((a, b) => rank(b.tone) - rank(a.tone))[0];
+  const full = c.slots < 1;
+  if (!worst || (rank(worst.tone) === 0 && !full)) return null;
+  const tone = worst.tone === "bad" || full ? "bad" : "warn";
+  const all = chips.map((k) => `${k.label}: ${k.value}`).join(" · ");
+  if (rank(worst.tone) === 0) return { text: "máquina sem folga", tone, title: `${fitChip(c).title}. ${all}` };
+  return { text: `${worst.label} ${worst.value}`, tone, title: `${worst.why}${worst.action ? `. O que fazer: ${worst.action}` : ""}. ${all}` };
+}

@@ -49,9 +49,38 @@ One server, two faces:
   verdicts and a "ver lado a lado" button; a page's percentage is over its components, so a component reaching done lifts every page that uses it. The Components lens adds the background site index (`parity site index`): scanned/total pages, ETA, a Reach column (sortable) with a "página única" tag at reach 1, and "candidatos a legado (após varredura completa)" — listed only when the crawl covered the whole sitemap, never decided), **Side by side** (below), **Tasks** (owner tasks:
   sent → received → queued / deferred(reason) → in-progress → done(PR)), **Activity**
   (events, the hunter's findings).
-- **Desktop (>= 1024 px)** the Overview is a 12-column dashboard (KPI tiles; the run, what waits on
-  you; score-over-rounds with golden changes marked, components over time from `status` events; the
-  latest rounds; an activity table). The **Board** shows work only (queue and hunter cards, owner
+- **The first screen of a migration (#1075)** is one layout from a phone to a wide desktop, in this order:
+  - **What happens now**: one sentence with the store's name and one button, from `homeState`
+    (`packages/cockpit/src/lib/home.ts`, a pure function the tests pin) over what the hub already serves
+    (`/api/hub`, `/api/loop/run`, `/api/contract`, the questions, the event log). *Não iniciada*: "Tudo pronto
+    para começar", the contract in two or three sentences and **Começar**, the form's one click (confirm the
+    contract when it is not, then start the run loop: the same two calls, with their checks); an open contract
+    item keeps it off and names the item in words. *Preparando*: the setup steps as a live list with their state
+    and time (inventory, reading the store, repository, template, project rules, publishing, install and build),
+    side by side as they run, from the steps' start and end events (`run-step-start {id, step, attempt}`, which
+    the run loop now writes before every step, and each step's own `*-start` / `*-end`). *Rodando*: the page and
+    card now, the agents and the page loops' workers with how long; "nada precisa de você" is said here only,
+    for a run that runs with no open question. *Esperando você*: the first open question in plain words with its
+    options as buttons and a free answer, right there; several are "mais N". *Pausada / parada*: why, since when,
+    and the button that solves it (Retomar; Conectar conta when the start or the halt names an account, the
+    refused start's `fix: "accounts"`; Aumentar orçamento when the rounds ran out; with the machine out of
+    memory, what to free before Retomar). *Concluída*: the result and the go-live PR (`golive-end`'s `pr`). A
+    migration the plugin conducted before the hub is *parada* since its last event, with Retomar; one a plugin
+    session conducts now reads as running and says to pause it there. What was not read is said as unknown: a
+    failed read of the run, a missing event log (the steps are "desconhecido", never "na fila"), or a host
+    without the run route (the event log's status stands in, never "não iniciada"). The server's own reason, in
+    its words, is one click away ("Ver o motivo técnico").
+  - **How much is done**: the store's % from the inventory (`GET /api/inventory`, each page kind once), pages
+    ready, the score of record and the estimate, and a table of page kinds: routes, % migrated, parity score
+    (the lowest of its templates), next step. No inventory and no plan: not drawn.
+  - **Now** (agents and workers) while it runs, then **Custo e tempo** (`/api/time`, and `/api/cost` where the
+    hub has it: a total with a part unpriced is "pelo menos"). A panel with nothing to say is not drawn.
+  - **Detalhes**, closed and mounted only when opened: the go-live checklist, the contract item by item in
+    words (raw values one more click away), capabilities, routes, coverage, where the run is, milestones,
+    charts, rounds and the activity table.
+  The header names the store and the move ("VTEX IO → FastStore v4", from `state.stack` / `state.platform` of
+  `/api/hub`, the record's or the form's ids), the state in two words and Pausar / Retomar. The machine is one
+  chip, only when it limits the run. The MCP App draws the same screen. The **Board** shows work only (queue and hunter cards, owner
   tasks, components with an agent, an open task or finding, or a failed check); the whole plan
   inventory is the **Components** lens. On a phone the board is one lane per screen, swiped with
   scroll-snap. Motion is CSS only and off under `prefers-reduced-motion`.
@@ -254,15 +283,16 @@ parity hub --config ~/.config/parity/hub.json --token $T     # also the default 
 ]
 ```
 
-**Machine health.** Every screen's header shows the machine the run is on: RAM available, swap used / total,
-CPU (1-minute load / cores), free disk, and "cabem N · limitado por X" (the `slots` / `limitedBy` of
-`parity capacity`, the number that explains why a run does not parallelise). They are drawn from
+**Machine health.** Every screen's header shows the machine the run is on as one chip, and only when it limits the
+run (#1075): the worst of RAM available, swap used / total, CPU (1-minute load / cores) and free disk, or "máquina sem
+folga" when no agent fits (`slots` of `parity capacity`); the title carries all four measures and what to do. Drawn from
 `GET /api/capacity`, which now also carries `inputs` (the six measures, `null` = unreadable), `terms` and
 `params` (the same thresholds `decideCapacity` used), polled every 15 s and measured at most every 10 s.
 Alerts (`tone-warn` / `tone-bad`, the tooltip says why and what to do): swap only when above the threshold
 AND RAM is short (high swap with RAM to spare is neutral: stale pages); disk below the reserve plus one
 agent (clean worktrees and `parity-output`); load above the cores (bad from twice); RAM below the reserve
-plus one agent. An unreadable measure is `?` in the warning colour, never ok. Home, wizard and chat show
+plus one agent. An unreadable measure alone limits nothing a person can act on and shows no chip (it is `?` in the
+chip's title, never ok). Home, wizard and chat show
 the hub host's machine; inside a migration, that migration's (a remote one answers with its own, an older
 hub with nothing).
 
@@ -357,7 +387,7 @@ loop does not:
 
 | The plugin in tmux | The hub's run loop |
 | --- | --- |
-| merges an approved PR itself (behind its merge guard) | never merges: it parks a question, and a person merges |
+| merges an approved PR itself (behind its merge guard) | merges only where the contract says (`autonomy.merge: hub`, see "Who merges"); otherwise it parks a question, and a person merges |
 | runs the `catalog` phase (`catalog-migrator`) and lands a PR stack (`stack-review`) | both are by hand: it parks what a person does and where the run goes next |
 | signs in, checks out, runs the break-it probes and the benchmark with an agent | asks a person to do them and answer with the outcome |
 | keeps running when the hub restarts (tmux holds it) | is paused by a restart, and goes on from its record when someone presses Continue |
@@ -369,7 +399,8 @@ the hub refuses to start the run loop while its pane lives ("One conductor", bel
 
 ### The run contract, then discovery
 
-After launch, the overview's **Contrato da execução** section shows what the run will do: source and target,
+After launch, the first screen says "Tudo pronto para começar" with the contract in a few sentences and **Começar**,
+which confirms it and starts the run. Its **Detalhes** list the contract item by item: source and target,
 scope (stage, milestones, page order, routes, PR and fix mode, content, catalog, board), budget and autonomy (the mode first), each value with where it comes from
 (recorded, from the form, documented default, not set), and what still needs the owner. The owner confirms
 it once (`POST /api/contract/confirm`, see "What it can change"); until then the run does not go on by
@@ -402,14 +433,14 @@ Each run ends with a `discovery-end {status, reason?, recorded?, kept?, question
 
 ### Starting the run in the hub (#965 e)
 
-The overview's **Execução** section runs the migration's run loop (`src/hub/run-loop.ts`) in the hub's own process,
+The first screen's button (Começar, Retomar) and the header's Pausar run the migration's run loop (`src/hub/run-loop.ts`) in the hub's own process,
 as a page loop is run there, so that its dispatches can check the seal of a person's yes:
 
 - `POST /m/<id>/api/loop/run/start` (an admin signed in, or without sign-in the admin token in `x-parity-admin`;
   `403` saying how to turn it on when the hub has neither): `202 {started}`; `409` with
   the reason when the contract is not confirmed as autonomous (`contractGate`'s words), the run loop already runs
   (its lease), a plugin session conducts the migration (below), or the organization has no Claude or GitHub
-  credential; `404` for another organization's migration. With sign-in it runs on the organization's credentials
+  credential (with `fix: "accounts"`: the first screen offers to connect one); `404` for another organization's migration. With sign-in it runs on the organization's credentials
   (`orgAccounts.forLoop`) and takes a yes only as a person's seal. Without sign-in it runs as `parity loop run
   --run` does in a terminal: on the machine's logins, and a yes is the answer's line in `questions.jsonl`.
 - `POST /m/<id>/api/loop/run/pause`: ends the running step as the page loop's stop does; the run's record says
@@ -539,6 +570,42 @@ organization's credential, never the hub's own.
 Values already on record are kept. Not here yet: the template copy and the starter theme, and
 `conventions.rules` / `conventions.gates`. Each run ends with a `target-repo-end {status, reason?, ...}` event.
 
+### Who merges (#1078)
+
+The form's option *O hub mergeia sozinho quando revisão, QA e testes passam* is on in every preset and writes
+`autonomy.merge: "hub"` in the intake; off is `"person"`. The confirmation records it with where, as
+`autonomy.contract.merge`: `{ by: "hub", repo, base }`. The repository is the form's, or the one the contract
+authorises creating (`create-repo:<owner>/<name>`); the base is `target.branch` (default `parity/migration`).
+Nothing is read off a PR to decide where. The run screen shows it in the contract, as the `merge` item. A contract
+confirmed before this setting has no `merge` key, and a person merges, as before.
+
+Every step that ends in a PR asks one function, `hubMerge` (`src/hub/auto-merge.ts`): a page loop's `merge` step,
+porting's batch PR, and the steps on the migration branch (`template-bootstrap`, `workflows`, the transpiler, the
+scaffold). An agent never merges: `gh pr merge` stays denied by the dispatch policy. The hub merges only when all
+of this holds, and otherwise parks the question a person answers, with the reason in it:
+
+- **Where.** The PR's repository and base branch, read from GitHub right before the merge, are exactly the
+  contract's (repository names compare without case, as on GitHub). In an existing repository only the
+  migration's own branch is merged into: its default branch (recorded by repo-setup, and as GitHub names it) and
+  `target.productionBranch`, when recorded, are refused even when the contract names them. A repository is the
+  migration's own only by a recorded fact: the hub created it (`target-repo-created`), or the person ticked *Este
+  repositório existe só para esta migração* (`target.migrationOnly`). An existing repository with no branch named
+  gets `parity/migration` from repo-setup.
+- **What was judged.** The last verdicts of review (`reviewer`), QA (`qa`, or `deterministic` when it passed),
+  the build and every other step of the card's route, `route-check` included, are `ok`, all on one commit. Each
+  verdict names its commit: a command's `step-start {sha}`, a judge's `judge-head {sha}`. A missing, inconclusive or
+  older verdict refuses. Porting's batch and the steps on the migration branch have a build and no review or QA, so
+  today they are refused with that reason, and a person merges them.
+- **The PR now.** It is open, its head is that commit, GitHub says it merges cleanly, and no check is red or still
+  running. Zero checks is not green: then the hub's own build on that head is what it stood on, and the event says so.
+  A conflict is refused like the rest: the page loop and porting have no path that fixes one.
+- **The merge** is `PUT /repos/<repo>/pulls/<n>/merge` with `sha` = that commit (squash): GitHub refuses it if the
+  head moved meanwhile. Anything it could not read or GitHub refused is a refusal.
+
+Each outcome is an event: `hub-merged {pr, repo, base, sha, verdicts: [{step, id}], ci}` or `merge-refused {pr,
+what, reason}`. After a merge the page loop syncs the queue from GitHub and goes on; the next task is cut from the
+new `origin/<target.branch>`. Agents are given nothing new.
+
 ### The verification at the end of a round
 
 `runVerification` (`src/hub/round-verify.ts`) is the measured part of a round's verification, in code. Over
@@ -644,7 +711,8 @@ Like `template-bootstrap`, both this step and the transpiler work in a worktree 
 (`src/hub/branch-tree.ts`), removed at the end, and leave the checkout alone. What they commit goes out in one
 plain push, a fast-forward of the migration branch. When the migration branch is the default branch, it goes to
 a branch of the step's own (`parity/workflows`, `parity/transpile`) with a PR into it, and the step waits on a
-`<phase>: merge <branch>` question until a person merged it: the hub merges nothing. When an earlier attempt left
+`<phase>: merge <branch>` question until a person merged it. Nothing reviewed or QA'd that PR, so the hub's own
+merge refuses it (see "Who merges") and the question says why. When an earlier attempt left
 that branch behind, the step waits on the PR open from it, or, with none open, replaces that one branch
 (`--force-with-lease` on the commit just read); no other branch is ever forced. A killed step leaves a worktree to
 delete, never a dirty checkout, and the next run starts over.
@@ -1446,7 +1514,7 @@ scored 0 once made a 93 read as ±93). A report written before this keeps the ba
 **The score of record** (#816, `src/migrate/score.ts`) is the one number every surface shows: the
 readiness item, `RUN_OVERVIEW.scoreOfRecord` (additive; `{measured, score, status, runId, path,
 declared, caveat}` or `{measured: false, reason}`), `coverage.score` / `coverage.scoreRun`, the
-cockpit's *Nota de paridade* tile, the verdict strip, the coverage list and the home cards (each
+cockpit's first screen, the coverage list and the home cards (each
 with the run id beside the number), and `/lite`. It is the run the orchestrator declared as the
 round's closing measurement: the newest `source-run {source: "measure", runId}` or
 `round-summary {runId}` event. With nothing declared (or the declared run unreadable, or measured

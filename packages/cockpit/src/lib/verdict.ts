@@ -1,6 +1,6 @@
 /**
- * The three answers at the top of the Overview, as data: is it running, what blocks me, when does it
- * end. Pure on purpose (no React): the mapping is what the owner reads first, so it is what a test pins.
+ * Is it running, what holds it, when does it end, as data. The first screen's sentence is `home.ts`'s (#1075); this
+ * keeps the estimate and the score of record it shows under "Quanto já foi feito". Pure, so a test pins it.
  */
 import type { HubOverview, MilestonesReport, MilestoneView, ReportedScore } from "./hub.ts";
 import { REASON_LABEL, estimateText, fmtDur } from "./time.ts";
@@ -15,8 +15,6 @@ export interface Blocker {
 export interface Verdict {
   run: { status: string; tone: Tone; label: string; since: string | null; sinceKind: "phase" | "event" | null; lastEventAt: string | null; phase?: string; round?: number; total?: number; reason: string | null };
   blockers: Blocker[];
-  blockTitle: string;
-  blockSub: string;
   eta: { kind: "loading" | "range" | "done" | "none"; text: string; qualifier: string; milestone?: string; batches?: string };
   score: { value: number; delta: number | null; runId?: string; declared?: boolean; reported?: ReportedScore } | null;
 }
@@ -52,8 +50,6 @@ export function buildVerdict(hub: Input, openQuestions: number, ms: MilestonesRe
   // A halt for "waiting on the owner" is the questions again, said by another source: not a second blocker.
   for (const h of halts) if (!(h.reason === "waiting-owner" && openQuestions > 0)) blockers.push({ kind: "halt", label: REASON_LABEL[h.reason as keyof typeof REASON_LABEL] ?? h.reason });
 
-  const sub = blockers.some((b) => b.kind === "budget" || b.kind === "questions") ? (blockers.some((b) => b.kind === "budget") ? `${S.verdict.budgetSub} ${S.verdict.blockedSub}` : S.verdict.blockedSub) : halts[0]?.sentence ?? S.verdict.blockedSub;
-
   const active = ms?.milestones.find((m) => m.id === ms.active) ?? ms?.milestones[0];
   const scores = hub.scores.map((s) => s.score).filter((n): n is number => typeof n === "number");
   return {
@@ -70,8 +66,6 @@ export function buildVerdict(hub: Input, openQuestions: number, ms: MilestonesRe
       reason: rs.reason,
     },
     blockers,
-    blockTitle: blockers.length ? S.verdict.blockedBy(blockers.map((b) => b.label)) : S.verdict.nothingBlocks,
-    blockSub: blockers.length ? sub : S.verdict.nothingBlocksSub,
     eta: etaOf(ms, active, blockers.length > 0),
     score: scoreOf(hub, scores),
   };

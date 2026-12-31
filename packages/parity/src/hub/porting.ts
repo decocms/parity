@@ -33,6 +33,7 @@ import { commerceBrief, vtexAccountOf } from "../migrate/vtex/public-commerce.ts
 import { type ParkInput, answerQuestion, parkQuestion, readQuestions } from "../questions.ts";
 import { openSteps } from "../steps/ledger.ts";
 import type { MigrationBundle } from "../types/migrate.ts";
+import { type Merger, ghMerger, hubMerge } from "./auto-merge.ts";
 import { bindWorker } from "./container-worker.ts";
 import { contractGate } from "./contract.ts";
 import { readEvents, readJson } from "./data.ts";
@@ -71,6 +72,8 @@ export interface PortingGitHub {
 export interface PortingDeps {
   worker: Worker;
   github: PortingGitHub;
+  /** How the hub merges the batch's PR where the contract allows it (`auto-merge.ts`). Absent: a person is asked. */
+  merger?: Merger;
   /** The clone of the target that the worker's checkouts belong to. */
   repoDir: string;
   /** The rest is injected by tests. */
@@ -293,6 +296,34 @@ export async function runPorting(
           });
     emitEvent(dir, "port-pr", { batch: b.id, pr });
     await syncPr();
+  }
+
+  /**
+   * The batch's PR is ready: the hub merges it where the contract lets it (`auto-merge.ts`), and the question is
+   * not asked. Otherwise it is, with why the hub did not. The batch has the build (and gates) on its head and no
+   * review or QA of its own, so today that is said, not merged over.
+   */
+  async function mergeFirst(q: ParkInput, s: PortingInput): Promise<ParkInput | null> {
+    const b = s.batch;
+    if (!b?.pr || q.blocks !== `porting: merge PR ${b.pr}`) return q;
+    const r = await hubMerge(
+      {
+        dir,
+        state: s.state,
+        pr: b.pr,
+        prRepo: s.state.target?.repo,
+        verdicts: s.runs
+          .filter((x) => x.step === "build" && x.outcome !== undefined)
+          .map((x) => ({ step: "build", outcome: String(x.outcome), sha: x.sha, id: x.id })),
+        what: `porting batch ${b.id}`,
+      },
+      deps.merger,
+    );
+    if (r.status === "off") return q;
+    if (r.status === "refused")
+      return { ...q, question: `${q.question} The hub did not merge it: ${r.reason}.` };
+    await syncPr();
+    return null;
   }
 
   // ---- one component ----------------------------------------------------------------------------------
@@ -743,8 +774,10 @@ export async function runPorting(
         decisions.push(nameOf(d));
         if (decisions.length > MAX_DECISIONS)
           finish({ end: "stuck", reason: `${MAX_DECISIONS} decisions and no end: see ${loopId}` });
-        else if (d.do === "park") ask(d.question);
-        else if (d.do === "skip")
+        else if (d.do === "park") {
+          const q = await mergeFirst(d.question, s);
+          if (q) ask(q);
+        } else if (d.do === "skip")
           setStatus(d.component, "skipped", {
             by: "human",
             note: `left out by the owner (${d.question})`,
@@ -974,6 +1007,7 @@ export function runPortingIn(
       {
         worker: await bindWorker({ dir, repoDir, credential, tools, approvals }),
         github: portingGitHub(repoDir, repo),
+        merger: ghMerger((args) => ghCall(args, repoDir, 60_000)),
         repoDir,
       },
     ),

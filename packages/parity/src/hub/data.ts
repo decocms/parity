@@ -823,6 +823,8 @@ export function defaultOutput(dir: string): string {
 export function overview(dir: string, output = defaultOutput(dir), now = Date.now()) {
   // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
   const state = readJson<Record<string, any>>(join(dir, "migration.json"));
+  // biome-ignore lint/suspicious/noExplicitAny: read for two ids only; the contract validates it
+  const intake = readJson<Record<string, any>>(join(dir, "intake.json"));
   const events = readEvents(dir);
   const scores = events
     .filter((e) => e.type === "score")
@@ -887,6 +889,10 @@ export function overview(dir: string, output = defaultOutput(dir), now = Date.no
       currentPage:
         typeof state.currentPage === "string" ? state.currentPage.slice(0, 200) : state.currentPage,
       target: state.target?.name,
+      // What the first screen names the migration by ("VTEX IO → FastStore v4"): the record's, else the form's,
+      // read before discovery wrote anything. Ids, never words: the cockpit owns the words.
+      stack: state.source?.stack ?? intake?.source?.stack ?? (intake?.source?.design ? "figma" : undefined),
+      platform: state.target?.platform ?? intake?.target?.id,
       autonomy: state.autonomy?.mode,
       pagesClosed: Array.isArray(state.pagesClosed) ? state.pagesClosed.length : undefined,
     },

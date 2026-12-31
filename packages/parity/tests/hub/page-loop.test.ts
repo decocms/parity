@@ -1078,3 +1078,78 @@ describe("GitHub", () => {
     expect(calls).toBe(1);
   });
 });
+
+describe("the hub's own merge (#1078)", () => {
+  const SHA = "a".repeat(40);
+  const hubMerges = {
+    autonomy: {
+      ...{ mode: "autonomous", confirmedAt: "2026-01-01T00:00:00.000Z", decisions: "delegated" },
+      contract: { merge: { by: "hub", repo: "acme/store", base: "trunk" } },
+    },
+  };
+  const merger = (head = SHA) => {
+    const merged: Array<[string, number, string]> = [];
+    const m: NonNullable<PageLoopDeps["merger"]> = {
+      read: async () => ({
+        ...{ repo: "acme/store", base: "trunk", head, state: "open" as const, mergeable: true },
+        ...{ defaultBranch: "main", checks: [] },
+      }),
+      merge: async (repo, n, sha) => {
+        merged.push([repo, n, sha]);
+      },
+    };
+    return { m, merged };
+  };
+
+  it("merges a card's PR when review, QA and the build passed on its head, and asks nobody", async () => {
+    s = site({ ...hubMerges, queue: [card("C-1")] });
+    s.scores.splice(0, 1, 100);
+    const { m, merged } = merger();
+    const out = await loop({ merger: m });
+    expect(out).toMatchObject({ end: "stop", why: "target" });
+    expect(short(out.decisions)).toEqual([
+      "fixer [C-1] r0 #1",
+      "build [C-1] r0 #1",
+      "reviewer [C-1] r0 #1",
+      "qa [C-1] r0 #1",
+      "route-check [C-1] r0 #1",
+      "merge [C-1] r0 #1",
+      "measure [] r0 #1",
+    ]);
+    expect(merged).toEqual([["acme/store", 7, SHA]]);
+    expect(readQuestions(s.dir).filter((q) => q.step === "merge")).toEqual([]);
+    const events = readJsonl<{ type: string; [k: string]: unknown }>(join(s.dir, "events.jsonl"));
+    const done = events.filter((e) => e.type === "hub-merged");
+    expect(done).toHaveLength(1);
+    expect(done[0]).toMatchObject({ pr: 7, repo: "acme/store", base: "trunk", sha: SHA });
+    expect((done[0]?.verdicts as Array<{ step: string }>).map((v) => v.step)).toEqual([
+      "reviewer",
+      "qa",
+      "build",
+      "route-check",
+    ]);
+  });
+
+  it("asks a person, with the reason, when the head moved after the review", async () => {
+    s = site({ ...hubMerges, queue: [card("C-1")] });
+    const { m, merged } = merger("b".repeat(40));
+    const out = await loop({ merger: m });
+    expect(short(out.decisions).at(-1)).toBe("merge [C-1] r0 #1");
+    expect(merged).toEqual([]);
+    expect(out).toMatchObject({ end: "waiting", why: "answer" });
+    const q = readQuestions(s.dir).filter((x) => x.step === "merge");
+    expect(q).toHaveLength(1);
+    expect(q[0]?.question).toMatch(/head is bbbbbbbb, not aaaaaaaa, the commit that was judged/);
+  });
+
+  it("asks a person, as before, on a contract confirmed before the hub could merge", async () => {
+    s = site({ queue: [card("C-1")] });
+    const { m, merged } = merger();
+    const out = await loop({ merger: m });
+    expect(merged).toEqual([]);
+    expect(out).toMatchObject({ end: "waiting", why: "answer" });
+    const q = readQuestions(s.dir).filter((x) => x.step === "merge");
+    expect(q).toHaveLength(1);
+    expect(q[0]?.question).toMatch(/confirmed before the hub could merge/);
+  });
+});

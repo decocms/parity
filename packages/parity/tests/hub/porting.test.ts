@@ -57,6 +57,32 @@ describe("a page from zero", () => {
     expect(git(s.remote, "branch", "--list", "parity/*").split("\n")).toHaveLength(1);
   });
 
+  it("asks for the batch's merge with why the hub did not make it: nothing reviewed or QA'd it (#1078)", async () => {
+    s.put("migration.json", {
+      ...JSON.parse(readFileSync(join(s.dir, "migration.json"), "utf8")),
+      autonomy: {
+        ...{ mode: "autonomous", confirmedAt: "2026-01-01T00:00:00.000Z" },
+        contract: { merge: { by: "hub", repo: "acme/store", base: "trunk", migrationOnly: true } },
+      },
+    });
+    s.only("Hero");
+    const merged: number[] = [];
+    const merger = {
+      read: async () => {
+        throw new Error("not to be read: the verdicts refuse first");
+      },
+      merge: async (_: string, n: number) => {
+        merged.push(n);
+      },
+    };
+    expect(await s.run(good, { merger })).toMatchObject({ end: "waiting" });
+    expect(merged).toEqual([]);
+    const q = open();
+    expect(q.map((x) => x.blocks)).toEqual(["porting: merge PR 1"]);
+    expect(q[0]?.question).toMatch(/The hub did not merge it: there is no review verdict\./);
+    expect(s.events("merge-refused")).toHaveLength(1);
+  });
+
   it("gives a porter its files, its measured data and where to put it", async () => {
     s.put("manifest.json", {
       timestamp: "x",
