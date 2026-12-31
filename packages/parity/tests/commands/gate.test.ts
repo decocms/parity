@@ -24,6 +24,7 @@ import { makeTmpDir } from "../helpers/tmp-dir.ts";
 const entry = (o: Partial<GateEntry> = {}): GateEntry => ({
   status: 200,
   htmlBytes: 100_000,
+  content: null,
   errors: [],
   pageHeight: 5000,
   interactive: 120,
@@ -131,6 +132,76 @@ describe("judgeGate: false positives stay quiet", () => {
     // At half of prod, but the baseline was already prod's size: that half was lost.
     expect(on(52_000, 100_000, 106_000).exit).toBe(1);
     expect(on(180_000).exit).toBe(1);
+  });
+  it("server HTML is judged by the content prod sends, when both sides were read", () => {
+    const header = ["Menu", "/new", "/sale", "/login"];
+    // Prod sends a carousel's heading and link and defers its products.
+    const carousel = ["Gift guide", "/gift-guide", "See all"];
+    const products = Array.from({ length: 40 }, (_, i) => `/product-${i}`);
+    const on = (
+      now: string[] | null,
+      bytes = 180_000,
+      o: { prod?: string[][]; was?: string[] } = {},
+    ) =>
+      judgeGate({
+        observations: [obs(entry({ htmlBytes: bytes, content: now }))],
+        baseline: baseline(
+          entry({ htmlBytes: 474_000, content: o.was ?? [...header, ...carousel, ...products] }),
+        ),
+        goldenHtml: { [gateKey("/", "mobile")]: 197_000 },
+        goldenContent: { [gateKey("/", "mobile")]: o.prod ?? [header, carousel] },
+      });
+    // The products prod defers are no loss, and under half of prod's size is still better.
+    for (const bytes of [180_000, 60_000]) {
+      const same = on([...header, ...carousel], bytes);
+      expect(same).toMatchObject({ exit: 0 });
+      expect(same.cells[0]?.reason).toMatch(/with the content prod sends/);
+      expect(same.cells[0]?.judgedOn).toContain("server-content");
+    }
+    // The whole carousel deferred: prod's size, not prod's content. Same when hardly any byte went.
+    for (const bytes of [180_000, 470_000]) {
+      const cut = on(header, bytes);
+      expect(cut).toMatchObject({ exit: 1 });
+      expect(cut.cells[0]?.reason).toMatch(/3 texts and links prod's sends: "Gift guide"/);
+    }
+    // What the baseline never had is not this change's doing.
+    expect(on(header, 180_000, { was: [...header, ...products] }).exit).toBe(0);
+    // Too little in common to say nothing was lost: the size decides, and says what it did not see.
+    const thin = { prod: [header, products.map((p) => `${p}-other`)], was: header };
+    expect(on(header, 180_000, thin).cells[0]?.reason).toMatch(/content not compared/);
+    expect(on(header, 20_000, thin).exit).toBe(1);
+    expect(on(null).cells[0]?.judgedOn).not.toContain("server-content");
+    expect(on(null, 20_000).exit).toBe(1);
+  });
+  it("a shelf with other products, a stock label and another host are not lost content", () => {
+    const shelf = (n: number) => [
+      "Best sellers",
+      ...Array.from({ length: 8 }, (_, i) => `/p-${n + i}`),
+    ];
+    const on = (was: string[], now: string[]) =>
+      judgeGate({
+        observations: [obs(entry({ content: now }))],
+        baseline: baseline(entry({ content: was })),
+        goldenContent: { [gateKey("/", "mobile")]: [shelf(0)] },
+      });
+    expect(on(shelf(0), shelf(0)).cells[0]).toMatchObject({ verdict: "unchanged" });
+    expect(on(shelf(0), shelf(100)).exit).toBe(0);
+    expect(on(shelf(0), shelf(0).slice(0, 8)).exit).toBe(0);
+    // Gone and nothing in its place.
+    expect(on(shelf(0), ["Best sellers"]).exit).toBe(1);
+    const read = (host: string, price: string) =>
+      observe(
+        "/",
+        "mobile",
+        makePageCapture({
+          url: `https://${host}/`,
+          finalUrl: `https://${host}/`,
+          serverHtml: `<body><a href="https://${host}/p-1">Shoe</a><p>R$ ${price} today</p></body>`,
+        }),
+        { candUrl: `https://${host}` },
+      ).entry?.content;
+    expect(read("cand.example.com", "10,90")).toEqual(["/p-1", "Shoe", "R$ # today"]);
+    expect(read("www.example.com", "7,50")).toEqual(read("cand.example.com", "10,90"));
   });
   it("an error the baseline already had is not new; its resolution is an improvement", () => {
     const had = { errors: [crash("Shelf")] };
@@ -259,6 +330,7 @@ describe("--update-baseline refusal and the baseline file", () => {
       expect("baseline" in r && r.baseline.entries["/::mobile"]).toEqual({
         status: 200,
         htmlBytes: null,
+        content: null,
         errors: [],
         pageHeight: 5000,
         interactive: null,

@@ -1202,7 +1202,8 @@ network/cache modules, and no prod capture.
 | a NEW section-crash / hydration / uncaught error, by stable key (a crash is keyed by its section, not its message) | height change within `heightRel` (5%) or under `heightMinPx` (100 px) |
 | page height beyond tolerance; with `--golden`, only when it moved AWAY from prod's height | height moving toward prod (reported as improved) |
 | interactive elements dropped by `interactiveDropRel` (10%) and at least `interactiveDropMin` (3); with `--golden`, only when they are also that far below prod's count | more elements; a drop that ends near prod's count (reported as improved) |
-| server HTML below `htmlCollapseRatio` (50%) of the baseline; with `--golden`, unless it moved toward prod's size and kept that share of it | server HTML that shrank toward prod's size (reported as improved) |
+| with `--golden`: a section prod's server sends, of whose texts and links the server HTML lost more than `contentLostShare` (20%) since the baseline | content the baseline never had, or that prod's server does not send either (it defers it); prices and other numbers; a shelf with other products in it |
+| server HTML below `htmlCollapseRatio` (50%) of the baseline; with `--golden`, unless it still has the content prod sends or, when the content could not be compared (an older baseline, too little in common), it moved toward prod's size and kept that share of it | smaller server HTML with the same content, under prod's own size too (reported as improved) |
 | a first-viewport section that was server-rendered is now deferred | |
 | a click-blocking overlay appeared (`clickProbe.blockedShareMin`) | |
 | transferred JS bytes, or server HTML bytes, grew by `weightRel` (10%) AND `weightMinBytes` (20 KB), both | growth meeting only one of the two; a page that got lighter (reported as improved) |

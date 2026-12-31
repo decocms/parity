@@ -139,7 +139,9 @@ parity gate --cand <cand_url> --dir <target>/.parity --only <the pages this chan
 ```
 
 Add `--golden <golden_dir>` only when the dispatch prompt gives one: the gate then knows production's height
-and how many links and buttons it has, and a page your fix brings back to them does not read as cut short. With no `golden_dir`, run it without the
+and how many links and buttons it has, and a page your fix brings back to them does not read as cut short. It
+also knows the content production's server sends. Smaller HTML is welcome, but the same texts and links must stay
+in it: when production defers only a carousel's products, its heading and its link stay in the server HTML. With no `golden_dir`, run it without the
 flag: a `--golden` folder with no recording in it is an exit 2 before any page is opened.
 
 Run it through your own shell. Exit 0 = nothing that was fine before is broken
