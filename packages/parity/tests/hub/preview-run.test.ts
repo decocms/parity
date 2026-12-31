@@ -259,12 +259,25 @@ describe.skipIf(!hasNpm)("a preview of one commit", () => {
     }
   }, 90_000);
 
-  it("a commit that is not a commit, or a full machine, starts nothing", async () => {
+  it("a full machine refuses a preview beside another task's, never beside the branch's alone", async () => {
+    const other = (kind: string) =>
+      writeFileSync(
+        join(dir, "previews.json"),
+        JSON.stringify({ previews: [{ key: "other", kind, pid: 1 }] }),
+      );
+    const sha = commit({ BREAK: "1" });
+    const full = () =>
+      ensurePreview(dir, {
+        ...{ key, kind: "task", sha, repoDir: repo, admits: () => false },
+      });
+    other("task");
+    expect(await full()).toMatchObject({ refused: expect.stringMatching(/no room/) });
+    other("branch");
+    // It went as far as the build, which this commit breaks.
+    expect(await full()).toMatchObject({ failed: expect.any(String) });
+  }, 90_000);
+
+  it("a commit that is not a commit starts nothing", async () => {
     expect(await ensure("not-a-sha")).toMatchObject({ refused: expect.any(String) });
-    const full = await ensurePreview(dir, {
-      ...{ key, kind: "task", sha: g("rev-parse", "HEAD"), repoDir: repo },
-      admits: () => false,
-    });
-    expect(full).toMatchObject({ refused: expect.stringMatching(/no room/) });
   });
 });

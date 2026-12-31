@@ -464,13 +464,11 @@ describe("limits", () => {
     expect(s.status()).toEqual({ Hero: "done" });
   });
 
-  it("starts nothing while the machine has no room", async () => {
-    const stop = new AbortController();
-    setTimeout(() => stop.abort(new Error("enough")), 500);
-    expect(await s.run(good, { admits: () => false, signal: stop.signal })).toMatchObject({
-      end: "paused",
-    });
-    expect(s.seen).toEqual([]);
+  it("goes on, one agent at a time, while the machine has no room for a second", async () => {
+    await s.run(good, { admits: () => false });
+    const status = Object.values(s.status());
+    expect(status.length).toBeGreaterThan(1);
+    expect(new Set(status)).toEqual(new Set(["done"]));
   });
 });
 
