@@ -15,6 +15,9 @@ import { unreadablePage } from "../diff/page-inventory.ts";
  * Bounds: a total time, requests at once, a delay between one worker's requests (robots.txt's
  * crawl-delay when longer), a page cap. A bound that stops it makes the inventory `partial`, with the
  * number of requests it left; never a complete inventory with fewer routes.
+ *
+ * When most of the pages that answered have a structure this reading does not recognise, it fails: the
+ * few templates left would be planned on as if they were the store.
  */
 import { parseRobots } from "../diff/robots.ts";
 import { parseSitemap } from "../diff/sitemap.ts";
@@ -30,7 +33,9 @@ import {
   blockedPage,
   buildInventory,
   readStructure,
+  unrecognised,
 } from "./inventory.ts";
+import { classifyLiveStack } from "./sources/classify.ts";
 import { extractSameOriginLinks, isDisallowedByRobots } from "./routes.ts";
 
 export const DEFAULT_BOUNDS: InventoryBounds = {
@@ -47,6 +52,8 @@ const PAGE_TIMEOUT_MS = 20_000;
 const MAX_SITEMAPS = 500;
 const MAX_SITEMAP_URLS = 50_000;
 const MAX_CRAWL_DELAY_MS = 10_000;
+const PLATFORM_OWN = "the platform's own page (checkout, login, account)";
+const PLATFORM_PAGE = /^\/(?:checkout|orderplaced)(?:\/|$)/i;
 const UA = "Mozilla/5.0 (compatible; parity-cli/0.1; +https://github.com/decocms/parity)";
 
 export interface CrawlOptions {
@@ -209,7 +216,17 @@ export async function crawlInventory(o: CrawlOptions, deps: CrawlDeps = {}): Pro
 
   // ---- reading pages --------------------------------------------------------------------------------
   const reads: CrawlRecord["reads"] = new Map();
+  let unknown = 0;
+  let stack = "unknown";
+  let homeId: string | undefined;
   const readOne = async (path: string) => {
+    // The commerce platform serves these on every storefront: nothing of them is ported.
+    if (routes.get(path)?.kind === "auth" || PLATFORM_PAGE.test(path)) {
+      reads.set(path, {
+        notRead: `${PLATFORM_OWN}: not requested`,
+      });
+      return;
+    }
     if (isDisallowedByRobots(path, robots)) {
       reads.set(path, { notRead: "robots.txt disallows it: not requested" });
       return;
@@ -236,21 +253,41 @@ export async function crawlInventory(o: CrawlOptions, deps: CrawlDeps = {}): Pro
       reads.set(path, { status: r.status, error: `HTTP ${r.status}` });
       return;
     }
-    const soft = unreadablePage(r.status, html);
+    // What a visitor sees. A platform's page carries up to 12 MB of JSON, and each DOM parse of it is
+    // most of a second in which no other request moves.
+    const visible = html.replace(/<(script|template)\b[\s\S]*?<\/\1>/gi, "");
+    const soft = unreadablePage(r.status, visible);
     if (soft) {
       reads.set(path, { status: r.status, error: soft });
       return;
     }
     const structure = readStructure(html);
-    if (!structure.sections.length) {
-      reads.set(path, {
-        status: r.status,
-        notRead: "no section in the server HTML: rendered client-side, or not a page",
-      });
+    const page = structure.page;
+    // An address the store does not know, answered with its home: neither a home nor a template. By the
+    // page's id and not its kind, since a theme may declare a second home (`#outlet`) on its own route.
+    if (path !== "/" && page && page.id === homeId) {
+      reads.set(path, { status: r.status, sameAs: "/" });
       return;
     }
-    reads.set(path, { status: r.status, structure });
-    for (const l of extractSameOriginLinks(html, url)) {
+    const route = routes.get(path);
+    if (path === "/") homeId = page?.id;
+    else if (page && route) {
+      // `/` alone is the home. A listing at a search URL stays a search: the platform's id is one for both.
+      const said = page.kind === "home" ? "other" : page.kind;
+      if (!(said === "plp" && route.kind === "search")) route.kind = said;
+      route.kindFrom = "page";
+      if (said === "auth") {
+        reads.set(path, { status: r.status, notRead: PLATFORM_OWN });
+        return;
+      }
+    }
+    const why = unrecognised(structure);
+    if (why) {
+      unknown++;
+      if (stack === "unknown") stack = classifyLiveStack(html).frontend;
+    }
+    reads.set(path, { status: r.status, ...(why ? { notRead: why } : { structure }) });
+    for (const l of extractSameOriginLinks(visible, url)) {
       // A header or footer link is the store's navigation, on whichever page; a link in the body was crawled.
       add(l.path, l.zone === "content" ? "crawl" : "nav", path);
     }
@@ -276,8 +313,10 @@ export async function crawlInventory(o: CrawlOptions, deps: CrawlDeps = {}): Pro
   const hasSitemap = () => sitemaps.urls > 0;
   const select = (): { take: string[]; all: number } => {
     const taken = new Map<string, number>();
+    // By the URL's kind, the only one an unread route has: a landing page read under a listing's URL
+    // spends the listings' sample, not the one of landing pages still to read.
     for (const p of reads.keys()) {
-      const k = routes.get(p)?.kind ?? "other";
+      const k = classifyPath(p);
       taken.set(k, (taken.get(k) ?? 0) + 1);
     }
     const want = (kind: string) => (kind === "home" ? 1 : kind === "other" ? b.maxOther : b.sample);
@@ -335,6 +374,13 @@ export async function crawlInventory(o: CrawlOptions, deps: CrawlDeps = {}): Pro
           .slice(0, 3)
           .join("; ") || "nothing answered"
       }`,
+      inventory,
+    };
+  const read = [...reads.values()].filter((r) => r.structure).length;
+  if (unknown > read)
+    return {
+      ok: false,
+      error: `the structure of ${unknown} of the ${unknown + read} pages that answered was not recognised${stack === "unknown" ? "" : ` (${stack} markup)`}: ${read} pages are not the store`,
       inventory,
     };
   return { ok: true, inventory };

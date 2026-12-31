@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { LocalSource, RemoteSource } from "./hub-migration.ts";
@@ -15,6 +15,15 @@ import type { LocalSource, RemoteSource } from "./hub-migration.ts";
  * `orgId` on an entry is its owner, for a hub where people sign in (docs/hub.md).
  */
 export const DEFAULT_CONFIG = join(homedir(), ".config", "parity", "hub.json");
+
+/** Whose migration `dir` is where people sign in (`orgId`, when an owner is recorded); null = no sign-in, as far as this machine says. */
+export function signedInOwner(dir: string, config = DEFAULT_CONFIG): { orgId?: string } | null {
+  const real = (p: string) => (existsSync(p) ? realpathSync(p) : p);
+  // An unreadable file throws: whose migration this is cannot be told, and the operator's account is not the guess.
+  const entry = (existsSync(config) ? loadHubConfig(config) : []).find((m) => "dir" in m && real(m.dir) === real(dir));
+  if (!entry?.orgId && !process.env.PARITY_HUB_SIGN_IN_ORG?.trim()) return null;
+  return { orgId: entry?.orgId };
+}
 
 export const slug = (s: string) =>
   s

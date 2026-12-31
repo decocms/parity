@@ -5,7 +5,7 @@
  *
  * Three rules the numbers hang on:
  * - A route that was asked for and could not be read (a block page, a challenge, no answer, a page
- *   with no section in its HTML) is `notRead`, never a template with no sections. An empty page and
+ *   with no section in its HTML or nothing but one anonymous wrapper) is `notRead`, never a template with no sections. An empty page and
  *   one we were refused look the same in a list of sections, and the first reads as "nothing here".
  * - A template is a page KIND plus the ordered sections it renders. Content (which product, which
  *   price) never enters it, and neither does a section the markup renders for one viewport only:
@@ -17,7 +17,12 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as cheerio from "cheerio";
-import { type PlatformSection, platformSections } from "../engine/platforms/index.ts";
+import {
+  type PlatformApp,
+  type PlatformPage,
+  type PlatformSection,
+  platformSections,
+} from "../engine/platforms/index.ts";
 import type { PageKind } from "../engine/sitemap-discover.ts";
 import { normPath } from "./coverage.ts";
 import type { MigrationPlan } from "./plan.ts";
@@ -29,6 +34,10 @@ export type RouteSource = "sitemap" | "nav" | "crawl" | "platform";
 export interface InventoryRoute {
   path: string;
   kind: PageKind;
+  /** What gave `kind`: the platform's markup of the page read, or the shape of its URL. */
+  kindFrom?: "page" | "url";
+  /** It answered 200 with this route's page (the home's): no page of its own. */
+  sameAs?: string;
   /** Every place it was found, in the order found. */
   found: RouteSource[];
   /** The HTTP status when it was requested; absent = sampled out, never requested. 0 = no answer. */
@@ -66,7 +75,14 @@ export interface InventoryTemplate {
   of: { routes: number; read: number };
 }
 
-export type AttentionType = "landing" | "orphan" | "unlisted" | "redirect" | "error" | "not-read";
+export type AttentionType =
+  | "landing"
+  | "orphan"
+  | "unlisted"
+  | "redirect"
+  | "error"
+  | "not-read"
+  | "home-copy";
 
 export interface AttentionItem {
   type: AttentionType;
@@ -74,13 +90,11 @@ export interface AttentionItem {
   detail: string;
 }
 
-export interface InventoryApp {
-  vendor: string;
-  name: string;
-  major: number;
-  origin: "native" | "own" | "third-party";
-  /** Section ids it ships. */
+export interface InventoryApp extends PlatformApp {
+  /** Where it is used: section ids (it ships the section or something inside it), or a platform slot. */
   sections: string[];
+  /** The templates it is in. */
+  templates: string[];
   /** reuse / leave out / port: the owner's, in the next slice (#1067). Never decided here. */
   decision: null;
 }
@@ -221,11 +235,29 @@ function genericSections(html: string): PlatformSection[] {
 }
 
 /** The page's sections, from its platform's markup when an adapter reads it, else from its landmarks. */
-export function readStructure(html: string): {
+export function readStructure(html: string): PageStructure {
+  return platformSections(html) ?? { platform: null, sections: genericSections(html) };
+}
+
+export interface PageStructure {
   platform: string | null;
   sections: PlatformSection[];
-} {
-  return platformSections(html) ?? { platform: null, sections: genericSections(html) };
+  /** Absent, as `page`: the platform's markup does not say. */
+  apps?: Array<{ app: PlatformApp; in: string }>;
+  page?: PlatformPage;
+}
+
+/**
+ * Why a page's structure says nothing, or null. One anonymous `div` with no platform's markup is the
+ * app shell around the page: as a template, every page of the store is the same one.
+ */
+export function unrecognised(s: PageStructure): string | null {
+  if (!s.sections.length)
+    return "no section in the server HTML: rendered client-side, or not a page";
+  const only = s.sections.length === 1 ? s.sections[0]?.id : undefined;
+  return !s.platform && only && /^div(?:[.#]|$)/.test(only)
+    ? `structure not recognised: the whole page is one anonymous block (${only})`
+    : null;
 }
 
 /**
@@ -256,7 +288,10 @@ export interface CrawlRecord {
   sitemaps: Inventory["sitemaps"];
   outOfScope: number;
   /** In the order found. */
-  routes: Map<string, { kind: PageKind; found: RouteSource[]; linkedFrom: string[] }>;
+  routes: Map<
+    string,
+    { kind: PageKind; kindFrom?: "page" | "url"; found: RouteSource[]; linkedFrom: string[] }
+  >;
   /** Each request: its status, where it redirected, why it was not read, and what a read page held. */
   reads: Map<
     string,
@@ -266,7 +301,8 @@ export interface CrawlRecord {
       redirect?: string;
       notRead?: string;
       error?: string;
-      structure?: { platform: string | null; sections: PlatformSection[] };
+      sameAs?: string;
+      structure?: PageStructure;
     }
   >;
 }
@@ -338,12 +374,17 @@ export function buildInventory(c: CrawlRecord): Inventory {
   });
 
   const apps = new Map<string, InventoryApp>();
-  for (const s of sections) {
-    if (!s.app) continue;
-    const key = `${s.app.vendor}.${s.app.name}@${s.app.major}`;
-    const a = apps.get(key) ?? { ...s.app, sections: [], decision: null };
-    a.sections.push(s.id);
-    apps.set(key, a);
+  for (const [path, template] of templateOf) {
+    const s = c.reads.get(path)?.structure;
+    const uses =
+      s?.apps ?? s?.sections.flatMap((x) => (x.app ? [{ app: x.app, in: x.id }] : [])) ?? [];
+    for (const { app, in: where } of uses) {
+      const key = `${app.vendor}.${app.name}@${app.major}`;
+      const a = apps.get(key) ?? { ...app, sections: [], templates: [], decision: null };
+      if (!a.sections.includes(where)) a.sections.push(where);
+      if (!a.templates.includes(template)) a.templates.push(template);
+      apps.set(key, a);
+    }
   }
 
   const routes: InventoryRoute[] = [];
@@ -353,10 +394,12 @@ export function buildInventory(c: CrawlRecord): Inventory {
     routes.push({
       path,
       kind: r.kind,
+      kindFrom: r.kindFrom ?? "url",
       found: r.found,
       ...(read?.status !== undefined ? { status: read.status } : {}),
       ...(read?.redirect ? { redirect: read.redirect } : {}),
       ...(read?.notRead ? { notRead: read.notRead } : {}),
+      ...(read?.sameAs ? { sameAs: read.sameAs } : {}),
       ...(templateOf.has(path) ? { template: templateOf.get(path) } : {}),
       ...(r.linkedFrom.length ? { linkedFrom: r.linkedFrom.slice(0, MAX_LINKED_FROM) } : {}),
     });
@@ -370,6 +413,14 @@ export function buildInventory(c: CrawlRecord): Inventory {
     const linked = r.linkedFrom.length
       ? `, linked from ${r.linkedFrom.slice(0, 3).join(", ")}`
       : "";
+    if (read?.sameAs) {
+      attention.push({
+        type: "home-copy",
+        path,
+        detail: `HTTP 200 with the page of ${read.sameAs}: a broken address, not a page${linked}`,
+      });
+      continue;
+    }
     if (r.kind === "other" && templateOf.has(path))
       attention.push({
         type: "landing",
@@ -378,12 +429,12 @@ export function buildInventory(c: CrawlRecord): Inventory {
       });
     // Only for landing and content pages: products and categories are linked from listings this crawl
     // reads one level of, so "linked from nowhere" would be true of most of them and mean nothing.
-    if (r.kind === "other" && r.found.includes("sitemap") && !r.linkedFrom.length && pagesRead)
-      attention.push({
-        type: "orphan",
-        path,
-        detail: `in the sitemap, linked from none of the ${pagesRead} pages read`,
-      });
+    const orphan =
+      r.kind === "other" && r.found.includes("sitemap") && !r.linkedFrom.length && pagesRead
+        ? `in the sitemap, linked from none of the ${pagesRead} pages read`
+        : null;
+    // One route, one item: that it redirects says more than that nothing links to it.
+    if (orphan && !read?.redirect) attention.push({ type: "orphan", path, detail: orphan });
     if (
       hasSitemap &&
       path !== "/" &&
@@ -396,7 +447,7 @@ export function buildInventory(c: CrawlRecord): Inventory {
       attention.push({
         type: "redirect",
         path,
-        detail: `HTTP ${read.status ?? "?"} → ${read.redirect}`,
+        detail: `HTTP ${read.status ?? "?"} → ${read.redirect}${orphan ? `; ${orphan}` : ""}`,
       });
     else if (read.error) attention.push({ type: "error", path, detail: `${read.error}${linked}` });
     else if (read.notRead) attention.push({ type: "not-read", path, detail: read.notRead });

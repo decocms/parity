@@ -16,6 +16,8 @@ import {
   totalTouches,
 } from "../migrate/plan.ts";
 import { timeReport } from "../commands/time.ts";
+import { costReport } from "../commands/cost.ts";
+import { COST_BY } from "../timeline/cost.ts";
 import { listRuns, loadRun } from "../storage/fs.ts";
 import { designTools } from "./design-tools.ts";
 import { type ToolDef, fail, json, ok } from "./rpc.ts";
@@ -46,6 +48,8 @@ export interface ToolContext {
   prodUrl?: string;
   /** Read the DESIGN_* tools from the hosted figma-file instead of `<planDir>/design/source.fig`. */
   designRemote?: boolean;
+  /** The hub's machine prices (its settings); absent = `PARITY_MACHINE_PRICES`. */
+  machinePrices?: () => string | undefined;
 }
 
 const STR = { type: "string" } as const;
@@ -109,6 +113,23 @@ export function createTools(ctx: ToolContext): ToolDef[] {
         "How long the migration took and why it stopped: wall, active and stopped time (by reason; `unknown` is a stop nobody recorded, never counted as work), per phase and round, work time by agent x outcome, tokens by agent and account label. `noData: true` means nothing was measured. Optional `round` scopes it to one round.",
       inputSchema: { type: "object", properties: { round: { type: "number" } }, additionalProperties: false },
       handler: (args) => json(timeReport(ctx.planDir, { round: typeof args.round === "number" ? args.round : undefined })),
+    },
+    {
+      name: "COST",
+      description:
+        "What the migration cost: model (usage ledger) plus machine (worker task seconds x a price per kind of worker). `measuredUsd` = reported by the provider, `estimatedUsd` = tokens x the price table; machine seconds are measured, their price is the operator's figure. `totalUsd: null` = some part is unknown (`knownUsd` is then a floor); machine `price: \"not set\"` = time shown, no price; `\"not recorded\"` = the log has no worker task (an old log). Optional `by`: page | card | phase | role | worker | step.",
+      inputSchema: {
+        type: "object",
+        properties: { by: { type: "string", enum: [...COST_BY] } },
+        additionalProperties: false,
+      },
+      handler: (args) => {
+        const r = costReport(ctx.planDir, {
+          by: typeof args.by === "string" ? args.by : undefined,
+          machinePrices: ctx.machinePrices?.(),
+        });
+        return "error" in r ? fail(r.error) : json(r);
+      },
     },
     {
       name: "PLAN_STATUS",

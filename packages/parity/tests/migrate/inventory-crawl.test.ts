@@ -3,7 +3,7 @@ import { type Server, createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
-import { storeInventoryCommand } from "../../src/commands/store-inventory.ts";
+import { describeInventory, storeInventoryCommand } from "../../src/commands/store-inventory.ts";
 import { crawlInventory } from "../../src/migrate/inventory-crawl.ts";
 import type { Inventory } from "../../src/migrate/inventory.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
@@ -293,6 +293,71 @@ describe("parity inventory: an IO-shaped store", () => {
   });
 });
 
+describe("parity inventory: the kind the platform's markup says", () => {
+  it("wins over the URL for a page read; an unknown address answered with the home is one item", async () => {
+    const hero = (id: string): Array<[string, string]> => [
+      [`rich-text#${id}`, block("vtex", "rich-text", 0, `rich-text#${id}`)],
+    ];
+    const pages: Record<string, string> = {
+      "/": "store.home",
+      "/verao": "store.custom#verao", // a department's URL shape
+      "/roupas/camisas": "store.search#category", // a content page's
+      "/outlet": "store.home#outlet", // a home of its own, not the home
+      "/busca": "store.search#busca",
+      "/acesso-cliente": "store.login",
+      "/quebrado”": "store.home",
+      "/quebrado”/p": "store.home",
+    };
+    const store = await serve((raw) => {
+      const path = decodeURIComponent(raw);
+      if (path === "/sitemap.xml")
+        return [
+          200,
+          urlset(store.url, [...Object.keys(pages).filter((p) => !p.includes("”")), "/longe"]),
+        ];
+      const id = pages[path];
+      if (!id) return undefined;
+      const links = path === "/" ? `<a href="/quebrado”">x</a><a href="/quebrado”/p">y</a>` : "";
+      return [200, ioPage(id, hero(id), `<h1>${id}</h1>`, links)];
+    });
+    try {
+      const r = await crawlInventory({ prod: store.url, bounds: { delayMs: 0, sample: 4 } });
+      expect(r.ok).toBe(true);
+      if (!r.ok) return;
+      const inv = r.inventory;
+      const kind = (p: string) => {
+        const x = inv.routes.find((y) => decodeURIComponent(y.path) === p);
+        return [x?.kind, x?.kindFrom];
+      };
+      expect(kind("/")).toEqual(["home", "url"]);
+      expect(kind("/verao")).toEqual(["other", "page"]);
+      expect(kind("/roupas/camisas")).toEqual(["plp", "page"]);
+      expect(kind("/outlet")).toEqual(["other", "page"]);
+      expect(kind("/busca")).toEqual(["search", "page"]);
+      expect(kind("/longe")).toEqual(["plp", "url"]); // a 404: nothing said what it is
+      expect(inv.templates.map((t) => t.kind).sort()).toEqual([
+        "home",
+        "other",
+        "other",
+        "plp",
+        "search",
+      ]);
+      expect(inv.templates.find((t) => t.kind === "home")?.count).toBe(1);
+      const login = inv.routes.find((x) => x.path === "/acesso-cliente");
+      expect(login).toMatchObject({ kind: "auth", status: 200 });
+      expect(login?.notRead).toContain("the platform's own page");
+      const broken = inv.attention.filter((a) => decodeURIComponent(a.path).includes("quebrado”"));
+      expect(broken.map((a) => a.type)).toEqual(["home-copy", "home-copy"]);
+      expect(broken[0]?.detail).toContain("linked from /");
+      const copies = inv.routes.filter((x) => x.sameAs === "/");
+      expect(copies).toHaveLength(2);
+      expect(copies.every((x) => !x.template && x.kind !== "home")).toBe(true);
+    } finally {
+      await store.close();
+    }
+  });
+});
+
 // ---- a store of another platform ----------------------------------------------------------------------
 
 function plainStore(base: () => string) {
@@ -363,6 +428,72 @@ describe("parity inventory: a store with no platform markup", () => {
     ]);
     expect(pdps[0]?.viewportOnly).toEqual(["section.app-banner"]);
     expect(inv.templates.map((t) => t.kind).sort()).toEqual(["home", "other", "pdp", "plp"]);
+  });
+});
+
+// ---- pages with no structure to read ------------------------------------------------------------------
+
+describe("parity inventory: a structure nobody recognises", () => {
+  /** `shells` of the eight pages are one anonymous wrapper; the rest have landmarks. */
+  const shellStore = (base: () => string, shells: number) => (path: string) => {
+    const paths = ["/", ...Array.from({ length: 7 }, (_, i) => `/pages/p${i}`)];
+    if (path === "/sitemap.xml")
+      return [200, urlset(base(), [...paths, "/login", "/checkout"])] as [number, string];
+    const i = paths.indexOf(path);
+    if (i < 0) return undefined;
+    if (path === "/pages/p6")
+      return [301, "", { location: "/pages/p0" }] as [number, string, Record<string, string>];
+    const body =
+      i >= paths.length - 1 - shells
+        ? `<div class="styles"></div><div class="render-container"><p>Page ${i}</p><a href="/pages/p1">x</a></div>`
+        : `<header class="top">Acme</header><main><section class="hero">Page ${i}</section></main>`;
+    return [200, `<html><body>${body}</body></html>`] as [number, string];
+  };
+  const run = async (shells: number) => {
+    const store = await serve(shellStore(() => store.url, shells));
+    try {
+      return {
+        r: await crawlInventory({ prod: store.url, bounds: { delayMs: 0 } }),
+        hits: store.hits,
+      };
+    } finally {
+      await store.close();
+    }
+  };
+
+  it("most pages unrecognised: fails with the count, never a complete inventory of the few read", async () => {
+    const { r } = await run(4);
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.error).toContain("the structure of 4 of the 7 pages that answered was not recognised");
+    expect(r.inventory?.templates.flatMap((t) => t.sections)).not.toContain("div.render-container");
+  });
+
+  it("a few unrecognised: those are not read; the platform's own pages are neither requested nor templates", async () => {
+    const { r, hits } = await run(2);
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    const inv = r.inventory;
+    expect(inv.routes.filter((x) => x.notRead?.includes("one anonymous block"))).toHaveLength(2);
+    for (const path of ["/login", "/checkout"]) {
+      const route = inv.routes.find((x) => x.path === path);
+      expect(route?.notRead).toContain("the platform's own page");
+      expect(route?.kind).not.toBe("plp");
+      expect(hits).not.toContain(path);
+    }
+    expect(inv.templates.map((t) => t.kind).sort()).toEqual(["home", "other"]);
+    // A redirect that is also an orphan is one item, and says both.
+    const p6 = inv.attention.filter((a) => a.path === "/pages/p6");
+    expect(p6).toHaveLength(1);
+    expect(p6[0]).toMatchObject({ type: "redirect" });
+    expect(p6[0]?.detail).toContain("linked from none");
+    // In the text, each type once with its count and a few examples; the JSON keeps every item.
+    const orphans = inv.attention.filter((a) => a.type === "orphan");
+    expect(orphans.length).toBeGreaterThan(3);
+    const text = describeInventory(inv).split("\n");
+    expect(text).toContain(`  orphan ${orphans.length}`);
+    expect(text).toContain(`    … ${orphans.length - 3} more`);
+    expect(text.filter((l) => l.includes("in the sitemap, linked from none")).length).toBe(4);
   });
 });
 

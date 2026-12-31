@@ -17,6 +17,7 @@ import { collectAgentUsage } from "../llm/agent-usage.ts";
 import { readPrices, summarizeUsage } from "../llm/usage.ts";
 import { agentsReport } from "../timeline/agents.ts";
 import { timeReport } from "../commands/time.ts";
+import { costReport } from "../commands/cost.ts";
 import { capacityView, milestonesReport } from "../hub/milestones.ts";
 import { readiness } from "../hub/readiness.ts";
 import { routesPreviewFor, routesScopeView } from "../commands/routes.ts";
@@ -91,6 +92,8 @@ export interface LocalSource {
    * ever read as an owner. Absent = with sign-in on, nobody reaches it.
    */
   orgId?: string;
+  /** The hub's machine prices, read at each request (the settings page edits them live); absent = `PARITY_MACHINE_PRICES`. */
+  machinePrices?: () => string | undefined;
 }
 export interface RemoteSource {
   id: string;
@@ -141,7 +144,7 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
   const output = opts.output ?? defaultOutput(opts.dir);
   const prodUrl = opts.prodUrl ?? readState()?.source?.prodUrl;
   const outputIsDefault = opts.output === undefined;
-  const ctx = { planDir: opts.dir, output, outputIsDefault, prodUrl, candUrl: opts.candUrl };
+  const ctx = { planDir: opts.dir, output, outputIsDefault, prodUrl, candUrl: opts.candUrl, machinePrices: opts.machinePrices };
   const cockpitCtx: CockpitContext = {
     planDir: opts.dir,
     output,
@@ -202,6 +205,11 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
     if (path === "/api/time" && req.method === "GET") {
       const r = Number(url.searchParams.get("round"));
       return sendJson(res, 200, timeReport(opts.dir, { round: url.searchParams.has("round") && Number.isInteger(r) ? r : undefined }));
+    }
+    if (path === "/api/cost" && req.method === "GET") {
+      collectForHub(opts.dir);
+      const r = costReport(opts.dir, { by: url.searchParams.get("by") ?? undefined, machinePrices: opts.machinePrices?.() });
+      return sendJson(res, "error" in r ? 400 : 200, r);
     }
     if (path === "/api/milestones" && req.method === "GET") return sendJson(res, 200, milestonesReport(opts.dir, { output, outputIsDefault }));
     if (path === "/api/capacity" && req.method === "GET") return sendJson(res, 200, capacityView(opts.dir));

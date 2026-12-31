@@ -103,6 +103,7 @@ import {
   lessonListCommand,
   lessonPromoteCommand,
   lessonRetireCommand,
+  lessonStatsCommand,
   lessonWithdrawCommand,
 } from "./commands/lesson.ts";
 import { listCommand, listModulesCommand } from "./commands/list.ts";
@@ -163,6 +164,7 @@ import {
   sweepScheduleCommand,
 } from "./commands/sweep.ts";
 import { timeCommand } from "./commands/time.ts";
+import { costCommand } from "./commands/cost.ts";
 import { timelineCommand } from "./commands/timeline.ts";
 import { usageCommand } from "./commands/usage.ts";
 import { varianceCommand } from "./commands/variance.ts";
@@ -1370,9 +1372,26 @@ program
   .option("--dir <dir>", "Directory holding events.jsonl (the target's .parity/)", ".parity")
   .option("--round <n>", "Only one round (events carrying a numeric `round`)")
   .option("--transcripts <dir>", "A Claude Code project dir to search for transcripts when events do not point at them")
+  .option("--steps", "Per kind of step instead: total, count, median and p90; the longest ones; work done again; waiting by reason; wall and summed time apart", false)
+  .option("--top <n>", "With --steps: how many of the longest spans to list (default 10)")
+  .option("--compare <dir>", "With --steps: another migration's .parity (or a copy of one round's) to compare kind by kind")
   .option("--json", "Emit the report as JSON", false)
   .action((opts) => {
     process.exit(timeCommand(opts));
+  });
+
+program
+  .command("cost")
+  .description(
+    "What a migration cost: model (llm-usage.jsonl) plus machine (the worker tasks' spans in events.jsonl, priced per kind of worker). Measured and estimated are apart: a cost the provider reported vs tokens times the price table; machine seconds are measured, their price is the operator's own figure. No price for a kind of worker = its time is shown and the price reads `not set`, never 0; an old log without spans says machine time `not recorded`. Exit 0, or 2 on no data or bad input.",
+  )
+  .option("--dir <dir>", "Directory holding events.jsonl and llm-usage.jsonl (the target's .parity/)", ".parity")
+  .option("--by <key>", "Group by page | card | phase | role | worker | step")
+  .option("--machine-prices <json>", 'Price per kind of worker, e.g. \'{"local":{"watts":120,"usdPerKwh":0.2},"container":{"usdPerHour":0.08}}\'; or PARITY_MACHINE_PRICES')
+  .option("--prices <file>", "Model price table (USD per million tokens, per model id); or PARITY_PRICES")
+  .option("--json", "Emit the report as JSON", false)
+  .action((opts) => {
+    process.exit(costCommand(opts));
   });
 
 program
@@ -1468,6 +1487,7 @@ program
 
 program
   .command("lesson")
+  .alias("lessons")
   .description(
     "Evidence-gated lessons (`.parity/lessons.json`): a cue + an action + the run findings that proved it. `add` refuses a lesson with no evidence; `list` shows only active ones (what dispatch prompts paste); `retire` takes one out with a reason; `withdraw` removes a reversed finding's evidence and retires every lesson left with none. `plan verify <c> fail`, `plan audit` and `accept --id` withdraw automatically. With a shared home, `promote` shares lessons across migrations of the same stack, `list` merges them in marked by origin, and `draft-knowledge` prints a scrubbed draft for skills/knowledge/. See docs/lessons.md.",
   )
@@ -1496,7 +1516,7 @@ program
   )
   .addCommand(
     new Command("retire")
-      .argument("<id>", "The lesson id (l-<n>)")
+      .argument("<id>", "The lesson id (l-<n>), or a finding of this run (f-<hash>)")
       .requiredOption("--reason <why>", "Why it no longer holds — required")
       .option("--dir <dir>", "The target's .parity/", ".parity")
       .action((id, opts) => {
@@ -1513,6 +1533,17 @@ program
       .option("--dir <dir>", "The target's .parity/", ".parity")
       .action((ref, opts) => {
         process.exit(lessonWithdrawCommand(ref, opts));
+      }),
+  )
+  .addCommand(
+    new Command("stats")
+      .description(
+        "What the hub's agents were given, what they said they used, and how many cards closed at first pass with and without it; then the findings of this run. Rates only with enough closed cards on both sides.",
+      )
+      .option("--json", "Emit JSON", false)
+      .option("--dir <dir>", "The target's .parity/", ".parity")
+      .action((opts) => {
+        process.exit(lessonStatsCommand(opts));
       }),
   )
   .addCommand(

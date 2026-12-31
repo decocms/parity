@@ -132,11 +132,19 @@ export function describeInventory(inv: Inventory): string {
   if (inv.apps.length) {
     out.push(`apps ${inv.apps.length} (decision: none yet):`);
     for (const a of inv.apps)
-      out.push(`  ${a.vendor}.${a.name}@${a.major}  ${a.origin}  ${a.sections.length} sections`);
+      out.push(
+        `  ${a.vendor}.${a.name}@${a.major}  ${a.origin}  in ${a.sections.length} sections of ${a.templates.length} templates`,
+      );
   }
   if (inv.attention.length) {
-    out.push(`to look at ${inv.attention.length}:`);
-    for (const a of inv.attention) out.push(`  ${a.type.padEnd(9)} ${a.path}  ${a.detail}`);
+    out.push(`to look at ${inv.attention.length} (every one: --json):`);
+    const byType = new Map<string, typeof inv.attention>();
+    for (const a of inv.attention) byType.set(a.type, [...(byType.get(a.type) ?? []), a]);
+    for (const [type, items] of byType) {
+      out.push(`  ${type} ${items.length}`);
+      for (const a of items.slice(0, 3)) out.push(`    ${a.path}  ${a.detail}`);
+      if (items.length > 3) out.push(`    … ${items.length - 3} more`);
+    }
   }
   return out.join("\n");
 }

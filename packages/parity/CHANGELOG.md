@@ -21,6 +21,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   "not measured" when nothing is. In the hub it is the run's first step, run beside repo-setup and the template;
   triage and porting wait for it, and a failed one stops the run before triage with its reason.
   `GET /api/inventory` and the `INVENTORY` tool serve it.
+* **The inventory reads VTEX IO stores whose block tree is in a template of its own (#1066, #1078).** Header and
+  footer blocks are sections, each app comes from the block's `component`, and apps nested in layout rows are
+  listed with where they are used. A page that is one anonymous wrapper is `not-read`, and an inventory where most
+  pages are fails (exit 2; the hub stops before triage) instead of ending `complete`. `/checkout`, `/login` and
+  `/account` are not requested and make no template; `/checkout` and `/cart` no longer classify as a listing. The
+  text output groups what to look at by type, and pages with megabytes of embedded JSON are parsed about ten times faster. The kind
+  of a page read is the one the platform's markup says, not its URL's (`kindFrom` on each route), and an address
+  that answers 200 with the home is a `home-copy` to look at, not a template.
+* **What one hub agent finds out, the others know (#1073).** An agent of a page loop or of porting can report what it
+  worked out (how the store installs, builds, starts or tests, a selector, a cause). The hub gives it to the next
+  dispatch it fits, on any worker, marked as not proven, and says when the problem at hand is one already worked out. It
+  becomes a lesson in `lessons.json` only when the change was merged, measured at the target and passed QA; a refusal or
+  a reversal withdraws it. `parity lesson stats` (also `parity lessons stats`) shows what was given and used, and the
+  cards closed at first pass with and without. A signed-in organization's migration no longer reads or writes the
+  machine's shared lessons home. See `docs/lessons.md`.
+* **The cost and the time of every step (#1072).** The hub's workers write spans on the event log (`span-start` /
+  `span-stop`, or one `span` line with its duration): the task, with the worker that ran it, its kind and size, the
+  wait for its slot, the checkout, the install (and whether its cache was warm), the build or gate command, and the
+  wait for a preview deploy. Durations come from the monotonic clock, and a killed process leaves a span that reads
+  "not closed", never a long step. Agents, page-loop steps, measurements, halts and parked questions are read from
+  their own events, not written twice, so an old log still gives what it can and says what it cannot.
+  `parity time --steps [--top N] [--compare <dir>]` gives per kind of step the count, total, median and p90, the
+  longest ones, the work done again, and the waiting by reason, with wall and summed time apart. `parity cost [--by
+  page|card|phase|role|worker|step]`, `GET /api/cost` and the MCP tool `COST` give model plus machine, measured and
+  estimated apart. Machine seconds are priced per kind of worker from the hub's new `machinePrices` setting (or
+  `PARITY_MACHINE_PRICES` / `--machine-prices`): `usdPerHour`, or `watts` and `usdPerKwh`. With no price, the time is
+  shown and the price reads "not set", never 0.
 
 * **The hub plans after the inventory, and the plan holds every template (#1078).** The `plan` step waits for the
   inventory (a failed one is tried again, then a person is asked there), and asks the capture for one page of each

@@ -1,5 +1,4 @@
 /** `parity loop page <path>`: what the hub's page loop would do next, and with `--run` the loop itself (#905). */
-import { existsSync, realpathSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { type ApprovalVerifier, closedApprovals } from "../hub/approval-seal.ts";
@@ -17,7 +16,7 @@ import { loadRouterInput } from "../hub/router-input.ts";
 import { route } from "../hub/router.ts";
 import { KEY_ENV } from "../server/credential-box.ts";
 import { type OrgCredential, type OrgTools, createOrgAccounts } from "../server/hub-accounts.ts";
-import { DEFAULT_CONFIG, loadHubConfig } from "../server/hub-config.ts";
+import { DEFAULT_CONFIG, signedInOwner } from "../server/hub-config.ts";
 
 /**
  * Where people sign in, a migration runs on its organization's credentials, Claude's and its tools', and on no other (#909).
@@ -25,12 +24,8 @@ import { DEFAULT_CONFIG, loadHubConfig } from "../server/hub-config.ts";
  * Undefined = no owner is recorded and no sign-in is configured here: the machine's pool or login, as before.
  */
 export function orgAccess(dir: string, config = DEFAULT_CONFIG) {
-  const real = (p: string) => (existsSync(p) ? realpathSync(p) : p);
-  // An unreadable file throws: whose migration this is cannot be told, and the operator's account is not the guess.
-  const entry = (existsSync(config) ? loadHubConfig(config) : []).find(
-    (m) => "dir" in m && real(m.dir) === real(dir),
-  );
-  if (!entry?.orgId && !process.env.PARITY_HUB_SIGN_IN_ORG?.trim()) return undefined;
+  const owner = signedInOwner(dir, config);
+  if (!owner) return undefined;
   const state = dirname(config);
   // Read once and dropped, as the hub does: the commands this process starts inherit its environment.
   const key = process.env[KEY_ENV];
@@ -40,7 +35,7 @@ export function orgAccess(dir: string, config = DEFAULT_CONFIG) {
     key,
     keyFile: join(state, "hub-credentials.key"),
   });
-  return orgs.forLoop(entry?.orgId);
+  return orgs.forLoop(owner.orgId);
 }
 
 /**
