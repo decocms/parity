@@ -16,6 +16,7 @@ import { type MigrationPlan, type PageStatus, isExpired } from "../migrate/plan.
 import { transpilerFor } from "../migrate/targets/index.ts";
 import type { ParkInput, Question } from "../questions.ts";
 import { type RoutesResolution, inScope } from "../scope/routes.ts";
+import { SUPERVISED } from "./contract.ts";
 import { devServer, heldBlocks } from "./go-live-sources.ts";
 import type { nextAfterGoLiveSources } from "./go-live-sources.ts";
 import type { nextAfterVerification } from "./round-verify.ts";
@@ -93,6 +94,8 @@ export interface RunState {
   phaseAtMs: number | null;
   /** `autonomy.confirmedAt` on an autonomous contract. */
   confirmed: boolean;
+  /** `autonomy.confirmedAt` on a supervised contract: confirmed already, so the hub cannot confirm it. */
+  supervised?: boolean;
   plan: MigrationPlan | null;
   /** The candidate's URL, where the page loop measures; null = none recorded. */
   candidate: string | null;
@@ -143,6 +146,11 @@ export interface RunState {
   >;
   /** Another live run loop on this migration, by name; null = none. */
   leaseHeldBy: string | null;
+  /**
+   * Open questions parked before the first run loop started: the plugin's, in its own words, whose answers no
+   * step of this run reads.
+   */
+  inherited?: string[];
   /** The go-live (`phases/parity.md`, "Go-live"), from the records of its three steps. */
   goLive: {
     /**
@@ -464,6 +472,21 @@ export function runRoute(state: RunState): RunDecision {
       facts: {},
     });
 
+  // ---- what the plugin left open --------------------------------------------------------------
+  // Said once, and the run goes on as the plugin did after it parked them: each step asks what it needs itself.
+  const INHERITED = "run: questions before the hub";
+  if (state.inherited?.length && !asked(INHERITED, 0))
+    return say({
+      do: "park",
+      reason: `${state.inherited.length} questions were open when the hub took the run over`,
+      facts: { inherited: state.inherited, blocks: INHERITED },
+      question: {
+        ...{ kind: "judgement", phase: "run", options: ["seen"], blocks: INHERITED },
+        applied: "the run goes on; no step of it reads their answers",
+        question: `${state.inherited.join(", ")} were parked before the hub's run loop started (by the plugin, or by hand), and no step of the hub reads their answers. For each one, do or record by hand what it asks (\`parity plan set-status\`, \`parity state\`), then answer it so it leaves the list; answer this one "seen".`,
+      },
+    });
+
   // ---- the phase ---------------------------------------------------------------------------
   /** Phases with code. Adding one is a line here; its row leaves `BY_HAND`. */
   const BY_CODE: Record<string, () => RunDecision> = {
@@ -542,6 +565,12 @@ export function runRoute(state: RunState): RunDecision {
    * here would be answered by anyone with "retry" and change nothing.
    */
   function contract(): RunDecision {
+    if (state.supervised)
+      return need(
+        "run: contract",
+        `The run contract was confirmed as supervised (autonomy.mode): ${SUPERVISED}.`,
+        "the run contract is supervised",
+      );
     return say({
       do: "wait",
       for: "contract",
@@ -710,6 +739,7 @@ export function runRoute(state: RunState): RunDecision {
 
   // ---- the pages, one at a time ------------------------------------------------------------
   function pages(): RunDecision {
+    if (!state.confirmed && state.supervised) return contract();
     if (!state.confirmed)
       return need(
         "run: contract",

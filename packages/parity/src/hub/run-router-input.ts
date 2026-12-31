@@ -9,12 +9,14 @@ import { openHalts } from "../halts.ts";
 import { normPath } from "../migrate/coverage.ts";
 import { pageScoresOfRecord } from "../migrate/page-score.ts";
 import { loadPlan } from "../migrate/plan.ts";
-import { readQuestions } from "../questions.ts";
+import { isApproval, readQuestions } from "../questions.ts";
 import { resolveRoutesScope } from "../scope/routes.ts";
 import { discoverRuns } from "../storage/fs.ts";
 import { defaultOutput, readEvents, readJson } from "./data.ts";
 import { alive } from "./dir-lock.ts";
+import { lastPerfOptimization } from "./go-live-perf.ts";
 import { type GoLiveSourcesRecord, nextAfterGoLiveSources } from "./go-live-sources.ts";
+import type { Json } from "./page-loop-record.ts";
 import { candidateOf } from "./page-loop-steps.ts";
 import { lastHunt } from "./round-hunt.ts";
 import { type VerifyRecord, nextAfterVerification, verifyKey } from "./round-verify.ts";
@@ -139,6 +141,7 @@ export function loadRunInput(dirIn: string, o: { now: number; self?: string }): 
     phase: typeof state.phase === "string" && state.phase ? state.phase : null,
     phaseAtMs: phaseAt ? Date.parse(phaseAt.ts) : null,
     confirmed: state.autonomy?.mode === "autonomous" && !!state.autonomy.confirmedAt,
+    supervised: !!state.autonomy?.confirmedAt && state.autonomy.mode !== "autonomous",
     plan,
     candidate: candidateOf(state) ?? null,
     milestones: milestones.map((m) => ({ id: m.id, resolved: m.resolved })),
@@ -171,7 +174,8 @@ export function loadRunInput(dirIn: string, o: { now: number; self?: string }): 
     },
     measured,
     leaseHeldBy: leaseHolder(dir, o.self),
-    goLive: goLiveOf(events, round),
+    inherited: inheritedOf(events, readQuestions(dir)),
+    goLive: goLiveOf(events, round, state),
   };
 }
 
@@ -179,7 +183,7 @@ export function loadRunInput(dirIn: string, o: { now: number; self?: string }): 
  * The go-live's three steps from their records. The sources: `golive-sources-start` (the run loop's),
  * `golive-sources-end` and `golive-sources-error`, read as tries in log order, as a verification's are.
  */
-function goLiveOf(events: Ev[], round: number): RunState["goLive"] {
+function goLiveOf(events: Ev[], round: number, state: Json): RunState["goLive"] {
   const key = `g${round}`;
   const strip = ({ ts: _t, type: _y, seq: _s, ...rec }: Ev) => rec;
   type Try = {
@@ -234,11 +238,16 @@ function goLiveOf(events: Ev[], round: number): RunState["goLive"] {
         .slice(i)
         .map((t) => ({ atMs: t.atMs, end: t.end as "inconclusive" | "killed", reason: t.reason })),
     },
-    perf: all("perf-opt-end", (e) => ({
-      atMs: ms(e),
-      status: String(e.status),
-      reason: String(e.reason ?? ""),
-    })),
+    perf: (() => {
+      const ends = all("perf-opt-end", (e) => ({
+        atMs: ms(e),
+        status: String(e.status),
+        reason: String(e.reason ?? ""),
+      }));
+      // The plugin's run of it has no end event and no time: only its round, read as the step reads it.
+      const plugin = ends.length ? null : lastPerfOptimization(events, state);
+      return plugin ? [{ atMs: 0, status: plugin.status, reason: plugin.reason }] : ends;
+    })(),
     ends: all("golive-end", (e) => ({
       atMs: ms(e),
       status: String(e.status),
@@ -252,6 +261,18 @@ function goLiveOf(events: Ev[], round: number): RunState["goLive"] {
 }
 
 type Ev = ReturnType<typeof readEvents>[number];
+
+/**
+ * Open questions older than the first run loop's start, but the hub's own kinds (an approval, a step a person
+ * carries out for a page loop started by hand): what the plugin parked while it conducted.
+ */
+function inheritedOf(events: Ev[], questions: ReturnType<typeof readQuestions>): string[] {
+  const first = Date.parse(events.find((e) => e.type === "run-loop-start")?.ts ?? "");
+  return questions
+    .filter((q) => q.status === "open" && !isApproval(q.id) && !q.step)
+    .filter((q) => !(Date.parse(String(q.ts ?? "")) >= first))
+    .map((q) => q.id);
+}
 /**
  * The verification of this round and milestone, from `verify-round-start` (the run loop's), `verify-end`,
  * `hunt-end` and `round-summary`. Ended means all of them: a verification whose hunt or summary is missing was

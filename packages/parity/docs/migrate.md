@@ -1091,6 +1091,35 @@ asks again. One answer at a time: run a page's loop, move the phase, park a ques
   same migration, nor the other way round.
 - **What it does not do yet.** Merge (a person, as in the page loop).
 
+#### Taking over a run the plugin started
+
+The plugin and the run loop share `migration.json`, `migration-plan.json`, `events.jsonl` and
+`questions.jsonl`, so `parity loop run --run` (or the hub's start) goes on from a `.parity/` the plugin wrote,
+without a converter: it reads the plugin's records where they are, and rewrites none of them.
+
+- **The contract holds.** One the plugin confirmed (`autonomy.mode: "autonomous"`, `autonomy.confirmedAt`) is
+  not asked again. The settings younger than it read as their documented defaults: `scope.navigation` and
+  `scope.rendering` keep the source's (`as-source`); the budgets are what the plugin wrote.
+- **Work on record is not done again.** The phase goes on where `phase` says: a run confirmed at the end of
+  discovery starts with the plan, not with scout. Porting skips every `done` component and ports `pending` and
+  `partial` ones (half-wired is not finished). The fix loop works the plugin's queue in place: no new triage, a
+  PR's recorded gates are not asked again, `done` and `deferred` cards stay, a page the plugin closed is not run
+  again, and `golden/` is the recording the gates use. The plugin's one perf optimization
+  (`perf.optimizeRound`) is not run a second time. Before go-live the sources are measured again: the plugin's
+  readings are not taken as the hub's pass.
+- **Two conductors never run.** While the plugin's session lives in the tmux pane `pane.json` names, the loop
+  ends `paused` before it routes anything; the plugin, in turn, dispatches nothing while the loop's lease is
+  live. A plugin session outside tmux leaves no pane: end it before you start the hub's run.
+- **What cannot be taken over is one question.**
+  - A contract the plugin confirmed as `supervised` cannot be confirmed again in the hub: the run parks
+    `run: contract`, naming the one command that hands it over
+    (`parity state merge autonomy --json '{"mode":"autonomous"}' --dir <.parity>`), then `retry`.
+  - Questions still open from before the first run loop (validated or typed by hand) are listed once in
+    `run: questions before the hub`, and the run goes on: no step reads their answers, so a person does or
+    records what each asks, and answers it so it leaves the list.
+  - A phase the run does not know parks `run: phase <name>`; the verification sources an older plugin saved
+    as phases (`parity`, `performance`, `benchmark`, `qa-sweep`, `source-drift`) fold into the fix loop.
+
 ### Re-capturing does not revert decisions
 
 `buildMigrationPlan` writes every row `pending`, because the capture is all it knows. Running

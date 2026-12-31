@@ -80,7 +80,7 @@ export async function runGoLive(o: GoLiveOptions, deps: GoLiveDeps): Promise<GoL
       "inconclusive",
       `the go-live sources of this round have ${sources ? `ended ${sources.status}` : "not run"}`,
     );
-  const perf = lastPerfOptimization(events);
+  const perf = lastPerfOptimization(events, state);
   if (!perf || perf.status === "inconclusive")
     return end(
       "inconclusive",

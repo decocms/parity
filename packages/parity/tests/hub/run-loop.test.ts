@@ -584,26 +584,27 @@ describe("phases of steps", () => {
 
   it("waits on the question a step parked, by id, and runs it again once it is answered", async () => {
     s = site({ phase: "repo-setup" }, ["/"]);
-    // As `runTargetRepo` parks it, before its end.
-    const parked = parkQuestion(s.dir, {
-      kind: "hard-stop",
-      phase: "repo-setup",
-      question: "create it?",
-      options: ["create"],
-      applied: "blocked",
-      blocks: "repo-setup: create-repo:acme/store",
-    });
-    if (!parked.ok) throw new Error(parked.error);
-    const q = parked.value.id;
+    let q = "";
     const target = vi
       .fn(async () => emitEvent(s.dir, "target-repo-end", { status: "ready" }))
-      .mockImplementationOnce(async () =>
-        emitEvent(s.dir, "target-repo-end", {
+      .mockImplementationOnce(async () => {
+        // As `runTargetRepo` parks it, inside the run and before its end.
+        const parked = parkQuestion(s.dir, {
+          kind: "hard-stop",
+          phase: "repo-setup",
+          question: "create it?",
+          options: ["create"],
+          applied: "blocked",
+          blocks: "repo-setup: create-repo:acme/store",
+        });
+        if (!parked.ok) throw new Error(parked.error);
+        q = parked.value.id;
+        return emitEvent(s.dir, "target-repo-end", {
           status: "waiting",
           reason: "no repo",
           questionId: q,
-        }),
-      );
+        });
+      });
     const first = await run({ steps: { "target-repo": target } });
     expect(first).toMatchObject({ end: "waiting", why: "answer", decisions: ["target-repo #1"] });
     expect(first.reason).toContain("no repo");
