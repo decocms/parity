@@ -1,5 +1,20 @@
+import { existsSync, utimesSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { bound } from "../../src/commands/short-output.ts";
+import { bound, writeFull } from "../../src/commands/short-output.ts";
+
+describe("writeFull", () => {
+  it("removes full results older than a day, and no newer one", () => {
+    const files = ["old", "recent"].map((c) => {
+      const w = writeFull(c, {});
+      if (!("path" in w)) throw new Error(w.error);
+      return w.path;
+    }) as [string, string];
+    const twoDaysAgo = Date.now() / 1000 - 2 * 86_400;
+    utimesSync(files[0], twoDaysAgo, twoDaysAgo);
+    writeFull("next", {});
+    expect(files.map((f) => existsSync(f))).toEqual([false, true]);
+  });
+});
 
 describe("bound", () => {
   it("keeps everything that fits", () => {

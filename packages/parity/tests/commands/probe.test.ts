@@ -291,6 +291,11 @@ describe("the short output", () => {
     expect(out.split("\n").at(-1)).toBe("full result: /tmp/parity-out/probe-x.json (or --json)");
   });
 
+  it("false positive guard: a read of one side says nothing was compared in its headline", () => {
+    const r = { ...result({}, 0, "1 read"), compared: false };
+    expect(probeBrief(r, at).split("\n")[0]).toMatch(/exit 0, read one side, nothing compared/);
+  });
+
   it("false positive guard: an inconclusive read is printed first and the headline is never a pass", () => {
     const vp = () => build(side("golden", "<p>x</p>"), side("live", "<p>x</p>"), allModes);
     const r = result({ mobile: vp(), desktop: vp() }, 2, "4 inconclusive, 2 match");

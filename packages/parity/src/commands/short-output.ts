@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -31,10 +31,22 @@ export function writeFull(cmd: string, data: unknown): { path: string } | { erro
     const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\..*/, "");
     const path = join(dir, `${cmd}-${stamp}-${randomBytes(3).toString("hex")}.json`);
     writeFileSync(path, `${JSON.stringify(data, null, 2)}\n`);
+    prune(dir);
     return { path };
   } catch (err) {
     return { error: (err as Error).message };
   }
+}
+
+/** Nobody owns these files, so each write drops the ones older than a day. Never a reason to lose the one just written. */
+function prune(dir: string): void {
+  const old = Date.now() - 24 * 60 * 60_000;
+  for (const f of readdirSync(dir))
+    try {
+      if (statSync(join(dir, f)).mtimeMs < old) rmSync(join(dir, f));
+    } catch {
+      // Another call removed it first.
+    }
 }
 
 /** The closing line: where the rest is, so a cut is never silent. */

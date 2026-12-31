@@ -664,7 +664,13 @@ export function probeBrief(
   max = BRIEF_LIST,
 ): string {
   const word =
-    r.exit === 0 ? "nothing differs" : r.exit === 1 ? "differs" : "could NOT judge, not a pass";
+    r.exit === 2
+      ? "could NOT judge, not a pass"
+      : !r.compared
+        ? "read one side, nothing compared"
+        : r.exit === 0
+          ? "nothing differs"
+          : "differs";
   const prod = r.sources.prod;
   const src = [
     r.sources.cand ? "cand live" : null,
@@ -678,7 +684,7 @@ export function probeBrief(
     .join(" vs ");
   const lines = [
     `probe ${r.page}: exit ${r.exit}, ${word} · ${r.summary}`,
-    `${src}${r.compared ? "" : " (one side only: nothing compared)"} · scroll ${r.scroll.mode}${r.sequence ? ` · after ${r.sequence.join(" ")}` : ""}`,
+    `${src} · scroll ${r.scroll.mode}${r.sequence ? ` · after ${r.sequence.join(" ")}` : ""}`,
   ];
   const vps = Object.entries(r.viewports);
   for (const [vp, v] of vps) {
