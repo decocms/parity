@@ -66,6 +66,7 @@ const LIST: Record<string, Where> = {
   "commands/studio.ts": { scope: "outside", calls: 1, why: CLI },
   "commands/workers.ts": { scope: "outside", calls: 3, why: CLI },
   "report/qa-comment.ts": { scope: "outside", calls: 5, why: CLI },
+  "eval/hub-side.ts": { scope: "outside", calls: 1, why: "the eval harness, on a clone whose remote is a folder" },
   "eval/run.ts": { scope: "outside", calls: 3, why: "the eval harness, on a fixture repository" },
   "eval/score.ts": { scope: "outside", calls: 1, why: "the eval harness, on a fixture repository" },
 };

@@ -17,9 +17,11 @@ const IDLE = "\n\n────────────────\n❯ \n──
 /** A fake tmux/git: records every command; `screen` is what capture-pane returns. */
 function fake(opts: { sessionExists?: boolean; screen?: string; existing?: string[] } = {}) {
   const calls: string[][] = [];
+  const envs: Array<Record<string, string | undefined> | undefined> = [];
   const exec: Exec = {
-    run(cmd) {
+    run(cmd, _cwd, _input, env) {
       calls.push(cmd);
+      envs.push(env);
       if (cmd[1] === "has-session") return { status: opts.sessionExists ? 0 : 1, stdout: "" };
       if (cmd[1] === "capture-pane") return { status: 0, stdout: opts.screen ?? IDLE };
       if (cmd[1] === "display-message") return { status: 0, stdout: "2 3\n" };
@@ -27,7 +29,7 @@ function fake(opts: { sessionExists?: boolean; screen?: string; existing?: strin
     },
     exists: (p) => (opts.existing ?? []).includes(p),
   };
-  return { exec, calls };
+  return { exec, calls, envs };
 }
 
 let tmp: ReturnType<typeof makeTmpDir>;
@@ -122,6 +124,10 @@ describe("launchMigration", () => {
     expect(existsSync(file)).toBe(true);
     expect(JSON.parse(readFileSync(file, "utf8")).target.dir).toBe(r.plan.targetDir);
     const order = f.calls.map((c) => c[1]);
+    // Launched from the hub's chat it is still a plugin session of its own, not one of the hub's.
+    const tmux = f.envs[order.indexOf("new-session")];
+    expect(tmux).toEqual({ PARITY_HUB_SESSION: undefined });
+    expect(Object.keys(tmux ?? {})).toHaveLength(1);
     expect(order.indexOf("new-session")).toBeLessThan(order.indexOf("send-keys"));
     expect(f.calls.at(-1)).toEqual(["tmux", "send-keys", "-t", "migration-acme-store", "Enter"]);
   });

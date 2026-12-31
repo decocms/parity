@@ -579,7 +579,7 @@ function launch(
   const child = spawn("sh", ["-c", sh], {
     // The account that can reach the client's repo, for every gh call in the
     // run — through the environment, never on a command line `ps` shows.
-    env: { ...process.env, ...ghEnv(effectiveSettings(planDir, targetDir(planDir)).githubUser) },
+    env: { ...process.env, ...ghEnv(effectiveSettings(planDir, targetDir(planDir)).githubUser), PARITY_HUB_SESSION: "1" },
     cwd: task.cwd,
     detached: true,
     stdio: "ignore",
