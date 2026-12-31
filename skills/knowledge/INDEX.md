@@ -88,7 +88,7 @@ the whole directory. Each entry: path | when to load.
 
 | Path | When to load |
 |---|---|
-| `skills/knowledge/deco-v8/references/content.md` | Wiring `createCMS` / `matchRoute` / `src/cms.ts`: a URL serving a different page than production, two pages with the same path (duplicate or shadowed page paths), a stale page winning a route, a sitemap listing a path twice; `deco check` rejections, redirects, editing or publishing content |
+| `skills/knowledge/deco-v8/references/content.md` | Hosted or bundled content, `deco check` rejections, redirects, editing or publishing content. A URL serving another page than production, or two pages on one path: `skills/target-tanstack-deco/SKILL.md`, "The v8 layout" |
 
 ## Parity
 
