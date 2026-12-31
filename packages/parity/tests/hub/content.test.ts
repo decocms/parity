@@ -445,7 +445,11 @@ describe("the content phase", () => {
     it("after an approved create, the mapping question names the entry left on main, and leave keeps it", async () => {
       await run(cms({ answer: none }));
       answerQuestion(r.dir, asked()[0]?.id as string, "create", { by: "owner" });
-      const mapping = [{ from: "Hero.subtitle", to: "Hero.caption", why: "renamed in the port" }];
+      const mapping = Array.from({ length: 5 }, (_, i) => ({
+        from: `Hero.subtitle${i}`,
+        to: `Hero.caption${i}`,
+        why: "renamed in the port, with a reason long enough to fill a chat line",
+      }));
       const mapped = (page: string) =>
         result({
           ok: false,
@@ -461,6 +465,9 @@ describe("the content phase", () => {
       );
       expect(q?.question).toContain("exists on main now, empty and with no route");
       expect(q?.question).toContain("parity cms rm --entry new-1 --yes");
+      // The chat shows 400 characters of a question and the notification 280: the consequence comes before the list.
+      expect(q?.question?.slice(0, 280)).toContain("exists on main now");
+      expect(q?.question?.startsWith("5 field mapping(s) of / ")).toBe(true);
 
       answerQuestion(r.dir, q?.id as string, "leave", { by: "owner" });
       await run(cms({ answer: mapped }));
@@ -592,9 +599,10 @@ describe("the content phase", () => {
         ...Array(3).fill("site/sections/Shelf.tsx"),
         ...Array(2).fill("site/sections/Banner.tsx"),
       );
-      const mapping = [{ from: "Shelf", to: "Carousel", why: "the shelves merged into one" }];
+      const mapping = [{ from: "Shelf", to: "Carousel", why: "ported under another name" }];
+      // Three shelves: two under the new name and one kept under the old one hold all three.
       const c = cms({
-        data: { "e-about": entry("/about", "Hero", "Carousel", "Shelf", "Banner") },
+        data: { "e-about": entry("/about", "Hero", "Carousel", "Carousel", "Shelf", "Banner") },
         answer: (page) => result({ entry: ENTRY[page], mapping: page === "/about" ? mapping : [] }),
       });
       expect(await run(c)).toMatchObject({ status: "written", written: ["/", "/about"] });
@@ -633,6 +641,68 @@ describe("the content phase", () => {
       await run(c);
       expect(about()).toMatchObject({ status: "failed" });
       expect(about()?.reason).toContain("lacks Carousel (Shelf moved there)");
+    });
+
+    it("counts the new name of a section a mapping moved: one Carousel for four Shelf fails", async () => {
+      setState({}, { decisions: "delegated" });
+      declare("Hero", "Carousel");
+      source("site/sections/Hero.tsx", ...Array(4).fill("site/sections/Shelf.tsx"));
+      const mapping = [{ from: "Shelf", to: "Carousel", why: "ported under another name" }];
+      const answer = (page: string) =>
+        result({ entry: ENTRY[page], mapping: page === "/about" ? mapping : [] });
+      await run(cms({ data: { "e-about": entry("/about", "Hero", "Carousel") }, answer }));
+      expect(about()).toMatchObject({ status: "failed" });
+      expect(about()?.reason).toContain("has 1 of 4 Carousel (Shelf moved there)");
+
+      // More of the new name than the source had of the old one (a target that splits a shelf): written.
+      put(join(r.dir, "events.jsonl"), "");
+      const five = entry("/about", "Hero", ...Array(5).fill("Carousel"));
+      await run(cms({ data: { "e-about": five }, answer }));
+      expect(about()).toMatchObject({ status: "written" });
+      expect(about()?.unchecked).toEqual(["section Shelf", "rendering"]);
+    });
+
+    it("does not fail two source sections joined in one: it says the numbers instead", async () => {
+      setState({}, { decisions: "delegated" });
+      declare("Hero", "Carousel");
+      source("site/sections/Hero.tsx", "site/sections/Shelf.tsx", "site/sections/ProductList.tsx");
+      const mapping = [
+        { from: "Shelf", to: "Carousel", why: "joined into one carousel" },
+        { from: "ProductList", to: "Carousel", why: "joined into one carousel" },
+      ];
+      const c = cms({
+        data: { "e-about": entry("/about", "Hero", "Carousel") },
+        answer: (page) => result({ entry: ENTRY[page], mapping: page === "/about" ? mapping : [] }),
+      });
+      expect(await run(c)).toMatchObject({ status: "written", written: ["/", "/about"] });
+      expect(about()?.unchecked).toEqual([
+        ...[
+          "section Shelf",
+          "section ProductList",
+          "section Shelf + ProductList → Carousel (1 of 2)",
+        ],
+        "rendering",
+      ]);
+    });
+
+    it("writes two equal sections joined in one when the owner, told how many there are, approved it", async () => {
+      declare("Hero", "Banner");
+      source(...Array(2).fill("site/sections/Banner.tsx"));
+      const mapping = [{ from: "Banner", to: "Hero", why: "one hero with two slides" }];
+      const c = cms({
+        data: { "e-about": entry("/about", "Hero") },
+        answer: (page) => result({ entry: ENTRY[page], mapping: page === "/about" ? mapping : [] }),
+      });
+      await run(c);
+      const q = readQuestions(r.dir).find((x) => x.question?.includes("Banner → Hero"));
+      expect(q?.question).toContain("(one hero with two slides, 2 in the source)");
+      answerQuestion(r.dir, q?.id as string, "write", { by: "owner" });
+      await run(c);
+      const last = pageEvents()
+        .filter((e) => e.page === "/about")
+        .at(-1);
+      expect(last).toMatchObject({ status: "written" });
+      expect(last?.unchecked).toContain("section Banner → Hero (1 of 2)");
     });
 
     it("says the sections past a cut source composition were not compared", async () => {
