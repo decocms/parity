@@ -1093,7 +1093,7 @@ asks again. One answer at a time: run a page's loop, move the phase, park a ques
   not judge) runs once more; two in a row park that question. Then the run's one `runPerfOptimization`
   (`perf-opt-end`; a try that could not end it is `inconclusive`, two in a row park `run: perf-optimization`);
   any final status goes on, `unmeasured` included. Then `runGoLive` (`golive-end`): `done` moves to `done`;
-  `waiting` waits on the hand-over's questions (deploy, Actions, DNS) and runs the gate again once one is
+  with a migration that lands on the default branch it opens no PR; `waiting` waits on the hand-over's questions (deploy, Actions, DNS) and runs the gate again once one is
   answered; with all of them answered and the cutover items still not passing it parks `run: go-live cutover`
   (record them with `parity qa checklist record`, then `retry`); a hand-over answered anything but `done` stops
   the run; `not-ready`, `inconclusive` and `failed` run once more, then park `run: go-live`. A candidate on
