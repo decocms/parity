@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { namesComponent } from "../diff/decision-match.ts";
 import { FAIL_SCORE_CAP, capTriggers, computeScore } from "../engine/verdict.ts";
 import { discoverRuns } from "../storage/fs.ts";
-import type { ExpectedDivergence, Issue } from "../types/schema.ts";
+import type { ExpectedDivergence, Issue, Run } from "../types/schema.ts";
 import { compared, hostOf, measuredThisProd, normPath } from "./coverage.ts";
 import type { PageReading, Together } from "./milestones.ts";
 import { loadPlan } from "./plan.ts";
@@ -101,10 +101,22 @@ export const issuesOn = (r: RawRun, path: string): Issue[] =>
       typeof i?.page === "string" && normPath(i.page.replace(/::[^:]*$/, "")) === normPath(path),
   );
 
+/** The run's `products` entry for a page (its sides show different products), or undefined. */
+export const productsOn = (
+  r: RawRun,
+  path: string,
+): NonNullable<Run["products"]>[number] | undefined =>
+  (Array.isArray(r.products) ? r.products : []).find(
+    (p: RawRun) => typeof p?.page === "string" && normPath(p.page) === normPath(path),
+  );
+
 /** One page's score in one run that compared it; `null` when that run has no usable verdict. */
 function scoreIn(r: RawRun, path: string, accept: ExpectedDivergence[] = []): number | null {
   const v = r.verdict;
   if (!v || v.status === "inconclusive" || typeof v.score !== "number") return null;
+  // Two different products and nothing comparable left (#1067): every finding was the product's values, so a 100
+  // here would be a pass nobody measured.
+  if (productsOn(r, path)?.comparable === false) return null;
   const mine = issuesOn(r, path).filter(
     (i) => i.severity === "critical" || !accept.some((rule) => namesComponent(rule, i)),
   );
