@@ -345,4 +345,29 @@ describe("the conversation of an agent the hub ran", () => {
     // The cursor is the byte the page starts at, as for a transcript.
     expect(Number(String(page.older).split(":")[0])).toBeGreaterThan(600 * 1024 * 1024);
   });
+  it("tells a loss once wherever a page ends, right at it included", () => {
+    emitEvent(dir, "agent-start", { id: "d-1", agent: "parity:fixer", source: "dispatch", task: "menu" });
+    mkdirSync(join(dir, "steps"));
+    // The newest page holds 400 steps: with the loss just before the 400th from the end, and well inside it.
+    for (const lostAfter of [600, 800]) {
+      const seqs = [...Array(1005).keys()].map((n) => n + 1).filter((n) => n <= lostAfter || n > lostAfter + 5);
+      writeFileSync(
+        join(dir, "steps", "d-1.jsonl"),
+        seqs
+          .map((seq) => `${JSON.stringify({ dispatchId: "d-1", seq, ts: "2026-01-01T00:00:00Z", type: "text", text: `s${seq}` })}\n`)
+          .join(""),
+      );
+      const seen: string[] = [];
+      let pages = 0;
+      for (let older: string | null | undefined; older !== null; pages++) {
+        const page = sessionChat(readEvents(dir), "d-1", [], older, dir);
+        seen.unshift(...page.items.map((i) => i.text));
+        older = page.older;
+      }
+      expect(pages).toBeGreaterThan(1);
+      expect(seen.filter((t) => t.includes("lost here"))).toEqual(["[5 step(s) lost here]"]);
+      expect(seen[seen.indexOf("[5 step(s) lost here]") + 1]).toBe(`s${lostAfter + 6}`);
+      expect(seen.filter((t) => t.startsWith("s"))).toHaveLength(1000);
+    }
+  });
 });

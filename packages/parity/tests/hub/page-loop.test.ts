@@ -272,6 +272,9 @@ describe("which gate counts", () => {
     expect(prompt("fixer")).toContain("that run is what counts");
     expect(prompt("fixer")).toContain("look for the same reason on `trunk`");
     expect(prompt("fixer")).toContain("still blocks: fix it or revert");
+    // The case it cannot tell has an action too: with none, the fixer stops and there is no pull request to judge.
+    expect(prompt("fixer")).toContain("When you could not check `trunk`, still commit, push and open");
+    expect(prompt("fixer")).toContain("git switch --detach origin/trunk");
     expect(prompt("qa")).not.toContain("Which gate counts");
   });
 });

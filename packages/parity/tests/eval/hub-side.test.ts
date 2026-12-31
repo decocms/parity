@@ -178,7 +178,11 @@ function hubDeps(agents: Record<string, Script[]>) {
   };
 }
 
-const runHub = (hub: RunDeps["hub"], over: Record<string, unknown> = {}) => {
+const runHub = (
+  hub: RunDeps["hub"],
+  over: Record<string, unknown> = {},
+  deps: Partial<RunDeps> = {},
+) => {
   scored.length = 0;
   return runTask(
     {
@@ -192,6 +196,7 @@ const runHub = (hub: RunDeps["hub"], over: Record<string, unknown> = {}) => {
       score: fakeScore,
       env: { PATH: process.env.PATH, ANTHROPIC_API_KEY: "sk-test", GH_TOKEN: "gh-secret" },
       hub,
+      ...deps,
     },
   );
 };
@@ -280,6 +285,23 @@ describe("the hub side of eval run", () => {
     expect(end.result.metrics.exit).toBe("budget");
     // As on the plugin side: what it pushed before the cap is its result, unreviewed.
     expect(scored).toHaveLength(1);
+  }, 60_000);
+
+  it("the task's time stops a preview that is still building, and what was pushed is scored", async () => {
+    const s = hubDeps({ fixer: [fixer], reviewer: [() => approve], qa: [() => approve] });
+    const pid = at("build.pid");
+    const started = Date.now();
+    const end = await runHub(
+      s.hub,
+      { serve: { build: `bun --version; echo $$ > ${pid}; sleep 60`, start: "node server.cjs" }, maxMinutes: 1 },
+      { minuteMs: 15_000 }, // room for the fixer and the review on a loaded machine
+    );
+    if (end.kind !== "result") throw new Error(end.why);
+    expect(existsSync(pid)).toBe(true); // the build had started, so the cap had something to stop
+    expect(Date.now() - started).toBeLessThan(35_000);
+    expect(end.result.metrics.exit).toBe("time");
+    expect(scored).toHaveLength(1);
+    expect(() => process.kill(Number(readFileSync(pid, "utf8")), 0)).toThrow();
   }, 60_000);
 
   it("could not run without a golden: production's address comes from it", async () => {

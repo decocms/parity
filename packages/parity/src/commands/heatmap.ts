@@ -290,7 +290,9 @@ export async function sameAsBase(
   const bases = [base.cand.screenshot, ...more.base];
   const cands = [cand.cand.screenshot, more.cand];
   if (cands.some((c) => bases.some((x) => samePixels(x, c)))) return { same: true };
-  if (more.r.verdict !== "identical" || !samePixels(...more.masked)) return { same: false };
+  // With nothing left out no masked copy was written: the files at those paths are an earlier run's.
+  if (more.r.verdict !== "identical" || !more.r.noiseFloorPixels || !samePixels(...more.masked))
+    return { same: false };
   const { noiseFloorPixels, maskedCoverage } = more.r;
   return { same: true, noise: { noiseFloorPixels, maskedCoverage } };
 }
