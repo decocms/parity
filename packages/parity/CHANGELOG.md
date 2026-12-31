@@ -13,7 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   in every process of an agent's container, so a shell could have called any model with no limit. Now a grant passes
   only the agent's model, its runner's and Claude Code's background Haiku, clamps `max_tokens` to 64,000, and meters
   `usage` from JSON and streamed answers without holding a byte back. Past `2 × maxBudgetUsd + $2` it refuses with a
-  clear 403. A model with no price is charged the dearest rate, and an unread answer its bound, never zero. What a
+  clear 403. A model with no price is charged the dearest rate, and an unread answer its bound, never zero. A grant
+  has at most 16 calls open at once, since each is charged when it ends. What a
   task's relay metered and refused goes to a `model-relay-usage` event, beside (never added to) the dispatch's usage.
   An upstream error is read only as far as it is passed on. See `docs/hub.md`, "The model relay".
 

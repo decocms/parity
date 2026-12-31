@@ -58,6 +58,12 @@ const MAX_REQUEST = 64 << 20;
  * a client that asks for more is clamped, not refused: the call still works, it just cannot be one huge bill.
  */
 export const MAX_OUTPUT_TOKENS = 64_000;
+/**
+ * How many calls of one grant may be open at once. A call is charged when it ends, so without this a stolen token
+ * could open hundreds before the first was counted; with it a grant overshoots its ceiling by these at most. An
+ * agent, its runners and the background Haiku stay well under it; one more is told to come back, not refused.
+ */
+export const MAX_OPEN_CALLS = 16;
 /** A JSON answer is kept, beside what is passed on, up to this to read its `usage`; a bigger one is charged its bound. */
 const MAX_METERED = 8 << 20;
 
@@ -118,6 +124,8 @@ interface Grant {
   until: number;
   limits: GrantLimits;
   spend: RelaySpend;
+  /** Model calls sent and not charged yet. */
+  open: number;
 }
 
 /** What `usage` of an answer says. `message_delta`'s counts are the running totals, so a later one replaces. */
@@ -265,12 +273,12 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
   const prices = o.prices ?? DEFAULT_PRICES;
   const grants = new Set<Grant>();
   // `x-should-retry: false`: a refusal is no outage, and Claude Code retries what it may.
-  const err = (res: ServerResponse, status: number, message: string) => {
+  const err = (res: ServerResponse, status: number, message: string, retry = false) => {
     if (res.headersSent) return void res.destroy();
     res.writeHead(status, {
       "content-type": "application/json",
       connection: "close",
-      "x-should-retry": "false",
+      "x-should-retry": String(retry),
     });
     res.end(JSON.stringify({ type: "error", error: { type: "relay_error", message } }));
   };
@@ -367,6 +375,24 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
     if (!raw) return err(res, 413, `a request over ${MAX_REQUEST >> 20} MB is not passed on`);
     const a = admit(g, path, raw);
     if ("refused" in a) return err(res, 403, a.refused as string);
+    if (!a.model) return send(g, a, req, res, path);
+    if (g.open >= MAX_OPEN_CALLS)
+      return err(res, 429, `this task has ${MAX_OPEN_CALLS} model calls open; try again`, true);
+    g.open++;
+    try {
+      await send(g, a, req, res, path);
+    } finally {
+      g.open--;
+    }
+  }
+
+  async function send(
+    g: Grant,
+    a: { body: Buffer; model?: string; bound?: Usage },
+    req: IncomingMessage,
+    res: ServerResponse,
+    path: string,
+  ) {
     const headers = new Headers();
     for (const [k, v] of Object.entries(req.headers))
       if (REQUEST_HEADERS.test(k) && v != null) headers.set(k, Array.isArray(v) ? v.join(", ") : v);
@@ -384,6 +410,8 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
         signal: stop.signal,
       } as RequestInit);
     } catch {
+      // The client left before the answer began: the API may still bill it, and an outage it does not.
+      if (stop.signal.aborted && a.model && a.bound) charge(g, null, a.model, a.bound);
       // Not the error's text: it is the hub's, and says nothing the agent can act on.
       return err(res, 502, "the model API could not be reached from the hub");
     }
@@ -480,6 +508,7 @@ export async function startRelay(o: RelayOptions): Promise<Relay> {
           refused: [],
           spentOut: false,
         },
+        open: 0,
       };
       grants.add(g);
       return {

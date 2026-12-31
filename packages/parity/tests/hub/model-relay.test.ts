@@ -4,6 +4,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   type GrantLimits,
   MAX_GRANT_MS,
+  MAX_OPEN_CALLS,
   MAX_OUTPUT_TOKENS,
   type Relay,
   inSubnet,
@@ -452,6 +453,43 @@ describe("what a grant may spend (#1025 review)", () => {
     await (await post(relay.url, token, { body: CALL.replace("false", "true") })).text();
     await settle();
     expect(spent().models["claude-sonnet-5-5"]).toMatchObject({ input: 10, output: 1000 });
+  });
+
+  it("holds how many calls a grant has open, as each is charged only when it ends", async () => {
+    const held: ServerResponse[] = [];
+    const { up, relay, token, spent } = await rig((_, res) => void held.push(res));
+    const calls = Array.from({ length: MAX_OPEN_CALLS }, () => post(relay.url, token));
+    await vi.waitFor(() => expect(held).toHaveLength(MAX_OPEN_CALLS));
+    const over = await post(relay.url, token);
+    expect(over.status).toBe(429);
+    expect(over.headers.get("x-should-retry")).toBe("true");
+    expect(up.hits).toHaveLength(MAX_OPEN_CALLS);
+    // Another task's grant is not held by this one's.
+    const other = post(relay.url, relay.issue(60_000, LIMITS).token);
+    await vi.waitFor(() => expect(held).toHaveLength(MAX_OPEN_CALLS + 1));
+    for (const res of held.splice(0)) ok({} as IncomingMessage, res);
+    await Promise.all([...calls, other]);
+    await settle();
+    expect(spent().calls).toBe(MAX_OPEN_CALLS);
+    const again = post(relay.url, token);
+    await vi.waitFor(() => expect(held).toHaveLength(1));
+    ok({} as IncomingMessage, held[0] as ServerResponse);
+    expect((await again).status).toBe(200);
+  });
+
+  it("charges a call its client left before the answer began, and not one the API never took", async () => {
+    const { up, relay, token, spent } = await rig(() => {});
+    const stop = new AbortController();
+    const call = post(relay.url, token, { signal: stop.signal }).catch(() => null);
+    await vi.waitFor(() => expect(up.hits).toHaveLength(1));
+    stop.abort();
+    await call;
+    await vi.waitFor(() => expect(spent()).toMatchObject({ calls: 1, bounded: 1 }));
+    expect(spent().usd).toBeGreaterThan(0);
+    up.server.closeAllConnections();
+    await new Promise((done) => up.server.close(done));
+    expect((await post(relay.url, token)).status).toBe(502);
+    expect(spent().calls).toBe(1);
   });
 
   it("prices a model with no price at the dearest rate, never at zero", () => {

@@ -1035,7 +1035,7 @@ container without capabilities gives neither. So the key does not go into the co
     alias (`sonnet`) stands for its family, since Claude Code resolves it to an id; an id passes at any date. Any
     other model is a 403 that names it, and nothing reaches the API. An agent with no `model:` is refused a container.
     `count_tokens` costs nothing and is not checked.
-  - **`max_tokens`** is clamped to 64,000, and a thinking budget under it. A request over 64 MB is a 413.
+  - **`max_tokens`** is clamped to 64,000, and a thinking budget under it. A request over 64 MB is a 413, and a 17th model call open at once a 429 that says to try again.
   - **Spend.** The relay reads `usage` from a JSON answer, and from `message_start` and `message_delta` in a stream,
     on the side: each chunk goes on before it is read, and a chunk it cannot read never holds the answer. It prices
     by `src/llm/prices.ts`, over and never under: a model with no price, or a prompt past its table's rates, at the
