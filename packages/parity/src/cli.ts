@@ -1731,6 +1731,36 @@ program
       }),
   );
 
+// A worker on another machine joins a migration a hub conducts (#1071). Not `workers`, which starts the old
+// plugin's sessions on this machine.
+program
+  .command("worker")
+  .description("This machine works for a migration a hub conducts (see docs/hub.md, \"Workers that join\").")
+  .addCommand(
+    new Command("join")
+      .description(
+        "Sign in to the hub with a machine credential (PARITY_MACHINE_TOKEN or --credential-file, never an argument), say what this machine has and take its tasks one at a time, each in a folder of its own that is removed after it. Only outgoing connections. Ctrl-C once: finish the current task and leave; twice: give it back and leave.",
+      )
+      .requiredOption("--hub <url>", "The hub: https, plain http only to loopback, or to a private network address with --private-http")
+      .requiredOption("--migration <id>", "The migration to work for, as the hub names it (/m/<id>/)")
+      .option("--parallel <n>", "Tasks at once, at most what `parity capacity` gives room for", (v) => Number(v), 1)
+      .option("--roles <list>", "Only these roles (comma-separated: fixer,porter,command…); default any the credential allows")
+      .option("--name <name>", "How the hub's screen names this worker")
+      .option("--no-browser", "Take no task that needs a browser")
+      .option("--private-http", "Allow plain http to a private network address (a home or office network you trust)")
+      .option("--credential-file <path>", "A file holding the machine credential")
+      .option("--root <dir>", "Where the tasks' folders go (default: a new folder in the system's temp dir, removed at the end)")
+      .action(async (opts) => {
+        const { joinWorker } = await import("./commands/worker-join.ts");
+        process.exit(
+          await joinWorker({
+            ...opts,
+            roles: opts.roles ? String(opts.roles).split(",").map((r: string) => r.trim()).filter(Boolean) : undefined,
+          }),
+        );
+      }),
+  );
+
 // What a container of the worker image runs for one task (`PARITY_WORKER=container`): the task on stdin, its
 // result on stdout. Hidden: nobody types it, the hub's container worker does.
 program

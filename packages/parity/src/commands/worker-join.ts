@@ -1,0 +1,309 @@
+/**
+ * `parity worker join --hub <url> --migration <id>` (#1071): this machine works for a migration a hub conducts.
+ *
+ * Only outgoing connections: it signs in with a machine credential, says what it has, and asks for work. A task is
+ * what a container of the worker image runs (`runWorkerTask`), in a folder of its own under this process's root,
+ * and what it gives back goes to the hub, which decides everything: this side has no router, no merge and no
+ * `.parity/` of the migration.
+ *
+ * What it holds, and how:
+ *   - the machine credential, from `PARITY_MACHINE_TOKEN` or a file, never from argv (`ps` shows argv). It is sent
+ *     as a Bearer header and printed nowhere;
+ *   - a task's model token, in memory and in the task's agent only, never on disk: it dies with its lease at the hub;
+ *   - none of this machine's own Claude or GitHub credentials: they are taken out of this process's environment
+ *     first, so a task runs on what the hub lent it, or fails.
+ *
+ * SIGINT once: it takes no more work, finishes what it has, gives the answers and leaves. Twice (or SIGTERM): it gives
+ * its tasks back at once, so the hub hands them to another worker, and leaves. Either way it removes what it made.
+ */
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { availableParallelism, tmpdir, totalmem } from "node:os";
+import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { localCredentialFile } from "../agent-runtime/hub-lease.mjs";
+import type { DispatchInput, DispatchResult } from "../hub/dispatch.ts";
+import { type TaskInput, type TaskOutput, runWorkerTask } from "../hub/worker-task.ts";
+import { getPackageVersion } from "../util/version.ts";
+import { decideCapacity, measure } from "./capacity.ts";
+
+export interface JoinOptions {
+  hub: string;
+  migration: string;
+  name?: string;
+  parallel?: number;
+  roles?: string[];
+  /** false = it takes no task that needs a browser, whether one is here or not. */
+  browser?: boolean;
+  /** Plain http to an address of a private network (a home LAN). Loopback never needs it. */
+  privateHttp?: boolean;
+  /** Where its tasks' folders go; a new folder in the system's temp dir unless given. */
+  root?: string;
+  credentialFile?: string;
+  /** Tests: the agent, whether a browser is here, and how long a poll waits. */
+  dispatch?: (input: DispatchInput) => Promise<DispatchResult>;
+  probeBrowser?: () => Promise<boolean>;
+  waitMs?: number;
+  env?: NodeJS.ProcessEnv;
+  log?: (line: string) => void;
+}
+
+/** What this process must not hand a task by accident: the hub lends what a task needs. */
+const OWN_CREDENTIALS =
+  /^(ANTHROPIC_(API_KEY|AUTH_TOKEN|BASE_URL)|CLAUDE_CODE_OAUTH_TOKEN|(GH|GITHUB)(_ENTERPRISE)?_TOKEN|GITLAB_TOKEN|PARITY_MACHINE_TOKEN|PARITY_HUB_\w+)$/;
+
+const LOOPBACK = /^(localhost|127(?:\.\d{1,3}){3}|\[::1\])$/;
+/** RFC 1918, and IPv6's unique local addresses: a home or office network. Never a name: what it resolves to is not known. */
+const PRIVATE =
+  /^(10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}|172\.(1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}|\[f[cd][0-9a-f]{2}:[0-9a-f:]*\])$/i;
+
+/** Why the hub's address may not carry the credential, or null. */
+export function transportRefusal(url: string, privateHttp = false): string | null {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    return "--hub is not a URL";
+  }
+  if (u.username || u.password) return "--hub must not carry a user or a password";
+  if (u.protocol === "https:") return null;
+  if (u.protocol !== "http:") return "--hub must be https";
+  if (LOOPBACK.test(u.hostname)) return null;
+  if (PRIVATE.test(u.hostname))
+    return privateHttp
+      ? null
+      : `--hub is plain http to ${u.hostname}: anyone on that network can read the credential and the code. On a home or office network you trust, say so with --private-http`;
+  return "--hub must be https (plain http only to loopback, or to a private network address with --private-http)";
+}
+
+/** The machine credential: the env, a file given, or the one the hub wrote for this host when the hub is local. */
+function credentialOf(o: JoinOptions, env: NodeJS.ProcessEnv): string | null {
+  const read = (f: string) => {
+    try {
+      return readFileSync(f, "utf8").trim();
+    } catch {
+      return "";
+    }
+  };
+  const loopback = LOOPBACK.test(new URL(o.hub).hostname);
+  const c =
+    env.PARITY_MACHINE_TOKEN?.trim() ||
+    (o.credentialFile ? read(o.credentialFile) : loopback ? read(localCredentialFile(env)) : "");
+  return /^pmt_[0-9a-f]{8}\.[\w-]{20,}$/.test(c) ? c : null;
+}
+
+/** Whether a browser can be started here: the one Playwright installed is on disk. */
+async function hasBrowser(): Promise<boolean> {
+  try {
+    const { chromium } = await import("playwright");
+    return existsSync(chromium.executablePath());
+  } catch {
+    return false;
+  }
+}
+
+class Gone extends Error {}
+
+export async function joinWorker(o: JoinOptions): Promise<number> {
+  const log = o.log ?? ((l: string) => console.error(l));
+  const env = o.env ?? process.env;
+  const why = transportRefusal(o.hub, o.privateHttp);
+  if (why) {
+    log(`worker join: ${why}`);
+    return 2;
+  }
+  const credential = credentialOf(o, env);
+  if (!credential) {
+    log(
+      "worker join: no machine credential: set PARITY_MACHINE_TOKEN, or --credential-file (the hub's Máquinas page issues one)",
+    );
+    return 2;
+  }
+  for (const k of Object.keys(env)) if (OWN_CREDENTIALS.test(k)) delete env[k];
+
+  const hub = o.hub.replace(/\/+$/, "");
+  const base = `${hub}/m/${encodeURIComponent(o.migration)}/api/worker`;
+  const made = !o.root;
+  const root = o.root ? resolve(o.root) : mkdtempSync(join(tmpdir(), "parity-worker-"));
+  mkdirSync(root, { recursive: true });
+  const parallel = Math.max(1, Math.min(16, Math.floor(o.parallel ?? 1)));
+
+  const stopping = { after: false, now: false };
+  const polling = new AbortController();
+  const tasks = new Map<string, { stop: AbortController; done: Promise<void> }>();
+  const onSignal = (s: NodeJS.Signals) => {
+    if (s === "SIGINT" && !stopping.after) {
+      stopping.after = true;
+      log("worker: finishing the current task, then leaving (Ctrl-C again to give it back now)");
+    } else {
+      stopping.after = stopping.now = true;
+      log("worker: giving the tasks back and leaving");
+      for (const t of tasks.values()) t.stop.abort(new Error("given back"));
+    }
+    polling.abort();
+  };
+  process.on("SIGINT", onSignal);
+  process.on("SIGTERM", onSignal);
+
+  const post = async (op: string, body: object, signal?: AbortSignal, timeoutMs = 30_000) => {
+    let r: Response;
+    try {
+      r = await fetch(`${base}/${op}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${credential}` },
+        body: JSON.stringify(body),
+        redirect: "error",
+        signal: signal
+          ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+          : AbortSignal.timeout(timeoutMs),
+      });
+    } catch {
+      // Never the error's text: it can carry the address and what was sent.
+      throw new Error("the hub did not answer");
+    }
+    return r;
+  };
+  const said = async (r: Response) => {
+    const j = (await r.json().catch(() => ({}))) as { error?: unknown };
+    return typeof j.error === "string" ? j.error : `HTTP ${r.status}`;
+  };
+
+  let worker = "";
+  let leaseMs = 90_000;
+  const join_ = async () => {
+    const r = await post("join", {
+      name: o.name ?? `worker-${availableParallelism()}c`,
+      memoryGB: Math.round((totalmem() / 2 ** 30) * 10) / 10,
+      cpus: availableParallelism(),
+      browser: o.browser !== false && (await (o.probeBrowser ?? hasBrowser)()),
+      roles: o.roles ?? [],
+      parallel,
+      version: getPackageVersion(),
+    });
+    if (r.status !== 200) throw new Gone(await said(r));
+    const j = (await r.json()) as { worker: string; leaseMs: number };
+    worker = j.worker;
+    leaseMs = j.leaseMs;
+  };
+
+  /** One task, start to answer. Its folder is removed after it, whatever happened. */
+  const run = async (lease: string, body: Buffer, stop: AbortController) => {
+    const nl = body.indexOf(10);
+    const input = JSON.parse(body.subarray(0, nl).toString("utf8")) as TaskInput;
+    // The relay is the hub's address: it is reached the way the hub is.
+    const relay = input.claude?.ANTHROPIC_BASE_URL;
+    if (relay?.startsWith("/api/worker/relay/"))
+      (input.claude as Record<string, string>).ANTHROPIC_BASE_URL = `${hub}${relay}`;
+    const raw = Buffer.concat([Buffer.from(`${JSON.stringify(input)}\n`), body.subarray(nl + 1)]);
+    const dir = mkdtempSync(join(root, "t-"));
+    const renew = async () => {
+      try {
+        const r = await post("renew", { worker, lease });
+        if (r.status === 410) stop.abort(new Error("the hub ended this lease"));
+      } catch {
+        /* the next one may get through; past the lease the hub gives the task to another */
+      }
+    };
+    const timer = setInterval(renew, Math.max(1_000, leaseMs / 4));
+    let out: TaskOutput;
+    try {
+      out = await runWorkerTask(raw, {
+        root: dir,
+        signal: stop.signal,
+        say: () => {},
+        dispatch: o.dispatch,
+      });
+    } catch (e) {
+      out = { result: { status: "failed", reason: `worker: ${(e as Error).message}` }, files: {} };
+    } finally {
+      clearInterval(timer);
+    }
+    try {
+      // Given back: the hub already moved on. A lease that ended at the hub is still answered: the hub refuses it and
+      // says so in the migration's log, where a person can see a worker that keeps losing its tasks.
+      if (!stopping.now) {
+        for (let i = 0; i < 5; i++) {
+          try {
+            const r = await post("deliver", { worker, lease, output: out }, undefined, 300_000);
+            if (r.status !== 200)
+              log(`worker: the hub did not take the answer of ${input.task.id}: ${await said(r)}`);
+            break;
+          } catch {
+            await delay(2_000);
+          }
+        }
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+    }
+  };
+
+  const room = () => {
+    if (!tasks.size) return true;
+    if (tasks.size >= parallel) return false;
+    // Re-measured before each start, as `parity capacity` asks: the running tasks are already in what it reads.
+    return decideCapacity(measure(root)).slots >= 1;
+  };
+
+  let code = 0;
+  try {
+    await join_();
+    log(`worker: joined ${o.migration} as ${worker}, ${parallel} at a time`);
+    let failures = 0;
+    while (!stopping.after) {
+      if (!room()) {
+        await Promise.race([...tasks.values()].map((t) => t.done));
+        continue;
+      }
+      let r: Response;
+      try {
+        r = await post(
+          "poll",
+          { worker, waitMs: o.waitMs ?? 20_000 },
+          polling.signal,
+          (o.waitMs ?? 20_000) + 15_000,
+        );
+        failures = 0;
+      } catch {
+        if (stopping.after) break;
+        if (++failures === 1) log("worker: the hub did not answer; trying again");
+        await delay(Math.min(30_000, 1_000 * 2 ** Math.min(failures, 5)));
+        continue;
+      }
+      if (r.status === 204) continue;
+      if (r.status === 410) {
+        // The hub forgot it (a restart, or it stayed away past its lease): it joins again.
+        await r.body?.cancel();
+        await join_();
+        continue;
+      }
+      if (r.status !== 200) throw new Gone(await said(r));
+      if (!r.headers.get("content-type")?.startsWith("application/octet-stream")) {
+        const j = (await r.json().catch(() => ({}))) as { leave?: boolean };
+        if (j.leave) {
+          log("worker: removed by the hub");
+          stopping.after = true;
+        }
+        continue;
+      }
+      const lease = r.headers.get("x-parity-lease") ?? "";
+      const body = Buffer.from(await r.arrayBuffer());
+      const stop = new AbortController();
+      const done = run(lease, body, stop)
+        .catch((e) => log(`worker: a task ended badly: ${(e as Error).message}`))
+        .finally(() => tasks.delete(lease));
+      tasks.set(lease, { stop, done });
+    }
+  } catch (e) {
+    log(`worker: ${(e as Error).message}`);
+    code = 1;
+  } finally {
+    // Given back first, so the hub hands them on while this side still cleans up.
+    if (stopping.now && worker) await post("leave", { worker }).catch(() => undefined);
+    await Promise.allSettled([...tasks.values()].map((t) => t.done));
+    if (worker && !stopping.now) await post("leave", { worker }).catch(() => undefined);
+    process.off("SIGINT", onSignal);
+    process.off("SIGTERM", onSignal);
+    if (made) rmSync(root, { recursive: true, force: true, maxRetries: 3 });
+  }
+  return code;
+}

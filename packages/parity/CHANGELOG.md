@@ -21,6 +21,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **A worker on another computer joins a running migration (#1071, first slice).** `parity worker join --hub <url>
+  --migration <id>` signs in with a machine credential, says what it has and asks for work; only outgoing connections.
+  It gets what a container worker gets, with the code as a git bundle both ways: the hub pushes what comes back, and no
+  GitHub token or model key leaves the hub. A worker that stops answering loses its task after its lease, and the task
+  goes back as `lost`; a late answer is refused and changes nothing. A task that needs a browser never goes to a worker
+  without one, and the hub's own worker takes what no joined worker can. The migration's first screen lists each joined
+  computer and what it is doing, with buttons to take it out after its task or now. Machine credentials take an
+  organization (`org`) and an expiry (`expiresInDays`), both optional. Events say which worker did each task
+  (`worker`, `workerKind: joined`), additive. See docs/hub.md, "Workers that join".
+
 * **The new-migration form suggests stores from a list the organization keeps elsewhere (#1068).** An admin of the
   organization points the hub at it in Configurações (an HTTPS address that answers JSON, or one tool of an MCP server,
   with a credential and, when the list names its fields its own way, a field map), tests it ("Encontrou 42 lojas")

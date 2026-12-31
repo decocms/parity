@@ -601,11 +601,13 @@ describe("hub: sign in with Studio", () => {
   const patterns = [
     ...source.matchAll(/\/(?:\\.|[^/\n])+\/\.(?:exec|test)\((?:path|rest)\)|path\.match\(/g),
   ];
-  const PATTERNS = 26;
+  const PATTERNS = 28;
   const sampled = [
     "/api/claude-accounts/lease",
     "/api/claude-accounts/report",
     "/api/chat/bot",
+    "/api/worker/join",
+    `/api/worker/relay/${"a".repeat(32)}/v1/messages`,
     "/api/migrations",
     "/api/migrations/archived",
     "/api/hub-settings",
@@ -659,6 +661,9 @@ describe("hub: sign in with Studio", () => {
     "/api/claude-accounts/lease": "a machine's own credential",
     "/api/claude-accounts/report": "a machine's own credential",
     "/api/chat/bot": "deco.chat's signature",
+    // A joined worker's doors (#1071): its machine credential, and its lease's relay token.
+    "/api/worker/join": "a machine's own credential",
+    [`/api/worker/relay/${"a".repeat(32)}/v1/messages`]: "a lease's relay token",
   };
   /** GET only: the app's shell and bundle, the same for everyone. */
   const SHELL = ["/", "/index.html", "/new", "/chat", "/settings", "/assets/app-1.js"];
@@ -1137,8 +1142,10 @@ describe("hub: sign in with Studio", () => {
       for (const route of ["", ...routes]) {
         for (const method of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]) {
           const none = await ask(method, `/m/nope${route}`);
-          // deco.chat's door is before the sign-in and does not look at the id; still the same answer for both.
-          if (route !== "/api/chat/bot") expect(none.status, `${method} ${route}`).toBe(404);
+          // deco.chat's door and a joined worker's are before the sign-in, and answer a request that is not theirs before
+          // they look at the id (a GET is a 405, a POST without its credential a 401); still the same answer for both.
+          if (route !== "/api/chat/bot" && route !== "/api/worker/join")
+            expect(none.status, `${method} ${route}`).toBe(404);
           for (const id of ["zebra", "oldz", "ghost", "far"]) {
             if (id !== "zebra" && method !== "GET") continue;
             expect(await ask(method, `/m/${id}${route}`), `${method} /m/${id}${route}`).toEqual(

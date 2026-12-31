@@ -1670,6 +1670,87 @@ migration's `.parity/` and worktrees. What a task of one organization can reach 
   bound to every address (above): keep candidate servers and other services on loopback, or drop what comes from
   Docker's networks in the host's firewall.
 
+## Workers that join (`parity worker join`, #1071)
+
+A worker on another computer, or in a container, joins a running migration and takes tasks beside the hub's own
+worker. It is added and removed while the migration runs.
+
+```sh
+# on the hub: Máquinas → "Registrar outra máquina" gives a credential once (pmt_…)
+# on the worker, a computer of the same home network:
+export PARITY_MACHINE_TOKEN=pmt_…        # never on the command line: `ps` shows it
+parity worker join --hub http://192.168.1.20:4400 --migration acme --private-http
+```
+
+**The worker dials in; the hub never reaches out.** It makes only outgoing connections, so a laptop behind a home
+router, a container and a sandbox are the same case. The doors, each behind the machine credential:
+
+| Route | What |
+| --- | --- |
+| `POST /m/<id>/api/worker/join` | What it has: name, memory, cores, whether it has a browser, the roles it takes, tasks at once, its parity version. Answers `{worker, leaseMs}`. Another parity version is a 409: the task line is the hub's internal types. |
+| `POST /m/<id>/api/worker/poll` | `{worker, waitMs}`. Held open up to 25 s. A task comes as bytes (the same line and bundles a container gets on stdin) with its lease in `x-parity-lease`; nothing is a 204; `{leave: true}` when the screen removed it; 410 when the hub forgot it (a restart), and it joins again. |
+| `POST /m/<id>/api/worker/renew` | `{worker, lease}`. A 410 means the lease ended: the worker stops the task. |
+| `POST /m/<id>/api/worker/deliver` | `{worker, lease, output}`: the result, the agent's own lines, and its commits as a bundle. 409 for an answer under a lease that ended. |
+| `POST /m/<id>/api/worker/leave` | Whatever it still holds goes back to the queue. |
+| `* /api/worker/relay/<lease>/…` | The model relay of one lease, for its agent. |
+
+**Who gets in.** A machine credential has an organization (`org` when the operator creates it), or none: the
+operator's. It joins only a migration of that same organization; one with none joins only a migration with none, which
+is every migration of a hub without sign-in. A credential that is missing, wrong, revoked, expired
+(`expiresInDays` when it is created) or another organization's, and a migration that does not exist, all get the same
+401 bytes. Every body has a cap: 16 KB to join, 4 KB to poll, renew and leave, and the answer's (two given-back files of
+4 MB, the result's text, and the commits) to deliver.
+
+**What it is handed, and what it is not.** Exactly what a container gets (`taskInput`, `runWorkerTask`), with one
+difference: the code comes as a git bundle for an agent too, and goes back the same way. The worker reaches no GitHub,
+and no GitHub token goes out, the hub's least of all. What the agent pushes lands in a bare repository of its task; its
+branch comes back as a bundle, which the hub fetches as from a stranger's repository (no hooks, no config, that one
+ref into a ref of its own) and pushes itself, never to the base branch, never forced. The organization's tools (CMS,
+commerce) go as they go to a container. The model's key never goes: the agent gets `ANTHROPIC_BASE_URL` pointing at the
+hub's own address (`/api/worker/relay/<lease>`) and a token for its task, which the relay checks and holds to its
+task's models and money, as for a container. It needs an API key: with a subscription login, an agent task stays with
+the hub's own worker. The worker keeps that token in memory and in the agent's environment: parity writes it to no file. It takes
+this machine's own Claude, GitHub and hub credentials out of its environment before any task starts.
+
+**Where a task goes.** Every loop's worker (`bindWorker`) is the hub's own (local or container) with the joined ones
+beside it. A task goes to a joined worker of its migration that takes its role and, when it needs one, has a browser.
+An agent with a shell or a Playwright tool needs a browser (it can run `parity`), and so does a command that names a
+browser or parity. Otherwise, or when no worker is joined, or when the task cannot be handed over (no API key, a brief
+that names files a container would not get), it runs on the hub's own worker, and `worker-kept-here` says why for the
+last case. A task waiting for a busy worker goes to the hub's own when the last worker that could take it leaves.
+
+**Leases.** A task taken is held by one worker under a random lease. The worker renews it every quarter of `leaseMs`
+(90 s). One that stops renewing loses it, and the task ends `lost`, the outcome the loops already hand over again. An
+answer under a lease that ended is refused, changes nothing (no event, no push) and is written as a
+`worker-answer-refused` event. The board is in the hub's memory: a restart forgets the joined workers, and each one
+joins again on its next call.
+
+**What it records.** `worker-joined` and `worker-left` (with why), `worker-task-start` and `worker-task` per task, and
+the task's span with `worker: joined-<id>`, `workerKind: joined` and the size it said, so `parity cost` and
+`parity time` compare workers. The agent's own lines that come back carry `worker` and `workerKind` too, and so does its
+usage line.
+
+**On the worker.** One task at a time by default; `--parallel <n>` (up to 16), and before each new task `parity
+capacity` must give room. Each task runs in a folder of its own under `--root` (a new temp folder by default), removed
+after it; the root is removed at the end when it made it. Ctrl-C once: no more tasks, it finishes the current one,
+answers and leaves. Twice (or SIGTERM): it gives the tasks back at once, so the hub hands them on, and leaves.
+
+**The address.** https, or plain http to loopback. Plain http to a private network address (10/8, 172.16/12,
+192.168/16, IPv6 `fc00::/7`) only with `--private-http`, which says that network is trusted: the credential and the
+code cross it in clear. A name over plain http is refused, because what it resolves to is not known.
+
+**The screen.** "Outros computadores ajudando", on a migration's first screen, lists each joined computer, its size,
+what it is doing and for how long, and the tasks waiting for one. An admin takes one out after its task, or now (its
+task goes back to the queue). `GET /m/<id>/api/workers`, `POST /m/<id>/api/workers/remove` `{worker, when: "after" |
+"now"}`.
+
+**Not in this slice, and where each attaches.** Reviews dispatched by the files they touch, so ones that do not overlap
+run in parallel: a field of `WorkerTask` the loops set, read by the board's `fits`. Choosing a worker that already has
+the dependencies: the worker says which lockfile hashes it holds at `join`, and `poll` prefers the offer whose hash it
+has. A sandbox on the control plane: one more place to run `parity worker join`, once #920's platform questions are
+answered. One, two and four workers measured on the same work: the drive test's queue, with a real agent, on the same
+store.
+
 ## What it can change
 
 Two appends, one screenshot and (behind the admin token) a launch or a design upload, nothing else:

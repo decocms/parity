@@ -360,6 +360,169 @@ export async function removeOrphans(dir: string, docker = "docker"): Promise<str
   return [...gone, ...netsGone];
 }
 
+/** A file lock: another process of this machine counts, and a dead one does not. `waited`: how long, if not at once. */
+export async function fileLocked<T>(
+  lock: string,
+  signal: AbortSignal,
+  f: () => Promise<T>,
+  pollMs = 500,
+  waited?: (ms: number) => void,
+): Promise<T> {
+  mkdirSync(dirname(lock), { recursive: true });
+  const rec = newRec();
+  const t0 = performance.now();
+  let busy = false;
+  while (!claimLock(lock, Number.POSITIVE_INFINITY, rec)) {
+    busy = true;
+    signal.throwIfAborted();
+    await delay(pollMs);
+  }
+  if (busy) waited?.(performance.now() - t0);
+  try {
+    return await f();
+  } finally {
+    releaseLock(lock, rec.token);
+  }
+}
+
+/** What a task's worker is handed: the line, and the bytes after it. */
+export interface TaskPayload {
+  input: TaskInput;
+  /** In stdin's order; whoever sends it empties it as it writes. */
+  bundle?: Buffer[];
+  ship?: Shipment;
+  key?: { apiKey: string; upstream: string };
+  limits?: GrantLimits;
+}
+
+/**
+ * The line a worker task starts from, and the bytes after it. Throws with the reason a task cannot start.
+ *
+ * `joined` (a worker on another machine, `joined-workers.ts`): an agent's code comes as a bundle as an `argv` task's
+ * does, and no GitHub token goes with it, the hub's own least of all: the hub pushes what comes back. The
+ * organization's tools still go, as to a container.
+ */
+export async function taskInput(
+  o: Pick<ContainerWorkerOptions, "dir" | "repoDir" | "credential" | "tools" | "beatMs" | "pollMs">,
+  t: WorkerTask,
+  joined = false,
+): Promise<TaskPayload> {
+  const dir = resolve(o.dir);
+  const repoDir = resolve(o.repoDir);
+  const must = async (args: string[], timeout?: number) => {
+    const r = await git(repoDir, args, timeout);
+    if (!r.ok) throw new Error(`git ${args[0]}: ${r.err}`);
+    return r.out;
+  };
+  const base = targetBranch(dir) ?? (await remoteDefault(repoDir, "origin"));
+  if (!base) throw new Error("origin's default branch cannot be read, so there is no base");
+  const ident = async (k: string) => (await git(repoDir, ["config", k])).out;
+  const author = {
+    name: (await ident("user.name")) || "parity",
+    email: (await ident("user.email")) || "parity@localhost",
+  };
+  const common = {
+    v: 1 as const,
+    version: getPackageVersion(),
+    task: t,
+    base,
+    author,
+    beatMs: o.beatMs,
+  };
+  /** The base and the task's branch as the remote has them, in a bundle of `refs/remotes/origin/*`. */
+  const codeBundle = async () => {
+    // The local worker's lock: two fetches into one clone fail on its refs, whichever worker asks.
+    await fileLocked(
+      join(dir, "worktrees", "git.lock"),
+      new AbortController().signal,
+      () => must(["fetch", "-q", "origin"], 120_000),
+      o.pollMs,
+    );
+    const refs = [base, t.branch]
+      .filter((b): b is string => !!b)
+      .map((b) => `refs/remotes/origin/${b}`);
+    const have = (await must(["for-each-ref", "--format=%(refname)", ...refs]))
+      .split("\n")
+      .filter(Boolean);
+    return gitBytes(repoDir, ["bundle", "create", "-", ...have]);
+  };
+  if ("argv" in t.job) {
+    const state = JSON.stringify({ target: { branch: base } });
+    return {
+      input: { ...common, files: { "migration.json": state } },
+      bundle: [await codeBundle()],
+    };
+  }
+  // An ssh remote needs a key the container does not have; the token works over https.
+  const remote = (await must(["remote", "get-url", "origin"])).replace(
+    /^(?:ssh:\/\/)?git@github\.com[:/]/,
+    "https://github.com/",
+  );
+  let token: string | undefined;
+  try {
+    token = joined ? undefined : (gitChildEnv({}).GH_TOKEN ?? process.env.GH_TOKEN);
+  } catch (e) {
+    if (e instanceof NoGitAccess)
+      throw new Error(`no GitHub access for the container: ${e.message}`);
+    throw e;
+  }
+  // Read here, and kept here: the container gets the relay's address and a token (`inContainer`).
+  const key = modelKey(o.credential);
+  if ("error" in key) throw new Error(key.error);
+  const limits = grantLimits(t.job);
+  // Before any credential is read: a brief the container cannot follow is refused, not sent half-blind.
+  const ship = shipBrief(t.job.prompt, t.job.agent, dir);
+  if ("refused" in ship) throw new Error(`not sent to a container: ${ship.refused}`);
+  const golden = ship.golden
+    ? await bytesOf("tar", ["-c", "-C", join(dir, GOLDEN_AT), "."])
+    : undefined;
+  const tools = o.tools?.(t.job.agent);
+  if (tools && "error" in tools) throw new Error(tools.error);
+  // `gate-baseline.json` (`BASELINE_FILE` of commands/gate.ts, which this module does not load) though no brief
+  // names it: a fixer runs `parity gate` on its plan_dir before every commit, and without the hub's baseline it
+  // stops with `needs: gate-baseline` and pushes nothing.
+  const files = Object.fromEntries(
+    [
+      ...["migration.json", "intake.json", "capabilities.json", "routes.json"],
+      "gate-baseline.json",
+    ].flatMap((f) => {
+      const j = readJson(join(dir, f));
+      return j == null ? [] : [[f, JSON.stringify(j)]];
+    }),
+  );
+  const code = joined ? await codeBundle() : undefined;
+  return {
+    input: {
+      ...common,
+      task: { ...t, job: { ...t.job, prompt: ship.prompt } },
+      ...(code ? { code: code.length } : { remote }),
+      files,
+      git: token,
+      tools: tools ?? undefined,
+      ship: ship.files,
+      back: ship.back,
+      golden: golden?.length,
+      source: ship.source?.sha,
+    },
+    // The cut, not the working tree (someone's uncommitted edits), and never an `.env*` (`transpile.ts`).
+    bundle: [
+      ...(code ? [code] : []),
+      ...(golden ? [golden] : []),
+      ...(ship.source
+        ? [
+            await gitBytes(ship.source.repo, [
+              ...["archive", "--format=tar", ship.source.sha, "--", "."],
+              ":(exclude,glob)**/.env*",
+            ]),
+          ]
+        : []),
+    ],
+    ship,
+    key,
+    limits,
+  };
+}
+
 export function containerWorker(o: ContainerWorkerOptions): Worker {
   const dir = resolve(o.dir);
   const repoDir = resolve(o.repoDir);
@@ -369,144 +532,13 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
   const held = new Map<string, () => Promise<void>>();
   const me = { pid: String(process.pid), started: startOf(process.pid) };
 
-  /** A file lock: another process of this machine counts, and a dead one does not. `waited`: how long, if not at once. */
-  async function locked<T>(
+  const locked = <T>(
     lock: string,
     signal: AbortSignal,
     f: () => Promise<T>,
     waited?: (ms: number) => void,
-  ): Promise<T> {
-    mkdirSync(dirname(lock), { recursive: true });
-    const rec = newRec();
-    const t0 = performance.now();
-    let busy = false;
-    while (!claimLock(lock, Number.POSITIVE_INFINITY, rec)) {
-      busy = true;
-      signal.throwIfAborted();
-      await delay(o.pollMs ?? 500);
-    }
-    if (busy) waited?.(performance.now() - t0);
-    try {
-      return await f();
-    } finally {
-      releaseLock(lock, rec.token);
-    }
-  }
-
-  const must = async (args: string[], timeout?: number) => {
-    const r = await git(repoDir, args, timeout);
-    if (!r.ok) throw new Error(`git ${args[0]}: ${r.err}`);
-    return r.out;
-  };
-
-  /** The line on stdin, and the bytes after it. Throws with the reason a task cannot start. */
-  async function inputOf(t: WorkerTask): Promise<{
-    input: TaskInput;
-    /** In stdin's order; `run` empties it as it writes. */
-    bundle?: Buffer[];
-    ship?: Shipment;
-    key?: { apiKey: string; upstream: string };
-    limits?: GrantLimits;
-  }> {
-    const base = targetBranch(dir) ?? (await remoteDefault(repoDir, "origin"));
-    if (!base) throw new Error("origin's default branch cannot be read, so there is no base");
-    const ident = async (k: string) => (await git(repoDir, ["config", k])).out;
-    const author = {
-      name: (await ident("user.name")) || "parity",
-      email: (await ident("user.email")) || "parity@localhost",
-    };
-    const common = {
-      v: 1 as const,
-      version: getPackageVersion(),
-      task: t,
-      base,
-      author,
-      beatMs: o.beatMs,
-    };
-    if ("argv" in t.job) {
-      // The local worker's lock: two fetches into one clone fail on its refs, whichever worker asks.
-      await locked(join(dir, "worktrees", "git.lock"), new AbortController().signal, () =>
-        must(["fetch", "-q", "origin"], 120_000),
-      );
-      const refs = [base, t.branch]
-        .filter((b): b is string => !!b)
-        .map((b) => `refs/remotes/origin/${b}`);
-      const have = (await must(["for-each-ref", "--format=%(refname)", ...refs]))
-        .split("\n")
-        .filter(Boolean);
-      const state = JSON.stringify({ target: { branch: base } });
-      return {
-        input: { ...common, files: { "migration.json": state } },
-        bundle: [await gitBytes(repoDir, ["bundle", "create", "-", ...have])],
-      };
-    }
-    // An ssh remote needs a key the container does not have; the token works over https.
-    const remote = (await must(["remote", "get-url", "origin"])).replace(
-      /^(?:ssh:\/\/)?git@github\.com[:/]/,
-      "https://github.com/",
-    );
-    let token: string | undefined;
-    try {
-      token = gitChildEnv({}).GH_TOKEN ?? process.env.GH_TOKEN;
-    } catch (e) {
-      if (e instanceof NoGitAccess)
-        throw new Error(`no GitHub access for the container: ${e.message}`);
-      throw e;
-    }
-    // Read here, and kept here: the container gets the relay's address and a token (`inContainer`).
-    const key = modelKey(o.credential);
-    if ("error" in key) throw new Error(key.error);
-    const limits = grantLimits(t.job);
-    // Before any credential is read: a brief the container cannot follow is refused, not sent half-blind.
-    const ship = shipBrief(t.job.prompt, t.job.agent, dir);
-    if ("refused" in ship) throw new Error(`not sent to a container: ${ship.refused}`);
-    const golden = ship.golden
-      ? await bytesOf("tar", ["-c", "-C", join(dir, GOLDEN_AT), "."])
-      : undefined;
-    const tools = o.tools?.(t.job.agent);
-    if (tools && "error" in tools) throw new Error(tools.error);
-    // `gate-baseline.json` (`BASELINE_FILE` of commands/gate.ts, which this module does not load) though no brief
-    // names it: a fixer runs `parity gate` on its plan_dir before every commit, and without the hub's baseline it
-    // stops with `needs: gate-baseline` and pushes nothing.
-    const files = Object.fromEntries(
-      [
-        ...["migration.json", "intake.json", "capabilities.json", "routes.json"],
-        "gate-baseline.json",
-      ].flatMap((f) => {
-        const j = readJson(join(dir, f));
-        return j == null ? [] : [[f, JSON.stringify(j)]];
-      }),
-    );
-    return {
-      input: {
-        ...common,
-        task: { ...t, job: { ...t.job, prompt: ship.prompt } },
-        remote,
-        files,
-        git: token,
-        tools: tools ?? undefined,
-        ship: ship.files,
-        back: ship.back,
-        golden: golden?.length,
-        source: ship.source?.sha,
-      },
-      // The cut, not the working tree (someone's uncommitted edits), and never an `.env*` (`transpile.ts`).
-      bundle: [
-        ...(golden ? [golden] : []),
-        ...(ship.source
-          ? [
-              await gitBytes(ship.source.repo, [
-                ...["archive", "--format=tar", ship.source.sha, "--", "."],
-                ":(exclude,glob)**/.env*",
-              ]),
-            ]
-          : []),
-      ],
-      ship,
-      key,
-      limits,
-    };
-  }
+  ) => fileLocked(lock, signal, f, o.pollMs, waited);
+  const inputOf = (t: WorkerTask) => taskInput(o, t);
 
   async function inContainer(
     t: WorkerTask,
@@ -774,6 +806,14 @@ export async function workerRefusal(
 
 /** The worker of a loop. Throws the refusal, before anything is dispatched: never a fallback to local. */
 export async function bindWorker(o: LocalWorkerOptions): Promise<Worker> {
+  const own = await ownWorker(o);
+  // Workers on other machines take what they can beside it (#1071); with none joined it is the hub's own alone.
+  // Imported here: that module builds on this one.
+  const { joinedWorker } = await import("./joined-workers.ts");
+  return joinedWorker({ ...o, own });
+}
+
+async function ownWorker(o: LocalWorkerOptions): Promise<Worker> {
   if (workerKind() === "local") return localWorker(o);
   const why = await workerRefusal(o);
   if (why) throw new Error(why);
