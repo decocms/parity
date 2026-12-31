@@ -9,6 +9,7 @@ import { emitEvent } from "../events.ts";
 import { parkQuestion, readQuestions } from "../questions.ts";
 import type { OrgCredential, OrgTools } from "../server/hub-accounts.ts";
 import type { ApprovalVerifier } from "./approval-seal.ts";
+import { catalogProcess, runCatalog } from "./catalog.ts";
 import { runClientNotes } from "./client-notes.ts";
 import { bindWorker } from "./container-worker.ts";
 import { cmsProcess, runContent } from "./content.ts";
@@ -152,6 +153,13 @@ export function runSteps(dir: string, a: RunAccess): Pick<RunLoopDeps, "steps" |
           runContent(
             { dir, credential: a.credential, tools: a.tools, approvals: a.approvals, signal },
             { env, cms: cmsProcess(dir, a.tools) },
+          ),
+        ),
+      catalog: (signal) =>
+        guarded("catalog", () =>
+          runCatalog(
+            { dir, credential: a.credential, tools: a.tools, approvals: a.approvals, signal },
+            { catalog: catalogProcess(dir, a.tools) },
           ),
         ),
       porting: (signal) =>

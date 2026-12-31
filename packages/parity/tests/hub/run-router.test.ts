@@ -179,6 +179,7 @@ describe("every phase has an answer", () => {
       content: "content #1",
       "framework-upgrade": "framework-upgrade #1",
       "client-notes": "client-notes #1",
+      catalog: "catalog #1",
       porting: "porting #1",
       "build-green": "porting #1",
       workflows: "workflows #1",
@@ -622,24 +623,30 @@ describe("porting and the green build", () => {
 });
 
 describe("a phase done by a person", () => {
-  const blocks = "run: phase catalog";
+  const blocks = "run: phase stack-review";
   it("waits for the answer, then goes where it names", () => {
-    expect(next({ phase: "catalog", questions: [q("q-1", blocks, 5)] })).toBe("wait answer [q-1]");
-    const d = runRoute(base({ phase: "catalog", questions: [q("q-1", blocks, 5, "porting")] }));
-    expect(line(d)).toBe("step phase → porting");
+    expect(next({ phase: "stack-review", questions: [q("q-1", blocks, 5)] })).toBe(
+      "wait answer [q-1]",
+    );
+    const d = runRoute(base({ phase: "stack-review", questions: [q("q-1", blocks, 5, "done")] }));
+    expect(line(d)).toBe("step phase → done");
     expect(d.reason).toContain("q-1");
   });
 
   it("asks again when the answer names no next phase, and stops on a stop", () => {
-    const d = runRoute(base({ phase: "catalog", questions: [q("q-1", blocks, 5, "yes")] }));
+    const d = runRoute(base({ phase: "stack-review", questions: [q("q-1", blocks, 5, "yes")] }));
     expect(line(d)).toBe(`park ${blocks}`);
     expect(d.reason).toContain('"yes"');
-    expect(next({ phase: "catalog", questions: [q("q-1", blocks, 5, "stop")] })).toBe("stop owner");
+    expect(next({ phase: "stack-review", questions: [q("q-1", blocks, 5, "stop")] })).toBe(
+      "stop owner",
+    );
   });
 
   it("does not take an answer given before the run entered the phase again", () => {
-    const old = [q("q-1", blocks, 5, "porting")];
-    expect(next({ phase: "catalog", phaseAtMs: min(10), questions: old })).toBe(`park ${blocks}`);
+    const old = [q("q-1", blocks, 5, "done")];
+    expect(next({ phase: "stack-review", phaseAtMs: min(10), questions: old })).toBe(
+      `park ${blocks}`,
+    );
   });
 });
 
@@ -650,9 +657,16 @@ describe("the content phase, in code", () => {
     reason: status,
     ...more,
   });
-  it("runs the content step, then goes to nav-strategy once it went through", () => {
+  it("runs the content step, then goes to catalog once it went through", () => {
     expect(next({ phase: "content" })).toBe("content #1");
     expect(next({ phase: "content", steps: { content: [end(5, "done")] } })).toBe(
+      "step phase → catalog",
+    );
+  });
+
+  it("runs the catalog step after it, then goes to nav-strategy once it went through", () => {
+    expect(next({ phase: "catalog" })).toBe("catalog #1");
+    expect(next({ phase: "catalog", steps: { catalog: [end(5, "done")] } })).toBe(
       "step phase → nav-strategy",
     );
   });

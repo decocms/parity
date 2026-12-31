@@ -74,6 +74,11 @@ export const STEP_ENDS = {
    * the owner. `read` with no note is said in its reason, with the count of cards it read.
    */
   "client-notes": { event: "client-notes-end", done: ["read", "skipped"] },
+  /**
+   * `runCatalog` (`catalog.ts`): the products into the target's commerce backend, planned, approved, loaded and
+   * verified; or why no catalog moves. Accepted differences are `loaded`, said with their count in its reason.
+   */
+  catalog: { event: "catalog-end", done: ["loaded", "skipped"] },
 } as const satisfies Record<string, { event: string; done: readonly string[] }>;
 export type StepId = keyof typeof STEP_ENDS;
 /**
@@ -297,11 +302,6 @@ const KIND_ORDER = ["home", "plp", "pdp"];
  * machine of SKILL.md; a fork lists both sides, and the person names the one that applies).
  */
 const BY_HAND: Record<string, { file: string; todo: string; next: string[]; issue?: string }> = {
-  catalog: {
-    file: "catalog.md",
-    todo: "move the product catalog to the target's commerce backend",
-    next: ["porting"],
-  },
   "stack-review": {
     file: "triage-fix.md",
     todo: "review the stacked PRs and land the stack (the hub merges nothing)",
@@ -349,7 +349,10 @@ const BY_STEPS: Record<
   },
   "template-bootstrap": { steps: ["template", "conventions"], next: () => "workflows" },
   "nav-strategy": { steps: ["nav-strategy"], next: () => "triage" },
-  content: { steps: ["content"], next: () => "nav-strategy" },
+  content: { steps: ["content"], next: () => "catalog" },
+  // After the green build, so verify can request PDPs on the candidate, and before the page loop measures any PLP or
+  // PDP. In sequence: the run waits for the load. ponytail: running it beside porting is a later optimisation.
+  catalog: { steps: ["catalog"], next: () => "nav-strategy" },
   // An upgrade builds green on 8 next, in place or in a new migration: the green build before it was on 7, and
   // `build-green` goes on to content once it is done (`BY_PORTING`). A skip changed nothing that was built.
   "framework-upgrade": {

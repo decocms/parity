@@ -39,6 +39,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   network, a missing branch, a merge conflict, a 404) is the failure it was. The Claude session the project form
   launches and the general chat now get the same empty `GH_CONFIG_DIR` and git config files as the hub's own calls;
   what they write with `git config --global` is replaced at the hub's next call. Without sign-in nothing changes.
+* **The hub runs the `catalog` phase (#965).** A `catalog` step, after `content`, moves the product catalog with
+  `parity catalog` instead of handing a person a todo. Code runs extract, transform, plan, load and verify. The
+  `catalog-migrator` agent only proposes the mapping, and the owner decides it, or the run logs it under a delegated
+  contract. Nothing is written before the dry plan is recorded and approved: the contract's `catalog-load:<run>` grant,
+  or a question that shows the plan's counts and is asked again when the plan changes. A partial load resumes from its
+  manifest. A verify that compared nothing fails, and differences become a question with their count. A missing or
+  refused store credential is one question. It runs in sequence; running it beside porting comes later. See
+  `docs/hub.md`, "The catalog phase".
 * **The hub runs the `client-notes` phase (#965).** A `client-notes` step reads the client's comments on the Studio
   cards (`parity plan notes --json`) and parks one judgement question per new note for the owner, instead of handing a
   person a todo. It is skipped with why when the board is not Studio or no page has a card; Studio refusing the read is

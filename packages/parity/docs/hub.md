@@ -552,7 +552,7 @@ the same `findings` on its end and in its commit message: it is `transpiled`, ne
 ### The content phase
 
 `runContent` (`src/hub/content.ts`) runs the phase `content` (`phases/content.md`), between `build-green` and
-`nav-strategy`: the content a deco source keeps in its decofiles goes into the target's CMS through `cms-writer`, one
+`catalog`: the content a deco source keeps in its decofiles goes into the target's CMS through `cms-writer`, one
 page per dispatch. It ends with a `content-end {status, reason?, written?, failed?, declined?, unsourced?, questionId?,
 resetAt?}` event:
 
@@ -661,6 +661,36 @@ questionId?}` event:
   says so), never in `question`: the chat bot and the webhook do not send it, and it is in no event, reason or
   feedback record. The owner reads it, named as the client's words, with the question in the cockpit, the MCP App, the
   `/lite` page and `parity question list`. An agent gets it only under that name.
+
+### The catalog phase
+
+`runCatalog` (`src/hub/catalog.ts`) runs the phase `catalog` (`phases/catalog.md`), after `content` and before
+`nav-strategy`: the product catalog moved to the target's commerce backend with `parity catalog`, in the target repo
+(`.parity/catalog/<run>/`). It runs in sequence, as every step: the run waits for the load, which is a child process
+of the step, stopped by its signal. Running it beside porting is a later optimisation. It ends with a `catalog-end
+{status, reason, run?, differences?, questionId?, resetAt?}` event:
+
+- `skipped` when `catalog` is off (the capability, or the intake's `scope.catalog: false`), no `target.commerce` is
+  recorded, both sides run on one platform, or `parity catalog` has no source or target module for the pair. The
+  source's platform is `source.commerce`, else read from `source.kind` (`vtex-io`, `faststore` are VTEX); a deco
+  source is not guessed, and one `hard-stop` question (`catalog: source commerce`) asks it.
+- Code runs every phase with a clear result: `extract`, `transform`, `plan`, `load --yes`, `verify`.
+  `catalog-migrator` is dispatched once, with no shell and no store credential, to propose the mapping flags
+  (`--from-color-spec`, `--from-size-spec`, `--from-group-spec`, `--from-style-ref-length`, `--to-max-images`) from
+  the POC's files. A delegated contract logs each line as a `decision` event (`delegated: true`); otherwise one
+  `judgement` question (`catalog: mapping <run>`) asks the owner: "apply" or "defaults".
+- Nothing is written before the dry plan is recorded (`catalog-plan {run, hash, counts}`) and approved:
+  `catalog-load:<run>` or `catalog-load:all` in `autonomy.authorized`, or "load" on the `hard-stop` question that
+  shows the plan's creates, updates, skips and deletes. The question is keyed by the plan's hash (`catalog: load
+  <run> <hash>`), so a plan that changed is asked again; the hash on disk is checked again before the write.
+- A load that started is never planned again: the next try runs `load --resume` from its manifest. One writer per
+  store is the catalog's own lock. The load may take up to 6 hours, the lock's TTL.
+- `verify` with `--storefront <candidate>` when one is recorded. A verify that read nothing back fails. Differences
+  (records that differ, PDPs not 200) are one `hard-stop` question with their count: "accept" ends `loaded` with
+  `differences` set, "retry" verifies again. A clean verify sets `catalog.verified`.
+- A missing or refused store credential is one `hard-stop` question (`catalog: credential`) for the step. The
+  credential's values are taken out of every reason, event and question.
+- Not done yet: the delta sync until cutover, and feeding `redirects.json` into `pagePairs`.
 
 ### A Figma file as the source
 

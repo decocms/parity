@@ -60,7 +60,7 @@ import { AGENT_LIMITS } from "./page-loop-steps.ts";
 import { said, tools } from "./target-repo.ts";
 import { runProcess } from "./worker.ts";
 
-type Cms = (
+export type Cms = (
   args: string[],
   signal: AbortSignal,
 ) => Promise<{ exit: number | null; out: string; err: string }>;
@@ -209,11 +209,15 @@ function declaredSections(tree: string, contentType: string): string[] | null {
   return [...text.slice(at).matchAll(/"#\/components\/([\w-]+)"/g)].map((m) => m[1] as string);
 }
 
-/** `parity cms` as a child of this process, with the organization's CMS credential and nothing of the machine's. */
-export const cmsProcess =
-  (dir: string, orgTools?: (agent: string) => OrgTools): Cms =>
+/**
+ * `parity <verb>` as a child of this process, with the credential the organization gave `agent` and nothing of the
+ * machine's: `parity cms` on cms-writer's, `parity catalog` on catalog-migrator's (`catalog.ts`).
+ */
+export const toolProcess =
+  (verb: string, agent: string) =>
+  (dir: string, orgTools?: (agent: string) => OrgTools, timeoutMs?: number): Cms =>
   async (args, signal) => {
-    const own = orgTools?.("cms-writer");
+    const own = orgTools?.(agent);
     if (own && "error" in own) return { exit: null, out: "", err: own.error };
     let env: NodeJS.ProcessEnv;
     try {
@@ -226,10 +230,12 @@ export const cmsProcess =
       if (v === undefined) delete env[k];
       else env[k] = v;
     return runProcess(
-      [process.execPath, ...process.execArgv, resolve(process.argv[1] ?? ""), "cms", ...args],
-      { cwd: dirname(resolve(dir)), env, signal },
+      [process.execPath, ...process.execArgv, resolve(process.argv[1] ?? ""), verb, ...args],
+      { cwd: dirname(resolve(dir)), env, signal, ...(timeoutMs ? { timeoutMs } : {}) },
     );
   };
+/** `parity cms` as a child of this process, with the organization's CMS credential and nothing of the machine's. */
+export const cmsProcess = toolProcess("cms", "cms-writer");
 
 export async function runContent(
   o: ConventionsOptions,
