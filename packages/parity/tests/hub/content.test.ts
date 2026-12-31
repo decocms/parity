@@ -354,6 +354,67 @@ describe("the content phase", () => {
     expect(await run(cms())).toMatchObject({ status: "written", written: ["/", "/about"] });
   });
 
+  describe("a page with no entry in the CMS", () => {
+    const none = () => result({ ok: false, entry: null, commit: null, blocked: "no entry" });
+    const asked = () =>
+      readQuestions(r.dir).filter((q) => q.blocks === "content: create the missing entries");
+
+    it("asks once for all of them, and creates only after the owner's yes", async () => {
+      const c = cms({ answer: none });
+      const out = await run(c);
+      expect(out).toMatchObject({ status: "waiting" });
+      expect(c.seen.map((s) => s.cmsCreate)).toEqual([undefined, undefined]);
+      expect(asked()).toHaveLength(1);
+      expect(asked()[0]).toMatchObject({ routes: ["/", "/about"], options: ["create", "leave"] });
+      expect(asked()[0]?.question).toContain("/, /about");
+      expect(asked()[0]?.question).toContain("on main");
+      expect(pageEvents().map((e) => [e.page, e.status])).toEqual([
+        ["/", "held"],
+        ["/about", "held"],
+      ]);
+      expect(statuses()).toEqual(["code", "code", "code", "skipped"]);
+
+      // Still open: nobody is sent, and it is not asked twice.
+      const idle = cms();
+      expect(await run(idle)).toMatchObject({ status: "waiting", questionId: asked()[0]?.id });
+      expect(idle.dispatch).not.toHaveBeenCalled();
+      expect(asked()).toHaveLength(1);
+
+      answerQuestion(r.dir, asked()[0]?.id as string, "create", { by: "owner" });
+      const after = cms();
+      expect(await run(after)).toMatchObject({ status: "written", written: ["/", "/about"] });
+      expect(after.seen.map((s) => s.cmsCreate)).toEqual(["/", "/about"]);
+      expect(after.seen[1]?.prompt).toContain(
+        `The owner approved creating this page's entry in ${asked()[0]?.id}`,
+      );
+      expect(after.seen[1]?.prompt).toContain("--slug '/about'");
+    });
+
+    it("leaves them code when the owner says so", async () => {
+      await run(cms({ answer: none }));
+      answerQuestion(r.dir, asked()[0]?.id as string, "leave", { by: "owner" });
+      const after = cms();
+      expect(await run(after)).toMatchObject({ status: "skipped" });
+      expect(after.dispatch).not.toHaveBeenCalled();
+      expect(pageEvents().at(-1)).toMatchObject({ page: "/about", status: "declined" });
+    });
+
+    it("does not ask again for a page it was told to create", async () => {
+      await run(cms({ answer: none }));
+      answerQuestion(r.dir, asked()[0]?.id as string, "create", { by: "owner" });
+      expect(await run(cms({ answer: none }))).toMatchObject({ status: "failed" });
+      expect(asked()).toHaveLength(1);
+    });
+
+    it("asks about a page whose run ended before the question was parked", async () => {
+      emitEvent(r.dir, "content-page", { page: "/", status: "held", noEntry: true, reason: "x" });
+      const c = cms();
+      expect(await run(c)).toMatchObject({ status: "waiting" });
+      expect(c.seen.map((s) => pageOf(s.prompt))).toEqual(["/about"]);
+      expect(asked()[0]).toMatchObject({ routes: ["/"] });
+    });
+  });
+
   it("does not take one entry for two pages", async () => {
     const out = await run(cms({ answer: () => result({ entry: "e-home" }) }));
     expect(out).toMatchObject({ status: "written", written: ["/"] });

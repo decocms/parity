@@ -574,11 +574,18 @@ resetAt?}` event:
   is a `decision` event with `delegated: true`; with `owner`, that page parks `content: mapping <page>` (answer
   `write` or `leave`) and the others go on, also when the agent wrote the mapping without waiting: the page is `held`,
   and the question says it is on the branch already. The step then ends `waiting` on it.
+- A page with no entry in the CMS: `cms-writer` creates nothing and answers `no entry`, the page is `held`, and after
+  the last page the step parks one question that lists them all (`content: create the missing entries`, answer `create`
+  or `leave`). The CLI creates by copying an entry, and the copy is on `main` at once, empty and with no route, whatever
+  `--branch` says. After a `create`, each page listed is sent again and may run `parity cms create` for its own slug.
 - `limited`: the account's usage limit. The run router waits for the reset (or probes after 30 minutes), as it does
   for porting; it is never counted as a failure.
 
-The step never publishes: `cms-writer` never passes `--allow-main`, and a call that would write live content waits
-for the owner's approval in the dispatch policy.
+The step publishes nothing itself, but what keeps `cms-writer` off `main` is the tools, not the credential. The
+organization's `VTEX_CMS_TOKEN` is account-wide, it is in the agent's environment, and nothing ties it to the branch. The
+CLI refuses `main` without `--allow-main`; the agent is told never to pass it; and the dispatch policy holds a command
+that would write live content, a `cms create --yes` nobody approved included, for the owner's approval (`cms-publish`).
+The policy reads the text of shell commands: a script the agent writes to a file and then runs is not read.
 
 ### A Figma file as the source
 

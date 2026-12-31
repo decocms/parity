@@ -158,6 +158,22 @@ describe("a tool withheld from one dispatch", () => {
   });
 });
 
+describe("a CMS entry the owner approved creating", () => {
+  it("is created without a second question, and only for the dispatch that says so", async () => {
+    const command = "parity cms create --content-type landingPage --slug /a --branch b-1 --yes";
+    const said: string[] = [];
+    const sdk = fakeSdk(async function* (_, call) {
+      yield INIT;
+      said.push((await call("Bash", { command })).behavior);
+      yield success();
+    });
+    await dispatch(r.input({ cmsCreate: "/a" }), sdk.deps);
+    const out = await dispatch(r.input(), sdk.deps);
+    expect(said).toEqual(["allow", "deny"]);
+    expect(out.status).toBe("parked");
+  });
+});
+
 describe("how a dispatch ends", () => {
   it("done: only on a success result, with the agent's verdict beside it", async () => {
     const sdk = fakeSdk([

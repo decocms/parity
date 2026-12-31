@@ -11,8 +11,15 @@
  *   - Order: the CMS snapshot (`cms export --branch main`) before the first write, recorded as `cms.snapshot` and
  *     never taken again; one working branch, recorded as `cms.branchId`, never `main`; then one `cms-writer` per page;
  *     then the read back (`cms status` lists the entry as new or changed, and `push` did not say it renders nothing);
- *     then the page's status. Publishing to production is not in this file: `cms-writer` never passes `--allow-main`,
- *     and a call that would is the dispatch policy's approval (`dispatch-policy.ts`, `cms-publish`).
+ *     then the page's status. Publishing to production is not in this file.
+ *   - "Never `main`" is a rule of the tools, not of the credential. The organization's CMS token opens the whole
+ *     account, and it is in the agent's environment. What holds it: the CLI refuses `main` without `--allow-main`, the
+ *     agent is told never to pass it, and the dispatch policy holds a command that would for the owner
+ *     (`dispatch-policy.ts`, `cms-publish`). The policy reads the text of shell commands: a script the agent writes to
+ *     a file and runs is not read.
+ *   - A page with no entry in the CMS: the agent creates nothing, and one question lists all of them. A create reaches
+ *     `main` whatever the branch (the CLI copies an entry), so it needs that yes, and the policy lets through only the
+ *     create of the page that has it.
  *   - Nothing is written before the contract authorises it (`cms-write` in `autonomy.authorized`) or the owner
  *     answered `write` to the one question that asks. A missing credential or a login only a person can do parks one
  *     question for the whole step, never one per page.
@@ -80,6 +87,9 @@ export const CMS_WRITE = "cms-write";
 const ASK_WRITE = "content: cms-write";
 const ASK_LOGIN = "content: cms login";
 const ASK_TOKENS = "content: tokens";
+const ASK_CREATE = "content: create the missing entries";
+/** Characters of pages that question lists: a question holds 2,000, and a yes covers only what was shown. */
+const LISTED = 1000;
 const mappingOf = (page: string) => `content: mapping ${page}`;
 /** Two failures of a page and it is left `code` with the last reason: the same rule as a step's. */
 const MAX_TRIES = 2;
@@ -326,6 +336,16 @@ export async function runContent(
   const fails: string[] = [];
   const declined: string[] = [];
   const held: Question[] = [];
+  /** Pages the target's CMS has no entry for, and nobody was asked about yet. */
+  const missing: string[] = [];
+  const decline = (path: string, q: Question, what: string) => {
+    emitEvent(dir, "content-page", {
+      ...{ page: path, status: "declined", question: q.id },
+      reason: `${q.id} was answered "${q.answer}": ${what}`,
+    });
+    leaveCode([path]);
+    declined.push(path);
+  };
   try {
     const added = await worktreeOf(git, t.branch, tree);
     if (added.exit !== 0)
@@ -357,12 +377,24 @@ export async function runContent(
       }
       const approved = mq?.status === "answered" && /^\s*write\b/i.test(mq.answer ?? "");
       if (mq?.status === "answered" && !approved) {
-        emitEvent(dir, "content-page", {
-          ...{ page: path, status: "declined", question: mq.id },
-          reason: `${mq.id} was answered "${mq.answer}": the mapping is not written`,
-        });
-        leaveCode([path]);
-        declined.push(path);
+        decline(path, mq, "the mapping is not written");
+        continue;
+      }
+      const cq = questions
+        .filter((q) => q.blocks === ASK_CREATE && q.routes?.includes(path))
+        .at(-1);
+      if (cq?.status === "open") {
+        held.push(cq);
+        continue;
+      }
+      const create = cq?.status === "answered" && /^\s*create\b/i.test(cq.answer ?? "");
+      if (cq && !create) {
+        decline(path, cq, "no entry is created for the page");
+        continue;
+      }
+      // Its run ended before it asked, or the question had no room for it.
+      if (!cq && lastRecord?.noEntry) {
+        missing.push(path);
         continue;
       }
       // Tokens, as porting reads them: the timeline's reading or the ledger, whichever is higher.
@@ -410,17 +442,23 @@ export async function runContent(
                     skillPart("dispatch", "content-resume", {
                       entry: String(pushed?.entry ?? "none recorded"),
                       commit: String(pushed?.commit ?? "none recorded"),
-                      ended: lastRecord ? `${lastRecord.status}: ${lastRecord.reason}` : "no record",
+                      ended: lastRecord
+                        ? `${lastRecord.status}: ${lastRecord.reason}`
+                        : "no record",
                     }),
                   ]
                 : []),
               ...(approved && mq
                 ? [skillPart("dispatch", "content-approved", { id: mq.id, asked: mq.question })]
                 : []),
+              ...(create
+                ? [skillPart("dispatch", "content-create", { id: cq.id, page: path, branch })]
+                : []),
             ].join("\n\n"),
             cwd: tree,
             ...(AGENT_LIMITS["cms-writer"] as { maxTurns: number; maxBudgetUsd: number }),
             task: { phase: "content", page: path, attempt: tries.length + 1 },
+            ...(create ? { cmsCreate: path } : {}),
             credential: o.credential,
             tools: o.tools,
             approvals: o.approvals,
@@ -472,6 +510,13 @@ export async function runContent(
         pageEnd("held", `the CMS wants a person to log in: ${a.blocked ?? a.signal}`);
         leaveCode([path]);
         return loginQuestion(a.blocked ?? a.signal);
+      }
+      // Creating reaches `main` at once, so it is the owner's, asked for all such pages together after the last one.
+      if (!a.ok && !a.entry && !create && /^\W*no entry\b/i.test(a.blocked ?? "")) {
+        missing.push(path);
+        pageEnd("held", "the target's CMS has no entry for this page", { noEntry: true });
+        leaveCode([path]);
+        continue;
       }
       const mapping = a.mapping ?? [];
       // Whatever `ok` says: an agent that wrote a mapping nobody approved took the owner's decision, and a `written`
@@ -557,11 +602,28 @@ export async function runContent(
   }
 
   leaveCode(unsourced);
+  const askedCreate = last(ASK_CREATE);
+  if (missing.length && askedCreate?.status === "open") held.push(askedCreate);
+  else if (missing.length) {
+    let room = LISTED;
+    const listed = missing.filter((p, i) => {
+      room -= p.length + 2;
+      return i === 0 || room >= 0;
+    });
+    const more = missing.length - listed.length;
+    const q = parkQuestion(dir, {
+      ...{ kind: "hard-stop", phase: "content", applied: "blocked", blocks: ASK_CREATE },
+      ...{ options: ["create", "leave"], routes: listed },
+      question: `The target's CMS has no entry for these ${listed.length} page(s): ${listed.join(", ")}. The platform creates one only as a copy that exists on main at once, empty and with no route there; its route and content stay on the branch ${branch} until a person publishes it. Undoing it means deleting the entry. Answer "create" to create an entry for each and write its content, or "leave" to leave these pages in code.${more ? ` ${more} more page(s) are not listed here and are asked next.` : ""}`,
+    });
+    if (!q.ok) return failed(`the question could not be parked: ${q.error}`);
+    held.push(q.value);
+  }
   const open = held.find((q) => readQuestions(dir).find((x) => x.id === q.id)?.status === "open");
   if (open)
     return waiting(
       open,
-      `${held.length} page(s) wait for the owner (${held.map((q) => q.blocks ?? q.id).join(", ")}); the others went on`,
+      `the owner has to answer ${[...new Set(held.map((q) => q.blocks ?? q.id))].join(", ")}; the other pages went on`,
     );
   if (!written.length && fails.length)
     return failed(`no page's content was written: ${fails.join("; ").slice(0, 600)}`);

@@ -98,6 +98,8 @@ export interface DispatchInput {
    * "do not" is read by a model that also reads the client's files.
    */
   withhold?: string[];
+  /** The page whose CMS entry the owner approved creating: its `cms create` needs no second yes (`dispatch-policy.ts`). */
+  cmsCreate?: string;
   signal?: AbortSignal;
 }
 
@@ -522,6 +524,7 @@ async function consume(
     aliases: repo.aliases,
     routes: { state: "none" },
     secrets: o.secrets,
+    cmsCreate: input.cmsCreate,
   };
   /** Where the shell is, by call: the agent's and its runner's differ, and `canUseTool` is not told. */
   const cwds = new Map<string, string>();

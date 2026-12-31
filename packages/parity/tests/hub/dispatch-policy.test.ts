@@ -341,6 +341,8 @@ describe("the policy on a shell command", () => {
     ["parity cms push Home --branch main --yes", "cms-publish"],
     ["parity cms push Home --allow-main --yes", "cms-publish"],
     ["vtex-cms rm Home --yes", "cms-publish"],
+    // The copy is born on main, whatever `--branch` says.
+    ["parity cms create --content-type landingPage --slug /a --branch b-1 --yes", "cms-publish"],
   ] as const)("asks the owner: %s", (command, action) => {
     expect(bash(command)).toBe(action);
     expect(LAYER[action]).toBe("approval");
@@ -348,6 +350,27 @@ describe("the policy on a shell command", () => {
   it("does not ask for a CMS write that stays on a review branch, or a dry run", () => {
     expect(bash("parity cms push Home --branch fix-7 --yes")).toBeNull();
     expect(bash("parity cms rm Home")).toBeNull();
+  });
+  it("lets an approved page's entry be created, under that name, and nothing else", () => {
+    const create = (rest: string, cmsCreate: string | undefined = "/a") =>
+      bash(`parity cms create --content-type landingPage ${rest}`, { cmsCreate });
+    expect(create("--slug /a --branch b-1", undefined)).toBeNull(); // a dry run
+    expect(create("--slug /a --branch b-1 --yes")).toBeNull();
+    expect(create("--slug='/a' --name /a --branch b-1 --yes --json")).toBeNull();
+    for (const other of [
+      "--slug /b --branch b-1 --yes",
+      "--branch b-1 --yes",
+      // The CLI takes the last one.
+      "--slug /a --slug /b --branch b-1 --yes",
+      "--slug /a --slug=/b --branch b-1 --yes",
+      // Another name gets past the CLI's refusal of a second entry with the same one.
+      "--slug /a --name again --branch b-1 --yes",
+      "--slug $PAGE --branch b-1 --yes",
+      "--slug /a --branch main --yes",
+      "--slug /a --branch b-1 --allow-main --yes",
+    ])
+      expect(create(other), other).toBe("cms-publish");
+    expect(bash("parity cms rm --entry e --yes", { cmsCreate: "/a" })).toBe("cms-publish");
   });
   it("answers with the prohibition when a command holds both", () => {
     expect(bash("wrangler deploy && git push origin main")).toBe("push");

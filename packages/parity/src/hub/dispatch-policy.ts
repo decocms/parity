@@ -87,6 +87,8 @@ export interface Policy {
    * dispatch is not an organization's, and the rules about them do not apply.
    */
   secrets?: Record<string, string>;
+  /** The page whose CMS entry the owner approved creating (`DispatchInput.cmsCreate`). */
+  cmsCreate?: string;
 }
 
 class Refused extends Error {
@@ -845,12 +847,25 @@ function otherDeploy(name: string, argv: string[]): string | null {
   return null;
 }
 
-function cms(args: Word[], { approvals }: Ctx): undefined {
+function cms(args: Word[], { p, approvals }: Ctx): undefined {
   const argv = texts(args);
   const [sub, sub2] = argv.filter((a) => !a.startsWith("-"));
   const branch = argv[argv.indexOf("--branch") + 1];
   const noBranch = !argv.some((a) => /^--branch(=|$)/.test(a));
+  const given = (flag: string) =>
+    argv.flatMap((a, i) =>
+      a === flag ? [argv[i + 1]] : a.startsWith(`${flag}=`) ? [a.slice(flag.length + 1)] : [],
+    );
+  // The name is the slug when none is given, and the CLI refuses a second entry of one name: held to it, a create
+  // that is run again makes no second copy.
+  const approvedCreate =
+    p.cmsCreate !== undefined &&
+    !args.some((a) => a.dynamic) &&
+    given("--slug").length > 0 &&
+    [...given("--slug"), ...given("--name")].every((v) => v === p.cmsCreate);
   const live =
+    // It works by copying an entry, and the copy is born on `main` whatever `--branch` says.
+    (sub === "create" && !approvedCreate) ||
     argv.some((a) => a.startsWith("--allow-main")) ||
     argv.includes("--branch=main") ||
     (!noBranch && branch === "main") ||
