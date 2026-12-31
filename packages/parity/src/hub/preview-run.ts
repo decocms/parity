@@ -21,6 +21,7 @@ import {
   openSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -71,8 +72,8 @@ const REGISTRY = "previews.json";
 const READY_MS = 120_000;
 /** Install and build together; the target's own build step allows its command 30 minutes. */
 const BUILD_MS = 30 * 60_000;
-/** How many it serves at once by default: each is a production server of a storefront (`budget.maxPreviews`). */
-export const MAX_PREVIEWS = 3;
+/** At once by default (`budget.maxPreviews`): the three agents a run has by default, and the migration branch's. */
+export const MAX_PREVIEWS = 4;
 
 const registryOf = (dir: string) => join(dir, REGISTRY);
 export const keyOfTask = (branch: string) => `task:${branch}`;
@@ -123,9 +124,19 @@ export function processCwd(pid: number): string | undefined {
   }
 }
 
+/** A process's cwd is reported with its links resolved (macOS: `/tmp` is `/private/tmp`). */
+const real = (p: string) => {
+  try {
+    return realpathSync(p);
+  } catch {
+    return resolve(p);
+  }
+};
 /** Ours = the recorded pid lives AND runs in the recorded directory. A reused pid elsewhere is someone else's. */
-export const isOurs = (rec: Pick<PreviewRecord, "pid" | "cwd">, cwdOf = processCwd): boolean =>
-  !!rec.pid && cwdOf(rec.pid) === resolve(rec.cwd);
+export const isOurs = (rec: Pick<PreviewRecord, "pid" | "cwd">, cwdOf = processCwd): boolean => {
+  const at = rec.pid ? cwdOf(rec.pid) : undefined;
+  return at !== undefined && real(at) === real(rec.cwd);
+};
 
 /** Its whole process group, TERM then KILL. Only after `isOurs`: a group id is a pid too. */
 async function killGroup(pid: number, graceMs = 5_000): Promise<void> {
@@ -151,6 +162,10 @@ export async function stopPreview(dir: string, key: string, cwdOf = processCwd):
   if (!rec) return false;
   const ours = isOurs(rec, cwdOf);
   if (ours) await killGroup(rec.pid as number);
+  // A task's checkout (its modules and its build) goes with it: one per component would fill the disk. The branch's
+  // is kept, the next page needs it again; `git worktree prune` clears the entry on the next build.
+  if (rec.kind === "task" && resolve(rec.cwd).startsWith(resolve(dir, "worktrees", "preview-")))
+    rmSync(rec.cwd, { recursive: true, force: true });
   drop(dir, key);
   return ours;
 }
@@ -336,10 +351,13 @@ async function build(
   const how = recipeOf(state, rec.cwd);
   if ("reason" in how) return { refused: how.reason };
   const home = mkdtempSync(join(tmpdir(), "parity-preview-"));
-  const env = { ...commandEnv(home, join(dir, "worktrees", ".cache")), NODE_ENV: "production" };
+  const base = commandEnv(home, join(dir, "worktrees", ".cache"));
+  const env = { ...base, NODE_ENV: "production" };
   for (const c of [how.install, how.build]) {
     log(`\n$ ${c.join(" ")}\n`);
-    const r = await runProcess(c, { cwd: rec.cwd, signal, env, timeoutMs: BUILD_MS });
+    // Not for the install: under it npm and yarn leave out the devDependencies, which the build needs.
+    const e = c === how.install ? base : env;
+    const r = await runProcess(c, { cwd: rec.cwd, signal, env: e, timeoutMs: BUILD_MS });
     log(`${r.out}\n${r.err}\n`);
     if (r.exit !== 0) {
       rmSync(home, { recursive: true, force: true });

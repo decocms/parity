@@ -183,6 +183,20 @@ describe("the content phase", () => {
     expect(again.calls).toEqual(["whoami --json"]);
   });
 
+  it("leaves a page of a later slice alone: its sections are not in the target yet (#1078)", async () => {
+    const plan = json("migration-plan.json");
+    plan.pages.find((p: { path: string }) => p.path === "/about").components = ["Text"];
+    plan.components = [{ name: "Text", role: "Text", scope: "page", status: "pending" }];
+    put(join(r.dir, "migration-plan.json"), plan);
+    emitEvent(r.dir, "phase-change", { phase: "porting", slice: ["/"] });
+    expect(await run(cms())).toMatchObject({ status: "written", written: ["/"] });
+    // Its slice is open: written in this one, and `/` is not written again.
+    emitEvent(r.dir, "phase-change", { phase: "porting", slice: ["/about"] });
+    const next = cms();
+    await run(next);
+    expect(next.seen.map((i) => pageOf(i.prompt))).toEqual(["/about"]);
+  });
+
   it("is skipped, with why, when the target keeps its content in the repository", async () => {
     setState({
       target: { platform: "tanstack-deco", repo: "acme/store", dir: r.work, branch: "trunk" },

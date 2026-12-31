@@ -27,6 +27,85 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `port-end` and in a `self-check` event; it approves nothing. `"selfCheck": false` in `migration.json` turns it off
   to measure both ways. A fixer sent back by the deterministic step gets the findings, not the JSON's tail.
 
+* **A VTEX IO page and its FastStore port are compared by structure (#1067, #482).** `server-html-parity` splits each
+  page by its own platform's section roots (VTEX IO's app CSS handles, FastStore's `data-fs-*` and `data-section`,
+  deco's manifest key as before) and, across two platforms, lines the sections up by name, heading, landmark, content
+  and place instead of ending `unaligned`. A missing section, sections out of order (once per page) and what could not
+  be lined up (with what each side holds, never a pass) are reported. Pages that show different products, detected
+  from their JSON-LD or declared with `parity run --different-product [paths]`, are compared without their texts,
+  prices, images and options; a product page's missing title, gallery, price or buy button still fails, and the note
+  says "structure only: products differ". A section the plan decided is left out of the page's figure and listed with
+  the decision and who set it, beside the figure with it. Plan decision notes now say who set the row
+  (`plan skipped (set by human): …`). A deco page on both sides comes out byte for byte as before.
+* **The first screen of a migration says what happens now and what to do (#1075).** One sentence with the store's
+  name and one button, from a pure function over what the hub already serves: *Tudo pronto para começar* with the
+  contract in words and **Começar** (confirm, then start: the form's one click); the setup steps as a live list with
+  their state and time, side by side; the page, card, agents and workers while it runs; the open question with its
+  options as buttons, right there; why and since when it stopped, with the button that solves it (Retomar, Conectar
+  conta, Aumentar orçamento); the result and the go-live PR. "Nada precisa de você" only for a run that runs with no
+  open question; what was not read is said as unknown. Then the store's % and a table of page kinds (routes, %
+  migrated, score, next step) from the inventory, then cost and time; everything else in a closed *Detalhes*, the
+  contract in words with the raw values one more click away. The header names the store and the move ("VTEX IO →
+  FastStore v4") with Pausar / Retomar, and the machine is one chip, only when it limits the run. Replaces the
+  desktop dashboard, the phone's overview, the verdict strip and the *Contrato da execução* / *Execução* sections;
+  the MCP App draws the same screen. The run loop writes `run-step-start {id, step, attempt}` before each step;
+  `/api/hub`'s `state` carries `stack` and `platform` (additive); a start refused for want of an account answers
+  `fix: "accounts"`. See `docs/hub.md`.
+
+* **Start a migration from one screen (#1065).** The hub's six-step wizard is one page: the store (detected as soon
+  as it is picked, pasted or entered), the destination, a preset (*igual ao atual*, *igual, só que mais rápido*,
+  *redesign pelo Figma*) over the existing options, where the code goes (a new repository, or a branch of an existing
+  one: `target.branch` in the intake), all other options closed, and one button. `POST /api/intake/launch` takes
+  `start: true`: it launches, confirms the contract as the request's person and starts the run, the same checks as
+  the three calls before it; a step after the launch that fails answers `started: false` with the step and the
+  migration's id, and a second launch of the same store meanwhile is refused. A hub with no migration opens on this
+  form. New intake option `scope.markup` (`as-source` | `free`): keep production's HTML structure as an aim, never
+  with extra code. See `docs/hub.md`, "New migration".
+
+* **The inventory first: every route and section of the store, and how much of it is migrated (#1066).**
+  `parity inventory --prod <url>` (no `--kind`) reads production without a browser or a model: routes from every
+  child sitemap, the navigation, one level of links from each template and the platform's declared routes, each
+  with where it was found, its status and its redirect; templates (page kind + ordered sections, never split by
+  content or a phone-only row) from a bounded sample per kind; sections with their VTEX IO block id and app; apps
+  with `decision: null`; and what a migration forgets (landing pages, unlinked sitemap pages, unlisted links,
+  redirects, errors, pages not read). It writes `.parity/inventory.json`, is bounded in time, requests at once,
+  delay and pages, and says `partial` when a bound stops it. `--progress` gives % migrated per template and for
+  the store (each template once), with each page's parity score, left-out sections beside and never counted, and
+  "not measured" when nothing is. In the hub it is the run's first step, run beside repo-setup and the template;
+  triage and porting wait for it, and a failed one stops the run before triage with its reason.
+  `GET /api/inventory` and the `INVENTORY` tool serve it.
+* **The inventory reads VTEX IO stores whose block tree is in a template of its own (#1066, #1078).** Header and
+  footer blocks are sections, each app comes from the block's `component`, and apps nested in layout rows are
+  listed with where they are used. A page that is one anonymous wrapper is `not-read`, and an inventory where most
+  pages are fails (exit 2; the hub stops before triage) instead of ending `complete`. `/checkout`, `/login` and
+  `/account` are not requested and make no template; `/checkout` and `/cart` no longer classify as a listing. The
+  text output groups what to look at by type, and pages with megabytes of embedded JSON are parsed about ten times faster. The kind
+  of a page read is the one the platform's markup says, not its URL's (`kindFrom` on each route), and an address
+  that answers 200 with the home is a `home-copy` to look at, not a template.
+* **The hub merges by itself, only where the contract says (#1078).** The one-screen form has *O hub mergeia sozinho
+  quando revisão, QA e testes passam*, on in every preset (intake `autonomy.merge: hub | person`), and, for an
+  existing repository, *Este repositório existe só para esta migração* (`target.migrationOnly`). The confirmation
+  records `autonomy.contract.merge: { by, repo, base }`, shown in the contract as `merge`; a contract confirmed
+  before has none, and a person merges as before. One function, `hubMerge` (`src/hub/auto-merge.ts`), is asked by
+  the page loop's merge, porting's batch PR and the steps on the migration branch. It merges only when review, QA
+  (or the deterministic check), the build and the rest of the route passed on one commit, the PR read from GitHub
+  right before is in the contract's repository and base, its head is that commit, it merges cleanly and no check is
+  red or pending; never into the default branch of a repository the migration did not create, nor into a recorded
+  production branch. The merge is pinned to that commit (`sha`). Zero checks is not green: the hub's own build
+  stands for them and the event says so. Anything else parks the question a person answers, with the reason, and a
+  `merge-refused` event; a merge is a `hub-merged` event with what it stood on. Porting's batch and the migration-
+  branch steps have no review or QA yet, so they are refused with that reason. Judges now record the head they
+  were given (`judge-head`). See `docs/hub.md`, "Who merges".
+
+* **Start a migration from one screen (#1065).** The hub's six-step wizard is one page: the store (detected as soon
+  as it is picked, pasted or entered), the destination, a preset (*igual ao atual*, *igual, só que mais rápido*,
+  *redesign pelo Figma*) over the existing options, where the code goes (a new repository, or a branch of an existing
+  one: `target.branch` in the intake), all other options closed, and one button. `POST /api/intake/launch` takes
+  `start: true`: it launches, confirms the contract as the request's person and starts the run, the same checks as
+  the three calls before it; a step after the launch that fails answers `started: false` with the step and the
+  migration's id, and a second launch of the same store meanwhile is refused. A hub with no migration opens on this
+  form. New intake option `scope.markup` (`as-source` | `free`): keep production's HTML structure as an aim, never
+  with extra code. See `docs/hub.md`, "New migration".
 * **Which FastStore target, and why (`recommendFastStoreTarget`, exported from `src/intake/`).** A VTEX IO store going
   to FastStore with no access to its VTEX configuration gets `faststore-deco-file` (renders with nothing but the live
   site); with that access, `faststore-v4`. The detection returns it as `faststore` (target, reason, and the other one
@@ -48,6 +127,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   target has not registered) is listed in `.parity/content-open.json` with the page and block it was seen at. The
   same capture writes the same files. The capture records each VTEX IO page's block-tree roots and `<head>`
   (`capture.json`, additive).
+* **What one hub agent finds out, the others know (#1073).** An agent of a page loop or of porting can report what it
+  worked out (how the store installs, builds, starts or tests, a selector, a cause). The hub gives it to the next
+  dispatch it fits, on any worker, marked as not proven, and says when the problem at hand is one already worked out. It
+  becomes a lesson in `lessons.json` only when the change was merged, measured at the target and passed QA; a refusal or
+  a reversal withdraws it. `parity lesson stats` (also `parity lessons stats`) shows what was given and used, and the
+  cards closed at first pass with and without. A signed-in organization's migration no longer reads or writes the
+  machine's shared lessons home. See `docs/lessons.md`.
+* **The cost and the time of every step (#1072).** The hub's workers write spans on the event log (`span-start` /
+  `span-stop`, or one `span` line with its duration): the task, with the worker that ran it, its kind and size, the
+  wait for its slot, the checkout, the install (and whether its cache was warm), the build or gate command, and the
+  wait for a preview deploy. Durations come from the monotonic clock, and a killed process leaves a span that reads
+  "not closed", never a long step. Agents, page-loop steps, measurements, halts and parked questions are read from
+  their own events, not written twice, so an old log still gives what it can and says what it cannot.
+  `parity time --steps [--top N] [--compare <dir>]` gives per kind of step the count, total, median and p90, the
+  longest ones, the work done again, and the waiting by reason, with wall and summed time apart. `parity cost [--by
+  page|card|phase|role|worker|step]`, `GET /api/cost` and the MCP tool `COST` give model plus machine, measured and
+  estimated apart. Machine seconds are priced per kind of worker from the hub's new `machinePrices` setting (or
+  `PARITY_MACHINE_PRICES` / `--machine-prices`): `usdPerHour`, or `watts` and `usdPerKwh`. With no price, the time is
+  shown and the price reads "not set", never 0.
+
+* **The hub plans after the inventory, and the plan holds every template (#1078).** The `plan` step waits for the
+  inventory (a failed one is tried again, then a person is asked there), and asks the capture for one page of each
+  template in the route scope. One left with no page is named in `plan-end` (`uncovered`). The target repository is
+  set up while the inventory reads. A run already past its plan goes on as before. `parity capture --pages` captures
+  the whole list (the cap of 15 cut it in silence), leaves out and names a page that does not load instead of
+  failing, and does not answer a new list from the cache of another.
+
+* **The hub asks whether production is under an A/B test before it records it (#1078).** `parity ab-detect` reads the
+  home; one variant is pinned when a cookie names it, else `state.golden.ab` and the step's end say that production
+  varies. An answer that cannot be read is said, and never stops the run.
+* **The hub records production once, after the plan and before porting (#1078).** A `golden` step records every page
+  of the plan in scope into `.parity/golden/` (production against itself: there is no candidate yet), and its end
+  says when. A recording that exists is kept. `state.golden.pages` names the pages it holds; a page it lacks is
+  measured on live production instead of failing `--golden`. A recording past 512 MB is left out of a container's
+  brief instead of refusing the task. Production recorded against itself is never read as the candidate.
+
+* **A judge that could not judge is not a refusal (#1078).** `review-verdict` has a third verdict, `inconclusive`:
+  the gate said so, or refused with no blocker and no finding. The page loop runs that judge once more and then asks
+  a person; a fixer is sent only for a finding. Events written before as `changes` are read the same way.
+  `parity agents` counts them apart, and approval rates leave them out.
+
+* **The hub ports by slices (#1078).** First the shared components and home (or the active milestone's first page),
+  then the product pages, the listings, search and the rest. A slice is its own batch and PR, and its pages go
+  through the page loop before the next one is ported; pages past the active milestone are ported too, where before
+  the run went to their loop with nothing ported. The `phase-change` into `porting` names the slice's pages, which is
+  all a killed run needs. A migration already porting keeps its order.
 
 * **A hub starts with no migration (#1065).** `parity hub` on a machine without one stopped with "no such directory";
   now it starts empty and says where the first migration is created.
@@ -392,6 +517,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   cockpit task and the hub's general chat. The measured data around them still comes from the code.
 
 ### Fixed
+
+* **A launched migration can be started before the hub restarts.** The hub did not add it to the list its run loop
+  route reads, so starting it answered "the run loop runs only on a migration on this machine".
 
 * **A page loop card no longer stops while each refusal is about a new defect.** The router escalated a card at a
   gate's second refusal even when the first finding was fixed and the second was another one. A PR was stopped by two

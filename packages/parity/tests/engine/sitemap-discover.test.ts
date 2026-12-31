@@ -69,7 +69,7 @@ describe("classifyPath", () => {
   });
 
   it("a content slug is not a department, and a department that merely resembles one still is", () => {
-    for (const p of ["/about", "/sobre-nos", "/faq", "/blog"])
+    for (const p of ["/about", "/sobre-nos", "/faq", "/blog", "/checkout", "/cart", "/carrinho"])
       expect(classifyPath(p)).toBe("other");
     for (const p of ["/trocadores", "/blogueiras", "/sobretudos"])
       expect(classifyPath(p)).toBe("plp");

@@ -6,11 +6,12 @@
  * holds across the share: `withdrawEvidence` withdraws this migration's rows in the shared file
  * too, and a shared lesson left with no live evidence retires there.
  */
-import { readdirSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import {
   type Evidence,
   type Lesson,
+  SETUP_TOPICS,
   isLive,
   readLessons,
   readLessonsFile,
@@ -27,6 +28,32 @@ const norm = (s: string) =>
     .trim();
 const key = (l: Pick<Lesson, "cue" | "action">) => `${norm(l.cue)}\u0000${norm(l.action)}`;
 const rowKey = (e: Evidence) => `${e.origin ?? ""}\u0000${e.run}\u0000${e.ref}`;
+
+/**
+ * What of a lesson may leave its migration. One written by a person goes as they wrote it. One the hub learned
+ * holds an agent's words about a store nobody re-read: only how a stack is run travels (never a selector or a cause,
+ * which are about that store's pages), and without its hosts and the names in its repository and address.
+ */
+function shareable(dir: string, l: Lesson): Pick<Lesson, "cue" | "action" | "match"> | null {
+  if (!l.match) return { cue: l.cue, action: l.action };
+  if (!SETUP_TOPICS.has(l.match.topic)) return null;
+  let own: string[] = [];
+  try {
+    const { source, target } = JSON.parse(readFileSync(join(dir, "migration.json"), "utf8"));
+    own = [target?.repo, source?.prodUrl]
+      .flatMap((s) => String(s ?? "").split(/[^\w-]+/))
+      .filter((w) => w.length > 3 && !/^https?$/.test(w));
+  } catch {
+    return null; // whose names to take out is not known
+  }
+  const clean = (s: string) => scrub(s, own);
+  const { topic, role, signature } = l.match;
+  return {
+    cue: clean(l.cue),
+    action: clean(l.action),
+    match: { topic, role, signature: signature && clean(signature) },
+  };
+}
 
 export type PromoteResult =
   | { ok: false; reason: "no-home" | "no-stack" }
@@ -50,14 +77,14 @@ export function promoteLessons(dir: string): PromoteResult {
   let rows = 0;
   for (const l of readLessons(dir)) {
     const live = l.evidence.filter(isLive).map((e) => ({ ...e, origin: store.origin }));
-    if (l.status !== "active" || !live.length) continue;
-    const hit = shared.find((s) => s.status === "active" && key(s) === key(l));
+    const out = shareable(dir, l);
+    if (l.status !== "active" || !live.length || !out) continue;
+    const hit = shared.find((s) => s.status === "active" && key(s) === key(out));
     if (!hit) {
       const n = Math.max(0, ...shared.map((s) => Number(s.id.slice(2)))) + 1;
       shared.push({
         id: `l-${n}`,
-        cue: l.cue,
-        action: l.action,
+        ...out,
         evidence: live,
         status: "active",
         createdAt: at,
@@ -90,7 +117,12 @@ export function mergedLessons(dir: string, all = false): ListedLesson[] {
   const local = readLessons(dir).filter(keep);
   const store = sharedStore(dir);
   if (!store) return local.map((l) => ({ ...l, from: "local" }));
-  const mine = new Set(local.filter((l) => l.status === "active").map(key));
+  const mine = new Set(
+    local
+      .filter((l) => l.status === "active")
+      .flatMap((l) => [l, shareable(dir, l) ?? l])
+      .map(key),
+  );
   const shared = readLessonsFile(store.path).filter((l) => keep(l) && !mine.has(key(l)));
   return [
     ...local.map((l) => ({ ...l, from: "local" })),

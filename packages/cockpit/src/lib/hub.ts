@@ -10,6 +10,7 @@ import type { ApprovalItem, ApprovalsView } from "../../../parity/src/hub/approv
 import type { ContractItem, ContractView } from "../../../parity/src/hub/contract.ts";
 import type { RunView } from "../../../parity/src/hub/run-start.ts";
 import { type StreamStatus, httpBase, source } from "./api.ts";
+import { mergeWords } from "./home.ts";
 import { canCompare, signedIn } from "./session.ts";
 
 export type { StreamStatus };
@@ -21,6 +22,7 @@ import type { ChatItem, SessionCall, SessionChat } from "../../../parity/src/hub
 import type { UsageSummary } from "../../../parity/src/llm/usage.ts";
 import type { AgentsReport } from "../../../parity/src/timeline/agents.ts";
 import type { Coverage, CoverageRow } from "../../../parity/src/migrate/coverage.ts";
+import type { Inventory, InventoryProgress, TemplateProgress } from "../../../parity/src/migrate/inventory.ts";
 import type { CellState, ScenarioCell, ScenarioMatrix } from "../../../parity/src/hub/scenarios.ts";
 import type { ChecklistView } from "../../../parity/src/qa/checklist.ts";
 import type { LoopView } from "./loop.ts";
@@ -92,6 +94,9 @@ export interface HubOverview {
     budget?: { fixRounds?: number; used?: number };
     currentPage?: string;
     target?: string;
+    /** The source's stack id (`vtex-io`, `figma`…) and the target's id (`faststore-v4`…); absent from an older hub. */
+    stack?: string;
+    platform?: string;
     pagesClosed?: number;
   } | null;
   runState: {
@@ -387,6 +392,19 @@ export type TimeReport =
     };
 export const loadTime = () => get<TimeReport>("/api/time");
 
+/** `GET /api/inventory` (#1066): `inventory: null` = never run; `progress.measured: false` = not measured. */
+export type { Inventory, InventoryProgress, TemplateProgress };
+export const loadInventory = () => get<{ inventory: Inventory | null; progress: InventoryProgress }>("/api/inventory");
+
+/**
+ * `GET /api/cost` (#1072), only the fields the first screen reads. A hub without the route answers nothing, and the
+ * panel is not drawn. `totalUsd` null = some part is unknown: `knownUsd` is then a floor, never the total.
+ */
+export type CostRead =
+  | { noData: true; reason: string }
+  | { noData: false; total: { model: { calls: number; unpriced: number }; machine: { seconds: number; price: string }; totalUsd: number | null; knownUsd: number } };
+export const loadCost = () => get<CostRead>("/api/cost");
+
 export type Estimate =
   | { status: "none"; reason: string; timedRuns: number }
   | { status: "done" }
@@ -450,7 +468,7 @@ export interface MilestonesReport {
   milestones: MilestoneView[];
 }
 export const loadMilestones = () => get<MilestonesReport>("/api/milestones");
-export type SettingKey = "notifyUrl" | "publicUrl" | "prodUrl" | "candUrl" | "adminToken" | "token" | "chatUrl" | "chatRoom" | "chatBotId" | "chatBotToken" | "chatSigningSecret";
+export type SettingKey = "notifyUrl" | "publicUrl" | "prodUrl" | "candUrl" | "adminToken" | "token" | "chatUrl" | "chatRoom" | "chatBotId" | "chatBotToken" | "chatSigningSecret" | "machinePrices";
 export interface SettingView {
   key: SettingKey;
   secret: boolean;
@@ -738,15 +756,6 @@ export interface TargetInfo {
   label: string;
   platformLogin: boolean;
 }
-export interface Gaps {
-  confirmed: boolean;
-  answered: Array<{ item: string }>;
-  defaulted: string[];
-  ask: string[];
-  /** Items that do not apply to this intake (e.g. `prod-url` on a design-only new site); never asked. */
-  notApplicable?: string[];
-  sendContract: boolean;
-}
 export interface DesignFrameInfo {
   id: string;
   name?: string;
@@ -769,6 +778,8 @@ export interface DesignUploaded {
 }
 export interface Capabilities {
   launch: boolean;
+  /** Signed in: what the launch would refuse now (no Claude or GitHub account for the organization). */
+  blocked?: { error: string; fix: "accounts" };
   design?: { upload: boolean; maxBytes: number; publish: boolean };
   fleet: { enabled: boolean; note?: string };
   web: { enabled: boolean; note?: string };
@@ -791,11 +802,23 @@ export const intakeCapabilities = () => intakeCall<Capabilities>("capabilities")
 export const intakeSites = (q: string) => intakeCall<{ entries: SiteEntry[] }>(`sites?q=${encodeURIComponent(q)}`);
 export const intakeDetect = (url: string) => intakeCall<Detection>(`detect?url=${encodeURIComponent(url)}`);
 export const intakeTargets = () => intakeCall<TargetInfo[]>("targets");
-export const intakeGaps = (intake: unknown) => intakeCall<{ gaps: Gaps }>("gaps", { intake });
-export const intakeValidate = (intake: unknown) => intakeCall<{ ok: boolean; errors: string[] }>("validate", intake);
 export const intakeDraft = (intake: unknown, name?: string) => intakeCall<{ path: string }>("draft", { intake, name });
-export const intakeLaunch = (intake: unknown, admin: string, confirmAs: string, name?: string) =>
-  intakeCall<{ id: string; conductor: "hub" | "plugin"; session?: string; targetDir: string; migrate: string }>("launch", { intake, confirmAs, name }, admin);
+/** What a launch answers. With `start`, `started: false` still means the migration exists: `step` says what did not happen. */
+export interface Launched {
+  id: string;
+  conductor: "hub" | "plugin";
+  session?: string;
+  targetDir: string;
+  migrate: string;
+  started?: boolean;
+  step?: "contract" | "run";
+  error?: string;
+  /** What fixes it: the organization's accounts, in the settings. */
+  fix?: "accounts";
+}
+/** `start`: launch, confirm the contract as this request's person, and start the run (the form's one click). */
+export const intakeLaunch = (intake: unknown, admin: string, name: string, start: boolean) =>
+  intakeCall<Launched>("launch", { intake, name, start }, admin === "session" ? "" : admin);
 
 /**
  * Streams a .fig to the hub. XMLHttpRequest, not fetch: it is the one API that reports upload
@@ -945,6 +968,8 @@ export function showContractValue({ value: v, from }: Pick<ContractItem, "value"
   if (v === null || v === undefined) return from === "unset" ? "padrão da execução" : "sem limite";
   if (typeof v === "string") return v;
   if (Array.isArray(v) && v.every((x) => typeof x === "string")) return v.length ? v.join(", ") : "nenhum";
+  // Quem mergeia (`autonomy.contract.merge`): onde o hub mergeia, dito na tela da execução.
+  if (typeof v === "object" && "by" in v) return mergeWords(v);
   return JSON.stringify(v);
 }
 /** The owner's one confirmation of what the screen showed (`revision`); with sign-in the session is the owner. */
@@ -966,7 +991,7 @@ export async function confirmContract(admin: string, revision: string): Promise<
 export type RunRead = RunView & { inHub: boolean };
 export const loadRun = () => get<RunRead>("/api/loop/run");
 /** Start or pause the run loop in the hub's process: an admin's session, or without sign-in the admin token. */
-export async function runAction(action: "start" | "pause", admin: string): Promise<{ error?: string }> {
+export async function runAction(action: "start" | "pause", admin: string): Promise<{ error?: string; fix?: "accounts" }> {
   try {
     const r = await hubFetch(`${base()}/api/loop/run/${action}`, {
       method: "POST",
@@ -974,7 +999,7 @@ export async function runAction(action: "start" | "pause", admin: string): Promi
       body: "{}",
     });
     const j = await r.json().catch(() => ({}));
-    return r.ok ? {} : { error: j?.error ?? `HTTP ${r.status}` };
+    return r.ok ? {} : { error: j?.error ?? `HTTP ${r.status}`, ...(j?.fix === "accounts" ? { fix: "accounts" as const } : {}) };
   } catch (e) {
     return { error: (e as Error).message };
   }

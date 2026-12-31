@@ -200,7 +200,10 @@ function stepItems(s: Step): ChatItem[] {
  * which only a second writer would produce.
  */
 function* stepsBack(path: string, end: number, dispatchId: string): Generator<{ at: number; items: ChatItem[] }> {
-  let newer: Step | null = null;
+  // A page that is not the newest starts where the one after it stopped. That page never read past its oldest
+  // step, so what was lost right before it is told here.
+  let newer: Step | null = end < statSync(path).size ? stepAt(path, end) : null;
+  if (newer?.dispatchId !== dispatchId || !Number.isInteger(newer.seq)) newer = null;
   let corrupt = 0;
   const gap = (s: Step, lost: number): ChatItem[] =>
     lost > 0 ? [{ id: `gap:${s.seq}`, ts: s.ts, kind: "meta", text: `[${lost} step(s) lost here]` }] : [];
@@ -225,6 +228,26 @@ function* stepsBack(path: string, end: number, dispatchId: string): Generator<{ 
   }
   // Nothing is older than the first step, whatever bytes come before it.
   if (newer) yield { at: 0, items: gap(newer, Math.max(corrupt, newer.seq - 1)) };
+}
+
+/** The step whose line starts at byte `at`. */
+function stepAt(path: string, at: number): Step | null {
+  const fd = openSync(path, "r");
+  try {
+    const parts: Buffer[] = [];
+    for (let from = at; ; from += CHUNK) {
+      const buf = Buffer.alloc(CHUNK);
+      const got = buf.subarray(0, readSync(fd, buf, 0, CHUNK, from));
+      const nl = got.indexOf(10);
+      parts.push(nl < 0 ? got : got.subarray(0, nl));
+      if (nl >= 0 || got.length < CHUNK) break;
+    }
+    return JSON.parse(Buffer.concat(parts).toString("utf8")) as Step;
+  } catch {
+    return null;
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /** The models the session started on: the `init` step, near the top of the ledger, which a page from the

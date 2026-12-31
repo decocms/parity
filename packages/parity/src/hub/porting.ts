@@ -33,6 +33,7 @@ import { commerceBrief, vtexAccountOf } from "../migrate/vtex/public-commerce.ts
 import { type ParkInput, answerQuestion, parkQuestion, readQuestions } from "../questions.ts";
 import { openSteps } from "../steps/ledger.ts";
 import type { MigrationBundle } from "../types/migrate.ts";
+import { type Merger, ghMerger, hubMerge } from "./auto-merge.ts";
 import { bindWorker } from "./container-worker.ts";
 import { contractGate } from "./contract.ts";
 import { readEvents, readJson } from "./data.ts";
@@ -40,14 +41,8 @@ import { claimLock, newRec, releaseLock, withWriteLock } from "./dir-lock.ts";
 import { remoteDefault, targetBranch } from "./dispatch-git.ts";
 import { machineCapacity } from "./milestones.ts";
 import { type GitAccess, withGitAccess } from "./org-git.ts";
-import { type Json, closeAgent } from "./page-loop-record.ts";
-import {
-  AGENT_LIMITS,
-  goldenDir,
-  parityResultOf,
-  selfCheckOf,
-  selfCheckOn,
-} from "./page-loop-steps.ts";
+import { type Json, closeAgent, resultOf } from "./page-loop-record.ts";
+import { AGENT_LIMITS, goldenDir, selfCheckOf, selfCheckOn } from "./page-loop-steps.ts";
 import type { PageLoopOutcome } from "./page-loop.ts";
 import { portingGit } from "./porting-git.ts";
 import { type PortingInput, batchOf, loadPorting, runsOf, targetFile } from "./porting-input.ts";
@@ -56,6 +51,7 @@ import { ghCall } from "./pr-state.ts";
 import { keyOfTask, localPreviewOff, reservePreview, stopPreview } from "./preview-run.ts";
 import { redactSecrets } from "./redact.ts";
 import { captureOf, selfCheckBrief } from "./self-check.ts";
+import { lendKnowing } from "./shared-findings.ts";
 import { sourceRules } from "./source-rules.ts";
 import {
   type LocalWorkerOptions,
@@ -78,6 +74,8 @@ export interface PortingGitHub {
 export interface PortingDeps {
   worker: Worker;
   github: PortingGitHub;
+  /** How the hub merges the batch's PR where the contract allows it (`auto-merge.ts`). Absent: a person is asked. */
+  merger?: Merger;
   /** The clone of the target that the worker's checkouts belong to. */
   repoDir: string;
   /** The rest is injected by tests. */
@@ -159,7 +157,8 @@ export async function runPorting(
     if (!r.ok) throw new Error(`the question could not be written: ${r.error}`);
   };
   const load = () => loadPorting(dir, deps.admits ?? (() => room(dir)));
-  const lend = (task: WorkerTask) => lendTo(deps.worker, task, signal, deps.renewMs);
+  const lend = (task: WorkerTask, signals: string[] = []) =>
+    lendKnowing(dir, task, signals, (t) => lendTo(deps.worker, t, signal, deps.renewMs));
 
   // ---- the batch --------------------------------------------------------------------------------------
   const baseBranch = async () => {
@@ -301,6 +300,34 @@ export async function runPorting(
     await syncPr();
   }
 
+  /**
+   * The batch's PR is ready: the hub merges it where the contract lets it (`auto-merge.ts`), and the question is
+   * not asked. Otherwise it is, with why the hub did not. The batch has the build (and gates) on its head and no
+   * review or QA of its own, so today that is said, not merged over.
+   */
+  async function mergeFirst(q: ParkInput, s: PortingInput): Promise<ParkInput | null> {
+    const b = s.batch;
+    if (!b?.pr || q.blocks !== `porting: merge PR ${b.pr}`) return q;
+    const r = await hubMerge(
+      {
+        dir,
+        state: s.state,
+        pr: b.pr,
+        prRepo: s.state.target?.repo,
+        verdicts: s.runs
+          .filter((x) => x.step === "build" && x.outcome !== undefined)
+          .map((x) => ({ step: "build", outcome: String(x.outcome), sha: x.sha, id: x.id })),
+        what: `porting batch ${b.id}`,
+      },
+      deps.merger,
+    );
+    if (r.status === "off") return q;
+    if (r.status === "refused")
+      return { ...q, question: `${q.question} The hub did not merge it: ${r.reason}.` };
+    await syncPr();
+    return null;
+  }
+
   // ---- one component ----------------------------------------------------------------------------------
   interface Ended {
     outcome: string;
@@ -344,16 +371,19 @@ export async function runPorting(
     const limits = AGENT_LIMITS.porter as { maxTurns: number; maxBudgetUsd: number };
     start(about, async (id) => {
       try {
-        const out = await lend({
-          ...{ id, isolation: `port-slot-${d.slot}`, branch, write: true },
-          job: {
-            ...{ agent: "porter", prompt, ...limits },
-            task: { phase: "porting", component: d.component, attempt: d.attempt },
+        const out = await lend(
+          {
+            ...{ id, isolation: `port-slot-${d.slot}`, branch, write: true },
+            job: {
+              ...{ agent: "porter", prompt, ...limits },
+              task: { phase: "porting", component: d.component, attempt: d.attempt },
+            },
           },
-        });
+          refusals(s, d.component).map((r) => r.reason ?? ""),
+        );
         return {
           ...dispatched(id, "porter", out),
-          selfCheck: selfCheckOf(parityResultOf(out.text), on),
+          selfCheck: selfCheckOf(resultOf(out.text), on),
         };
       } finally {
         // Ended or parked, the task's preview goes: the batch is measured after its merge, not here.
@@ -365,7 +395,7 @@ export async function runPorting(
   /** How an agent's end counts. Its own "yes" is only what makes code look; its "no" is a no. */
   function dispatched(id: string, agent: string, out: TaskResult): Ended {
     if (out.status !== "done") closeOpenAgent(id, agent, out.status, out.reason);
-    const said = parityResultOf(out.text);
+    const said = resultOf(out.text);
     const usage = out.limit === "usage";
     if (usage)
       finish({
@@ -440,7 +470,7 @@ export async function runPorting(
       gateScript(o.gates, nonce),
     ].join("\n");
     const r = await lend({
-      ...{ id, isolation: "port-check", branch: o.branch, write: false },
+      ...{ id, isolation: "port-check", branch: o.branch, write: false, step: "gate", sha: o.sha },
       job: { setup: [o.pm, "install"], argv: ["sh", "-c", script] },
     });
     if (r.status !== "done") return { error: r.reason ?? r.status };
@@ -580,7 +610,14 @@ export async function runPorting(
         ...(gates.length ? [gateScript(gates, nonce)] : []),
       ].join("\n");
       const r = await lend({
-        ...{ id, isolation: "port-check", branch: b?.branch ?? null, write: false },
+        ...{
+          id,
+          isolation: "port-check",
+          branch: b?.branch ?? null,
+          write: false,
+          step: "build",
+          sha,
+        },
         job: { setup: [pm, "install"], argv: ["sh", "-c", script, "build", sha] },
       });
       if (r.status !== "done") return { outcome: "error", reason: r.reason ?? r.status };
@@ -649,13 +686,16 @@ export async function runPorting(
     const limits = AGENT_LIMITS.builder as { maxTurns: number; maxBudgetUsd: number };
     // `from`: where it started, so that a builder killed after its push is told from one that changed nothing.
     start({ batch: b.id, step: "builder", from: b.sha }, async (id) => {
-      const out = await lend({
-        ...{ id, isolation: "port-check", branch: b.branch, write: true },
-        job: {
-          ...{ agent: "builder", prompt, ...limits },
-          task: { phase: "build-green", attempt: d.attempt },
+      const out = await lend(
+        {
+          ...{ id, isolation: "port-check", branch: b.branch, write: true },
+          job: {
+            ...{ agent: "builder", prompt, ...limits },
+            task: { phase: "build-green", attempt: d.attempt },
+          },
         },
-      });
+        [log.slice(-6_000)],
+      );
       const end = dispatched(id, "builder", out);
       const sha = await g.tip(b.branch);
       if (!sha || sha === b.sha)
@@ -752,8 +792,10 @@ export async function runPorting(
         decisions.push(nameOf(d));
         if (decisions.length > MAX_DECISIONS)
           finish({ end: "stuck", reason: `${MAX_DECISIONS} decisions and no end: see ${loopId}` });
-        else if (d.do === "park") ask(d.question);
-        else if (d.do === "skip")
+        else if (d.do === "park") {
+          const q = await mergeFirst(d.question, s);
+          if (q) ask(q);
+        } else if (d.do === "skip")
           setStatus(d.component, "skipped", {
             by: "human",
             note: `left out by the owner (${d.question})`,
@@ -849,7 +891,16 @@ const room = (dir: string) => {
   return capacityExitCode(machineCapacity(dir, max)) === 0;
 };
 const text = (v: unknown) => (typeof v === "string" && v ? v : undefined);
+
 // ---- what a porter is told ----------------------------------------------------------------------------
+
+/** How the last attempts at a component ended. */
+const refusals = (s: PortingInput, component: string) =>
+  s.runs
+    .filter(
+      (r) => r.component === component && /^(failed|rejected|conflict)$/.test(r.outcome ?? ""),
+    )
+    .slice(-2);
 
 export function porterPrompt(
   dir: string,
@@ -877,6 +928,8 @@ export function porterPrompt(
   const pages = plan.pages.filter((p) =>
     p.components?.some((c) => names.some((n) => key(n) === key(c))),
   );
+  // Only the pages it is measured on have to be in the recording.
+  const paths = pages.slice(0, 1).map((p) => p.path);
   const kit = agentKitRoot();
   const captured = captureOf(dir, row);
   const references = [
@@ -904,13 +957,9 @@ export function porterPrompt(
     batch_branch: d.batch,
     cand_url: d.preview?.url,
     preview_key: d.preview?.key,
-    golden_dir: goldenDir(dir),
+    golden_dir: goldenDir(dir, paths),
   };
-  const before = s.runs
-    .filter(
-      (r) => r.component === d.component && /^(failed|rejected|conflict)$/.test(r.outcome ?? ""),
-    )
-    .slice(-2);
+  const before = refusals(s, d.component);
   return [
     `target: component=${JSON.stringify(d.component)}`,
     "",
@@ -931,7 +980,7 @@ export function porterPrompt(
     "",
     selfCheckBrief({
       ...{ agent: "porter", on: selfCheckOn(state), preview: d.preview, planDir: dir },
-      ...{ goldenDir: goldenDir(dir), prodUrl: state.source?.prodUrl ?? plan.url },
+      ...{ goldenDir: goldenDir(dir, paths), prodUrl: state.source?.prodUrl ?? plan.url },
       ...{ component: row.name, selector: row.selector },
       pages: pages.map((p) => ({ path: p.path, kind: p.kind })),
       interactions: captured?.interactions,
@@ -973,6 +1022,7 @@ export function runPortingIn(
       {
         worker: await bindWorker({ dir, repoDir, credential, tools, approvals }),
         github: portingGitHub(repoDir, repo),
+        merger: ghMerger((args) => ghCall(args, repoDir, 60_000)),
         repoDir,
       },
     ),

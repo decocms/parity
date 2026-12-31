@@ -9,6 +9,7 @@ import {
   rmSync,
   statSync,
   symlinkSync,
+  truncateSync,
   writeFileSync,
 } from "node:fs";
 import { type Server, createServer } from "node:http";
@@ -24,11 +25,15 @@ import {
   grantLimits,
   ownerOf,
   removeOrphans,
+  sizeGB,
   workerRefusal,
 } from "../../src/hub/container-worker.ts";
+import { readEvents } from "../../src/hub/data.ts";
 import { AGENT_LIMITS, issuesFile, promptFor } from "../../src/hub/page-loop-steps.ts";
 import { porterPrompt } from "../../src/hub/porting.ts";
+import { lendKnowing } from "../../src/hub/shared-findings.ts";
 import { type Worker, type WorkerTask, localWorker } from "../../src/hub/worker.ts";
+import { readSpans } from "../../src/timeline/spans.ts";
 import { waitFor } from "../helpers/wait-for.ts";
 import { git, rig } from "./dispatch.rig.ts";
 import { fakeAgent } from "./fake-agent.fixture.ts";
@@ -125,6 +130,65 @@ const WORKERS: Record<string, (mode?: string) => Worker> = {
     });
   },
 };
+
+describe("what one worker finds, the others know (#1073)", () => {
+  it("two agents run at once on two workers, and the next one, on either, gets what both found with nothing merged", async () => {
+    const say = (id: string, found: object) =>
+      writeFileSync(
+        join(r.path, `say-${id}`),
+        `PARITY_RESULT: ${JSON.stringify({ ok: true, found: [found] })}`,
+      );
+    // One names a path of the hub: in a container's brief it would refuse the task, or ship a file of `.parity/`.
+    say("d-1", {
+      topic: "install",
+      when: `the install fails in ${join(r.dir, "worktrees", "x")} on a private registry`,
+      do: "copy .npmrc.example to .npmrc first",
+    });
+    say("d-2", { topic: "start", when: "the server stops at boot", do: "set PORT=8000" });
+    const lend = (id: string, on: Worker, card: string) =>
+      lendKnowing(
+        r.dir,
+        task({
+          ...{ id, isolation: card, branch: `parity/${card}` },
+          job: { agent: "fixer", prompt: "Fix it", maxTurns: 5, maxBudgetUsd: 1, task: { card } },
+        }),
+        [],
+        (t) => on.run(t, lease()),
+      );
+    const [local, container] = [
+      WORKERS.local?.("report"),
+      WORKERS.container?.("report"),
+    ] as Worker[];
+    const both = await Promise.all([
+      lend("d-1", container as Worker, "C-1"),
+      lend("d-2", local as Worker, "C-2"),
+    ]);
+    expect(both.map((o) => o.status)).toEqual(["done", "done"]);
+    // Neither could know: they ran at the same time.
+    for (const id of ["d-1", "d-2"])
+      expect(readFileSync(join(r.path, `on-${id}`), "utf8")).toBe("Fix it");
+
+    expect((await lend("d-3", container as Worker, "C-3")).status).toBe("done");
+    expect((await lend("d-4", local as Worker, "C-4")).status).toBe("done");
+    for (const id of ["d-3", "d-4"]) {
+      const prompt = readFileSync(join(r.path, `on-${id}`), "utf8");
+      expect(prompt.startsWith("Fix it\n\n")).toBe(true);
+      expect(prompt).toMatch(
+        /- f-\w{10} \(install; not proven yet, from fixer on C-1\): when the install fails in <path> on a private registry → copy \.npmrc\.example/,
+      );
+      expect(prompt).toMatch(
+        /- f-\w{10} \(start; not proven yet, from fixer on C-2\): .*PORT=8000/,
+      );
+    }
+    expect(
+      r.events("lessons-given").map((e) => [e.dispatchId, (e.ids as string[]).length]),
+    ).toEqual([
+      ["d-3", 2],
+      ["d-4", 2],
+    ]);
+    expect(existsSync(join(r.dir, "lessons.json"))).toBe(false);
+  }, 60_000);
+});
 
 /** The model API, played here: what reached it, and with which key. */
 async function modelApi() {
@@ -231,6 +295,9 @@ const PROTOCOL: Array<[string, (make: (mode?: string) => Worker) => Promise<void
     },
   ],
 ];
+
+/** The lines the hub writes itself around a task (#1072): never taken back from a container. */
+const HUB_SPAN = /"type":"span(-start|-stop)?"/;
 
 let ran = 0;
 afterAll(() => {
@@ -496,6 +563,25 @@ describe("the container worker", () => {
     );
   }, 60_000);
 
+  it("writes its task span on the hub's log, with the size it gave the container (#1072)", async () => {
+    await WORKERS.container?.().run(argv(["true"]), lease());
+    const tasks = readSpans(readEvents(r.dir)).spans.filter((s) => s.kind === "task");
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0]).toMatchObject({
+      workerKind: "container",
+      memoryGB: 8,
+      cpus: 2,
+      result: "done",
+    });
+    expect(tasks[0]?.ms).toBeTypeOf("number");
+    expect([sizeGB("8g"), sizeGB("512m"), sizeGB("1073741824"), sizeGB("lots")]).toEqual([
+      8,
+      0.5,
+      1,
+      undefined,
+    ]);
+  }, 60_000);
+
   /** A container whose stdout is `lines`, then `after`. */
   const saying = (lines: string[], after = "") => {
     writeFileSync(join(r.path, "said"), `${lines.join("\n")}\n`);
@@ -526,7 +612,12 @@ describe("the container worker", () => {
     };
     const w = saying([`${LINE}${JSON.stringify({ result: DONE, files })}`]);
     expect(await w.run(task(), lease())).toMatchObject({ status: "done" });
-    const log = () => readFileSync(join(r.dir, "events.jsonl"), "utf8").trim().split("\n");
+    // The hub's own task span (#1072) is not something the container gave back.
+    const log = () =>
+      readFileSync(join(r.dir, "events.jsonl"), "utf8")
+        .trim()
+        .split("\n")
+        .filter((l) => !HUB_SPAN.test(l));
     expect(log().map((l) => JSON.parse(l))).toMatchObject([
       { type: "agent-stop", id: "d-1", agent: "parity:fixer" },
     ]);
@@ -717,6 +808,20 @@ describe("what a brief names reaches the container", () => {
     expect(statSync(join(at, "files", "home.png")).size).toBe(65 << 20);
   }, 120_000);
 
+  it("sends the brief without a recording past the cap, so its agent reads production itself", () => {
+    const m = migration();
+    const shot = join(r.dir, "golden", "files", "home.png");
+    mkdirSync(dirname(shot), { recursive: true });
+    writeFileSync(shot, "");
+    // A hole: the size is what is read, and no disk is used.
+    truncateSync(shot, 513 << 20);
+    const out = shipBrief(briefOf("fixer", m), "fixer", r.dir);
+    if ("refused" in out) throw new Error(out.refused);
+    expect(out.golden).toBe(false);
+    expect(out.prompt).not.toMatch(/^golden_dir:/m);
+    expect(out.prompt).toMatch(/^prod_url: https/m);
+  });
+
   it("refuses a path that climbs out of `.parity/`, by its name or by a link, from the brief or a file it names", async () => {
     const m = migration();
     const secret = join(dirname(r.dir), ".env");
@@ -846,7 +951,10 @@ describe("what a container cannot make the hub believe", () => {
   });
   const log = () =>
     existsSync(join(r.dir, "events.jsonl"))
-      ? readFileSync(join(r.dir, "events.jsonl"), "utf8").trim().split("\n")
+      ? readFileSync(join(r.dir, "events.jsonl"), "utf8")
+          .trim()
+          .split("\n")
+          .filter((l) => !HUB_SPAN.test(l))
       : [];
 
   it("fails a task with a second verdict, and keeps none of its events", async () => {

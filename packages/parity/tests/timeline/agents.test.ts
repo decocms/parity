@@ -49,7 +49,7 @@ describe("parity agents", () => {
     id: string,
     by: string,
     card: string,
-    v: "approve" | "changes",
+    v: "approve" | "changes" | "inconclusive",
     attempt?: number,
   ) =>
     ev([
@@ -59,7 +59,7 @@ describe("parity agents", () => {
         card,
         verdict: v,
         by,
-        reasons: [],
+        reasons: v === "changes" ? ["Hero.tsx:12 — widths dropped"] : [],
         attempt,
         id,
         round: 1,
@@ -192,6 +192,21 @@ describe("parity agents", () => {
     expect(r.notes.join(" ")).toContain("name no producer dispatch");
   });
 
+  it("a gate that could not judge is counted apart: no approval and no refusal, on old records too", () => {
+    run("p1", "porter", { card: "C1", attempt: 1 });
+    verdict("q1", "qa", "C1", "inconclusive", 1);
+    // As it was written before: a refusal that names nothing.
+    ev([
+      {
+        ...{ type: "review-verdict", ts: iso(9), card: "C1", verdict: "changes", by: "qa" },
+        ...{ reasons: [], attempt: 1, id: "q2", round: 1 },
+      },
+    ]);
+    const of = (name: string) => agentsReport(dir).agents.find((a) => a.agent === name);
+    expect(of("qa")?.verdicts).toEqual({ approve: 0, changes: 0, inconclusive: 2 });
+    expect(of("porter")?.firstAttemptApproval).toMatchObject({ judged: 0 });
+  });
+
   it("any gate asking for changes makes the attempt a failure, even when another approves it", () => {
     run("p1", "porter", { card: "C1", attempt: 1 });
     run("r1", "reviewer", { card: "C1" });
@@ -229,7 +244,7 @@ describe("parity agents", () => {
         page: "/cart",
         verdict: "changes",
         by: "reviewer",
-        reasons: [],
+        reasons: ["Hero.tsx:12 — widths dropped"],
         attempt: 1,
         id: "g",
         round: 1,
@@ -295,6 +310,12 @@ describe("parity agents", () => {
     expect(a.costPartial).toBe(true); // u2 is not measured: its cost is not in the sum
     tokens("u2", "porter", [1_000_000, 0, 0, 0], "claude-sonnet-5-5");
     expect(row(agentsReport(dir), "porter").costPartial).toBe(false);
+    // A refused dispatch never ran and cost nothing: the sum is whole.
+    ev([
+      { type: "agent-start", ts: iso(500), id: "u3", agent: "parity:porter", task: "t" },
+      { type: "agent-stop", ts: iso(500), id: "u3", agent: "parity:porter", ok: false, signal: "denied" },
+    ]);
+    expect(row(agentsReport(dir), "porter")).toMatchObject({ costPartial: false, denied: 1 });
   });
 
   it("--round and --phase narrow the dispatches, and the verdicts with them", () => {

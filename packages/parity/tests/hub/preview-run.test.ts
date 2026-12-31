@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -100,6 +100,9 @@ describe("a process is stopped only when it is ours", () => {
     );
     expect(isOurs({ pid: process.pid, cwd: rec.cwd })).toBe(false);
     expect(isOurs({ pid: process.pid, cwd: process.cwd() })).toBe(true);
+    // The system names a cwd with its links resolved: a project reached through one is still ours.
+    symlinkSync(process.cwd(), join(dir, "link"));
+    expect(isOurs({ pid: process.pid, cwd: join(dir, "link") })).toBe(true);
     expect(await stopPreviews(dir)).toEqual([]);
     expect(alive(process.pid)).toBe(true);
     expect(readPreviews(dir)).toEqual([]);
@@ -166,7 +169,8 @@ describe.skipIf(!hasNpm)("a preview of one commit", () => {
       ".gitignore": ".parity\nnode_modules\n",
       "fake-next.js": FAKE_NEXT,
       "setup.js":
-        'const fs=require("node:fs");fs.mkdirSync("node_modules/.bin",{recursive:true});fs.copyFileSync("fake-next.js","node_modules/.bin/next");fs.chmodSync("node_modules/.bin/next",0o755);',
+        // An install told "production" leaves the devDependencies out, and a real build then has nothing to run.
+        'if(process.env.NODE_ENV==="production")process.exit(1);const fs=require("node:fs");fs.mkdirSync("node_modules/.bin",{recursive:true});fs.copyFileSync("fake-next.js","node_modules/.bin/next");fs.chmodSync("node_modules/.bin/next",0o755);',
       "package.json": JSON.stringify({
         name: "acme",
         private: true,
@@ -198,8 +202,13 @@ describe.skipIf(!hasNpm)("a preview of one commit", () => {
     // One record, naming the commit it serves: what QA reads to know it measures the commit under review.
     expect(readPreviews(dir).map((p) => [p.key, p.sha])).toEqual([[key, two]]);
 
+    const at = readPreviews(dir)[0]?.cwd as string;
+    expect(existsSync(at)).toBe(true);
     expect(await stopPreview(dir, key)).toBe(true);
     await expect(fetch(first.url)).rejects.toThrow();
+    // Its checkout goes too, and the same task can be served again.
+    expect(existsSync(at)).toBe(false);
+    expect(await ensure(two)).toMatchObject({ sha: two, reused: false });
   }, 90_000);
 
   it("a build that fails is the author's finding, with its log's end", async () => {

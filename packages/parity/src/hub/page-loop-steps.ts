@@ -9,8 +9,9 @@ import type { MigrationPlan } from "../migrate/plan.ts";
 import { key } from "../migrate/plan.ts";
 import { CONTEXT_FILE } from "../storage/capture-store.ts";
 import { discoverRuns } from "../storage/fs.ts";
-import { defaultOutput } from "./data.ts";
+import { defaultOutput, readJson } from "./data.ts";
 import type { Json, StepOutcome } from "./page-loop-record.ts";
+import { findingOf } from "./router-input.ts";
 import type { Decision, RouterCard } from "./router.ts";
 import { idOf } from "./router.ts";
 import { captureOf, selfCheckBrief } from "./self-check.ts";
@@ -90,6 +91,17 @@ export function summaryArgs(dir: string, refs: string[]): string[] | null {
 
 // ---- agents ---------------------------------------------------------------------------------------
 
+/** A card names a component as the plan does, or by the name it has on the live page. */
+const rowOf = (plan: MigrationPlan, name: string | undefined) => {
+  const k = name && key(name);
+  if (!k) return undefined;
+  // The plan's own name first: one row's live name can be another row's name.
+  return (
+    plan.components.find((c) => key(c.name) === k) ??
+    plan.components.find((c) => c.liveName && key(c.liveName) === k)
+  );
+};
+
 /** The rows the cards are about; a card that names no component may touch any section of its page. */
 function rowsOf(page: string, x: StepContext) {
   const named = x.cards.map((c) => c.component);
@@ -102,14 +114,9 @@ function rowsOf(page: string, x: StepContext) {
   );
 }
 
-export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepContext): string {
-  const { state, dir } = x;
-  const component = x.cards.find((c) => c.component)?.component;
-  const row = x.plan.components.find((c) => component && key(c.name) === key(component));
-  const triage = d.agent === "triager" || d.agent === "card-reviewer";
-  const issues = issuesFile(dir, d.page, d.round);
-  // What sent it back: a gate's blockers, a command's output, how the last attempt ended.
-  const before = d.refs.flatMap((ref) => {
+/** What sent it back: a gate's blockers, a command's output, how the last attempt ended. */
+function cameBack(d: Extract<Decision, { do: "dispatch" }>, x: StepContext): string[] {
+  return d.refs.flatMap((ref) => {
     const id = /^dispatch:(.*)$/.exec(ref)?.[1];
     if (!id) return [];
     const of = x.events.filter((e) => e.id === id);
@@ -121,6 +128,22 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
         : [end?.reason ?? end?.signal, end?.logUrl && `its log: ${end.logUrl}`];
     return reasons.filter(Boolean).map((r) => `- ${String(end?.step ?? end?.agent ?? id)}: ${r}`);
   });
+}
+/** The problem an agent is given, as text: what `shared-findings.ts` looks for a known signature in. */
+export const signalsOf = (d: Extract<Decision, { do: "dispatch" }>, x: StepContext): string[] => [
+  ...cameBack(d, x),
+  // The finding in full: the check's id is in its details, not on the card.
+  ...x.rows.map((r) => [r.id, r.title, JSON.stringify(findingOf(x.dir, r.findings))].join("\n")),
+  ...(x.measured ? [JSON.stringify(d.facts.issues ?? [])] : []),
+];
+
+export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepContext): string {
+  const { state, dir } = x;
+  const component = x.cards.find((c) => c.component)?.component;
+  const row = rowOf(x.plan, component);
+  const triage = d.agent === "triager" || d.agent === "card-reviewer";
+  const issues = issuesFile(dir, d.page, d.round);
+  const before = cameBack(d, x);
   const facts: Record<string, unknown> = {
     target_dir: "the current directory",
     plan_path: join(dir, "migration-plan.json"),
@@ -135,7 +158,7 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
     pages: d.page,
     routes_file: join(dir, "routes.json"),
     // Only a recording that is there: an agent told to pass `--golden` gets a gate that cannot judge (exit 2).
-    golden_dir: goldenDir(dir),
+    golden_dir: goldenDir(dir, [d.page]),
     ...(triage
       ? {
           stage: state.stage ?? "pages",
@@ -238,7 +261,10 @@ function fixerSelfCheck(
     selfCheckBrief({
       ...{ agent: "fixer", on: selfCheckOn(x.state), planDir: x.dir },
       ...(x.preview && x.previewKey ? { preview: { url: x.preview, key: x.previewKey } } : {}),
-      ...{ goldenDir: goldenDir(x.dir), prodUrl: prodOf(x) },
+      ...{
+        goldenDir: goldenDir(x.dir, [(pages[0]?.path ?? d.page) as string]),
+        prodUrl: prodOf(x),
+      },
       ...{ component: row?.name ?? d.page, selector: row?.selector },
       pages: pages.length ? pages : [{ path: d.page }],
       interactions: row ? captureOf(x.dir, row)?.interactions : undefined,
@@ -259,7 +285,8 @@ export type StepPlan =
   | { inconclusive: string };
 
 const BY_HAND: Record<string, string> = {
-  merge: "the hub does not merge yet",
+  // A merge with a PR is the hub's own (`page-loop.ts`, `auto-merge.ts`); one without is nothing it can merge.
+  merge: "there is no PR of these cards to merge",
   "login-test": "the hub does not sign in with a test account yet",
   "checkout-test": "the hub does not go through a checkout yet",
   "security-test": "the hub does not run the break-it probes yet",
@@ -295,7 +322,7 @@ export function planStep(d: Extract<Decision, { do: "run" }>, x: StepContext): S
             "--only",
             d.page,
             // Production's height and controls: without them, a fix that brings a page back to them reads as a regression.
-            ...golden(dir),
+            ...golden(dir, d.page),
             "--json",
           ],
         ],
@@ -303,10 +330,7 @@ export function planStep(d: Extract<Decision, { do: "run" }>, x: StepContext): S
     case "deterministic": {
       if (!x.preview || !prod)
         return { person: x.preview ? "no production URL is recorded" : noPreview };
-      const selectors = x.cards.map(
-        (c) =>
-          x.plan.components.find((p) => c.component && key(p.name) === key(c.component))?.selector,
-      );
+      const selectors = x.cards.map((c) => rowOf(x.plan, c.component)?.selector);
       // The whole page would also differ by what other cards are about.
       if (!selectors.length || selectors.some((s) => !s))
         return { inconclusive: "a card has no component selector in the plan" };
@@ -322,7 +346,7 @@ export function planStep(d: Extract<Decision, { do: "run" }>, x: StepContext): S
           ...["--prod", at(prod, d.page), "--cand", at(x.preview as string, d.page)],
           // Prod cut from the recording: only the candidate is loaded, and production is not hit in a fix loop.
           // Where the recording cannot place the component, heatmap reads prod live and says so.
-          ...golden(dir),
+          ...golden(dir, d.page),
           ...(base ? ["--base", at(base, d.page)] : []),
           ...["--selector", s, "--out-dir", join(dir, "qa", "heatmap"), "--json"],
         ]),
@@ -346,7 +370,7 @@ export function planStep(d: Extract<Decision, { do: "run" }>, x: StepContext): S
             ...["run", "--cand", cand, "--pages", d.page, "--flows", "none", "--vitals-pages", "0"],
             ...["--llm", "none"],
             // The one recording of production, when there is one: production is not hit in a fix loop.
-            ...(golden(dir).length ? golden(dir) : ["--prod", prod]),
+            ...(golden(dir, d.page).length ? golden(dir, d.page) : ["--prod", prod]),
           ],
         ],
       };
@@ -386,12 +410,17 @@ export function planStep(d: Extract<Decision, { do: "run" }>, x: StepContext): S
 }
 /**
  * The one prod recording, when it holds one: the one place that decides, for the hub's steps and for every
- * prompt that names `golden_dir`. A folder without its context is what `--golden` refuses (`bad_golden`).
+ * prompt that names `golden_dir`. A folder without its context is what `--golden` refuses (`bad_golden`), and so is
+ * one without a page of `pages`: a page added since it was taken is measured on live production.
  */
-export const goldenDir = (dir: string): string | undefined =>
-  existsSync(join(dir, "golden", CONTEXT_FILE)) ? join(dir, "golden") : undefined;
-const golden = (dir: string) => {
-  const at = goldenDir(dir);
+export const goldenDir = (dir: string, pages: string[] = []): string | undefined => {
+  if (!existsSync(join(dir, "golden", CONTEXT_FILE))) return undefined;
+  const held = readJson<Json>(join(dir, "migration.json"))?.golden?.pages;
+  const has = Array.isArray(held) && new Set(held.map(normPath));
+  return has && pages.some((p) => !has.has(normPath(p))) ? undefined : join(dir, "golden");
+};
+const golden = (dir: string, page: string) => {
+  const at = goldenDir(dir, [page]);
   return at ? ["--golden", at] : [];
 };
 const repo = (state: Json) =>
@@ -481,19 +510,6 @@ export function selfCheckOf(said: Json, on: boolean): SelfCheck {
         }
       : {}),
   };
-}
-
-/** The last `PARITY_RESULT` line of a reply, as an object; `{}` when there is none or it is not JSON. */
-export function parityResultOf(reply = ""): Json {
-  const line = reply
-    .split("\n")
-    .filter((l) => /PARITY_RESULT:\s*\{/.test(l))
-    .at(-1);
-  try {
-    return JSON.parse(line?.replace(/^.*?PARITY_RESULT:\s*/, "") ?? "{}") ?? {};
-  } catch {
-    return {};
-  }
 }
 
 /**

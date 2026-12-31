@@ -112,7 +112,7 @@ export const STATE_KEYS: readonly LayoutItem[] = [
   key("pagesClosed", "orchestrator; read by `plan reconcile` and the hub as evidence"),
   key("golden", "`parity golden replace`: a POINTER + metadata of the ONE current prod recording, .parity/golden/", STATE_GET("golden"), {
     noDuplicate: "a goldenXxx / golden-<x> key or dir — a new recording REPLACES the old one, the old files are not kept",
-    pointerOnly: ["path", "recordedAt", "prodUrl", "candUrl", "score"],
+    pointerOnly: ["path", "recordedAt", "prodUrl", "candUrl", "score", "pages", "ab"],
   }),
   key("chat", "`parity hub` only (src/hub/chat-bot.ts `writeChatConfig`); {thread: {main, id}, mention: [handles], allow: [handles]}: the deco.chat thread of this migration, the people the bot mentions, and who may resume the run from the chat", STATE_GET("chat"), {
     pointerOnly: ["thread", "mention", "allow"],
@@ -191,6 +191,7 @@ export const PARITY_ENTRIES: readonly LayoutItem[] = [
   internal("queue-sync.write.lock", "the queue hooks"),
   file("gate-baseline.json", "`parity gate --update-baseline`", "parity gate --json"),
   file("site-index.json", "`parity site index`", "parity site index status"),
+  file("inventory.json", "`parity inventory --prod` (the hub's `inventory` step): routes, templates, sections, apps", "parity inventory --progress --json"),
   internal("site-index.lock", "`parity site index`"),
   internal("report-brand.json", "`parity report` (cache)"),
   file("cms-sweep-plan.json", "unknown writer; read by `parity plan audit`", "parity plan audit --json"),

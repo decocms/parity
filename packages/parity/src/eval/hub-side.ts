@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { judgedNothing } from "../agent-runtime/parity-result.mjs";
 import { readEvents, readJsonl } from "../hub/data.ts";
 import { type DispatchInput, dispatch } from "../hub/dispatch.ts";
 import { branchFor } from "../hub/page-loop-steps.ts";
@@ -11,7 +12,15 @@ import { localWorker, runProcess } from "../hub/worker.ts";
 import { type ModelTokens, type UsageLine, priceLines, uniqueAgents } from "../llm/usage.ts";
 import { readQuestions } from "../questions.ts";
 import type { RunExit } from "./run.ts";
-import { candidateEnv, freePort, killGroup, runToEnd, start, waitReady } from "./score.ts";
+import {
+  type Started,
+  candidateEnv,
+  freePort,
+  killGroup,
+  runToEnd,
+  start,
+  waitReady,
+} from "./score.ts";
 import type { EvalTask } from "./task.ts";
 
 /**
@@ -125,7 +134,7 @@ function packageManager(task: EvalTask, repo: string): string | undefined {
 export function firstPassApproval(dir: string): number | undefined {
   const verdicts = new Map<string, boolean>();
   for (const e of readEvents(dir)) {
-    if (e.type !== "review-verdict" || typeof e.card !== "string") continue;
+    if (e.type !== "review-verdict" || typeof e.card !== "string" || judgedNothing(e)) continue;
     verdicts.set(e.card, (verdicts.get(e.card) ?? true) && e.verdict === "approve");
   }
   if (!verdicts.size) return undefined;
@@ -135,19 +144,36 @@ export function firstPassApproval(dir: string): number | undefined {
 /**
  * The PR's preview, here: its head checked out from the local remote, installed, built and served with
  * the task's commands. One server at a time, the last head's: a step only ever judges the current one.
- * A build that fails is a deploy that failed, which the loop sends back to the writer with its log.
+ * A build that fails is a deploy that failed, which the loop sends back to the writer with its log. One that
+ * the task's cap stops is not: it says nothing about the commit.
  */
-function localPreviews(task: EvalTask, remote: string, root: string, log: (l: string) => void) {
+function localPreviews(
+  task: EvalTask,
+  remote: string,
+  root: string,
+  log: (l: string) => void,
+  signal: AbortSignal,
+) {
   const seen = new Map<string, Awaited<ReturnType<GitHub["preview"]>>>();
   let live: { sha: string; stop: () => void } | null = null;
   const stop = () => {
     live?.stop();
     live = null;
   };
+  const capped = async <T>(s: Started, wait: (s: Started) => Promise<T>): Promise<T> => {
+    const kill = () => killGroup(s.child);
+    signal.addEventListener("abort", kill, { once: true });
+    try {
+      return await wait(s);
+    } finally {
+      signal.removeEventListener("abort", kill);
+    }
+  };
   const preview: GitHub["preview"] = async (sha) => {
     const known = seen.get(sha);
     if (known && ("failed" in known || live?.sha === sha)) return known;
     stop();
+    if (signal.aborted) return null;
     const src = mkdtempSync(join(root, "preview-"));
     const home = join(src, ".home");
     mkdirSync(home);
@@ -171,12 +197,17 @@ function localPreviews(task: EvalTask, remote: string, root: string, log: (l: st
     ] as const) {
       if (!cmd) continue;
       log(`preview ${sha.slice(0, 8)} ${name}: ${cmd}`);
-      const r = await runToEnd(start("sh", ["-c", cmd], src, env), 15 * 60_000);
+      const r = await capped(start("sh", ["-c", cmd], src, env), (s) => runToEnd(s, 15 * 60_000));
+      if (signal.aborted) return null;
       if (r.code !== 0) return failed(`${name} exited ${r.code}: ${r.out.slice(-300)}`);
     }
     const server = start("sh", ["-c", task.serve.start], src, env);
     const url = `http://localhost:${port}`;
-    const ready = await waitReady(server, url + (task.pages[0] ?? "/"));
+    const ready = await capped(server, (s) => waitReady(s, url + (task.pages[0] ?? "/")));
+    if (signal.aborted) {
+      killGroup(server.child);
+      return null;
+    }
     if (ready !== "up") {
       killGroup(server.child);
       return failed(`did not answer (${ready}): ${server.output().slice(-300)}`);
@@ -246,7 +277,8 @@ export async function hubSide(i: HubInput, deps: HubDeps = {}): Promise<HubRun> 
   const prs: string[] = [];
   const headOf = (branch: string) =>
     tryGit(remote, "rev-parse", "-q", "--verify", `refs/heads/${branch}^{commit}`);
-  const previews = localPreviews(task, remote, work, i.log);
+  const halt = new AbortController();
+  const previews = localPreviews(task, remote, work, i.log, halt.signal);
   const github: GitHub = {
     sync: async () => {},
     find: async (branch) => {
@@ -282,7 +314,6 @@ export async function hubSide(i: HubInput, deps: HubDeps = {}): Promise<HubRun> 
   };
 
   // ---- the task's ceilings, over the whole loop ---------------------------------------------------
-  const halt = new AbortController();
   let capped: RunExit | null = null;
   const cap = (why: RunExit) => {
     capped ??= why;

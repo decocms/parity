@@ -16,7 +16,7 @@ import { setGates } from "../../src/hub/page-loop-record.ts";
 import { runPageLoop } from "../../src/hub/page-loop.ts";
 import { type RunLoopDeps, runRunLoop } from "../../src/hub/run-loop.ts";
 import { runLease } from "../../src/hub/run-router-input.ts";
-import { answerQuestion, parkQuestion, readQuestions } from "../../src/questions.ts";
+import { answerQuestion, parkQuestion, readQuestionLines, readQuestions } from "../../src/questions.ts";
 import { site } from "./page-loop.rig.ts";
 import { good, store } from "./porting.rig.ts";
 
@@ -162,6 +162,8 @@ function kept(dir: string, before: ReturnType<typeof recordOf>) {
 function pluginSite(over: object, pages = ["/"]) {
   const s = site({ autonomy: AUTONOMY, budget: BUDGET, ...over }, pages);
   cleanup = s.cleanup;
+  // These are about what the plugin left; the inventory a taken-over run starts with is `run-loop.test.ts`'s.
+  emitEvent(s.dir, "inventory-end", { status: "complete", reason: "the fixture's" });
   return s;
 }
 const loop = (
@@ -210,6 +212,8 @@ describe("taking over a run the plugin started", () => {
       expect(runSettings(state(s.dir))).toEqual({
         navigation: "as-source",
         rendering: "as-source",
+        // Younger than the plugin's contract and opt-in: no rule about the HTML.
+        markup: null,
       });
 
       const discovery = never("discovery");
@@ -217,6 +221,7 @@ describe("taking over a run the plugin started", () => {
         steps: {
           discovery,
           plan: async () => emitEvent(s.dir, "plan-end", { status: "planned" }),
+          golden: async () => emitEvent(s.dir, "golden-end", { status: "recorded" }),
           "target-repo": async () => {
             const q = parkQuestion(s.dir, {
               ...{
@@ -236,7 +241,7 @@ describe("taking over a run the plugin started", () => {
           },
         },
       });
-      expect(out.decisions).toEqual(["plan #1", "phase repo-setup", "target-repo #1"]);
+      expect(out.decisions).toEqual(["plan #1", "golden #1", "phase repo-setup", "target-repo #1"]);
       expect(out).toMatchObject({ end: "waiting", why: "answer" });
       expect(discovery).not.toHaveBeenCalled();
       expect(state(s.dir).autonomy.confirmedAt).toBe(AUTONOMY.confirmedAt);
@@ -249,6 +254,7 @@ describe("taking over a run the plugin started", () => {
     async () => {
       const p = store({ autonomy: AUTONOMY, budget: BUDGET });
       cleanup = p.cleanup;
+      emitEvent(p.dir, "inventory-end", { status: "complete", reason: "the fixture's" });
       // `phases/porting.md`: each porter that finished is `done` through `parity plan set-status`; Hero was left
       // `partial` (its registration missing); Card's porter started and its session died.
       p.plan(
@@ -736,6 +742,13 @@ describe("taking over a run the plugin started", () => {
       expect(out.reason).toContain("questions.jsonl");
       expect(out.reason).toContain("1 line");
       expect(page).not.toHaveBeenCalled();
+      // It parses, and names no question: nobody would see it either.
+      for (const line of ['{"question":"ok?","status":"open"}', '{"id":7,"question":"x"}', "null"]) {
+        writeFileSync(join(s.dir, "questions.jsonl"), `${line}\r\n\r\n\n`);
+        expect(readQuestionLines(s.dir), line).toEqual({ questions: [], torn: 1 });
+      }
+      writeFileSync(join(s.dir, "questions.jsonl"), '{"id":"q-1","question":"x"}\r\n\r\n\n');
+      expect(readQuestionLines(s.dir)).toMatchObject({ questions: [{ id: "q-1" }], torn: 0 });
     },
   );
 });

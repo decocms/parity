@@ -5,7 +5,7 @@
 import type { SettingKey, SettingView, SettingsView } from "./hub.ts";
 
 /** The page's order and wording. One place, so a key added on the server without a label fails the test. */
-export const SETTING_META: Array<{ key: SettingKey; label: string; hint: string; kind: "url" | "token" | "id"; restart?: boolean }> = [
+export const SETTING_META: Array<{ key: SettingKey; label: string; hint: string; kind: "url" | "token" | "id" | "json"; restart?: boolean }> = [
   { key: "notifyUrl", label: "Webhook de alertas", hint: "Slack, Google Chat, Discord ou Mattermost. É uma credencial: o valor não é mostrado depois de salvo.", kind: "url" },
   { key: "publicUrl", label: "Endereço público do hub", hint: "O link que vai dentro de cada alerta (ex.: https://hub.exemplo.com).", kind: "url" },
   { key: "prodUrl", label: "URL de produção padrão", hint: "Usada nos painéis lado a lado das migrações que não têm a sua.", kind: "url", restart: true },
@@ -15,6 +15,7 @@ export const SETTING_META: Array<{ key: SettingKey; label: string; hint: string;
   { key: "chatBotId", label: "deco.chat: id do bot", hint: "O id do channel bot, mostrado na instalação.", kind: "id" },
   { key: "chatBotToken", label: "deco.chat: token do bot", hint: "Mostrado uma única vez na instalação. É uma credencial: o valor não é mostrado depois de salvo.", kind: "token" },
   { key: "chatSigningSecret", label: "deco.chat: segredo de assinatura", hint: "Confere que cada resposta veio mesmo do deco.chat. A URL do bot é <endereço público do hub>/api/chat/bot.", kind: "token" },
+  { key: "machinePrices", label: "Preço das máquinas", hint: 'Por tipo de worker, em JSON: {"local":{"watts":120,"usdPerKwh":0.2},"container":{"usdPerHour":0.08}}. Sem preço, o custo mostra o tempo e diz "não definido".', kind: "json" },
   { key: "token", label: "Token do hub", hint: "Quem abre o hub usa este token.", kind: "token" },
   { key: "adminToken", label: "Token do admin", hint: "Libera lançar migrações, conversar com o agente e alterar estas configurações. Precisa ser diferente do token do hub.", kind: "token" },
 ];

@@ -14,6 +14,7 @@
  */
 import { createHash } from "node:crypto";
 import { join } from "node:path";
+import { judgedNothing } from "../agent-runtime/parity-result.mjs";
 import { brief } from "../agent-runtime/redact.mjs";
 import type { MigrationEvent } from "../events.ts";
 import { type Trigger, fingerprint, readFeedback, recordFeedback } from "../feedback.ts";
@@ -148,7 +149,7 @@ export function feedbackSignals(input: SignalInput): Signal[] {
       e.type === "review-verdict" &&
       /^(qa|reviewer)$/.test(String(e.by)) &&
       e.verdict === "changes" &&
-      e.detail !== "inconclusive",
+      !judgedNothing(e),
   ))
     for (const card of cardsOf(v)) {
       // The attempt it judged: the judges since that card's last write before the verdict.

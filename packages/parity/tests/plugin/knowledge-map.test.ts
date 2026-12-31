@@ -41,6 +41,14 @@ describe("knowledge map", () => {
     expect(knowledge.length).toBeGreaterThanOrEqual(45);
   });
 
+  // The fixer looks its symptom up in this index, not in the map.
+  it("the index leads to the known issues", () => {
+    expect(read("agents", "fixer.md")).toContain("skills/knowledge/INDEX.md");
+    expect(read("skills", "knowledge", "INDEX.md")).toContain(
+      "| `skills/knowledge/known-issues/SKILL.md` |",
+    );
+  });
+
   it("lists every SKILL.md and every knowledge file", () => {
     const missing = [...skills, ...knowledge].filter((p) => !listed.has(p));
     expect(missing, "files the map does not list").toEqual([]);

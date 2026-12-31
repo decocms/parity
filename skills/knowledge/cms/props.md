@@ -202,6 +202,35 @@ the whole page.
   section shipped twenty lines of typography measurements as a field's help text.
 - Declaration order is form order: content before configuration.
 
+## `@default` is the form's rule, not the stored value's
+
+`@default` only pre-fills the editor. An entry saved without touching the field
+is stored **without the key**, while the form still shows the toggle on. A
+component that reads the prop as `if (item.display && …)` treats `undefined` as
+off — so the editor sees "Mostrar" on, the page hides the item, and nothing in
+the form explains why. A common shape: a few entries in a list lack the key while
+the rest of the list has it, so the bug looks like one bad item, not a rule.
+It is not a migration regression when the source reads it the same way; the
+source simply never met an entry saved that way, or no one reported it.
+
+- For a boolean declared `@default true`, only an explicit `false` turns it off:
+  `display !== false`, not `display`. For `@default false` the mirror holds:
+  `=== true`. Apply the rule at **every** read of the prop — the item filter, the
+  "has children" test and any prefetch/derived list built from the same items. A
+  fix at one read leaves the others disagreeing.
+- Symptom to recognise: items saved in the CMS that do not show up, or a parent
+  that renders as a plain link because its children all filtered out, while the
+  admin shows them enabled. Likely: the same `x.flag &&` pattern repeats in
+  sibling components (including ones no longer rendered); fix the live one and
+  note the rest.
+- Fix it in the component, not by editing the saved JSON: the next sync of the
+  decofile restores the missing key.
+- **Validate:** grep the saved blocks for entries of that type missing the key
+  (`jq` for objects where `has("display") | not`); then fetch the page HTML and
+  count the links/labels of exactly those entries — 0 before, ≥1 after. Keep one
+  such entry as a test fixture; a fixture where every item sets the flag cannot
+  catch this.
+
 ## Applies to every target, not just decofiles
 
 The tags and the decofile plumbing are deco-specific. The **shapes** are not — a

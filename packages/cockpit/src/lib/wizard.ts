@@ -1,26 +1,44 @@
 /**
- * The new-migration wizard's form, and the `.parity/intake.json` it becomes. Pure and tested.
+ * The new-migration form, and the `.parity/intake.json` it becomes. Pure and tested
+ * (`packages/parity/tests/cockpit/wizard.test.ts`).
  *
  * The intake schema's rule is that an absent field means "not answered" and discovery asks for it,
- * so `buildIntake` leaves out whatever the person did not fill in; the recommended defaults are
- * shown in the form and become answers only because the person saw and kept them.
+ * so `buildIntake` leaves out whatever the form has no value for; the defaults below are shown on the
+ * screen and become answers only because the person saw them and pressed Start.
+ *
+ * A preset is a table over options that already exist (`PRESETS`), never a mode of its own: the backend
+ * sees `navigation`, `rendering`, `markup` and `source.design.mode`, as if each had been set by hand.
  */
 import { DEFAULT_MILESTONE } from "../../../parity/src/migrate/milestones.ts";
 
+export type Kind = "framework" | "storefront-replatform" | "commerce-backend-swap" | "new-site";
+export type PresetId = "as-is" | "faster" | "figma";
+/** What the detection can name (`DetectedPlatform` in intake/detect.ts), or "" before it answered. */
+export type Platform = "" | "vtex-io" | "deco-fresh" | "deco-tanstack" | "faststore" | "wake" | "shopify" | "unknown";
+
 export interface Form {
   prodUrl: string;
+  /** Derived from the store; editable under the options. */
   brand: string;
-  kind: "" | "framework" | "storefront-replatform" | "commerce-backend-swap" | "new-site";
-  stack: string;
-  codeAccess: "" | "repo" | "none";
+  /** The live store's platform: the detection's, or the person's word when it failed. */
+  platform: Platform;
+  /** "" = derived (`deriveKind`); set only when the person changed it under the options. */
+  kind: "" | Kind;
+  /** The current store's code. Empty = no code: the live site is the source. */
   sourceRepo: string;
   targetId: string;
+  preset: PresetId;
+  repoMode: "new" | "existing";
+  /** owner/name of the repository to create; "" = the suggested one (`newRepoName`). */
+  newRepo: string;
+  /** An existing repository and the branch the migration lands on. */
   targetRepo: string;
+  targetBranch: string;
   commerce: "" | "vtex" | "nuvemshop";
   cmsContent: boolean;
   catalog: boolean;
   pages: string;
-  /** The one milestone the wizard edits: pages (paths or kinds) and flows, one per line or comma-separated. */
+  /** The one milestone the form edits: pages (paths or kinds) and flows, one per line or comma-separated. */
   milestonePages: string;
   milestoneFlows: string;
   stage: "" | "pages" | "components" | "polish";
@@ -29,12 +47,18 @@ export interface Form {
   navigation: "" | "as-source" | "decide";
   /** Keep what production renders on the server and what it defers, or only the result on screen. */
   rendering: "" | "as-source" | "free";
+  /** Keep production's HTML structure as an aim, or only the result on screen. */
+  markup: "" | "as-source" | "free";
   fixRounds: string;
   maxParallel: string;
   mode: "" | "autonomous" | "supervised";
   /** Let the run settle as-is / upgrade itself (recorded, reversible). Off = the owner decides. */
   delegate: boolean;
   allowCreateRepo: boolean;
+  /** The hub merges a PR by itself once review, QA and the build passed on its head, only where the contract says. */
+  hubMerges: boolean;
+  /** The existing repository exists only for this migration: the hub may then merge into its default branch. */
+  migrationOnly: boolean;
   huntMinutes: string;
   notes: string;
   /** Hub-host path of the staged .fig (what `POST /api/intake/design` returned); "" = no design. */
@@ -44,86 +68,188 @@ export interface Form {
   /** Top-level frame ids to migrate; none picked = every frame. */
   designFrames: string[];
   designMode: "" | "new-site" | "redesign";
-  /** What the upload found, kept here so the frame picker survives going back and forth between steps. */
+  /** What the upload found, kept so the frame picker survives the preset being switched back and forth. */
   designPages: Array<{ id: string; name?: string; frames: Array<{ id: string; name?: string; width?: number; height?: number }> }>;
   /** Hosted figma-file id, when the upload was also published. */
   designRemoteId: string;
   /** Ask the hub to publish the upload to the remote figma-file. */
   designPublish: boolean;
-  /** The hub's admin token: the upload needs it as much as the launch does. */
-  adminToken: string;
 }
 
-/** What the page recommends; the wizard prefills these and marks them. */
-export const RECOMMENDED: Pick<Form, "stage" | "prMode" | "navigation" | "rendering" | "fixRounds" | "maxParallel" | "mode" | "delegate" | "allowCreateRepo" | "huntMinutes"> = {
+/** The options every preset starts from. */
+const BASE = {
   stage: "pages",
   prMode: "merge",
-  navigation: "as-source",
-  rendering: "as-source",
   fixRounds: "10",
   maxParallel: "3",
   mode: "autonomous",
   delegate: false,
   allowCreateRepo: true,
+  hubMerges: true,
   huntMinutes: "30",
-};
-
-export const emptyForm = (): Form => ({
-  prodUrl: "",
-  brand: "",
-  kind: "",
-  stack: "",
-  codeAccess: "",
-  sourceRepo: "",
-  targetId: "",
-  targetRepo: "",
-  commerce: "",
   cmsContent: false,
   catalog: false,
   pages: "",
   milestonePages: DEFAULT_MILESTONE.pages.join(", "),
   milestoneFlows: DEFAULT_MILESTONE.flows.join(", "),
+  commerce: "",
+  kind: "",
   notes: "",
+} satisfies Partial<Form>;
+
+/**
+ * The presets, as the options they set. "As is" keeps the source in all three; "faster" lets the agent pick
+ * navigation and rendering per route and frees the markup, while the look and the content stay the same
+ * (that is what the parity measurement still holds the run to); a redesign changes the markup by definition.
+ */
+export const PRESETS: Record<PresetId, Pick<Form, "navigation" | "rendering" | "markup" | "designMode">> = {
+  "as-is": { navigation: "as-source", rendering: "as-source", markup: "as-source", designMode: "" },
+  faster: { navigation: "decide", rendering: "free", markup: "free", designMode: "" },
+  figma: { navigation: "as-source", rendering: "as-source", markup: "free", designMode: "redesign" },
+};
+
+type Options = typeof BASE & (typeof PRESETS)[PresetId];
+export const OPTION_KEYS = [...Object.keys(BASE), ...Object.keys(PRESETS["as-is"])] as Array<keyof Options>;
+
+/** A design with no live site is a new site, not a redesign of nothing. */
+export function presetDefaults(preset: PresetId, hasSite: boolean): Options {
+  const p = PRESETS[preset];
+  return { ...BASE, ...p, designMode: preset === "figma" && !hasSite ? "new-site" : p.designMode } as Options;
+}
+
+const hasSite = (f: Pick<Form, "prodUrl">) => f.prodUrl.trim() !== "";
+
+/** The options that differ from the chosen preset's: the "personalizado (n)" and the "n alteradas". */
+export function changedOptions(f: Form): string[] {
+  const d = presetDefaults(f.preset, hasSite(f));
+  return OPTION_KEYS.filter((k) => f[k] !== d[k]);
+}
+
+/** Choosing a preset sets its options; the rest of the form (store, target, repo, design file) is kept. */
+export const applyPreset = (f: Form, preset: PresetId): Form => ({ ...f, preset, ...presetDefaults(preset, hasSite(f)) });
+
+export const emptyForm = (): Form => ({
+  prodUrl: "",
+  brand: "",
+  platform: "",
+  sourceRepo: "",
+  targetId: "",
+  preset: "as-is",
+  repoMode: "new",
+  newRepo: "",
+  targetRepo: "",
+  targetBranch: "parity/migration",
+  migrationOnly: false,
   designFile: "",
   designName: "",
   designFrames: [],
-  designMode: "",
   designPages: [],
   designRemoteId: "",
   designPublish: false,
-  adminToken: "",
-  ...RECOMMENDED,
+  ...presetDefaults("as-is", false),
 });
 
-export const KIND_LABEL: Record<Exclude<Form["kind"], "">, string> = {
-  framework: "Framework upgrade (deco Fresh → deco TanStack, with the code)",
-  "storefront-replatform": "Storefront replatform (a hosted storefront → FastStore or deco TanStack)",
-  "commerce-backend-swap": "Commerce backend swap (keep the storefront, change the platform)",
-  "new-site": "New site (no storefront code we own)",
+// ---- the store ------------------------------------------------------------------------------------
+
+/** What the field holds as an address, or null for a name to search. `acme.com.br` is an address; `acme` is not. */
+export function toUrl(q: string): string | null {
+  const s = q.trim();
+  if (!s || /\s/.test(s)) return null;
+  const withScheme = /^https?:\/\//i.test(s) ? s : /^[\w-]+(\.[\w-]+)+(:\d+)?(\/.*)?$/.test(s) ? `https://${s}` : null;
+  if (!withScheme) return null;
+  try {
+    const u = new URL(withScheme);
+    return /^https?:$/.test(u.protocol) ? u.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** `https://www.acme.com.br/` → `acme`. */
+export function brandOf(url: string): string {
+  try {
+    const host = new URL(url).hostname.replace(/^www\./, "");
+    return /^[\d.]+$|^localhost$/.test(host) ? host : (host.split(".")[0] ?? host);
+  } catch {
+    return "";
+  }
+}
+
+export const slugOf = (f: Pick<Form, "brand" | "prodUrl" | "designName">): string => {
+  const raw = f.brand.trim() || brandOf(f.prodUrl) || f.designName.replace(/\.fig$/i, "") || "site";
+  return raw.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "site";
 };
+
+/**
+ * Only the answer to the newest question counts: the person may change the store while the first one is still
+ * being read, and that late answer must never overwrite the new one. Each change of the field takes a ticket.
+ */
+export function latest() {
+  let n = 0;
+  return { next: () => ++n, isCurrent: (ticket: number) => ticket === n };
+}
+
+// ---- derived ------------------------------------------------------------------------------------
+
+/** The platform a target puts the store on: picking it means the storefront stays where it is. */
+export const PLATFORM_OF_TARGET: Record<string, Platform> = {
+  "faststore-v4": "faststore",
+  "faststore-deco-file": "faststore",
+  "tanstack-deco": "deco-tanstack",
+};
+
+/** `source.stack` accepts these; the detection's other words (deco TanStack) are `other` there. */
+const STACKS = new Set(["deco-fresh", "vtex-io", "faststore", "wake", "shopify"]);
+export const stackOf = (p: Platform): string | undefined => (!p || p === "unknown" ? undefined : STACKS.has(p) ? p : "other");
+
+const designUsed = (f: Form) => f.preset === "figma" && f.designFile !== "";
+
+/** The kind of migration from what the form says; "" = it cannot tell, and discovery asks. */
+export function deriveKind(f: Pick<Form, "platform" | "targetId" | "prodUrl" | "preset" | "designFile" | "designMode">): "" | Kind {
+  if (f.preset === "figma" && f.designFile && (!f.prodUrl.trim() || f.designMode === "new-site")) return "new-site";
+  if (!f.platform || f.platform === "unknown" || !f.targetId) return "";
+  if (f.platform === "deco-fresh" && f.targetId === "tanstack-deco") return "framework";
+  if (PLATFORM_OF_TARGET[f.targetId] === f.platform) return "commerce-backend-swap";
+  return "storefront-replatform";
+}
+export const kindOf = (f: Form): "" | Kind => f.kind || deriveKind(f);
+
+/** deco Fresh to deco TanStack is a transpile of the code: without it there is nothing to run. */
+export const needsCode = (f: Form) => kindOf(f) === "framework";
+
+const REPO = /^[\w.-]+\/[\w.-]+$/;
+/** `phases/repo-setup.md`, step 0: the documented default name of a new target repository. */
+export function newRepoName(f: Form): string {
+  if (f.newRepo.trim()) return f.newRepo.trim();
+  return `deco-sites/${slugOf(f)}-${f.targetId.startsWith("faststore") ? "faststore" : "tanstack"}`;
+}
+
+// ---- the intake -----------------------------------------------------------------------------------
 
 const int = (s: string) => (/^\d+$/.test(s.trim()) && Number(s) > 0 ? Number(s) : undefined);
 const str = (s: string) => (s.trim() ? s.trim() : undefined);
+const list = (s: string) => s.split(/[\n,]+/).map((p) => p.trim()).filter(Boolean);
 const prune = <T extends Record<string, unknown>>(o: T): T | undefined => {
   const entries = Object.entries(o).filter(([, v]) => v !== undefined && !(typeof v === "object" && v !== null && !Array.isArray(v) && Object.keys(v).length === 0));
   return entries.length ? (Object.fromEntries(entries) as T) : undefined;
 };
 
-/** The intake for this form: only what was answered. `slug` names the repo a pre-authorised create would make. */
-export function buildIntake(f: Form, slug: string): Record<string, unknown> {
-  const list = (s: string) => s.split(/[\n,]+/).map((p) => p.trim()).filter(Boolean);
+/** The intake for this form: only what has a value. */
+export function buildIntake(f: Form): Record<string, unknown> {
   const pages = list(f.pages);
   const mPages = list(f.milestonePages);
   const mFlows = list(f.milestoneFlows);
+  const kind = kindOf(f);
+  const existing = f.repoMode === "existing";
   return {
-    ...(f.kind ? { kind: f.kind } : {}),
-    // With a design staged the site is optional: an empty prodUrl is left out, not sent as "".
-    site: prune({ prodUrl: f.designFile ? str(f.prodUrl) : f.prodUrl.trim(), brand: str(f.brand) }) ?? {},
+    ...(kind ? { kind } : {}),
+    site: prune({ prodUrl: str(f.prodUrl), brand: str(f.brand) }) ?? {},
     source: prune({
-      stack: str(f.stack),
-      codeAccess: f.codeAccess || undefined,
-      repo: f.codeAccess === "none" ? undefined : str(f.sourceRepo),
-      design: f.designFile
+      stack: stackOf(f.platform),
+      // An empty field is the person's statement that there is no code: Start says so in words first.
+      codeAccess: str(f.sourceRepo) ? ("repo" as const) : ("none" as const),
+      repo: str(f.sourceRepo),
+      design: designUsed(f)
         ? prune({
             file: f.designFile,
             frames: f.designFrames.length ? f.designFrames : undefined,
@@ -132,7 +258,13 @@ export function buildIntake(f: Form, slug: string): Record<string, unknown> {
           })
         : undefined,
     }),
-    target: prune({ id: str(f.targetId), repo: str(f.targetRepo), commerce: f.commerce || undefined }),
+    target: prune({
+      id: str(f.targetId),
+      repo: existing ? str(f.targetRepo) : undefined,
+      branch: existing ? str(f.targetBranch) : undefined,
+      migrationOnly: existing && f.migrationOnly ? true : undefined,
+      commerce: f.commerce || undefined,
+    }),
     scope: prune({
       code: true as const,
       cmsContent: f.cmsContent || undefined,
@@ -144,84 +276,172 @@ export function buildIntake(f: Form, slug: string): Record<string, unknown> {
       prMode: f.prMode || undefined,
       navigation: f.navigation || undefined,
       rendering: f.rendering || undefined,
+      markup: f.markup || undefined,
     }),
     budget: prune({ fixRounds: int(f.fixRounds), maxParallel: int(f.maxParallel) }),
     autonomy: prune({
       mode: f.mode || undefined,
       decisions: f.mode ? (f.delegate ? ("delegated" as const) : ("owner" as const)) : undefined,
       onDoubt: f.mode ? ("conservative" as const) : undefined,
-      authorized: f.allowCreateRepo && !str(f.targetRepo) ? [`create-repo:${slug}`] : undefined,
+      // By name, as the hard stop is lifted (`target-repo.ts`): only the repository this screen showed.
+      authorized: f.allowCreateRepo && !existing ? [`create-repo:${newRepoName(f)}`] : undefined,
       huntMinutes: f.huntMinutes.trim() === "0" ? 0 : int(f.huntMinutes),
+      merge: f.hubMerges ? ("hub" as const) : ("person" as const),
     }),
     ...(str(f.notes) ? { notes: str(f.notes) } : {}),
   };
 }
 
-/** Each step's reason it cannot continue, or null. The wizard never lets an empty prod URL through, unless a design file is staged. */
-export function stepProblem(step: number, f: Form): string | null {
-  if (step === 0) {
-    if (f.designFile && !f.prodUrl.trim()) return null;
-    try {
-      const u = new URL(f.prodUrl);
-      return /^https?:$/.test(u.protocol) ? null : "The site must be an http(s) URL.";
-    } catch {
-      return "Enter the production URL of the site being replaced.";
-    }
-  }
-  if (step === 1) {
-    if (!f.kind) return "Pick the kind of migration.";
-    if (!f.codeAccess) return "Say whether there is source code to read.";
-    if (f.codeAccess === "repo" && !f.sourceRepo.trim()) return "Give the source repo, or choose “no code access”.";
-  }
-  if (step === 2 && !f.targetId) return "Pick a target.";
+// ---- what is missing, and the words -------------------------------------------------------------
+
+/** Where the button sends the person when something is missing. */
+export type Field = "store" | "platform" | "design" | "code" | "target" | "repo" | "commerce" | "token" | "blocked";
+
+export interface Ctx {
+  /** Where the detection of the current store is: not asked yet, reading, answered, or failed. */
+  detection: "idle" | "busy" | "done" | "failed";
+  /** No sign-in, launching is on, and the page does not have the admin token yet. */
+  needsToken: boolean;
+  /** Why the hub cannot launch at all (launching off, no Claude account): said at the top. */
+  blocked: string | null;
+}
+
+/** The first thing that stops Start, with the button's words; null = it can start. */
+export function missing(f: Form, ctx: Ctx): { field: Field; text: string } | null {
+  if (ctx.blocked) return { field: "blocked", text: ctx.blocked };
+  const design = f.preset === "figma";
+  if (!hasSite(f) && !(design && f.designFile)) return { field: "store", text: "Digite a loja" };
+  if (hasSite(f) && !toUrl(f.prodUrl)) return { field: "store", text: "Digite um endereço válido" };
+  if (hasSite(f) && ctx.detection === "busy") return { field: "store", text: "Lendo a loja…" };
+  // The platform decides the kind: read it, or have the person say it when the reading failed.
+  if (hasSite(f) && !f.platform) return ctx.detection === "failed" ? { field: "platform", text: "Diga a plataforma da loja" } : { field: "store", text: "Ler a loja" };
+  if (design && !f.designFile) return { field: "design", text: "Envie o arquivo do Figma" };
+  if (!f.targetId) return { field: "target", text: "Escolha o destino" };
+  if (needsCode(f) && !f.sourceRepo.trim()) return { field: "code", text: "Informe o repositório da loja atual" };
+  if (f.repoMode === "existing" && !REPO.test(f.targetRepo.trim())) return { field: "repo", text: "Informe o repositório (dono/nome)" };
+  if (f.repoMode === "existing" && !f.targetBranch.trim()) return { field: "repo", text: "Informe a branch" };
+  if (f.repoMode === "new" && f.allowCreateRepo && !REPO.test(newRepoName(f))) return { field: "repo", text: "Informe o repositório novo (dono/nome)" };
+  // The one backend no default may stand for: on a swap it is the new store's (`intakeGaps`, target-commerce).
+  if (kindOf(f) === "commerce-backend-swap" && !f.commerce) return { field: "commerce", text: "Escolha o e-commerce da nova loja" };
+  if (ctx.needsToken) return { field: "token", text: "Digite o token de admin" };
   return null;
 }
 
-/** The contract, in the words a person confirms. */
+export const PLATFORM_WORD: Record<Exclude<Platform, "">, string> = {
+  "vtex-io": "VTEX IO",
+  "deco-fresh": "deco Fresh",
+  "deco-tanstack": "deco TanStack",
+  faststore: "FastStore",
+  wake: "Wake",
+  shopify: "Shopify",
+  unknown: "a loja atual",
+};
+
+export const KIND_WORD: Record<Kind, string> = {
+  framework: "troca de framework (deco Fresh para deco TanStack, com o código)",
+  "storefront-replatform": "troca da loja virtual",
+  "commerce-backend-swap": "troca só do e-commerce (a loja virtual fica)",
+  "new-site": "site novo",
+};
+
+export const PRESET_WORD: Record<PresetId, string> = {
+  "as-is": "igual ao atual",
+  faster: "igual, só que mais rápido",
+  figma: "redesign pelo Figma",
+};
+
+/** What the detection found, as words. Only what the hub returned: an unknown is said as unknown. */
+export interface Found {
+  platform: string;
+  commerce: string;
+  vtexAccount?: string;
+  login: string;
+  checkout: string;
+  sitemap: { present: boolean; childSitemaps?: number; sampled?: number };
+}
+const OWNER: Record<string, string> = { platform: "na plataforma", "site-code": "no código do site", none: "não tem", unknown: "não deu para ver" };
+
+/** The one line under the store field. */
+export function foundLine(d: Found): string {
+  const out = [PLATFORM_WORD[d.platform as Exclude<Platform, "">] ?? d.platform];
+  if (d.platform === "unknown") out[0] = "Plataforma não reconhecida";
+  if (d.commerce && d.commerce !== "unknown") out.push(`e-commerce ${d.commerce.toUpperCase() === "VTEX" ? "VTEX" : d.commerce}`);
+  if (d.vtexAccount) out.push(`conta ${d.vtexAccount}`);
+  if (d.login === d.checkout) out.push(`login e checkout ${OWNER[d.login] ?? d.login}`);
+  else out.push(`login ${OWNER[d.login] ?? d.login}`, `checkout ${OWNER[d.checkout] ?? d.checkout}`);
+  if (!d.sitemap.present) out.push("sem sitemap");
+  else if (d.sitemap.sampled !== undefined) out.push(d.sitemap.childSitemaps ? `${d.sitemap.sampled} URLs no 1º de ${d.sitemap.childSitemaps} sitemaps` : `${d.sitemap.sampled} URLs no sitemap`);
+  return out.join(" · ");
+}
+
+/** The sentence above the button: what Start will do, in one or two sentences. */
+export function summary(f: Form, targetLabel?: string): string {
+  const from = designUsed(f) && !hasSite(f) ? "Do arquivo do Figma" : f.platform ? PLATFORM_WORD[f.platform] : brandOf(f.prodUrl) || "A loja";
+  const n = changedOptions(f).length;
+  const how = `${PRESET_WORD[f.preset]}${n ? `, com ${n} ${n === 1 ? "ajuste" : "ajustes"}` : ""}`;
+  const where = f.repoMode === "new" ? "em repositório novo" : f.targetRepo.trim() && f.targetBranch.trim() ? `na branch ${f.targetBranch.trim()} de ${f.targetRepo.trim()}` : "numa branch de um repositório que já existe";
+  const code = f.sourceRepo.trim()
+    ? `Código-fonte de ${f.sourceRepo.trim()}, só leitura.`
+    : designUsed(f) && !hasSite(f)
+      ? "Sem código-fonte: o arquivo do Figma é a fonte."
+      : "Sem código-fonte: usamos o site no ar.";
+  const rounds = int(f.fixRounds);
+  const agents = int(f.maxParallel);
+  const pace = [rounds ? `Até ${rounds} ${rounds === 1 ? "rodada" : "rodadas"}` : "Rodadas no padrão", agents ? `${agents} ${agents === 1 ? "agente" : "agentes"} ao mesmo tempo` : "agentes no padrão", f.mode === "supervised" ? "pedindo confirmação a cada passo" : "sem pedir confirmação a cada passo"];
+  return `${from} para ${targetLabel ?? "o destino que você escolher"}, ${how}, ${where}. ${code} ${pace.join(", ")}.`;
+}
+
+/** The whole contract, in the words a person confirms ("ver tudo"). */
 export function contractWords(f: Form, target?: { label: string; platformLogin: boolean }): string[] {
   const host = (() => {
     try {
       return new URL(f.prodUrl).host;
     } catch {
-      return f.prodUrl;
+      return "";
     }
   })();
+  const kind = kindOf(f);
   const out: string[] = [];
-  const kind = f.kind ? KIND_LABEL[f.kind] : "kind not chosen yet";
-  out.push(host ? `Migrate ${f.brand.trim() || host} (${host}) — ${kind}.` : `Build ${f.brand.trim() || f.designName || "the site"} from the design file — ${kind}.`);
-  if (f.designFile) {
+  out.push(host ? `Migrar ${f.brand.trim() || host} (${host})${kind ? `: ${KIND_WORD[kind]}` : ""}.` : `Construir ${f.brand.trim() || f.designName || "o site"} a partir do arquivo do Figma.`);
+  if (designUsed(f)) {
     const n = f.designFrames.length;
-    out.push(
-      `The design ${f.designName || "file"} is a source of truth: ${n ? `${n} chosen frame(s)` : "every frame"}${f.designMode === "redesign" ? ", as a redesign of the live site" : f.designMode === "new-site" ? ", as a new site" : ""}${f.designRemoteId ? "; also published to the remote figma-file" : ""}.`,
-    );
+    out.push(`O arquivo ${f.designName || "do Figma"} é a referência: ${n ? `${n} ${n === 1 ? "quadro escolhido" : "quadros escolhidos"}` : "todos os quadros"}${f.designMode === "redesign" ? ", como redesign do site no ar" : f.designMode === "new-site" ? ", como site novo" : ""}.`);
   }
+  out.push(f.sourceRepo.trim() ? `O código atual é lido, sem alterar, de ${f.sourceRepo.trim()}.` : host ? "Não há código-fonte: o site no ar é a fonte, lido por fora." : "Não há código-fonte: o arquivo do Figma é a fonte.");
+  out.push(target ? `A nova loja é feita em ${target.label}${target.platformLogin ? " (login e checkout continuam na plataforma)" : ""}${f.commerce ? `, com o e-commerce ${f.commerce}` : ""}.` : "O destino ainda não foi escolhido.");
+  out.push(f.repoMode === "existing" ? `O código vai para a branch ${f.targetBranch.trim()} de ${f.targetRepo.trim()}.` : f.allowCreateRepo ? `O código vai para um repositório novo, ${newRepoName(f)}, criado pela execução.` : "O código vai para um repositório novo; a execução pergunta antes de criá-lo.");
+  const scope = ["o código", f.cmsContent ? "o conteúdo do CMS" : "", f.catalog ? "o catálogo de produtos" : ""].filter(Boolean);
+  out.push(`Escopo: ${scope.join(", ")}${list(f.pages).length ? `; páginas na ordem ${list(f.pages).join(", ")}` : ""}${f.stage ? `; começando pela etapa ${f.stage}` : ""}${f.prMode === "stack" ? "; as correções se juntam numa prévia só" : f.prMode === "merge" ? "; correções revisadas entram assim que passam" : ""}.`);
   out.push(
-    f.codeAccess === "none"
-      ? host
-        ? "There is no source code: the live site is the source and it is captured from the outside."
-        : "There is no source code: the design file is the source."
-      : f.sourceRepo.trim()
-        ? `The source code is read-only from ${f.sourceRepo.trim()}.`
-        : "Source code access is not stated yet.",
+    `${f.navigation === "decide" ? "Um agente escolhe quais rotas navegam sem recarregar" : "Os links navegam como em produção (recarregando ou não)"}; ${f.rendering === "free" ? "as seções podem passar do servidor para o navegador, desde que a tela fique igual" : "o que produção renderiza no servidor continua lá, e o que carrega depois continua depois"}; ${f.markup === "as-source" ? "o HTML segue a estrutura de produção onde o destino permitir, sem código a mais só para isso" : f.markup === "free" ? "a estrutura do HTML é livre" : "sem regra para a estrutura do HTML"}.`,
   );
   out.push(
-    target
-      ? `The new store is built as ${target.label}${target.platformLogin ? " (login and checkout stay on the commerce platform)" : ""}${f.commerce ? `, on ${f.commerce}` : ""}.`
-      : "The target is not chosen yet.",
+    !f.hubMerges
+      ? "Uma pessoa mergeia cada PR."
+      : f.repoMode === "existing"
+        ? `O hub mergeia sozinho, quando revisão, QA e testes passam, só na branch ${f.targetBranch.trim() || "da migração"}${f.migrationOnly ? "" : ", nunca na branch padrão do repositório"}.`
+        : "O hub mergeia sozinho, quando revisão, QA e testes passam, no repositório novo.",
   );
-  const scope = ["the code", f.cmsContent ? "the CMS content" : "", f.catalog ? "the product catalog" : ""].filter(Boolean);
-  out.push(`Scope: ${scope.join(", ")}${f.pages.trim() ? `; priority pages ${f.pages.split(/[\n,]+/).map((p) => p.trim()).filter(Boolean).join(", ")}` : ""}${f.stage ? `; starting at the ${f.stage} stage` : ""}${f.prMode === "stack" ? "; fixes stack into one combined preview" : f.prMode === "merge" ? "; reviewed fixes are merged as they pass" : ""}.`);
-  out.push(
-    `${f.navigation === "decide" ? "An agent chooses which routes navigate without a reload" : "Links navigate as on production (reload or in place)"}; ${f.rendering === "free" ? "sections may move between the server and the browser as long as the screen is the same" : "what production renders on the server stays there, and what it loads later stays deferred"}.`,
-  );
-  if (f.milestonePages.trim()) out.push(`Ships first: ${f.milestonePages.split(/[\n,]+/).map((p) => p.trim()).filter(Boolean).join(", ")}${f.milestoneFlows.trim() ? ` (flows ${f.milestoneFlows.split(/[\n,]+/).map((p) => p.trim()).filter(Boolean).join(", ")})` : ""}; closed before the rest of the site.`);
-  out.push(`Budget: up to ${f.fixRounds.trim() || "the default number of"} fix rounds, ${f.maxParallel.trim() || "the default number of"} agents in parallel${f.huntMinutes.trim() && f.huntMinutes.trim() !== "0" ? `, ${f.huntMinutes.trim()} minutes of bug hunting per round` : ""}.`);
+  if (list(f.milestonePages).length) out.push(`Primeiro marco: ${list(f.milestonePages).join(", ")}${list(f.milestoneFlows).length ? ` (fluxos ${list(f.milestoneFlows).join(", ")})` : ""}, fechado antes do resto do site.`);
+  out.push(`Orçamento: até ${f.fixRounds.trim() || "o padrão de"} rodadas de correção, ${f.maxParallel.trim() || "o padrão de"} agentes ao mesmo tempo${f.huntMinutes.trim() && f.huntMinutes.trim() !== "0" ? `, ${f.huntMinutes.trim()} minutos de caça a defeitos por rodada` : ""}.`);
   out.push(
     f.mode === "supervised"
-      ? "It asks you at each decision point."
+      ? "Pede sua confirmação a cada decisão."
       : f.mode === "autonomous"
-        ? `It runs without asking: ${f.delegate ? "it settles as-is / upgrade decisions itself (each one is recorded and reviewable)" : "you settle as-is / upgrade decisions"}; when in doubt it takes the conservative path${f.allowCreateRepo && !f.targetRepo.trim() ? "; it may create the target repository" : ""}.`
-        : "How much it may decide alone is not chosen yet.",
+        ? `Roda sem perguntar: ${f.delegate ? "decide sozinha manter igual ou atualizar (cada decisão fica registrada e pode ser revista)" : "você decide manter igual ou atualizar"}; na dúvida, segue o caminho mais conservador.`
+        : "Quanto ela decide sozinha ainda não foi escolhido.",
   );
   return out;
+}
+
+/**
+ * What a launch that did not start says on the migration's overview, carried in its address. Not in the tab's
+ * storage: that holds preferences and the admin token only, never a migration's data (`session.test.ts`).
+ */
+export function launchNoteQuery(r: { started?: boolean; step?: string; error?: string; fix?: string }): string {
+  if (r.started !== false) return "";
+  const q = new URLSearchParams({ inicio: r.step === "contract" ? "contract" : "run" });
+  if (r.fix === "accounts") q.set("falta", "accounts");
+  if (r.error) q.set("motivo", r.error.slice(0, 400));
+  return `?${q}`;
 }

@@ -9,6 +9,7 @@ import { stagnation } from "../commands/loop.ts";
 import { loadMilestones } from "../commands/milestones.ts";
 import { findGate, recorded } from "../commands/route.ts";
 import { oneLine } from "../commands/summary.ts";
+import { judgedNothing } from "../agent-runtime/parity-result.mjs";
 import type { MigrationEvent } from "../events.ts";
 import { normPath } from "../migrate/coverage.ts";
 import { issuesOn, pageScoresOfRecord } from "../migrate/page-score.ts";
@@ -30,7 +31,7 @@ const time = (v: unknown) =>
   typeof v === "string" && Number.isFinite(Date.parse(v)) ? Date.parse(v) : undefined;
 
 /** The finding a card was made from, in the file its `findings` names (`<file>#<id>`). */
-function findingOf(dir: string, ref: unknown): unknown {
+export function findingOf(dir: string, ref: unknown): unknown {
   const [, file, id] = /^([^#]+)#(.*)$/.exec(typeof ref === "string" ? ref : "") ?? [];
   // biome-ignore lint/suspicious/noExplicitAny: an agent wrote it, as a list or as `{issues}`
   const all = file ? readJson<any>(join(dir, file)) : null;
@@ -123,7 +124,7 @@ function runsOf(
       const outcome = v
         ? v.verdict === "approve"
           ? "ok"
-          : v.detail === "inconclusive"
+          : judgedNothing(v)
             ? "inconclusive"
             : "changes"
         : r.stopMs === undefined

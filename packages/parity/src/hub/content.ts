@@ -58,6 +58,7 @@ import { type DispatchResult, dispatch } from "./dispatch.ts";
 import { gitChildEnv } from "./org-git.ts";
 import { type Json, patchState } from "./page-loop-record.ts";
 import { AGENT_LIMITS } from "./page-loop-steps.ts";
+import { awaitsSlice, slicesOf } from "./slices.ts";
 import { said, tools } from "./target-repo.ts";
 import { runProcess } from "./worker.ts";
 
@@ -308,9 +309,14 @@ export async function runContent(
 
   const routes = resolveRoutesScope(dir);
   const scope = routes.state === "valid" ? routes.scope : null;
+  // A page of a later slice has no section in the target yet: its content is written after that slice is ported.
+  const slices = slicesOf(readEvents(dir));
   const pages = plan.pages.filter(
     (p) =>
-      p.status !== "skipped" && p.status !== "done" && (!scope || inScope(normPath(p.path), scope)),
+      p.status !== "skipped" &&
+      p.status !== "done" &&
+      !awaitsSlice(plan, slices, p) &&
+      (!scope || inScope(normPath(p.path), scope)),
   );
   const sourceDir = live
     ? undefined

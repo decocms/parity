@@ -49,6 +49,25 @@ describe("a gate's verdict", () => {
     ]);
   });
 
+  it("is a refusal only with a finding, and an approval only when it judged", () => {
+    const verdict = (r: object) => said(r)?.verdict;
+    const could = ["selector not found on prod"];
+    expect(verdict({ approved: false, verdict: "inconclusive", findings: could })).toBe(
+      "inconclusive",
+    );
+    expect(verdict({ approved: false, verdict: "Inconclusive: no preview", findings: could })).toBe(
+      "inconclusive",
+    );
+    expect(verdict({ approved: false, verdict: "differs", blockers: [], findings: [] })).toBe(
+      "inconclusive",
+    );
+    expect(verdict({ approved: true, verdict: "inconclusive" })).toBe("inconclusive");
+    expect(verdict({ approved: false, verdict: "differs", findings: ["gap — 8px"] })).toBe(
+      "changes",
+    );
+    expect(verdict({ approved: true, verdict: "identical", findings: [] })).toBe("approve");
+  });
+
   it("is still no verdict without `approved`", () => {
     expect(said({ blockers: [{ id: "A" }] })).toBeUndefined();
   });

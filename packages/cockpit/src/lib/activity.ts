@@ -2,7 +2,7 @@
 import type { HubEvent } from "./hub.ts";
 
 /** Bookkeeping that would bury the signal; ticked on, it all shows. */
-const NOISE = new Set(["work", "measure", "build", "test", "check", "setup", "agent-backgrounded", "run", "parity", "plan-mutation", "section", "context-restart"]);
+const NOISE = new Set(["work", "measure", "build", "test", "check", "setup", "agent-backgrounded", "run", "parity", "plan-mutation", "section", "context-restart", "span", "span-start", "span-stop"]);
 
 const str = (v: unknown, n = 200) => (typeof v === "string" ? v.slice(0, n) : v === undefined || v === null ? "" : String(v).slice(0, n));
 const agentName = (e: HubEvent) => str(e.agent ?? e.by).replace(/^parity:/, "");

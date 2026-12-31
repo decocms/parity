@@ -21,6 +21,13 @@ const src = join(import.meta.dirname, "../../src");
 /** Everything a check, a report or a generic flow can print. `cli.ts` is scanned for labels only. */
 const DIRS = ["audit", "checks", "diff", "engine", "qa", "report"];
 const COMMANDS = ["benchmark", "cache-gap", "css-trace", "journey"].map((c) => `commands/${c}.ts`);
+/** The store inventory reads every platform's pages: its generic half names none (#1066). */
+const INVENTORY = [
+  "migrate/inventory.ts",
+  "migrate/inventory-crawl.ts",
+  "commands/store-inventory.ts",
+  "hub/inventory-step.ts",
+];
 
 const STACK =
   /tanstack|preact|tailwind|cloudflare|faststore|shopify|vtex|\bdeco\b|registerSections|neverDefer|LoadingFallback|useDevice|orderForm|setAsyncRenderingConfig|src\/setup\.ts|app\.css/i;
@@ -58,6 +65,7 @@ const ALLOWED: Array<[file: string, text: RegExp, why: string]> = [
     "the seller-code probe, gated on a detected VTEX store",
   ],
   ["engine/platforms/deco.ts", /./, "deco's adapter: where its signals belong"],
+  ["engine/platforms/faststore.ts", /./, "FastStore's adapter: where its signals belong"],
   ["engine/platforms/vtex.ts", /./, "VTEX's adapter: where its signals belong"],
   ["engine/variant.ts", /./, "the detector itself: it names the stack it found on the page"],
   ["qa/profiles.ts", /^(fresh-to-tanstack|io-to-faststore)$/, "profile ids: a contract"],
@@ -103,6 +111,7 @@ describe("a generic check or report names no stack (#916)", () => {
         .map((f) => `${d}/${f.replaceAll("\\", "/")}`),
     ),
     ...COMMANDS,
+    ...INVENTORY,
     "cli.ts",
   ];
 

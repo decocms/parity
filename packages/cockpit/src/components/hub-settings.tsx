@@ -73,7 +73,7 @@ function Row({ meta, view, admin, canWrite, onChanged, onAdmin }: {
             type={secret ? "password" : "text"}
             value={value}
             onChange={(e) => setValue(e.target.value)}
-            placeholder={view.set ? "novo valor" : meta.kind === "url" ? "https://…" : meta.kind === "id" ? "id" : "mínimo de 8 caracteres"}
+            placeholder={view.set ? "novo valor" : meta.kind === "url" ? "https://…" : meta.kind === "id" ? "id" : meta.kind === "json" ? '{"local":{"usdPerHour":0.1}}' : "mínimo de 8 caracteres"}
             aria-label={meta.label}
             autoComplete="off"
             disabled={!canWrite || busy}

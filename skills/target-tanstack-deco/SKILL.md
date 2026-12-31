@@ -68,6 +68,10 @@ Content that still carries `Lazy`/`SingleDeferred`/`Deferred` comes through `par
 <block> --into .` (it unwraps them, keeps the saved-block names, and prunes with `deco check --json`);
 do not unwrap by hand.
 
+**Two pages on one path: v8 serves the first, v7 served the last.** So a stale copy of a page can win
+its URL after the upgrade, with no error. `matchRoute` never throws on it; `deco check` reports the pair.
+Look at what production serves there, keep that page and remove or re-path the other.
+
 ### VTEX on v8
 
 - Pass an **explicit `sc`** (sales channel) on every VTEX call; never rely on the default.

@@ -6,8 +6,9 @@
  * that task counts. Everything the next answer depends on is on disk, so a loop that was killed goes on
  * where its record stops.
  *
- * What the hub cannot do safely yet (a merge, a login, a checkout) is asked of a person, who answers with
- * the step's outcome. It is never skipped, and never read as passed.
+ * What the hub cannot do safely yet (a login, a checkout; a merge the contract or its checks do not allow,
+ * `auto-merge.ts`) is asked of a person, who answers with the step's outcome. It is never skipped, and never read
+ * as passed.
  *
  * Nothing starts this on its own: `parity loop page <path> --run` does.
  */
@@ -15,9 +16,11 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 import { queueSync } from "../commands/queue.ts";
 import { emitEvent } from "../events.ts";
+import { NO_SHARED_LESSONS } from "../learned/shared-home.ts";
 import { normPath } from "../migrate/coverage.ts";
 import {
   CLAIM_RENEW_MS,
@@ -31,16 +34,19 @@ import {
 import { type ParkInput, type Question, parkQuestion, readQuestions } from "../questions.ts";
 import type { OrgCredential } from "../server/hub-accounts.ts";
 import { openSteps } from "../steps/ledger.ts";
+import { spanLine } from "../timeline/spans.ts";
+import { type Merger, type Verdict, hubMerge } from "./auto-merge.ts";
 import { readEvents, readJson } from "./data.ts";
 import { withWriteLock } from "./dir-lock.ts";
 import { recordFeedbackSignals } from "./feedback-signals.ts";
-import { gitChildEnv } from "./org-git.ts";
+import { gitChildEnv, inGitScope } from "./org-git.ts";
 import {
   type Json,
   addCards,
   closeAgent,
   closeLost,
   linkPr,
+  resultOf,
   saveRoutes,
   setGates,
   setRound,
@@ -53,11 +59,11 @@ import {
   branchFor,
   heatmapBrief,
   issuesFile,
-  parityResultOf,
   planStep,
   promptFor,
   selfCheckOf,
   selfCheckOn,
+  signalsOf,
   summaryArgs,
   verdictOfExit,
 } from "./page-loop-steps.ts";
@@ -84,6 +90,7 @@ import {
   idOf,
   route,
 } from "./router.ts";
+import { learnFromRecord, lendKnowing } from "./shared-findings.ts";
 import { type Worker, type WorkerTask, lendTo, runProcess } from "./worker.ts";
 
 /** What the loop asks GitHub. Every one throws when it cannot answer: "no PR" and "no reply" are not the same. */
@@ -105,6 +112,8 @@ export interface PageLoopDeps {
     signal: AbortSignal,
   ) => Promise<{ exit: number | null; out: string; err?: string }>;
   github: GitHub;
+  /** How the hub merges a PR the contract lets it merge (`auto-merge.ts`). Absent: a person is asked. */
+  merger?: Merger;
   /** The rest is injected by tests. */
   input?: typeof loadRouterInput;
   now?: () => number;
@@ -261,7 +270,16 @@ export async function runPageLoop(
     if (!r.ok) throw new Error(`the question could not be written: ${r.error}`);
   };
 
-  const lend = (task: WorkerTask) => lendTo(deps.worker, task, signal, deps.renewMs);
+  const lend = (task: WorkerTask, signals: string[] = []) =>
+    lendKnowing(dir, task, signals, (t) => lendTo(deps.worker, t, signal, deps.renewMs));
+  /** Lessons are beside the page's work: what cannot be read or written now is looked at again by the next loop. */
+  const learn = () => {
+    try {
+      learnFromRecord(dir, load());
+    } catch (e) {
+      console.error(`[page-loop] ${o.page}: nothing was learned: ${(e as Error).message}`);
+    }
+  };
 
   /** The PR a writer opened, put on its cards. Without it the router would send the writer again. */
   async function link(state: RouterState): Promise<void> {
@@ -307,24 +325,31 @@ export async function runPageLoop(
         return closeAgent(dir, by, "failed", `the measurement could not be read (${why})`);
       }
     }
-    const out = await lend({
-      id,
-      isolation: d.isolation,
-      branch: x.branch,
-      write,
-      job: {
-        agent: d.agent,
-        prompt: promptFor(d, { ...x, measured }),
-        ...limits,
-        task: {
-          page: d.page,
-          round: d.round,
-          attempt: d.attempt,
-          card: d.cards.join("+") || undefined,
-          component: x.cards.find((c) => c.component)?.component,
+    const known = { ...x, measured };
+    // The commit a judge was given: a merge stands only on verdicts about the head it merges (`auto-merge.ts`).
+    if (!write && x.pr && x.sha)
+      emitEvent(dir, "judge-head", { id, agent: d.agent, pr: x.pr, sha: x.sha });
+    const out = await lend(
+      {
+        id,
+        isolation: d.isolation,
+        branch: x.branch,
+        write,
+        job: {
+          agent: d.agent,
+          prompt: promptFor(d, known),
+          ...limits,
+          task: {
+            page: d.page,
+            round: d.round,
+            attempt: d.attempt,
+            card: d.cards.join("+") || undefined,
+            component: x.cards.find((c) => c.component)?.component,
+          },
         },
       },
-    });
+      signalsOf(d, known),
+    );
     if (d.agent === "triager" && out.status === "done") saveRoutes(issues, out.text);
     closeAgent(dir, by, out.status, out.reason);
     // Stored with the fix, beside its dispatch: what the author measured, never an approval (QA's is the only one).
@@ -332,7 +357,7 @@ export async function runPageLoop(
       emitEvent(dir, "self-check", {
         ...{ id, agent: d.agent, cards: d.cards, page: d.page, round: d.round },
         component: x.cards.find((c) => c.component)?.component,
-        ...selfCheckOf(parityResultOf(out.text), selfCheckOn(x.state)),
+        ...selfCheckOf(resultOf(out.text), selfCheckOn(x.state)),
       });
     // A person may have merged or closed its PR while it worked; read once at the start, the loop would judge
     // that PR's frozen head and ask for a merge that happened. Unread, the record stays as it was.
@@ -363,6 +388,7 @@ export async function runPageLoop(
     state: RouterState,
   ): Promise<void> {
     const step = { id, step: d.step, page: d.page };
+    if (d.step === "merge" && x.pr) return merge(d, id, x, state);
     const plan = planStep(d, x);
     if ("person" in plan) return handOver(d, x.pr, plan.person);
     // The real clock, as in the report it is compared with.
@@ -382,6 +408,7 @@ export async function runPageLoop(
           branch: x.branch,
           write: false,
           job: plan,
+          sha: x.sha,
         });
         said =
           r.status === "done"
@@ -424,6 +451,53 @@ export async function runPageLoop(
     }
   }
 
+  /**
+   * The hub's own merge, where the contract allows it; a person otherwise, with the reason. The verdicts are this
+   * PR's cards' last runs, each with the commit it judged: a step's start names it, a judge's `judge-head`.
+   */
+  async function merge(
+    d: Extract<Action, { do: "run" }>,
+    id: string,
+    x: StepContext,
+    state: RouterState,
+  ): Promise<void> {
+    const pr = x.pr as number;
+    const events = readEvents(dir);
+    const shaOf = (run: string) =>
+      events.find(
+        (e) => (e.type === "step-start" || e.type === "judge-head") && e.id === run && e.sha,
+      )?.sha as string | undefined;
+    const verdicts: Verdict[] = state.runs
+      .filter((r) => r.outcome !== undefined && r.cards.some((c) => d.cards.includes(c)))
+      .sort((a, b) => a.startMs - b.startMs)
+      .map((r) => ({ step: r.step, outcome: r.outcome as string, sha: shaOf(r.id), id: r.id }));
+    const r = await hubMerge(
+      {
+        dir,
+        state: x.state,
+        pr,
+        // `x.pr` is a PR of `target.repo` (`prNumbers`): that has to be the contract's repository.
+        prRepo: x.state.target?.repo,
+        verdicts,
+        extra: [
+          ...((d.facts.steps as string[] | undefined) ?? []).filter(
+            (s) => s !== "qa" && s !== "deterministic",
+          ),
+          "route-check",
+        ],
+        what: `page ${d.page}: ${d.cards.join(", ")}`,
+      },
+      deps.merger,
+    );
+    if (r.status !== "merged") return handOver(d, pr, r.reason);
+    startStep(dir, { id, step: "merge", cards: d.cards, page: d.page, round: d.round, sha: r.sha });
+    stopStep(dir, { id, step: "merge", page: d.page, outcome: "ok" });
+    // The queue learns of the merge from GitHub, as it would of a person's.
+    await deps.github.sync().catch((e) => {
+      console.error(`[page-loop] ${d.page}: PR ${pr} was not read again: ${(e as Error).message}`);
+    });
+  }
+
   async function carry(d: Action, id: string, state: RouterState): Promise<void> {
     const raw = readJson<Json>(join(dir, "migration.json")) ?? {};
     const cards = state.cards.filter((c) => d.cards.includes(idOf(c)));
@@ -457,12 +531,24 @@ export async function runPageLoop(
         if ("url" in got) preview = { url: got.url };
         else if ("failed" in got) preview = { failed: got.failed, logUrl: got.log };
         else previewWhy = `the hub serves no preview of ${head.sha.slice(0, 8)}: ${got.refused}`;
-      } else if (head && /^(gate|deterministic|qa)$/.test(step))
+      } else if (head && /^(gate|deterministic|qa)$/.test(step)) {
         // The deploy of a commit pushed a moment ago is still being made.
+        const t0 = performance.now();
         for (let i = 0; !preview && i < PREVIEW_POLLS && !signal.aborted; i++) {
           if (i) await nap(pollMs);
           preview = await deps.github.preview(head.sha);
         }
+        const waited = performance.now() - t0;
+        // Only a wait that polled again is one: the first answer is the read, not waiting for a deploy.
+        if (waited >= pollMs)
+          spanLine(dir, "wait:deploy", waited, {
+            page: d.page,
+            card: d.cards.join("+") || undefined,
+            name: step,
+            sha: head.sha,
+            result: preview ? "ok" : "none",
+          });
+      }
       // A writer measures what it changed on the preview of its own branch: reserved here, built by its own
       // `parity preview up` after each commit, and the same URL the gates of that commit read afterwards.
       const branch = head?.branch ?? (WRITERS.has(step) ? branchFor(cards) : null);
@@ -600,6 +686,8 @@ export async function runPageLoop(
     } else {
       await deps.github.sync();
       await link(load().state);
+      // Before anything is given: a merge or a reversal since the last loop changes what still stands.
+      learn();
     }
     let last = "";
     while (!ending && !signal.aborted) {
@@ -658,6 +746,7 @@ export async function runPageLoop(
     clearInterval(beat);
     // The task ended or parked: its preview goes. The branch's stays for the next page.
     for (const key of used) await stopPreview(dir, key).catch(() => false);
+    learn();
     feedback = recordFeedbackSignals(dir);
     emitEvent(dir, "page-loop-end", {
       page: o.page,
@@ -737,7 +826,11 @@ export const parityProcess =
     let env: NodeJS.ProcessEnv;
     try {
       // Its `gh` and `git` too: a signed-in organization's, never the machine's logins (org-git.ts).
-      env = gitChildEnv({ ...process.env, ...own?.env });
+      env = gitChildEnv({
+        ...process.env,
+        ...own?.env,
+        ...(inGitScope() ? { [NO_SHARED_LESSONS]: "1" } : {}),
+      });
     } catch (e) {
       return { exit: null, out: "", err: (e as Error).message };
     }

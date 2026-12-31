@@ -13,6 +13,7 @@
  * a run with no ledger line is counted as unmeasured, not as zero tokens.
  */
 import { join } from "node:path";
+import { judgedNothing } from "../agent-runtime/parity-result.mjs";
 import { readEvents, readJsonl } from "../hub/data.ts";
 import { type UsageLine, priceLines, uniqueAgents } from "../llm/usage.ts";
 import { type Prices, pairRuns } from "./compute.ts";
@@ -48,7 +49,7 @@ export interface AgentRow {
     tokensPct: number | null;
   };
   /** What this agent decided, when it is a gate. */
-  verdicts: { approve: number; changes: number };
+  verdicts: { approve: number; changes: number; inconclusive?: number };
   /** Dispatches refused before any work (`agent-stop` with `signal: "denied"`, the hook's or the hub's): in `runs`, never in minutes. */
   denied: number;
 }
@@ -108,7 +109,7 @@ export function agentsReport(
   }
   const keys = new Set(runs.map((r) => r.id).filter(Boolean));
   const judged = new Map<string, boolean>(); // producer run key -> approved (false if any gate asked for changes)
-  const gateVerdicts = new Map<string, { approve: number; changes: number }>();
+  const gateVerdicts = new Map<string, AgentRow["verdicts"]>();
   const seen = new Set<string>();
   let unattributed = 0;
   for (const e of events) {
@@ -125,8 +126,13 @@ export function agentsReport(
     const approve = e.verdict === "approve";
     const by = bare(String(e.by ?? "unknown"));
     const g = gateVerdicts.get(by) ?? { approve: 0, changes: 0 };
-    g[approve ? "approve" : "changes"]++;
     gateVerdicts.set(by, g);
+    // It judged nothing: no first attempt is approved or refused by it.
+    if (judgedNothing(e)) {
+      g.inconclusive = (g.inconclusive ?? 0) + 1;
+      continue;
+    }
+    g[approve ? "approve" : "changes"]++;
     const key = targetKey(e);
     const run =
       key && typeof e.attempt === "number" ? producer.get(`${key}#${e.attempt}`) : undefined;
@@ -191,10 +197,10 @@ export function agentsReport(
       },
       costUsd: priceable.length ? priceable.reduce((a, l) => a + (l.costUsd as number), 0) : null,
       // A floor when any run of the agent is not in the sum: unpriced, partly priced, or with no ledger
-      // line at all (still running, transcript not collected yet).
+      // line at all (still running, transcript not collected yet). A refused one never has a line, and cost nothing.
       costPartial:
         priceable.length > 0 &&
-        (rs.some((r) => !lineOf.has(r.key)) ||
+        (rs.some((r) => !isDenied(r) && !lineOf.has(r.key)) ||
           lines.length > priceable.length ||
           lines.some((l) => l.costPartial)),
       unpricedRuns: lines.length - priceable.length,

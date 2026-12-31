@@ -30,6 +30,7 @@ import {
   type StepId,
   type StepRun,
 } from "./run-router.ts";
+import { slicesOf } from "./slices.ts";
 
 /** The run's lease: one run loop per migration, held while its process lives (`run-loop.ts`). */
 export const runLease = (dir: string) => join(dir, "run-loop.lock");
@@ -48,7 +49,10 @@ export function leaseHolder(dir: string, self?: string): string | null {
 const ENDS = new Set(["stop", "waiting", "paused", "stuck", "failed"]);
 
 /** Throws when migration.json cannot be read: an unreadable state is not an empty one. */
-export function loadRunInput(dirIn: string, o: { now: number; self?: string }): RunState {
+export function loadRunInput(
+  dirIn: string,
+  o: { now: number; self?: string; running?: RunState["running"] },
+): RunState {
   const dir = resolve(dirIn);
   // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
   const state = readJson<Record<string, any>>(join(dir, "migration.json"));
@@ -158,6 +162,8 @@ export function loadRunInput(dirIn: string, o: { now: number; self?: string }): 
     questions: readQuestions(dir),
     loops,
     steps,
+    slices: slicesOf(events),
+    running: o.running ?? [],
     porting,
     kind: typeof state.kind === "string" && state.kind ? state.kind : null,
     round,

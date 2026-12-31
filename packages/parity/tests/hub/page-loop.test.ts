@@ -228,6 +228,30 @@ describe("what the deterministic step holds a card to", () => {
     expect(argv(["logic"], {})).not.toContain("--base");
   });
 
+  it("a card that names a component as the live page does is judged on that component", () => {
+    const step = (component: string) =>
+      planStep(
+        { do: "run", step: "deterministic", page: "/", round: 0 } as never,
+        {
+          ...{ dir: "/x/.parity", state: {}, preview: "http://pr.localhost:1", rows: [] },
+          plan: {
+            url: "https://example.com",
+            components: [
+              { name: "Hero", liveName: "Shelf", selector: ".hero" },
+              { name: "Shelf", selector: ".shelf" },
+              { name: "Seal", liveName: "main-seal", selector: ".seal" },
+            ],
+          },
+          cards: [{ component, kind: "style" }],
+        } as never,
+      );
+    expect(JSON.stringify(step("main-seal"))).toContain(".seal");
+    // The plan's own name wins over another row's live one.
+    expect(JSON.stringify(step("Shelf"))).toContain(".shelf");
+    // A check's name is no component: nothing to compare, said as such.
+    expect(step("navigation")).toHaveProperty("inconclusive");
+  });
+
   it("a card about how the section looks, or of no known kind, answers to production itself", () => {
     for (const kinds of [["style"], ["logic", "style"], ["content"], ["cls-fallback"], [undefined]])
       expect(argv(kinds, main)).not.toContain("--base");
@@ -272,6 +296,9 @@ describe("which gate counts", () => {
     expect(prompt("fixer")).toContain("that run is what counts");
     expect(prompt("fixer")).toContain("look for the same reason on `trunk`");
     expect(prompt("fixer")).toContain("still blocks: fix it or revert");
+    // The case it cannot tell has an action too: with none, the fixer stops and there is no pull request to judge.
+    expect(prompt("fixer")).toContain("When you could not check `trunk`, still commit, push and open");
+    expect(prompt("fixer")).toContain("git switch --detach origin/trunk");
     expect(prompt("qa")).not.toContain("Which gate counts");
   });
 });
@@ -299,6 +326,9 @@ describe("what the hub's gate compares with", () => {
     expect(argv()).not.toContain("--golden");
     writeFileSync(join(dir, "golden", "context.json"), "{}");
     expect(argv()?.join(" ")).toContain(`--golden ${join(dir, "golden")}`);
+    // A page added since it was taken is not in it, and `--golden` would refuse the gate.
+    writeFileSync(join(dir, "migration.json"), JSON.stringify({ golden: { pages: ["/other"] } }));
+    expect(argv()).not.toContain("--golden");
   });
 
   it("names golden_dir to an agent only when there is a recording, so its gate can judge", () => {
@@ -1046,5 +1076,80 @@ describe("GitHub", () => {
     });
     expect(await gh.find("parity/x")).toBeNull();
     expect(calls).toBe(1);
+  });
+});
+
+describe("the hub's own merge (#1078)", () => {
+  const SHA = "a".repeat(40);
+  const hubMerges = {
+    autonomy: {
+      ...{ mode: "autonomous", confirmedAt: "2026-01-01T00:00:00.000Z", decisions: "delegated" },
+      contract: { merge: { by: "hub", repo: "acme/store", base: "trunk" } },
+    },
+  };
+  const merger = (head = SHA) => {
+    const merged: Array<[string, number, string]> = [];
+    const m: NonNullable<PageLoopDeps["merger"]> = {
+      read: async () => ({
+        ...{ repo: "acme/store", base: "trunk", head, state: "open" as const, mergeable: true },
+        ...{ defaultBranch: "main", checks: [] },
+      }),
+      merge: async (repo, n, sha) => {
+        merged.push([repo, n, sha]);
+      },
+    };
+    return { m, merged };
+  };
+
+  it("merges a card's PR when review, QA and the build passed on its head, and asks nobody", async () => {
+    s = site({ ...hubMerges, queue: [card("C-1")] });
+    s.scores.splice(0, 1, 100);
+    const { m, merged } = merger();
+    const out = await loop({ merger: m });
+    expect(out).toMatchObject({ end: "stop", why: "target" });
+    expect(short(out.decisions)).toEqual([
+      "fixer [C-1] r0 #1",
+      "build [C-1] r0 #1",
+      "reviewer [C-1] r0 #1",
+      "qa [C-1] r0 #1",
+      "route-check [C-1] r0 #1",
+      "merge [C-1] r0 #1",
+      "measure [] r0 #1",
+    ]);
+    expect(merged).toEqual([["acme/store", 7, SHA]]);
+    expect(readQuestions(s.dir).filter((q) => q.step === "merge")).toEqual([]);
+    const events = readJsonl<{ type: string; [k: string]: unknown }>(join(s.dir, "events.jsonl"));
+    const done = events.filter((e) => e.type === "hub-merged");
+    expect(done).toHaveLength(1);
+    expect(done[0]).toMatchObject({ pr: 7, repo: "acme/store", base: "trunk", sha: SHA });
+    expect((done[0]?.verdicts as Array<{ step: string }>).map((v) => v.step)).toEqual([
+      "reviewer",
+      "qa",
+      "build",
+      "route-check",
+    ]);
+  });
+
+  it("asks a person, with the reason, when the head moved after the review", async () => {
+    s = site({ ...hubMerges, queue: [card("C-1")] });
+    const { m, merged } = merger("b".repeat(40));
+    const out = await loop({ merger: m });
+    expect(short(out.decisions).at(-1)).toBe("merge [C-1] r0 #1");
+    expect(merged).toEqual([]);
+    expect(out).toMatchObject({ end: "waiting", why: "answer" });
+    const q = readQuestions(s.dir).filter((x) => x.step === "merge");
+    expect(q).toHaveLength(1);
+    expect(q[0]?.question).toMatch(/head is bbbbbbbb, not aaaaaaaa, the commit that was judged/);
+  });
+
+  it("asks a person, as before, on a contract confirmed before the hub could merge", async () => {
+    s = site({ queue: [card("C-1")] });
+    const { m, merged } = merger();
+    const out = await loop({ merger: m });
+    expect(merged).toEqual([]);
+    expect(out).toMatchObject({ end: "waiting", why: "answer" });
+    const q = readQuestions(s.dir).filter((x) => x.step === "merge");
+    expect(q).toHaveLength(1);
+    expect(q[0]?.question).toMatch(/confirmed before the hub could merge/);
   });
 });

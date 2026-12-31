@@ -26,7 +26,13 @@ import { patchState } from "./page-loop-record.ts";
 import type { PageLoopOutcome } from "./page-loop.ts";
 import { ensureBranchPreview, localPreviewOff, stopPreviews } from "./preview-run.ts";
 import { leaseHolder, loadRunInput, runLease } from "./run-router-input.ts";
-import { GITHUB_BLOCKS, type RunDecision, type RunStep, runRoute } from "./run-router.ts";
+import {
+  GITHUB_BLOCKS,
+  type RunDecision,
+  type RunStep,
+  STEP_ENDS,
+  runRoute,
+} from "./run-router.ts";
 import { type PaneAlive, pluginSession } from "./run-start.ts";
 
 export interface RunLoopDeps {
@@ -78,6 +84,12 @@ const WRITES_TARGET: ReadonlySet<RunStep> = new Set<RunStep>([
   "perf-optimization",
 ]);
 const PREFLIGHT = "run: preflight";
+/**
+ * Steps the loop starts and does not wait for: the inventory reads production only, and nothing in the setup
+ * phases needs it, so they go on beside it. The router is told they are running (`RunState.running`) and waits
+ * for them where a phase needs them; a loop that ends waits for them first, so their end is on record.
+ */
+const BACKGROUND: ReadonlySet<RunStep> = new Set<RunStep>(["inventory"]);
 
 /** A run of a dozen pages takes a few dozen; past this, something repeats in a way the check below misses. */
 const MAX_DECISIONS = 500;
@@ -117,7 +129,11 @@ export async function runRunLoop(
   const decisions: string[] = [];
   /** Feedback signals its page loops recorded. */
   let recorded = 0;
-  const nap = (ms: number) => delay(ms, undefined, { signal }).catch(() => {});
+  /** Background steps in flight; each promise settles (never rejects) once its step ended. */
+  const running = new Map<RunStep, Promise<void>>();
+  // A background step that ends is news for the router: the nap ends with it.
+  const nap = (ms: number) =>
+    Promise.race([delay(ms, undefined, { signal }).catch(() => {}), ...running.values()]);
   const openIds = () =>
     readQuestions(dir)
       .filter((q) => q.status === "open")
@@ -293,7 +309,7 @@ export async function runRunLoop(
     const { torn } = readQuestionLines(dir);
     if (torn)
       throw new Error(
-        `${join(dir, "questions.jsonl")} has ${torn} line${torn > 1 ? "s" : ""} that do not parse: one may be an open question. Repair or remove ${torn > 1 ? "them" : "it"}, then start the run again`,
+        `${join(dir, "questions.jsonl")} has ${torn} line${torn > 1 ? "s" : ""} that cannot be read: one may be an open question. Repair or remove ${torn > 1 ? "them" : "it"}, then start the run again`,
       );
     // As in the page loop: only a "retry" goes on after it said it made no progress.
     const old = readQuestions(dir)
@@ -316,7 +332,13 @@ export async function runRunLoop(
         finish({ end: "paused", reason: "the run's lease was taken or removed" });
         break;
       }
-      const d = runRoute((deps.input ?? loadRunInput)(dir, { now: now(), self: rec.token }));
+      const d = runRoute(
+        (deps.input ?? loadRunInput)(dir, {
+          now: now(),
+          self: rec.token,
+          running: [...running.keys()],
+        }),
+      );
       const line = JSON.stringify([runNameOf(d), d.reason]);
       // A wait is asked again at every poll; the ledger needs it once.
       if (d.do !== "wait" || line !== last)
@@ -379,7 +401,28 @@ export async function runRunLoop(
         else if (d.do === "run") {
           const step = deps.steps[d.step];
           if (!step) throw new Error(`this run loop was started with no way to run ${d.step}`);
-          await step(signal);
+          // Several steps write only their end: without a start on the log, the hub cannot say which setup steps run
+          // side by side nor for how long (the cockpit's live list of the setup).
+          emitEvent(dir, "run-step-start", { id: runId, step: d.step, attempt: d.attempt });
+          if (BACKGROUND.has(d.step)) {
+            const id = d.step;
+            running.set(
+              id,
+              step(signal)
+                .then(
+                  () => {},
+                  // Its end is its record: a throw is written as a failed end, or the router would wait on it.
+                  (e) => {
+                    if (id in STEP_ENDS)
+                      emitEvent(dir, STEP_ENDS[id as keyof typeof STEP_ENDS].event, {
+                        status: "failed",
+                        reason: (e as Error).message,
+                      });
+                  },
+                )
+                .finally(() => running.delete(id)),
+            );
+          } else await step(signal);
         } else if (d.do === "step" && (d.step === "round" || d.step === "advance")) roundStep(d);
         else if (d.do === "step" && d.step === "candidate") {
           // A person's answer: written where every reader of the candidate looks (`candidateOf`), never over one
@@ -408,7 +451,11 @@ export async function runRunLoop(
             },
             "run-loop",
           );
-          emitEvent(dir, "phase-change", { phase: d.to, from, by: "run-loop", reason: d.reason });
+          emitEvent(dir, "phase-change", {
+            ...{ phase: d.to, from, by: "run-loop", reason: d.reason },
+            // Which pages porting is entered for: the only record of a slice (`slices.ts`).
+            ...(d.slice ? { slice: d.slice } : {}),
+          });
         } else {
           patchState(
             dir,
@@ -426,6 +473,9 @@ export async function runRunLoop(
   } catch (e) {
     finish({ end: "failed", reason: (e as Error).message });
   }
+  // A background step still running ends before the loop does: its end is the record the next loop reads, and the
+  // lease it runs under is this loop's.
+  await Promise.allSettled([...running.values()]);
   const end: End = ending ?? {
     end: "paused",
     why: "stopped",

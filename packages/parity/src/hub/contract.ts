@@ -31,7 +31,7 @@ import { writeStateAtomic } from "../migrate/state-file.ts";
 import { resolveRoutesScope } from "../scope/routes.ts";
 import { readJson } from "./data.ts";
 import { withWriteLock } from "./dir-lock.ts";
-import { repoSlug } from "./target-repo.ts";
+import { MIGRATION_BRANCH, repoSlug } from "./target-repo.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
 type Json = Record<string, any>;
@@ -129,6 +129,7 @@ export function contractView(dir: string): ContractView {
   if (src?.design) add("source", "design-mode", undefined, src.design.mode);
   add("source", "target", state.target?.platform, i.target?.id);
   add("source", "target-repo", state.target?.repo, i.target?.repo);
+  add("source", "target-branch", state.target?.branch, i.target?.branch);
   add("source", "target-commerce", state.target?.commerce, i.target?.commerce);
   if (!intakeGaps(i).notApplicable.includes("hosting"))
     add("source", "hosting", state.target?.hosting, i.target?.hosting, "start");
@@ -167,6 +168,8 @@ export function contractView(dir: string): ContractView {
   const form = a.confirmedAt ? undefined : i.scope;
   add("scope", "navigation", a.contract?.navigation, form?.navigation, "as-source");
   add("scope", "rendering", a.contract?.rendering, form?.rendering, "as-source");
+  // No default: absent is the run as it was before the setting existed, with no rule about the HTML either way.
+  add("scope", "markup", a.contract?.markup, form?.markup);
   add("scope", "cms-content", undefined, i.scope?.cmsContent);
   add("scope", "catalog", undefined, i.scope?.catalog);
   add("scope", "board", state.board?.destination, i.board?.destination, "terminal");
@@ -191,6 +194,11 @@ export function contractView(dir: string): ContractView {
   add("autonomy", "out-of-bounds", a.contract?.outOfBounds, ia?.outOfBounds, []);
   add("autonomy", "hunt-minutes", a.contract?.huntMinutes, ia?.huntMinutes, 30);
   add("autonomy", "context-restart", a.contextRestart, ia?.contextRestart);
+  // Who merges (#1078, gap 7), and where, named here so the merge never reads it off a PR. Younger than the
+  // contract: one confirmed without it has none, and a person merges (`auto-merge.ts`).
+  add("autonomy", "merge", a.contract?.merge, a.confirmedAt ? undefined : mergeOfForm(i, state), {
+    by: "person",
+  });
 
   const confirmedAt = typeof a.confirmedAt === "string" && a.confirmedAt ? a.confirmedAt : null;
   // Only the exact word lets a run go on without a person, as in `contractGate`.
@@ -230,12 +238,36 @@ export function contractView(dir: string): ContractView {
   };
 }
 
-/** Whether the run keeps the source's navigation and rendering (#999). Absent, or a word nobody defined, = it does. */
+/**
+ * Where the form lets the hub merge: the target repository (the form's, or the one the contract authorises creating)
+ * and the migration branch repo-setup will land on. A repository the person ticked as the migration's own says so;
+ * one the hub creates says so by its `target-repo-created` event.
+ */
+function mergeOfForm(i: Intake, state: Json) {
+  if (i.autonomy?.merge !== "hub") return i.autonomy?.merge ? { by: "person" } : undefined;
+  const named = (i.autonomy?.authorized ?? []).filter((x) => x.startsWith("create-repo:"));
+  const repo =
+    repoSlug(state.target?.repo) ??
+    repoSlug(i.target?.repo) ??
+    (named.length === 1 ? repoSlug((named[0] as string).slice(12)) : null);
+  return {
+    by: "hub",
+    repo,
+    base: state.target?.branch ?? i.target?.branch ?? MIGRATION_BRANCH,
+    ...(i.target?.repo && i.target.migrationOnly ? { migrationOnly: true } : {}),
+  };
+}
+
+/**
+ * Whether the run keeps the source's navigation and rendering (#999). Absent, or a word nobody defined, = it does.
+ * `markup` is younger and opt-in: only the exact word asks for the source's HTML structure; anything else is no rule.
+ */
 export const runSettings = (state: Json | null | undefined) => {
   const c = state?.autonomy?.contract;
   return {
     navigation: c?.navigation === "decide" ? ("decide" as const) : ("as-source" as const),
     rendering: c?.rendering === "free" ? ("free" as const) : ("as-source" as const),
+    markup: c?.markup === "as-source" ? ("as-source" as const) : null,
   };
 };
 
@@ -339,6 +371,8 @@ export function confirmContract(
         huntMinutes: value("hunt-minutes")?.value,
         navigation: value("navigation")?.value,
         rendering: value("rendering")?.value,
+        markup: value("markup")?.value ?? undefined,
+        merge: value("merge")?.value,
       }),
       ...(prev.contextRestart || !intake?.autonomy?.contextRestart
         ? {}
@@ -376,6 +410,7 @@ export function confirmContract(
         fresh("target-repo") === undefined
           ? undefined
           : (repoSlug(fresh("target-repo")) ?? undefined),
+      branch: fresh("target-branch"),
       commerce: fresh("target-commerce"),
       hosting: fresh("hosting"),
     });

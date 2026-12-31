@@ -138,7 +138,9 @@
         "recordedAt",
         "prodUrl",
         "candUrl",
-        "score"
+        "score",
+        "pages",
+        "ab"
       ],
       "noDuplicate": "a goldenXxx / golden-<x> key or dir — a new recording REPLACES the old one, the old files are not kept"
     },

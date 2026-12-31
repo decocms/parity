@@ -100,6 +100,8 @@ export interface DispatchInput {
   withhold?: string[];
   /** The page whose CMS entry the owner approved creating: its `cms create` needs no second yes (`dispatch-policy.ts`). */
   cmsCreate?: string;
+  /** Its report is read for what it found out (`shared-findings.ts`), so it is told how to say it. */
+  shares?: true;
   signal?: AbortSignal;
 }
 
@@ -550,7 +552,7 @@ async function run(input: DispatchInput, deps: DispatchDeps, x: Context): Promis
     if (verdict)
       emitEvent(dir, "review-verdict", {
         ...task,
-        verdict: verdict.approved ? "approve" : "changes",
+        verdict: verdict.verdict,
         by: input.agent,
         reasons: verdict.reasons,
         detail: verdict.detail,
@@ -745,7 +747,11 @@ async function consume(
       abortController: controller,
       cwd: repo.root,
       env: o.env,
-      systemPrompt: [def.prompt, houseRules(repo)].join("\n\n"),
+      systemPrompt: [
+        def.prompt,
+        houseRules(repo),
+        ...(input.shares ? [skillPart("dispatch", "sharing")] : []),
+      ].join("\n\n"),
       model: o.model,
       effort: input.effort ?? def.effort,
       maxTurns: input.maxTurns,

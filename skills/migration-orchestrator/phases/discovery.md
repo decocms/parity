@@ -39,6 +39,7 @@ parity intake gaps .parity/intake.json
 | `source` | `source.design` / `source.dir` (else `source.repo`) / `source.codeAccess` | `source.repo` / `source.confirmed` |
 | `target` | `target.id` | `target.platform` |
 | `target-commerce` | `target.commerce` | `target.commerce` (never defaulted on a `commerce-backend-swap`: still asked when missing) |
+| `target-branch` | `target.branch` (only with an existing `target.repo`; never asked) | `target.branch`; absent: `parity/migration` (`phases/repo-setup.md`) |
 | `hosting` | `target.hosting` (`start` \| `end`; only for a `tanstack-deco` target, not an upgrade) | `target.hosting`; default `start`. Either answer authorises `create-site:<slug>` for the slug in the contract line, at the moment it names (`phases/workflows.md`) |
 | `stage` | `scope.stage` | `stage` |
 | `milestones` | `scope.milestones` | `state.milestones` (default when open: the one `purchase` milestone, shown in the contract so the owner can edit it) |
@@ -51,6 +52,8 @@ parity intake gaps .parity/intake.json
 | `authorized` | `autonomy.authorized`, `autonomy.hardStops` | `autonomy.authorized`, `autonomy.hardStops` |
 | `done-when`, `measured-at`, `out-of-bounds` | `autonomy.doneWhen`, `.measuredAt`, `.outOfBounds` | `autonomy.contract.*` |
 | `hunt-minutes`, `context-restart` | `autonomy.huntMinutes`, `autonomy.contextRestart` | `autonomy.contract.huntMinutes`, `autonomy.contextRestart` |
+| `navigation`, `rendering`, `markup` | `scope.navigation`, `scope.rendering`, `scope.markup` (never asked) | `autonomy.contract.*`; absent `navigation`/`rendering` read as `as-source`, absent `markup` is no rule. `markup: as-source` tells every porter and fixer to keep production's HTML structure as an aim, never with extra code (`packages/parity/skills/dispatch/SKILL.md`, part `keep-markup`) |
+| `merge` | `autonomy.merge` (`hub` \| `person`), `target.migrationOnly` (never asked) | `autonomy.contract.merge` `{by, repo, base}`; absent: a person merges. Only the hub conducts `hub`: it merges in code after review, QA and the build passed on the PR's head, never into an existing repository's default branch (`packages/parity/docs/hub.md`, "Who merges") |
 
 **Route scope.** When the migrated scope is only some routes of a domain (a blog or landing
 pages under one path while the rest is another stack's store), write the list ONCE, here, from the

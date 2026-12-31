@@ -2,7 +2,8 @@
  * One fake agent for both workers of container-worker.test.ts: in this process for the local worker, inside the
  * fake container (container-entry.fixture.ts) for the other. It records what it was given in `<state>/agent.json`,
  * leaves an event, and commits and pushes `fix.txt` on its branch; `slow` waits for its stop instead, `brief`
- * checks the paths of its brief and writes its output there, `loud` writes more log than a container may give back, `relay` makes a model call on the credential it got.
+ * checks the paths of its brief and writes its output there, `loud` writes more log than a container may give back, `relay` makes a model call on the credential it got,
+ * `report` keeps its prompt and replies `say-<id>` once every task that has such a file runs.
  */
 import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
@@ -81,6 +82,15 @@ export const fakeAgent =
         }),
       );
       return end("done");
+    }
+    if (mode === "report") {
+      writeFileSync(join(state, `on-${i.id}`), i.prompt);
+      const say = join(state, `say-${i.id}`);
+      if (!existsSync(say)) return end("done");
+      const all = readdirSync(state).filter((f) => f.startsWith("say-"));
+      while (!all.every((f) => existsSync(join(state, f.replace("say-", "on-")))))
+        await new Promise((next) => setTimeout(next, 20));
+      return { ...end("done"), ok: true, text: readFileSync(say, "utf8") };
     }
     if (mode === "loud") {
       appendFileSync(join(i.dir, "events.jsonl"), `${"x".repeat(5 << 20)}\n`);
