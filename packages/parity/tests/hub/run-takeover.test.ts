@@ -326,13 +326,27 @@ describe("taking over a run the plugin started", () => {
       expect(lastPerfOptimization([], state)).toBeNull();
       expect(lastPerfOptimization([{ ...summary, round: 2 }], state)).toBeNull();
       // Nothing to optimize adds no round and no card: the round before says so, and that is the one optimization.
-      const none = (found: number) => ({
+      // Two `performance` sources (`phases/parity.md`): perf regression, every round, and the optimization.
+      const none = (...found: number[]) => ({
         ...{ ...summary, round: 2 },
-        sources: [{ id: "performance", ran: true, found }],
+        sources: found.map((n) => ({ id: "performance", ran: true, found: n })),
       });
-      expect(lastPerfOptimization([none(0), start], state)?.status).toBe("plugin");
-      expect(lastPerfOptimization([none(2), start], state)).toBeNull();
-      expect(lastPerfOptimization([start, none(0)], state)).toBeNull();
+      expect(lastPerfOptimization([none(0, 0), start], state)?.status).toBe("plugin");
+      expect(lastPerfOptimization([none(2, 0), start], state)).toBeNull();
+      // The regression's zero is not the optimization's: one found something, or only one reported.
+      expect(lastPerfOptimization([none(0, 3), start], state)).toBeNull();
+      expect(lastPerfOptimization([none(0), start], state)).toBeNull();
+      const run = (found: number) => ({
+        type: "source-run",
+        round: 2,
+        source: "performance",
+        found,
+      });
+      expect(lastPerfOptimization([run(0), run(3), none(0, 0), start], state)).toBeNull();
+      expect(lastPerfOptimization([run(0), run(0), none(0, 0), start], state)?.status).toBe(
+        "plugin",
+      );
+      expect(lastPerfOptimization([start, none(0, 0)], state)).toBeNull();
       expect(lastPerfOptimization([start, summary], state)).toBeNull();
       expect(lastPerfOptimization([summary, start], state)?.status).toBe("plugin");
       const queue = [{ id: "triage:perf-optimization:/:lcp" }];

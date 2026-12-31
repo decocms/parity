@@ -96,7 +96,8 @@ type Step = "evidence" | "dispatch" | "pr" | "after";
  * found is only cards after that round's triage, which the hub does not run. So the number alone, taken over in
  * between, says nothing was optimized. Proof is one of its cards, or a summary from before the hub conducted (the
  * hub's own rounds take the same numbers): that round's, or the one before it with nothing found to optimize, which
- * adds no round.
+ * adds no round. Not knowing which is the safe side: the hub optimizing again costs an agent, a skipped one loses the
+ * run's perf PR.
  */
 function pluginOptimized(events: Ev[], state?: Json | null): number | null {
   const round = state?.perf?.optimizeRound;
@@ -105,10 +106,21 @@ function pluginOptimized(events: Ev[], state?: Json | null): number | null {
   if (queue.some((c) => String(c?.id ?? "").split(":")[1] === "perf-optimization")) return round;
   const hub = events.findIndex((e) => e.type === "run-loop-start");
   const before = hub < 0 ? events : events.slice(0, hub);
-  const nothing = (e: Ev) =>
-    Number(e.round) === round - 1 &&
-    Array.isArray(e.sources) &&
-    e.sources.some((s) => s?.id === "performance" && s.ran === true && s.found === 0);
+  // `performance` is the id of perf regression too, which runs every round: one entry at 0 can be only its count, and
+  // the optimization's findings then wait for a triage the hub never runs. Proof is both reports at 0, and no
+  // per-source event of that round that found something.
+  const found = before.some(
+    (e) =>
+      e.type === "source-run" &&
+      e.source === "performance" &&
+      Number(e.round) === round - 1 &&
+      e.found !== 0,
+  );
+  const nothing = (e: Ev) => {
+    if (found || Number(e.round) !== round - 1 || !Array.isArray(e.sources)) return false;
+    const perf = e.sources.filter((s) => s?.id === "performance");
+    return perf.length >= 2 && perf.every((s) => s.ran === true && s.found === 0);
+  };
   return before.some((e) => e.type === "round-summary" && (Number(e.round) >= round || nothing(e)))
     ? round
     : null;

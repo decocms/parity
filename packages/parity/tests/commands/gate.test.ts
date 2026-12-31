@@ -226,6 +226,42 @@ describe("judgeGate: false positives stay quiet", () => {
     const tiles = ["/new", "/sale", "/login", "Tiles"];
     expect(on({ gifts: tiles }, { gifts: [] }, []).exit).toBe(0);
   });
+  it("repeated sections are paired by what they hold, not by the n-th of their name", () => {
+    const menu = ["Menu", "/login"];
+    const items = (p: string, n: number) => Array.from({ length: 20 }, (_, i) => `/${p}-${n + i}`);
+    const news = ["New in", "/new-in", "See all"];
+    const best = ["Best sellers", "/best-sellers", "See all"];
+    const shelf = (head: string[], p: string, n = 0) => ({
+      name: "ProductShelf",
+      items: [...head, ...items(p, n)],
+    });
+    const page = (...shelves: { name: string; items: string[] }[]) => [
+      { name: "header", items: menu },
+      ...shelves,
+      { name: "", items: [] },
+    ];
+    const was = page(shelf(news, "n"), shelf(best, "b"));
+    const on = (now: ReturnType<typeof page>) =>
+      judgeGate({
+        observations: [obs(entry({ content: now }))],
+        baseline: baseline(entry({ content: was })),
+        goldenContent: { [gateKey("/", "mobile")]: [menu, news, best] },
+      });
+    // The first shelf no longer server-rendered, the second's products rotated: one shelf fewer, and its heading lost.
+    const cut = on(page(shelf(best, "b", 100)));
+    expect(cut).toMatchObject({ exit: 1 });
+    expect(cut.cells[0]?.reason).toMatch(/"New in"/);
+    expect(cut.cells[0]?.reason).not.toMatch(/"Best sellers"/);
+    // Same when a section came above them in its place.
+    expect(on(page({ name: "Banner", items: ["Sale"] }, shelf(best, "b", 100))).exit).toBe(1);
+    // Nothing lost: both rotated, both swapped, or both.
+    for (const now of [
+      page(shelf(news, "n", 100), shelf(best, "b", 100)),
+      page(shelf(best, "b"), shelf(news, "n")),
+      page(shelf(best, "b", 100), shelf(news, "n", 100)),
+    ])
+      expect(on(now)).toMatchObject({ exit: 0 });
+  });
   it("a shelf with other products, a stock label and another host are not lost content", () => {
     const shelf = (n: number) => [
       "Best sellers",

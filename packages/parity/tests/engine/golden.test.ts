@@ -673,6 +673,9 @@ describe("goldenPages: what `parity gate --golden` reads of prod", () => {
     expect((await read(412, 900, '<a href="/">A</a><button>B</button>')).interactive).toEqual({});
     // A challenge page prod answered says nothing about what prod sends.
     const refused = await read(412, 900, html, "<header>Are you a robot?</header>", 403);
-    expect(refused).toMatchObject({ interactive: {}, html: {}, content: {} });
+    // toMatchObject takes {} for any object: each reading is asserted empty on its own.
+    for (const k of ["heights", "interactive", "html", "content"] as const)
+      expect(refused[k], k).toEqual({});
+    expect(refused.pages).toContain("/");
   });
 });
