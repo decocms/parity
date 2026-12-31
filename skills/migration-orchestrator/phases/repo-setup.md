@@ -17,7 +17,10 @@ The steps below are what a plugin session does by hand: there, ask `scout` for
 
 **Skip this whole phase in reconcile-only mode** (the target the user pointed at
 is already a scaffolded `faststore-v4`/`tanstack-deco` repo — see `reconcile`).
-Also skip when the source is `deco-fresh` (`deco-migrate` scaffolds instead).
+Also skip when the pair has a transpiler (today only `deco-fresh` → `tanstack-deco`;
+`transpilerFor` in `packages/parity/src/migrate/targets/index.ts`): `deco-migrate`
+scaffolds instead, and the conventions are read after it, in `migrate-script`.
+`deco-fresh` to any other target (FastStore) copies the template here as usual.
 Only scaffold when creating a brand-new target repo from a source/live capture.
 
 **Step 0 — does the target repo already exist?** Do this BEFORE copying any
@@ -90,7 +93,8 @@ if it is still open.
   the target from the original repo in the `migrate-script` phase.)
 - **FastStore v4**: scaffold by **copying the code** from `deco-sites/storefront-faststore`
   (the deco FastStore template — ships ui atoms/organisms, sdk, hooks, i18n runtime,
-  section patterns, cms schemas, scripts, gates, so ports compose over real infra). Clone,
+  section patterns, cms schemas, scripts, gates, so ports compose over real infra). It may be
+  a private repository: the credential that clones it needs read access to it. Clone,
   copy the tree, re-init git, set the new remote. Then set the store via env
   (`VTEX_STORE_ID`, `VTEX_WORKSPACE`, `CONTENT_SOURCE_PROJECT`) — the source VTEX account is
   the `*.vtexassets.com` subdomain in `blocks.json`; locale/currency from the DOM. Replace
