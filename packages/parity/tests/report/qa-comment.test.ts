@@ -78,6 +78,21 @@ describe("buildQaComment", () => {
     expect(body).toContain("To approve, every viewport must reach 0 differing pixels");
   });
 
+  it("does not call a viewport clean when it was judged against the base and never held to prod", () => {
+    const reason = "cand and base are the same picture, and neither could be compared with prod";
+    const body = (r: string) =>
+      buildQaComment(
+        report({ verdict: "identical", reason: undefined, viewports: [viewport({ reason: r })] }),
+        new Map(),
+      );
+    expect(body(reason)).toContain(reason);
+    expect(body(reason)).toContain("not a match with prod");
+    expect(body(reason)).not.toContain("— clean");
+    // A real match stays clean, with or without a base to compare with.
+    expect(body("cand matches prod")).toContain("### desktop — clean");
+    expect(body("cand matches prod")).not.toContain("judged against the base");
+  });
+
   it("carries the marker so the next round edits instead of stacking", () => {
     expect(buildQaComment(report(), new Map())).toContain(QA_COMMENT_MARKER);
   });

@@ -1,12 +1,13 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import chalk from "chalk";
 import type { Browser, Page } from "playwright";
+import { PNG } from "pngjs";
 import { diffBoxTrees } from "../diff/box-tree.ts";
 import { type BBox, analyzeHeatmapRegions } from "../diff/heatmap-regions.ts";
 import { type HotspotFinding, attributeHotspots } from "../diff/hotspot-findings.ts";
 import { MAX_MASK_COVERAGE, applyMask, buildNoiseMask, readPngSize } from "../diff/noise-mask.ts";
-import { viewportDelta } from "../diff/pr-delta.ts";
+import { notHeldToProd, viewportDelta } from "../diff/pr-delta.ts";
 import { diffScreenshots } from "../diff/visual.ts";
 import { type BoxTreeNotFound, type BoxTreeResult, readBoxTree } from "../engine/box-tree.ts";
 import { parseCookieFlags } from "../engine/ab-detect.ts";
@@ -233,17 +234,21 @@ const MOBILE_UA_MAX_WIDTH = 767;
 export function samePicture(
   base: HeatmapViewportResult,
   cand: HeatmapViewportResult,
-  out: string,
 ): boolean {
   const sized = (r: HeatmapViewportResult) =>
     r.verdict === "inconclusive" && !!r.size.prod && !!r.size.cand && !r.size.matched;
   if (!sized(base) || !sized(cand) || !base.cand.screenshot || !cand.cand.screenshot) return false;
   try {
-    const d = diffScreenshots(base.cand.screenshot, cand.cand.screenshot, out, {
-      threshold: 0,
-      maxPctDiff: 0,
-    });
-    return !d.cropped && d.diffPixels === 0 && d.width * d.height >= MIN_COMPARABLE_PIXELS;
+    // The bytes, not pixelmatch: even at threshold 0 it forgives what it takes for smoothing, so an edge moved by
+    // half a pixel read as the same picture.
+    const a = PNG.sync.read(readFileSync(base.cand.screenshot));
+    const b = PNG.sync.read(readFileSync(cand.cand.screenshot));
+    return (
+      a.width === b.width &&
+      a.height === b.height &&
+      a.width * a.height >= MIN_COMPARABLE_PIXELS &&
+      a.data.equals(b.data)
+    );
   } catch {
     return false;
   }
@@ -443,7 +448,7 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
         candUrl: opts.base,
         prefix: `${prefix}-base`,
       });
-      const d = viewportDelta(base, cand, samePicture(base, cand, `${prefix}-delta.png`));
+      const d = viewportDelta(base, cand, samePicture(base, cand));
       results.push({
         ...cand,
         verdict: d.verdict,
@@ -1349,7 +1354,8 @@ function printReport(report: HeatmapReport): void {
   console.log("");
   for (const v of report.viewports) {
     const detail =
-      v.verdict === "identical" ? chalk.dim("0 pixels") : (v.reason ?? chalk.dim("no detail"));
+      notHeldToProd(v) ??
+      (v.verdict === "identical" ? chalk.dim("0 pixels") : (v.reason ?? chalk.dim("no detail")));
     console.log(`  ${MARK[v.verdict]} ${v.label.padEnd(12)} ${detail}`);
     if (v.maskedCoverage != null && v.maskedCoverage > 0) {
       console.log(
