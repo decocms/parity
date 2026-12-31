@@ -86,6 +86,13 @@ describe("hub: the admin's browser on this machine, by a one-time address", () =
     expect(again.status).toBe(403);
     expect(again.headers["set-cookie"]).toBeUndefined();
 
+    // A closed browser gets a new address from the running hub, and takes the first one's place.
+    const first = hub.adminAddress;
+    hub.adminAddress = hub.renewAdminAddress?.();
+    expect(hub.adminAddress).not.toBe(first);
+    expect((await ask(hub, first as string)).status).toBe(403);
+    await enter(hub);
+
     for (const [after, status] of [
       [9 * 60_000, 302],
       [10 * 60_000, 403],

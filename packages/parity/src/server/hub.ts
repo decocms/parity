@@ -244,7 +244,7 @@ function toMigration(s: LocalSource | RemoteSource, version: string, seal?: Appr
 /** A `.part` untouched this long is a crashed upload, not a slow one. */
 const STALE_PART_MS = 60 * 60_000;
 
-export async function startHub(opts: HubOptions): Promise<ServerHandle & { token?: string; adminAddress?: string }> {
+export async function startHub(opts: HubOptions): Promise<ServerHandle & { token?: string; adminAddress?: string; renewAdminAddress?: () => string }> {
   const host = opts.host ?? "127.0.0.1";
   // Flag > env > settings file: what the process was given is read-only on the settings page.
   const given: Given = {};
@@ -1545,7 +1545,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     port: addr.port,
     url: listening(),
     token,
-    ...(localAdmin ? { adminAddress: localAdmin.address() } : {}),
+    ...(localAdmin ? { adminAddress: localAdmin.address(), renewAdminAddress: () => localAdmin.renew() } : {}),
     close: () =>
       new Promise<void>((done) => {
         stopNotify();

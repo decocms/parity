@@ -27,7 +27,7 @@ export const canSignInLocally = (host: string) => host === "127.0.0.1" || host =
 /** @param origin the hub's own address, known once it listens. */
 export function createLocalAdmin(origin: () => string, now: () => number = Date.now) {
   let secret: string | null = random();
-  const until = now() + TTL_MS;
+  let until = now() + TTL_MS;
   let session: { cookie: string; key: string; seat: symbol } | null = null;
   const cookieName = () => `${HUB_COOKIE}_admin_${new URL(origin()).port || 80}`;
 
@@ -43,6 +43,12 @@ export function createLocalAdmin(origin: () => string, now: () => number = Date.
 
   return {
     address: () => `${origin()}${LOCAL_ADMIN_PATH}?once=${secret}`,
+    /** A new address, for a browser that was closed or came late: a restart would stop the run loops. Who enters last is the admin. */
+    renew(): string {
+      secret = random();
+      until = now() + TTL_MS;
+      return this.address();
+    },
     /** A browser was signed in: from here on this origin has something for a compared site's script to steal. */
     live: () => session !== null,
     held,
@@ -57,7 +63,7 @@ export function createLocalAdmin(origin: () => string, now: () => number = Date.
       const quiet = { "referrer-policy": "no-referrer" };
       if (req.method !== "GET") return send(res, 405, "GET only", "text/plain", { allow: "GET", ...quiet });
       const ok = direct(req) && secret !== null && now() < until && safeEq(url.searchParams.get("once") ?? "", secret);
-      if (!ok) return send(res, 403, "this address does not work: it opens once, for 10 minutes, in a browser on the hub's own machine. Restart `parity hub` for a new one.", "text/plain", quiet);
+      if (!ok) return send(res, 403, "this address does not work: it opens once, for 10 minutes, in a browser on the hub's own machine. The terminal of `parity hub` says how to get a new one.", "text/plain", quiet);
       secret = null;
       session = { cookie: random(), key: random(), seat: Symbol() };
       return void res

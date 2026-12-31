@@ -1963,8 +1963,9 @@ its cookie says so and asks for a reload.
 ```
 
 Opened within 10 minutes, once, it signs that browser in as the admin: launching, starting, pausing, the settings and
-the rest ask for no token there. It lasts until the browser drops its session cookies or the hub stops; a new address
-takes a restart. The admin token (`--admin-token`) works as it always did, there and everywhere else.
+the rest ask for no token there. It lasts until the browser drops its session cookies or the hub stops. For a new
+address without stopping the run, send the hub `SIGUSR2` (the line above says the command with its pid): it prints one
+to its own terminal, and the browser that opens it takes the other's place. The admin token (`--admin-token`) works as it always did, there and everywhere else.
 
 - **Only on a terminal.** With the output in a pipe or a file the line is not printed: it would be a secret on disk.
 - **Only directly.** The request must name the exact address the hub listens on, with no header that a proxy or a

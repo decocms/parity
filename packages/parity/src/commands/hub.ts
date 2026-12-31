@@ -146,7 +146,13 @@ export async function hubCommand(opts: HubCommandOptions): Promise<number> {
   } else console.log(chalk.dim(`  mcp    ${handle.url}/mcp  (Authorization: Bearer <token>)`));
   if (handle.adminAddress) {
     // Into a pipe or a log file it would be a secret on disk, where the agents of this machine can read it.
-    if (process.stdout.isTTY) console.log(`  admin  ${handle.adminAddress}\n${chalk.dim("         open it here once, within 10 minutes: that browser is then the admin, with no token to type")}`);
+    if (process.stdout.isTTY) {
+      const print = (at?: string) => console.log(`  admin  ${at}\n${chalk.dim(`         open it here once, within 10 minutes: that browser is then the admin, with no token to type. A new address: kill -USR2 ${process.pid}`)}`);
+      print(handle.adminAddress);
+      // A signal and not a key: a hub in the background that reads its terminal is stopped by the shell. Whoever
+      // sends it learns nothing, the address goes to this terminal.
+      process.on("SIGUSR2", () => print(handle.renewAdminAddress?.()));
+    }
     else console.log(chalk.dim("  admin  no one-time address: it is printed only to a terminal (use --admin-token, or run the hub in one)"));
   }
   if (!sources.length) {
