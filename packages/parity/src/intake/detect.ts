@@ -1,5 +1,6 @@
 import { classifyPath } from "../engine/sitemap-discover.ts";
 import { type LoginMode, classifyLoginMode } from "../engine/login/mode.ts";
+import { LOGIN_ADAPTERS, type LoginAdapter } from "../engine/platforms/index.ts";
 import { fetchSitemap, parseSitemap } from "../diff/sitemap.ts";
 import { detectPlatform } from "../learned/platform.ts";
 import { classifyLiveStack } from "../migrate/sources/classify.ts";
@@ -186,15 +187,19 @@ export function detectFromPage(
 
 /** Pure: a fetched /login page as the classifier's evidence. A form that mounts client-side stays `unknown`. */
 export function loginModeFromFetch(siteUrl: string, finalUrl: string, status: number, html: string, headers: Record<string, string>): LoginMode {
+  const any = (test: (a: LoginAdapter) => boolean) => LOGIN_ADAPTERS.some(test);
+  const frame = any((a) => a.frameHtml.test(html));
+  const lower = html.toLowerCase();
   return classifyLoginMode({
     finalUrl,
     siteHost: new URL(siteUrl).host,
-    hasForm: /<input[^>]+type=["']?(email|password)/i.test(html) || /<iframe[^>]+(vtexid|authentication)/i.test(html),
-    ioRuntime: /__RENDER_8_RUNTIME__|vtex\.render-runtime|\/_v\/segment|vtex-io/i.test(html),
-    vtexidUi: /<iframe[^>]+(vtexid|authentication)/i.test(html),
+    hasForm: /<input[^>]+type=["']?(email|password)/i.test(html) || frame,
+    // A fetched page is not run, so its runtime global can only be found as text.
+    ioRuntime: any((a) => lower.includes(a.runtimeGlobal.toLowerCase()) || a.runtimeHtml.test(html)),
+    vtexidUi: frame,
     entryMissing: status >= 400 || html.trim().length === 0,
-    platformAssets: /vtex\.(my-authentication|react-vtexid|login)@/i.test(html),
-    platformServed: vtexHeaders(headers).length > 0,
+    platformAssets: any((a) => a.asset.test(html)),
+    platformServed: any((a) => a.servedBy(headers)),
   });
 }
 
