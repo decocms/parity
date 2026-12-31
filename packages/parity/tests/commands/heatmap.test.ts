@@ -20,6 +20,7 @@ import {
   judgeHorizontalOverflow,
   judgePair,
   parseViewports,
+  sameAsBase,
   samePicture,
 } from "../../src/commands/heatmap.ts";
 import { MATCHES_PROD } from "../../src/diff/pr-delta.ts";
@@ -793,5 +794,64 @@ describe("samePicture: a page that was already another size than prod", () => {
       return path;
     };
     expect(samePicture(side(edge("a.png", 191)), side(edge("b.png", 64)))).toBe(false);
+  });
+
+  it("a page that is not twice the same picture is captured again, and only equal frames count", async () => {
+    const at = (n: string) => join(t.path, `${n}.png`);
+    makePng(at("a"), 200, 150, [9, 9, 9]);
+    makePng(at("b"), 200, 150, [9, 9, 12]);
+    makePng(at("c"), 200, 150, [9, 12, 9]);
+    makePngWithOnePixelOff(at("masked"), 200, 150, [9, 9, 9]);
+    const size = { prod: [200, 150], cand: [200, 150], matched: true };
+    let asked = 0;
+    const ask = (over: object, bases: string[], cand: string, masked: [string, string]) => () => {
+      asked++;
+      const r = {
+        ...{ verdict: "identical", size, noiseFloorPixels: 7, maskedCoverage: 0.01 },
+        ...over,
+      };
+      return Promise.resolve({
+        r: r as HeatmapViewportResult,
+        base: bases.map(at),
+        cand: at(cand),
+        masked: masked.map(at) as [string, string],
+      });
+    };
+    const none: [string, string] = ["no", "no"];
+    const [base, cand] = [side(at("a")), side(at("b"))];
+    // Whatever the verdict between the new captures: the first cand is the base's second capture.
+    expect(
+      await sameAsBase(base, cand, ask({ verdict: "differs" }, ["c", "b"], "c", none)),
+    ).toEqual({ same: true });
+    expect(
+      await sameAsBase(base, cand, ask({ verdict: "differs" }, ["c", "c"], "a", none)),
+    ).toEqual({ same: true });
+    // Never equal: what is left without the moving pixels decides, and says how much was left out.
+    expect(await sameAsBase(base, cand, ask({}, ["a", "a"], "c", ["a", "a"]))).toEqual({
+      same: true,
+      noise: { noiseFloorPixels: 7, maskedCoverage: 0.01 },
+    });
+    const refused = [
+      ask({}, ["a", "a"], "c", ["a", "masked"]),
+      ask({}, ["a", "a"], "c", none),
+      ask({ verdict: "differs" }, ["a", "a"], "c", ["a", "a"]),
+      // Two error pages are equal too.
+      ask(
+        { verdict: "inconclusive", size: { prod: null, cand: null, matched: false } },
+        ["c"],
+        "c",
+        ["c", "c"],
+      ),
+    ];
+    for (const more of refused) expect(await sameAsBase(base, cand, more)).toEqual({ same: false });
+    expect(asked).toBe(3 + refused.length);
+    // Already the same picture, another height than the base, or never read: nothing to capture again.
+    const all = ask({}, ["a"], "a", ["a", "a"]);
+    expect((await sameAsBase(base, base, all)).same).toBe(true);
+    const other = { size: { prod: [200, 100], cand: [200, 140], matched: false } } as never;
+    expect((await sameAsBase(base, side(at("b"), other), all)).same).toBe(false);
+    const unread = { size: { prod: null, cand: null, matched: false } };
+    expect((await sameAsBase(side(at("a"), unread), side(at("b"), unread), all)).same).toBe(false);
+    expect(asked).toBe(3 + refused.length);
   });
 });

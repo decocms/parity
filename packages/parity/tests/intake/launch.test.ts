@@ -79,6 +79,12 @@ describe("planLaunch (what --dry-run prints)", () => {
     expect(existsSync(join(r.plan.targetDir, ".parity", "intake.json"))).toBe(true);
   });
 
+  it("for the hub to conduct, a tmux session of the same name is no obstacle: tmux is never asked (#907)", () => {
+    const f = fake({ sessionExists: true });
+    expect(planLaunch(opts({ conductor: "hub", pluginDir: undefined }), f.exec).slug).toBe("acme-store");
+    expect(f.calls.filter((c) => c[0] === "tmux")).toEqual([]);
+  });
+
   it("refuses when the folder or the session exists", () => {
     const dir = join(tmp.path, "acme-store");
     expect(() => planLaunch(opts(), fake({ existing: [dir] }).exec)).toThrow("already exists");

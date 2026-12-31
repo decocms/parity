@@ -67,6 +67,8 @@ export interface GateError {
   /** Stable identity: survives a changed line number or id in the message. */
   key: string;
   text: string;
+  /** An uncaught error's script, no line and no build hash. Absent: the entry named none, or an older baseline. */
+  script?: string;
 }
 
 export interface SectionContent {
@@ -159,6 +161,7 @@ const EntrySchema = z.object({
         cls: z.enum(["section-crash", "hydration", "uncaught"]),
         key: z.string(),
         text: z.string().default(""),
+        script: z.string().optional(),
       }),
     )
     .default([]),
@@ -255,6 +258,16 @@ function isThirdParty(e: ConsoleEntry, pageUrl: string): boolean {
   }
 }
 
+/**
+ * The script an entry points at, comparable across builds: `/assets/cart-Bx3kQ9_z.js:1:20` -> `/assets/cart.js`.
+ * A hash is 8 characters (Vite) or 16 to 32 hexadecimal ones (Next.js), and has a digit, a capital or `_`:
+ * the last word of `shop-products.js` is a name. A chunk named only by its hash has no name to compare.
+ */
+function scriptOf(e: ConsoleEntry): string | undefined {
+  const path = /^https?:\/\/[^/]+(\/[^?#:]*)/.exec(urlOf(e) ?? "")?.[1];
+  return path?.replace(/[-.](?=[\w-]*[A-Z\d_])(?:[\w-]{8}|[0-9a-f]{16,32})(?=\.m?js$)/, "");
+}
+
 /** The blocking errors of a capture, by stable key. Pure. */
 export function gateErrors(
   entries: ConsoleEntry[],
@@ -263,7 +276,17 @@ export function gateErrors(
 ): GateError[] {
   const own = entries.filter((e) => !MEASUREMENT_FAILURE.test(e.text) && !isThirdParty(e, pageUrl));
   const out = new Map<string, GateError>();
-  for (const c of diffConsole(own, [], { ignorePatterns, errorsOnly: true }).prodErrors) {
+  // Read one script at a time: `diffConsole` keeps the first of each message, and "x is not a function" thrown
+  // by two scripts is two defects, of which the baseline may have only one.
+  const byScript = new Map<string | undefined, ConsoleEntry[]>();
+  for (const e of own) {
+    const s = scriptOf(e);
+    byScript.set(s, [...(byScript.get(s) ?? []), e]);
+  }
+  const found = [...byScript.values()].flatMap(
+    (es) => diffConsole(es, [], { ignorePatterns, errorsOnly: true }).prodErrors,
+  );
+  for (const c of found) {
     let cls: GateErrorClass | null = null;
     if (c.cls === "section-crash" || c.cls === "hydration") cls = c.cls;
     // A `pageerror` is logged with its stack frame as `location` ("at fn (url:1:2)"); a console
@@ -279,7 +302,10 @@ export function gateErrors(
     // the same defect, and the message carries line numbers that move with every edit.
     const section = cls === "section-crash" ? parseSectionCrash(c.entry.text).section : undefined;
     const key = `${cls}:${section ?? c.key.slice(0, 160)}`;
-    if (!out.has(key)) out.set(key, { cls, key, text: c.entry.text.slice(0, 200) });
+    const script = cls === "uncaught" ? scriptOf(c.entry) : undefined;
+    const id = script ? `${script} ${key}` : key;
+    if (!out.has(id))
+      out.set(id, { cls, key, text: c.entry.text.slice(0, 200), ...(script ? { script } : {}) });
   }
   return [...out.values()];
 }
@@ -588,7 +614,8 @@ function judgeEntry(
     if (had.has(e.key)) continue;
     // The site threw this very exception before the change, on another page: a race in shared code (a cart that is
     // not ready) lands on a page in one capture and on another in the next. Said, and not held against the change.
-    const at = siteUncaught.get(e.key);
+    // The same exception is the same message from the same script: "x is not a function" alone is any defect.
+    const at = e.script && siteUncaught.get(`${e.script} ${e.key}`);
     if (at) notes.push(`${e.key} is not new: the baseline has it on ${at}`);
     else bad.push(`new ${e.cls}: ${e.key.slice(e.cls.length + 1) || e.text}`);
   }
@@ -744,7 +771,9 @@ export function judgeGate(input: GateJudgeInput): GateReport {
   const { baseline } = input;
   const siteUncaught = new Map(
     Object.entries(baseline?.entries ?? {}).flatMap(([at, e]) =>
-      e.errors.filter((x) => x.cls === "uncaught").map((x) => [x.key, at] as const),
+      e.errors
+        .filter((x) => x.cls === "uncaught" && x.script)
+        .map((x) => [`${x.script} ${x.key}`, at] as const),
     ),
   );
   const cells: GateCell[] = input.observations.map((o) => {
