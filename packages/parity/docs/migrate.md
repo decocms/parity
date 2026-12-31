@@ -1007,8 +1007,8 @@ asks again. One answer at a time: run a page's loop, move the phase, park a ques
   (`target-repo-end`, `ready` moves to `template-bootstrap`, or to `framework-upgrade` when `state.kind` is
   `framework-upgrade`). The same rules hold: the contract first, a parked question waited on by its id, two
   failures in a row ask a person. Each step runs on the organization's credentials when people sign in; with no
-  GitHub credential the step fails with the reason. `client-notes` stays a person's: a client's note is a
-  proposal only a person turns into a decision.
+  GitHub credential the step fails with the reason. `client-notes` is a step too (docs/hub.md, "The
+  client-notes phase"), and a client's note stays a proposal only a person turns into a decision.
 - **Porting and the green build.** `porting` and `build-green` run `runPorting` (`src/hub/porting.ts`), after the
   preflight, and read its `porting-end` (only this visit's): `stop/ported` moves `porting` to `build-green`; in
   `build-green` the same loop builds the target at its head, and `ported` there parks `run: phase build-green` for
@@ -1092,7 +1092,7 @@ asks again. One answer at a time: run a page's loop, move the phase, park a ques
 - **Preflight.** Before a page loop (or a step) writes to the target, the loop asks `targetPreflight`: a run that
   would write to an unprotected default branch, or that cannot tell, parks `run: preflight` and waits; it is
   asked again at the next write, and never passes on a refusal.
-- **Phases with no code yet.** `client-notes`, `framework-upgrade`, `content`, `catalog` and `stack-review` are
+- **Phases with no code yet.** `framework-upgrade`, `content`, `catalog` and `stack-review` are
   parked as a hard-stop naming the phase and its file under `skills/migration-orchestrator/phases/`. The person does the
   work and answers with the next phase (where the phase machine forks, both are offered); the loop then writes
   `phase` and a `phase-change`. An answer from before the run entered the phase does not count.

@@ -179,6 +179,7 @@ describe("the other signals", () => {
     l.add("question-parked", { id: "q-router-1", kind: "judgement", phase: "router" });
     l.add("question-parked", { id: "q-router-2", kind: "hard-stop", phase: "router" });
     l.add("question-parked", { id: "q-approval-abc-1", kind: "judgement", phase: "dispatch" });
+    l.add("question-parked", { id: "q-client-notes-1", kind: "judgement", phase: "client-notes" });
     expect(triggers(l.events)).toEqual(["waited-for-human"]);
     // Nothing delegated, or not confirmed yet: asking was right.
     expect(triggers(l.events, { delegated: false })).toEqual([]);

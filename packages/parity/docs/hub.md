@@ -631,6 +631,37 @@ gates then run on 8, and from there to `content`: an upgrade that went through i
 - Once per migration: an upgrade on record is never run again; a branch that already has `@decocms/compat-v7` (the
   PR merged) reads the saved report instead.
 
+### The client-notes phase
+
+`runClientNotes` (`src/hub/client-notes.ts`) runs the phase `client-notes` (`phases/reconcile.md`, "client-notes"):
+the comments the client left on the page cards of the Studio board, read with `parity plan notes --json`. Then the run
+goes to `repo-setup`.
+
+**When it is reached today:** a run the hub started never gets here. `reconcile` goes straight to `repo-setup`, and no
+step of the hub puts pages on the board (only `parity plan board --board studio` writes `boardItemId`). It runs only
+when the hub takes over a migration whose `phase` is already `client-notes`, and reads notes only if the plugin (or a
+person) pushed its page cards before.
+
+It ends with a `client-notes-end {status, reason, cards?, notes?, asked?, known?, posted?,
+questionId?}` event:
+
+- `skipped` when the contract's `board` is not `studio`, or no page of the plan has a card (`boardItemId`); no read
+  is tried.
+- `waiting` on one `hard-stop` question (`client-notes: studio`) when Studio refuses the read: "retry" reads again,
+  "skip" skips the phase.
+- `read`: each new note parks one `judgement` question for the owner, the note in its own field. Even under a delegated
+  contract: `as-is` and `upgrade` are the owner's, and a delegation does not cover a client's request. The step
+  changes no plan row and does not wait on these questions. A note whose question exists (blocks `client-notes: note
+  <comment id> <hash of its text>`) is never asked again; a note edited since the last question about it is asked once
+  more, and the question says it changed. No open note is said with the count of cards read; an output it cannot parse
+  fails.
+- Nothing is posted on the client's board (`posted: false`, and the reason says the acknowledgement was not posted):
+  a person replies on the card.
+- The note's text is only in the local question's `untrusted_client_note` (cut at 4000 characters, and `question`
+  says so), never in `question`: the chat bot and the webhook do not send it, and it is in no event, reason or
+  feedback record. The owner reads it, named as the client's words, with the question in the cockpit, the MCP App, the
+  `/lite` page and `parity question list`. An agent gets it only under that name.
+
 ### A Figma file as the source
 
 **Design (Figma file)** is on the Site step (for a migration with no live site) and on Kind and code. Pick a

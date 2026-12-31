@@ -56,7 +56,7 @@ describe("component card detail", () => {
       join(dir, "hunt", "round-7.json"),
       JSON.stringify({ findings: [{ id: "h1", severity: "medium", title: "Header: menu wrong on desktop", disposition: "new-card" }, { id: "h2", severity: "low", title: "Footer text differs" }] }),
     );
-    writeFileSync(join(dir, "questions.jsonl"), `${JSON.stringify({ id: "q1", status: "open", question: "Is the Header sticky bar required?", blocks: "Header QA", options: ["yes", "no"] })}\n${JSON.stringify({ id: "q2", status: "open", question: "Header and footer copy differ — which wins?", options: ["a"] })}\n`);
+    writeFileSync(join(dir, "questions.jsonl"), `${JSON.stringify({ id: "q1", status: "open", question: "Is the Header sticky bar required?", blocks: "Header QA", options: ["yes", "no"], untrusted_client_note: "make it red" })}\n${JSON.stringify({ id: "q2", status: "open", question: "Header and footer copy differ — which wins?", options: ["a"] })}\n`);
   });
   afterEach(() => tmp.cleanup());
 
@@ -73,6 +73,7 @@ describe("component card detail", () => {
       ["queue", "Header menu overlaps on mobile"],
     ]);
     expect(c?.questions.map((q) => q.id)).toEqual(["q1"]); // q2 only mentions it in prose
+    expect(c?.questions[0]?.untrusted_client_note).toBe("make it red");
   });
 
   it("the timeline is oldest first and holds only this component's moves", () => {

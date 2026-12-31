@@ -69,6 +69,11 @@ export const STEP_ENDS = {
   content: { event: "content-end", done: ["written", "skipped", "unsourced"] },
   /** `runFrameworkUpgrade` (`framework-upgrade.ts`): blocks 7 to 8 by its script, the report's work as cards. */
   "framework-upgrade": { event: "framework-upgrade-end", done: ["upgraded", "skipped"] },
+  /**
+   * `runClientNotes` (`client-notes.ts`): the client's comments on the Studio cards, each a judgement question for
+   * the owner. `read` with no note is said in its reason, with the count of cards it read.
+   */
+  "client-notes": { event: "client-notes-end", done: ["read", "skipped"] },
 } as const satisfies Record<string, { event: string; done: readonly string[] }>;
 export type StepId = keyof typeof STEP_ENDS;
 /**
@@ -292,13 +297,6 @@ const KIND_ORDER = ["home", "plp", "pdp"];
  * machine of SKILL.md; a fork lists both sides, and the person names the one that applies).
  */
 const BY_HAND: Record<string, { file: string; todo: string; next: string[]; issue?: string }> = {
-  // The client's notes are proposals that only a person turns into decisions (`reconcile.md`): by hand.
-  "client-notes": {
-    file: "reconcile.md",
-    todo: "bring the client's notes into the plan with `parity plan notes`",
-    next: ["repo-setup"],
-    issue: "#966",
-  },
   catalog: {
     file: "catalog.md",
     todo: "move the product catalog to the target's commerce backend",
@@ -342,6 +340,8 @@ const BY_STEPS: Record<
 > = {
   discovery: { steps: ["discovery"], next: () => "reconcile" },
   reconcile: { steps: ["plan"], next: () => "repo-setup" },
+  // The notes are read and handed to the owner as questions; turning one into a plan change stays theirs.
+  "client-notes": { steps: ["client-notes"], next: () => "repo-setup" },
   "repo-setup": {
     steps: ["target-repo"],
     // `framework-upgrade.md`: an upgrade in place has a scaffold already, and goes there instead.
