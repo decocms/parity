@@ -221,7 +221,7 @@ describe("taking over a run the plugin started", () => {
               status: "in_review",
               severity: "high",
               page: "/",
-              pr: 7,
+              pr: 5,
             },
             {
               id: "c4",
@@ -232,7 +232,7 @@ describe("taking over a run the plugin started", () => {
               reason: "parked",
             },
           ],
-          gates: { "7": { route: "logic", review: "approved", qaCycles: 0 } },
+          gates: { "5": { route: "logic", review: "approved", qaCycles: 0 } },
         },
         ["/", "/b"],
       );
@@ -249,8 +249,13 @@ describe("taking over a run the plugin started", () => {
       expect(out.decisions).toEqual(["page / #1"]);
       const agents = s.tasks.map((t) => ("agent" in t.job ? t.job.agent : "build"));
       expect(agents).not.toContain("triager");
-      // PR 7's review is on record: it is not asked again.
-      expect(agents).not.toContain("reviewer");
+      // PR 5's review is on record: only c1's new PR 7 is reviewed.
+      const reviewed = s.tasks.flatMap((t) =>
+        "prompt" in t.job && t.job.agent === "reviewer"
+          ? [/pr_number\W+(\d+)/.exec(t.job.prompt)?.[1]]
+          : [],
+      );
+      expect(reviewed).toEqual(["7"]);
       const fixer = s.tasks.find((t) => "agent" in t.job && t.job.agent === "fixer");
       expect(fixer && "prompt" in fixer.job ? fixer.job.prompt : "").toContain(
         `golden_dir: ${join(s.dir, "golden")}`,
@@ -260,7 +265,12 @@ describe("taking over a run the plugin started", () => {
       expect(queue.find((c) => c.id === "c4")?.status).toBe("deferred");
       expect(state(s.dir).round).toBe(2);
       expect(out).toMatchObject({ end: "waiting", why: "answer" });
-      expect(readQuestions(s.dir).map((q) => q.blocks)).toEqual(["page /: merge of PR 7 (c1, c3)"]);
+      // Each PR is asked when its card gets there, in no fixed order: the rig opens c1's as PR 7.
+      expect(
+        readQuestions(s.dir)
+          .map((q) => q.blocks)
+          .sort(),
+      ).toEqual(["page /: merge of PR 5 (c3)", "page /: merge of PR 7 (c1)"]);
     },
   );
 
