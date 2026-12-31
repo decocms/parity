@@ -35,6 +35,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   measured on live production instead of failing `--golden`. A recording past 512 MB is left out of a container's
   brief instead of refusing the task. Production recorded against itself is never read as the candidate.
 
+* **A judge that could not judge is not a refusal (#1078).** `review-verdict` has a third verdict, `inconclusive`:
+  the gate said so, or refused with no blocker and no finding. The page loop runs that judge once more and then asks
+  a person; a fixer is sent only for a finding. Events written before as `changes` are read the same way.
+  `parity agents` counts them apart, and approval rates leave them out.
+
 * **A hub starts with no migration (#1065).** `parity hub` on a machine without one stopped with "no such directory";
   now it starts empty and says where the first migration is created.
   A launch that fails removes the folder it made, so the same store can be launched again.

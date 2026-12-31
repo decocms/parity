@@ -284,6 +284,8 @@ so two runs of the same situation produce the same object:
 - `diffPixels` — the sum across every viewport that `differs`. `0` when the
   verdict is `identical`. **`null` when `inconclusive`**; `0` there would read
   downstream as a clean measurement.
+- `verdict` — `inconclusive` whenever you could not judge, whatever stopped you: you are run again, then a
+  person looks. `differs` with no defect to name sends a fixer to fix nothing.
 - `findings` — one string per defect, `"<type> — <element>: <what and by how
   much>"`, taken from the command's `findings[]`. For `inconclusive`, one string
   per viewport saying what stopped the comparison.
