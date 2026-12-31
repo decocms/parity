@@ -1185,7 +1185,8 @@ kept or not. Earlier rounds' causes, with how each ended and what the hub measur
 
 **Memory (#1069).** Every `parity vitals` of an optimize run (baseline, each round's before and after, the final
 measurement) passes `--memory` (docs/cli.md, `parity vitals --memory`), and the page's `memory` rides next to its
-score. It is a cause and a guard, under the same rules as the score:
+score. Each page loads at least 5 more times per viewport and is left 4 times in each load, production included, so
+the store's analytics may count those as page views. Memory is a cause and a guard, under the same rules as the score:
 
 - A page-viewport whose memory grew beyond its noise after leaving and coming back is the cause `memory-leak` (one per
   run, like any cause id), ranked with Lighthouse's opportunities by bytes (its heap growth). The agent is told what a
@@ -2144,7 +2145,7 @@ parity hub --config hub.json --public-url https://hub.example.com \
 |---|---|---|
 | `--sign-in-org` | `PARITY_HUB_SIGN_IN_ORG` | The organization's **id** in Studio (`GET /api/_me/organizations` lists yours), never the slug, which can be renamed. Several: comma-separated. Turns sign-in on |
 | `--admins` | `PARITY_HUB_ADMINS` | Comma-separated Studio user ids or verified emails: the hub's operators |
-| `--subscription-org` | `PARITY_HUB_SUBSCRIPTION_ORG` | One id of `--sign-in-org`: the hub operator's own organization, the only one that may also work on a [Claude subscription](#claude-credentials-per-organization). Unset, none may |
+| `--subscription-org` | `PARITY_HUB_SUBSCRIPTION_ORG` | One id of `--sign-in-org`: the hub operator's own organization, the only one that may also work on a [Claude subscription](#claude-credentials-per-organization). Unset, none may. `parity loop page --run` and `parity loop run` started in a terminal read only the variable, so set it instead of the flag when you use them |
 | `--studio-url` | `PARITY_HUB_STUDIO_URL` | Default `https://studio.decocms.com` |
 | `--public-url` | `PARITY_HUB_PUBLIC_URL` | Required off loopback, and `https`: Studio only sends people back to `https`, or to `http` on loopback. Read once at start |
 | `--compare-url` | `PARITY_HUB_COMPARE_URL` | An origin used only for the compared sites, on another hostname. Without it the side by side stays off ([below](#the-side-by-side-with-sign-in)) |

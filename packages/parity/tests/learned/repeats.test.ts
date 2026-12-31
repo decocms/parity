@@ -93,7 +93,7 @@ describe("readRepeats: failures", () => {
     ]);
     // A file names it, and every dispatch's whole ledger shows no read of it: routing, not missing knowledge.
     expect(g).toMatchObject({ gap: "not-loaded", files: ["tanstack/imports.md"] });
-    expect(g?.reads).toEqual({ loaded: 0, notLoaded: 3, unknown: 0 });
+    expect(g?.reads).toEqual({ loaded: 0, notLoaded: 3, unknown: 0, uncovered: 0 });
   });
 
   it("says loaded when a dispatch that hit it read the file", () => {
@@ -110,16 +110,16 @@ describe("readRepeats: failures", () => {
     const b = migration("store-b", [failed("d-b1", "C-9", "store-b")]);
     const [g] = readRepeats([a, b], { knowledge }).groups;
     expect(g).toMatchObject({ gap: "unknown", reads: { notLoaded: 1, unknown: 1 } });
-    expect(g?.why).toMatch(/1 of 2 dispatch\(es\).*no whole steps ledger/);
+    expect(g?.why).toMatch(/1 of 2 dispatch\(es\).*no record of what they read/);
   });
 
-  it("says no-file when no knowledge file names it, and unknown when no knowledge was read", () => {
+  it("says no-knowledge when no knowledge file names it, and unknown when no knowledge was read", () => {
     const a = migration("acme", [failed("d-a1", "C-1", "acme")]);
     const b = migration("store-b", [failed("d-b1", "C-9", "store-b")]);
     writeFileSync(join(knowledge, "tanstack", "imports.md"), "# Imports\n\nNothing here.\n");
     expect(readRepeats([a, b], { knowledge }).groups[0]).toMatchObject({
-      gap: "no-file",
-      why: "none of 2 knowledge file(s) names it",
+      gap: "no-knowledge",
+      why: "none of 2 knowledge file(s), the index's cues or a lesson on record before it names it",
     });
     const none = readRepeats([a, b], { knowledge: join(tmp.path, "nowhere") });
     expect(none.groups[0]).toMatchObject({ gap: "unknown" });
@@ -225,7 +225,7 @@ describe("readRepeats: defects", () => {
       [2, undefined, "not recorded"],
     ]);
     // No file names the rule: the knowledge to write is missing, whatever the ledgers say.
-    expect(g?.gap).toBe("no-file");
+    expect(g?.gap).toBe("no-knowledge");
   });
 
   it("checks the reads of the writer that made the change, not the gate's", () => {
@@ -245,6 +245,192 @@ describe("readRepeats: defects", () => {
     );
     const g = readRepeats([a, b], { knowledge }).groups[0];
     expect(g).toMatchObject({ gap: "not-loaded", files: ["tanstack/images.md"] });
+  });
+});
+
+describe("readRepeats: what the agents that failed read", () => {
+  const T = (m: number) => `2026-11-20T10:${String(m).padStart(2, "0")}:00Z`;
+  const start = (id: string, at: number, agent = "parity:fixer") =>
+    ev("agent-start", { agent, id, card: "C-1" }, T(at));
+  const stop = (id: string, at: number) => ({ ...failed(id, "C-1", "x"), ts: T(at) });
+  const refRead = (at: number, path: string, agent = "parity:fixer") =>
+    ev("ref-read", { agent, path: `skills/knowledge/${path}` }, T(at));
+
+  it("a record with no reads recorded at all is unknown, never not-loaded (false positive)", () => {
+    // The plugin's records from before ref-read, and a hub ledger that holds steps but no Read.
+    const a = migration("acme", [start("d-a1", 0), stop("d-a1", 5)]);
+    const b = migration("store-b", [start("d-b1", 0), stop("d-b1", 5)], {
+      "d-b1": [{ type: "tool-start", toolName: "Bash", input: { command: "bun run build" } }],
+    });
+    const [g] = readRepeats([a, b], { knowledge }).groups;
+    expect(g?.files).toEqual(["tanstack/imports.md"]);
+    expect(g).toMatchObject({ gap: "unknown", reads: { loaded: 0, notLoaded: 0, unknown: 2 } });
+  });
+
+  it("counts a ref-read only by the role that failed, inside its window, before the failure (false positive)", () => {
+    const log = (extra: object[]) => [
+      start("d-1", 0),
+      // Its own read of something else: reads of this dispatch are on record.
+      refRead(1, "INDEX.md"),
+      // Another agent opened the file while it worked, and the same role opened it after the failure.
+      refRead(2, "tanstack/imports.md", "parity:porter"),
+      stop("d-1", 5),
+      refRead(6, "tanstack/imports.md"),
+      ...extra,
+    ];
+    const r = readRepeats([migration("acme", log([])), migration("store-b", log([]))], {
+      knowledge,
+    });
+    expect(r.groups).toHaveLength(1);
+    expect(r.groups[0]).toMatchObject({
+      gap: "not-loaded",
+      reads: { loaded: 0, notLoaded: 2, unknown: 0 },
+    });
+    // The same role's read inside the window is a read.
+    const read = [
+      start("d-1", 0),
+      refRead(1, "INDEX.md"),
+      refRead(2, "tanstack/imports.md"),
+      stop("d-1", 5),
+    ];
+    expect(
+      readRepeats([migration("acme", read), migration("store-b", log([]))], { knowledge })
+        .groups[0],
+    ).toMatchObject({ gap: "loaded", reads: { loaded: 1, notLoaded: 1 } });
+    // Two fixers open at once: a fixer's ref-read could be either's, so it proves nothing either way.
+    const both = [start("d-2", 1), ...read.slice(0, 3), stop("d-1", 5)];
+    expect(
+      readRepeats([migration("acme", both), migration("store-b", both)], { knowledge }).groups[0],
+    ).toMatchObject({ gap: "unknown", reads: { loaded: 0, unknown: 2 } });
+  });
+
+  it("matches a failure to a file by the index's quoted cue, not only by the file's text", () => {
+    writeFileSync(
+      join(knowledge, "INDEX.md"),
+      '# Index\n\n| Path | When to load |\n|---|---|\n| `skills/knowledge/tanstack/hydration.md` | "Hydration mismatch", SSR errors |\n',
+    );
+    writeFileSync(join(knowledge, "tanstack", "hydration.md"), "# Hydration\n\nRender the same.\n");
+    const fail = (id: string) =>
+      ev("agent-stop", {
+        ...{ agent: "parity:fixer", id, card: "C-1", ok: false, status: "done" },
+        signal: "Hydration mismatch in <Shelf>",
+      });
+    const r = readRepeats([migration("acme", [fail("d-1")]), migration("store-b", [fail("d-2")])], {
+      knowledge,
+    });
+    expect(r.groups).toHaveLength(1);
+    expect(r.groups[0]?.files).toEqual(["tanstack/hydration.md"]);
+    // Prose in the index matches nothing: "SSR errors" is not quoted.
+    const prose = (id: string) => ({ ...fail(id), signal: "SSR errors in the shelf loader" });
+    const p = readRepeats(
+      [migration("acme", [prose("d-1")]), migration("store-b", [prose("d-2")])],
+      { knowledge },
+    );
+    expect(p.groups[0]?.gap).toBe("no-knowledge");
+  });
+
+  it("a lesson given to the dispatch before it failed is loaded; one written after it covered nothing", () => {
+    const sig = "ts2307: cannot find module ~/ui/price";
+    writeFileSync(join(knowledge, "tanstack", "imports.md"), "# Imports\n\nNothing here.\n");
+    const lesson = (at: number) =>
+      ev("lesson-proposed", { id: "f-0123456789", topic: "build", signature: sig }, T(at));
+    const given = ev(
+      "lessons-given",
+      { dispatchId: "d-1", agent: "fixer", ids: ["f-0123456789"] },
+      T(1),
+    );
+    const before = [lesson(0), given, stop("d-1", 5)];
+    const r = readRepeats([migration("acme", before), migration("store-b", before)], {
+      knowledge,
+    });
+    expect(r.groups[0]).toMatchObject({
+      gap: "loaded",
+      files: ["lesson f-0123456789"],
+      reads: { loaded: 2 },
+    });
+    const after = [stop("d-1", 5), lesson(6)];
+    const late = readRepeats([migration("acme", after), migration("store-b", after)], {
+      knowledge,
+    });
+    expect(late.groups[0]).toMatchObject({ gap: "no-knowledge", reads: { uncovered: 2 } });
+  });
+});
+
+describe("readRepeats: the card that shipped a defect", () => {
+  const T = (h: number) => `2026-11-20T${String(h).padStart(2, "0")}:00:00Z`;
+  const edit = (path: string) => ({
+    type: "tool-start",
+    toolName: "Edit",
+    input: { file_path: `/work/repo/${path}` },
+  });
+  const wrote = (id: string, card: string, at: number) =>
+    ev("agent-stop", { agent: "parity:fixer", id, card, ok: true }, T(at));
+  const linked = (card: string, pr: number) => ev("card-pr-linked", { card, pr, by: "queue-sync" });
+  const review = (card: string, key: string | undefined, at: number) =>
+    ev(
+      "review-verdict",
+      {
+        ...{ card, id: `r-${at}`, verdict: "changes", by: "qa" },
+        reasons: ["src/Hero.tsx — img-alt-missing — the hero image lost its alt text"],
+        ...(key ? { keys: [key] } : {}),
+      },
+      T(at),
+    );
+  // A fresh pair of folders each call: a ledger written for one case must not answer the next.
+  let n = 0;
+  const shippedOf = (events: object[], steps: Record<string, object[]>) => {
+    n++;
+    const pair = [`acme-${n}`, `store-b-${n}`].map((name) => migration(name, events, steps));
+    const r = readRepeats(pair, {
+      knowledge,
+    });
+    expect(r.groups).toHaveLength(1);
+    return r.groups[0]?.pointers.map((p) => p.shipped);
+  };
+  const KEY = "src/Hero.tsx|img-alt-missing";
+
+  it("names the one earlier card with a PR whose change touched the defect's file", () => {
+    const events = [
+      ...[linked("C-1", 12), linked("C-2", 13), wrote("d-1", "C-1", 1), wrote("d-2", "C-2", 2)],
+      review("C-5", KEY, 5),
+    ];
+    const steps = { "d-1": [edit("src/Hero.tsx")], "d-2": [edit("src/Footer.tsx")] };
+    expect(shippedOf(events, steps)).toEqual(["card C-1 (PR #12)", "card C-1 (PR #12)"]);
+    expect(
+      renderRepeats(
+        readRepeats([migration("acme", events, steps), migration("store-b", events, steps)], {
+          knowledge,
+        }),
+      ),
+    ).toContain("shipped by card C-1 (PR #12)");
+  });
+
+  it("says not known when several match, none does, nothing names a file, or a ledger is missing (false positives)", () => {
+    const base = [
+      linked("C-1", 12),
+      linked("C-2", 13),
+      wrote("d-1", "C-1", 1),
+      wrote("d-2", "C-2", 2),
+    ];
+    const both = { "d-1": [edit("src/Hero.tsx")], "d-2": [edit("src/Hero.tsx")] };
+    expect(shippedOf([...base, review("C-5", KEY, 5)], both)).toEqual([
+      "not known: 2 cards with a PR changed its file",
+      "not known: 2 cards with a PR changed its file",
+    ]);
+    const neither = { "d-1": [edit("src/A.tsx")], "d-2": [edit("src/B.tsx")] };
+    expect(shippedOf([...base, review("C-5", KEY, 5)], neither)?.[0]).toBe(
+      "not known: no earlier card with a PR on record changed its file",
+    );
+    // A change made after the defect was found did not ship it; nor does the card under review.
+    expect(shippedOf([...base, review("C-1", KEY, 0)], both)?.[0]).toBe(
+      "not known: no earlier card with a PR on record changed its file",
+    );
+    expect(shippedOf([...base, review("C-5", undefined, 5)], both)?.[0]).toBe(
+      "not known: no file on record for it",
+    );
+    expect(
+      shippedOf([...base, review("C-5", KEY, 5)], { "d-1": [edit("src/Hero.tsx")] })?.[0],
+    ).toBe("not known: 1 card(s) with a PR left no whole steps ledger to say what they changed");
   });
 });
 

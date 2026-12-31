@@ -8,12 +8,18 @@
  * matches on), or by the rule a gate keyed it with, across migrations.
  *
  * The kind of gap comes from recorded facts only, and "not known" is an answer:
- *   - no-file: no knowledge file names its signature (a literal search of every `skills/knowledge/**.md`);
- *   - not-loaded: a file names it, and the steps ledger of every dispatch that made the change shows no read of it.
- *     That is routing, not missing knowledge;
- *   - loaded: a file names it, and a dispatch that made the change read it;
- *   - unknown: no knowledge was read, the signature is too plain to look up, or a dispatch has no ledger (a run from
- *     before #904, or from the plugin's own hooks): a read nobody recorded is not a read nobody made.
+ *   - no-knowledge: no knowledge file names its signature (a literal search of every `skills/knowledge/**.md`, and
+ *     the quoted cues of `INDEX.md`, the lessons index an agent routes by), and no lesson on record before it does;
+ *   - not-loaded: something covers it, and the reads on record of every dispatch that made the change show it was not
+ *     opened. That is routing, not missing knowledge;
+ *   - loaded: something covers it, and a dispatch that made the change opened it, or was given the lesson;
+ *   - unknown: no knowledge was read, the signature is too plain to look up, or nothing on record says what that
+ *     dispatch read: a read nobody recorded is not a read nobody made.
+ *
+ * Reads on record: the hub's steps ledger of the dispatch (its `Read` calls), the hub's `lessons-given` to it, and
+ * the plugin's `ref-read` events. A `ref-read` names a role and no dispatch, so it counts only inside that dispatch's
+ * own window (its `agent-start` to its failure) with no other dispatch of the role open: a file another agent opened,
+ * or the same role opened after the failure, says nothing about the one that failed.
  *
  * Reads only: the folders it is given are never written, and a draft goes to a folder outside all of them. No model
  * is called. What it prints and drafts may be shared, so every text goes through `dataLine` with every store's names,
@@ -31,6 +37,7 @@ import { names, signatureOf, usable } from "../hub/shared-findings.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { readWholeSteps } from "../steps/ledger.ts";
 import { dataLine, parityDir } from "./candidates.ts";
+import { readLessons } from "./lessons.ts";
 import { migrationOrigin, ofAnOrganization, stackOf } from "./shared-home.ts";
 import { ownNames } from "./shared-lessons.ts";
 
@@ -40,7 +47,7 @@ export const MIN_MIGRATIONS = 2;
 const MAX_POINTERS = 10;
 const MAX_EXAMPLES = 3;
 
-export type GapKind = "no-file" | "not-loaded" | "loaded" | "unknown";
+export type GapKind = "no-knowledge" | "not-loaded" | "loaded" | "unknown";
 
 export interface RepeatFolder {
   /** The order it was given in. A path names this machine and often the client, so it is never printed. */
@@ -63,6 +70,8 @@ interface Hit {
   term: string;
   text: string;
   n: number;
+  /** When it happened: a read after it did not happen before it. */
+  at: string;
   origin: string;
   stack: string;
   line?: number;
@@ -73,6 +82,9 @@ interface Hit {
   role: string;
   /** The dispatch that made the change: whose reads say whether the knowledge was loaded. */
   maker?: string;
+  /** A defect only: the repo files the record names for it (a gate's key), and the card whose change touched them. */
+  files?: string[];
+  shipped?: string;
   dir: string;
 }
 
@@ -83,6 +95,8 @@ export interface Pointer {
   card?: string;
   change: string;
   dispatch?: string;
+  /** A defect only: the earlier card (and its PR) whose change touched the defect's file, or "not known: why". */
+  shipped?: string;
 }
 
 export interface RepeatGroup {
@@ -97,9 +111,10 @@ export interface RepeatGroup {
   gap: GapKind;
   /** Why the gap is what it says, in one line. */
   why: string;
-  /** Repo-relative knowledge files that name it. */
+  /** Knowledge files that name it (relative to `skills/knowledge/`), then `lesson <id>` for lessons on record. */
   files: string[];
-  reads: { loaded: number; notLoaded: number; unknown: number };
+  /** Per dispatch that made the change. `uncovered`: nothing covered it yet when it happened. */
+  reads: { loaded: number; notLoaded: number; unknown: number; uncovered?: number };
   examples: string[];
   pointers: Pointer[];
   more: number;
@@ -175,7 +190,7 @@ function hitsOf(
     const card = cards.join("+") || undefined;
     hits.push({
       ...base,
-      ...{ type: "failure", key: sig, term: sig, text, line: e.seq, card, role: r },
+      ...{ type: "failure", key: sig, term: sig, text, line: e.seq, at: e.ts, card, role: r },
       // A failure is in the dispatch's own change; a follow-up card points at the earlier one.
       ...{ change: changeOf(cards) ?? card, dispatch: str(e.id), maker: str(e.id) },
     });
@@ -191,11 +206,12 @@ function hitsOf(
       const keys = Array.isArray(e.keys) ? e.keys.map(String) : [];
       reasons.forEach((text, i) => {
         // A gate's rule names the kind of defect apart from the file it was in, which is the store's.
-        const rule = keys.length === reasons.length ? keys[i]?.split("|")[1] : undefined;
+        const [file, rule] = keys.length === reasons.length ? (keys[i]?.split("|") ?? []) : [];
         const sig = rule ? `rule ${rule}` : signatureOf(text);
         hits.push({
           ...base,
-          ...{ type: "defect", key: sig, term: rule ?? sig, text, line: e.seq },
+          ...{ type: "defect", key: sig, term: rule ?? sig, text, line: e.seq, at: e.ts },
+          ...(rule && file ? { files: [file] } : {}),
           ...{ card: cards.join("+") || undefined, dispatch: str(e.id) },
           ...{ role: knownRole(role(e.by)), maker: makerOf(events, cards, e.ts) },
           // The change it was found in: the card the gate judged, or the earlier card this one follows up.
@@ -206,8 +222,9 @@ function hitsOf(
       const sig = signatureOf(String(e.reason));
       hits.push({
         ...base,
-        ...{ type: "defect", key: sig, term: sig, text: String(e.reason), line: e.seq },
+        ...{ type: "defect", key: sig, term: sig, text: String(e.reason), line: e.seq, at: e.ts },
         ...{ card: String(e.card), change: String(e.of), role: knownRole(role(e.foundBy)) },
+        files: [e.file, ...(Array.isArray(e.files) ? e.files : [])].flatMap((f) => str(f) ?? []),
         maker: makerOf(events, [String(e.of)], e.ts),
       });
     }
@@ -216,9 +233,81 @@ function hitsOf(
   return hits;
 }
 
+const toolPath = (s: object) => {
+  const i = (s as { input?: unknown }).input;
+  if (i && typeof i === "object") return String((i as { file_path?: unknown }).file_path ?? "");
+  // A long input is kept as cut text: the path is still the first field of it.
+  return String(i ?? "").match(/"file_path"\s*:\s*"([^"]+)"/)?.[1] ?? "";
+};
+
+/** A dispatch's steps ledger, or null with none. Not `whole`: a gap may hold what was not found. */
+function ledgerOf(dir: string, dispatch: string) {
+  try {
+    const l = readWholeSteps(dir, dispatch);
+    return l.status === "ok" ? { steps: l.steps, whole: !l.gaps.length } : null;
+  } catch {
+    return null;
+  }
+}
+
+const EDITS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
+
+/**
+ * Which earlier card shipped a defect: a card with a PR on record (`card-pr-linked`) whose writers' steps ledgers
+ * edited the file the defect names. One such card is the answer; several, none, or a card whose ledger cannot be
+ * read is "not known", with why. Nothing here is a guess: no file named, no link.
+ */
+function shippedBy(dir: string, events: MigrationEvent[]): (h: Hit) => string {
+  const pr = new Map<string, string>();
+  for (const e of events)
+    if (e.type === "card-pr-linked" && str(e.card) && e.pr != null && String(e.pr).trim())
+      pr.set(String(e.card), String(e.pr).replace(/^#/, ""));
+  // Card → its writers' stops, in order.
+  const writers = new Map<string, Array<{ id: string; at: string }>>();
+  for (const e of events)
+    if (e.type === "agent-stop" && e.ok !== false && WRITERS.has(role(e.agent)) && str(e.id))
+      for (const c of cardsOf(e.card))
+        if (pr.has(c)) writers.set(c, [...(writers.get(c) ?? []), { id: String(e.id), at: e.ts }]);
+  const edited = new Map<string, { paths: string[]; whole: boolean } | null>();
+  const editsOf = (id: string) => {
+    if (!edited.has(id)) {
+      const l = ledgerOf(dir, id);
+      const paths = (l?.steps ?? [])
+        .filter((s) => s.type === "tool-start" && EDITS.has(String(s.toolName)))
+        .map((s) => toolPath(s).replace(/\\/g, "/"));
+      edited.set(id, l && { paths, whole: l.whole });
+    }
+    return edited.get(id) ?? null;
+  };
+  return (h) => {
+    const files = (h.files ?? []).map((f) => f.replace(/\\/g, "/").replace(/^(\.\/)+/, ""));
+    if (!files.length) return "not known: no file on record for it";
+    const own = new Set(cardsOf(h.card));
+    const hit: string[] = [];
+    let unread = 0;
+    for (const [card, stops] of writers) {
+      const before = stops.filter((s) => s.at < h.at);
+      if (own.has(card) || !before.length) continue;
+      const ledgers = before.map((s) => editsOf(s.id));
+      const touches = (p: string) => files.some((f) => p === f || p.endsWith(`/${f}`));
+      if (ledgers.some((l) => l?.paths.some(touches))) hit.push(card);
+      // A writer with no ledger, or a gap in it, may have made the edit that is not found.
+      else if (ledgers.some((l) => !l?.whole)) unread++;
+    }
+    if (hit.length === 1 && !unread) return `card ${hit[0]} (PR #${pr.get(hit[0] as string)})`;
+    if (hit.length > 1) return `not known: ${hit.length} cards with a PR changed its file`;
+    if (unread)
+      return `not known: ${unread} card(s) with a PR left no whole steps ledger to say what they changed`;
+    return "not known: no earlier card with a PR on record changed its file";
+  };
+}
+
 function readFolder(path: string, n: number) {
   const folder: RepeatFolder = { n, events: 0, failures: 0, defects: 0, notes: [] };
-  const out = { folder, hits: [] as Hit[], names: [] as string[], pages: [] as string[] };
+  const out = {
+    ...{ folder, hits: [] as Hit[], names: [] as string[], pages: [] as string[] },
+    record: undefined as ReadRecord | undefined,
+  };
   const dir = parityDir(path);
   const error = (why: string) => {
     folder.error = why;
@@ -248,6 +337,9 @@ function readFolder(path: string, n: number) {
   }
   const base = { n, origin: folder.origin, stack: folder.stack ?? "unknown", dir };
   out.hits = hitsOf(events, base, folder.notes);
+  out.record = readRecord(dir, events, folder.notes);
+  const shipped = shippedBy(dir, events);
+  for (const h of out.hits) if (h.type === "defect") h.shipped = shipped(h);
   folder.failures = out.hits.filter((h) => h.type === "failure").length;
   folder.defects = out.hits.filter((h) => h.type === "defect").length;
   // The plugin's records hold no verdict, and most of its stops say no result: "0" there is not "none".
@@ -281,60 +373,160 @@ export function knowledgeRoot(): string | undefined {
 interface Knowledge {
   root?: string;
   files: Array<{ rel: string; text: string }>;
+  /** `INDEX.md`'s "when to load" cues an agent routes by: each quoted error or phrase, normalized, and its file. */
+  cues: Array<{ rel: string; cue: string }>;
   error?: string;
 }
 
+/**
+ * The quoted parts of each `INDEX.md` row's "when to load" cell. Only quoted ones: they are what an agent sees in an
+ * error, and an index row's prose ("Broken links") would match every failure that says either word.
+ */
+function indexCues(text: string, files: Set<string>): Knowledge["cues"] {
+  const cues: Knowledge["cues"] = [];
+  for (const row of text.split("\n")) {
+    const m = row.match(/^\|\s*`(?:skills\/knowledge\/)?([^`]+\.md)`\s*\|(.*)\|\s*$/);
+    if (!m || !files.has(m[1] as string)) continue;
+    for (const q of (m[2] as string).matchAll(/"([^"]+)"|`([^`]+)`/g)) {
+      const cue = signatureOf(q[1] ?? q[2] ?? "");
+      if (usable(cue)) cues.push({ rel: m[1] as string, cue });
+    }
+  }
+  return cues;
+}
+
 function readKnowledge(root: string | undefined): Knowledge {
-  if (!root) return { files: [], error: "no skills/knowledge/ found (give --knowledge <dir>)" };
+  if (!root)
+    return { files: [], cues: [], error: "no skills/knowledge/ found (give --knowledge <dir>)" };
   const files: Knowledge["files"] = [];
+  let index = "";
   const walk = (d: string) => {
     for (const f of readdirSync(d, { withFileTypes: true })) {
       const p = join(d, f.name);
       if (f.isDirectory()) walk(p);
-      else if (f.name.endsWith(".md"))
-        files.push({
-          rel: relative(root, p).split(sep).join("/"),
-          text: signatureOf(readFileSync(p, "utf8")),
-        });
+      else if (f.name.endsWith(".md")) {
+        const raw = readFileSync(p, "utf8");
+        const rel = relative(root, p).split(sep).join("/");
+        if (rel === "INDEX.md") index = raw;
+        files.push({ rel, text: signatureOf(raw) });
+      }
     }
   };
   try {
     walk(root);
   } catch (e) {
-    return { root, files: [], error: `${(e as Error).message.split("\n")[0]}` };
+    return { root, files: [], cues: [], error: `${(e as Error).message.split("\n")[0]}` };
   }
   // A folder with no file searched nothing: "no file names it" would be a pass by default.
-  return files.length ? { root, files } : { root, files: [], error: "no .md file in it" };
+  if (!files.length) return { root, files: [], cues: [], error: "no .md file in it" };
+  return { root, files, cues: indexCues(index, new Set(files.map((f) => f.rel))) };
 }
 
-/** Did this dispatch read one of these files? From its steps ledger; `unknown` without a whole one. */
-function read(
-  dir: string,
-  dispatch: string | undefined,
-  files: string[],
-): "yes" | "no" | "unknown" {
-  if (!dispatch) return "unknown";
-  let ledger: ReturnType<typeof readWholeSteps>;
-  try {
-    ledger = readWholeSteps(dir, dispatch);
-  } catch {
-    return "unknown";
+/** What one migration's record says about reads, read once per folder. */
+export interface ReadRecord {
+  dir: string;
+  /** Dispatch id → its role and when it started and stopped. */
+  starts: Map<string, { role: string; at: string }>;
+  stops: Map<string, string>;
+  /** The plugin's `ref-read` of a knowledge file: a role and a time, never a dispatch. */
+  refReads: Array<{ role: string; at: string; rel: string }>;
+  /** The hub's `lessons-given`. */
+  given: Array<{ dispatch: string; at: string; ids: string[] }>;
+  /** Lessons on record and when they existed from: run findings (`lesson-proposed`) and this migration's lessons. */
+  lessons: Array<{ id: string; at: string; signature: string }>;
+  /** `lessons.json` is there and could not be read: a lesson in it may cover what nothing else does. */
+  lessonsUnread?: boolean;
+}
+
+function readRecord(dir: string, events: MigrationEvent[], notes: string[]): ReadRecord {
+  const rec: ReadRecord = {
+    ...{ dir, starts: new Map(), stops: new Map(), refReads: [], given: [], lessons: [] },
+  };
+  for (const e of events) {
+    const id = str(e.id);
+    if (e.type === "agent-start" && id) rec.starts.set(id, { role: role(e.agent), at: e.ts });
+    else if (e.type === "agent-stop" && id) rec.stops.set(id, e.ts);
+    else if (e.type === "ref-read" && str(e.path)?.startsWith("skills/knowledge/"))
+      rec.refReads.push({
+        ...{ role: role(e.agent), at: e.ts },
+        rel: String(e.path).slice("skills/knowledge/".length),
+      });
+    else if (e.type === "lessons-given" && str(e.dispatchId))
+      rec.given.push({
+        ...{ dispatch: String(e.dispatchId), at: e.ts },
+        ids: Array.isArray(e.ids) ? e.ids.map(String) : [],
+      });
+    else if (e.type === "lesson-proposed" && str(e.id) && str(e.signature))
+      rec.lessons.push({ id: String(e.id), at: e.ts, signature: String(e.signature) });
   }
-  if (ledger.status !== "ok") return "unknown";
-  const hit = ledger.steps.some((s) => {
-    if (s.type !== "tool-start" || s.toolName !== "Read") return false;
-    const p = String((s.input as { file_path?: unknown } | undefined)?.file_path ?? "").replace(
-      /\\/g,
-      "/",
-    );
-    return files.some((f) => p.endsWith(`/knowledge/${f}`));
-  });
-  // A gap may hold the read: only a whole ledger says "never read".
-  return hit ? "yes" : ledger.gaps.length ? "unknown" : "no";
+  try {
+    for (const l of readLessons(dir))
+      if (l.match?.signature)
+        rec.lessons.push({ id: l.id, at: l.createdAt, signature: l.match.signature });
+  } catch {
+    rec.lessonsUnread = true;
+    notes.push("lessons.json could not be read: what it may cover is not known");
+  }
+  return rec;
 }
 
-function gapOf(hits: Hit[], k: Knowledge): Pick<RepeatGroup, "gap" | "why" | "files" | "reads"> {
-  const reads = { loaded: 0, notLoaded: 0, unknown: 0 };
+type Read = "yes" | "no" | "unknown";
+
+/**
+ * Did the dispatch that made the change open what covers it, before `until`? Any one record saying yes is a yes;
+ * a no takes a record of that dispatch's reads that shows other reads and not this one. Nothing recorded = unknown.
+ */
+function readBy(rec: ReadRecord, h: Hit, files: string[], lessons: Set<string>): Read {
+  const maker = h.maker;
+  if (!maker) return "unknown";
+  // A failure is the dispatch's own stop; a defect was in the change, so what it read before it stopped.
+  const until = h.type === "failure" ? h.at : (rec.stops.get(maker) ?? h.at);
+  if (
+    rec.given.some(
+      (g) => g.dispatch === maker && g.at <= until && g.ids.some((id) => lessons.has(id)),
+    )
+  )
+    return "yes";
+  let recorded = false;
+  const ledger = ledgerOf(rec.dir, maker);
+  if (ledger) {
+    const reads = ledger.steps.filter((s) => s.type === "tool-start" && s.toolName === "Read");
+    if (
+      reads.some((s) =>
+        files.some((f) => toolPath(s).replace(/\\/g, "/").endsWith(`/knowledge/${f}`)),
+      )
+    )
+      return "yes";
+    // A ledger with a gap, or no read at all, may be one that did not record this one.
+    recorded = ledger.whole && reads.length > 0;
+  }
+  const start = rec.starts.get(maker);
+  if (start) {
+    const mine = rec.refReads.filter(
+      (r) => r.role === start.role && r.at >= start.at && r.at <= until,
+    );
+    // Another dispatch of the role open in the same window could have made any of these reads.
+    const shared = [...rec.starts].some(
+      ([id, s]) =>
+        id !== maker &&
+        s.role === start.role &&
+        s.at <= until &&
+        (rec.stops.get(id) ?? "￿") >= start.at,
+    );
+    if (!shared && mine.length) {
+      if (mine.some((r) => files.includes(r.rel))) return "yes";
+      recorded = true;
+    }
+  }
+  return recorded ? "no" : "unknown";
+}
+
+function gapOf(
+  hits: Hit[],
+  k: Knowledge,
+  recs: Map<string, ReadRecord>,
+): Pick<RepeatGroup, "gap" | "why" | "files" | "reads"> {
+  const reads = { loaded: 0, notLoaded: 0, unknown: 0, uncovered: 0 };
   const term = hits[0]?.term ?? "";
   if (k.error)
     return { gap: "unknown", why: `no knowledge was read: ${k.error}`, files: [], reads };
@@ -345,35 +537,67 @@ function gapOf(hits: Hit[], k: Knowledge): Pick<RepeatGroup, "gap" | "why" | "fi
       files: [],
       reads,
     };
-  const files = k.files.filter((f) => names(f.text, term)).map((f) => f.rel);
-  if (!files.length)
+  const files = [
+    ...new Set([
+      ...k.files.filter((f) => names(f.text, term)).map((f) => f.rel),
+      ...k.cues.filter((c) => names(term, c.cue)).map((c) => c.rel),
+    ]),
+  ].sort();
+  const covers = (s: string) => s === term || names(term, s);
+  const lessonsSeen = new Set<string>();
+  const makers = new Map<string, Read | "uncovered">();
+  for (const h of hits) {
+    const rec = recs.get(h.dir);
+    // Only a lesson that existed before it: one written from this failure covered nothing at the time.
+    const lessons = new Set(
+      (rec?.lessons ?? [])
+        .filter((l) => l.at < h.at && covers(signatureOf(l.signature)))
+        .map((l) => l.id),
+    );
+    for (const id of lessons) lessonsSeen.add(id);
+    const at = `${h.dir}\u0000${h.maker ?? `?${h.line}`}`;
+    if (makers.has(at)) continue;
+    if (!files.length && !lessons.size) makers.set(at, "uncovered");
+    else makers.set(at, rec ? readBy(rec, h, files, lessons) : "unknown");
+  }
+  const covering = [...files, ...[...lessonsSeen].sort().map((id) => `lesson ${id}`)];
+  for (const v of makers.values())
+    if (v === "uncovered") reads.uncovered++;
+    else reads[v === "yes" ? "loaded" : v === "no" ? "notLoaded" : "unknown"]++;
+  if (!covering.length && hits.some((h) => recs.get(h.dir)?.lessonsUnread))
     return {
-      gap: "no-file",
-      why: `none of ${k.files.length} knowledge file(s) names it`,
-      files,
+      gap: "unknown",
+      why: "no knowledge file names it, and a lessons.json that could not be read may",
+      files: [],
       reads,
     };
-  const makers = new Map<string, "yes" | "no" | "unknown">();
-  for (const h of hits) {
-    const at = `${h.dir}\u0000${h.maker ?? `?${h.line}`}`;
-    if (!makers.has(at)) makers.set(at, read(h.dir, h.maker, files));
-  }
-  for (const v of makers.values())
-    reads[v === "yes" ? "loaded" : v === "no" ? "notLoaded" : "unknown"]++;
-  const of = `${makers.size} dispatch(es) that made the change`;
+  if (!covering.length)
+    return {
+      gap: "no-knowledge",
+      why: `none of ${k.files.length} knowledge file(s), the index's cues or a lesson on record before it names it`,
+      files: [],
+      reads,
+    };
+  const of = `${makers.size - reads.uncovered} dispatch(es) that made the change with something covering it`;
+  const left = reads.uncovered ? `; ${reads.uncovered} had nothing covering it yet` : "";
   if (reads.loaded)
     return {
       gap: "loaded",
-      why: `${reads.loaded} of ${of} read it: the file did not prevent it`,
-      files,
+      why: `${reads.loaded} of ${of} opened it or were given it: it did not prevent it${left}`,
+      files: covering,
       reads,
     };
   if (!reads.unknown)
-    return { gap: "not-loaded", why: `none of ${of} read it: a routing gap`, files, reads };
+    return {
+      gap: "not-loaded",
+      why: `none of ${of} opened it, by their reads on record: a routing gap${left}`,
+      files: covering,
+      reads,
+    };
   return {
     gap: "unknown",
-    why: `${reads.unknown} of ${of} left no whole steps ledger (or none is linked to the change)`,
-    files,
+    why: `${reads.unknown} of ${of} left no record of what they read (or none is linked to the change)${left}`,
+    files: covering,
     reads,
   };
 }
@@ -388,12 +612,14 @@ export function readRepeats(
   const k = readKnowledge(o.knowledge ? resolve(o.knowledge) : knowledgeRoot());
   const folders: RepeatFolder[] = [];
   const all: Hit[] = [];
+  const recs = new Map<string, ReadRecord>();
   const words = new Set<string>();
   const pages = new Set<string>();
   paths.forEach((p, i) => {
     const r = readFolder(p, i + 1);
     folders.push(r.folder);
     all.push(...r.hits);
+    if (r.record) recs.set(r.record.dir, r.record);
     for (const w of r.names) words.add(w);
     for (const pg of r.pages) pages.add(pg);
   });
@@ -418,6 +644,7 @@ export function readRepeats(
       (h): Pointer => ({
         ...{ folder: h.n, origin: h.origin, line: h.line, card: h.card },
         ...{ change: h.change ?? "not recorded", dispatch: h.dispatch },
+        ...(h.shipped ? { shipped: h.shipped } : {}),
       }),
     );
     groups.push({
@@ -427,7 +654,7 @@ export function readRepeats(
       dispatches: count((h) => (h.dispatch ? `${h.origin}\u0000${h.dispatch}` : undefined)),
       roles: [...new Set(hits.map((h) => h.role))].sort(),
       stacks: [...new Set(hits.map((h) => h.stack))].sort(),
-      ...gapOf(hits, k),
+      ...gapOf(hits, k, recs),
       examples: [...new Set(hits.map((h) => h.text))].slice(0, MAX_EXAMPLES),
       pointers: pointers.slice(0, MAX_POINTERS),
       more: Math.max(0, pointers.length - MAX_POINTERS),
@@ -476,6 +703,7 @@ export function viewOf(r: Repeats) {
         card: d(p.card, 80),
         change: d(p.change, 80) as string,
         dispatch: d(p.dispatch, 40),
+        shipped: d(p.shipped, 120),
       })),
     })),
     single: r.single,
@@ -483,13 +711,13 @@ export function viewOf(r: Repeats) {
 }
 
 const KIND: Record<GapKind, string> = {
-  "no-file": "no knowledge file names it",
-  "not-loaded": "a knowledge file names it, and the dispatches never read it (routing)",
-  loaded: "a knowledge file names it, and a dispatch read it",
+  "no-knowledge": "no knowledge file or lesson covers it",
+  "not-loaded": "something covers it, and the dispatches never opened it (routing)",
+  loaded: "something covers it, and a dispatch opened it",
   unknown: "not known from the record",
 };
 const pointerLine = (p: Pointer) =>
-  `folder ${p.folder} (${p.origin}) events line ${p.line ?? "?"}${p.card ? `, card ${p.card}` : ""}, change of ${p.change}${p.dispatch ? `, dispatch ${p.dispatch}` : ""}`;
+  `folder ${p.folder} (${p.origin}) events line ${p.line ?? "?"}${p.card ? `, card ${p.card}` : ""}, change of ${p.change}${p.dispatch ? `, dispatch ${p.dispatch}` : ""}${p.shipped ? `, shipped by ${p.shipped}` : ""}`;
 
 export function renderRepeats(r: Repeats): string {
   const v = viewOf(r);
@@ -544,7 +772,7 @@ export function renderRepeats(r: Repeats): string {
 /** One draft for a person: the facts, and the parts only a person can write left as questions. Never adopted. */
 function draft(g: ReturnType<typeof viewOf>["groups"][number]): string {
   const next: Record<GapKind, string> = {
-    "no-file":
+    "no-knowledge":
       "Write the knowledge: which file under skills/knowledge/ should hold it, and what to do instead.",
     "not-loaded": `Route it: ${g.files.join(", ")} already names it. Which role and step should be sent there (skills/knowledge-map)?`,
     loaded: `Amend it: ${g.files.join(", ")} was read and the defect still happened. What does it miss?`,
