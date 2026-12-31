@@ -282,6 +282,23 @@ describe("the workflows step: files", () => {
     expect(onBranch("wrangler.jsonc")).toContain('"name": "acme"');
   });
 
+  it("a target deco does not host needs no site slug: a FastStore v4 tree is left as it is", async () => {
+    // The FastStore template's tree: no wrangler.jsonc, its own CI kept.
+    git(r.work, "rm", "-q", "wrangler.jsonc", ".github/workflows/deploy.yml");
+    writeFileSync(join(r.work, "discovery.config.js"), "module.exports = {}\n");
+    git(r.work, "add", "-A");
+    pushed("faststore tree");
+    const head = git(r.remote, "rev-parse", BRANCH);
+    setup(
+      { platform: "faststore-v4", site: undefined, hosting: undefined },
+      { autonomy: CONFIRMED },
+    );
+    const d = deployer();
+    expect(await run(d)).toMatchObject({ status: "done", identity: "none", hosting: "none" });
+    expect(d.seen).toEqual([]);
+    expect(git(r.remote, "rev-parse", BRANCH)).toBe(head);
+  });
+
   it("refuses a tree that is not the target's yet, and a target that is not the checkout's", async () => {
     git(r.work, "rm", "-q", "wrangler.jsonc");
     pushed("source tree");

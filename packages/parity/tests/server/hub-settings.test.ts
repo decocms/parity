@@ -45,7 +45,7 @@ describe("settings store", () => {
     s.apply({ set: { notifyUrl: HOOK, publicUrl: "https://hub.example.com" } });
     const v = s.view();
     expect(v).toHaveLength(SETTING_KEYS.length);
-    expect(v).toHaveLength(11);
+    expect(v).toHaveLength(12);
     expect(JSON.stringify(v)).not.toContain(TOKEN);
     expect(JSON.stringify(v)).not.toContain("SECRET-WEBHOOK-PATH");
     expect(v.find((k) => k.key === "notifyUrl")).toEqual({ key: "notifyUrl", secret: true, set: true, source: "file", locked: false });
@@ -233,7 +233,7 @@ describe("the settings API", () => {
     expect(put.status).toBe(200);
     for (const r of [put, await call("GET", "/api/hub-settings", { token: TOKEN })]) {
       const keys = r.json().keys as Array<{ key: string; secret: boolean; set: boolean; source: string | null; value?: string }>;
-      expect(keys).toHaveLength(11); // floor: all eleven keys are listed
+      expect(keys).toHaveLength(12); // floor: all twelve keys are listed
       const hook = keys.find((k) => k.key === "notifyUrl");
       expect(hook).toEqual({ key: "notifyUrl", secret: true, set: true, source: "file", locked: false });
       for (const k of keys.filter((x) => x.secret)) expect(k.value).toBeUndefined();
@@ -284,6 +284,30 @@ describe("the settings API", () => {
     writeFileSync(file, JSON.stringify({ token: TOKEN, adminToken: ADMIN }));
     await start({ token: undefined, adminToken: undefined });
   };
+
+  it("machine prices: refused when malformed, and /api/cost prices with what the page saved, at once (#1072)", async () => {
+    await start();
+    const dir = join(tmp.path, "mig", ".parity");
+    writeFileSync(
+      join(dir, "events.jsonl"),
+      [
+        { ts: "2026-12-01T10:00:00.000Z", type: "span-start", spanId: "a", kind: "task", task: "t", worker: "w", workerKind: "local" },
+        { ts: "2026-12-01T12:00:00.000Z", type: "span-stop", spanId: "a", kind: "task", result: "done", ms: 7_200_000 },
+      ]
+        .map((e) => JSON.stringify(e))
+        .join("\n"),
+    );
+    const before = (await call("GET", "/api/cost", { token: TOKEN })).json();
+    expect(before.total.machine).toMatchObject({ seconds: 7200, usd: null, price: "not set" });
+    const bad = await call("PUT", "/api/hub-settings", { token: TOKEN, admin: ADMIN, body: { set: { machinePrices: '{"local":{"watts":100}}' } } });
+    expect(bad.status).toBe(400);
+    expect(bad.json().error).toMatch(/needs usdPerHour, or watts and usdPerKwh/);
+    const put = await call("PUT", "/api/hub-settings", { token: TOKEN, admin: ADMIN, body: { set: { machinePrices: '{"local": {"usdPerHour": 0.5}}' } } });
+    expect(put.status).toBe(200);
+    const after = (await call("GET", "/api/cost", { token: TOKEN })).json();
+    expect(after.total.machine).toMatchObject({ seconds: 7200, usd: 1, price: "set" });
+    expect((await call("GET", "/api/cost?by=nope", { token: TOKEN })).status).toBe(400);
+  });
 
   it("a token given by flag cannot be rotated from the page (it would not survive a restart)", async () => {
     await start();

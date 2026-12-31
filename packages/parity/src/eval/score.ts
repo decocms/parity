@@ -52,7 +52,7 @@ export function killGroup(c: ChildProcess): void {
   }
 }
 
-interface Started {
+export interface Started {
   child: ChildProcess;
   output: () => string;
   /** Resolves with the exit code; null when it was killed or could not start. */

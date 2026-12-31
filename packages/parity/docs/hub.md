@@ -565,6 +565,23 @@ although both sides answered, a slow command (no per-command budget exists), spe
 measurement that drifted on an unchanged candidate. Agents still report those with `parity feedback record`.
 `parity loop page|run` print how many were recorded, and `page-loop-end` / `run-loop-end` carry `feedback`.
 
+### What agents find out, for the others (#1073)
+
+A page loop and the porting loop give each agent what others found on this store that fits its task, and read what it
+found from the end of its report. A finding reaches the next agent at once, on this machine or in a container,
+marked as not proven; it becomes a lesson only when the change was merged, measured at the target and passed QA. The
+rules are in [`docs/lessons.md`](../../../docs/lessons.md). The other steps (scaffold, discovery, conventions,
+content, round checks) neither give nor take.
+
+| Event | What it says |
+| --- | --- |
+| `lesson-proposed` | a finding, with the dispatch, role and card it came from |
+| `lessons-given` | the ids a dispatch got; `known`: those whose signature it had to solve |
+| `lessons-used` | the ids the agent said it `used`, or found `wrong` |
+| `lesson-withdrawn` | a finding taken out by a person or by a reversed change |
+| `lesson-learned` | a finding the record proved, now a lesson |
+| `lesson-outcome` | a merged card: closed at first pass or not, and what its writers were given and used |
+
 ### Workflows and previews
 
 `runWorkflows` (`src/hub/workflows.ts`) is the `workflows` phase, on the migration branch, which has to be the
@@ -931,6 +948,7 @@ never override what the process was started with, or the page would show a value
 | `publicUrl` | `--public-url` / `PARITY_HUB_PUBLIC_URL` | live (the link in each alert) |
 | `prodUrl`, `candUrl` (defaults for the side-by-side panes) | `--prod`, `--cand` | at the next start, for migrations that do not set their own |
 | `chatUrl`, `chatRoom`, `chatBotId`, `chatBotToken`, `chatSigningSecret` (the deco.chat bot) | env only: `PARITY_HUB_CHAT_URL`, `_ROOM`, `_BOT_ID`, `_BOT_TOKEN`, `_SIGNING_SECRET` | live |
+| `machinePrices` (price per kind of worker, JSON: see `parity cost` in `cli.md`) | env only: `PARITY_MACHINE_PRICES` | live: `GET /api/cost` and `COST` read it on each call |
 | `token` | `--token` / `PARITY_HUB_TOKEN` | live |
 | `adminToken` | `--admin-token` / `PARITY_HUB_ADMIN_TOKEN` | live |
 
@@ -1158,6 +1176,10 @@ The Overview carries two panels and one sentence (all read-only, all also MCP to
   per-round overhead (`rounds[].activeMs - agentWallMs`). Fewer than 10 timed agent runs: "sem dados suficientes: N de 10", never a
   number. A kind with fewer than 3 runs borrows the pooled figure and says so. Ceiling: one migration's own history
   (`src/hub/estimate.ts`).
+- **Cost** (`GET /api/cost[?by=page|card|phase|role|worker|step]`, `COST`): model plus machine, measured and estimated apart, the
+  same JSON as `parity cost --json`. Machine seconds are priced with the settings page's `machinePrices`; none set = the time
+  and `price: "not set"`, never 0. With sign-in and several organizations the hub-wide price reaches no migration, like the
+  other hub-wide values. Server side only: no panel draws it yet.
 - **Capacity** (`GET /api/capacity`, `CAPACITY`; unscoped in the wizard): "esta maquina aguenta N agentes em paralelo (limitado por
   RAM/CPU)", from `decideCapacity` with `budget.maxParallel` as the ceiling. It is a reading of this machine right now: 0 slots
   while agents are already loading it is a true answer, and the estimate then assumes one at a time.

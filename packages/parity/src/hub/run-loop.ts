@@ -273,7 +273,7 @@ export async function runRunLoop(
     const { torn } = readQuestionLines(dir);
     if (torn)
       throw new Error(
-        `${join(dir, "questions.jsonl")} has ${torn} line${torn > 1 ? "s" : ""} that do not parse: one may be an open question. Repair or remove ${torn > 1 ? "them" : "it"}, then start the run again`,
+        `${join(dir, "questions.jsonl")} has ${torn} line${torn > 1 ? "s" : ""} that cannot be read: one may be an open question. Repair or remove ${torn > 1 ? "them" : "it"}, then start the run again`,
       );
     // As in the page loop: only a "retry" goes on after it said it made no progress.
     const old = readQuestions(dir)

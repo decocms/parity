@@ -191,10 +191,10 @@ export function agentsReport(
       },
       costUsd: priceable.length ? priceable.reduce((a, l) => a + (l.costUsd as number), 0) : null,
       // A floor when any run of the agent is not in the sum: unpriced, partly priced, or with no ledger
-      // line at all (still running, transcript not collected yet).
+      // line at all (still running, transcript not collected yet). A refused one never has a line, and cost nothing.
       costPartial:
         priceable.length > 0 &&
-        (rs.some((r) => !lineOf.has(r.key)) ||
+        (rs.some((r) => !isDenied(r) && !lineOf.has(r.key)) ||
           lines.length > priceable.length ||
           lines.some((l) => l.costPartial)),
       unpricedRuns: lines.length - priceable.length,

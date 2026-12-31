@@ -63,6 +63,12 @@ the whole directory. Each entry: path | when to load.
 |---|---|
 | `skills/knowledge/security/cms-html.md` | A port converts `innerHTML` to `dangerouslySetInnerHTML`, a section renders an `html`/rich-text CMS field, or JSON-LD is built from authored strings |
 
+## Known issues
+
+| Path | When to load |
+|---|---|
+| `skills/knowledge/known-issues/SKILL.md` | Target is TanStack + Deco and the symptom matches no other row, also when nothing prints an error: the index, by subject, of problems earlier migrations hit, each with its cause and how to check it |
+
 ## FastStore
 
 | Path | When to load |

@@ -11,6 +11,7 @@ import { CONTEXT_FILE } from "../storage/capture-store.ts";
 import { discoverRuns } from "../storage/fs.ts";
 import { defaultOutput } from "./data.ts";
 import type { Json, StepOutcome } from "./page-loop-record.ts";
+import { findingOf } from "./router-input.ts";
 import type { Decision, RouterCard } from "./router.ts";
 import { idOf } from "./router.ts";
 import { sourceRules } from "./source-rules.ts";
@@ -97,14 +98,9 @@ function rowsOf(page: string, x: StepContext) {
   );
 }
 
-export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepContext): string {
-  const { state, dir } = x;
-  const component = x.cards.find((c) => c.component)?.component;
-  const row = x.plan.components.find((c) => component && key(c.name) === key(component));
-  const triage = d.agent === "triager" || d.agent === "card-reviewer";
-  const issues = issuesFile(dir, d.page, d.round);
-  // What sent it back: a gate's blockers, a command's output, how the last attempt ended.
-  const before = d.refs.flatMap((ref) => {
+/** What sent it back: a gate's blockers, a command's output, how the last attempt ended. */
+function cameBack(d: Extract<Decision, { do: "dispatch" }>, x: StepContext): string[] {
+  return d.refs.flatMap((ref) => {
     const id = /^dispatch:(.*)$/.exec(ref)?.[1];
     if (!id) return [];
     const of = x.events.filter((e) => e.id === id);
@@ -116,6 +112,22 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
         : [end?.reason ?? end?.signal, end?.logUrl && `its log: ${end.logUrl}`];
     return reasons.filter(Boolean).map((r) => `- ${String(end?.step ?? end?.agent ?? id)}: ${r}`);
   });
+}
+/** The problem an agent is given, as text: what `shared-findings.ts` looks for a known signature in. */
+export const signalsOf = (d: Extract<Decision, { do: "dispatch" }>, x: StepContext): string[] => [
+  ...cameBack(d, x),
+  // The finding in full: the check's id is in its details, not on the card.
+  ...x.rows.map((r) => [r.id, r.title, JSON.stringify(findingOf(x.dir, r.findings))].join("\n")),
+  ...(x.measured ? [JSON.stringify(d.facts.issues ?? [])] : []),
+];
+
+export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepContext): string {
+  const { state, dir } = x;
+  const component = x.cards.find((c) => c.component)?.component;
+  const row = x.plan.components.find((c) => component && key(c.name) === key(component));
+  const triage = d.agent === "triager" || d.agent === "card-reviewer";
+  const issues = issuesFile(dir, d.page, d.round);
+  const before = cameBack(d, x);
   const facts: Record<string, unknown> = {
     target_dir: "the current directory",
     plan_path: join(dir, "migration-plan.json"),
@@ -134,7 +146,9 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
       ? {
           stage: state.stage ?? "pages",
           source_root: state.source?.repo ?? null,
-          platform: state.platform ?? state.target?.name,
+          // `target.platform` is what the hub's contract and the CLI's discovery record; `name` the older key. The
+          // triager picks its checks by it: with none, a FastStore target is graded as a deco one.
+          platform: state.target?.platform ?? state.platform ?? state.target?.name,
           issues_path: issues,
           target_repo: state.target?.repo,
         }

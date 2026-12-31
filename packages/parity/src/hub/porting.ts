@@ -39,7 +39,7 @@ import { claimLock, newRec, releaseLock, withWriteLock } from "./dir-lock.ts";
 import { remoteDefault, targetBranch } from "./dispatch-git.ts";
 import { machineCapacity } from "./milestones.ts";
 import { type GitAccess, withGitAccess } from "./org-git.ts";
-import { type Json, closeAgent } from "./page-loop-record.ts";
+import { type Json, closeAgent, resultOf } from "./page-loop-record.ts";
 import { AGENT_LIMITS } from "./page-loop-steps.ts";
 import type { PageLoopOutcome } from "./page-loop.ts";
 import { portingGit } from "./porting-git.ts";
@@ -47,6 +47,7 @@ import { type PortingInput, batchOf, loadPorting, runsOf, targetFile } from "./p
 import { type PortingDecision, routePorting } from "./porting-router.ts";
 import { ghCall } from "./pr-state.ts";
 import { redactSecrets } from "./redact.ts";
+import { lendKnowing } from "./shared-findings.ts";
 import { sourceRules } from "./source-rules.ts";
 import {
   type LocalWorkerOptions,
@@ -150,7 +151,8 @@ export async function runPorting(
     if (!r.ok) throw new Error(`the question could not be written: ${r.error}`);
   };
   const load = () => loadPorting(dir, deps.admits ?? (() => room(dir)));
-  const lend = (task: WorkerTask) => lendTo(deps.worker, task, signal, deps.renewMs);
+  const lend = (task: WorkerTask, signals: string[] = []) =>
+    lendKnowing(dir, task, signals, (t) => lendTo(deps.worker, t, signal, deps.renewMs));
 
   // ---- the batch --------------------------------------------------------------------------------------
   const baseBranch = async () => {
@@ -326,13 +328,16 @@ export async function runPorting(
     const about = { batch: b.id, step: "port", component: d.component, slot: d.slot };
     const limits = AGENT_LIMITS.porter as { maxTurns: number; maxBudgetUsd: number };
     start(about, async (id) => {
-      const out = await lend({
-        ...{ id, isolation: `port-slot-${d.slot}`, branch, write: true },
-        job: {
-          ...{ agent: "porter", prompt, ...limits },
-          task: { phase: "porting", component: d.component, attempt: d.attempt },
+      const out = await lend(
+        {
+          ...{ id, isolation: `port-slot-${d.slot}`, branch, write: true },
+          job: {
+            ...{ agent: "porter", prompt, ...limits },
+            task: { phase: "porting", component: d.component, attempt: d.attempt },
+          },
         },
-      });
+        refusals(s, d.component).map((r) => r.reason ?? ""),
+      );
       return dispatched(id, "porter", out);
     });
   }
@@ -415,7 +420,7 @@ export async function runPorting(
       gateScript(o.gates, nonce),
     ].join("\n");
     const r = await lend({
-      ...{ id, isolation: "port-check", branch: o.branch, write: false },
+      ...{ id, isolation: "port-check", branch: o.branch, write: false, step: "gate", sha: o.sha },
       job: { setup: [o.pm, "install"], argv: ["sh", "-c", script] },
     });
     if (r.status !== "done") return { error: r.reason ?? r.status };
@@ -555,7 +560,14 @@ export async function runPorting(
         ...(gates.length ? [gateScript(gates, nonce)] : []),
       ].join("\n");
       const r = await lend({
-        ...{ id, isolation: "port-check", branch: b?.branch ?? null, write: false },
+        ...{
+          id,
+          isolation: "port-check",
+          branch: b?.branch ?? null,
+          write: false,
+          step: "build",
+          sha,
+        },
         job: { setup: [pm, "install"], argv: ["sh", "-c", script, "build", sha] },
       });
       if (r.status !== "done") return { outcome: "error", reason: r.reason ?? r.status };
@@ -624,13 +636,16 @@ export async function runPorting(
     const limits = AGENT_LIMITS.builder as { maxTurns: number; maxBudgetUsd: number };
     // `from`: where it started, so that a builder killed after its push is told from one that changed nothing.
     start({ batch: b.id, step: "builder", from: b.sha }, async (id) => {
-      const out = await lend({
-        ...{ id, isolation: "port-check", branch: b.branch, write: true },
-        job: {
-          ...{ agent: "builder", prompt, ...limits },
-          task: { phase: "build-green", attempt: d.attempt },
+      const out = await lend(
+        {
+          ...{ id, isolation: "port-check", branch: b.branch, write: true },
+          job: {
+            ...{ agent: "builder", prompt, ...limits },
+            task: { phase: "build-green", attempt: d.attempt },
+          },
         },
-      });
+        [log.slice(-6_000)],
+      );
       const end = dispatched(id, "builder", out);
       const sha = await g.tip(b.branch);
       if (!sha || sha === b.sha)
@@ -824,18 +839,6 @@ const room = (dir: string) => {
   return capacityExitCode(machineCapacity(dir, max)) === 0;
 };
 const text = (v: unknown) => (typeof v === "string" && v ? v : undefined);
-/** The fields of the last `PARITY_RESULT` line that only a port has. */
-function resultOf(reply = ""): Json {
-  const line = reply
-    .split("\n")
-    .filter((l) => /PARITY_RESULT:\s*\{/.test(l))
-    .at(-1);
-  try {
-    return JSON.parse(line?.replace(/^.*?PARITY_RESULT:\s*/, "") ?? "{}") ?? {};
-  } catch {
-    return {};
-  }
-}
 
 // ---- what a porter is told ----------------------------------------------------------------------------
 
@@ -863,6 +866,14 @@ function captureOf(dir: string, row: PlanComponent): string | null {
   return file;
 }
 
+/** How the last attempts at a component ended. */
+const refusals = (s: PortingInput, component: string) =>
+  s.runs
+    .filter(
+      (r) => r.component === component && /^(failed|rejected|conflict)$/.test(r.outcome ?? ""),
+    )
+    .slice(-2);
+
 export function porterPrompt(
   dir: string,
   targetDir: string,
@@ -886,6 +897,9 @@ export function porterPrompt(
   const references = [
     target && `skills/target-${getTarget(target)?.id ?? target}/SKILL.md`,
     `skills/source-${state.source?.kind ?? plan.source.kind}/SKILL.md`,
+    // A live-only run has no `skills/source-live-only`: what the live site is (scout's `liveKind`, `vtex-io`) is the
+    // playbook of what a port from it silently drops.
+    state.source?.kind === "live-only" && `skills/source-${state.source?.liveKind}/SKILL.md`,
   ].filter((p) => p && existsSync(join(kit, p)));
   const facts: Record<string, unknown> = {
     component: JSON.stringify(row),
@@ -902,11 +916,7 @@ export function porterPrompt(
     branch: d.branch,
     batch_branch: d.batch,
   };
-  const before = s.runs
-    .filter(
-      (r) => r.component === d.component && /^(failed|rejected|conflict)$/.test(r.outcome ?? ""),
-    )
-    .slice(-2);
+  const before = refusals(s, d.component);
   return [
     `target: component=${JSON.stringify(d.component)}`,
     "",

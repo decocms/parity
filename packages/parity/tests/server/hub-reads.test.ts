@@ -263,6 +263,7 @@ describe("the tool answers what the route answers", () => {
     "/api/sessions/chat?key=orchestrator&call=t1": "command: bun test",
     "/api/sessions/chat?key=orchestrator&before=0:main:t": '"older":null',
     "/api/time": "porter",
+    "/api/cost?by=role": '"by":"role"',
     "/api/usage": '"costUsd":0.00051',
   };
   /** Fields the route has and the tool must not, each with its reason. */

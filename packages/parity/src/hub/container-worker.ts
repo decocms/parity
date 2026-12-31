@@ -22,9 +22,11 @@ import { createHash, randomBytes, randomInt } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 import { emitEvent } from "../events.ts";
 import { CLAIM_RENEW_MS } from "../migrate/plan.ts";
+import { TASK, openSpan, spanLine } from "../timeline/spans.ts";
 import { getPackageVersion } from "../util/version.ts";
 import { GOLDEN_AT, type Shipment, shipBrief } from "./container-brief.ts";
 import { readJson } from "./data.ts";
@@ -48,6 +50,8 @@ import {
   type WorkerTask,
   localWorker,
   slugOf,
+  spanResult,
+  taskAbout,
 } from "./worker.ts";
 
 export interface ContainerWorkerOptions extends Pick<LocalWorkerOptions, "credential" | "tools"> {
@@ -365,14 +369,23 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
   const held = new Map<string, () => Promise<void>>();
   const me = { pid: String(process.pid), started: startOf(process.pid) };
 
-  /** A file lock: another process of this machine counts, and a dead one does not. */
-  async function locked<T>(lock: string, signal: AbortSignal, f: () => Promise<T>): Promise<T> {
+  /** A file lock: another process of this machine counts, and a dead one does not. `waited`: how long, if not at once. */
+  async function locked<T>(
+    lock: string,
+    signal: AbortSignal,
+    f: () => Promise<T>,
+    waited?: (ms: number) => void,
+  ): Promise<T> {
     mkdirSync(dirname(lock), { recursive: true });
     const rec = newRec();
+    const t0 = performance.now();
+    let busy = false;
     while (!claimLock(lock, Number.POSITIVE_INFINITY, rec)) {
+      busy = true;
       signal.throwIfAborted();
       await delay(o.pollMs ?? 500);
     }
+    if (busy) waited?.(performance.now() - t0);
     try {
       return await f();
     } finally {
@@ -645,13 +658,36 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
   return {
     async run(t, { signal, beat }) {
       const timer = setInterval(beat, o.beatMs ?? CLAIM_RENEW_MS);
+      // The container's own pieces (checkout, install, build) stay in the container: `takeBack` keeps only the lines a
+      // dispatch writes about itself. Its task span is written here, with the size it was given.
+      const about = taskAbout(t, {
+        worker: `container-${slugOf(t.isolation)}`,
+        workerKind: "container",
+        memoryGB: sizeGB(o.memory ?? "8g"),
+        cpus: Number(o.cpus ?? "2") || undefined,
+      });
       try {
         beat();
         // The protocol's promise: one isolation key at a time, across this machine's processes too.
-        return await locked(join(dir, "containers", `${slugOf(t.isolation)}.lock`), signal, () => {
-          signal.throwIfAborted();
-          return inContainer(t, signal, beat, () => clearInterval(timer));
-        });
+        return await locked(
+          join(dir, "containers", `${slugOf(t.isolation)}.lock`),
+          signal,
+          async () => {
+            signal.throwIfAborted();
+            const close = openSpan(dir, TASK, about);
+            let out: TaskResult = { status: "failed", reason: "it ended without a result" };
+            try {
+              out = await inContainer(t, signal, beat, () => clearInterval(timer));
+              return out;
+            } catch (e) {
+              out = { status: signal.aborted ? "aborted" : "failed", reason: (e as Error).message };
+              throw e;
+            } finally {
+              close(spanResult(out));
+            }
+          },
+          (ms) => spanLine(dir, "wait:slot", ms, about),
+        );
       } catch (e) {
         return { status: signal.aborted ? "aborted" : "failed", reason: (e as Error).message };
       } finally {
@@ -668,6 +704,16 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
       return [];
     },
   };
+}
+
+/** Docker's `--memory` (`8g`, `512m`, bytes) in GiB, for the task span; undefined when it cannot be read. */
+export function sizeGB(v: string): number | undefined {
+  const m = /^(\d+(?:\.\d+)?)([bkmg]?)$/i.exec(v.trim());
+  if (!m) return undefined;
+  const per = { b: 2 ** -30, k: 2 ** -20, m: 2 ** -10, g: 1, "": 2 ** -30 }[
+    (m[2] ?? "").toLowerCase() as "g"
+  ];
+  return Math.round(Number(m[1]) * per * 100) / 100;
 }
 
 /** A local git's output as bytes (a bundle, an archive): no remote, no filter. */

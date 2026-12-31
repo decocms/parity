@@ -1707,6 +1707,14 @@ describe("hub: sign in with Studio", () => {
     };
     const say = async (d: string) =>
       (await b.write("/api/chat/say", "POST", { dir: d, text: "oi" })).status;
+    // The machine prices too, also when they come from the hub's own environment.
+    options.machinePrices = '{"local":{"usdPerHour":1}}';
+    vi.stubEnv("PARITY_MACHINE_PRICES", options.machinePrices);
+    appendFileSync(
+      join(dir, "events.jsonl"),
+      `${JSON.stringify({ ts: "2026-01-01T01:00:00Z", type: "span", kind: "task", ms: 3_600_000, workerKind: "local" })}\n`,
+    );
+    const machine = async () => (await (await b.go("/api/cost")).json()).total.machine;
     await start(options);
     await mention("e1");
     await vi.waitFor(() => expect(posted.join()).toContain("own-of-alpha"));
@@ -1714,6 +1722,7 @@ describe("hub: sign in with Studio", () => {
     expect(`${posted}${said}`).not.toContain(SECRET);
     await b.signIn();
     expect((await (await b.go("/api/context")).json()).candUrl).toBe(options.candUrl);
+    expect(await machine()).toMatchObject({ price: "set", usd: 1 });
     expect(await say(join(tmp.path, SECRET, ".parity"))).toBe(404);
     expect(await say(dir)).not.toBe(404);
 
@@ -1725,6 +1734,7 @@ describe("hub: sign in with Studio", () => {
     await mention("e2");
     await b.signIn();
     expect((await (await b.go("/api/context")).json()).candUrl).toBeNull();
+    expect(await machine()).toMatchObject({ price: "not set", seconds: 3600 });
     expect(await say(dir)).toBe(404);
     expect(said.join()).toContain("Não há migrações");
     expect(posted).toEqual([]);
