@@ -293,6 +293,71 @@ describe("parity inventory: an IO-shaped store", () => {
   });
 });
 
+describe("parity inventory: the kind the platform's markup says", () => {
+  it("wins over the URL for a page read; an unknown address answered with the home is one item", async () => {
+    const hero = (id: string): Array<[string, string]> => [
+      [`rich-text#${id}`, block("vtex", "rich-text", 0, `rich-text#${id}`)],
+    ];
+    const pages: Record<string, string> = {
+      "/": "store.home",
+      "/verao": "store.custom#verao", // a department's URL shape
+      "/roupas/camisas": "store.search#category", // a content page's
+      "/outlet": "store.home#outlet", // a home of its own, not the home
+      "/busca": "store.search#busca",
+      "/acesso-cliente": "store.login",
+      "/quebrado”": "store.home",
+      "/quebrado”/p": "store.home",
+    };
+    const store = await serve((raw) => {
+      const path = decodeURIComponent(raw);
+      if (path === "/sitemap.xml")
+        return [
+          200,
+          urlset(store.url, [...Object.keys(pages).filter((p) => !p.includes("”")), "/longe"]),
+        ];
+      const id = pages[path];
+      if (!id) return undefined;
+      const links = path === "/" ? `<a href="/quebrado”">x</a><a href="/quebrado”/p">y</a>` : "";
+      return [200, ioPage(id, hero(id), `<h1>${id}</h1>`, links)];
+    });
+    try {
+      const r = await crawlInventory({ prod: store.url, bounds: { delayMs: 0, sample: 4 } });
+      expect(r.ok).toBe(true);
+      if (!r.ok) return;
+      const inv = r.inventory;
+      const kind = (p: string) => {
+        const x = inv.routes.find((y) => decodeURIComponent(y.path) === p);
+        return [x?.kind, x?.kindFrom];
+      };
+      expect(kind("/")).toEqual(["home", "url"]);
+      expect(kind("/verao")).toEqual(["other", "page"]);
+      expect(kind("/roupas/camisas")).toEqual(["plp", "page"]);
+      expect(kind("/outlet")).toEqual(["other", "page"]);
+      expect(kind("/busca")).toEqual(["search", "page"]);
+      expect(kind("/longe")).toEqual(["plp", "url"]); // a 404: nothing said what it is
+      expect(inv.templates.map((t) => t.kind).sort()).toEqual([
+        "home",
+        "other",
+        "other",
+        "plp",
+        "search",
+      ]);
+      expect(inv.templates.find((t) => t.kind === "home")?.count).toBe(1);
+      const login = inv.routes.find((x) => x.path === "/acesso-cliente");
+      expect(login).toMatchObject({ kind: "auth", status: 200 });
+      expect(login?.notRead).toContain("the platform's own page");
+      const broken = inv.attention.filter((a) => decodeURIComponent(a.path).includes("quebrado”"));
+      expect(broken.map((a) => a.type)).toEqual(["home-copy", "home-copy"]);
+      expect(broken[0]?.detail).toContain("linked from /");
+      const copies = inv.routes.filter((x) => x.sameAs === "/");
+      expect(copies).toHaveLength(2);
+      expect(copies.every((x) => !x.template && x.kind !== "home")).toBe(true);
+    } finally {
+      await store.close();
+    }
+  });
+});
+
 // ---- a store of another platform ----------------------------------------------------------------------
 
 function plainStore(base: () => string) {

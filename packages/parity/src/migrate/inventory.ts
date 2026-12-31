@@ -19,6 +19,7 @@ import { join } from "node:path";
 import * as cheerio from "cheerio";
 import {
   type PlatformApp,
+  type PlatformPage,
   type PlatformSection,
   platformSections,
 } from "../engine/platforms/index.ts";
@@ -33,6 +34,10 @@ export type RouteSource = "sitemap" | "nav" | "crawl" | "platform";
 export interface InventoryRoute {
   path: string;
   kind: PageKind;
+  /** What gave `kind`: the platform's markup of the page read, or the shape of its URL. */
+  kindFrom?: "page" | "url";
+  /** It answered 200 with this route's page (the home's): no page of its own. */
+  sameAs?: string;
   /** Every place it was found, in the order found. */
   found: RouteSource[];
   /** The HTTP status when it was requested; absent = sampled out, never requested. 0 = no answer. */
@@ -70,7 +75,14 @@ export interface InventoryTemplate {
   of: { routes: number; read: number };
 }
 
-export type AttentionType = "landing" | "orphan" | "unlisted" | "redirect" | "error" | "not-read";
+export type AttentionType =
+  | "landing"
+  | "orphan"
+  | "unlisted"
+  | "redirect"
+  | "error"
+  | "not-read"
+  | "home-copy";
 
 export interface AttentionItem {
   type: AttentionType;
@@ -230,8 +242,9 @@ export function readStructure(html: string): PageStructure {
 export interface PageStructure {
   platform: string | null;
   sections: PlatformSection[];
-  /** Absent: the platform's markup does not say. */
+  /** Absent, as `page`: the platform's markup does not say. */
   apps?: Array<{ app: PlatformApp; in: string }>;
+  page?: PlatformPage;
 }
 
 /**
@@ -275,7 +288,10 @@ export interface CrawlRecord {
   sitemaps: Inventory["sitemaps"];
   outOfScope: number;
   /** In the order found. */
-  routes: Map<string, { kind: PageKind; found: RouteSource[]; linkedFrom: string[] }>;
+  routes: Map<
+    string,
+    { kind: PageKind; kindFrom?: "page" | "url"; found: RouteSource[]; linkedFrom: string[] }
+  >;
   /** Each request: its status, where it redirected, why it was not read, and what a read page held. */
   reads: Map<
     string,
@@ -285,6 +301,7 @@ export interface CrawlRecord {
       redirect?: string;
       notRead?: string;
       error?: string;
+      sameAs?: string;
       structure?: PageStructure;
     }
   >;
@@ -377,10 +394,12 @@ export function buildInventory(c: CrawlRecord): Inventory {
     routes.push({
       path,
       kind: r.kind,
+      kindFrom: r.kindFrom ?? "url",
       found: r.found,
       ...(read?.status !== undefined ? { status: read.status } : {}),
       ...(read?.redirect ? { redirect: read.redirect } : {}),
       ...(read?.notRead ? { notRead: read.notRead } : {}),
+      ...(read?.sameAs ? { sameAs: read.sameAs } : {}),
       ...(templateOf.has(path) ? { template: templateOf.get(path) } : {}),
       ...(r.linkedFrom.length ? { linkedFrom: r.linkedFrom.slice(0, MAX_LINKED_FROM) } : {}),
     });
@@ -394,6 +413,14 @@ export function buildInventory(c: CrawlRecord): Inventory {
     const linked = r.linkedFrom.length
       ? `, linked from ${r.linkedFrom.slice(0, 3).join(", ")}`
       : "";
+    if (read?.sameAs) {
+      attention.push({
+        type: "home-copy",
+        path,
+        detail: `HTTP 200 with the page of ${read.sameAs}: a broken address, not a page${linked}`,
+      });
+      continue;
+    }
     if (r.kind === "other" && templateOf.has(path))
       attention.push({
         type: "landing",

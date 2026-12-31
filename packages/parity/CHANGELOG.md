@@ -26,7 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   listed with where they are used. A page that is one anonymous wrapper is `not-read`, and an inventory where most
   pages are fails (exit 2; the hub stops before triage) instead of ending `complete`. `/checkout`, `/login` and
   `/account` are not requested and make no template; `/checkout` and `/cart` no longer classify as a listing. The
-  text output groups what to look at by type, and pages with megabytes of embedded JSON are parsed about ten times faster.
+  text output groups what to look at by type, and pages with megabytes of embedded JSON are parsed about ten times faster. The kind
+  of a page read is the one the platform's markup says, not its URL's (`kindFrom` on each route), and an address
+  that answers 200 with the home is a `home-copy` to look at, not a template.
 
 * **A hub starts with no migration (#1065).** `parity hub` on a machine without one stopped with "no such directory";
   now it starts empty and says where the first migration is created.

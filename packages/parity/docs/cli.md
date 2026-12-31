@@ -3190,7 +3190,10 @@ before any triage (#1066). Deterministic and model-free: plain GETs of the serve
   (robots.txt's `Sitemap:` lines and `/sitemap.xml`); header and footer links (`nav`) and body links (`crawl`)
   of the home and of every page read; what a platform adapter declares (`engine/platforms`, `routes`).
   Routes outside `routes.json` are counted (`outOfScope`), never read.
-- **Templates**: a page kind (`classifyPath`) plus the ordered sections it renders. The content of a page
+- **Kind**: for a page read, what the platform's markup says it is (VTEX IO's page id: `store.product`,
+  `store.search#…`, `store.custom#…`), else the shape of its URL; a route never read has only its URL.
+  `kindFrom: page | url` on each route says which.
+- **Templates**: a page kind plus the ordered sections it renders. The content of a page
   (which product, which price) never enters it, and neither does a section the markup renders for one
   viewport only (`md:hidden`, `responsive-layout.mobile`): two product pages are one template, and a
   phone-only banner is in `viewportOnly`, not a second template. Pages are read in two waves: the home, then
@@ -3211,8 +3214,9 @@ before any triage (#1066). Deterministic and model-free: plain GETs of the serve
 - **Attention**: `landing` (no storefront kind), `orphan` (a landing or content page in the sitemap that none
   of the pages read links to; products and categories are not judged, since this reads one level of
   listings), `unlisted` (linked, not in the sitemap), `redirect`, `error` (4xx/5xx or a soft 404, with who
-  links to it), `not-read` (a block page, a bot challenge, no answer, robots.txt, a page whose server HTML
-  holds no section or only one anonymous wrapper, or the platform's own page: `/checkout`, `/login`, `/account`
+  links to it), `home-copy` (an unknown or malformed address that answers 200 with the home:
+  no template, and no other item for it), `not-read` (a block page, a bot challenge, no answer, robots.txt, a
+  page whose server HTML holds no section or only one anonymous wrapper, or the platform's own page: `/checkout`, `/login`, `/account`
   are not requested). None of these is an empty page or a template. A route that redirects and is an orphan is
   one `redirect` item. The text output shows each type with its count and three examples; `--json` and
   `inventory.json` keep every item.

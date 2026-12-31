@@ -52,6 +52,7 @@ const PAGE_TIMEOUT_MS = 20_000;
 const MAX_SITEMAPS = 500;
 const MAX_SITEMAP_URLS = 50_000;
 const MAX_CRAWL_DELAY_MS = 10_000;
+const PLATFORM_OWN = "the platform's own page (checkout, login, account)";
 const PLATFORM_PAGE = /^\/(?:checkout|orderplaced)(?:\/|$)/i;
 const UA = "Mozilla/5.0 (compatible; parity-cli/0.1; +https://github.com/decocms/parity)";
 
@@ -217,11 +218,12 @@ export async function crawlInventory(o: CrawlOptions, deps: CrawlDeps = {}): Pro
   const reads: CrawlRecord["reads"] = new Map();
   let unknown = 0;
   let stack = "unknown";
+  let homeId: string | undefined;
   const readOne = async (path: string) => {
     // The commerce platform serves these on every storefront: nothing of them is ported.
     if (routes.get(path)?.kind === "auth" || PLATFORM_PAGE.test(path)) {
       reads.set(path, {
-        notRead: "the platform's own page (checkout, login, account): not requested",
+        notRead: `${PLATFORM_OWN}: not requested`,
       });
       return;
     }
@@ -260,6 +262,25 @@ export async function crawlInventory(o: CrawlOptions, deps: CrawlDeps = {}): Pro
       return;
     }
     const structure = readStructure(html);
+    const page = structure.page;
+    // An address the store does not know, answered with its home: neither a home nor a template. By the
+    // page's id and not its kind, since a theme may declare a second home (`#outlet`) on its own route.
+    if (path !== "/" && page && page.id === homeId) {
+      reads.set(path, { status: r.status, sameAs: "/" });
+      return;
+    }
+    const route = routes.get(path);
+    if (path === "/") homeId = page?.id;
+    else if (page && route) {
+      // `/` alone is the home. A listing at a search URL stays a search: the platform's id is one for both.
+      const said = page.kind === "home" ? "other" : page.kind;
+      if (!(said === "plp" && route.kind === "search")) route.kind = said;
+      route.kindFrom = "page";
+      if (said === "auth") {
+        reads.set(path, { status: r.status, notRead: PLATFORM_OWN });
+        return;
+      }
+    }
     const why = unrecognised(structure);
     if (why) {
       unknown++;
@@ -292,8 +313,10 @@ export async function crawlInventory(o: CrawlOptions, deps: CrawlDeps = {}): Pro
   const hasSitemap = () => sitemaps.urls > 0;
   const select = (): { take: string[]; all: number } => {
     const taken = new Map<string, number>();
+    // By the URL's kind, the only one an unread route has: a landing page read under a listing's URL
+    // spends the listings' sample, not the one of landing pages still to read.
     for (const p of reads.keys()) {
-      const k = routes.get(p)?.kind ?? "other";
+      const k = classifyPath(p);
       taken.set(k, (taken.get(k) ?? 0) + 1);
     }
     const want = (kind: string) => (kind === "home" ? 1 : kind === "other" ? b.maxOther : b.sample);

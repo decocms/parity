@@ -3,6 +3,7 @@
  * page (#916). One module per platform; generic code asks this registry instead of naming one.
  */
 import type { Platform } from "../../learned/platform.ts";
+import type { PageKind } from "../sitemap-discover.ts";
 import { decoAssetHosts, decoSections, decoStructure } from "./deco.ts";
 import { vtexAssetHosts, vtexLogin, vtexStructure } from "./vtex.ts";
 
@@ -95,6 +96,11 @@ export interface PlatformSection {
   viewport?: "mobile" | "desktop";
 }
 
+export interface PlatformPage {
+  id: string;
+  kind: PageKind;
+}
+
 /** How a platform's server HTML lists the page's sections, and the routes it declares. */
 export interface StructureAdapter {
   platform: Platform;
@@ -105,6 +111,11 @@ export interface StructureAdapter {
    * section's id, or the platform's own slot when it is outside every section (a tag manager).
    */
   apps?: (html: string) => Array<{ app: PlatformApp; in: string }>;
+  /**
+   * Which page the platform says it served: its own id, and the kind that id is of. Null = the markup
+   * does not say, and the URL is all there is.
+   */
+  page?: (html: string) => PlatformPage | null;
   /** A path on the site that answers with the routes the platform declares, and how to read it. */
   routes?: { path: string; parse: (body: unknown, base: string) => string[] };
 }
@@ -117,12 +128,19 @@ export function platformSections(html: string): {
   platform: Platform;
   sections: PlatformSection[];
   apps?: Array<{ app: PlatformApp; in: string }>;
+  page?: PlatformPage;
 } | null {
   for (const a of STRUCTURE_ADAPTERS) {
     const sections = a.sections(html);
     if (sections?.length) {
       const apps = a.apps?.(html);
-      return { platform: a.platform, sections, ...(apps ? { apps } : {}) };
+      const page = a.page?.(html);
+      return {
+        platform: a.platform,
+        sections,
+        ...(apps ? { apps } : {}),
+        ...(page ? { page } : {}),
+      };
     }
   }
   return null;

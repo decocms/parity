@@ -1,3 +1,4 @@
+import type { PageKind } from "../sitemap-discover.ts";
 import type { LoginAdapter, PlatformApp, PlatformSection, StructureAdapter } from "./index.ts";
 
 /**
@@ -119,10 +120,9 @@ function ioTree(html: string) {
   if (!rt?.extensions) return null;
   const all = rt.extensions;
   const keys = Object.keys(all);
-  const page =
-    typeof rt.page === "string" && keys.includes(rt.page)
-      ? rt.page
-      : keys.find((p) => !p.includes("/"));
+  const roots = keys.filter((p) => !p.includes("/"));
+  const named = typeof rt.page === "string" && keys.includes(rt.page) ? rt.page : null;
+  const page = named ?? roots[0];
   if (!page) return null;
   const ext = (path: string) => all[path] ?? {};
   const declared = (path: string) => !!(ext(path).blockId || ext(path).component);
@@ -146,13 +146,26 @@ function ioTree(html: string) {
     return SLOT.test(leaf) && declared(path) && !/^\$after_pixels(?:#|$)/.test(leaf);
   };
   return {
-    page,
+    /** The page's id; null when the runtime names none and the tree holds several. */
+    id: named ?? (roots.length === 1 ? page : null),
     paths,
     ext,
     sections: paths.filter(isSection),
     account: typeof rt.account === "string" ? rt.account.toLowerCase() : null,
   };
 }
+
+/**
+ * The kind of an IO page, from the route the theme declared for it (`store.search#category`, the
+ * instance after `#`). Every other route is a page of the store's own: `store.custom#…`, an app's.
+ */
+const PAGE_KINDS: Record<string, PageKind> = {
+  "store.home": "home",
+  "store.product": "pdp",
+  "store.search": "plp",
+  "store.login": "auth",
+  "store.account": "auth",
+};
 
 /** A section's id: its block's, without the slot it sits in. */
 const idOf = (path: string) => {
@@ -189,6 +202,10 @@ export const vtexStructure: StructureAdapter = {
             : {}),
       };
     });
+  },
+  page: (html) => {
+    const id = ioTree(html)?.id;
+    return id ? { id, kind: PAGE_KINDS[id.split("#")[0] as string] ?? "other" } : null;
   },
   apps: (html) => {
     const t = ioTree(html);
