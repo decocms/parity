@@ -1,6 +1,6 @@
 /** The activity log as rows: what an event says, which are new to the reader, and the day each belongs to. Pure. */
 import type { HubEvent } from "./hub.ts";
-import { S, stopWord } from "./strings.ts";
+import { S, phaseWord, statusWord, stopWord } from "./strings.ts";
 
 /** Bookkeeping that would bury the signal; ticked on, it all shows. */
 const NOISE = new Set(["work", "measure", "build", "test", "check", "setup", "agent-backgrounded", "run", "parity", "plan-mutation", "section", "context-restart", "span", "span-start", "span-stop"]);
@@ -34,6 +34,12 @@ const day = (ts: string) => new Date(ts).toDateString();
 /** A stop's `detail` is a sentence someone wrote; its `reason` is a code, said in words. Neither: the event's own word. */
 const stopLine = (e: HubEvent) => str(e.detail) || (str(e.reason) ? stopWord(str(e.reason)) : "") || S.event[e.type] || e.type;
 
+const FIELDS = ["text", "reason", "task", "name", "step", "key", "card"];
+/** An event nobody wrote a line for: the fields that say what it was about, and its name when it has none of them. */
+const fieldsLine = (e: HubEvent, keys: string[], n: number) =>
+  keys.map((k) => (k === "step" ? phaseWord(str(e[k], n)) : str(e[k], n))).filter(Boolean).join(" · ") || e.type;
+const move = (e: HubEvent) => `${str(e.name)}: ${statusWord(str(e.from)) || "—"} → ${statusWord(str(e.to))}`;
+
 /**
  * One line for an event in the activity table of "Detalhes" (hub-dashboard.tsx). Names a person searches for
  * (a commit message, a page path, a task) stay as written; an event nobody mapped shows its fields, or its raw name.
@@ -45,12 +51,12 @@ export function eventLine(e: HubEvent): string {
     case "commit": return `${s(e.page) ? `${s(e.page)} · ` : ""}${s(e.message ?? e.sha, 100) || S.feed.committed}`;
     case "phase-change": return S.feed.phase(s(e.phase ?? e.to), s(e.round));
     case "score": return `${S.feed.score(s(e.score), s(e.page))}${e.trend ? ` · ${s(e.trend, 90)}` : ""}`;
-    case "status": return `${s(e.name)}: ${s(e.from) || "—"} → ${s(e.to)}`;
+    case "status": return move(e);
     case "agent-start": return S.feed.started(s(e.task));
     case "agent-stop": return e.ok === false ? S.feed.stoppedBad : S.feed.finished;
     case "question-parked": return S.feed.parked(s(e.id));
     case "loop-stop": case "run-parked": case "paused": case "resumed": case "halt-start": case "halt-end": return stopLine(e);
-    default: return ["text", "reason", "task", "name", "page"].map((k) => s(e[k], 90)).filter(Boolean).join(" · ") || e.type;
+    default: return fieldsLine(e, [...FIELDS, "page"], 90);
   }
 }
 
@@ -79,12 +85,12 @@ export function activityRows(events: HubEvent[], noise: boolean): Row[] {
       case "commit": row = { ...base, what: commitMessage(e) + (e.pr ? ` · PR #${str(e.pr)}` : "") }; break;
       case "phase-change": row = { ...base, what: `${S.feed.phase(str(e.phase ?? e.to), str(e.round))}${e.note ? ` · ${str(e.note, 120)}` : ""}`, agent: "orquestrador" }; break;
       case "score": row = { ...base, what: `${S.feed.score(str(e.score), "")}${e.trend ? ` · ${str(e.trend, 100)}` : ""}`, result: { ok: true, text: str(e.score) } }; break;
-      case "status": row = { ...base, what: `${str(e.name)}: ${str(e.from) || "—"} → ${str(e.to)}`, component: str(e.kind) === "component" ? str(e.name) : undefined }; break;
+      case "status": row = { ...base, what: move(e), component: str(e.kind) === "component" ? str(e.name) : undefined }; break;
       case "question-parked": row = { ...base, what: `pergunta registrada (${str(e.id)})${e.question ? `: ${str(e.question, 140)}` : ""}` }; break;
       case "loop-stop": case "run-parked": case "paused": case "resumed": row = { ...base, what: stopLine(e), agent: "orquestrador" }; break;
       case "halt-start": case "halt-end": row = { ...base, what: stopLine(e) }; break;
       case "ref-read": row = { ...base, what: `leu ${str(e.path)}` }; break;
-      default: row = { ...base, what: ["text", "reason", "task", "name"].map((k) => str(e[k], 100)).filter(Boolean).join(" · ") || e.type };
+      default: row = { ...base, what: fieldsLine(e, FIELDS, 100) };
     }
     const prev = out.at(-1);
     if (prev && prev.type === row.type && prev.agent === row.agent && prev.what === row.what && day(prev.ts) === day(row.ts)) {

@@ -58,11 +58,14 @@ describe("the run's details say what happened in Portuguese", () => {
     [ev("commit"), "commit"],
     [ev("brand-new-event", { text: "something" }), "something"],
     [ev("brand-new-event"), "brand-new-event"],
+    [ev("status", { name: "Header", from: "pending", to: "done" }), "Header: Pendente → Pronto"],
+    [ev("status", { name: "Header", to: "brand-new" }), "Header: — → brand-new"],
+    [ev("step-start", { step: "measure", page: "/shoes" }), "medição · /shoes"],
   ];
   it.each(CASES)("the activity table's line for %o", (e, line) => {
     expect(eventLine(e)).toBe(line);
   });
-  it("covers the cases above", () => expect(CASES.length).toBe(16));
+  it("covers the cases above", () => expect(CASES.length).toBe(19));
 
   it("the activity screen says a stop and a halt the same way, and an unknown event by its name", () => {
     const rows = activityRows(
@@ -86,6 +89,8 @@ describe("the run's details say what happened in Portuguese", () => {
     expect(new Set(words).size).toBe(5);
     expect(V.varies(1)).toContain("1 região ");
     expect(V.varies(3)).toContain("3 regiões");
+    // A wrong size inside such a region still counts (expected-divergence.ts): the line must not promise more.
+    expect(V.varies(1)).toContain("tamanho errado conta");
     for (const w of words) expect(w.length).toBeGreaterThan(20);
   });
 });
