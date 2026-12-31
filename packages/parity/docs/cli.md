@@ -55,7 +55,7 @@
 | `parity readiness` | Is the migration ready to go live, from files on disk: eleven items `pass\|fail\|unknown` (including `coverage`: every plan page compared on both sides or waived), `unknown` never a pass; `--cutover` also judges the checklist's cutover items (the gate for done): go-live notes left in `migration.json`, or a `migration.json` that cannot be read, keep `cutover` `unknown` (exit 2) until every note is moved and the key deleted, and with nothing noted anywhere the `--json` field `cutoverNote` says so (see [qa-checklist.md](./qa-checklist.md#cutover-items)); `--milestone <id>` judges only that milestone's pages and flows (site-wide items stay, marked); `--json`; exit 0 ready, 1 fails, 2 could not judge ([hub.md](hub.md#what-it-can-change)). Items of a capability that is off are listed under `excluded` with the reason and hold nothing back ([capabilities.md](capabilities.md#what-off-does)). **Standalone QA:** with no `migration.json` and a `qa.json` (`parity qa init`), the profile decides which items apply. Items it turns off are listed under `excluded` (id, label, reason) and are never in `items`, never a pass; `ready` also needs a result item (`score` or `cards`) and a flow item judged. Every item reads only runs of the prod and (when named) candidate in `qa.json`: a run of another store in the same output dir is ignored and counted in the detail. `cards` reads the Studio board once `parity qa cards sync` has (open high/critical cards of the candidate fail it; a high finding of the newest run whose card went `done`/`merged` before the run started fails as a regression, after it is `unknown` until a run verifies the fix, `archived` is final; `unknown` when the last read failed, was of another candidate, is older than the newest run or than 48 h, or misses a high finding of the newest run; a board with no card of the site passes only on a run with no high finding, saying so), and until then the high/critical findings of the newest run that compared every `qa.json` page (labeled provisional: run findings, not board cards), `drift` is excluded (no source repo or cut is recorded; see [qa-profiles.md](qa-profiles.md#drift)), `qa-sweep` the sweep report's medium-and-up findings (an empty queue proves nothing here), `score` uses `qa.json`'s `target` and a run that compared every listed page; an item marked for human attestation is `unknown` until `parity qa attest`. Runs are read from whichever of `<dir>/parity-output` and the `parity-output` next to `<dir>` holds this site's newest run (the other is reported as `standalone.alsoFound`); `--output` picks one. An invalid `qa.json` is one `unknown` item naming its errors (exit 2), never skipped. `intake.json` never switches the mode (with `--milestone`, milestones come from `parity milestones`: `qa.json`'s own `milestones` first, then the intake's, resolved against `qa.json`'s pages), and a migration is unaffected |
 | `parity drift` | How far has the SOURCE repo moved since the migration cut / last reconcile? Commits + changed files grouped by path as JSON; exit 0 none, 1 drift, 2 could not tell ([below](#parity-drift--what-did-the-source-ship-since-the-cut)) |
 | `parity gate` | Pre-commit regression gate: did this change break a page that was fine at the last accepted state? One load per page x viewport against the candidate's OWN baseline (`gate-baseline.json`); exit 0 no regression with at least one page compared, 1 regression, 2 could not judge ([below](#parity-gate--did-this-change-break-a-page-that-was-fine)) |
-| `parity probe` | Read ONE page, fast, print only what was asked (compact JSON): section heights, WHICH links / images / text differ, console and requests by pattern, an element's box and style, whether a click lands. The replacement for a throwaway browser script ([below](#parity-probe--one-question-one-page-seconds)) |
+| `parity probe` | Read ONE page, fast, print only what was asked (a short answer; the full JSON in a file, or `--json`): section heights, WHICH links / images / text differ, console and requests by pattern, an element's box and style, whether a click lands. The replacement for a throwaway browser script ([below](#parity-probe--one-question-one-page-seconds)) |
 | `parity state get <name>` | The one reader for migration data that has no dedicated command: ONE registered `migration.json` key (never the whole ~200 KB file), `intake.json`, `rounds/handover.md`, or `events.jsonl` filtered by `--type` / `--since` / `--limit` (default 50, max 500). An unregistered name exits 2 with the place that data lives; an unset key prints `null` and says so on stderr ([below](#one-home-per-datum)) |
 | `parity state set <key>` / `merge [<key>]` / `append [<key>]` | The one writer of `migration.json`: `--json '<value>'` or `--file <path\|->`, `--init` for the first write of a new migration. Registered keys only (an unknown one fails with its home; `gates…` is a registered family), a pointer key (`intake`) cannot grow sub-keys, `source.snapshot` is never rewritten, the write is atomic (temp file + rename) and logs `state-set {key}`. `set` replaces one key; `merge` puts scalars and shallow-merges objects and **refuses a list** (it would drop older `decisions`/`queue` entries); `append` adds to a list and keeps the old entries. With no key, `merge`/`append` take an object of keys in one write |
 | `parity doctor` | Lists `migration.json` keys and `.parity/` entries outside the layout registry (a `scopePages` copy beside `routes.json`, an `intake` copy, `round0..N` keys, `migration-plan.local.json`, loose `golden-*` dirs and `.pid`/`.log` files) with the place the data belongs; `attic/` is ignored. Exit 0 clean, 1 strays, 2 nothing to check ([below](#one-home-per-datum)) |
@@ -1194,6 +1194,14 @@ against prod (that stays `parity run`). Flags: `--cand <url>` (required), `--pag
 baseline-derived list it names the pages exactly, so a brand-new route is gated as "new"),
 `--golden <dir>` (a `--record` recording: its pages, and prod's page height, interactive
 count and server HTML, size and content, so that a change toward prod is an improvement), `--update-baseline`, `--json`.
+
+**Output.** The text leads with `gate: exit <n>, <verdict> · <summary>`, then every cell that could not be
+judged (`! inconclusive <page> [<viewport>]: <reason>`), then per viewport a tally and the cells that moved
+(regressed, new, improved) with their first reason and how many more; unchanged cells are only counted.
+At most 8 cells per list, with `… N more`, and the whole text stays under 3,000 characters. The full result
+(the `--json` object: `exit`, `summary`, `counts`, `cells`, `degraded`, `timing`) is always written to
+`$TMPDIR/parity-out/gate-<time>-<id>.json`, named on the last line. `--json` prints that object instead; the
+hub reads it that way.
 
 **What it captures** per page x viewport, with one browser and strictly sequential navigations
 (a dev server degrades under concurrent and aborted requests): HTTP status, server HTML size,
@@ -2581,6 +2589,12 @@ parity heatmap --prod https://www.example.com/account --cand http://localhost:30
   --prod-storage-state .auth/prod.json --cand-storage-state .auth/cand.json
 ```
 
+**Text output: one line per cause.** A border colour or a shadow on one element differs in several regions, and
+each region used to be its own line. The text (and the brief the hub gives a fixer) joins regions whose deciding
+delta is the same element, property and both values into one line, `… in N regions, largest at x,y — w×h`; at most
+5 lines per viewport, then `… N more`. A region no delta explains is never joined. `--json` still lists every
+region as its own finding.
+
 **Judging a PR: `--base <url>` (#533).** Measuring a PR's preview against prod blames the PR for
 every difference main already carries (a theme colour, mirrored `space-x` margins). With
 `--base <the base branch's preview>` the base goes through the same capture against prod, and a
@@ -3253,6 +3267,16 @@ nothing, a side that did not answer, zero items on both sides, and an empty diff
 scroll are `inconclusive`, never `match`; a diff on such a page is reported with a `caveat`. `--allow-missing`
 turns "matched nothing" into a finding. One side only reads (`compared: false`).
 Exit 0 read and nothing differs, 1 differs, 2 could not read or compare.
+
+Output: a short answer by default, under 3,000 characters (a normal two-viewport read is well under
+2,500). First line `probe <page>: exit <n>, <verdict> · <summary>`; then the sources; then every read
+that could not be judged (`! <viewport> <mode> inconclusive: <reason>`, and unreadable sides), so an
+inconclusive read is never below a list of equal ones; then per viewport each side's status and page
+height, each mode that differs or was read one-sided with its counts and up to 5 entries (`… N more`
+when there are more), and the modes that match as one `equal:` count. `--console` lists only the
+messages NEW on cand, with a count per class (`newByClass` in the JSON). The full result is always
+written to `$TMPDIR/parity-out/probe-<time>-<id>.json`, named on the last line; `--json` (or
+`--pretty`) prints it instead, in the shape above.
 
 Timings, measured against a local production build with a recording as prod (one storefront, both
 viewports): cand alone at the gate's depth ~4 s per call; links/images/text/console with prod from the

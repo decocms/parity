@@ -12,8 +12,8 @@ tools: [Bash, Read, Grep, Glob, mcp__plugin_parity_context7__resolve-library-id,
 migration's fixed list of routes (production paths; `allow`, `deny` wins). Visit, probe, fetch, crawl
 and report ONLY paths it allows; a link that points outside is not followed, not judged and never
 becomes a finding or a card (a status check by `HEAD` is the most you may do). Never edit that
-file and never widen it: only the owner does, through `parity routes`. Check a path with
-`parity routes show --dir <target>/.parity --json` when unsure. No `routes_file` = no scope.
+file and never widen it: only the owner does. Before you probe or fetch a path the card did not name, check it
+with `parity routes show --dir <target>/.parity --json`. No `routes_file` = no scope.
 <!-- routes-scope:end -->
 
 To read a run's result use `parity summary <run> [--vs <run>]`, never `report.json`.
@@ -195,7 +195,10 @@ rejecting.
 
 ## Measure with `parity probe`, not with your own script
 
-One call, both viewports, prod from the recording, compact JSON, a few seconds per page
+One call, both viewports, prod from the recording, a few seconds per page. It prints a short
+answer: exit and summary first, anything it could not judge next, then what differs per viewport;
+the full JSON is in the file named on its last line. Read that file for the rest, never cut the
+output with `head`/`tail` and never measure twice to see more
 (measured on a real storefront: ~4 s for cand alone, 7-8 s for both sides and both
 viewports; the hand-written scripts it replaces took a 27 s median, 79 s at p90):
 
@@ -203,10 +206,12 @@ viewports; the hand-written scripts it replaces took a 27 s median, 79 s at p90)
 | --- | --- |
 | Where does each section start, how tall is it, per side? | `--sections` |
 | WHICH links / images / text differ (not how many)? | `--links` / `--images` / `--text`, scoped with `--within '<css>'` |
+| Which console errors are NEW on cand (hydration, section crash…)? | `--console`: lists only the new ones, counted by class; no grep |
 | Does this console message appear? | `--console --match '<regex>'` |
 | Which requests matched, with what status? | `--requests --match '<regex>'` |
 | Where is this element, what is its style? | `--select '<css>'` or `--text-anchor '<visible text>'` (`--ancestors 3`) |
 | Does this click work, what blocks it? | `--click '<css>'` or `--click 'text:<visible text>'` |
+| What markup does a page or element have, and how does it differ from prod? | not probe: `parity html --url <url> [--selector '<css>']`, or `--prod <url> --cand <url> --selector '<css>' --diff`, instead of a hand `curl` + grep. It is the DOM after load, deferred sections resolved; what the server sends before any script is still `curl` |
 
 ```
 parity probe --cand <cand_url> --golden <golden_dir> --page <path> --links --console --match 'hydrat|mismatch'
@@ -318,7 +323,7 @@ orchestrator reuses), say so: add `"left_running": ["<what> on <port>"]` to
 your PARITY_RESULT. Anything else still running in a task's worktree when the
 run ends is killed by the cockpit — do not rely on that to clean up for you. This is checked:
 when you stop, a listener left in your worktree is logged as `stale-process {pid, port, cwd}`
-and `parity capacity --strays` lists it.
+for the operator.
 
 Server logs and pid files go under `.parity/jobs/`, never into `.parity/worktrees/` or beside your worktree: a stray file there is a path the reaper cannot attribute, and it outlives the worktree.
 

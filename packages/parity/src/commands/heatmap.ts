@@ -6,7 +6,12 @@ import { PNG } from "pngjs";
 import { TOLERANCES } from "../checks/tolerances.ts";
 import { diffBoxTrees } from "../diff/box-tree.ts";
 import { type BBox, analyzeHeatmapRegions } from "../diff/heatmap-regions.ts";
-import { type HotspotFinding, SUBPIXEL_PX, attributeHotspots } from "../diff/hotspot-findings.ts";
+import {
+  type HotspotFinding,
+  SUBPIXEL_PX,
+  attributeHotspots,
+  groupFindings,
+} from "../diff/hotspot-findings.ts";
 import { MAX_MASK_COVERAGE, applyMask, buildNoiseMask, readPngSize } from "../diff/noise-mask.ts";
 import { notHeldToProd, viewportDelta } from "../diff/pr-delta.ts";
 import { diffScreenshots } from "../diff/visual.ts";
@@ -1592,9 +1597,14 @@ function printReport(report: HeatmapReport): void {
         }
       }
     }
-    for (const f of v.findings.slice(0, 5)) {
+    const causes = groupFindings(v.findings);
+    for (const f of causes.slice(0, 5)) {
       console.log(chalk.dim(`      [${f.type}] ${f.summary}`));
     }
+    if (causes.length > 5)
+      console.log(
+        chalk.dim(`      … ${causes.length - 5} more finding(s): --json lists every region`),
+      );
     for (const line of v.placement?.judged ?? []) console.log(`      [placement] ${line}`);
     for (const line of v.placement?.named ?? [])
       console.log(chalk.dim(`      [placement, not judged] ${line}`));

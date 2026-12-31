@@ -1,12 +1,15 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   BASELINE_FILE,
   type GateBaseline,
+  type GateCell,
   type GateEntry,
   type GateObservation,
+  type GateReport,
   type ObserveContext,
+  gateBrief,
   gateCommand,
   gateErrors,
   gateKey,
@@ -16,6 +19,7 @@ import {
   updateRefusal,
   writeBaseline,
 } from "../../src/commands/gate.ts";
+import { SHORT_MAX } from "../../src/commands/short-output.ts";
 import { contentPoint, overlayPoint } from "../helpers/make-click-probe.ts";
 import { content, deferred, probe, section } from "../helpers/make-first-viewport.ts";
 import { makePageCapture } from "../helpers/make-page-capture.ts";
@@ -667,6 +671,14 @@ describe("observe: capture -> entry", () => {
   });
 });
 
+// Every command call writes its full result under the OS temp dir: keep these in one dir the file removes.
+const fullOut = makeTmpDir();
+beforeAll(() => vi.stubEnv("TMPDIR", fullOut.path));
+afterAll(() => {
+  vi.unstubAllEnvs();
+  fullOut.cleanup();
+});
+
 describe("gateCommand: exit codes and JSON shape (browser injected)", () => {
   afterEach(() => vi.restoreAllMocks());
   const run = async (flags: Parameters<typeof gateCommand>[0], observations: GateObservation[]) => {
@@ -779,7 +791,7 @@ describe("gateCommand: exit codes and JSON shape (browser injected)", () => {
     expect((await run({ cand: "", pages: "/" }, [])).code).toBe(2);
   });
 
-  it("human output: one line per page x viewport, then the summary line", async () => {
+  it("human output: the verdict and summary first, then the moved cells per viewport", async () => {
     const d = makeTmpDir();
     try {
       await run({ dir: d.path, pages: "/", updateBaseline: true }, [obs(entry())]);
@@ -798,8 +810,11 @@ describe("gateCommand: exit codes and JSON shape (browser injected)", () => {
       );
       expect(code).toBe(1);
       const text = lines.join("\n");
-      expect(text).toMatch(/REGRESSED.*\/ \[mobile\].*page height 5000 -> 4000/);
-      expect(text).toMatch(/1 compared, 0 unchanged, 1 regressed/);
+      expect(text.split("\n")[0]).toMatch(
+        /^gate: exit 1, REGRESSED · 1 compared, 0 unchanged, 1 regressed/,
+      );
+      expect(text).toMatch(/mobile: 1 regressed\n {2}REGRESSED \/: page height 5000 -> 4000/);
+      expect(text).toMatch(/full result: .*gate-.*\.json \(or --json\)$/);
     } finally {
       d.cleanup();
     }
@@ -1281,5 +1296,77 @@ describe("judgeGate: page weight", () => {
       observe("/", "mobile", mk([net(1)]), { ...ctx, candUrl: "http://localhost:3000" }).entry
         ?.weightDev,
     ).toBe(true);
+  });
+});
+
+describe("gateBrief: the short text", () => {
+  const cell = (
+    page: string,
+    viewport: "mobile" | "desktop",
+    verdict: GateCell["verdict"],
+    reason = "",
+  ) => ({
+    key: gateKey(page, viewport),
+    page,
+    viewport,
+    verdict,
+    reason,
+    reasons: reason ? [reason, "second reason"] : [],
+    baselined: verdict !== "new",
+    judgedOn: ["status"],
+  });
+  const at = { path: "/tmp/parity-out/gate-x.json" };
+  const timing = { primeMs: 1000, captureMs: 2000 };
+
+  it("a large gate stays under the bound, unchanged cells are a count, and the cut is said", () => {
+    const cells: GateCell[] = [];
+    for (const vp of ["mobile", "desktop"] as const)
+      for (let i = 0; i < 60; i++)
+        cells.push(
+          cell(
+            `/p${i}`,
+            vp,
+            i < 20 ? "regressed" : i < 25 ? "inconclusive" : "unchanged",
+            `page height 5000 -> ${4000 - i} px ${"x".repeat(150)}`,
+          ),
+        );
+    expect(cells.length).toBe(120);
+    const report: GateReport = {
+      cells,
+      counts: {
+        compared: 110,
+        unchanged: 70,
+        improved: 0,
+        regressed: 40,
+        new: 0,
+        inconclusive: 10,
+      },
+      summary: "110 compared, 70 unchanged, 40 regressed, 10 inconclusive",
+      exit: 1,
+    };
+    const out = gateBrief(report, at, timing);
+    expect(out.length).toBeLessThanOrEqual(SHORT_MAX);
+    const lines = out.split("\n");
+    expect(lines[0]).toMatch(/^gate: exit 1, REGRESSED/);
+    // What could not be judged comes right after the verdict, never below the regressions.
+    expect(lines[1]).toMatch(/^! inconclusive \/p2\d \[mobile\]/);
+    expect(out).toMatch(/… \d+ more inconclusive/);
+    expect(out).toMatch(/mobile: 20 regressed, 5 inconclusive, 35 unchanged/);
+    expect(out).not.toMatch(/unchanged \/p/);
+    expect(out).toMatch(/\+1 more reason/);
+    expect(lines.at(-1)).toBe("full result: /tmp/parity-out/gate-x.json (or --json)");
+  });
+
+  it("nothing compared reads as could-not-judge on the first line, never as a pass", () => {
+    const report: GateReport = {
+      cells: [cell("/", "mobile", "inconclusive", "candidate cold")],
+      counts: { compared: 0, unchanged: 0, improved: 0, regressed: 0, new: 0, inconclusive: 1 },
+      summary: "nothing compared: every page was inconclusive",
+      exit: 2,
+    };
+    const lines = gateBrief(report, { error: "EACCES" }, timing).split("\n");
+    expect(lines[0]).toMatch(/^gate: exit 2, could NOT judge, not a pass · nothing compared/);
+    expect(lines[1]).toBe("! inconclusive / [mobile]: candidate cold");
+    expect(lines.at(-1)).toMatch(/full result NOT written \(EACCES\): rerun with --json/);
   });
 });

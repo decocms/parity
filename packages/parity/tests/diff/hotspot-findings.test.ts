@@ -4,7 +4,7 @@ import { PNG } from "pngjs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { BoxDelta } from "../../src/diff/box-tree.ts";
 import type { BBox } from "../../src/diff/heatmap-regions.ts";
-import { attributeHotspots } from "../../src/diff/hotspot-findings.ts";
+import { attributeHotspots, groupFindings } from "../../src/diff/hotspot-findings.ts";
 import type { BoxNode } from "../../src/engine/box-tree.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
@@ -331,5 +331,69 @@ describe("every classifier bucket is reachable", () => {
     expect(findings[0]?.summary).toContain("5px further left");
     // the direction has to be readable without doing sign arithmetic
     expect(findings[0]?.summary).not.toContain("-5px");
+  });
+});
+
+describe("groupFindings", () => {
+  const card = node({
+    key: "main>div[0]",
+    label: "card",
+    rect: { x: 0, y: 0, width: 400, height: 400 },
+  });
+  const box = (x: number, w: number): BBox => ({ x, y: 10, width: w, height: 10, pixelCount: w });
+  const regions = [box(10, 20), box(50, 80), box(150, 30), box(200, 10), box(250, 40)];
+  const colour = delta({
+    key: "main>div[0]",
+    prop: "border-color",
+    prod: "rgb(0, 0, 0)",
+    cand: "rgb(9, 9, 9)",
+  });
+
+  it("five regions of one element's one property are one line, with the count, the largest box and the same numbers", () => {
+    const findings = attributeHotspots({
+      hotspots: regions,
+      nodes: [card],
+      deltas: [colour],
+      truncated: false,
+    });
+    expect(findings).toHaveLength(5);
+    expect(new Set(findings.map((f) => f.summary.replace(/at \d+,\d+ — \d+×\d+/, ""))).size).toBe(
+      1,
+    );
+    const g = groupFindings(findings);
+    expect(g).toHaveLength(1);
+    expect(g[0]?.regions).toBe(5);
+    expect(g[0]?.summary).toContain("in 5 regions, largest at 50,10 — 80×10");
+    expect(g[0]?.summary).toContain("border-color: rgb(0, 0, 0) → rgb(9, 9, 9)");
+    // The findings themselves are untouched: the JSON and pr-delta read them one per region.
+    expect(findings).toHaveLength(5);
+  });
+
+  it("false positive guard: other values, or regions no delta explains, are never joined", () => {
+    const other = { ...colour, cand: "rgb(1, 1, 1)" };
+    const a = attributeHotspots({
+      hotspots: [regions[0] as BBox],
+      nodes: [card],
+      deltas: [colour],
+      truncated: false,
+    });
+    const b = attributeHotspots({
+      hotspots: [regions[1] as BBox],
+      nodes: [card],
+      deltas: [other],
+      truncated: false,
+    });
+    const loose = attributeHotspots({
+      hotspots: [regions[2] as BBox, regions[3] as BBox],
+      nodes: [],
+      deltas: [],
+      truncated: true,
+    });
+    const all = [...a, ...b, ...loose];
+    expect(all).toHaveLength(4);
+    const g = groupFindings(all);
+    expect(g).toHaveLength(4);
+    expect(g.every((x) => x.regions === 1)).toBe(true);
+    expect(g.map((x) => x.summary)).toEqual(all.map((f) => f.summary));
   });
 });

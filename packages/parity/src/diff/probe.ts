@@ -264,6 +264,8 @@ export interface ConsoleReport {
   cand: ConsoleSide | null;
   /** Distinct messages cand logs that prod does not. */
   newOnCand: Array<{ type: string; cls: string; text: string }>;
+  /** Every new message counted by class, before `limit` cuts `newOnCand`: the short output leads with it. */
+  newByClass?: Record<string, number>;
   resolvedOnCand: number;
   reason?: string;
 }
@@ -302,11 +304,14 @@ export function judgeConsole(
     };
   };
   const newOnCand = cut(d.newInCand, o.limit).map((c) => ({ type: c.entry.type, cls: c.cls, text: c.entry.text.slice(0, 240) }));
+  const newByClass: Record<string, number> = {};
+  for (const c of d.newInCand) newByClass[c.cls] = (newByClass[c.cls] ?? 0) + 1;
   const out = {
     match: match ?? null,
     prod: side(prod, mp, d.prodErrors),
     cand: side(cand, mc, d.candErrors),
     newOnCand,
+    ...(prod && cand ? { newByClass } : {}),
     resolvedOnCand: d.resolvedInCand.length,
   };
   if (!prod && !cand) return { ...out, verdict: "inconclusive", compared: false, reason: "no side was read" };

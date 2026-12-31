@@ -1,6 +1,7 @@
 /** How a page loop carries out one step: the agent's ceiling and prompt, or the command and what its exit code means. */
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { groupFindings } from "../diff/hotspot-findings.ts";
 import type { MigrationEvent } from "../events.ts";
 import { skillPart } from "../llm/skill.ts";
 import { UNTRUSTED_DATA_RULE, wrapUntrusted } from "../llm/untrusted.ts";
@@ -532,7 +533,9 @@ export function heatmapBrief(out: string, selector?: string): string | undefined
   for (const v of r.viewports as Json[]) {
     if (v.verdict === "identical") continue;
     lines.push(`- ${v.label}: ${v.verdict}${v.reason ? `: ${v.reason}` : ""}`);
-    for (const f of (v.findings ?? []).slice(0, 4)) lines.push(`  - [${f.type}] ${f.summary}`);
+    // One line per cause: five regions of one border colour would fill the four slots and hide the next defect.
+    for (const f of groupFindings(Array.isArray(v.findings) ? v.findings : []).slice(0, 4))
+      lines.push(`  - [${f.type}] ${f.summary}`);
     for (const p of v.placement?.judged ?? []) lines.push(`  - [placement] ${p}`);
     for (const p of v.placement?.named ?? []) lines.push(`  - [not this component's] ${p}`);
   }
