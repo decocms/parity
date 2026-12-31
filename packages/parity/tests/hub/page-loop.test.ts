@@ -255,6 +255,30 @@ describe("what qa is told about a PR", () => {
   });
 });
 
+describe("which gate counts", () => {
+  it("the fixer is told the hub's, and that a reason only its change has still blocks", () => {
+    const prompt = (agent: string) =>
+      promptFor(
+        {
+          ...{ do: "dispatch", agent, page: "/", round: 0, attempt: 1, cards: [], refs: [] },
+          ...{ reason: "a card", facts: {} },
+        } as never,
+        {
+          ...{ dir: "/x/.parity", state: { target: { branch: "trunk" } } },
+          plan: { url: "https://example.com", pages: [], components: [] },
+          ...{ page: "/", cards: [], rows: [], events: [], branch: "parity/x" },
+        } as never,
+      );
+    expect(prompt("fixer")).toContain("that run is what counts");
+    expect(prompt("fixer")).toContain("look for the same reason on `trunk`");
+    expect(prompt("fixer")).toContain("still blocks: fix it or revert");
+    // The case it cannot tell has an action too: with none, the fixer stops and there is no pull request to judge.
+    expect(prompt("fixer")).toContain("When you could not check `trunk`, still commit, push and open");
+    expect(prompt("fixer")).toContain("git switch --detach origin/trunk");
+    expect(prompt("qa")).not.toContain("Which gate counts");
+  });
+});
+
 describe("what the hub's gate compares with", () => {
   it("production's recorded height when there is a recording: a page brought back to it is not a page cut short", () => {
     s = site({ queue: [] });
@@ -478,8 +502,8 @@ describe("what an agent is told", () => {
     ...{ category: "a11y", check: "a11y-structure", page: "/::mobile" },
     summary: "/::mobile: landmark navigation is missing in cand",
   };
-  const landmark = (issues: object[] = [A11Y]) => {
-    s = site({ parity: { target: 97, preview: "https://cand.example.com" } });
+  const landmark = (issues: object[] = [A11Y], state: object = {}) => {
+    s = site({ parity: { target: 97, preview: "https://cand.example.com" }, ...state });
     s.commands.run = [
       () => {
         s.report(98, "warn", issues);
@@ -530,6 +554,14 @@ describe("what an agent is told", () => {
     // The page's text cannot close its frame, and a long one does not fill the brief.
     expect(brief.match(/<\/untrusted-data nonce=[0-9a-f]/g)).toHaveLength(1);
     expect(brief.length).toBeLessThan(12_000);
+  });
+
+  it("the triager is told the target platform the contract recorded, not the deco default", async () => {
+    // As the hub's contract writes it (contract.ts): `target.platform`, no `target.name`.
+    landmark([A11Y], { target: { repo: "acme/store", branch: "trunk", platform: "faststore-v4" } });
+    await loop();
+    const [brief = ""] = briefs("triager");
+    expect(brief).toMatch(/^platform: faststore-v4$/m);
   });
 
   it.each([

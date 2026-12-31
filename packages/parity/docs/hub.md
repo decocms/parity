@@ -309,10 +309,28 @@ Two actions at the end, with different authority:
 | Action | Needs | Does |
 | --- | --- | --- |
 | Save draft | the hub token | writes `<name>.intake.json` under `~/.config/parity/drafts/` on the hub host |
-| Launch | the hub token **and** the admin token (`--admin-token` / `PARITY_HUB_ADMIN_TOKEN`, sent as `x-parity-admin`, never equal to the hub token) | `launchMigration`: clones and writes `intake.json`; the new migration appears in the home at once and is appended to `~/.config/parity/hub.json`. With sign-in the hub conducts it (`conductor: "hub"`): no terminal session is started, and the run is started on the overview (below). Without sign-in, or with `"conductor": "plugin"` in the body, it starts the tmux session and types `/parity:migrate`, as before |
+| Launch | the hub token **and** the admin token (`--admin-token` / `PARITY_HUB_ADMIN_TOKEN`, sent as `x-parity-admin`, never equal to the hub token) | `launchMigration`: clones and writes `intake.json`; the new migration appears in the home at once and is appended to `~/.config/parity/hub.json`. The hub conducts it (`conductor: "hub"`), with or without sign-in: no terminal session is started, and the run is started on the overview (below). Only `"conductor": "plugin"` in the body starts the tmux session and types `/parity:migrate`, as before (see "Who conducts a launch") |
 
 Without an admin token Launch is off and says how to turn it on. `--launch-root` sets where
 migrations are created (default `~/migrations`).
+
+### Who conducts a launch (#907)
+
+A launch is conducted by the hub's run loop, with sign-in or without, and needs neither tmux nor the plugin's
+checkout. Before 1.0 a launch without sign-in started the plugin in tmux instead. What that path does and the run
+loop does not:
+
+| The plugin in tmux | The hub's run loop |
+| --- | --- |
+| merges an approved PR itself (behind its merge guard) | never merges: it parks a question, and a person merges |
+| runs the `catalog` phase (`catalog-migrator`) and lands a PR stack (`stack-review`) | both are by hand: it parks what a person does and where the run goes next |
+| signs in, checks out, runs the break-it probes and the benchmark with an agent | asks a person to do them and answer with the outcome |
+| keeps running when the hub restarts (tmux holds it) | is paused by a restart, and goes on from its record when someone presses Continue |
+| is a terminal a person can type into mid-run | is steered through the parked questions, the contract and the board |
+
+Because of the first two rows, the plugin stays a choice made by name: `"conductor": "plugin"` in the launch's body,
+or `parity migrate new`, which still starts the tmux session. A migration the plugin already conducts stays with it:
+the hub refuses to start the run loop while its pane lives ("One conductor", below), and nothing here moves it.
 
 ### The run contract, then discovery
 
@@ -348,11 +366,13 @@ Each run ends with a `discovery-end {status, reason?, recorded?, kept?, question
 The overview's **Execução** section runs the migration's run loop (`src/hub/run-loop.ts`) in the hub's own process,
 as a page loop is run there, so that its dispatches can check the seal of a person's yes:
 
-- `POST /m/<id>/api/loop/run/start` (admin, sign-in only, like the page loop's start): `202 {started}`; `409` with
+- `POST /m/<id>/api/loop/run/start` (an admin signed in, or without sign-in the admin token in `x-parity-admin`;
+  `403` saying how to turn it on when the hub has neither): `202 {started}`; `409` with
   the reason when the contract is not confirmed as autonomous (`contractGate`'s words), the run loop already runs
   (its lease), a plugin session conducts the migration (below), or the organization has no Claude or GitHub
-  credential; `404` for another organization's migration. It runs on the organization's credentials
-  (`orgAccounts.forLoop`).
+  credential; `404` for another organization's migration. With sign-in it runs on the organization's credentials
+  (`orgAccounts.forLoop`) and takes a yes only as a person's seal. Without sign-in it runs as `parity loop run
+  --run` does in a terminal: on the machine's logins, and a yes is the answer's line in `questions.jsonl`.
 - `POST /m/<id>/api/loop/run/pause`: ends the running step as the page loop's stop does; the run's record says
   where the next start goes on. A run started outside the hub (`parity loop run --run`) is stopped there.
 - `GET /m/<id>/api/loop/run`: `{state, reason, since, until?, questions, by?, plugin, refusal, inHub}`, read from
@@ -370,6 +390,24 @@ exists, unless it is back at a shell, or is the hub's own terminal with nothing 
 plugin, the dispatch guard (`hooks/delegation-guard.mjs`) denies every dispatch of the main thread, and the autonomy
 Stop hook lets the session stop, while the run loop's lease names a live process. A plugin session in its first turn or
 outside tmux has no mark, and agents it already dispatched go on: end it before the hub starts.
+
+**A 0.x plugin and a 1.x CLI (#907).** From 1.0 the CLI refuses to run for a 0.x plugin session, before doing
+anything, with one sentence: finish the migration with the 0.x CLI (`npm i -g @decocms/parity@0`), end the session
+and continue it in the hub, or remove the plugin when there is no migration. The CLI knows it from the plugin's own `.claude-plugin/plugin.json`, under the root named by
+`CLAUDE_PLUGIN_ROOT` (what Claude Code gives the plugin's hooks and whatever they spawn) or `PARITY_PLUGIN_ROOT` (what
+the plugin's SessionStart hook, `hooks/plugin-env.mjs`, writes for the commands its agents run through the Bash tool,
+where Claude Code gives nothing). Not refused: a person in a terminal (neither variable), an agent the hub dispatches
+(its environment is an allow-list that carries neither), and the hub's own Claude sessions (its chat and its tasks:
+`PARITY_HUB_SESSION`), which load whatever plugin the machine has when the CLI came from npm. A 0.x CLI changes nothing. A plugin older than `plugin-env.mjs` is seen only through its hooks.
+
+**Taking over a plugin's `.parity/`.** The run goes on from the recorded phase, with the plugin's plan, cards,
+gates, decisions, questions and `source.snapshot` as they are (`tests/hub/run-takeover.test.ts` holds one fixture
+per phase). What it cannot read stops it with the reason instead of starting over: a `migration.json` or plan cut
+off mid-write ends the run `failed`; a line of `questions.jsonl` that does not parse ends it `failed` too (it may be
+an open question); a record with no `phase` that went past discovery (a plan, a round, a phase change on the log)
+parks `run: phase` instead of running discovery again. The gates the hub
+records for a PR replace the plugin's, which judged an earlier version of it; only the count `qaCycles` is kept. An unmatched `agent-start` younger than three hours is a live
+agent and is waited for; an older one is a dead session's, and its card is worked again on the PR it left.
 
 ### The inventory, first and beside the setup (#1066)
 

@@ -3,7 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import chalk from "chalk";
 import { isLoopback, startHub } from "../server/hub.ts";
 import { DEFAULT_CONFIG, resolveSources } from "../server/hub-config.ts";
-import { DEFAULT_SETTINGS_FILE, type SettingKey } from "../server/hub-settings.ts";
+import { DEFAULT_SETTINGS_FILE, type SettingKey, createSettings } from "../server/hub-settings.ts";
 import { KEY_ENV } from "../server/credential-box.ts";
 
 /**
@@ -142,7 +142,11 @@ export async function hubCommand(opts: HubCommandOptions): Promise<number> {
     if (orgs.length > 1) console.log(chalk.yellow("  ⚠ several organizations: the notification webhook, the deco.chat room, the hub's general chat and the default --prod/--cand are off, because each is one for the whole hub."));
     if (!admins.length) console.log(chalk.yellow("  ⚠ no admin: everyone who signs in can only read. Name them with --admins (Studio user id or email)."));
   } else console.log(chalk.dim(`  mcp    ${handle.url}/mcp  (Authorization: Bearer <token>)`));
-  if (!sources.length) console.log(`  no migration yet: start one at ${handle.url}/new`);
+  if (!sources.length) {
+    // Launching is refused without one, and it can also come from the settings page.
+    const canLaunch = org || createSettings({ file: DEFAULT_SETTINGS_FILE, given: {} }).get("adminToken") || adminToken;
+    console.log(`  no migration yet: open the address above to start the first one${canLaunch ? "" : " (launching needs --admin-token or PARITY_HUB_ADMIN_TOKEN)"}`);
+  }
   for (const s of sources) {
     console.log(chalk.dim(`  ${s.id.padEnd(8)} ${"dir" in s ? s.dir : `${s.url} (remote)`}`));
     if (org && !(s.orgId && orgs.includes(s.orgId))) {

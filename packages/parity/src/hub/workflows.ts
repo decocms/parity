@@ -233,8 +233,9 @@ export async function runWorkflows(
   if ("reason" in bt) return fail(bt.reason);
   const branch = bt.branch;
   const defaultBranch = bt.defaultBranch;
+  // Asked of a target with workflows only (inside): a site slug is the deco control plane's, and a target that
+  // deco does not host (FastStore v4) has none to record, which would fail this step on every try.
   const site = siteSlug(state);
-  if (typeof site !== "string") return fail(site.reason);
   const out = await onMigrationBranch<WorkflowsOutcome>(
     {
       dir,
@@ -259,7 +260,7 @@ export async function runWorkflows(
     tree: BranchTree,
     state: Json,
     intake: ReturnType<typeof readIntake>,
-    site: string,
+    slug: ReturnType<typeof siteSlug>,
   ): Promise<WorkflowsOutcome> {
     const failed = (reason: string): WorkflowsOutcome => ({
       status: "failed",
@@ -270,6 +271,8 @@ export async function runWorkflows(
     if ("reason" in co) return failed(co.reason);
     const wf = co.target.workflows;
     if (!wf) return { status: "done", removed: [], identity: "none", hosting: "none", dispatchIds };
+    if (typeof slug !== "string") return failed(slug.reason);
+    const site = slug;
     if (!wf.detect(co.dir))
       return failed(
         `${branch} is not a ${co.target.id} tree yet: a source with a transpiler gets its tree from it (phases/transpile.md)`,

@@ -820,8 +820,9 @@ loads it into its own turn, so choose from the entries already known to you or
 tell the agent to pick from the map). Write them as `${CLAUDE_PLUGIN_ROOT}/skills/...`
 paths under a `References:` line, e.g. `References: <hydration-fixes path>, <css-tailwind path>`,
 and end the prompt with: "Read the knowledge map, then these references, before
-working; for library/framework APIs check current docs with Context7; list what you
-used as `refsUsed` in PARITY_RESULT." A missing `refsUsed` is a reason to re-dispatch
+working; when you write or rule on a public library's call, option or config key that the
+target repo does not already use the same way, check its current docs with Context7 if you
+have it (your own rules say when); list what you used as `refsUsed` in PARITY_RESULT." A missing `refsUsed` is a reason to re-dispatch
 once, like a missing prefix.
 
 ## Dispatch target line

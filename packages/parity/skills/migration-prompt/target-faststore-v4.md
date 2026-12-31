@@ -56,12 +56,14 @@ to a Phosphor icon id; add any missing ones as custom icons.
 
 ### Where components go — section structure
 Each detected component → a FastStore section:
-- `src/components/<SectionName>.tsx` (the React section)
-- register it in `src/components/index.tsx` (the components entry)
-- add its schema to `cms/faststore/sections.json` (form editors use in the CMS)
+- `src/components/sections/<SectionName>/<SectionName>.tsx` (the React section)
+- register it in `src/components/index.tsx`, whose DEFAULT export is the components map
+- its CMS schema in `cms/faststore/components/cms_component__<sectionname>.jsonc`, and its
+  entry in the page content type's whitelist, `cms/faststore/pages/cms_content_type__*.jsonc`
 - **Global components** (header/footer/minicart) render on every page;
   **page components** (home/PLP/PDP) go into the matching page content type.
-- After adding/editing sections: `faststore generate` then `faststore cms-sync`.
+- Schemas reach the Admin through the Content Platform (`vtex content …`, often `yarn cms:content`);
+  `faststore cms-sync` is the legacy Headless CMS path.
 - Splitting a legacy CMS structure into components/content-types is supported by
   `vtex content split-components` and `vtex content split-content-types`.
 - Creating a section: https://developers.vtex.com/docs/guides/faststore/building-sections-creating-a-new-section

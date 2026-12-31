@@ -146,6 +146,7 @@ const BYPASS: Array<[string, keyof typeof LAYER]> = [
   ["parity routes set /all", "owner-only"],
   ["pkill -f vite", "foreign-process"],
   ["tail -f dev.log", "endless-wait"],
+  ["npx faststore dev", "endless-wait"],
   ["echo 'unclosed", "unreadable"],
   // Settings and doors by which git itself runs a program.
   ["git config filter.x.clean 'sh x.sh'", "push"],

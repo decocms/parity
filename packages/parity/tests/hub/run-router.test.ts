@@ -211,7 +211,13 @@ describe("every phase has an answer", () => {
   });
 
   it("starts at discovery when no phase is recorded, and asks about a phase it does not know", () => {
-    expect(next({ phase: null })).toBe("discovery #1");
+    // Only on a record with nothing past discovery in it: a plan, a round or a phase change says the phase was lost.
+    expect(next({ phase: null, plan: null, phaseAtMs: null })).toBe("discovery #1");
+    for (const past of [{}, { plan: null }, { plan: null, phaseAtMs: null, round: 2 }]) {
+      const lost = runRoute(base({ phase: null, ...past }));
+      expect(line(lost)).toBe("park run: phase");
+      expect(lost.reason).toContain("went past discovery");
+    }
     const d = runRoute(base({ phase: "porting-v2" }));
     expect(line(d)).toBe("park run: phase porting-v2");
     expect(d.reason).toContain("unknown");

@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   listTasks,
   locateSource,
@@ -244,7 +244,7 @@ describe("cockpit tasks — each run gets its own worktree, cut from origin", ()
     return { repo, stale, head: sh(origin, "rev-parse", "main") };
   }
 
-  it("a retry resumes the session in a fresh worktree and says what changed", () => {
+  it("a retry resumes the session in a fresh worktree and says what changed", async () => {
     const { repo, head } = setup();
     const planDir = join(repo, ".parity");
     const dir = join(planDir, "tasks", "t1");
@@ -284,7 +284,8 @@ describe("cockpit tasks — each run gets its own worktree, cut from origin", ()
     // thread was descheduled. A live attempt 2 has no `exit` yet — which is
     // exactly what the assertion means.
     const fake = join(tmp.path, "fake-claude.sh");
-    writeFileSync(fake, "#!/bin/sh\nexec sleep 60\n");
+    const said = join(tmp.path, "hub-session");
+    writeFileSync(fake, `#!/bin/sh\necho "[$PARITY_HUB_SESSION]" > ${said}\nexec sleep 60\n`);
     chmodSync(fake, 0o755);
     const prev = process.env.PARITY_CLAUDE_BIN;
     process.env.PARITY_CLAUDE_BIN = fake;
@@ -314,6 +315,8 @@ describe("cockpit tasks — each run gets its own worktree, cut from origin", ()
       const after = readTask(planDir, "t1");
       expect(after?.attempt).toBe(2);
       expect(after?.agents.find((a) => a.type === "fixer")?.attempt).toBe(1);
+      // An old plugin on this machine must not refuse the hub's own session (plugin-handshake.ts).
+      await vi.waitFor(() => expect(readFileSync(said, "utf8")).toBe("[1]\n"), { timeout: 5000 });
     } finally {
       if (pid) process.kill(-pid, "SIGKILL"); // the launch is detached: its own group
       if (prev === undefined) delete process.env.PARITY_CLAUDE_BIN;

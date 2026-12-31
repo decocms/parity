@@ -1671,6 +1671,77 @@ describe("hub without sign-in", () => {
     }
   });
 
+  it("an admin token starts and pauses the run loop in the hub, on the machine's logins (#907)", async () => {
+    const tmp = makeTmpDir("hub-no-sign-in-");
+    const dir = join(tmp.path, ".parity");
+    mkdirSync(dir);
+    writeFileSync(join(dir, "migration.json"), JSON.stringify({ phase: "discovery" }));
+    vi.mocked(runRunLoop).mockClear();
+    const ADMIN = "admin-token-1234";
+    const run = async (h: { url: string }, action: "start" | "pause", admin?: string) => {
+      const r = await fetch(`${h.url}/m/m/api/loop/run/${action}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          ...(admin ? { "x-parity-admin": admin } : {}),
+        },
+        body: "{}",
+      });
+      return [r.status, await r.json()];
+    };
+    const off = await startHub({ port: 0, uiDir: "", migrations: [{ id: "m", dir }] });
+    let h: Awaited<ReturnType<typeof startHub>> | undefined;
+    try {
+      expect(await run(off, "start", ADMIN)).toEqual([
+        403,
+        { error: expect.stringContaining("--admin-token") },
+      ]);
+      await off.close();
+      h = await startHub({ port: 0, uiDir: "", adminToken: ADMIN, migrations: [{ id: "m", dir }] });
+      for (const admin of [undefined, "nope"])
+        expect((await run(h, "start", admin))[0], String(admin)).toBe(403);
+      expect(await run(h, "start", ADMIN)).toEqual([
+        409,
+        { error: expect.stringContaining("the run contract is not confirmed") },
+      ]);
+      writeFileSync(
+        join(dir, "migration.json"),
+        JSON.stringify({
+          phase: "discovery",
+          autonomy: { mode: "autonomous", confirmedAt: "2026-01-01T00:00:00Z" },
+        }),
+      );
+      // A migration the plugin conducts stays with it: its live pane refuses the start, with or without sign-in.
+      const tmux = join(tmp.path, "tmux");
+      writeFileSync(tmux, "#!/bin/sh\necho %7\n", { mode: 0o755 });
+      vi.stubEnv("PARITY_TMUX_BIN", tmux);
+      writeFileSync(
+        join(dir, "pane.json"),
+        JSON.stringify({ pane: "%7", ts: "2026-01-01T00:00:00Z" }),
+      );
+      expect(await run(h, "start", ADMIN)).toEqual([
+        409,
+        { error: expect.stringContaining("tmux pane %7") },
+      ]);
+      expect(vi.mocked(runRunLoop)).not.toHaveBeenCalled();
+      writeFileSync(tmux, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+      // No organization's credential is asked for: there is none without sign-in.
+      expect(await run(h, "start", ADMIN)).toEqual([202, { started: "m" }]);
+      expect(vi.mocked(runRunLoop)).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(runRunLoop).mock.calls[0]?.[0]).toMatchObject({ dir });
+      expect((await (await fetch(`${h.url}/m/m/api/loop/run`)).json()).inHub).toBe(true);
+      expect((await run(h, "pause"))[0]).toBe(403);
+      expect(await run(h, "pause", ADMIN)).toEqual([202, { pausing: "m" }]);
+      const signal = (vi.mocked(runRunLoop).mock.calls[0]?.[0] as { signal: AbortSignal }).signal;
+      expect(signal.aborted).toBe(true);
+    } finally {
+      vi.unstubAllEnvs();
+      await off.close().catch(() => {});
+      await h?.close();
+      tmp.cleanup();
+    }
+  });
+
   it("is what it was: open on loopback, and it says there is no sign-in", async () => {
     const tmp = makeTmpDir("hub-no-sign-in-");
     const h = await startHub({ port: 0, uiDir: "", dir: tmp.path });

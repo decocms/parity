@@ -609,6 +609,20 @@ export function runRoute(state: RunState): RunDecision {
     ...Object.fromEntries(LOOP_PHASES.map((p) => [p, () => pages()])),
     "go-live": () => goLive(),
   };
+  // No phase reads as "start at discovery", which is right only for a run that never left it. On a record that
+  // went past it (a plan, a round, a phase change on the log) the phase was lost (a hand edit, a model's rewrite
+  // of the file): discovery again would pay the scout again and move the run back to its first phase (#907).
+  const past = [
+    ...(state.plan ? ["a migration plan"] : []),
+    ...(state.round > 0 ? [`round ${state.round}`] : []),
+    ...(state.phaseAtMs !== null ? ["a phase change on the log"] : []),
+  ];
+  if (!state.phase && past.length)
+    return need(
+      "run: phase",
+      `migration.json records no phase, but the run went past discovery (${past.join(", ")}). Set it to where the run stands: \`parity state set phase --json '"<phase>"'\`.`,
+      "no phase is recorded on a run that went past discovery",
+    );
   const inv = inventory();
   if (inv) return inv;
   const coded = BY_CODE[phase];

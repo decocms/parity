@@ -1,4 +1,4 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -699,6 +699,66 @@ describe("phases of steps", () => {
     expect(wait).toMatchObject({ end: "waiting", why: "contract", decisions: [] });
     expect(none).not.toHaveBeenCalled();
     expect(readQuestions(s.dir)).toEqual([]);
+  });
+});
+
+describe("what the run loop says about parity itself (#606)", () => {
+  /** As `runTargetRepo` parks a question inside the run and ends waiting on it. */
+  const parks = (kind: "judgement" | "hard-stop") =>
+    vi.fn(async () => {
+      const parked = parkQuestion(s.dir, {
+        ...{
+          kind,
+          phase: "repo-setup",
+          question: "which organization?",
+          options: ["acme", "other"],
+        },
+        ...{ applied: "blocked", blocks: "repo-setup: organization" },
+      });
+      if (!parked.ok) throw new Error(parked.error);
+      emitEvent(s.dir, "target-repo-end", {
+        status: "waiting",
+        reason: "organization",
+        questionId: parked.value.id,
+      });
+    });
+  const fb = () =>
+    existsSync(join(s.dir, "feedback.jsonl"))
+      ? readJsonl<{ trigger: string; agent: string; evidence: string }>(
+          join(s.dir, "feedback.jsonl"),
+        )
+      : [];
+  const ended = () =>
+    readJsonl<{ type: string; feedback?: number }>(join(s.dir, "events.jsonl")).filter(
+      (e) => e.type === "run-loop-end",
+    );
+
+  it("records what its own steps left, at its end, once: a judgement call parked under a delegated contract", async () => {
+    s = site({ phase: "repo-setup" }, ["/"]);
+    const step = parks("judgement");
+    const out = await run({ steps: { "target-repo": step } });
+    // Floor: the step ran and parked, so there was something to read; no page loop ran to record it instead.
+    expect(out.decisions).toEqual(["target-repo #1"]);
+    expect(out).toMatchObject({ end: "waiting", why: "answer" });
+    const got = fb();
+    expect(got).toHaveLength(1);
+    expect(got[0]).toMatchObject({ trigger: "waited-for-human", agent: "hub" });
+    expect(got[0]?.evidence).toContain(String(out.questions[0]));
+    expect(out.feedback).toBe(1);
+    expect(ended().at(-1)?.feedback).toBe(1);
+    // Started again on the same record: the signal is not recorded twice.
+    expect((await run({ steps: { "target-repo": step } })).feedback).toBe(0);
+    expect(fb()).toHaveLength(1);
+    expect(ended()).toHaveLength(2);
+  });
+
+  it("false positive: a hard stop is the owner's to answer under any contract, and records nothing", async () => {
+    s = site({ phase: "repo-setup" }, ["/"]);
+    const out = await run({ steps: { "target-repo": parks("hard-stop") } });
+    expect(out.decisions).toEqual(["target-repo #1"]);
+    expect(out.feedback).toBe(0);
+    expect(fb()).toEqual([]);
+    expect(ended().at(-1)?.feedback).toBeUndefined();
   });
 });
 

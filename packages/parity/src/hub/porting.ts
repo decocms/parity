@@ -886,6 +886,9 @@ export function porterPrompt(
   const references = [
     target && `skills/target-${getTarget(target)?.id ?? target}/SKILL.md`,
     `skills/source-${state.source?.kind ?? plan.source.kind}/SKILL.md`,
+    // A live-only run has no `skills/source-live-only`: what the live site is (scout's `liveKind`, `vtex-io`) is the
+    // playbook of what a port from it silently drops.
+    state.source?.kind === "live-only" && `skills/source-${state.source?.liveKind}/SKILL.md`,
   ].filter((p) => p && existsSync(join(kit, p)));
   const facts: Record<string, unknown> = {
     component: JSON.stringify(row),
