@@ -273,6 +273,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **`parity gate` no longer blocks a change for an uncaught error the site already threw on another page.** A race in
+  shared code lands on one page in the baseline and on another in the next capture, so a correct change could not
+  pass. The cell now says where the baseline has it. A new exception and a section crash still block.
 * **`qa` no longer refuses a PR for what the page already had.** The hub now gives it the base's address (`base_url`),
   and `parity heatmap --base` answers `identical` when base and candidate are the same picture but both have a size
   production does not. A fix of a page's title was refused because the page was already taller than production.
