@@ -400,6 +400,15 @@ where Claude Code gives nothing). Not refused: a person in a terminal (neither v
 (its environment is an allow-list that carries neither), and the hub's own Claude sessions, which load the plugin of
 the CLI's own checkout. A 0.x CLI changes nothing. A plugin older than `plugin-env.mjs` is seen only through its hooks.
 
+**Taking over a plugin's `.parity/`.** The run goes on from the recorded phase, with the plugin's plan, cards,
+gates, decisions, questions and `source.snapshot` as they are (`tests/hub/run-takeover.test.ts` holds one fixture
+per phase). What it cannot read stops it with the reason instead of starting over: a `migration.json` or plan cut
+off mid-write ends the run `failed`; a line of `questions.jsonl` that does not parse ends it `failed` too (it may be
+an open question); a record with no `phase` that went past discovery (a plan, a round, a phase change on the log)
+parks `run: phase` instead of running discovery again. The gates the hub
+records for a PR replace the plugin's, which judged an earlier version of it; only the count `qaCycles` is kept. An unmatched `agent-start` younger than three hours is a live
+agent and is waited for; an older one is a dead session's, and its card is worked again on the PR it left.
+
 ### The plan
 
 With the source gate settled, `runPlan` (`src/hub/plan-step.ts`) runs `parity capture` of the routes in scope

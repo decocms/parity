@@ -75,8 +75,14 @@ export function setGates(
       gate.qa ??= { mode: "deterministic", verdict: ok ? "identical" : "inconclusive" };
     else gate.steps[step] = ok ? "passed" : "failed";
   }
+  // Only the count of qa's cycles is carried over: it is no approval. Any other gate already there judged an
+  // earlier version of the PR, and `route check` would take it for one of this diff.
   patchState(dir, ["gates"], (s) => {
-    s.gates = { ...s.gates, [pr]: gate };
+    const cycles = s.gates?.[pr]?.qaCycles;
+    s.gates = {
+      ...s.gates,
+      [pr]: { ...(cycles === undefined ? {} : { qaCycles: cycles }), ...gate },
+    };
   });
 }
 
