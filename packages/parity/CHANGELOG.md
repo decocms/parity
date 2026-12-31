@@ -192,7 +192,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 * **The run loop takes over a run the plugin started (#907).** Porting reads a `partial` component as still to
-  build, not finished; the plugin's one perf optimization (`perf.optimizeRound`) is not run again at go-live;
+  build, not finished; the plugin's one perf optimization is not run again at go-live once its cards or the
+  summary of its round are on record (before, `perf.optimizeRound` alone counted, #1012 review);
   `parity loop run --run` refuses to start beside a live plugin session in its pane, as the hub's start did; a
   contract the plugin confirmed as `supervised` parks one question naming how to hand it over, instead of
   waiting on a confirmation the hub refuses; questions left open before the first run loop are listed once.

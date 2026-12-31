@@ -9,7 +9,9 @@
  *     and that is not back at a shell, is a session that can conduct at its next turn.
  * The hub refuses to start while the plugin's pane lives, and the plugin's dispatch guard
  * (`hooks/delegation-guard.mjs`) refuses every dispatch of the main thread while the run loop's lease is live.
- * Each side reads the other's mark, so whichever started first keeps the migration.
+ * Each side reads the other's mark, so of two that left theirs, the first keeps the migration. The plugin's mark
+ * is incomplete: a session in its first turn (no Stop yet) or outside tmux has none, and agents it had already
+ * dispatched go on after the hub takes the lease. A person ends that session first (`docs/migrate.md`).
  */
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -53,8 +55,10 @@ export function pluginSession(dir: string, paneAlive: PaneAlive = realPaneAlive)
   if (typeof rec.pane !== "string" || !rec.pane) return null;
   const socket = typeof rec.socket === "string" && rec.socket ? rec.socket : undefined;
   // This very process runs in that pane, and not inside a Claude session (which sets CLAUDECODE for its
-  // commands): the person ended the session and started the hub in the same terminal.
-  const own = process.env.TMUX_PANE === rec.pane && !process.env.CLAUDECODE;
+  // commands): the person ended the session and started the hub in the same terminal. Only for a mark older than
+  // this process: with the hub in the background, a session opened in its terminal since writes a newer one.
+  const older = Date.parse(String(rec.ts)) < Date.now() - process.uptime() * 1000;
+  const own = older && process.env.TMUX_PANE === rec.pane && !process.env.CLAUDECODE;
   if (own && (!socket || process.env.TMUX?.split(",")[0] === socket)) return null;
   if (!paneAlive(rec.pane, socket)) return null;
   return `a Claude Code session in tmux pane ${rec.pane} conducts this migration with /parity:migrate (pane.json${typeof rec.ts === "string" ? `, ${rec.ts}` : ""})`;

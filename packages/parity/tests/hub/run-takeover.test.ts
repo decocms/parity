@@ -11,6 +11,7 @@ import { stateSetCommand } from "../../src/commands/state.ts";
 import { emitEvent } from "../../src/events.ts";
 import { contractView, runSettings } from "../../src/hub/contract.ts";
 import { readJsonl } from "../../src/hub/data.ts";
+import { lastPerfOptimization } from "../../src/hub/go-live-perf.ts";
 import { runPageLoop } from "../../src/hub/page-loop.ts";
 import { type RunLoopDeps, runRunLoop } from "../../src/hub/run-loop.ts";
 import { runLease } from "../../src/hub/run-router-input.ts";
@@ -26,6 +27,7 @@ const POINTS = [
   "porting halfway",
   "fix round 2",
   "go-live",
+  "optimization not reached",
   "live plugin session",
   "supervised contract",
   "plugin questions",
@@ -280,6 +282,7 @@ describe("taking over a run the plugin started", () => {
     async () => {
       // `phases/parity.md`: the optimization ran in round 2 (`perf.optimizeRound`, set once), readiness passed.
       const s = pluginSite({ phase: "go-live", round: 3, perf: { optimizeRound: 2 } });
+      emitEvent(s.dir, "round-summary", { round: 2 });
       phase(s.dir, "go-live");
       const perf = never("perf-optimization");
       const sources = vi.fn(async () => {
@@ -309,6 +312,43 @@ describe("taking over a run the plugin started", () => {
       expect(out.decisions).toEqual(["go-live-sources #1", "go-live #1"]);
       expect(perf).not.toHaveBeenCalled();
       expect(out).toMatchObject({ end: "waiting", questions: ["q-go-live-1"] });
+    },
+  );
+
+  point(
+    "optimization not reached",
+    "the plugin's optimization counts by its cards or its closed round, never by its number alone",
+    async () => {
+      // `phases/parity.md` sets the number a round ahead; the hub then closes that round itself, without its findings.
+      const state = { perf: { optimizeRound: 3 }, queue: [{ id: "triage:visual:/:hero" }] };
+      const summary = { type: "round-summary", round: 3 };
+      const start = { type: "run-loop-start" };
+      expect(lastPerfOptimization([], state)).toBeNull();
+      expect(lastPerfOptimization([{ ...summary, round: 2 }], state)).toBeNull();
+      expect(lastPerfOptimization([start, summary], state)).toBeNull();
+      expect(lastPerfOptimization([summary, start], state)?.status).toBe("plugin");
+      const queue = [{ id: "triage:perf-optimization:/:lcp" }];
+      expect(lastPerfOptimization([start], { ...state, queue })?.status).toBe("plugin");
+
+      const s = pluginSite({ phase: "go-live", round: 3, perf: { optimizeRound: 3 } });
+      phase(s.dir, "go-live");
+      const sources = async () => {
+        emitEvent(s.dir, "golive-sources-start", { key: "g3" });
+        emitEvent(s.dir, "golive-sources-end", {
+          ...{ key: "g3", round: 3, status: "passed" },
+          sources: ["drift", "benchmark", "qa-sweep"].map((source) => ({
+            ...{ source, status: "clean", found: 0, cards: [], cardPages: [], unfiled: [] },
+          })),
+        });
+      };
+      const perf = vi.fn(async () =>
+        emitEvent(s.dir, "perf-opt-end", { status: "failed", reason: "scripted", kept: false }),
+      );
+      const out = await loop(s.dir, {
+        steps: { "go-live-sources": sources, "perf-optimization": perf },
+      });
+      expect(out.decisions.slice(0, 2)).toEqual(["go-live-sources #1", "perf-optimization #1"]);
+      expect(perf).toHaveBeenCalled();
     },
   );
 
