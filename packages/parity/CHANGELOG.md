@@ -232,7 +232,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **`qa` no longer refuses a PR for what the page already had.** The hub now gives it the base's address (`base_url`),
   and `parity heatmap --base` answers `identical` when base and candidate are the same picture but both have a size
   production does not. A fix of a page's title was refused because the page was already taller than production.
-
 * **An install in one hub worktree no longer writes into every other worktree and the package cache (#844).** bun
   on Linux and pnpm hardlinked `node_modules` from their cache, so an agent's or a build's in-place edit there changed
   the same file in each sibling worktree, and bun gave the edited file to every later install (measured). The hub's
