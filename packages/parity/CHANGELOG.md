@@ -218,6 +218,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   that fell below half of the baseline is an improvement when it moved toward production's size and kept at least half of
   it; a page that collapsed against production too is still a regression.
 
+* **An agent that worked in a container no longer reads as failed, nor as free (#967 e).** The dispatch names
+  itself `parity:<agent>` in its start, stop and usage lines; the container worker kept only lines with the bare
+  name, so every agent's own stop and cost were dropped. The loop then wrote its own `ok: false` stop, retried the
+  card and parked it as "ended with no PR", and the budget never saw what the agent spent.
+* **A fixer in a container gets the hub's gate baseline (#967 e).** No brief names `gate-baseline.json`, so it
+  never reached the container, and a fixer there stopped every fix unpushed with `needs: gate-baseline`.
+* **The container worker refuses an image no agent can start in (#967 e).** The first real model in a container
+  never started: every dispatch sets `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, which on Linux needs bubblewrap and a user
+  namespace, and the worker's container has neither. Each agent task failed two seconds in, was retried and parked.
+  `PARITY_WORKER=container` now probes it once behind the same wall and refuses the loop with that reason.
 * **The run loop takes over a run the plugin started (#907).** Porting reads a `partial` component as still to
   build, not finished; the plugin's one perf optimization is not run again at go-live once its cards or the
   summary of its round are on record (before, `perf.optimizeRound` alone counted, #1012 review);

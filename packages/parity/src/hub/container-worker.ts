@@ -59,6 +59,8 @@ export interface ContainerWorkerOptions extends Pick<LocalWorkerOptions, "creden
 const OWNER = "parity.worker.owner";
 const PID = "parity.worker.pid";
 const STARTED = "parity.worker.started";
+/** The label of `agentPreflight`'s container: it runs a probe, not a task. */
+const PROBE = "parity.worker.probe=1";
 /** The Claude credential of this process, given when the organization gave none (`dispatch.ts`'s own fallback). */
 const CREDENTIAL = /^(ANTHROPIC_(API_KEY|AUTH_TOKEN|BASE_URL)|CLAUDE_CODE_OAUTH_TOKEN)$/;
 /** What the docker CLI needs to find its daemon. The hub's tokens stay out of its environment. */
@@ -139,6 +141,40 @@ export async function containerPreflight(
   if (i.code !== 0)
     return `the worker image ${image} is not on this machine: docker build -t ${image} -f packages/parity/Dockerfile.worker .`;
   return null;
+}
+
+/** How every container of the worker runs: no capability, a read-only root, empty `/app`, `/tmp` and home. */
+const WALL = [
+  ...["--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only"],
+  ...["--tmpfs", "/app:exec,mode=1777", "--tmpfs", "/tmp:exec,mode=1777"],
+  ...["--tmpfs", "/home/sandbox:exec,mode=1777"],
+];
+
+/**
+ * Why no agent can start in this image's container, or null. Every dispatch sets `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`
+ * (the agent reads pages nobody vetted, so its shell must not hold the model credential), and on Linux Claude Code
+ * then refuses to start without bubblewrap, which needs a user namespace. Behind `WALL` Docker gives none: every
+ * agent task would fail two seconds in, each retried and then parked, before anyone read why. Asked once, in a
+ * container with the same wall. The scrub is never turned off as a fallback: the credential would be in reach.
+ */
+export async function agentPreflight(image: string, docker = "docker"): Promise<string | null> {
+  const probe =
+    "command -v bwrap >/dev/null || { echo 'the image has no bubblewrap (bwrap)'; exit 3; }; bwrap --ro-bind / / --unshare-pid true 2>&1";
+  const r = await run(docker, [
+    "run",
+    "--rm",
+    "--log-driver",
+    "none",
+    "--label",
+    PROBE,
+    ...WALL,
+    image,
+    "sh",
+    "-c",
+    probe,
+  ]);
+  if (r.code === 0) return null;
+  return `no agent can start in a container of ${image}: Claude Code's env scrub (CLAUDE_CODE_SUBPROCESS_ENV_SCRUB, set by every dispatch) needs bubblewrap with a user namespace, and here ${(r.out || r.err).split("\n").at(-1) || `exit ${r.code}`}`;
 }
 
 /** Removes the containers of this migration whose hub is gone. Another migration's, a live hub's and anybody else's stay. */
@@ -253,8 +289,14 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
     if ("refused" in ship) throw new Error(`not sent to a container: ${ship.refused}`);
     const tools = o.tools?.(t.job.agent);
     if (tools && "error" in tools) throw new Error(tools.error);
+    // `gate-baseline.json` (`BASELINE_FILE` of commands/gate.ts, which this module does not load) though no brief
+    // names it: a fixer runs `parity gate` on its plan_dir before every commit, and without the hub's baseline it
+    // stops with `needs: gate-baseline` and pushes nothing.
     const files = Object.fromEntries(
-      ["migration.json", "intake.json", "capabilities.json", "routes.json"].flatMap((f) => {
+      [
+        ...["migration.json", "intake.json", "capabilities.json", "routes.json"],
+        "gate-baseline.json",
+      ].flatMap((f) => {
         const j = readJson(join(dir, f));
         return j == null ? [] : [[f, JSON.stringify(j)]];
       }),
@@ -303,15 +345,7 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
         `${STARTED}=${me.started}`,
       ],
       ...["--memory", o.memory ?? "8g", "--cpus", o.cpus ?? "2", "--pids-limit", "4096"],
-      ...["--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--read-only"],
-      ...[
-        "--tmpfs",
-        "/app:exec,mode=1777",
-        "--tmpfs",
-        "/tmp:exec,mode=1777",
-        "--tmpfs",
-        "/home/sandbox:exec,mode=1777",
-      ],
+      ...WALL,
       ...["--env", "PARITY_WORKER_ROOT=/app", o.image, ...(o.entry ?? ["parity", "worker-task"])],
     ];
     const line = Buffer.from(`${JSON.stringify(input)}\n`);
@@ -429,7 +463,11 @@ export async function workerRefusal(): Promise<string | null> {
   if (kind() === "local") return null;
   if (kind() !== "container")
     return `PARITY_WORKER=${kind()}: it is local (the default) or container`;
-  return containerPreflight(process.env.PARITY_WORKER_IMAGE?.trim(), dockerBin());
+  const image = process.env.PARITY_WORKER_IMAGE?.trim();
+  return (
+    (await containerPreflight(image, dockerBin())) ??
+    (await agentPreflight(image as string, dockerBin()))
+  );
 }
 
 /** The worker of a loop. Throws the refusal, before anything is dispatched: never a fallback to local. */

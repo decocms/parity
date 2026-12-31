@@ -917,8 +917,13 @@ It is the machine's because whether Docker and the image are there is the operat
 with a migration another hub may conduct, and an option of one command would miss the hub's own loops.
 
 **A refusal, never a fallback.** With `container`, a missing image setting, a Docker that does not answer or an image
-this machine does not have stops the loop before anything is dispatched, with the reason (`parity loop run --run`
+this machine does not have, or an image in whose container an agent cannot start, stops the loop before anything is
+dispatched, with the reason (`parity loop run --run`
 exits 2; the hub's page-loop and run-loop routes answer 409). Nothing falls back to `local`.
+The last one is a probe container behind the same wall as a task: every dispatch sets
+`CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, and on Linux Claude Code then refuses to start without bubblewrap and a user
+namespace, which an unprivileged container without capabilities does not give. Today's image fails it: no agent
+runs in a container until the model credential no longer has to enter it (#967).
 
 **What a container gets.** The image is the hub's own build (`docker build -t parity-worker:<tag> -f
 packages/parity/Dockerfile.worker .`): a container whose parity is another version fails its task and says so.
@@ -940,6 +945,9 @@ packages/parity/Dockerfile.worker .`): a container whose parity is another versi
   reviewer's `review_path`. Some briefs are **refused before a container starts**, and the task fails with the reason:
   one that names any other file of this machine, one that names the source when no cut is recorded, and one whose
   files are over 64 MB (a porter whose capture is a large run).
+- Every agent also gets the migration's `gate-baseline.json`, which no brief names: a fixer gates each commit
+  against it, and without it stops unpushed (`needs: gate-baseline`). A baseline it accepts in there
+  (`--update-baseline`) is not given back.
 - An agent's own events (`agent-start`, `agent-stop`, `review-verdict`, `steps-lost`, under its task's id) and its
   dispatch's usage line come back with the result and are appended to `.parity/`. The filter keeps out other tasks',
   other kinds' and other agents' lines. **It does not tell this task's real lines from forged ones.** The code in

@@ -29,6 +29,9 @@ case "$1" in
   ps) cat "$state/ps" 2>/dev/null ;;
   stop) [ -f "$state/$4.pid" ] && kill -TERM "$(cat "$state/$4.pid")" ;;
   run)
+    case "$*" in *parity.worker.probe=1*)
+      [ -e "$state/no-bwrap" ] && { echo "the image has no bubblewrap (bwrap)"; exit 3; }; exit 0 ;;
+    esac
     env > "$state/run-env"
     prev=; for a; do [ "$prev" = --name ] && name=$a; prev=$a; done
     echo $$ > "$state/$name.pid"
@@ -244,6 +247,22 @@ describe("the container worker", () => {
     await expect(bindWorker(opts)).rejects.toThrow(/needs Docker/);
     vi.stubEnv("PARITY_WORKER_DOCKER", join(r.path, "no-such-docker"));
     expect(await workerRefusal()).toMatch(/needs Docker/);
+    vi.stubEnv("PARITY_WORKER_DOCKER", docker);
+    rmSync(join(r.path, "down"));
+    vi.stubEnv("PARITY_WORKER_IMAGE", "parity-worker:test");
+    expect(await workerRefusal()).toBeNull();
+    // An image where Claude Code cannot start: refused before a task, never found out task by task.
+    writeFileSync(join(r.path, "no-bwrap"), "");
+    await expect(bindWorker(opts)).rejects.toThrow(
+      /no agent can start in a container of parity-worker:test: .*CLAUDE_CODE_SUBPROCESS_ENV_SCRUB.*no bubblewrap/,
+    );
+    const probe = calls()
+      .split("\n")
+      .filter((l) => l.includes("parity.worker.probe=1"));
+    expect(probe.length).toBeGreaterThan(0);
+    // The probe runs behind the same wall as a task, or it would prove nothing about one.
+    for (const flag of ["--cap-drop ALL", "no-new-privileges", "--read-only", "/home/sandbox:exec"])
+      expect(probe.at(-1)).toContain(flag);
     vi.stubEnv("PARITY_WORKER", "remote");
     expect(await workerRefusal()).toMatch(/local \(the default\) or container/);
     vi.stubEnv("PARITY_WORKER", "");
@@ -291,8 +310,10 @@ describe("the container worker", () => {
     const ev = (o: object) => JSON.stringify({ ts: "2026-01-01T00:00:00.000Z", ...o });
     const files = {
       "events.jsonl": [
-        ev({ type: "agent-stop", id: "d-1", agent: "fixer" }),
-        ev({ type: "agent-stop", id: "d-2", agent: "fixer" }),
+        // As the dispatch writes them: `parity:<agent>` (dispatch.ts), and a verdict `by` the bare name.
+        ev({ type: "agent-stop", id: "d-1", agent: "parity:fixer" }),
+        ev({ type: "agent-stop", id: "d-2", agent: "parity:fixer" }),
+        ev({ type: "agent-start", id: "d-1", agent: "parity:security" }),
         ev({ type: "review-verdict", id: "d-1", by: "reviewer", verdict: "approve" }),
         ev({ type: "verify-end", id: "d-1", status: "passed" }),
         ev({ type: "constructor", id: "d-1" }),
@@ -304,7 +325,9 @@ describe("the container worker", () => {
     const w = saying([`${LINE}${JSON.stringify({ result: DONE, files })}`]);
     expect(await w.run(task(), lease())).toMatchObject({ status: "done" });
     const log = () => readFileSync(join(r.dir, "events.jsonl"), "utf8").trim().split("\n");
-    expect(log().map((l) => JSON.parse(l))).toMatchObject([{ type: "agent-stop", id: "d-1" }]);
+    expect(log().map((l) => JSON.parse(l))).toMatchObject([
+      { type: "agent-stop", id: "d-1", agent: "parity:fixer" },
+    ]);
     expect(existsSync(join(r.dir, "questions.jsonl"))).toBe(false);
     expect(existsSync(join(r.dir, "migration.json"))).toBe(false);
     // A command is the target's own code from end to end: it gives back its output and nothing else.
@@ -445,6 +468,17 @@ describe("what a brief names reaches the container", () => {
     expect(existsSync(join(at, ".env"))).toBe(false);
   }, 240_000);
 
+  it("gives a fixer the hub's gate baseline, which no brief names: without it every fix stops unpushed", async () => {
+    const m = migration();
+    const prompt = briefOf("fixer", m);
+    expect(prompt).not.toContain("gate-baseline.json");
+    await read(task({ job: job("fixer", prompt) }));
+    expect(looked().baseline).toBe(false);
+    writeFileSync(join(r.dir, "gate-baseline.json"), JSON.stringify({ pages: {} }));
+    await read(task({ job: job("fixer", prompt) }));
+    expect(looked().baseline).toBe(true);
+  }, 120_000);
+
   it("gives back what the agent was asked to write, at the hub's own path", async () => {
     const m = migration();
     rmSync(issuesFile(r.dir, "/", 1));
@@ -538,11 +572,17 @@ describe("what a container cannot make the hub believe", () => {
   });
 
   it("keeps only this dispatch's last usage line", async () => {
-    const u = (o: object) => ({ kind: "agent", agent: "reviewer", dispatchId: "d-1", ...o });
+    // The dispatch's own line names `parity:<agent>` (dispatch.ts `spent`).
+    const u = (o: object) => ({ kind: "agent", agent: "parity:reviewer", dispatchId: "d-1", ...o });
     const w = saying([
       result(
         [],
-        [u({ input: 1e12 }), u({ dispatchId: "d-2" }), u({ agent: "fixer" }), u({ input: 5 })],
+        [
+          u({ input: 1e12 }),
+          u({ dispatchId: "d-2" }),
+          u({ agent: "parity:fixer" }),
+          u({ input: 5 }),
+        ],
       ),
     ]);
     expect(await w.run(gate, lease())).toMatchObject({ status: "done" });
