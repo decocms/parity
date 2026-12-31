@@ -1,7 +1,6 @@
 /** How a page loop carries out one step: the agent's ceiling and prompt, or the command and what its exit code means. */
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { describeDiffer } from "../diff/expected-divergence.ts";
 import { groupFindings } from "../diff/hotspot-findings.ts";
 import type { MigrationEvent } from "../events.ts";
 import { skillPart } from "../llm/skill.ts";
@@ -249,7 +248,8 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
 
 /**
  * One line when the page's latest measurement shows a different product on each side (#1067): the agent ports and
- * fixes the page's structure, and would otherwise copy one product's name, price or images onto the other.
+ * fixes the page's structure, and would otherwise copy one product's name, price or images onto the other. Which
+ * products is left out: a page wrote those names, and this line is outside the frame that marks a page's text as data.
  */
 export function productsLine(dir: string, page: string): string[] {
   const output = defaultOutput(dir);
@@ -258,7 +258,7 @@ export function productsLine(dir: string, page: string): string[] {
   const p = report ? productsOn(readJson(report) ?? {}, page) : undefined;
   return p
     ? [
-        `products: prod and cand show different products on this page (${describeDiffer(p)}); judge and port its structure, not its texts, images or prices${p.comparable ? "" : " (nothing comparable was measured)"}`,
+        `products: prod and cand show different products on this page; judge and port its structure, not its texts, images or prices${p.comparable ? "" : " (nothing comparable was measured)"}`,
       ]
     : [];
 }

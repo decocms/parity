@@ -144,6 +144,18 @@ describe("productMatch: same, different, unknown (#1067)", () => {
     );
   });
 
+  it("a shelf in microdata says no product, and does not make two products one", () => {
+    const shelf = (...skus: string[]) =>
+      skus.map((s) => `<li><meta itemprop="sku" content="${s}"></li>`).join("");
+    expect(productMatch("/c", shelf("1", "2"), shelf("3", "4"), undefined)).toEqual({
+      answer: "unknown",
+    });
+    const page = (name: string, sku: string) => `${ld({ name, sku })}${shelf("8", "9")}`;
+    expect(productMatch("/p", page("Runner", "1"), page("Boot", "2"), undefined)).toMatchObject({
+      answer: "different",
+    });
+  });
+
   it("a listing says no single product", () => {
     const listing = `<script type="application/ld+json">${JSON.stringify([
       { "@type": "Product", name: "A" },
@@ -380,7 +392,7 @@ describe("what reads a run with different products (#1067)", () => {
     const none = withRun(undefined);
     try {
       expect(productsLine(m.dir, PATH)).toEqual([
-        'products: prod and cand show different products on this page (by name: prod "runner shoe", cand "trail boot"); judge and port its structure, not its texts, images or prices',
+        "products: prod and cand show different products on this page; judge and port its structure, not its texts, images or prices",
       ]);
       expect(productsLine(none.dir, PATH)).toEqual([]);
     } finally {

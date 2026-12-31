@@ -67,10 +67,17 @@ function identityOf(html: string): Identity | null {
   }
   const $ = cheerio.load(html);
   // Microdata and Open Graph product ids: a store with no JSON-LD can still say which product it shows.
+  // A shelf marks up every card the same way, so a field with two values says which products are LISTED, not which
+  // one the page shows: then none of them counts, or a listing would read as one product and two shelves as another.
+  const marked = new Map<string, Set<string>>();
   $(ID_SELECTOR).each((_, el) => {
     const v = ($(el).attr("content") ?? $(el).text()).trim().toLowerCase();
-    if (v && v.length <= 64) ids.add(v);
+    if (!v || v.length > 64) return;
+    const field = $(el).attr("itemprop") ?? "retailer_item_id";
+    marked.set(field, (marked.get(field) ?? new Set()).add(v));
   });
+  if ([...marked.values()].every((s) => s.size === 1))
+    for (const [v] of marked.values()) if (v) ids.add(v);
   if (!p && !ids.size) return null;
   return { ids, name, canonical: pathOf($('link[rel="canonical"]').attr("href")) };
 }
