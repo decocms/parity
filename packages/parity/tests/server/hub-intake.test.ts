@@ -173,6 +173,16 @@ describe("hub: the new-migration wizard backend", () => {
       // The run it started is the one the overview reads, without a restart.
       expect(await (await call("/m/shop-example/api/loop/run")).json()).toMatchObject({ inHub: true });
     });
+    it("a launched migration has the hub's machine price without a restart, as one read from hub.json", async () => {
+      vi.stubEnv("PARITY_MACHINE_PRICES", "");
+      await start({ adminToken: ADMIN, machinePrices: '{"local":{"usdPerHour":1}}' });
+      await call("/api/intake/launch", { body: { intake }, admin: ADMIN });
+      writeFileSync(
+        join(tmp.path, "launch", "shop-example", "target", ".parity", "events.jsonl"),
+        `${JSON.stringify({ ts: "2026-01-01T01:00:00Z", type: "span", kind: "task", ms: 3_600_000, workerKind: "local" })}\n`,
+      );
+      expect((await (await call("/m/shop-example/api/cost")).json()).total.machine).toMatchObject({ price: "set", usd: 1 });
+    });
     it("start: true whose contract cannot be confirmed: the migration exists, nothing runs, and the answer says why", async () => {
       await start({ adminToken: ADMIN });
       const calls = vi.mocked(runRunLoop).mock.calls.length;

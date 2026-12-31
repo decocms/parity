@@ -727,7 +727,8 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
         mkdirSync(dir, { recursive: true });
         let src = sources.find((s): s is LocalSource => s.id === id && isLocal(s));
         if (!byId.has(id)) {
-          src = { id, name: parsed.site.brand ?? id, dir, prodUrl: parsed.site.prodUrl, ...(orgId ? { orgId } : {}) };
+          // As one read from hub.json at start: the hub's settings (default panes, machine prices) reach it by the same rule.
+          src = withDefaults({ id, name: parsed.site.brand ?? id, dir, prodUrl: parsed.site.prodUrl, ...(orgId ? { orgId } : {}) }) as LocalSource;
           const m = toMigration(src, version, seal);
           // `sources` too: the run loop's route finds a migration of this machine there, and without it a launched
           // one could not be started before the hub restarted.
