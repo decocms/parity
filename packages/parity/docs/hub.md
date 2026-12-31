@@ -569,15 +569,21 @@ resetAt?}` event:
   `content-dispatch` then a `content-page {page, status, reason, entry?, commit?, question?}` event. A page is
   `written` only when `parity cms status --branch` lists its entry as new or changed and the entry pulled from the
   branch is the page's: its slug is the page's path (a trailing slash, case and other locales aside) and it has the
-  source's sections; otherwise it is `failed`, left `code` with the reason, and sent again once at most. A section counts
-  as missing only when the target's `cms/faststore/pages/` declares one of that name for the content type and no mapping
-  moved it. What could not be compared is in the event's `unchecked`: always the rendering, because `push` can check
-  that only for published content (`rendered: null` on a branch). A written page keeps its status: the page loop's
-  measurement closes it.
+  source's sections, as many of each (four shelves in the source and one in the entry is `has 1 of 4 Shelf`); otherwise
+  it is `failed`, left `code` with the reason, and sent again once at most. A section counts as missing, or short, only
+  when the target's `cms/faststore/pages/` declares one of that name for the content type and no mapping moved it; a
+  section moved whole into one the target declares has to be in the entry under its new name. An entry with no section
+  fails only when one of the source's sections is declared there, or the declaration cannot be read: a page whose
+  sections all live outside it (a header in the global entry) is `written`. What could not be compared is in the
+  event's `unchecked`: always the rendering, because `push` can check that only for published content (`rendered:
+  null` on a branch), and the sections past the source's first 40 when its composition was cut. A written page keeps
+  its status: the page loop's measurement closes it.
 - A field split, renamed or dropped: with `decisions: delegated`, `cms-writer` writes the conservative mapping and each
   is a `decision` event with `delegated: true`; with `owner`, that page parks `content: mapping <page>` (answer
   `write` or `leave`) and the others go on, also when the agent wrote the mapping without waiting: the page is `held`,
-  and the question says it is on the branch already. The step then ends `waiting` on it.
+  and the question says it is on the branch already, or, after an approved create, that the new entry is on `main`,
+  empty, and how to delete it. A `leave` records the page `declined` with the entry it left. The step then ends
+  `waiting` on it.
 - A page with no entry in the CMS: `cms-writer` creates nothing and answers `no entry`, the page is `held`, and after
   the last page the step parks one question that lists them all (`content: create the missing entries`, answer `create`
   or `leave`). The CLI creates by copying an entry, and the copy is on `main` at once, empty and with no route, whatever
