@@ -15,6 +15,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   one question (`run: github credential`) and the step waits on it instead of failing twice; `target-repo` gives git
   and `gh` only what they read of the hub's environment. A test lists every `git` and `gh` the code starts and the
   identity it runs with. See `docs/hub.md`, "Git, CMS and commerce credentials per organization".
+* **The hub runs the `content` phase (#965).** After `build-green`, a `content` step writes each page's content
+  from the source's decofiles into the target's CMS through `cms-writer`, one entry per dispatch, instead of handing a
+  person a todo. It is skipped with why when `cms-content` is off or the target has no separate CMS (a new `cms`
+  field on the target entry); it takes `cms export --branch main` once as `cms.snapshot`, opens one branch
+  (`cms.branchId`, never `main`), reads each entry back before counting it, and leaves a failed or unverified page
+  `code` with the reason. Writes need `cms-write` in the contract or the owner's `write`; a login or credential problem
+  is one question; a field mapping is a delegated decision or a question for that page only. See `docs/hub.md`,
+  "The content phase".
 * **The scaffold's checklist runs in `migrate-script` (#1003 review).** After the transpiler, a `scaffold` step does
   the "Post-`deco-migrate` checklist" of `phases/porting.md` that nothing did since the by-hand todo left: code
   writes `public/_headers` (`/assets/*` immutable), and one `builder` renames a `Deco` theme block to `Theme`,

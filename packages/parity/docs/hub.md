@@ -523,6 +523,36 @@ its smoke test failed after it wrote the tree and `MIGRATION_REPORT.md`), and on
 report there. That run goes on, records a `transpile-findings {command, exit, report, said}` event, and carries
 the same `findings` on its end and in its commit message: it is `transpiled`, never a clean one.
 
+### The content phase
+
+`runContent` (`src/hub/content.ts`) runs the phase `content` (`phases/content.md`), between `build-green` and
+`nav-strategy`: the content a deco source keeps in its decofiles goes into the target's CMS through `cms-writer`, one
+page per dispatch. It ends with a `content-end {status, reason?, written?, failed?, declined?, unsourced?, questionId?,
+resetAt?}` event:
+
+- `skipped` when `cms-content` is off (the intake's `scope.cmsContent: false`, or the capability) or the target keeps
+  its content in the repository. Which targets have a separate CMS is the `cms` field of their entry in
+  `src/migrate/targets/` (today only `faststore-v4`, with `vtex-cms`).
+- `unsourced` when there is no source repository, or no page in scope has a decofile in `source-project.json`. The
+  pages stay `code` and the run goes on; it is never `written`.
+- Before any write: the contract authorises it by name (`cms-write` in `autonomy.authorized`), or the step parks one
+  question (`content: cms-write`, answer `write` or `skip`). A missing `vtex-cms` credential, or a `parity cms whoami`
+  that says a person must log in, parks one question (`content: cms login`) for the whole step.
+- Then, once per migration: `parity cms export --branch main` recorded as `cms.snapshot`, and one branch recorded as
+  `cms.branchId` (found by name when a run died before recording it, never `main`). Each page is a
+  `content-dispatch` then a `content-page {page, status, reason, entry?, commit?, question?}` event. A page is
+  `written` only when `push` did not say it renders nothing and `parity cms status --branch` lists its entry as new
+  or changed; otherwise it is `failed`, left `code` with the reason, and sent again once at most. A written page keeps
+  its status: the page loop's measurement closes it.
+- A field split, renamed or dropped: with `decisions: delegated`, `cms-writer` writes the conservative mapping and each
+  is a `decision` event with `delegated: true`; with `owner`, that page parks `content: mapping <page>` (answer
+  `write` or `leave`) and the others go on. The step then ends `waiting` on it.
+- `limited`: the account's usage limit. The run router waits for the reset (or probes after 30 minutes), as it does
+  for porting; it is never counted as a failure.
+
+The step never publishes: `cms-writer` never passes `--allow-main`, and a call that would write live content waits
+for the owner's approval in the dispatch policy.
+
 ### A Figma file as the source
 
 **Design (Figma file)** is on the Site step (for a migration with no live site) and on Kind and code. Pick a

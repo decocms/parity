@@ -27,6 +27,10 @@ line), or when the target renders standalone from props and has no
 separate CMS to fill (`tanstack-deco` with content in the repo). Say so in one
 line rather than silently skipping.
 
+In the hub, the run loop does this phase in code (`packages/parity/src/hub/content.ts`): the same order, one
+`cms-writer` per page, with the prompt in `packages/parity/skills/dispatch/SKILL.md` (part `content`). There, a write
+needs `cms-write` in `autonomy.authorized` or the owner's `write` to the one question it parks.
+
 ## The loop, per page
 
 1. **Find the source content.** From `source-project.json`, the page's

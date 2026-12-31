@@ -10,6 +10,7 @@ import { parkQuestion, readQuestions } from "../questions.ts";
 import type { OrgCredential, OrgTools } from "../server/hub-accounts.ts";
 import type { ApprovalVerifier } from "./approval-seal.ts";
 import { bindWorker } from "./container-worker.ts";
+import { cmsProcess, runContent } from "./content.ts";
 import { runConventions } from "./conventions.ts";
 import { readEvents, readJson } from "./data.ts";
 import { runDiscovery } from "./discovery.ts";
@@ -118,6 +119,13 @@ export function runSteps(dir: string, a: RunAccess): Pick<RunLoopDeps, "steps" |
           runNavStrategy(
             { dir, credential: a.credential, tools: a.tools, approvals: a.approvals, signal },
             { env, parity: parityProcess(dir, a.credential) },
+          ),
+        ),
+      content: (signal) =>
+        withEnv("content", (env) =>
+          runContent(
+            { dir, credential: a.credential, tools: a.tools, approvals: a.approvals, signal },
+            { env, cms: cmsProcess(dir, a.tools) },
           ),
         ),
       porting: (signal) =>

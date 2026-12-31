@@ -99,16 +99,18 @@ export function loadRunInput(dirIn: string, o: { now: number; self?: string }): 
         const said = String(e.status);
         const status = (end.done as readonly string[]).includes(said)
           ? "done"
-          : said === "waiting"
-            ? "waiting"
+          : said === "waiting" || said === "limited"
+            ? said
             : "failed";
         const question = e.question ?? e.questionId;
+        const resetMs = Date.parse(str(e.resetAt) ?? "") || haltReset;
         return [
           {
             atMs,
             status,
             ...(typeof e.reason === "string" ? { reason: e.reason } : {}),
             ...(typeof question === "string" ? { question } : {}),
+            ...(status === "limited" && resetMs ? { resetMs } : {}),
           },
         ];
       }),

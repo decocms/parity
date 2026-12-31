@@ -176,6 +176,7 @@ describe("every phase has an answer", () => {
       "repo-setup": "target-repo #1",
       "template-bootstrap": "template #1",
       "nav-strategy": "nav-strategy #1",
+      content: "content #1",
       porting: "porting #1",
       "build-green": "porting #1",
       workflows: "workflows #1",
@@ -522,26 +523,64 @@ describe("porting and the green build", () => {
 });
 
 describe("a phase done by a person", () => {
-  const blocks = "run: phase content";
+  const blocks = "run: phase catalog";
   it("waits for the answer, then goes where it names", () => {
-    expect(next({ phase: "content", questions: [q("q-1", blocks, 5)] })).toBe("wait answer [q-1]");
-    const d = runRoute(
-      base({ phase: "content", questions: [q("q-1", blocks, 5, "nav-strategy")] }),
-    );
-    expect(line(d)).toBe("step phase → nav-strategy");
+    expect(next({ phase: "catalog", questions: [q("q-1", blocks, 5)] })).toBe("wait answer [q-1]");
+    const d = runRoute(base({ phase: "catalog", questions: [q("q-1", blocks, 5, "porting")] }));
+    expect(line(d)).toBe("step phase → porting");
     expect(d.reason).toContain("q-1");
   });
 
   it("asks again when the answer names no next phase, and stops on a stop", () => {
-    const d = runRoute(base({ phase: "content", questions: [q("q-1", blocks, 5, "yes")] }));
+    const d = runRoute(base({ phase: "catalog", questions: [q("q-1", blocks, 5, "yes")] }));
     expect(line(d)).toBe(`park ${blocks}`);
     expect(d.reason).toContain('"yes"');
-    expect(next({ phase: "content", questions: [q("q-1", blocks, 5, "stop")] })).toBe("stop owner");
+    expect(next({ phase: "catalog", questions: [q("q-1", blocks, 5, "stop")] })).toBe("stop owner");
   });
 
   it("does not take an answer given before the run entered the phase again", () => {
-    const old = [q("q-1", blocks, 5, "nav-strategy")];
-    expect(next({ phase: "content", phaseAtMs: min(10), questions: old })).toBe(`park ${blocks}`);
+    const old = [q("q-1", blocks, 5, "porting")];
+    expect(next({ phase: "catalog", phaseAtMs: min(10), questions: old })).toBe(`park ${blocks}`);
+  });
+});
+
+describe("the content phase, in code", () => {
+  const end = (at: number, status: "done" | "waiting" | "failed" | "limited", more = {}) => ({
+    atMs: min(at),
+    status,
+    reason: status,
+    ...more,
+  });
+  it("runs the content step, then goes to nav-strategy once it went through", () => {
+    expect(next({ phase: "content" })).toBe("content #1");
+    expect(next({ phase: "content", steps: { content: [end(5, "done")] } })).toBe(
+      "step phase → nav-strategy",
+    );
+  });
+
+  it("waits on the one question the step parked, and runs it again once it is answered", () => {
+    const steps = { content: [end(5, "waiting", { question: "q-1" })] };
+    expect(next({ phase: "content", steps, questions: [q("q-1", "content: cms login", 4)] })).toBe(
+      "wait answer [q-1]",
+    );
+    const answered = [q("q-1", "content: cms login", 4, "retry")];
+    expect(next({ phase: "content", steps, questions: answered })).toBe("content #2");
+  });
+
+  it("waits for the usage limit to reset, never counting it as a failure", () => {
+    const limited = [end(5, "limited"), end(40, "limited", { resetMs: min(120) })];
+    expect(next({ phase: "content", now: min(60), steps: { content: limited } })).toBe(
+      "wait limit [content]",
+    );
+    expect(next({ phase: "content", now: min(121), steps: { content: limited } })).toBe(
+      "content #3",
+    );
+    // With no reset time on record, it is probed.
+    const probed = [end(5, "limited")];
+    expect(next({ phase: "content", now: min(10), steps: { content: probed } })).toBe(
+      "wait limit [content]",
+    );
+    expect(next({ phase: "content", now: min(36), steps: { content: probed } })).toBe("content #2");
   });
 });
 
