@@ -16,8 +16,9 @@
  *    finding again is new evidence for a new `lesson add`, a person's call.
  *
  * The pattern is ARTEX's `db/lessons.go` (admission rule from harness2, arXiv 2610.14224). What is
- * left out on purpose: no extraction from findings (a cue and an action are prose; deriving them is
- * a model call, and a model-written lesson citing its own run is self-approval), and no adoption
+ * left out on purpose: an agent never records one (a model-written lesson citing its own run is
+ * self-approval). It proposes, and the hub's code writes the lesson once a merge, a measurement and a QA
+ * verdict it does not control prove it (`learnLesson`, called by `hub/shared-findings.ts`). And no adoption
  * loop. `docs/lessons.md` is the contract any such loop has to meet.
  */
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
@@ -42,6 +43,12 @@ const line = (max: number) =>
         .trim(),
     )
     .pipe(z.string().min(1).max(max));
+export const LESSON_TEXT = { cue: line(160), action: line(320) };
+
+/** What a lesson the hub learned is about (#1073). The first four say how a store is run; the rest, one place in it. */
+export const TOPICS = ["install", "build", "start", "test", "selector", "cause"] as const;
+export type Topic = (typeof TOPICS)[number];
+export const SETUP_TOPICS: ReadonlySet<Topic> = new Set(["install", "build", "start", "test"]);
 
 const Evidence = z.object({
   run: z.string().min(1),
@@ -51,19 +58,32 @@ const Evidence = z.object({
   withdrawnReason: z.string().optional(),
   /** Shared store only: the migration this row was promoted from (`migrationOrigin`). */
   origin: z.string().optional(),
+  /** The hub's own rows: the merged PR, and the QA verdict that passed it. `run` is the measurement after the merge. */
+  pr: z.string().optional(),
+  qa: z.string().optional(),
 });
 export type Evidence = z.infer<typeof Evidence>;
 
 const Lesson = z.object({
   id: z.string().regex(/^l-\d+$/),
-  cue: line(160),
-  action: line(320),
+  ...LESSON_TEXT,
   evidence: z.array(Evidence).default([]),
   status: z.enum(["active", "retired"]).default("active"),
   retiredReason: z.string().optional(),
   createdAt: z.string(),
   /** Shared store only: the migration that first promoted it. Per-row origins say who else saw it. */
   origin: z.string().optional(),
+  /** The run finding (`f-…`) it was promoted from (`hub/shared-findings.ts`), and which dispatches it fits. */
+  finding: z.string().optional(),
+  match: z
+    .object({
+      topic: z.enum(TOPICS),
+      role: z.string().optional(),
+      signature: z.string().optional(),
+      component: z.string().optional(),
+      page: z.string().optional(),
+    })
+    .optional(),
 });
 export type Lesson = z.infer<typeof Lesson>;
 
@@ -102,6 +122,35 @@ function parseEvidence(spec: string, at = new Date().toISOString()): Evidence | 
   return { run: spec.slice(0, i).trim(), ref: spec.slice(i + 1).trim(), at };
 }
 
+const nextId = (lessons: Lesson[]) =>
+  `l-${Math.max(0, ...lessons.map((l) => Number(l.id.slice(2)))) + 1}`;
+
+/**
+ * A finding of the run that the record proved: a new lesson, or one more row under the one it already is. A
+ * retired one stays retired, and the same card proves a lesson once.
+ */
+export function learnLesson(
+  dir: string,
+  input: Pick<Lesson, "cue" | "action" | "match"> & {
+    finding: string;
+    evidence: Omit<Evidence, "at">;
+  },
+): void {
+  const lessons = readLessons(dir);
+  const at = new Date().toISOString();
+  const { evidence, ...rest } = input;
+  const row = { ...evidence, at };
+  const had = lessons.find((l) => l.finding === input.finding);
+  if (had) {
+    if (had.status === "retired" || had.evidence.some((e) => e.ref === row.ref)) return;
+    had.evidence.push(row);
+  } else
+    lessons.push(Lesson.parse({ id: nextId(lessons), ...rest, evidence: [row], createdAt: at }));
+  save(dir, lessons);
+  const id = (had ?? lessons.at(-1))?.id;
+  emitEvent(dir, "lesson-learned", { id, finding: input.finding, ref: row.ref, run: row.run });
+}
+
 export function addLesson(
   dir: string,
   input: { cue: string; action: string; evidence: string[] },
@@ -113,9 +162,8 @@ export function addLesson(
   if (!evidence.length)
     return { ok: false, error: "a lesson needs at least one --evidence <run>:<ref>" };
   const lessons = readLessons(dir);
-  const n = Math.max(0, ...lessons.map((l) => Number(l.id.slice(2)))) + 1;
   const parsed = Lesson.safeParse({
-    id: `l-${n}`,
+    id: nextId(lessons),
     cue: input.cue,
     action: input.action,
     evidence,

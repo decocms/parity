@@ -204,6 +204,19 @@ export function linkPr(dir: string, cards: RouterCard[], pr: number): void {
     emitEvent(dir, "card-pr-linked", { card: idOf(c), pr, by: "page-loop", via: "branch" });
 }
 
+/** The fields of the last `PARITY_RESULT` line, as the agent wrote them. */
+export function resultOf(reply = ""): Json {
+  const line = reply
+    .split("\n")
+    .filter((l) => /PARITY_RESULT:\s*\{/.test(l))
+    .at(-1);
+  try {
+    return JSON.parse(line?.replace(/^.*?PARITY_RESULT:\s*/, "") ?? "{}") ?? {};
+  } catch {
+    return {};
+  }
+}
+
 /** The triager plans each card's route in its reply; the filing comes two steps later, maybe in another process. */
 export function saveRoutes(issues: string, text = ""): void {
   const line = text

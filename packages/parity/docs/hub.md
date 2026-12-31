@@ -565,6 +565,23 @@ although both sides answered, a slow command (no per-command budget exists), spe
 measurement that drifted on an unchanged candidate. Agents still report those with `parity feedback record`.
 `parity loop page|run` print how many were recorded, and `page-loop-end` / `run-loop-end` carry `feedback`.
 
+### What agents find out, for the others (#1073)
+
+A page loop and the porting loop give each agent what others found on this store that fits its task, and read what it
+found from the end of its report. A finding reaches the next agent at once, on this machine or in a container,
+marked as not proven; it becomes a lesson only when the change was merged, measured at the target and passed QA. The
+rules are in [`docs/lessons.md`](../../../docs/lessons.md). The other steps (scaffold, discovery, conventions,
+content, round checks) neither give nor take.
+
+| Event | What it says |
+| --- | --- |
+| `lesson-proposed` | a finding, with the dispatch, role and card it came from |
+| `lessons-given` | the ids a dispatch got; `known`: those whose signature it had to solve |
+| `lessons-used` | the ids the agent said it `used`, or found `wrong` |
+| `lesson-withdrawn` | a finding taken out by a person or by a reversed change |
+| `lesson-learned` | a finding the record proved, now a lesson |
+| `lesson-outcome` | a merged card: closed at first pass or not, and what its writers were given and used |
+
 ### Workflows and previews
 
 `runWorkflows` (`src/hub/workflows.ts`) is the `workflows` phase, on the migration branch, which has to be the
