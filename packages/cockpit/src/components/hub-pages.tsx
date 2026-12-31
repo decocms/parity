@@ -4,7 +4,7 @@ import { useUrlState } from "../lib/use-url-state.ts";
 import { Badge } from "@ui/components/badge.tsx";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui/components/tooltip.tsx";
 import type { Read } from "../lib/app-screens.ts";
-import { type HubEvent, type HubOverview, type LibComponent, type PlanOverview, inHost } from "../lib/hub.ts";
+import { type HubEvent, type HubOverview, type LibComponent, type PageVaries, type PlanOverview, inHost } from "../lib/hub.ts";
 import { SEGMENTS, libraryRows, measureComponents } from "../lib/progress.ts";
 import { Empty, ReadFailed, Skeleton, SplitBar, StatusChip } from "./hub-parts.tsx";
 import { S, statusTone, statusWord } from "../lib/strings.ts";
@@ -13,6 +13,10 @@ const VERDICT: Record<string, string> = { pass: "text-tone-ok", fail: "text-tone
 
 /** Two rulers, said on every card: the page's own gate, and how much of its components was measured. */
 const RULERS = "Página: o gate da página inteira passou (status da página). Componentes: quantos dos componentes desta página foram medidos contra a produção e saíram idênticos. Uma página pode estar pronta com poucos componentes medidos.";
+
+/** Production's own variation, from the recording: "not checked" never reads as "does not vary". */
+const variesWord = (v: PageVaries) =>
+  v.state === "varies" ? `varia em ${v.regions} ${v.regions === 1 ? "região" : "regiões"}` : v.state === "unsteady" ? "instável, nada é descontado" : v.state === "steady" ? "não variou entre duas cargas" : "não verificado se varia";
 
 const gate = (status: string) => (status === "done" ? "gate ok" : status === "skipped" ? "dispensada" : status === "code" ? "código pronto, sem gate" : "sem gate");
 
@@ -58,6 +62,7 @@ export function PagesScreen({ plan, library, events, hub, onOpen, read = "ok", s
               <TooltipTrigger asChild>
                 <p className="mt-1.5 text-xs text-muted-foreground">
                   página: {gate(r.status)} · componentes: {r.measure.inUse ? `${r.measure.segments.identical} de ${r.measure.inUse} medidos idênticos` : "nenhum localizado"}
+                  {r.varies && ` · produção: ${variesWord(r.varies)}`}
                 </p>
               </TooltipTrigger>
               <TooltipContent className="max-w-xs">{RULERS}</TooltipContent>

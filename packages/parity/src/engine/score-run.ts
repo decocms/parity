@@ -1,7 +1,9 @@
 import { pairCaptures } from "../checks/lib/pairing.ts";
 import { moduleOfCheck } from "../checks/modules.ts";
 import {
+  type VaryingPage,
   applyAcceptedFindings,
+  applyProdVariance,
   applyProductDivergence,
   withoutAccepted,
 } from "../diff/expected-divergence.ts";
@@ -27,6 +29,11 @@ export function scoreChecks(
     candPages: PageCapture[];
     /** `--different-product`, as the checks read it (`CheckContext.differentProduct`). */
     differentProduct?: boolean | string[];
+    /**
+     * Production's own variation per `path::viewport`, measured on the golden this run read
+     * (`migrate/prod-varies.ts`). Undefined = no golden or never measured: nothing is set aside.
+     */
+    prodVaries?: ReadonlyMap<string, VaryingPage>;
   },
   planRules: ExpectedDivergence[] = [],
 ) {
@@ -36,6 +43,9 @@ export function scoreChecks(
   // Two different products on a page: its product values are not defects (#1067). Before anything reads the
   // issues, so the score, top issues and acceptance all see them as not compared. Same in a replay.
   const products = applyProductDivergence(checks, productMatches(pages));
+  // A finding inside a region where production differs from itself is not the candidate's (#908). Same place, same
+  // reason: before the score and acceptance read the issues.
+  const prodVaries = pages.prodVaries ? applyProdVariance(checks, pages.prodVaries) : null;
   const allIssues = checks.flatMap((c) => c.issues);
   // User-accepted (as-is) findings stay in the report, tagged; everything that measures remaining
   // work — top issues, headline verdict, --fail-on — reads `remainingChecks` instead (#481).
@@ -63,6 +73,7 @@ export function scoreChecks(
   if (acceptance.accepted > 0) scored.verdict.rawScore = scoreOf(checks, allIssues).verdict.score;
   return {
     products,
+    prodVaries,
     allIssues,
     acceptance,
     remainingChecks,

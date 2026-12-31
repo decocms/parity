@@ -84,6 +84,24 @@ are the recording's). `staleRequests` is present only when a check made a prod-o
 automation should treat the run as incomplete. Absent on a normal run; additive, older reports
 still parse.
 
+### `prodVaries` — where production differs from itself (#908)
+
+A `--golden` run also carries an optional `prodVaries`, read from the recording's `prod-varies.json` (written by the
+hub's golden step, see `docs/hub.md`):
+
+```ts
+prodVaries?: {
+  measured: boolean; // false: the recording was never measured, every page is `unchecked`
+  recordedAt?: string; measuredAt?: string; seen?: string; kept?: string; maxShare?: number; reason?: string;
+  varying: number; regions: number; unsteady: number; unchecked: number; steady: number; setAside: number;
+  pages: { page: string; state: "steady" | "varies" | "unsteady" | "unchecked"; regions: number; setAside: string[]; reason?: string }[];
+}
+```
+
+`page` is the visual pass's `path::viewport`. `setAside` lists the `visual:heatmap:` findings made `inconclusive`
+because they lie wholly inside a region where the recording's two loads of production differed. Absent = the run read
+no golden: not checked, never "does not vary". The run's summary and the HTML report print one line from it.
+
 **It holds full page HTML and screenshots of the captured sites. Do not commit it to this repo**
 (or any public one); keep it next to `parity-output/`, which is gitignored.
 

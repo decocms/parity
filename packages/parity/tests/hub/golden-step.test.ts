@@ -5,6 +5,7 @@ import { groupVariants } from "../../src/engine/ab-detect.ts";
 import { readEvents, readJson } from "../../src/hub/data.ts";
 import { runGolden } from "../../src/hub/golden-step.ts";
 import { candidateOf, goldenDir } from "../../src/hub/page-loop-steps.ts";
+import { PROD_VARIES_FILE } from "../../src/migrate/prod-varies.ts";
 import { saveCheckContext, saveFetchLog } from "../../src/storage/capture-store.ts";
 import { makeContext } from "../helpers/make-context.ts";
 import { makePageCapture } from "../helpers/make-page-capture.ts";
@@ -155,6 +156,56 @@ describe("production recorded once (#1078)", () => {
       recordedAt: "2026-12-01T00:00:00.000Z",
     });
     expect(r.calls).toEqual([]);
+  });
+
+  describe("where production differs from itself (#908)", () => {
+    it("measures the recording against itself before adopting it, and the file moves with it", async () => {
+      const out = await runGolden({ dir }, recorder({ "/": 200 }));
+      expect(out).toMatchObject({ status: "recorded" });
+      // The helper's recording holds production's first load only: nothing was compared, and it says so.
+      expect(out.reason).toContain("was not checked (the recording holds no page loaded twice)");
+      expect(out.reason).not.toContain("differs from itself on 0");
+      expect(existsSync(join(dir, "golden", PROD_VARIES_FILE))).toBe(true);
+    });
+
+    it("records all the same when the measurement fails, and says it was not checked", async () => {
+      const measure = async () => {
+        throw new Error("no disk");
+      };
+      const out = await runGolden({ dir }, { ...recorder({ "/": 200 }), measure });
+      expect(out).toMatchObject({ status: "recorded" });
+      expect(out.reason).toContain("whether production varies by itself was not checked (no disk)");
+    });
+
+    it("measures a kept recording that never was, and only that one", async () => {
+      mkdirSync(join(dir, "golden"));
+      put("golden/context.json", { recordedAt: "2026-12-01T00:00:00.000Z" });
+      const seen: string[] = [];
+      const measure = async (at: string) => {
+        seen.push(at);
+        return null;
+      };
+      const kept = await runGolden({ dir }, { ...recorder({ "/": 200 }), measure });
+      expect(kept.reason).toContain("is kept; whether production varies by itself was not checked");
+      expect(seen).toEqual([join(dir, "golden")]);
+      put(`golden/${PROD_VARIES_FILE}`, {
+        ...{ version: 1, recordedAt: "t", measuredAt: "t", seen: "s", kept: "k", maxShare: 0.33 },
+        pages: [
+          {
+            key: "/::mobile",
+            page: "/",
+            viewport: "mobile",
+            state: "varies",
+            regions: [{ x: 0, y: 0, width: 1, height: 1, type: "t", summary: "s" }],
+          },
+        ],
+      });
+      const again = await runGolden({ dir }, { ...recorder({ "/": 200 }), measure });
+      expect(again.reason).toContain(
+        "production differs from itself on 1 of 1 page view(s) (1 region(s))",
+      );
+      expect(seen).toHaveLength(1);
+    });
   });
 
   it("installs nothing that no gate could read: no page held, cut short, or not written", async () => {

@@ -9,6 +9,7 @@ import { normPath } from "../migrate/coverage.ts";
 import { pageScoresOfRecord, productsOn } from "../migrate/page-score.ts";
 import type { MigrationPlan } from "../migrate/plan.ts";
 import { key } from "../migrate/plan.ts";
+import { readProdVaries, variesLine, variesOfPage } from "../migrate/prod-varies.ts";
 import { CONTEXT_FILE } from "../storage/capture-store.ts";
 import { discoverRuns } from "../storage/fs.ts";
 import { defaultOutput, readJson } from "./data.ts";
@@ -146,6 +147,9 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
   const triage = d.agent === "triager" || d.agent === "card-reviewer";
   const issues = issuesFile(dir, d.page, d.round);
   const before = cameBack(d, x);
+  const varies = VARIES_TOLD.has(d.agent)
+    ? productionVaries(goldenDir(dir, [d.page]), d.page)
+    : null;
   const facts: Record<string, unknown> = {
     target_dir: "the current directory",
     plan_path: join(dir, "migration-plan.json"),
@@ -162,6 +166,7 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
     routes_file: join(dir, "routes.json"),
     // Only a recording that is there: an agent told to pass `--golden` gets a gate that cannot judge (exit 2).
     golden_dir: goldenDir(dir, [d.page]),
+    production_varies: varies?.fact,
     ...(triage
       ? {
           stage: state.stage ?? "pages",
@@ -240,10 +245,36 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
     ...(d.agent === "fixer"
       ? ["", skillPart("dispatch", "fixing", { base: state.target?.branch ?? "the base branch" })]
       : []),
+    ...(varies?.part ?? []),
     ...(d.agent === "fixer" ? sourceRules(state, x.plan, rowsOf(d.page, x)) : []),
     ...(d.agent === "fixer" ? ["", fixerSelfCheck(d, x, row)] : []),
     ...(x.pr && !triage ? [`The branch already has PR ${x.pr}: do not open another one.`] : []),
   ].join("\n");
+}
+
+/** The agents that port or judge a page against production (the porter's brief is `porting.ts`'s). */
+const VARIES_TOLD = new Set(["fixer", "qa"]);
+
+/**
+ * Production's own variation on `page` (#908): the fact for the brief, and the part that says what to do with it
+ * when a region varies or the page is unsteady. A page nobody measured gets the fact "not checked" and no part: it
+ * must not read as one that does not vary.
+ */
+export function productionVaries(
+  golden: string | undefined,
+  page: string,
+): { fact: string; part: string[] } {
+  if (!golden)
+    return { fact: "not checked: there is no recording of production for this page", part: [] };
+  const v = readProdVaries(golden);
+  const states = new Set(variesOfPage(v, page).map((p) => p.state));
+  return {
+    fact: variesLine(v, page),
+    part: [
+      ...(states.has("varies") ? ["", skillPart("dispatch", "production-varies")] : []),
+      ...(states.has("unsteady") ? ["", skillPart("dispatch", "production-unsteady")] : []),
+    ],
+  };
 }
 
 /**

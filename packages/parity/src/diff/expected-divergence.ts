@@ -13,8 +13,9 @@
 import { recountPassed } from "../checks/lib/counts.ts";
 import { retiredCauseOf } from "../checks/lib/stack-causes.ts";
 import { MODULES, moduleOfCheck } from "../checks/modules.ts";
+import { TOLERANCES } from "../checks/tolerances.ts";
 import type { MigrationPlan } from "../migrate/plan.ts";
-import type { CheckResult, ExpectedDivergence, Issue } from "../types/schema.ts";
+import type { CheckResult, ExpectedDivergence, Issue, VisualDiffPage } from "../types/schema.ts";
 import { namesComponent } from "./decision-match.ts";
 import type { ProductMatch } from "./product-identity.ts";
 
@@ -282,16 +283,7 @@ export function applyProductDivergence(
       page.notCompared.push({ what: kind.what, id: issue.id });
       touched = true;
     }
-    if (!touched) continue;
-    const live = check.issues.filter((i) => !i.inconclusive);
-    if (check.status === "fail" && live.length === 0) check.status = "warn";
-    const after = new Set(live.map((i) => i.page ?? i.id));
-    const gone = [...before].filter((k) => !after.has(k)).length;
-    if (gone && check.compared !== undefined) {
-      check.compared = Math.max(0, check.compared - gone);
-      check.inconclusive = (check.inconclusive ?? 0) + gone;
-      if (check.passed !== undefined) check.passed = Math.min(check.passed, check.compared);
-    }
+    if (touched) recountSetAside(check, before);
   }
   // Comparable: the structure was lined up on this page (`server-html-parity`'s `structure`), or a finding about
   // it still stands. Neither, and the run judged nothing of the page that the products do not explain.
@@ -324,4 +316,107 @@ export function describeDiffer(p: Pick<ProductsOnPage, "by" | "prod" | "cand">):
   return p.by === "declared"
     ? "declared with --different-product"
     : `by ${p.by}: prod ${JSON.stringify(p.prod)}, cand ${JSON.stringify(p.cand)}`;
+}
+
+/** One page × viewport of the golden's own variation (`migrate/prod-varies.ts`), as the gate reads it. */
+export interface VaryingPage {
+  state: "steady" | "varies" | "unsteady" | "unchecked";
+  regions: ReadonlyArray<{ x: number; y: number; width: number; height: number }>;
+  reason?: string;
+}
+
+/** What the gate did with production's own variation on one page × viewport. Stored in `report.prodVaries.pages`. */
+export interface ProdVariesOnPage {
+  /** `path::viewport`, the visual pass's key. */
+  page: string;
+  state: VaryingPage["state"];
+  /** Regions where production differs from itself (0 unless `varies` or `unsteady`). */
+  regions: number;
+  /** Ids of the findings set aside as lying wholly inside one of them. */
+  setAside: string[];
+  reason?: string;
+}
+
+/**
+ * Production's own variation (#908): a pixel finding that lies WHOLLY inside a region where the golden's two loads
+ * of production already differed is not the candidate's defect. It is made `inconclusive` (kept, outside the score,
+ * counted in the returned `setAside`), in place, before the score, the same way `applyProductDivergence` does.
+ *
+ * Only `visual:heatmap:` findings: they are the ones with a box, in the coordinates of the golden's screenshot that
+ * `varies` was measured on. What stays a defect whatever the region: a `missing` element (a region production has
+ * and the candidate lacks is still missing, varying or not), anything `critical`, a finding only partly inside a
+ * region, and every finding of a page that is `unsteady` (no bounded region can say where it varies) or `unchecked`.
+ *
+ * Every page the run compared visually gets an entry, `unchecked` when `varies` has none for it: a page nobody
+ * measured never reads as one that does not vary.
+ */
+export function applyProdVariance(
+  checks: CheckResult[],
+  varies: ReadonlyMap<string, VaryingPage>,
+  pad = TOLERANCES.visual.prodVariesPadPx.value,
+): ProdVariesOnPage[] {
+  const visual = checks.find((c) => c.name === "visual-regression-keyframes");
+  const results =
+    (visual?.data?.visualDiff as { results?: VisualDiffPage[] } | undefined)?.results ?? [];
+  const out = new Map<string, ProdVariesOnPage>();
+  for (const r of results) {
+    const v = varies.get(r.pageKey);
+    out.set(r.pageKey, {
+      page: r.pageKey,
+      state: v?.state ?? "unchecked",
+      regions: v && (v.state === "varies" || v.state === "unsteady") ? v.regions.length : 0,
+      setAside: [],
+      ...(v ? (v.reason ? { reason: v.reason } : {}) : { reason: "not measured in the recording" }),
+    });
+  }
+  if (!visual) return [...out.values()];
+  const before = new Set(visual.issues.filter((i) => !i.inconclusive).map((i) => i.page ?? i.id));
+  for (const issue of visual.issues) {
+    if (
+      !issue.id.startsWith("visual:heatmap:") ||
+      issue.inconclusive ||
+      issue.severity === "critical"
+    )
+      continue;
+    const at = issue.id.lastIndexOf(":");
+    const key = issue.id.slice("visual:heatmap:".length, at);
+    const v = varies.get(key);
+    if (v?.state !== "varies") continue;
+    const f = results.find((r) => r.pageKey === key)?.findings?.[Number(issue.id.slice(at + 1))];
+    if (!f || f.type === "missing" || f.type === "horizontal-overflow") continue;
+    const h = f.hotspot;
+    const inside = v.regions.find(
+      (g) =>
+        h.x >= g.x - pad &&
+        h.y >= g.y - pad &&
+        h.x + h.width <= g.x + g.width + pad &&
+        h.y + h.height <= g.y + g.height + pad,
+    );
+    if (!inside) continue;
+    issue.inconclusive = true;
+    issue.details = `Not a defect of the candidate: it lies wholly inside a region where production differs from itself (two loads of the golden recording differed at ${inside.x},${inside.y} ${inside.width}×${inside.height}).${issue.details ? `\n\n${issue.details}` : ""}`;
+    out.get(key)?.setAside.push(issue.id);
+  }
+  if ([...out.values()].some((p) => p.setAside.length)) {
+    recountSetAside(visual, before);
+    // The visual check fails on a live high or critical finding only (`visualRegressionKeyframes`).
+    const blocking = visual.issues.some(
+      (i) => !i.inconclusive && (i.severity === "critical" || i.severity === "high"),
+    );
+    if (visual.status === "fail" && !blocking) visual.status = "warn";
+  }
+  return [...out.values()];
+}
+
+/** A check whose findings were set aside: `fail` resting on none drops to `warn`; a unit left with none is inconclusive. */
+function recountSetAside(check: CheckResult, before: Set<string>): void {
+  const live = check.issues.filter((i) => !i.inconclusive);
+  if (check.status === "fail" && live.length === 0) check.status = "warn";
+  const after = new Set(live.map((i) => i.page ?? i.id));
+  const gone = [...before].filter((k) => !after.has(k)).length;
+  if (gone && check.compared !== undefined) {
+    check.compared = Math.max(0, check.compared - gone);
+    check.inconclusive = (check.inconclusive ?? 0) + gone;
+    if (check.passed !== undefined) check.passed = Math.min(check.passed, check.compared);
+  }
 }

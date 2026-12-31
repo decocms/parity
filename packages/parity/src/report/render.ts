@@ -1,5 +1,6 @@
 import { type CacheReport, type ClassifiedRequest, buildCacheReport } from "../diff/cache.ts";
 import { formatAcceptedSeverities } from "../diff/expected-divergence.ts";
+import { prodVariesSummary } from "../migrate/prod-varies.ts";
 import { describeCounts, describeModuleCounts } from "../checks/lib/counts.ts";
 import { moduleOfCheck } from "../checks/modules.ts";
 import { FAIL_SCORE_CAP, explainCompositeScore } from "../engine/verdict.ts";
@@ -133,6 +134,7 @@ function renderDashboard(run: Run): string {
       ${renderVisualParity(run)}
       ${inconclusive ? "" : deltaChip}
       ${renderAcceptedFindings(run)}
+      ${run.visualDiff ? `<div class="score-delta" style="color:var(--text-dim, #888);font-size:12px;margin-top:4px">${esc(prodVariesSummary(run.prodVaries))}</div>` : ""}
       <div class="verdict-sub">${
         inconclusive
           ? v.checksRun > 0

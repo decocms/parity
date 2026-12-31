@@ -608,12 +608,30 @@ report folder that is dropped; it takes twice the captures.
   production varies. A person's own pin in `.parityrc.json` wins, and nothing is asked. An answer that could not be
   read is said (`inconclusive`), and none of them stops the recording. It is in `state.golden.ab {verdict, page,
   cookie?}`: the cookie's name, never its value.
-- `kept`: there was a recording already. A store that changed since gets a new one with `parity run --record` and
-  `parity golden replace`.
+- Then the recording's two loads of each page are compared with each other, offline, by the visual check
+  (`measureProdVaries`, `src/migrate/prod-varies.ts`): where production differs from itself (#908). It is written
+  beside the recording as `golden/prod-varies.json`, one entry per page × viewport: `steady` (the two loads matched),
+  `varies` (its regions, in px of the recording's full-page screenshot), `unsteady` (its two heights differ, or its
+  regions add up to more than a third of the page: `TOLERANCES.visual.prodVariesMaxShare`) or `unchecked` (with why),
+  plus when and how it was seen and which variant the recording kept. A page with no entry is `unchecked`, never
+  `steady`. A failed measurement never stops the recording.
+- `kept`: there was a recording already, and it is measured as above when it never was. A store that changed since
+  gets a new one with `parity run --record` and `parity golden replace`.
 - `failed` (nothing recorded, no page answered) installs nothing; two in a row park `run: golden`.
 
 A run already past the plan is not sent back for one. Event: `golden-end {status, reason, recordedAt?, pages?,
-missing?, ab?}`.
+missing?, ab?}`; the reason ends with how many page views vary, are unsteady or were not checked.
+
+What reads it:
+- the porter's, the fixer's and QA's brief get `production_varies:` (one line per page: each viewport's answer, the
+  regions, when it was seen, the reference variant), and the part `production-varies` (or `production-unsteady`) of
+  `skills/dispatch/SKILL.md` when a region varies;
+- a `parity run --golden` sets aside a pixel finding that lies wholly inside a region that varies
+  (`applyProdVariance`, `src/diff/expected-divergence.ts`): inconclusive, outside the score, counted in
+  `report.prodVaries`. A `missing` element, anything critical, a finding only partly inside, and every finding of an
+  unsteady or unchecked page still count;
+- the pages screen says per page "varia em N regiões", "instável", "não variou entre duas cargas" or "não verificado
+  se varia".
 
 ### The target repository, and the branch mode
 

@@ -217,12 +217,18 @@ export interface Progress {
   };
   pages: { total: number; byStatus: Record<string, number> };
 }
+/** Where two loads of production in the recording differed (`src/migrate/prod-varies.ts`). */
+export interface PageVaries {
+  state: "steady" | "varies" | "unsteady" | "unchecked";
+  regions: number;
+}
 export interface PlanOverview {
   source: { prodUrl: string | null };
   target: { name: string | null };
   progress: Progress | null;
   /** `status` is the page-level gate; `measure` is the component ruler on that page. */
-  pages: Array<{ path: string; kind: string; status: string; measure: ComponentMeasure }>;
+  /** `varies`: production's own variation on the page (#908); absent from a hub older than it. */
+  pages: Array<{ path: string; kind: string; status: string; measure: ComponentMeasure; varies?: PageVaries }>;
   components: Array<{ name: string; scope: string; status: string; verified: "pass" | "fail" | "inconclusive" | null; verifiedAt: string | null; inUse: boolean }>;
 }
 export interface LibComponent {

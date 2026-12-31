@@ -46,7 +46,13 @@ import { remoteDefault, targetBranch } from "./dispatch-git.ts";
 import { machineCapacity } from "./milestones.ts";
 import { type GitAccess, withGitAccess } from "./org-git.ts";
 import { type Json, closeAgent, resultOf } from "./page-loop-record.ts";
-import { AGENT_LIMITS, goldenDir, selfCheckOf, selfCheckOn } from "./page-loop-steps.ts";
+import {
+  AGENT_LIMITS,
+  goldenDir,
+  productionVaries,
+  selfCheckOf,
+  selfCheckOn,
+} from "./page-loop-steps.ts";
 import type { PageLoopOutcome } from "./page-loop.ts";
 import { portingGit } from "./porting-git.ts";
 import { type PortingInput, batchOf, loadPorting, runsOf, targetFile } from "./porting-input.ts";
@@ -1116,6 +1122,7 @@ export function porterPrompt(
   const paths = pages.slice(0, 1).map((p) => p.path);
   const kit = agentKitRoot();
   const captured = captureOf(dir, row);
+  const varies = paths[0] ? productionVaries(goldenDir(dir, paths), paths[0]) : null;
   const references = [
     target && `skills/target-${getTarget(target)?.id ?? target}/SKILL.md`,
     `skills/source-${state.source?.kind ?? plan.source.kind}/SKILL.md`,
@@ -1145,6 +1152,8 @@ export function porterPrompt(
     cand_url: d.preview?.url,
     preview_key: d.preview?.key,
     golden_dir: goldenDir(dir, paths),
+    // Where production differs from itself on the page it is measured on (#908).
+    production_varies: varies?.fact,
   };
   const before = refusals(s, d.component);
   return [
@@ -1162,6 +1171,7 @@ export function porterPrompt(
     `Conventions (target repo): ${JSON.stringify(state.conventions?.rules ?? [])}`,
     `Gates (target repo): ${JSON.stringify(state.conventions?.gates ?? [])}`,
     ...sourceRules(state, plan, [row]),
+    ...(varies?.part ?? []),
     "",
     skillPart("dispatch", "porting", { batch: d.batch }),
     "",
