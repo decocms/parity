@@ -258,10 +258,14 @@ function isThirdParty(e: ConsoleEntry, pageUrl: string): boolean {
   }
 }
 
-/** The script an entry points at, comparable across builds: `/assets/cart-Bx3kQ9_z.js:1:20` -> `/assets/cart.js`. */
+/**
+ * The script an entry points at, comparable across builds: `/assets/cart-Bx3kQ9_z.js:1:20` -> `/assets/cart.js`.
+ * A hash is 8 characters (Vite) or 16 to 32 hexadecimal ones (Next.js), and has a digit, a capital or `_`:
+ * the last word of `shop-products.js` is a name. A chunk named only by its hash has no name to compare.
+ */
 function scriptOf(e: ConsoleEntry): string | undefined {
   const path = /^https?:\/\/[^/]+(\/[^?#:]*)/.exec(urlOf(e) ?? "")?.[1];
-  return path?.replace(/[-.][\w-]{8}(?=\.m?js$)/, "");
+  return path?.replace(/[-.](?=[\w-]*[A-Z\d_])(?:[\w-]{8}|[0-9a-f]{16,32})(?=\.m?js$)/, "");
 }
 
 /** The blocking errors of a capture, by stable key. Pure. */
@@ -272,7 +276,17 @@ export function gateErrors(
 ): GateError[] {
   const own = entries.filter((e) => !MEASUREMENT_FAILURE.test(e.text) && !isThirdParty(e, pageUrl));
   const out = new Map<string, GateError>();
-  for (const c of diffConsole(own, [], { ignorePatterns, errorsOnly: true }).prodErrors) {
+  // Read one script at a time: `diffConsole` keeps the first of each message, and "x is not a function" thrown
+  // by two scripts is two defects, of which the baseline may have only one.
+  const byScript = new Map<string | undefined, ConsoleEntry[]>();
+  for (const e of own) {
+    const s = scriptOf(e);
+    byScript.set(s, [...(byScript.get(s) ?? []), e]);
+  }
+  const found = [...byScript.values()].flatMap(
+    (es) => diffConsole(es, [], { ignorePatterns, errorsOnly: true }).prodErrors,
+  );
+  for (const c of found) {
     let cls: GateErrorClass | null = null;
     if (c.cls === "section-crash" || c.cls === "hydration") cls = c.cls;
     // A `pageerror` is logged with its stack frame as `location` ("at fn (url:1:2)"); a console
@@ -289,8 +303,9 @@ export function gateErrors(
     const section = cls === "section-crash" ? parseSectionCrash(c.entry.text).section : undefined;
     const key = `${cls}:${section ?? c.key.slice(0, 160)}`;
     const script = cls === "uncaught" ? scriptOf(c.entry) : undefined;
-    if (!out.has(key))
-      out.set(key, { cls, key, text: c.entry.text.slice(0, 200), ...(script ? { script } : {}) });
+    const id = script ? `${script} ${key}` : key;
+    if (!out.has(id))
+      out.set(id, { cls, key, text: c.entry.text.slice(0, 200), ...(script ? { script } : {}) });
   }
   return [...out.values()];
 }
