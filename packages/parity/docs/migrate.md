@@ -1009,6 +1009,13 @@ asks again. One answer at a time: run a page's loop, move the phase, park a ques
   failures in a row ask a person. Each step runs on the organization's credentials when people sign in; with no
   GitHub credential the step fails with the reason. `client-notes` is a step too (docs/hub.md, "The
   client-notes phase"), and a client's note stays a proposal only a person turns into a decision.
+- **Porting by slices (#1078).** A run enters `porting` for one slice at a time: the shared components and the first
+  page (the active milestone's, else home), then the pages of one kind (product, listing, search), then the rest;
+  a milestone's pages come before the site's. Each slice is a batch and a PR of its own; once it is merged and
+  builds, `content`, `catalog` and `nav-strategy` run again (what they did already is not repeated) and its pages
+  go through their loop, and only then does the next page send the run back to `porting`. The record is the
+  `phase-change` into `porting` with `slice: [paths]` (`src/hub/slices.ts`): there is no second plan. A run that
+  entered porting without it, or whose pair has a transpiler, keeps the old order: the milestone at once.
 - **Porting and the green build.** `porting` and `build-green` run `runPorting` (`src/hub/porting.ts`), after the
   preflight, and read its `porting-end` (only this visit's): `stop/ported` moves `porting` to `build-green`; in
   `build-green` the same loop builds the target at its head, and `ported` there parks `run: phase build-green` for

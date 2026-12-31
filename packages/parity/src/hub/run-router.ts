@@ -12,7 +12,7 @@
  * by getting a line in `BY_CODE` (or `BY_STEPS`, for a phase made of steps), and losing its row in `BY_HAND`.
  */
 import { normPath } from "../migrate/coverage.ts";
-import { type MigrationPlan, type PageStatus, isExpired } from "../migrate/plan.ts";
+import { type MigrationPlan, type PageStatus, type PlanPage, isExpired } from "../migrate/plan.ts";
 import { transpilerFor } from "../migrate/targets/index.ts";
 import type { ParkInput, Question } from "../questions.ts";
 import { type RoutesResolution, inScope } from "../scope/routes.ts";
@@ -22,6 +22,7 @@ import { devServer, heldBlocks } from "./go-live-sources.ts";
 import type { nextAfterGoLiveSources } from "./go-live-sources.ts";
 import type { nextAfterVerification } from "./round-verify.ts";
 import { sorted } from "./router.ts";
+import { awaitsSlice } from "./slices.ts";
 
 /** One page loop, from its `page-loop-start` / `page-loop-end` events. No `end`: it never wrote one. */
 export interface PageLoopRun {
@@ -141,6 +142,8 @@ export interface RunState {
   loops: PageLoopRun[];
   /** Each step's ends, oldest first. A step killed before its end left none. */
   steps: Partial<Record<StepId, StepRun[]>>;
+  /** The pages of each slice porting was entered for (`slicesOf`); none = the run does not port by slices. */
+  slices?: string[][];
   /**
    * Steps this run loop started in the background and whose end it has not seen (`BACKGROUND` in `run-loop.ts`).
    * Only the live loop knows: a loop that was killed left none running, and the router starts them again.
@@ -237,7 +240,8 @@ export type RunDecision = {
   /** The pages this decision leaves for later, with why. */
   deferred: Deferred[];
 } & (
-  | { do: "step"; step: "phase"; to: string }
+  /** `slice`: the pages `porting` is entered for (`slices.ts`). */
+  | { do: "step"; step: "phase"; to: string; slice?: string[] }
   | {
       do: "step";
       step: "close";
@@ -308,6 +312,8 @@ export const LIMIT_PROBE_MS = 30 * 60_000;
 export const MAX_LIMIT_TRIES = 12;
 /** `phases/pages.md`, "Order": after the milestones, the rest of the site by kind. */
 const KIND_ORDER = ["home", "plp", "pdp"];
+/** The same for a run that ports by slices (`slices.ts`), inside a milestone too: the product page first. */
+const SLICE_ORDER = ["home", "pdp", "plp", "search"];
 
 /**
  * What a person does for each phase the hub cannot run yet, and where the run may go after it (the phase
@@ -412,6 +418,8 @@ const setUpInReconcile = (s: RunState) => {
   const later = [...(s.steps.template ?? []), ...(s.steps["framework-upgrade"] ?? [])];
   return repo?.status === "done" && !later.some((d) => d.atMs > repo.atMs);
 };
+const rank = (p: PlanPage, kinds: string[]) =>
+  kinds.includes(p.kind) ? kinds.indexOf(p.kind) : kinds.length;
 const pairOf = (s: RunState) => `${s.pair.source ?? "unknown"} → ${s.pair.target ?? "unknown"}`;
 /** The pair's transpiler by name; null = none, or a pair not recorded. */
 function transpiler(s: RunState): string | null {
@@ -683,6 +691,7 @@ export function runRoute(state: RunState): RunDecision {
         do: "step",
         step: "phase",
         to: spec.next(state),
+        ...(spec.next(state) === "porting" ? sliceFrom(pageOrder().find((p) => unclosed(p, null))) : {}),
         reason: list.length
           ? `${list.join(", ")} went through`
           : (spec.none?.(state) ?? "no step to run"),
@@ -953,6 +962,50 @@ export function runRoute(state: RunState): RunDecision {
   }
 
   // ---- the pages, one at a time ------------------------------------------------------------
+  /** The plan's pages in the order they are worked: the active milestone's, the others', then the rest by kind. */
+  function pageOrder(): PlanPage[] {
+    const sliced = !!state.slices?.length;
+    const byPath = new Map((state.plan?.pages ?? []).map((p) => [normPath(p.path), p]));
+    const order = new Set<PlanPage>();
+    const byKind = (pages: PlanPage[]) =>
+      sorted(
+        pages,
+        (p) => rank(p, sliced ? SLICE_ORDER : KIND_ORDER),
+        (p) => normPath(p.path),
+      );
+    const active = state.milestones.filter((m) => m.id === state.activeMilestone);
+    for (const m of [...active, ...state.milestones.filter((m) => !active.includes(m))]) {
+      const own = m.resolved.flatMap((path) => byPath.get(normPath(path)) ?? []);
+      for (const p of sliced ? [...own.slice(0, 1), ...byKind(own.slice(1))] : own) order.add(p);
+    }
+    for (const p of byKind([...byPath.values()])) order.add(p);
+    return [...order];
+  }
+  function unclosed(p: PlanPage, but: unknown): boolean {
+    const scope = state.routes.state === "valid" ? state.routes.scope : null;
+    return (
+      p !== but &&
+      p.status !== "done" &&
+      p.status !== "skipped" &&
+      (!scope || inScope(normPath(p.path), scope))
+    );
+  }
+  /** The slice `first` opens: that page alone when it is the run's first, else every open page of its kind. */
+  function sliceFrom(first: PlanPage | undefined): { slice?: string[] } {
+    if (!first) return {};
+    const before = new Set((state.slices ?? []).flat());
+    const milestone = (p: PlanPage) =>
+      state.milestones.find((m) => m.resolved.some((x) => normPath(x) === normPath(p.path)))?.id;
+    const goesWith = (p: PlanPage) =>
+      unclosed(p, null) &&
+      !before.has(normPath(p.path)) &&
+      rank(p, SLICE_ORDER) === rank(first, SLICE_ORDER) &&
+      milestone(p) === milestone(first);
+    return {
+      slice: (before.size ? pageOrder().filter(goesWith) : [first]).map((p) => normPath(p.path)),
+    };
+  }
+
   function pages(): RunDecision {
     if (!state.confirmed && state.supervised) return contract();
     if (!state.confirmed)
@@ -981,29 +1034,7 @@ export function runRoute(state: RunState): RunDecision {
       );
 
     const scope = state.routes.state === "valid" ? state.routes.scope : null;
-    const byPath = new Map(plan.pages.map((p) => [normPath(p.path), p]));
-    const order: MigrationPlan["pages"] = [];
-    const add = (p: MigrationPlan["pages"][number] | undefined) => {
-      if (p && !order.includes(p)) order.push(p);
-    };
-    // The active milestone first, then the others in the owner's order, then the rest of the site.
-    const active = state.milestones.filter((m) => m.id === state.activeMilestone);
-    for (const m of [...active, ...state.milestones.filter((m) => !active.includes(m))])
-      for (const path of m.resolved) add(byPath.get(normPath(path)));
-    const rank = (kind: string) =>
-      KIND_ORDER.includes(kind) ? KIND_ORDER.indexOf(kind) : KIND_ORDER.length;
-    for (const p of sorted(
-      plan.pages,
-      (p) => rank(p.kind),
-      (p) => normPath(p.path),
-    ))
-      add(p);
-
-    const unclosed = (p: MigrationPlan["pages"][number], but: unknown) =>
-      p !== but &&
-      p.status !== "done" &&
-      p.status !== "skipped" &&
-      (!scope || inScope(normPath(p.path), scope));
+    const order = pageOrder();
     /**
      * Where the run goes once `row` is closed: the next open page. The milestone stays: it moves only once its
      * verification passed (`advance`), never on its last page closing.
@@ -1086,6 +1117,16 @@ export function runRoute(state: RunState): RunDecision {
           on: [row.claim.by],
           reason: `${row.claim.by} holds ${page}`,
           facts: { page, heartbeatAt: row.claim.heartbeatAt },
+        });
+      // Its slice was not ported yet: every page before it in the order is closed, or waits for a person.
+      if (awaitsSlice(plan, state.slices ?? [], row))
+        return say({
+          do: "step",
+          step: "phase",
+          to: "porting",
+          ...sliceFrom(row),
+          reason: `${page} is the next page, and its components are not ported yet`,
+          facts: { page },
         });
       const mine = loops.filter((l) => normPath(l.page) === page && l.startMs >= openedAt(page));
       const last = mine.at(-1);

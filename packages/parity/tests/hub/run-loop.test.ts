@@ -9,6 +9,7 @@ import { runPerfOptimization } from "../../src/hub/go-live-perf.ts";
 import { runGoLiveSources } from "../../src/hub/go-live-sources.ts";
 import { runGoLive } from "../../src/hub/go-live.ts";
 import { type PageLoopDeps, runPageLoop } from "../../src/hub/page-loop.ts";
+import { loadPorting } from "../../src/hub/porting-input.ts";
 import { verifyKey } from "../../src/hub/round-verify.ts";
 import { type RunLoopDeps, runNameOf, runRunLoop } from "../../src/hub/run-loop.ts";
 import { runLease } from "../../src/hub/run-router-input.ts";
@@ -1005,6 +1006,122 @@ describe("the whole run", () => {
     expect(reopened[0]).not.toHaveProperty("score");
     const card = state().queue.find((c: { id: string }) => c.id === "benchmark:mobile:home-load");
     expect(card).toMatchObject({ page: "/", from: "benchmark", round: 1 });
+  });
+});
+
+describe("porting by slices (#1078)", () => {
+  const PAGES = [
+    ...[{ path: "/", kind: "home", components: ["Hero"] }],
+    ...[{ path: "/about", kind: "other", components: ["Text"] }],
+    ...[{ path: "/c/a", kind: "plp", components: ["Grid"] }],
+    ...[{ path: "/c/b", kind: "plp", components: ["Grid", "Filter"] }],
+    ...[{ path: "/p/x", kind: "pdp", components: ["Buy", "Hero"] }],
+  ];
+  const row = (name: string, scope = "page") => ({
+    ...{ name, role: name, scope, origin: "both", status: "pending", selector: `.${name}` },
+  });
+  /** The run from `phase`, with every step scripted: porting ports what `loadPorting` puts in its scope. */
+  function sliced(phase: string) {
+    s = site({ phase, milestones: [{ id: "all", name: "All", pages: ["/", "/c/a"], flows: [] }] });
+    s.put("migration-plan.json", {
+      ...{ url: "https://shop.example.com", timestamp: "2026-01-01T00:00:00.000Z" },
+      ...{ source: { kind: "live-only", label: "x", dir: null, notes: [] } },
+      ...{ target: { name: "faststore-v4" } },
+      pages: PAGES.map((p) => ({ ...p, status: "pending" })),
+      components: [
+        row("Header", "global"),
+        ...["Hero", "Text", "Grid", "Filter", "Buy"].map((n) => row(n)),
+      ],
+    });
+    /** What happened, in order: each porting's components, each page's loop, each step between. */
+    const log: string[] = [];
+    let n = 0;
+    const end = (type: string, status: string) => async () => {
+      log.push(type.replace("-end", ""));
+      emitEvent(s.dir, type, { status });
+    };
+    const porting = async () => {
+      const id = `p${++n}`;
+      const todo = loadPorting(s.dir, () => true).components.filter((c) => c.todo);
+      if (todo.length) log.push(`port ${todo.map((c) => c.name).join("+")}`);
+      const plan = JSON.parse(readFileSync(join(s.dir, "migration-plan.json"), "utf8"));
+      for (const c of plan.components) if (todo.some((t) => t.name === c.name)) c.status = "done";
+      s.put("migration-plan.json", plan);
+      emitEvent(s.dir, "porting-start", { id });
+      emitEvent(s.dir, "porting-end", { id, end: "stop", why: "ported", reason: "built" });
+    };
+    const page: RunLoopDeps["page"] = async (path) => {
+      const id = `l${++n}`;
+      log.push(`page ${path}`);
+      emitEvent(s.dir, "page-loop-start", { page: path, id, by: "test" });
+      measure(`m-${n}`, path, 100);
+      const over = { end: "stop", why: "target", reason: "at 100" } as const;
+      emitEvent(s.dir, "page-loop-end", { page: path, id, ...over });
+      return { ...over, questions: [], decisions: [], kept: [], loopId: id };
+    };
+    const steps = {
+      transpile: end("transpile-end", "none"),
+      content: end("content-end", "skipped"),
+      catalog: end("catalog-end", "skipped"),
+      "nav-strategy": end("nav-strategy-end", "decided"),
+      porting,
+    };
+    return { log, go: (signal?: AbortSignal) => run({ page, steps }, signal), porting };
+  }
+  const between = ["content", "catalog", "nav-strategy"];
+
+  it("ports the shared parts and the first page, works it, then one kind of page at a time", async () => {
+    const x = sliced("transpile");
+    await x.go();
+    expect(x.log).toEqual([
+      ...["transpile", "port Header+Hero", ...between, "page /"],
+      // The milestone's pages first, then the product, the listing and the rest.
+      ...["port Grid", ...between, "page /c/a"],
+      ...["port Buy", ...between, "page /p/x"],
+      ...["port Filter", ...between, "page /c/b"],
+      ...["port Text", ...between, "page /about"],
+    ]);
+    const slices = readJsonl(join(s.dir, "events.jsonl")).flatMap((e) =>
+      e.type === "phase-change" && e.phase === "porting" ? [e.slice] : [],
+    );
+    expect(slices).toEqual([["/"], ["/c/a"], ["/p/x"], ["/c/b"], ["/about"]]);
+    // Replayed from the recorded inputs, the same decisions.
+    const again = asked.map((l) => runNameOf(runRoute(JSON.parse(l))));
+    expect(again.filter((d) => d === "phase porting")).toHaveLength(5);
+  });
+
+  it("killed in the middle of a slice, goes on with that slice from its record", async () => {
+    const x = sliced("transpile");
+    const stop = new AbortController();
+    let cut = false;
+    const page = x.log.push.bind(x.log);
+    x.log.push = (...a) => {
+      const at = page(...a);
+      // As the second slice's port ends: its build, and its page, are what is left.
+      if (!cut && a[0] === "port Grid") {
+        cut = true;
+        stop.abort(new Error("killed"));
+      }
+      return at;
+    };
+    await x.go(stop.signal);
+    expect(x.log.at(-1)).toBe("port Grid");
+    await x.go();
+    expect(x.log.filter((l) => /^(port|page)/.test(l))).toEqual([
+      ...["port Header+Hero", "page /", "port Grid", "page /c/a", "port Buy", "page /p/x"],
+      ...["port Filter", "page /c/b", "port Text", "page /about"],
+    ]);
+  });
+
+  it("a migration already porting keeps its order: the milestone's pages at once, and never back to porting", async () => {
+    const x = sliced("porting");
+    // As the run loop recorded it before there were slices.
+    emitEvent(s.dir, "phase-change", { phase: "porting", from: "transpile", by: "run-loop" });
+    await x.go();
+    expect(x.log).toEqual([
+      ...["port Header+Hero+Grid", ...between],
+      ...["page /", "page /c/a", "page /c/b", "page /p/x", "page /about"],
+    ]);
   });
 });
 

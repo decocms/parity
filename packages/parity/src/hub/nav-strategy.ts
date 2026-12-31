@@ -44,6 +44,7 @@ import type { Json } from "./page-loop-record.ts";
 import { candidateOf } from "./page-loop-steps.ts";
 import type { PageLoopDeps } from "./page-loop.ts";
 import { queueOf } from "./queue-overlay.ts";
+import { awaitsSlice, slicesOf } from "./slices.ts";
 import { said, tools } from "./target-repo.ts";
 import { runProcess } from "./worker.ts";
 
@@ -124,8 +125,9 @@ export async function runNavStrategy(
   if (!state) return failed(`cannot read ${join(dir, "migration.json")}`);
   const scope = resolveRoutesScope(dir);
   if (scope.state === "invalid") return failed(`routes.json is invalid: ${scope.reason}`);
+  const plan = loadPlan(dir);
   const pages = filterInScope(
-    (loadPlan(dir)?.pages ?? []).filter((p) => p.status !== "skipped"),
+    (plan?.pages ?? []).filter((p) => p.status !== "skipped"),
     scope.state === "valid" ? scope.scope : null,
     (p) => p.path,
   ).kept;
@@ -312,7 +314,10 @@ export async function runNavStrategy(
       ...{ status: "decided", by: settled ? "source" : "agent" },
       ...{ ...count(rows), cards: filed.cards },
       unlisted: anchors.filter((f) => !named.has(f)),
-      checked: pages.map((p) => normPath(p.path)),
+      // The links of a page a later slice ports are looked at once they exist.
+      checked: pages
+        .filter((p) => !plan || !awaitsSlice(plan, slicesOf(readEvents(dir)), p))
+        .map((p) => normPath(p.path)),
       ...(checked.links.length || checked.reloads.length
         ? {}
         : { reason: a.nothingToChange || "no link of the target has to change" }),

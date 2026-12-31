@@ -1402,6 +1402,46 @@ describe("go-live", () => {
   });
 });
 
+describe("porting by slices (#1078)", () => {
+  const sliced = (): MigrationPlan => {
+    const p = plan(["/", "/p/x"]);
+    p.pages.forEach((row, i) => {
+      row.components = [i ? "Buy" : "Hero"];
+    });
+    p.components = ["Hero", "Buy"].map((name) => ({
+      ...{ name, role: name, scope: "page", origin: "both", status: "pending", file: null },
+    }));
+    return p;
+  };
+  const home = () => {
+    const p = sliced();
+    (p.pages[0] as (typeof p.pages)[number]).status = "done";
+    (p.components[0] as (typeof p.components)[number]).status = "done";
+    return p;
+  };
+
+  it("sends the run back to porting for the next page, once, and never a run that has no slice", () => {
+    const d = runRoute(base({ plan: home(), slices: [["/"]] }));
+    expect(line(d)).toBe("step phase → porting");
+    expect(d).toMatchObject({ slice: ["/p/x"] });
+    // A component left pending after its slice (the owner said skip) is no reason to port it again.
+    expect(next({ plan: home(), slices: [["/"], ["/p/x"]] })).toBe("page /p/x #1");
+    // As recorded before there were slices.
+    expect(next({ plan: home(), slices: [] })).toBe("page /p/x #1");
+    expect(next({ plan: home() })).toBe("page /p/x #1");
+  });
+
+  it("opens the first slice with the active milestone's first page", () => {
+    const steps = { transpile: [{ atMs: min(5), status: "done" as const }] };
+    const at = { phase: "transpile", plan: sliced(), steps };
+    expect(runRoute(base(at))).toMatchObject({ to: "porting", slice: ["/"] });
+    const milestones = [{ id: "m", resolved: ["/p/x"] }];
+    expect(runRoute(base({ ...at, milestones, activeMilestone: "m" }))).toMatchObject({
+      ...{ to: "porting", slice: ["/p/x"] },
+    });
+  });
+});
+
 describe("the inventory (#1066)", () => {
   const end = (
     at: number,

@@ -40,6 +40,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   a person; a fixer is sent only for a finding. Events written before as `changes` are read the same way.
   `parity agents` counts them apart, and approval rates leave them out.
 
+* **The hub ports by slices (#1078).** First the shared components and home (or the active milestone's first page),
+  then the product pages, the listings, search and the rest. A slice is its own batch and PR, and its pages go
+  through the page loop before the next one is ported; pages past the active milestone are ported too, where before
+  the run went to their loop with nothing ported. The `phase-change` into `porting` names the slice's pages, which is
+  all a killed run needs. A migration already porting keeps its order.
+
 * **A hub starts with no migration (#1065).** `parity hub` on a machine without one stopped with "no such directory";
   now it starts empty and says where the first migration is created.
   A launch that fails removes the folder it made, so the same store can be launched again.

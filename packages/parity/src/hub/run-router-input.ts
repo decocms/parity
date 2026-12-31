@@ -30,6 +30,7 @@ import {
   type StepId,
   type StepRun,
 } from "./run-router.ts";
+import { slicesOf } from "./slices.ts";
 
 /** The run's lease: one run loop per migration, held while its process lives (`run-loop.ts`). */
 export const runLease = (dir: string) => join(dir, "run-loop.lock");
@@ -161,6 +162,7 @@ export function loadRunInput(
     questions: readQuestions(dir),
     loops,
     steps,
+    slices: slicesOf(events),
     running: o.running ?? [],
     porting,
     kind: typeof state.kind === "string" && state.kind ? state.kind : null,

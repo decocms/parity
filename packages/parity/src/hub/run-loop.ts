@@ -426,7 +426,11 @@ export async function runRunLoop(
             },
             "run-loop",
           );
-          emitEvent(dir, "phase-change", { phase: d.to, from, by: "run-loop", reason: d.reason });
+          emitEvent(dir, "phase-change", {
+            ...{ phase: d.to, from, by: "run-loop", reason: d.reason },
+            // Which pages porting is entered for: the only record of a slice (`slices.ts`).
+            ...(d.slice ? { slice: d.slice } : {}),
+          });
         } else {
           patchState(
             dir,
