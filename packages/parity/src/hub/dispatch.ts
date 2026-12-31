@@ -251,6 +251,9 @@ function agentEnv(
     ...pick(INHERITED),
     ...(leased ?? pick(CREDENTIAL)),
     TMPDIR: scratch,
+    // zsh writes a here-document to its own prefix, `/tmp/zsh`, and not to TMPDIR. The sandbox refuses it, and with
+    // it every `parity exec <<'EOF'` of the runner.
+    TMPPREFIX: join(scratch, "zsh"),
     PARITY_AGENT: input.agent,
     // The agent reads pages nobody vetted: the model credential must not be in the shell it opens.
     ...(input.modelRelay ? {} : { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1" }),
@@ -343,12 +346,32 @@ export async function dispatch(
   const def = loadAgent(input.agent, deps.agentsDir);
   const runner = def.tools.includes("Agent") ? loadAgent("runner", deps.agentsDir) : null;
   const dir = resolve(input.dir);
+  const id = input.id ?? `d-${randomUUID()}`;
   // #903 (c): the ONE place an agent whose capability is off is refused. An invalid file throws: it is never "all on".
-  const off = offOwner(capabilitiesOff(dir), "agents", input.agent);
-  if (off) throw new Error(offMessage(`the agent ${input.agent} was not started`, off));
+  // A refusal is written as the plugin's hook writes one (hooks/emit-agent-lifecycle.mjs): a start and a stop with
+  // `signal: "denied"`. A stop with no start is an orphan nobody counts, and the loop's halts already read this
+  // pair as no work (`NOT_WORK_SIGNALS`), so `parity agents` counts the refusal without the run seeming to move.
+  let off: ReturnType<typeof offOwner>;
+  try {
+    off = offOwner(capabilitiesOff(dir), "agents", input.agent);
+    if (off) throw new Error(offMessage(`the agent ${input.agent} was not started`, off));
+  } catch (e) {
+    const task = input.task ?? {};
+    const agent = `parity:${input.agent}`;
+    emitEvent(dir, "agent-start", {
+      ...{ agent, id, task: brief(input.prompt, 120), ...task },
+      ...{ model: input.model ?? def.model, session: HUB_SESSION, source: "dispatch" },
+    });
+    emitEvent(dir, "agent-stop", {
+      ...{ agent, id, round: task.round, card: task.card, ok: false, signal: "denied" },
+      capability: off?.capability,
+      reason: brief((e as Error).message, 300),
+      source: "dispatch",
+    });
+    throw e;
+  }
   const repo = await repoFacts(input.cwd, targetBranch(dir));
 
-  const id = input.id ?? `d-${randomUUID()}`;
   const controller = new AbortController();
   const abort = (why: string) => controller.abort(new Error(why));
   // The reason as it is: `outcome` tells a deadline from a pause by it.
@@ -404,7 +427,8 @@ async function run(input: DispatchInput, deps: DispatchDeps, x: Context): Promis
   const model = input.model ?? def.model;
   const task = input.task ?? {};
   const steps = openSteps(dir, id);
-  const scratch = realpathSync(mkdtempSync(join(tmpdir(), "parity-dispatch-")));
+  // Short on purpose: tools put a unix socket under TMPDIR, and macOS refuses a path over 103 bytes.
+  const scratch = realpathSync(mkdtempSync(join(tmpdir(), "pd-")));
   const heard: Heard = { sessionId: null, result: null, usageLimit: null, tokens: new Map() };
   let out: DispatchResult = {
     status: "lost",

@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentKitRoot } from "../../src/agent-kit.ts";
+import { agentsCommand } from "../../src/commands/agents.ts";
 import { cacheEnv, dispatch, loadAgent, stopDispatches } from "../../src/hub/dispatch.ts";
 import { readSteps } from "../../src/steps/ledger.ts";
 import { INIT, SESSION, SUCCESS, failure, fakeSdk, git, rig, success } from "./dispatch.rig.ts";
@@ -84,6 +85,8 @@ describe("what the SDK is given", () => {
     expect(o?.env).not.toHaveProperty("GITHUB_TOKEN");
     expect(o?.env).not.toHaveProperty("ACME_SECRET");
     expect(existsSync(String(o?.env?.TMPDIR))).toBe(false); // gone with the dispatch
+    // Where zsh writes a here-document: inside what the sandbox lets the agent write.
+    expect(o?.env?.TMPPREFIX).toBe(join(String(o?.env?.TMPDIR), "zsh"));
   });
   it("scrubs the model credential from the agent's shell everywhere but behind the model relay", async () => {
     vi.stubEnv("ANTHROPIC_API_KEY", "x");
@@ -590,13 +593,49 @@ describe("an agent whose capability is off", () => {
       /perf-optimizer was not started: capability perf is off \(not now\)/,
     );
     expect(sdk.seen).toHaveLength(0);
-    expect(r.events("agent-start")).toHaveLength(0);
+  });
+  it("leaves the refusal as the plugin's hook does, and `parity agents` counts it (#903 c)", async () => {
+    off(PERF_OFF);
+    const input = r.input({
+      agent: "perf-optimizer",
+      id: "d-off",
+      task: { round: 2, card: "c-1" },
+    });
+    await expect(dispatch(input, fakeSdk([INIT, success()]).deps)).rejects.toThrow(/not started/);
+    expect(r.events("agent-start")).toEqual([
+      expect.objectContaining({ agent: "parity:perf-optimizer", id: "d-off", round: 2 }),
+    ]);
+    expect(r.events("agent-stop")).toEqual([
+      expect.objectContaining({
+        ...{ agent: "parity:perf-optimizer", id: "d-off", round: 2, card: "c-1" },
+        ...{ ok: false, signal: "denied", capability: "perf" },
+        reason: expect.stringContaining("capability perf is off (not now)"),
+      }),
+    ]);
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    expect(agentsCommand({ dir: r.dir, json: true, noCollect: true })).toBe(0);
+    const rows = JSON.parse(String(log.mock.calls.at(-1)?.[0])).agents;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      agent: "perf-optimizer",
+      runs: 1,
+      denied: 1,
+      avgMinutes: null,
+    });
   });
   it.each(["{", '{"enabled":{"nope":false}}'])("an invalid file denies: %s", async (json) => {
     off(json);
     const sdk = fakeSdk([INIT, success()]);
     await expect(dispatch(r.input(), sdk.deps)).rejects.toThrow(/invalid/);
     expect(sdk.seen).toHaveLength(0);
+    // Denied with no capability to name: the reason says which file.
+    const [stop] = r.events("agent-stop");
+    expect(stop).toMatchObject({
+      ok: false,
+      signal: "denied",
+      reason: expect.stringMatching(/invalid/),
+    });
+    expect(stop?.capability).toBeUndefined();
   });
   it.each([
     ["another capability's agent", "fixer", PERF_OFF],

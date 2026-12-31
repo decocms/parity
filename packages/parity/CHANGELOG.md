@@ -22,6 +22,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   plugin, exits 1 with one sentence: use `@decocms/parity@0`, or continue in the hub. A terminal, a hub dispatch and the
   hub's own sessions are never refused; a 0.x CLI changes nothing. See `docs/hub.md`, "A 0.x plugin and a 1.x CLI".
 
+* **`heatmap --base` no longer gives up on a page whose photos are painted a shade apart.** On a page of another
+  height than production, a pull request passes when it left the base's picture alone. One capture of each decided it,
+  and Chromium paints the same photo up to 8 levels of 255 apart from one load to the next, so a fix of the page's
+  title was sent back as inconclusive. It now captures again and looks for one frame of the candidate equal to one of
+  the base, byte for byte, then compares the two without the pixels the base itself could not repeat. There is still
+  no tolerance. On macOS, an agent's here-documents (`parity exec <<'EOF'`) also work: zsh wrote them outside what
+  the sandbox lets it write.
+* **A fixer's own gate no longer stops a good fix.** The agent compares a site it serves itself with a baseline of
+  the deployed one, so a difference in how the two are served read as its regression and the card ended with no pull
+  request. The hub now tells it to look for the same reason on the base branch served the same way, and that the
+  hub's gate on the pull request is the one that counts. A reason only the change has still blocks. The temporary
+  folder of a dispatch also has a shorter name: on macOS some tools could not open their socket in it.
+
+* **A dispatch the hub refuses is on the log, and `parity agents` counts refusals (#903 c).** The hub's `dispatch()`
+  refused an agent whose capability is off, or any agent when `capabilities.json` is invalid, and left nothing behind.
+  It now writes what the plugin's hook writes for a refusal, an `agent-start` and an `agent-stop` with `ok: false` and
+  `signal: "denied"`, plus the `capability` and the `reason`. `parity agents` (and `GET /api/agents`) gives each agent
+  a `denied` count, shown as `[denied: n]`; a refusal stays out of the mean minutes.
 * **An organization's agents install into their migration's cache, and the hub says when organizations share a
   machine (#909).** With sign-in on, an agent used the user's package caches, shared by every organization, so one's
   install script could write what another's next install ran. Its installs now use the migration's cache, the one the
@@ -36,7 +54,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   only the agent's model, its runner's and Claude Code's background Haiku, clamps `max_tokens` to 64,000, and meters
   `usage` from JSON and streamed answers without holding a byte back. Past `2 × maxBudgetUsd + $2` it refuses with a
   clear 403. A model with no price is charged the dearest rate, and an unread answer its bound, never zero. A grant
-  has at most 16 calls open at once, since each is charged when it ends. What a
+  has at most 16 requests open at once, since each is charged when it ends; the slot is taken before the body is read,
+  and the bodies one grant holds in the hub are capped at 128 MB, counted as they go out. A request is capped at 32 MB
+  as it arrives and as it goes out, and at a million JSON values before it is parsed, so one cannot stop the hub for
+  seconds. A `model` not shaped like an API id is refused, and
+  the request goes upstream as it was parsed and checked, never as raw bytes. What a
   task's relay metered and refused goes to a `model-relay-usage` event, beside (never added to) the dispatch's usage.
   An upstream error is read only as far as it is passed on. See `docs/hub.md`, "The model relay".
 

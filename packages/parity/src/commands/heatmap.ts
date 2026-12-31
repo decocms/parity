@@ -3,14 +3,15 @@ import { resolve } from "node:path";
 import chalk from "chalk";
 import type { Browser, Page } from "playwright";
 import { PNG } from "pngjs";
+import { TOLERANCES } from "../checks/tolerances.ts";
 import { diffBoxTrees } from "../diff/box-tree.ts";
 import { type BBox, analyzeHeatmapRegions } from "../diff/heatmap-regions.ts";
 import { type HotspotFinding, attributeHotspots } from "../diff/hotspot-findings.ts";
 import { MAX_MASK_COVERAGE, applyMask, buildNoiseMask, readPngSize } from "../diff/noise-mask.ts";
 import { notHeldToProd, viewportDelta } from "../diff/pr-delta.ts";
 import { diffScreenshots } from "../diff/visual.ts";
-import { type BoxTreeNotFound, type BoxTreeResult, readBoxTree } from "../engine/box-tree.ts";
 import { parseCookieFlags } from "../engine/ab-detect.ts";
+import { type BoxTreeNotFound, type BoxTreeResult, readBoxTree } from "../engine/box-tree.ts";
 import { type ContextOptions, launchBrowser, newContext } from "../engine/browser.ts";
 import { settlePage } from "../engine/collect.ts";
 import { goldenNote, goldenPage, pathAndQuery, usableProbe } from "../engine/golden-read.ts";
@@ -19,7 +20,6 @@ import { captureSectionScreenshot } from "../engine/section-capture.ts";
 import { postQaComment } from "../report/qa-comment.ts";
 import type { Viewport } from "../types/schema.ts";
 import { hashSelector, parseViewport } from "./section.ts";
-import { TOLERANCES } from "../checks/tolerances.ts";
 
 /**
  * `parity heatmap` — is the candidate pixel-identical to prod, yes or no.
@@ -226,23 +226,26 @@ export const DEFAULT_VIEWPORTS = "mobile,desktop";
 /** Below this width a site is being served its mobile layout, so use the mobile UA. */
 const MOBILE_UA_MAX_WIDTH = 767;
 
+/** Turned down only for not having prod's size. */
+const notProdsSize = (r: HeatmapViewportResult) =>
+  r.verdict === "inconclusive" && !!r.size.prod && !!r.size.cand && !r.size.matched;
+
 /**
  * Whether base and cand are pixel for pixel the same frame, when both were turned down only for not having prod's
  * size: `size` is filled in past every other guard (page loaded, no overflow, prod stable). False = they differ, or
  * nothing says so.
  */
-export function samePicture(
-  base: HeatmapViewportResult,
-  cand: HeatmapViewportResult,
-): boolean {
-  const sized = (r: HeatmapViewportResult) =>
-    r.verdict === "inconclusive" && !!r.size.prod && !!r.size.cand && !r.size.matched;
-  if (!sized(base) || !sized(cand) || !base.cand.screenshot || !cand.cand.screenshot) return false;
+export function samePicture(base: HeatmapViewportResult, cand: HeatmapViewportResult): boolean {
+  if (!notProdsSize(base) || !notProdsSize(cand)) return false;
+  return samePixels(base.cand.screenshot, cand.cand.screenshot);
+}
+
+/** The bytes, not pixelmatch: even at threshold 0 it forgives what it takes for smoothing, so an edge moved by half a pixel read as the same picture. */
+function samePixels(one: string | null, other: string | null): boolean {
+  if (!one || !other) return false;
   try {
-    // The bytes, not pixelmatch: even at threshold 0 it forgives what it takes for smoothing, so an edge moved by
-    // half a pixel read as the same picture.
-    const a = PNG.sync.read(readFileSync(base.cand.screenshot));
-    const b = PNG.sync.read(readFileSync(cand.cand.screenshot));
+    const a = PNG.sync.read(readFileSync(one));
+    const b = PNG.sync.read(readFileSync(other));
     return (
       a.width === b.width &&
       a.height === b.height &&
@@ -252,6 +255,44 @@ export function samePicture(
   } catch {
     return false;
   }
+}
+
+/** Cand judged with the base in prod's place, and the files it left. */
+export interface AgainstBase {
+  r: HeatmapViewportResult;
+  base: string[];
+  cand: string;
+  /** Both sides without the pixels that differ between the two captures of the base. */
+  masked: [string, string];
+}
+
+/**
+ * `samePicture`, for a page that is not twice the same picture. Chromium paints the same photo with a shade more or
+ * less from one load to the next, and a video never stops. No tolerance: a colour changed by as little would pass.
+ * More captures instead: one of the cand equal to one of the base, byte for byte, is no chance. Failing that, the two
+ * are compared without what the base itself could not repeat. What still differs may be the fix, and is not `same`.
+ */
+export async function sameAsBase(
+  base: HeatmapViewportResult,
+  cand: HeatmapViewportResult,
+  againstBase: () => Promise<AgainstBase>,
+): Promise<{
+  same: boolean;
+  noise?: Pick<HeatmapViewportResult, "noiseFloorPixels" | "maskedCoverage">;
+}> {
+  if (samePicture(base, cand)) return { same: true };
+  const [a, b] = [base.size.cand, cand.size.cand];
+  if (!notProdsSize(base) || !notProdsSize(cand) || a?.[0] !== b?.[0] || a?.[1] !== b?.[1])
+    return { same: false };
+  const more = await againstBase();
+  // As in `notProdsSize`: with no size, a side was stopped by a guard, and two error pages are equal too.
+  if (!more.r.size.prod || !more.r.size.cand) return { same: false };
+  const bases = [base.cand.screenshot, ...more.base];
+  const cands = [cand.cand.screenshot, more.cand];
+  if (cands.some((c) => bases.some((x) => samePixels(x, c)))) return { same: true };
+  if (more.r.verdict !== "identical" || !samePixels(...more.masked)) return { same: false };
+  const { noiseFloorPixels, maskedCoverage } = more.r;
+  return { same: true, noise: { noiseFloorPixels, maskedCoverage } };
 }
 
 /**
@@ -458,9 +499,30 @@ export async function heatmapCommand(opts: HeatmapOptions): Promise<number> {
         candUrl: opts.base,
         prefix: `${prefix}-base`,
       });
-      const d = viewportDelta(base, cand, samePicture(base, cand));
+      const baseUrl = opts.base;
+      const { same, noise } = await sameAsBase(base, cand, async () => {
+        const own = `${prefix}-vs-base`;
+        const r = await compareViewportSafely(browser, {
+          ...args,
+          prodGolden: undefined,
+          prodUrl: baseUrl,
+          selector: candSelector ?? selector,
+          prodStorageState: opts.candStorageState,
+          prodCookies: [],
+          prefix: own,
+        });
+        const at = artifactPaths(opts.outDir, own, spec.label);
+        return {
+          r,
+          base: [at.prod, at.prodRepeat],
+          cand: at.cand,
+          masked: [at.prodMasked, at.candMasked],
+        };
+      });
+      const d = viewportDelta(base, cand, same);
       results.push({
         ...cand,
+        ...noise,
         verdict: d.verdict,
         reason: d.reason,
         findings: d.introduced,
@@ -535,15 +597,15 @@ async function compareViewport(
           boxTree: args.prodGolden.boxTree,
         })
       : captureSide(browser, {
-      spec,
-      url: args.prodUrl,
-      selector: args.selector,
-      storageState: args.prodStorageState,
-      cookies: args.prodCookies,
-      waitMs: args.waitMs,
-      outPath: paths.prod,
-      repeatPath: paths.prodRepeat,
-    }),
+          spec,
+          url: args.prodUrl,
+          selector: args.selector,
+          storageState: args.prodStorageState,
+          cookies: args.prodCookies,
+          waitMs: args.waitMs,
+          outPath: paths.prod,
+          repeatPath: paths.prodRepeat,
+        }),
     captureSide(browser, {
       spec,
       url: args.candUrl,
