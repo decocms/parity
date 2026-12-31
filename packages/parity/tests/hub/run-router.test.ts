@@ -889,9 +889,12 @@ describe("the candidate's URL", () => {
     expect(ask("http://127.0.0.1:4310")).toBe("candidate http://127.0.0.1:4310/");
     // Recorded by hand: the run goes on, as with any `need`.
     expect(ask("retry")).toBe("park run: candidate");
-    // Not an absolute http(s) address: never turned into one.
-    for (const said of ["preview.example.com", "ftp://example.com", "https://a b", "stop"])
-      expect(ask(said), said).toBe("stop owner");
+    expect(ask("stop")).toBe("stop owner");
+    // Not an absolute http(s) address, or production itself: never recorded, and asked again.
+    const prod = plan().url;
+    expect(prod).toMatch(/^https:/);
+    for (const said of ["preview.example.com", "ftp://example.com", "https://a b", `${prod}/x`])
+      expect(ask(said), said).toBe("park run: candidate");
     // Once recorded, the question is history.
     expect(
       next({

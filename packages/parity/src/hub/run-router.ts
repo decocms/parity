@@ -244,12 +244,16 @@ type Step = RunDecision extends infer D
 const PHASES_DIR = "skills/migration-orchestrator/phases";
 const CANDIDATE = "run: candidate";
 
-/** The answer to "run: candidate" as a URL to record: an absolute http(s) address and nothing else; null = not one. */
-export function candidateUrl(answer: string | undefined): string | null {
+/**
+ * The answer to "run: candidate" as a URL to record: an absolute http(s) address and nothing else; null = not one.
+ * Production's own host is not one either: every page would be compared with itself and read as finished.
+ */
+export function candidateUrl(answer: string | undefined, prod?: string): string | null {
   const said = answer?.trim() ?? "";
   if (!/^https?:\/\//i.test(said) || /\s/.test(said)) return null;
   try {
-    return new URL(said).href;
+    const url = new URL(said);
+    return prod && URL.canParse(prod) && new URL(prod).host === url.host ? null : url.href;
   } catch {
     return null;
   }
@@ -447,7 +451,7 @@ export function runRoute(state: RunState): RunDecision {
    */
   const candidate = (question: string, why: string): RunDecision => {
     const q = asked(CANDIDATE);
-    const url = q?.status === "answered" ? candidateUrl(q.answer) : null;
+    const url = q?.status === "answered" ? candidateUrl(q.answer, state.plan?.url) : null;
     if (q && url)
       return say({
         do: "step",
@@ -456,11 +460,17 @@ export function runRoute(state: RunState): RunDecision {
         reason: `${q.id} named the candidate: ${url}`,
         facts: { question: q.id },
       });
-    return need(
-      CANDIDATE,
-      `${question} Answer with its URL (http or https) and the run records it as parity.preview, or record it yourself and answer "retry".`,
-      why,
-    );
+    const ask = `${question} Answer with its URL (http or https) and the run records it as parity.preview, or record it yourself and answer "retry".`;
+    // An answer that was meant as the address and is not one is asked again: `need` would read it as "stop".
+    if (q?.status === "answered" && !/^(retry|stop)$/.test(answer(q)))
+      return park(
+        CANDIDATE,
+        `"${q.answer}" is not the candidate's address: it takes an absolute http(s) URL that is not production's. ${ask}`,
+        why,
+        ["retry", "stop"],
+        { retried: q.id },
+      );
+    return need(CANDIDATE, ask, why);
   };
   /** A phase that is done by hand: the person's answer is where the run goes next. */
   const byHand = (

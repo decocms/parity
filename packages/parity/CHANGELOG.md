@@ -245,7 +245,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   clean transpile; every other non-zero exit still fails. It runs `bun install` before `bun run generate` and
   commits the lockfile, and pins `@decocms/blocks-cli` (`BLOCKS_CLI_VERSION`). Confirming the contract copies the
   form's target (platform, repo, commerce, hosting) into `target.*` where nothing is recorded. "run: candidate" is
-  answered with the URL, which the run records as `parity.preview`; `workflows` records it itself when the migration
+  answered with the URL, which the run records as `parity.preview` (never production's own host); `workflows` records it itself when the migration
   branch is the default branch the control plane deploys. A page measured with `--golden` against this migration's
   own recording gets its score.
 * **The run loop takes over a run the plugin started (#907).** Porting reads a `partial` component as still to

@@ -538,9 +538,9 @@ export async function runWorkflows(
       // The control plane deploys every push to the default branch there (`agents/deployer.md`): when the
       // migration branch is that branch, this is the candidate's own deploy, and nothing else would record it
       // (the run parks "run: candidate"). Any other branch is not deployed there, so nothing is inferred.
-      const url = kept ?? a.productionUrl;
-      if (branch === defaultBranch && !s.parity?.preview && url) {
-        s.parity = { ...s.parity, preview: url };
+      // The URL the control plane just gave, never a `kept` one: a person may have written the live domain there.
+      if (branch === defaultBranch && !s.parity?.preview) {
+        s.parity = { ...s.parity, preview: a.productionUrl };
         candidate = true;
       }
       if (!kept || candidate) writeStateAtomic(dir, s);
