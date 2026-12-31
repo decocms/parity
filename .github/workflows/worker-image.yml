@@ -14,6 +14,10 @@ on:
       - "packages/*/package.json"
       - "packages/parity/Dockerfile.worker"
       - "packages/parity/scripts/**"
+      # The worker's two ends and the test that runs them in the image.
+      - "packages/parity/src/hub/container-*.ts"
+      - "packages/parity/src/hub/worker*.ts"
+      - "packages/parity/tests/hub/container-worker.docker.test.ts"
   # Everything the image contains.
   push:
     branches: [main, v1]
@@ -114,6 +118,30 @@ jobs:
             "$IMAGE"
           docker exec worker bash /opt/parity/packages/parity/scripts/worker-smoke.sh "$PARITY_VERSION" | tee smoke.log
           grep -Fx "worker smoke: 11 of 11 checks passed" smoke.log
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      # Same stall as the install in ci.yml.
+      - name: Install dependencies
+        run: |
+          for attempt in 1 2 3; do
+            if timeout 300 bun install --frozen-lockfile; then exit 0; fi
+            echo "::warning::bun install stalled or failed (attempt $attempt/3) — retrying"
+            sleep 10
+          done
+          echo "::error::bun install failed 3 times"
+          exit 1
+
+      # The container worker against this image: the sandbox user, no credential in its environment, a fake
+      # agent that reads its brief's files and pushes, stop and remove. Nothing else runs it: ci.yml builds no
+      # image, and the file fails rather than skips once it is given one.
+      - name: Container worker test
+        working-directory: packages/parity
+        env:
+          PARITY_WORKER_TEST_IMAGE: ${{ env.IMAGE }}
+        run: bunx vitest run tests/hub/container-worker.docker.test.ts
 
       - name: Daemon log
         if: failure()

@@ -51,6 +51,8 @@ export interface ContainerWorkerOptions extends Pick<LocalWorkerOptions, "creden
   stopSeconds?: number;
   beatMs?: number;
   pollMs?: number;
+  /** What the container runs; the image's own command unless a test runs the entry with a fake agent. */
+  entry?: string[];
 }
 
 /** The labels. `owner` is the migration on this machine; the pid and its start time say whether its hub lives. */
@@ -310,7 +312,7 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
         "--tmpfs",
         "/home/sandbox:exec,mode=1777",
       ],
-      ...["--env", "PARITY_WORKER_ROOT=/app", o.image, "parity", "worker-task"],
+      ...["--env", "PARITY_WORKER_ROOT=/app", o.image, ...(o.entry ?? ["parity", "worker-task"])],
     ];
     const line = Buffer.from(`${JSON.stringify(input)}\n`);
     let got: TaskOutput | undefined;
