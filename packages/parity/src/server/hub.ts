@@ -16,6 +16,7 @@ import { confirmContract, contractView } from "../hub/contract.ts";
 import { parseIntake } from "../intake/schema.ts";
 import { type SiteDirectory, fleetDirectoryFromEnv, searchSites, webDirectory } from "../intake/site-directory.ts";
 import { runPageLoopIn } from "../commands/loop-page.ts";
+import { readToolUsage } from "../commands/tools.ts";
 import { runRunLoop } from "../hub/run-loop.ts";
 import { runSteps } from "../hub/run-steps.ts";
 import { runStartRefusal, runView } from "../hub/run-start.ts";
@@ -882,6 +883,8 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     // scope (`/m/<id>/api/migrations`). Answering only the bare path 404'd there, so a migration's
     // screens believed they were the only one and dropped every way back to the others.
     if (/^(?:\/m\/[^/]+)?\/api\/migrations$/.test(path) && req.method === "GET") return sendJson(res, 200, await cards(view, url.searchParams.get("archived") === "1"));
+    // Every migration this request may see, added up (`parity tools` over several dirs): with sign-in, only the active organization's.
+    if (path === "/api/tools/all" && req.method === "GET") return sendJson(res, 200, readToolUsage(view.local.map((s) => ({ dir: s.dir, id: s.id }))));
     // How many are kept off the list, so the home can say they did not vanish.
     if (/^(?:\/m\/[^/]+)?\/api\/migrations\/archived$/.test(path) && req.method === "GET") return sendJson(res, 200, { count: view.archived.length });
     // The settings page: hub-wide, and reachable from inside a migration's scope (its attention bar asks).

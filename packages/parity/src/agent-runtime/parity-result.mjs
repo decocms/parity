@@ -22,12 +22,45 @@ export function result(text) {
         signal: str(r.signal) ? brief(r.signal, 160) : undefined,
         // The gap an agent declared when it wrote its own script (agents/fixer.md): `parity timeline` lists it.
         probeGap: str(r.probeGap) ? brief(r.probeGap, 200) : undefined,
+        toolsSkipped: skipped(r.toolsSkipped),
       };
     } catch {
       return {};
     }
   }
   return {};
+}
+
+// Why an agent left a tool it was offered (#1081): optional, and never asked again. Only the names and the
+// reason's word are kept as given; a `why` outside the list is "not said", never guessed into one.
+export const SKIP_WHY = new Set([
+  "not-needed",
+  "did-not-know-how",
+  "too-slow",
+  "failed",
+  "output-unusable",
+  "wrong-tool",
+]);
+const NAME = /^[\w:. -]{1,60}$/;
+function skipped(v) {
+  if (!Array.isArray(v)) return undefined;
+  const out = v.slice(0, 20).flatMap((x) => {
+    const tool = str(x?.tool)
+      ?.trim()
+      .replace(/^parity\s+/, "");
+    if (!tool || !NAME.test(tool)) return [];
+    const why = SKIP_WHY.has(x.why) ? x.why : undefined;
+    const instead = str(x.instead)?.trim();
+    return [
+      {
+        tool,
+        ...(why ? { why } : {}),
+        ...(instead && NAME.test(instead) ? { instead } : {}),
+        ...(str(x.text) ? { text: brief(x.text, 160) } : {}),
+      },
+    ];
+  });
+  return out.length ? out : undefined;
 }
 
 // A blocker as text, and the key that names its finding apart from the words: its `id`, else its file and

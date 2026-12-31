@@ -34,6 +34,7 @@ import { capabilitiesOff, offMessage, offOwner } from "../scope/capabilities.ts"
 import { resolveRoutesScope } from "../scope/routes.ts";
 import type { OrgCredential, OrgTools } from "../server/hub-accounts.ts";
 import { openSteps } from "../steps/ledger.ts";
+import { namedCommands } from "../timeline/shell-usage.ts";
 import { serversOf } from "./agent-grants.ts";
 import type { ApprovalVerifier } from "./approval-seal.ts";
 import { readJsonl } from "./data.ts";
@@ -455,6 +456,9 @@ async function run(input: DispatchInput, deps: DispatchDeps, x: Context): Promis
       model,
       session: HUB_SESSION,
       source: "dispatch",
+      // The parity commands it was told to run, by name, as this version of its file and its brief say
+      // (`parity tools`): the brief is not kept anywhere else, and the agent file changes between versions.
+      expects: { agent: namedCommands(def.prompt), brief: namedCommands(input.prompt) },
     });
     const own = input.credential?.();
     const tools = input.tools?.(input.agent);
@@ -531,6 +535,7 @@ async function run(input: DispatchInput, deps: DispatchDeps, x: Context): Promis
       signal:
         out.status === "done" ? said.signal : `${out.status}: ${brief(out.reason ?? "", 140)}`,
       probeGap: said.probeGap,
+      toolsSkipped: said.toolsSkipped,
       durationMs: Date.now() - startedAt,
       status: out.status,
       reason: out.reason && brief(out.reason, 300),
