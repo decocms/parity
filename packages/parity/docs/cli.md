@@ -63,6 +63,7 @@
 | `parity inventory --prod <url>` | The STORE's inventory, deterministic and model-free: every route (child sitemaps, header/footer/body links one level from each template, the platform's declared routes) with where it was found, its status and redirect; templates (page kind + ordered sections) from a bounded sample per kind; sections and in how many templates each repeats; apps; and what to look at. Writes `.parity/inventory.json`; `--progress` prints % migrated per template and for the store ([below](#parity-inventory---prod--every-route-and-section-of-the-store)) |
 | `parity inventory --kind plp\|pdp` | What a listing (`--kind plp`) or product page (`--kind pdp`) is made of, per side and viewport, and with `--cand` + `--prod` what differs structurally (not prices): cards, facets, sort, pagination, banner, variants, buy CTAs. The replacement for a throwaway card-counting script ([below](#parity-inventory---kind--what-is-on-the-page-not-what-it-costs)) |
 | `parity capacity` | May one more heavy agent start on this machine now, and how many more? Cores, load, available memory, swap and free disk -> `slots`; exit 0 admit, 1 no headroom, 2 could not measure enough ([below](#parity-capacity--may-one-more-agent-start)) |
+| `parity preview` | The previews the hub serves itself when nothing deploys the target: `up` builds and serves one commit (default the caller's HEAD) for production, on loopback, on the URL the hub reserved for that key, refreshed in place when the commit moves; `down` stops it (by pid and directory); `list` names the commit each serves. Exit 0 served, 1 its install, build or start failed (the log's end is printed), 2 not started ([hub.md](hub.md#previews-the-hub-serves-itself)) |
 | `parity exec` | Run ONE command and keep its whole output out of the caller's context: stdout+stderr go to `.parity/logs/<id>.log`; printed are the exit code, the time, every error/warning line with its line number, the last 20 lines and the log path. Deterministic, no LLM; the runner subagent uses it ([below](#parity-exec--a-long-log-never-enters-an-agents-context)) |
 | `parity deco port-page` | Port ONE CMS page block from a v7 source into a v8 target, deterministically: unwrap the `Lazy`/`SingleDeferred`/`Deferred` wrappers, apply the legacy type renames, rejoin strings spread into numeric keys, report `ids: [null]`, copy the saved blocks it references under the same name, remove the keys `deco check` calls `unknown field`. Exit 0 written and checked clean, 1 needs a decision (never a pass), 2 nothing written ([below](#parity-deco-port-page--the-hygiene-a-porter-improvised)) |
 | `parity loop state` | Is the run draining for a context restart? Reads the `loop.json` next to the nearest `.parity/migration.json` (the file the Stop hook writes); exit 0 not draining, 1 draining (dispatch nothing), 2 unreadable |
@@ -78,7 +79,7 @@
 | `parity mcp` | Expose the migration over MCP on stdio — state, board, worksheet, run verdicts ([`mcp.md`](./mcp.md)) |
 | `parity catalog` | Move a product catalog between platforms: `--from <source> --to <target>` (VTEX → Nuvemshop today), idempotent plan, resumable load, rollback, storefront assets. Same tree as the standalone `catalog` bin — reference: [`packages/catalog/README.md`](../../catalog/README.md) |
 | `parity cockpit` | The hub's React app on loopback with the writes on: component status and as-is / upgrade decisions, headless tasks, settings, PRs; the pre-React page at `/legacy` ([`cockpit.md`](./cockpit.md)) |
-| `parity hub` | The running migration on a phone and over MCP: run state with a stopped/stale alert, agents, live events, rounds, hunter findings, queue, parked questions (answerable) and owner tasks (sent to `inbox.jsonl`). `--dir`, `--host` (non-loopback requires `--token`/`PARITY_HUB_TOKEN`), `--port 4400`; `--sign-in-org`/`--admins`/`--studio-url` make people sign in with deco Studio instead of the token, each organization seeing only its own migrations, and `--compare-url` (`PARITY_HUB_COMPARE_URL`) then gives the side by side an origin of its own, without which it is off; `/mcp` is Streamable HTTP with the MCP App `ui://parity/hub` ([`hub.md`](./hub.md)) |
+| `parity hub` | The running migration on a phone and over MCP: run state with a stopped/stale alert, agents, live events, rounds, hunter findings, queue, parked questions (answerable) and owner tasks (sent to `inbox.jsonl`). `--dir`, `--host` (non-loopback requires `--token`/`PARITY_HUB_TOKEN`), `--port 4400`; on `127.0.0.1` without sign-in it prints, on a terminal only, a one-time address that signs the browser in as the admin ([`hub.md`](./hub.md#the-admins-browser-on-this-machine)); `--sign-in-org`/`--admins`/`--studio-url` make people sign in with deco Studio instead of the token, each organization seeing only its own migrations, and `--compare-url` (`PARITY_HUB_COMPARE_URL`) then gives the side by side an origin of its own, without which it is off; `/mcp` is Streamable HTTP with the MCP App `ui://parity/hub` ([`hub.md`](./hub.md)) |
 | `parity intake validate\|schema\|targets\|detect\|gaps` | The migration intake ([below](#parity-intake--the-answers-up-front)) |
 | `parity design import\|pages\|inspect\|search\|tokens\|render\|assets\|diff\|changes\|plan` | A Figma `.fig` as the design source: read it, render nodes, export assets, judge a candidate against a frame (exit 0 identical / 1 differs / 2 inconclusive, with the vertical offsets and the layers holding the error when it differs), list what a newer file changed (`changes`); `--remote` reads a hosted figma-file MCP ([`design.md`](./design.md)) |
 | `parity migrate new --intake <file>` | Start a migration from an intake: folders, clones, tmux session, `/parity:migrate` ([below](#starting-a-migration-from-an-intake)) |
@@ -1840,7 +1841,7 @@ What a recording can answer, and what it cannot:
 | Command | From the recording | Read live from prod instead |
 | --- | --- | --- |
 | `locate` | prod's whole-`body` box tree at the recorded page and viewport | `--selector` other than `body`, a viewport or page the recording lacks, a truncated tree |
-| `heatmap` | prod's full-page frame, its repeat (the noise floor) and box tree, per preset viewport | `--selector`, a literal `WxH` size, `--prod-cookie` / `--prod-storage-state`, a viewport or page the recording lacks, a recording with no repeat frame or a clipped capture |
+| `heatmap` | prod's full-page frame, its repeat (the noise floor) and box tree, per preset viewport; with `--selector`, the element's crop of that frame and its subtree, placed through the recorded DOM | a selector the recorded page does not place on exactly one element (or whose recorded DOM and frame disagree at that place), a literal `WxH` size, `--prod-cookie` / `--prod-storage-state`, a viewport or page the recording lacks, a recording with no repeat frame or a clipped capture |
 | `section` | the HTML facet (`--output-html` alone) | any of styles, screenshot, `--heatmap`, `--box-tree`, `--css-source`, `--prompt` (no facet flag means all of them), a cookie / login pin, a viewport or page the recording lacks |
 
 Anything the recording cannot answer is read live from prod, with a note (stderr for `section` and
@@ -1849,6 +1850,12 @@ side. A recording that does not load exits 2. The JSON says where prod came from
 `prodFrom`, `heatmap` has `prodFrom` per viewport and `goldenRecordedAt`, and `locate` lists it in
 `caveats`. Prod's content drifts under a long loop, so the note carries the recording's age and a
 stale warning past a week.
+
+With `--selector`, `heatmap` resolves the selector in the recorded DOM (`cap.html` of that page and viewport),
+spells its element's structural path the way the box tree does (`body>main[0]>section[1]`), and cuts that node's
+box out of the frame and its repeat. When it cannot be sure which element that is (no match or several, a box tree
+that stopped before it, a DOM and frame that disagree at that place, a box outside the frame) prod is read live, and
+the note on stderr says which.
 
 ## `parity locate` — where is this element on each side?
 
@@ -2540,6 +2547,14 @@ difference no finding names, is `inconclusive`. When base and cand both have a s
 two are compared with each other: the very same picture is `identical` (the PR introduced nothing, and the
 reason says prod could not be compared), anything else stays `inconclusive`. The report gains `baseUrl`; without `--base`
 nothing changes.
+
+**Where the component sits (`placement`).** In section mode each viewport also carries `placement`: the
+element's box in the document and the room to its previous and next element siblings, per side. A crop of the
+element alone is the same picture wherever it sits, so an x offset or a width change beyond 1px makes the viewport
+`differs` (`placement.judged`, and `[placement]` in the text output). A move down, and a gap to a neighbour that
+changed, come from what sits above it or beside it as often as from the component: they are listed in
+`placement.named` (`[placement, not judged]`) and never change the verdict, nor does x on a page of another width
+(a centred element moves with it). Additive.
 
 **Three verdicts, and the third one matters most.**
 

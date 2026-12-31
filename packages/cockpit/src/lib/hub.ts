@@ -11,7 +11,7 @@ import type { ContractItem, ContractView } from "../../../parity/src/hub/contrac
 import type { RunView } from "../../../parity/src/hub/run-start.ts";
 import { type StreamStatus, httpBase, source } from "./api.ts";
 import { mergeWords } from "./home.ts";
-import { canCompare, signedIn } from "./session.ts";
+import { canCompare, panesApart } from "./session.ts";
 
 export type { StreamStatus };
 import type { ComponentMeasure } from "../../../parity/src/migrate/progress.ts";
@@ -354,7 +354,7 @@ export const defaultPreview = (list: Preview[]): Preview | undefined => list.fin
  * hub answers with the pane's address on the compared sites' own origin; with none, the site's own address is all there is.
  */
 export const siteLink = (url: string, mobile = false) =>
-  canCompare() ? `${base()}${signedIn() ? "/api/pane" : "/proxy"}?url=${encodeURIComponent(url)}${mobile ? "&viewport=mobile" : ""}` : url;
+  canCompare() ? `${base()}${panesApart() ? "/api/pane" : "/proxy"}?url=${encodeURIComponent(url)}${mobile ? "&viewport=mobile" : ""}` : url;
 /** The origin this migration's panes are on, signed in. */
 export const loadPaneOrigin = async () => (await get<{ origin?: string }>("/api/pane"))?.origin ?? null;
 
@@ -749,6 +749,8 @@ export interface Detection {
   suggestedSource?: string;
   suggestedTarget?: string;
   alternativeTargets?: string[];
+  /** A VTEX IO store: the FastStore target the hub recommends (`intake/recommend.ts`). */
+  faststore?: { target: string };
   note?: string;
 }
 export interface TargetInfo {
@@ -800,7 +802,8 @@ async function intakeCall<T>(path: string, body?: unknown, admin?: string): Prom
 }
 export const intakeCapabilities = () => intakeCall<Capabilities>("capabilities");
 export const intakeSites = (q: string) => intakeCall<{ entries: SiteEntry[] }>(`sites?q=${encodeURIComponent(q)}`);
-export const intakeDetect = (url: string) => intakeCall<Detection>(`detect?url=${encodeURIComponent(url)}`);
+/** `hasRepo`: the form's own field. Without the code there is no store access to ask about; with it, the hub is told only what the person said. */
+export const intakeDetect = (url: string, hasRepo: boolean) => intakeCall<Detection>(`detect?url=${encodeURIComponent(url)}&repo=${hasRepo ? "yes" : "none&config=none"}`);
 export const intakeTargets = () => intakeCall<TargetInfo[]>("targets");
 export const intakeDraft = (intake: unknown, name?: string) => intakeCall<{ path: string }>("draft", { intake, name });
 /** What a launch answers. With `start`, `started: false` still means the migration exists: `step` says what did not happen. */

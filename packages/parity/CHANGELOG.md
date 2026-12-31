@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+* **No push while GitHub Actions are on.** When the hub cannot switch the target repository's Actions off, the run now
+  stops before the first push and asks; it used to ask and go on, spending the organization's minutes.
+
 ### Added
 
 * **Scout searches nothing when the owner said there is no code (#1078).** With `codeAccess: none`, or `live-only`
@@ -38,6 +43,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   right after a push (a preview deploy, a CI) are read again, bounded (5 min and 30 min, provisional), comparing the
   head on every read; past the bound, a person with the reason. Every page of check runs and statuses is read, and a
   `total_count` larger than what was read refuses the merge instead of passing on the first 100.
+* **The hub serves previews itself when nothing deploys the target (#1078 gap 6).** A production build of one commit
+  per key, on loopback, refreshed on the same URL when the commit moves and stopped with its task: the migration
+  branch's (recorded as `parity.preview`, instead of asking a person for the candidate) and one per port or fix,
+  reused by the gate, the deterministic step and QA of that commit. Commands come from the target adapter
+  (`Target.preview`); the code runs without the hub's tokens, and a server is stopped only by its pid and directory.
+  New `parity preview up|down|list`.
+
+* **`heatmap --selector --golden` cuts production's component from the recording**, so only the candidate is loaded;
+  a selector the recording cannot place reads production live and says so. Section mode also compares the
+  component's box (`placement`): an x offset or a width change fails, a move down and its gaps are named, not judged.
+  The hub's `deterministic` step passes the recording.
+
+* **The author's self check.** Porter and fixer briefs carry their preview, the recording and the exact commands:
+  the component's heatmap, a load check of each page it is on, and only the extra commands it calls for (`locate`,
+  `states`, `overlay`, `inventory`, `bench`). At most two corrections, `selfCheck` in `PARITY_RESULT`, stored on
+  `port-end` and in a `self-check` event; it approves nothing. `"selfCheck": false` in `migration.json` turns it off
+  to measure both ways. A fixer sent back by the deterministic step gets the findings, not the JSON's tail.
+* **Fewer things to type in the hub's setup form (#1065).** For a store read as VTEX IO the recommended FastStore
+  target comes selected, with its reason; one click changes it, and no later read changes a person's pick. On
+  `127.0.0.1` without sign-in, `parity hub` prints an address that works once, for 10 minutes: the browser that opens it
+  is the admin, and no screen asks it for the token. Only directly (no proxy, no tunnel), only on a terminal, and a
+  write needs the cookie, a key other ports do not receive, and the hub's own `Origin`. After that sign-in the side by
+  side opens on `http://*.localhost:<port>`, because the compared sites' scripts must not run where the session is
+  (*Annotate* is then off at that address). The hub also drops `PARITY_HUB_ADMIN_TOKEN` from the environment its agents
+  inherit. The admin token works as before. See `docs/hub.md`.
 
 * **A VTEX IO page and its FastStore port are compared by structure (#1067, #482).** `server-html-parity` splits each
   page by its own platform's section roots (VTEX IO's app CSS handles, FastStore's `data-fs-*` and `data-section`,

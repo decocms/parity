@@ -226,9 +226,7 @@ function sourceRuling(dir: string): "live-only" | { dir: string } | null {
   const said = q?.answer?.trim() ?? "";
   const word = said.toLowerCase();
   if (word === "live-only") return word;
-  return isAbsolute(said) && isDir(said) && !TARGET_NAME.test(basename(said))
-    ? { dir: said }
-    : null;
+  return isAbsolute(said) && isDir(said) && !TARGET_NAME.test(basename(said)) ? { dir: said } : null;
 }
 
 /** The last discovery's end, for the run router's input: what is on record, never a guess. */

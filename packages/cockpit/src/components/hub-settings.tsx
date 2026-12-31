@@ -7,7 +7,7 @@ import { Skeleton } from "@ui/components/skeleton.tsx";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@ui/components/tabs.tsx";
 import { type ChatMigrationView, type SettingView, type SettingsView, checkAdmin, loadChatMigrations, loadSettings, saveChatMention, saveSettings, testChat, testNotify } from "../lib/hub.ts";
 import { ROTATE_WARNING, SETTING_META, lockedText, parseHandles, sourceText } from "../lib/settings.ts";
-import { adminSeed, mayOperate, signedIn } from "../lib/session.ts";
+import { adminSeed, asksAdminToken, mayOperate, signedIn } from "../lib/session.ts";
 import { S } from "../lib/strings.ts";
 import { StatusChip } from "./hub-parts.tsx";
 import { MachineChips } from "./hub-machine.tsx";
@@ -108,7 +108,7 @@ function AdminLock({ admin, configured, onAdmin, open, setOpen }: { admin: strin
     onAdmin(draft.trim());
     setOpen(false);
   };
-  if (signedIn()) return <span className="text-meta">{admin ? "administrador" : "somente leitura"}</span>;
+  if (!asksAdminToken()) return <span className="text-meta">{admin ? "administrador" : "somente leitura"}</span>;
   if (!configured) return <span className="text-meta" title="Defina PARITY_HUB_ADMIN_TOKEN ou adminToken em ~/.config/parity/hub-settings.json (0600) e reinicie">somente leitura</span>;
   return (
     <>
@@ -178,7 +178,7 @@ export function SettingsPage() {
   const accounts = useAccounts(admin);
   const remember = (v: string) => {
     setAdmin(v);
-    sessionStorage.setItem(KEY, v);
+    if (asksAdminToken()) sessionStorage.setItem(KEY, v);
   };
   const pick = (v: string) => {
     setTab(v as Tab);

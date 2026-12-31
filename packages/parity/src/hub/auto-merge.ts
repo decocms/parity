@@ -22,6 +22,7 @@
  *     never a merge of what nobody judged. Past the bound, a person, with the reason.
  *   - Anything it cannot read is a refusal with its reason in one sentence, never a merge.
  */
+import { setTimeout as sleep } from "node:timers/promises";
 import { emitEvent } from "../events.ts";
 import { readEvents } from "./data.ts";
 import { repoSlug } from "./target-repo.ts";
@@ -61,11 +62,12 @@ export interface Merger {
 /** Injected so a test does not wait half an hour. */
 export interface Clock {
   now(): number;
-  sleep(ms: number): Promise<void>;
+  /** Ends early when `signal` aborts. */
+  sleep(ms: number, signal?: AbortSignal): Promise<void>;
 }
 const realClock: Clock = {
   now: () => Date.now(),
-  sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+  sleep: (ms, signal) => sleep(ms, undefined, { signal }).catch(() => {}),
 };
 
 /**
@@ -78,6 +80,8 @@ export type MergeResult =
   /** The contract leaves it to a person: the caller asks, as before. */
   | { status: "off"; reason: string }
   | { status: "refused"; reason: string }
+  /** The run was stopped while the hub waited: nothing was merged, and there is nothing to ask a person. */
+  | { status: "stopped" }
   | { status: "merged"; repo: string; base: string; sha: string };
 
 /** Each entry is a step and what may stand for it. Always required, whoever calls: a caller can only add. */
@@ -173,6 +177,8 @@ export async function hubMerge(
      * floor, as for every page-loop card: this is never a general relaxation.
      */
     qaFollowsOn?: string[];
+    /** The run's own: a paused run merges nothing, however long GitHub took to answer. */
+    signal?: AbortSignal;
   },
   merger: Merger | undefined,
   clock: Clock = realClock,
@@ -235,8 +241,10 @@ export async function hubMerge(
     const waited = clock.now() - start;
     if (waited >= waiting.ms)
       return refuse(`${waiting.why}, after ${Math.round(waited / 60_000)} min of reading again`);
-    await clock.sleep(Math.min(WAIT.everyMs, waiting.ms - waited));
+    await clock.sleep(Math.min(WAIT.everyMs, waiting.ms - waited), o.signal);
+    if (o.signal?.aborted) return { status: "stopped" };
   }
+  if (o.signal?.aborted) return { status: "stopped" };
 
   try {
     await merger.merge(scope.repo, o.pr, judged.sha);

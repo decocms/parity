@@ -8,7 +8,9 @@
  * - um clique lança, confirma o contrato e inicia a execução (`start: true`); se um passo depois do lançamento
  *   falha, a migração existe e a página vai para ela dizendo o que falta;
  * - o token de admin (hub sem login) fica só na memória desta página: no mesmo endereço do hub estão as abas dos
- *   sites comparados, que leem o `sessionStorage` dele.
+ *   sites comparados, que leem o `sessionStorage` dele. O navegador que abriu o endereço que `parity hub` imprime
+ *   não tem token a digitar (`asksAdminToken`);
+ * - o destino recomendado vem marcado (`detected`), e a escolha da pessoa nunca é trocada por uma leitura.
  */
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
@@ -44,6 +46,7 @@ import {
   changedOptions,
   contractWords,
   deriveKind,
+  detected,
   emptyForm,
   foundLine,
   latest,
@@ -51,11 +54,13 @@ import {
   missing,
   needsCode,
   newRepoName,
+  otherStore,
+  recommendedTarget,
   slugOf,
   summary,
   toUrl,
 } from "../lib/wizard.ts";
-import { adminSeed, mayOperate, signedIn } from "../lib/session.ts";
+import { adminSeed, asksAdminToken, mayOperate } from "../lib/session.ts";
 import { S } from "../lib/strings.ts";
 import { AccountChip } from "./auth-gate.tsx";
 import { StatusChip } from "./hub-parts.tsx";
@@ -406,7 +411,7 @@ function MachineAlert() {
   const c = usePoll(loadCapacity, 0, 15_000);
   if (!c || c.slots >= 1) return null;
   const fit = fitChip(c);
-  return <StatusChip tone="bad" title={fit.title}><span data-testid="machine-alert">{T.machine} · {fit.text}</span></StatusChip>;
+  return <StatusChip tone="bad" title={fit.title}><span data-testid="machine-alert">{T.machine}: {fit.text.replace("sem folga · ", "falta ")}</span></StatusChip>;
 }
 
 /** Where a missing item lives on the page. */
@@ -428,7 +433,7 @@ export function Wizard() {
   // Read once, never written: see the header. Signed in, there is no token, only the person's role.
   const [token, setToken] = useState(() => adminSeed(sessionStorage.getItem(KEY) ?? ""));
   // Asked once, when the page came without it, and kept on screen while it is typed (not only while empty).
-  const [asksToken] = useState(() => !signedIn() && !token);
+  const [asksToken] = useState(() => asksAdminToken() && !token);
   const [targets, setTargets] = useState<TargetInfo[] | null>(null);
   const [caps, setCaps] = useState<Capabilities | null>(null);
   const [det, setDet] = useState<Det>({ s: "idle" });
@@ -445,15 +450,15 @@ export function Wizard() {
   async function detect(url: string) {
     const ticket = seq.current.next();
     setDet({ s: "busy" });
-    const r = await intakeDetect(url);
+    const r = await intakeDetect(url, f.sourceRepo.trim() !== "");
     if (!seq.current.isCurrent(ticket)) return;
     if ("error" in r) return setDet({ s: "failed", error: r.error });
     setDet({ s: "done", d: r });
-    set({ platform: (r.platform as Platform) || "unknown" });
+    setF((x) => detected(x, r));
   }
   function pickStore(url: string, brand?: string) {
     setError(null);
-    set({ prodUrl: url, brand: brand ?? brandOf(url), platform: "" });
+    setF((x) => otherStore(x, url, brand));
     void detect(url);
   }
   function typed(q: string) {
@@ -462,13 +467,14 @@ export function Wizard() {
     // Whatever was being read is about another store now: its answer is dropped (`seq`) and the line cleared.
     seq.current.next();
     setDet({ s: "idle" });
-    set({ prodUrl: url ?? "", brand: url ? brandOf(url) : "", platform: "" });
+    setF((x) => otherStore(x, url ?? ""));
   }
 
+  const recommended = det.s === "done" ? recommendedTarget(det.d) : undefined;
   const target = targets?.find((t) => t.id === f.targetId);
   const launchOff = caps !== null && !caps.launch;
   const blocked = launchOff ? T.launchOffButton : caps?.blocked ? T.blockedButton : null;
-  const needsToken = !signedIn() && !token;
+  const needsToken = asksAdminToken() && !token;
   const gap = missing(f, { detection: det.s, needsToken, blocked });
   const changed = changedOptions(f).length;
   const intake = useMemo(() => buildIntake(f), [f]);
@@ -533,10 +539,11 @@ export function Wizard() {
                 {(targets ?? []).map((t, i) => {
                   const here = f.platform !== "" && PLATFORM_OF_TARGET[t.id] === f.platform;
                   return (
-                    <RadioCard key={t.id} id={`f-target-${i}`} name="target" checked={f.targetId === t.id} onChange={() => set({ targetId: t.id })} title={T.targetName[t.id] ?? t.label} line={T.targetLine[t.id] ?? (t.platformLogin ? T.targetPlatformLogin : undefined)} badge={here ? <span className="rounded-full bg-tone-info/15 px-2 py-0.5 text-xs text-tone-info">{T.alreadyHere}</span> : undefined} />
+                    <RadioCard key={t.id} id={`f-target-${i}`} name="target" checked={f.targetId === t.id} onChange={() => set({ targetId: t.id, targetChosen: true })} title={T.targetName[t.id] ?? t.label} line={T.targetLine[t.id] ?? (t.platformLogin ? T.targetPlatformLogin : undefined)} badge={here || recommended === t.id ? <span className="rounded-full bg-tone-info/15 px-2 py-0.5 text-xs text-tone-info">{here ? T.alreadyHere : T.recommended}</span> : undefined} />
                   );
                 })}
               </div>
+              {recommended && f.targetId === recommended && <p className="text-xs text-muted-foreground" data-testid="recommended">{T.recommendedWhy[recommended]}</p>}
             </Block>
 
             <Block n={3} title={T.how}>
@@ -596,7 +603,7 @@ export function Wizard() {
               <span data-testid="summary">{summary(f, target && (T.targetName[target.id] ?? target.label))}</span>{" "}
               <button type="button" aria-expanded={showAll} aria-controls="f-contract" onClick={() => setShowAll(!showAll)} className="-my-3.5 whitespace-nowrap py-3.5 text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground">{T.seeAll}</button>
             </p>
-            {showAll && <ul id="f-contract" className="max-h-56 list-disc space-y-1 overflow-auto pl-5 text-xs text-muted-foreground">{contractWords(f, target).map((w, i) => <li key={i}>{w}</li>)}</ul>}
+            {showAll && <ul id="f-contract" className="max-h-56 list-disc space-y-1 overflow-auto pl-5 text-xs text-muted-foreground">{contractWords(f, target && { ...target, label: T.targetName[target.id] ?? target.label }).map((w, i) => <li key={i}>{w}</li>)}</ul>}
             <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
               {asksToken && !launchOff && (
                 <div className="sm:flex-1">

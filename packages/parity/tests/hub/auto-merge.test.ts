@@ -309,6 +309,21 @@ describe("hubMerge", () => {
     });
   });
 
+  it("merges nothing once the run is stopped while it waits, and refuses nothing", async () => {
+    const stop = new AbortController();
+    const r = await hubMerge(
+      {
+        ...{ dir, state: state(), pr: 7, prRepo: "acme/store", verdicts: passed, what: "x" },
+        signal: stop.signal,
+      },
+      reads(pr({ mergeable: null }), pr()),
+      { ...clock, sleep: async () => stop.abort() },
+    );
+    expect(r).toEqual({ status: "stopped" });
+    expect(merged).toEqual([]);
+    expect(refusals()).toEqual([]);
+  });
+
   describe("porting's batch: QA follows on the page, said at the caller", () => {
     const noQa = passed.filter((v) => v.step !== "qa");
     it("merges without QA only when the caller names the pages QA judges next", async () => {

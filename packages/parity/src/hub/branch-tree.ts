@@ -235,7 +235,7 @@ export async function onMigrationBranch<R>(
         ? await hubMerge(
             {
               ...{ dir: o.dir, state: readJson(join(o.dir, "migration.json")) ?? {}, pr: n },
-              ...{ prRepo: t.repo, verdicts, what: o.pr.what },
+              ...{ prRepo: t.repo, verdicts, what: o.pr.what, signal: o.signal },
             },
             ghMerger(async (args) => {
               const r = await gh(...args);
@@ -245,6 +245,7 @@ export async function onMigrationBranch<R>(
           )
         : null;
       if (merged?.status === "merged") return { status: "pushed", pushed: true, head: merged.sha };
+      if (merged?.status === "stopped") return { status: "failed", reason: "the run was stopped" };
       const why =
         (merged?.status === "refused" ? ` The hub did not merge it: ${merged.reason}.` : "") +
         refused;

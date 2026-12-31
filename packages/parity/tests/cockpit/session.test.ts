@@ -5,11 +5,13 @@ import { siteLink } from "../../../cockpit/src/lib/hub.ts";
 import { paneMessage } from "../../../cockpit/src/lib/pane.ts";
 import {
   adminSeed,
+  asksAdminToken,
   canCompare,
   loadSession,
   loginHref,
   me,
   mayOperate,
+  panesApart,
   reason,
   signedIn,
 } from "../../../cockpit/src/lib/session.ts";
@@ -65,6 +67,31 @@ describe("cockpit: the session", () => {
     expect(mayOperate()).toBe(true);
     vi.stubGlobal("location", { pathname: "/" });
     expect(siteLink("https://www.example.com/")).toContain("/proxy?url=");
+  });
+
+  it("a browser the hub knows as the admin types no token, and its panes leave the hub's origin", async () => {
+    const kept = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (k: string) => kept.get(k) ?? null,
+      setItem: (k: string, v: string) => kept.set(k, v),
+    });
+    const at = { pathname: "/", search: "", hash: "" };
+    vi.stubGlobal("location", at);
+    vi.stubGlobal("history", { replaceState: () => (at.hash = "") });
+    // The cookie without the key (its storage was cleared): the token is asked, as on any hub.
+    answer(200, { signIn: false, admin: true });
+    await loadSession();
+    expect([asksAdminToken(), adminSeed("typed")]).toEqual([true, "typed"]);
+    at.hash = "#admin=the-key";
+    await loadSession();
+    expect(at.hash).toBe(""); // out of the address at once
+    expect([asksAdminToken(), adminSeed(), signedIn(), mayOperate(), canCompare()]).toEqual([false, "the-key", false, true, true]);
+    expect(panesApart()).toBe(true);
+    expect(siteLink("https://www.example.com/")).toContain("/api/pane?url=");
+    // The hub restarted: its memory is gone, and the screens ask again.
+    answer(200, { signIn: false });
+    await loadSession();
+    expect([asksAdminToken(), adminSeed(), panesApart()]).toEqual([true, "", false]);
   });
 
   it("signed in, a member gets no admin control, an admin does, and links skip the refused proxy", async () => {
@@ -253,7 +280,7 @@ describe("cockpit: the page's organization", () => {
     );
   });
 
-  it("the browser's storage holds preferences and the typed admin token, nothing of a migration", () => {
+  it("the browser's storage holds preferences and the admin's own secrets, nothing of a migration", () => {
     const all = files.map(([, text]) => text).join("\n");
     // A new key: say in docs/hub.md what it holds, and clear it on a switch if a migration's data is in it.
     expect([...all.matchAll(/useStoredState\(([^,]+),/g)].map((m) => m[1])).toEqual([
@@ -263,7 +290,11 @@ describe("cockpit: the page's organization", () => {
     const session = [...all.matchAll(/sessionStorage\.\w+\((\w+)/g)].map((m) => m[1]);
     expect(session.length).toBeGreaterThanOrEqual(4);
     expect(new Set(session)).toEqual(new Set(["KEY"]));
-    expect(all.match(/localStorage\.\w+/g)).toHaveLength(3); // the hook's own
+    expect(all.match(/localStorage\.\w+/g)).toHaveLength(4); // the hook's own, and the local admin's key
+    // Every token field asks the same question: one that asked `signedIn` would ask an admin the hub knows.
+    const fields = files.filter(([, text]) => /type="password"/.test(text) && /adminSeed\(/.test(text));
+    expect(fields.length).toBeGreaterThanOrEqual(7);
+    for (const [f, text] of fields) expect(text, f).toMatch(/asksAdminToken\(\)/);
     expect(all).not.toMatch(/indexedDB|\bcaches\.|serviceWorker/);
   });
 });
