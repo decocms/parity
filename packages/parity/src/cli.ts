@@ -105,6 +105,7 @@ import {
   lessonDraftKnowledgeCommand,
   lessonListCommand,
   lessonPromoteCommand,
+  lessonRepeatsCommand,
   lessonRetireCommand,
   lessonStatsCommand,
   lessonWithdrawCommand,
@@ -1511,7 +1512,7 @@ program
   .command("lesson")
   .alias("lessons")
   .description(
-    "Evidence-gated lessons (`.parity/lessons.json`): a cue + an action + the run findings that proved it. `add` refuses a lesson with no evidence; `list` shows only active ones (what dispatch prompts paste); `retire` takes one out with a reason; `withdraw` removes a reversed finding's evidence and retires every lesson left with none. `plan verify <c> fail`, `plan audit` and `accept --id` withdraw automatically. With a shared home, `promote` shares lessons across migrations of the same stack, `list` merges them in marked by origin, and `draft-knowledge` prints a scrubbed draft for skills/knowledge/. `candidates` proposes lessons from finished migrations' records and `accept` takes one into the shared home. See docs/lessons.md.",
+    "Evidence-gated lessons (`.parity/lessons.json`): a cue + an action + the run findings that proved it. `add` refuses a lesson with no evidence; `list` shows only active ones (what dispatch prompts paste); `retire` takes one out with a reason; `withdraw` removes a reversed finding's evidence and retires every lesson left with none. `plan verify <c> fail`, `plan audit` and `accept --id` withdraw automatically. With a shared home, `promote` shares lessons across migrations of the same stack, `list` merges them in marked by origin, and `draft-knowledge` prints a scrubbed draft for skills/knowledge/. `candidates` proposes lessons from finished migrations' records and `accept` takes one into the shared home; `repeats` groups the failures and review defects they share. See docs/lessons.md.",
   )
   .addCommand(
     new Command("add")
@@ -1614,6 +1615,20 @@ program
       .argument("<folders...>", "The same folders `lesson candidates` read")
       .action((id, folders) => {
         process.exit(lessonAcceptCommand(id, folders));
+      }),
+  )
+  .addCommand(
+    new Command("repeats")
+      .description(
+        "Read finished migrations' .parity/ folders together and group the failures (an agent that said it failed, a failed step) and the review/QA defects (a gate's changes, a card-followup) that repeat in 2+ migrations, by normalized signature or the gate's rule. Each group says in how many migrations, cards and dispatches, with pointers (folder, events line, card, the card whose change carried it or \"not recorded\"), and its gap from the record only: no-file, not-loaded (routing), loaded, or unknown. --drafts writes one scrubbed draft lesson per group for a person to review. Read-only on the folders, no model call. Exits 0 with a repeat, 1 when a folder could not be read, 2 with none or too few migrations.",
+      )
+      .argument("<folders...>", "Finished migrations' .parity/ folders (or the repos holding them)")
+      .option("--min <n>", "Migrations a problem must be seen in", "2")
+      .option("--knowledge <dir>", "The skills/knowledge/ folder to search (default: the plugin's)")
+      .option("--drafts <dir>", "Write one draft lesson per group here (never inside a folder read)")
+      .option("--json", "Emit JSON", false)
+      .action((folders, opts) => {
+        process.exit(lessonRepeatsCommand(folders, opts));
       }),
   );
 
