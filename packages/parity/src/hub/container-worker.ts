@@ -21,7 +21,7 @@ import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { CLAIM_RENEW_MS } from "../migrate/plan.ts";
 import { getPackageVersion } from "../util/version.ts";
-import { type Shipment, shipBrief } from "./container-brief.ts";
+import { GOLDEN_AT, type Shipment, shipBrief } from "./container-brief.ts";
 import { readJson } from "./data.ts";
 import { alive, claimLock, newRec, releaseLock, startOf } from "./dir-lock.ts";
 import { git, remoteDefault, targetBranch } from "./dispatch-git.ts";
@@ -287,6 +287,9 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
     // Before any credential is read: a brief the container cannot follow is refused, not sent half-blind.
     const ship = shipBrief(t.job.prompt, t.job.agent, dir);
     if ("refused" in ship) throw new Error(`not sent to a container: ${ship.refused}`);
+    const golden = ship.golden
+      ? await bytesOf("tar", ["-c", "-C", join(dir, GOLDEN_AT), "."])
+      : undefined;
     const tools = o.tools?.(t.job.agent);
     if (tools && "error" in tools) throw new Error(tools.error);
     // `gate-baseline.json` (`BASELINE_FILE` of commands/gate.ts, which this module does not load) though no brief
@@ -312,15 +315,21 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
         tools: tools ?? undefined,
         ship: ship.files,
         back: ship.back,
+        golden: golden?.length,
         source: ship.source?.sha,
       },
       // The cut, not the working tree (someone's uncommitted edits), and never an `.env*` (`transpile.ts`).
-      bundle: ship.source
-        ? await gitBytes(ship.source.repo, [
-            ...["archive", "--format=tar", ship.source.sha, "--", "."],
-            ":(exclude,glob)**/.env*",
-          ])
-        : undefined,
+      bundle: Buffer.concat([
+        ...(golden ? [golden] : []),
+        ...(ship.source
+          ? [
+              await gitBytes(ship.source.repo, [
+                ...["archive", "--format=tar", ship.source.sha, "--", "."],
+                ":(exclude,glob)**/.env*",
+              ]),
+            ]
+          : []),
+      ]),
       ship,
     };
   }
@@ -395,6 +404,12 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
           status: signal.aborted ? "aborted" : "failed",
           reason: `the container ended without a result (exit ${r.code}): ${hide(r.err, input).slice(-300)}`,
         };
+      // The entry prints its result and exits 0: after any other end, that line is not known to be the entry's.
+      if (r.code !== 0)
+        return {
+          status: signal.aborted ? "aborted" : "failed",
+          reason: `the container exited ${r.code} after its result: the result is not believed`,
+        };
       const forged = takeBack(dir, t, got, ship?.back, ship?.unmap);
       return forged ? { status: "failed", reason: forged } : got.result;
     } finally {
@@ -429,17 +444,23 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
   };
 }
 
-/** A local git's output as bytes (a bundle, an archive): no remote, no filter, none of the hub's variables. */
-function gitBytes(repoDir: string, cmd: string[]): Promise<Buffer> {
+/** A local git's output as bytes (a bundle, an archive): no remote, no filter. */
+const gitBytes = (repoDir: string, cmd: string[]) =>
+  bytesOf("git", ["-c", "core.hooksPath=/dev/null", "-C", repoDir, ...cmd]);
+
+/** What a local command prints, with none of the hub's variables. */
+function bytesOf(bin: string, args: string[]): Promise<Buffer> {
   return new Promise((done, fail) => {
-    const args = ["-c", "core.hooksPath=/dev/null", "-C", repoDir, ...cmd];
-    const env = { PATH: process.env.PATH, HOME: process.env.HOME };
-    const child = spawn("git", args, { env, stdio: ["ignore", "pipe", "ignore"] });
+    // COPYFILE_DISABLE: a Mac's tar adds a `._` file beside each one that has attributes.
+    const env = { PATH: process.env.PATH, HOME: process.env.HOME, COPYFILE_DISABLE: "1" };
+    const child = spawn(bin, args, { env, stdio: ["ignore", "pipe", "ignore"] });
     const chunks: Buffer[] = [];
     child.stdout.on("data", (c: Buffer) => chunks.push(c));
     child.once("error", fail);
     child.once("close", (code) =>
-      code === 0 ? done(Buffer.concat(chunks)) : fail(new Error(`git ${cmd[0]} exited ${code}`)),
+      code === 0
+        ? done(Buffer.concat(chunks))
+        : fail(new Error(`${bin} exited ${code}: ${args.slice(-3).join(" ").slice(0, 200)}`)),
     );
   });
 }

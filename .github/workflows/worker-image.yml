@@ -17,7 +17,8 @@ on:
       # The worker's two ends and the test that runs them in the image.
       - "packages/parity/src/hub/container-*.ts"
       - "packages/parity/src/hub/worker*.ts"
-      - "packages/parity/tests/hub/container-worker.docker.test.ts"
+      - "packages/parity/tests/hub/container-*.ts"
+      - "packages/parity/tests/hub/dispatch.rig.ts"
   # Everything the image contains.
   push:
     branches: [main, v1]
@@ -35,6 +36,8 @@ on:
       - "packages/parity/scripts/**"
       - "packages/parity/skills/**"
       - "packages/parity/templates/**"
+      - "packages/parity/tests/hub/container-*.ts"
+      - "packages/parity/tests/hub/dispatch.rig.ts"
   workflow_dispatch:
 
 concurrency:
