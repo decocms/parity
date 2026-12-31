@@ -139,6 +139,24 @@ Writing a browser script is allowed ONLY when `probe` cannot answer. Then put
 in one migration wrote 37+ throwaway scripts (launch, two viewports, scroll, sleeps) and
 never called a parity command; fix agents were 47% of the run's tokens.
 
+## Self check: measure your own component before you hand over
+
+When the brief has a `## Self check` section, run exactly what it gives, after building and
+committing: `parity preview up` (it serves your HEAD, built for production, at `cand_url`; do not
+start a server of your own for it), then `parity heatmap --golden … --selector …` on your own
+component at mobile and desktop, then a load check of each page the component is on. The heatmap's
+findings are your work list (element, property, production's value → yours) and `[placement]` is
+your component's own box against production's.
+
+- At most **two** corrections, each from a finding. Then hand over, with what is left written in
+  `selfCheck.remaining`, each with why it is not this component's (another component, the page's
+  height, content that varies, a shift from what sits above it). Not pixel perfection.
+- Exit 2 is `inconclusive`, never a pass. No preview or no recording: `"measured": false`, never a pass.
+- It approves nothing: QA judges again on its own, and your result is not copied into its verdict.
+
+Why: in a real run half of the rejected rounds (10 to 20 minutes each) were things one check of the
+author's own would have shown, a meta tag or a page that crashed on mobile; a check is seconds.
+
 ## Before EVERY commit: `parity gate`
 
 ```
@@ -169,7 +187,7 @@ order and with the target's own package manager. Only signal done
 when all gates pass.
 
 End your reply with one prefixed line:
-`PARITY_RESULT: {"refsUsed": ["<path|library>"], "ok": true, "files": ["<rel path>", ...], "source_file": "<the source file you read, or null>", "gates": "pass|fail", "provenance": "library|built", "notes": "<any caveats>"}`
+`PARITY_RESULT: {"refsUsed": ["<path|library>"], "ok": true, "files": ["<rel path>", ...], "source_file": "<the source file you read, or null>", "gates": "pass|fail", "provenance": "library|built", "selfCheck": {"measured": true, "verdict": "identical|differs|inconclusive", "corrections": 0, "remaining": ["<difference left, and why>"], "pages": [{"path": "/", "loads": true}]}, "notes": "<any caveats>"}`
 
 `source_file` is how the orchestrator sees, per component, whether the port was
 structural or reverse-engineered. Null on a component that HAS a `file` means you

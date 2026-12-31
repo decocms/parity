@@ -419,7 +419,7 @@ async function answers(url: string): Promise<boolean> {
  */
 export async function ensureBranchPreview(
   dir: string,
-  o: { repoDir: string; signal?: AbortSignal },
+  o: Pick<EnsureOptions, "repoDir" | "signal" | "admits">,
 ): Promise<PreviewAnswer> {
   const state = readJson<State>(join(dir, "migration.json"));
   const branch = state?.target?.branch;
@@ -438,7 +438,7 @@ export async function ensureBranchPreview(
   if (!head.ok || !head.out) return { refused: `origin/${branch} cannot be read` };
   const got = await ensurePreview(dir, {
     ...{ key: keyOfBranch(branch), kind: "branch", branch, sha: head.out.trim() },
-    ...{ repoDir: o.repoDir, signal: o.signal },
+    ...{ repoDir: o.repoDir, signal: o.signal, admits: o.admits },
   });
   if ("url" in got && (state.parity?.preview !== got.url || state.parity?.previewSha !== got.sha))
     withWriteLock(dir, () => {

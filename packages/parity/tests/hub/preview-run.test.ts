@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  ensureBranchPreview,
   ensurePreview,
   isOurs,
   keyOfTask,
@@ -212,6 +213,41 @@ describe.skipIf(!hasNpm)("a preview of one commit", () => {
     expect(got).toMatchObject({ failed: expect.stringMatching(/did not answer/) });
     const out = execFileSync("ps", ["-eo", "args"], { encoding: "utf8" });
     expect(out.split("\n").filter((l) => l.includes(join(dir, "worktrees")))).toEqual([]);
+  }, 90_000);
+
+  it("the migration branch's preview is the candidate, recorded where a deployed one is; a person's URL is kept", async () => {
+    const origin = join(t.path, "..", `${t.path.split("/").at(-1)}-origin.git`);
+    execFileSync("git", ["init", "-q", "--bare", origin]);
+    try {
+      g("remote", "add", "origin", origin);
+      g("push", "-q", "origin", "HEAD:refs/heads/migration");
+      const state = (o: object) =>
+        writeFileSync(
+          join(dir, "migration.json"),
+          JSON.stringify({
+            target: { platform: "faststore-deco-file", branch: "migration" },
+            conventions: { packageManager: "npm" },
+            ...o,
+          }),
+        );
+      const read = () => JSON.parse(readFileSync(join(dir, "migration.json"), "utf8"));
+      state({ parity: { preview: "https://cand.example.com" } });
+      expect(await ensureBranchPreview(dir, { repoDir: repo, admits: () => true })).toEqual({
+        refused: "a preview URL is recorded",
+      });
+      expect(read().parity.preview).toBe("https://cand.example.com");
+      state({});
+      const got = await ensureBranchPreview(dir, { repoDir: repo, admits: () => true });
+      if (!("url" in got)) throw new Error(JSON.stringify(got));
+      expect(read().parity).toEqual({
+        preview: got.url,
+        previewSha: g("rev-parse", "HEAD"),
+        previewBy: "hub",
+      });
+      expect(await (await fetch(got.url)).text()).toBe("one");
+    } finally {
+      execFileSync("rm", ["-rf", origin]);
+    }
   }, 90_000);
 
   it("a commit that is not a commit, or a full machine, starts nothing", async () => {

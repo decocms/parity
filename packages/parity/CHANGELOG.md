@@ -9,6 +9,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **The hub serves previews itself when nothing deploys the target (#1078 gap 6).** A production build of one commit
+  per key, on loopback, refreshed on the same URL when the commit moves and stopped with its task: the migration
+  branch's (recorded as `parity.preview`, instead of asking a person for the candidate) and one per port or fix,
+  reused by the gate, the deterministic step and QA of that commit. Commands come from the target adapter
+  (`Target.preview`); the code runs without the hub's tokens, and a server is stopped only by its pid and directory.
+  New `parity preview up|down|list`.
+
+* **`heatmap --selector --golden` cuts production's component from the recording**, so only the candidate is loaded;
+  a selector the recording cannot place reads production live and says so. Section mode also compares the
+  component's box (`placement`): an x offset or a width change fails, a move down and its gaps are named, not judged.
+  The hub's `deterministic` step passes the recording.
+
+* **The author's self check.** Porter and fixer briefs carry their preview, the recording and the exact commands:
+  the component's heatmap, a load check of each page it is on, and only the extra commands it calls for (`locate`,
+  `states`, `overlay`, `inventory`, `bench`). At most two corrections, `selfCheck` in `PARITY_RESULT`, stored on
+  `port-end` and in a `self-check` event; it approves nothing. `"selfCheck": false` in `migration.json` turns it off
+  to measure both ways. A fixer sent back by the deterministic step gets the findings, not the JSON's tail.
+
 * **Which FastStore target, and why (`recommendFastStoreTarget`, exported from `src/intake/`).** A VTEX IO store going
   to FastStore with no access to its VTEX configuration gets `faststore-deco-file` (renders with nothing but the live
   site); with that access, `faststore-v4`. The detection returns it as `faststore` (target, reason, and the other one
