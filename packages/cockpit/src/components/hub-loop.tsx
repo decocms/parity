@@ -8,6 +8,7 @@ import { type ReactNode, useEffect, useRef, useState } from "react";
 import { AgentAvatar, agentName } from "./agent-avatar.tsx";
 import { type LoopCard, type LoopRound, type LoopView, fromLabel, routeNodes, sourceState, sourceStatusText } from "../lib/loop.ts";
 import { LOOP_STEPS, NOT_RECORDED, PHASES, SOURCES, SOURCE_ORDER, type SourceId } from "../lib/loop-copy.ts";
+import { phaseWord } from "../lib/strings.ts";
 
 const W = 1220;
 const CX = 640;
@@ -177,7 +178,7 @@ function SetupLine({ loop, phase }: { loop: LoopView; phase?: string }) {
   const at = Math.max(0, ph.findIndex((p) => p.state === "current"));
   return (
     <div className="overflow-x-auto pb-1">
-      <p className="mb-2 text-sm font-semibold">Setup · passo {at + 1} de {ph.length}{phase ? <span className="ml-2 font-normal text-muted-foreground">{phase}</span> : null}</p>
+      <p className="mb-2 text-sm font-semibold">Setup · passo {at + 1} de {ph.length}{phase ? <span className="ml-2 font-normal text-muted-foreground">{phaseWord(phase)}</span> : null}</p>
       <ol className="flex min-w-max items-start">
         {ph.map((p, i) => (
           <li key={p.id} className="flex items-start">
@@ -185,7 +186,7 @@ function SetupLine({ loop, phase }: { loop: LoopView; phase?: string }) {
               <span className={`relative size-3.5 rounded-full border-2 ${p.state === "done" ? "border-(--loop-ok) bg-(--loop-ok)" : p.state === "current" ? "border-brand bg-brand" : "border-border bg-card"}`}>
                 {p.state === "current" && <span className="absolute -inset-1 animate-ping rounded-full border-2 border-brand" />}
               </span>
-              <span className={`text-xs ${p.state === "current" ? "font-semibold text-brand" : p.state === "done" ? "text-foreground" : "text-muted-foreground"}`}>{p.label}</span>
+              <span className={`text-xs ${p.state === "current" ? "font-semibold text-brand" : p.state === "done" ? "text-foreground" : "text-muted-foreground"}`}>{phaseWord(p.id)}</span>
             </div>
             {i < ph.length - 1 && <span className={`mt-1.5 h-0.5 w-6 ${p.state === "done" ? "bg-(--loop-ok)/60" : "bg-border"}`} />}
           </li>
@@ -224,7 +225,7 @@ function LoopSvg(p: {
           <rect x={sx - 48} y={CY - 15} width={96} height={30} rx={15} className="fill-(--loop-ok)/10 stroke-(--loop-ok)/40" />
           <text x={sx} y={CY + 4} textAnchor="middle" className="fill-(--loop-ok) text-[12px]">setup ✓</text>
         </g>
-        {p.openSetup && loop.setup.phases.map((x, i) => <text key={x.id} x={sx - 40} y={CY + 40 + i * 15} className="fill-muted-foreground text-xs">✓ {x.label}</text>)}
+        {p.openSetup && loop.setup.phases.map((x, i) => <text key={x.id} x={sx - 40} y={CY + 40 + i * 15} className="fill-muted-foreground text-xs">✓ {phaseWord(x.id)}</text>)}
         <line x1={sx + 48} y1={CY} x2={endX} y2={CY} className="stroke-border" strokeWidth={3} />
         <line x1={sx + 48} y1={CY} x2={loop.finished ? endX : Math.min(X(liveRound), sel === liveRound ? CX - R : X(liveRound))} y2={CY} className="stroke-(--loop-ok)/60" strokeWidth={3} />
         <path d={`M ${endX} ${CY} L ${endX} ${CY - 34} L ${endX + 22} ${CY - 27} L ${endX} ${CY - 20}`} fill={loop.finished ? "currentColor" : "none"} className={`${loop.finished ? "text-(--loop-ok)" : "text-muted-foreground"} stroke-current`} strokeWidth={1.5} />

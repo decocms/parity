@@ -592,6 +592,7 @@ export const ITEM_WORD: Record<string, string> = {
   "out-of-bounds": "Fora dos limites",
   "hunt-minutes": "Minutos de caça a defeitos",
   "context-restart": "Reinício de contexto",
+  merge: "Quem mergeia",
 };
 export const itemWord = (item: string) => ITEM_WORD[item] ?? item;
 
