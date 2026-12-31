@@ -424,6 +424,9 @@ the instructions in `skills/dispatch/SKILL.md` (part `discovery`) and checks its
 - an empty or partial answer is `failed` with its reason (no result line, a missing field, a directory that
   does not exist or is a target, a search that looked nowhere, a content scope with no milestone), and
   nothing is written;
+- with no code access (the form's `codeAccess: none`, or `live-only` answered to the source question), scout is told
+  to search nothing (part `discovery-no-code`, not `discovery-find`). An empty `searched` is then a valid answer:
+  it is recorded with `source.notSearched`, which says why (#1078);
 - the source gate is the owner's: a repository found where the form said there is no code, or no source
   found where the form said nothing, or one only scout named, is parked as a hard stop (`discovery: source`) and
   the run waits, without a second scout while the question is open. The answer settles the next discovery: the

@@ -90,7 +90,7 @@ What is known already:
 
 Do this:
 1. Fingerprint prod_url once (the "Live stack fingerprint" markers in `skills/migration-discovery/SKILL.md`), and quote the markers you matched.
-2. If source_dir is not "none", classify it from its files. Otherwise look for the original repository the way your `find-source` task says. Never return a directory you did not open, and never one of the migration's targets (a name ending in `-tanstack`, `-faststore`, `-next` or `-cand`).
+2. {{sourceStep}}
 3. Say what the migrated scope is: `commerce` when it sells (cart, checkout, product pages of its own), `content` when it does not (a blog, institutional or landing pages), even under a store's domain.
 4. Routes: only when the migration covers part of a domain, the production paths it owns as patterns (`/blog`, `/blog/**`). The whole domain is `null`, never `["/**"]`.
 5. Milestones: only for a `content` scope, the content pages that ship first, as paths. A `commerce` scope leaves them out: the purchase journey is the default.
@@ -98,6 +98,12 @@ Do this:
 End your reply with this one line, and nothing after it (null where you do not know; an empty `searched` means nobody looked):
 
 PARITY_RESULT: {"refsUsed": [], "source": {"kind": "deco-fresh|vtex-io|faststore|wake|salesforce-commerce|shopify|tanstack-deco|unknown", "dir": "<absolute path you opened, or null>", "prodUrl": "<url or null>", "liveKind": "<what the live site is, or null>", "confidence": "high|medium|low", "evidence": ["<marker or file>"], "searched": ["<where you looked>"]}, "siteProfile": "commerce|content", "routes": null, "milestones": [{"id": "<slug>", "name": "<name>", "pages": ["/path"], "flows": []}]}
+
+<!-- part: discovery-find -->
+If source_dir is not "none", classify it from its files. Otherwise look for the original repository the way your `find-source` task says. Never return a directory you did not open, and never one of the migration's targets (a name ending in `-tanstack`, `-faststore`, `-next` or `-cand`).
+
+<!-- part: discovery-no-code -->
+The owner said there is no code access: every component is rebuilt from the live site. Do not look for a repository, on this machine or on GitHub, and do not run `find-source`. Answer `"dir": null` and `"searched": []`: here an empty list is the answer, and the hub records that nothing was searched. Still fingerprint prod_url (`kind`, `liveKind`, `evidence`).
 
 <!-- part: hunt -->
 ## The round's hunt

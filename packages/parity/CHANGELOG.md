@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Scout searches nothing when the owner said there is no code (#1078).** With `codeAccess: none`, or `live-only`
+  answered to the source question, the scout's brief tells it not to look for a repository. An answer that searched
+  nowhere is valid and is recorded as such (`source.searched: []`, with `source.notSearched` saying why). Before
+  this, scout was told to search the disk anyway, and discovery rejected the honest empty answer. Where the owner
+  did not say so, a search that looked nowhere is still refused.
+
 * **A live VTEX IO store's sections are ported under the keys its content names (#1078).** On a run into
   `faststore-deco-file`, porting first writes onto each plan row the section key (`site/sections/<Name>.tsx`)
   that the content step's decofiles will use, computed by the same code. The porter is told that key, its file and the

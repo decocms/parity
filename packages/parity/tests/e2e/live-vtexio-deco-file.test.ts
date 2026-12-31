@@ -314,7 +314,8 @@ describe("a VTEX IO store we have no access to, into faststore-deco-file", () =>
               liveKind: "vtex-io",
               confidence: "high",
               evidence: ["__RUNTIME__"],
-              searched: ["the machine's checkouts: none of this store"],
+              // The owner said there is no code: nothing searched, and that is the answer.
+              searched: [],
             },
             siteProfile: "commerce",
             routes: null,
