@@ -1,0 +1,223 @@
+{
+  "plain": {
+    "name": "server-html-parity",
+    "status": "pass",
+    "severity": "high",
+    "durationMs": 0,
+    "summary": "1 page pair(s) compared: 1 section(s) on the server on one side only (for information), 1 page(s) whose HTML differs otherwise (for information)",
+    "issues": [
+      {
+        "category": "functional",
+        "check": "server-html-parity",
+        "id": "server-html:prod-only:Shelf:/::mobile",
+        "severity": "low",
+        "page": "/::mobile",
+        "summary": "Shelf is in prod's server HTML and only arrives later on cand",
+        "details": "For information: no migration contract asks for the source's rendering here.\n\n[mobile] https://candidate.example.com/: of the 12 texts and links prod's server sends for it, 0 are in cand's server HTML and 12 in cand's page once it ran. Not sent, for example: \"New arrivals\", \"/p/bag-v\", \"Bag model v\", \"R$ #\", \"/p/bag-w\".",
+        "inconclusive": true
+      },
+      {
+        "category": "functional",
+        "check": "server-html-parity",
+        "id": "server-html:differs:/::mobile",
+        "severity": "low",
+        "inconclusive": true,
+        "page": "/::mobile",
+        "summary": "/::mobile: 43% of prod's server HTML is the same on cand; 31 difference(s) (24 elements, 1 classes, 6 text)",
+        "details": "For information: it costs no score.\n\nelements (24):\n- only on prod: <h2>\n- only on prod: <ul.grid>\n- only on prod: <li.card>\n- only on prod: <a>\n- only on prod: <img>\n\nclasses (1):\n- <header.top>: +sticky\n\ntext (6):\n- only on prod: \"New arrivals\"\n- only on prod: \"R$ #\"\n- only on prod: \"R$ #\"\n- only on prod: \"R$ #\"\n- only on prod: \"R$ #\"\n\nLeft out by rule (prod / cand):\n- machinery: 0 / 0. script, style, link, meta, template and noscript elements are left out\n- comments: 0 / 0. HTML comments (hydration and island markers) are left out\n- framework-attributes: 5 / 5. attributes a framework writes for itself (data-reactroot, data-manifest-key, hx-*, inline on* handlers, nonce…) are left out\n- bare-wrappers: 1 / 0. a div or span with no attribute left and one element as its whole content is replaced by that element\n- generated-ids: 0 / 0. ids made at render time (:r1:, radix-…, a uuid, a long number), and what points at them, read as *\n- generated-classes: 0 / 0. the generated part of a class (css-1x2y3z, Card_root__a1B2c) reads as *; the part before it is kept\n- asset-names: 0 / 0. the hash in a file name or folder and the cache-busting query (v, _v, ver, __cb) read as *; a URL on either side's own host is compared by its path\n- numbers: 5 / 0. digits in text, alt, title, aria-label and placeholder read as #: a price or a stock count changes between two requests"
+      }
+    ],
+    "unit": "page-pair",
+    "compared": 1,
+    "passed": 1,
+    "inconclusive": 0,
+    "data": {
+      "compared": 1,
+      "notCompared": 0,
+      "keepRendering": false,
+      "rules": [
+        {
+          "id": "machinery",
+          "what": "script, style, link, meta, template and noscript elements are left out",
+          "prod": 0,
+          "cand": 0
+        },
+        {
+          "id": "comments",
+          "what": "HTML comments (hydration and island markers) are left out",
+          "prod": 0,
+          "cand": 0
+        },
+        {
+          "id": "framework-attributes",
+          "what": "attributes a framework writes for itself (data-reactroot, data-manifest-key, hx-*, inline on* handlers, nonce…) are left out",
+          "prod": 5,
+          "cand": 5
+        },
+        {
+          "id": "bare-wrappers",
+          "what": "a div or span with no attribute left and one element as its whole content is replaced by that element",
+          "prod": 1,
+          "cand": 0
+        },
+        {
+          "id": "generated-ids",
+          "what": "ids made at render time (:r1:, radix-…, a uuid, a long number), and what points at them, read as *",
+          "prod": 0,
+          "cand": 0
+        },
+        {
+          "id": "generated-classes",
+          "what": "the generated part of a class (css-1x2y3z, Card_root__a1B2c) reads as *; the part before it is kept",
+          "prod": 0,
+          "cand": 0
+        },
+        {
+          "id": "asset-names",
+          "what": "the hash in a file name or folder and the cache-busting query (v, _v, ver, __cb) read as *; a URL on either side's own host is compared by its path",
+          "prod": 0,
+          "cand": 0
+        },
+        {
+          "id": "numbers",
+          "what": "digits in text, alt, title, aria-label and placeholder read as #: a price or a stock count changes between two requests",
+          "prod": 5,
+          "cand": 0
+        }
+      ],
+      "pages": [
+        {
+          "page": "/::mobile",
+          "samePct": 43,
+          "nodes": {
+            "prod": 83,
+            "cand": 41
+          },
+          "sections": {
+            "prod": 4,
+            "cand": 4,
+            "judged": true,
+            "unsettled": 0
+          },
+          "differences": {
+            "elements": 24,
+            "order": 0,
+            "classes": 1,
+            "attributes": 0,
+            "text": 6
+          }
+        }
+      ]
+    }
+  },
+  "keep": {
+    "name": "server-html-parity",
+    "status": "fail",
+    "severity": "high",
+    "durationMs": 0,
+    "summary": "1 page pair(s) compared: 1 section(s) on the server on one side only, 1 page(s) whose HTML differs otherwise (for information)",
+    "issues": [
+      {
+        "category": "functional",
+        "check": "server-html-parity",
+        "id": "server-html:prod-only:Shelf:/::mobile",
+        "severity": "high",
+        "page": "/::mobile",
+        "summary": "Shelf is in prod's server HTML and only arrives later on cand",
+        "details": "[mobile] https://candidate.example.com/: of the 12 texts and links prod's server sends for it, 0 are in cand's server HTML and 12 in cand's page once it ran. Not sent, for example: \"New arrivals\", \"/p/bag-v\", \"Bag model v\", \"R$ #\", \"/p/bag-w\"."
+      },
+      {
+        "category": "functional",
+        "check": "server-html-parity",
+        "id": "server-html:differs:/::mobile",
+        "severity": "low",
+        "inconclusive": true,
+        "page": "/::mobile",
+        "summary": "/::mobile: 43% of prod's server HTML is the same on cand; 31 difference(s) (24 elements, 1 classes, 6 text)",
+        "details": "For information: it costs no score.\n\nelements (24):\n- only on prod: <h2>\n- only on prod: <ul.grid>\n- only on prod: <li.card>\n- only on prod: <a>\n- only on prod: <img>\n\nclasses (1):\n- <header.top>: +sticky\n\ntext (6):\n- only on prod: \"New arrivals\"\n- only on prod: \"R$ #\"\n- only on prod: \"R$ #\"\n- only on prod: \"R$ #\"\n- only on prod: \"R$ #\"\n\nLeft out by rule (prod / cand):\n- machinery: 0 / 0. script, style, link, meta, template and noscript elements are left out\n- comments: 0 / 0. HTML comments (hydration and island markers) are left out\n- framework-attributes: 5 / 5. attributes a framework writes for itself (data-reactroot, data-manifest-key, hx-*, inline on* handlers, nonce…) are left out\n- bare-wrappers: 1 / 0. a div or span with no attribute left and one element as its whole content is replaced by that element\n- generated-ids: 0 / 0. ids made at render time (:r1:, radix-…, a uuid, a long number), and what points at them, read as *\n- generated-classes: 0 / 0. the generated part of a class (css-1x2y3z, Card_root__a1B2c) reads as *; the part before it is kept\n- asset-names: 0 / 0. the hash in a file name or folder and the cache-busting query (v, _v, ver, __cb) read as *; a URL on either side's own host is compared by its path\n- numbers: 5 / 0. digits in text, alt, title, aria-label and placeholder read as #: a price or a stock count changes between two requests"
+      }
+    ],
+    "unit": "page-pair",
+    "compared": 1,
+    "passed": 0,
+    "inconclusive": 0,
+    "data": {
+      "compared": 1,
+      "notCompared": 0,
+      "keepRendering": true,
+      "rules": [
+        {
+          "id": "machinery",
+          "what": "script, style, link, meta, template and noscript elements are left out",
+          "prod": 0,
+          "cand": 0
+        },
+        {
+          "id": "comments",
+          "what": "HTML comments (hydration and island markers) are left out",
+          "prod": 0,
+          "cand": 0
+        },
+        {
+          "id": "framework-attributes",
+          "what": "attributes a framework writes for itself (data-reactroot, data-manifest-key, hx-*, inline on* handlers, nonce…) are left out",
+          "prod": 5,
+          "cand": 5
+        },
+        {
+          "id": "bare-wrappers",
+          "what": "a div or span with no attribute left and one element as its whole content is replaced by that element",
+          "prod": 1,
+          "cand": 0
+        },
+        {
+          "id": "generated-ids",
+          "what": "ids made at render time (:r1:, radix-…, a uuid, a long number), and what points at them, read as *",
+          "prod": 0,
+          "cand": 0
+        },
+        {
+          "id": "generated-classes",
+          "what": "the generated part of a class (css-1x2y3z, Card_root__a1B2c) reads as *; the part before it is kept",
+          "prod": 0,
+          "cand": 0
+        },
+        {
+          "id": "asset-names",
+          "what": "the hash in a file name or folder and the cache-busting query (v, _v, ver, __cb) read as *; a URL on either side's own host is compared by its path",
+          "prod": 0,
+          "cand": 0
+        },
+        {
+          "id": "numbers",
+          "what": "digits in text, alt, title, aria-label and placeholder read as #: a price or a stock count changes between two requests",
+          "prod": 5,
+          "cand": 0
+        }
+      ],
+      "pages": [
+        {
+          "page": "/::mobile",
+          "samePct": 43,
+          "nodes": {
+            "prod": 83,
+            "cand": 41
+          },
+          "sections": {
+            "prod": 4,
+            "cand": 4,
+            "judged": true,
+            "unsettled": 0
+          },
+          "differences": {
+            "elements": 24,
+            "order": 0,
+            "classes": 1,
+            "attributes": 0,
+            "text": 6
+          }
+        }
+      ]
+    }
+  }
+}

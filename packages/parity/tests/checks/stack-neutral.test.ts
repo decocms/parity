@@ -58,6 +58,7 @@ const ALLOWED: Array<[file: string, text: RegExp, why: string]> = [
     "the seller-code probe, gated on a detected VTEX store",
   ],
   ["engine/platforms/deco.ts", /./, "deco's adapter: where its signals belong"],
+  ["engine/platforms/faststore.ts", /./, "FastStore's adapter: where its signals belong"],
   ["engine/platforms/vtex.ts", /./, "VTEX's adapter: where its signals belong"],
   ["engine/variant.ts", /./, "the detector itself: it names the stack it found on the page"],
   ["qa/profiles.ts", /^(fresh-to-tanstack|io-to-faststore)$/, "profile ids: a contract"],

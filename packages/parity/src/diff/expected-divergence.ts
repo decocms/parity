@@ -15,6 +15,7 @@ import { retiredCauseOf } from "../checks/lib/stack-causes.ts";
 import { MODULES, moduleOfCheck } from "../checks/modules.ts";
 import type { MigrationPlan } from "../migrate/plan.ts";
 import type { CheckResult, ExpectedDivergence, Issue } from "../types/schema.ts";
+import { namesComponent } from "./decision-match.ts";
 
 /**
  * The migration plan's per-component decisions as acceptance rules (#541). A component the plan
@@ -29,17 +30,9 @@ export function planDecisionRules(plan: Pick<MigrationPlan, "components">): Expe
     .filter((c) => decided.has(c.status) && c.name.trim().length >= 3)
     .map((c) => ({
       match: c.name,
-      note: `plan ${c.status}: ${c.reference?.note?.trim() || "no note recorded"}`,
+      // Who set it, when the plan knows: a row a person decided and one a reconcile closed are not the same decision.
+      note: `plan ${c.status}${c.statusSource ? ` (set by ${c.statusSource})` : ""}: ${c.reference?.note?.trim() || "no note recorded"}`,
     }));
-}
-
-/** The component name as a whole word: a plan row `Header` must not accept "subheader" findings. */
-function namesComponent(rule: ExpectedDivergence, issue: Issue): boolean {
-  const name = (rule.match ?? "").trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  if (!name) return false;
-  return new RegExp(`(?<![\\p{L}\\p{N}])${name}(?![\\p{L}\\p{N}])`, "iu").test(
-    `${issue.summary}\n${issue.details ?? ""}\n${retiredCauseOf(issue)}`,
-  );
 }
 
 /**
@@ -186,38 +179,4 @@ export function withoutAccepted(checks: CheckResult[]): CheckResult[] {
 export function formatAcceptedSeverities(by?: Record<Issue["severity"], number>): string {
   if (!by) return "";
   return ` (${by.critical} critical, ${by.high} high, ${by.medium} medium, ${by.low} low)`;
-}
-
-/**
- * A card-count gap is a regression only when both sides were read to the end of the grid. A dev
- * candidate on localhost renders its grid client-side, so a shallow scroll sees fewer cards than
- * prod's SSR; and a side that is only partway down (depth scroll, load-more, infinite scroll) holds
- * however many cards the scroll happened to trigger. Either way the gap measures the read, not the
- * page, so it is `inconclusive`, never a finding and never "same".
- *
- * Tolerance: the larger of 2 cards or 10%. Two catalogs synced at different moments differ by a few
- * sold-out or new products without anything being broken.
- */
-export function cardCountDivergence(o: {
-  prod: number;
-  cand: number;
-  prodFull: boolean;
-  candFull: boolean;
-  candLocal: boolean;
-}): { verdict: "same" } | { verdict: "inconclusive" | "differs"; why: string } {
-  if (o.prod === o.cand) return { verdict: "same" };
-  if (o.candLocal && !o.candFull)
-    return {
-      verdict: "inconclusive",
-      why: "localhost candidate renders the grid client-side and was not scrolled to the end (--scroll full)",
-    };
-  if (!o.prodFull || !o.candFull)
-    return {
-      verdict: "inconclusive",
-      why: `${o.prodFull ? "cand" : "prod"} grid not read to the end (use --scroll full or a paginated page)`,
-    };
-  const tol = Math.max(2, Math.round(Math.max(o.prod, o.cand) * 0.1));
-  return Math.abs(o.prod - o.cand) <= tol
-    ? { verdict: "same" }
-    : { verdict: "differs", why: `beyond a tolerance of ${tol}, both grids read in full` };
 }

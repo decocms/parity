@@ -360,6 +360,10 @@ program
     false,
   )
   .option(
+    "--different-product [paths]",
+    "The two sides show different products: on every page, or on these comma-separated paths. Texts, prices, images and variant options are then not differences; sections, their order and parts (gallery, title, price, installments, buy button), layout and behaviour still are, and a missing price or gallery still fails. Without it, a product page whose JSON-LD names another product on each side is read the same way.",
+  )
+  .option(
     "--record <dir>",
     "Save the exact input the checks ran on (captures with full page HTML, resolved config, visual probes, screenshots, and the fetches the checks made) into <dir>, which must be new or empty. Contains full HTML and screenshots of both sites: do not commit it.",
   )

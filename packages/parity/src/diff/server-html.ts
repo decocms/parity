@@ -8,6 +8,7 @@
  */
 import * as cheerio from "cheerio";
 import { diffArrays } from "diff";
+import { PAGE_SECTION_ADAPTERS, type PageSectionAdapter } from "../engine/platforms/index.ts";
 
 export const SERVER_HTML_RULES = {
   machinery: "script, style, link, meta, template and noscript elements are left out",
@@ -60,19 +61,40 @@ export interface Section {
   name: string;
   from: number;
   to: number;
+  /** What marked it: the platform whose root it is, a landmark, or a block of a page that marks none. */
+  by?: string;
+  tag?: string;
+  /** Its first heading, as a reader would name it when the two stacks call it differently. */
+  heading?: string;
 }
 export interface ServerDoc {
   tokens: Token[];
   sections: Section[];
   rules: RuleCounts;
+  /** With `structureOnly`: the texts, links, images and options read as `*`, because they are the product's. */
+  masked?: number;
 }
+
+/** Said beside the rules when it ran: it is not one of them, a page of the same product never meets it. */
+export const PRODUCT_VALUES_RULE =
+  "the two show different products: every text, link, image source, alt and option value reads as *, so only what the page is made of is compared";
 
 const squash = (s: string) => s.replace(/\s+/g, " ").trim();
 
 /** `ownHosts`: both sides' hosts. A candidate links to the domain it will live on, or to the one it is on now. */
-export function readServerHtml(html: string, pageUrl: string, ownHosts: string[]): ServerDoc {
+export function readServerHtml(
+  html: string,
+  pageUrl: string,
+  ownHosts: string[],
+  o: { structureOnly?: boolean } = {},
+): ServerDoc {
   const $ = cheerio.load(html);
   const rules: RuleCounts = {};
+  let masked = 0;
+  const mask = (v: string) => {
+    if (v !== "*") masked++;
+    return "*";
+  };
   const touched = (rule: ServerHtmlRule, before: string, after: string) => {
     if (before !== after) rules[rule] = (rules[rule] ?? 0) + 1;
     return after;
@@ -130,6 +152,8 @@ export function readServerHtml(html: string, pageUrl: string, ownHosts: string[]
           value,
           GENERATED_ID.test(value.replace(/^#/, "")) ? "*" : value,
         );
+      } else if (o.structureOnly && (URLS.has(name) || PROSE.has(name) || name === "value")) {
+        attrs[name] = mask(value);
       } else if (URLS.has(name) && !value.startsWith("#")) {
         attrs[name] = /srcset$/.test(name)
           ? value
@@ -153,7 +177,7 @@ export function readServerHtml(html: string, pageUrl: string, ownHosts: string[]
     let text = "";
     const flush = () => {
       if (squash(text)) {
-        const t = prose(text);
+        const t = o.structureOnly ? mask(text) : prose(text);
         tokens.push({ tag: "#", key: `#${t}`, classes: [], attrs: {}, text: t });
       }
       text = "";
@@ -201,43 +225,73 @@ export function readServerHtml(html: string, pageUrl: string, ownHosts: string[]
   };
   const body = $("body")[0] as Node | undefined;
   if (body) walk(body);
-  return { tokens, rules, sections: body ? sectionsOf($, body, spans) : [] };
+  return {
+    tokens,
+    rules,
+    sections: body ? sectionsOf($, body, spans) : [],
+    ...(o.structureOnly ? { masked } : {}),
+  };
 }
 
 const LANDMARK =
   "header, footer, nav, section, [role=banner], [role=contentinfo], [role=navigation]";
 
-/** The outermost keyed elements and landmarks; with none, the blocks the page is made of. */
+/**
+ * The outermost section roots and the landmarks holding none; with none, the blocks the page is made of. A root is
+ * what the page's platform says starts a section (`PAGE_SECTION_ADAPTERS`, the first that names anything here): two
+ * stacks seldom mark their sections alike, and a page split by landmarks alone puts a whole main column, the part a
+ * migration changes, in no section at all.
+ */
 function sectionsOf(
   $: cheerio.CheerioAPI,
   body: Node,
   spans: Map<unknown, [number, number]>,
 ): Section[] {
-  const found: Node[] = [];
   const children = (n: Node) =>
     $(n)
       .children()
       .toArray()
       .filter((c) => spans.has(c));
+  const nameIn = (a: PageSectionAdapter, n: Node) =>
+    "attribs" in n ? a.nameOf(n.name, n.attribs as Record<string, string>) : null;
+  const all = $(body).find("*").toArray() as Node[];
+  const adapter = PAGE_SECTION_ADAPTERS.find((a) => all.some((n) => nameIn(a, n) !== null));
+  const named = (n: Node) => (adapter ? nameIn(adapter, n) : null);
+  const holdsRoot = (n: Node) =>
+    ($(n).find("*").toArray() as Node[]).some((d) => named(d) !== null);
+  const found: Node[] = [];
   const walk = (n: Node) => {
     for (const c of children(n)) {
-      const keyed = $(c).is("[data-manifest-key]");
-      if (keyed || ($(c).is(LANDMARK) && !$(c).find("[data-manifest-key]").length)) found.push(c);
+      if (named(c) !== null || ($(c).is(LANDMARK) && !holdsRoot(c))) found.push(c);
       else walk(c);
     }
   };
   walk(body);
+  // A platform whose components nest can wrap the whole page in one: that one is not a section.
+  while (adapter?.nests && found.length === 1 && holdsRoot(found[0] as Node)) {
+    const only = found.pop() as Node;
+    walk(only);
+  }
+  let by = adapter?.platform ?? "landmark";
   if (!found.length) {
     let at = body;
     while (children(at).length === 1) at = children(at)[0] as Node;
     found.push(...children(at));
+    by = "block";
   }
   return found.map((el) => {
     const [from, to] = spans.get(el) as [number, number];
-    const key = $(el).attr("data-manifest-key")?.split("/").pop();
     const heading = squash($(el).find("h1, h2, h3").first().text()).slice(0, 40);
     const tag = (el as { name: string }).name;
-    return { name: key?.replace(/\.[jt]sx?$/, "") || heading || tag, from, to };
+    const key = named(el);
+    return {
+      name: key || heading || tag,
+      from,
+      to,
+      by: key === null ? "landmark" : by,
+      tag,
+      heading,
+    };
   });
 }
 

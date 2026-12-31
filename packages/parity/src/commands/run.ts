@@ -256,6 +256,8 @@ export interface RunOptions {
   acceptProdQuirks?: boolean;
   /** Cand is the final domain: staging leniency off (see `checks/lib/staging.ts`). */
   candIsProduction?: boolean;
+  /** `--different-product [paths]`: `true` = every page, a string = comma-separated paths. */
+  differentProduct?: boolean | string;
   /**
    * `--record <dir>`: save the exact input the checks ran on (captures with html, resolved rc,
    * visual probes, referenced files, and the fetches the checks made) for later replay.
@@ -2056,6 +2058,8 @@ async function runCommandInner(
       candIsProduction: opts.candIsProduction,
       scope: routesScope,
       ...(keepsRendering(parityDir) ? { keepRendering: true } : {}),
+      ...differentProductOf(opts.differentProduct),
+      ...(planRules.length > 0 ? { decisions: planRules } : {}),
       ...(Object.keys(capabilitiesOff).length > 0 ? { capabilitiesOff } : {}),
       ...(scenarios.length > 0 ? { scenarioPages, scenarioRequested: scenarios.map((s) => s.id) } : {}),
     };
@@ -3137,4 +3141,18 @@ export function writeRunReport(
   }
   // The run dir, not the bare id: it resolves whatever --output this run used.
   return [`→ ${paths.reportJson}`, `HTML report: parity report ${paths.runDir}`];
+}
+
+/** `--different-product` as the checks read it: absent says nothing, so the pages are read for it. */
+function differentProductOf(
+  flag: boolean | string | undefined,
+): Pick<CheckContext, "differentProduct"> {
+  if (flag === true) return { differentProduct: true };
+  if (typeof flag !== "string") return {};
+  const paths = flag
+    .split(",")
+    .map((p) => p.trim())
+    .filter(Boolean)
+    .map((p) => (URL.canParse(p) ? new URL(p).pathname : p));
+  return paths.length ? { differentProduct: paths } : {};
 }

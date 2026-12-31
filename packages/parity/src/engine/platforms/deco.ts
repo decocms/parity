@@ -1,4 +1,4 @@
-import type { SectionAdapter } from "./index.ts";
+import type { PageSectionAdapter, SectionAdapter } from "./index.ts";
 
 /**
  * deco's storefront framework, as a page shows it: how a section announces itself, the routes a
@@ -35,3 +35,18 @@ export const decoSelectors = {
   /** `data-deco="add-to-cart"`: the real CTA, not a sticky-bar copy. */
   buyButton: "[data-deco='add-to-cart']",
 } as const;
+
+/** A section root carries the block's manifest key; its last path piece, without the extension, names it. */
+export const decoPageSections: PageSectionAdapter = {
+  platform: "deco",
+  nameOf: (_tag, attrs) => {
+    const key = attrs["data-manifest-key"];
+    if (key === undefined) return null;
+    return (
+      key
+        .split("/")
+        .pop()
+        ?.replace(/\.[jt]sx?$/, "") ?? ""
+    );
+  },
+};

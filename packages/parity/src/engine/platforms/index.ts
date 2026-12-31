@@ -3,8 +3,9 @@
  * page (#916). One module per platform; generic code asks this registry instead of naming one.
  */
 import type { Platform } from "../../learned/platform.ts";
-import { decoAssetHosts, decoSections } from "./deco.ts";
-import { vtexAssetHosts, vtexLogin } from "./vtex.ts";
+import { decoAssetHosts, decoPageSections, decoSections } from "./deco.ts";
+import { faststorePageSections } from "./faststore.ts";
+import { vtexAssetHosts, vtexIoPageSections, vtexLogin } from "./vtex.ts";
 
 /** The signals that a login is served by the platform, not by the storefront's own code. */
 export interface LoginAdapter {
@@ -72,3 +73,31 @@ export function sectionHeaderOf(headers: Record<string, string>): string | null 
  * the storefront's, not a third party's, whichever platform the site runs on.
  */
 export const FIRST_PARTY_ASSET_HOSTS: readonly string[] = [...vtexAssetHosts, ...decoAssetHosts];
+
+/**
+ * How a platform marks one section's root in the HTML it renders, read with no browser (the
+ * server-HTML split, #1067). Apart from `SectionAdapter`: that one names a section by a response
+ * header and a lazy route, which only deco has; this one is how each stack's markup says "a block
+ * starts here", and every stack has one.
+ */
+export interface PageSectionAdapter {
+  platform: Platform;
+  /** The section's name when this element is one of the platform's section roots, else null. */
+  nameOf: (tag: string, attrs: Record<string, string>) => string | null;
+  /**
+   * The platform nests its roots (a component inside a component), so the outermost one can be the
+   * whole page: a single root that holds others is looked into instead of taken as one section.
+   */
+  nests?: boolean;
+}
+
+/**
+ * Tried in this order on each page, the first that names any element wins: deco first, so a deco
+ * page splits exactly as it did before the other platforms were read (a FastStore storefront on deco
+ * blocks writes deco's key and is split by it too).
+ */
+export const PAGE_SECTION_ADAPTERS: readonly PageSectionAdapter[] = [
+  decoPageSections,
+  faststorePageSections,
+  vtexIoPageSections,
+];

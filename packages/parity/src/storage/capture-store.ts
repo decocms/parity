@@ -11,6 +11,7 @@ import { z } from "zod";
 import type { CheckContext } from "../checks/index.ts";
 import type { CaptureResult } from "../commands/heatmap.ts";
 import {
+  ExpectedDivergence,
   FlowCapture,
   PageCapture,
   ParityIgnore,
@@ -109,6 +110,10 @@ const RecordedContext = z.object({
   candIsProduction: z.boolean().optional(),
   /** The contract kept the source's rendering: without it a replay reports what the run failed. */
   keepRendering: z.boolean().optional(),
+  /** `--different-product`: without it a replay compares the values the run did not. */
+  differentProduct: z.union([z.boolean(), z.array(z.string())]).optional(),
+  /** The plan decisions the checks read: without them a replay counts the sections the run left out. */
+  decisions: z.array(ExpectedDivergence).optional(),
   /** Capabilities that were off: without them a replay would judge what the run left out. */
   capabilitiesOff: z
     .record(z.string(), z.object({ reason: z.string(), source: z.enum(["file", "default"]) }))
@@ -240,6 +245,8 @@ export function saveCheckContext(dir: string, ctx: CheckContext, meta: RecordMet
     viewports: ctx.viewports,
     ...(ctx.candIsProduction !== undefined ? { candIsProduction: ctx.candIsProduction } : {}),
     ...(ctx.keepRendering ? { keepRendering: true } : {}),
+    ...(ctx.differentProduct !== undefined ? { differentProduct: ctx.differentProduct } : {}),
+    ...(ctx.decisions?.length ? { decisions: ctx.decisions } : {}),
     ...(ctx.capabilitiesOff ? { capabilitiesOff: ctx.capabilitiesOff } : {}),
     ...(ctx.visualProbes
       ? {
@@ -320,6 +327,8 @@ export function loadCheckContext(dir: string): LoadedRecording {
       viewports: r.viewports,
       ...(r.candIsProduction !== undefined ? { candIsProduction: r.candIsProduction } : {}),
       ...(r.keepRendering ? { keepRendering: true } : {}),
+      ...(r.differentProduct !== undefined ? { differentProduct: r.differentProduct } : {}),
+      ...(r.decisions?.length ? { decisions: r.decisions } : {}),
       ...(r.capabilitiesOff ? { capabilitiesOff: r.capabilitiesOff } : {}),
       visualProbes: r.visualProbes
         ? new Map(
