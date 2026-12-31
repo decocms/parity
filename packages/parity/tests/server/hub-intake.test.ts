@@ -4,7 +4,18 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LaunchOptions } from "../../src/intake/launch.ts";
 import { fleetDirectoryFromEnv, webDirectory } from "../../src/intake/site-directory.ts";
 import { startHub } from "../../src/server/hub.ts";
+import { runRunLoop } from "../../src/hub/run-loop.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
+
+// A launch that starts the run starts no real loop here: one that runs until the hub stops it.
+vi.mock("../../src/hub/run-loop.ts", async (original) => ({
+  ...(await original<typeof import("../../src/hub/run-loop.ts")>()),
+  runRunLoop: vi.fn((o: { signal: AbortSignal }) => new Promise((done) => o.signal.addEventListener("abort", () => done({ end: "paused", why: "stopped", reason: "stopped", questions: [], decisions: [], runId: "r" })))),
+}));
+vi.mock("../../src/commands/loop-page.ts", async (original) => ({
+  ...(await original<typeof import("../../src/commands/loop-page.ts")>()),
+  runPageLoopIn: vi.fn(() => new Promise(() => {})),
+}));
 
 const TOKEN = "hub-token";
 const ADMIN = "admin-token";
@@ -38,7 +49,8 @@ describe("hub: the new-migration wizard backend", () => {
         const targetDir = join(tmp.path, "launch", "shop-example", "target");
         mkdirSync(join(targetDir, ".parity"), { recursive: true });
         writeFileSync(join(targetDir, ".parity", "migration.json"), JSON.stringify({ phase: "discovery" }));
-        return { plan: { slug: "shop-example", dir: "", session: "migration-shop-example", sourceDir: "", targetDir, intake: o.intake as never, steps: [] }, migrate: "sent" };
+        writeFileSync(join(targetDir, ".parity", "intake.json"), JSON.stringify(o.intake));
+        return { plan: { slug: "shop-example", dir: "", session: "migration-shop-example", sourceDir: "", targetDir, intake: o.intake as never, steps: [] }, migrate: o.conductor === "hub" ? "hub" : "sent" };
       },
       ...extra,
     });
@@ -50,6 +62,7 @@ describe("hub: the new-migration wizard backend", () => {
     launched = [];
   });
   afterEach(async () => {
+    vi.unstubAllEnvs();
     await h?.close();
     tmp.cleanup();
   });
@@ -144,6 +157,66 @@ describe("hub: the new-migration wizard backend", () => {
       expect(r.status).toBe(409);
       expect((await r.json()).error).toContain("already exists");
       expect(existsSync(join(tmp.path, "hub.json"))).toBe(false);
+    });
+    it("start: true without sign-in: launched, confirmed by the admin token whatever the body names, and the run started", async () => {
+      vi.stubEnv("PARITY_WORKER", "");
+      await start({ adminToken: ADMIN });
+      // The machine's own logins are invisible to the hub: nothing is claimed about them.
+      expect((await (await call("/api/intake/capabilities")).json()).blocked).toBeUndefined();
+      const store = { ...intake, kind: "storefront-replatform", source: { codeAccess: "none" }, target: { id: "faststore-v4" } };
+      const r = await call("/api/intake/launch", { body: { intake: store, start: true, confirmAs: "someone else" }, admin: ADMIN });
+      expect(await r.json()).toMatchObject({ id: "shop-example", conductor: "hub", started: true });
+      expect(launched[0]).toMatchObject({ conductor: "hub", confirmAs: "hub admin token" });
+      const dir = join(tmp.path, "launch", "shop-example", "target", ".parity");
+      expect(JSON.parse(readFileSync(join(dir, "migration.json"), "utf8")).autonomy).toMatchObject({ mode: "autonomous", confirmedBy: { who: "hub admin token" } });
+      expect(vi.mocked(runRunLoop).mock.calls.at(-1)?.[0]).toMatchObject({ dir });
+      // The run it started is the one the overview reads, without a restart.
+      expect(await (await call("/m/shop-example/api/loop/run")).json()).toMatchObject({ inHub: true });
+    });
+    it("a launched migration has the hub's machine price without a restart, as one read from hub.json", async () => {
+      vi.stubEnv("PARITY_MACHINE_PRICES", "");
+      await start({ adminToken: ADMIN, machinePrices: '{"local":{"usdPerHour":1}}' });
+      await call("/api/intake/launch", { body: { intake }, admin: ADMIN });
+      writeFileSync(
+        join(tmp.path, "launch", "shop-example", "target", ".parity", "events.jsonl"),
+        `${JSON.stringify({ ts: "2026-01-01T01:00:00Z", type: "span", kind: "task", ms: 3_600_000, workerKind: "local" })}\n`,
+      );
+      expect((await (await call("/m/shop-example/api/cost")).json()).total.machine).toMatchObject({ price: "set", usd: 1 });
+    });
+    it("start: true whose contract cannot be confirmed: the migration exists, nothing runs, and the answer says why", async () => {
+      await start({ adminToken: ADMIN });
+      const calls = vi.mocked(runRunLoop).mock.calls.length;
+      // No word about the source code: the one item no default may stand for.
+      const r = await call("/api/intake/launch", { body: { intake, start: true }, admin: ADMIN });
+      expect(r.status).toBe(200);
+      expect(await r.json()).toMatchObject({ id: "shop-example", started: false, step: "contract", error: expect.stringContaining("source") });
+      expect(vi.mocked(runRunLoop).mock.calls.length).toBe(calls);
+      expect((await call("/m/shop-example/api/hub")).status).toBe(200);
+    });
+    it("start: true with the plugin asked by name: its session is the start, and one that never took the command says what to do", async () => {
+      await start({ adminToken: ADMIN });
+      const sent = await (await call("/api/intake/launch", { body: { intake, start: true, conductor: "plugin" }, admin: ADMIN })).json();
+      expect(sent).toMatchObject({ conductor: "plugin", started: true });
+      expect(launched[0]?.confirmAs).toBe("hub admin token");
+      await h.close();
+      await start({
+        adminToken: ADMIN,
+        launcher: async (o: LaunchOptions) => {
+          const targetDir = join(tmp.path, "launch", "shop-example", "target");
+          mkdirSync(join(targetDir, ".parity"), { recursive: true });
+          return { plan: { slug: "shop-example", dir: "", session: "migration-shop-example", sourceDir: "", targetDir, intake: o.intake as never, steps: [] }, migrate: "pane-not-idle" };
+        },
+      });
+      const idle = await call("/api/intake/launch", { body: { intake, start: true, conductor: "plugin" }, admin: ADMIN });
+      expect(await idle.json()).toMatchObject({ id: "shop-example", started: false, step: "run", error: expect.stringContaining("migration-shop-example") });
+    });
+    it("without start, the launch is as it was: the body's name, no confirmation, no run", async () => {
+      await start({ adminToken: ADMIN });
+      const calls = vi.mocked(runRunLoop).mock.calls.length;
+      const plain = await (await call("/api/intake/launch", { body: { intake, confirmAs: "Jonas" }, admin: ADMIN })).json();
+      expect(plain.started).toBeUndefined();
+      expect(launched[0]?.confirmAs).toBe("Jonas");
+      expect(vi.mocked(runRunLoop).mock.calls.length).toBe(calls);
     });
   });
 });

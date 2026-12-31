@@ -100,10 +100,12 @@ read whole — not with `cat`, not with the Read tool.
 | `queue-sync.write.lock` | — (not read by agents) | the queue hooks |  |
 | `gate-baseline.json` | `parity gate --json` | `parity gate --update-baseline` |  |
 | `site-index.json` | `parity site index status` | `parity site index` |  |
+| `inventory.json` | `parity inventory --progress --json` | `parity inventory --prod` (the hub's `inventory` step): routes, templates, sections, apps |  |
 | `site-index.lock` | — (not read by agents) | `parity site index` |  |
 | `report-brand.json` | — (not read by agents) | `parity report` (cache) |  |
 | `cms-sweep-plan.json` | `parity plan audit --json` | unknown writer; read by `parity plan audit` |  |
 | `source-project.json` | `parity plan audit --json` | `parity plan audit`, `design` |  |
+| `content-open.json` | `parity state get content-open.json --json` | the hub's content step on a live-only run into decofiles (src/hub/content-decofiles.ts): what the live site showed that the run cannot know or did not place, each with the page and block it was seen at |  |
 | `page-index.json` | `parity plan audit --json` | `parity plan audit` |  |
 | `audit-run.json` | `parity plan audit --json` | `parity plan audit` |  |
 | `framework-upgrade-report.md` | — (not read by agents) | framework-upgrade phase (agent prose report) |  |

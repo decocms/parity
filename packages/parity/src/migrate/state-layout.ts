@@ -112,7 +112,7 @@ export const STATE_KEYS: readonly LayoutItem[] = [
   key("pagesClosed", "orchestrator; read by `plan reconcile` and the hub as evidence"),
   key("golden", "`parity golden replace`: a POINTER + metadata of the ONE current prod recording, .parity/golden/", STATE_GET("golden"), {
     noDuplicate: "a goldenXxx / golden-<x> key or dir — a new recording REPLACES the old one, the old files are not kept",
-    pointerOnly: ["path", "recordedAt", "prodUrl", "candUrl", "score"],
+    pointerOnly: ["path", "recordedAt", "prodUrl", "candUrl", "score", "pages", "ab"],
   }),
   key("chat", "`parity hub` only (src/hub/chat-bot.ts `writeChatConfig`); {thread: {main, id}, mention: [handles], allow: [handles]}: the deco.chat thread of this migration, the people the bot mentions, and who may resume the run from the chat", STATE_GET("chat"), {
     pointerOnly: ["thread", "mention", "allow"],
@@ -191,10 +191,12 @@ export const PARITY_ENTRIES: readonly LayoutItem[] = [
   internal("queue-sync.write.lock", "the queue hooks"),
   file("gate-baseline.json", "`parity gate --update-baseline`", "parity gate --json"),
   file("site-index.json", "`parity site index`", "parity site index status"),
+  file("inventory.json", "`parity inventory --prod` (the hub's `inventory` step): routes, templates, sections, apps", "parity inventory --progress --json"),
   internal("site-index.lock", "`parity site index`"),
   internal("report-brand.json", "`parity report` (cache)"),
   file("cms-sweep-plan.json", "unknown writer; read by `parity plan audit`", "parity plan audit --json"),
   file("source-project.json", "`parity plan audit`, `design`", "parity plan audit --json"),
+  file("content-open.json", "the hub's content step on a live-only run into decofiles (src/hub/content-decofiles.ts): what the live site showed that the run cannot know or did not place, each with the page and block it was seen at", "parity state get content-open.json --json"),
   file("page-index.json", "`parity plan audit`", "parity plan audit --json"),
   file("audit-run.json", "`parity plan audit`", "parity plan audit --json"),
   file("framework-upgrade-report.md", "framework-upgrade phase (agent prose report)", null, { internal: true }),

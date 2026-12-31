@@ -152,6 +152,11 @@ describe("the round's verification, measured part", () => {
     put("migration.json", { ...state(), round: 3 });
     put("golden/context.json", {});
     expect(await against()).toContain(`--golden ${join(dir, "golden")}`);
+    // `--golden` refuses a run of a page the recording lacks: live production then, never no reading.
+    put("migration.json", { ...state(), round: 4, golden: { pages: ["/"] } });
+    expect(await against()).toContain("--prod https://shop.example.com");
+    put("migration.json", { ...state(), round: 5, golden: { pages: ["/", "/c/"] } });
+    expect(await against()).toContain(`--golden ${join(dir, "golden")}`);
   });
 
   it("leaves out the flows of a capability that is off, as excluded, never as passed", async () => {

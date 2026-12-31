@@ -1,52 +1,258 @@
-import { type ReactNode, useEffect, useMemo, useState } from "react";
-import { MachineChips } from "./hub-machine.tsx";
-import { Badge } from "@ui/components/badge.tsx";
+/**
+ * Nova migração (#1065): uma tela, de cima para baixo — a loja, o destino, como, onde fica o código, todas as
+ * opções (fechadas) e o botão. O que a tela mantém:
+ * - a detecção roda ao escolher uma sugestão, colar um endereço ou apertar Enter, sem botão; uma resposta que
+ *   chega depois de a pessoa trocar a loja é descartada (`latest`), nunca escreve por cima da nova;
+ * - um preset só preenche opções que já existem (`PRESETS`); mudar uma delas mostra "personalizado (n)";
+ * - o botão nunca fica cinza sem motivo: diz o que falta e leva até lá (`missing`);
+ * - um clique lança, confirma o contrato e inicia a execução (`start: true`); se um passo depois do lançamento
+ *   falha, a migração existe e a página vai para ela dizendo o que falta;
+ * - o token de admin (hub sem login) fica só na memória desta página: no mesmo endereço do hub estão as abas dos
+ *   sites comparados, que leem o `sessionStorage` dele. O navegador que abriu o endereço que `parity hub` imprime
+ *   não tem token a digitar (`asksAdminToken`);
+ * - o destino recomendado vem marcado (`detected`), e a escolha da pessoa nunca é trocada por uma leitura.
+ */
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button } from "@ui/components/button.tsx";
 import {
   type Capabilities,
   type Detection,
-  type Gaps,
-  type SiteEntry,
   type DesignUploaded,
+  type SiteEntry,
   type TargetInfo,
   intakeCapabilities,
   intakeDetect,
   intakeDraft,
-  intakeGaps,
   intakeLaunch,
   intakeSites,
   intakeTargets,
-  intakeValidate,
+  loadCapacity,
   uploadDesign,
 } from "../lib/hub.ts";
+import { fitChip } from "../lib/machine.ts";
 import { DEFAULT_MILESTONE } from "../../../parity/src/migrate/milestones.ts";
-import { type Form, KIND_LABEL, RECOMMENDED, buildIntake, contractWords, emptyForm, stepProblem } from "../lib/wizard.ts";
-import { Section, hscroll } from "./hub-parts.tsx";
-import { CapacityLine } from "./hub-time.tsx";
-import { adminSeed, mayOperate, signedIn } from "../lib/session.ts";
+import {
+  type Field,
+  type Form,
+  KIND_WORD,
+  type Kind,
+  PLATFORM_OF_TARGET,
+  PLATFORM_WORD,
+  type Platform,
+  type PresetId,
+  applyPreset,
+  brandOf,
+  buildIntake,
+  changedOptions,
+  contractWords,
+  deriveKind,
+  detected,
+  emptyForm,
+  foundLine,
+  latest,
+  launchNoteQuery,
+  missing,
+  needsCode,
+  newRepoName,
+  otherStore,
+  recommendedTarget,
+  slugOf,
+  summary,
+  toUrl,
+} from "../lib/wizard.ts";
+import { adminSeed, asksAdminToken, mayOperate } from "../lib/session.ts";
 import { S } from "../lib/strings.ts";
+import { AccountChip } from "./auth-gate.tsx";
+import { StatusChip } from "./hub-parts.tsx";
+import { usePoll } from "./hub-time.tsx";
 
-const STEPS = ["Site", "Kind and code", "Target", "Scope", "Budget and autonomy", "Review"] as const;
-const INPUT = "h-9 w-full rounded-lg border border-input bg-background px-2.5 text-sm outline-none focus:ring-2 focus:ring-ring/20";
-const slugOf = (f: Form) => (f.brand || (() => { try { return new URL(f.prodUrl).hostname.replace(/^www\./, ""); } catch { return f.designName.replace(/\.fig$/i, "") || "site"; } })()).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "site";
+const T = S.form;
+const INPUT = "h-11 w-full rounded-lg border border-input bg-background px-3 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/40";
+const SELECT = `${INPUT} pr-8`;
+// The chat and the settings keep the admin token for the tab here. This page only reads it: see the header.
+const KEY = "parity-admin";
+const PLATFORMS: Array<Exclude<Platform, "">> = ["vtex-io", "deco-fresh", "deco-tanstack", "faststore", "wake", "shopify", "unknown"];
 
-function Field({ label, hint, children }: { label: ReactNode; hint?: ReactNode; children: ReactNode }) {
+type Det = { s: "idle" } | { s: "busy" } | { s: "done"; d: Detection } | { s: "failed"; error: string };
+
+function Block({ n, title, children, id }: { n: number; title: string; children: ReactNode; id?: string }) {
   return (
-    <label className="block space-y-1 text-sm">
-      <span className="text-xs font-medium text-muted-foreground">{label}</span>
+    <section aria-labelledby={`${id ?? `b${n}`}-h`} className="space-y-3">
+      <h2 id={`${id ?? `b${n}`}-h`} className="flex items-baseline gap-2 text-base font-semibold tracking-tight">
+        <span className="text-xs font-medium tabular-nums text-muted-foreground">{n}</span>
+        {title}
+      </h2>
       {children}
-      {hint && <span className="block text-xs text-muted-foreground">{hint}</span>}
+    </section>
+  );
+}
+
+function Labeled({ label, hint, children, htmlFor }: { label: ReactNode; hint?: ReactNode; children: ReactNode; htmlFor: string }) {
+  return (
+    <div className="space-y-1">
+      <label htmlFor={htmlFor} className="block text-sm font-medium">{label}</label>
+      {children}
+      {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+    </div>
+  );
+}
+
+/** A real radio inside a card: arrows move between them, the ring shows where the keyboard is. */
+function RadioCard({ name, checked, onChange, title, line, badge, id, children }: { name: string; checked: boolean; onChange: () => void; title: string; line?: string; badge?: ReactNode; id?: string; children?: ReactNode }) {
+  return (
+    <label className={`flex min-h-11 cursor-pointer flex-col gap-1 rounded-xl border p-3 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/50 ${checked ? "border-brand bg-brand/10" : "border-border bg-card hover:bg-accent/40"}`}>
+      <span className="flex items-start gap-2">
+        <input id={id} type="radio" name={name} checked={checked} onChange={onChange} className="mt-1 size-4 shrink-0 accent-brand" />
+        <span className="min-w-0 flex-1">
+          <span className="block text-sm font-semibold">{title}</span>
+          {line && <span className="mt-0.5 block text-xs text-muted-foreground">{line}</span>}
+        </span>
+      </span>
+      {badge && <span className="ml-6 flex flex-wrap gap-1.5">{badge}</span>}
+      {children}
     </label>
   );
 }
-const Rec = () => <Badge variant="outline" className="ml-1.5 text-xs text-tone-ok">recommended</Badge>;
 
-/**
- * A Figma .fig as a migration source: stage it on the hub host (streamed, with progress), then show
- * what is in it so the person can pick frames and say whether it is a new site or a redesign.
- * Shown on the Site step (a design with no live site) and on Kind and code.
- */
-function DesignUpload({ f, set, caps }: { f: Form; set: (p: Partial<Form>) => void; caps: Capabilities | null }) {
+/** The store: one field, suggestions under it, and the detection's one line. */
+function StoreBlock({ f, set, det, onPick, onType, onDetect }: { f: Form; set: (p: Partial<Form>) => void; det: Det; onPick: (url: string, brand?: string) => void; onType: (q: string) => void; onDetect: () => void }) {
+  const [q, setQ] = useState("");
+  const [entries, setEntries] = useState<SiteEntry[]>([]);
+  const [active, setActive] = useState(-1);
+  const [open, setOpen] = useState(false);
+  const list = useId();
+  const search = useRef(latest());
+  useEffect(() => {
+    const t = search.current.next();
+    if (q.trim().length < 2 || toUrl(q)) return setEntries([]);
+    const h = setTimeout(() => void intakeSites(q).then((r) => search.current.isCurrent(t) && setEntries("entries" in r ? r.entries.filter((e) => e.host) : [])), 250);
+    return () => clearTimeout(h);
+  }, [q]);
+  const shown = open ? entries : [];
+  const pick = (e: SiteEntry) => {
+    const url = `https://${e.host}`;
+    setQ(e.host ?? "");
+    setOpen(false);
+    onPick(url, e.brand ?? e.site);
+  };
+  function key(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key === "ArrowDown" && shown.length) {
+      e.preventDefault();
+      setActive((a) => Math.min(a + 1, shown.length - 1));
+    } else if (e.key === "ArrowUp" && shown.length) {
+      e.preventDefault();
+      setActive((a) => Math.max(a - 1, 0));
+    } else if (e.key === "Escape") setOpen(false);
+    else if (e.key === "Enter") {
+      e.preventDefault();
+      const chosen = shown[active] ?? (!toUrl(q) ? shown[0] : undefined);
+      if (chosen) return pick(chosen);
+      const url = toUrl(q);
+      if (url) {
+        setOpen(false);
+        onPick(url);
+      }
+    }
+  }
+  const d = det.s === "done" ? det.d : null;
+  return (
+    <div className="space-y-2">
+      <div className="relative">
+        <label htmlFor="f-store" className="sr-only">{T.storeHint}</label>
+        <input
+          id="f-store"
+          // biome-ignore lint/a11y/noAutofocus: the one field the page is for; nothing above it to read first
+          autoFocus
+          role="combobox"
+          aria-expanded={shown.length > 0}
+          aria-controls={list}
+          aria-autocomplete="list"
+          aria-activedescendant={active >= 0 && shown[active] ? `${list}-${active}` : undefined}
+          aria-describedby="f-store-status"
+          value={q}
+          placeholder={T.storePlaceholder}
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(e) => {
+            setQ(e.target.value);
+            setActive(-1);
+            setOpen(true);
+            onType(e.target.value);
+          }}
+          onPaste={(e) => {
+            const url = toUrl(e.clipboardData.getData("text"));
+            if (!url) return;
+            e.preventDefault();
+            setQ(e.clipboardData.getData("text").trim());
+            setOpen(false);
+            onPick(url);
+          }}
+          onKeyDown={key}
+          onBlur={() => setTimeout(() => setOpen(false), 150)}
+          className="h-12 w-full rounded-xl border border-input bg-background px-4 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+        />
+        {shown.length > 0 && (
+          <ul id={list} role="listbox" aria-label={T.suggestions} className="absolute inset-x-0 top-full z-20 mt-1 overflow-hidden rounded-xl border border-border bg-popover shadow-lg">
+            {shown.map((e, i) => (
+              <li
+                key={`${e.host}-${i}`}
+                id={`${list}-${i}`}
+                role="option"
+                aria-selected={i === active}
+                onMouseDown={(ev) => {
+                  ev.preventDefault();
+                  pick(e);
+                }}
+                className={`flex min-h-11 cursor-pointer items-center gap-2 px-4 py-2 text-sm ${i === active ? "bg-accent" : "hover:bg-accent/60"}`}
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate">{e.host}</span>
+                  {e.title && <span className="block truncate text-xs text-muted-foreground">{e.title}</span>}
+                </span>
+                <span className="shrink-0 text-xs text-muted-foreground">{e.provider === "fleet" ? T.fromFleet(e.site) : T.fromGuess}</span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <div id="f-store-status" aria-live="polite" className="min-h-5 text-sm">
+        {det.s === "busy" && <p className="flex items-center gap-2 text-muted-foreground"><span className="size-3 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden />{T.reading}</p>}
+        {d && (
+          <details className="group">
+            <summary className="min-h-11 cursor-pointer list-none py-2.5">
+              <span data-testid="found">{foundLine(d)}</span> <span className="whitespace-nowrap text-xs text-muted-foreground underline underline-offset-2">{T.details}</span>
+            </summary>
+            <dl className="mt-2 space-y-1.5 rounded-lg bg-muted/60 p-3 text-xs">
+              {Object.entries(d.evidence).filter(([, v]) => v.length).map(([k, v]) => (
+                <div key={k} className="flex flex-col gap-0.5 sm:flex-row sm:gap-3">
+                  <dt className="w-28 shrink-0 text-muted-foreground">{k}</dt>
+                  <dd className="min-w-0 break-words font-mono">{v.slice(0, 4).join(" · ")}</dd>
+                </div>
+              ))}
+              {d.note && <p className="pt-1 text-muted-foreground">{d.note}</p>}
+            </dl>
+          </details>
+        )}
+        {det.s === "failed" && <p role="alert" className="text-tone-warn">{T.readFailed(det.error)}</p>}
+        {det.s === "idle" && f.prodUrl && !f.platform && (
+          <button type="button" onClick={onDetect} className="inline-flex min-h-11 items-center text-sm underline underline-offset-2">{T.read}</button>
+        )}
+      </div>
+      {(det.s === "failed" || (d && d.platform === "unknown")) && (
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <label htmlFor="f-platform">{T.sayPlatform}</label>
+          <select id="f-platform" value={f.platform === "unknown" && det.s === "failed" ? "" : f.platform} onChange={(e) => set({ platform: e.target.value as Platform })} className={`${SELECT} w-auto`}>
+            <option value="">—</option>
+            {PLATFORMS.map((p) => <option key={p} value={p}>{p === "unknown" ? T.platformOther : PLATFORM_WORD[p]}</option>)}
+          </select>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A Figma .fig: staged on the hub host (streamed, with progress), then its frames to pick from. */
+function DesignUpload({ f, set, caps, token }: { f: Form; set: (p: Partial<Form>) => void; caps: Capabilities | null; token: string }) {
   const [progress, setProgress] = useState<number | null>(null);
   const [up, setUp] = useState<DesignUploaded | null>(null);
   const [err, setErr] = useState<string | null>(null);
@@ -57,7 +263,7 @@ function DesignUpload({ f, set, caps }: { f: Form; set: (p: Partial<Form>) => vo
     setUp(null);
     setProgress(0);
     const name = file.name.replace(/\.fig$/i, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "design";
-    const r = await uploadDesign(file, name, f.adminToken, f.designPublish, setProgress);
+    const r = await uploadDesign(file, name, token, f.designPublish, setProgress);
     setProgress(null);
     if ("error" in r) return setErr(r.error);
     setUp(r);
@@ -65,331 +271,386 @@ function DesignUpload({ f, set, caps }: { f: Form; set: (p: Partial<Form>) => vo
   }
   const toggle = (id: string) => set({ designFrames: f.designFrames.includes(id) ? f.designFrames.filter((x) => x !== id) : [...f.designFrames, id] });
   return (
-    <div className="space-y-3 rounded-xl border border-border bg-card p-3">
-      {!can && <p className="text-xs text-muted-foreground">Uploading is off on this hub (no admin token configured).</p>}
-      {!signedIn() && <Field label="Admin token" hint="Uploading writes a file on the hub host, so it takes the same admin token as launching.">
-        <input type="password" value={f.adminToken} onChange={(e) => set({ adminToken: e.target.value })} className={INPUT} aria-label="Admin token for the upload" autoComplete="off" />
-      </Field>}
-      <label className="flex items-start gap-2 text-sm">
-        <input type="checkbox" className="mt-1" checked={f.designPublish} disabled={!caps?.design?.publish} onChange={(e) => set({ designPublish: e.target.checked })} />
-        <span>Also publish to the remote figma-file<span className="block text-xs text-muted-foreground">{caps?.design?.publish ? "Agents can then read it through the hosted figma-file MCP. Tick before choosing the file." : "Off: the hub host has no PARITY_FIGMA_MCP_TOKEN."}</span></span>
+    <div className="space-y-3 rounded-xl bg-muted/50 p-3">
+      {!can && <p className="text-xs text-muted-foreground">{T.designUploadOff}</p>}
+      {can && !token && <p className="text-xs text-tone-warn">{T.designTokenFirst}</p>}
+      <label className="flex min-h-11 items-start gap-2 text-sm">
+        <input type="checkbox" className="mt-1 size-4" checked={f.designPublish} disabled={!caps?.design?.publish} onChange={(e) => set({ designPublish: e.target.checked })} />
+        <span>{T.designPublish}<span className="block text-xs text-muted-foreground">{caps?.design?.publish ? T.designPublishOn : T.designPublishOff}</span></span>
       </label>
-      <Field label="Figma file (.fig)" hint="In Figma: File > Save local copy. The file stays on the hub host.">
-        <input type="file" accept=".fig" disabled={!can || !f.adminToken || progress !== null} onChange={(e) => void pick(e.target.files?.[0])} aria-label="Figma file" className="block w-full text-sm" />
-      </Field>
+      <div className="space-y-1">
+        <p className="text-sm font-medium">{T.designFile}</p>
+        {/* The browser's own file button speaks the browser's language: this one speaks the page's. */}
+        <label className={`inline-flex min-h-11 items-center gap-2 rounded-lg border border-input bg-background px-4 text-sm font-medium has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring/50 ${!can || !token || progress !== null ? "cursor-not-allowed opacity-50" : "cursor-pointer hover:bg-accent"}`}>
+          <input id="f-design" type="file" accept=".fig" disabled={!can || !token || progress !== null} onChange={(e) => void pick(e.target.files?.[0])} className="sr-only" />
+          {f.designName ? T.designChange : T.designChoose}
+        </label>
+        <p className="text-xs text-muted-foreground">{T.designFileHint}</p>
+      </div>
       {progress !== null && (
         <div role="progressbar" aria-valuenow={Math.round(progress * 100)} aria-valuemin={0} aria-valuemax={100} className="h-2 overflow-hidden rounded-full bg-muted">
           <div className="h-full bg-brand transition-[width]" style={{ width: `${Math.round(progress * 100)}%` }} />
         </div>
       )}
       {err && <p role="alert" className="text-xs text-tone-bad">{err}</p>}
-      {f.designFile && f.designPages.length > 0 && (
+      {f.designFile && (
         <div className="space-y-2 text-sm">
-          <p role="status" className="text-tone-ok">{f.designName}: {f.designPages.length} page(s), {f.designPages.reduce((n, p) => n + p.frames.length, 0)} frame(s) on the hub host.{f.designRemoteId ? ` Published as ${f.designRemoteId}.` : ""}</p>
-          {up?.publishError && <p className="text-xs text-tone-warn">Not published: {up.publishError}</p>}
-          <div className="max-h-60 space-y-2 overflow-auto rounded-lg border border-border p-2">
-            <p className="text-xs text-muted-foreground">Pick the frames to migrate; none picked means all of them.</p>
-            {f.designPages.map((p) => (
-              <fieldset key={p.id}>
-                <legend className="text-xs font-semibold">{p.name ?? p.id}</legend>
-                {p.frames.map((fr) => (
-                  <label key={fr.id} className="flex items-center gap-2 py-0.5 text-xs">
-                    <input type="checkbox" checked={f.designFrames.includes(fr.id)} onChange={() => toggle(fr.id)} />
-                    <span className="min-w-0 flex-1 truncate">{fr.name ?? fr.id}</span>
-                    {fr.width ? <span className="font-mono text-xs text-muted-foreground">{fr.width}×{fr.height}</span> : null}
-                  </label>
-                ))}
-              </fieldset>
-            ))}
+          <p role="status">
+            {T.designFound(f.designName, f.designPages.length, f.designPages.reduce((n, p) => n + p.frames.length, 0))}{" "}
+            <button type="button" className="text-xs underline" onClick={() => { setUp(null); set({ designFile: "", designName: "", designFrames: [], designPages: [], designRemoteId: "" }); }}>{T.designRemove}</button>
+          </p>
+          {up?.publishError && <p className="text-xs text-tone-warn">{T.designNotPublished(up.publishError)}</p>}
+          {f.designPages.length > 0 && (
+            <div className="max-h-60 space-y-2 overflow-auto rounded-lg bg-background p-2">
+              <p className="text-xs text-muted-foreground">{T.designFrames}</p>
+              {f.designPages.map((p) => (
+                <fieldset key={p.id}>
+                  <legend className="text-xs font-semibold">{p.name ?? p.id}</legend>
+                  {p.frames.map((fr) => (
+                    <label key={fr.id} className="flex min-h-9 items-center gap-2 text-xs">
+                      <input type="checkbox" checked={f.designFrames.includes(fr.id)} onChange={() => toggle(fr.id)} />
+                      <span className="min-w-0 flex-1 truncate">{fr.name ?? fr.id}</span>
+                      {fr.width ? <span className="font-mono text-muted-foreground">{fr.width}×{fr.height}</span> : null}
+                    </label>
+                  ))}
+                </fieldset>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Select<V extends string>({ id, label, value, onChange, options, hint }: { id: string; label: string; value: V; onChange: (v: V) => void; options: Array<[V, string]>; hint?: string }) {
+  return (
+    <Labeled label={label} hint={hint} htmlFor={id}>
+      <select id={id} value={value} onChange={(e) => onChange(e.target.value as V)} className={SELECT}>
+        {options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+      </select>
+    </Labeled>
+  );
+}
+function Check({ checked, onChange, label, hint }: { checked: boolean; onChange: (v: boolean) => void; label: string; hint?: string }) {
+  return (
+    <label className="flex min-h-11 items-start gap-2 text-sm">
+      <input type="checkbox" className="mt-1 size-4 shrink-0" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+      <span>{label}{hint && <span className="block text-xs text-muted-foreground">{hint}</span>}</span>
+    </label>
+  );
+}
+function Group({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <fieldset className="space-y-3">
+      <legend className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</legend>
+      {children}
+    </fieldset>
+  );
+}
+
+/** Everything the old steps asked, closed by default, grouped. */
+function AllOptions({ f, set, open, setOpen }: { f: Form; set: (p: Partial<Form>) => void; open: boolean; setOpen: (v: boolean) => void }) {
+  const n = changedOptions(f).length;
+  const derived = deriveKind(f);
+  const [draft, setDraft] = useState<string | null>(null);
+  const num = (k: "fixRounds" | "maxParallel" | "huntMinutes", label: string, hint?: string) => (
+    <Labeled label={label} hint={hint} htmlFor={`f-${k}`}>
+      <input id={`f-${k}`} inputMode="numeric" value={f[k]} onChange={(e) => set({ [k]: e.target.value })} className={INPUT} />
+    </Labeled>
+  );
+  return (
+    <details open={open} onToggle={(e) => setOpen((e.target as HTMLDetailsElement).open)} className="rounded-xl border border-border bg-card">
+      <summary className="flex min-h-11 cursor-pointer items-center gap-2 px-4 py-2 text-sm font-semibold">
+        {T.all}
+        <span className={`text-xs font-normal ${n ? "text-tone-info" : "text-muted-foreground"}`}>{T.changed(n)}</span>
+      </summary>
+      <div className="grid gap-6 border-t border-border p-4 sm:grid-cols-2">
+        <Group title={T.groups.scope}>
+          <Select id="f-kind" label={T.kind} value={f.kind} onChange={(v) => set({ kind: v })} options={[["", derived ? T.kindAuto(KIND_WORD[derived]) : T.kindUnknown], ...(Object.keys(KIND_WORD) as Kind[]).map((k): [Kind, string] => [k, KIND_WORD[k]])]} />
+          <Labeled label={T.brand} htmlFor="f-brand"><input id="f-brand" value={f.brand} onChange={(e) => set({ brand: e.target.value })} className={INPUT} /></Labeled>
+          <Select id="f-commerce" label={T.commerce} value={f.commerce} onChange={(v) => set({ commerce: v })} options={[["", T.commerceSame], ["vtex", "VTEX"], ["nuvemshop", "Nuvemshop"]]} />
+          <Select id="f-navigation" label={T.navigation} value={f.navigation} onChange={(v) => set({ navigation: v })} options={[["as-source", T.navAsSource], ["decide", T.navDecide]]} />
+          <Select id="f-rendering" label={T.rendering} value={f.rendering} onChange={(v) => set({ rendering: v })} options={[["as-source", T.renderAsSource], ["free", T.renderFree]]} />
+          <Select id="f-markup" label={T.markup} value={f.markup} onChange={(v) => set({ markup: v })} options={[["as-source", T.markupAsSource], ["free", T.markupFree], ["", T.markupNone]]} />
+          <Select id="f-stage" label={T.stage} value={f.stage} onChange={(v) => set({ stage: v })} options={(["pages", "components", "polish"] as const).map((k): [Form["stage"], string] => [k, T.stages[k] ?? k])} />
+          <Check checked={f.cmsContent} onChange={(v) => set({ cmsContent: v })} label={T.cms} />
+          <Check checked={f.catalog} onChange={(v) => set({ catalog: v })} label={T.catalog} />
+          <Labeled label={T.milestone(DEFAULT_MILESTONE.name)} hint={T.milestoneHint} htmlFor="f-mpages"><input id="f-mpages" value={f.milestonePages} onChange={(e) => set({ milestonePages: e.target.value })} className={INPUT} /></Labeled>
+          <Labeled label={T.flows} htmlFor="f-mflows"><input id="f-mflows" value={f.milestoneFlows} onChange={(e) => set({ milestoneFlows: e.target.value })} className={INPUT} /></Labeled>
+          <Labeled label={T.pages} hint={T.pagesHint} htmlFor="f-pages"><input id="f-pages" value={f.pages} placeholder="/, /cart" onChange={(e) => set({ pages: e.target.value })} className={INPUT} /></Labeled>
+        </Group>
+        <div className="space-y-6">
+          <Group title={T.groups.pace}>
+            <div className="grid grid-cols-2 gap-3">{num("fixRounds", T.rounds)}{num("maxParallel", T.agents)}</div>
+            {num("huntMinutes", T.hunt, T.huntHint)}
+            <Select id="f-prmode" label={T.prMode} value={f.prMode} onChange={(v) => set({ prMode: v })} options={[["merge", T.prMerge], ["stack", T.prStack]]} />
+            <Check checked={f.hubMerges} onChange={(v) => set({ hubMerges: v })} label={T.hubMerges} hint={T.hubMergesHint} />
+          </Group>
+          <Group title={T.groups.autonomy}>
+            <Select id="f-mode" label={T.mode} value={f.mode} onChange={(v) => set({ mode: v })} options={[["autonomous", T.modeAuto], ["supervised", T.modeSupervised]]} />
+            {f.mode === "autonomous" && <Check checked={f.delegate} onChange={(v) => set({ delegate: v })} label={T.delegate} hint={T.delegateHint} />}
+            {f.repoMode === "new" && <Check checked={f.allowCreateRepo} onChange={(v) => set({ allowCreateRepo: v })} label={T.createRepo} hint={T.createRepoHint} />}
+            <Labeled label={T.notes} htmlFor="f-notes"><textarea id="f-notes" rows={2} value={f.notes} onChange={(e) => set({ notes: e.target.value })} className={`${INPUT} h-auto py-2`} /></Labeled>
+          </Group>
+          <Group title={T.groups.accounts}>
+            <a href="/settings#contas" className="inline-flex min-h-11 items-center text-sm underline underline-offset-2">{T.accountsLink}</a>
+          </Group>
+          <div>
+            <Button variant="outline" size="lg" onClick={() => void intakeDraft(buildIntake(f), slugOf(f)).then((r) => setDraft("path" in r ? T.draftSaved(r.path) : r.error))}>{T.draft}</Button>
+            {draft && <p role="status" className="mt-2 break-all text-xs text-muted-foreground">{draft}</p>}
           </div>
-          <Field label="What the design is">
-            <select value={f.designMode} onChange={(e) => set({ designMode: e.target.value as Form["designMode"] })} className={INPUT} aria-label="Design mode">
-              <option value="">not stated (discovery asks)</option>
-              <option value="new-site">a new site</option>
-              <option value="redesign">a redesign of the live site</option>
-            </select>
-          </Field>
         </div>
-      )}
-      {f.designFile && <p className="text-xs text-muted-foreground">Staged: {f.designName}. <button type="button" className="underline" onClick={() => { setUp(null); set({ designFile: "", designName: "", designFrames: [], designPages: [], designRemoteId: "", designMode: "" }); }}>remove</button></p>}
-    </div>
-  );
-}
-
-/** Step 1: brand or URL, autocomplete, and the detection with its evidence — every signal editable below. */
-function SiteStep({ f, set, caps }: { f: Form; set: (p: Partial<Form>) => void; caps: Capabilities | null }) {
-  const [q, setQ] = useState(f.prodUrl || f.brand);
-  const [entries, setEntries] = useState<SiteEntry[]>([]);
-  const [det, setDet] = useState<Detection | null | "busy" | { error: string }>(null);
-  useEffect(() => {
-    if (q.trim().length < 2) return setEntries([]);
-    const t = setTimeout(() => void intakeSites(q).then((r) => setEntries("entries" in r ? r.entries : [])), 300);
-    return () => clearTimeout(t);
-  }, [q]);
-  async function detect() {
-    setDet("busy");
-    const r = await intakeDetect(f.prodUrl);
-    setDet(r);
-    if ("prodUrl" in r) {
-      set({
-        kind: f.kind || (r.suggestedKind === "unknown" ? "" : (r.suggestedKind as Form["kind"])),
-        stack: f.stack || r.platform,
-        targetId: f.targetId || (r.suggestedTarget ?? ""),
-      });
-    }
-  }
-  return (
-    <div className="space-y-3">
-      <Field label="Brand, site or URL" hint="Type a name to search, or paste the production URL.">
-        <input value={q} onChange={(e) => { setQ(e.target.value); if (/^https?:\/\//i.test(e.target.value)) set({ prodUrl: e.target.value.trim() }); }} placeholder="acme, www.acme.com.br or https://…" className={INPUT} aria-label="Brand, site or URL" />
-      </Field>
-      {entries.length > 0 && (
-        <ul className="space-y-1.5" aria-label="Matches">
-          {entries.map((e, i) => (
-            <li key={`${e.host}-${i}`}>
-              <button type="button" onClick={() => { set({ prodUrl: `https://${e.host}`, brand: e.brand ?? e.site ?? f.brand }); setQ(`https://${e.host}`); setEntries([]); }} className="flex w-full items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-left text-sm hover:bg-accent/40">
-                <span className="min-w-0 flex-1"><span className="font-mono text-xs">{e.host}</span>{e.title && <span className="block truncate text-xs text-muted-foreground">{e.title}</span>}</span>
-                <Badge variant="outline" className="text-xs">{e.provider === "fleet" ? `deco fleet${e.site ? ` · ${e.site}` : ""}` : e.guess ? "guess from the name" : "typed"}</Badge>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      <p className="text-xs text-muted-foreground">
-        {caps?.fleet.enabled ? "deco fleet search is on. " : <>Fleet search is off: {caps?.fleet.note ?? "…"} </>}
-        Web matches are a guess from the brand name; check the page title.
-      </p>
-      <Field label="Production URL (the site being replaced)"><input value={f.prodUrl} onChange={(e) => set({ prodUrl: e.target.value })} placeholder="https://www.example.com" className={`${INPUT} font-mono`} aria-label="Production URL" /></Field>
-      <Field label="Brand (optional)"><input value={f.brand} onChange={(e) => set({ brand: e.target.value })} className={INPUT} aria-label="Brand" /></Field>
-      <Button size="sm" variant="outline" disabled={!/^https?:\/\//i.test(f.prodUrl) || det === "busy"} onClick={detect}>{det === "busy" ? "Reading the site…" : "Detect what it is built with"}</Button>
-      {det && det !== "busy" && "error" in det && <p className="text-xs text-tone-warn">Could not read the site: {det.error}</p>}
-      {det && det !== "busy" && "prodUrl" in det && (
-        <div className="rounded-xl border border-border bg-card p-3 text-sm">
-          <h3 className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">What the site says (editable below and on the next steps)</h3>
-          <dl className="space-y-2">
-            {([
-              ["Platform", det.platform],
-              ["Commerce", det.commerce],
-              ["VTEX account", det.vtexAccount],
-              ["deco site", det.decoSite],
-              ["Login", det.login],
-              ["Checkout owner", det.checkout],
-              ["Sitemap", det.sitemap.present ? `${det.sitemap.sampled ?? "?"} URLs sampled${det.sitemap.childSitemaps ? ` · ${det.sitemap.childSitemaps} child sitemaps` : ""}` : "none found"],
-              ["Suggested kind", det.suggestedKind],
-              ["Suggested target", det.suggestedTarget],
-            ] as Array<[string, string | undefined]>).filter(([, v]) => v).map(([k, v]) => {
-              const ev = det.evidence[k.toLowerCase().replace(/ .*/, "")] ?? det.evidence[k.toLowerCase().replace(/ /g, "")] ?? [];
-              return (
-                <div key={k}>
-                  <div className="flex gap-2"><dt className="w-32 shrink-0 text-xs text-muted-foreground">{k}</dt><dd className="font-mono text-xs">{v}</dd></div>
-                  {ev.length > 0 && <ul className="ml-32 list-disc pl-4 text-xs text-muted-foreground">{ev.slice(0, 4).map((x, i) => <li key={i}>{x}</li>)}</ul>}
-                </div>
-              );
-            })}
-          </dl>
-          {det.note && <p className="mt-2 text-xs text-muted-foreground">{det.note}</p>}
-        </div>
-      )}
-      <details className="rounded-xl border border-border p-3" open={Boolean(f.designFile)}>
-        <summary className="cursor-pointer text-sm font-medium">No live site? Start from a Figma file</summary>
-        <div className="mt-3"><DesignUpload f={f} set={set} caps={caps} /></div>
-      </details>
-      <Field label="Source stack (detected, editable)">
-        <select value={f.stack} onChange={(e) => set({ stack: e.target.value })} className={INPUT} aria-label="Source stack">
-          <option value="">not stated</option>
-          {["deco-fresh", "vtex-io", "faststore", "wake", "salesforce-commerce", "shopify", "other"].map((s) => <option key={s} value={s}>{s}</option>)}
-        </select>
-      </Field>
-    </div>
-  );
-}
-
-function KindStep({ f, set, caps }: { f: Form; set: (p: Partial<Form>) => void; caps: Capabilities | null }) {
-  return (
-    <div className="space-y-3">
-      <fieldset className="space-y-1.5">
-        <legend className="mb-1 text-xs font-medium text-muted-foreground">Kind of migration</legend>
-        {(Object.keys(KIND_LABEL) as Array<keyof typeof KIND_LABEL>).map((k) => (
-          <label key={k} className="flex items-start gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm">
-            <input type="radio" name="kind" checked={f.kind === k} onChange={() => set({ kind: k })} className="mt-1" />
-            {KIND_LABEL[k]}
-          </label>
-        ))}
-      </fieldset>
-      <fieldset className="space-y-1.5">
-        <legend className="mb-1 text-xs font-medium text-muted-foreground">Source code access</legend>
-        {([["repo", "We have the source code"], ["none", "No code access — the live site is the source"]] as const).map(([v, l]) => (
-          <label key={v} className="flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm">
-            <input type="radio" name="code" checked={f.codeAccess === v} onChange={() => set({ codeAccess: v })} />{l}
-          </label>
-        ))}
-      </fieldset>
-      <fieldset className="space-y-1.5">
-        <legend className="mb-1 text-xs font-medium text-muted-foreground">Design (Figma file){f.designFile ? ` — ${f.designName}` : " — optional"}</legend>
-        <DesignUpload f={f} set={set} caps={caps} />
-      </fieldset>
-      {f.codeAccess === "repo" && <Field label="Source repo" hint="owner/name, a git URL or a local path. Cloned read-only."><input value={f.sourceRepo} onChange={(e) => set({ sourceRepo: e.target.value })} className={`${INPUT} font-mono`} aria-label="Source repo" /></Field>}
-    </div>
-  );
-}
-
-function TargetStep({ f, set, targets }: { f: Form; set: (p: Partial<Form>) => void; targets: TargetInfo[] }) {
-  return (
-    <div className="space-y-3">
-      <fieldset className="space-y-1.5">
-        <legend className="mb-1 text-xs font-medium text-muted-foreground">Target</legend>
-        {targets.map((t) => (
-          <label key={t.id} className="flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-sm">
-            <input type="radio" name="target" checked={f.targetId === t.id} onChange={() => set({ targetId: t.id })} />
-            <span className="min-w-0 flex-1">{t.label}<span className="ml-2 font-mono text-xs text-muted-foreground">{t.id}</span></span>
-            {t.platformLogin && <Badge variant="outline" className="text-xs">login + checkout on the platform</Badge>}
-          </label>
-        ))}
-      </fieldset>
-      <Field label="Commerce backend of the new store"><select value={f.commerce} onChange={(e) => set({ commerce: e.target.value as Form["commerce"] })} className={INPUT} aria-label="Commerce backend"><option value="">same as today / not stated</option><option value="vtex">vtex</option><option value="nuvemshop">nuvemshop</option></select></Field>
-      <Field label="Target repo (optional)" hint="Empty: the run creates it (you pre-authorise that on the autonomy step)."><input value={f.targetRepo} onChange={(e) => set({ targetRepo: e.target.value })} className={`${INPUT} font-mono`} aria-label="Target repo" /></Field>
-    </div>
-  );
-}
-
-function ScopeStep({ f, set }: { f: Form; set: (p: Partial<Form>) => void }) {
-  return (
-    <div className="space-y-3">
-      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.cmsContent} onChange={(e) => set({ cmsContent: e.target.checked })} /> Migrate the CMS content too</label>
-      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.catalog} onChange={(e) => set({ catalog: e.target.checked })} /> Move the product catalog (only on a backend change)</label>
-      <Field label={<>Stage<Rec /></>}><select value={f.stage} onChange={(e) => set({ stage: e.target.value as Form["stage"] })} className={INPUT} aria-label="Stage"><option value="">not stated</option><option value="pages">pages</option><option value="components">components</option><option value="polish">polish</option></select></Field>
-      <Field label={<>Fixes<Rec /></>}><select value={f.prMode} onChange={(e) => set({ prMode: e.target.value as Form["prMode"] })} className={INPUT} aria-label="PR mode"><option value="">not stated</option><option value="merge">merge reviewed fixes as they pass</option><option value="stack">stack into one combined preview</option></select></Field>
-      <Field label={<>Navigation<Rec /></>}><select value={f.navigation} onChange={(e) => set({ navigation: e.target.value as Form["navigation"] })} className={INPUT} aria-label="Navigation"><option value="">not stated</option><option value="as-source">as on production, route by route</option><option value="decide">an agent decides per route</option></select></Field>
-      <Field label={<>Rendering<Rec /></>}><select value={f.rendering} onChange={(e) => set({ rendering: e.target.value as Form["rendering"] })} className={INPUT} aria-label="Rendering"><option value="">not stated</option><option value="as-source">server-rendered or deferred as on production</option><option value="free">free: only the result on screen counts</option></select></Field>
-      <Field label={<>Ships first: {DEFAULT_MILESTONE.name}<Rec /></>} hint="Pages (paths or kinds: home, plp, pdp, cart, checkout), one per line or comma-separated. The run closes these before the rest of the site.">
-        <textarea value={f.milestonePages} onChange={(e) => set({ milestonePages: e.target.value })} rows={2} className={`${INPUT} h-auto py-2 font-mono`} aria-label="Milestone pages" />
-      </Field>
-      <Field label="Milestone flows" hint="Flows that must pass on the new site before the milestone closes. Checkout is judged up to payment selection.">
-        <input value={f.milestoneFlows} onChange={(e) => set({ milestoneFlows: e.target.value })} className={`${INPUT} font-mono`} aria-label="Milestone flows" />
-      </Field>
-      <Field label="Priority pages" hint="One per line or comma-separated, in order. Empty: discovery finds them."><textarea value={f.pages} onChange={(e) => set({ pages: e.target.value })} rows={3} placeholder="/, /cart" className={`${INPUT} h-auto py-2 font-mono`} aria-label="Priority pages" /></Field>
-    </div>
-  );
-}
-
-function BudgetStep({ f, set }: { f: Form; set: (p: Partial<Form>) => void }) {
-  return (
-    <div className="space-y-3">
-      <div className="grid grid-cols-2 gap-3">
-        <Field label={<>Fix rounds<Rec /></>}><input inputMode="numeric" value={f.fixRounds} onChange={(e) => set({ fixRounds: e.target.value })} className={INPUT} aria-label="Fix rounds" /></Field>
-        <Field label={<>Agents in parallel<Rec /></>}><input inputMode="numeric" value={f.maxParallel} onChange={(e) => set({ maxParallel: e.target.value })} className={INPUT} aria-label="Agents in parallel" /></Field>
       </div>
-      <Field label={<>Bug-hunt minutes per round<Rec /></>} hint="0 turns the hunter off."><input inputMode="numeric" value={f.huntMinutes} onChange={(e) => set({ huntMinutes: e.target.value })} className={INPUT} aria-label="Hunt minutes" /></Field>
-      <Field label={<>Autonomy<Rec /></>}><select value={f.mode} onChange={(e) => set({ mode: e.target.value as Form["mode"] })} className={INPUT} aria-label="Autonomy"><option value="">not stated (discovery asks)</option><option value="autonomous">autonomous — runs without asking</option><option value="supervised">supervised — asks at each decision</option></select></Field>
-      {f.mode === "autonomous" && (
-        <>
-          <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={f.delegate} onChange={(e) => set({ delegate: e.target.checked })} /><span>Let it settle as-is / upgrade decisions itself<span className="block text-xs text-muted-foreground">Each one is recorded with its reason and can be reversed. Off (recommended): you decide.</span></span></label>
-          <label className="flex items-start gap-2 text-sm"><input type="checkbox" className="mt-1" checked={f.allowCreateRepo} onChange={(e) => set({ allowCreateRepo: e.target.checked })} /><span>Pre-authorise creating the target repository<span className="block text-xs text-muted-foreground">The hard stop <code>create-repo:{slugOf(f)}</code>, named, so the run does not park on it.</span></span></label>
-        </>
-      )}
-      <Field label="Notes for the run (optional)"><textarea value={f.notes} onChange={(e) => set({ notes: e.target.value })} rows={2} className={`${INPUT} h-auto py-2`} aria-label="Notes" /></Field>
-    </div>
+    </details>
   );
 }
 
-function ReviewStep({ f, set, targets, caps }: { f: Form; set: (p: Partial<Form>) => void; targets: TargetInfo[]; caps: Capabilities | null }) {
-  const intake = useMemo(() => buildIntake(f, slugOf(f)), [f]);
-  const [gaps, setGaps] = useState<Gaps | null>(null);
-  const [errors, setErrors] = useState<string[]>([]);
-  const [who, setWho] = useState("");
-  const admin = f.adminToken;
-  const setAdmin = (v: string) => set({ adminToken: v });
-  const [msg, setMsg] = useState<{ ok: boolean; text: string; id?: string } | null>(null);
-  const [busy, setBusy] = useState(false);
-  useEffect(() => {
-    void intakeValidate(intake).then((r) => setErrors("errors" in r && Array.isArray(r.errors) ? r.errors : []));
-    void intakeGaps(intake).then((r) => setGaps("gaps" in r ? r.gaps : null));
-  }, [intake]);
-  const target = targets.find((t) => t.id === f.targetId);
-  async function draft() {
-    setBusy(true);
-    const r = await intakeDraft(intake, slugOf(f));
-    setBusy(false);
-    setMsg("path" in r ? { ok: true, text: `Draft saved on the hub host: ${r.path}` } : { ok: false, text: r.error });
-  }
-  async function launch() {
-    setBusy(true);
-    const r = await intakeLaunch(intake, admin, who.trim(), slugOf(f));
-    setBusy(false);
-    setMsg("id" in r ? { ok: true, text: r.conductor === "hub" ? "Launched. The hub conducts it: confirm the run contract, then start the run on the migration's overview." : `Launched. tmux session ${r.session}; /parity:migrate ${r.migrate}.`, id: r.id } : { ok: false, text: r.error });
-  }
-  return (
-    <div className="space-y-3">
-      <Section title="The contract, in plain words">
-        <ul className="list-disc space-y-1.5 pl-4 text-sm">{contractWords(f, target).map((w, i) => <li key={i}>{w}</li>)}</ul>
-      </Section>
-      <Section title="What discovery will still ask" right={gaps ? `${gaps.ask.length} item(s)` : undefined}>
-        {gaps ? (
-          gaps.ask.length ? <ul className="list-disc space-y-0.5 pl-4 text-sm">{gaps.ask.map((a) => <li key={a}>{a}</li>)}</ul> : <p className="text-sm text-muted-foreground">Nothing: the run goes straight to work.</p>
-        ) : <p className="text-sm text-muted-foreground">Checking…</p>}
-        {gaps?.notApplicable?.length ? <p className="mt-1 text-xs text-muted-foreground">Does not apply here: {gaps.notApplicable.join(", ")}.</p> : null}
-        {gaps && !gaps.sendContract && <p className="mt-1 text-xs text-muted-foreground">No contract message will be sent: it was confirmed here.</p>}
-      </Section>
-      {errors.length > 0 && <div role="alert" className="rounded-xl border border-destructive/50 bg-destructive/10 p-3 text-sm"><b>Not valid yet</b><ul className="list-disc pl-4">{errors.map((e) => <li key={e}>{e}</li>)}</ul></div>}
-      <Section title="Launch or save">
-        <div className="space-y-3">
-          <CapacityLine />
-          <Field label="Your name (confirms the contract above)"><input value={who} onChange={(e) => setWho(e.target.value)} className={INPUT} aria-label="Your name" /></Field>
-          {caps?.launch ? !signedIn() && (
-            <Field label="Admin token" hint="Launching starts a Claude Code session on the hub host; the hub token alone cannot."><input type="password" value={admin} onChange={(e) => setAdmin(e.target.value)} className={INPUT} aria-label="Admin token" autoComplete="off" /></Field>
-          ) : <p className="text-xs text-muted-foreground">Launching is off on this hub (no admin token configured). You can still save a draft.</p>}
-          <div className="flex flex-wrap gap-2">
-            <Button variant="brand" size="sm" disabled={busy || !caps?.launch || !admin || !who.trim() || errors.length > 0} onClick={launch}>Launch</Button>
-            <Button variant="outline" size="sm" disabled={busy || errors.length > 0} onClick={draft}>Save draft</Button>
-          </div>
-          {msg && <p role="status" className={`text-sm ${msg.ok ? "text-tone-ok" : "text-tone-bad"}`}>{msg.text}{msg.id && <> <a className="underline" href="/?todas">Open the home</a></>}</p>}
-        </div>
-      </Section>
-    </div>
-  );
+/** One chip, only when the machine cannot start a run now: a row of green "ok"s is noise on this page. */
+function MachineAlert() {
+  const c = usePoll(loadCapacity, 0, 15_000);
+  if (!c || c.slots >= 1) return null;
+  const fit = fitChip(c);
+  return <StatusChip tone="bad" title={fit.title}><span data-testid="machine-alert">{T.machine}: {fit.text.replace("sem folga · ", "falta ")}</span></StatusChip>;
 }
+
+/** Where a missing item lives on the page. */
+const FIELD_ID: Record<Field, string> = {
+  store: "f-store",
+  platform: "f-platform",
+  design: "f-design",
+  code: "f-code",
+  target: "f-target-0",
+  repo: "f-repo",
+  commerce: "f-commerce",
+  token: "f-token",
+  blocked: "f-alert",
+};
 
 export function Wizard() {
-  const [step, setStep] = useState(0);
-  const [f, setF] = useState<Form>(() => ({ ...emptyForm(), adminToken: adminSeed() }));
-  const [targets, setTargets] = useState<TargetInfo[]>([]);
-  const [caps, setCaps] = useState<Capabilities | null>(null);
+  const [f, setF] = useState<Form>(emptyForm);
   const set = (p: Partial<Form>) => setF((x) => ({ ...x, ...p }));
+  // Read once, never written: see the header. Signed in, there is no token, only the person's role.
+  const [token, setToken] = useState(() => adminSeed(sessionStorage.getItem(KEY) ?? ""));
+  // Asked once, when the page came without it, and kept on screen while it is typed (not only while empty).
+  const [asksToken] = useState(() => asksAdminToken() && !token);
+  const [targets, setTargets] = useState<TargetInfo[] | null>(null);
+  const [caps, setCaps] = useState<Capabilities | null>(null);
+  const [det, setDet] = useState<Det>({ s: "idle" });
+  const [optionsOpen, setOptionsOpen] = useState(false);
+  const [showAll, setShowAll] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const seq = useRef(latest());
   useEffect(() => {
-    void intakeTargets().then((r) => Array.isArray(r) && setTargets(r));
+    void intakeTargets().then((r) => setTargets(Array.isArray(r) ? r : []));
     void intakeCapabilities().then((r) => "launch" in r && setCaps(r));
   }, []);
-  const problem = stepProblem(step, f);
+
+  async function detect(url: string) {
+    const ticket = seq.current.next();
+    setDet({ s: "busy" });
+    const r = await intakeDetect(url, f.sourceRepo.trim() !== "");
+    if (!seq.current.isCurrent(ticket)) return;
+    if ("error" in r) return setDet({ s: "failed", error: r.error });
+    setDet({ s: "done", d: r });
+    setF((x) => detected(x, r));
+  }
+  function pickStore(url: string, brand?: string) {
+    setError(null);
+    setF((x) => otherStore(x, url, brand));
+    void detect(url);
+  }
+  function typed(q: string) {
+    const url = toUrl(q);
+    if (url === f.prodUrl) return;
+    // Whatever was being read is about another store now: its answer is dropped (`seq`) and the line cleared.
+    seq.current.next();
+    setDet({ s: "idle" });
+    setF((x) => otherStore(x, url ?? ""));
+  }
+
+  const recommended = det.s === "done" ? recommendedTarget(det.d) : undefined;
+  const target = targets?.find((t) => t.id === f.targetId);
+  const launchOff = caps !== null && !caps.launch;
+  const blocked = launchOff ? T.launchOffButton : caps?.blocked ? T.blockedButton : null;
+  const needsToken = asksAdminToken() && !token;
+  const gap = missing(f, { detection: det.s, needsToken, blocked });
+  const changed = changedOptions(f).length;
+  const intake = useMemo(() => buildIntake(f), [f]);
+
+  function goTo(field: Field) {
+    if (field === "store" && f.prodUrl && !f.platform && det.s === "idle") return void detect(f.prodUrl);
+    const show = () => {
+      const el = document.getElementById(FIELD_ID[field]);
+      el?.scrollIntoView({ block: "center", behavior: "smooth" });
+      el?.focus({ preventScroll: true });
+      return Boolean(el);
+    };
+    // A field inside the closed options exists only once they open: then on the next tick.
+    if (field === "commerce") setOptionsOpen(true);
+    if (!show()) setTimeout(show, 0);
+  }
+
+  async function start() {
+    if (gap) return goTo(gap.field);
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    const r = await intakeLaunch(intake, token, slugOf(f), true);
+    if ("error" in r && !("id" in r)) {
+      setBusy(false);
+      return setError(r.error);
+    }
+    const done = r as Exclude<typeof r, { error: string; errors?: string[] }>;
+    location.assign(`/m/${encodeURIComponent(done.id)}/${launchNoteQuery(done)}`);
+  }
+
+  const atRoot = location.pathname === "/";
   return (
     <div className="min-h-dvh bg-background text-foreground">
-      <header className="flex h-12 items-center gap-2 border-b border-border px-3 sm:px-4">
-        <a href="/?todas" className="rounded-md px-1.5 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground">← all</a>
+      <header className="flex min-h-12 flex-wrap items-center gap-2 border-b border-border px-3 py-1.5 sm:px-4">
+        {!atRoot && <a href="/?todas" className="inline-flex min-h-11 items-center rounded-md px-1.5 text-xs text-muted-foreground hover:text-foreground">{T.back}</a>}
         <div className="size-5 rounded-md bg-brand" />
-        <span className="font-semibold tracking-tight">New migration</span>
-        <div className="ml-auto"><MachineChips /></div>
+        <h1 className="font-semibold tracking-tight">{T.title}</h1>
+        <div className="ml-auto flex items-center gap-2"><MachineAlert /><AccountChip /></div>
       </header>
-      {!mayOperate() ? <p className="mx-auto w-full max-w-2xl p-3 text-sm text-muted-foreground sm:p-4" data-testid="operator-only">{S.auth.operatorOnly}</p> : <div className="mx-auto w-full max-w-2xl space-y-3 p-3 sm:p-4">
-        <ol ref={hscroll} className="hscroll flex gap-1.5" aria-label="steps">
-          {STEPS.map((s, i) => (
-            <li key={s} aria-current={i === step ? "step" : undefined} className={`flex shrink-0 items-center gap-1 rounded-full border px-2.5 py-1 text-xs ${i === step ? "border-brand bg-brand/15 font-semibold" : i < step ? "border-success/40 text-tone-ok" : "border-border text-muted-foreground"}`}>
-              <span className="font-mono text-xs opacity-60">{i + 1}</span>{s}
-            </li>
-          ))}
-        </ol>
-        <h2 className="text-sm font-semibold">{STEPS[step]}</h2>
-        {step === 0 && <SiteStep f={f} set={set} caps={caps} />}
-        {step === 1 && <KindStep f={f} set={set} caps={caps} />}
-        {step === 2 && <TargetStep f={f} set={set} targets={targets} />}
-        {step === 3 && <ScopeStep f={f} set={set} />}
-        {step === 4 && <BudgetStep f={f} set={set} />}
-        {step === 5 && <ReviewStep f={f} set={set} targets={targets} caps={caps} />}
-        {problem && step < 5 && <p className="text-xs text-tone-warn">{problem}</p>}
-        <div className="flex justify-between pt-2">
-          <Button variant="ghost" size="sm" disabled={step === 0} onClick={() => setStep(step - 1)}>Back</Button>
-          {step < 5 && <Button variant="brand" size="sm" disabled={!!problem} onClick={() => setStep(step + 1)}>Next</Button>}
+      {!mayOperate() ? (
+        <p className="mx-auto w-full max-w-2xl p-4 text-sm text-muted-foreground" data-testid="operator-only">{S.auth.operatorOnly}</p>
+      ) : (
+        <main className="mx-auto w-full max-w-2xl px-4 pb-4 pt-6">
+          {(launchOff || caps?.blocked) && (
+            <div id="f-alert" tabIndex={-1} role="alert" className="mb-6 rounded-xl bg-destructive/10 p-3 text-sm outline-none">
+              {launchOff ? T.launchOff : T.blocked(caps?.blocked?.error ?? "")}{" "}
+              <a className="font-semibold underline underline-offset-2" href={launchOff ? "/settings#hub" : "/settings#contas"}>{launchOff ? T.launchOffFix : T.blockedFix}</a>
+            </div>
+          )}
+          <div className="space-y-9">
+            <Block n={1} title={T.store}>
+              <StoreBlock f={f} set={set} det={det} onPick={pickStore} onType={typed} onDetect={() => void detect(f.prodUrl)} />
+              <Labeled label={T.code} htmlFor="f-code" hint={needsCode(f) ? <span className="text-tone-warn">{T.codeNeeded}</span> : T.codeHint}>
+                <input id="f-code" value={f.sourceRepo} onChange={(e) => set({ sourceRepo: e.target.value })} placeholder={T.codePlaceholder} required={needsCode(f)} aria-required={needsCode(f)} className={INPUT} autoComplete="off" spellCheck={false} />
+              </Labeled>
+              {f.preset !== "figma" && <button type="button" onClick={() => { setF((x) => applyPreset(x, "figma")); goTo("design"); }} className="inline-flex min-h-11 items-center text-sm text-muted-foreground underline underline-offset-2 hover:text-foreground">{T.figmaLink}</button>}
+            </Block>
+
+            <Block n={2} title={T.target}>
+              <div role="radiogroup" aria-labelledby="b2-h" className="grid gap-2 sm:grid-cols-3">
+                {(targets ?? []).map((t, i) => {
+                  const here = f.platform !== "" && PLATFORM_OF_TARGET[t.id] === f.platform;
+                  return (
+                    <RadioCard key={t.id} id={`f-target-${i}`} name="target" checked={f.targetId === t.id} onChange={() => set({ targetId: t.id, targetChosen: true })} title={T.targetName[t.id] ?? t.label} line={T.targetLine[t.id] ?? (t.platformLogin ? T.targetPlatformLogin : undefined)} badge={here || recommended === t.id ? <span className="rounded-full bg-tone-info/15 px-2 py-0.5 text-xs text-tone-info">{here ? T.alreadyHere : T.recommended}</span> : undefined} />
+                  );
+                })}
+              </div>
+              {recommended && f.targetId === recommended && <p className="text-xs text-muted-foreground" data-testid="recommended">{T.recommendedWhy[recommended]}</p>}
+            </Block>
+
+            <Block n={3} title={T.how}>
+              <div role="radiogroup" aria-labelledby="b3-h" className="grid gap-2 sm:grid-cols-3">
+                {(["as-is", "faster", "figma"] as PresetId[]).map((p) => {
+                  const [title, line] = T.preset[p] ?? [p, ""];
+                  const mine = f.preset === p;
+                  return (
+                    <RadioCard key={p} name="preset" checked={mine} onChange={() => setF((x) => applyPreset(x, p))} title={title} line={line}
+                      badge={mine && changed > 0 ? (
+                        <>
+                          <span className="text-xs text-tone-info">{T.custom(changed)}</span>
+                          <button type="button" className="text-xs underline underline-offset-2" onClick={(e) => { e.preventDefault(); setF((x) => applyPreset(x, p)); }}>{T.reset}</button>
+                        </>
+                      ) : undefined}
+                    />
+                  );
+                })}
+              </div>
+              {f.preset === "figma" && <DesignUpload f={f} set={set} caps={caps} token={token} />}
+            </Block>
+
+            <Block n={4} title={T.where}>
+              <div role="radiogroup" aria-labelledby="b4-h" className="grid gap-2 sm:grid-cols-2">
+                <RadioCard name="repo" checked={f.repoMode === "new"} onChange={() => set({ repoMode: "new" })} title={T.newRepo} line={T.newRepoLine} />
+                <RadioCard name="repo" checked={f.repoMode === "existing"} onChange={() => set({ repoMode: "existing" })} title={T.existing} line={T.existingLine} />
+              </div>
+              {f.repoMode === "new" ? (
+                <Labeled label={T.newRepoName} htmlFor="f-repo">
+                  <input id="f-repo" value={newRepoName(f)} onChange={(e) => set({ newRepo: e.target.value })} className={INPUT} autoComplete="off" spellCheck={false} />
+                </Labeled>
+              ) : (
+                <div className="grid gap-3 sm:grid-cols-[2fr_1fr]">
+                  <Labeled label={T.existingRepo} htmlFor="f-repo"><input id="f-repo" value={f.targetRepo} placeholder="acme/loja" onChange={(e) => set({ targetRepo: e.target.value })} className={INPUT} autoComplete="off" spellCheck={false} /></Labeled>
+                  <Labeled label={T.branch} htmlFor="f-branch"><input id="f-branch" value={f.targetBranch} onChange={(e) => set({ targetBranch: e.target.value })} className={INPUT} autoComplete="off" spellCheck={false} /></Labeled>
+                  {f.hubMerges && <div className="sm:col-span-2"><Check checked={f.migrationOnly} onChange={(v) => set({ migrationOnly: v })} label={T.migrationOnly} hint={T.migrationOnlyHint} /></div>}
+                </div>
+              )}
+            </Block>
+
+            <AllOptions f={f} set={set} open={optionsOpen} setOpen={setOptionsOpen} />
+          </div>
+        </main>
+      )}
+      {mayOperate() && (
+        <div className="sticky bottom-0 z-10 border-t border-border bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
+          <form
+            className="mx-auto w-full max-w-2xl space-y-2 px-4 py-2.5 sm:py-3"
+            noValidate
+            onSubmit={(e) => {
+              e.preventDefault();
+              void start();
+            }}
+          >
+            {/* "ver tudo" closes the sentence: on a phone the bar stays short, and its padding keeps the 44 px target. */}
+            <p className="text-[13px] leading-snug sm:text-sm">
+              <span data-testid="summary">{summary(f, target && (T.targetName[target.id] ?? target.label))}</span>{" "}
+              <button type="button" aria-expanded={showAll} aria-controls="f-contract" onClick={() => setShowAll(!showAll)} className="-my-3.5 whitespace-nowrap py-3.5 text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground">{T.seeAll}</button>
+            </p>
+            {showAll && <ul id="f-contract" className="max-h-56 list-disc space-y-1 overflow-auto pl-5 text-xs text-muted-foreground">{contractWords(f, target && { ...target, label: T.targetName[target.id] ?? target.label }).map((w, i) => <li key={i}>{w}</li>)}</ul>}
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+              {asksToken && !launchOff && (
+                <div className="sm:flex-1">
+                  <label htmlFor="f-token" className="sr-only text-xs font-medium sm:not-sr-only sm:block">{T.token}</label>
+                  <input id="f-token" type="password" autoComplete="off" placeholder={T.token} value={token} onChange={(e) => setToken(e.target.value)} className={INPUT} aria-describedby="f-token-hint" />
+                  <span id="f-token-hint" className="sr-only">{T.tokenHint}</span>
+                </div>
+              )}
+              <Button variant="brand" size="xl" className="w-full font-semibold sm:ml-auto sm:w-auto sm:min-w-56" aria-describedby={error ? "f-error" : undefined} type="submit" disabled={busy} data-testid="start">
+                {busy ? T.starting : gap ? gap.text : T.start}
+              </Button>
+            </div>
+            {error && <p id="f-error" role="alert" className="text-sm text-tone-bad">{error}</p>}
+          </form>
         </div>
-        {step === 4 && <p className="text-xs text-muted-foreground">Recommended values are prefilled ({Object.entries(RECOMMENDED).filter(([k]) => ["fixRounds", "maxParallel", "huntMinutes"].includes(k)).map(([k, v]) => `${k} ${v}`).join(", ")}); clear a field to leave it for discovery to ask.</p>}
-      </div>}
+      )}
+    </div>
+  );
+}
+
+/** On the overview of a migration the form created, when a step after the launch did not happen: what is missing, and the way to do it. */
+export function LaunchNote() {
+  const [note, setNote] = useState(() => {
+    const q = new URLSearchParams(location.search);
+    const step = q.get("inicio");
+    return step === "contract" || step === "run" ? { step, error: q.get("motivo"), accounts: q.get("falta") === "accounts" } : null;
+  });
+  if (!note) return null;
+  const close = () => {
+    const u = new URL(location.href);
+    for (const k of ["inicio", "motivo", "falta"]) u.searchParams.delete(k);
+    history.replaceState(history.state, "", u);
+    setNote(null);
+  };
+  const N = S.launchNote;
+  return (
+    <div role="alert" className="rounded-xl bg-tone-warn/10 p-3 text-sm" data-testid="launch-note">
+      <p className="font-semibold">{N.title}</p>
+      {note.error && <p className="mt-1">{note.error}</p>}
+      <p className="mt-2 flex flex-wrap items-center gap-3">
+        {note.accounts ? (
+          <a className="inline-flex min-h-11 items-center font-semibold underline underline-offset-2" href="/settings#contas">{N.accounts}</a>
+        ) : (
+          <a className="inline-flex min-h-11 items-center font-semibold underline underline-offset-2" href="#waiting-on-you">{note.step === "contract" ? N.contract : N.run}</a>
+        )}
+        <button type="button" className="min-h-11 text-xs underline" onClick={close}>{N.dismiss}</button>
+      </p>
     </div>
   );
 }

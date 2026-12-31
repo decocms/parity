@@ -1,118 +1,254 @@
 import { describe, expect, it } from "vitest";
-import { type Form, buildIntake, contractWords, emptyForm, stepProblem } from "../../../cockpit/src/lib/wizard.ts";
+import {
+  type Ctx,
+  type Form,
+  OPTION_KEYS,
+  PRESETS,
+  applyPreset,
+  brandOf,
+  buildIntake,
+  changedOptions,
+  contractWords,
+  deriveKind,
+  detected,
+  emptyForm,
+  foundLine,
+  latest,
+  launchNoteQuery,
+  missing,
+  newRepoName,
+  otherStore,
+  recommendedTarget,
+  summary,
+  toUrl,
+} from "../../../cockpit/src/lib/wizard.ts";
+import { S } from "../../../cockpit/src/lib/strings.ts";
+import { detectFromPage } from "../../src/intake/detect.ts";
 import { parseIntake } from "../../src/intake/schema.ts";
+import { listTargets } from "../../src/migrate/targets/index.ts";
 
-const filled = (over: Partial<Form> = {}): Form => ({ ...emptyForm(), prodUrl: "https://shop.example.com", brand: "Shop", kind: "framework", codeAccess: "repo", sourceRepo: "acme/shop", targetId: "tanstack-deco", ...over });
+/** A VTEX IO store read by the detection, headed for FastStore: the case the form is shaped around. */
+const io = (over: Partial<Form> = {}): Form => ({ ...emptyForm(), prodUrl: "https://www.acme.com.br/", brand: "acme", platform: "vtex-io", targetId: "faststore-v4", ...over });
+const ready: Ctx = { detection: "done", needsToken: false, blocked: null };
 
-describe("wizard form -> intake", () => {
-  it("what the wizard builds is accepted by the real intake schema", () => {
-    const r = parseIntake(buildIntake(filled({ cmsContent: true, pages: "/, /cart", commerce: "vtex", targetRepo: "acme/shop-next" }), "shop"));
-    expect(r.errors).toEqual([]);
-    expect(r.intake?.scope?.pages).toEqual(["/", "/cart"]);
-    expect(r.intake?.target).toMatchObject({ id: "tanstack-deco", repo: "acme/shop-next", commerce: "vtex" });
+describe("presets are a table over existing options", () => {
+  it("as-is is the default: keeps navigation, rendering and markup, nothing changed", () => {
+    const f = emptyForm();
+    expect(f.preset).toBe("as-is");
+    expect(f).toMatchObject({ navigation: "as-source", rendering: "as-source", markup: "as-source" });
+    expect(changedOptions(f)).toEqual([]);
   });
-  it("an unanswered field is absent, not an empty string or a default nobody chose", () => {
-    const i = buildIntake({ ...emptyForm(), prodUrl: "https://x.example.com", fixRounds: "", maxParallel: "", mode: "", stage: "", prMode: "", navigation: "", rendering: "", huntMinutes: "", allowCreateRepo: false, milestonePages: "", milestoneFlows: "" }, "x");
-    expect(i.kind).toBeUndefined();
-    expect(i.source).toBeUndefined();
-    expect(i.target).toBeUndefined();
+  it("faster frees navigation, rendering and markup; figma is a redesign", () => {
+    expect(applyPreset(io(), "faster")).toMatchObject({ preset: "faster", navigation: "decide", rendering: "free", markup: "free", designMode: "" });
+    expect(applyPreset(io(), "figma")).toMatchObject({ preset: "figma", designMode: "redesign", markup: "free" });
+    // With no live site, a design is a new site: there is nothing to redesign.
+    expect(applyPreset(emptyForm(), "figma").designMode).toBe("new-site");
+  });
+  it("every preset sets only options that exist on the form and in the intake schema", () => {
+    const keys = Object.keys(PRESETS["as-is"]);
+    expect(keys.length).toBe(4);
+    for (const p of Object.values(PRESETS)) expect(Object.keys(p).sort()).toEqual([...keys].sort());
+    for (const k of keys) expect(OPTION_KEYS).toContain(k);
+    for (const p of ["as-is", "faster", "figma"] as const) expect(parseIntake(buildIntake(applyPreset(io(), p))).errors).toEqual([]);
+  });
+  it("an option changed by hand counts as personalised, and choosing the preset again is the way back", () => {
+    const edited = { ...applyPreset(io(), "faster"), rendering: "as-source" as const, fixRounds: "4" };
+    expect(changedOptions(edited).sort()).toEqual(["fixRounds", "rendering"]);
+    const back = applyPreset(edited, "faster");
+    expect(changedOptions(back)).toEqual([]);
+    // The store, the target and the repo are not options: a preset never touches them.
+    expect(back).toMatchObject({ prodUrl: io().prodUrl, targetId: "faststore-v4", platform: "vtex-io" });
+  });
+  it("every preset has the hub merge by itself, and switched off a person merges (#1078)", () => {
+    const presets = ["as-is", "faster", "figma"] as const;
+    expect(presets).toHaveLength(Object.keys(PRESETS).length);
+    for (const p of presets) {
+      const i = parseIntake(buildIntake(applyPreset(io(), p))).intake;
+      expect(i?.autonomy?.merge, p).toBe("hub");
+    }
+    expect(buildIntake(io({ hubMerges: false })).autonomy).toMatchObject({ merge: "person" });
+    // The migration's own repository is a fact the person ticks, and only about an existing one.
+    const existing = { repoMode: "existing" as const, targetRepo: "acme/store", targetBranch: "parity/one" };
+    expect(buildIntake(io({ ...existing, migrationOnly: true })).target).toMatchObject({ migrationOnly: true });
+    expect(buildIntake(io({ migrationOnly: true })).target).not.toHaveProperty("migrationOnly");
+    expect(buildIntake(io({ ...existing })).target).not.toHaveProperty("migrationOnly");
+  });
+  it("the backend sees the options the preset set, never a preset name", () => {
+    const i = parseIntake(buildIntake(applyPreset(io(), "faster"))).intake;
+    expect(i?.scope).toMatchObject({ navigation: "decide", rendering: "free", markup: "free" });
+    expect(JSON.stringify(i)).not.toContain("faster");
+  });
+});
+
+describe("the kind is derived, never asked", () => {
+  it("from source, target, design and the platform the target puts the store on", () => {
+    expect(deriveKind(io())).toBe("storefront-replatform");
+    expect(deriveKind(io({ platform: "deco-fresh", targetId: "tanstack-deco" }))).toBe("framework");
+    expect(deriveKind(io({ platform: "deco-fresh", targetId: "faststore-v4" }))).toBe("storefront-replatform");
+    expect(deriveKind(io({ platform: "faststore", targetId: "faststore-v4" }))).toBe("commerce-backend-swap");
+    expect(deriveKind(io({ platform: "deco-tanstack", targetId: "tanstack-deco" }))).toBe("commerce-backend-swap");
+    expect(deriveKind({ ...applyPreset(emptyForm(), "figma"), designFile: "/x.fig", targetId: "tanstack-deco" })).toBe("new-site");
+    // A redesign of a live store is the store's kind, not a new site.
+    expect(deriveKind({ ...applyPreset(io(), "figma"), designFile: "/x.fig" })).toBe("storefront-replatform");
+  });
+  it("cannot tell without a platform or a target: left out, for discovery to ask", () => {
+    expect(deriveKind(io({ platform: "unknown" }))).toBe("");
+    expect(deriveKind(io({ targetId: "" }))).toBe("");
+    expect(buildIntake(io({ platform: "unknown" })).kind).toBeUndefined();
+  });
+  it("a kind set under the options wins over the derived one", () => {
+    expect(buildIntake(io({ kind: "commerce-backend-swap", commerce: "vtex" })).kind).toBe("commerce-backend-swap");
+    expect(buildIntake(io()).kind).toBe("storefront-replatform");
+  });
+});
+
+describe("form -> intake", () => {
+  it("is accepted by the real intake schema, for every registered target", () => {
+    const targets = listTargets();
+    expect(targets.length).toBeGreaterThan(1);
+    for (const t of targets) expect(parseIntake(buildIntake(io({ targetId: t.id, commerce: "vtex" }))).errors, t.id).toEqual([]);
+  });
+  it("an empty code field is the statement 'no code', and a typed one is read-only code", () => {
+    expect(buildIntake(io()).source).toEqual({ stack: "vtex-io", codeAccess: "none" });
+    expect(buildIntake(io({ sourceRepo: "acme/store" })).source).toEqual({ stack: "vtex-io", codeAccess: "repo", repo: "acme/store" });
+  });
+  it("deco TanStack is not a source.stack word: it is sent as other, and the kind still knows it", () => {
+    const i = buildIntake(io({ platform: "deco-tanstack", targetId: "faststore-v4" })) as { source: { stack: string } };
+    expect(i.source.stack).toBe("other");
+    expect(parseIntake(i).errors).toEqual([]);
+  });
+  it("a new repository is authorised by its full name; an existing one sends repo and branch, and creates nothing", () => {
+    const fresh = buildIntake(io()) as { target: Record<string, unknown>; autonomy: { authorized?: string[] } };
+    expect(fresh.target.repo).toBeUndefined();
+    expect(fresh.autonomy.authorized).toEqual(["create-repo:deco-sites/acme-faststore"]);
+    expect((buildIntake(io({ newRepo: "acme/new-store" })) as typeof fresh).autonomy.authorized).toEqual(["create-repo:acme/new-store"]);
+    const there = parseIntake(buildIntake(io({ repoMode: "existing", targetRepo: "acme/store", targetBranch: "parity/migration" }))).intake;
+    expect(there?.target).toMatchObject({ repo: "acme/store", branch: "parity/migration" });
+    expect(there?.autonomy?.authorized).toBeUndefined();
+  });
+  it("a design is in the intake only with the Figma preset", () => {
+    const staged = { designFile: "/hub/drafts/acme.fig", designName: "Acme.fig", designFrames: ["0:2"] };
+    expect((buildIntake(io(staged)) as { source: { design?: unknown } }).source.design).toBeUndefined();
+    const fig = buildIntake({ ...applyPreset(io(), "figma"), ...staged }) as { source: { design: unknown } };
+    expect(fig.source.design).toEqual({ file: "/hub/drafts/acme.fig", frames: ["0:2"], mode: "redesign" });
+    const only = parseIntake(buildIntake({ ...applyPreset(emptyForm(), "figma"), ...staged, targetId: "tanstack-deco" }));
+    expect(only.errors).toEqual([]);
+    expect(only.intake?.site.prodUrl).toBeUndefined();
+    expect(only.intake?.kind).toBe("new-site");
+  });
+  it("an unanswered number is absent, not a default nobody chose", () => {
+    const i = buildIntake(io({ fixRounds: "abc", maxParallel: "-2", huntMinutes: "" })) as { budget?: unknown; autonomy: { huntMinutes?: number } };
     expect(i.budget).toBeUndefined();
-    expect(i.autonomy).toBeUndefined();
-    expect(i.scope).toEqual({ code: true });
-    expect(parseIntake(i).errors).toEqual([]);
-  });
-  it("the wizard pre-fills the purchase-journey milestone and writes it; the schema accepts it", () => {
-    const r = parseIntake(buildIntake(filled(), "shop"));
-    expect(r.errors).toEqual([]);
-    expect(r.intake?.scope?.milestones).toEqual([{ id: "purchase", name: "Fluxo de compra", pages: ["home", "plp", "pdp", "cart", "checkout"], flows: ["purchase-journey", "checkout"] }]);
-    const edited = parseIntake(buildIntake(filled({ milestonePages: "/, /cart\n/checkout", milestoneFlows: "" }), "shop"));
-    expect(edited.intake?.scope?.milestones?.[0]).toMatchObject({ pages: ["/", "/cart", "/checkout"], flows: [] });
-  });
-  it("no code access sends no source repo, even one typed earlier", () => {
-    const i = buildIntake(filled({ codeAccess: "none", sourceRepo: "acme/old", kind: "storefront-replatform" }), "shop") as { source: Record<string, unknown> };
-    expect(i.source).toEqual({ codeAccess: "none" });
-    expect(parseIntake(i).errors).toEqual([]);
-  });
-  it("delegating decisions is explicit; the default is the owner; creating the repo is authorised by name", () => {
-    const owner = buildIntake(filled(), "shop") as { autonomy: Record<string, unknown> };
-    expect(owner.autonomy).toMatchObject({ mode: "autonomous", decisions: "owner", onDoubt: "conservative", authorized: ["create-repo:shop"] });
-    const del = buildIntake(filled({ delegate: true, targetRepo: "acme/exists" }), "shop") as { autonomy: Record<string, unknown> };
-    expect(del.autonomy.decisions).toBe("delegated");
-    expect(del.autonomy.authorized).toBeUndefined(); // a target repo exists: nothing to create
-  });
-  it("huntMinutes 0 means off and is kept", () => {
-    expect((buildIntake(filled({ huntMinutes: "0" }), "s") as { autonomy: { huntMinutes: number } }).autonomy.huntMinutes).toBe(0);
-  });
-  it("junk numbers are dropped rather than sent", () => {
-    expect((buildIntake(filled({ fixRounds: "abc", maxParallel: "-2" }), "s") as { budget?: unknown }).budget).toBeUndefined();
+    expect(i.autonomy.huntMinutes).toBeUndefined();
+    expect((buildIntake(io({ huntMinutes: "0" })) as typeof i).autonomy.huntMinutes).toBe(0);
   });
 });
 
-describe("wizard steps and contract", () => {
-  it("blocks an empty or non-http prod URL, a missing kind, code access, source repo and target", () => {
-    expect(stepProblem(0, emptyForm())).toMatch(/production URL/);
-    expect(stepProblem(0, { ...emptyForm(), prodUrl: "ftp://x.com" })).toMatch(/http/);
-    expect(stepProblem(0, filled())).toBeNull();
-    expect(stepProblem(1, { ...filled(), kind: "" })).toMatch(/kind/);
-    expect(stepProblem(1, { ...filled(), codeAccess: "" })).toMatch(/source code/);
-    expect(stepProblem(1, { ...filled(), sourceRepo: "" })).toMatch(/source repo/);
-    expect(stepProblem(1, { ...filled(), codeAccess: "none", sourceRepo: "" })).toBeNull();
-    expect(stepProblem(2, { ...filled(), targetId: "" })).toMatch(/target/);
+describe("the store field", () => {
+  it("an address is detected, a name is searched", () => {
+    expect(toUrl("www.acme.com.br")).toBe("https://www.acme.com.br/");
+    expect(toUrl("https://acme.example.com/x")).toBe("https://acme.example.com/x");
+    expect(toUrl("http://127.0.0.1:8080")).toBe("http://127.0.0.1:8080/");
+    for (const q of ["acme", "", "acme store", "ftp://acme.com"]) expect(toUrl(q), q).toBeNull();
   });
-  it("the contract says plainly what is decided and what is not", () => {
-    const w = contractWords(filled({ delegate: true }), { label: "deco TanStack", platformLogin: true });
-    const text = w.join(" ");
-    expect(text).toContain("Shop (shop.example.com)");
-    expect(text).toContain("login and checkout stay on the commerce platform");
-    expect(text).toContain("recorded and reviewable");
-    expect(text).toContain("Links navigate as on production");
-    expect(contractWords(filled({ navigation: "decide", rendering: "free" })).join(" ")).toContain("An agent chooses which routes");
-    expect(parseIntake(buildIntake(filled(), "shop")).intake?.scope).toMatchObject({ navigation: "as-source", rendering: "as-source" });
-    const blank = contractWords(emptyForm()).join(" ");
-    expect(blank).toContain("kind not chosen yet");
-    expect(blank).toContain("target is not chosen yet");
+  it("the brand comes from the address", () => {
+    expect(brandOf("https://www.acme.com.br/")).toBe("acme");
+    expect(brandOf("http://127.0.0.1:8080/")).toBe("127.0.0.1");
   });
-});
-
-describe("wizard with a design file", () => {
-  const staged = (over: Partial<Form> = {}): Form => ({
-    ...emptyForm(),
-    designFile: "/home/u/.config/parity/drafts/acme.fig",
-    designName: "Acme.fig",
-    kind: "new-site",
-    codeAccess: "none",
-    targetId: "tanstack-deco",
-    ...over,
+  it("a stale detection never overwrites the newer store", () => {
+    const seq = latest();
+    const first = seq.next(); // the person picks store-a; its reading starts
+    const second = seq.next(); // then changes to store-b before store-a answers
+    expect(seq.isCurrent(first)).toBe(false);
+    expect(seq.isCurrent(second)).toBe(true);
+    // Typing alone (no new reading) still makes the old answer stale.
+    seq.next();
+    expect(seq.isCurrent(second)).toBe(false);
   });
-  it("writes source.design, and no prodUrl when none was given", () => {
-    const i = buildIntake(staged({ designFrames: ["0:2", "0:5"], designMode: "redesign", designRemoteId: "abc123" }), "acme") as { site: Record<string, unknown>; source: { design: unknown } };
-    expect(i.site).toEqual({});
-    expect(i.source.design).toEqual({ file: "/home/u/.config/parity/drafts/acme.fig", frames: ["0:2", "0:5"], mode: "redesign", remote: { fileId: "abc123" } });
-  });
-  it("leaves out what was not chosen: every frame, no mode, no remote", () => {
-    const i = buildIntake(staged(), "acme") as { source: { design: unknown } };
-    expect(i.source.design).toEqual({ file: "/home/u/.config/parity/drafts/acme.fig" });
-  });
-  it("keeps a prodUrl that was typed alongside the design (a redesign)", () => {
-    const i = buildIntake(staged({ prodUrl: "https://shop.example.com", designMode: "redesign" }), "acme") as { site: { prodUrl: string } };
-    expect(i.site.prodUrl).toBe("https://shop.example.com");
-  });
-  it("no design: an empty prodUrl is still sent as it was, and no source.design appears", () => {
-    const i = buildIntake({ ...emptyForm() }, "x") as { site: { prodUrl: string }; source?: unknown };
-    expect(i.site.prodUrl).toBe("");
-    expect(i.source).toBeUndefined();
-  });
-  it("step 0 needs a prodUrl only without a staged design; a typed one must still be http(s)", () => {
-    expect(stepProblem(0, emptyForm())).toMatch(/production URL/);
-    expect(stepProblem(0, staged())).toBeNull();
-    expect(stepProblem(0, staged({ prodUrl: "ftp://x.com" }))).toMatch(/http/);
-  });
-  it("the contract names the design and does not invent a site", () => {
-    const text = contractWords(staged({ designMode: "new-site", designFrames: ["0:2"] })).join(" ");
-    expect(text).toContain("Build Acme.fig from the design file");
-    expect(text).toContain("1 chosen frame(s), as a new site");
-    expect(text).toContain("the design file is the source");
-    expect(text).not.toContain("undefined");
+  it("what was found is one line, and an unknown is said as unknown", () => {
+    const line = foundLine({ platform: "vtex-io", commerce: "vtex", vtexAccount: "acme", login: "platform", checkout: "platform", sitemap: { present: true, sampled: 1234 } });
+    expect(line).toBe("VTEX IO · e-commerce VTEX · conta acme · login e checkout na plataforma");
+    expect(foundLine({ platform: "unknown", commerce: "unknown", login: "unknown", checkout: "platform", sitemap: { present: false } })).toBe("Plataforma não reconhecida · login não deu para ver · checkout na plataforma · sem sitemap");
   });
 });
 
+describe("what stops Start, said on the button", () => {
+  it("names the first missing thing, in the page's order", () => {
+    expect(missing(emptyForm(), ready)).toEqual({ field: "store", text: "Digite a loja" });
+    expect(missing(io({ platform: "" }), { ...ready, detection: "busy" })?.text).toBe("Lendo a loja…");
+    expect(missing(io({ platform: "" }), { ...ready, detection: "idle" })?.text).toBe("Ler a loja");
+    expect(missing(io({ platform: "" }), { ...ready, detection: "failed" })).toEqual({ field: "platform", text: "Diga a plataforma da loja" });
+    expect(missing(io({ targetId: "" }), ready)).toEqual({ field: "target", text: "Escolha o destino" });
+    expect(missing(io({ platform: "deco-fresh", targetId: "tanstack-deco" }), ready)?.field).toBe("code");
+    expect(missing(io({ platform: "deco-fresh", targetId: "tanstack-deco", sourceRepo: "acme/site" }), ready)).toBeNull();
+    expect(missing(io({ repoMode: "existing", targetRepo: "nope" }), ready)?.field).toBe("repo");
+    expect(missing(io({ platform: "faststore" }), ready)).toEqual({ field: "commerce", text: "Escolha o e-commerce da nova loja" });
+    expect(missing(applyPreset(io(), "figma"), ready)?.field).toBe("design");
+    expect(missing(io(), { ...ready, needsToken: true })?.field).toBe("token");
+    expect(missing(io(), { ...ready, blocked: "Conecte as contas" })).toEqual({ field: "blocked", text: "Conecte as contas" });
+    expect(missing(io(), ready)).toBeNull();
+  });
+});
+
+describe("the summary above the button", () => {
+  it("says the whole run in one or two sentences, the missing code in words", () => {
+    expect(summary(io(), "FastStore v4")).toBe(
+      "VTEX IO para FastStore v4, igual ao atual, em repositório novo. Sem código-fonte: usamos o site no ar. Até 10 rodadas, 3 agentes ao mesmo tempo, sem pedir confirmação a cada passo.",
+    );
+  });
+  it("counts the adjustments, names an existing repo and branch, and a supervised run", () => {
+    const s = summary({ ...applyPreset(io(), "faster"), fixRounds: "4", mode: "supervised", repoMode: "existing", targetRepo: "acme/store", sourceRepo: "acme/io" }, "FastStore v4");
+    expect(s).toContain("igual, só que mais rápido, com 2 ajustes");
+    expect(s).toContain("na branch parity/migration de acme/store");
+    expect(s).toContain("Código-fonte de acme/io, só leitura.");
+    expect(s).toContain("Até 4 rodadas");
+    expect(s).toContain("pedindo confirmação a cada passo");
+    expect(summary(emptyForm())).toContain("o destino que você escolher");
+  });
+  it("the full contract names the markup rule and does not invent a site", () => {
+    const text = contractWords(io(), { label: "FastStore v4", platformLogin: true }).join(" ");
+    expect(text).toContain("acme (www.acme.com.br)");
+    expect(text).toContain("login e checkout continuam na plataforma");
+    expect(text).toContain("o HTML segue a estrutura de produção");
+    expect(text).toContain("deco-sites/acme-faststore");
+    const fig = contractWords({ ...applyPreset(emptyForm(), "figma"), designFile: "/x.fig", designName: "Acme.fig" }).join(" ");
+    expect(fig).toContain("a partir do arquivo do Figma");
+    expect(fig).not.toContain("undefined");
+  });
+});
+
+describe("a launch that did not start", () => {
+  it("goes to the migration with what is missing in the address, and a started one goes there clean", () => {
+    expect(launchNoteQuery({ started: true })).toBe("");
+    expect(launchNoteQuery({})).toBe("");
+    const q = new URLSearchParams(launchNoteQuery({ started: false, step: "run", error: "no GitHub account", fix: "accounts" }).slice(1));
+    expect(Object.fromEntries(q)).toEqual({ inicio: "run", falta: "accounts", motivo: "no GitHub account" });
+    expect(new URLSearchParams(launchNoteQuery({ started: false, step: "contract", error: "x".repeat(900) }).slice(1)).get("motivo")?.length).toBe(400);
+  });
+});
+
+describe("the recommended destination comes selected", () => {
+  const url = "https://www.acme.com.br/";
+  const page = '<script src="https://acme.vtexassets.com/_v/public/assets/v1/published/bundles/public/react/asset.min.js"></script><script>__RUNTIME__={"account":"acme"}</script><div class="vtex-store-components-3-x-container vtex-render-runtime"></div>';
+  const read = (access: Parameters<typeof detectFromPage>[3]) => detectFromPage(url, page, {}, access);
+  const none = read({ access: { repo: "none", config: "none" } });
+  const typed = otherStore(emptyForm(), url);
+
+  it("a VTEX IO store with no access goes to FastStore with decofiles, with a reason on the screen", () => {
+    expect(none.platform).toBe("vtex-io");
+    expect(detected(typed, none)).toMatchObject({ platform: "vtex-io", targetId: "faststore-deco-file", targetChosen: false });
+    expect(detected(typed, read({ access: { repo: "yes", config: "yes" } })).targetId).toBe("faststore-v4");
+    for (const t of ["faststore-deco-file", "faststore-v4"]) expect(S.form.recommendedWhy[t]).toBeTruthy();
+  });
+  it("the person's choice survives a later detection and another store", () => {
+    const chosen = { ...typed, targetId: "tanstack-deco", targetChosen: true };
+    expect(detected(chosen, none).targetId).toBe("tanstack-deco");
+    expect(otherStore(detected(chosen, none), "https://www.example.com/").targetId).toBe("tanstack-deco");
+  });
+  it("another store takes the recommendation away until it is read, and only a VTEX IO one gets it back", () => {
+    const next = otherStore(detected(typed, none), "https://www.example.com/");
+    expect(next).toMatchObject({ targetId: "", platform: "", brand: "example" });
+    const other = { platform: "wake", faststore: { target: "faststore-v4" } };
+    expect([recommendedTarget(other), detected(next, other).targetId]).toEqual([undefined, ""]);
+  });
+});

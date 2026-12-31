@@ -36,8 +36,8 @@ export function renderAgents(r: AgentsReport): string {
         .map(([m, c]) => `${m}×${c}`)
         .join(", ") || "-";
     const verdicts =
-      a.verdicts.approve + a.verdicts.changes
-        ? `  [verdicts: ${a.verdicts.approve} approve, ${a.verdicts.changes} changes]`
+      a.verdicts.approve + a.verdicts.changes + (a.verdicts.inconclusive ?? 0)
+        ? `  [verdicts: ${a.verdicts.approve} approve, ${a.verdicts.changes} changes${a.verdicts.inconclusive ? `, ${a.verdicts.inconclusive} inconclusive` : ""}]`
         : "";
     const denied = a.denied ? `  [denied: ${a.denied}]` : "";
     L.push(

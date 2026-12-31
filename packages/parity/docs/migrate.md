@@ -883,8 +883,9 @@ end. A second loop on the same page waits for the first.
   `step-stop {outcome}`. Outcomes are `ok`, `changes`, `inconclusive`, `failed`, `lost`; a command that could
   not run, or that exits 0 or 1 without its result, is `failed`, and never `ok`. `route check` and `qa file`
   count by the event they write, not by their exit code. The measurement counts by its new reading.
-- **What a person does.** The hub does not merge, sign in, check out, run the break-it probes or the
-  benchmark. It parks a question that names the step, and the loop ends `waiting`. The answer is the step's outcome: `done` passes it,
+- **What a person does.** The hub does not sign in, check out, run the break-it probes or the benchmark, and it
+  merges only where the contract lets it (`docs/hub.md`, "Who merges"). It parks a question that names the step,
+  with the reason a merge was refused, and the loop ends `waiting`. The answer is the step's outcome: `done` passes it,
   `failed` sends it back, and any other text counts as no verdict. A gate or a QA whose PR has no deploy of its
   current head after 15 minutes is asked for in the same way. A deploy whose status is `failure` or `error` is not
   waited for: the step counts as refused, and the writer gets the deploy's log URL.
@@ -945,7 +946,8 @@ loop does not call it yet. It holds `.parity/porting.lock` while its process liv
   times at most, and a fix that drops a ported file is red too. Twice no verdict (an install that fails) is a
   question, not the builder's work.
 - **One PR per batch.** With nothing left and the build and gates green, the batch (`parity/port-<n>-<id>`) becomes one PR to `target.branch`,
-  and a person merges it. GitHub says that it is merged, not the answer.
+  and a person merges it: the hub's own merge refuses a batch nothing reviewed or QA'd, and the question says so.
+  GitHub says that it is merged, not the answer.
 - **Questions.** A component with no known source (`retry`, `from-capture`, `skip`), or with two failed attempts
   (`retry`, `skip`). The others go on; the PR waits for all of them.
 - **Limits.** Each dispatch has its own, and all of them together `budget.porting` `{usd, turns, dispatches}`
@@ -1003,12 +1005,19 @@ asks again. One answer at a time: run a page's loop, move the phase, park a ques
   `run: discovery`, which only `retry` goes on from. A discovery killed before its end left none, so it runs
   again. Only this visit's ends count: setting the phase back to `discovery` starts it over.
 - **Plan and target repository.** `reconcile` and `repo-setup` are steps the same way: `reconcile` runs
-  `runPlan` (`plan-end`, `planned` moves to `repo-setup`), and `repo-setup` runs `runTargetRepo`
+  `runPlan` once the inventory is there (`plan-end`, `planned` moves to `repo-setup`), and `repo-setup` runs `runTargetRepo`
   (`target-repo-end`, `ready` moves to `template-bootstrap`, or to `framework-upgrade` when `state.kind` is
   `framework-upgrade`). The same rules hold: the contract first, a parked question waited on by its id, two
   failures in a row ask a person. Each step runs on the organization's credentials when people sign in; with no
   GitHub credential the step fails with the reason. `client-notes` is a step too (docs/hub.md, "The
   client-notes phase"), and a client's note stays a proposal only a person turns into a decision.
+- **Porting by slices (#1078).** A run enters `porting` for one slice at a time: the shared components and the first
+  page (the active milestone's, else home), then the pages of one kind (product, listing, search), then the rest;
+  a milestone's pages come before the site's. Each slice is a batch and a PR of its own; once it is merged and
+  builds, `content`, `catalog` and `nav-strategy` run again (what they did already is not repeated) and its pages
+  go through their loop, and only then does the next page send the run back to `porting`. The record is the
+  `phase-change` into `porting` with `slice: [paths]` (`src/hub/slices.ts`): there is no second plan. A run that
+  entered porting without it, or whose pair has a transpiler, keeps the old order: the milestone at once.
 - **Porting and the green build.** `porting` and `build-green` run `runPorting` (`src/hub/porting.ts`), after the
   preflight, and read its `porting-end` (only this visit's): `stop/ported` moves `porting` to `build-green`; in
   `build-green` the same loop builds the target at its head, and `ported` there parks `run: phase build-green` for

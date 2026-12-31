@@ -557,7 +557,7 @@ async function run(input: DispatchInput, deps: DispatchDeps, x: Context): Promis
     if (verdict)
       emitEvent(dir, "review-verdict", {
         ...task,
-        verdict: verdict.approved ? "approve" : "changes",
+        verdict: verdict.verdict,
         by: input.agent,
         reasons: verdict.reasons,
         detail: verdict.detail,

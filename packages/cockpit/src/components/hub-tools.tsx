@@ -119,7 +119,7 @@ export function ToolsBody({ t }: { t: ToolsReport | null | undefined }) {
   );
 }
 
-export function ToolsPanel({ refresh }: { refresh: unknown }) {
+export function ToolsPanel({ refresh }: { refresh?: unknown } = {}) {
   const t = usePoll(loadTools, refresh, 60000);
   return (
     <Section title={S.section.tools} right={t && !t.noData ? `${n(t.shell.calls)} chamadas de shell · ${t.dispatches.read} despachos` : undefined}>

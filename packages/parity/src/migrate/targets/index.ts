@@ -11,6 +11,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { skill } from "../../llm/skill.ts";
 import type { ThemeBundle } from "../../types/migrate.ts";
+import { setStoreId } from "../vtex/public-commerce.ts";
 import { buildFastStoreNextTheme } from "./faststore-next.ts";
 import { buildFastStoreTheme } from "./faststore-v4.ts";
 import { buildTanstackDecoTheme, setWorkerIdentity } from "./tanstack-deco.ts";
@@ -40,7 +41,21 @@ export interface Target {
    * latest fixes), and where the starter theme lands in it. It may be a private repository: the GitHub credential
    * the run copies with needs read access to it. Absent = this target has no template to copy.
    */
-  bootstrap?: { template: string; themeAt: string };
+  bootstrap?: {
+    template: string;
+    themeAt: string;
+    /**
+     * Where the copy names the store's VTEX account, set to the one the detection found (`migrate/vtex/public-commerce.ts`).
+     * Absent: the target reads its account from somewhere the copy does not write.
+     */
+    account?: {
+      file: string;
+      set: (
+        text: string,
+        account: string,
+      ) => { text: string; changed: boolean } | { error: string };
+    };
+  };
   /** Framework major this target emits (`tanstack-deco`: @decocms/blocks 8). Absent: not versioned. */
   frameworkMajor?: number;
   /** What the hub's `workflows` step does for this target (`hub/workflows.ts`). Absent: it has nothing to do. */
@@ -55,6 +70,12 @@ export interface Target {
    * `cms-writer`. Absent = the content is in the repository (decofiles), and the step has nothing to write.
    */
   cms?: "vtex-cms";
+  /**
+   * How a live-only run's content reaches this target, with no source repository to copy it from: `decofiles` = the
+   * hub's `content` step writes what the capture saw as `.deco/blocks/*.json` on the migration branch
+   * (`hub/content-decofiles.ts`). Absent = such a run has no content writer for this target, and says so.
+   */
+  liveContent?: "decofiles";
 }
 
 export interface TargetWorkflows {
@@ -140,8 +161,12 @@ const FASTSTORE_NEXT: Target = {
   bootstrap: {
     template: "deco-sites/faststore-next-template",
     themeAt: "src/styles/starter-theme.css",
+    // Commerce is the store's public APIs, keyed by its account alone: no secret to ask for.
+    account: { file: "discovery.config.js", set: setStoreId },
   },
   platformLogin: true,
+  // Its content is decofiles in the repository: a VTEX IO store seen only from outside still gets its pages.
+  liveContent: "decofiles",
 };
 
 const TANSTACK_DECO: Target = {

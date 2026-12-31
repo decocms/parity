@@ -30,7 +30,17 @@ export async function intakeApi(
     const url = query.get("url") ?? "";
     if (!/^https?:\/\//i.test(url)) return { status: 400, json: { error: "url must be http(s)" } };
     try {
-      return { status: 200, json: await detectUrl(url) };
+      // What the person can open of the store (`yes` | `none`), as the form asks it: picks the FastStore target.
+      const access = (k: string) => {
+        const v = query.get(k);
+        return v === "yes" || v === "none" ? v : undefined;
+      };
+      return {
+        status: 200,
+        json: await detectUrl(url, undefined, {
+          access: { repo: access("repo"), config: access("config") },
+        }),
+      };
     } catch (e) {
       return { status: 502, json: { error: (e as Error).message } };
     }

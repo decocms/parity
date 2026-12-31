@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fitChip, machineChips } from "../../../cockpit/src/lib/machine.ts";
+import { fitChip, machineChips, machineLimit } from "../../../cockpit/src/lib/machine.ts";
 import { type CapacityInputs, decideCapacity } from "../../src/commands/capacity.ts";
 import { capacityParams } from "../../src/hub/milestones.ts";
 
@@ -98,5 +98,24 @@ describe("machine chips", () => {
     expect(fitChip(view({ availableGB: 5.5 }))).toMatchObject({ text: "cabem 2 · RAM", tone: "neutral" });
     expect(fitChip(view({ availableGB: 1 }))).toMatchObject({ text: "sem folga · RAM", tone: "bad" });
     expect(fitChip(view({ freeDiskGB: null })).tone).toBe("unknown");
+  });
+});
+
+describe("the header's one machine chip (#1075)", () => {
+  it("a healthy machine shows nothing", () => {
+    expect(machineLimit(view())).toBeNull();
+    expect(machineLimit(null)).toBeNull();
+  });
+  it("one chip, the worst measure, with what to do in its title", () => {
+    const l = machineLimit(view({ availableGB: 1 }));
+    expect(l?.tone).toBe("bad");
+    expect(l?.text).toMatch(/^RAM /);
+    expect(l?.title).toContain("O que fazer");
+  });
+  it("an unreadable measure alone limits nothing a person can act on", () => {
+    expect(machineChips(view({ load1: null }))?.find((c) => c.id === "cpu")?.tone).toBe("unknown");
+    const l = machineLimit(view({ load1: null }));
+    // Either nothing, or a chip that is about room, never one that calls the unreadable measure "ok".
+    if (l) expect(l.text).toBe("máquina sem folga");
   });
 });

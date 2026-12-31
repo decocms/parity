@@ -23,6 +23,7 @@ import { capacityView, milestonesReport } from "../hub/milestones.ts";
 import { readiness } from "../hub/readiness.ts";
 import { routesPreviewFor, routesScopeView } from "../commands/routes.ts";
 import { loadCoverage } from "../migrate/coverage.ts";
+import { inventoryView } from "../hub/inventory-step.ts";
 import { capabilitiesView, previewCapabilities, writeCapabilities } from "../scope/capabilities.ts";
 import { writeRoutesScope } from "../scope/routes.ts";
 import { readTasks } from "../task/inbox.ts";
@@ -532,6 +533,9 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
       // The rows the overview leaves out (it is polled): the coverage list asks for them on its own.
       case "/api/coverage":
         return { status: 200, body: loadCoverage(opts.dir, output) };
+      // The store's inventory and how much of it is migrated (#1066); `inventory: null` = never run, never "empty".
+      case "/api/inventory":
+        return { status: 200, body: inventoryView(opts.dir, output) };
       case "/api/usage":
         return {
           status: 200,

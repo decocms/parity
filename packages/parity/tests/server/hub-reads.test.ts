@@ -250,6 +250,8 @@ describe("the tool answers what the route answers", () => {
     "/api/coverage": "rows",
     "/api/events": "port the Header",
     "/api/hub": '"phase":"fix"',
+    // No inventory in the fixture: the route says so, never an empty one.
+    "/api/inventory": '"inventory":null',
     "/api/migrations": "Acme",
     "/api/milestones": "milestones",
     "/api/overview": "Header",

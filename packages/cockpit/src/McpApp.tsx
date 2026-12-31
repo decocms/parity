@@ -10,7 +10,8 @@ import { ScoreChart, roundScores } from "./components/hub-dashboard.tsx";
 import { GoLive } from "./components/hub-golive.tsx";
 import { HomeScreen } from "./components/hub-home.tsx";
 import { StatusDot, Empty, ReadFailed, Section, Skeleton } from "./components/hub-parts.tsx";
-import { OverviewScreen, RoundCard } from "./components/hub-overview.tsx";
+import { RoundCard } from "./components/hub-overview.tsx";
+import { MigrationHome, useHome } from "./components/hub-migration-home.tsx";
 import { PagesScreen } from "./components/hub-pages.tsx";
 import { RoutesSection } from "./components/hub-routes.tsx";
 import { SessionsScreen } from "./components/hub-sessions.tsx";
@@ -228,6 +229,9 @@ function Run({ bridge, host, onContext, onBack, onRefused }: HostProps & { onBac
     };
   }, [refresh]);
 
+  // The first screen's card: in a host the run route is not there, so it reads the event log's status (homeState).
+  const { ctl, home } = useHome({ name: urls.prodUrl ? new URL(urls.prodUrl).host : "A migração", hub: held.current.hub ? hub : answered.run === "failed" ? null : undefined, questions, questionsRead: answered.run !== "failed", events, eventsRead: logError === null ? "loading" : logError ? "failed" : "ok", onChanged: () => void refresh(), beat: reads });
+
   // Iframes of external sites do not belong in a host view: pages open in the browser instead.
   const origin = urls.candUrl ?? urls.prodUrl;
   const openPage = (p: string) => {
@@ -269,7 +273,7 @@ function Run({ bridge, host, onContext, onBack, onRefused }: HostProps & { onBac
         </header>
         {stale && <p role="status" className="shrink-0 border-b border-border px-3 py-1 text-xs text-tone-bad">{S.mcp.stale}</p>}
         <main className="flex min-h-0 flex-1 flex-col overflow-auto">
-          {screen === "overview" && <OverviewScreen hub={hub} plan={plan} library={library} events={events} questions={questions} onRefresh={refresh} onOpen={openLink} />}
+          {screen === "overview" && <MigrationHome home={home} ctl={ctl} hub={hub} plan={plan} library={library} events={events} eventsRead={logError === null ? "loading" : logError ? "failed" : "ok"} questions={questions} onRefresh={() => void refresh()} onOpen={openLink} />}
           {screen === "board" && (
             <BoardScreen hub={hub} start={start?.lens} read={at.plan} plan={plan} library={library} events={events} tasks={tasks} pages={plan?.pages.map((p) => p.path) ?? []} urls={urls} onOpenPage={openPage} onChanged={() => void refresh()} onSide={(c) => openPage(c.pages[0] ?? "/")} />
           )}

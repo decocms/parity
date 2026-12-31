@@ -22,7 +22,7 @@ const list = (o: Record<string, number>) =>
     .map(([x, n]) => `${x} ${n}`)
     .join(", ");
 const ids = (xs: string[]) =>
-  xs.length ? ` [${xs.slice(0, 5).join(", ")}${xs.length > 5 ? ", …" : ""}]` : "";
+  xs.length ? ` [${xs[0]}${xs.length > 1 ? ` +${xs.length - 1}, --json` : ""}]` : "";
 
 export function renderTools(r: ToolUsageReport): string {
   const d = r.dispatches;

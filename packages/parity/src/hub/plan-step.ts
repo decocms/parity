@@ -13,13 +13,18 @@
  *     capture, and rows the capture no longer sees keep what was decided on them.
  *   - While the contract keeps the source's navigation, production is measured for it once the plan is written,
  *     and a measurement that fails is said in the end (`navigation`), never a failed plan.
+ *   - The inventory is there first (the run router waits for it), and the capture is asked for one page of each of
+ *     its templates in scope: a template in no plan is one nobody migrates. One left with no page is said in the end
+ *     (`uncovered`), never passed over.
  *   - A capture with no page in scope is a failure with its reason, and writes nothing: an empty plan would
  *     read as "nothing left to migrate" to every reader after it.
  */
 import { join, resolve } from "node:path";
 import { emitEvent } from "../events.ts";
+import { normPath } from "../migrate/coverage.ts";
+import { inventoryProgress, loadInventory } from "../migrate/inventory.ts";
 import { loadPlan, mergePlanDecisions, savePlan } from "../migrate/plan.ts";
-import { filterInScope, resolveRoutesScope } from "../scope/routes.ts";
+import { type RoutesScope, filterInScope, inScope, resolveRoutesScope } from "../scope/routes.ts";
 import { contractGate, runSettings } from "./contract.ts";
 import { dirExists, readJson } from "./data.ts";
 import { withWriteLock } from "./dir-lock.ts";
@@ -37,6 +42,8 @@ export type PlanOutcome =
       /** Rows whose decision came from the plan already on record. */
       carried: number;
       keptUncaptured: string[];
+      /** Templates of the inventory in scope that no page of the plan stands for, with the example asked for. */
+      uncovered?: Array<{ template: string; page: string }>;
       /** Absent = the contract does not keep the source's navigation. */
       navigation?: RecordedNavigation;
     }
@@ -66,6 +73,34 @@ export function lastPlan(
 /** Where the capture writes, stable per host so a second run resumes (`state-layout.md`, `migrate/`). */
 export const captureOut = (dir: string) => join(dir, "migrate");
 
+/** The inventory's templates in scope, each with the page that stands for it. */
+function templatesInScope(dir: string, scope: RoutesScope | null) {
+  return (loadInventory(dir)?.templates ?? []).flatMap((t) => {
+    const pages = [...t.examples, ...t.members].filter(
+      (p) => !scope || inScope(normPath(p), scope),
+    );
+    // `--pages` is comma-separated: a path with a comma cannot be asked for, so another of the template's is.
+    const page = pages.find((p) => !p.includes(",")) ?? pages[0];
+    return page ? [{ id: t.id, kind: t.kind, page }] : [];
+  });
+}
+
+/**
+ * The pages the capture is told to take, or none without an inventory (it picks its own then). What it would have
+ * picked stays: home and the automatic listing and product page, unless the inventory read that kind; or the literal
+ * routes of the scope.
+ */
+function pagesToCapture(dir: string, scope: RoutesScope | null): string[] {
+  const templates = templatesInScope(dir, scope);
+  if (!templates.length) return [];
+  const has = (kind: string) => templates.some((t) => t.kind === kind);
+  const own = scope
+    ? scope.allow.filter((a) => !a.includes("*"))
+    : ["/", ...(has("plp") ? [] : ["category-auto"]), ...(has("pdp") ? [] : ["pdp-auto"])];
+  const pages = [...own, ...templates.map((t) => t.page)].filter((p) => !p.includes(","));
+  return [...new Map(pages.map((p) => [normPath(p), p])).values()];
+}
+
 /** The `capture` arguments for this migration's source, or why there are none. */
 export function captureArgs(dir: string, state: Json): { args: string[] } | { reason: string } {
   const src: Json = state.source ?? {};
@@ -80,6 +115,8 @@ export function captureArgs(dir: string, state: Json): { args: string[] } | { re
   if (routes.state === "invalid")
     return { reason: `routes.json cannot be read (${routes.reason}): the owner fixes it` };
   if (routes.state === "valid") args.push("--routes", routes.file);
+  const pages = pagesToCapture(dir, routes.state === "valid" ? routes.scope : null);
+  if (pages.length) args.push("--pages", pages.join(","));
   switch (src.confirmed) {
     case "repo":
       if (typeof src.repo !== "string" || !dirExists(src.repo))
@@ -157,6 +194,10 @@ export async function runPlan(o: PlanOptions, deps: PlanDeps = {}): Promise<Plan
     // Read again under the lock: the run loop writes `closed` and `claim` on the same file.
     const merged = mergePlanDecisions(fresh, loadPlan(dir));
     savePlan(dir, merged.plan);
+    const open = new Set(inventoryProgress(loadInventory(dir), merged.plan).uncovered);
+    const uncovered = templatesInScope(dir, scope)
+      .filter((t) => open.has(t.id))
+      .map((t) => ({ template: t.id, page: t.page }));
     out = {
       status: "planned",
       pages: {
@@ -165,6 +206,7 @@ export async function runPlan(o: PlanOptions, deps: PlanDeps = {}): Promise<Plan
       },
       carried: merged.carried.length,
       keptUncaptured: merged.keptUncaptured,
+      ...(uncovered.length ? { uncovered } : {}),
     };
   });
   const merged = out as PlanOutcome | null;

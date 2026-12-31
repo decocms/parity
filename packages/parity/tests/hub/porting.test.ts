@@ -57,6 +57,32 @@ describe("a page from zero", () => {
     expect(git(s.remote, "branch", "--list", "parity/*").split("\n")).toHaveLength(1);
   });
 
+  it("asks for the batch's merge with why the hub did not make it: nothing reviewed or QA'd it (#1078)", async () => {
+    s.put("migration.json", {
+      ...JSON.parse(readFileSync(join(s.dir, "migration.json"), "utf8")),
+      autonomy: {
+        ...{ mode: "autonomous", confirmedAt: "2026-01-01T00:00:00.000Z" },
+        contract: { merge: { by: "hub", repo: "acme/store", base: "trunk", migrationOnly: true } },
+      },
+    });
+    s.only("Hero");
+    const merged: number[] = [];
+    const merger = {
+      read: async () => {
+        throw new Error("not to be read: the verdicts refuse first");
+      },
+      merge: async (_: string, n: number) => {
+        merged.push(n);
+      },
+    };
+    expect(await s.run(good, { merger })).toMatchObject({ end: "waiting" });
+    expect(merged).toEqual([]);
+    const q = open();
+    expect(q.map((x) => x.blocks)).toEqual(["porting: merge PR 1"]);
+    expect(q[0]?.question).toMatch(/The hub did not merge it: there is no review verdict\./);
+    expect(s.events("merge-refused")).toHaveLength(1);
+  });
+
   it("gives a porter its files, its measured data and where to put it", async () => {
     s.put("manifest.json", {
       timestamp: "x",
@@ -93,6 +119,31 @@ describe("a page from zero", () => {
     s.only("Hero");
     await s.run(good);
     expect(s.seen[0]?.prompt).toMatch(/^References: .*skills\/source-vtex-io\/SKILL\.md/m);
+  });
+
+  it("tells a porter of a live-only VTEX IO store where commerce comes from: the account's public APIs, no secret", async () => {
+    s.cleanup();
+    const live = {
+      ...{ prodUrl: "https://shop.example.com", kind: "live-only" },
+      ...{ liveKind: "vtex-io", confirmed: "live-only", vtexAccount: "acme" },
+    };
+    s = store({ source: live });
+    s.only("Hero");
+    const file = join(s.dir, "migration-plan.json");
+    const plan = JSON.parse(readFileSync(file, "utf8"));
+    s.put("migration-plan.json", { ...plan, target: { name: "faststore-deco-file" } });
+    await s.run(good);
+    const line = /^commerce: (.*)$/m.exec(s.seen[0]?.prompt ?? "")?.[1] ?? "";
+    expect(line).toContain("public VTEX APIs of account acme (from state), no secret");
+    expect(line).toContain("https://acme.vtexcommercestable.com.br/api/checkout/pub/orderForm");
+    expect(line).toContain("Open, not to be built: login");
+    expect(s.seen[0]?.prompt).toContain("target_file: src/components/sections/Hero.tsx");
+  });
+
+  it("false positive: a porter with the source's repository gets no commerce line", async () => {
+    s.only("Hero");
+    await s.run(good);
+    expect(s.seen[0]?.prompt).not.toMatch(/^commerce:/m);
   });
 
   it("tells a porter where production renders the component, with the rule to keep it", async () => {

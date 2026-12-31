@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import { statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { join } from "node:path";
@@ -10,6 +11,10 @@ export const isHubCookie = (pair: string) => /^(?:__Host-)?parity_hub(?:_\w+)?=/
 
 /** Digits all the way: `127.example.com` is a name anyone can register and point here. */
 export const isLoopback = (host: string) => host === "localhost" || host === "::1" || /^127(?:\.\d{1,3}){3}$/.test(host);
+
+export const sha = (s: string) => createHash("sha256").update(s).digest();
+/** Constant-time and length-blind. */
+export const safeEq = (a: string, b: string) => timingSafeEqual(sha(a), sha(b));
 
 export function cookieOf(req: IncomingMessage, name: string): string | null {
   for (const part of (req.headers.cookie ?? "").split(";")) {
