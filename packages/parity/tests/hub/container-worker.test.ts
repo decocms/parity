@@ -14,6 +14,7 @@ import { type Server, createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { dirname, join, relative } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { shipBrief } from "../../src/hub/container-brief.ts";
 import {
   MAX_LINE,
   bindWorker,
@@ -696,6 +697,41 @@ describe("what a brief names reaches the container", () => {
     writeFileSync(findings, JSON.stringify({ "F-1": { evidence: `${r.dir}/../.env` } }));
     await refused("");
     expect(calls()).not.toMatch(/^run /m);
+  }, 60_000);
+
+  it("never walks a root named with a last slash or a `..` back to it: it holds every worktree (#1030 review)", () => {
+    const m = migration();
+    const output = dirname(dirname(dirname(m.shot)));
+    const secrets = [join(r.dir, "worktrees", "other", ".env"), join(output, "other", ".env")];
+    for (const f of secrets) {
+      mkdirSync(dirname(f), { recursive: true });
+      writeFileSync(f, "SECRET=nope\n");
+    }
+    const findings = join(r.dir, "qa", "r1-x", "findings.json");
+    const brief = briefOf("fixer", m);
+    const shipped = (extra: string) => {
+      const out = shipBrief(`${brief}${extra}`, "fixer", r.dir);
+      if ("refused" in out) throw new Error(out.refused);
+      return Object.keys(out.files);
+    };
+    const base = shipped("");
+    // What the brief names on its own: the floor, so "no `.env`" below is not a walk over nothing.
+    expect(base.length).toBeGreaterThanOrEqual(3);
+    const lines = [r.dir, `${r.dir}/`, `${r.dir}/qa/../`, `${r.dir}/qa/..`, output, `${output}/`];
+    for (const line of lines) {
+      // In the brief, and in a file it names (a container writes some of those).
+      expect(shipped(`\nread: ${line}`), line).toEqual(base);
+      writeFileSync(findings, JSON.stringify({ "F-1": { evidence: m.shot, also: line } }));
+      expect(shipped(""), line).toEqual(base);
+      writeFileSync(findings, JSON.stringify({ "F-1": { evidence: m.shot } }));
+    }
+    // A folder named with its slash still goes in, at a path that is there in the container.
+    const folder = shipBrief(`${brief}\nread: ${r.dir}/qa/r1-x/`, "fixer", r.dir);
+    if ("refused" in folder) throw new Error(folder.refused);
+    expect(Object.keys(folder.files)).toContain(".parity/qa/r1-x/findings.json");
+    expect(folder.prompt).toMatch(/^read: \/parity-task\/\.parity\/qa\/r1-x$/m);
+    // And climbing out is still refused.
+    expect(shipBrief(`${brief}\nread: ${r.dir}/../.env`, "fixer", r.dir)).toHaveProperty("refused");
   }, 60_000);
 
   it("ships a path whose `..` stays inside `.parity/`, as the path it resolves to", async () => {
