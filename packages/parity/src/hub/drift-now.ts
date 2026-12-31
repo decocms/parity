@@ -197,10 +197,14 @@ export function driftView(
               ? "cards"
               : r.question
                 ? "question"
-                : "clean";
+                : r.status === "clean"
+                  ? "clean"
+                  : "inconclusive";
       return {
         ...ask,
-        ...{ state: "ended", outcome, endedAt: e.ts, reason: r.reason },
+        ...{ state: "ended", outcome, endedAt: e.ts },
+        // Changes found, and neither a card nor a question came of them: said, never "nothing changed".
+        reason: r.reason ?? `${r.found ?? 0} change(s) found, and no new card or question`,
         ...{ cards: r.cards.length, pages: r.cardPages, question: r.question },
         ...(outcome === "cards" ? { roundOpened: opened.has(ask.id) } : {}),
       };

@@ -90,6 +90,7 @@ read whole — not with `cat`, not with the Read tool.
 | `run-loop.lock` | — (not read by agents) | `parity loop run --run` (src/hub/run-loop.ts): the run's lease, held while that process lives |  |
 | `porting.lock` | — (not read by agents) | the hub's porting loop (src/hub/porting.ts): its lease, held while that process lives |  |
 | `pane.json` | — (not read by agents) | the autonomy-loop hook |  |
+| `drift-now.lock` | — (not read by agents) | the hub's reading of the source's changes asked by hand (src/hub/drift-now.ts): held while it reads |  |
 | `context-restart.lock` | — (not read by agents) | the context-restart hook |  |
 | `resume.log` ⚠ grows | — (not read by agents) | the resume spawner |  |
 | `inbox.jsonl` ⚠ grows | — (not read by agents) | `parity task` / the hub inbox |  |

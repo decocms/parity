@@ -1,6 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emitEvent } from "../../src/events.ts";
 import { readEvents } from "../../src/hub/data.ts";
 import { askDrift, driftNowOf, driftView, liveOnly, runDriftNow } from "../../src/hub/drift-now.ts";
@@ -8,6 +8,7 @@ import { type GoLiveSourcesDeps, runGoLiveSources } from "../../src/hub/go-live-
 import { loadRunInput } from "../../src/hub/run-router-input.ts";
 import { type RunDecision, runRoute } from "../../src/hub/run-router.ts";
 import { answerQuestion, readQuestions } from "../../src/questions.ts";
+import { startHub } from "../../src/server/hub.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 let tmp: ReturnType<typeof makeTmpDir>;
@@ -349,5 +350,51 @@ describe("the run router and an ask", () => {
     const d = runRoute({ ...s, ceiling: { question: "q", why: "spent" } });
     expect(d.do).toBe("park");
     expect(existsSync(join(dir, "qa"))).toBe(false);
+  });
+});
+
+describe("the ask in the hub", () => {
+  it("changes that became neither a card nor a question are never shown as nothing changed", () => {
+    emitEvent(dir, "drift-ask", { id: "d-1", by: "admin" });
+    const reading = { source: "drift", status: "findings", found: 2, cards: [], cardPages: [] };
+    emitEvent(dir, "drift-now-end", { id: "d-1", round: 2, reading: { ...reading, unfiled: [] } });
+    expect(driftView(dir, undefined, false)[0]).toMatchObject({
+      outcome: "inconclusive",
+      reason: expect.stringMatching(/^2 change/),
+    });
+  });
+
+  it("only an admin asks; with no run it is read at once, and a live-only source is refused", async () => {
+    // No plan: the reading ends before it would start a command.
+    rmSync(join(dir, "migration-plan.json"));
+    const h = await startHub({
+      ...{ port: 0, token: "hub-token", adminToken: "admin-token", uiDir: "" },
+      migrations: [{ id: "alpha", dir }],
+      settingsFile: join(tmp.path, "hub-settings.json"),
+    });
+    const call = (method: string, admin?: string) =>
+      fetch(`${h.url}/api/drift-now`, {
+        method,
+        headers: {
+          authorization: "Bearer hub-token",
+          ...(admin ? { "x-parity-admin": admin } : {}),
+        },
+      });
+    try {
+      expect((await call("POST")).status).toBe(403);
+      expect(readEvents(dir).filter((e) => e.type === "drift-ask")).toHaveLength(0);
+      expect((await call("POST", "admin-token")).status).toBe(202);
+      await vi.waitFor(async () =>
+        expect((await (await call("GET")).json()).asks).toMatchObject([
+          { by: "admin", state: "ended", outcome: "inconclusive" },
+        ]),
+      );
+      put("migration.json", { ...state(), source: { kind: "live-only" } });
+      expect(await (await call("GET")).json()).toMatchObject({ liveOnly: true });
+      expect((await call("POST", "admin-token")).status).toBe(409);
+      expect(ends()).toHaveLength(1);
+    } finally {
+      await h.close();
+    }
   });
 });

@@ -179,6 +179,7 @@ export const PARITY_ENTRIES: readonly LayoutItem[] = [
   internal("run-loop.lock", "`parity loop run --run` (src/hub/run-loop.ts): the run's lease, held while that process lives"),
   internal("porting.lock", "the hub's porting loop (src/hub/porting.ts): its lease, held while that process lives"),
   internal("pane.json", "the autonomy-loop hook"),
+  internal("drift-now.lock", "the hub's reading of the source's changes asked by hand (src/hub/drift-now.ts): held while it reads"),
   internal("context-restart.lock", "the context-restart hook"),
   internal("resume.log", "the resume spawner", { neverReadWhole: true }),
   internal("inbox.jsonl", "`parity task` / the hub inbox", { neverReadWhole: true }),
