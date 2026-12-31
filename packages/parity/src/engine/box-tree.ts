@@ -104,7 +104,7 @@ export function isGeneratedId(value: string): boolean {
  * `body>script[1] rect.offsetY 318px → -20px  -338`. Large numbers about
  * elements that do not render, sorted above everything real.
  */
-const NON_RENDERED = ["script", "style", "link", "meta", "template", "noscript", "title", "head"];
+export const NON_RENDERED = ["script", "style", "link", "meta", "template", "noscript", "title", "head"];
 
 export interface BoxNode {
   /** Structural path from the subtree root, e.g. `header>div[0]>a[2]`. */

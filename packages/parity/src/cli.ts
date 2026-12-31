@@ -2584,11 +2584,11 @@ program
   .requiredOption("--cand <url>", "Candidate URL")
   .option(
     "--golden <dir>",
-    "A --record recording: prod's full-page frame, its repeat (noise floor) and box tree come from it, so only the candidate is loaded (seconds, prod untouched). Full-page mode with preset viewports only; anything it cannot answer (--selector, a literal WxH size, --prod-cookie/--prod-storage-state, a page or viewport it lacks) reads prod live from --prod (or the recording's prod URL) and says so on stderr.",
+    "A --record recording: prod's full-page frame, its repeat (noise floor) and box tree come from it, so only the candidate is loaded (seconds, prod untouched). With --selector, prod's side is cut from that frame by the element's box in the recorded page. Preset viewports only; anything it cannot answer (a selector the recorded page does not place on exactly one element, a literal WxH size, --prod-cookie/--prod-storage-state, a page or viewport it lacks) reads prod live from --prod (or the recording's prod URL) and says so on stderr.",
   )
   .option(
     "--selector <sel>",
-    "Compare only this section instead of the whole page. Without it the comparison is full-page.",
+    "Compare only this section instead of the whole page. Without it the comparison is full-page. In section mode the element's own box is compared too: an x offset or a width change fails, a move down (what sits above it) and its gaps to its neighbours are named and left.",
   )
   .option(
     "--cand-selector <sel>",
