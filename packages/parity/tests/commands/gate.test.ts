@@ -89,6 +89,35 @@ describe("judgeGate: each regression kind blocks (exit 1)", () => {
 });
 
 describe("judgeGate: false positives stay quiet", () => {
+  it("an uncaught error the baseline has on another page is said, not blocked; any other new one still is", () => {
+    const thrown = (key: string) => ({
+      cls: "uncaught" as const,
+      key: `uncaught:${key}`,
+      text: "",
+    });
+    const at = (errors: GateEntry["errors"], pdp: GateEntry["errors"]) =>
+      judgeGate({
+        observations: [obs(entry({ errors }))],
+        baseline: {
+          formatVersion: 1,
+          entries: {
+            [gateKey("/", "mobile")]: entry(),
+            [gateKey("/p", "mobile")]: entry({ errors: pdp }),
+          },
+        },
+      });
+    const race = at([thrown("cart is not ready")], [thrown("cart is not ready")]);
+    expect(race).toMatchObject({ exit: 0, cells: [{ verdict: "unchanged" }] });
+    expect(race.cells[0]?.reason).toContain("the baseline has it on /p::mobile");
+    const both = at(
+      [thrown("cart is not ready"), thrown("x is undefined")],
+      [thrown("cart is not ready")],
+    );
+    expect(both.exit).toBe(1);
+    expect(both.cells[0]?.reason).toBe("new uncaught: x is undefined");
+    // A section that crashes here is this page's defect, wherever else it already crashed.
+    expect(at([crash("Shelf")], [crash("Shelf")]).exit).toBe(1);
+  });
   it("height within tolerance (4%) and under the pixel floor", () => {
     expect(judge({ pageHeight: 5200 }).cells[0]?.verdict).toBe("unchanged");
     expect(judge({ pageHeight: 950 }, { pageHeight: 1000 }).cells[0]?.verdict).toBe("unchanged");
