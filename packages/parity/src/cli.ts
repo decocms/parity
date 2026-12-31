@@ -3018,7 +3018,7 @@ program
 program
   .command("hub")
   .description(
-    "Serve the running migration to a phone and to MCP clients: run state (an alert when the loop stopped), agents, live events, rounds, hunter findings, the queue, parked questions you can answer, and owner tasks you can send (appended to inbox.jsonl). The cockpit app at / (the lite page at /lite) and a Streamable HTTP MCP endpoint at /mcp whose RUN_OVERVIEW tool opens the same page as an MCP App (ui://parity/hub). Read-only except the inbox and answers: it never starts a run, opens a PR or edits the plan. A non-loopback --host requires a token.",
+    "Serve the running migration to a phone and to MCP clients: run state (an alert when the loop stopped), agents, live events, rounds, hunter findings, the queue, parked questions you can answer, and owner tasks you can send (appended to inbox.jsonl). The cockpit app at / (the lite page at /lite) and a Streamable HTTP MCP endpoint at /mcp whose RUN_OVERVIEW tool opens the same page as an MCP App (ui://parity/hub). With the admin token (or as an admin signed in) it also launches, starts and pauses migrations; without it, read-only except the inbox and answers. A non-loopback --host requires a token.",
   )
   .option(
     "--dir <dir>",
