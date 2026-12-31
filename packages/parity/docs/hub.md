@@ -964,7 +964,7 @@ A target whose host deploys each push keeps using that deploy, read from GitHub 
   its recorded pid is alive AND runs in its recorded directory (`/proc` on Linux, `lsof` on macOS), never by name
   or port. The run loop closes every preview on record when it takes the run's lease (a dead holder's left-overs)
   and before it lets the lease go.
-- **Bounded.** At most `budget.maxPreviews` (default 4) at once, and only when `parity capacity` admits one more;
+- **Bounded.** At most `budget.maxPreviews` (default 4) at once, and beside another task's only when `parity capacity` admits one more;
   readiness has a 120 s deadline. A refused start says why where the preview was needed.
 - **A failed build or start** is the author's finding: the gate, deterministic or QA step of that commit ends
   `changes` with the log's end, as a failed deploy does.
