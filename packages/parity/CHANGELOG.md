@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   each slice's run used to rewrite it with its own pages only. A porter is now told the app a component comes from, and
   its decision, also when the DOM named the row (`reviews`) and not its block: the CSS handles of its captured markup
   (`<vendor>-<app>-<major>-x-…`) name the app.
+  A row that only holds the app's widget is told so, and is still built when the app is left out; a row
+  the app drew whole is skipped then.
 * **QA lists every defect in one pass, and the fixer reads the whole of each.** On a real run one card was refused
   four times, each for one new defect, with a build, a review and a QA between them. QA now goes through every
   viewport and every page a shared change reaches before it answers; a verdict that names a defect goes to the fixer

@@ -268,7 +268,15 @@ describe("deciding", () => {
     const view = appsView(dir);
     // Named `reviews` by the capture's heuristic, never `reviews-widget`: only the classes IO rendered say whose it is.
     const html = `<section class="reviews-vendor-widget-2-x-container vtex-flex-layout-0-x-flexRow"><h3>Reviews</h3></section>`;
-    expect(appsByHandles(view, html).map((a) => a.id)).toEqual(["reviews-vendor.widget@2.x"]);
+    const said = (h: string) => appsByHandles(view, h).map((a) => [a.app.id, a.nested]);
+    expect(said(html)).toEqual([["reviews-vendor.widget@2.x", false]]);
+    // A shelf that holds the widget is not the widget: "do not build" the app must not drop the shelf.
+    const shelf = `<div class="vtex-flex-layout-0-x-flexRow"><h2>Shelf</h2>${html}</div>`;
+    expect(said(shelf)).toEqual([["reviews-vendor.widget@2.x", true]]);
+    const row = appsByHandles(view, shelf)[0]?.app;
+    expect(row && appBrief({ ...row, decision: "leave-out", why: "gone" }, true)).toContain(
+      "build the rest of the component",
+    );
     // False positives: a native app's handle adds nothing, nor does an app's name in the text, nor another major.
     expect(
       appsByHandles(

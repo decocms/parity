@@ -867,8 +867,16 @@ export async function runPorting(
     const inv = loadInventory(dir);
     if (!inv) return;
     const view = appsView(dir, inv);
+    const leftOut = view.apps.some((a) => a.decision === "leave-out" && a.by === "owner");
     for (const c of loadPlan(dir)?.components ?? []) {
-      const app = leftOutAppOf(view, inv, namesOf(c));
+      // A row the DOM named has no section to be found by: the app that drew it, when the whole row is the app's.
+      const drawn = () =>
+        appsByHandles(view, htmlOf(captureOf(dir, c)?.file)).find(
+          (x) => !x.nested && x.app.decision === "leave-out" && x.app.by === "owner",
+        )?.app;
+      const app =
+        leftOutAppOf(view, inv, namesOf(c)) ??
+        (leftOut && !appsOfComponent(view, inv, namesOf(c)).length ? drawn() : undefined);
       if (app && c.status === "pending")
         setStatus(c.name, "skipped", { by: "human", note: `${APP_LEFT_OUT} ${app.id}: ${app.why}` });
       else if (!app && c.status === "skipped" && c.reference?.note?.startsWith(APP_LEFT_OUT))
@@ -1218,6 +1226,10 @@ const namesOf = (row: PlanComponent): string[] =>
     (x): x is string => typeof x === "string",
   );
 
+/** The markup in a row's capture file (`captureOf`); empty when there is none. */
+const htmlOf = (captured: string | undefined) =>
+  String(readJson<{ html?: unknown }>(captured ?? "")?.html ?? "");
+
 /**
  * The `app:` line of a brief: the apps the component's section comes from, with their decisions. `captured`: the
  * row's capture (`captureOf`), whose markup names the app when no name of the row is a section of the inventory.
@@ -1229,9 +1241,7 @@ function appFacts(dir: string, row: PlanComponent, captured?: string): string | 
   const named = appsOfComponent(view, inv, namesOf(row));
   const apps = named.length
     ? named
-    : appsByHandles(view, String(readJson<{ html?: unknown }>(captured ?? "")?.html ?? "")).map(
-        (app) => ({ app, nested: false }),
-      );
+    : appsByHandles(view, htmlOf(captured));
   return apps.length ? apps.map((a) => appBrief(a.app, a.nested)).join(" ") : undefined;
 }
 
