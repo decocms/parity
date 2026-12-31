@@ -187,7 +187,7 @@ function judged(dir: string, opts: ReadinessOptions): Readiness {
   const sor = scoreOfRecord(dir, output);
   const label = siteWide("Score na meta");
   if (typeof target !== "number") {
-    add({ id: "score", label, status: "unknown", detail: "parity.target não está no estado da migração" });
+    add({ id: "score", label, status: "unknown", detail: "parity.target não está no estado da migração", code: "no-target" });
   } else {
     add(scoreReading(sor, target, label));
   }
@@ -226,7 +226,7 @@ function judged(dir: string, opts: ReadinessOptions): Readiness {
   // no reading: its empty queue means "nothing filed", not "nothing broke". An open card still fails.
   const sweepCut = sweep ? interruptedFlows(sweep.r) : [];
   add(!sweep
-    ? { id: "qa-sweep", label: siteWide("qa-sweep rodou sem achado aberto"), status: "unknown", detail: "nenhum sweep rodou ainda" }
+    ? { id: "qa-sweep", label: siteWide("qa-sweep rodou sem achado aberto"), status: "unknown", detail: "nenhum sweep rodou ainda", code: "sweep-never" }
     : !sweepOpen.length && sweepCut.length
       ? { id: "qa-sweep", label: siteWide("qa-sweep rodou sem achado aberto"), status: "unknown", detail: `o sweep ${sweep.id} não terminou: ${sweepCut.join(", ")}; 0 cards abertos não quer dizer que nada quebrou (rode o sweep de novo)`, evidence: sweep.path, link: `run:${sweep.id}` }
       : { id: "qa-sweep", label: siteWide("qa-sweep rodou sem achado aberto"), status: sweepOpen.length ? "fail" : "pass", detail: sweepOpen.length ? `${sweepOpen.length} achado(s) do sweep abertos: ${sweepOpen[0]?.title.slice(0, 80)}` : `sweep ${sweep.id}, 0 achados abertos`, evidence: sweep.path, link: sweepOpen[0] ? `card:${sweepOpen[0].id ?? sweepOpen[0].title}` : `run:${sweep.id}` });
@@ -282,9 +282,9 @@ function judged(dir: string, opts: ReadinessOptions): Readiness {
   })();
   const newest = reports.map((f) => ({ f, t: statSync(join(dir, f)).mtimeMs })).sort((a, b) => b.t - a.t)[0];
   const lastRunAt = sor.measured && existsSync(sor.path) ? statSync(sor.path).mtimeMs : 0;
-  const drift = (status: ReadinessStatus, detail: string): ReadinessItem => ({ id: "drift", label: siteWide("Drift da origem reconciliado"), status, detail, evidence: newest && join(dir, newest.f) });
-  if (state?.source?.kind === "live-only") add(drift("unknown", "origem live-only: não há repositório para medir drift"));
-  else if (!newest) add(drift("unknown", "parity drift nunca foi reportado (sem source-drift-*.md)"));
+  const drift = (status: ReadinessStatus, detail: string, code?: string): ReadinessItem => ({ id: "drift", label: siteWide("Drift da origem reconciliado"), status, detail, evidence: newest && join(dir, newest.f), ...(code ? { code } : {}) });
+  if (state?.source?.kind === "live-only") add(drift("unknown", "origem live-only: não há repositório para medir drift", "drift-live-only"));
+  else if (!newest) add(drift("unknown", "parity drift nunca foi reportado (sem source-drift-*.md)", "drift-never"));
   else add(drift(newest.t >= lastRunAt ? "pass" : "fail", newest.t >= lastRunAt ? `relatório ${newest.f} é posterior à última medição` : `${newest.f} é anterior à última medição: rever o drift`));
 
   // Evidence is for a reader on another machine (the hub is remote): paths are shown from the target

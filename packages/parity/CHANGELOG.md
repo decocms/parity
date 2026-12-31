@@ -30,6 +30,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   screen says on its own line where production changes by itself, and the page's sheet says it too. At 390 px the
   activity table drops the agent column for a line under the event, and a panel's title no longer wraps one letter
   per line beside its controls.
+* **"Detalhes" reads for someone who does not know the code (#908).** The go-live list said reasons with command
+  and file names in them ("parity.target não está no estado da migração", "(parity site-index)"); it says them in
+  plain words now, by a stable `code` the readiness item gains (additive), with the sentence under "Ver o motivo
+  técnico". Capabilities have Portuguese names (the key in the tooltip), their defaults say why by a `reasonCode`, and
+  the note that said "nada é desligado, mesmo o que aparece desligado" now says what is true: the list does not apply
+  until a decision is saved, and the chip says "desliga ao salvar". A contract value nobody set reads "não definido";
+  its origin reads "salvo na migração" or "valor padrão". A milestone says "1 bloqueando", as the go-live list does;
+  the loop's centre says "páginas · rodada 3 de 10"; the activity table drops a line that only repeated the event's name.
 * **Every reader of a page's difference knows where production varies by itself (#908).** Only `parity run --golden`
   and the briefs used it. Now, by the same rule (`varyingRegionOf`): the author's own check, `heatmap --golden`, no
   longer lists another image of a rotating banner as work to correct (it is under the viewport's

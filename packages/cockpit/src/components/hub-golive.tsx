@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Button } from "@ui/components/button.tsx";
 import { type ExcludedItem, type HubOverview, type ReadinessItem, inHost, loadReadiness, raiseBudget } from "../lib/hub.ts";
 import { appTarget } from "../lib/app-screens.ts";
-import { excludedItems, groupReadiness, readinessAction, readinessHead, readinessNotes, readinessSummary } from "../lib/readiness.ts";
+import { excludedItems, groupReadiness, readinessAction, readinessHead, readinessLabel, readinessNotes, readinessReason, readinessSummary } from "../lib/readiness.ts";
 import { adminSeed, asksAdminToken } from "../lib/session.ts";
 import { S, type Tone } from "../lib/strings.ts";
 import { ReadFailed, Section, Skeleton, StatusChip } from "./hub-parts.tsx";
@@ -40,13 +40,20 @@ export function BudgetDialog({ used, total, onClose, onDone }: { used: number; t
   );
 }
 
-function Row({ i, onOpen, tone }: { i: ReadinessItem; onOpen?: (link: string) => void; tone: "bad" | "unknown" | "ok" }) {
+function Row({ i, label, onOpen, tone }: { i: ReadinessItem; label: string; onOpen?: (link: string) => void; tone: "bad" | "unknown" | "ok" }) {
   const act = readinessAction(i);
+  const why = readinessReason(i);
   return (
     <li className="flex items-center gap-3 py-2.5 text-sm">
       <div className="min-w-0 flex-1">
-        <div className={`font-medium ${tone === "ok" ? "text-muted-foreground" : ""}`}>{i.label}</div>
-        <div className="text-xs text-muted-foreground">{i.detail}</div>
+        <div className={`font-medium ${tone === "ok" ? "text-muted-foreground" : ""}`}>{label}</div>
+        <div className="text-xs text-muted-foreground">{why.text}</div>
+        {why.technical && (
+          <details className="mt-0.5 text-xs text-muted-foreground">
+            <summary className="cursor-pointer">{S.ready.technical}</summary>
+            <p className="mt-1 break-words font-mono">{why.technical}</p>
+          </details>
+        )}
       </div>
       {act && tone !== "ok" && (inHost() && !appTarget(act.link) ? (
         <span className="shrink-0 text-xs text-muted-foreground">{act.label}: {S.ready.inBrowser}</span>
@@ -58,10 +65,10 @@ function Row({ i, onOpen, tone }: { i: ReadinessItem; onOpen?: (link: string) =>
 }
 
 /** An item the QA profile or the capability registry turned off: its reason, never a status chip or an action (nothing was judged). */
-function ExcludedRow({ x }: { x: ExcludedItem }) {
+function ExcludedRow({ x, label }: { x: ExcludedItem; label: string }) {
   return (
     <li className="py-2.5 text-sm">
-      <div className="font-medium text-muted-foreground">{x.label}</div>
+      <div className="font-medium text-muted-foreground">{label}</div>
       <div className="text-xs text-muted-foreground">{x.reason}</div>
     </li>
   );
@@ -94,20 +101,20 @@ export function GoLive({ hub, onOpen }: { hub: HubOverview; onOpen?: (link: stri
           {g.blocking.length > 0 && (
             <>
               <GroupHead tone="bad" label={S.ready.blocking} n={g.blocking.length} />
-              <ul className="divide-y divide-border">{g.blocking.map((i) => <Row key={i.id} i={i} onOpen={onOpen} tone="bad" />)}</ul>
+              <ul className="divide-y divide-border">{g.blocking.map((i) => <Row key={i.id} i={i} label={readinessLabel(i, r)} onOpen={onOpen} tone="bad" />)}</ul>
             </>
           )}
           {g.unmeasured.length > 0 && (
             <>
               <GroupHead tone="neutral" label={S.ready.unmeasured} n={g.unmeasured.length} note={S.ready.unmeasuredNote} />
-              <ul className="divide-y divide-border">{g.unmeasured.map((i) => <Row key={i.id} i={i} onOpen={onOpen} tone="unknown" />)}</ul>
+              <ul className="divide-y divide-border">{g.unmeasured.map((i) => <Row key={i.id} i={i} label={readinessLabel(i, r)} onOpen={onOpen} tone="unknown" />)}</ul>
             </>
           )}
           {/* Its own group, after the judged ones and outside the ok fold: "not judged" must not hide inside "ok". */}
           {excluded.length > 0 && (
             <>
               <GroupHead tone="neutral" label={S.ready.excluded} n={excluded.length} note={S.ready.excludedNote} />
-              <ul className="divide-y divide-border">{excluded.map((x) => <ExcludedRow key={x.id} x={x} />)}</ul>
+              <ul className="divide-y divide-border">{excluded.map((x) => <ExcludedRow key={x.id} x={x} label={readinessLabel(x, r)} />)}</ul>
             </>
           )}
           {g.ok.length > 0 && (
@@ -116,7 +123,7 @@ export function GoLive({ hub, onOpen }: { hub: HubOverview; onOpen?: (link: stri
                 <StatusChip tone="ok" className="uppercase tracking-wide">{S.ready.ok} · {g.ok.length}</StatusChip>
                 <span className="text-xs text-muted-foreground transition-transform group-open:rotate-90">›</span>
               </summary>
-              <ul className="divide-y divide-border">{g.ok.map((i) => <Row key={i.id} i={i} onOpen={onOpen} tone="ok" />)}</ul>
+              <ul className="divide-y divide-border">{g.ok.map((i) => <Row key={i.id} i={i} label={readinessLabel(i, r)} onOpen={onOpen} tone="ok" />)}</ul>
             </details>
           )}
         </>

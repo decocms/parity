@@ -34,10 +34,13 @@ describe("readiness grouping", () => {
 
 describe("where a capability's state comes from", () => {
   it.each([
-    [{ source: "file", reason: "measured elsewhere" }, "content", /^arquivo: measured elsewhere/],
-    [{ source: "default", reason: "siteProfile: content" }, "content", /^padrão \(siteProfile: content\)/],
-    [{ source: "default" }, "commerce", /^padrão do perfil do site/],
-    [{ source: "default" }, null, /^sem registro/],
+    [{ source: "file", reason: "measured elsewhere" }, "content", /^decisão salva: measured elsewhere$/],
+    [{ source: "default", reason: "siteProfile: content", reasonCode: "content-site" }, "content", /^valor padrão: o site é de conteúdo, não uma loja$/],
+    // An older server sends no code: its sentence shows as it came, never blank.
+    [{ source: "default", reason: "siteProfile: content" }, "content", /^valor padrão: siteProfile: content$/],
+    [{ source: "default", reason: "why", reasonCode: "brand-new-code" }, null, /^valor padrão: why$/],
+    [{ source: "default" }, "commerce", /^valor padrão para uma loja$/],
+    [{ source: "default" }, null, /^valor padrão: ligada$/],
   ] as const)("%j with profile %s", (c, profile, want) => {
     expect(capabilityOrigin(c, profile)).toMatch(want);
   });
