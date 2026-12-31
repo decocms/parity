@@ -21,7 +21,7 @@ import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { CLAIM_RENEW_MS } from "../migrate/plan.ts";
 import { getPackageVersion } from "../util/version.ts";
-import { shipBrief } from "./container-brief.ts";
+import { type Shipment, shipBrief } from "./container-brief.ts";
 import { readJson } from "./data.ts";
 import { alive, claimLock, newRec, releaseLock, startOf } from "./dir-lock.ts";
 import { git, remoteDefault, targetBranch } from "./dispatch-git.ts";
@@ -193,7 +193,7 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
   /** The line on stdin, and the bytes after it. Throws with the reason a task cannot start. */
   async function inputOf(
     t: WorkerTask,
-  ): Promise<{ input: TaskInput; bundle?: Buffer; back?: string[] }> {
+  ): Promise<{ input: TaskInput; bundle?: Buffer; ship?: Shipment }> {
     const base = targetBranch(dir) ?? (await remoteDefault(repoDir, "origin"));
     if (!base) throw new Error("origin's default branch cannot be read, so there is no base");
     const ident = async (k: string) => (await git(repoDir, ["config", k])).out;
@@ -279,7 +279,7 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
             ":(exclude,glob)**/.env*",
           ])
         : undefined,
-      back: ship.back,
+      ship,
     };
   }
 
@@ -289,7 +289,7 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
     beat: () => void,
     started: () => void,
   ): Promise<TaskResult> {
-    const { input, bundle, back } = await inputOf(t);
+    const { input, bundle, ship } = await inputOf(t);
     const name = `parity-worker-${ownerOf(dir)}-${randomBytes(4).toString("hex")}`;
     const args = [
       // No log driver: docker would keep on this disk all a container prints while it runs.
@@ -361,7 +361,7 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
           status: signal.aborted ? "aborted" : "failed",
           reason: `the container ended without a result (exit ${r.code}): ${hide(r.err, input).slice(-300)}`,
         };
-      const forged = takeBack(dir, t, got, back);
+      const forged = takeBack(dir, t, got, ship?.back, ship?.unmap);
       return forged ? { status: "failed", reason: forged } : got.result;
     } finally {
       signal.removeEventListener("abort", onAbort);

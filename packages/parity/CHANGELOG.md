@@ -202,7 +202,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and a container has none of the hub's disk, so a porter could not read its component and a fixer could not read its
   findings. Now every path a brief names under `.parity/` or `parity-output/` goes in with the task, the source
   repository goes in at `source.snapshot.sha` (a `git archive`: no history, no `.env*`), and the brief is rewritten to
-  the container's paths in one place (`container-brief.ts`). The triager's issues and the card reviewer's review come
+  the container's paths in one place (`container-brief.ts`), and so are those files; what comes back is turned
+  into the hub's paths again. The triager's issues and the card reviewer's review come
   back to the hub's path. A brief that names any other file of the machine, a source with no recorded cut, or more
   than 64 MB is refused before its container starts, with the reason.
 * **The hub's page-loop and run-loop routes refuse a worker this machine cannot run (#1009 review).** They answer

@@ -5,7 +5,7 @@
  * checks the paths of its brief and writes its output there, `loud` writes more log than a container may give back.
  */
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { emitEvent } from "../../src/events.ts";
 import type { DispatchInput, DispatchResult } from "../../src/hub/dispatch.ts";
@@ -32,11 +32,16 @@ export const fakeAgent =
     emitEvent(i.dir, "agent-start", { id: i.id, agent: i.agent });
     if (mode === "brief") {
       // What it was told and which of the paths in it are not there: the walk in container-worker.test.ts.
-      const paths = i.prompt.match(/(?<![\w.:~/-])\/[\w.@+~-]+(?:\/[\w.@+~-]+)+/g) ?? [];
+      const named = (text: string): string[] =>
+        text.match(/(?<![\w.:~/-])\/[\w.@+~-]+(?:\/[\w.@+~-]+)+/g) ?? [];
+      const paths = named(i.prompt);
+      // And the ones its findings name in turn: a file that came with paths of nowhere is as blind as none.
+      const findings = paths.find((p) => p.endsWith("findings.json"));
+      if (findings) paths.push(...named(readFileSync(findings, "utf8")));
       // What it is to write need not be there yet, only its folder.
       const outs = [...i.prompt.matchAll(/^(?:issues_path|review_path): (.+)$/gm)].map((m) => m[1]);
       const out = outs.at(-1);
-      if (out) writeFileSync(out, JSON.stringify({ issues: [], by: i.agent }));
+      if (out) writeFileSync(out, JSON.stringify({ issues: [], by: i.agent, saw: paths }));
       const missing = paths.filter((p) => !existsSync(outs.includes(p) ? dirname(p) : p));
       writeFileSync(
         join(state, "brief.json"),

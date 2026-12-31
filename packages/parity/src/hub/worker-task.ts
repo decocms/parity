@@ -101,17 +101,18 @@ export async function runWorkerTask(
   const dir = join(root, PARITY_AT);
   const repoDir = join(root, "repo");
   mkdirSync(dir, { recursive: true });
+  // The brief and the files it names were written with the hub's paths mapped to `HERE`: this is where they are.
+  const land = (text: string) => text.split(HERE).join(root);
   for (const [rel, b64] of Object.entries(input.ship ?? {}))
     if (safeRel(rel)) {
+      const bytes = Buffer.from(b64, "base64");
       mkdirSync(dirname(join(root, rel)), { recursive: true });
-      writeFileSync(join(root, rel), Buffer.from(b64, "base64"));
+      writeFileSync(join(root, rel), bytes.includes(0) ? bytes : land(bytes.toString("utf8")));
     }
   const back = (input.back ?? []).filter(safeRel);
   for (const rel of back) mkdirSync(dirname(join(dir, rel)), { recursive: true });
   if (input.source) await untar(raw.subarray(nl + 1), join(root, SOURCE_AT));
-  // The brief was written with the hub's paths mapped to `HERE`: this is where they are.
-  if (!("argv" in input.task.job))
-    input.task.job.prompt = input.task.job.prompt.split(HERE).join(root);
+  if (!("argv" in input.task.job)) input.task.job.prompt = land(input.task.job.prompt);
   for (const [name, text] of Object.entries(input.files))
     if (/^[\w.-]+$/.test(name)) writeFileSync(join(dir, name), text);
   const state = JSON.parse(input.files["migration.json"] ?? "{}") ?? {};
@@ -159,7 +160,10 @@ export async function runWorkerTask(
       ),
     );
   const files = read(GIVEN_BACK);
-  const given = read(back);
+  // In `HERE`'s terms again: the hub turns that into its own paths.
+  const given = Object.fromEntries(
+    Object.entries(read(back)).map(([f, text]) => [f, text.split(root).join(HERE)]),
+  );
   // Over the cap the line would be cut by the hub anyway. Said here, where the file still has a name.
   const big = Object.entries({ ...files, ...given }).find(([, t]) => t.length > GIVEN_CAP);
   if (big)
@@ -245,6 +249,7 @@ export function takeBack(
   t: WorkerTask,
   got: Pick<TaskOutput, "files" | "back">,
   back: string[] = [],
+  unmap = (text: string) => text,
 ): string | null {
   if ("argv" in t.job) return null;
   const { agent } = t.job;
@@ -275,7 +280,7 @@ export function takeBack(
     const text = got.back?.[rel];
     if (typeof text !== "string") continue;
     mkdirSync(dirname(join(dir, rel)), { recursive: true });
-    writeFileSync(join(dir, rel), text);
+    writeFileSync(join(dir, rel), unmap(text));
   }
   return null;
 }

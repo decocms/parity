@@ -6,14 +6,15 @@
  *     with the task, and so does every path those files name in turn (the porter's capture names its run);
  *   - a path in the source repository is read at the migration's cut (`source.snapshot.sha`), which goes in as
  *     a `git archive`. That is the same tree the transpiler copies, without the history and never an `.env*`;
- *   - the brief is rewritten to where both land (`HERE`, which the entry replaces with its own root);
+ *   - the brief and those files are rewritten to where both land (`HERE`, which the entry replaces with its own root);
  *   - any other path of this machine that the brief names refuses the task, with the path. A new path in a brief
  *     then fails loudly. It does not leave an agent reading files that are not there while its push still counts.
  *
  * What an agent was asked to write into `.parity/` (`WRITES`) is the one thing taken back, at the path the hub
- * named. A path the container names is never used.
+ * named, with the paths in its text turned back into the hub's (`unmap`). A path the container names is never
+ * written to.
  */
-import { lstatSync, readFileSync, readdirSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { defaultOutput, readJson } from "./data.ts";
@@ -40,6 +41,8 @@ export interface Shipment {
   files: Record<string, string>;
   /** Paths under `.parity/` the hub takes back after the task. */
   back: string[];
+  /** What comes back names the container's paths: the same text with the hub's. */
+  unmap: (text: string) => string;
   /** Set when the brief names a path in the source repository. */
   source?: { repo: string; sha: string };
 }
@@ -54,7 +57,9 @@ const under = (root: string, p: string) => p === root || p.startsWith(root + sep
  */
 const HUB_PATH = /(?<![\w.:~/-])\/[\w.@+~-]+(?:\/[\w.@+~-]+)+/g;
 const onThisMachine = (p: string) =>
-  (under(homedir(), p) || under(tmpdir(), p)) && !!lstatSync(p, { throwIfNoEntry: false });
+  // Both by either name: a Mac's `/var` is a link to `/private/var`.
+  [homedir(), tmpdir()].some((d) => under(d, p) || under(realpathSync(d), p)) &&
+  !!lstatSync(p, { throwIfNoEntry: false });
 
 /** The brief and what goes with it, or why it cannot go to a container. */
 export function shipBrief(
@@ -140,6 +145,12 @@ export function shipBrief(
     prompt: out,
     files,
     back,
+    unmap: (text) =>
+      roots.reduce(
+        (s, r) =>
+          s.replace(new RegExp(`${literal(`${HERE}/${r.at}`)}(?![\\w.-])`, "g"), () => r.hub),
+        text,
+      ),
     ...(source ? { source: { repo: repo as string, sha: sha as string } } : {}),
   };
 }

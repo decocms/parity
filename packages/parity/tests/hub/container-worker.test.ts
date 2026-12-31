@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -353,7 +353,9 @@ describe("what a brief names reaches the container", () => {
   };
   /** A migration with every kind of file a brief names: plan, routes, golden, findings, issues, a run, a capture, the source. */
   function migration() {
-    const source = join(r.path, "source-repo");
+    // As `r.dir` is: on a Mac the temporary directory has two names.
+    const at = realpathSync(r.path);
+    const source = join(at, "source-repo");
     mkdirSync(join(source, "sections"), { recursive: true });
     execFileSync("git", ["init", "-q", source]);
     writeFileSync(join(source, "sections", "Hero.tsx"), "export default 'cut'\n");
@@ -377,13 +379,13 @@ describe("what a brief names reaches the container", () => {
     put("migration-plan.json", JSON.stringify(PLAN));
     put("routes.json", "{}");
     put("golden/context.json", "{}");
-    put("qa/r1-x/findings.json", '{"F-1":{}}');
     put(relative(r.dir, issuesFile(r.dir, "/", 1)), '{"issues":[]}');
     put(
       "manifest.json",
       JSON.stringify({ timestamp: "1", components: [{ selector: ".hero", role: "Hero" }] }),
     );
-    const shot = join(r.path, "parity-output", "runs", "r1", "shot.png");
+    const shot = join(at, "parity-output", "runs", "r1", "shot.png");
+    put("qa/r1-x/findings.json", JSON.stringify({ "F-1": { evidence: shot } }));
     mkdirSync(dirname(shot), { recursive: true });
     writeFileSync(shot, Buffer.from([0x89, 0x50, 0, 1, 2]));
     return { state, sha, shot, source };
@@ -432,7 +434,7 @@ describe("what a brief names reaches the container", () => {
       const got = looked();
       expect(got.paths.length, agent).toBeGreaterThan(0);
       expect(got.missing, agent).toEqual([]);
-      for (const hub of [r.dir, m.source, join(r.path, "parity-output")])
+      for (const hub of [r.dir, m.source, dirname(dirname(m.shot))])
         expect(got.prompt, agent).not.toContain(hub);
     }
     // The source is the cut: not the edit after it, and never its `.env`.
@@ -449,10 +451,11 @@ describe("what a brief names reaches the container", () => {
     const prompt = briefOf("triager", m);
     const out = await read(task({ branch: null, write: false, job: job("triager", prompt) }));
     expect(out).toMatchObject({ status: "done" });
-    expect(JSON.parse(readFileSync(issuesFile(r.dir, "/", 1), "utf8"))).toEqual({
-      issues: [],
-      by: "triager",
-    });
+    const given = JSON.parse(readFileSync(issuesFile(r.dir, "/", 1), "utf8"));
+    expect(given).toMatchObject({ issues: [], by: "triager" });
+    // The paths it wrote down are the hub's again: a card's evidence is read here, by the next agent's brief.
+    expect(given.saw).toContain(m.shot);
+    expect(given.saw.filter((p: string) => !existsSync(p))).toEqual([]);
   }, 60_000);
 
   it("refuses, before any container, a brief that names a file of this machine it does not send", async () => {
