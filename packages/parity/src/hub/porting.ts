@@ -1029,11 +1029,10 @@ export function reviewPrompt(
     `target: porting batch ${b.id}`,
     "",
     "## Task brief",
-    `Why now: the batch's PR builds and passes the target's gates at ${d.sha.slice(0, 8)}; the hub merges it only after your review. Attempt ${d.attempt}.`,
+    skillPart("dispatch", "review-batch", { head: d.sha.slice(0, 8), attempt: d.attempt }),
     ...Object.entries(facts).flatMap(([k, v]) =>
       v === undefined || v === null ? [] : [`${k}: ${v}`],
     ),
-    "Name each blocker's `file`: a refusal goes back to the porter of the component whose file it names.",
     "",
     `Conventions (target repo): ${JSON.stringify(state.conventions?.rules ?? [])}`,
     `Gates (target repo): ${JSON.stringify(state.conventions?.gates ?? [])}`,

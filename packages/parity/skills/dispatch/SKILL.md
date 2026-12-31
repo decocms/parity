@@ -62,6 +62,10 @@ Port the one component above. The hub measured and looked up everything it could
 - When the last attempt ended in a merge conflict, run `git fetch origin {{batch}}` and `git merge origin/{{batch}}` first (the only merge you may make), and keep what both sides added.
 - What you cannot port because something is missing (a file, a value, access) goes in `notes`, with `"ok": false`.
 
+<!-- part: review-batch -->
+Why now: the batch's PR builds and passes the target's gates at {{head}}; the hub merges it only after your review. Attempt {{attempt}}.
+Name each blocker's `file`: a refusal goes back to the porter of the component whose file it names.
+
 <!-- part: building -->
 ## This build
 
