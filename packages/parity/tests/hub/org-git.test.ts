@@ -2,8 +2,13 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { git } from "../../src/hub/dispatch-git.ts";
-import { type GitAccess, gitChildEnv, withGitAccess } from "../../src/hub/org-git.ts";
+import { git, remoteToolsEnv } from "../../src/hub/dispatch-git.ts";
+import {
+  type GitAccess,
+  forgetMachineSettings,
+  gitChildEnv,
+  withGitAccess,
+} from "../../src/hub/org-git.ts";
 import { ghCall, setGhRunner } from "../../src/hub/pr-state.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
@@ -182,5 +187,127 @@ describe("the hub's own git and gh for a signed-in organization's migration", ()
         expect(() => gitChildEnv({})).toThrow("removed");
       },
     );
+  });
+});
+
+describe("the machine's own git and gh files, for a signed-in organization's child", () => {
+  /** The real git, not the fake one this file puts first on PATH. */
+  const realGit = () =>
+    execFileSync("sh", ["-c", "command -v git"], {
+      encoding: "utf8",
+      env: { PATH: String(process.env.PATH).split(":").slice(1).join(":") },
+    }).trim();
+  let home: string;
+  beforeEach(() => {
+    // The operator's files: a login and helpers that must not reach the child, and what it needs to get out.
+    home = join(tmp.path, "home");
+    mkdirSync(join(home, "gh"), { recursive: true });
+    writeFileSync(join(home, "gh", "hosts.yml"), `github.com:\n  oauth_token: ${OPERATOR}\n`);
+    writeFileSync(
+      join(home, ".gitconfig"),
+      [
+        "[user]\n\tname = Operator\n\temail = operator@example.com",
+        "[http]\n\tproxy = http://proxy.example.com:3128\n\tsslCAInfo = /etc/ssl/acme-ca.pem",
+        `[http "https://github.com/"]\n\textraHeader = Authorization: bearer ${OPERATOR}`,
+        '[credential "https://github.com"]\n\thelper = !operator-keychain',
+        '[url "https://mirror.example.com/"]\n\tinsteadOf = https://github.com/',
+        "[core]\n\tsshCommand = ssh -i ~/.ssh/operator",
+      ].join("\n"),
+    );
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("XDG_CONFIG_HOME", join(home, ".config"));
+    vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+    vi.stubEnv("GH_CONFIG_DIR", join(home, "gh"));
+    forgetMachineSettings();
+  });
+  afterEach(() => forgetMachineSettings());
+
+  it("git reads neither file and gh gets an empty directory; the proxy, the certificates and the author are kept", () => {
+    const env = withGitAccess(
+      () => A,
+      () => gitChildEnv(process.env),
+    );
+    expect(env.GH_CONFIG_DIR).not.toBe(join(home, "gh"));
+    expect(readdirSync(env.GH_CONFIG_DIR as string)).toEqual([]);
+    // A login written into it by hand does not survive the next call.
+    writeFileSync(
+      join(env.GH_CONFIG_DIR as string, "hosts.yml"),
+      `github.com:\n  oauth_token: ${OPERATOR}\n`,
+    );
+    withGitAccess(
+      () => A,
+      () => gitChildEnv(process.env),
+    );
+    expect(readdirSync(env.GH_CONFIG_DIR as string)).toEqual([]);
+    const settings = execFileSync(realGit(), ["config", "--list"], {
+      cwd: tmp.path,
+      env,
+      encoding: "utf8",
+    });
+    const keys = settings.split("\n").map((l) => l.slice(0, l.indexOf("=")));
+    // Something was read: the comparisons below are about a list that holds what the child runs with.
+    expect(keys.length).toBeGreaterThanOrEqual(8);
+    expect(settings).toContain("user.name=Operator");
+    expect(settings).toContain("http.proxy=http://proxy.example.com:3128");
+    expect(settings).toContain("http.sslcainfo=/etc/ssl/acme-ca.pem");
+    expect(settings).not.toContain(OPERATOR);
+    expect(settings).not.toContain("operator-keychain");
+    expect(settings).not.toContain("mirror.example.com");
+    expect(settings).not.toContain("sshcommand");
+    expect(settings).toContain("credential.https://github.com.helper=!gh auth git-credential");
+  });
+
+  it("the target repository step's smaller environment keeps every one of these, and none of the hub's keys", () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "sk-ant-of-the-hub");
+    const env = withGitAccess(
+      () => A,
+      () => gitChildEnv(process.env),
+    );
+    const reduced = remoteToolsEnv(env);
+    // What the helper itself sets for git and gh: on an empty base, nothing else is there.
+    const read = Object.keys(
+      withGitAccess(
+        () => A,
+        () => gitChildEnv({}),
+      ),
+    ).filter((k) => /^(GIT|GH)_/.test(k));
+    expect(read.length).toBeGreaterThanOrEqual(15);
+    for (const k of read) expect(reduced[k], k).toBe(env[k]);
+    expect(reduced).not.toHaveProperty("ANTHROPIC_API_KEY");
+  });
+
+  it("ssh remotes: GitHub's go over https with the organization's token, any other host fails, the machine's key is never used", () => {
+    const env = withGitAccess(
+      () => A,
+      () => gitChildEnv(process.env),
+    );
+    const url = (remote: string) =>
+      execFileSync(realGit(), ["ls-remote", "--get-url", remote], {
+        cwd: repo,
+        env,
+        encoding: "utf8",
+      }).trim();
+    expect(url("git@github.com:acme/shop.git")).toBe(
+      "https://x-access-token@github.com/acme/shop.git",
+    );
+    expect(url("ssh://git@github.com/acme/shop.git")).toBe(
+      "https://x-access-token@github.com/acme/shop.git",
+    );
+    // The url carries a user name and never the token: `gh auth git-credential` answers with the token.
+    expect(url("git@github.com:acme/shop.git")).not.toContain(A.token);
+    expect(env.SSH_AUTH_SOCK).toBeUndefined();
+    expect(env.GIT_SSH_COMMAND).toBe("false");
+    let failed = false;
+    try {
+      execFileSync(realGit(), ["ls-remote", "git@git.example.com:acme/shop.git"], {
+        cwd: tmp.path,
+        env,
+        stdio: "pipe",
+        timeout: 10_000,
+      });
+    } catch {
+      failed = true;
+    }
+    expect(failed).toBe(true);
   });
 });

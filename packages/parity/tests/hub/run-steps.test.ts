@@ -1,8 +1,9 @@
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { readEvents } from "../../src/hub/data.ts";
 import { runSteps } from "../../src/hub/run-steps.ts";
+import { readQuestions } from "../../src/questions.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 const porting = vi.hoisted(() => ({ impl: async (): Promise<unknown> => ({}) }));
@@ -32,6 +33,18 @@ vi.mock("../../src/hub/go-live.ts", async (real) => ({
 vi.mock("../../src/hub/porting.ts", async (real) => ({
   ...(await real<typeof import("../../src/hub/porting.ts")>()),
   runPortingIn: () => porting.impl(),
+}));
+
+const target = vi.hoisted(() => ({
+  impl: async (_dir: string): Promise<unknown> => ({}),
+  calls: 0,
+}));
+vi.mock("../../src/hub/target-repo.ts", async (real) => ({
+  ...(await real<typeof import("../../src/hub/target-repo.ts")>()),
+  runTargetRepo: (o: { dir: string }) => {
+    target.calls++;
+    return target.impl(o.dir);
+  },
 }));
 
 const seen = vi.hoisted(() => ({ GH_TOKEN: undefined as string | undefined }));
@@ -169,5 +182,101 @@ describe("the go-live, bound for the run", () => {
     });
     expect(g.perf).toMatchObject([{ status: "inconclusive" }]);
     expect(g.ends).toMatchObject([{ status: "failed" }]);
+  });
+});
+
+describe("a step without a usable GitHub credential, for a signed-in organization", () => {
+  const SECRET = "github_pat_RECOGNIZABLE_OF_THE_ORG";
+  const REFUSAL = "gh: Bad credentials (HTTP 401)";
+  const run = (dir: string, git?: () => { token: string } | { error: string }) =>
+    (runSteps(dir, { git }).steps["target-repo"] as (s: AbortSignal) => Promise<unknown>)(
+      new AbortController().signal,
+    );
+  const githubQuestions = (dir: string) =>
+    readQuestions(dir).filter((q) => q.blocks === "run: github credential");
+  const lastEnd = async (dir: string) => {
+    writeFileSync(join(dir, "migration.json"), "{}");
+    const { loadRunInput } = await import("../../src/hub/run-router-input.ts");
+    return loadRunInput(dir, { now: Date.now() }).steps["target-repo"]?.at(-1);
+  };
+
+  it("none at all: the step does not start, and waits on one question that names what is missing", async () => {
+    const t = makeTmpDir();
+    cleanup = t.cleanup;
+    target.calls = 0;
+    const none = () => ({ error: "a organização não tem credencial do GitHub" });
+    await run(t.path, none);
+    await run(t.path, none);
+    expect(target.calls).toBe(0);
+    const qs = githubQuestions(t.path);
+    // Asked once: a second visit waits on the same question, it does not pile up another.
+    expect(qs).toHaveLength(1);
+    expect(qs[0]).toMatchObject({ status: "open", kind: "hard-stop" });
+    expect(qs[0]?.question).toContain("não tem credencial do GitHub");
+    // What the router reads: a wait on that question, not a failure it would try again.
+    expect(await lastEnd(t.path)).toMatchObject({ status: "waiting", question: qs[0]?.id });
+  });
+
+  it("revoked in the middle of the run: GitHub's refusal ends in the same question, not in a retry", async () => {
+    const t = makeTmpDir();
+    cleanup = t.cleanup;
+    const { emitEvent } = await import("../../src/events.ts");
+    target.impl = async (dir) =>
+      emitEvent(dir, "target-repo-end", { status: "failed", reason: REFUSAL });
+    let access: { token: string } | { error: string } = { token: SECRET };
+    await run(t.path, () => access);
+    expect(await lastEnd(t.path)).toMatchObject({ status: "waiting" });
+    // Then the admin removes it: still that one question.
+    access = { error: "a organização não tem credencial do GitHub" };
+    await run(t.path, () => access);
+    const qs = githubQuestions(t.path);
+    expect(qs).toHaveLength(1);
+    expect(qs[0]?.question).toContain("Bad credentials");
+    expect(await lastEnd(t.path)).toMatchObject({ status: "waiting", question: qs[0]?.id });
+    const written = readFileSync(join(t.path, "events.jsonl"), "utf8") + JSON.stringify(qs);
+    expect(written).not.toContain(SECRET);
+  });
+
+  it("sign-in off: the same refusal is the failure it always was, and nothing is asked", async () => {
+    const t = makeTmpDir();
+    cleanup = t.cleanup;
+    const { emitEvent } = await import("../../src/events.ts");
+    target.impl = async (dir) =>
+      emitEvent(dir, "target-repo-end", { status: "failed", reason: REFUSAL });
+    await run(t.path);
+    expect(await lastEnd(t.path)).toMatchObject({ status: "failed", reason: REFUSAL });
+    expect(readQuestions(t.path)).toEqual([]);
+  });
+
+  it("a refusal that is not GitHub's is the failure it is, and asks nothing about the credential", async () => {
+    const t = makeTmpDir();
+    cleanup = t.cleanup;
+    const { emitEvent } = await import("../../src/events.ts");
+    const other =
+      "fatal: Authentication failed for 'https://git.example.com/acme/shop.git' (HTTP 401)";
+    target.impl = async (dir) =>
+      emitEvent(dir, "target-repo-end", { status: "failed", reason: other });
+    await run(t.path, () => ({ token: SECRET }));
+    expect(await lastEnd(t.path)).toMatchObject({ status: "failed", reason: other });
+    expect(readQuestions(t.path)).toEqual([]);
+  });
+
+  it("porting waits on it too, with the question in its end", async () => {
+    const t = makeTmpDir();
+    cleanup = t.cleanup;
+    let ran = false;
+    porting.impl = async () => {
+      ran = true;
+      return {};
+    };
+    const step = runSteps(t.path, { git: () => ({ error: "sem credencial do GitHub" }) }).steps
+      .porting as (s: AbortSignal) => Promise<unknown>;
+    await step(new AbortController().signal);
+    expect(ran).toBe(false);
+    const qs = githubQuestions(t.path);
+    expect(qs).toHaveLength(1);
+    expect(readEvents(t.path).filter((e) => e.type === "porting-end")).toMatchObject([
+      { end: "waiting", questions: [qs[0]?.id] },
+    ]);
   });
 });

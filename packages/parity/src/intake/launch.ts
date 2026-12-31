@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { paneState } from "../task/wake.ts";
 import { designImportCommand } from "../commands/design.ts";
+import { isolated } from "../hub/org-git.ts";
 import { type Intake, parseIntake } from "./schema.ts";
 
 /**
@@ -240,7 +241,8 @@ export async function launchMigration(opts: LaunchOptions, exec: Exec = realExec
     } else {
       const s = opts.env && step.cmd[1] === "new-session" ? newSession(step.cmd, opts.env) : { cmd: step.cmd, input: undefined };
       // A clone is the organization's read of its repository. Not tmux: a server it starts keeps that environment for every later session.
-      const r = exec.run(s.cmd, step.cwd, s.input, step.cmd[0] === "git" ? opts.env : undefined);
+      // With its config files out of reach too (`isolated`): `insteadOf` or a helper per address in them would still apply.
+      const r = exec.run(s.cmd, step.cwd, s.input, step.cmd[0] === "git" && opts.env ? isolated(opts.env) : undefined);
       if (r.status !== 0) throw new Error(`${step.what} failed: ${step.cmd.join(" ")}`);
     }
   }

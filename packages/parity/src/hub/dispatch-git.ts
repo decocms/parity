@@ -60,6 +60,16 @@ const pickFrom = (base: NodeJS.ProcessEnv, ...lists: RegExp[]): NodeJS.ProcessEn
 const pick = (...lists: RegExp[]) => pickFrom(process.env, ...lists);
 /** What a local command needs of `base`, and none of its credentials. */
 export const plainEnv = (base: NodeJS.ProcessEnv) => pickFrom(base, PLAIN);
+/** How `gh` and git are told never to ask a person, and where `gh` reads its settings (org-git.ts sets them). */
+const QUIET =
+  /^(GIT_TERMINAL_PROMPT|GIT_CONFIG_NOSYSTEM|GH_PROMPT_DISABLED|GH_NO_UPDATE_NOTIFIER|CURL_CA_BUNDLE)$/;
+/**
+ * What `git` and `gh` read of `base` to reach a trusted remote, with its credential (the organization's, when
+ * `base` came from `gitChildEnv`), and nothing else: a step that only runs them has no use for the rest of the
+ * hub's environment, which holds its model keys and every other secret it was started with.
+ */
+export const remoteToolsEnv = (base: NodeJS.ProcessEnv) =>
+  pickFrom(base, PLAIN, REACH, TOKENS, QUIET);
 
 const spawnGit = (cwd: string, args: string[], timeout: number, env: NodeJS.ProcessEnv) =>
   new Promise<GitResult>((done) =>

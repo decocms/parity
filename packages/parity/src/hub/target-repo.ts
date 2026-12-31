@@ -31,7 +31,7 @@ import { parkQuestion, readQuestions } from "../questions.ts";
 import { contractGate } from "./contract.ts";
 import { readEvents, readJson } from "./data.ts";
 import { withWriteLock } from "./dir-lock.ts";
-import { untrustedEnv } from "./dispatch-git.ts";
+import { remoteToolsEnv, untrustedEnv } from "./dispatch-git.ts";
 import { NoGitAccess } from "./org-git.ts";
 import { runProcess } from "./worker.ts";
 
@@ -174,7 +174,7 @@ export async function targetPreflight(
   if (!repo) return "target.repo is not recorded: the target repository step records it";
   const t = tools(
     state.target?.dir ?? resolve(dir, ".."),
-    deps,
+    { ...deps, env: remoteToolsEnv(deps.env) },
     o.signal ?? new AbortController().signal,
   );
   const def = await defaultBranchOf(t, repo);
@@ -279,7 +279,12 @@ export async function runTargetRepo(
         "no target repository is named: the form's target.repo, or create-repo:<owner>/<name> in the contract",
     });
   const checkout: string = state.target?.dir ?? intake?.target?.dir ?? resolve(dir, "..");
-  const t = tools(checkout, deps, o.signal ?? new AbortController().signal);
+  // Only what git and gh read: the step was handed the hub's whole environment, model keys included.
+  const t = tools(
+    checkout,
+    { ...deps, env: remoteToolsEnv(deps.env) },
+    o.signal ?? new AbortController().signal,
+  );
   const blocksCreate = `repo-setup: create-repo:${repo}`;
 
   // ---- adopt it, or create it --------------------------------------------------------------------

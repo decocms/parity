@@ -6,6 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { emitEvent } from "../events.ts";
+import { parkQuestion, readQuestions } from "../questions.ts";
 import type { OrgCredential, OrgTools } from "../server/hub-accounts.ts";
 import type { ApprovalVerifier } from "./approval-seal.ts";
 import { bindWorker } from "./container-worker.ts";
@@ -16,7 +17,15 @@ import { PERF_BRANCH, runPerfOptimization } from "./go-live-perf.ts";
 import { runGoLiveSources } from "./go-live-sources.ts";
 import { runGoLive } from "./go-live.ts";
 import { runNavStrategy } from "./nav-strategy.ts";
-import { type GitAccess, gitChildEnv, withGitAccess } from "./org-git.ts";
+import {
+  type GitAccess,
+  NoGitAccess,
+  REFUSED,
+  gitAccessError,
+  gitChildEnv,
+  inGitScope,
+  withGitAccess,
+} from "./org-git.ts";
 import { github, parityProcess } from "./page-loop.ts";
 import { runPlan } from "./plan-step.ts";
 import { type PortingOutcome, runPortingIn } from "./porting.ts";
@@ -41,24 +50,46 @@ export interface RunAccess {
 
 export function runSteps(dir: string, a: RunAccess): Pick<RunLoopDeps, "steps" | "preflight"> {
   /**
-   * The environment of a step's `git` and `gh`, or the step's end as a failure: an organization with no GitHub
-   * credential fails the step with the reason, which the router counts, and never falls back to the machine's.
+   * A step of `STEP_ENDS` in the organization's GitHub scope. With no credential to use, before it starts or (for a
+   * step whose end is what `gh` and git said, `refusals`) once GitHub refused the one it had, it ends waiting on one question that names what is missing: a retry cannot
+   * mend either, and two failures in a row would only ask the same thing later and less clearly.
+   */
+  const guarded = (step: StepId, f: () => Promise<unknown>, o: { refusals?: boolean } = {}) =>
+    withGitAccess(a.git, async () => {
+      const missing = gitAccessError();
+      if (missing) return waitForGitHub(dir, step, missing);
+      const ends = () => readEvents(dir).filter((e) => e.type === STEP_ENDS[step].event);
+      const before = ends().length;
+      await f();
+      // This try's own end only: an older refusal was already asked about, and answered.
+      const refused =
+        o.refusals && inGitScope() && ends().length > before && refusedBy(ends().at(-1));
+      if (refused) waitForGitHub(dir, step, `GitHub refused it: ${refused}`);
+    });
+  /**
+   * The environment of a step's `git` and `gh`: an organization with no GitHub credential parks the question
+   * above, and never falls back to the machine's.
    */
   const withEnv = (step: StepId, f: (env: NodeJS.ProcessEnv) => Promise<unknown>) =>
-    withGitAccess(a.git, async () => {
-      let env: NodeJS.ProcessEnv;
-      try {
-        env = gitChildEnv(process.env);
-      } catch (e) {
-        emitEvent(dir, STEP_ENDS[step].event, { status: "failed", reason: (e as Error).message });
-        return;
-      }
-      return f(env);
-    });
+    guarded(
+      step,
+      async () => {
+        let env: NodeJS.ProcessEnv;
+        try {
+          env = gitChildEnv(process.env);
+        } catch (e) {
+          if (e instanceof NoGitAccess) return waitForGitHub(dir, step, e.message);
+          emitEvent(dir, STEP_ENDS[step].event, { status: "failed", reason: (e as Error).message });
+          return;
+        }
+        return f(env);
+      },
+      { refusals: true },
+    );
   return {
     steps: {
       discovery: (signal) =>
-        withGitAccess(a.git, () =>
+        guarded("discovery", () =>
           runDiscovery({
             dir,
             credential: a.credential,
@@ -68,7 +99,7 @@ export function runSteps(dir: string, a: RunAccess): Pick<RunLoopDeps, "steps" |
           }),
         ),
       plan: (signal) =>
-        withGitAccess(a.git, () =>
+        guarded("plan", () =>
           runPlan({ dir, signal }, { parity: parityProcess(dir, a.credential) }),
         ),
       "target-repo": (signal) =>
@@ -90,14 +121,16 @@ export function runSteps(dir: string, a: RunAccess): Pick<RunLoopDeps, "steps" |
           ),
         ),
       porting: (signal) =>
-        recorded(dir, () =>
-          runPortingIn(dir, {
-            credential: a.credential,
-            tools: a.tools,
-            approvals: a.approvals,
-            git: a.git,
-            signal,
-          }),
+        withGitAccess(a.git, () =>
+          recorded(dir, () =>
+            runPortingIn(dir, {
+              credential: a.credential,
+              tools: a.tools,
+              approvals: a.approvals,
+              git: a.git,
+              signal,
+            }),
+          ),
         ),
       verification: (signal) =>
         withGitAccess(a.git, async () => {
@@ -204,19 +237,71 @@ export function runSteps(dir: string, a: RunAccess): Pick<RunLoopDeps, "steps" |
 /**
  * Porting returns before its loop writes a record when its contract gate or its lock refuses, and throws when
  * the organization's GitHub cannot be had: either is written as its end here, so the router counts it as a
- * failure instead of deciding the same porting again on the same record.
+ * failure instead of deciding the same porting again on the same record. In a signed-in organization's scope, an
+ * end for want of GitHub (none, or refused) waits on the question `waitForGitHub` parks instead.
  */
 async function recorded(dir: string, f: () => Promise<PortingOutcome>): Promise<void> {
-  const ends = () => readEvents(dir).filter((e) => e.type === "porting-end").length;
-  const before = ends();
+  const ends = () => readEvents(dir).filter((e) => e.type === "porting-end");
+  const before = ends().length;
+  const missing = gitAccessError();
   let out: Pick<PortingOutcome, "end" | "why" | "reason">;
-  try {
-    out = await f();
-  } catch (e) {
-    out = { end: "failed", reason: (e as Error).message };
+  if (missing) out = { end: "failed", reason: missing };
+  else
+    try {
+      out = await f();
+    } catch (e) {
+      out = { end: "failed", reason: (e as Error).message };
+    }
+  const own = ends().length > before ? ends().at(-1) : undefined;
+  const reason = String(own ? (own.reason ?? "") : (out.reason ?? ""));
+  const failed = (own ? own.end : out.end) === "failed";
+  if (failed && inGitScope() && (missing || gitAccessError() || REFUSED.test(reason))) {
+    const why = gitAccessError() ?? (missing || `GitHub refused it: ${clip(reason)}`);
+    const question = waitForGitHub(dir, "porting", why);
+    const id = `porting-${randomUUID()}`;
+    emitEvent(dir, "porting-start", { id });
+    emitEvent(dir, "porting-end", { id, end: "waiting", reason: why, questions: [question] });
+    return;
   }
-  if (ends() > before) return;
+  if (own) return;
   const id = `porting-${randomUUID()}`;
   emitEvent(dir, "porting-start", { id });
   emitEvent(dir, "porting-end", { id, end: out.end, why: out.why, reason: out.reason });
+}
+
+/** What every step for want of GitHub waits on: one question, open until a person answers it. */
+const GITHUB_BLOCKS = "run: github credential";
+const clip = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, 300);
+
+/**
+ * Parks the question (or finds the one still open) and, for a step of `STEP_ENDS`, ends it waiting on it. Its id.
+ * The reason comes from the credential store or from what `gh`/git printed, neither of which holds the token.
+ */
+function waitForGitHub(dir: string, step: StepId | "porting", why: string): string {
+  const open = readQuestions(dir).find((q) => q.status === "open" && q.blocks === GITHUB_BLOCKS);
+  const parked = open
+    ? null
+    : parkQuestion(dir, {
+        kind: "hard-stop",
+        phase: "run",
+        step,
+        blocks: GITHUB_BLOCKS,
+        applied: "blocked",
+        options: ["retry"],
+        question: `The organization's GitHub credential cannot be used, so ${step} cannot reach the repository: ${clip(why)}. An admin of the organization adds or replaces it in Configurações › Credenciais › GitHub; then answer "retry". The run never uses the machine's own GitHub login instead.`,
+      });
+  const id = open?.id ?? (parked?.ok ? parked.value.id : undefined);
+  if (step !== "porting")
+    emitEvent(dir, STEP_ENDS[step].event, {
+      status: "waiting",
+      reason: `no usable GitHub credential: ${clip(why)}`,
+      ...(id ? { question: id } : {}),
+    });
+  return id ?? "";
+}
+
+/** What a step's end said when it failed on GitHub refusing its token, or null. */
+function refusedBy(end: Record<string, unknown> | undefined): string | null {
+  const reason = typeof end?.reason === "string" ? end.reason : "";
+  return end?.status === "failed" && REFUSED.test(reason) ? clip(reason) : null;
 }
