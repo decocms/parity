@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **A dispatch the hub refuses is on the log, and `parity agents` counts refusals (#903 c).** The hub's `dispatch()`
+  refused an agent whose capability is off, or any agent when `capabilities.json` is invalid, and left nothing behind.
+  It now writes what the plugin's hook writes for a refusal, an `agent-start` and an `agent-stop` with `ok: false` and
+  `signal: "denied"`, plus the `capability` and the `reason`. `parity agents` (and `GET /api/agents`) gives each agent
+  a `denied` count, shown as `[denied: n]`; a refusal stays out of the mean minutes.
 * **An organization's agents install into their migration's cache, and the hub says when organizations share a
   machine (#909).** With sign-in on, an agent used the user's package caches, shared by every organization, so one's
   install script could write what another's next install ran. Its installs now use the migration's cache, the one the
