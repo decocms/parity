@@ -187,6 +187,8 @@ export function feedbackSignals(input: SignalInput): Signal[] {
         x.type === "question-parked" &&
         x.kind === "judgement" &&
         !isApproval(String(x.id)) &&
+        // A client's note is the owner's to judge even under a delegation (client-notes.ts): no wait to blame.
+        x.phase !== "client-notes" &&
         Date.parse(x.ts) >= confirmed,
     ))
       out.push({

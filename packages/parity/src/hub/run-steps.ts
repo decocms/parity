@@ -9,11 +9,13 @@ import { emitEvent } from "../events.ts";
 import { parkQuestion, readQuestions } from "../questions.ts";
 import type { OrgCredential, OrgTools } from "../server/hub-accounts.ts";
 import type { ApprovalVerifier } from "./approval-seal.ts";
+import { runClientNotes } from "./client-notes.ts";
 import { bindWorker } from "./container-worker.ts";
 import { cmsProcess, runContent } from "./content.ts";
 import { runConventions } from "./conventions.ts";
 import { readEvents, readJson } from "./data.ts";
 import { runDiscovery } from "./discovery.ts";
+import { runFrameworkUpgrade } from "./framework-upgrade.ts";
 import { PERF_BRANCH, runPerfOptimization } from "./go-live-perf.ts";
 import { runGoLiveSources } from "./go-live-sources.ts";
 import { runGoLive } from "./go-live.ts";
@@ -123,6 +125,10 @@ export function runSteps(dir: string, a: RunAccess): Pick<RunLoopDeps, "steps" |
         guarded("plan", () =>
           runPlan({ dir, signal }, { parity: parityProcess(dir, a.credential) }),
         ),
+      "client-notes": (signal) =>
+        guarded("client-notes", () =>
+          runClientNotes({ dir, signal }, { parity: parityProcess(dir, a.credential) }),
+        ),
       "target-repo": (signal) =>
         withEnv("target-repo", (env) => runTargetRepo({ dir, signal }, { env })),
       template: (signal) =>
@@ -190,6 +196,8 @@ export function runSteps(dir: string, a: RunAccess): Pick<RunLoopDeps, "steps" |
           ),
         ),
       transpile: (signal) => withEnv("transpile", (env) => runTranspile({ dir, signal }, { env })),
+      "framework-upgrade": (signal) =>
+        withEnv("framework-upgrade", (env) => runFrameworkUpgrade({ dir, signal }, { env })),
       scaffold: (signal) =>
         withEnv("scaffold", (env) =>
           runScaffold(

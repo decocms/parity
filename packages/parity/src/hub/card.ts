@@ -39,7 +39,7 @@ export interface CardDetail {
   }>;
   related: Array<{ source: "hunter" | "qa" | "queue"; id?: string; severity?: string; title: string; detail?: string }>;
   timeline: Array<{ ts: string; kind: "status" | "agent" | "decision" | "commit" | "event"; text: string; by?: string; ok?: boolean }>;
-  questions: Array<{ id: string; question?: string; options?: string[]; blocks?: string }>;
+  questions: Array<{ id: string; question?: string; options?: string[]; blocks?: string; untrusted_client_note?: string }>;
   /** Comments on the card, oldest first, each with how it was delivered. */
   thread: Array<{
     ts: string;
@@ -230,7 +230,7 @@ export function componentCard(dir: string, output: string, name: string, now = D
   const questions = readQuestions(dir)
     // A question blocks a card only when it says so: its free text mentioning a component is not that.
     .filter((q) => q.status === "open" && mentions(q.blocks))
-    .map((q) => ({ id: q.id, question: q.question, options: q.options, blocks: q.blocks }));
+    .map((q) => ({ id: q.id, question: q.question, options: q.options, blocks: q.blocks, untrusted_client_note: q.untrusted_client_note }));
 
   const active = runningAgents(events, now).running.filter((a) => a.component === name);
   const host = (() => {

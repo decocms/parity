@@ -532,6 +532,7 @@ function judgeEntry(
   prodInteractive: number | undefined,
   prodHtml: number | undefined,
   prodContent: string[][] | undefined,
+  siteUncaught: Map<string, string>,
 ): {
   bad: string[];
   good: string[];
@@ -582,8 +583,14 @@ function judgeEntry(
   on.push("errors");
   const had = new Set(b.errors.map((e) => e.key));
   const has = new Set(cur.errors.map((e) => e.key));
+  const notes: string[] = [];
   for (const e of cur.errors) {
-    if (!had.has(e.key)) bad.push(`new ${e.cls}: ${e.key.slice(e.cls.length + 1) || e.text}`);
+    if (had.has(e.key)) continue;
+    // The site threw this very exception before the change, on another page: a race in shared code (a cart that is
+    // not ready) lands on a page in one capture and on another in the next. Said, and not held against the change.
+    const at = siteUncaught.get(e.key);
+    if (at) notes.push(`${e.key} is not new: the baseline has it on ${at}`);
+    else bad.push(`new ${e.cls}: ${e.key.slice(e.cls.length + 1) || e.text}`);
   }
   for (const e of b.errors) if (!has.has(e.key)) good.push(`${e.cls} gone: ${e.key}`);
 
@@ -596,7 +603,8 @@ function judgeEntry(
         : contentLost(prodContent, b.content, cur.content);
   const lost = Array.isArray(content) ? content : null;
   // Said beside whatever the verdict is, and no verdict of its own: an older baseline would block every run.
-  const note = typeof content === "string" ? `server content not compared: ${content}` : undefined;
+  if (typeof content === "string") notes.push(`server content not compared: ${content}`);
+  const note = notes.join("; ") || undefined;
   if (lost) on.push("server-content");
   if (lost?.length)
     bad.push(
@@ -734,6 +742,11 @@ const kb = (n: number): string => `${Math.round(n / 1024)} KB`;
 
 export function judgeGate(input: GateJudgeInput): GateReport {
   const { baseline } = input;
+  const siteUncaught = new Map(
+    Object.entries(baseline?.entries ?? {}).flatMap(([at, e]) =>
+      e.errors.filter((x) => x.cls === "uncaught").map((x) => [x.key, at] as const),
+    ),
+  );
   const cells: GateCell[] = input.observations.map((o) => {
     const cell = {
       key: o.key,
@@ -784,6 +797,7 @@ export function judgeGate(input: GateJudgeInput): GateReport {
       input.goldenInteractive?.[o.key],
       input.goldenHtml?.[o.key],
       input.goldenContent?.[o.key],
+      siteUncaught,
     );
     const said = (reason: string) => (note ? `${reason} (${note})` : reason);
     const noted = (reasons: string[]) => (note ? [...reasons, note] : reasons);

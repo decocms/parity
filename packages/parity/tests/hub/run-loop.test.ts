@@ -573,7 +573,7 @@ describe("phases of steps", () => {
     expect(state().phase).toBe("porting");
   });
 
-  it("ports after the preflight, builds green in its own phase, then asks which side of the fork follows", async () => {
+  it("ports after the preflight, builds green in its own phase, then goes on to content", async () => {
     s = site({ phase: "porting" }, ["/"]);
     let n = 0;
     // As `runPorting` records itself: a start, then an end that says everything in scope is ported.
@@ -595,11 +595,12 @@ describe("phases of steps", () => {
       "porting #1",
       "phase build-green",
       "porting #1",
-      "park run: phase build-green",
+      "phase content",
+      "content #1",
     ]);
     same(out.decisions);
     expect(porting).toHaveBeenCalledTimes(2);
-    expect(state().phase).toBe("build-green");
+    expect(state().phase).toBe("content");
   });
 
   it("waits on the question a step parked, by id, and runs it again once it is answered", async () => {
@@ -878,7 +879,6 @@ describe("the whole run", () => {
     // What a person answers for each phase the hub still has no code for, the fork after the build, and the
     // hand-over the go-live leaves to a person.
     const person: Record<string, string> = {
-      "run: phase build-green": "content",
       "go-live: deploy": "done",
       "go-live: actions": "done",
       "go-live: dns": "done",
@@ -899,7 +899,7 @@ describe("the whole run", () => {
       ...["phase template-bootstrap", "template #1", "conventions #1", "phase workflows"],
       ...["workflows #1", "phase transpile", "transpile #1"],
       ...["phase porting", "porting #1", "phase build-green", "porting #1"],
-      ...["park run: phase build-green", "phase content", "content #1"],
+      ...["phase content", "content #1"],
       ...["phase nav-strategy", "nav-strategy #1", "phase triage"],
       // Round 0: the page closes, the verification files a card on it, and it is reopened for the card.
       ...["page / #1", "close /", "verification #1", "reopen /", "round 1 [/]"],

@@ -1,8 +1,10 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { startOf } from "../../src/hub/dir-lock.ts";
 import { type DispatchInput, type DispatchResult, dispatch } from "../../src/hub/dispatch.ts";
 import {
   type WorkerTask,
@@ -263,40 +265,115 @@ describe("the local worker", () => {
     60_000,
   );
 
-  it("lets two yarn 1 installs share the migration's cache one at a time", async () => {
-    const home = join(r.path, "home");
-    mkdirSync(home);
-    const cache = join(r.path, "no", "cache", "yet");
-    expect(commandEnv(home, cache)).toMatchObject({ YARN_CACHE_FOLDER: join(cache, "yarn") });
-    const lock = `"file:${join(cache, "yarn.mutex")}"`;
-    expect(readFileSync(join(home, ".yarnrc"), "utf8")).toBe(
-      `--install.mutex ${lock}\n--add.mutex ${lock}\n`,
+  /** A command on the base branch. Its time limit turns a wait without end into an `aborted` result. */
+  const run = (isolation: string, setup: string[], argv: string[], signal?: AbortSignal) =>
+    make(async () => done()).run(
+      task({ isolation, branch: null, write: false, job: { setup, argv } }),
+      lease(signal ?? AbortSignal.timeout(15_000)),
     );
-    // yarn waits for ever on a mutex whose directory is missing.
-    expect(existsSync(cache)).toBe(true);
+  const yarnLock = () => join(r.dir, "worktrees", ".cache", "yarn-install.lock");
+
+  describe.skipIf(
+    !/^1\./.test(spawnSync("yarn", ["--version"], { encoding: "utf8" }).stdout ?? ""),
+  )("with a real yarn 1 (skipped without one on PATH)", () => {
+    beforeEach(() => {
+      // The yarn itself and not corepack's shim, which would download it into the task's empty COREPACK_HOME.
+      const real = execFileSync(
+        "yarn",
+        ["-s", "exec", "--", "node", "-p", "process.env.npm_execpath"],
+        {
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "ignore"],
+          // The runner of this test (`bunx`, `bun run`) sets its own, and yarn would keep it.
+          env: { ...process.env, npm_execpath: undefined },
+        },
+      ).trim();
+      const bin = join(r.path, "bin");
+      mkdirSync(bin);
+      writeFileSync(join(bin, "yarn"), `#!/bin/sh\nexec node "${real}" "$@"\n`, { mode: 0o755 });
+      vi.stubEnv("PATH", `${bin}:${process.env.PATH}`);
+    });
+    const project = (scripts: Record<string, string>) => {
+      mkdirSync(join(r.work, "sub"));
+      writeFileSync(join(r.work, "sub", "package.json"), '{"name":"sub","version":"1.0.0"}');
+      commit(r.work, "package.json", JSON.stringify({ name: "app", version: "1.0.0", scripts }));
+      push(r.work, "trunk");
+    };
+
+    it("an install or a build that calls yarn again does not wait for its own parent", async () => {
+      project({
+        postinstall: "cd sub && yarn install",
+        build: "yarn inner",
+        inner: "echo went-through",
+      });
+      expect(await run("a", ["yarn", "install"], ["yarn", "run", "build"])).toMatchObject({
+        status: "done",
+        exit: 0,
+        output: expect.stringContaining("went-through"),
+      });
+      // The inner install ran.
+      const [tree] = readdirSync(join(r.dir, "worktrees")).filter((f) => /^a-\w+$/.test(f));
+      expect(existsSync(join(r.dir, "worktrees", tree as string, "sub", "yarn.lock"))).toBe(true);
+    }, 20_000);
+
+    it("two installs on the migration's cache take turns", async () => {
+      const log = join(r.path, "log");
+      project({ postinstall: `echo start >> "${log}"; sleep 1; echo end >> "${log}"` });
+      const both = await Promise.all([
+        run("a", ["yarn", "install"], ["true"]),
+        run("b", ["sh", "-c", "true && yarn install"], ["true"]),
+      ]);
+      expect(both.map((x) => x.status)).toEqual(["done", "done"]);
+      expect(readFileSync(log, "utf8")).toBe("start\nend\nstart\nend\n");
+    }, 20_000);
   });
 
-  const yarn1 = /^1\./.test(spawnSync("yarn", ["--version"], { encoding: "utf8" }).stdout ?? "");
-  it.skipIf(!yarn1)(
-    "a yarn 1 script that calls yarn does not wait for its own parent",
-    () => {
-      const [home, cwd] = [join(r.path, "home"), join(r.path, "app")];
-      mkdirSync(home);
-      mkdirSync(cwd);
-      const scripts = { build: "yarn inner", inner: "echo went-through" };
-      writeFileSync(join(cwd, "package.json"), JSON.stringify({ name: "app", scripts }));
-      const env = commandEnv(home, join(r.path, "cache"));
-      const out = spawnSync("yarn", ["run", "build"], {
-        cwd,
-        env,
-        encoding: "utf8",
-        timeout: 15_000,
-      });
-      expect(out.status).toBe(0);
-      expect(out.stdout).toContain("went-through");
-    },
-    20_000,
-  );
+  it("a yarn setup waits for another process's, until it is aborted or that process is dead", async () => {
+    const ran = join(r.path, "ran");
+    const setup = ["sh", "-c", `echo x >> "${ran}"; : yarn install`];
+    const holder = spawn("sleep", ["60"]);
+    try {
+      mkdirSync(dirname(yarnLock()), { recursive: true });
+      const pid = holder.pid as number;
+      // Taken an hour ago: a long install is not a stale one.
+      const rec = { pid, start: Date.now() - 3_600_000, pst: startOf(pid), token: "other" };
+      writeFileSync(yarnLock(), JSON.stringify(rec));
+      const stop = new AbortController();
+      const waiting = run("a", setup, ["true"], stop.signal);
+      const trees = join(r.dir, "worktrees");
+      await waitFor(() => readdirSync(trees).some((f) => /^a-\w+$/.test(f)));
+      await new Promise((ok) => setTimeout(ok, 500));
+      expect(existsSync(ran)).toBe(false);
+      stop.abort();
+      expect((await waiting).status).toBe("aborted");
+      expect(existsSync(ran)).toBe(false);
+      expect(readFileSync(yarnLock(), "utf8")).toContain("other");
+    } finally {
+      const gone = once(holder, "exit");
+      holder.kill("SIGKILL");
+      await gone;
+    }
+    // Free again before the task's own command, and after a setup that failed.
+    const free = ["test", "!", "-e", yarnLock()];
+    expect(await run("a", setup, free)).toMatchObject({ status: "done", exit: 0 });
+    expect((await run("a", ["sh", "-c", "exit 3 # yarn"], free)).status).toBe("failed");
+    expect(existsSync(yarnLock())).toBe(false);
+  }, 20_000);
+
+  it("setups of the other package managers still run at the same time", async () => {
+    const meet = (me: string, other: string) =>
+      run(
+        me,
+        [
+          "sh",
+          "-c",
+          `touch "${r.path}/${me}"; until [ -e "${r.path}/${other}" ]; do sleep 0.05; done`,
+        ],
+        ["true"],
+      );
+    const both = await Promise.all([meet("npm-a", "npm-b"), meet("npm-b", "npm-a")]);
+    expect(both.map((x) => x.status)).toEqual(["done", "done"]);
+  }, 20_000);
 
   it("refuses a writer on every branch dispatch would not push", async () => {
     writeFileSync(join(r.dir, "migration.json"), JSON.stringify({ target: { branch: "release" } }));

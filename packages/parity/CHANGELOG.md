@@ -47,6 +47,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   network, a missing branch, a merge conflict, a 404) is the failure it was. The Claude session the project form
   launches and the general chat now get the same empty `GH_CONFIG_DIR` and git config files as the hub's own calls;
   what they write with `git config --global` is replaced at the hub's next call. Without sign-in nothing changes.
+* **The hub runs the `client-notes` phase (#965).** A `client-notes` step reads the client's comments on the Studio
+  cards (`parity plan notes --json`) and parks one judgement question per new note for the owner, instead of handing a
+  person a todo. It is skipped with why when the board is not Studio or no page has a card; Studio refusing the read is
+  one question. A note is asked about once, and once more when the client edits it; nothing is posted on the client's
+  board (said in its end). The note's text is in the question's own new field, `untrusted_client_note`, which the
+  cockpit, the MCP App and `parity question list` show and the chat bot and the webhook never send. See `docs/hub.md`, "The
+  client-notes phase".
+* **The hub runs the `framework-upgrade` phase (#965).** A `framework-upgrade` step installs the pinned v8
+  packages, runs `decocms/blocks`' v7-to-v8 script at the tag of the installed version (`framework.scriptRef`, recorded
+  before it runs) on the migration branch, commits its output unedited, and turns each "Left to do" item of its report
+  into a routed queue card on a page of the plan, instead of handing a person a todo. A report it cannot count fails
+  the step with nothing pushed. After the first green build of a deco TanStack target, the step reads the
+  `@decocms/blocks` major the migration branch declares (`framework.builtMajor`): on 8 it is skipped, on 7 it upgrades
+  and the run builds green again on 8 before `content`, and a major it cannot read is a parked question. Any other
+  target goes to `content` with no question. See `docs/hub.md`, "The framework-upgrade phase".
 * **The hub runs the `content` phase (#965).** After `build-green`, a `content` step writes each page's content
   from the source's decofiles into the target's CMS through `cms-writer`, one entry per dispatch, instead of handing a
   person a todo. It is skipped with why when `cms-content` is off or the target has no separate CMS (a new `cms`
@@ -266,6 +281,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **`parity gate` no longer blocks a change for an uncaught error the site already threw on another page.** A race in
+  shared code lands on one page in the baseline and on another in the next capture, so a correct change could not
+  pass. The cell now says where the baseline has it. A new exception and a section crash still block.
 * **`qa` no longer refuses a PR for what the page already had.** The hub now gives it the base's address (`base_url`),
   and `parity heatmap --base` answers `identical` when base and candidate are the same picture but both have a size
   production does not. A fix of a page's title was refused because the page was already taller than production.
@@ -275,7 +293,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   agents and builds now install with `BUN_OPTIONS=--backend=copyfile` (not on macOS, whose clone is private) and
   pnpm's `clone-or-copy`: a clone (APFS, btrfs, XFS) still costs no disk, ext4 pays one copy per worktree as npm and
   yarn 1 already did; the warm cache keeps most of the time saved. Two yarn 1 builds of one migration no longer fail
-  each other on the shared cache: the build's home holds a `.yarnrc` that makes installs, and only them, take turns.
+  each other on the shared cache: the hub runs one yarn install at a time per migration, and a project whose
+  `postinstall` runs another `yarn install` does not wait for itself.
 * **With sign-in on, a step's commit keeps the machine's author again (#1026 review).** The settings carried over
   from the machine's git files now go in a file of parity's own (`~/.config/parity/git-kept.gitconfig`, read by the
   user alone) given as git's user file, not in `GIT_CONFIG_KEY_n`, which the `commit` of the template, transpile,

@@ -16,6 +16,7 @@ import { PR_CLS, PR_WORD } from "../lib/studio-board.ts";
 import { S, statusTone, statusWord } from "../lib/strings.ts";
 import { readOnly } from "../lib/session.ts";
 import { ReadOnlyNote, Skeleton, StatusChip } from "./hub-parts.tsx";
+import { ClientNote } from "./hub-waiting.tsx";
 import { DesignImage } from "./design-pane.tsx";
 import { type CardDetail, type PrState, type QueueDetail, addTask, ago, canShots, componentShotUrl, contextOnce, loadCard, setComponentStatus, shotUrl, takeShot, tool } from "../lib/hub.ts";
 import { COMPONENT_COLUMNS } from "../lib/fold.ts";
@@ -458,6 +459,7 @@ export function CardDetailPanel({ name, status, prodUrl, candUrl, onClose, onSid
                   {c.questions.map((q) => (
                     <div key={q.id} className="text-sm">
                       <p>{q.question}</p>
+                      <ClientNote q={q} />
                       <div className="mt-1.5 flex flex-wrap gap-1.5">
                         {(q.options ?? []).map((o) => <button key={o} type="button" disabled={readOnly()} className="rounded-md border border-border px-2 py-1.5 text-left text-xs hover:bg-accent disabled:opacity-50" onClick={async () => { await tool("ANSWER_QUESTION", { id: q.id, answer: o }); reload(); onChanged(); }}>{o}</button>)}
                       </div>

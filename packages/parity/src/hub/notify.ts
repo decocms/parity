@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { CLIENT_NOTE } from "./client-notes.ts";
 
 /**
  * Tells the owner, outside the hub, that a run needs them. A parked question blocks the work it
@@ -41,7 +42,10 @@ export function alertsFor(
     const fresh = m.questions.filter((q) => !known.has(`${m.id}:${q.id}`));
     if (fresh.length) {
       const lines = fresh.map((q) => {
-        const text = (q.question ?? q.id).replace(/\s+/g, " ").slice(0, 280);
+        // A client's note is their content, and this goes to a third party: the hub shows it, the webhook does not.
+        const text = q.blocks?.startsWith(CLIENT_NOTE)
+          ? "um comentário do cliente no quadro espera sua decisão"
+          : (q.question ?? q.id).replace(/\s+/g, " ").slice(0, 280);
         return `• ${q.kind === "hard-stop" ? "[bloqueia] " : ""}${text}${q.blocks ? ` (trava: ${q.blocks.slice(0, 120)})` : ""}`;
       });
       messages.push(

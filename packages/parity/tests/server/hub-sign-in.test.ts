@@ -1049,9 +1049,11 @@ describe("hub: sign in with Studio", () => {
     const deps = vi.mocked(runRunLoop).mock.calls[0]?.[1];
     expect(Object.keys(deps ?? {}).sort()).toEqual(["page", "preflight", "steps"]);
     expect(Object.keys(deps?.steps ?? {}).sort()).toEqual([
+      "client-notes",
       "content",
       "conventions",
       "discovery",
+      "framework-upgrade",
       "go-live",
       "go-live-sources",
       "nav-strategy",

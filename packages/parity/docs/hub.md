@@ -597,6 +597,71 @@ CLI refuses `main` without `--allow-main`; the agent is told never to pass it; a
 that would write live content, a `cms create --yes` nobody approved included, for the owner's approval (`cms-publish`).
 The policy reads the text of shell commands: a script the agent writes to a file and then runs is not read.
 
+### The framework-upgrade phase
+
+`runFrameworkUpgrade` (`src/hub/framework-upgrade.ts`) runs the phase `framework-upgrade`
+(`phases/framework-upgrade.md`): a deco TanStack site moved from `@decocms/blocks` 7 to 8 by the script
+`decocms/blocks` ships. The run goes there after `repo-setup` when `state.kind` is `framework-upgrade`, and after
+the first `build-green` of a deco TanStack target (one with a `frameworkMajor` in the registry); any other target goes
+on to `content` with no question. The registry's major does not decide the fork: `tanstack-deco` declares 8, and the
+deco-fresh transpiler emits a `@decocms/blocks` 7 tree. After an upgrade the run goes back to `build-green`, whose
+gates then run on 8, and from there to `content`: an upgrade that went through is never run again. It ends with a
+`framework-upgrade-end {status, reason?, builtMajor?, scriptRef?, commit?, cards?, deferred?, questionId?}` event:
+
+- The major the migration branch's `package.json` declares for `@decocms/blocks` is recorded as
+  `framework.builtMajor`. `skipped` when it is 8 or more (the run goes straight to `content`), or when the target is
+  not a deco TanStack one. A major it cannot read (no `package.json`, no such dependency, a range with no digit such as
+  `latest`) parks the question `framework-upgrade: major` and ends `waiting`: "upgrade" runs the script, "skip" goes on.
+- On the migration branch, as the transpiler: the packages pinned in `DECO_V8_VERSIONS` as one commit (the v7
+  `@decocms/apps-*` stay), then the script's output, unedited, as another; pushed together, or a PR into the default
+  branch that a person merges (`waiting`). Its commands get no credential.
+- The script is `decocms/blocks` at `blocks-v<installed @decocms/blocks version>`; `framework.scriptRef` (`tag@sha`)
+  is recorded before it runs, and a resume that finds the tag moved fails instead of running another script.
+  `--vtex-invoke` is the contract's `upgrade-vtex-invoke` (default `v8`).
+- `upgraded`: the report is saved as `framework-upgrade-report.md`, and each item of its "Left to do (N)" is a queue
+  card (`from: framework-upgrade`) with the phase file's route, in the page loop's step names: `fixer` + `build` for
+  packages and scripts (`builder` is no page-loop writer), `porter` + `reviewer` for page setup, + `security` for
+  invoke, `fixer` for the rest; every route carries `gate` and `deterministic`. Each card names a page of the plan,
+  so that page's loop works it: the page its route file or URL path names, or the page that shows the component it
+  names, else the plan's first page (a catch-all route serves every page, so it names none). A report whose count is
+  not the number of items it lists fails the step, and nothing is pushed.
+- `deferred` names what the step leaves: the v8 build gate is `build-green`'s, which the run goes back to; the TanStack versions (`parity deps`)
+  and, with `upgrade-content: hosted`, the switch to hosted content (it needs the site token) are cards, the latter
+  with a `decision` event (content stays bundled).
+- Once per migration: an upgrade on record is never run again; a branch that already has `@decocms/compat-v7` (the
+  PR merged) reads the saved report instead.
+
+### The client-notes phase
+
+`runClientNotes` (`src/hub/client-notes.ts`) runs the phase `client-notes` (`phases/reconcile.md`, "client-notes"):
+the comments the client left on the page cards of the Studio board, read with `parity plan notes --json`. Then the run
+goes to `repo-setup`.
+
+**When it is reached today:** a run the hub started never gets here. `reconcile` goes straight to `repo-setup`, and no
+step of the hub puts pages on the board (only `parity plan board --board studio` writes `boardItemId`). It runs only
+when the hub takes over a migration whose `phase` is already `client-notes`, and reads notes only if the plugin (or a
+person) pushed its page cards before.
+
+It ends with a `client-notes-end {status, reason, cards?, notes?, asked?, known?, posted?,
+questionId?}` event:
+
+- `skipped` when the contract's `board` is not `studio`, or no page of the plan has a card (`boardItemId`); no read
+  is tried.
+- `waiting` on one `hard-stop` question (`client-notes: studio`) when Studio refuses the read: "retry" reads again,
+  "skip" skips the phase.
+- `read`: each new note parks one `judgement` question for the owner, the note in its own field. Even under a delegated
+  contract: `as-is` and `upgrade` are the owner's, and a delegation does not cover a client's request. The step
+  changes no plan row and does not wait on these questions. A note whose question exists (blocks `client-notes: note
+  <comment id> <hash of its text>`) is never asked again; a note edited since the last question about it is asked once
+  more, and the question says it changed. No open note is said with the count of cards read; an output it cannot parse
+  fails.
+- Nothing is posted on the client's board (`posted: false`, and the reason says the acknowledgement was not posted):
+  a person replies on the card.
+- The note's text is only in the local question's `untrusted_client_note` (cut at 4000 characters, and `question`
+  says so), never in `question`: the chat bot and the webhook do not send it, and it is in no event, reason or
+  feedback record. The owner reads it, named as the client's words, with the question in the cockpit, the MCP App, the
+  `/lite` page and `parity question list`. An agent gets it only under that name.
+
 ### A Figma file as the source
 
 **Design (Figma file)** is on the Site step (for a migration with no live site) and on Kind and code. Pick a
