@@ -256,7 +256,7 @@ describe("the card pack (#1081)", () => {
       { id: "C-1", status: "done" },
       { id: "C-2", status: "todo" },
     ] as RouterCard[];
-    expect(readdirSync(join(dir, "cards"))).toHaveLength(2);
+    expect(readdirSync(join(dir, "card-packs"))).toHaveLength(2);
     dropCardPacks(dir, cards);
     expect(existsSync(packDir(dir, ["C-1"]))).toBe(false);
     expect(existsSync(packDir(dir, ["C-2"]))).toBe(true);

@@ -737,7 +737,7 @@ content, round checks) neither give nor take.
 The agents of one card (triager, fixer, reviewer, QA, and each retry) used to start from nothing: on one card of a
 real run they read the same 45 files 150 times and fetched one production address 32 times. A page loop now adds
 "What this card already has" to each dispatch of a card. Code builds it from what code recorded. No model writes it,
-and it calls no model. The files are under `.parity/cards/<card>/`, so a container worker gets them with the brief:
+and it calls no model. The files are under `.parity/card-packs/<card>/`, so a container worker gets them with the brief:
 
 | What | Who gets it | Where |
 | --- | --- | --- |

@@ -23,7 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   get the hub's own gate and heatmap output of that head, named with the step that made it, and the candidate's served
   HTML. Everyone but reviewer and security gets production's page from the golden recording per viewport, and every
   dispatch gets the paths of the files the card's earlier agents opened. Judges get facts only, never the fixer's
-  notes or self check. Files live under `.parity/cards/<card>/` and are dropped with the card. `parity tools` now
+  notes or self check. Files live under `.parity/card-packs/<card>/` and are dropped with the card. `parity tools` now
   splits the per-card repeated reads into files read and pages fetched (`sameCard[].files`, `.pages`, additive).
 
 * **Shorter output from `probe` and `gate`, and heatmap regions joined by cause (#1081).** Agents were cutting

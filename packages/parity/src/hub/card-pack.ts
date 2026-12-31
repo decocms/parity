@@ -10,7 +10,7 @@
  * of it. So a judge receives facts and not the author's opinion of its work: the fixer's notes and its self check
  * never go in, and an agent's finding is named beside a file only for writers, marked as a claim.
  *
- * Everything lives under `.parity/cards/<card>/`, by head commit where it depends on the head, so it is never
+ * Everything lives under `.parity/card-packs/<card>/`, by head commit where it depends on the head, so it is never
  * invalidated, only dropped with the card. The brief names the files: `shipBrief` sends what it names to a container.
  * The text added to a prompt stays under `MAX_PACK`. What does not fit is in a file, and the prompt names that file.
  */
@@ -69,7 +69,7 @@ export interface PackIo {
 
 type Dispatch = Extract<Decision, { do: "dispatch" }>;
 const cardOf = (cards: string[]) => cards.join("+");
-export const packDir = (dir: string, cards: string[]) => join(dir, "cards", slugOf(cardOf(cards)));
+export const packDir = (dir: string, cards: string[]) => join(dir, "card-packs", slugOf(cardOf(cards)));
 const headDir = (dir: string, cards: string[], sha: string) =>
   join(packDir(dir, cards), sha.slice(0, 12));
 const capped = (text: string) =>
@@ -422,7 +422,7 @@ export async function cardPack(d: Dispatch, x: StepContext, io: PackIo): Promise
 
 /** A card that is done takes its pack with it. A card back in the queue keeps it: its next agent starts there. */
 export function dropCardPacks(dir: string, cards: RouterCard[]): void {
-  const root = join(dir, "cards");
+  const root = join(dir, "card-packs");
   if (!existsSync(root)) return;
   const done = new Set(cards.filter((c) => c.status === "done").map(idOf));
   for (const name of readdirSync(root)) {
