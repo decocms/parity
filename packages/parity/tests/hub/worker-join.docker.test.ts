@@ -16,12 +16,13 @@
  * `PARITY_JOIN_MEASURE=1` also runs the same work on one, two and three workers and prints what took the time.
  *
  * Everything it makes is named `boxjoin-*` and removed, the containers, the network, nothing else on the machine is
- * touched (`BOXJOIN_LOGS=1` prints their logs before they go). Where Docker has no address pool left, set `PARITY_WORKER_SUBNETS` to a free range (a /28 is enough) and
- * the network takes it. With under 4 GB of memory available it runs one container at a time.
+ * touched (`BOXJOIN_LOGS=1` prints their logs before they go). Where Docker has no address pool left, set
+ * `PARITY_WORKER_SUBNETS` to a free range (a /28 is enough) and the network takes it. With under 4 GB of memory available it runs one container at a time.
  */
 import { execFile, execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { freemem } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { containerPreflight } from "../../src/hub/container-worker.ts";
@@ -60,8 +61,8 @@ const dockerAsync = (...args: string[]) =>
     ),
   );
 const quiet = (...args: string[]) => spawnSync("docker", args, { stdio: "ignore" });
-const availableGB = () =>
-  Number(/MemAvailable:\s+(\d+)/.exec(readFileSync("/proc/meminfo", "utf8"))?.[1] ?? 0) / 2 ** 20;
+/** `freemem` is MemAvailable on Linux, and exists on a Mac, where this file loads too even when it is skipped. */
+const availableGB = () => freemem() / 2 ** 30;
 
 describe.skipIf(!!why)(`joined workers in containers${why ? ` (skipped: ${why})` : ""}`, () => {
   const r = rig("trunk", "trunk");
