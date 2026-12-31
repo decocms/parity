@@ -1761,6 +1761,11 @@ describe("an optimize run (#1069)", () => {
       expect(line(one)).toBe("round 3 [/p/shoe,/]");
     });
 
+    it("two rounds with no result are no word on the gain when the agent failed in one", () => {
+      const s = at(1, [ended(0, "flat"), ended(1, "failed", { gain: null })]);
+      expect(stopOf(s)).toMatchObject({ kind: "inconclusive", numbers: { rounds: "0,1", failed: 1 } });
+    });
+
     it("stops on the contract's rounds, time and money, each with its numbers", () => {
       const rounds = [ended(0, "improved"), ended(1, "flat")];
       const budget = (b: object) => ({ budget: { ...opt().budget, ...b } });

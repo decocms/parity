@@ -1654,10 +1654,18 @@ export function runRoute(state: RunState): RunDecision {
         numbers: { rounds: ended.length, tried: ended.filter((x) => x.cause).length },
       };
     const two = ended.slice(-2);
+    // An agent that failed changed nothing anyone could measure: that is no word on whether the site can gain more.
+    const broke = two.filter((x) => x.status === "failed");
+    if (two.length === 2 && two.every((x) => !x.kept) && broke.length)
+      return {
+        kind: "inconclusive",
+        reason: `two rounds in a row kept nothing, and round ${broke.map((x) => x.round).join(" and ")} failed before anything was measured: ${last?.reason ?? ""}`,
+        numbers: { rounds: two.map((x) => x.round).join(","), failed: broke.length },
+      };
     if (two.length === 2 && two.every((x) => !x.kept))
       return {
         kind: "no-gain",
-        reason: `rounds ${two.map((x) => `${x.round} (${x.status}${x.gain === null ? "" : `, ${x.gain.toFixed(1)}`})`).join(" and ")} gained nothing beyond the noise`,
+        reason: `rounds ${two.map((x) => `${x.round} (${x.status}${x.gain === null ? "" : `, ${x.gain.toFixed(1)}`})`).join(" and ")} kept nothing: no gain beyond the noise, or one that changed the page`,
         numbers: { rounds: two.map((x) => x.round).join(","), gains: two.map((x) => (x.gain === null ? "-" : x.gain.toFixed(1))).join(",") },
       };
     if (ended.length >= b.rounds)

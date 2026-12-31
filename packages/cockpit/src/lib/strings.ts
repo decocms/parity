@@ -153,6 +153,8 @@ export const S = {
   },
   /** An optimize run's rounds (#1069): what each tried and why they stopped (`OptimizeStop`, src/hub/optimize.ts). */
   optimize: {
+    round: (n: number) => `Rodada ${n}`,
+    ago: (t: string) => `há ${t}`,
     tried: "Tentado",
     noCause: "nenhuma causa sobrando",
     status: {
@@ -174,7 +176,7 @@ export const S = {
         case "target":
           return `Chegou à meta: toda página medida está em ${n.target} ou mais; a pior é ${n.at}, com ${n.lowest}${n.notMeasured ? ` (${n.notMeasured} não medidas)` : ""}.`;
         case "no-gain":
-          return `Duas rodadas seguidas sem ganho além do ruído (rodadas ${n.rounds}; ganho médio ${n.gains}).`;
+          return `Duas rodadas seguidas em que nenhuma mudança ficou (rodadas ${String(n.rounds).replace(",", " e ")}).`;
         case "rounds":
           return `Acabaram as rodadas do contrato: ${n.rounds} de ${n.limit}.`;
         case "time":
@@ -184,7 +186,9 @@ export const S = {
         case "exhausted":
           return `Não sobrou causa que este modo possa mexer (${n.tried} tentadas em ${n.rounds} rodadas).`;
         case "inconclusive":
-          return `Inconclusiva: a rodada ${n.round} não mediu nada, e a execução parou por isso.`;
+          return n.failed
+            ? `Inconclusiva: duas rodadas seguidas sem resultado (${n.rounds}), porque o agente falhou antes de medir.`
+            : `Inconclusiva: a rodada ${n.round} não mediu nada, e a execução parou por isso.`;
         case "owner":
           return `Parada por você na rodada ${n.round}.`;
         default:
@@ -616,8 +620,8 @@ export const S = {
       "Primeiro o inventário da loja; depois a medição de uma página por template (de 3 a 8 páginas), no celular e no computador, com Lighthouse, bytes transferidos, bytes de JavaScript e tempo bloqueado por tarefas longas.",
       "Uma página que não deu para medir fica como não medida, nunca como zero nem como aprovada.",
       "O agente de performance ataca a causa mais cara, uma por rodada; uma mudança só fica com ganho medido acima do ruído e sem mudar o visual nem o conteúdo em relação à página de antes da execução.",
-      "Uma mudança que ficou é mergeada na branch antes da próxima rodada, que mede de novo e pega a causa mais cara que sobrou. Uma causa já tentada não volta.",
-      "As rodadas param quando a meta é atingida, quando duas rodadas seguidas não ganham nada além do ruído, quando acabam as rodadas, o tempo ou o dinheiro do contrato, ou quando não sobra causa para mexer. Uma medição que não mediu nada para tudo como inconclusiva.",
+      "Quando uma mudança fica, a execução pede que você faça o merge dela na branch; a próxima rodada mede de novo e pega a causa mais cara que sobrou. Uma causa já tentada não volta.",
+      "As rodadas param quando a meta é atingida, quando nenhuma mudança fica em duas rodadas seguidas, quando acabam as rodadas, o tempo ou o dinheiro do contrato, ou quando não sobra causa para mexer. Uma medição que não mediu nada para tudo como inconclusiva.",
       "No fim, a mesma medição compara produção com o que ficou.",
       "Template, porte dos componentes, conteúdo do CMS, navegação, catálogo e ida ao ar não se aplicam: ficam registrados como não necessários.",
     ],

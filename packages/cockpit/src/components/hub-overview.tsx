@@ -51,12 +51,12 @@ export function RoundCard({ s, clamp = "line-clamp-2" }: { s: RoundSummary; clam
   return (
     <article className="anim-in rounded-lg border border-border p-3 [overflow-wrap:anywhere]">
       <button type="button" onClick={toggle} className="flex w-full flex-wrap items-center gap-2 text-left" aria-expanded={open}>
-        <b className="text-sm">Round {s.round}</b>
+        <b className="text-sm">{S.optimize.round(s.round)}</b>
         {s.score !== undefined && <span className="font-mono text-sm">{s.score}</span>}
         {d !== undefined && <span className={`font-mono text-xs ${d >= 0 ? "text-tone-ok" : "text-tone-bad"}`}>{d >= 0 ? "+" : ""}{d}</span>}
         {s.golden && <Badge variant="outline" className="text-xs">{s.golden}</Badge>}
         {s.from === "file" && <Badge variant="outline" className="text-xs text-muted-foreground">from rounds/{s.file}</Badge>}
-        <span className="ml-auto text-xs text-muted-foreground">{s.ts ? `${ago(s.ts)} ago` : ""}</span>
+        <span className="ml-auto text-xs text-muted-foreground">{s.ts ? S.optimize.ago(ago(s.ts)) : ""}</span>
       </button>
       {s.text && <p className={`mt-1.5 text-sm text-muted-foreground ${open ? "" : clamp}`}>{s.text}</p>}
       {s.optimize && <OptimizeRound o={s.optimize} open={open} />}
