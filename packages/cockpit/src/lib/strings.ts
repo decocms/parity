@@ -853,7 +853,7 @@ export const S = {
     maxUsd: "Teto de gasto (US$)",
     maxUsdNone: "sem teto",
     maxUsdHint: "Vazio: sem teto. Preço de tabela (uma assinatura não paga por token). No teto, nada novo começa e você escolhe outro.",
-    maxUsdBad: "Use só números, como 50 ou 50,5. Do jeito que está, fica sem teto.",
+    maxUsdBad: "Use só números, como 50 ou 1000,50, ou deixe vazio para ficar sem teto.",
     prMode: "Correções",
     prMerge: "entram assim que passam na revisão",
     prStack: "se juntam numa prévia só",

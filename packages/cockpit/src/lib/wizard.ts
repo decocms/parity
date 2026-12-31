@@ -293,7 +293,7 @@ export function newRepoName(f: Form): string {
 // ---- the intake -----------------------------------------------------------------------------------
 
 const int = (s: string) => (/^\d+$/.test(s.trim()) && Number(s) > 0 ? Number(s) : undefined);
-/** Dollars as a person types them ("50", "50,5", "US$ 50"): anything else is no ceiling, and the form says so. */
+/** Dollars as a person types them ("50", "50,5", "US$ 50"): anything else does not start (`missing`). */
 export const dollars = (s: string) => {
   const t = s.trim().replace(/^(us\$|\$)\s*/i, "").replace(",", ".");
   return /^\d+(\.\d{1,2})?$/.test(t) && Number(t) > 0 ? Number(t) : undefined;
@@ -370,7 +370,7 @@ export function buildIntake(f: Form): Record<string, unknown> {
 // ---- what is missing, and the words -------------------------------------------------------------
 
 /** Where the button sends the person when something is missing. */
-export type Field = "store" | "platform" | "design" | "code" | "target" | "repo" | "commerce" | "token" | "blocked";
+export type Field = "store" | "platform" | "design" | "code" | "target" | "repo" | "commerce" | "maxUsd" | "token" | "blocked";
 
 export interface Ctx {
   /** Where the detection of the current store is: not asked yet, reading, answered, or failed. */
@@ -391,6 +391,8 @@ export function missing(f: Form, ctx: Ctx): { field: Field; text: string } | nul
   // The platform decides the kind: read it, or have the person say it when the reading failed.
   if (hasSite(f) && !f.platform) return ctx.detection === "failed" ? { field: "platform", text: "Diga a plataforma da loja" } : { field: "store", text: "Ler a loja" };
   if (design && !f.designFile) return { field: "design", text: "Envie o arquivo do Figma" };
+  // A limit somebody typed and nobody can read never starts as "no limit".
+  if (f.maxUsd.trim() && !dollars(f.maxUsd)) return { field: "maxUsd", text: "Corrija o teto de gasto" };
   // No destination and no repository to ask: the site's own, on the stack it is on.
   if (f.preset === "optimize") {
     if (!f.sourceRepo.trim()) return { field: "code", text: "Informe o repositório da loja atual" };

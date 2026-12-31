@@ -86,8 +86,10 @@ describe("presets are a table over existing options", () => {
       expect(i?.budget?.maxUsd, typed).toBe(usd);
     }
     expect(contractWords(io({ maxUsd: "80" })).join(" ")).toContain("gasto total até US$ 80 (preço de tabela)");
-    // What is no amount is no ceiling, and the form says so under the field (S.form.maxUsdBad).
-    expect(buildIntake(io({ maxUsd: "oitenta" })).budget).not.toHaveProperty("maxUsd");
+    // A limit that cannot be read stops the start: it must never launch as "no ceiling".
+    for (const bad of ["oitenta", "1.000", "-5", "0"])
+      expect(missing(io({ maxUsd: bad }), ready), bad).toMatchObject({ field: "maxUsd" });
+    expect(missing(io({ maxUsd: "80" }), ready)).toBeNull();
     expect(changedOptions(io({ maxUsd: "80" }))).toEqual(["maxUsd"]);
   });
   it("the backend sees the options the preset set, never a preset name", () => {

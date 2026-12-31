@@ -467,6 +467,7 @@ const FIELD_ID: Record<Field, string> = {
   target: "f-target-0",
   repo: "f-repo",
   commerce: "f-commerce",
+  maxUsd: "f-maxUsd",
   token: "f-token",
   blocked: "f-alert",
 };
@@ -533,7 +534,7 @@ export function Wizard() {
       return Boolean(el);
     };
     // A field inside the closed options exists only once they open: then on the next tick.
-    if (field === "commerce") setOptionsOpen(true);
+    if (field === "commerce" || field === "maxUsd") setOptionsOpen(true);
     if (!show()) setTimeout(show, 0);
   }
 

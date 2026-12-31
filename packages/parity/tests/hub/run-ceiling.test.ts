@@ -255,7 +255,8 @@ describe("raised and resumed", () => {
     expect(["80", "$80", "US$ 80", "80 usd", "80,5", "80.25"].map(amountOf)).toEqual([
       80, 80, 80, 80, 80.5, 80.25,
     ]);
-    expect(["", "stop", "0", "-5", "eighty", "80 reais"].map(amountOf)).toEqual([
+    expect(["", "stop", "0", "-5", "eighty", "80 reais", "1.000"].map(amountOf)).toEqual([
+      null,
       null,
       null,
       null,

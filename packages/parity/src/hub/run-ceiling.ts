@@ -162,7 +162,7 @@ export function spendWords(s: CeilingSpend): string {
   return `${parts.join("; ")}.${unknown ? " Part of the cost is unknown: these figures are a floor, not the total." : ""}`;
 }
 
-/** The owner's answer as a new ceiling in dollars, or null. `80`, `$80`, `US$ 80,50`, `80 usd`. */
+/** The owner's answer as a new ceiling in dollars, or null. `80`, `$80`, `US$ 80,50`, `80 usd`. `1.000` is refused: one, or a thousand? */
 export function amountOf(answer: unknown): number | null {
   const t = String(answer ?? "")
     .trim()
@@ -170,7 +170,7 @@ export function amountOf(answer: unknown): number | null {
     .replace(/^(us\$|\$)\s*/, "")
     .replace(/\s*(usd|dollars?)$/, "")
     .replace(",", ".");
-  if (!/^\d+(\.\d+)?$/.test(t)) return null;
+  if (!/^\d+(\.\d{1,2})?$/.test(t)) return null;
   const n = Number(t);
   return Number.isFinite(n) && n > 0 ? n : null;
 }
