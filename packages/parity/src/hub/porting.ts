@@ -557,14 +557,20 @@ export async function runPorting(
    */
   async function runGates(
     id: string,
-    o: { pm: string; branch: string; sha: string; gates: string[] },
-  ): Promise<{ error: string } | { runs: GateRun[]; logs: Map<string, string> }> {
+    o: { pm: string; branch: string; sha: string; gates: string[]; generate?: Generate },
+  ): Promise<
+    | { error: string }
+    | { rejected: string }
+    | { runs: GateRun[]; logs: Map<string, string>; sha: string }
+  > {
     const tree = await g.tree(o.sha);
     const nonce = randomBytes(8).toString("hex");
     const script = [
       // A verdict filed under a tree has to be about that tree.
       `[ "$(git rev-parse 'HEAD^{tree}')" = "${tree}" ] || exit 97`,
+      ...(o.generate ? [generateScript(o.generate, nonce)] : []),
       gateScript(o.gates, nonce),
+      ...(o.generate ? [printFiles(o.generate.files, nonce)] : []),
     ].join("\n");
     const r = await lend({
       ...{ id, isolation: "port-check", branch: o.branch, write: false, step: "gate", sha: o.sha },
@@ -572,15 +578,30 @@ export async function runPorting(
     });
     if (r.status !== "done") return { error: r.reason ?? r.status };
     if (r.exit === 97) return { error: `the checkout was not at ${o.sha}` };
-    const read = readGates(r.output ?? "", o.gates, nonce);
+    const output = r.output ?? "";
+    if (o.generate && (r.exit === 95 || r.exit === 96))
+      return { rejected: generatorRefusal(o.generate, output, r.exit) };
+    // The gates ran on the tree the generator left: their verdicts are that tree's, and so is the landing.
+    let sha = o.sha;
+    if (o.generate) {
+      const files = readFiles(output, o.generate.files, nonce);
+      if ("error" in files) return files;
+      // One the tree has and the generator did not write would land as it was merged: stale, or one side's.
+      for (const f of files.none)
+        if ((await g.show(o.sha, f)) !== null)
+          return { rejected: `the target's generator \`${o.generate.command}\` wrote no ${f}` };
+      sha = await g.rewrite(o.sha, files.put);
+    }
+    const read = readGates(output, o.gates, nonce);
     const runs = o.gates.map((gate) => ({ gate, exit: read.get(gate)?.exit ?? null }));
-    emitEvent(dir, "port-gates", { id, sha: o.sha, tree, gates: runs, full: true });
+    const at = sha === o.sha ? tree : await g.tree(sha);
+    emitEvent(dir, "port-gates", { id, sha, tree: at, gates: runs, full: true });
     const silent = runs.filter((x) => x.exit === null).map((x) => x.gate);
     if (silent.length)
       return {
-        error: `${silent.map((x) => `\`${x}\``).join(", ")} printed no exit: ${(r.output ?? "").slice(-600)}`,
+        error: `${silent.map((x) => `\`${x}\``).join(", ")} printed no exit: ${output.slice(-600)}`,
       };
-    return { runs, logs: new Map([...read].map(([k, v]) => [k, v.log])) };
+    return { runs, logs: new Map([...read].map(([k, v]) => [k, v.log])), sha };
   }
 
   /**
@@ -594,8 +615,8 @@ export async function runPorting(
   async function check(
     id: string,
     s: PortingInput,
-    o: { branch: string; sha: string; base: string },
-  ): Promise<Ended> {
+    o: { branch: string; sha: string; base: string; regenerate?: boolean },
+  ): Promise<Ended & { sha?: string }> {
     const { packageManager: pm } = s.state.conventions ?? {};
     if (!PM.test(pm ?? ""))
       return {
@@ -605,17 +626,24 @@ export async function runPorting(
     const own = gatesOf(s.state);
     // With no gate on record the build is the least a port has to pass. "No gates" is never a pass.
     const gates = own.length ? own : [`${pm} run build`];
-    // Any gate to run is all of them, in order (`gatesOn`).
-    const known = gatesOn(await g.tree(o.sha));
+    const made = landingOf(s)?.generated;
+    const generate =
+      o.regenerate && made ? { command: made.run(pm), files: made.files } : undefined;
+    // Any gate to run is all of them, in order (`gatesOn`). A tree whose generated files are stale is not the one
+    // that lands, so what was said about it is not asked: the generator runs, and the gates on what it wrote.
+    const known = generate ? new Map<string, number>() : gatesOn(await g.tree(o.sha));
     let logs: Map<string, string> | undefined;
+    let sha = o.sha;
     if (gates.some((x) => !known.has(x))) {
-      const ran = await runGates(id, { pm, branch: o.branch, sha: o.sha, gates });
+      const ran = await runGates(id, { pm, branch: o.branch, sha: o.sha, gates, generate });
       if ("error" in ran) return { outcome: "error", reason: ran.error };
+      if ("rejected" in ran) return { outcome: "rejected", reason: ran.rejected };
       for (const r of ran.runs) known.set(r.gate, r.exit as number);
       logs = ran.logs;
+      sha = ran.sha;
     }
     const red = gates.filter((x) => known.get(x) !== 0);
-    if (!red.length) return { outcome: "ok" };
+    if (!red.length) return { outcome: "ok", sha };
     // Asked of the base only when a gate is red here, and once per tree: a green batch costs no second run, and
     // the base is mostly the tree the last landing was judged on.
     const before = gatesOn(await g.tree(o.base));
@@ -624,10 +652,11 @@ export async function runPorting(
       const ran = await runGates(id, { pm, branch: o.branch, sha: o.base, gates });
       if ("error" in ran)
         return { outcome: "error", reason: `on the batch before it: ${ran.error}` };
+      if ("rejected" in ran) return { outcome: "error", reason: ran.rejected };
       for (const r of ran.runs) before.set(r.gate, r.exit as number);
     }
     const broke = red.filter((x) => before.get(x) === 0);
-    if (!broke.length) return { outcome: "ok", redBefore: red };
+    if (!broke.length) return { outcome: "ok", redBefore: red, sha };
     // A verdict read from the record has no log here: the next attempt runs the gate on a new tree anyway.
     const said = broke.map(
       (x) =>
@@ -644,10 +673,15 @@ export async function runPorting(
       const row = s.plan.components.find((c) => key(c.name) === key(d.component));
       if (!row)
         return { outcome: "error", reason: `the plan has no component ${d.component} any more` };
+      const declared = landingOf(s);
       const ready = await g.prepare({
         ...{ batch: b.sha, branch: branchOfPort(d.port, d.component, b), port: d.port },
         component: d.component,
         file: targetFile(deps.repoDir, s.plan.target.name ?? s.state.target?.platform ?? null, row),
+        files: declared && {
+          registries: declared.registries,
+          generated: declared.generated?.files ?? [],
+        },
       });
       if ("rejected" in ready) return { outcome: "rejected", reason: ready.rejected };
       if ("conflict" in ready)
@@ -655,12 +689,15 @@ export async function runPorting(
           ...{ outcome: "conflict" },
           reason: `it conflicts with what landed on ${b.branch} meanwhile: ${ready.conflict}`,
         };
-      const sha = "merge" in ready ? ready.merge : ready.landed;
-      let said: Ended | undefined;
+      let sha = "merge" in ready ? ready.merge : ready.landed;
+      let said: (Ended & { sha?: string }) | undefined;
       if ("merge" in ready) {
         await g.push(sha, checkBranch(b), true);
-        said = await check(id, s, { branch: checkBranch(b), sha, base: b.sha });
+        const regenerate = ready.regenerate;
+        said = await check(id, s, { branch: checkBranch(b), sha, base: b.sha, regenerate });
         if (said.outcome !== "ok") return said;
+        // With its generated files made again on the merged tree, when they were stale (`prepare`).
+        sha = said.sha ?? sha;
         await g.push(sha, b.branch);
       }
       const ran = readEvents(dir).find((e) => e.type === "port-end" && e.id === d.port);
@@ -1033,6 +1070,67 @@ export function readGates(
     log = [];
   }
   return out;
+}
+
+/** What the target's generator is run as on a landing (`Target.landing.generated`), with its package manager. */
+interface Generate {
+  command: string;
+  files: string[];
+}
+/** The target's own files every port writes (#1078): read by its id, never named here. */
+const landingOf = (s: PortingInput) =>
+  getTarget(s.plan.target.name ?? s.state.target?.platform ?? "")?.landing;
+
+const quoted = (a: string) => `'${a.replace(/'/g, `'\\''`)}'`;
+/**
+ * The generator, before the gates, so they judge what it wrote. 95 = it failed; 96 = it changed a tracked file the
+ * target does not declare as generated, so the tree the gates judge would not be the one that lands. Compared with
+ * what was changed before it ran: an install may rewrite a lockfile, as it does for every check.
+ */
+const generateScript = (g: Generate, nonce: string): string => {
+  const others = `git diff --name-only -- . ${g.files.map((f) => quoted(`:(exclude)${f}`)).join(" ")}`;
+  return [
+    `b=$(${others})`,
+    `(${g.command}\n) 2>&1 || { s=$?; printf '\\n%s generator %s\\n' ${nonce} "$s"; exit 95; }`,
+    `a=$(${others})`,
+    `[ "$a" = "$b" ] || { printf '\\n%s changed\\n%s\\n' ${nonce} "$a"; exit 96; }`,
+  ].join("\n");
+};
+/**
+ * Each generated file, last, one line each, base64: a container gives back only the tail of the output, so the
+ * gates' logs cannot push it out. One the output lost is a missing line, which is no landing, never a stale file.
+ */
+const printFiles = (files: string[], nonce: string): string =>
+  files
+    .map(
+      (f, i) =>
+        `if [ -f ${quoted(f)} ]; then printf '\\n%s file ${i} ' ${nonce}; base64 < ${quoted(f)} | tr -d '\\n'; printf '\\n'; else printf '\\n%s none ${i}\\n' ${nonce}; fi`,
+    )
+    .join("\n");
+function readFiles(
+  output: string,
+  files: string[],
+  nonce: string,
+): { put: Record<string, Buffer>; none: string[] } | { error: string } {
+  const put: Record<string, Buffer> = {};
+  const none = new Set<string>();
+  for (const line of output.split("\n")) {
+    const m = new RegExp(`^${nonce} (file|none) (\\d+)(?: ([A-Za-z0-9+/=]*))?$`).exec(line);
+    const f = m ? files[Number(m[2])] : undefined;
+    if (!m || f === undefined) continue;
+    if (m[1] === "none") none.add(f);
+    else put[f] = Buffer.from(m[3] ?? "", "base64");
+  }
+  const lost = files.filter((f) => !(f in put) && !none.has(f));
+  if (lost.length)
+    return { error: `the generated ${lost.join(", ")} did not come back in the check's output` };
+  return { put, none: [...none] };
+}
+function generatorRefusal(g: Generate, output: string, exit: number): string {
+  const tail = output.slice(-1_200);
+  return exit === 95
+    ? `the target's generator \`${g.command}\` failed on the merged tree, so its generated ${g.files.join(", ")} cannot be made: ${tail}`
+    : `the target's generator \`${g.command}\` changed files it does not declare, so the tree the gates judge would not be the one that lands: ${tail}`;
 }
 
 const room = (dir: string) => {

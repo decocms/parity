@@ -45,6 +45,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **Two ports in parallel no longer conflict on the target's registry files (#1078).** On `faststore-deco-file` and
+  `tanstack-deco` every port adds an import and an entry to the same files and regenerates `.deco/schema.gen.json`,
+  so nearly every pair of parallel ports ended as a conflict and was ported again. A target now declares those files
+  (`landing` in `src/migrate/targets/index.ts`), and porting lands both sides by code: the additions of each side are
+  kept (the same import or key once), and the generated file is made again on the merged tree by the target's
+  generator, in the gates' own task, then committed with the landing. A side that changed a line there, any other
+  conflict, or a generator that fails is still a conflict or a refusal with its reason. See "Two ports on one
+  registry" in docs/migrate.md.
+
 * **An optimize run counts the pages nobody measured after a kept round too (#1069).** A round leaves out a page the
   baseline could not measure, so it vanished from the count and the target read as reached. When only such pages are
   missing, the run stops as `inconclusive` and names them, in place of spending rounds on pages at the target.

@@ -386,12 +386,9 @@ describe("a VTEX IO store we have no access to, into faststore-deco-file", () =>
 
     // ---- 7. the first ports, porters scripted ------------------------------------------------------------------------
     expect(loadPlan(dir)?.components.length).toBeGreaterThan(0);
-    // One port at a time: every scripted porter registers its key at the same line of `.deco/index.ts`, and two in
-    // parallel conflict there by design (the router's conflict path, tested on its own), which this drive is not about.
-    writeFileSync(
-      join(dir, "migration.json"),
-      JSON.stringify({ ...state(), budget: { ...state().budget, maxParallel: 1 } }),
-    );
+    // In parallel, as the contract allows: every porter registers its key at the same line of `.deco/index.ts`, and
+    // the hub keeps both sides' entries when it lands them (`Target.landing`, #1078).
+    const load = { now: 0, max: 0 };
     const prs: Array<{ pr: number; branch: string; state: "open" | "merged" | "closed" }> = [];
     const github: PortingGitHub = {
       find: async (branch) => {
@@ -422,6 +419,9 @@ describe("a VTEX IO store we have no access to, into faststore-deco-file", () =>
             files.push(file);
             const sdk = fakeSdk(async function* () {
               yield INIT;
+              load.max = Math.max(load.max, ++load.now);
+              // Long enough for the next porter to start beside it.
+              await new Promise((ok) => setTimeout(ok, 300));
               const at = join(i.cwd, file);
               mkdirSync(dirname(at), { recursive: true });
               writeFileSync(at, "export default function S() { return null }\n");
@@ -441,7 +441,7 @@ describe("a VTEX IO store we have no access to, into faststore-deco-file", () =>
                 result: 'PARITY_RESULT: {"ok": true, "provenance": "built", "notes": "ported"}',
               });
             });
-            return dispatch(i, sdk.deps);
+            return dispatch(i, sdk.deps).finally(() => load.now--);
           },
         }),
       },
@@ -465,6 +465,9 @@ describe("a VTEX IO store we have no access to, into faststore-deco-file", () =>
     const rows = loadPlan(dir)?.components ?? [];
     expect(files.length, JSON.stringify(out)).toBeGreaterThan(0);
     expect(new Set(files).size, files.join(", ")).toBe(files.length);
+    // Ported side by side, and none sent back for a conflict on the registry.
+    expect(load.max).toBeGreaterThan(1);
+    expect(ends.filter((e) => / conflict:/.test(e))).toEqual([]);
     for (const f of files) expect(f).toMatch(/^src\/components\/sections\/[\w/]+\.tsx$/);
     expect(files).toContain("src/components/sections/BannerCarousel.tsx");
     // The home's rows, its layout's included; the other pages are later slices.
