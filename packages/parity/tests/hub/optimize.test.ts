@@ -3,7 +3,12 @@ import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { emitEvent } from "../../src/events.ts";
 import { readEvents } from "../../src/hub/data.ts";
-import { type PerfOptDeps, runPerfOptimization, visualChange } from "../../src/hub/go-live-perf.ts";
+import {
+  type PerfOptDeps,
+  judgeWithMemory,
+  runPerfOptimization,
+  visualChange,
+} from "../../src/hub/go-live-perf.ts";
 import { hubOverview, roundSummaries } from "../../src/hub/data.ts";
 import { runRunLoop } from "../../src/hub/run-loop.ts";
 import { answerQuestion, readQuestions } from "../../src/questions.ts";
@@ -15,6 +20,7 @@ import {
   runFinalMeasure,
 } from "../../src/hub/optimize.ts";
 import type { WorkerTask } from "../../src/hub/worker.ts";
+import type { MemoryReading } from "../../src/types/schema.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 let tmp: ReturnType<typeof makeTmpDir>;
@@ -88,6 +94,29 @@ const report =
     });
     put(`runs/${id}/vitals.json`, { opportunities });
   };
+const MB = 1024 * 1024;
+/** A memory reading: settled heap median/spread and its growth after the cycles, in MB. */
+const mem = (heap: [number, number], growth: [number, number] = [0, 0.1]): MemoryReading => ({
+  ...{ readings: 3, cycles: 3 },
+  settled: {
+    heap: { median: heap[0] * MB, spread: heap[1] * MB },
+    nodes: { median: 900, spread: 0 },
+    listeners: { median: 30, spread: 0 },
+  },
+  growth: {
+    heap: { median: growth[0] * MB, spread: growth[1] * MB },
+    nodes: { median: 0, spread: 0 },
+    listeners: { median: 0, spread: 0 },
+  },
+});
+/** `make`'s report, with `memory` on every capture of each side (`parity vitals --memory`). */
+const withMemory = (make: () => void, by: { prod: MemoryReading; cand: MemoryReading }) => () => {
+  make();
+  const file = join(dir, `runs/v-${n}/report.json`);
+  const r = JSON.parse(readFileSync(file, "utf8"));
+  for (const f of r.flowCaptures) for (const c of f.pages) c.memory = by[f.side as "prod" | "cand"];
+  writeFileSync(file, JSON.stringify(r));
+};
 /** A `parity run` report with this verdict. */
 const runReport = (verdict: object) => () => {
   const id = `r-${++n}`;
@@ -257,6 +286,64 @@ describe("the optimization of an optimize run", () => {
     const r = await runPerfOptimization({ dir }, x.d);
     expect(r).toMatchObject({ status: "worse", kept: false });
     expect(x.args.map((a) => a[0])).toEqual(["vitals"]);
+  });
+
+  describe("with memory read (#1069)", () => {
+    const LEAKS = mem([20, 0.5], [6, 0.4]);
+    /** A baseline whose only cause is memory: no Lighthouse opportunity, and every page leaks. */
+    async function leakyBaseline() {
+      const r = await runBaseline(
+        { dir },
+        parityOf([withMemory(report(THREE), { prod: LEAKS, cand: LEAKS })]),
+      );
+      expect(r.readings?.["/p/shoe"]?.mobile?.memory).toEqual(LEAKS);
+    }
+
+    it("a leak is a cause, and freeing it beyond the noise with the score held is kept", async () => {
+      await leakyBaseline();
+      const fixed = mem([14, 0.5]);
+      const x = deps([
+        withMemory(report(THREE), { prod: LEAKS, cand: fixed }),
+        runReport({ status: "pass", critical: 0, high: 0 }),
+      ]);
+      const r = await runPerfOptimization({ dir }, x.d);
+      expect(r.cause?.id).toBe("memory-leak");
+      expect(r).toMatchObject({ status: "improved", kept: true });
+      expect(r.reason).toContain("memory fell beyond the noise");
+      expect(Object.keys(r.after?.memory ?? {})).toHaveLength(4);
+      expect(x.args[0]).toContain("--memory");
+      expect((x.tasks[0]?.job as { prompt: string }).prompt).toContain("memory-leak");
+      // The round card shows the heap next to the score.
+      const page = roundSummaries(dir)[0]?.optimize?.pages[0];
+      expect(page?.heap).toEqual({ before: 20, after: 14 });
+    });
+
+    it("false positive: the same page with a noisy heap on both sides is no gain", async () => {
+      await leakyBaseline();
+      // 2 MB apart, each side swinging 3 MB, and still leaking as much.
+      const x = deps([
+        withMemory(report(THREE), { prod: mem([20, 3], [6, 0.4]), cand: mem([18, 3], [6, 0.4]) }),
+      ]);
+      const r = await runPerfOptimization({ dir }, x.d);
+      expect(r).toMatchObject({ status: "flat", kept: false });
+      expect(x.args.map((a) => a[0])).toEqual(["vitals"]);
+    });
+
+    it("a faster page that holds more memory beyond the noise is not kept", async () => {
+      await baseline();
+      const x = deps([withMemory(faster, { prod: mem([10, 0.5]), cand: mem([16, 0.5]) })]);
+      const r = await runPerfOptimization({ dir }, x.d);
+      expect(r).toMatchObject({ status: "worse", kept: false });
+      expect(r.reason).toContain("memory rose beyond the noise");
+    });
+  });
+
+  it("judges a run with no memory recorded on its score, as before, and a memory round on it as unmeasured", () => {
+    const pages = { "/ (mobile)": { before: 40, after: 60 } };
+    expect(judgeWithMemory(pages, undefined, false)[0]).toBe("improved");
+    expect(judgeWithMemory(pages, undefined, false)[1]).toContain("not judged");
+    const unread = { "/ (mobile)": { before: mem([10, 1]), after: null } };
+    expect(judgeWithMemory(pages, unread, true)[0]).toBe("unmeasured");
   });
 
   it("reads a visual check that compared nothing as unmeasured, never as unchanged", () => {

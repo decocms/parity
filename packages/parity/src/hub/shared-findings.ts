@@ -86,9 +86,9 @@ export function signatureOf(text: string): string {
   );
 }
 /** One plain word ("button") is in every brief: it would make every problem a known one. */
-const usable = (sig: string) => sig.length >= 8 && /[^a-z]/.test(sig);
+export const usable = (sig: string) => sig.length >= 8 && /[^a-z]/.test(sig);
 /** As a whole, and not inside a longer word. The events keep an output on one line, so there are no lines to compare. */
-const names = (text: string, sig: string) =>
+export const names = (text: string, sig: string) =>
   usable(sig) &&
   new RegExp(`(?<![\\w-])${sig.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`).test(text);
 

@@ -101,7 +101,7 @@ function OptimizeRound({ o, open }: { o: NonNullable<RoundSummary["optimize"]>; 
       {open && o.pages.length > 0 && (
         <ul className="mt-1 space-y-0.5 font-mono text-xs">
           {o.pages.map((p) => (
-            <li key={p.at}>{p.at}: {T.before} {p.before ?? "—"} → {T.after} {p.after ?? "—"}</li>
+            <li key={p.at}>{p.at}: {T.before} {p.before ?? "—"} → {T.after} {p.after ?? "—"}{p.heap && T.heap(p.heap.before, p.heap.after)}</li>
           ))}
         </ul>
       )}

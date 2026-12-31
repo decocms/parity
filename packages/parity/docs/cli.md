@@ -112,6 +112,7 @@
 | `parity lesson stats [--json]` | What the hub's agents were given, what they said they used, and the cards closed at first pass with and without it (`not enough data to compare` under ten closed cards on either side), then the findings of this run with why each was withdrawn. `parity lesson retire f-<hash> --reason <why>` takes a finding out. `parity lessons` is the same command as `parity lesson`. Contract in [`docs/lessons.md`](../../../docs/lessons.md) |
 | `parity lesson promote\|draft-knowledge` | Lessons shared across migrations, opt-in via `PARITY_LESSONS_HOME` or `.parityrc.json` `lessonsHome` (see [config](./config.md)). `promote [--dir]` merges active lessons with live evidence into `<home>/lessons/<source.kind>__<target.name>.json`, deduped by normalised cue + action, evidence unioned and stamped with this migration's `origin` (`m-<hash>`); lessons the hub learned from agents' reports stay behind and are counted, unless `--include-learned`; with no home it prints so and exits 0. With a home, `list` also prints the stack's shared lessons marked `[shared:<origin>]` (`from` in `--json`), and every withdrawal also withdraws this migration's rows in the shared file (retired ids `shared:l-<n>`). `draft-knowledge [--min N] [--redact a,b]` (default 3) prints a markdown draft of shared lessons proved in ≥N migrations, cue + action + count only, URLs/hosts/emails/`--redact` terms replaced; never writes, exits 2 when nothing qualifies |
 | `parity lesson candidates <folders...> [--json]` | Candidate lessons from finished migrations' `.parity/` folders (or the repos holding them), for their stack (`<source.kind>__<target.name>`), grouped by problem (the signature a brief uses): `c-<hash>`, what to look for, what to do, the number of migrations, and each proof (migration `m-<hash>`, run, card, PR, QA verdict), ordered by migrations, then by what `llm-usage.jsonl` says the cards' agents cost. A proof is the bar a lesson has in a migration (merged, measured at the target after the merge, passed by QA, not reversed); a record that lacks a field is listed apart under "Not proven" with what it lacks. A selector or a cause needs proof in ≥2 migrations; fewer are counted, not shown. First it says what it read per folder (events, cards, standing findings, or why not: `empty`, `not found`, an organization's). Never prints a path, and scrubs store names, URLs, hosts and emails. Writes nothing, no model call. Exits 0 with a candidate, 2 with none. Contract in [`docs/lessons.md`](../../../docs/lessons.md) |
+| `parity lesson repeats <folders...> [--min N] [--knowledge <dir>] [--drafts <dir>] [--json]` | What finished migrations' `.parity/` folders repeat: failures (an agent that ended saying it failed, a failed step) and review/QA defects (a gate's `changes`, a `card-followup`), grouped by normalized signature or the gate's rule, seen in ≥N (2) migrations. Each group `r-<hash>` gives migrations, cards and dispatches, pointers (folder number, origin, events line, card, the card whose change carried it or `not recorded`) and its gap from the record only: `no-file` (no knowledge file names it), `not-loaded` (one does, no dispatch that made the change read it: routing), `loaded`, or `unknown`. `--drafts` writes one scrubbed draft lesson per group for a person, never inside a folder read. Read-only, no model call. Exits 0 with a repeat, 1 when a folder could not be read, 2 with none or too few migrations. Contract in [`docs/lessons.md`](../../../docs/lessons.md) |
 | `parity lesson accept <id> <folders...>` | A person's yes to one candidate of `lesson candidates` over the same folders: merges it into `<home>/lessons/<stack>.json` (home as for `promote`) with one evidence row per proof, each stamped with its migration's origin, its words scrubbed, keeping `match` (an agent wrote it). Exits 1 for an unknown or unproven id, or with no shared home; a rerun adds nothing |
 | `parity knowledge gap\|gaps` | The skill-gap log. `gap "<topic>" [--agent <name>] [--looked <path>] [--dir .parity]` appends `{ts,topic,agent,looked}` to `<dir>/skill-gaps.jsonl` when an agent finds no playbook for its card (the knowledge map tells agents to). `gaps [dirs...] [--json]` ranks topics (case/space-folded) by frequency across one or more `.parity/` dirs; exits 2 with `nothing recorded` when none of them has a log |
 | `parity task add\|ls` | The owner's inbox for a running migration. `add "<text>"` appends to `<dir>/inbox.jsonl` (`--dir` default `.parity/`, `--via cli\|web\|mcp`; optional context `--component`, `--page`, `--selector`, `--side prod\|cand`, `--viewport`, `--screenshot <path>`; `--comment` (needs `--component`) files a comment on that card, relayed to the agent working on it (see `card-comment`); `--to <dispatch id|orchestrator>` sends a chat message to one session instead — relayed verbatim with SendMessage, never a task or a card; the context flags, which the delivery message repeats so the card can be precise), prints the task id, and — if the session runs in tmux and its pane is verified idle — types `/parity:resume` into it (`--no-wake` skips). The autonomy Stop hook delivers each task once (`inbox.cursor`) and emits `task-status received`; the orchestrator then records `queued`/`deferred`/`in-progress`/`done`/`dropped` with `parity event task-status`. `ls [--json]` folds the latest status onto each task (`pending` = not yet delivered) |
@@ -3663,6 +3664,30 @@ changes nothing. `--confirm-as <who>` stamps `autonomy.confirmedBy` (`who` and n
 only when a person has confirmed the contract summary; without it discovery still sends the
 contract message. The hub calls `launchMigration()` from `src/intake/launch.ts` directly; it is
 a privileged action (it clones, writes and starts a process), so the hub must gate it.
+
+## `parity vitals --memory`
+
+Also reads browser memory per page and viewport, on each side, into `report.json` as the capture's `memory`
+(`src/engine/memory.ts`, #1069). Off by default: each page then loads at least 5 more times.
+
+- Each reading is a fresh browser context. The page loads and settles; the Chrome DevTools Protocol forces a garbage
+  collection (`HeapProfiler.collectGarbage`), then reads the JS heap (`Runtime.getHeapUsage`), DOM nodes and event
+  listeners (`Memory.getDOMCounters`): `settled`.
+- Then it leaves and comes back in the same document: a click on a real same-site link (to another measured page when
+  one is linked), then `history.back()`. One warm-up cycle, then 3 cycles, then a second reading: `growth`. A real leak
+  grows here. A page whose links load a new document, or with no link to leave by, has `growth: null` and says so in
+  `reason`: never a zero.
+- `readings`: at least 5, or `--runs` when higher. Each metric is a median and a spread (max − min). With fewer than
+  2 readings (a page that failed to load, or loaded once), `settled` and `growth` are null and `reason` says why: it
+  is inconclusive, never a zero.
+- Comparing two readings: a difference counts only when the bands (median ± spread) do not overlap, i.e. beyond the
+  two spreads added, and beyond a floor (256 KB of heap, 50 nodes, 5 listeners; provisional, `MEMORY_FLOOR`). Inside
+  that, it is no change. Beyond the larger spread alone is not enough: two loads of one noisy page, three readings
+  each, land in disjoint ranges about one time in ten; five readings and the overlap rule bring it under one in a
+  thousand.
+- Ignored with `--psi`: PageSpeed Insights reports no memory.
+- Not measured: the server's (worker's) memory. Nothing in parity or in the targets' local tooling reads it; see
+  the optimize run's section of docs/hub.md.
 
 ## `parity vitals --psi`
 

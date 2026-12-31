@@ -105,6 +105,7 @@ import {
   lessonDraftKnowledgeCommand,
   lessonListCommand,
   lessonPromoteCommand,
+  lessonRepeatsCommand,
   lessonRetireCommand,
   lessonStatsCommand,
   lessonWithdrawCommand,
@@ -1511,7 +1512,7 @@ program
   .command("lesson")
   .alias("lessons")
   .description(
-    "Evidence-gated lessons (`.parity/lessons.json`): a cue + an action + the run findings that proved it. `add` refuses a lesson with no evidence; `list` shows only active ones (what dispatch prompts paste); `retire` takes one out with a reason; `withdraw` removes a reversed finding's evidence and retires every lesson left with none. `plan verify <c> fail`, `plan audit` and `accept --id` withdraw automatically. With a shared home, `promote` shares lessons across migrations of the same stack, `list` merges them in marked by origin, and `draft-knowledge` prints a scrubbed draft for skills/knowledge/. `candidates` proposes lessons from finished migrations' records and `accept` takes one into the shared home. See docs/lessons.md.",
+    "Evidence-gated lessons (`.parity/lessons.json`): a cue + an action + the run findings that proved it. `add` refuses a lesson with no evidence; `list` shows only active ones (what dispatch prompts paste); `retire` takes one out with a reason; `withdraw` removes a reversed finding's evidence and retires every lesson left with none. `plan verify <c> fail`, `plan audit` and `accept --id` withdraw automatically. With a shared home, `promote` shares lessons across migrations of the same stack, `list` merges them in marked by origin, and `draft-knowledge` prints a scrubbed draft for skills/knowledge/. `candidates` proposes lessons from finished migrations' records and `accept` takes one into the shared home; `repeats` groups the failures and review defects they share. See docs/lessons.md.",
   )
   .addCommand(
     new Command("add")
@@ -1614,6 +1615,20 @@ program
       .argument("<folders...>", "The same folders `lesson candidates` read")
       .action((id, folders) => {
         process.exit(lessonAcceptCommand(id, folders));
+      }),
+  )
+  .addCommand(
+    new Command("repeats")
+      .description(
+        "Read finished migrations' .parity/ folders together and group the failures (an agent that said it failed, a failed step) and the review/QA defects (a gate's changes, a card-followup) that repeat in 2+ migrations, by normalized signature or the gate's rule. Each group says in how many migrations, cards and dispatches, with pointers (folder, events line, card, the card whose change carried it or \"not recorded\"), and its gap from the record only: no-file, not-loaded (routing), loaded, or unknown. --drafts writes one scrubbed draft lesson per group for a person to review. Read-only on the folders, no model call. Exits 0 with a repeat, 1 when a folder could not be read, 2 with none or too few migrations.",
+      )
+      .argument("<folders...>", "Finished migrations' .parity/ folders (or the repos holding them)")
+      .option("--min <n>", "Migrations a problem must be seen in", "2")
+      .option("--knowledge <dir>", "The skills/knowledge/ folder to search (default: the plugin's)")
+      .option("--drafts <dir>", "Write one draft lesson per group here (never inside a folder read)")
+      .option("--json", "Emit JSON", false)
+      .action((folders, opts) => {
+        process.exit(lessonRepeatsCommand(folders, opts));
       }),
   );
 
@@ -2382,6 +2397,10 @@ program
     "--psi",
     "Read PageSpeed Insights (public API; optional key in env PARITY_PSI_KEY, never logged) instead of local Lighthouse: the numbers the client sees, lab (LCP/CLS/TBT/FCP/SI/TTFB) plus CrUX field data when present. --viewports picks the strategy; --runs takes the median. Both URLs must be public: a localhost --cand is refused. A page PSI cannot read is inconclusive, never a pass. #504.",
   )
+  .option(
+    "--memory",
+    "Also read browser memory per page in report.json (`memory`): JS heap after a forced garbage collection, DOM nodes and event listeners once settled, and their growth after leaving and coming back 3 times in the same document (a likely leak in a client-side router). Median and spread over at least 5 fresh loads (more with --runs); fewer than 2 readings is inconclusive, never zero; two readings differ only when their bands (median ± spread) do not overlap. Ignored with --psi. #1069.",
+  )
   .option("--output <dir>", "Output directory", "./parity-output")
   .option("--open", "Open the HTML report when done", false)
   .action(async (opts) => {
@@ -3024,6 +3043,7 @@ program
   .option("--sign-in-org <id>", "People sign in with deco Studio, and only members of this organization (its Studio id, not the slug; several: comma-separated) get in, each to its own migrations (`orgId` in the config file) (or PARITY_HUB_SIGN_IN_ORG). The hub token and the admin token stop working, and the side by side needs --compare-url. Off loopback it needs an https --public-url. See docs/hub.md")
   .option("--admins <list>", "With --sign-in-org: who may change things, as comma-separated Studio user ids or verified emails (or PARITY_HUB_ADMINS). Everyone else in the organization only reads")
   .option("--studio-url <url>", "With --sign-in-org: the Studio to sign in with (or PARITY_HUB_STUDIO_URL; default https://studio.decocms.com)")
+  .option("--subscription-org <id>", "With --sign-in-org: the one organization of the list that is the hub's own operator and may add a Claude subscription (`claude setup-token`) besides API keys (or PARITY_HUB_SUBSCRIPTION_ORG). Every other organization uses API keys only")
   .option("--compare-url <url>", "With --sign-in-org: an origin used only for the compared sites, on another hostname than the hub's, e.g. https://compare.example.net or, one host per migration (required with several organizations), https://*.compare.example.net; on this machine http://*.localhost:4400 (or PARITY_HUB_COMPARE_URL). Without it the side by side and the previews stay off")
   .option("--include-archived", "List the migrations marked \"archived\": true in the config too (default: counted on the home, not listed, never read)")
   .action(async (opts) => {
@@ -3036,6 +3056,7 @@ program
         admins: opts.admins,
         studioUrl: opts.studioUrl,
         compareUrl: opts.compareUrl,
+        subscriptionOrg: opts.subscriptionOrg,
         dir: opts.dir,
         config: opts.config,
         output: opts.output,

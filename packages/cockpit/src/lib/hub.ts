@@ -93,7 +93,8 @@ export interface RoundSummary {
     status: string;
     kept: boolean;
     reason: string;
-    pages: Array<{ at: string; before: number | null; after: number | null }>;
+    /** `heap`: JS heap MB on each side, when memory was read (#1069). */
+    pages: Array<{ at: string; before: number | null; after: number | null; heap?: { before: number | null; after: number | null } }>;
   };
 }
 /** Why an optimize run's rounds ended, with its numbers (src/hub/optimize.ts, `OptimizeStop`). */
@@ -1269,6 +1270,8 @@ export interface AccountsView {
   plans: string[];
   tiers: string[];
   marginPct?: number;
+  /** This organization may also add a Claude subscription: it is the hub operator's own. */
+  subscription?: boolean;
   accounts: AccountView[];
   machines: MachineView[];
   local?: { registered: boolean; available: boolean };
