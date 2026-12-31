@@ -116,6 +116,22 @@ describe("judgeGate: false positives stay quiet", () => {
     expect(on(106, 180).exit).toBe(1);
     expect(on(106).exit).toBe(1);
   });
+  it("server HTML that shrinks to prod's size is an improvement with --golden, a collapse is not", () => {
+    const on = (now: number, prod?: number, was = 474_000) =>
+      judgeGate({
+        observations: [obs(entry({ htmlBytes: now }))],
+        baseline: baseline(entry({ htmlBytes: was })),
+        ...(prod ? { goldenHtml: { [gateKey("/", "mobile")]: prod } } : {}),
+      });
+    expect(on(180_000, 197_000).cells[0]).toMatchObject({ verdict: "improved" });
+    expect(on(180_000, 197_000).cells[0]?.reason).toMatch(/toward prod's 192 KB/);
+    // Nearer to prod than the baseline was, and still an empty page.
+    expect(on(20_000, 197_000)).toMatchObject({ exit: 1 });
+    expect(on(20_000, 197_000).cells[0]?.reason).toMatch(/463 KB -> 20 KB, prod has 192 KB/);
+    // At half of prod, but the baseline was already prod's size: that half was lost.
+    expect(on(52_000, 100_000, 106_000).exit).toBe(1);
+    expect(on(180_000).exit).toBe(1);
+  });
   it("an error the baseline already had is not new; its resolution is an improvement", () => {
     const had = { errors: [crash("Shelf")] };
     expect(judge(had, had).cells[0]?.verdict).toBe("unchanged");
