@@ -328,7 +328,8 @@ export async function runScaffold(
         if (c.exit !== 0) return failed(`git commit failed: ${said(c)}`);
         commit = (await tree.git("rev-parse", "HEAD")).out.trim() || undefined;
       }
-      const pub = await tree.publish();
+      // The builder's edits are an agent's code: never pushed straight to a default branch (`branch-tree.ts`).
+      const pub = await tree.publish(dispatchId ? { by: "builder" } : {});
       if (pub.status === "failed") return failed(pub.reason);
       // Asked once the step went through, as the decisions are said: a try that failed asks nothing.
       if (deco && theme)

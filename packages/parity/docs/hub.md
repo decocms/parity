@@ -429,6 +429,9 @@ the instructions in `skills/dispatch/SKILL.md` (part `discovery`) and checks its
 - an empty or partial answer is `failed` with its reason (no result line, a missing field, a directory that
   does not exist or is a target, a search that looked nowhere, a content scope with no milestone), and
   nothing is written;
+- with no code access (the form's `codeAccess: none`, or `live-only` answered to the source question), scout is told
+  to search nothing (part `discovery-no-code`, not `discovery-find`). An empty `searched` is then a valid answer:
+  it is recorded with `source.notSearched`, which says why (#1078);
 - the source gate is the owner's: a repository found where the form said there is no code, or no source
   found where the form said nothing, or one only scout named, is parked as a hard stop (`discovery: source`) and
   the run waits, without a second scout while the question is open. The answer settles the next discovery: the
@@ -600,11 +603,38 @@ of this holds, and otherwise parks the question a person answers, with the reaso
 - **What was judged.** The last verdicts of review (`reviewer`), QA (`qa`, or `deterministic` when it passed),
   the build and every other step of the card's route, `route-check` included, are `ok`, all on one commit. Each
   verdict names its commit: a command's `step-start {sha}`, a judge's `judge-head {sha}`. A missing, inconclusive or
-  older verdict refuses. Porting's batch and the steps on the migration branch have a build and no review or QA, so
-  today they are refused with that reason, and a person merges them.
+  older verdict refuses. The steps on the migration branch have a build and no review or QA, so a PR of theirs is
+  refused with that reason, and a person merges it.
+- **Steps the hub writes itself, on the default branch.** When the contract's base is the default branch of a
+  repository that is the migration's own (created by the hub, or ticked), what the hub wrote itself is published as
+  onto a migration branch: a plain push, never forced, and a `hub-pushed {what, repo, branch, sha}` event; no PR.
+  These are `template-bootstrap` (the template copy), `workflows` (its files; the deployer's one edit there is the
+  KV namespace id, which code checks before the hub commits it), `content-decofiles` and the scaffold's own fixes.
+  Where something else wrote the code, the step goes the PR way and a person merges it: the scaffold once its
+  `builder` ran, the transpiler and the framework upgrade (third-party scripts nobody reviews). A push the branch's
+  protection refuses also goes the PR way, and the question says the push was refused. An existing repository's
+  default branch is never pushed to: a PR and a person, as before.
+- **Porting's batch.** Where the contract lets the hub merge, porting dispatches the `reviewer` on the batch PR's
+  head, once per head, with what the page loop gives a card's reviewer (PR, head, conventions, gates, pages). A
+  refusal sends the components whose landed file (or name) it names back to their porters, pending, with the
+  reviewer's words in their next brief; their landings move the head, and the new head is reviewed. The second
+  refusal of a batch, a refusal that names none of its components, or two reviews with no verdict on one head go to
+  a person at the merge question, with that reason. An approval that carries a blocker (a reviewer that could not
+  read the diff) judged nothing. The batch merges on review + build + the target's gates (the build step runs every
+  gate), all on that head. QA is not in it, and said: QA cannot judge a component before its page exists. The
+  caller names the pages it leaves QA to (`qaFollowsOn`), `hub-merged` carries `qa: "QA follows on the page"` and
+  `pages`, and each of those pages' loops dispatches `qa` on the page (scope `page`, the candidate's URL) before it
+  can stop at target; a refusal, or two attempts with no verdict, park `page <p>: QA after porting`. Only this caller
+  drops QA, and only with pages named: a page loop's card still needs it. With a person merging, no reviewer is
+  dispatched.
 - **The PR now.** It is open, its head is that commit, GitHub says it merges cleanly, and no check is red or still
   running. Zero checks is not green: then the hub's own build on that head is what it stood on, and the event says so.
-  A conflict is refused like the rest: the page loop and porting have no path that fixes one.
+  A conflict is refused like the rest: the page loop and porting have no path that fixes one. Right after a push
+  GitHub has not worked out mergeability yet and the checks the push started (a preview deploy, a CI) are pending:
+  the hub reads the PR again every 30 s, up to 5 min while mergeability is unknown and 30 min while a check is
+  pending (provisional bounds, `WAIT`), then refuses with that reason and the time waited. Every read compares the
+  head again, so a push meanwhile is a refusal. Check runs and commit statuses are read page by page; when GitHub
+  counts more than were read (`total_count`), the read fails and the merge is refused.
 - **The merge** is `PUT /repos/<repo>/pulls/<n>/merge` with `sha` = that commit (squash): GitHub refuses it if the
   head moved meanwhile. Anything it could not read or GitHub refused is a refusal.
 
@@ -866,6 +896,18 @@ resetAt?}` event:
   `--branch` says. After a `create`, each page listed is sent again and may run `parity cms create` for its own slug.
 - `limited`: the account's usage limit. The run router waits for the reset (or probes after 30 minutes), as it does
   for porting; it is never counted as a failure.
+
+On a live VTEX IO store into `faststore-deco-file` (no source repository), the step writes the decofiles itself from
+the capture's block tree (`src/hub/content-decofiles.ts`), naming the template's section keys
+(`site/sections/BannerCarousel.tsx`, `ProductShelf`, `ProductDetails`, ...). Porting decides those keys first, from
+the same code, so the porters register what the pages will name (#1078). At porting's start, `section-keys.ts`
+writes onto each plan row the keys its content will use (`sectionKeys`), and records a `section-keys {rows, added,
+unmapped, folded, props}` event. A porter is told the key to register (`register_as`), its file (`target_file`), and
+the props the decofiles carry (`content_props`). Rows that are one key (a `hero` and a `banner` that are both the
+carousel) are ported once, by the first one in porting order, and the others are `done` when it lands. A key some
+page names that no row stands for, and that the target does not register, becomes a row of its own. A row that no key
+maps keeps its own name (`sectionKeys: []`) and is an open item in `content-open.json`. Any other target or source is
+left as it was.
 
 The step publishes nothing itself, but what keeps `cms-writer` off `main` is the tools, not the credential. The
 organization's `VTEX_CMS_TOKEN` is account-wide, it is in the agent's environment, and nothing ties it to the branch. The

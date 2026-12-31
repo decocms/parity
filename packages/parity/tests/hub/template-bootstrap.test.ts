@@ -197,6 +197,67 @@ describe("template-bootstrap", () => {
     expect(f.clone).toHaveBeenCalledTimes(1);
   });
 
+  describe("a repository that is the migration's own, its default branch in the contract (#1078)", () => {
+    const own = (merge: object = {}) =>
+      setState(
+        { branch: "main" },
+        {
+          autonomy: {
+            ...{ mode: "autonomous", confirmedAt: "2026-12-30T10:00:00.000Z" },
+            contract: {
+              merge: { by: "hub", repo: "acme/store", base: "main", migrationOnly: true, ...merge },
+            },
+          },
+        },
+      );
+
+    it("publishes what the hub wrote straight to it, with a plain push, and no PR", async () => {
+      own();
+      const main = git(remote, "rev-parse", "main");
+      const f = deps();
+      const out = await runTemplateBootstrap({ dir }, f.deps);
+      expect(out.status).toBe("bootstrapped");
+      expect(git(remote, "rev-parse", "main~1")).toBe(main);
+      expect(files("main")).toContain("package.json");
+      expect(f.gh.filter((c) => c.startsWith("gh pr"))).toEqual([]);
+      expect(readQuestions(dir)).toEqual([]);
+      const e = readEvents(dir).filter((x) => x.type === "hub-pushed");
+      expect(e).toMatchObject([{ branch: "main", sha: git(remote, "rev-parse", "main") }]);
+    });
+
+    it("a push the branch refuses (protection, or someone moved it): a PR and a person, saying so", async () => {
+      own();
+      // As GitHub answers a push its branch protection refuses.
+      const f = deps();
+      const run: Run = async (argv, o) => {
+        if (
+          argv[0] === "git" &&
+          argv.includes("push") &&
+          argv.some((a) => a === "HEAD:refs/heads/main")
+        )
+          return { exit: 1, out: "", err: "remote: error: GH006: Protected branch update failed" };
+        return f.deps.run(argv, o);
+      };
+      const main = git(remote, "rev-parse", "main");
+      const out = await runTemplateBootstrap({ dir }, { ...f.deps, run });
+      expect(out.status).toBe("waiting");
+      expect(git(remote, "rev-parse", "main")).toBe(main);
+      expect(f.gh.filter((c) => c.startsWith("gh pr create"))).toHaveLength(1);
+      expect(readQuestions(dir)[0]?.question).toMatch(
+        /push to main was refused: .*Protected branch/,
+      );
+    });
+
+    it("an existing repository's default branch: a PR and a person, as before", async () => {
+      own({ migrationOnly: false });
+      const main = git(remote, "rev-parse", "main");
+      const f = deps();
+      expect((await runTemplateBootstrap({ dir }, f.deps)).status).toBe("waiting");
+      expect(git(remote, "rev-parse", "main")).toBe(main);
+      expect(f.gh.filter((c) => c.startsWith("gh pr create"))).toHaveLength(1);
+    });
+  });
+
   it.each([
     ["nothing there", "gh: Not Found (HTTP 404)", "read access to the contents of"],
     [

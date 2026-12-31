@@ -15,8 +15,9 @@
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { normPath } from "../migrate/coverage.ts";
-import type { PlanPage } from "../migrate/plan.ts";
+import { type PlanPage, loadPlan } from "../migrate/plan.ts";
 import {
+  type DecofileSet,
   type OpenItem,
   buildDecofiles,
   decofileText,
@@ -48,6 +49,40 @@ export type DecofileOutcome =
   | { status: "waiting"; reason: string; questionId: string }
   | { status: "failed"; reason: string };
 
+/**
+ * The decofiles the capture gives for `pages`, before anything is written: what this step writes, and what porting
+ * reads to decide the section keys first (`section-keys.ts`). `reason`: there is no block tree to read them from.
+ */
+export function liveDecofileSet(
+  dir: string,
+  state: Json,
+  pages: Array<{ path: string }>,
+): { set: DecofileSet; runDir: string } | { reason: string } {
+  const kind = state.source?.liveKind;
+  if (kind !== "vtex-io")
+    return {
+      reason: `the live site is ${kind ?? "of no recorded kind (source.liveKind)"}: only a VTEX IO store's block tree is read into decofiles`,
+    };
+  const prod = state.source?.prodUrl;
+  const host = typeof prod === "string" && URL.canParse(prod) ? new URL(prod).host : "";
+  const runDir = join(captureOut(dir), host);
+  const blocks = host ? readJson<VtexBlock[]>(join(runDir, "blocks.json")) : null;
+  if (!blocks?.length)
+    return {
+      reason: `the capture read no VTEX IO block tree (${join(runDir, "blocks.json")}): the plan step's capture writes it`,
+    };
+  const capture = readJson<{ pages?: MigratedPage[]; contentMap?: Record<string, string> }>(
+    join(runDir, "capture.json"),
+  );
+  const wanted = new Set(pages.map((p) => normPath(p.path)));
+  const set = buildDecofiles({
+    pages: (capture?.pages ?? []).filter((p) => wanted.has(normPath(p.path))),
+    blocks,
+    images: capture?.contentMap ?? {},
+  });
+  return { set, runDir };
+}
+
 export async function writeLiveDecofiles(a: {
   dir: string;
   state: Json;
@@ -58,30 +93,9 @@ export async function writeLiveDecofiles(a: {
   signal: AbortSignal;
 }): Promise<DecofileOutcome> {
   const { dir, state } = a;
-  const kind = state.source?.liveKind;
-  if (kind !== "vtex-io")
-    return {
-      status: "unsourced",
-      reason: `the live site is ${kind ?? "of no recorded kind (source.liveKind)"}: only a VTEX IO store's block tree is read into decofiles`,
-    };
-  const prod = state.source?.prodUrl;
-  const host = typeof prod === "string" && URL.canParse(prod) ? new URL(prod).host : "";
-  const runDir = join(captureOut(dir), host);
-  const blocks = host ? readJson<VtexBlock[]>(join(runDir, "blocks.json")) : null;
-  if (!blocks?.length)
-    return {
-      status: "unsourced",
-      reason: `the capture read no VTEX IO block tree (${join(runDir, "blocks.json")}): the plan step's capture writes it`,
-    };
-  const capture = readJson<{ pages?: MigratedPage[]; contentMap?: Record<string, string> }>(
-    join(runDir, "capture.json"),
-  );
-  const wanted = new Set(a.pages.map((p) => normPath(p.path)));
-  const set = buildDecofiles({
-    pages: (capture?.pages ?? []).filter((p) => wanted.has(normPath(p.path))),
-    blocks,
-    images: capture?.contentMap ?? {},
-  });
+  const live = liveDecofileSet(dir, state, a.pages);
+  if ("reason" in live) return { status: "unsourced", reason: live.reason };
+  const { set, runDir } = live;
   const missing = a.pages
     .map((p) => p.path)
     .filter((p) => !set.pages.some((w) => normPath(w.path) === normPath(p)));
@@ -155,6 +169,15 @@ export async function writeLiveDecofiles(a: {
                 ? `section ${k} is not registered in .deco/index.ts: port it under that key, or the page renders without it`
                 : `no .deco/index.ts in the target: whether ${k} is registered cannot be told`,
             });
+      // A component porting decided no section of the content maps (`section-keys.ts`): ported under its own name,
+      // so no page here names it.
+      for (const c of loadPlan(dir)?.components ?? [])
+        if (c.sectionKeys && !c.sectionKeys.length && c.status !== "skipped")
+          open.push({
+            page: null,
+            at: `component ${c.name}`,
+            what: `${c.name} maps to no section of the content: it keeps its own name, and no decofile names it`,
+          });
       // Commerce has no content to write here, but what it cannot reach without a credential is open all the same.
       const account = vtexAccountOf(dir, state);
       if (account)

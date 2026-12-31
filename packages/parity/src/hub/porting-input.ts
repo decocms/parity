@@ -18,8 +18,10 @@ import {
 import { candidateMajor } from "../migrate/sources/deco-tanstack.ts";
 import { classifyImports } from "../migrate/sources/project.ts";
 import { getTarget } from "../migrate/targets/index.ts";
+import { sectionName } from "../migrate/vtex/decofile.ts";
 import { readQuestions } from "../questions.ts";
 import { inScope, resolveRoutesScope } from "../scope/routes.ts";
+import { mergeScope } from "./auto-merge.ts";
 import { readEvents, readJson, readJsonl } from "./data.ts";
 import type { Json } from "./page-loop-record.ts";
 import { AGENT_LIMITS } from "./page-loop-steps.ts";
@@ -30,6 +32,7 @@ import type {
   PortRun,
   PortingState,
 } from "./porting-router.ts";
+import { folded } from "./section-keys.ts";
 import { slicesOf, toPort } from "./slices.ts";
 
 /**
@@ -99,6 +102,10 @@ export function targetFile(
   );
   const rel = /(?:^|\/)sections\/(.+)$/.exec(from)?.[1]?.replace(/\.[jt]sx?$/, ".tsx");
   if (id === "faststore-v4") return `src/components/sections/${name}/${name}.tsx`;
+  // The key the content's decofiles name it by, decided before porting (`section-keys.ts`): its file is that key's.
+  const decided = c.sectionKeys?.[0];
+  if (id === "faststore-deco-file" && decided)
+    return `src/components/sections/${sectionName(decided)}.tsx`;
   // Flat, as the template keeps its own (`Hero.tsx`): the block key `site/sections/<Name>.tsx` a decofile names is
   // then the file's own path, and a page written before its section was ported still finds it.
   if (id === "faststore-deco-file") return `src/components/sections/${rel ?? `${name}.tsx`}`;
@@ -123,6 +130,8 @@ function unknownSource(
   // Read off the page and not found in a repo is a component whose source nobody knows, unless the owner
   // settled that the page is the source, or the plan says that a third party's app renders it.
   if (c.selector && (live || c.origin === "live-only")) return undefined;
+  // A section the live content names (`section-keys.ts`): the props its decofiles carry are what it renders.
+  if (live && c.sectionKeys?.length) return undefined;
   if (c.file) return `the plan names ${c.file}, and no source repo is on this machine`;
   return c.selector
     ? "it was seen on the live page, and no source file is recorded for it"
@@ -190,6 +199,8 @@ export function runsOf(events: MigrationEvent[]): PortRun[] {
         ...(typeof s.component === "string" ? { component: s.component } : {}),
         ...(typeof s.sha === "string" ? { sha: s.sha } : {}),
         ...(typeof s.slot === "number" ? { slot: s.slot } : {}),
+        ...(typeof s.batch === "string" ? { batch: s.batch } : {}),
+        ...(e && Array.isArray(e.sent) ? { sent: e.sent.map(String) } : {}),
         ...(e
           ? {
               outcome: stale.has(String(s.id)) ? "stale" : String(e.outcome ?? "lost"),
@@ -244,6 +255,8 @@ export function loadPorting(dirIn: string, admits: () => boolean): PortingInput 
   const sourceDir = live ? null : ((root as string | undefined) ?? null);
   const events = readEvents(dir);
   const { rows, missing, scope } = scopeOf(dir, state, plan, events);
+  // A row whose section keys an earlier row ports is ported with it, once (`section-keys.ts`).
+  const withOther = folded(plan);
   const ledger = summarizeUsage(readJsonl<Partial<UsageLine>>(join(dir, "llm-usage.jsonl")));
   const counted = num(events.filter((e) => e.type === "budget-usage").at(-1)?.used) ?? 0;
   const { maxBudgetUsd = 0, maxTurns = 0 } = AGENT_LIMITS.porter ?? {};
@@ -251,7 +264,7 @@ export function loadPorting(dirIn: string, admits: () => boolean): PortingInput 
   return {
     ...{ plan, state, sourceDir, missing, scope, admits },
     components: rows.map((c): PortComponent => {
-      const todo = toPort(c);
+      const todo = toPort(c) && !withOther.has(c.name);
       return {
         name: c.name,
         global: c.scope === "global",
@@ -263,6 +276,8 @@ export function loadPorting(dirIn: string, admits: () => boolean): PortingInput 
     runs: runsOf(events),
     questions: readQuestions(dir),
     batch: batchOf(events),
+    // Only where the hub may merge: a person who merges reviews it as they merge.
+    review: "repo" in mergeScope(state, events),
     maxParallel: num(state.budget?.maxParallel) ?? CAPACITY_DEFAULTS.maxParallel.value,
     limits: {
       usd: num(own.usd) ?? PORTING_LIMITS.usd,
