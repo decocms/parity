@@ -18,6 +18,7 @@ import { resolveSitemapUrls } from "../diff/sitemap.ts";
 import { launchBrowser } from "../engine/browser.ts";
 import { capturePage, newVitalsContext } from "../engine/collect.ts";
 import { type LhSample, measureLighthouse } from "../engine/lighthouse.ts";
+import { MEMORY_MIN_READINGS, measureMemory } from "../engine/memory.ts";
 import { measurePsi } from "../engine/psi.ts";
 import { computeVerdict } from "../engine/verdict.ts";
 import { renderHtmlReport } from "../report/render.ts";
@@ -63,6 +64,11 @@ export interface VitalsOptions {
    * locally: the numbers the client sees. Both sides must be public URLs. #504.
    */
   psi?: boolean;
+  /**
+   * Also read browser memory per page (`engine/memory.ts`): JS heap after a forced GC, DOM nodes, listeners, and
+   * their growth after leaving and coming back. At least `MEMORY_MIN_READINGS` readings, or `--runs` when higher.
+   */
+  memory?: boolean;
   output: string;
   open?: boolean;
 }
@@ -157,6 +163,34 @@ export async function vitalsCommand(opts: VitalsOptions): Promise<number> {
     });
     if (!opts.psi)
       progress.succeed(`${total} capture(s) em ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+
+    // Memory needs the Playwright browser, which is still open here (Lighthouse runs its own). Only pages that loaded:
+    // one that did not has no capture, and that absence already says it was not measured.
+    if (opts.memory && !opts.psi && browser) {
+      const b = browser;
+      const loaded = tasks.filter((t): t is CaptureTask & { capture: PageCapture } => !!t.capture);
+      const mem = ora(`memória 0/${loaded.length}`).start();
+      let n = 0;
+      await runWithConcurrency(loaded, concurrency, async (task) => {
+        const base = task.side === "prod" ? opts.prod : opts.cand;
+        // Leave to another measured page: the router then renders a real route, not its 404.
+        const away =
+          pagePaths.find((p) => p !== task.path) ?? (task.path === "/" ? "/parity-away" : "/");
+        task.capture.memory = await measureMemory(
+          () =>
+            newVitalsContext(b, {
+              viewport: task.viewport,
+              cohortCookieValue: "control",
+              keepMotion: true,
+            }),
+          new URL(task.path, base).toString(),
+          { away, readings: Math.max(opts.runs ?? 1, MEMORY_MIN_READINGS) },
+        );
+        mem.text = `memória ${++n}/${loaded.length}`;
+      });
+      const read = loaded.filter((t) => t.capture.memory?.settled).length;
+      mem.succeed(`memória: ${read}/${loaded.length} página(s) com leituras suficientes`);
+    }
 
     // PSI mode: no local browser at all. Low concurrency — the keyless quota is small and a 429
     // costs a backoff. A side that errors is recorded, never defaulted: see `withheld` below.

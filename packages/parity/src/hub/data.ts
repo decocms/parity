@@ -1070,7 +1070,13 @@ export interface RoundSummary {
     status: string;
     kept: boolean;
     reason: string;
-    pages: Array<{ at: string; before: number | null; after: number | null }>;
+    /** `heap`: the JS heap's median in MB after a forced GC on each side (#1069); absent when memory was not read. */
+    pages: Array<{
+      at: string;
+      before: number | null;
+      after: number | null;
+      heap?: { before: number | null; after: number | null };
+    }>;
   };
 }
 
@@ -1147,8 +1153,18 @@ export function roundSummaries(dir: string, events = readEvents(dir)): RoundSumm
     const cause =
       e.cause && typeof e.cause === "object" ? (e.cause as Record<string, unknown>) : null;
     const after = e.after && typeof e.after === "object" ? (e.after as Record<string, unknown>) : {};
+    // biome-ignore lint/suspicious/noExplicitAny: a free-form event record
+    const memory = (after.memory as Record<string, Record<string, any>> | undefined) ?? {};
+    // biome-ignore lint/suspicious/noExplicitAny: a free-form event record
+    const mb = (r: any) => {
+      const v = num(r?.settled?.heap?.median);
+      return v === undefined ? null : Math.round(v / 104857.6) / 10;
+    };
     const pages = Object.entries((after.pages as Record<string, Record<string, unknown>>) ?? {}).map(
-      ([at, x]) => ({ at, before: num(x?.before) ?? null, after: num(x?.after) ?? null }),
+      ([at, x]) => ({
+        ...{ at, before: num(x?.before) ?? null, after: num(x?.after) ?? null },
+        ...(memory[at] ? { heap: { before: mb(memory[at].before), after: mb(memory[at].after) } } : {}),
+      }),
     );
     const both = pages.filter((x) => x.before !== null && x.after !== null);
     const mean = (f: (x: (typeof both)[number]) => number) =>

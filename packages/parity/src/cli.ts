@@ -2397,6 +2397,10 @@ program
     "--psi",
     "Read PageSpeed Insights (public API; optional key in env PARITY_PSI_KEY, never logged) instead of local Lighthouse: the numbers the client sees, lab (LCP/CLS/TBT/FCP/SI/TTFB) plus CrUX field data when present. --viewports picks the strategy; --runs takes the median. Both URLs must be public: a localhost --cand is refused. A page PSI cannot read is inconclusive, never a pass. #504.",
   )
+  .option(
+    "--memory",
+    "Also read browser memory per page in report.json (`memory`): JS heap after a forced garbage collection, DOM nodes and event listeners once settled, and their growth after leaving and coming back 3 times in the same document (a likely leak in a client-side router). Median and spread over at least 5 fresh loads (more with --runs); fewer than 2 readings is inconclusive, never zero; two readings differ only when their bands (median ± spread) do not overlap. Ignored with --psi. #1069.",
+  )
   .option("--output <dir>", "Output directory", "./parity-output")
   .option("--open", "Open the HTML report when done", false)
   .action(async (opts) => {

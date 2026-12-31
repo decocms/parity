@@ -158,9 +158,9 @@ export const S = {
     tried: "Tentado",
     noCause: "nenhuma causa sobrando",
     status: {
-      improved: "mais rápido, sem mudar a página: ficou",
+      improved: "ganho medido, sem mudar a página: ficou",
       flat: "sem ganho além do ruído",
-      worse: "ficou mais lento",
+      worse: "ficou mais lento ou usou mais memória",
       changed: "mais rápido, mas mudou o visual ou o conteúdo",
       nothing: "nada mudou",
       failed: "o agente falhou",
@@ -168,6 +168,7 @@ export const S = {
     } as Record<string, string>,
     before: "antes",
     after: "depois",
+    heap: (b: number | null, a: number | null) => ` · memória ${b ?? "—"} → ${a ?? "—"} MB`,
     pr: (n: number) => `PR #${n}`,
     stopTitle: "Por que parou",
     stop: (s: { kind: string; numbers: Record<string, number | string | null> }) => {

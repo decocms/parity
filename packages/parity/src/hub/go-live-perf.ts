@@ -35,15 +35,22 @@
  *     measured again for the causes that are left; with nothing kept yet the baseline's measurement still stands.
  *   - The visual check compares with the page before the RUN, never the round's "before": a round compared with the
  *     round before it would let small changes add up, each under the bar, to one nobody saw.
+ *   - Memory is a cause and a guard (#1069, `engine/memory.ts`). A page whose memory grew after leaving and coming
+ *     back is the cause `memory-leak`, ranked with the others by its bytes. A memory round is kept only when memory
+ *     fell beyond the noise, rose nowhere, and the score did not fall; a score round that raised memory beyond the
+ *     noise is `worse`. A side with no memory reading judges nothing: a memory round is then `unmeasured`, and a score
+ *     round is judged on its score alone, as before memory was read, and says so.
  */
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { compareMemory, likelyLeak } from "../engine/memory.ts";
 import { emitEvent } from "../events.ts";
 import { skillPart } from "../llm/skill.ts";
 import { UNTRUSTED_DATA_RULE, wrapUntrusted } from "../llm/untrusted.ts";
 import { normPath } from "../migrate/coverage.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { discoverRuns } from "../storage/fs.ts";
+import type { MemoryReading } from "../types/schema.ts";
 import { defaultOutput, readEvents, readJson } from "./data.ts";
 import { devServer } from "./go-live-sources.ts";
 import type { BaselineRecord } from "./optimize.ts";
@@ -95,6 +102,8 @@ export interface PerfOptRecord {
     runId: string;
     pages: Record<string, { before: number | null; after: number | null }>;
     url?: string;
+    /** An optimize run: browser memory on each side by `<page> (<viewport>)`, from the same run; absent before #1069. */
+    memory?: MemoryPairs;
   };
   /** An optimize run: the parity run of the PR's deploy against the page before it (`visualChange`). */
   visual?: { runId: string; critical: number; high: number };
@@ -133,6 +142,7 @@ export interface PerfOptDeps {
 }
 
 type Ev = { type: string; [k: string]: unknown };
+type MemoryPairs = Record<string, { before: MemoryReading | null; after: MemoryReading | null }>;
 type Step = "evidence" | "dispatch" | "pr" | "after" | "visual";
 
 /**
@@ -291,7 +301,7 @@ export async function runPerfOptimization(
     const r = await deps.parity(
       [
         ...["vitals", "--prod", before, "--cand", after, "--urls", pages.join(",")],
-        ...(optimize ? ["--viewports", "mobile,desktop"] : []),
+        ...(optimize ? ["--viewports", "mobile,desktop", "--memory"] : []),
         ...["--runs", RUNS, "--output", output],
       ],
       signal,
@@ -318,9 +328,17 @@ export async function runPerfOptimization(
         };
       const all: Json[] = read.opportunities ?? [];
       const worth = all.filter((x) => x.savingsMs >= FLOOR.ms || x.savingsBytes >= FLOOR.bytes);
+      const fromBase = Object.fromEntries(
+        Object.entries(baseline.readings ?? {}).flatMap(([p, byVp]) =>
+          Object.entries(byVp).map(([vp, r]) => [`${p} (${vp})`, r?.memory ?? null]),
+        ),
+      );
       return {
         ok: true,
-        data: { runId: baseline.runId, dir: baseline.vitalsDir, opportunities: worth },
+        data: {
+          ...{ runId: baseline.runId, dir: baseline.vitalsDir },
+          opportunities: [...worth, ...leakCause(fromBase)],
+        },
       };
     }
     const v = await vitals(prod, before);
@@ -328,7 +346,12 @@ export async function runPerfOptimization(
     const file = join(dirname(v.run.reportPath), "vitals.json");
     const all: Json[] = readJson<Json>(file)?.opportunities ?? [];
     const worth = all.filter((x) => x.savingsMs >= FLOOR.ms || x.savingsBytes >= FLOOR.bytes);
-    return { ok: true, data: { runId: v.run.id, dir: dirname(file), opportunities: worth } };
+    // `before` is the side `cand` of this run.
+    const leak = optimize ? leakCause(memoryOf(v.report, "cand", pages)) : [];
+    return {
+      ok: true,
+      data: { runId: v.run.id, dir: dirname(file), opportunities: [...worth, ...leak] },
+    };
   });
   if (evidence.reason) return held(String(evidence.reason));
   const measured = evidence.opportunities as Json[];
@@ -455,11 +478,24 @@ export async function runPerfOptimization(
   const after = await step("after", async () => {
     const v = await vitals(before, url);
     if ("reason" in v) return { ok: false, data: { reason: v.reason } };
-    return { ok: true, data: { runId: v.run.id, pages: scores(v.report, pages, optimize) } };
+    const memory = optimize ? memoryPairs(v.report, pages) : null;
+    return {
+      ok: true,
+      data: {
+        ...{ runId: v.run.id, pages: scores(v.report, pages, optimize) },
+        ...(memory ? { memory } : {}),
+      },
+    };
   });
   if (after.reason) return held(String(after.reason));
-  rec.after = { runId: after.runId, pages: after.pages, ...(optimize ? { url } : {}) };
-  const judged = judge(rec.after.pages);
+  rec.after = {
+    ...{ runId: after.runId, pages: after.pages },
+    ...(optimize ? { url } : {}),
+    ...(after.memory ? { memory: after.memory as MemoryPairs } : {}),
+  };
+  const judged = optimize
+    ? judgeWithMemory(rec.after.pages, rec.after.memory, cause?.id === MEMORY_CAUSE)
+    : judge(rec.after.pages);
   if (!optimize || judged[0] !== "improved") return end(...judged);
 
   // ---- 5. an optimize run: the page did not change, on screen or in its content ---------------------------
@@ -558,6 +594,96 @@ export function judge(
   if (mean < NOISE)
     return ["flat", `the score moved ${mean.toFixed(1)} on average, inside the noise (${NOISE})`];
   return ["improved", `the score rose ${mean.toFixed(1)} on average, and fell on no page`];
+}
+
+export const MEMORY_CAUSE = "memory-leak";
+
+/**
+ * The cause `memory-leak`, when a page-viewport grew beyond the noise after leaving and coming back: the one that grew
+ * the most heap, its bytes as the savings so it ranks with the others by what it holds. Pure.
+ */
+export function leakCause(byKey: Record<string, MemoryReading | null>): Opportunity[] {
+  const leaks = Object.entries(byKey)
+    .map(([at, r]) => ({ at, what: likelyLeak(r), heap: r?.growth?.heap.median ?? 0 }))
+    .filter((x) => x.what.length)
+    .sort((a, b) => b.heap - a.heap);
+  const top = leaks[0];
+  if (!top) return [];
+  const more = leaks.length > 1 ? ` (and ${leaks.length - 1} more page-viewports)` : "";
+  return [
+    {
+      id: MEMORY_CAUSE,
+      title: `memory grows each time a visitor leaves ${top.at} and comes back: ${top.what.join(", ")}${more}`,
+      savingsMs: 0,
+      savingsBytes: Math.max(0, top.heap),
+    },
+  ];
+}
+
+/**
+ * The optimize run's gate, score and memory (see the header): `judge` on the score, then memory by page-viewport. A
+ * memory round needs memory to fall and the score not to fall; a score round must not raise memory. Pure.
+ */
+export function judgeWithMemory(
+  pages: Record<string, { before: number | null; after: number | null }>,
+  memory: MemoryPairs | undefined,
+  memoryRound: boolean,
+): [PerfOptStatus, string] {
+  const lh = judge(pages);
+  const rows = Object.entries(memory ?? {}).map(([at, m]) => ({
+    at,
+    ...compareMemory(m.before, m.after),
+  }));
+  const rose = rows.filter((r) => r.verdict === "worse").map((r) => `${r.at} ${r.rose.join(", ")}`);
+  const fell = rows
+    .filter((r) => r.verdict === "better")
+    .map((r) => `${r.at} ${r.fell.join(", ")}`);
+  const unread = rows.filter((r) => r.verdict === "inconclusive").map((r) => r.at);
+  if (!memoryRound) {
+    if (lh[0] !== "improved") return lh;
+    if (rose.length)
+      return ["worse", `${lh[1]}; but memory rose beyond the noise on ${rose.join("; ")}`];
+    if (!rows.length || unread.length === rows.length)
+      return [lh[0], `${lh[1]}; memory was not read on both sides, so it was not judged`];
+    return lh;
+  }
+  if (lh[0] === "worse" || lh[0] === "unmeasured") return lh;
+  if (!rows.length || unread.length)
+    return ["unmeasured", `no memory reading on both sides for ${unread.join(", ") || "any page"}`];
+  if (rose.length) return ["worse", `memory rose beyond the noise on ${rose.join("; ")}`];
+  if (!fell.length) return ["flat", "memory moved inside the noise on every page"];
+  return ["improved", `memory fell beyond the noise on ${fell.join("; ")}, and ${lh[1]}`];
+}
+
+/** Browser memory of one side by `<page> (<viewport>)`; null = not read. */
+function memoryOf(
+  report: Json,
+  side: string,
+  pages: string[],
+): Record<string, MemoryReading | null> {
+  const out: Record<string, MemoryReading | null> = {};
+  for (const p of pages)
+    for (const vp of ["mobile", "desktop"]) {
+      let m: MemoryReading | null = null;
+      for (const f of report.flowCaptures ?? [])
+        if (f.side === side && f.viewport === vp)
+          for (const c of f.pages ?? [])
+            if (
+              URL.canParse(c.url) &&
+              normPath(new URL(c.url).pathname) === normPath(p) &&
+              c.memory
+            )
+              m = c.memory as MemoryReading;
+      out[`${p} (${vp})`] = m;
+    }
+  return out;
+}
+
+/** Before (`prod`) and after (`cand`) memory from one run, by `<page> (<viewport>)`. */
+function memoryPairs(report: Json, pages: string[]): MemoryPairs {
+  const b = memoryOf(report, "prod", pages);
+  const a = memoryOf(report, "cand", pages);
+  return Object.fromEntries(Object.keys(b).map((k) => [k, { before: b[k] ?? null, after: a[k] ?? null }]));
 }
 
 /**

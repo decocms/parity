@@ -3665,6 +3665,30 @@ only when a person has confirmed the contract summary; without it discovery stil
 contract message. The hub calls `launchMigration()` from `src/intake/launch.ts` directly; it is
 a privileged action (it clones, writes and starts a process), so the hub must gate it.
 
+## `parity vitals --memory`
+
+Also reads browser memory per page and viewport, on each side, into `report.json` as the capture's `memory`
+(`src/engine/memory.ts`, #1069). Off by default: each page then loads at least 5 more times.
+
+- Each reading is a fresh browser context. The page loads and settles; the Chrome DevTools Protocol forces a garbage
+  collection (`HeapProfiler.collectGarbage`), then reads the JS heap (`Runtime.getHeapUsage`), DOM nodes and event
+  listeners (`Memory.getDOMCounters`): `settled`.
+- Then it leaves and comes back in the same document: a click on a real same-site link (to another measured page when
+  one is linked), then `history.back()`. One warm-up cycle, then 3 cycles, then a second reading: `growth`. A real leak
+  grows here. A page whose links load a new document, or with no link to leave by, has `growth: null` and says so in
+  `reason`: never a zero.
+- `readings`: at least 5, or `--runs` when higher. Each metric is a median and a spread (max − min). With fewer than
+  2 readings (a page that failed to load, or loaded once), `settled` and `growth` are null and `reason` says why: it
+  is inconclusive, never a zero.
+- Comparing two readings: a difference counts only when the bands (median ± spread) do not overlap, i.e. beyond the
+  two spreads added, and beyond a floor (256 KB of heap, 50 nodes, 5 listeners; provisional, `MEMORY_FLOOR`). Inside
+  that, it is no change. Beyond the larger spread alone is not enough: two loads of one noisy page, three readings
+  each, land in disjoint ranges about one time in ten; five readings and the overlap rule bring it under one in a
+  thousand.
+- Ignored with `--psi`: PageSpeed Insights reports no memory.
+- Not measured: the server's (worker's) memory. Nothing in parity or in the targets' local tooling reads it; see
+  the optimize run's section of docs/hub.md.
+
 ## `parity vitals --psi`
 
 Reads the public PageSpeed Insights API (`runPagespeed`) instead of running Lighthouse
