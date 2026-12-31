@@ -1,6 +1,8 @@
 import type { Platform } from "../learned/platform.ts";
 import { type LearnedSelectors, getLearnedSelectors } from "../learned/repo.ts";
 import type { ParityRc } from "../types/schema.ts";
+import { decoSelectors } from "./platforms/deco.ts";
+import { vtexSelectors } from "./platforms/vtex.ts";
 
 /**
  * Default selector candidates for common e-commerce platforms (VTEX, Shopify).
@@ -18,7 +20,7 @@ export const DEFAULT_SELECTORS = {
   productCard: [
     // Most explicit data attrs first
     "[data-product-card] a",
-    "[data-deco='view-product'] a",
+    `${decoSelectors.productCard} a`,
     "[data-testid='product-card'] a",
     ".product-card a",
     // Deco TanStack PLP: <div data-product-list><div class="card"><a aria-label="view product" href=".../p">
@@ -38,7 +40,7 @@ export const DEFAULT_SELECTORS = {
     // Data attrs first. `data-deco="add-to-cart"` is the hook deco storefronts
     // put on the real CTA (also what their analytics listen to) — text matches
     // like `:has-text('Comprar')` also hit sticky-bar copies and size sheets.
-    "[data-deco='add-to-cart']",
+    decoSelectors.buyButton,
     "[data-buy-button]",
     "[data-testid='add-to-cart']",
     // Lowercase variants (Deco TanStack stores like store-b render the
@@ -214,7 +216,7 @@ export const DEFAULT_SELECTORS = {
     "input[placeholder*='o que' i]", // "O que você procura?"
     "input[placeholder*='search' i]",
     "input[placeholder*='procur' i]",
-    ".vtex-search-bar__input",
+    vtexSelectors.searchInput,
     "[class*='searchBar' i] input",
     "[class*='SearchBar'] input",
     "[class*='search-bar' i] input",
@@ -226,7 +228,7 @@ export const DEFAULT_SELECTORS = {
     "[role='listbox']",
     "[data-search-suggestions]",
     "[data-testid='search-suggestions']",
-    ".vtex-search-bar__autocomplete",
+    vtexSelectors.searchSuggestions,
     "[class*='autocomplete' i]:visible",
     "[class*='Autocomplete']:visible",
     "[class*='search-suggestions' i]:visible",
@@ -284,7 +286,7 @@ export const DEFAULT_SELECTORS = {
     "[data-testid='cart-item']",
     "[role='dialog'] [class*='cart-item' i]",
     "[role='dialog'] [class*='CartItem']",
-    ".vtex-minicart-2-x-item",
+    vtexSelectors.cartItemRow,
     "[data-fs-cart-item]",
   ],
   cartQuantityIncrement: [
@@ -330,7 +332,7 @@ export const DEFAULT_SELECTORS = {
     "[data-cart-total]",
     "[data-testid='cart-total']",
     "[role='dialog'] [class*='total' i]:not([class*='subtotal' i])",
-    ".vtex-minicart-2-x-totalValue",
+    vtexSelectors.cartTotalPrice,
     "[data-fs-cart-total]",
   ],
   // VTEX-only: seller-code field, usually a debug/admin-facing input on
@@ -349,7 +351,7 @@ export const DEFAULT_SELECTORS = {
     "[data-testid='gallery-thumbnail']",
     ".product-gallery__thumb",
     "[role='tab'][aria-controls*='gallery' i]",
-    ".vtex-store-components-3-x-productImagesThumb",
+    vtexSelectors.pdpGalleryThumbnail,
     "[class*='gallery' i] [role='button']:has(img)",
   ],
   pdpGalleryMain: [
@@ -357,7 +359,7 @@ export const DEFAULT_SELECTORS = {
     "[data-testid='gallery-main']",
     ".product-gallery__main",
     "[class*='gallery' i] [aria-hidden='false'] img",
-    ".vtex-store-components-3-x-productImageTag--main",
+    vtexSelectors.pdpGalleryMain,
     "[data-fs-product-images]",
   ],
   pdpRelatedShelf: [

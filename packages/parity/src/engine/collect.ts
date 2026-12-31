@@ -23,6 +23,7 @@ import { readFixedElements } from "./fixed-elements-probe.ts";
 import { readFontFaces } from "./font-faces-probe.ts";
 import { acceptCookieBanner } from "./cookie-banner.ts";
 import { errorBodyOf } from "./error-body.ts";
+import { sectionHeaderOf } from "./platforms/index.ts";
 import { rawResponse, readFirstViewportProbe } from "./first-viewport-probe.ts";
 import { summarizeScrollGrowth } from "./scroll-growth.ts";
 import { fingerprintVariant } from "./variant.ts";
@@ -519,7 +520,7 @@ async function responseToEntry(resp: Response): Promise<NetworkEntry> {
     endMs: timing.responseEnd > 0 ? timing.responseEnd : null,
     cacheControl: headers["cache-control"] ?? null,
     serverTiming: headers["server-timing"] ?? null,
-    decoSection: headers["x-deco-section"] ?? null,
+    decoSection: sectionHeaderOf(headers),
   };
 }
 

@@ -10,6 +10,7 @@
  */
 
 import { TOLERANCES } from "../checks/tolerances.ts";
+import { decoCacheStoredAtHeader } from "../engine/platforms/deco.ts";
 
 /**
  * Outcome of one request against the worker's edge cache.
@@ -76,7 +77,7 @@ export function classifyCacheHeaders(h: HeaderLike): CacheObservation {
     segment: h.get("x-cache-segment")?.trim() || null,
     version: h.get("x-cache-version")?.trim() || null,
     ageSec: num(h.get("age")),
-    storedAt: num(h.get("x-deco-stored-at")),
+    storedAt: num(h.get(decoCacheStoredAtHeader)),
   };
 }
 
