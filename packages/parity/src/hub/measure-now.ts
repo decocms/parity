@@ -11,7 +11,8 @@
  * - It does not race the run: a page whose loop holds its lease is refused, and so is a machine with no room for
  *   another browser, by the same checks the page loop waits on (`claimRow`'s lease, `capacityExitCode`).
  */
-import { join } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve, sep } from "node:path";
 import { type CapacityReport, capacityExitCode } from "../commands/capacity.ts";
 import { loadMilestones } from "../commands/milestones.ts";
 import { emitEvent } from "../events.ts";
@@ -195,3 +196,15 @@ export function readingRun(dir: string, id: string): string | null {
   const run = typeof e?.runId === "string" ? e.runId : "";
   return /^[\w.:-]+$/.test(run) ? join(readingsDir(dir), "runs", run) : null;
 }
+
+/**
+ * The report's own images as data URIs. It is served sandboxed, and an opaque origin does not send the hub's
+ * `SameSite=Strict` cookie: on a hub with a sign-in each image asked for by path would be refused.
+ */
+export const inlineImages = (html: string, run: string) =>
+  html.replace(/(<img\b[^>]*?\ssrc=")([^":]+\.(png|jpe?g|webp))"/g, (all, head, src, ext) => {
+    const file = resolve(run, src);
+    return file.startsWith(run + sep) && existsSync(file)
+      ? `${head}data:image/${ext === "jpg" ? "jpeg" : ext};base64,${readFileSync(file).toString("base64")}"`
+      : all;
+  });

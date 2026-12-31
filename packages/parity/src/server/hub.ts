@@ -39,7 +39,7 @@ import {
   remoteMigration,
 } from "./hub-migration.ts";
 import { capacityView, machineCapacity } from "../hub/milestones.ts";
-import { measureArgs, measureNow, measureRefusal, measureView, pagesOf, readingRun } from "../hub/measure-now.ts";
+import { inlineImages, measureArgs, measureNow, measureRefusal, measureView, pagesOf, readingRun } from "../hub/measure-now.ts";
 import { parityProcess } from "../hub/page-loop.ts";
 import { runPathsFor } from "../storage/fs.ts";
 import { type ChatMigration, generalChat } from "../hub/general-chat.ts";
@@ -1079,9 +1079,10 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       if (file === join(run, "report.html") && existsSync(join(run, "report.json"))) (await import("../commands/report.ts")).ensureReportHtml(runPathsFor(run));
       if (!existsSync(file) || !statSync(file).isFile()) return sendJson(res, 404, { error: "no such file in that reading" });
       const type: Record<string, string> = { ".html": "text/html; charset=utf-8", ".png": "image/png", ".jpg": "image/jpeg", ".webp": "image/webp", ".json": "application/json", ".css": "text/css" };
-      // The report shows text the compared sites served: its scripts run, but reach nothing (no fetch, no form, no frame).
-      const csp = "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; frame-ancestors 'none'";
-      return void res.writeHead(200, { "content-type": type[extname(file)] ?? "application/octet-stream", "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": csp }).end(readFileSync(file));
+      // The report shows text the compared sites served: its scripts run, but in an opaque origin (no `allow-same-origin`),
+      // so they reach neither this hub's session nor its windows, and no fetch, form or frame.
+      const csp = "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'; frame-ancestors 'none'";
+      return void res.writeHead(200, { "content-type": type[extname(file)] ?? "application/octet-stream", "cache-control": "no-store", "x-content-type-options": "nosniff", "content-security-policy": csp }).end(file.endsWith(".html") ? inlineImages(readFileSync(file, "utf8"), run) : readFileSync(file));
     }
     const live = measuring.get(dir);
     if (rest === "/api/measure-now" && req.method === "GET") return sendJson(res, 200, { asks: measureView(dir, live?.id), canAsk: mayAdmin(req) });

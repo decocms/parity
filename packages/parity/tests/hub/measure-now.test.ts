@@ -455,7 +455,10 @@ describe("measure now: the hub's gate", () => {
       new AbortController().signal,
     );
     const run = readingRun(dir, "m-1") as string;
-    writeFileSync(join(run, "report.html"), "<p>ok</p>");
+    writeFileSync(join(run, "a.png"), "shot");
+    writeFileSync(join(dir, "secret.png"), "secret");
+    const outside = '<img src="../../../secret.png">';
+    writeFileSync(join(run, "report.html"), `<img class="x" src="a.png">${outside}`);
     const h = await startHub({
       port: 0,
       token: "hub-token",
@@ -470,8 +473,12 @@ describe("measure now: the hub's gate", () => {
     try {
       const r = await get("report.html");
       expect(r.status).toBe(200);
-      expect(r.headers.get("content-security-policy")).toMatch(/default-src 'none'/);
-      expect(await r.text()).toBe("<p>ok</p>");
+      const csp = r.headers.get("content-security-policy");
+      expect(csp).toMatch(/^sandbox allow-scripts .*default-src 'none'/);
+      expect(csp).not.toMatch(/allow-same-origin/);
+      // Sandboxed, the page cannot send the hub's cookie: its own images go inside it, and no other file does.
+      const shot = Buffer.from("shot").toString("base64");
+      expect(await r.text()).toBe(`<img class="x" src="data:image/png;base64,${shot}">${outside}`);
       expect((await get("..%2F..%2F..%2Fmigration.json")).status).toBe(404);
     } finally {
       await h.close();
