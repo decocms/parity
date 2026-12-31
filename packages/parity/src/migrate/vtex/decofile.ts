@@ -85,6 +85,8 @@ const CONTAINER =
 const CONDITIONAL =
   /^(condition-layout|condition|experimental__visibility-layout|visibility-layout)$/;
 const MOBILE = /^responsive-layout\.(mobile|phone)$/;
+/** A slot IO puts around a page's rows: where a store's header and footer are. */
+const SLOT = /^\$(before|after)_/;
 const LINK = /^(menu-item|link|link\.\w+)$/;
 
 /** A link as a block holds it: `menu-item`'s `itemProps`, a `link`'s `label`/`href`. */
@@ -264,16 +266,38 @@ export function buildDecofiles(input: {
     return [];
   };
 
-  // ---- the header and the footer: one block each, from the first page that has them -------------------------------
+  // ---- the header and the footer: one decofile each, from the first page that has them ---------------------------
   const files: Record<string, unknown> = {};
-  const layoutOf = (prefix: "header" | "footer") =>
-    blocks.find(
-      (b) => b.parent !== null && b.parent === rootOf(b.treePath) && head(b).startsWith(prefix),
-    );
-  const header = layoutOf("header");
+  /**
+   * The blocks the header (or footer) is made of, on the first page that has one: a row of the page named so, or what
+   * sits in the slot IO serialises it in (`store.home/$before_header.full/header.full`, `store.home/$after_footer/…`,
+   * as `engine/platforms/vtex.ts` reads it). The capture drops the slot itself (`readVtexBlockTree`), so what was in
+   * one has a parent no block stands for: read as a row of the page, the header of a real store was never written.
+   */
+  const layoutOf = (prefix: "header" | "footer"): VtexBlock[] => {
+    const slotted = (b: VtexBlock) => {
+      const root = rootOf(b.treePath);
+      if (!b.parent || b.parent === root) return null;
+      const slot = b.parent.slice(root.length + 1);
+      return b.parent === `${root}/${slot}` && SLOT.test(slot) ? slot : null;
+    };
+    const top = (b: VtexBlock) => {
+      if (b.parent === rootOf(b.treePath)) return head(b).startsWith(prefix);
+      const slot = slotted(b);
+      return slot !== null && (slot.includes(prefix) || head(b).startsWith(prefix));
+    };
+    const first = blocks.find(top);
+    if (!first) return [];
+    return slotted(first) ? blocks.filter((b) => b.parent === first.parent && top(b)) : [first];
+  };
+  const within = (tops: VtexBlock[]) => tops.flatMap((t) => [t, ...descendants(t)]);
+  /** The same link twice (a desktop and a mobile menu of one header) is one link. */
+  const once = <T>(xs: T[]): T[] => [...new Map(xs.map((x) => [JSON.stringify(x), x])).values()];
+  const headers = layoutOf("header");
+  const header = headers[0];
   if (header) {
-    const all = descendants(header);
-    const links = all.filter((d) => LINK.test(d.blockName)).flatMap((d) => linkOf(d) ?? []);
+    const all = within(headers);
+    const links = once(all.filter((d) => LINK.test(d.blockName)).flatMap((d) => linkOf(d) ?? []));
     const logo = all.find((d) => head(d) === "logo");
     files[`${PAGES_DIR}/Header.json`] = section(
       "Header",
@@ -286,23 +310,25 @@ export function buildDecofiles(input: {
       header,
     );
   }
-  const footer = layoutOf("footer");
+  const footers = layoutOf("footer");
+  const footer = footers[0];
   if (footer) {
     // A column is a menu (or a list of links) under the footer, headed by the text right before it, if any.
     const columns: Array<{ heading: string; links: Array<{ label: string; href: string }> }> = [];
     let copyright: string | undefined;
-    for (const d of descendants(footer)) {
+    for (const d of within(footers)) {
       if (/^(menu|vtex\.menu)$/.test(head(d)) || d.blockName === "list-context.link-list") {
         const links = descendants(d)
           .filter((x) => LINK.test(x.blockName))
           .flatMap((x) => linkOf(x) ?? []);
-        if (links.length) columns.push({ heading: pick(d.props, "title", "label") ?? "", links });
+        if (links.length)
+          columns.push({ heading: pick(d.props, "title", "label") ?? "", links: once(links) });
       } else if (head(d) === "rich-text" && /©|\(c\)|copyright/i.test(pick(d.props, "text") ?? ""))
         copyright = pick(d.props, "text");
     }
     files[`${PAGES_DIR}/Footer.json`] = section(
       "Footer",
-      { columns: columns.length ? columns : undefined, copyright },
+      { columns: columns.length ? once(columns) : undefined, copyright },
       null,
       footer,
     );
@@ -325,7 +351,19 @@ export function buildDecofiles(input: {
     const first = top[0] as VtexBlock;
     const sections = top
       .filter((k) => !LAYOUT.test(head(k)))
-      .flatMap((k) => sectionsOf(k, page.path));
+      .flatMap((k) => {
+        const said = open.length;
+        const got = sectionsOf(k, page.path);
+        // A row that gives no section and says why not would leave the page with no trace of it: a third party's
+        // widget holds no text of its own, and is exactly the one a person has to decide about.
+        if (!got.length && open.length === said)
+          say(
+            page.path,
+            k,
+            `nothing written for ${k.blockName}${k.component ? ` (${k.component.split("/")[0]})` : ""}: none of its props maps a section here, so the page has no block for it`,
+          );
+        return got;
+      });
     // The product and the listing come from the URL at request time (the store's public search), not from the page.
     const listing =
       page.kind === "plp" ||

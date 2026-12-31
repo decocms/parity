@@ -189,6 +189,19 @@ export async function writeLiveDecofiles(a: {
           at: "commerce",
           what: "no VTEX account was detected or recorded: product, listing, search and cart have no store to read from",
         });
+      // Porting by slices runs this once per slice, each time for that slice's pages only (#1078): what an earlier run
+      // recorded about a page it wrote stays, or every page but the last slice's would lose its gaps from the record.
+      // Its lines about registration go: read against an index porting has moved since, they would outlive the port.
+      const these = new Set(a.pages.map((p) => normPath(p.path)));
+      const earlier = (
+        readJson<{ items?: OpenItem[] }>(join(dir, CONTENT_OPEN))?.items ?? []
+      ).filter(
+        (i) =>
+          typeof i.page === "string" &&
+          !these.has(normPath(i.page)) &&
+          !/^(section \S+ is not registered|no \.deco\/index\.ts in the target)/.test(i.what),
+      );
+      open.unshift(...earlier);
       writeFileSync(join(dir, CONTENT_OPEN), `${JSON.stringify({ items: open }, null, 2)}\n`);
 
       const staged = await tree.git("add", "-A");

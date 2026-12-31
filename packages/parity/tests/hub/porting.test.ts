@@ -350,6 +350,34 @@ describe("facts decide, not the porter's word", () => {
     expect(s.status().Shelf).toBe("done");
   });
 
+  it("a row the DOM named goes with its left-out app by its markup, and a shelf that only holds it does not", async () => {
+    s.only("Hero", "Shelf");
+    const chat = { vendor: "thirdco", name: "chat", major: 2 };
+    s.put("inventory.json", {
+      sections: [{ id: "chat-row#home", component: "ChatRow", app: chat }],
+      apps: [
+        { ...chat, origin: "third-party", sections: ["chat-row#home"], pages: ["/"], evidence: [] },
+      ],
+      appsRead: { state: "read" },
+      templates: [],
+    });
+    const widget = '<div class="thirdco-chat-2-x-container">Chat</div>';
+    const seen = (role: string, html: string) => ({ role, selector: `.${role}`, html });
+    s.put("manifest.json", {
+      timestamp: "2026-01-01T00:00:00.000Z",
+      components: [
+        seen("Hero", widget),
+        seen("Shelf", `<div class="vtex-flex-layout-0-x-flexRow">${widget}</div>`),
+      ],
+    });
+    decideApp(s.dir, "thirdco.chat@2.x", "leave-out", {
+      ...{ why: "retired", delegated: false, by: "hub" },
+    });
+    await s.run(good);
+    expect(s.status()).toEqual({ Hero: "skipped", Shelf: "done" });
+    expect(s.seen[0]?.prompt).toContain("build the rest of the component");
+  });
+
   it("takes a file the target's conventions put elsewhere, and a commit nobody pushed", async () => {
     s.only("Hero", "Card");
     await s.run(({ cwd, component }) => {

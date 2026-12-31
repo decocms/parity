@@ -1017,6 +1017,14 @@ page names that no row stands for, and that the target does not register, become
 maps keeps its own name (`sectionKeys: []`) and is an open item in `content-open.json`. Any other target or source is
 left as it was.
 
+Where each part of a page comes from, with no CMS and no repository: the texts, images and links are the props of each
+block of the page's tree as production served it (`blocks.json`), in the tree's order, which is the order the inventory
+reads the page's sections in. The header and the footer are read from the slots IO puts them in
+(`$before_header.full`, `$after_footer`), once for the store. A row of the page that gives no section and holds nothing
+this step can place is an item of `content-open.json` with its tree path and its app, never a silent gap; each slice's
+run adds its pages' items to what earlier runs recorded about theirs. A porter's `app:` line names the app a row comes
+from even when the capture named the row by its role: the CSS handles of its captured markup say which app drew it.
+
 The step publishes nothing itself, but what keeps `cms-writer` off `main` is the tools, not the credential. The
 organization's `VTEX_CMS_TOKEN` is account-wide, it is in the agent's environment, and nothing ties it to the branch. The
 CLI refuses `main` without `--allow-main`; the agent is told never to pass it; and the dispatch policy holds a command
