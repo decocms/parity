@@ -114,8 +114,11 @@ export function ceilingSpend(
     }
     const line = inLedger.get(id);
     if (line === true) continue; // priced: in `knownUsd`
-    // Refused before it ran (a capability that is off), or no session ever began: nothing was bought.
-    if (line === undefined && (stop.signal === "denied" || !str(stop.sessionId))) continue;
+    // Refused before it ran (a capability that is off), or no session ever began: nothing was bought. Not a `lost`
+    // one: its end was written by whoever found it dead (the hub killed under it), who never heard its session, and
+    // what it spent until then is real money nobody can read back.
+    const lost = stop.status === "lost";
+    if (line === undefined && !lost && (stop.signal === "denied" || !str(stop.sessionId))) continue;
     // A line with no price, or none at all for a session that ran: nobody can say what it cost.
     charge(unpriced, max);
   }

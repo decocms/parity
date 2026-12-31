@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFile
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { auditStateLayout } from "../../src/commands/doctor.ts";
-import { replaceGolden } from "../../src/migrate/golden.ts";
+import { recoverGolden, replaceGolden } from "../../src/migrate/golden.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 const tmp: Array<() => void> = [];
@@ -145,6 +145,27 @@ describe("parity golden replace — one current recording", () => {
     expect(JSON.parse(readFileSync(join(parity, "golden", "context.json"), "utf8")).recordedAt).toBe("2026-02-01T00:00:00Z");
     expect(readdirSync(parity).filter((n) => n.startsWith("golden"))).toEqual(["golden"]);
     expect(JSON.parse(readFileSync(join(parity, "migration.json"), "utf8")).golden.recordedAt).toBe("2026-02-01T00:00:00Z");
+  });
+
+  it("is put right by the next run before anything reads it: finished when the new one is whole", () => {
+    const { root, parity } = setup();
+    killedMidSwap(root, parity);
+    expect(recoverGolden(parity)).toBe("finished");
+    const at = (f: string) => JSON.parse(readFileSync(join(parity, f), "utf8"));
+    expect(at("golden/context.json").recordedAt).toBe("2026-02-01T00:00:00Z");
+    expect(readdirSync(parity).filter((n) => n.startsWith("golden"))).toEqual(["golden"]);
+    expect(at("migration.json").golden.recordedAt).toBe("2026-02-01T00:00:00Z");
+    expect(recoverGolden(parity)).toBeNull();
+  });
+
+  it("and the old one put back when the new one never got whole", () => {
+    const { root, parity } = setup();
+    replaceGolden(parity, recording(root, "scratch1", "2026-01-01T00:00:00Z"));
+    renameSync(join(parity, "golden"), join(parity, "golden.old"));
+    mkdirSync(join(parity, "golden.next"));
+    expect(recoverGolden(parity)).toBe("restored");
+    const ctx = JSON.parse(readFileSync(join(parity, "golden", "context.json"), "utf8"));
+    expect(ctx.recordedAt).toBe("2026-01-01T00:00:00Z");
   });
 
   it("refuses golden.next and golden.old as a source: they are the staging area, not a recording to adopt", () => {

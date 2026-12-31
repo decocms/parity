@@ -24,6 +24,7 @@ import { NO_SHARED_LESSONS } from "../learned/shared-home.ts";
 import { normPath } from "../migrate/coverage.ts";
 import {
   CLAIM_RENEW_MS,
+  CLAIM_TTL_MS,
   type MigrationPlan,
   claimRow,
   heartbeat,
@@ -45,7 +46,7 @@ import {
   keepMeasurement,
 } from "./card-pack.ts";
 import { readEvents, readJson } from "./data.ts";
-import { withWriteLock } from "./dir-lock.ts";
+import { startOf, withWriteLock } from "./dir-lock.ts";
 import { git } from "./dispatch-git.ts";
 import { recordFeedbackSignals } from "./feedback-signals.ts";
 import { gitChildEnv, inGitScope } from "./org-git.ts";
@@ -221,12 +222,26 @@ export async function runPageLoop(
       savePlan(dir, plan);
       return out;
     });
+  const holder = { host: hostname(), pid: process.pid, pst: startOf(process.pid) };
   async function claim(): Promise<string | null> {
+    let said = "";
     for (;;) {
       if (signal.aborted) return null;
-      const got = onPlan((p) => claimRow(p, o.page, worker, now()));
+      const got = onPlan((p) => claimRow(p, o.page, worker, now(), holder));
       if (!got) throw new Error(`the plan has no page ${o.page}`);
       if (got !== "held") return got.token;
+      // A wait nobody explains reads as a hung hub. Said once per holder: who, and when its lease runs out.
+      const c = loadPlan(dir)?.pages.find((p) => normPath(p.path) === normPath(o.page))?.claim;
+      const why = c
+        ? c.host === hostname() && c.pid
+          ? `${c.by} (pid ${c.pid}, alive on this machine) holds it`
+          : `${c.by} holds it, free if it does not renew by ${new Date((Date.parse(c.heartbeatAt) || 0) + CLAIM_TTL_MS).toISOString()}`
+        : "";
+      if (why && why !== said) {
+        said = why;
+        console.error(`[page-loop] ${o.page}: waiting for the page's lease: ${why}`);
+        emitEvent(dir, "claim-wait", { page: o.page, by: worker, holder: c?.by, reason: why });
+      }
       await nap(pollMs);
     }
   }

@@ -554,6 +554,19 @@ as a page loop is run there, so that its dispatches can check the seal of a pers
 A restart of the hub ends its run loops (a crash leaves no end on record): nothing is lost, the screen says it is
 paused, and the next start goes on from the record. The hub does not start it again by itself.
 
+**A hub killed (SIGKILL, a crash, power).** The next start takes the run over at once: the lease and each page's
+lease name the holder's pid and start time, and on the same machine a dead holder is free without waiting for any
+timeout. What the dead hub left running (its agents, its `parity` children, their browsers, a build) is found by a
+random mark the hub puts in its environment and records in the lease, and ended (SIGTERM, then SIGKILL), never by
+name; the `orphans-ended` event lists the pids, or says the system cannot tell. A recording of production swapped in
+when it died is finished, or the old one put back. A line of a `.jsonl` cut by the kill is cut off at the next
+write and read past meanwhile; `migration.json` and the plan are written through a rename, so a kill leaves the old
+file whole. An agent it had running counts in `budget.maxUsd` at its own ceiling (unknown when none was recorded).
+A second hub started on the same migration refuses, naming the first and its pid. A laptop that sleeps punishes
+nothing: on its own machine a live holder keeps its leases whatever the clock says, and an agent of the loop that
+started it is never taken for a dead one. A page loop that waits for another holder's lease says whose, and until
+when (`claim-wait`).
+
 **One conductor.** A migration launched for the plugin is conducted by a Claude Code session; the hub tells them
 apart by their marks. The run loop holds `.parity/run-loop.lock` while its process lives. A plugin session holds no
 lease, but its Stop hook writes `pane.json` with the tmux pane it lives in. The hub refuses to start while that pane

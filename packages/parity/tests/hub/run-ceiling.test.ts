@@ -218,6 +218,32 @@ describe("unknown cost", () => {
       unpriced: { count: 0 },
     });
   });
+
+  it("an agent of a killed hub still counts: closed `lost` by the next one, which never heard its session", () => {
+    writeState({ maxUsd: 100 });
+    // As `closeAgent` writes it when the next hub finds the dispatch with no end.
+    const lost = (id: string, max?: number) => [
+      {
+        type: "agent-start",
+        id,
+        agent: "parity:fixer",
+        source: "dispatch",
+        ...(max ? { maxBudgetUsd: max } : {}),
+      },
+      {
+        type: "agent-stop",
+        id,
+        agent: "parity:fixer",
+        ok: false,
+        status: "lost",
+        source: "page-loop",
+      },
+    ];
+    log({ events: [...lost("d-1", 6), ...lost("d-2")] });
+    const c = readCeiling(dir);
+    expect(c?.spend).toMatchObject({ committedUsd: 6, unpriced: { count: 2, usd: 6, unknown: 1 } });
+    expect(c?.why).toMatch(/1 of them with none recorded.*a floor, not the total/);
+  });
 });
 
 describe("raised and resumed", () => {

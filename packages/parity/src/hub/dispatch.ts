@@ -182,9 +182,12 @@ export function loadAgent(name: string, agentsDir?: string): AgentFile {
 
 // ---- its environment ------------------------------------------------------------------------------
 
-/** What a process needs to run at all. Everything else in the hub's environment stays in the hub. */
+/**
+ * What a process needs to run at all. Everything else in the hub's environment stays in the hub. And the hub's mark,
+ * by which the next hub finds what this one left running when it is killed (`hub-mark.ts`).
+ */
 export const INHERITED =
-  /^(PATH|HOME|USER|LOGNAME|SHELL|LANG|LC_\w+|TZ|TERM|SSH_AUTH_SOCK|XDG_\w+|CLAUDE_CONFIG_DIR|PLAYWRIGHT_BROWSERS_PATH|NODE_EXTRA_CA_CERTS|SSL_CERT_(FILE|DIR)|(HTTPS?|NO|https?|no)_(PROXY|proxy))$/;
+  /^(PARITY_HUB_MARK|PATH|HOME|USER|LOGNAME|SHELL|LANG|LC_\w+|TZ|TERM|SSH_AUTH_SOCK|XDG_\w+|CLAUDE_CONFIG_DIR|PLAYWRIGHT_BROWSERS_PATH|NODE_EXTRA_CA_CERTS|SSL_CERT_(FILE|DIR)|(HTTPS?|NO|https?|no)_(PROXY|proxy))$/;
 /**
  * Every tree gets its own copy of the files it installs (#844). bun on Linux and pnpm hardlink them from their
  * cache, so an in-place edit under `node_modules` (an agent's patch, a build that rewrites a dependency) changes

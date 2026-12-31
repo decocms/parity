@@ -7,8 +7,10 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { hostname } from "node:os";
 import { join } from "node:path";
+import { alive } from "../hub/dir-lock.ts";
 import type { MigratedComponent, MigrationBundle, SectionRendering } from "../types/migrate.ts";
 import type { DeferralReport } from "./deferred.ts";
 import { type ComponentMeasure, measureComponents, planRows } from "./progress.ts";
@@ -226,6 +228,14 @@ export interface PageClaim {
   by: string;
   /** ISO time of the last claim or heartbeat. */
   heartbeatAt: string;
+  /**
+   * The holder's process, when it said: `host` it runs on, `pid` and `pst` (its start time, `startOf`). On that host
+   * the process says whether the claim is held, not the clock: a killed hub's page is free at once, and a laptop that
+   * slept for hours still holds its own.
+   */
+  host?: string;
+  pid?: number;
+  pst?: string;
 }
 
 /**
@@ -757,7 +767,12 @@ export function loadPlan(dir: string): MigrationPlan | null {
 
 /** Write `migration-plan.json` to a run dir (the orchestrator updates it in-place). */
 export function savePlan(dir: string, plan: MigrationPlan): void {
-  writeFileSync(join(dir, PLAN_FILE), `${JSON.stringify(plan, null, 2)}\n`, "utf8");
+  // Through a rename, as `writeStateAtomic`: a process killed mid-write must leave the old plan, never half of one,
+  // which every reader takes for "no plan" and the page loop refuses to go on from.
+  const file = join(dir, PLAN_FILE);
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, `${JSON.stringify(plan, null, 2)}\n`, "utf8");
+  renameSync(tmp, file);
 }
 
 /**
@@ -968,6 +983,8 @@ export const CLAIM_TTL_MS = 90_000;
 export const CLAIM_RENEW_MS = 15_000;
 
 export function isExpired(claim: PageClaim, now: number): boolean {
+  if (claim.host && claim.host === hostname() && Number(claim.pid) > 0)
+    return !alive(Number(claim.pid), claim.pst || undefined);
   return now - (Date.parse(claim.heartbeatAt) || 0) >= CLAIM_TTL_MS;
 }
 
@@ -982,6 +999,7 @@ export function claimRow(
   path: string | undefined,
   by: string,
   now: number,
+  holder?: Pick<PageClaim, "host" | "pid" | "pst">,
 ): { page: PlanPage; token: string } | "held" | null {
   const free = (p: PlanPage) => !p.claim || isExpired(p.claim, now);
   const page =
@@ -993,7 +1011,7 @@ export function claimRow(
   if (!page) return null;
   if (!free(page)) return "held";
   const token = randomUUID();
-  page.claim = { token, by, heartbeatAt: new Date(now).toISOString() };
+  page.claim = { token, by, heartbeatAt: new Date(now).toISOString(), ...holder };
   return { page, token };
 }
 
