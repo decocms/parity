@@ -22,6 +22,7 @@ import {
   parseViewports,
   samePicture,
 } from "../../src/commands/heatmap.ts";
+import { MATCHES_PROD } from "../../src/diff/pr-delta.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
 
 /**
@@ -225,6 +226,18 @@ describe("aggregateVerdict", () => {
 
   it("all clean is identical", () => {
     expect(aggregateVerdict([result({}), result({ label: "mobile" })]).verdict).toBe("identical");
+  });
+
+  it("names the viewports judged against the base only, and none that match prod", () => {
+    const agg = aggregateVerdict([
+      result({ label: "desktop", reason: MATCHES_PROD }),
+      result({ label: "mobile", reason: "no new finding vs base" }),
+    ]);
+    expect(agg.verdict).toBe("identical");
+    expect(agg.reason).toBe(
+      "1/2 viewports judged against the base only, not a match with prod: mobile",
+    );
+    expect(aggregateVerdict([result({ reason: MATCHES_PROD })]).reason).toBeUndefined();
   });
 });
 
