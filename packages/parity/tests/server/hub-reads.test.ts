@@ -57,6 +57,9 @@ const WRITES = [
   "/api/shot",
   "/api/tool/",
   "/api/tool/CARDS",
+  // A joined worker's own doors (join, poll, renew, deliver, leave), behind its machine credential.
+  "/api/worker/",
+  "/api/workers/remove",
 ];
 /** Not routes: a prefix the server hands to a function that names each route in full, and deco Studio's own API. */
 const GROUPS = ["/api/design/", "/api/_me/organizations"];

@@ -47,6 +47,7 @@ import { AgentAvatar, agentName } from "./agent-avatar.tsx";
 import { AppsBlock } from "./hub-apps.tsx";
 import { CapabilitiesSection } from "./hub-capabilities.tsx";
 import { CoverageSection } from "./hub-coverage.tsx";
+import { JoinedWorkers } from "./hub-joined-workers.tsx";
 import { ActivityTable, ComponentsChart, ScoreChart, roundScores } from "./hub-dashboard.tsx";
 import { BudgetDialog, GoLive } from "./hub-golive.tsx";
 import { NowAgents, RoundCard } from "./hub-overview.tsx";
@@ -887,6 +888,7 @@ export function MigrationHome({
           {(home.kind === "working" || home.kind === "setting-up") && (
             <Now hub={hub} events={eventsRead === "failed" ? null : events} />
           )}
+          <JoinedWorkers admin={ctl.admin} />
           <CostTime hub={hub} />
           <Details
             hub={hub}
