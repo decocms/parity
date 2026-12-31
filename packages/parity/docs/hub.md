@@ -76,9 +76,11 @@ One server, two faces:
     section out because its app was left out says so under its name ("a nota não cobre: …"). Below the table,
     **Apps da loja**: each app, whose it is (da VTEX, de terceiro, da própria loja), where it shows, its decision
     and who made it ("sugestão do hub" apart from "decidido por você"), and why in plain words. A block tree
-    not read reads "Os apps não foram lidos", never an empty list. In the loopback cockpit (`writes`) each row
-    has **Mudar**: `POST /api/inventory/app {app, decision, reason}`, the same `decideApp` the hub reads,
-    written as the owner's (never `delegated`); `leave-out` needs the reason.
+    not read reads "Os apps não foram lidos", never an empty list. In the loopback cockpit (`writes`) and,
+    on the hub, for its admin, each row has **Mudar**: `POST /api/inventory/app {app, decision, reason}` (on the
+    hub `x-parity-admin`, 403 without it), written as the owner's (never `delegated`); `leave-out` needs the
+    reason. Porting skips a pending component whose own app the owner left out, and takes it back to `pending`
+    when that decision changes: both when porting starts, so a change during it holds from the next start.
   - **Now** (agents and workers) while it runs, then **Custo e tempo** (`/api/time`, and `/api/cost` where the
     hub has it: a total with a part unpriced is "pelo menos"). A panel with nothing to say is not drawn.
   - **Detalhes**, closed and mounted only when opened: the go-live checklist, the contract item by item in

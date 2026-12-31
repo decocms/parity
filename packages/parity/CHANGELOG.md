@@ -27,7 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   component comes from and its decision: a reused service is integrated from its script or endpoint, never copied
   from its markup. A section whose app is left out leaves the page's score, and the score says what it does not
   cover: in `parity run`'s text and report (`notCovered`), in `parity inventory --progress` and on the hub's page
-  row. The hub lists the apps with their decisions in Portuguese, and the local cockpit can change one.
+  row. The hub lists the apps with their decisions in Portuguese, and the owner changes one there (the
+  admin token) or in the local cockpit. A component whose own app the owner left out gets no porter.
 * **A card's agents start from what its earlier agents read and measured (#1081).** On one card of a real run,
   its agents read the same 45 files 150 times and fetched one production address 32 times. Each dispatch of a card
   now gets a section, under 6,000 characters, that code builds without a model call. Reviewer, security, QA and a
