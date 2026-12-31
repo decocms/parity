@@ -1460,9 +1460,9 @@ export async function capturePage(page: Page, opts: CaptureOptions): Promise<Pag
         ])
       : undefined;
 
-  /** Same body as the first-viewport probe reads, kept as it came. `parity gate` compares nothing with it. */
+  /** Same body as the first-viewport probe reads, kept as it came. */
   const readServerHtmlCapped = async (): Promise<string | null> =>
-    response && !opts.lean
+    response
       ? await Promise.race([
           rawResponse(page, response).catch(() => null),
           new Promise<null>((resolve) =>

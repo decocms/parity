@@ -661,10 +661,13 @@ describe("goldenPages: what `parity gate --golden` reads of prod", () => {
     expect(one.interactive["/::mobile"]).toBe(3);
     // Bytes of what the server sent, not of the rendered DOM.
     expect(one.html["/::mobile"]).toBe(9);
+    const served = await read(412, 6876, html, '<header><a href="/new">What is new</a></header>');
+    expect(served.content["/::mobile"]).toEqual([["/new", "What is new"]]);
     const dense = await read(1082, 6300, "<p>nothing to click</p>");
     expect(dense.heights["/::mobile"]).toBe(2400);
     // No control in the recorded DOM is no reading: a count of 0 would excuse any drop.
     expect(dense.interactive).toEqual({});
     expect(dense.html).toEqual({});
+    expect(dense.content).toEqual({});
   });
 });

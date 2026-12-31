@@ -242,7 +242,7 @@ function sectionsOf(
 }
 
 /** What a reader finds in a stretch of page: its texts, and where its links go, with how many times each. */
-function contentOf(tokens: Token[]): Map<string, number> {
+export function contentOf(tokens: Token[]): Map<string, number> {
   const out = new Map<string, number>();
   const add = (x: string) => out.set(x, (out.get(x) ?? 0) + 1);
   for (const t of tokens) {

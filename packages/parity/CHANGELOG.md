@@ -202,6 +202,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **`parity gate --golden` judges the server HTML by its content, not only by its size.** A fix that deferred two
+  whole carousels passed because the page came near production's size, though production's server sends each one's
+  heading and link and defers only the products. A section that loses more than 20% of the texts and links that
+  production and the baseline both send is now a regression, and a smaller document that keeps them is an
+  improvement, under production's size too. The baseline records the content (`content`); with an older one the size
+  decides as before, and the output says the content was not compared.
 * **`parity gate --golden` no longer refuses a fix that removes controls production never had.** A drop in links and
   buttons is a regression only when it also ends below production's own count. The hub's gate step and the fixer
   already pass the recording.

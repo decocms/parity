@@ -9,6 +9,7 @@ import { registrableDomain } from "../checks/lib/staging.ts";
 import { TOLERANCES } from "../checks/tolerances.ts";
 import { diffConsole, parseSectionCrash } from "../diff/console.ts";
 import { readPngSize } from "../diff/noise-mask.ts";
+import { type Token, contentOf, readServerHtml } from "../diff/server-html.ts";
 import { VIEWPORT_PRESETS, launchBrowser, newContext } from "../engine/browser.ts";
 import {
   type CandProbe,
@@ -72,6 +73,8 @@ export interface GateError {
 export interface GateEntry {
   status: number | null;
   htmlBytes: number | null;
+  /** Distinct texts and link targets of the server HTML (`textsAndLinks`). Null = not read, or an older baseline. */
+  content: string[] | null;
   errors: GateError[];
   pageHeight: number | null;
   interactive: number | null;
@@ -140,6 +143,7 @@ export const BASELINE_FILE = "gate-baseline.json";
 const EntrySchema = z.object({
   status: z.number().nullable().default(null),
   htmlBytes: z.number().nullable().default(null),
+  content: z.array(z.string()).nullable().default(null),
   errors: z
     .array(
       z.object({
@@ -283,6 +287,16 @@ function scriptBytes(cap: PageCapture): number | null {
   return scripts.reduce((sum, n) => sum + (n.bytes ?? 0), 0);
 }
 
+/**
+ * What a reader finds in a stretch of server HTML, digits out (prices, counts). A link is its path and query: the
+ * candidate points at its own host or at the one it will live on, and either is the same link.
+ */
+const textsAndLinks = (tokens: Token[]): string[] => [
+  ...new Set(
+    [...contentOf(tokens).keys()].map((x) => x.replace(/^\/\/[^/]+(?=\/)/, "").slice(0, 200)),
+  ),
+];
+
 export interface ObserveContext {
   candUrl: string;
   /** Set when the whole candidate was cold: nothing it answered can be judged. */
@@ -320,13 +334,17 @@ export function observe(
   const view = fv && fv.serverChars > 0 ? fv.sections.filter(inViewport) : null;
   const names = (ss: typeof view) => (ss ? [...new Set(ss.map((s) => s.name))] : null);
   const pts = cap.clickProbe?.points ?? [];
+  const url = cap.finalUrl || cap.url;
   return {
     ...base,
     ms: cap.durationMs,
     entry: {
       status: cap.status,
       htmlBytes: docBytes(cap),
-      errors: gateErrors(cap.console, cap.finalUrl || cap.url, ctx.ignorePatterns),
+      content: cap.serverHtml
+        ? textsAndLinks(readServerHtml(cap.serverHtml, url, [new URL(url).host]).tokens)
+        : null,
+      errors: gateErrors(cap.console, url, ctx.ignorePatterns),
       pageHeight: cap.gateProbe?.pageHeight ?? null,
       interactive: cap.gateProbe?.interactive ?? null,
       viewportInteractive: cap.gateProbe?.viewportInteractive ?? null,
@@ -394,9 +412,37 @@ export interface GateJudgeInput {
   goldenInteractive?: Record<string, number>;
   /** Bytes of prod's server HTML, same keys, from `--golden`. */
   goldenHtml?: Record<string, number>;
+  /** Texts and links of each section of prod's server HTML, same keys, from `--golden`. */
+  goldenContent?: Record<string, string[][]>;
 }
 
 const R = TOLERANCES.clickProbe.blockedShareMin.value;
+
+/**
+ * Did the server stop sending something prod's server sends? Section by section of prod's, and only what the baseline
+ * held too: what the candidate never had is not this change's doing, and what prod defers is in no section here.
+ * Null = too little of prod's content was in the baseline, or it changed for as much new content (a shelf with other
+ * products): then "nothing was lost" cannot be said either.
+ */
+function contentLost(prod: string[][], was: string[], now: string[]): string[] | null {
+  const had = new Set(was);
+  const has = new Set(now);
+  const came = now.filter((x) => !had.has(x)).length;
+  const lost: string[] = [];
+  let replaced = false;
+  for (const section of prod) {
+    const own = section.filter((x) => had.has(x));
+    const gone = own.filter((x) => !has.has(x));
+    if (own.length < T.contentMin.value || gone.length / own.length <= T.contentLostShare.value)
+      continue;
+    if (gone.length < own.length && came >= gone.length) replaced = true;
+    else lost.push(...gone);
+  }
+  if (lost.length) return [...new Set(lost)];
+  const all = new Set(prod.flat());
+  const covered = [...all].filter((x) => had.has(x)).length;
+  return replaced || !covered || covered / all.size < T.contentCoverage.value ? null : [];
+}
 
 /** Judge one entry against its baseline entry. Pure. Reasons come out most important first. */
 function judgeEntry(
@@ -405,6 +451,7 @@ function judgeEntry(
   prodHeight: number | undefined,
   prodInteractive: number | undefined,
   prodHtml: number | undefined,
+  prodContent: string[][] | undefined,
 ): { bad: string[]; good: string[]; judgedOn: string[]; skipped: string[]; unknown: string[] } {
   const unknown: string[] = [];
   const bad: string[] = [];
@@ -453,18 +500,33 @@ function judgeEntry(
   }
   for (const e of b.errors) if (!has.has(e.key)) good.push(`${e.cls} gone: ${e.key}`);
 
+  const lost =
+    prodContent && b.content && cur.content
+      ? contentLost(prodContent, b.content, cur.content)
+      : null;
+  if (lost) on.push("server-content");
+  if (lost?.length)
+    bad.push(
+      `server HTML no longer sends ${lost.length} texts and links prod's sends: ${lost
+        .slice(0, 5)
+        .map((x) => JSON.stringify(x.slice(0, 60)))
+        .join(", ")}`,
+    );
+
   if (b.htmlBytes && cur.htmlBytes !== null) {
     on.push("html-size");
     const share = T.htmlCollapseRatio.value;
     if (cur.htmlBytes < b.htmlBytes * share) {
       const text = `server HTML ${kb(b.htmlBytes)} -> ${kb(cur.htmlBytes)}`;
-      // A page that server-renders what prod defers halves its document when it is fixed. Prod's size says so only
-      // while the page came closer to it and did not collapse against it too: that is still a loader that throws.
+      // A page that server-renders what prod defers halves its document when it is fixed. With prod's content still
+      // there, smaller is better, prod's own size included. With no such reading, prod's size says so only while the
+      // page came closer to it and did not collapse against it too: that is still a loader that throws.
       const toward =
         prodHtml !== undefined &&
         cur.htmlBytes >= prodHtml * share &&
         Math.abs(cur.htmlBytes - prodHtml) < Math.abs(b.htmlBytes - prodHtml);
-      if (toward) good.push(`${text}, toward prod's ${kb(prodHtml)}`);
+      if (lost && !lost.length) good.push(`${text}, with the content prod sends`);
+      else if (toward) good.push(`${text}, toward prod's ${kb(prodHtml)} (content not compared)`);
       else bad.push(prodHtml === undefined ? text : `${text}, prod has ${kb(prodHtml)}`);
     }
   }
@@ -625,6 +687,7 @@ export function judgeGate(input: GateJudgeInput): GateReport {
       input.goldenHeights?.[o.key],
       input.goldenInteractive?.[o.key],
       input.goldenHtml?.[o.key],
+      input.goldenContent?.[o.key],
     );
     if (bad.length)
       return {
@@ -742,6 +805,7 @@ export function goldenPages(dir: string):
       heights: Record<string, number>;
       interactive: Record<string, number>;
       html: Record<string, number>;
+      content: Record<string, string[][]>;
     }
   | { error: string } {
   const g = loadGolden(dir);
@@ -752,6 +816,7 @@ export function goldenPages(dir: string):
   const heights: Record<string, number> = {};
   const interactive: Record<string, number> = {};
   const html: Record<string, number> = {};
+  const content: Record<string, string[][]> = {};
   for (const c of candPages.filter((p) => p.pass === "visual")) {
     const path = pathAndQuery(c.url);
     if (!pages.includes(path)) pages.push(path);
@@ -766,9 +831,16 @@ export function goldenPages(dir: string):
     }
     const controls = prod?.html ? cheerio.load(prod.html)(INTERACTIVE_SELECTOR).length : 0;
     if (controls) interactive[gateKey(path, c.viewport)] = controls;
-    if (prod?.serverHtml) html[gateKey(path, c.viewport)] = Buffer.byteLength(prod.serverHtml);
+    if (prod?.serverHtml) {
+      html[gateKey(path, c.viewport)] = Buffer.byteLength(prod.serverHtml);
+      const url = prod.finalUrl || prod.url;
+      const doc = readServerHtml(prod.serverHtml, url, [new URL(url).host]);
+      content[gateKey(path, c.viewport)] = doc.sections.map((s) =>
+        textsAndLinks(doc.tokens.slice(s.from, s.to)),
+      );
+    }
   }
-  return { pages, heights, interactive, html };
+  return { pages, heights, interactive, html, content };
 }
 
 // ---- capture ------------------------------------------------------------------------------------
@@ -959,6 +1031,7 @@ async function gateCommandInner(flags: GateFlags, deps: GateDeps, meta: GateMeta
   let heights: Record<string, number> | undefined;
   let interactive: Record<string, number> | undefined;
   let html: Record<string, number> | undefined;
+  let content: Record<string, string[][]> | undefined;
   try {
     const explicit = resolveExplicitPages(flags.pagesFile, flags.pages);
     if (explicit) paths = explicit.map((p) => normalize(p.cand));
@@ -972,6 +1045,7 @@ async function gateCommandInner(flags: GateFlags, deps: GateDeps, meta: GateMeta
     heights = g.heights;
     interactive = g.interactive;
     html = g.html;
+    content = g.content;
   }
   const only = flags.only ? parsePageList(flags.only, { fallback: [] }).map(normalize) : null;
   if (!paths && baseline) {
@@ -1047,6 +1121,7 @@ async function gateCommandInner(flags: GateFlags, deps: GateDeps, meta: GateMeta
     goldenHeights: heights,
     goldenInteractive: interactive,
     goldenHtml: html,
+    goldenContent: content,
   });
   if (flags.json) {
     console.log(
