@@ -15,6 +15,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 import { queueSync } from "../commands/queue.ts";
 import { emitEvent } from "../events.ts";
@@ -31,6 +32,7 @@ import {
 import { type ParkInput, type Question, parkQuestion, readQuestions } from "../questions.ts";
 import type { OrgCredential } from "../server/hub-accounts.ts";
 import { openSteps } from "../steps/ledger.ts";
+import { spanLine } from "../timeline/spans.ts";
 import { readEvents, readJson } from "./data.ts";
 import { withWriteLock } from "./dir-lock.ts";
 import { recordFeedbackSignals } from "./feedback-signals.ts";
@@ -356,6 +358,7 @@ export async function runPageLoop(
           branch: x.branch,
           write: false,
           job: plan,
+          sha: x.sha,
         });
         said =
           r.status === "done"
@@ -404,12 +407,24 @@ export async function runPageLoop(
     let preview: Awaited<ReturnType<GitHub["preview"]>> = null;
     try {
       if (pr) head = await deps.github.head(pr);
-      if (head && /^(gate|deterministic|qa)$/.test(step))
+      if (head && /^(gate|deterministic|qa)$/.test(step)) {
         // The deploy of a commit pushed a moment ago is still being made.
+        const t0 = performance.now();
         for (let i = 0; !preview && i < PREVIEW_POLLS && !signal.aborted; i++) {
           if (i) await nap(pollMs);
           preview = await deps.github.preview(head.sha);
         }
+        const waited = performance.now() - t0;
+        // Only a wait that polled again is one: the first answer is the read, not waiting for a deploy.
+        if (waited >= pollMs)
+          spanLine(dir, "wait:deploy", waited, {
+            page: d.page,
+            card: d.cards.join("+") || undefined,
+            name: step,
+            sha: head.sha,
+            result: preview ? "ok" : "none",
+          });
+      }
       // Stopped while waiting: nobody has said there is no deploy, so there is nothing to ask.
       if (signal.aborted) return;
     } catch (e) {

@@ -12,11 +12,13 @@
  */
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { hostname, tmpdir } from "node:os";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { availableParallelism, hostname, tmpdir, totalmem } from "node:os";
 import { basename, join, resolve } from "node:path";
+import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 import { CLAIM_RENEW_MS, CLAIM_TTL_MS } from "../migrate/plan.ts";
+import { type SpanAbout, TASK, openSpan, spanLine, timed } from "../timeline/spans.ts";
 import { readJson } from "./data.ts";
 import { claimLock, newRec, releaseLock } from "./dir-lock.ts";
 import {
@@ -57,6 +59,12 @@ export interface WorkerTask {
   branch: string | null;
   /** false = it only reads `branch` as the remote has it: whatever it leaves behind is not the task's work. */
   write: boolean;
+  /**
+   * For its spans only (#1072): what a command task is (`build`, `gate`) when no page-loop step already says it, and
+   * the commit it judges, so the same build twice on one commit reads as work done again.
+   */
+  step?: string;
+  sha?: string;
   job:
     | Pick<DispatchInput, "agent" | "prompt" | "maxTurns" | "maxBudgetUsd" | "task">
     /**
@@ -78,6 +86,52 @@ export interface TaskResult extends Partial<Omit<DispatchResult, "status">> {
   status: DispatchResult["status"];
   exit?: number;
   output?: string;
+}
+
+/** Who ran a task, and how big it is: what its seconds are priced by (`timeline/cost.ts`). */
+export interface WorkerInfo {
+  worker: string;
+  /** `local`, `container`, later a remote one: the key of the price per kind of worker. */
+  workerKind: string;
+  memoryGB?: number;
+  cpus?: number;
+}
+
+/**
+ * What a task's spans say about it. `name` is what the task is for the `--by step` grouping: the step it was given,
+ * else `agent` or `command`.
+ */
+export function taskAbout(t: WorkerTask, w: WorkerInfo): SpanAbout {
+  const job = t.job;
+  const agent = "argv" in job ? undefined : job;
+  return {
+    task: t.id,
+    ...w,
+    card: agent?.task?.card,
+    page: agent?.task?.page,
+    phase: agent?.task?.phase,
+    round: agent?.task?.round,
+    attempt: agent?.task?.attempt,
+    role: agent?.agent,
+    name: t.step ?? (agent ? "agent" : "command"),
+    sha: t.sha,
+  };
+}
+
+/** A task's result on its span: a command that ran and exited non-zero says its exit, anything else its status. */
+export const spanResult = (out: TaskResult) =>
+  out.status === "done" && out.exit !== undefined && out.exit !== 0
+    ? `exit ${out.exit}`
+    : out.status;
+
+/** This machine, named by a hash of its host name: the log may travel with the repo, the host name need not. */
+export function localInfo(): WorkerInfo {
+  return {
+    worker: `local-${createHash("sha1").update(hostname()).digest("hex").slice(0, 8)}`,
+    workerKind: "local",
+    memoryGB: Math.round((totalmem() / 2 ** 30) * 10) / 10,
+    cpus: availableParallelism(),
+  };
 }
 
 export interface Worker {
@@ -209,6 +263,20 @@ export function commandEnv(home: string, cache: string): NodeJS.ProcessEnv {
 
 // ---- the local worker -----------------------------------------------------------------------------
 
+/**
+ * Where an install starts from, for its span: the checkout already holds its packages (`tree`), the migration's
+ * download cache holds some (`shared`), or neither (`cold`). Read before it runs; a guess about speed, not a promise
+ * that the package manager used them.
+ */
+export function cacheState(path: string, cache: string): "tree" | "shared" | "cold" {
+  if (existsSync(join(path, "node_modules"))) return "tree";
+  try {
+    return readdirSync(cache).some((n) => !n.endsWith(".lock")) ? "shared" : "cold";
+  } catch {
+    return "cold";
+  }
+}
+
 export interface LocalWorkerOptions {
   /** The migration's `.parity/`. */
   dir: string;
@@ -226,6 +294,8 @@ export interface LocalWorkerOptions {
   dispatch?: (input: DispatchInput) => Promise<DispatchResult>;
   beatMs?: number;
   pollMs?: number;
+  /** Who its spans say ran the task; this machine unless given (a container's entry is not the hub's machine). */
+  info?: WorkerInfo;
 }
 
 /** A session can only be resumed where it ran, so what is needed to resume it stays beside its worktree. */
@@ -251,14 +321,26 @@ export function localWorker(o: LocalWorkerOptions): Worker {
   };
   const has = async (ref: string) => (await git(repoDir, ["rev-parse", "-q", "--verify", ref])).ok;
 
-  /** The file lock says who works in a worktree: another process of this machine counts, and a dead one does not. */
-  async function locked<T>(lock: string, signal: AbortSignal, f: () => Promise<T>): Promise<T> {
+  /**
+   * The file lock says who works in a worktree: another process of this machine counts, and a dead one does not.
+   * `waited` is told how long, when it was not free at once.
+   */
+  async function locked<T>(
+    lock: string,
+    signal: AbortSignal,
+    f: () => Promise<T>,
+    waited?: (ms: number) => void,
+  ): Promise<T> {
     const rec = newRec();
+    const t0 = performance.now();
+    let busy = false;
     // No age limit: a task may take hours, and the holder's pid and start time tell whether it lives.
     while (!claimLock(lock, Number.POSITIVE_INFINITY, rec)) {
+      busy = true;
       signal.throwIfAborted();
       await delay(o.pollMs ?? 500);
     }
+    if (busy) waited?.(performance.now() - t0);
     try {
       return await f();
     } finally {
@@ -378,6 +460,7 @@ export function localWorker(o: LocalWorkerOptions): Worker {
     path: string,
     { argv, setup }: { argv: string[]; setup?: string[] },
     signal: AbortSignal,
+    about: SpanAbout,
   ): Promise<TaskResult> {
     const home = mkdtempSync(join(tmpdir(), "parity-home-"));
     // No worktree's name begins with a dot.
@@ -385,13 +468,30 @@ export function localWorker(o: LocalWorkerOptions): Worker {
     const env = commandEnv(home, cache);
     try {
       for (const c of setup ? [setup, argv] : [argv]) {
-        const exec = () => runProcess(c, { cwd: path, signal, env });
+        // A page-loop step's command is `command`: the step's own span already says `build` (`readSpans`).
+        const kind = c === setup ? "install" : (about.name ?? "command");
+        const from = c === setup ? cacheState(path, cache) : undefined;
+        const exec = () =>
+          timed(
+            dir,
+            kind,
+            { ...about, name: kind === "command" ? basename(c[0] ?? "") : about.name, cache: from },
+            () => runProcess(c, { cwd: path, signal, env }),
+            {
+              resultOf: (r) =>
+                r.exit === null ? "aborted" : r.exit === 0 ? "ok" : `exit ${r.exit}`,
+            },
+          );
         // Two yarn 1 installs on one cache, both downloading, fail each other ("Integrity check failed", ENOENT in
         // the cache), so they take turns, in this process or another hub's. A setup is one when it says `yarn`
         // anywhere, shell lines included: a yarn 2+ install then waits without need, the others stay parallel.
         // ponytail: a yarn install inside `argv` is not seen, nor one that outlives a hub killed with SIGKILL.
         const yarn = c === setup && /\byarn\b/.test(c.join(" "));
-        const r = await (yarn ? locked(join(cache, "yarn-install.lock"), signal, exec) : exec());
+        const r = await (yarn
+          ? locked(join(cache, "yarn-install.lock"), signal, exec, (ms) =>
+              spanLine(dir, "wait:install-lock", ms, about),
+            )
+          : exec());
         const output = `${r.out}\n${r.err}`.trim();
         if (r.exit === null || (c === setup && r.exit !== 0))
           return {
@@ -410,20 +510,52 @@ export function localWorker(o: LocalWorkerOptions): Worker {
     }
   }
 
+  const info = o.info ?? localInfo();
   return {
     async run(t, { signal, beat }) {
       const timer = setInterval(beat, o.beatMs ?? CLAIM_RENEW_MS);
       const path = join(root, slugOf(t.isolation));
+      const about = taskAbout(t, info);
       try {
         beat();
         mkdirSync(root, { recursive: true });
-        return await locked(`${path}.lock`, signal, async () => {
-          signal.throwIfAborted();
-          used.add(path);
-          // Two worktrees of one clone share its refs: git fails when both fetch or add at once.
-          await locked(join(root, "git.lock"), signal, () => prepare(path, t));
-          return "argv" in t.job ? command(path, t.job, signal) : agent(path, t, t.job, signal);
-        });
+        return await locked(
+          `${path}.lock`,
+          signal,
+          async () => {
+            signal.throwIfAborted();
+            used.add(path);
+            // The task's machine time starts with its checkout: a wait for the lock holds no checkout of its own.
+            const close = openSpan(dir, TASK, about);
+            let out: TaskResult = { status: "failed", reason: "it ended without a result" };
+            try {
+              // Two worktrees of one clone share its refs: git fails when both fetch or add at once.
+              await timed(
+                dir,
+                "checkout",
+                about,
+                () =>
+                  locked(
+                    join(root, "git.lock"),
+                    signal,
+                    () => prepare(path, t),
+                    (ms) => spanLine(dir, "wait:git-lock", ms, about),
+                  ),
+                { signal },
+              );
+              out = await ("argv" in t.job
+                ? command(path, t.job, signal, about)
+                : agent(path, t, t.job, signal));
+              return out;
+            } catch (e) {
+              out = { status: signal.aborted ? "aborted" : "failed", reason: (e as Error).message };
+              throw e;
+            } finally {
+              close(spanResult(out));
+            }
+          },
+          (ms) => spanLine(dir, "wait:slot", ms, about),
+        );
       } catch (e) {
         return { status: signal.aborted ? "aborted" : "failed", reason: (e as Error).message };
       } finally {
