@@ -285,7 +285,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   agents and builds now install with `BUN_OPTIONS=--backend=copyfile` (not on macOS, whose clone is private) and
   pnpm's `clone-or-copy`: a clone (APFS, btrfs, XFS) still costs no disk, ext4 pays one copy per worktree as npm and
   yarn 1 already did; the warm cache keeps most of the time saved. Two yarn 1 builds of one migration no longer fail
-  each other on the shared cache: the build's home holds a `.yarnrc` that makes installs, and only them, take turns.
+  each other on the shared cache: the hub runs one yarn install at a time per migration, and a project whose
+  `postinstall` runs another `yarn install` does not wait for itself.
 * **With sign-in on, a step's commit keeps the machine's author again (#1026 review).** The settings carried over
   from the machine's git files now go in a file of parity's own (`~/.config/parity/git-kept.gitconfig`, read by the
   user alone) given as git's user file, not in `GIT_CONFIG_KEY_n`, which the `commit` of the template, transpile,

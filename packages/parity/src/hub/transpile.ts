@@ -235,6 +235,8 @@ export async function runTranspile(
       // Beside the worktree, so they go with it: nothing a dependency's install script leaves outlives the step.
       const home = join(tree.path, "..", ".home");
       mkdirSync(home);
+      // The cache too, and the commands run one after the other: no other install shares it, so none needs the lock
+      // that `localWorker` takes around a yarn install.
       const env = commandEnv(home, join(tree.path, "..", ".cache"));
       emitEvent(dir, "transpile-start", { pair, transpiler: transpiler.name, head });
       const run = deps.run ?? runProcess;
