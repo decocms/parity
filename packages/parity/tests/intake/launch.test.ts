@@ -225,7 +225,9 @@ describe("a launch on a given credential", () => {
     for (const [, e] of clones) {
       expect(e).toMatchObject({ ...org, GIT_TERMINAL_PROMPT: "0", GH_PROMPT_DISABLED: "1" });
       // Neither the machine's git files nor its `gh` login: an `insteadOf` or a helper per address lives there.
-      expect(e?.GIT_CONFIG_GLOBAL).toBe(devNull);
+      // The user file is parity's own, with only the proxy, certificate and author settings (org-git.ts).
+      expect(e?.GIT_CONFIG_GLOBAL).toMatch(/git-kept\.gitconfig$/);
+      expect(e?.GIT_CONFIG_SYSTEM).toBe(devNull);
       expect(e?.GIT_CONFIG_NOSYSTEM).toBe("1");
       expect(e?.GH_CONFIG_DIR).toMatch(/gh-none$/);
     }

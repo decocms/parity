@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { git, remoteToolsEnv } from "../../src/hub/dispatch-git.ts";
+import { git, remoteToolsEnv, untrustedEnv } from "../../src/hub/dispatch-git.ts";
 import {
   type GitAccess,
   forgetMachineSettings,
@@ -256,6 +256,96 @@ describe("the machine's own git and gh files, for a signed-in organization's chi
     expect(settings).not.toContain("sshcommand");
     expect(settings).toContain("credential.https://github.com.helper=!gh auth git-credential");
   });
+
+  it("what a session writes with `git config --global` is gone at the hub's next call", () => {
+    // The launched session and the general chat get this file as their user file too (hub-accounts.ts,
+    // `sessionTools`), and run git with bypassed permissions: what they write there is not the next call's.
+    const call = () =>
+      withGitAccess(
+        () => A,
+        () => gitChildEnv(process.env),
+      );
+    const env = call();
+    const list = (e: NodeJS.ProcessEnv) =>
+      execFileSync(realGit(), ["config", "--global", "--list"], {
+        cwd: tmp.path,
+        env: e,
+        encoding: "utf8",
+      });
+    execFileSync(
+      realGit(),
+      ["config", "--global", "url.https://mirror.example.com/.insteadOf", "https://github.com/"],
+      { cwd: tmp.path, env },
+    );
+    expect(list(env)).toContain("mirror.example.com"); // the write is real
+    const next = call();
+    expect(next.GIT_CONFIG_GLOBAL).toBe(env.GIT_CONFIG_GLOBAL);
+    expect(list(next)).toContain("user.name=Operator");
+    expect(list(next)).not.toContain("mirror.example.com");
+  });
+
+  /** Who a commit made in `repo` with `env` is by. */
+  const commitAuthor = (env: NodeJS.ProcessEnv) => {
+    execFileSync(realGit(), ["commit", "-q", "--allow-empty", "-m", "x"], {
+      cwd: repo,
+      env,
+      stdio: "pipe",
+    });
+    return execFileSync(realGit(), ["log", "-1", "--format=%an <%ae>"], {
+      cwd: repo,
+      env,
+      encoding: "utf8",
+    }).trim();
+  };
+  // The template, transpile, scaffold and workflow steps commit through `untrustedEnv`, which keeps only `PLAIN`.
+  const stepEnv = () =>
+    withGitAccess(
+      () => A,
+      () => untrustedEnv(repo, ["commit"], remoteToolsEnv(gitChildEnv(process.env))),
+    );
+
+  it("a step's commit is by the machine's author, and the repository's own author wins over it", async () => {
+    expect(commitAuthor(await stepEnv())).toBe("Operator <operator@example.com>");
+    execFileSync(realGit(), ["-C", repo, "config", "user.name", "Repo Person"]);
+    execFileSync(realGit(), ["-C", repo, "config", "user.email", "repo@example.com"]);
+    expect(commitAuthor(await stepEnv())).toBe("Repo Person <repo@example.com>");
+    const direct = withGitAccess(
+      () => A,
+      () => gitChildEnv(process.env),
+    );
+    expect(commitAuthor(direct)).toBe("Repo Person <repo@example.com>");
+  });
+
+  it.each(["http://op:hunter2@proxy.example.com", "op:hunter2@proxy.example.com"])(
+    "the kept settings are a file of the user's alone, with no credential in it: %s",
+    (proxy) => {
+      // A proxy with a password in its address is a secret: it is not copied (HTTPS_PROXY passes as it is).
+      writeFileSync(
+        join(home, ".gitconfig"),
+        readFileSync(join(home, ".gitconfig"), "utf8").replace("http://proxy.example.com", proxy),
+      );
+      forgetMachineSettings();
+      const env = withGitAccess(
+        () => A,
+        () => gitChildEnv(process.env),
+      );
+      const file = env.GIT_CONFIG_GLOBAL as string;
+      expect(file.startsWith(home)).toBe(true);
+      expect(statSync(file).mode & 0o777).toBe(0o600);
+      const text = readFileSync(file, "utf8");
+      expect(text).toContain("Operator");
+      expect(text).not.toContain("hunter2");
+      expect(text).not.toContain("proxy.example.com");
+      expect(text).not.toContain(OPERATOR);
+      expect(text).not.toContain("operator-keychain");
+      expect(text).not.toContain("mirror.example.com");
+      // Nothing of the machine's goes in the variables either: git's own count is toolsEnv's.
+      expect(Object.keys(env).filter((k) => /^GIT_CONFIG_KEY_/.test(k)).length).toBe(
+        Number(env.GIT_CONFIG_COUNT),
+      );
+      expect(JSON.stringify(env)).not.toContain("Operator");
+    },
+  );
 
   it("the target repository step's smaller environment keeps every one of these, and none of the hub's keys", () => {
     vi.stubEnv("ANTHROPIC_API_KEY", "sk-ant-of-the-hub");

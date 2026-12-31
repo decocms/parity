@@ -10,7 +10,7 @@
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { devNull, homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { type ChildEnv, toolsEnv } from "../server/org-tools.ts";
@@ -79,21 +79,24 @@ export function gitChildEnv(
  * reach the network at all (its proxy and certificate settings) and who it commits as are carried over from those
  * files, and nothing else; the proxy and certificate variables (`HTTPS_PROXY`, `SSL_CERT_FILE`, `GIT_SSL_CAINFO`)
  * are the caller's and pass as they are.
+ *
+ * Carried in a file of parity's own as the user's file (`GIT_CONFIG_GLOBAL`), not in `GIT_CONFIG_KEY_n`: a step's
+ * `commit` runs with `PLAIN` only (dispatch-git.ts), which keeps that path and drops the variables, so the author
+ * would be gone; and a variable wins over the repository's own `.git/config`, where a user file loses to it.
+ *
+ * What the empty directory does not hide: a `gh` login kept in the system's keychain. For github.com GH_TOKEN comes
+ * first, so those calls are the organization's; a `gh` call to another host in this scope can still find the
+ * machine's. No single place sees every one (the `parity` steps run `gh` themselves), so it is not refused here.
  */
 export function isolated(env: ChildEnv, base: NodeJS.ProcessEnv = process.env): ChildEnv {
   const out: ChildEnv = { ...env };
   // The machine's own `GIT_CONFIG_KEY_n` past the new count are ignored by git, but they are still its settings.
   for (const k of Object.keys(base))
     if (/^GIT_CONFIG_(KEY|VALUE)_\d+$/.test(k) && !(k in env)) out[k] = undefined;
-  let n = Number(env.GIT_CONFIG_COUNT) || 0;
-  for (const [k, v] of machineSettings()) {
-    out[`GIT_CONFIG_KEY_${n}`] = k;
-    out[`GIT_CONFIG_VALUE_${n++}`] = v;
-  }
   return {
     ...out,
-    GIT_CONFIG_COUNT: String(n),
-    GIT_CONFIG_GLOBAL: devNull,
+    GIT_CONFIG_COUNT: String(Number(env.GIT_CONFIG_COUNT) || 0),
+    GIT_CONFIG_GLOBAL: keptFile(),
     GIT_CONFIG_SYSTEM: devNull,
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_ASKPASS: "",
@@ -104,7 +107,11 @@ export function isolated(env: ChildEnv, base: NodeJS.ProcessEnv = process.env): 
   };
 }
 
-/** What a signed-in child keeps of the machine's git files: how to reach the network, and the commit author. */
+/**
+ * What a signed-in child keeps of the machine's git files: how to reach the network, and the commit author. None of
+ * these names a program or holds a credential, except a proxy with `user:password@` in its address: that one is left
+ * out, so no secret is copied (`HTTPS_PROXY`, the caller's, still passes).
+ */
 const KEPT =
   /^(http\.(proxy|sslcainfo|sslcapath|sslbackend|proxysslcainfo)|user\.(name|email)|init\.defaultbranch)$/;
 let settings: Array<[string, string]> | undefined;
@@ -128,11 +135,51 @@ function machineSettings(): Array<[string, string]> {
   settings = [];
   for (let i = 0; i + 1 < fields.length; i += 2) {
     const [key = "", ...value] = (fields[i + 1] as string).split("\n");
-    if (/^(system|global)$/.test(fields[i] as string) && KEPT.test(key))
+    if (
+      /^(system|global)$/.test(fields[i] as string) &&
+      KEPT.test(key) &&
+      // With or without a scheme: git takes `user:password@host` too.
+      !(key === "http.proxy" && value.join("\n").includes("@"))
+    )
       settings.push([key, value.join("\n")]);
   }
   return settings;
 }
+
+let kept: { file: string; text: string } | undefined;
+/**
+ * `machineSettings()` as a git config file, read once per process and written again whenever it no longer holds just
+ * that: the launched session and the general chat get it as their user file too, and a `git config --global` they
+ * run writes there, which no later call of the hub (another organization's included) may read. Read by the user
+ * alone; written to a name of its own and renamed, because steps (and other hub processes) start children at once
+ * and none may read half a file.
+ */
+function keptFile(): string {
+  if (kept && readOr(kept.file) === kept.text) return kept.file;
+  const dir = join(homedir(), ".config", "parity");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const file = join(dir, "git-kept.gitconfig");
+  // KEPT has no subsections: every key is `section.name`. A value in quotes takes only these escapes.
+  const quote = (v: string) => `"${v.replace(/[\\"]/g, "\\$&").replace(/\n/g, "\\n")}"`;
+  const text = machineSettings()
+    .map(
+      ([k, v]) =>
+        `[${k.slice(0, k.indexOf("."))}]\n\t${k.slice(k.indexOf(".") + 1)} = ${quote(v)}\n`,
+    )
+    .join("");
+  const tmp = `${file}.${process.pid}.${Math.random().toString(36).slice(2)}`;
+  writeFileSync(tmp, text, { mode: 0o600 });
+  renameSync(tmp, file);
+  kept = { file, text };
+  return file;
+}
+const readOr = (f: string) => {
+  try {
+    return readFileSync(f, "utf8");
+  } catch {
+    return null;
+  }
+};
 
 /**
  * The directory `gh` reads its settings and logins from, for these calls: one that holds none. Fixed, under the
@@ -149,6 +196,7 @@ function emptyGhDir(): string {
 /** Tests: read the machine's git files again. */
 export function forgetMachineSettings() {
   settings = undefined;
+  kept = undefined;
 }
 
 /**

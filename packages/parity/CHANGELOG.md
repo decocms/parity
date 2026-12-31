@@ -22,6 +22,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   one question (`run: github credential`) and the step waits on it instead of failing twice; `target-repo` gives git
   and `gh` only what they read of the hub's environment. A test lists every `git` and `gh` the code starts and the
   identity it runs with. See `docs/hub.md`, "Git, CMS and commerce credentials per organization".
+* **Every step of the run waits on the GitHub credential's one question, and the launched session and the general
+  chat read none of the machine's git and gh files either (#909 d).** The round's verification, the go-live sources,
+  the perf optimization, the go-live gate and the preflight before a write no longer fail (or ask `run: preflight`)
+  when a signed-in organization's credential is missing or refused: they wait on `run: github credential`, and a try
+  that ran into it before its answer is not counted as a failure. A failure that is not about the credential (the
+  network, a missing branch, a merge conflict, a 404) is the failure it was. The Claude session the project form
+  launches and the general chat now get the same empty `GH_CONFIG_DIR` and git config files as the hub's own calls;
+  what they write with `git config --global` is replaced at the hub's next call. Without sign-in nothing changes.
 * **The hub runs the `content` phase (#965).** After `build-green`, a `content` step writes each page's content
   from the source's decofiles into the target's CMS through `cms-writer`, one entry per dispatch, instead of handing a
   person a todo. It is skipped with why when `cms-content` is off or the target has no separate CMS (a new `cms`
@@ -246,6 +254,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   pnpm's `clone-or-copy`: a clone (APFS, btrfs, XFS) still costs no disk, ext4 pays one copy per worktree as npm and
   yarn 1 already did; the warm cache keeps most of the time saved. Two yarn 1 builds of one migration no longer fail
   each other on the shared cache: the build's home holds a `.yarnrc` with `--mutex`.
+* **With sign-in on, a step's commit keeps the machine's author again (#1026 review).** The settings carried over
+  from the machine's git files now go in a file of parity's own (`~/.config/parity/git-kept.gitconfig`, read by the
+  user alone) given as git's user file, not in `GIT_CONFIG_KEY_n`, which the `commit` of the template, transpile,
+  scaffold and workflow steps drops: without them git guessed an author, or refused to commit. A repository's own
+  `user.name` now wins over the machine's. An `http.proxy` with a password in its address is no longer carried over;
+  set `HTTPS_PROXY`. `docs/hub.md` no longer says the empty `GH_CONFIG_DIR` hides a `gh` login kept in the keychain.
 * **The page loop no longer refuses a fix for a visual difference the base branch already had.** The `deterministic`
   step passes `--base` to `parity heatmap` for `logic`, `perf` and `sensitive` cards, so a fix of a response header is not sent
   back for the footer's colour. A `style` card is still held to production itself.

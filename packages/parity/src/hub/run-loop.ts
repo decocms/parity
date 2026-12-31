@@ -24,7 +24,7 @@ import { recordFeedbackSignals } from "./feedback-signals.ts";
 import { patchState } from "./page-loop-record.ts";
 import type { PageLoopOutcome } from "./page-loop.ts";
 import { leaseHolder, loadRunInput, runLease } from "./run-router-input.ts";
-import { type RunDecision, type RunStep, runRoute } from "./run-router.ts";
+import { GITHUB_BLOCKS, type RunDecision, type RunStep, runRoute } from "./run-router.ts";
 import { type PaneAlive, pluginSession } from "./run-start.ts";
 
 export interface RunLoopDeps {
@@ -37,9 +37,10 @@ export interface RunLoopDeps {
   steps: Partial<Record<RunStep, (signal: AbortSignal) => Promise<unknown>>>;
   /**
    * `targetPreflight`: null when the run may write to the target's branch, else why not. Asked before every
-   * step or page loop that writes to the target; a refusal parks a question, never passes.
+   * step or page loop that writes to the target; a refusal parks a question, never passes. `what`: the step, or
+   * `page <path>`, for the question it may park itself (no usable GitHub credential: run-steps.ts).
    */
-  preflight: (signal: AbortSignal) => Promise<string | null>;
+  preflight: (signal: AbortSignal, what: string) => Promise<string | null>;
   /** The rest is injected by tests. */
   input?: typeof loadRunInput;
   paneAlive?: PaneAlive;
@@ -327,10 +328,12 @@ export async function runRunLoop(
         asked.add(key);
         if (d.do === "page" || (d.do === "run" && WRITES_TARGET.has(d.step))) {
           // Asked again at each write: a protection can be removed while the run goes on.
-          const refused = await deps.preflight(signal);
+          const refused = await deps.preflight(signal, d.do === "page" ? `page ${d.page}` : d.step);
           if (refused) {
+            // The GitHub credential's question, parked by the preflight itself, is the one to wait on: a second
+            // one about the same credential would be answered "retry" and change nothing.
             const open = readQuestions(dir).find(
-              (q) => q.blocks === PREFLIGHT && q.status === "open",
+              (q) => (q.blocks === PREFLIGHT || q.blocks === GITHUB_BLOCKS) && q.status === "open",
             );
             if (!open)
               ask({
