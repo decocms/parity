@@ -459,7 +459,9 @@ function Routed() {
   }, [root]);
   // A blank page for the seconds the list takes read as a broken hub.
   if (list === "loading" || root) return <p className="p-6 text-sm text-muted-foreground">{S.loading}</p>;
-  // An organization with no migration yet gets the empty grid: there is no run at `/` to open.
+  // A hub with no migration yet opens on the form that makes the first one, for whoever may start one; the rest
+  // get the empty grid. A list that could not be read is not an empty one: that stays the grid, which says so.
+  if (!scoped && Array.isArray(list) && list.length === 0 && mayOperate()) return <Wizard />;
   if (!scoped && Array.isArray(list) && list.length !== 1) return <HomeScreen initial={list} />;
   return <RunApp migrations={multi && scoped ? list : null} />;
 }

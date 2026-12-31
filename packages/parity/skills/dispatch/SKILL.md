@@ -309,3 +309,10 @@ Measured on production, against the HTML the server sends before any JavaScript 
 - `unknown`: it could not be told. Read production's HTML for the page without JavaScript before you choose, and say in your result what you saw.
 
 This holds even where the target's playbook or a performance rule says otherwise. If it cannot be kept, say so in your result instead of changing it silently.
+
+<!-- part: keep-markup -->
+## The HTML keeps production's structure
+
+Keep the HTML of what you port as close to production's as the target allows: the same elements, nesting and order, the same heading levels, and the ids and classes that scripts or analytics read. Read production's HTML for the page before you write the markup.
+
+This is an aim, not a law. Never add a script, a wrapper element or unusual code only to make the HTML match. Where the target's components produce a different structure, keep theirs and say in your result what differs.
