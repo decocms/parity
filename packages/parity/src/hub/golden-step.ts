@@ -11,11 +11,15 @@
  *     missing and measured on live production. A recording that holds no page is a failure and is not installed.
  *   - A recording that exists is kept. The end says when it was taken: a store changes under a long migration, and
  *     `parity golden replace` puts a newer one in its place.
+ *   - Production under an A/B test is asked about first (`parity ab-detect`, one whole page): one variant is pinned
+ *     when a cookie names it, else the recording says that production varies. It never stops the recording.
  */
 import { rmSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import type { AbReport } from "../engine/ab-detect.ts";
 import { loadGolden } from "../engine/golden.ts";
 import { emitEvent } from "../events.ts";
+import { loadParityRc } from "../ignore/parser.ts";
 import { normPath } from "../migrate/coverage.ts";
 import { type GoldenPointer, goldenPages, replaceGolden } from "../migrate/golden.ts";
 import { loadPlan } from "../migrate/plan.ts";
@@ -34,9 +38,60 @@ import { said } from "./target-repo.ts";
 
 export type GoldenOutcome =
   /** `missing`: pages of the plan it does not hold, measured on live production. */
-  | { status: "recorded"; recordedAt: string; pages: number; missing: string[]; reason: string }
+  | {
+      status: "recorded";
+      recordedAt: string;
+      pages: number;
+      missing: string[];
+      ab: NonNullable<GoldenPointer["ab"]>;
+      reason: string;
+    }
   | { status: "kept"; recordedAt: string | null; reason: string }
   | { status: "failed"; reason: string };
+
+/** Does production render the same to every visitor? `pin` is a `--prod-cookie`: its value is never written down. */
+async function abOf(
+  dir: string,
+  url: string,
+  page: string,
+  signal: AbortSignal,
+  parity: PageLoopDeps["parity"],
+): Promise<{ ab: NonNullable<GoldenPointer["ab"]>; pin?: string; said: string }> {
+  const rc = loadParityRc(dirname(dir)).pin?.prod;
+  // A person chose the variant, and `run` reads that file itself: a flag of ours would win over it.
+  if (rc?.cookies?.length || rc?.headers?.length)
+    return {
+      ab: { verdict: "pinned", page },
+      said: "production is pinned by .parityrc.json",
+    };
+  const ran = await parity(["ab-detect", "--url", new URL(page, url).href, "--json"], signal);
+  let r: AbReport | null = null;
+  try {
+    r = JSON.parse(ran.out.slice(ran.out.indexOf("{"), ran.out.lastIndexOf("}") + 1));
+  } catch {}
+  if (r?.verdict === "none")
+    return { ab: { verdict: "none", page }, said: `no A/B test was seen on ${page}` };
+  if (r?.verdict !== "ab-detected" && r?.verdict !== "possible")
+    return {
+      ab: { verdict: "inconclusive", page },
+      said: `whether production runs an A/B test could not be read on ${page}`,
+    };
+  // Same structure, other signals (`possible`): there is one variant and it names none, so the first session's own.
+  const loaded = r.sessions.filter((s) => s.signature !== null);
+  const own =
+    r.verdict === "ab-detected"
+      ? r.variants[0]?.signals
+      : loaded[0]?.signals.filter((x) => !loaded.every((s) => s.signals.includes(x)));
+  const pin = own?.find((x) => x.startsWith("cookie:"))?.slice("cookie:".length);
+  const name = pin?.split("=")[0];
+  return {
+    ab: { verdict: r.verdict, page, ...(name ? { cookie: name } : {}) },
+    ...(pin ? { pin } : {}),
+    said: name
+      ? `production varies on ${page} (${r.verdict}): one variant is recorded, by the cookie ${name}`
+      : `production varies on ${page} (${r.verdict}) and no cookie names the variant: the pages recorded may be of different ones`,
+  };
+}
 
 export async function runGolden(
   o: { dir: string; signal?: AbortSignal },
@@ -79,19 +134,23 @@ export async function runGolden(
   // On `.parity/`'s own disk, so it moves into place by a rename; by a fixed name, so a killed try leaves one at most.
   const scratch = join(captureOut(dir), "golden.recording");
   rmSync(scratch, { recursive: true, force: true });
+  const signal = o.signal ?? new AbortController().signal;
   try {
     const from = join(scratch, "recording");
     emitEvent(dir, "golden-start", { pages: asked });
+    const first = asked.find((p) => p === "/") ?? (asked[0] as string);
+    const { ab, pin, said: variants } = await abOf(dir, prod, first, signal, deps.parity);
     const ran = await deps.parity(
       [
         ...["run", "--prod", prod, "--cand", prod, "--pages", asked.join(",")],
+        ...(pin ? ["--prod-cookie", pin, "--cand-cookie", pin] : []),
         ...["--record", from, "--output", join(scratch, "output")],
         // What the closing run asks for (`round-verify.ts`): a golden run is served from this recording alone.
         ...["--flows", flows.join(",") || "none", "--vitals-pages", "1", "--llm", "none"],
         // `run` stops itself at 30 minutes, which a plan of many pages passes.
         ...["--plan-dir", dir, "--timeout", String(30 + 3 * asked.length)],
       ],
-      o.signal ?? new AbortController().signal,
+      signal,
     );
     // Read whole, as `--golden` will: one cut before its requests were saved is refused there, by every gate.
     const rec = loadGolden(from);
@@ -103,10 +162,10 @@ export async function runGolden(
     const missing = pages.filter((p) => !has.has(normPath(p)));
     if (missing.length === pages.length)
       return failed(`production answered for none of the ${pages.length} page(s) recorded`);
-    const { recordedAt } = withWriteLock(dir, () => replaceGolden(dir, from)).pointer;
+    const { recordedAt } = withWriteLock(dir, () => replaceGolden(dir, from, { ab })).pointer;
     return end({
-      ...{ status: "recorded", recordedAt, pages: pages.length - missing.length, missing },
-      reason: `production as it was at ${recordedAt}${missing.length ? `; not held, measured on live production: ${missing.join(", ")}` : ""}`,
+      ...{ status: "recorded", recordedAt, pages: pages.length - missing.length, missing, ab },
+      reason: `production as it was at ${recordedAt}${missing.length ? `; not held, measured on live production: ${missing.join(", ")}` : ""}; ${variants}`,
     });
   } finally {
     rmSync(scratch, { recursive: true, force: true });

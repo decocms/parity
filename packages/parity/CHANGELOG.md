@@ -56,6 +56,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   the whole list (the cap of 15 cut it in silence), leaves out and names a page that does not load instead of
   failing, and does not answer a new list from the cache of another.
 
+* **The hub asks whether production is under an A/B test before it records it (#1078).** `parity ab-detect` reads the
+  home; one variant is pinned when a cookie names it, else `state.golden.ab` and the step's end say that production
+  varies. An answer that cannot be read is said, and never stops the run.
 * **The hub records production once, after the plan and before porting (#1078).** A `golden` step records every page
   of the plan in scope into `.parity/golden/` (production against itself: there is no candidate yet), and its end
   says when. A recording that exists is kept. `state.golden.pages` names the pages it holds; a page it lacks is

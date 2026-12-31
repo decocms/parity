@@ -16,6 +16,11 @@ export interface GoldenPointer {
   score?: number;
   /** Pages it holds production of; absent on a pointer from before it was written, or a recording that cannot say. */
   pages?: string[];
+  /**
+   * What the hub read, on one `page`, of an A/B test before it recorded: `parity ab-detect`'s verdict, or `pinned` by
+   * `.parityrc.json`. `cookie`: the name of the one that pinned a variant; a test without it = the recording varies.
+   */
+  ab?: { verdict: "ab-detected" | "possible" | "none" | "inconclusive" | "pinned"; page: string; cookie?: string };
 }
 
 type RecordedPage = Pick<PageCapture, "url" | "viewport" | "status" | "pass" | "pairKey" | "htmlSnapshotFailed">;
@@ -63,7 +68,7 @@ function recordedContext(dir: string): Partial<GoldenPointer> | null {
 export function replaceGolden(
   parityDir: string,
   from: string,
-  opts: { score?: number; rename?: typeof renameSync } = {},
+  opts: { score?: number; ab?: GoldenPointer["ab"]; rename?: typeof renameSync } = {},
 ): { pointer: GoldenPointer; replaced: string | null } {
   const swap = opts.rename ?? renameSync; // injectable so a test can make the second rename fail
   const src = resolve(from);
@@ -145,6 +150,7 @@ export function replaceGolden(
     ...(ctx.candUrl && ctx.candUrl !== ctx.prodUrl ? { candUrl: ctx.candUrl } : {}),
     ...(opts.score !== undefined ? { score: opts.score } : {}),
     ...(pages ? { pages } : {}),
+    ...(opts.ab ? { ab: opts.ab } : {}),
   };
   if (state) {
     state.golden = pointer;

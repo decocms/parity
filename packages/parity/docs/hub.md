@@ -460,12 +460,17 @@ report folder that is dropped; it takes twice the captures.
 
 - `recorded` says when it was taken (`recordedAt`) and names the pages it does not hold (`missing`). A page the
   recording does not hold (`state.golden.pages`), or one added to the plan later, is measured on live production.
+- First it asks `parity ab-detect` whether production renders the same to every visitor, on one whole page (the
+  home). Under a test, one variant is recorded when a cookie names it (`--prod-cookie`); else the recording says that
+  production varies. A person's own pin in `.parityrc.json` wins, and nothing is asked. An answer that could not be
+  read is said (`inconclusive`), and none of them stops the recording. It is in `state.golden.ab {verdict, page,
+  cookie?}`: the cookie's name, never its value.
 - `kept`: there was a recording already. A store that changed since gets a new one with `parity run --record` and
   `parity golden replace`.
 - `failed` (nothing recorded, no page answered) installs nothing; two in a row park `run: golden`.
 
 A run already past the plan is not sent back for one. Event: `golden-end {status, reason, recordedAt?, pages?,
-missing?}`.
+missing?, ab?}`.
 
 ### The target repository, and the branch mode
 

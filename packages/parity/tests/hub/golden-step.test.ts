@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { groupVariants } from "../../src/engine/ab-detect.ts";
 import { readEvents, readJson } from "../../src/hub/data.ts";
 import { runGolden } from "../../src/hub/golden-step.ts";
 import { candidateOf, goldenDir } from "../../src/hub/page-loop-steps.ts";
@@ -39,9 +40,17 @@ beforeEach(() => {
 afterEach(() => tmp.cleanup());
 
 /** `parity run --record`, by the real writer: each page at mobile with the status given (0 = it did not load). */
-function recorder(status: Record<string, number>, o: { fetches?: boolean; exit?: number } = {}) {
+function recorder(
+  status: Record<string, number>,
+  o: { fetches?: boolean; exit?: number; ab?: string } = {},
+) {
   const calls: string[][] = [];
+  const asked: string[][] = [];
   const parity = async (args: string[]) => {
+    if (args[0] === "ab-detect") {
+      asked.push(args);
+      return { exit: 2, out: o.ab ?? "", err: "" };
+    }
     calls.push(args);
     const to = args[args.indexOf("--record") + 1] as string;
     const prodPages = Object.entries(status).map(([path, s]) =>
@@ -54,7 +63,7 @@ function recorder(status: Record<string, number>, o: { fetches?: boolean; exit?:
     }
     return { exit: o.exit ?? 0, out: "", err: "browser crashed" };
   };
-  return { calls, parity };
+  return { calls, asked, parity };
 }
 const last = () => readEvents(dir).at(-1);
 const state = () => readJson<Record<string, never>>(join(dir, "migration.json")) ?? {};
@@ -75,6 +84,66 @@ describe("production recorded once (#1078)", () => {
     expect(candidateOf(state())).toBeUndefined();
     // The run's own report (a 100 of production against itself) and the scratch are gone.
     expect(readdirSync(join(dir, "migrate"))).toEqual([]);
+  });
+
+  describe("production under an A/B test", () => {
+    /** `parity ab-detect --json`, by its real writer: one structure and its signals per session. */
+    const report = (...s: Array<[string | null, string[]]>) =>
+      JSON.stringify(
+        groupVariants(
+          PROD,
+          null,
+          s.map(([signature, signals], i) => ({ index: i + 1, signature, signals })),
+        ),
+      );
+    const ends = async (ab: string) => {
+      const r = recorder({ "/": 200, "/p/shoe": 200 }, { ab });
+      const out = await runGolden({ dir }, r);
+      const golden = (state() as { golden?: { ab?: unknown } }).golden;
+      return { out, ab: golden?.ab, argv: r.calls[0]?.join(" ") ?? "", asked: r.asked };
+    };
+
+    it("pins the variant a cookie names, and writes the cookie's name only", async () => {
+      const id = (n: number) => `cookie:vwo_id=visitor-${n}`;
+      const a = "cookie:_abtest=secret-a";
+      const got = await ends(
+        report(["s1", [a, id(1)]], ["s2", ["cookie:_abtest=b", id(2)]], ["s1", [a, id(3)]]),
+      );
+      expect(got.asked).toEqual([["ab-detect", "--url", `${PROD}/`, "--json"]]);
+      expect(got.argv).toContain("--prod-cookie _abtest=secret-a --cand-cookie _abtest=secret-a");
+      expect(got.ab).toEqual({ verdict: "ab-detected", page: "/", cookie: "_abtest" });
+      expect(JSON.stringify([state(), readEvents(dir)])).not.toContain("secret-a");
+    });
+
+    it("pins one of two buckets that render the same structure", async () => {
+      const got = await ends(report(["s1", ["cookie:_abtest=a"]], ["s1", ["cookie:_abtest=b"]]));
+      expect(got.argv).toContain("--prod-cookie _abtest=a");
+      expect(got.ab).toEqual({ verdict: "possible", page: "/", cookie: "_abtest" });
+    });
+
+    it("records all the same, and says so, when no cookie names it or it could not be read", async () => {
+      const varies = await ends(report(["s1", ["storage:exp=a"]], ["s2", []]));
+      expect(varies.ab).toEqual({ verdict: "ab-detected", page: "/" });
+      expect(varies.out.reason).toContain("production varies on /");
+      for (const unread of ["", "{ not json }", report(["s1", []], [null, []])]) {
+        rmSync(join(dir, "golden"), { recursive: true });
+        const got = await ends(unread);
+        expect(got.out).toMatchObject({ status: "recorded", ab: { verdict: "inconclusive" } });
+        expect(got.out.reason).toContain("could not be read");
+        expect(got.argv).not.toContain("cookie");
+      }
+      rmSync(join(dir, "golden"), { recursive: true });
+      const none = await ends(report(["s1", []], ["s1", []]));
+      expect(none.ab).toEqual({ verdict: "none", page: "/" });
+    });
+
+    it("leaves the variant a person pinned in .parityrc.json", async () => {
+      const rc = { pin: { prod: { cookies: ["_abtest=b"] } } };
+      writeFileSync(join(tmp.path, ".parityrc.json"), JSON.stringify(rc));
+      const got = await ends(report(["s1", ["cookie:_abtest=a"]], ["s2", []]));
+      expect([got.asked, got.ab]).toEqual([[], { verdict: "pinned", page: "/" }]);
+      expect(got.argv).not.toContain("cookie");
+    });
   });
 
   it("keeps the recording there is, and says when it was taken", async () => {
