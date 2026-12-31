@@ -52,7 +52,8 @@ function isServer(words) {
   if (PKG_MANAGERS.has(name)) return SERVE_SCRIPTS.test(a[0] ?? "");
   if (name === "vite") return !a[0] || a[0].startsWith("-") || ["dev", "preview", "serve"].includes(a[0]);
   if (name === "wrangler") return a[0] === "dev";
-  if (["next", "astro", "nuxt"].includes(name)) return ["dev", "start", "preview"].includes(a[0]);
+  // `faststore dev|start` is a FastStore v4 target's own server (`@faststore/cli`), run without a package script.
+  if (["next", "astro", "nuxt", "faststore"].includes(name)) return ["dev", "start", "preview"].includes(a[0]);
   if (["http-server", "live-server", "serve"].includes(name)) return true;
   return (name.startsWith("python") && a.join(" ").includes("http.server")) || (name === "php" && a[0] === "-S");
 }
