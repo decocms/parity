@@ -1270,6 +1270,8 @@ export interface AccountsView {
   plans: string[];
   tiers: string[];
   marginPct?: number;
+  /** This organization may also add a Claude subscription: it is the hub operator's own. */
+  subscription?: boolean;
   accounts: AccountView[];
   machines: MachineView[];
   local?: { registered: boolean; available: boolean };

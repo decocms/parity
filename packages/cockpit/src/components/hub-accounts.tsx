@@ -44,6 +44,7 @@ import {
   scopeText,
   stateText,
   usageText,
+  OWN_CLAUDE,
 } from "../lib/accounts.ts";
 import { StatusChip } from "./hub-parts.tsx";
 import { AgentAvatar, agentName } from "./agent-avatar.tsx";
@@ -365,8 +366,9 @@ const OPERATOR_ONLY = <p className="text-meta">Só quem opera este hub vê as co
  * Signed in: the active organization's API keys of the Claude, or its credentials for one tool. Its admins add,
  * check and remove them; a member sees which exist and no control. The hub decides both, this only draws them.
  */
-export function OrgAccounts({ admin, text }: { admin: string; text: OrgCredentialText }) {
-  const { view, setView, msg, setMsg, run, canWrite } = useAccounts(admin, text.base);
+export function OrgAccounts({ admin, text: given }: { admin: string; text: OrgCredentialText }) {
+  const { view, setView, msg, setMsg, run, canWrite } = useAccounts(admin, given.base);
+  const text = view?.subscription ? OWN_CLAUDE : given;
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<string | null>(null);
   if (view === undefined) return <RowsSkeleton />;
@@ -380,7 +382,7 @@ export function OrgAccounts({ admin, text }: { admin: string; text: OrgCredentia
       </div>
       <Outcome msg={msg} />
       {view.accounts.length === 0 ? (
-        <div className="surface"><EmptyState title={`${text.unit === "token" ? "Nenhum token" : "Nenhuma API key"} ainda`} description={text.empty} buttonComponent={add || undefined} /></div>
+        <div className="surface"><EmptyState title={`${text.unit === "token" ? "Nenhum token" : `Nenhuma ${text.unit}`} ainda`} description={text.empty} buttonComponent={add || undefined} /></div>
       ) : (
         <ul className="flex flex-col gap-2">
           {view.accounts.map((a) => (
@@ -394,7 +396,7 @@ export function OrgAccounts({ admin, text }: { admin: string; text: OrgCredentia
               </div>
               {canWrite && (
                 <div className="flex shrink-0 items-center gap-0.5">
-                  <IconAction label="Verificar" onClick={() => void run("POST", `/probe/${a.label}`, undefined, "Credencial verificada, sem custo.")}><RefreshCw01 className="size-4" /></IconAction>
+                  <IconAction label="Verificar" onClick={() => void run("POST", `/probe/${a.label}`, undefined, view.subscription ? "Credencial verificada." : "Credencial verificada, sem custo.")}><RefreshCw01 className="size-4" /></IconAction>
                   <IconAction label="Remover" onClick={() => setRemoving(a.label)}><Trash01 className="size-4" /></IconAction>
                 </div>
               )}

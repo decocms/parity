@@ -111,6 +111,8 @@ export interface HubOptions {
   access?: AccessConfig;
   /** People sign in with Studio (src/server/hub-sign-in.ts). On, the shared token and the admin token open nothing. */
   signIn?: SignInOptions;
+  /** With `signIn`: the operator's own organization, the only one that may work on a Claude subscription (hub-accounts.ts). */
+  subscriptionOrg?: string;
   /** With `signIn`: the origin the compared sites are served from (src/server/hub-compare.ts). Unset, the side by side is refused. */
   compareUrl?: string;
   /** Production URL for the side-by-side panes (default: migration.json `source.prodUrl`). */
@@ -1162,7 +1164,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   }
 
   const accounts = createAccounts({ dir: opts.accountsDir, localCredentialFile: opts.localCredentialFile });
-  const orgAccounts = createOrgAccounts({ dir: opts.accountsDir, key: opts.credentialsKey, keyFile: opts.credentialsKeyFile, probeFetch: opts.accountsFetch });
+  const orgAccounts = createOrgAccounts({ dir: opts.accountsDir, key: opts.credentialsKey, keyFile: opts.credentialsKeyFile, probeFetch: opts.accountsFetch, subscriptionOrg: opts.subscriptionOrg });
   const locked = signIn ? orgAccounts.problem() : null;
   // Without sign-in the hub is the one organization (""), and a private address is only allowed when it also listens on loopback.
   const storeSources = createStoreSources({ dir: opts.accountsDir, box: orgAccounts.box, local: !signIn && isLoopback(host), fetch: opts.storeSourceFetch, lookup: opts.storeSourceLookup });
@@ -1306,7 +1308,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     const org = people.get(req)?.org.id;
     if (!org) return sendJson(res, 404, { error: "not found" }); // no sign-in, no organizations
     const store = orgAccounts.of(org, tool);
-    const view = () => ({ ...store.view().body, canWrite: Boolean(isAdmin(req) && store.dir) });
+    const view = () => ({ ...store.view().body, canWrite: Boolean(isAdmin(req) && store.dir), ...(!tool && org === opts.subscriptionOrg ? { subscription: true } : {}) });
     if (req.method === "GET" && !kind) return sendJson(res, 200, view());
     if (!isAdmin(req)) return sendJson(res, 403, { error: "só administradores fazem isto: sua conta acompanha a migração" });
     if (!tool && (kind === "login" || kind === "import")) return sendJson(res, 403, { error: SUBSCRIPTION_REFUSED });

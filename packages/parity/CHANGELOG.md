@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **The hub operator's own organization may work on a Claude subscription, with sign-in (#908).** `--subscription-org
+  <id>` names it; every other organization still needs an API key. Checked when the credential is added and at each use.
 * **`parity lesson repeats`: what finished migrations repeat, read together (#1073).** Groups the failures and the
   review/QA defects of several `.parity/` folders by signature or gate rule, says in how many migrations, cards and
   dispatches with pointers to the record, links each to the card whose change carried it when the record does, and
