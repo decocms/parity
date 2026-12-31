@@ -54,6 +54,20 @@ describe("presets are a table over existing options", () => {
     // The store, the target and the repo are not options: a preset never touches them.
     expect(back).toMatchObject({ prodUrl: io().prodUrl, targetId: "faststore-v4", platform: "vtex-io" });
   });
+  it("every preset has the hub merge by itself, and switched off a person merges (#1078)", () => {
+    const presets = ["as-is", "faster", "figma"] as const;
+    expect(presets).toHaveLength(Object.keys(PRESETS).length);
+    for (const p of presets) {
+      const i = parseIntake(buildIntake(applyPreset(io(), p))).intake;
+      expect(i?.autonomy?.merge, p).toBe("hub");
+    }
+    expect(buildIntake(io({ hubMerges: false })).autonomy).toMatchObject({ merge: "person" });
+    // The migration's own repository is a fact the person ticks, and only about an existing one.
+    const existing = { repoMode: "existing" as const, targetRepo: "acme/store", targetBranch: "parity/one" };
+    expect(buildIntake(io({ ...existing, migrationOnly: true })).target).toMatchObject({ migrationOnly: true });
+    expect(buildIntake(io({ migrationOnly: true })).target).not.toHaveProperty("migrationOnly");
+    expect(buildIntake(io({ ...existing })).target).not.toHaveProperty("migrationOnly");
+  });
   it("the backend sees the options the preset set, never a preset name", () => {
     const i = parseIntake(buildIntake(applyPreset(io(), "faster"))).intake;
     expect(i?.scope).toMatchObject({ navigation: "decide", rendering: "free", markup: "free" });

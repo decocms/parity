@@ -8,7 +8,7 @@
  *     files is adopted as it is, and the end says so: re-scaffolding would clobber real work.
  *   - Never on the default branch. The commit lands on `target.branch`, a plain push that only fast-forwards it.
  *     When the migration branch is the default branch, the copy goes to its own branch with a PR into it, and the
- *     run waits for a person to merge it: the hub merges nothing.
+ *     run waits for a person to merge it: nothing reviewed it, so the hub's own merge refuses it (`auto-merge.ts`).
  *   - What is specific to one target (which template, where its theme goes) is its adapter's
  *     (`migrate/targets/index.ts`, `bootstrap`). A target that declares none is a failure, never a skip.
  *   - The work happens in a worktree of the migration branch, removed at the end (`branch-tree.ts`), shared with

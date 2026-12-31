@@ -950,6 +950,12 @@ export function showContractValue({ value: v, from }: Pick<ContractItem, "value"
   if (v === null || v === undefined) return from === "unset" ? "padrão da execução" : "sem limite";
   if (typeof v === "string") return v;
   if (Array.isArray(v) && v.every((x) => typeof x === "string")) return v.length ? v.join(", ") : "nenhum";
+  // Quem mergeia (`autonomy.contract.merge`): onde o hub mergeia, dito na tela da execução.
+  if (typeof v === "object" && "by" in v) {
+    const m = v as { by?: string; repo?: string | null; base?: string; migrationOnly?: boolean };
+    if (m.by !== "hub") return "uma pessoa mergeia";
+    return `o hub mergeia sozinho em ${m.repo ?? "(repositório não definido)"}, branch ${m.base ?? "(não definida)"}${m.migrationOnly ? " (repositório só da migração)" : ""}`;
+  }
   return JSON.stringify(v);
 }
 /** The owner's one confirmation of what the screen showed (`revision`); with sign-in the session is the owner. */

@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
+import type { Merger } from "../../src/hub/auto-merge.ts";
 import { type DispatchInput, dispatch } from "../../src/hub/dispatch.ts";
 import { type PortingGitHub, runPorting } from "../../src/hub/porting.ts";
 import { localWorker } from "../../src/hub/worker.ts";
@@ -119,12 +120,18 @@ export function store(state: Record<string, unknown> = {}) {
   };
   const run = (
     porter: Porter,
-    o: { signal?: AbortSignal; admits?: () => boolean; wrap?: (i: DispatchInput) => void } = {},
+    o: {
+      signal?: AbortSignal;
+      admits?: () => boolean;
+      wrap?: (i: DispatchInput) => void;
+      merger?: Merger;
+    } = {},
   ) =>
     runPorting(
       { dir: r.dir, signal: o.signal },
       {
         ...{ github, repoDir: r.work, admits: o.admits ?? (() => true), pollMs: 20 },
+        merger: o.merger,
         worker: localWorker({
           ...{ dir: r.dir, repoDir: r.work, pollMs: 20 },
           dispatch: async (i) => {

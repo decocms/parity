@@ -31,7 +31,7 @@ import { writeStateAtomic } from "../migrate/state-file.ts";
 import { resolveRoutesScope } from "../scope/routes.ts";
 import { readJson } from "./data.ts";
 import { withWriteLock } from "./dir-lock.ts";
-import { repoSlug } from "./target-repo.ts";
+import { MIGRATION_BRANCH, repoSlug } from "./target-repo.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
 type Json = Record<string, any>;
@@ -194,6 +194,11 @@ export function contractView(dir: string): ContractView {
   add("autonomy", "out-of-bounds", a.contract?.outOfBounds, ia?.outOfBounds, []);
   add("autonomy", "hunt-minutes", a.contract?.huntMinutes, ia?.huntMinutes, 30);
   add("autonomy", "context-restart", a.contextRestart, ia?.contextRestart);
+  // Who merges (#1078, gap 7), and where, named here so the merge never reads it off a PR. Younger than the
+  // contract: one confirmed without it has none, and a person merges (`auto-merge.ts`).
+  add("autonomy", "merge", a.contract?.merge, a.confirmedAt ? undefined : mergeOfForm(i, state), {
+    by: "person",
+  });
 
   const confirmedAt = typeof a.confirmedAt === "string" && a.confirmedAt ? a.confirmedAt : null;
   // Only the exact word lets a run go on without a person, as in `contractGate`.
@@ -230,6 +235,26 @@ export function contractView(dir: string): ContractView {
     items,
     open,
     revision,
+  };
+}
+
+/**
+ * Where the form lets the hub merge: the target repository (the form's, or the one the contract authorises creating)
+ * and the migration branch repo-setup will land on. A repository the person ticked as the migration's own says so;
+ * one the hub creates says so by its `target-repo-created` event.
+ */
+function mergeOfForm(i: Intake, state: Json) {
+  if (i.autonomy?.merge !== "hub") return i.autonomy?.merge ? { by: "person" } : undefined;
+  const named = (i.autonomy?.authorized ?? []).filter((x) => x.startsWith("create-repo:"));
+  const repo =
+    repoSlug(state.target?.repo) ??
+    repoSlug(i.target?.repo) ??
+    (named.length === 1 ? repoSlug((named[0] as string).slice(12)) : null);
+  return {
+    by: "hub",
+    repo,
+    base: state.target?.branch ?? i.target?.branch ?? MIGRATION_BRANCH,
+    ...(i.target?.repo && i.target.migrationOnly ? { migrationOnly: true } : {}),
   };
 }
 
@@ -347,6 +372,7 @@ export function confirmContract(
         navigation: value("navigation")?.value,
         rendering: value("rendering")?.value,
         markup: value("markup")?.value ?? undefined,
+        merge: value("merge")?.value,
       }),
       ...(prev.contextRestart || !intake?.autonomy?.contextRestart
         ? {}

@@ -883,8 +883,9 @@ end. A second loop on the same page waits for the first.
   `step-stop {outcome}`. Outcomes are `ok`, `changes`, `inconclusive`, `failed`, `lost`; a command that could
   not run, or that exits 0 or 1 without its result, is `failed`, and never `ok`. `route check` and `qa file`
   count by the event they write, not by their exit code. The measurement counts by its new reading.
-- **What a person does.** The hub does not merge, sign in, check out, run the break-it probes or the
-  benchmark. It parks a question that names the step, and the loop ends `waiting`. The answer is the step's outcome: `done` passes it,
+- **What a person does.** The hub does not sign in, check out, run the break-it probes or the benchmark, and it
+  merges only where the contract lets it (`docs/hub.md`, "Who merges"). It parks a question that names the step,
+  with the reason a merge was refused, and the loop ends `waiting`. The answer is the step's outcome: `done` passes it,
   `failed` sends it back, and any other text counts as no verdict. A gate or a QA whose PR has no deploy of its
   current head after 15 minutes is asked for in the same way. A deploy whose status is `failure` or `error` is not
   waited for: the step counts as refused, and the writer gets the deploy's log URL.
@@ -945,7 +946,8 @@ loop does not call it yet. It holds `.parity/porting.lock` while its process liv
   times at most, and a fix that drops a ported file is red too. Twice no verdict (an install that fails) is a
   question, not the builder's work.
 - **One PR per batch.** With nothing left and the build and gates green, the batch (`parity/port-<n>-<id>`) becomes one PR to `target.branch`,
-  and a person merges it. GitHub says that it is merged, not the answer.
+  and a person merges it: the hub's own merge refuses a batch nothing reviewed or QA'd, and the question says so.
+  GitHub says that it is merged, not the answer.
 - **Questions.** A component with no known source (`retry`, `from-capture`, `skip`), or with two failed attempts
   (`retry`, `skip`). The others go on; the PR waits for all of them.
 - **Limits.** Each dispatch has its own, and all of them together `budget.porting` `{usd, turns, dispatches}`

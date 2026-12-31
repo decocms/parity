@@ -237,7 +237,8 @@ export type StepPlan =
   | { inconclusive: string };
 
 const BY_HAND: Record<string, string> = {
-  merge: "the hub does not merge yet",
+  // A merge with a PR is the hub's own (`page-loop.ts`, `auto-merge.ts`); one without is nothing it can merge.
+  merge: "there is no PR of these cards to merge",
   "login-test": "the hub does not sign in with a test account yet",
   "checkout-test": "the hub does not go through a checkout yet",
   "security-test": "the hub does not run the break-it probes yet",
