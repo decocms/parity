@@ -31,6 +31,7 @@ import { writeStateAtomic } from "../migrate/state-file.ts";
 import { resolveRoutesScope } from "../scope/routes.ts";
 import { readJson } from "./data.ts";
 import { withWriteLock } from "./dir-lock.ts";
+import { repoSlug } from "./target-repo.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
 type Json = Record<string, any>;
@@ -364,6 +365,28 @@ export function confirmContract(
     if (fresh("fix-mode") !== undefined) {
       state.qa = { ...state.qa, fixMode: fresh("fix-mode") };
       written.push("qa");
+    }
+    // What the form said about the target, which every later step reads from `target.*` only (the transpiler's
+    // pair, `workflows`' hosting). Each key only where nothing is recorded: repo-setup writes repo, dir and the
+    // branches the same way, so whichever runs first records and the other keeps it. The repo as `owner/name`,
+    // the shape repo-setup records; one that does not parse is left for repo-setup to refuse with its reason.
+    const target = keep({
+      platform: fresh("target"),
+      repo:
+        fresh("target-repo") === undefined
+          ? undefined
+          : (repoSlug(fresh("target-repo")) ?? undefined),
+      commerce: fresh("target-commerce"),
+      hosting: fresh("hosting"),
+    });
+    const t: Json = state.target ?? {};
+    const missing = Object.entries(target).filter(
+      // `target.name` is the older key for the platform: every reader takes `platform ?? name`.
+      ([k]) => ![t[k], ...(k === "platform" ? [t.name] : [])].some((x) => x != null && x !== ""),
+    );
+    if (missing.length) {
+      state.target = { ...t, ...Object.fromEntries(missing) };
+      written.push("target");
     }
     state.intake = { path: join(dir, "intake.json"), confirmedBy: { who: o.by, at } };
     written.push("intake");

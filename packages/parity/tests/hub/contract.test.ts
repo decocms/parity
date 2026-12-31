@@ -104,6 +104,58 @@ describe("the run contract", () => {
     expect(state(dir).autonomy.confirmedBy.who).toBe("ana@example.com");
   });
 
+  it("copies what the form said about the target into target.*, never over a recorded value", () => {
+    const form = {
+      ...INTAKE,
+      target: {
+        id: "tanstack-deco",
+        repo: "https://github.com/acme/acme-tanstack.git",
+        commerce: "vtex",
+        hosting: "end",
+      },
+    };
+    const dir = setup({ phase: "discovery", target: { dir: "/x/target" } }, form);
+    expect(confirmContract(dir, { revision: contractView(dir).revision, by: "ana" }).ok).toBe(true);
+    // The repo in repo-setup's shape; what was there stays.
+    expect(state(dir).target).toEqual({
+      dir: "/x/target",
+      platform: "tanstack-deco",
+      repo: "acme/acme-tanstack",
+      commerce: "vtex",
+      hosting: "end",
+    });
+    expect(
+      readEvents(dir)
+        .filter((e) => e.type === "state-set")
+        .map((e) => e.key),
+    ).toContain("target");
+
+    // Recorded already (repo-setup ran, an older `target.name`): kept, and only the missing key is copied.
+    const kept = setup(
+      {
+        phase: "discovery",
+        target: { name: "faststore-v4", repo: "acme/other", hosting: "start" },
+      },
+      form,
+    );
+    expect(confirmContract(kept, { revision: contractView(kept).revision, by: "ana" }).ok).toBe(
+      true,
+    );
+    expect(state(kept).target).toEqual({
+      name: "faststore-v4",
+      repo: "acme/other",
+      hosting: "start",
+      commerce: "vtex",
+    });
+
+    // A form that says nothing about the target: hosting's documented default is what was shown and confirmed.
+    const silent = setup(undefined, { ...INTAKE, target: undefined });
+    expect(confirmContract(silent, { revision: contractView(silent).revision, by: "ana" }).ok).toBe(
+      true,
+    );
+    expect(state(silent).target).toEqual({ hosting: "start" });
+  });
+
   it("keeps the source's navigation and rendering unless the owner said otherwise before confirming", () => {
     const names = ["navigation", "rendering"];
     const shown = (dir: string) => names.map((n) => item(dir, n)?.value);
