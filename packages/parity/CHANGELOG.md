@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Start a migration from one screen (#1065).** The hub's six-step wizard is one page: the store (detected as soon
+  as it is picked, pasted or entered), the destination, a preset (*igual ao atual*, *igual, só que mais rápido*,
+  *redesign pelo Figma*) over the existing options, where the code goes (a new repository, or a branch of an existing
+  one: `target.branch` in the intake), all other options closed, and one button. `POST /api/intake/launch` takes
+  `start: true`: it launches, confirms the contract as the request's person and starts the run, the same checks as
+  the three calls before it; a step after the launch that fails answers `started: false` with the step and the
+  migration's id, and a second launch of the same store meanwhile is refused. A hub with no migration opens on this
+  form. New intake option `scope.markup` (`as-source` | `free`): keep production's HTML structure as an aim, never
+  with extra code. See `docs/hub.md`, "New migration".
+
 * **A hub starts with no migration (#1065).** `parity hub` on a machine without one stopped with "no such directory";
   now it starts empty and says where the first migration is created.
   A launch that fails removes the folder it made, so the same store can be launched again.
@@ -352,6 +362,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   cockpit task and the hub's general chat. The measured data around them still comes from the code.
 
 ### Fixed
+
+* **A launched migration can be started before the hub restarts.** The hub did not add it to the list its run loop
+  route reads, so starting it answered "the run loop runs only on a migration on this machine".
 
 * **A page loop card no longer stops while each refusal is about a new defect.** The router escalated a card at a
   gate's second refusal even when the first finding was fixed and the second was another one. A PR was stopped by two

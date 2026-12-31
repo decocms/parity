@@ -14,6 +14,7 @@ import { ContractSection } from "./hub-contract.tsx";
 import { RunSection } from "./hub-run.tsx";
 import { MilestonesPanel, TimePanel, useMilestones } from "./hub-time.tsx";
 import { S } from "../lib/strings.ts";
+import { LaunchNote } from "./hub-wizard.tsx";
 import { lostText, unpublishedText } from "../lib/time.ts";
 
 export const TONE: Record<string, { label: string; ring: string; dot: string }> = {
@@ -121,6 +122,7 @@ export function OverviewScreen({ hub, plan, library, events, questions, onRefres
   const taskSummary = Object.entries(hub.counts.tasks).map(([k, v]) => `${v} ${k}`).join(" · ");
   return (
     <div className="mx-auto w-full max-w-5xl space-y-3 p-3 sm:p-4">
+      <LaunchNote />
       <VerdictStrip hub={hub} questions={questions} ms={ms} onRefresh={onRefresh} />
       <WaitingList questions={questions} onAnswered={onRefresh} />
       <GoLive hub={hub} onOpen={onOpen} />

@@ -129,6 +129,7 @@ export function contractView(dir: string): ContractView {
   if (src?.design) add("source", "design-mode", undefined, src.design.mode);
   add("source", "target", state.target?.platform, i.target?.id);
   add("source", "target-repo", state.target?.repo, i.target?.repo);
+  add("source", "target-branch", state.target?.branch, i.target?.branch);
   add("source", "target-commerce", state.target?.commerce, i.target?.commerce);
   if (!intakeGaps(i).notApplicable.includes("hosting"))
     add("source", "hosting", state.target?.hosting, i.target?.hosting, "start");
@@ -167,6 +168,8 @@ export function contractView(dir: string): ContractView {
   const form = a.confirmedAt ? undefined : i.scope;
   add("scope", "navigation", a.contract?.navigation, form?.navigation, "as-source");
   add("scope", "rendering", a.contract?.rendering, form?.rendering, "as-source");
+  // No default: absent is the run as it was before the setting existed, with no rule about the HTML either way.
+  add("scope", "markup", a.contract?.markup, form?.markup);
   add("scope", "cms-content", undefined, i.scope?.cmsContent);
   add("scope", "catalog", undefined, i.scope?.catalog);
   add("scope", "board", state.board?.destination, i.board?.destination, "terminal");
@@ -230,12 +233,16 @@ export function contractView(dir: string): ContractView {
   };
 }
 
-/** Whether the run keeps the source's navigation and rendering (#999). Absent, or a word nobody defined, = it does. */
+/**
+ * Whether the run keeps the source's navigation and rendering (#999). Absent, or a word nobody defined, = it does.
+ * `markup` is younger and opt-in: only the exact word asks for the source's HTML structure; anything else is no rule.
+ */
 export const runSettings = (state: Json | null | undefined) => {
   const c = state?.autonomy?.contract;
   return {
     navigation: c?.navigation === "decide" ? ("decide" as const) : ("as-source" as const),
     rendering: c?.rendering === "free" ? ("free" as const) : ("as-source" as const),
+    markup: c?.markup === "as-source" ? ("as-source" as const) : null,
   };
 };
 
@@ -339,6 +346,7 @@ export function confirmContract(
         huntMinutes: value("hunt-minutes")?.value,
         navigation: value("navigation")?.value,
         rendering: value("rendering")?.value,
+        markup: value("markup")?.value ?? undefined,
       }),
       ...(prev.contextRestart || !intake?.autonomy?.contextRestart
         ? {}
@@ -376,6 +384,7 @@ export function confirmContract(
         fresh("target-repo") === undefined
           ? undefined
           : (repoSlug(fresh("target-repo")) ?? undefined),
+      branch: fresh("target-branch"),
       commerce: fresh("target-commerce"),
       hosting: fresh("hosting"),
     });

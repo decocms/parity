@@ -210,6 +210,8 @@ describe("taking over a run the plugin started", () => {
       expect(runSettings(state(s.dir))).toEqual({
         navigation: "as-source",
         rendering: "as-source",
+        // Younger than the plugin's contract and opt-in: no rule about the HTML.
+        markup: null,
       });
 
       const discovery = never("discovery");

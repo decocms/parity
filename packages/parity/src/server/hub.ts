@@ -11,7 +11,8 @@ import { McpHttpClient, publishFig, remoteConfig } from "../design/remote.ts";
 import { openFigBlob } from "../design/fig/zip.ts";
 import { dirExists } from "../hub/data.ts";
 import { intakeGaps } from "../intake/gaps.ts";
-import { type LaunchOptions, type LaunchResult, launchMigration } from "../intake/launch.ts";
+import { type LaunchOptions, type LaunchResult, launchMigration, slugFor } from "../intake/launch.ts";
+import { confirmContract, contractView } from "../hub/contract.ts";
 import { parseIntake } from "../intake/schema.ts";
 import { type SiteDirectory, fleetDirectoryFromEnv, searchSites, webDirectory } from "../intake/site-directory.ts";
 import { runPageLoopIn } from "../commands/loop-page.ts";
@@ -503,6 +504,8 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   const fleet = fleetDirectoryFromEnv();
   const directories: SiteDirectory[] = opts.directories ?? [...(fleet ? [fleet] : []), webDirectory()];
   const launcher = opts.launcher ?? ((o: LaunchOptions) => launchMigration(o));
+  /** Stores being launched now, by slug: a second launch of one of them is refused until the first ends. */
+  const launching = new Set<string>();
   /** Something can grant admin: a token, or a person's role. */
   const adminOn = () => Boolean(signIn || adminToken);
   /** Whether a screen offers the control. With tokens the hub cannot tell until one is typed; with people it can. */
@@ -629,8 +632,15 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     const obj = (body ?? {}) as Record<string, unknown>;
 
     if (route === "GET capabilities") {
+      // What the launch would refuse now, asked the same way it asks: the form says it before the click. Without
+      // sign-in the session runs on the machine's own login, which the hub cannot see: nothing is claimed then.
+      const org = people.get(req)?.org.id;
+      const blocked = signIn
+        ? [orgAccounts.credentialFor(org), orgAccounts.sessionTools(org)].flatMap((c) => ("error" in c ? [c.error] : [])).join("; ")
+        : "";
       return sendJson(res, 200, {
         launch: adminOn(),
+        ...(blocked ? { blocked: { error: blocked, fix: "accounts" } } : {}),
         fleet: fleet
           ? { enabled: true }
           : { enabled: false, note: "set PARITY_FLEET_URL and PARITY_FLEET_TOKEN on the hub host to search the deco fleet" },
@@ -663,14 +673,30 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       if (!isAdmin(req)) return sendJson(res, 403, { error: "the admin token is required to launch (x-parity-admin)" });
       const { intake: parsed, errors } = parseIntake(obj.intake);
       if (!parsed) return sendJson(res, 400, { errors });
+      const name = typeof obj.name === "string" && obj.name ? obj.name : undefined;
+      let key: string;
+      try {
+        key = slugFor(parsed, name);
+      } catch (e) {
+        return sendJson(res, 400, { error: (e as Error).message });
+      }
+      // A double click sends the same store twice while the first is still cloning: the second is refused here, not
+      // left to race the first for the folder (the launcher's own "already exists" sees only a finished mkdir).
+      if (launching.has(key)) return sendJson(res, 409, { error: `${key} is being launched already`, code: "launching" });
+      // `start`: the one click of the form. It is the person's confirmation, so who confirmed is who this request is,
+      // never a name in the body.
+      const start = obj.start === true;
+      const person = people.get(req);
+      const by = person ? (person.email ?? person.id) : "hub admin token";
       // The owner is the session's organization. Whatever the body, a header or the repo says is not read.
-      const orgId = people.get(req)?.org.id;
+      const orgId = person?.org.id;
       // Before anything is cloned: the agent it starts works on that organization's credential or not at all.
       const claude = signIn ? orgAccounts.credentialFor(orgId) : null;
       if (claude && "error" in claude) return sendJson(res, 409, { error: claude.error });
       // Its clones and its session's `git` and `gh` too: the organization's, never the machine's logins.
       const tools = signIn ? orgAccounts.sessionTools(orgId) : null;
       if (tools && "error" in tools) return sendJson(res, 409, { error: tools.error });
+      launching.add(key);
       try {
         // Who conducts it. The hub, with or without sign-in (#907): its run loop starts from the cockpit once the
         // owner confirms the contract, and no terminal session is started. `conductor: "plugin"` keeps the old
@@ -682,8 +708,8 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
           conductor,
           ...(claude && tools ? { env: { ...claude.env, ...tools.env } } : {}),
           root: opts.launchRoot,
-          name: typeof obj.name === "string" && obj.name ? obj.name : undefined,
-          confirmAs: typeof obj.confirmAs === "string" && obj.confirmAs ? obj.confirmAs : undefined,
+          name,
+          confirmAs: start ? by : typeof obj.confirmAs === "string" && obj.confirmAs ? obj.confirmAs : undefined,
         });
         const slug = r.plan.slug.slice(0, 40);
         let id = slug;
@@ -692,9 +718,13 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
         if (signIn) for (let n = 2; byId.has(id) || sources.some((s) => s.id === id); n++) id = `${slug.slice(0, 37)}-${n}`;
         const dir = join(r.plan.targetDir, ".parity");
         mkdirSync(dir, { recursive: true });
+        let src = sources.find((s): s is LocalSource => s.id === id && isLocal(s));
         if (!byId.has(id)) {
-          const src: LocalSource = { id, name: parsed.site.brand ?? id, dir, prodUrl: parsed.site.prodUrl, ...(orgId ? { orgId } : {}) };
+          src = { id, name: parsed.site.brand ?? id, dir, prodUrl: parsed.site.prodUrl, ...(orgId ? { orgId } : {}) };
           const m = toMigration(src, version, seal);
+          // `sources` too: the run loop's route finds a migration of this machine there, and without it a launched
+          // one could not be started before the hub restarted.
+          sources.push(src);
           list.push(m);
           byId.set(id, m);
           chatMigrations.push({ id, name: src.name ?? id, dir, orgId });
@@ -709,9 +739,24 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
             writeFileSync(opts.configPath, `${JSON.stringify([...entries, { id, name: src.name, dir, prodUrl: src.prodUrl, ...(orgId ? { orgId } : {}) }], null, 2)}\n`);
           }
         }
-        return sendJson(res, 200, { id, slug: r.plan.slug, conductor, ...(conductor === "plugin" ? { session: r.plan.session } : {}), targetDir: r.plan.targetDir, migrate: r.migrate });
+        const launched = { id, slug: r.plan.slug, conductor, ...(conductor === "plugin" ? { session: r.plan.session } : {}), targetDir: r.plan.targetDir, migrate: r.migrate };
+        if (!start) return sendJson(res, 200, launched);
+        // From here the migration exists: a step that fails is said with the migration's id, so the page can go
+        // there and show what is missing. Never a 4xx, which reads as "nothing was created".
+        const later = (step: "contract" | "run", error: string, fix?: "accounts") => sendJson(res, 200, { ...launched, started: false, step, error, ...(fix ? { fix } : {}) });
+        // The plugin conducts (asked by name): the launcher started its session and the intake carries the
+        // confirmation (`confirmAs`), which is how that path has always recorded it. Its discovery writes the state.
+        if (conductor === "plugin") return r.migrate === "sent" ? sendJson(res, 200, { ...launched, started: true }) : later("run", `the session started, but /parity:migrate was not typed (${r.migrate}): type it in tmux session ${r.plan.session}`);
+        // The hub conducts: the same two calls the overview makes, confirm then start, with their own checks.
+        const confirmed = confirmContract(dir, { revision: contractView(dir).revision, by });
+        if (!confirmed.ok) return later("contract", confirmed.error);
+        if (!src) return later("run", "the migration is not on this machine's list");
+        const run = await startRunLoop(src);
+        return run.ok ? sendJson(res, 200, { ...launched, started: true }) : later("run", run.error, run.accounts ? "accounts" : undefined);
       } catch (e) {
         return sendJson(res, 409, { error: (e as Error).message });
+      } finally {
+        launching.delete(key);
       }
     }
     const r = await intakeApi(method, path, url.searchParams, body);
@@ -956,17 +1001,28 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       stop.abort(new Error(`paused in the hub${who ? ` by ${who.email ?? who.id}` : ""}`));
       return sendJson(res, 202, { pausing: mig.id });
     }
-    if (runs.has(dir)) return sendJson(res, 409, { error: "the run loop already runs in this hub" });
+    const started = await startRunLoop(src);
+    return started.ok ? sendJson(res, 202, { started: mig.id }) : sendJson(res, 409, { error: started.error });
+  }
+
+  /**
+   * The run loop's start, after the caller's gate (an admin: the role, or the admin token): its route, and a launch that starts the run
+   * (`start: true`). One body, so the one-click start skips no check the button on the overview makes.
+   * `accounts`: what is missing is an account of the organization, which the person connects in the settings.
+   */
+  async function startRunLoop(src: LocalSource): Promise<{ ok: true } | { ok: false; error: string; accounts?: true }> {
+    const dir = resolve(src.dir);
+    if (runs.has(dir)) return { ok: false, error: "the run loop already runs in this hub" };
     const refused = runStartRefusal(dir);
-    if (refused) return sendJson(res, 409, { error: refused });
+    if (refused) return { ok: false, error: refused };
     const { credential, tools, git, missing } = signIn ? orgAccounts.forLoop(src.orgId) : { credential: undefined, tools: undefined, git: undefined, missing: () => undefined };
     const error = missing();
-    if (error) return sendJson(res, 409, { error });
+    if (error) return { ok: false, error, accounts: true };
     // Before its first step: the loop would run the machine's own steps and fail at porting or the first page.
     const worker = await workerRefusal({ dir, credential });
-    if (worker) return sendJson(res, 409, { error: worker });
+    if (worker) return { ok: false, error: worker };
     // Asked again: another request may have started it while Docker answered.
-    if (runs.has(dir)) return sendJson(res, 409, { error: "the run loop already runs in this hub" });
+    if (runs.has(dir)) return { ok: false, error: "the run loop already runs in this hub" };
     const stop = new AbortController();
     runs.set(dir, stop);
     const on = { credential, tools, approvals: seal };
@@ -980,7 +1036,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       .then((out) => console.error(`hub: run loop ${src.id}: ${out.end}${out.why ? ` (${out.why})` : ""}: ${out.reason}`))
       .catch((e) => console.error(`hub: run loop ${src.id} failed: ${(e as Error).message}`))
       .finally(() => runs.delete(dir));
-    return sendJson(res, 202, { started: mig.id });
+    return { ok: true };
   }
 
   /** The page without a bundle, told the organization it is loaded in: it has no session of its own to ask. */

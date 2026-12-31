@@ -1443,6 +1443,113 @@ describe("hub: sign in with Studio", () => {
     expect(await ids()).toEqual([]);
   });
 
+  it("one click (start: true) launches, confirms the contract as the person and starts the run; a later step that fails leaves the migration and says what", async () => {
+    let gate: (() => void) | null = null;
+    const launcher: HubOptions["launcher"] = async (o) => {
+      // The first launch waits here until the test lets it go: a double click arrives meanwhile.
+      if (gate === null) await new Promise<void>((go) => (gate = go));
+      const targetDir = join(tmp.path, "launched", o.name as string);
+      mkdirSync(join(targetDir, ".parity"), { recursive: true });
+      writeFileSync(join(targetDir, ".parity", "intake.json"), JSON.stringify(o.intake));
+      return {
+        plan: {
+          slug: o.name as string,
+          dir: "",
+          session: "s",
+          sourceDir: "",
+          targetDir,
+          intake: o.intake as never,
+          steps: [],
+        },
+        migrate: "hub",
+      };
+    };
+    await start({ launcher, migrations: several() }, { org: BOTH });
+    await b.signIn();
+    await giveKey();
+    const store = {
+      kind: "storefront-replatform",
+      site: { prodUrl: "https://www.acme.com.br", brand: "acme" },
+      source: { codeAccess: "none" },
+      target: { id: "faststore-v4" },
+      autonomy: { mode: "autonomous", confirmedBy: { who: "forged", at: "2026-01-01T00:00:00Z" } },
+    };
+    const launch = (name: string, intake: unknown = store) =>
+      b
+        .write("/api/intake/launch", "POST", {
+          intake,
+          name,
+          start: true,
+          confirmAs: "someone else",
+        })
+        .then(async (r) => [r.status, await r.json()] as const);
+
+    const first = launch("acme");
+    while (gate === null) await new Promise((r) => setTimeout(r, 5));
+    // The same store again while the first still runs: refused, and nothing launched twice.
+    expect(await launch("acme")).toEqual([
+      409,
+      { error: "acme is being launched already", code: "launching" },
+    ]);
+    (gate as unknown as () => void)();
+    const [status, body] = await first;
+    expect([status, body]).toMatchObject([200, { id: "acme", conductor: "hub", started: true }]);
+    // Confirmed as the person of the request, never as a name in the body.
+    const state = JSON.parse(
+      readFileSync(join(tmp.path, "launched", "acme", ".parity", "migration.json"), "utf8"),
+    );
+    expect(state.autonomy).toMatchObject({
+      mode: "autonomous",
+      confirmedBy: { who: "ana@example.com" },
+    });
+    expect(vi.mocked(runRunLoop).mock.calls.at(-1)?.[0]).toMatchObject({
+      dir: join(tmp.path, "launched", "acme", ".parity"),
+    });
+    // The run it started is the one the overview shows: the migration is on this machine's list without a restart.
+    expect(await (await b.go("/m/acme/api/loop/run")).json()).toMatchObject({ inHub: true });
+
+    // The contract cannot be confirmed (a backend swap names no backend): the migration exists, the step says why.
+    const swap = await launch("swap", {
+      ...store,
+      kind: "commerce-backend-swap",
+      site: { prodUrl: "https://swap.example.com" },
+    });
+    expect(swap).toMatchObject([
+      200,
+      {
+        id: "swap",
+        started: false,
+        step: "contract",
+        error: expect.stringContaining("target-commerce"),
+      },
+    ]);
+    expect((await b.go("/m/swap/api/hub")).status).toBe(200);
+
+    // The run cannot start on this machine's worker: confirmed, created, and the reason is the run's own.
+    vi.stubEnv("PARITY_WORKER", "remote");
+    const calls = vi.mocked(runRunLoop).mock.calls.length;
+    const worker = await launch("worker", {
+      ...store,
+      site: { prodUrl: "https://worker.example.com" },
+    });
+    vi.stubEnv("PARITY_WORKER", "");
+    expect(worker).toMatchObject([
+      200,
+      {
+        id: "worker",
+        started: false,
+        step: "run",
+        error: expect.stringContaining("local (the default) or container"),
+      },
+    ]);
+    expect(vi.mocked(runRunLoop).mock.calls.length).toBe(calls);
+    expect(
+      JSON.parse(
+        readFileSync(join(tmp.path, "launched", "worker", ".parity", "migration.json"), "utf8"),
+      ).autonomy.confirmedAt,
+    ).toBeTruthy();
+  });
+
   it("tells the operator, and only the operator, that the local worker runs several organizations as one OS user", async () => {
     const said = vi.spyOn(console, "error").mockImplementation(() => {});
     const shared = async () => (await (await b.go("/api/hub-settings")).json()).sharedMachine;

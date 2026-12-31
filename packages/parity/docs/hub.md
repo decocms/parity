@@ -294,24 +294,59 @@ the list, which is what the MCP App's first view shows.
 
 ## New migration (`/new`)
 
-A six-step wizard (the home's **+ New migration**, or **+ New** in a migration's bar): **Site**
-(brand or URL with autocomplete, then `detect`: platform, VTEX account, deco site, login and
-checkout owner, sitemap size, suggested kind / source / target, each with its evidence, all
-editable) → **Kind and code access** → **Target** (from `parity intake targets`, marking those
-whose login and checkout stay on the platform) → **Scope** → **Budget and autonomy**
-(recommended defaults prefilled and marked; delegating as-is / upgrade decisions is an explicit
-box, off by default; creating the target repo is pre-authorised by name) → **Review** (the
-contract in plain words, `intake gaps` = what discovery will still ask, validation errors).
-It produces the `.parity/intake.json` that `parity migrate new --intake` takes.
+One screen (the home's **+ Nova migração**, or **+ Nova** in a migration's bar; on a hub with no migration it is
+`/` itself, for whoever may start one), top to bottom:
 
-Two actions at the end, with different authority:
+1. **Qual loja?** One field. Typing a name lists matches from the site directories; picking one, pasting an address
+   or pressing Enter runs `detect` at once and shows one line (platform, commerce, account, who owns login and
+   checkout, sitemap URLs) with its evidence behind **detalhes**. An answer that arrives after the person changed
+   the store is dropped. A failed read says why and asks for the platform. Below it, the current store's repository:
+   empty is `codeAccess: "none"`, said in the summary; deco Fresh to deco TanStack requires it. **Não tem loja no
+   ar?** switches to a Figma file.
+2. **Para onde?** One card per registered target. Nothing is preselected; the target equal to the store's platform
+   says so.
+3. **Como?** Presets over existing options, never a mode of their own (`PRESETS` in `cockpit/src/lib/wizard.ts`):
 
-| Action | Needs | Does |
+   | Preset | `scope.navigation` | `scope.rendering` | `scope.markup` | `source.design.mode` |
+   | --- | --- | --- | --- | --- |
+   | Igual ao atual (default) | `as-source` | `as-source` | `as-source` | — |
+   | Igual, só que mais rápido | `decide` | `free` | `free` | — |
+   | Redesign pelo Figma | `as-source` | `as-source` | `free` | `redesign` (`new-site` with no live store) |
+
+   An option changed by hand shows **personalizado (n)** on the card, and choosing the card again resets it.
+4. **Onde fica o código?** A new repository (default; `create-repo:<owner>/<name>` is authorised by that name,
+   prefilled as `repo-setup.md`'s documented default and editable) or a branch of an existing one (`target.repo`
+   and `target.branch`, default `parity/migration`).
+5. **Todas as opções**, closed, with how many differ from the preset: scope (kind, brand, commerce, navigation,
+   rendering, markup, stage, content, catalog, milestone, page order), pace and budget, autonomy, accounts, and
+   **Salvar rascunho** (the hub token only; `~/.config/parity/drafts/<name>.intake.json`). The kind is derived from
+   source, target and design (`deriveKind`) and shown as a word; setting it here wins.
+6. A sticky bar: the run in one or two sentences, the whole contract behind **ver tudo**, and **Começar migração**.
+   When something is missing the button says what and takes the person to it.
+
+When the hub already knows a run cannot start (launching is off; with sign-in, no Claude or GitHub account for the
+organization: `blocked` in `GET /api/intake/capabilities`), the top of the page says so with the link that solves
+it. The machine shows one chip, only when it has no room for an agent now.
+
+**Começar migração** is `POST /api/intake/launch` with `start: true`, which composes the three calls the hub
+already had, with their checks and records:
+
+| Step | Needs | Does |
 | --- | --- | --- |
-| Save draft | the hub token | writes `<name>.intake.json` under `~/.config/parity/drafts/` on the hub host |
-| Launch | the hub token **and** the admin token (`--admin-token` / `PARITY_HUB_ADMIN_TOKEN`, sent as `x-parity-admin`, never equal to the hub token) | `launchMigration`: clones and writes `intake.json`; the new migration appears in the home at once and is appended to `~/.config/parity/hub.json`. The hub conducts it (`conductor: "hub"`), with or without sign-in: no terminal session is started, and the run is started on the overview (below). Only `"conductor": "plugin"` in the body starts the tmux session and types `/parity:migrate`, as before (see "Who conducts a launch") |
+| Launch | the hub token **and** the admin token (`--admin-token` / `PARITY_HUB_ADMIN_TOKEN`, sent as `x-parity-admin`, never equal to the hub token); with sign-in, an admin of the organization | `launchMigration`: clones and writes `intake.json` with `autonomy.confirmedBy` = the request's person (with sign-in their email; without it `hub admin token`), never a name in the body. The migration appears in the home at once and is appended to `~/.config/parity/hub.json`. The hub conducts it (`conductor: "hub"`), with or without sign-in; only `"conductor": "plugin"` in the body starts the tmux session and types `/parity:migrate` (see "Who conducts a launch") |
+| Confirm | — | `confirmContract`, as `POST /api/contract/confirm` does, by the same person. With `conductor: "plugin"` the confirmation is the intake's `confirmedBy`, as that path always recorded it |
+| Start | — | the run loop's start, the same function as `POST /api/loop/run/start`: with sign-in on the organization's accounts, without it on the machine's logins. With `conductor: "plugin"`, the session typed `/parity:migrate` |
 
-Without an admin token Launch is off and says how to turn it on. `--launch-root` sets where
+The launch's own refusals (no admin token, an invalid intake, no Claude account) are a 4xx and create nothing. A step
+after it that fails (a contract item still open, the worker, the session not taking the command) answers 200 with
+`started: false`, `step` (`contract` or `run`), `error` and, for an account, `fix: "accounts"`: the migration exists,
+and the page opens its overview with that note, carried in the address (`?inicio=&motivo=&falta=`) and dropped once
+read. A second launch of the same store while the first runs is refused
+(409, `code: "launching"`). Without `start`, the launch is as it was (`confirmAs` from the body, no confirmation, no
+start).
+
+Without sign-in the admin token is asked once, in the bar, when the page does not have it. The page reads the one the
+chat or the settings left in the tab, and never writes it anywhere: the compared sites' panes share the hub's origin. `--launch-root` sets where
 migrations are created (default `~/migrations`).
 
 ### Who conducts a launch (#907)
@@ -342,7 +377,11 @@ itself. `decisions` stays `owner` unless the form delegated it.
 
 `navigation` (`as-source` | `decide`) and `rendering` (`as-source` | `free`) come from the form's `scope` and default to
 `as-source`: the target navigates and renders as the source does. They are recorded in `autonomy.contract` on the
-confirmation; a contract confirmed without them reads as `as-source`.
+confirmation; a contract confirmed without them reads as `as-source`. `markup` (`as-source` | `free`) has no default: absent, there is no rule about the HTML.
+With `as-source`, the porter and the fixer are told to keep production's HTML structure (elements, nesting, order,
+headings, the ids and classes scripts read) as an aim, never with a script, wrapper or odd code added only to match
+(`skills/dispatch/SKILL.md`, part `keep-markup`). `target.branch` from the form is recorded in `target.branch`, where
+repo-setup reads it.
 
 With the contract confirmed, discovery (`runDiscovery` in `src/hub/discovery.ts`) dispatches `scout` with
 the instructions in `skills/dispatch/SKILL.md` (part `discovery`) and checks its `PARITY_RESULT` in code:

@@ -738,15 +738,6 @@ export interface TargetInfo {
   label: string;
   platformLogin: boolean;
 }
-export interface Gaps {
-  confirmed: boolean;
-  answered: Array<{ item: string }>;
-  defaulted: string[];
-  ask: string[];
-  /** Items that do not apply to this intake (e.g. `prod-url` on a design-only new site); never asked. */
-  notApplicable?: string[];
-  sendContract: boolean;
-}
 export interface DesignFrameInfo {
   id: string;
   name?: string;
@@ -769,6 +760,8 @@ export interface DesignUploaded {
 }
 export interface Capabilities {
   launch: boolean;
+  /** Signed in: what the launch would refuse now (no Claude or GitHub account for the organization). */
+  blocked?: { error: string; fix: "accounts" };
   design?: { upload: boolean; maxBytes: number; publish: boolean };
   fleet: { enabled: boolean; note?: string };
   web: { enabled: boolean; note?: string };
@@ -791,11 +784,23 @@ export const intakeCapabilities = () => intakeCall<Capabilities>("capabilities")
 export const intakeSites = (q: string) => intakeCall<{ entries: SiteEntry[] }>(`sites?q=${encodeURIComponent(q)}`);
 export const intakeDetect = (url: string) => intakeCall<Detection>(`detect?url=${encodeURIComponent(url)}`);
 export const intakeTargets = () => intakeCall<TargetInfo[]>("targets");
-export const intakeGaps = (intake: unknown) => intakeCall<{ gaps: Gaps }>("gaps", { intake });
-export const intakeValidate = (intake: unknown) => intakeCall<{ ok: boolean; errors: string[] }>("validate", intake);
 export const intakeDraft = (intake: unknown, name?: string) => intakeCall<{ path: string }>("draft", { intake, name });
-export const intakeLaunch = (intake: unknown, admin: string, confirmAs: string, name?: string) =>
-  intakeCall<{ id: string; conductor: "hub" | "plugin"; session?: string; targetDir: string; migrate: string }>("launch", { intake, confirmAs, name }, admin);
+/** What a launch answers. With `start`, `started: false` still means the migration exists: `step` says what did not happen. */
+export interface Launched {
+  id: string;
+  conductor: "hub" | "plugin";
+  session?: string;
+  targetDir: string;
+  migrate: string;
+  started?: boolean;
+  step?: "contract" | "run";
+  error?: string;
+  /** What fixes it: the organization's accounts, in the settings. */
+  fix?: "accounts";
+}
+/** `start`: launch, confirm the contract as this request's person, and start the run (the form's one click). */
+export const intakeLaunch = (intake: unknown, admin: string, name: string, start: boolean) =>
+  intakeCall<Launched>("launch", { intake, name, start }, admin === "session" ? "" : admin);
 
 /**
  * Streams a .fig to the hub. XMLHttpRequest, not fetch: it is the one API that reports upload
