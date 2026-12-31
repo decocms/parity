@@ -677,14 +677,21 @@ of the step, stopped by its signal. Running it beside porting is a later optimis
 - Code runs every phase with a clear result: `extract`, `transform`, `plan`, `load --yes`, `verify`.
   `catalog-migrator` is dispatched once, with no shell and no store credential, to propose the mapping flags
   (`--from-color-spec`, `--from-size-spec`, `--from-group-spec`, `--from-style-ref-length`, `--to-max-images`) from
-  the POC's files. A delegated contract logs each line as a `decision` event (`delegated: true`); otherwise one
+  the POC's files. A numeric flag's value must be a bare number of up to 4 digits and a spec flag's a non-empty name,
+  or the mapping fails. A delegated contract logs each line as a `decision` event (`delegated: true`); otherwise one
   `judgement` question (`catalog: mapping <run>`) asks the owner: "apply" or "defaults".
 - Nothing is written before the dry plan is recorded (`catalog-plan {run, hash, counts}`) and approved:
   `catalog-load:<run>` or `catalog-load:all` in `autonomy.authorized`, or "load" on the `hard-stop` question that
   shows the plan's creates, updates, skips and deletes. The question is keyed by the plan's hash (`catalog: load
-  <run> <hash>`), so a plan that changed is asked again; the hash on disk is checked again before the write.
+  <run> <hash>`), so a plan that changed is asked again; the hash on disk is checked again before the write. The
+  question says what cannot be undone: `parity catalog rollback` deletes only the records the load creates, and its
+  updates and deletions are final, said first when there are any.
 - A load that started is never planned again: the next try runs `load --resume` from its manifest. One writer per
-  store is the catalog's own lock. The load may take up to 6 hours, the lock's TTL.
+  store is the catalog's own lock. The load may take up to 6 hours, the lock's TTL. A resumed load that fails again
+  (a record the store keeps refusing), or a plan that changed after its load started, is one `hard-stop` question
+  (`catalog: load stuck <run> #<n>`) with what the load wrote so far: "retry" resumes, "replan" starts a new run with
+  the same mapping (what was written plans as skip, and the new plan is asked for approval again), "skip" ends
+  `skipped` with the partial count. Only the owner answers "replan" or "skip".
 - `verify` with `--storefront <candidate>` when one is recorded. A verify that read nothing back fails. Differences
   (records that differ, PDPs not 200) are one `hard-stop` question with their count: "accept" ends `loaded` with
   `differences` set, "retry" verifies again. A clean verify sets `catalog.verified`.

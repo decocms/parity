@@ -43,8 +43,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `parity catalog` instead of handing a person a todo. Code runs extract, transform, plan, load and verify. The
   `catalog-migrator` agent only proposes the mapping, and the owner decides it, or the run logs it under a delegated
   contract. Nothing is written before the dry plan is recorded and approved: the contract's `catalog-load:<run>` grant,
-  or a question that shows the plan's counts and is asked again when the plan changes. A partial load resumes from its
-  manifest. A verify that compared nothing fails, and differences become a question with their count. A missing or
+  or a question that shows the plan's counts and what `rollback` cannot undo, and is asked again when the plan changes.
+  The mapping's values are checked by flag. A partial load resumes from its manifest; one that keeps failing asks the
+  owner to retry, plan anew in a new run, or skip. A verify that compared nothing fails, and differences become a question with their count. A missing or
   refused store credential is one question. It runs in sequence; running it beside porting comes later. See
   `docs/hub.md`, "The catalog phase".
 * **The hub runs the `client-notes` phase (#965).** A `client-notes` step reads the client's comments on the Studio

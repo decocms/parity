@@ -15,7 +15,8 @@
  *     that shows that plan's counts. The approval is that plan's: the question is keyed by the hash, so a plan whose
  *     content changed is asked again, and the hash on disk is checked again right before the write.
  *   - A load that started resumes (`--resume`, from its manifest) and is never planned again: re-planning a
- *     half-written store would change the plan the owner approved. One writer per store is the catalog's own lock.
+ *     half-written store would change the plan the owner approved. One writer per store is the catalog's own lock. A
+ *     resumed load that fails again is the owner's question: retry, replan (a new run), or skip.
  *   - A verify that compared nothing fails; differences are said with their count, in a question, never a pass.
  *   - A missing or refused store credential is one question for the step. Output is redacted of the credential's
  *     values before it reaches a reason, an event or a question.
@@ -36,7 +37,7 @@ import type { OrgTools } from "../server/hub-accounts.ts";
 import { type Cms, toolProcess } from "./content.ts";
 import { contractGate, contractView } from "./contract.ts";
 import type { ConventionsDeps, ConventionsOptions } from "./conventions.ts";
-import { readEvents, readJson } from "./data.ts";
+import { readEvents, readJson, readJsonl } from "./data.ts";
 import { readResult } from "./discovery.ts";
 import { type DispatchResult, dispatch } from "./dispatch.ts";
 import { type Json, patchState } from "./page-loop-record.ts";
@@ -78,6 +79,20 @@ const MAPPING_FLAGS = [
   "--from-style-ref-length",
   "--to-max-images",
 ];
+/**
+ * What each mapping value may be. The modules parse the numbers with `Number`: "8 images" is NaN, and a NaN image cap
+ * keeps no image and records no `images-capped` divergence, so verify then compares a store with no images to a
+ * payload with none and passes. A spec name is free text (VTEX spec names hold spaces), but never empty.
+ */
+const NUMERIC = /^\d{1,4}$/;
+const SPEC_NAME = /^[^-\s](?:[^\n]*\S)?$/;
+const VALUE_OF: Record<string, RegExp> = {
+  "--from-color-spec": SPEC_NAME,
+  "--from-size-spec": SPEC_NAME,
+  "--from-group-spec": SPEC_NAME,
+  "--from-style-ref-length": NUMERIC,
+  "--to-max-images": NUMERIC,
+};
 const REFUSED = /\b40[13]\b|unauthori[sz]ed|forbidden|_TOKEN\b|credential/i;
 
 const Mapping = z.object({
@@ -199,7 +214,9 @@ export async function runCatalog(
   const credential = o.tools?.("catalog-migrator");
   const secrets = credential && "secrets" in credential ? Object.values(credential.secrets) : [];
   const clean = (s: string) => secrets.reduce((t, v) => (v ? t.split(v).join("[redacted]") : t), s);
-  const tell = (r: { out: string; err: string }) => clean(said(r));
+  // Redacted before `said` cuts to 300 characters: a value crossing the cut would keep its head, and an exact match
+  // does not find half a value.
+  const tell = (r: { out: string; err: string }) => said({ out: clean(r.out), err: clean(r.err) });
   const credentialQuestion = (why: string) =>
     ask(
       ASK_CREDENTIAL,
@@ -225,10 +242,8 @@ export async function runCatalog(
       run: String(cat.runs.at(-1)),
       differences: 0,
     });
-  let run = Array.isArray(cat.runs) ? cat.runs.at(-1) : undefined;
-  if (typeof run !== "string" || !/^[\w-]+$/.test(run)) {
-    run = `r${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${randomUUID().slice(0, 6)}`;
-    const id = run;
+  const newRun = () => {
+    const id = `r${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${randomUUID().slice(0, 6)}`;
     patchState(
       dir,
       ["catalog"],
@@ -237,7 +252,10 @@ export async function runCatalog(
       },
       "catalog",
     );
-  }
+    return id;
+  };
+  let run = Array.isArray(cat.runs) ? cat.runs.at(-1) : undefined;
+  if (typeof run !== "string" || !/^[\w-]+$/.test(run)) run = newRun();
   const home = join(dirname(dir), ".parity", "catalog", run);
   const planFile = join(home, "target", to, "plan.jsonl");
   const planHash = () =>
@@ -254,6 +272,57 @@ export async function runCatalog(
     "all",
   ];
   const loads = mine("catalog-load");
+  const manifest = join(home, "target", to, "manifest.jsonl");
+  /** What a partial load wrote, from its manifest: the latest row per record. */
+  const partial = () => {
+    const latest = new Map<string, string>();
+    for (const r of readJsonl<{ type?: string; key?: string; action?: string }>(manifest))
+      latest.set(`${r.type}:${r.key}`, String(r.action));
+    const n = (a: string) => [...latest.values()].filter((x) => x === a).length;
+    return `${n("created")} created, ${n("updated")} updated, ${n("deleted")} deleted, ${n("failed")} failed`;
+  };
+
+  // ---- a load that started and is stuck: the owner's way out ----------------------------------------
+  // A record the store refuses every time fails every `--resume` of the same plan, and the router's own question
+  // offers only retry/stop. "replan" is a new run: `known()` reads every run's manifest for the store, so what this
+  // one wrote plans as skip, and the new plan's hash is asked again. Only the owner picks "replan" or "skip".
+  const stuck = loads.filter((e) => e.status === "failed" && e.question).at(-1);
+  const sq = stuck ? questions.find((q) => q.id === stuck.question) : undefined;
+  if (sq?.status === "open") return waiting(sq, String(stuck?.reason ?? ""));
+  if (sq?.status === "answered" && !loads.some((e) => e.status === "done")) {
+    if (/^\s*skip\b/i.test(sq.answer ?? ""))
+      return end({
+        status: "skipped",
+        reason: `${sq.id} was answered "skip": run ${run} stays partial (${partial()})`,
+      });
+    if (/^\s*replan\b/i.test(sq.answer ?? "")) {
+      const lines =
+        mine("catalog-mapping")
+          .filter((e) => e.status === "applied")
+          .at(-1)?.lines ?? [];
+      const next = newRun();
+      // The owner's mapping carries over; only the plan is made again, from a fresh extract.
+      emitEvent(dir, "catalog-mapping", {
+        ...{ run: next, status: "applied", by: "replan", lines },
+        question: sq.id,
+        replaces: run,
+      });
+      return runCatalog(o, deps);
+    }
+  }
+  const stuckQuestion = (why: string) => {
+    const q = parkQuestion(dir, {
+      kind: "hard-stop",
+      phase: "catalog",
+      question: `${why}. So far run ${run} wrote: ${partial()} (${manifest}). Answer "retry" to resume the load once the cause is fixed, "replan" to plan anew in a new run (what was written plans as skip, and the new plan is asked for approval), or "skip" to leave the catalog partial.`,
+      options: ["retry", "replan", "skip"],
+      applied: "blocked",
+      blocks: `catalog: load stuck ${run} #${loads.filter((e) => e.status === "failed").length + 1}`,
+    });
+    if (!q.ok) return failed(`the question could not be parked: ${q.error}`);
+    emitEvent(dir, "catalog-load", { run, status: "failed", reason: why, question: q.value.id });
+    return waiting(q.value, why);
+  };
 
   if (!loads.length) {
     // ---- the mapping: the one judgement, after the POC's extract and transform ------------------------
@@ -325,11 +394,14 @@ export async function runCatalog(
       if ("reason" in read) return failed(read.reason);
       const lines = read.data.mapping;
       const stray = lines.find((l) => !MAPPING_FLAGS.includes(l.flag));
-      if (!read.data.ok || stray)
+      const bad = lines.find((l) => l.value !== null && !VALUE_OF[l.flag]?.test(l.value));
+      if (!read.data.ok || stray || bad)
         return failed(
           stray
             ? `catalog-migrator proposed ${stray.flag}, which is not a mapping flag (${MAPPING_FLAGS.join(", ")})`
-            : `catalog-migrator could not propose a mapping: ${read.data.blocked ?? read.data.signal}`,
+            : bad
+              ? `catalog-migrator proposed ${bad.flag} "${bad.value}", which is not a valid value for it (${VALUE_OF[bad.flag]})`
+              : `catalog-migrator could not propose a mapping: ${read.data.blocked ?? read.data.signal}`,
         );
       if (delegated) {
         for (const l of lines)
@@ -360,7 +432,11 @@ export async function runCatalog(
     const toArgs = ["--to", to, ...argvOf(lines, "to")];
     const recorded = mine("catalog-plan").at(-1);
     if (!recorded || recorded.hash !== planHash()) {
+      // A replanned run has the owner's mapping but nothing extracted yet.
+      const extract =
+        mapping?.by === "replan" && !recorded ? [["extract", "--run", run, ...fromArgs]] : [];
       for (const args of [
+        ...extract,
         ["transform", "--run", run, ...fromArgs, ...argvOf(lines, "from")],
         ["plan", "--run", run, ...toArgs],
       ]) {
@@ -400,12 +476,20 @@ export async function runCatalog(
   const plan = mine("catalog-plan").at(-1);
   if (!plan?.hash)
     return failed(`no dry plan is recorded for run ${run}: nothing is written without one`);
-  if (planHash() !== plan.hash)
-    return failed(
-      `plan.jsonl of run ${run} is not the plan that was recorded (${plan.hash}): nothing is written; run the step again to plan anew`,
-    );
+  if (planHash() !== plan.hash) {
+    const why = `plan.jsonl of run ${run} is not the plan that was recorded (${plan.hash}): nothing is written`;
+    // A load of it started, so the step never plans this run again; only a new run plans anew.
+    return loads.length ? stuckQuestion(why) : failed(`${why}; run the step again to plan anew`);
+  }
   const c = plan.counts as Record<string, number>;
   const counted = `${c.creates} create(s), ${c.updates} update(s), ${c.skips} skip(s), ${c.other} attach/cleanup, ${c.superseded} superseded record(s) deleted`;
+  // `rollback` deletes only what the manifest marks created: updates over records already in the store and the
+  // superseded records the load deletes are final, and the owner reads that before saying yes.
+  const lasting = (c.updates || 0) + (c.superseded || 0);
+  const undo = `\`parity catalog rollback\` deletes the ${c.creates} record(s) this load creates; the ${c.updates} update(s) and ${c.superseded} deletion(s) cannot be undone`;
+  const final = lasting
+    ? `This load changes or deletes ${lasting} record(s) already in the live ${to} store, and that cannot be undone. `
+    : "";
   const authorized: unknown[] = Array.isArray(state.autonomy?.authorized)
     ? state.autonomy.authorized
     : [];
@@ -416,7 +500,7 @@ export async function runCatalog(
       return ask(
         blocks,
         "hard-stop",
-        `Approve the catalog plan of run ${run} (${from} → ${to}) for load: ${counted}. The plan is ${join(home, "target", to, "plan.jsonl")}. A load writes to the live ${to} store and is undone record by record (\`parity catalog rollback\`). The contract does not grant ${CATALOG_LOAD}${run}. Answer "load" to write this plan, or "skip" to leave the catalog out.`,
+        `${final}Approve the catalog plan of run ${run} (${from} → ${to}) for load: ${counted}. The plan is ${join(home, "target", to, "plan.jsonl")}. A load writes to the live ${to} store; ${undo}. The contract does not grant ${CATALOG_LOAD}${run}. Answer "load" to write this plan, or "skip" to leave the catalog out.`,
         ["load", "skip"],
         `the catalog plan of run ${run} waits for approval`,
       );
@@ -441,6 +525,9 @@ export async function runCatalog(
       ...(resume ? ["--resume"] : []),
     ]);
     if (r.refused) return credentialQuestion(r.line);
+    // A resumed load that fails again fails the same way on the next resume: the owner decides, not a retry count.
+    if (r.exit !== 0 && resume && !signal.aborted)
+      return stuckQuestion(`catalog load of run ${run} failed again on resume: ${r.line}`);
     if (r.exit !== 0)
       return failed(
         `${signal.aborted ? "the load was stopped" : `catalog load failed: ${r.line}`}; the next try resumes from its manifest`,
