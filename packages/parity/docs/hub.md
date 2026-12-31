@@ -563,8 +563,17 @@ of this holds, and otherwise parks the question a person answers, with the reaso
 - **What was judged.** The last verdicts of review (`reviewer`), QA (`qa`, or `deterministic` when it passed),
   the build and every other step of the card's route, `route-check` included, are `ok`, all on one commit. Each
   verdict names its commit: a command's `step-start {sha}`, a judge's `judge-head {sha}`. A missing, inconclusive or
-  older verdict refuses. The steps on the migration branch have a build and no review or QA, so today they are
-  refused with that reason, and a person merges them.
+  older verdict refuses. The steps on the migration branch have a build and no review or QA, so a PR of theirs is
+  refused with that reason, and a person merges it.
+- **Steps the hub writes itself, on the default branch.** When the contract's base is the default branch of a
+  repository that is the migration's own (created by the hub, or ticked), what the hub wrote itself is published as
+  onto a migration branch: a plain push, never forced, and a `hub-pushed {what, repo, branch, sha}` event; no PR.
+  These are `template-bootstrap` (the template copy), `workflows` (its files; the deployer's one edit there is the
+  KV namespace id, which code checks before the hub commits it), `content-decofiles` and the scaffold's own fixes.
+  Where something else wrote the code, the step goes the PR way and a person merges it: the scaffold once its
+  `builder` ran, the transpiler and the framework upgrade (third-party scripts nobody reviews). A push the branch's
+  protection refuses also goes the PR way, and the question says the push was refused. An existing repository's
+  default branch is never pushed to: a PR and a person, as before.
 - **Porting's batch.** Where the contract lets the hub merge, porting dispatches the `reviewer` on the batch PR's
   head, once per head, with what the page loop gives a card's reviewer (PR, head, conventions, gates, pages). A
   refusal sends the components whose landed file (or name) it names back to their porters, pending, with the

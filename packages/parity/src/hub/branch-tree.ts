@@ -9,9 +9,17 @@
  *     whatever happened. A killed step leaves a worktree directory to delete, never a dirty checkout.
  *   - `publish` on the migration branch is a plain push: it fast-forwards the branch, and is refused if someone
  *     moved it meanwhile. Nothing here ever forces that branch, or the default one.
- *   - When the migration branch is the default branch, `publish` pushes to a branch of the step's own, opens a PR
- *     into it and asks the hub's one merge (`auto-merge.ts`). Nothing reviewed or QA'd that PR, so today it is not
- *     merged: a question is parked with why. While that question is open, the step does not start.
+ *   - When the migration branch is the default branch of a repository that exists only for this migration (the hub
+ *     created it, or the person ticked it), and the contract lets the hub merge into exactly that branch, what the
+ *     hub wrote itself is published as on a migration branch: a plain push, never forced (#1078). Those are the
+ *     template copy, the workflows (the deployer's one edit there is a KV id the code checks, committed by the hub),
+ *     the content and the scaffold's own fixes. A tree an agent wrote code in (`publish({ by })`: the scaffold's
+ *     builder) is never pushed so: it goes the PR way below. The transpiler and the framework upgrade run
+ *     third-party scripts nobody reviews: they also go the PR way. A push the branch's protection refuses goes the
+ *     PR way too, and the question says it was refused.
+ *   - Otherwise, when the migration branch is the default branch, `publish` pushes to a branch of the step's own,
+ *     opens a PR into it and asks the hub's one merge (`auto-merge.ts`). Nothing reviewed or QA'd that PR, so it is
+ *     not merged: a question is parked with why. While that question is open, the step does not start.
  *   - That branch of the step's own (`pr.head`, `parity/<step>`) may be there from an earlier attempt, cut from an
  *     older default branch, where a plain push is refused every time. With a PR open from it, the step waits on
  *     that PR and pushes nothing. With none, it alone is replaced, with a lease on the commit just read.
@@ -24,11 +32,12 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { emitEvent } from "../events.ts";
 import { parkQuestion, readQuestions } from "../questions.ts";
-import { type Verdict, ghMerger, hubMerge } from "./auto-merge.ts";
-import { readJson } from "./data.ts";
+import { type Verdict, ghMerger, hubMerge, mergeScope } from "./auto-merge.ts";
+import { readEvents, readJson } from "./data.ts";
 import { plainEnv } from "./dispatch-git.ts";
-import { type Run, type Tools, said, tools } from "./target-repo.ts";
+import { type Run, type Tools, repoSlug, said, tools } from "./target-repo.ts";
 import { runProcess } from "./worker.ts";
 
 export interface BranchTarget {
@@ -84,7 +93,11 @@ export interface BranchTree {
   run: (argv: string[]) => ReturnType<Run>;
   /** The commit the worktree was cut at: `origin/<branch>` when the step started. */
   base: string;
-  publish: () => Promise<Published>;
+  /**
+   * `by`: who wrote the code when the hub did not (an agent, a third-party script). Such a tree is never pushed
+   * straight to a default branch.
+   */
+  publish: (o?: { by?: string }) => Promise<Published>;
 }
 
 /** What a repository holds before anyone wrote code in it: `gh repo create --add-readme` and git's own files. */
@@ -140,9 +153,25 @@ export async function onMigrationBranch<R>(
     const head = async () => (await w.git("rev-parse", "HEAD")).out.trim();
     const base = await head();
     let published = base;
-    const publish = async (): Promise<Published> => {
+    let refused = "";
+    const publish = async (p: { by?: string } = {}): Promise<Published> => {
       const now = await head();
       if (now === published) return { status: "pushed", pushed: false, head: now };
+      if (viaPr && !p.by && ownDefault()) {
+        // Plain, as onto a migration branch: a fast-forward, refused if anyone moved it or the branch is protected.
+        const direct = await w.git("push", "-q", "origin", `HEAD:refs/heads/${t.branch}`);
+        if (direct.exit === 0) {
+          published = now;
+          emitEvent(o.dir, "hub-pushed", {
+            what: o.pr.what,
+            repo: t.repo,
+            branch: t.branch,
+            sha: now,
+          });
+          return { status: "pushed", pushed: true, head: now };
+        }
+        refused = ` The hub's push to ${t.branch} was refused: ${said(direct)}.`;
+      }
       const to = viaPr ? o.pr.head : t.branch;
       let lease: string[] = [];
       if (viaPr) {
@@ -164,6 +193,16 @@ export async function onMigrationBranch<R>(
       );
       if (pr.exit !== 0) return { status: "failed", reason: `gh pr create failed: ${said(pr)}` };
       return await ask(pr.out.trim());
+    };
+    /** The contract lets the hub merge into this default branch, of a repository that is the migration's own. */
+    const ownDefault = () => {
+      const scope = mergeScope(readJson(join(o.dir, "migration.json")) ?? {}, readEvents(o.dir));
+      return (
+        "repo" in scope &&
+        scope.migrationOnly &&
+        scope.base === t.branch &&
+        scope.repo.toLowerCase() === repoSlug(t.repo)?.toLowerCase()
+      );
     };
     /** What an earlier attempt left on the step's own branch: its commit, and the PR open from it. */
     const leftover = async (): Promise<{ sha?: string; pr?: string } | { reason: string }> => {
@@ -207,7 +246,8 @@ export async function onMigrationBranch<R>(
         : null;
       if (merged?.status === "merged") return { status: "pushed", pushed: true, head: merged.sha };
       const why =
-        merged?.status === "refused" ? ` The hub did not merge it: ${merged.reason}.` : "";
+        (merged?.status === "refused" ? ` The hub did not merge it: ${merged.reason}.` : "") +
+        refused;
       const q = parkQuestion(o.dir, {
         kind: "hard-stop",
         phase: o.pr.phase,

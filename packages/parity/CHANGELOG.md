@@ -9,6 +9,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **What the hub writes itself lands on a migration-only repository's default branch without a person (#1078).**
+  Where the contract names that branch, the template copy, the workflows, the content and the scaffold's own fixes
+  are a plain push (`hub-pushed`), never forced. The scaffold's builder, the transpiler and the framework upgrade,
+  and a push the branch's protection refuses, still go through a PR a person merges; an existing repository's
+  default branch is unchanged.
+
 * **Porting's batch PR is reviewed and merged by the hub where the contract lets it (#1078).** The `reviewer` judges
   the batch PR's head, once per head; a refusal goes back to the porters of the components it names, bounded (two
   per batch), then a person. The batch merges on review, build and the target's gates on one head; QA follows on
