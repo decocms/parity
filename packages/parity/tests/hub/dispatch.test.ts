@@ -78,6 +78,9 @@ describe("what the SDK is given", () => {
     expect(Object.keys(o?.agents ?? {})).toEqual(["runner", "parity:runner"]);
     expect(o?.env).toMatchObject({ PARITY_AGENT: "fixer", EXTRA: "1", ANTHROPIC_API_KEY: "x" });
     expect(o?.env?.PATH).toBe(process.env.PATH);
+    // What the agent edits under node_modules stays in its own worktree (#844).
+    expect(o?.env).toMatchObject({ npm_config_package_import_method: "clone-or-copy" });
+    if (process.platform !== "darwin") expect(o?.env?.BUN_OPTIONS).toBe("--backend=copyfile");
     expect(o?.env).not.toHaveProperty("GITHUB_TOKEN");
     expect(o?.env).not.toHaveProperty("ACME_SECRET");
     expect(existsSync(String(o?.env?.TMPDIR))).toBe(false); // gone with the dispatch

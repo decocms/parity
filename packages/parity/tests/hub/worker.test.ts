@@ -1,14 +1,16 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type DispatchInput, type DispatchResult, dispatch } from "../../src/hub/dispatch.ts";
-import { type WorkerTask, localWorker, runProcess } from "../../src/hub/worker.ts";
+import { type WorkerTask, commandEnv, localWorker, runProcess } from "../../src/hub/worker.ts";
 import { waitFor } from "../helpers/wait-for.ts";
 import { INIT, SESSION, failure, fakeSdk, git, rig, success } from "./dispatch.rig.ts";
 
 vi.unmock("../../src/llm/providers/claude-agent-sdk.ts");
+
+const hasBun = spawnSync("bun", ["--version"]).status === 0;
 
 let r: ReturnType<typeof rig>;
 beforeEach(() => {
@@ -214,6 +216,57 @@ describe("the local worker", () => {
     const scratch = /^home=(.+)$/m.exec(out.output ?? "")?.[1] as string;
     expect(scratch).toContain("parity-home-");
     expect(existsSync(scratch)).toBe(false);
+  });
+
+  // bun on Linux hardlinks every file from its cache by default: this test is red without UNSHARED_INSTALL.
+  it.skipIf(!hasBun)(
+    "keeps what one worktree's code writes into node_modules out of every other worktree and the cache",
+    async () => {
+      const pkg = join(r.path, "dep", "package");
+      mkdirSync(pkg, { recursive: true });
+      writeFileSync(join(pkg, "package.json"), '{"name":"dep","version":"1.0.0"}');
+      writeFileSync(join(pkg, "index.js"), "clean\n");
+      execFileSync("tar", ["czf", "dep.tgz", "package"], { cwd: dirname(pkg) });
+      const tgz = join(dirname(pkg), "dep.tgz");
+      commit(r.work, ".gitignore", "node_modules\nbun.lock\n");
+      commit(r.work, "package.json", JSON.stringify({ dependencies: { dep: `file:${tgz}` } }));
+      push(r.work, "trunk");
+      const w = make(async () => done());
+      const sh = (isolation: string, script: string, install = true) =>
+        w.run(
+          task({
+            isolation,
+            branch: null,
+            write: false,
+            job: { ...(install ? { setup: ["bun", "install"] } : {}), argv: ["sh", "-c", script] },
+          }),
+          lease(),
+        );
+      const read = "cat node_modules/dep/index.js";
+
+      expect(await sh("b", read)).toMatchObject({ status: "done", exit: 0, output: "clean" });
+      // `>>` writes into the file's own inode, as an editor or a patching build does; `sed -i` would not.
+      expect(await sh("a", `echo poisoned >> node_modules/dep/index.js; ${read}`)).toMatchObject({
+        status: "done",
+        output: "clean\npoisoned",
+      });
+      expect(await sh("b", read, false)).toMatchObject({ status: "done", output: "clean" });
+      expect(await sh("c", read)).toMatchObject({ status: "done", output: "clean" });
+      await w.close();
+    },
+    60_000,
+  );
+
+  it("lets two yarn 1 installs share the migration's cache one at a time", async () => {
+    const home = join(r.path, "home");
+    mkdirSync(home);
+    const cache = join(r.path, "no", "cache", "yet");
+    expect(commandEnv(home, cache)).toMatchObject({ YARN_CACHE_FOLDER: join(cache, "yarn") });
+    expect(readFileSync(join(home, ".yarnrc"), "utf8")).toBe(
+      `--mutex "file:${join(cache, "yarn.mutex")}"\n`,
+    );
+    // yarn waits for ever on a mutex whose directory is missing.
+    expect(existsSync(cache)).toBe(true);
   });
 
   it("refuses a writer on every branch dispatch would not push", async () => {

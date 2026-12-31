@@ -73,7 +73,14 @@ What can be shared is the package manager's own cache, and that depends on the t
   (`phases/triage-fix.md`, step 5); `parity capacity` already counts ~1 GB of disk per agent, so it
   admits fewer agents when the disk is tight.
 - **Never edit a file under `node_modules`** on a hardlinking tool: the inode is shared with the
-  cache and every other worktree. Patch through the tool (`bun patch`, `patch-package`).
+  cache and every other worktree, and bun hands the edited file to every later install from that
+  cache. Patch through the tool (`bun patch`, `patch-package`).
+- **Under the hub, nothing is hardlinked.** Its agents and the builds it runs install with
+  `BUN_OPTIONS=--backend=copyfile` (not on macOS, whose clone is already private) and pnpm's
+  `package-import-method=clone-or-copy` (`UNSHARED_INSTALL` in `src/hub/dispatch.ts`): a clone
+  (APFS, btrfs, XFS) still shares the disk until written, ext4 pays a full copy per worktree like
+  yarn 1 and npm. The cache stays warm, which is most of the time saved (measured on ext4, a small
+  project, warm cache: bun 1.5 → 0.1–0.2 s, pnpm 4.2 → 1.3 s, npm 5.3 → 1.6 s, yarn 1 9.0 → 2.0 s).
 - **Check what you got:** `stat -c %h node_modules/<pkg>/package.json` (Linux) prints a link count
   above 1 when files are shared; 1 means the install copied.
 - A target carrying both `bun.lock` and `yarn.lock` is a "two lockfiles" stop (section 1), not a
