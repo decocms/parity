@@ -512,7 +512,7 @@ export const S = {
     figmaLink: "Não tem loja no ar? Comece por um arquivo do Figma",
     target: "Para onde?",
     targetLine: { "faststore-v4": "Next.js da VTEX. Login e checkout continuam na VTEX.", "faststore-deco-file": "FastStore com o conteúdo editado no deco CMS. Login e checkout na VTEX.", "tanstack-deco": "deco no TanStack Start, com hospedagem e CMS da deco." } as Record<string, string>,
-    targetName: { "tanstack-deco": "deco no TanStack Start" } as Record<string, string>,
+    targetName: { "faststore-deco-file": "FastStore com CMS da deco", "tanstack-deco": "deco no TanStack Start" } as Record<string, string>,
     targetPlatformLogin: "Login e checkout continuam na plataforma.",
     alreadyHere: "a loja já está aqui",
     recommended: "recomendado",

@@ -411,7 +411,7 @@ function MachineAlert() {
   const c = usePoll(loadCapacity, 0, 15_000);
   if (!c || c.slots >= 1) return null;
   const fit = fitChip(c);
-  return <StatusChip tone="bad" title={fit.title}><span data-testid="machine-alert">{T.machine} · {fit.text}</span></StatusChip>;
+  return <StatusChip tone="bad" title={fit.title}><span data-testid="machine-alert">{T.machine}: {fit.text.replace("sem folga · ", "falta ")}</span></StatusChip>;
 }
 
 /** Where a missing item lives on the page. */
@@ -603,7 +603,7 @@ export function Wizard() {
               <span data-testid="summary">{summary(f, target && (T.targetName[target.id] ?? target.label))}</span>{" "}
               <button type="button" aria-expanded={showAll} aria-controls="f-contract" onClick={() => setShowAll(!showAll)} className="-my-3.5 whitespace-nowrap py-3.5 text-xs text-muted-foreground underline underline-offset-2 hover:text-foreground">{T.seeAll}</button>
             </p>
-            {showAll && <ul id="f-contract" className="max-h-56 list-disc space-y-1 overflow-auto pl-5 text-xs text-muted-foreground">{contractWords(f, target).map((w, i) => <li key={i}>{w}</li>)}</ul>}
+            {showAll && <ul id="f-contract" className="max-h-56 list-disc space-y-1 overflow-auto pl-5 text-xs text-muted-foreground">{contractWords(f, target && { ...target, label: T.targetName[target.id] ?? target.label }).map((w, i) => <li key={i}>{w}</li>)}</ul>}
             <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
               {asksToken && !launchOff && (
                 <div className="sm:flex-1">

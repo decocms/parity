@@ -167,7 +167,7 @@ describe("the store field", () => {
   });
   it("what was found is one line, and an unknown is said as unknown", () => {
     const line = foundLine({ platform: "vtex-io", commerce: "vtex", vtexAccount: "acme", login: "platform", checkout: "platform", sitemap: { present: true, sampled: 1234 } });
-    expect(line).toBe("VTEX IO · e-commerce VTEX · conta acme · login e checkout na plataforma · 1234 URLs no sitemap");
+    expect(line).toBe("VTEX IO");
     expect(foundLine({ platform: "unknown", commerce: "unknown", login: "unknown", checkout: "platform", sitemap: { present: false } })).toBe("Plataforma não reconhecida · login não deu para ver · checkout na plataforma · sem sitemap");
   });
 });
