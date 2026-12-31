@@ -277,6 +277,8 @@ This site is not being migrated: the current directory is the site's own reposit
 
 Work on the one cause below only: the hub runs one cause per round and measures it alone, so a second transform would be credited, or blamed, for the first. When a `tried` block follows it, those are the causes earlier rounds of this run tried, each with what the hub measured: do not apply them again under another name, and do not undo a kept one.
 
+When the cause is `memory-leak`, the hub saw the page's JS heap, DOM nodes or event listeners grow each time a visitor left the page and came back in the same document (a client-side route change): find what the page's code adds on mount and never removes on unmount (a listener on `window` or `document`, an interval, an observer, a module-level cache or array that only grows) and release it. The hub keeps the round only when that memory falls beyond the noise and the score does not fall.
+
 Skip what you cannot attribute to this repository's code, and say so under `skipped`. Changing nothing is a valid answer: an empty `applied` is better than a transform you cannot tie to an opportunity below.
 
 <!-- part: nav-strategy -->

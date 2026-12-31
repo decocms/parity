@@ -75,6 +75,26 @@ export const LhScores = z.object({
 });
 export type LhScores = z.infer<typeof LhScores>;
 
+/** A median over repeated readings and their spread (max − min): a difference inside the spread is noise. */
+export const MemoryStat = z.object({ median: z.number(), spread: z.number() });
+export type MemoryStat = z.infer<typeof MemoryStat>;
+const MemoryStats = z.object({ heap: MemoryStat, nodes: MemoryStat, listeners: MemoryStat });
+
+/**
+ * Browser memory of one page (`parity vitals --memory`, `engine/memory.ts`), #1069. `settled`: the JS heap in bytes
+ * after a forced garbage collection, DOM nodes and event listeners, once the page settled. `growth`: how much each
+ * rose after leaving and coming back `cycles` times in the same document (a likely leak). Each is null with fewer than
+ * two readings, and `reason` says why: one reading has no spread, so it can never tell a change from noise.
+ */
+export const MemoryReading = z.object({
+  readings: z.number(),
+  cycles: z.number(),
+  settled: MemoryStats.nullable(),
+  growth: MemoryStats.nullable(),
+  reason: z.string().optional(),
+});
+export type MemoryReading = z.infer<typeof MemoryReading>;
+
 /**
  * One Lighthouse accessibility-tree audit relevant to AI agents (button-name,
  * link-name, label, image-alt, aria-*). `score` is 1 (pass) / 0 (fail) / null
@@ -398,6 +418,8 @@ export const PageCapture = z.object({
   lhScores: LhScores.optional(),
   /** Agent-relevant accessibility-tree audits (for "Navegação agêntica"). Present only when captured via Lighthouse. #264. */
   agentA11y: z.array(AgentA11yAudit).optional(),
+  /** Browser memory, median and spread over repeated readings. Present only with `parity vitals --memory`. #1069. */
+  memory: MemoryReading.optional(),
   console: z.array(ConsoleEntry),
   network: z.array(NetworkEntry),
   screenshotPath: z.string(),
