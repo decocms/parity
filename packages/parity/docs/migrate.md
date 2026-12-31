@@ -1003,7 +1003,7 @@ asks again. One answer at a time: run a page's loop, move the phase, park a ques
   `run: discovery`, which only `retry` goes on from. A discovery killed before its end left none, so it runs
   again. Only this visit's ends count: setting the phase back to `discovery` starts it over.
 - **Plan and target repository.** `reconcile` and `repo-setup` are steps the same way: `reconcile` runs
-  `runPlan` (`plan-end`, `planned` moves to `repo-setup`), and `repo-setup` runs `runTargetRepo`
+  `runPlan` once the inventory is there (`plan-end`, `planned` moves to `repo-setup`), and `repo-setup` runs `runTargetRepo`
   (`target-repo-end`, `ready` moves to `template-bootstrap`, or to `framework-upgrade` when `state.kind` is
   `framework-upgrade`). The same rules hold: the contract first, a parked question waited on by its id, two
   failures in a row ask a person. Each step runs on the organization's credentials when people sign in; with no

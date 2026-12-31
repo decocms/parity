@@ -349,11 +349,19 @@ const BY_STEPS: Record<
   }
 > = {
   discovery: { steps: ["discovery"], next: () => "reconcile" },
-  reconcile: { steps: ["plan"], next: () => "repo-setup" },
+  // The plan is cut from the inventory (`steps` waits for it there). While that is still read, the target repository,
+  // which needs only the contract, is set up.
+  reconcile: {
+    steps: (s) =>
+      s.steps.inventory?.at(-1)?.status === "done" ? ["plan"] : ["target-repo", "plan"],
+    next: () => "repo-setup",
+  },
   // The notes are read and handed to the owner as questions; turning one into a plan change stays theirs.
   "client-notes": { steps: ["client-notes"], next: () => "repo-setup" },
   "repo-setup": {
-    steps: ["target-repo"],
+    // Unless `reconcile` did it while the inventory ran.
+    steps: (s) => (setUpInReconcile(s) ? [] : ["target-repo"]),
+    none: () => "the target repository is set up",
     // `framework-upgrade.md`: an upgrade in place has a scaffold already, and goes there instead.
     next: (s) => (s.kind === "framework-upgrade" ? "framework-upgrade" : "template-bootstrap"),
   },
@@ -394,6 +402,12 @@ const BY_STEPS: Record<
     next: () => "build-green",
   },
 };
+/** The target is ready and no step that builds on it ran since: then somebody sent the run back to do it again. */
+const setUpInReconcile = (s: RunState) => {
+  const repo = s.steps["target-repo"]?.at(-1);
+  const later = [...(s.steps.template ?? []), ...(s.steps["framework-upgrade"] ?? [])];
+  return repo?.status === "done" && !later.some((d) => d.atMs > repo.atMs);
+};
 const pairOf = (s: RunState) => `${s.pair.source ?? "unknown"} → ${s.pair.target ?? "unknown"}`;
 /** The pair's transpiler by name; null = none, or a pair not recorded. */
 function transpiler(s: RunState): string | null {
@@ -416,7 +430,7 @@ const BY_PORTING: Record<string, (s: RunState) => string> = {
       ? "framework-upgrade"
       : "content",
 };
-/** The phases that read the inventory: triage and porting do not start before it went through. */
+/** The phases that read the inventory: they do not start before it went through. The `plan` step reads it too. */
 const NEEDS_INVENTORY: ReadonlySet<string> = new Set([
   "porting",
   "migrate-script",
@@ -670,6 +684,9 @@ export function runRoute(state: RunState): RunDecision {
           : (spec.none?.(state) ?? "no step to run"),
         facts: Object.fromEntries(list.map((s) => [s, endsOf(s).at(-1)?.atMs])),
       });
+    // Here and not by phase: a run whose plan went through already (cut before this order) waits for nothing new.
+    const inv = step === "plan" ? inventory(true) : null;
+    if (inv) return inv;
     const ends = endsOf(step);
     const last = ends.at(-1);
     const about = { [step]: last ? { at: last.atMs, status: last.status } : null };
@@ -722,12 +739,11 @@ export function runRoute(state: RunState): RunDecision {
   /**
    * The inventory (#1066) is the run's first step once the contract is confirmed, and it runs beside the setup
    * phases: the run loop starts it and does not wait (`BACKGROUND`), so repo-setup and the template go on meanwhile.
-   * Triage and porting need it: there the router waits for it, and two failures in a row park the question there,
-   * with the last reason, before any page is triaged. Elsewhere a failure does not hold the setup up. Null = go on.
+   * The plan, triage and porting need it: there the router waits for it, and two failures in a row park the question
+   * there, with the last reason. Elsewhere a failure does not hold the setup up. Null = go on.
    */
-  function inventory(): RunDecision | null {
+  function inventory(needs = NEEDS_INVENTORY.has(phase)): RunDecision | null {
     if (!state.confirmed || phase === "done") return null;
-    const needs = NEEDS_INVENTORY.has(phase);
     const ends = state.steps.inventory ?? [];
     const last = ends.at(-1);
     if (last?.status === "done") return null;

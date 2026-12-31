@@ -1065,6 +1065,36 @@ describe("the inventory beside the setup (#1066)", () => {
     expect(inventoryEnds()).toHaveLength(1);
   });
 
+  it("the plan starts after it, and the target repository is set up before its end", async () => {
+    s = rig({ phase: "reconcile" }, ["/"]);
+    const order: string[] = [];
+    let release = () => {};
+    const held = new Promise<void>((r) => {
+      release = r;
+    });
+    const step = (name: string, event: string, status: string, then?: () => void) => async () => {
+      order.push(name);
+      emitEvent(s.dir, event, { status });
+      then?.();
+    };
+    const out = await run({
+      steps: {
+        inventory: async () => {
+          await held;
+          await step("inventory", "inventory-end", "complete")();
+        },
+        "target-repo": step("target-repo", "target-repo-end", "ready", release),
+        plan: step("plan", "plan-end", "planned"),
+        template: step("template", "template-end", "failed"),
+      },
+    });
+    expect(order.slice(0, 4)).toEqual(["target-repo", "inventory", "plan", "template"]);
+    expect(out.decisions.slice(0, 6)).toEqual([
+      ...["inventory #1", "target-repo #1", "plan #1", "phase repo-setup"],
+      ...["phase template-bootstrap", "template #1"],
+    ]);
+  });
+
   it("triage waits for it: no page is worked before its end", async () => {
     s = rig({}, ["/"]);
     const order: string[] = [];

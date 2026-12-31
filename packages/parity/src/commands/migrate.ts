@@ -403,8 +403,12 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
     const sitemapPath = resolve(runDir, "sitemap.json");
     let resolvedPages: ResolvedPage[];
     let discovery: PlanDiscovery | undefined;
-    if (!opts.refresh && existsSync(sitemapPath)) {
-      const cached = readJson<{ pages: ResolvedPage[]; discovery?: PlanDiscovery }>(sitemapPath)!;
+    const cached =
+      !opts.refresh && existsSync(sitemapPath)
+        ? readJson<{ pages: ResolvedPage[]; discovery?: PlanDiscovery }>(sitemapPath)!
+        : null;
+    // A cut that lacks a page asked for by path answers another question: resolved again.
+    if (cached && holdsPages(cached.pages, opts.pages ? pageTokens.filter((t) => t.startsWith("/")) : [])) {
       resolvedPages = cached.pages;
       discovery = cached.discovery;
       console.log(chalk.dim(`  phase 2 sitemap: cached (${resolvedPages.length} page(s))`));
@@ -481,7 +485,8 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
           ),
         );
       }
-      resolvedPages = resolvedPages.slice(0, MAX_PAGES);
+      // The cap bounds the sampling, never the list the caller asked for: a page cut there was dropped in silence.
+      resolvedPages = resolvedPages.slice(0, Math.max(MAX_PAGES, opts.pages ? pageTokens.length : 0));
       discovery = {
         pages: sitemapUrls.length ? "sitemap" : linkDiscovery ? "links" : "explicit",
         siteProfile: profile,
@@ -537,8 +542,11 @@ export async function migrateCommand(opts: MigrateOptions): Promise<number> {
       vtexBlocks: VtexBlock[] | null;
       contentMap: Record<string, string>;
     };
-    if (!opts.refresh && existsSync(capturePath)) {
-      const cached = readJson<CaptureCache>(capturePath)!;
+    const captured =
+      !opts.refresh && existsSync(capturePath) ? readJson<CaptureCache>(capturePath)! : null;
+    // Lacking a page of the list, it was cut from another list or that page did not load: captured again.
+    if (captured && holdsPages(captured.pages, resolvedPages.map((p) => p.path))) {
+      const cached = captured;
       pages = cached.pages;
       components = cached.components;
       vtexBlocks = cached.vtexBlocks ?? null;
@@ -757,6 +765,7 @@ async function capturePages(
   const contentMap: Record<string, string> = {};
   const imageBudget = cfg.downloadComponentAssets ? newComponentImageBudget() : null;
   let imageMs = 0;
+  let lastFailure: string | undefined;
 
   for (const target of resolvedPages) {
     const ctx = await newContext(browser, { viewport, keepMotion: true, ...cfg.auth });
@@ -783,7 +792,15 @@ async function capturePages(
     try {
       // Before the first byte, so sections the page's own loader swaps in early are labelled too.
       await trackDeferredFromStart(page);
-      const response = await page.goto(target.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
+      let response: Awaited<ReturnType<Page["goto"]>>;
+      try {
+        response = await page.goto(target.url, { waitUntil: "domcontentloaded", timeout: 30_000 });
+      } catch (e) {
+        // One page of the list that does not load must not cost the others; it is said, and is no row of the plan.
+        lastFailure = (e as Error).message.split("\n")[0];
+        console.warn(chalk.yellow(`  ⚠ ${target.path}: did not load, NOT captured (${lastFailure})`));
+        continue;
+      }
       await page.waitForLoadState("networkidle", { timeout: 8_000 }).catch(() => undefined);
       // Deferred sections are resolved BEFORE anything is inventoried: an
       // inventory of the first paint lists placeholders and calls it a page.
@@ -921,6 +938,7 @@ async function capturePages(
       );
     }
   }
+  if (!pages.length) throw new Error(`no page could be loaded: ${lastFailure}`);
   if (imageBudget) {
     const unsaved = [...imageBudget.byUrl.values()].filter((f) => !f.path).length;
     const failed = unsaved - imageBudget.capped;
@@ -1147,6 +1165,12 @@ export async function resolvePages(
     }
   }
   return { pages: out, auto };
+}
+
+/** Whether a cached cut holds every page asked for. */
+function holdsPages(cut: Array<{ path: string }>, asked: string[]): boolean {
+  const have = new Set(cut.map((p) => p.path));
+  return asked.every((p) => have.has(p));
 }
 
 function pathOf(url: string): string {

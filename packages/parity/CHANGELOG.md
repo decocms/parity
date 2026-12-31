@@ -22,6 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   triage and porting wait for it, and a failed one stops the run before triage with its reason.
   `GET /api/inventory` and the `INVENTORY` tool serve it.
 
+* **The hub plans after the inventory, and the plan holds every template (#1078).** The `plan` step waits for the
+  inventory (a failed one is tried again, then a person is asked there), and asks the capture for one page of each
+  template in the route scope. One left with no page is named in `plan-end` (`uncovered`). The target repository is
+  set up while the inventory reads. A run already past its plan goes on as before. `parity capture --pages` captures
+  the whole list (the cap of 15 cut it in silence), leaves out and names a page that does not load instead of
+  failing, and does not answer a new list from the cache of another.
+
 * **A hub starts with no migration (#1065).** `parity hub` on a machine without one stopped with "no such directory";
   now it starts empty and says where the first migration is created.
   A launch that fails removes the folder it made, so the same store can be launched again.
