@@ -1668,10 +1668,11 @@ export function runRoute(state: RunState): RunDecision {
         numbers: { round: now?.round ?? state.round },
       };
     const low = o.lowest;
-    if (low && low.score >= b.target)
+    // With a page nobody measured, the target is not known to be reached: the rounds go on, and the other stops hold.
+    if (low && low.score >= b.target && !low.notMeasured)
       return {
         kind: "target",
-        reason: `every measured page reaches ${b.target}: the lowest is ${low.at} at ${low.score} (${low.from})${low.notMeasured ? `; ${low.notMeasured} not measured` : ""}`,
+        reason: `every page reaches ${b.target}: the lowest is ${low.at} at ${low.score} (${low.from})`,
         numbers: { target: b.target, lowest: low.score, at: low.at, notMeasured: low.notMeasured },
       };
     // `nothing` with no cause: the step found none left to try (`go-live-perf.ts`).
