@@ -107,6 +107,9 @@ export const DECO_V8_VERSIONS = {
   "@decocms/compat-v7": "^8.4",
 } as const;
 
+/** The major `DECO_V8_VERSIONS` pins: a target whose `frameworkMajor` is below it goes through framework-upgrade. */
+export const UPGRADE_TO = 8;
+
 const FASTSTORE_V4: Target = {
   id: "faststore-v4",
   label: "FastStore v4 (VTEX)",

@@ -13,7 +13,7 @@
  */
 import { normPath } from "../migrate/coverage.ts";
 import { type MigrationPlan, type PageStatus, isExpired } from "../migrate/plan.ts";
-import { transpilerFor } from "../migrate/targets/index.ts";
+import { UPGRADE_TO, transpilerFor } from "../migrate/targets/index.ts";
 import type { ParkInput, Question } from "../questions.ts";
 import { type RoutesResolution, inScope } from "../scope/routes.ts";
 import { candidateUrl } from "./candidate-url.ts";
@@ -67,6 +67,8 @@ export const STEP_ENDS = {
    * goes on with the pages left `code`, said in its reason: it is not `written`.
    */
   content: { event: "content-end", done: ["written", "skipped", "unsourced"] },
+  /** `runFrameworkUpgrade` (`framework-upgrade.ts`): blocks 7 to 8 by its script, the report's work as cards. */
+  "framework-upgrade": { event: "framework-upgrade-end", done: ["upgraded", "skipped"] },
 } as const satisfies Record<string, { event: string; done: readonly string[] }>;
 export type StepId = keyof typeof STEP_ENDS;
 /**
@@ -148,7 +150,12 @@ export interface RunState {
   /** The last round the run opened (`round-start`): a loop of one of its pages from before it was the last round's. */
   roundStart: { round: number; atMs: number; pages: string[] } | null;
   /** `source.kind` and the target's id (`target.platform`): whether the pair has a transpiler orders the setup. */
-  pair: { source: string | null; target: string | null };
+  pair: {
+    source: string | null;
+    target: string | null;
+    /** The target's `frameworkMajor` in the registry; absent = none, or the target has no framework major. */
+    frameworkMajor?: number | null;
+  };
   /**
    * By normalized path: the page's newest measurement (the ruler its loop stops on; `score: null` = no
    * usable verdict) and its target (its milestone's, else the contract's; null = none recorded).
@@ -287,11 +294,6 @@ const BY_HAND: Record<string, { file: string; todo: string; next: string[]; issu
     next: ["repo-setup"],
     issue: "#966",
   },
-  "framework-upgrade": {
-    file: "framework-upgrade.md",
-    todo: "move the site to the framework's next major with the upstream script, and turn its report into cards",
-    next: ["build-green", "content"],
-  },
   catalog: {
     file: "catalog.md",
     todo: "move the product catalog to the target's commerce backend",
@@ -343,6 +345,11 @@ const BY_STEPS: Record<
   "template-bootstrap": { steps: ["template", "conventions"], next: () => "workflows" },
   "nav-strategy": { steps: ["nav-strategy"], next: () => "triage" },
   content: { steps: ["content"], next: () => "nav-strategy" },
+  // An upgrade in place builds green on 8 next; a new migration that went through it had its green build already.
+  "framework-upgrade": {
+    steps: ["framework-upgrade"],
+    next: (s) => (s.kind === "framework-upgrade" ? "build-green" : "content"),
+  },
   // A pair with a transpiler has no target tree before it ran: `wrangler.jsonc`, whose identity `workflows`
   // sets, is the transpiler's output. Its `workflows` and `conventions` run in `migrate-script`, after it
   // (`phases/transpile.md`, "Order").
@@ -371,10 +378,19 @@ function transpiler(s: RunState): string | null {
 }
 /**
  * The phases porting runs, each with where the run goes once it says `ported`: nothing in scope is pending, the
- * target builds, and the batch is merged. After the green build comes a fork (`content`, or `framework-upgrade`
- * when the target's framework major is behind), which only a person can tell: null asks.
+ * target builds, and the batch is merged. After the green build comes `content`, or `framework-upgrade` first when
+ * the target's `frameworkMajor` is behind the one the upgrade script moves to and no upgrade went through yet
+ * (`phases/framework-upgrade.md`): the registry says it, so no person is asked.
  */
-const BY_PORTING: Record<string, string | null> = { porting: "build-green", "build-green": null };
+const BY_PORTING: Record<string, (s: RunState) => string> = {
+  porting: () => "build-green",
+  "build-green": (s) =>
+    s.kind !== "framework-upgrade" &&
+    (s.pair.frameworkMajor ?? UPGRADE_TO) < UPGRADE_TO &&
+    (s.steps["framework-upgrade"] ?? []).at(-1)?.status !== "done"
+      ? "framework-upgrade"
+      : "content",
+};
 /** Where a step's own question waits when its end names none (a discovery from before it recorded the id). */
 const PARKS: Partial<Record<StepId, string>> = { discovery: "discovery: source" };
 
@@ -492,10 +508,8 @@ export function runRoute(state: RunState): RunDecision {
     question: string,
     why: string,
     next: string[],
-    since?: number,
-    on = phase,
   ): RunDecision => {
-    const q = asked(blocks, since);
+    const q = asked(blocks);
     if (q?.status === "open") return waitFor([q.id], why);
     const said = q && answer(q);
     if (q && said && next.includes(said))
@@ -523,7 +537,7 @@ export function runRoute(state: RunState): RunDecision {
       q ? `${why}; ${q.id} was answered "${q.answer}", which names no next phase` : why,
       [...next, "stop"],
       { next, ...(q ? { unclear: q.id } : {}) },
-      on,
+      phase,
     );
   };
 
@@ -557,7 +571,9 @@ export function runRoute(state: RunState): RunDecision {
   const BY_CODE: Record<string, () => RunDecision> = {
     done: () => say({ do: "stop", why: "done", reason: "the migration is done", facts: {} }),
     ...Object.fromEntries(Object.keys(BY_STEPS).map((p) => [p, () => steps(p)])),
-    ...Object.fromEntries(Object.entries(BY_PORTING).map(([p, then]) => [p, () => porting(then)])),
+    ...Object.fromEntries(
+      Object.entries(BY_PORTING).map(([p, then]) => [p, () => porting(then(state))]),
+    ),
     ...Object.fromEntries(LOOP_PHASES.map((p) => [p, () => pages()])),
     "go-live": () => goLive(),
   };
@@ -586,12 +602,13 @@ export function runRoute(state: RunState): RunDecision {
     if (!state.confirmed) return contract();
     // Only this visit's: an end from before the phase was set back here is not this one's answer. But a
     // transpiler that went through went through for the migration: run again over the code after it, it refuses.
-    // So did its scaffold's fixes, which a second run would decide again over what came after.
+    // So did its scaffold's fixes, which a second run would decide again over what came after, and the upgrade.
     const endsOf = (step: StepId) =>
       (state.steps[step] ?? []).filter(
         (d) =>
           d.atMs >= (state.phaseAtMs ?? 0) ||
-          ((step === "transpile" || step === "scaffold") && d.status === "done"),
+          ((step === "transpile" || step === "scaffold" || step === "framework-upgrade") &&
+            d.status === "done"),
       );
     const list = typeof spec.steps === "function" ? spec.steps(state) : spec.steps;
     const step = list.find((s) => endsOf(s).at(-1)?.status !== "done");
@@ -727,7 +744,7 @@ export function runRoute(state: RunState): RunDecision {
    * `runPortingIn` until it says `ported`, by its record (`porting-end`): a wait for a person, the usage limit
    * and failures are read as a page loop's are. `then`: the phase after it; null = a person names it.
    */
-  function porting(then: string | null): RunDecision {
+  function porting(then: string): RunDecision {
     if (!state.confirmed) return contract();
     // Only this visit's: `ported` before `build-green` was entered says nothing of the build after a merge.
     const runs = sorted(
@@ -749,23 +766,14 @@ export function runRoute(state: RunState): RunDecision {
       });
     if (!last) return again("porting did not run in this phase yet");
     const ended = last.stopMs ?? last.startMs;
-    if (last.end === "stop" && last.why === "ported") {
-      if (then)
-        return say({
-          do: "step",
-          step: "phase",
-          to: then,
-          reason: `${last.id}: ${last.reason ?? ""}`,
-          facts: about,
-        });
-      return byHand(
-        `run: phase ${phase}`,
-        `The target builds and nothing in scope is left to port (${last.reason ?? last.id}). What comes next is a fork only a person tells: "content" moves the CMS content (${PHASES_DIR}/content.md); "framework-upgrade" first, when the target's framework major is behind (${PHASES_DIR}/framework-upgrade.md).`,
-        `${last.id} ported everything in scope and the build is green`,
-        ["content", "framework-upgrade"],
-        ended,
-      );
-    }
+    if (last.end === "stop" && last.why === "ported")
+      return say({
+        do: "step",
+        step: "phase",
+        to: then,
+        reason: `${last.id}: ${last.reason ?? ""}`,
+        facts: about,
+      });
     // A wait for a person, or the owner's "no" to it: what moves it is an answer given after it ended, to a
     // question that was open then or that porting asked (its own are `porting: ...`).
     if (last.end === "waiting" || (last.end === "stop" && last.why === "owner")) {

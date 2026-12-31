@@ -9,6 +9,7 @@ import { openHalts } from "../halts.ts";
 import { normPath } from "../migrate/coverage.ts";
 import { pageScoresOfRecord } from "../migrate/page-score.ts";
 import { loadPlan } from "../migrate/plan.ts";
+import { getTarget } from "../migrate/targets/index.ts";
 import { isApproval, readQuestions } from "../questions.ts";
 import { resolveRoutesScope } from "../scope/routes.ts";
 import { discoverRuns } from "../storage/fs.ts";
@@ -177,6 +178,10 @@ export function loadRunInput(dirIn: string, o: { now: number; self?: string }): 
       // As the transpiler step reads it.
       target:
         [state.target?.platform, state.target?.name].find((v) => typeof v === "string") ?? null,
+      frameworkMajor:
+        getTarget(
+          [state.target?.platform, state.target?.name].find((v) => typeof v === "string") ?? "",
+        )?.frameworkMajor ?? null,
     },
     measured,
     leaseHeldBy: leaseHolder(dir, o.self),

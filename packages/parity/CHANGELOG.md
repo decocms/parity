@@ -39,6 +39,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   network, a missing branch, a merge conflict, a 404) is the failure it was. The Claude session the project form
   launches and the general chat now get the same empty `GH_CONFIG_DIR` and git config files as the hub's own calls;
   what they write with `git config --global` is replaced at the hub's next call. Without sign-in nothing changes.
+* **The hub runs the `framework-upgrade` phase (#965).** A `framework-upgrade` step installs the pinned v8
+  packages, runs `decocms/blocks`' v7-to-v8 script at the tag of the installed version (`framework.scriptRef`, recorded
+  before it runs) on the migration branch, commits its output unedited, and turns each "Left to do" item of its report
+  into a routed queue card, instead of handing a person a todo. A report it cannot count fails the step with nothing
+  pushed. The fork after `build-green` is no longer a question: the target's `frameworkMajor` decides it. See
+  `docs/hub.md`, "The framework-upgrade phase".
 * **The hub runs the `content` phase (#965).** After `build-green`, a `content` step writes each page's content
   from the source's decofiles into the target's CMS through `cms-writer`, one entry per dispatch, instead of handing a
   person a todo. It is skipped with why when `cms-content` is off or the target has no separate CMS (a new `cms`

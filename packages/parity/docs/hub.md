@@ -591,6 +591,32 @@ CLI refuses `main` without `--allow-main`; the agent is told never to pass it; a
 that would write live content, a `cms create --yes` nobody approved included, for the owner's approval (`cms-publish`).
 The policy reads the text of shell commands: a script the agent writes to a file and then runs is not read.
 
+### The framework-upgrade phase
+
+`runFrameworkUpgrade` (`src/hub/framework-upgrade.ts`) runs the phase `framework-upgrade`
+(`phases/framework-upgrade.md`): a deco TanStack site moved from `@decocms/blocks` 7 to 8 by the script
+`decocms/blocks` ships. The run goes there after `repo-setup` when `state.kind` is `framework-upgrade`, and after
+`build-green` when the target's `frameworkMajor` is below 8 (no registered target is today, so that side of the fork
+goes to `content`: the registry decides it, no person is asked). It ends with a `framework-upgrade-end {status,
+reason?, scriptRef?, commit?, cards?, deferred?, questionId?}` event:
+
+- `skipped` when the run is not an upgrade and the target is on 8 already.
+- On the migration branch, as the transpiler: the packages pinned in `DECO_V8_VERSIONS` as one commit (the v7
+  `@decocms/apps-*` stay), then the script's output, unedited, as another; pushed together, or a PR into the default
+  branch that a person merges (`waiting`). Its commands get no credential.
+- The script is `decocms/blocks` at `blocks-v<installed @decocms/blocks version>`; `framework.scriptRef` (`tag@sha`)
+  is recorded before it runs, and a resume that finds the tag moved fails instead of running another script.
+  `--vtex-invoke` is the contract's `upgrade-vtex-invoke` (default `v8`).
+- `upgraded`: the report is saved as `framework-upgrade-report.md`, and each item of its "Left to do (N)" is a queue
+  card (`from: framework-upgrade`) with the phase file's route: `builder` for packages and scripts, `porter` +
+  `reviewer` for page setup, + `security` for invoke, `fixer` for the rest; every route carries `gate` and
+  `deterministic`. A report whose count is not the number of items it lists fails the step, and nothing is pushed.
+- `deferred` names what the step leaves: the v8 build gate is `build-green`'s; the TanStack versions (`parity deps`)
+  and, with `upgrade-content: hosted`, the switch to hosted content (it needs the site token) are cards, the latter
+  with a `decision` event (content stays bundled).
+- Once per migration: an upgrade on record is never run again; a branch that already has `@decocms/compat-v7` (the
+  PR merged) reads the saved report instead.
+
 ### A Figma file as the source
 
 **Design (Figma file)** is on the Site step (for a migration with no live site) and on Kind and code. Pick a

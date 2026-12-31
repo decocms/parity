@@ -71,6 +71,7 @@ const WRITES_TARGET: ReadonlySet<RunStep> = new Set<RunStep>([
   "template",
   "workflows",
   "transpile",
+  "framework-upgrade",
   "porting",
   "perf-optimization",
 ]);

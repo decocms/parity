@@ -14,6 +14,7 @@ import { cmsProcess, runContent } from "./content.ts";
 import { runConventions } from "./conventions.ts";
 import { readEvents, readJson } from "./data.ts";
 import { runDiscovery } from "./discovery.ts";
+import { runFrameworkUpgrade } from "./framework-upgrade.ts";
 import { PERF_BRANCH, runPerfOptimization } from "./go-live-perf.ts";
 import { runGoLiveSources } from "./go-live-sources.ts";
 import { runGoLive } from "./go-live.ts";
@@ -190,6 +191,8 @@ export function runSteps(dir: string, a: RunAccess): Pick<RunLoopDeps, "steps" |
           ),
         ),
       transpile: (signal) => withEnv("transpile", (env) => runTranspile({ dir, signal }, { env })),
+      "framework-upgrade": (signal) =>
+        withEnv("framework-upgrade", (env) => runFrameworkUpgrade({ dir, signal }, { env })),
       scaffold: (signal) =>
         withEnv("scaffold", (env) =>
           runScaffold(
