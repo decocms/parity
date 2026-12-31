@@ -3,7 +3,7 @@
  * ported from and to, and what earlier runs did. Apart from the router so that stays a pure function.
  */
 import { existsSync, readFileSync, statSync } from "node:fs";
-import { basename, join, posix, resolve } from "node:path";
+import { basename, dirname, join, posix, resolve } from "node:path";
 import { CAPACITY_DEFAULTS } from "../commands/capacity-tolerances.ts";
 import { loadMilestones } from "../commands/milestones.ts";
 import type { MigrationEvent } from "../events.ts";
@@ -88,9 +88,13 @@ export function targetFile(
     /^(\.?\/)?((site|src)\/)?/,
     "",
   );
-  const name = (from ? basename(from).replace(/\.[jt]sx?$/, "") : c.name).replace(
-    /(^|[^A-Za-z0-9]+)([A-Za-z0-9])/g,
-    (_, __, l: string) => l.toUpperCase(),
+  // Named after a code file only: a VTEX IO row's file is the `.jsonc` of its block tree, which every block of
+  // that page shares, so each would land on one file. `Hero/index.tsx` is the Hero, not an Index.
+  const code = /\.[jt]sx?$/.test(from) ? from.replace(/\.[jt]sx?$/, "") : "";
+  const own =
+    basename(code) === "index" ? basename(dirname(code)).replace(/^\.$/, "") : basename(code);
+  const name = (own || c.name).replace(/(^|[^A-Za-z0-9]+)([A-Za-z0-9])/g, (_, __, l: string) =>
+    l.toUpperCase(),
   );
   const rel = /(?:^|\/)sections\/(.+)$/.exec(from)?.[1]?.replace(/\.[jt]sx?$/, ".tsx");
   if (id === "faststore-v4") return `src/components/sections/${name}/${name}.tsx`;

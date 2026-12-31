@@ -53,6 +53,7 @@ describe("MCP tools", () => {
 
   it("exposes exactly the read tools (the design ones included) plus the four write verbs", () => {
     expect(tools.map((t) => t.name).sort()).toEqual([
+      "COST",
       "DESIGN_CHANGES",
       "DESIGN_NODE",
       "DESIGN_PAGES",

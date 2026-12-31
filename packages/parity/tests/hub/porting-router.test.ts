@@ -174,7 +174,18 @@ describe("the input", () => {
     ["tanstack-deco", { name: "hero-banner" }, "src/sections/HeroBanner.tsx"],
     ["faststore-v4", { file: "sections/Hero.tsx" }, "src/components/sections/Hero/Hero.tsx"],
     ["unheard-of", { file: "sections/Hero.tsx" }, null],
-  ])("%s keeps %o in %s", (target, over, want) => {
+    // A VTEX IO row's file is its page's block tree, shared by every block on it: named after the block.
+    ...(["flex-layout.row", "shelf"] as const).map((name) => [
+      "faststore-v4",
+      { name, file: "store/blocks/home.jsonc" },
+      `src/components/sections/${name === "shelf" ? "Shelf/Shelf" : "FlexLayoutRow/FlexLayoutRow"}.tsx`,
+    ]),
+    [
+      "faststore-v4",
+      { file: "react/components/Hero/index.tsx" },
+      "src/components/sections/Hero/Hero.tsx",
+    ],
+  ] as Array<[string, object, string | null]>)("%s keeps %o in %s", (target, over, want) => {
     expect(targetFile(tmp.path, target, row(over))).toBe(want);
   });
 });
