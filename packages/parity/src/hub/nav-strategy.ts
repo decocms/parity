@@ -137,7 +137,8 @@ export async function runNavStrategy(
   const prodUrl: string | undefined = state.source?.prodUrl;
   // The plan step may have recorded every mode; whether the links were looked at is in this step's own end.
   // Per route, since a plan that grew has routes whose links nobody looked at. An end from before `checked` was
-  // kept names none: it costs one more look, which writes it.
+  // kept names none: with the source's navigation kept and a production URL, it costs one more look, which writes
+  // it; otherwise it counts as looked, and a route added since is looked at only when its mode is not recorded.
   const covered = readEvents(dir)
     .filter((e) => e.type === "nav-strategy-end" && Array.isArray(e.checked))
     .at(-1)?.checked as string[] | undefined;
@@ -173,14 +174,14 @@ export async function runNavStrategy(
     return end({ status: "waiting", reason: `${open.id} is open`, questionId: open.id });
 
   const run = deps.run ?? ((argv, x) => runProcess(argv, x));
-  const { git } = tools(t.dir, { env: deps.env, run }, signal);
+  const { git } = tools(t.dir, { env: deps.env, run }, signal, { untrusted: true });
   const work = mkdtempSync(join(tmpdir(), "parity-nav-"));
   const tree = join(work, "tree");
   try {
     const added = await worktreeOf(git, t.branch, tree);
     if (added.exit !== 0)
       return failed(`no worktree of ${t.branch} for spa-strategist to read: ${said(added)}`);
-    const inTree = tools(tree, { env: deps.env, run }, signal).git;
+    const inTree = tools(tree, { env: deps.env, run }, signal, { untrusted: true }).git;
     const grep = (what: string) => inTree("grep", "-lzE", what, "--", "*.tsx", "*.jsx");
     const plain = await grep(ANCHOR);
     const client = settled ? await grep(CLIENT_LINK) : { exit: 0, out: "", err: "" };

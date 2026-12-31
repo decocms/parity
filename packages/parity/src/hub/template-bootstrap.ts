@@ -90,7 +90,7 @@ export async function runTemplateBootstrap(
     });
   const { template, themeAt } = target.bootstrap;
   const run = deps.run ?? ((argv, x) => runProcess(argv, x));
-  const { gh, git } = tools(t.dir, { env: deps.env, run }, signal);
+  const { gh, git } = tools(t.dir, { env: deps.env, run }, signal, { untrusted: true });
 
   // ---- never over code -----------------------------------------------------------------------------
   const fetched = await git("fetch", "-q", "origin");

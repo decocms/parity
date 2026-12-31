@@ -368,6 +368,7 @@ describe("the setup steps after discovery", () => {
       "workflows: step phase → transpile",
       "transpile: step phase → migrate-script",
       "migrate-script: transpile #1",
+      "migrate-script: scaffold #1",
       "migrate-script: conventions #1",
       "migrate-script: workflows #1",
       "migrate-script: step phase → build-green",
@@ -394,12 +395,18 @@ describe("the setup steps after discovery", () => {
     expect(next({ phase: "transpile", pair, steps: two })).toBe("park run: transpile");
   });
 
-  it("never runs a transpiler that went through again, back in migrate-script", () => {
+  it("never runs a transpiler, or its scaffold's fixes, that went through again, back in migrate-script", () => {
     const pair = { source: "deco-fresh", target: "tanstack-deco" };
     const steps = { transpile: [end(5, "done")], conventions: [end(6, "done")] };
-    expect(next({ phase: "migrate-script", phaseAtMs: min(10), pair, steps })).toBe(
-      "conventions #1",
-    );
+    expect(next({ phase: "migrate-script", phaseAtMs: min(10), pair, steps })).toBe("scaffold #1");
+    expect(
+      next({
+        phase: "migrate-script",
+        phaseAtMs: min(10),
+        pair,
+        steps: { ...steps, scaffold: [end(6, "done")] },
+      }),
+    ).toBe("conventions #1");
     // A failure from an earlier visit is not this one's.
     expect(
       next({

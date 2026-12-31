@@ -1029,10 +1029,17 @@ asks again. One answer at a time: run a page's loop, move the phase, park a ques
   on the pair (`transpilerFor` in `src/migrate/targets/index.ts`). A pair without a transpiler goes `workflows`
   → `transpile` (which records `none`) → `porting`. A pair with one (`deco-fresh` → `tanstack-deco`) has no
   target tree before the transpiler ran, so its `workflows` and `transpile` visits run no step, and
-  `migrate-script` runs the transpiler, then `conventions` (skipped in `template-bootstrap` for that pair),
-  then `workflows`, then moves to `build-green`. A pair nobody recorded runs the pick, which fails with the reason
+  `migrate-script` runs the transpiler, then `scaffold` (`runScaffold`, `src/hub/scaffold.ts`, `scaffold-end`),
+  then `conventions` (skipped in `template-bootstrap` for that pair), then `workflows`, then moves to `build-green`.
+  `scaffold` is the "Post-`deco-migrate` checklist" of `phases/porting.md`: code writes `public/_headers`
+  (`/assets/*` immutable) and tells which other item is there at all; one `builder` dispatch renames a `Deco` theme
+  block to `Theme`, flattens the Google Fonts loader, and makes the costly scaffolded workflows opt-in when Actions
+  is on; the rename and the workflow edits are checked on disk. Every item ends as a `decision` event
+  (`surface: "scaffold"`, `done` or `not-needed`, with why); one nobody did fails the step by name. It runs once:
+  a done `scaffold` counts on every later visit, as a transpiler that went through does. A pair nobody recorded runs the pick, which fails with the reason
   instead of going to porting. A transpiler that went through is never run again, even when the run comes back to
-  `migrate-script`.
+  `migrate-script`. Each step that writes asks the preflight first, which refuses a GitHub credential that says it
+  has no `workflow` scope (the template copy and the transpiler's output carry workflow files).
 - **Navigation strategy.** `nav-strategy` runs `runNavStrategy` (`src/hub/nav-strategy.ts`, `nav-strategy-end`):
   by default (`autonomy.contract.navigation: "as-source"`) each route keeps what production does. `parity nav-modes`
   measures it (`qa/nav-strategy/measured.json`), what the owner recorded wins, and a route nothing could tell is
@@ -1051,7 +1058,9 @@ asks again. One answer at a time: run a page's loop, move the phase, park a ques
   be recorded. The page loops fix them. A later visit (the plan grew) keeps the findings of the cards still open in
   that file; a file one of them holds stays on that card, with the new routes added. The end lists the routes whose
   links were looked at (`checked`): a route added later gets that look too, also when its mode is already recorded,
-  and an end from before the list was kept costs one more look. A choice the agent leaves to
+  and an end from before the list was kept costs one more look when the source's navigation is kept (`as-source`)
+  and a production URL is recorded; otherwise that end counts as a look, and a route added since is looked at only
+  when its mode is not recorded. A choice the agent leaves to
   the owner is parked, each one once and five at most, and the agent gets every answer; the same question again is
   a failure. A plan with one
   route is `skipped`. Then the phase moves to `triage`.

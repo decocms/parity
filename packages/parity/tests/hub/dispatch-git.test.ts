@@ -1,7 +1,7 @@
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { remoteEnv, repoFacts, saveWip } from "../../src/hub/dispatch-git.ts";
+import { remoteEnv, repoFacts, saveWip, untrustedEnv } from "../../src/hub/dispatch-git.ts";
 import { git, rig } from "./dispatch.rig.ts";
 
 let r: ReturnType<typeof rig>;
@@ -102,6 +102,28 @@ describe("the credentials of a push", () => {
     writeFileSync(join(r.path, "inc"), "[credential]\n\thelper = !sh x.sh\n");
     git(r.work, "config", "include.path", join(r.path, "inc"));
     expect(await remoteEnv(r.work, "origin")).not.toHaveProperty("GH_TOKEN");
+  });
+});
+
+describe("a step's git in a tree something unvetted ran in", () => {
+  const base = { PATH: "/usr/bin", HOME: "/home/x", GH_TOKEN: "org-token", DECO_ORG: "acme" };
+  it.each([
+    [["add", "-A"]],
+    [["-c", "commit.gpgsign=false", "commit", "-m", "push"]],
+    [["-C", "/elsewhere", "archive", "HEAD"]],
+    [["diff", "--cached", "origin"]],
+  ])("runs %j with no credential", async (args) => {
+    expect(await untrustedEnv(r.work, args, base)).toEqual({ PATH: "/usr/bin", HOME: "/home/x" });
+  });
+  it("gives the token to a push to an https remote, out of the step's environment", async () => {
+    git(r.work, "remote", "set-url", "origin", "https://github.com/acme/store.git");
+    const env = await untrustedEnv(r.work, ["push", "-q", "--force-with-lease=x", "origin"], base);
+    expect(env).toMatchObject({ GH_TOKEN: "org-token", PATH: "/usr/bin" });
+    expect(env).not.toHaveProperty("DECO_ORG");
+    git(r.work, "config", "credential.helper", "!sh x.sh");
+    expect(await untrustedEnv(r.work, ["fetch", "-q", "origin"], base)).not.toHaveProperty(
+      "GH_TOKEN",
+    );
   });
 });
 

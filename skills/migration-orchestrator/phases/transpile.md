@@ -34,11 +34,13 @@ then this phase (which records that the pair has none), then `porting`.
 A pair **with** one cannot: `workflows` sets the worker's identity in
 `wrangler.jsonc`, and that file is the transpiler's output. So for
 `deco-fresh` → `tanstack-deco` the order is `workflows` (nothing to do yet) →
-`transpile` (the pick) → `migrate-script`: the transpiler, then `conventions`
-(the template step skipped it, since the branch had no code), then
-`workflows`, then `build-green`. The hub's run router follows this order
+`transpile` (the pick) → `migrate-script`: the transpiler, then `scaffold`
+(the "Post-`deco-migrate` checklist" of `phases/porting.md`, one `decision`
+per item), then `conventions` (the template step skipped it, since the branch
+had no code), then `workflows`, then `build-green`. The hub's run router follows this order
 (`src/hub/run-router.ts`, `BY_STEPS`). The transpiler runs once per migration:
-coming back to `migrate-script` never runs it again.
+coming back to `migrate-script` never runs it again, nor the `scaffold` step
+once it went through.
 
 ## `deco-fresh` → `tanstack-deco`
 

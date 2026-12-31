@@ -282,7 +282,8 @@ export interface Unsettled {
  * What is not `moved` is not therefore sent: under `sent` of a section in the server's HTML, it is `unsettled`. Only
  * what the rendered page shows and the server did not send counts against it, so content that differs from one visit
  * to the next does not. A shared link counts when the server sent it to fewer sections than hold it here: a drawer
- * or a carousel that repeats it inside one section lost nothing.
+ * or a carousel that repeats it inside one section lost nothing. And it counts against the sections whose own content
+ * mostly came later too, when there is one.
  */
 export function onlyOnServerOf(
   from: ServerDoc,
@@ -315,9 +316,22 @@ export function onlyOnServerOf(
   // Without the moved ones: what they hold is late because of them, and the menu is not in doubt for it.
   const holders = new Map<string, number>();
   for (const s of rest) for (const x of s.all) holders.set(x, (holders.get(x) ?? 0) + 1);
-  const unsettled = rest.flatMap(({ name, all }) => {
+  const late = (x: string) => (raw.get(x) ?? 0) < Math.min(live.get(x) ?? 0, holders.get(x) ?? 0);
+  const one = (x: string) => holders.get(x) === 1;
+  // A late item that several sections hold is late in one of them, not in each: a menu both servers sent whole is
+  // not in doubt because a later tile section repeats its links. It goes to the holders whose own content is late
+  // too, and to every holder when none is: then nothing tells which one it was. Only a holder that is mostly late can
+  // take it: a header whose greeting alone comes later is not where the tiles' links went.
+  const mostlyLate = (all: string[]) =>
+    all.filter((x) => !late(x)).length / all.length < t.sent && all.some((x) => one(x) && late(x));
+  const ownLate = new Set(rest.filter((s) => mostlyLate(s.all)));
+  const claimed = new Set(
+    rest.flatMap((s) => (ownLate.has(s) ? s.all.filter((x) => !one(x) && late(x)) : [])),
+  );
+  const unsettled = rest.flatMap((s) => {
+    const { name, all } = s;
     const later = all.filter(
-      (x) => (raw.get(x) ?? 0) < Math.min(live.get(x) ?? 0, holders.get(x) ?? 0),
+      (x) => late(x) && (one(x) || ownLate.has(s) || !claimed.has(x)),
     ).length;
     return (all.length - later) / all.length < t.sent ? [{ name, total: all.length, later }] : [];
   });

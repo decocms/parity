@@ -111,7 +111,7 @@ export async function runConventions(
         "target.repo, target.dir and target.branch are not all recorded: repo-setup records them",
     });
   const run = deps.run ?? ((argv, x) => runProcess(argv, x));
-  const { git } = tools(t.dir, { env: deps.env, run }, signal);
+  const { git } = tools(t.dir, { env: deps.env, run }, signal, { untrusted: true });
   const work = mkdtempSync(join(tmpdir(), "parity-conventions-"));
   const tree = join(work, "tree");
   try {

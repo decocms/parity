@@ -175,6 +175,34 @@ describe("a section nobody can settle", () => {
     expect(unsettled(r)).toEqual([]);
   });
 
+  it("is not said of a menu both servers sent whole when a late section repeats 3 of its 10 links", () => {
+    const links = Array.from({ length: 10 }, (_, i) => `<a href="/c${i}">Category ${i}</a>`);
+    const menu = `<header class="top"><a href="/">Acme</a><nav>${links.join("")}</nav></header>`;
+    const tiles = `<section class="tiles"><h2>Shop by category</h2>${links.slice(0, 3).join("")}</section>`;
+    const all = menu + tiles + FAQ;
+    for (const r of [
+      check({ raw: all }, { raw: menu + FAQ, live: all }),
+      check({ raw: menu + FAQ, live: all }, { raw: all }),
+    ]) {
+      expect(unsettled(r)).toHaveLength(1);
+      expect(unsettled(r)[0]?.details).toContain("Shop by category (");
+      expect(unsettled(r)[0]?.details).not.toContain("Acme");
+      expect(sections(r)).toMatchObject({ unsettled: 1 });
+    }
+  });
+
+  it("names the late tiles, not a header of which only the greeting comes later", () => {
+    const links = Array.from({ length: 30 }, (_, i) => `<a href="/c${i}">Category ${i}</a>`);
+    const menu = (hi: string) => `<header class="top"><nav>${links.join("")}</nav>${hi}</header>`;
+    const tiles = (l: string) => `<section class="tiles"><h2>Shop by category</h2>${l}</section>`;
+    const all = menu("<p>Hello, sign in</p>") + tiles(links.slice(0, 4).join("")) + FAQ;
+    const r = check({ raw: all }, { raw: menu("") + tiles("") + FAQ, live: all });
+    expect(r.status).toBe("warn");
+    expect(unsettled(r)[0]?.details).toContain("Shop by category (");
+    expect(unsettled(r)[0]?.details).not.toContain("Category 9");
+    expect(sections(r)).toMatchObject({ unsettled: 1 });
+  });
+
   it("is not said of the menu when the section that shares its links is a finding already", () => {
     const own = LATE.replace(
       "</section>",

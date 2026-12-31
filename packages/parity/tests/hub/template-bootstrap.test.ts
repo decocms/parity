@@ -62,9 +62,9 @@ const ENV = { ...process.env, GH_TOKEN: "org-token" };
 /** Real git on the local remote; `gh` faked; the template's tree written by the injected clone. */
 function deps(over: { template?: string; prs?: string; create?: number } = {}) {
   const gh: string[] = [];
-  const envs: NodeJS.ProcessEnv[] = [];
+  const envs: Array<{ tool: string; env: NodeJS.ProcessEnv }> = [];
   const run: Run = async (argv, o) => {
-    envs.push(o.env);
+    envs.push({ tool: argv[0] as string, env: o.env });
     if (argv[0] !== "gh") return runProcess(argv, o);
     gh.push(argv.join(" "));
     if (argv[1] === "api")
@@ -121,8 +121,13 @@ describe("template-bootstrap", () => {
     expect(state().conventions).toEqual({ packageManager: "bun" });
     expect(worktrees()).toBe(1);
     expect(f.gh).toEqual(["gh api repos/deco-sites/storefront-tanstack/commits/HEAD --jq .sha"]);
-    expect(f.envs.length).toBeGreaterThan(0);
-    expect(f.envs.every((e) => e === ENV)).toBe(true);
+    // `gh` with the caller's credential; git in the checkout and its worktree with none: the remote here is a
+    // path, which `remoteEnv` gives no token (`branch-tree.ts`).
+    expect(f.envs.filter((e) => e.tool === "gh").length).toBeGreaterThan(0);
+    expect(f.envs.filter((e) => e.tool === "git").length).toBeGreaterThan(0);
+    for (const e of f.envs)
+      if (e.tool === "gh") expect(e.env).toBe(ENV);
+      else expect(e.env).not.toHaveProperty("GH_TOKEN");
     expect(
       readEvents(dir)
         .filter((e) => e.type === "template-end")
