@@ -90,10 +90,11 @@ describe("judgeGate: each regression kind blocks (exit 1)", () => {
 
 describe("judgeGate: false positives stay quiet", () => {
   it("an uncaught error the baseline has on another page is said, not blocked; any other new one still is", () => {
-    const thrown = (key: string) => ({
+    const thrown = (key: string, script: string | null = "/assets/cart.js") => ({
       cls: "uncaught" as const,
       key: `uncaught:${key}`,
       text: "",
+      ...(script ? { script } : {}),
     });
     const at = (errors: GateEntry["errors"], pdp: GateEntry["errors"]) =>
       judgeGate({
@@ -115,6 +116,10 @@ describe("judgeGate: false positives stay quiet", () => {
     );
     expect(both.exit).toBe(1);
     expect(both.cells[0]?.reason).toBe("new uncaught: x is undefined");
+    // A generic message from another script is another defect, and so is one whose script is not known.
+    const generic = "x is not a function";
+    expect(at([thrown(generic, "/assets/menu.js")], [thrown(generic)]).exit).toBe(1);
+    expect(at([thrown(generic, null)], [thrown(generic, null)]).exit).toBe(1);
     // A section that crashes here is this page's defect, wherever else it already crashed.
     expect(at([crash("Shelf")], [crash("Shelf")]).exit).toBe(1);
   });
@@ -503,6 +508,13 @@ describe("gateErrors: the classifier's keys, third parties and noise", () => {
     ...(location ? { location } : {}),
   });
   const page = "https://shop.example.com/";
+  it("an uncaught error names its script, the same one after a rebuild moved its hash and line", () => {
+    const script = (at: string) =>
+      gateErrors([E("cart is not ready", `at f (https://shop.example.com${at})`)], page)[0]?.script;
+    expect(script("/assets/cart-Bx3kQ9_z.js:1:20")).toBe("/assets/cart.js");
+    expect(script("/assets/cart-9aZ-k2Lm.js?v=2:7:1")).toBe("/assets/cart.js");
+    expect(script("/assets/menu-Bx3kQ9_z.js:1:20")).toBe("/assets/menu.js");
+  });
   it("a section crash is keyed by the section, so a moved line number is the same defect", () => {
     const a = gateErrors(
       [E('Section "site/sections/Shelf.tsx" crashed: boom at X (a.js:10:5)')],
