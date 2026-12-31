@@ -8,6 +8,9 @@
  * (`INHERITED` in dispatch.ts lets it through the agents' scrubbed environment) and passes on to its own children. The
  * run's lease records it (`run-loop.ts`). The next holder of a lease whose holder is dead ends the processes that
  * carry that mark, and only those: a random value of a dead process can be in no other environment.
+ *
+ * What a person started from the hub and is made to outlive it (a chat, a task, a re-index: `detached`, with its exit
+ * read from a file) is started with `UNMARKED`: it is not the run's, and the next hub picks it up instead.
  */
 import { spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -16,6 +19,8 @@ import { setTimeout as delay } from "node:timers/promises";
 import { alive } from "./dir-lock.ts";
 
 export const MARK_ENV = "PARITY_HUB_MARK";
+/** Spread last into the environment of a child that has to outlive the hub. `spawn` leaves an undefined value out. */
+export const UNMARKED = { [MARK_ENV]: undefined };
 let mine: string | undefined;
 
 /** This process's mark, set in its environment the first time it is asked for. An inherited one is replaced: it is the parent's. */

@@ -558,7 +558,9 @@ paused, and the next start goes on from the record. The hub does not start it ag
 lease name the holder's pid and start time, and on the same machine a dead holder is free without waiting for any
 timeout. What the dead hub left running (its agents, its `parity` children, their browsers, a build) is found by a
 random mark the hub puts in its environment and records in the lease, and ended (SIGTERM, then SIGKILL), never by
-name; the `orphans-ended` event lists the pids, or says the system cannot tell. A recording of production swapped in
+name; the `orphans-ended` event lists the pids, or says the system cannot tell (macOS does not show the environment
+of the programs it ships: a `git` in flight ends by itself). A chat or a cockpit task outlives the hub and is not
+touched. A recording of production swapped in
 when it died is finished, or the old one put back. A line of a `.jsonl` cut by the kill is cut off at the next
 write and read past meanwhile; `migration.json` and the plan are written through a rename, so a kill leaves the old
 file whole. An agent it had running counts in `budget.maxUsd` at its own ceiling (unknown when none was recorded).

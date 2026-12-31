@@ -264,7 +264,8 @@ export async function hub(dir: string, work: string, point: Point): Promise<RunL
     );
     if (point === "fixer") {
       // What Claude Code starts and the hub's death does not stop: a process with the agent's environment.
-      const kid = spawn("sleep", ["300"], {
+      // `node`, as an agent is: macOS does not show the environment of its own binaries, `sleep` included.
+      const kid = spawn(process.execPath, ["-e", "setTimeout(() => {}, 300000)"], {
         env: env as NodeJS.ProcessEnv,
         detached: true,
         stdio: "ignore",

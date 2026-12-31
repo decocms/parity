@@ -2,7 +2,7 @@ import { type ChildProcess, spawn } from "node:child_process";
 import { once } from "node:events";
 import { afterEach, describe, expect, it } from "vitest";
 import { alive } from "../../src/hub/dir-lock.ts";
-import { MARK_ENV, endMarked, marked } from "../../src/hub/hub-mark.ts";
+import { MARK_ENV, UNMARKED, endMarked, hubMark, marked } from "../../src/hub/hub-mark.ts";
 
 const kids: ChildProcess[] = [];
 afterEach(() => {
@@ -10,7 +10,8 @@ afterEach(() => {
     if (k.exitCode === null && k.signalCode === null) k.kill("SIGKILL");
 });
 const sleeper = (env: NodeJS.ProcessEnv) => {
-  const k = spawn("sleep", ["30"], { env: { PATH: process.env.PATH, ...env }, stdio: "ignore" });
+  // Not `sleep`: macOS hides the environment of the binaries it ships, and `ps` would show no mark.
+  const k = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { env: { PATH: process.env.PATH, ...env }, stdio: "ignore" });
   kids.push(k);
   return k;
 };
@@ -31,6 +32,13 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")(
       );
       for (const k of ours) expect(alive(k.pid as number)).toBe(false);
       for (const k of others) expect(alive(k.pid as number)).toBe(true);
+    });
+
+    it("is not on a chat or a task, started to outlive the hub", () => {
+      const mark = hubMark();
+      const [run, chat] = [sleeper({ ...process.env }), sleeper({ ...process.env, ...UNMARKED })];
+      expect(marked(mark)).toContain(run.pid);
+      expect(marked(mark)).not.toContain(chat.pid);
     });
   },
 );
