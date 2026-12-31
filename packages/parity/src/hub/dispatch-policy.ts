@@ -604,6 +604,28 @@ function shell(command: string, p: Policy, approvals: Verdict[], from: string | 
 }
 
 const ASSIGNS = /^[A-Za-z_]\w*\+?=/;
+
+/**
+ * The program one simple command runs, read the way `shell` and `run` read it: past assignments, keywords and
+ * launchers (`env X=1 timeout 60 npx parity probe` → `parity probe`). For a reader that counts programs
+ * (`timeline/shell-usage.ts`): a second reading of launchers would count what this policy does not judge.
+ * `parity` stops it, because `parity exec` is a command of its own to that reader.
+ */
+export function programWords(given: Word[]): Word[] {
+  let words = given;
+  for (;;) {
+    if (words[0]?.text === "function") words = words.slice(2);
+    else if (words[0] && (ASSIGNS.test(words[0].text) || RESERVED.test(words[0].text)))
+      words = words.slice(1);
+    else if (nameOf(words[0]) === "parity") return words;
+    else {
+      const inner = launched(words);
+      if (!inner?.length) return words;
+      words = inner;
+    }
+  }
+}
+export { nameOf as programName };
 /** `GIT_EDITOR=…`: git runs the value, so it is judged as a command. */
 function setsProgram(w: Word, x: Ctx): void {
   const m =

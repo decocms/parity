@@ -1348,6 +1348,51 @@ otherwise it is null and `knownUsd` is the floor. A task never closed is counted
 agent dispatch is joined to its worker task through its id, so `--by worker` holds its model cost too. The same JSON is
 the MCP tool `COST` and the hub route `GET /api/cost[?by=…]`. Exit 0, or 2 on no data or bad input.
 
+## `parity tools` — which tools the agents used, left, and why
+
+```
+parity tools [dirs...] [--json]
+```
+
+Read by code from what the hub already stores: every tool call of every dispatch in
+`<dir>/steps/<dispatch>.jsonl`, the dispatches and the hub's own steps in `events.jsonl`. Several `.parity/` dirs (or
+target repos holding one) add up; they are numbered `m1`, `m2`… in the order given. **Names and counts only**: no
+command text, URL, path or output is printed; a file or page read again is a short hash.
+
+- **Usage**, per parity command and per agent role: calls, `--help` reads apart, dispatches, failures, refusals by the
+  policy's reason (`unreadable`, `not-granted`…, or `approval-deny` / `approval-parked`), time from start to end, and
+  the size of the output returned to the agent. Time and size are over the calls where it was the only parity
+  command; a call with two is `shared`. The commands inside `parity exec` (its heredoc, or after `--`) count as
+  themselves. The shell is read with the dispatch policy's own parser, so a `.parity/` in a path, a `parity probe`
+  inside a quoted text and a `--help` are not calls.
+- **By hand instead**, per kind: `browser-script`, `own-parser` (python/node inline), `script-file`, `fetch` (curl or
+  wget on the store), `gh`, `git`, `grep`; with the parity command that answers the same question where one does
+  (`fetch` → `html`, `browser-script` → `probe`). Failed calls that share one error are grouped by a hash of its first
+  line: one cause behind many calls.
+- **Where the text agents read came from**: the output split by source, the shell by purpose (`parity`, `read-code`,
+  `git-gh`, `fetch-store`, `measure-script`, `build-test`, `other`) and every other tool by name; the largest calls,
+  the targets read most often, and the same file or page read by several agents of one card. Reading code is work:
+  it is its own line, not waste.
+- **Told to use and left**: the commands each dispatch's agent file and brief name (recorded on `agent-start` as
+  `expects`; an older dispatch reads today's agent file and says so). For each one not used, the reason the code knows
+  (`refused`, `failed`, `failed-before`, `capability-off`), else the agent's own word from the optional
+  `toolsSkipped` of its `PARITY_RESULT` (`not-needed`, `did-not-know-how`, `too-slow`, `failed`, `output-unusable`,
+  `wrong-tool`), else `not-said`. Never guessed. `not-needed` is a fine answer: usage is not a goal.
+- **Never called**: every command of the CLI registry (read off the command tree itself) that no agent and no hub step
+  ran, with how many dispatches, migrations and phases that is over. Under 50 dispatches or 2 migrations it reads
+  `not-enough-runs`; a command told only in phases none of these migrations reached reads `phases-never-ran`. A
+  person's own calls are not recorded anywhere: `people: "not recorded"`. Nothing is proposed for deletion.
+- **Candidates**, each with counts and dispatch ids: two commands run one after the other on the same target (`join`),
+  a command that fails or is refused in 30% of 5+ calls, a command followed within 3 calls by the agent's own script
+  about the same target, and a large output (median 16k characters, or most calls cut by a `| head`/`| jq`…).
+- **Found late**: a command QA ran before refusing a card that no producer of that card (porter, fixer…) had run, and
+  how often the producer had been told to; and per command, the role and phase that called it first on each card.
+
+An unread or missing ledger, or one that lost steps, is listed with its count, and the notes say every count is a
+floor; no ledger read at all is exit 2, never a report of zeros. The same JSON is the hub route `GET /api/tools` (one
+migration) and `GET /api/tools/all` (every migration the request may see, added up; with sign-in, the active
+organization's). Exit 0, or 2 with nothing to report.
+
 ## `parity timeline` — where did the time and tokens go?
 
 A migration used to be tuned from numbers read off agent completion notices one by one.
@@ -1394,7 +1439,7 @@ Totals print how many events they come from.
 | --- | --- |
 | `agent-start` | `agent`, `id` (the dispatching tool_use_id), `task` (redacted, 120 chars), `page`, `phase`, `attempt?` (porter / fixer: the Nth dispatch on the same `card`, else `component@page`, else `page`; denied and failed dispatches are not counted; absent for every other agent — perf-optimizer included, it is re-dispatched by design — when the dispatch names none of them, and when the log outgrew the hook's 8 MB read window), `model?`, `session`, `transcript`, `capacity?` `{slots, limitedBy, load1, availableGB}` |
 | `agent-backgrounded` | `agent`, `id`, `agentId` (a background launch returns at once) |
-| `agent-stop` | `agent`, `id?`, `agentId?`, `ok?`/`signal?`/`probeGap?` (the `PARITY_RESULT` line), `durationMs?`, `toolUses?`, `lastRequestTokens?`, `agentTranscript?` |
+| `agent-stop` | `agent`, `id?`, `agentId?`, `ok?`/`signal?`/`probeGap?`/`toolsSkipped?` (the `PARITY_RESULT` line), `durationMs?`, `toolUses?`, `lastRequestTokens?`, `agentTranscript?` |
 | `review-verdict` | `verdict` (`approve` \| `changes`), `by` (`reviewer` \| `security` \| `qa`), `reasons[]` (the gate's `blockers`, else its `findings`, ≤ 8), `card?`, `page?`, `detail?` (qa's own verdict), `keys?` (one per finding, `id:<id>` or `<file>|<rule>`, only when every blocker was an object that names one: the page loop's router gives a second refusal another fixer round when all its keys are new, up to 4 refusals by one gate; plain-text blockers read as a repeat), `attempt?` (the attempt of the producer dispatch it judged: the latest producer start on the same card/page), `id`, `agentId?`, `round?`. Written by `hooks/emit-agent-lifecycle.mjs` once per gate run, from the `approved` field of its `PARITY_RESULT`; a gate that returned no `approved` (an API error, `card-reviewer`'s counts) judged nothing and writes none. A person's review is `parity event review-verdict --data '{…}'` |
 | `card-route` | `card`, `kind` (a label: `style`/`content`/`logic`/`perf`/`cls-fallback`/`sensitive`), `component?`, `route[]` (`{step, agent?, reason}`), `reason`; emitted when the triager's route is applied and again each time steps are added. `agents.minutesPerCard` joins the last kind per card to its finished runs by `component` |
 | `stale-process` | `agent`, `agentId`, `pid`, `port`, `cwd`, `command?`: a listener left running in a stopped agent's linked worktree |

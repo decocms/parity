@@ -163,6 +163,8 @@ const SETTINGS = "hub settings and accounts: they are managed with the admin tok
  */
 export const BROWSER_ONLY: Record<string, string> = {
   "/api/stream": "an open SSE stream: NEW_SINCE reads the same log by the same cursor",
+  "/api/tools": "the tool-usage block of the dashboard: not drawn in a host yet, so no tool reads it (`parity tools --json` is the same JSON)",
+  "/api/tools/all": "every migration the person may see, added up: a host is scoped to one migration",
   "/api/previews": SIDE,
   "/api/embeddable": SIDE,
   "/api/pane": SIDE,

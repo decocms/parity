@@ -18,6 +18,7 @@ import { readPrices, summarizeUsage } from "../llm/usage.ts";
 import { agentsReport } from "../timeline/agents.ts";
 import { timeReport } from "../commands/time.ts";
 import { costReport } from "../commands/cost.ts";
+import { readToolUsage } from "../commands/tools.ts";
 import { capacityView, milestonesReport } from "../hub/milestones.ts";
 import { readiness } from "../hub/readiness.ts";
 import { routesPreviewFor, routesScopeView } from "../commands/routes.ts";
@@ -210,6 +211,8 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
       const r = costReport(opts.dir, { by: url.searchParams.get("by") ?? undefined, machinePrices: opts.machinePrices?.() });
       return sendJson(res, "error" in r ? 400 : 200, r);
     }
+    // Names and counts only (`parity tools`): what the agents of this migration ran, left, and did by hand.
+    if (path === "/api/tools" && req.method === "GET") return sendJson(res, 200, toolsOnce());
     if (path === "/api/milestones" && req.method === "GET") return sendJson(res, 200, milestonesReport(opts.dir, { output, outputIsDefault }));
     if (path === "/api/capacity" && req.method === "GET") return sendJson(res, 200, capacityView(opts.dir));
     if (path === "/api/readiness" && req.method === "GET") return sendJson(res, 200, readiness(opts.dir, { output, outputIsDefault }));
@@ -612,6 +615,13 @@ export function localMigration(opts: LocalSource, version: string, seal?: Approv
   const agentsOnce = memoizeBySignature(
     () => fileSignature(opts.dir, ["events.jsonl", "llm-usage.jsonl"]),
     () => agentsReport(opts.dir, { prices: readPrices() ?? undefined }),
+    SUMMARY_TTL_MS,
+  );
+
+  // Reads every dispatch's steps ledger: recomputed when events.jsonl moves (a dispatch starts or stops), not per poll.
+  const toolsOnce = memoizeBySignature(
+    () => fileSignature(opts.dir, ["events.jsonl"]),
+    () => readToolUsage([{ dir: opts.dir, id: opts.id }]),
     SUMMARY_TTL_MS,
   );
 

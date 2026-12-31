@@ -13,6 +13,7 @@ import { ContractSection } from "./hub-contract.tsx";
 import { RunSection } from "./hub-run.tsx";
 import { RoutesSection } from "./hub-routes.tsx";
 import { MilestonesPanel, TimePanel, useMilestones } from "./hub-time.tsx";
+import { ToolsPanel } from "./hub-tools.tsx";
 import { Badge } from "@ui/components/badge.tsx";
 import { SEGMENTS, libraryRows, measureComponents } from "../lib/progress.ts";
 import { type ComponentMeasure, type HubEvent, type HubOverview, type LibComponent, type PlanOverview, type Question, type UsageSummary, type AgentsReport, pendingTasks } from "../lib/hub.ts";
@@ -615,6 +616,7 @@ export function Dashboard({ hub, plan, library, events, questions, onRefresh, on
 
       <div className="col-span-12 min-w-0"><MilestonesPanel data={ms} /></div>
       <div className="col-span-12 min-w-0"><TimePanel hub={hub} /></div>
+      <div className="col-span-12 min-w-0"><ToolsPanel refresh={hub?.summaries.length} /></div>
       <div className="col-span-12 min-w-0">
         <Section title={S.section.now}>
           <NowAgents agents={hub.agents} lost={hub.lostAgents} lostDetail={hub.lost} unpublished={hub.unpublished} />

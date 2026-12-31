@@ -166,6 +166,8 @@ import {
 import { timeCommand } from "./commands/time.ts";
 import { costCommand } from "./commands/cost.ts";
 import { timelineCommand } from "./commands/timeline.ts";
+import { toolsCommand } from "./commands/tools.ts";
+import { setRegistry } from "./timeline/registry.ts";
 import { usageCommand } from "./commands/usage.ts";
 import { varianceCommand } from "./commands/variance.ts";
 import { vitalsCommand } from "./commands/vitals.ts";
@@ -177,6 +179,8 @@ import { getPackageVersion } from "./util/version.ts";
 import { enforcePluginHandshake } from "./plugin-handshake.ts";
 
 const program = new Command();
+// `parity tools` and the hub read the command list off this tree, never off a written copy of it.
+setRegistry(program);
 
 /**
  * Printed by every deprecated command name before it delegates to the same
@@ -1366,6 +1370,17 @@ program
   .option("--no-collect", "Do not read transcripts first")
   .action((opts) => {
     process.exit(agentsCommand({ ...opts, noCollect: opts.collect === false }));
+  });
+
+program
+  .command("tools")
+  .argument("[dirs...]", "The migrations' .parity/ dirs (or their target repos) to add up (default .parity)")
+  .description(
+    "Which tools the hub's agents used, which they were told to use and left, and why. Read from the steps ledgers (<dir>/steps/<dispatch>.jsonl) and events.jsonl: per parity command and per agent role the calls, dispatches, failures, refusals by reason, time and size of the output returned to the agent (the commands inside `parity exec` count as themselves); what agents did by hand instead (own browser script, own parser, script file, fetch, gh, git, grep); where the text agents read came from, by purpose; for each command an agent file or brief told it to run and it did not, the reason the code knows (refused, failed, failed before, capability off) or the agent gave (`toolsSkipped` in PARITY_RESULT), else `not-said`; the CLI's commands nobody called, over how many dispatches, migrations and phases (`not enough runs to tell` under 50 dispatches and 2 migrations); candidates to join, fix or drop, with counts and dispatch ids; and what QA found with a command the card's producer never ran (found late). Names and counts only: no command text, URL, path or output. Exit 0, or 2 with nothing to report.",
+  )
+  .option("--json", "Emit the report as JSON", false)
+  .action((dirs, opts) => {
+    process.exit(toolsCommand(dirs, opts));
   });
 
 program

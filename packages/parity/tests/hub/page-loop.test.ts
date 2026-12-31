@@ -384,6 +384,9 @@ describe("what a step's ending reads back as", () => {
         page: "/",
         round: 0,
       });
+      // The parity command it ran, by name: `deterministic` runs `heatmap`, `measure` runs `run`.
+      const started = s.events("step-start")[0];
+      if (started?.command === "parity") expect(started.commands).toEqual([command]);
       // The same bad ending twice is a question, not a third try.
       if (then.includes("#2")) expect(out.decisions[2]).toBe(GAVE_UP);
     });

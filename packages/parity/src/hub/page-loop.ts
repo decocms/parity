@@ -33,6 +33,7 @@ import {
 import { type ParkInput, type Question, parkQuestion, readQuestions } from "../questions.ts";
 import type { OrgCredential } from "../server/hub-accounts.ts";
 import { openSteps } from "../steps/ledger.ts";
+import { leadingWords } from "../timeline/registry.ts";
 import { spanLine } from "../timeline/spans.ts";
 import { readEvents, readJson } from "./data.ts";
 import { withWriteLock } from "./dir-lock.ts";
@@ -360,7 +361,11 @@ export async function runPageLoop(
     // The real clock, as in the report it is compared with.
     const since = Date.now();
     const ran = "parity" in plan ? "parity" : "argv" in plan ? "target" : undefined;
-    startStep(dir, { ...step, cards: d.cards, round: d.round, sha: x.sha, command: ran });
+    startStep(dir, {
+      ...{ ...step, cards: d.cards, round: d.round, sha: x.sha, command: ran },
+      // By name, for `parity tools`: the step's own name (`deterministic`, `measure`) is not the command it runs.
+      ...("parity" in plan ? { commands: plan.parity.map((a) => leadingWords(a).join(" ")) } : {}),
+    });
     try {
       if ("inconclusive" in plan)
         return stopStep(dir, { ...step, outcome: "inconclusive", reason: plan.inconclusive });

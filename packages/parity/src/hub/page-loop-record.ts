@@ -100,6 +100,8 @@ export function startStep(
     sha?: string;
     /** `parity` when it ran a parity command: its failure is parity's, not GitHub's or the deploy's. */
     command?: "parity" | "target";
+    /** The parity commands it runs, by name only (`heatmap`, `route check`). */
+    commands?: string[];
   },
 ): void {
   emitEvent(dir, "step-start", s);

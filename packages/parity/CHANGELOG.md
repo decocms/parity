@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Which tools the agents use, which they leave, and why (#1081).** `parity tools [dirs...]` reads every tool call the
+  hub already stores in `.parity/steps/` and adds them up per parity command and per agent role: calls, failures,
+  refusals by reason, time and output size, with the commands inside `parity exec` counted as themselves; what agents
+  did by hand instead (own browser script, own parser, fetch, gh, git, grep); where the text they read came from, by
+  purpose. For each command an agent file or brief named and the agent did not use, the reason the code knows
+  (refused, failed, failed before, capability off), else the agent's own word in a new optional `toolsSkipped` field
+  of `PARITY_RESULT`, else "not said". It lists the commands nobody called over how many dispatches, migrations and
+  phases ("not enough runs to tell" under a floor), candidates to join, fix or drop with counts and dispatch ids, and
+  what QA found with a command the producer never ran. Names and counts only. Also `GET /api/tools`,
+  `GET /api/tools/all` and a block on the hub dashboard. `agent-start` of a hub dispatch now records the commands its
+  file and brief name (`expects`), and a page-loop `step-start` the parity commands it runs (`commands`).
+
 * **A VTEX IO page and its FastStore port are compared by structure (#1067, #482).** `server-html-parity` splits each
   page by its own platform's section roots (VTEX IO's app CSS handles, FastStore's `data-fs-*` and `data-section`,
   deco's manifest key as before) and, across two platforms, lines the sections up by name, heading, landmark, content

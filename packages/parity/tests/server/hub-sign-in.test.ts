@@ -947,6 +947,42 @@ describe("hub: sign in with Studio", () => {
     expect([member.status, (await member.json()).code]).toEqual([403, "role"]);
   });
 
+  it("the tools of every migration add up only the person's own organization's (#1081)", async () => {
+    const migrations = several();
+    for (const m of migrations)
+      if ("dir" in m && m.dir) {
+        const line = (o: object) => `${JSON.stringify({ ts: "2026-01-01T00:00:01Z", ...o })}\n`;
+        appendFileSync(
+          join(m.dir, "events.jsonl"),
+          line({ type: "agent-start", agent: "parity:fixer", id: "d-1", source: "dispatch" }),
+        );
+        mkdirSync(join(m.dir, "steps"), { recursive: true });
+        writeFileSync(
+          join(m.dir, "steps", "d-1.jsonl"),
+          line({
+            dispatchId: "d-1",
+            seq: 1,
+            type: "tool-start",
+            toolUseId: "t",
+            toolName: "Bash",
+            input: { command: "parity probe --json" },
+          }),
+        );
+      }
+    await start({ migrations }, { org: BOTH });
+    studio.orgs = [A];
+    await b.signIn();
+    b.page = A.id;
+    const all = await b.go("/api/tools/all");
+    const text = await all.text();
+    expect(all.status).toBe(200);
+    expect(JSON.parse(text).sources.map((x: { migration: string }) => x.migration)).toEqual([
+      "alpha",
+    ]);
+    expect(text).not.toContain("zebra");
+    expect(text).not.toContain(SECRET);
+  });
+
   it("a page is one loop however its slashes are typed, under the plan's own path", async () => {
     await start({ migrations: several() }, { org: BOTH, admins: ["user_boss"] });
     writeFileSync(join(dir, "migration-plan.json"), JSON.stringify({ pages: [{ path: "/x" }] }));
