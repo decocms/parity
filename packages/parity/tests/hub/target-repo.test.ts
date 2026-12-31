@@ -363,15 +363,29 @@ describe("the target repository as a step of the run", () => {
     expect(JSON.stringify([out, readEvents(dir)])).not.toContain("s3cret");
   });
 
-  it("Actions it cannot switch off are asked, once, and do not stop the run", async () => {
+  it("Actions it cannot switch off stop the run before any push, asked once, until off or kept by a person", async () => {
     setState({ autonomy: { ...CONFIRMED, authorized: ["disable-actions:acme/store"] } });
-    const f = fake([["gh api -X PUT", { exit: 1, err: "HTTP 403: Must have admin rights" }]]);
+    const f = fake([
+      ["gh api -X PUT", { exit: 1, err: "HTTP 403: Must have admin rights" }],
+      ["gh api repos/acme/store/actions/permissions", { out: "true\n" }],
+    ]);
     const out = await runTargetRepo({ dir }, f.deps);
-    expect(out).toMatchObject({ status: "ready" });
-    expect(out.status === "ready" && out.asked).toHaveLength(1);
-    await runTargetRepo({ dir }, f.deps);
-    expect(readQuestions(dir).filter((q) => q.blocks === "repo-setup: actions")).toHaveLength(1);
-    expect(state().target.actions).toBeUndefined();
+    expect(out).toMatchObject({ status: "waiting" });
+    expect((await runTargetRepo({ dir }, f.deps)).status).toBe("waiting");
+    const mine = readQuestions(dir).filter(
+      (q) => q.blocks === "repo-setup: disable-actions:acme/store",
+    );
+    expect(mine).toHaveLength(1);
+    expect(f.calls.some((c) => c.startsWith("git push"))).toBe(false);
+    expect(state().target?.actions).toBeUndefined();
+
+    // Switched off by hand: the write is still refused, and the read is what counts.
+    const off = fake([
+      ["gh api -X PUT", { exit: 1, err: "HTTP 403" }],
+      ["gh api repos/acme/store/actions/permissions", { out: "false\n" }],
+    ]);
+    expect((await runTargetRepo({ dir }, off.deps)).status).toBe("ready");
+    expect(state().target.actions).toBe("disabled");
   });
 
   it("the lockfile decides the package manager; two are asked, none is not npm", async () => {

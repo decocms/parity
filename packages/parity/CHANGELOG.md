@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+* **No push while GitHub Actions are on.** When the hub cannot switch the target repository's Actions off, the run now
+  stops before the first push and asks; it used to ask and go on, spending the organization's minutes.
+
 ### Added
 
 * **Fewer things to type in the hub's setup form (#1065).** For a store read as VTEX IO the recommended FastStore
