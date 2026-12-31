@@ -39,7 +39,7 @@ import {
   tool,
 } from "../lib/hub.ts";
 import { libraryRows, measureComponents } from "../lib/progress.ts";
-import { adminSeed, readOnly, signedIn } from "../lib/session.ts";
+import { adminSeed, asksAdminToken, readOnly } from "../lib/session.ts";
 import { S } from "../lib/strings.ts";
 import { fmtDur } from "../lib/time.ts";
 import { buildVerdict, scoreOf } from "../lib/verdict.ts";
@@ -347,7 +347,7 @@ function StateCard({
                 </p>
               ) : (
                 <>
-                  {operating && !signedIn() && (
+                  {operating && asksAdminToken() && (
                     <input
                       type="password"
                       value={ctl.admin}

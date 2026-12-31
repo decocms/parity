@@ -3,7 +3,7 @@ import { Button } from "@ui/components/button.tsx";
 import { type ExcludedItem, type HubOverview, type ReadinessItem, inHost, loadReadiness, raiseBudget } from "../lib/hub.ts";
 import { appTarget } from "../lib/app-screens.ts";
 import { excludedItems, groupReadiness, readinessAction, readinessHead, readinessNotes, readinessSummary } from "../lib/readiness.ts";
-import { adminSeed, signedIn } from "../lib/session.ts";
+import { adminSeed, asksAdminToken } from "../lib/session.ts";
 import { S, type Tone } from "../lib/strings.ts";
 import { ReadFailed, Section, Skeleton, StatusChip } from "./hub-parts.tsx";
 import { usePoll } from "./hub-time.tsx";
@@ -26,10 +26,10 @@ export function BudgetDialog({ used, total, onClose, onDone }: { used: number; t
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" role="dialog" aria-modal="true" aria-label="Aumentar orçamento">
       <div className="w-full max-w-md space-y-3 rounded-xl border border-border bg-card p-4">
         <h3 className="text-base font-semibold">Aumentar orçamento de rounds</h3>
-        <p className="text-xs text-muted-foreground">Usados {used} de {total}. {signedIn() ? "Só administradores mudam isso, e nenhum agente tem caminho até aqui." : "Só você pode mudar isso: o token de admin é o mesmo que lança migrações, e nenhum agente tem caminho até aqui."}</p>
+        <p className="text-xs text-muted-foreground">Usados {used} de {total}. {!asksAdminToken() ? "Só administradores mudam isso, e nenhum agente tem caminho até aqui." : "Só você pode mudar isso: o token de admin é o mesmo que lança migrações, e nenhum agente tem caminho até aqui."}</p>
         <label className="block text-xs">Novo total (maior que {total})<input value={n} onChange={(e) => setN(e.target.value)} inputMode="numeric" className={cls} aria-label="Novo total de rounds" /></label>
         <label className="block text-xs">Motivo<textarea value={reason} onChange={(e) => setReason(e.target.value)} rows={2} className={cls} aria-label="Motivo" /></label>
-        {!signedIn() && <label className="block text-xs">Token de admin<input type="password" value={admin} onChange={(e) => setAdmin(e.target.value)} autoComplete="off" className={cls} aria-label="Token de admin" /></label>}
+        {asksAdminToken() && <label className="block text-xs">Token de admin<input type="password" value={admin} onChange={(e) => setAdmin(e.target.value)} autoComplete="off" className={cls} aria-label="Token de admin" /></label>}
         {msg && <p role="alert" className="text-sm text-tone-bad">{msg}</p>}
         <div className="flex justify-end gap-2">
           <Button variant="outline" size="sm" onClick={onClose}>Cancelar</Button>

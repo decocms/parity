@@ -10,6 +10,7 @@
  * sees `navigation`, `rendering`, `markup` and `source.design.mode`, as if each had been set by hand.
  */
 import { DEFAULT_MILESTONE } from "../../../parity/src/migrate/milestones.ts";
+import { S } from "./strings.ts";
 
 export type Kind = "framework" | "storefront-replatform" | "commerce-backend-swap" | "new-site";
 export type PresetId = "as-is" | "faster" | "figma";
@@ -27,6 +28,8 @@ export interface Form {
   /** The current store's code. Empty = no code: the live site is the source. */
   sourceRepo: string;
   targetId: string;
+  /** The person picked it: no detection changes it. */
+  targetChosen: boolean;
   preset: PresetId;
   repoMode: "new" | "existing";
   /** owner/name of the repository to create; "" = the suggested one (`newRepoName`). */
@@ -134,6 +137,7 @@ export const emptyForm = (): Form => ({
   platform: "",
   sourceRepo: "",
   targetId: "",
+  targetChosen: false,
   preset: "as-is",
   repoMode: "new",
   newRepo: "",
@@ -188,6 +192,19 @@ export function latest() {
   let n = 0;
   return { next: () => ++n, isCurrent: (ticket: number) => ticket === n };
 }
+
+/** The destination the detection recommends: only for a store it read as VTEX IO. */
+export const recommendedTarget = (d: { platform: string; faststore?: { target: string } }) => (d.platform === "vtex-io" ? d.faststore?.target : undefined);
+
+/** The form once the store was read: the recommended destination comes selected, unless the person chose one. */
+export const detected = (f: Form, d: Parameters<typeof recommendedTarget>[0]): Form => ({
+  ...f,
+  platform: (d.platform as Platform) || "unknown",
+  targetId: f.targetChosen ? f.targetId : (recommendedTarget(d) ?? ""),
+});
+
+/** Another store in the field: what was read of the last one goes, its recommendation included. */
+export const otherStore = (f: Form, prodUrl: string, brand = prodUrl && brandOf(prodUrl)): Form => ({ ...f, prodUrl, brand, platform: "", targetId: f.targetChosen ? f.targetId : "" });
 
 // ---- derived ------------------------------------------------------------------------------------
 
@@ -370,7 +387,6 @@ export function foundLine(d: Found): string {
   if (d.login === d.checkout) out.push(`login e checkout ${OWNER[d.login] ?? d.login}`);
   else out.push(`login ${OWNER[d.login] ?? d.login}`, `checkout ${OWNER[d.checkout] ?? d.checkout}`);
   if (!d.sitemap.present) out.push("sem sitemap");
-  else if (d.sitemap.sampled !== undefined) out.push(d.sitemap.childSitemaps ? `${d.sitemap.sampled} URLs no 1º de ${d.sitemap.childSitemaps} sitemaps` : `${d.sitemap.sampled} URLs no sitemap`);
   return out.join(" · ");
 }
 
@@ -410,8 +426,9 @@ export function contractWords(f: Form, target?: { label: string; platformLogin: 
   out.push(f.sourceRepo.trim() ? `O código atual é lido, sem alterar, de ${f.sourceRepo.trim()}.` : host ? "Não há código-fonte: o site no ar é a fonte, lido por fora." : "Não há código-fonte: o arquivo do Figma é a fonte.");
   out.push(target ? `A nova loja é feita em ${target.label}${target.platformLogin ? " (login e checkout continuam na plataforma)" : ""}${f.commerce ? `, com o e-commerce ${f.commerce}` : ""}.` : "O destino ainda não foi escolhido.");
   out.push(f.repoMode === "existing" ? `O código vai para a branch ${f.targetBranch.trim()} de ${f.targetRepo.trim()}.` : f.allowCreateRepo ? `O código vai para um repositório novo, ${newRepoName(f)}, criado pela execução.` : "O código vai para um repositório novo; a execução pergunta antes de criá-lo.");
-  const scope = ["o código", f.cmsContent ? "o conteúdo do CMS" : "", f.catalog ? "o catálogo de produtos" : ""].filter(Boolean);
-  out.push(`Escopo: ${scope.join(", ")}${list(f.pages).length ? `; páginas na ordem ${list(f.pages).join(", ")}` : ""}${f.stage ? `; começando pela etapa ${f.stage}` : ""}${f.prMode === "stack" ? "; as correções se juntam numa prévia só" : f.prMode === "merge" ? "; correções revisadas entram assim que passam" : ""}.`);
+  // Its pages' content is written in the repository whether or not the CMS box is ticked (src/hub/content.ts).
+  const scope = ["o código", f.cmsContent ? "o conteúdo do CMS" : f.targetId === "faststore-deco-file" ? "o conteúdo das páginas" : "", f.catalog ? "o catálogo de produtos" : ""].filter(Boolean);
+  out.push(`Escopo: ${scope.join(", ")}${list(f.pages).length ? `; páginas na ordem ${list(f.pages).join(", ")}` : ""}${f.stage ? `; começando por ${S.form.stages[f.stage] ?? f.stage}` : ""}${f.prMode === "stack" ? "; as correções se juntam numa prévia só" : f.prMode === "merge" ? "; correções revisadas entram assim que passam" : ""}.`);
   out.push(
     `${f.navigation === "decide" ? "Um agente escolhe quais rotas navegam sem recarregar" : "Os links navegam como em produção (recarregando ou não)"}; ${f.rendering === "free" ? "as seções podem passar do servidor para o navegador, desde que a tela fique igual" : "o que produção renderiza no servidor continua lá, e o que carrega depois continua depois"}; ${f.markup === "as-source" ? "o HTML segue a estrutura de produção onde o destino permitir, sem código a mais só para isso" : f.markup === "free" ? "a estrutura do HTML é livre" : "sem regra para a estrutura do HTML"}.`,
   );
@@ -428,7 +445,7 @@ export function contractWords(f: Form, target?: { label: string; platformLogin: 
     f.mode === "supervised"
       ? "Pede sua confirmação a cada decisão."
       : f.mode === "autonomous"
-        ? `Roda sem perguntar: ${f.delegate ? "decide sozinha manter igual ou atualizar (cada decisão fica registrada e pode ser revista)" : "você decide manter igual ou atualizar"}; na dúvida, segue o caminho mais conservador.`
+        ? `Roda sem pedir confirmação; manter igual ou atualizar ${f.delegate ? "ela decide sozinha (cada decisão fica registrada e pode ser revista)" : "é decisão sua, e ela segue com o resto enquanto espera"}; na dúvida, segue o caminho mais conservador.`
         : "Quanto ela decide sozinha ainda não foi escolhido.",
   );
   return out;
