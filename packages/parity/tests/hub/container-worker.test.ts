@@ -30,6 +30,7 @@ import {
 import { readEvents } from "../../src/hub/data.ts";
 import { AGENT_LIMITS, issuesFile, promptFor } from "../../src/hub/page-loop-steps.ts";
 import { porterPrompt } from "../../src/hub/porting.ts";
+import { lendKnowing } from "../../src/hub/shared-findings.ts";
 import { type Worker, type WorkerTask, localWorker } from "../../src/hub/worker.ts";
 import { readSpans } from "../../src/timeline/spans.ts";
 import { waitFor } from "../helpers/wait-for.ts";
@@ -128,6 +129,65 @@ const WORKERS: Record<string, (mode?: string) => Worker> = {
     });
   },
 };
+
+describe("what one worker finds, the others know (#1073)", () => {
+  it("two agents run at once on two workers, and the next one, on either, gets what both found with nothing merged", async () => {
+    const say = (id: string, found: object) =>
+      writeFileSync(
+        join(r.path, `say-${id}`),
+        `PARITY_RESULT: ${JSON.stringify({ ok: true, found: [found] })}`,
+      );
+    // One names a path of the hub: in a container's brief it would refuse the task, or ship a file of `.parity/`.
+    say("d-1", {
+      topic: "install",
+      when: `the install fails in ${join(r.dir, "worktrees", "x")} on a private registry`,
+      do: "copy .npmrc.example to .npmrc first",
+    });
+    say("d-2", { topic: "start", when: "the server stops at boot", do: "set PORT=8000" });
+    const lend = (id: string, on: Worker, card: string) =>
+      lendKnowing(
+        r.dir,
+        task({
+          ...{ id, isolation: card, branch: `parity/${card}` },
+          job: { agent: "fixer", prompt: "Fix it", maxTurns: 5, maxBudgetUsd: 1, task: { card } },
+        }),
+        [],
+        (t) => on.run(t, lease()),
+      );
+    const [local, container] = [
+      WORKERS.local?.("report"),
+      WORKERS.container?.("report"),
+    ] as Worker[];
+    const both = await Promise.all([
+      lend("d-1", container as Worker, "C-1"),
+      lend("d-2", local as Worker, "C-2"),
+    ]);
+    expect(both.map((o) => o.status)).toEqual(["done", "done"]);
+    // Neither could know: they ran at the same time.
+    for (const id of ["d-1", "d-2"])
+      expect(readFileSync(join(r.path, `on-${id}`), "utf8")).toBe("Fix it");
+
+    expect((await lend("d-3", container as Worker, "C-3")).status).toBe("done");
+    expect((await lend("d-4", local as Worker, "C-4")).status).toBe("done");
+    for (const id of ["d-3", "d-4"]) {
+      const prompt = readFileSync(join(r.path, `on-${id}`), "utf8");
+      expect(prompt.startsWith("Fix it\n\n")).toBe(true);
+      expect(prompt).toMatch(
+        /- f-\w{10} \(install; not proven yet, from fixer on C-1\): when the install fails in <path> on a private registry → copy \.npmrc\.example/,
+      );
+      expect(prompt).toMatch(
+        /- f-\w{10} \(start; not proven yet, from fixer on C-2\): .*PORT=8000/,
+      );
+    }
+    expect(
+      r.events("lessons-given").map((e) => [e.dispatchId, (e.ids as string[]).length]),
+    ).toEqual([
+      ["d-3", 2],
+      ["d-4", 2],
+    ]);
+    expect(existsSync(join(r.dir, "lessons.json"))).toBe(false);
+  }, 60_000);
+});
 
 /** The model API, played here: what reached it, and with which key. */
 async function modelApi() {

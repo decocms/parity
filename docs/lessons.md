@@ -1,9 +1,10 @@
 # Lessons and the self-improvement contract
 
-Status: an evidence-gated lesson store and its read path. No loop proposes, measures or adopts
-anything on its own. This file is the contract any such loop must meet before it is built, so the
-first experiment cannot quietly become an unguarded rewrite loop. Adapted from ARTEX `RSI.md`; the
-admission rule comes from harness2 (Google Research, arXiv 2610.14224).
+Status: an evidence-gated lesson store, its read path, and the hub's findings that feed it. No loop
+changes an agent's prompt, a skill or a gate on its own. This file is the contract any such loop
+must meet before it is built, so the first experiment cannot quietly become an unguarded rewrite
+loop. Adapted from ARTEX `RSI.md`; the admission rule comes from harness2 (Google Research, arXiv
+2610.14224).
 
 ## Lessons (built)
 
@@ -21,6 +22,32 @@ id, sweep fingerprint, selector id, or `component:<plan name>`) that proved it. 
   pastes that output into `porter` and `fixer` dispatches as data, not instructions.
 - **Support is not causation.** Three runs citing a lesson are three corroborating outcomes, not a
   controlled comparison. That is why adoption below needs held-out measurement.
+
+### Findings of a run, and how one becomes a lesson (the hub)
+
+An agent the hub dispatches may end its report with `found`: how this store installs, builds, starts or
+tests, a selector, or a cause (`packages/parity/src/hub/shared-findings.ts`).
+
+| | Finding (`f-<hash>`) | Lesson (`l-<n>`) |
+| --- | --- | --- |
+| Who says so | one agent | the record: a card it served was merged, a measurement after the merge has its page at the target, and its judges passed with a `qa` or `deterministic` yes |
+| Where it is | `events.jsonl` (`lesson-proposed`) | `lessons.json`, with the run, the card, the PR and the QA verdict as evidence |
+| Given to | the next dispatch it fits, on any worker, at once, marked "not proven yet, from <role> on <card>" | the same, marked "proved" |
+| Ends | when an agent it was given to finds it wrong, a person retires it, or (a cause) its card is refused, its PR is closed or the card comes back; else with the migration | when its evidence is withdrawn, or agents on two cards find it wrong |
+
+- **Which ones fit** is decided by rules, never by a model: the signature (an error without its file, line and
+  numbers, or a check id) in what the agent has to solve; else the same component; else, for the agents that
+  write code, how the store is run. A judge gets only what its own role said about running the store, so a writer's
+  word never reaches the one that judges it. Five at most, 2,000 characters at most, one per problem. Nothing fits:
+  the prompt is what it was, byte for byte.
+- **Known problem first.** When the signature matches, the brief says so and names what solved it.
+  A check's id or an error's code alone names a kind of problem: it fits, and is never called the known one.
+- **An agent's words are data.** One line, cut, redacted, without this machine's paths, inside the untrusted-data
+  frame, and introduced as another agent's observation and not the owner's instruction.
+- **A bounce proves nothing.** What an attempt proposed no longer counts once a judge refuses its card. The
+  attempt that passes may propose it again.
+- **Does it help?** `parity lesson stats` counts what was given, what agents said they used, and the cards closed
+  at first pass with and without. Under ten closed cards on either side it says there is not enough data.
 
 ### Shared across migrations (opt-in)
 
@@ -43,6 +70,11 @@ written outside `.parity/`.
   runs it on entering `done`.
 - **Read.** `parity lesson list` prints local lessons, then shared ones for the same stack marked
   `shared:<origin>`, so porter/fixer dispatches get both.
+- **What the hub learned travels in part.** Only how a stack is installed, built, started and tested, with hosts
+  and the names in the repository and the production address taken out. A selector or a cause stays: it is about that
+  store's pages, and code cannot tell which causes are the framework's. A finding never leaves.
+- **Never for an organization.** Where people sign in, the home belongs to the machine and so to several
+  organizations: a migration of one never reads or writes it, whatever is configured.
 - **Reversal crosses the share.** Every withdrawal (`accept`, `plan verify`, `plan audit`,
   `lesson withdraw`) also withdraws this migration's rows in the shared file. Only its own rows: the
   same ref string names a different finding in another migration. A shared lesson left with no
@@ -53,8 +85,8 @@ written outside `.parity/`.
   reliable pattern for a client name, so a person reviews every line and opens the PR. It never
   writes into `skills/`; adopting it falls under the contract below.
 
-Not built: extracting lessons from findings automatically (a cue and an action are prose, so this
-is a model call, and a lesson a model writes from its own run approves itself), and evidence on
+Not built: extracting lessons from issues with a model, a store of lessons per organization, a promotion the hub
+makes by itself (`parity lesson promote` is still a command), and evidence on
 learned selectors. A selector's successes are counters per run, not findings anyone reverses, so
 there is nothing to withdraw.
 

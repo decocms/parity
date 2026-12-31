@@ -19,6 +19,7 @@ import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 import { queueSync } from "../commands/queue.ts";
 import { emitEvent } from "../events.ts";
+import { NO_SHARED_LESSONS } from "../learned/shared-home.ts";
 import { normPath } from "../migrate/coverage.ts";
 import {
   CLAIM_RENEW_MS,
@@ -36,7 +37,7 @@ import { spanLine } from "../timeline/spans.ts";
 import { readEvents, readJson } from "./data.ts";
 import { withWriteLock } from "./dir-lock.ts";
 import { recordFeedbackSignals } from "./feedback-signals.ts";
-import { gitChildEnv } from "./org-git.ts";
+import { gitChildEnv, inGitScope } from "./org-git.ts";
 import {
   type Json,
   addCards,
@@ -56,6 +57,7 @@ import {
   issuesFile,
   planStep,
   promptFor,
+  signalsOf,
   summaryArgs,
   verdictOfExit,
 } from "./page-loop-steps.ts";
@@ -74,6 +76,7 @@ import {
   idOf,
   route,
 } from "./router.ts";
+import { learnFromRecord, lendKnowing } from "./shared-findings.ts";
 import { type Worker, type WorkerTask, lendTo, runProcess } from "./worker.ts";
 
 /** What the loop asks GitHub. Every one throws when it cannot answer: "no PR" and "no reply" are not the same. */
@@ -244,7 +247,16 @@ export async function runPageLoop(
     if (!r.ok) throw new Error(`the question could not be written: ${r.error}`);
   };
 
-  const lend = (task: WorkerTask) => lendTo(deps.worker, task, signal, deps.renewMs);
+  const lend = (task: WorkerTask, signals: string[] = []) =>
+    lendKnowing(dir, task, signals, (t) => lendTo(deps.worker, t, signal, deps.renewMs));
+  /** Lessons are beside the page's work: what cannot be read or written now is looked at again by the next loop. */
+  const learn = () => {
+    try {
+      learnFromRecord(dir, load());
+    } catch (e) {
+      console.error(`[page-loop] ${o.page}: nothing was learned: ${(e as Error).message}`);
+    }
+  };
 
   /** The PR a writer opened, put on its cards. Without it the router would send the writer again. */
   async function link(state: RouterState): Promise<void> {
@@ -290,24 +302,28 @@ export async function runPageLoop(
         return closeAgent(dir, by, "failed", `the measurement could not be read (${why})`);
       }
     }
-    const out = await lend({
-      id,
-      isolation: d.isolation,
-      branch: x.branch,
-      write,
-      job: {
-        agent: d.agent,
-        prompt: promptFor(d, { ...x, measured }),
-        ...limits,
-        task: {
-          page: d.page,
-          round: d.round,
-          attempt: d.attempt,
-          card: d.cards.join("+") || undefined,
-          component: x.cards.find((c) => c.component)?.component,
+    const known = { ...x, measured };
+    const out = await lend(
+      {
+        id,
+        isolation: d.isolation,
+        branch: x.branch,
+        write,
+        job: {
+          agent: d.agent,
+          prompt: promptFor(d, known),
+          ...limits,
+          task: {
+            page: d.page,
+            round: d.round,
+            attempt: d.attempt,
+            card: d.cards.join("+") || undefined,
+            component: x.cards.find((c) => c.component)?.component,
+          },
         },
       },
-    });
+      signalsOf(d, known),
+    );
     if (d.agent === "triager" && out.status === "done") saveRoutes(issues, out.text);
     closeAgent(dir, by, out.status, out.reason);
     // A person may have merged or closed its PR while it worked; read once at the start, the loop would judge
@@ -545,6 +561,8 @@ export async function runPageLoop(
     } else {
       await deps.github.sync();
       await link(load().state);
+      // Before anything is given: a merge or a reversal since the last loop changes what still stands.
+      learn();
     }
     let last = "";
     while (!ending && !signal.aborted) {
@@ -601,6 +619,7 @@ export async function runPageLoop(
   } finally {
     end = ending ?? { end: "paused", why: "stopped", reason: aborted() };
     clearInterval(beat);
+    learn();
     feedback = recordFeedbackSignals(dir);
     emitEvent(dir, "page-loop-end", {
       page: o.page,
@@ -680,7 +699,11 @@ export const parityProcess =
     let env: NodeJS.ProcessEnv;
     try {
       // Its `gh` and `git` too: a signed-in organization's, never the machine's logins (org-git.ts).
-      env = gitChildEnv({ ...process.env, ...own?.env });
+      env = gitChildEnv({
+        ...process.env,
+        ...own?.env,
+        ...(inGitScope() ? { [NO_SHARED_LESSONS]: "1" } : {}),
+      });
     } catch (e) {
       return { exit: null, out: "", err: (e as Error).message };
     }

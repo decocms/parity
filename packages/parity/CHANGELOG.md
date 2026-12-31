@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **What one hub agent finds out, the others know (#1073).** An agent of a page loop or of porting can report what it
+  worked out (how the store installs, builds, starts or tests, a selector, a cause). The hub gives it to the next
+  dispatch it fits, on any worker, marked as not proven, and says when the problem at hand is one already worked out. It
+  becomes a lesson in `lessons.json` only when the change was merged, measured at the target and passed QA; a refusal or
+  a reversal withdraws it. `parity lesson stats` (also `parity lessons stats`) shows what was given and used, and the
+  cards closed at first pass with and without. A signed-in organization's migration no longer reads or writes the
+  machine's shared lessons home. See `docs/lessons.md`.
 * **The cost and the time of every step (#1072).** The hub's workers write spans on the event log (`span-start` /
   `span-stop`, or one `span` line with its duration): the task, with the worker that ran it, its kind and size, the
   wait for its slot, the checkout, the install (and whether its cache was warm), the build or gate command, and the
