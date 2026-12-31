@@ -923,7 +923,7 @@ exits 2; the hub's page-loop and run-loop routes answer 409). Nothing falls back
 The last one is a probe container behind the same wall as a task: every dispatch sets
 `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, and on Linux Claude Code then refuses to start without bubblewrap and a user
 namespace, which an unprivileged container without capabilities does not give. Today's image fails it: no agent
-runs in a container until the owner decides how the agent's shell is kept from the model credential there.
+runs in a container until the model credential no longer has to enter it (#967).
 
 **What a container gets.** The image is the hub's own build (`docker build -t parity-worker:<tag> -f
 packages/parity/Dockerfile.worker .`): a container whose parity is another version fails its task and says so.

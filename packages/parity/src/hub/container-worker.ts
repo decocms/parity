@@ -155,7 +155,7 @@ const WALL = [
  * (the agent reads pages nobody vetted, so its shell must not hold the model credential), and on Linux Claude Code
  * then refuses to start without bubblewrap, which needs a user namespace. Behind `WALL` Docker gives none: every
  * agent task would fail two seconds in, each retried and then parked, before anyone read why. Asked once, in a
- * container with the same wall. Turning the scrub off in a container is the owner's call, not a fallback.
+ * container with the same wall. The scrub is never turned off as a fallback: the credential would be in reach.
  */
 export async function agentPreflight(image: string, docker = "docker"): Promise<string | null> {
   const probe =
