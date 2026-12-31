@@ -3672,10 +3672,10 @@ Also reads browser memory per page and viewport, on each side, into `report.json
 - Each reading is a fresh browser context. The page loads and settles; the Chrome DevTools Protocol forces a garbage
   collection (`HeapProfiler.collectGarbage`), then reads the JS heap (`Runtime.getHeapUsage`), DOM nodes and event
   listeners (`Memory.getDOMCounters`): `settled`.
-- Then it leaves and comes back in the same document, the way a client-side router changes page: a history entry
-  pushed with `popstate`, then `history.back()`, to another measured page. One warm-up cycle, then 3 cycles, then a
-  second reading: `growth`. A real leak grows here. A full navigation starts a new heap, so a multi-page site shows
-  no growth, truthfully. A page that reloads when left has `growth: null` and says why in `reason`.
+- Then it leaves and comes back in the same document: a click on a real same-site link (to another measured page when
+  one is linked), then `history.back()`. One warm-up cycle, then 3 cycles, then a second reading: `growth`. A real leak
+  grows here. A page whose links load a new document, or with no link to leave by, has `growth: null` and says so in
+  `reason`: never a zero.
 - `readings`: at least 5, or `--runs` when higher. Each metric is a median and a spread (max − min). With fewer than
   2 readings (a page that failed to load, or loaded once), `settled` and `growth` are null and `reason` says why: it
   is inconclusive, never a zero.

@@ -7,10 +7,10 @@
  *     what the page keeps, not what it has not freed yet: `Runtime.getHeapUsage` (the page's JS heap) and
  *     `Memory.getDOMCounters` (DOM nodes, event listeners).
  *   - Growth is read after leaving and coming back `cycles` times IN THE SAME DOCUMENT, counted after one warm-up
- *     cycle: a history entry pushed and announced with `popstate`, then `history.back()`. That is how a client-side router (TanStack, React Router)
- *     changes page, and the only leaving a leak survives: a full navigation starts a new heap, so a multi-page site
- *     shows no growth here, truly. A page that reloaded instead (its router refused the entry) has no growth to read,
- *     and says so; it is never a zero.
+ *     cycle: a click on a real same-site link, then `history.back()`. A click, not a made-up `popstate`: Next's router
+ *     ignores an entry it did not push, so the page would never leave and a leak would read as zero. A page whose
+ *     links load a new document (no client-side router), or with no link to leave by, has no growth to read, and says
+ *     so; it is never a zero.
  *   - At least two readings: one has no spread, so it can never tell a change from noise. A page that did not load is
  *     not a reading. Fewer than two leave `settled` and `growth` null with the reason.
  *   - A difference counts only when the two bands (median ± spread) do not overlap, i.e. beyond the two spreads
@@ -53,7 +53,7 @@ async function settle(page: Page, ms: number) {
   await page.waitForTimeout(ms);
 }
 
-/** One fresh load: settled, then after the cycles. `growth: null` = the page reloaded when left. */
+/** One fresh load: settled, then after the cycles. `growth: null` = it could not leave and come back in one document. */
 async function reading(
   ctx: BrowserContext,
   url: string,
@@ -69,36 +69,56 @@ async function reading(
       (window as unknown as { __parityMemory?: number }).__parityMemory = 1;
       return location.pathname + location.search;
     });
+    /** Leaves by a link and comes back; false = no link, or the link loaded another document. */
     const cycle = async () => {
-      await page.evaluate((away) => {
-        history.pushState(null, "", away);
-        dispatchEvent(new PopStateEvent("popstate", { state: null }));
+      const left = await page.evaluate((away) => {
+        const links = [...document.querySelectorAll<HTMLAnchorElement>("a[href]")].filter(
+          (l) =>
+            l.origin === location.origin &&
+            l.pathname !== location.pathname &&
+            (!l.target || l.target === "_self") &&
+            !l.hasAttribute("download"),
+        );
+        // Another link only when none goes to `away`, and never one that acts on the visitor's session.
+        const link =
+          links.find((l) => l.pathname === away) ??
+          links.find(
+            (l) => !/log-?out|sign-?out|sair|account|conta|login|cart|checkout|api\//i.test(l.pathname),
+          );
+        link?.click();
+        return !!link;
       }, o.away);
+      if (!left) return false;
+      await page.waitForFunction((h) => location.pathname + location.search !== h, home, {
+        timeout: o.timeoutMs,
+      });
       await settle(page, o.settleMs);
+      const same = () =>
+        page.evaluate(
+          () => (window as unknown as { __parityMemory?: number }).__parityMemory === 1,
+        );
+      if (!(await same())) return false;
       await page.evaluate(() => history.back());
       await page.waitForFunction((h) => location.pathname + location.search === h, home, {
         timeout: o.timeoutMs,
       });
       await settle(page, o.settleMs);
+      return same();
     };
     try {
       // One cycle before growth's own baseline: the first visit to the other route loads its code and fills the
       // router's caches, and Playwright installs its helpers in the page (13 listeners on a page with none): neither
       // is a leak, and only the cycles after it repeat.
-      await cycle();
+      if (!(await cycle())) return { settled, growth: null };
       const from = await sample(page);
-      for (let i = 0; i < o.cycles; i++) await cycle();
-      const same = await page.evaluate(
-        () => (window as unknown as { __parityMemory?: number }).__parityMemory === 1,
-      );
-      if (!same) return { settled, growth: null };
+      for (let i = 0; i < o.cycles; i++) if (!(await cycle())) return { settled, growth: null };
       const after = await sample(page);
       return {
         settled,
         growth: Object.fromEntries(METRICS.map((m) => [m, after[m] - from[m]])) as Sample,
       };
     } catch {
-      // The document went away under the cycles (a router that reloads on an entry it did not push).
+      // The document went away under the cycles, or the click changed no route.
       return { settled, growth: null };
     }
   } catch (e) {
@@ -153,7 +173,7 @@ export async function measureMemory(
     ...(errors.length ? [`failed: ${[...new Set(errors)].join("; ")}`] : []),
     ...(settled && !growth
       ? [
-          `the page reloaded when left in ${got.length - grown.length} of ${got.length} loads: no growth to read`,
+          `no link left the page and came back in the same document in ${got.length - grown.length} of ${got.length} loads: no growth to read`,
         ]
       : []),
   ];
@@ -176,7 +196,9 @@ export function compareMemory(
   const fell: string[] = [];
   const rose: string[] = [];
   const parts = (["settled", "growth"] as const).filter((k) => before?.[k] && after?.[k]);
-  if (!before?.settled || !after?.settled) return { verdict: "inconclusive", fell, rose };
+  // Growth read before and not after: the leak may still be there, unseen.
+  if (!before?.settled || !after?.settled || (before.growth && !after.growth))
+    return { verdict: "inconclusive", fell, rose };
   for (const k of parts)
     for (const m of METRICS) {
       const a = before[k]?.[m] as MemoryStat;

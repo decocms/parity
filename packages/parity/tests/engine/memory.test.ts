@@ -12,6 +12,14 @@ import {
 } from "../../src/engine/memory.ts";
 import type { MemoryReading } from "../../src/types/schema.ts";
 
+/** A client-side router as Next and TanStack do it: a link's click pushes an entry, and a `popstate` with none is ignored. */
+const ROUTER = `<a href="/elsewhere">away</a><script>
+  history.replaceState({ app: 1 }, "");
+  document.querySelector("a").addEventListener("click", (e) => {
+    e.preventDefault();
+    history.pushState({ app: 1 }, "", "/elsewhere");
+  });
+</script>`;
 /**
  * Real Chromium, real CDP, pages served here. `/leak` behaves like a client-side route that subscribes on mount and
  * never unsubscribes: each return to it (a `popstate` back to its path) retains a few MB, 200 nodes and 20 listeners.
@@ -27,13 +35,13 @@ const LEAK = `<script>
     for (let i = 0; i < 200; i++) box.appendChild(document.createElement("span"));
     window.kept.push(box, big);
   };
-  addEventListener("popstate", () => { if (location.pathname === "/leak") mount(); });
+  addEventListener("popstate", (e) => { if (e.state && location.pathname === "/leak") mount(); });
   mount();
-</script><p>leak</p>`;
+</script><p>leak</p>${ROUTER}`;
 const NOISY = `<script>
   window.kept = Array.from({ length: Math.floor(Math.random() * 40000) }, (_, i) => ({ i }));
   addEventListener("popstate", () => {});
-</script><p>noisy</p>`;
+</script><p>noisy</p>${ROUTER}`;
 
 let server: Server;
 let base = "";
@@ -45,6 +53,9 @@ beforeAll(async () => {
     res.setHeader("content-type", "text/html");
     if (req.url === "/leak") return res.end(LEAK);
     if (req.url?.startsWith("/noisy")) return res.end(NOISY);
+    if (req.url === "/multi") return res.end('<a href="/elsewhere">away</a>');
+    if (req.url === "/elsewhere") return res.end("<p>elsewhere</p>");
+    if (req.url === "/alone") return res.end("<p>no link</p>");
     // Loads once, then fails: one reading only.
     if (req.url === "/flaky" && flaky++ === 0) return res.end("<p>once</p>");
     res.statusCode = 500;
@@ -84,6 +95,15 @@ describe("browser memory, measured", () => {
     expect(likelyLeak(b)).toEqual([]);
   }, 60_000);
 
+  it("reads no growth, never a zero, where links load a new document or there is none to leave by", async () => {
+    for (const path of ["/multi", "/alone"]) {
+      const r = await measure(path, 2);
+      expect(r.settled, path).not.toBeNull();
+      expect(r.growth, path).toBeNull();
+      expect(r.reason, path).toContain("no growth to read");
+    }
+  }, 60_000);
+
   it("is inconclusive, never zero, on a page that fails to load or reads once", async () => {
     const down = await measure("/down", 2);
     expect(down).toMatchObject({ readings: 0, settled: null, growth: null });
@@ -120,6 +140,11 @@ describe("comparing two memory readings", () => {
     expect(r.verdict).toBe("better");
     expect(r.fell).toHaveLength(2);
     expect(compareMemory(read([6 * MB, MB / 2]), read([10 * MB, MB / 2])).verdict).toBe("worse");
+  });
+
+  it("growth read before and lost after is inconclusive: the leak may still be there", () => {
+    const b = read([10 * MB, 0], [6 * MB, 0]);
+    expect(compareMemory(b, { ...read([5 * MB, 0]), growth: null }).verdict).toBe("inconclusive");
   });
 
   it("needs two readings for a spread", () => {
