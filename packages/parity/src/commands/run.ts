@@ -2175,6 +2175,7 @@ async function runCommandInner(
     }
 
     const {
+      products,
       allIssues,
       acceptance,
       remainingIssues,
@@ -2341,6 +2342,7 @@ async function runCommandInner(
       siteKind,
       moduleVerdicts: moduleVerdicts.length > 0 ? moduleVerdicts : undefined,
       ...(notCovered.length ? { notCovered } : {}),
+      ...(products.length ? { products } : {}),
       acceptedFindings:
         acceptance.accepted > 0 || acceptance.stale.length > 0
           ? {
@@ -2362,6 +2364,7 @@ async function runCommandInner(
           warmLoads: warmLoadsNow(),
           candHealth,
           flowsSkipped,
+          products,
         }),
       ),
       candHealth,

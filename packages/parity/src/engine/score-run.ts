@@ -1,6 +1,11 @@
 import { pairCaptures } from "../checks/lib/pairing.ts";
 import { moduleOfCheck } from "../checks/modules.ts";
-import { applyAcceptedFindings, withoutAccepted } from "../diff/expected-divergence.ts";
+import {
+  applyAcceptedFindings,
+  applyProductDivergence,
+  withoutAccepted,
+} from "../diff/expected-divergence.ts";
+import { type ProductMatch, productMatch } from "../diff/product-identity.ts";
 import type { CheckResult, ExpectedDivergence, Issue, ParityIgnore, PageCapture } from "../types/schema.ts";
 import { isExcluded } from "../scope/capabilities.ts";
 import { computeCompositeVerdict, computeModuleVerdicts, computeVerdict } from "./verdict.ts";
@@ -17,12 +22,20 @@ import { computeCompositeVerdict, computeModuleVerdicts, computeVerdict } from "
 export function scoreChecks(
   results: CheckResult[],
   ignore: Pick<ParityIgnore, "expectedDivergences">,
-  pages: { prodPages: PageCapture[]; candPages: PageCapture[] },
+  pages: {
+    prodPages: PageCapture[];
+    candPages: PageCapture[];
+    /** `--different-product`, as the checks read it (`CheckContext.differentProduct`). */
+    differentProduct?: boolean | string[];
+  },
   planRules: ExpectedDivergence[] = [],
 ) {
   // An excluded check was never a unit of this run: left in, a module the run turned off
   // would be reported as `modulesNotMeasured`, a gap instead of a choice.
   const checks = results.filter((c) => !isExcluded(c));
+  // Two different products on a page: its product values are not defects (#1067). Before anything reads the
+  // issues, so the score, top issues and acceptance all see them as not compared. Same in a replay.
+  const products = applyProductDivergence(checks, productMatches(pages));
   const allIssues = checks.flatMap((c) => c.issues);
   // User-accepted (as-is) findings stay in the report, tagged; everything that measures remaining
   // work — top issues, headline verdict, --fail-on — reads `remainingChecks` instead (#481).
@@ -49,6 +62,7 @@ export function scoreChecks(
   const scored = scoreOf(remainingChecks, remainingIssues);
   if (acceptance.accepted > 0) scored.verdict.rawScore = scoreOf(checks, allIssues).verdict.score;
   return {
+    products,
     allIssues,
     acceptance,
     remainingChecks,
@@ -57,4 +71,21 @@ export function scoreChecks(
     moduleVerdicts: scored.moduleVerdicts,
     verdict: scored.verdict,
   };
+}
+
+/** One answer per page path, from its first viewport that can tell: every viewport of a path shows one product. */
+function productMatches(pages: Parameters<typeof scoreChecks>[2]): Map<string, ProductMatch> {
+  const out = new Map<string, ProductMatch>();
+  for (const pair of pairCaptures(pages.prodPages, pages.candPages).pairs) {
+    const path = pair.key.split("::")[0] ?? pair.key;
+    if (out.has(path) && out.get(path)?.answer !== "unknown") continue;
+    const m = productMatch(
+      path,
+      pair.prod.html || pair.prod.serverHtml,
+      pair.cand.html || pair.cand.serverHtml,
+      pages.differentProduct,
+    );
+    out.set(path, m);
+  }
+  return out;
 }
