@@ -10,20 +10,29 @@
  *     wrote nothing because it found nothing ends `unsourced`, never `written`.
  *   - Order: the CMS snapshot (`cms export --branch main`) before the first write, recorded as `cms.snapshot` and
  *     never taken again; one working branch, recorded as `cms.branchId`, never `main`; then one `cms-writer` per page;
- *     then the read back (`cms status` lists the entry as new or changed, and `push` did not say it renders nothing);
- *     then the page's status. Publishing to production is not in this file: `cms-writer` never passes `--allow-main`,
- *     and a call that would is the dispatch policy's approval (`dispatch-policy.ts`, `cms-publish`).
+ *     then the read back (`cms status` lists the entry as new or changed, and the entry pulled from the branch answers
+ *     the page's path and holds the source's sections, as far as their names can be compared: `compareEntry`); then the
+ *     page's status. Publishing to production is not in this file.
+ *   - "Never `main`" is a rule of the tools, not of the credential. The organization's CMS token opens the whole
+ *     account, and it is in the agent's environment. What holds it: the CLI refuses `main` without `--allow-main`, the
+ *     agent is told never to pass it, and the dispatch policy holds a command that would for the owner
+ *     (`dispatch-policy.ts`, `cms-publish`). The policy reads the text of shell commands: a script the agent writes to
+ *     a file and runs is not read.
+ *   - A page with no entry in the CMS: the agent creates nothing, and one question lists all of them. A create reaches
+ *     `main` whatever the branch (the CLI copies an entry), so it needs that yes, and the policy lets through only the
+ *     create of the page that has it.
  *   - Nothing is written before the contract authorises it (`cms-write` in `autonomy.authorized`) or the owner
  *     answered `write` to the one question that asks. A missing credential or a login only a person can do parks one
  *     question for the whole step, never one per page.
  *   - A field split, renamed or dropped: `decisions: delegated` writes the conservative mapping and logs each as a
- *     delegated `decision`; `owner` parks that page's mapping, writes nothing for it, and the other pages go on.
- *   - A page confirmed by the read back is never dispatched again; a dispatch with no record after it (killed) is
- *     told so, and diffs before it pushes. A page that failed twice is left `code` with its reason.
+ *     delegated `decision`; `owner` parks that page's mapping, also when the agent wrote it anyway, and the other
+ *     pages go on.
+ *   - A page confirmed by the read back is never dispatched again. Every other try after a first one is told how that
+ *     one ended and the entry it left, and diffs before it pushes. A page that failed twice is left `code` with why.
  *   - A written page keeps its status: `done` without a measurement is a person's decision to the run router
  *     (`run-router.ts`, "A person's `done`"), and the page loop that measures it is what closes it.
  */
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
@@ -79,6 +88,9 @@ export const CMS_WRITE = "cms-write";
 const ASK_WRITE = "content: cms-write";
 const ASK_LOGIN = "content: cms login";
 const ASK_TOKENS = "content: tokens";
+const ASK_CREATE = "content: create the missing entries";
+/** Characters of pages that question lists: a question holds 2,000, and a yes covers only what was shown. */
+const LISTED = 1000;
 const mappingOf = (page: string) => `content: mapping ${page}`;
 /** Two failures of a page and it is left `code` with the last reason: the same rule as a step's. */
 const MAX_TRIES = 2;
@@ -97,6 +109,73 @@ const Answer = z.object({
   login: z.boolean().optional(),
   mapping: Mapping.optional(),
 });
+
+/** A section's name, without its path or its field: `site/sections/Hero.tsx` and `Hero.subtitle` are both `Hero`. */
+const sectionName = (s: string) => s.split(/[.[]/)[0]?.split("/").at(-1) ?? s;
+const plain = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+const strings = (v: unknown): string[] =>
+  typeof v === "string" ? [v] : v && typeof v === "object" ? Object.values(v).flatMap(strings) : [];
+
+/**
+ * Whether a pulled entry is this page's and holds its content: `wrong` when it shows that it is not, `unchecked` for
+ * what it cannot show. A section counts as missing only when the target declares one of that name for the content type
+ * (`declared`, null = not readable) and no mapping moved it: the porter may have renamed it, and a header or a lazy
+ * wrapper of the source is no section of the page's entry.
+ */
+function compareEntry(
+  data: Json,
+  page: { path: string; contentType: string; sections: string[] },
+  declared: string[] | null,
+  mapping: z.infer<typeof Mapping>,
+): { wrong?: string; unchecked: string[] } {
+  const unchecked: string[] = [];
+  const same = (s: string) => normPath(s).toLowerCase() === normPath(page.path).toLowerCase();
+  // A leaf is a plain value, or a locale switch with a value per locale: any locale's counts.
+  const slugs = [data.slug, data.seo?.slug]
+    .flatMap((v) => strings(v && typeof v === "object" ? [v.defaultCase, v.cases] : v))
+    .filter(Boolean);
+  if (!slugs.length) {
+    // A home or a search page has one entry and no slug. A landing page is found by nothing else.
+    if (page.contentType === "landingPage") return { wrong: "has no slug", unchecked };
+    unchecked.push("slug");
+  } else if (!slugs.some(same))
+    return { wrong: `answers ${slugs[0]}, not ${page.path}`, unchecked };
+
+  // A flat list or a keyed collection; an array has a `values` of its own.
+  const list: Json[] = Array.isArray(data.sections)
+    ? data.sections
+    : Object.values(data.sections?.values ?? {});
+  const has = new Set(list.map((s) => plain(String(s?.$componentKey ?? ""))));
+  has.delete("");
+  if (page.sections.length && !has.size) return { wrong: "has no section", unchecked };
+  const known = new Set(declared?.map(plain));
+  const missing: string[] = [];
+  for (const name of new Set(page.sections.map(sectionName))) {
+    const key = plain(name);
+    if (has.has(key)) continue;
+    const moved = mapping.some(
+      (m) =>
+        plain(sectionName(m.from)) === key &&
+        (m.to ? plain(sectionName(m.to)) !== key : !/[.[]/.test(m.from.replace(/\.[jt]sx?$/, ""))),
+    );
+    if (known.has(key) && !moved) missing.push(name);
+    else unchecked.push(`section ${name}`);
+  }
+  return missing.length ? { wrong: `lacks ${missing.join(", ")}`, unchecked } : { unchecked };
+}
+
+/** The sections the target's code declares for a content type: the file `parity cms doctor` reads, the same way. */
+function declaredSections(tree: string, contentType: string): string[] | null {
+  const pages = join(tree, "cms", "faststore", "pages");
+  const wanted = `cms_content_type__${contentType}.jsonc`.toLowerCase();
+  const file = existsSync(pages) && readdirSync(pages).find((f) => f.toLowerCase() === wanted);
+  if (!file) return null;
+  // Scanned, not parsed: it is JSONC. Before `sections` there is only what the type extends.
+  const text = readFileSync(join(pages, file), "utf8");
+  const at = text.indexOf('"sections"');
+  if (at < 0) return null;
+  return [...text.slice(at).matchAll(/"#\/components\/([\w-]+)"/g)].map((m) => m[1] as string);
+}
 
 /** `parity cms` as a child of this process, with the organization's CMS credential and nothing of the machine's. */
 export const cmsProcess =
@@ -325,6 +404,16 @@ export async function runContent(
   const fails: string[] = [];
   const declined: string[] = [];
   const held: Question[] = [];
+  /** Pages the target's CMS has no entry for, and nobody was asked about yet. */
+  const missing: string[] = [];
+  const decline = (path: string, q: Question, what: string) => {
+    emitEvent(dir, "content-page", {
+      ...{ page: path, status: "declined", question: q.id },
+      reason: `${q.id} was answered "${q.answer}": ${what}`,
+    });
+    leaveCode([path]);
+    declined.push(path);
+  };
   try {
     const added = await worktreeOf(git, t.branch, tree);
     if (added.exit !== 0)
@@ -356,12 +445,24 @@ export async function runContent(
       }
       const approved = mq?.status === "answered" && /^\s*write\b/i.test(mq.answer ?? "");
       if (mq?.status === "answered" && !approved) {
-        emitEvent(dir, "content-page", {
-          ...{ page: path, status: "declined", question: mq.id },
-          reason: `${mq.id} was answered "${mq.answer}": the mapping is not written`,
-        });
-        leaveCode([path]);
-        declined.push(path);
+        decline(path, mq, "the mapping is not written");
+        continue;
+      }
+      const cq = questions
+        .filter((q) => q.blocks === ASK_CREATE && q.routes?.includes(path))
+        .at(-1);
+      if (cq?.status === "open") {
+        held.push(cq);
+        continue;
+      }
+      const create = cq?.status === "answered" && /^\s*create\b/i.test(cq.answer ?? "");
+      if (cq && !create) {
+        decline(path, cq, "no entry is created for the page");
+        continue;
+      }
+      // Its run ended before it asked, or the question had no room for it.
+      if (!cq && lastRecord?.noEntry) {
+        missing.push(path);
         continue;
       }
       // Tokens, as porting reads them: the timeline's reading or the ledger, whichever is higher.
@@ -383,11 +484,10 @@ export async function runContent(
         );
 
       const source = decofileOf(path) as NonNullable<ReturnType<typeof decofileOf>>;
-      // A dispatch with no record after it was killed mid-way, maybe after its push.
-      const interrupted =
-        readEvents(dir)
-          .filter((e) => /^content-(dispatch|page)$/.test(e.type) && e.page === path)
-          .at(-1)?.type === "content-dispatch";
+      // Any earlier dispatch may have pushed, one that ended `failed` or `held` too (its turns ran out, the read back
+      // did not answer), and only one that was killed leaves no record.
+      const resumed = readEvents(dir).some((e) => e.type === "content-dispatch" && e.page === path);
+      const pushed = mine.filter((e) => e.entry).at(-1);
       emitEvent(dir, "content-dispatch", { page: path, branch });
       let res: DispatchResult;
       try {
@@ -405,14 +505,28 @@ export async function runContent(
                 branch,
                 decisions: state.autonomy?.decisions === "delegated" ? "delegated" : "owner",
               }),
-              ...(interrupted ? [skillPart("dispatch", "content-resume")] : []),
+              ...(resumed
+                ? [
+                    skillPart("dispatch", "content-resume", {
+                      entry: String(pushed?.entry ?? "none recorded"),
+                      commit: String(pushed?.commit ?? "none recorded"),
+                      ended: lastRecord
+                        ? `${lastRecord.status}: ${lastRecord.reason}`
+                        : "no record",
+                    }),
+                  ]
+                : []),
               ...(approved && mq
                 ? [skillPart("dispatch", "content-approved", { id: mq.id, asked: mq.question })]
+                : []),
+              ...(create
+                ? [skillPart("dispatch", "content-create", { id: cq.id, page: path, branch })]
                 : []),
             ].join("\n\n"),
             cwd: tree,
             ...(AGENT_LIMITS["cms-writer"] as { maxTurns: number; maxBudgetUsd: number }),
             task: { phase: "content", page: path, attempt: tries.length + 1 },
+            ...(create ? { cmsCreate: path } : {}),
             credential: o.credential,
             tools: o.tools,
             approvals: o.approvals,
@@ -465,19 +579,33 @@ export async function runContent(
         leaveCode([path]);
         return loginQuestion(a.blocked ?? a.signal);
       }
+      // Creating reaches `main` at once, so it is the owner's, asked for all such pages together after the last one.
+      if (!a.ok && !a.entry && !create && /^\W*no entry\b/i.test(a.blocked ?? "")) {
+        missing.push(path);
+        pageEnd("held", "the target's CMS has no entry for this page", { noEntry: true });
+        leaveCode([path]);
+        continue;
+      }
       const mapping = a.mapping ?? [];
-      if (!a.ok && mapping.length && state.autonomy?.decisions !== "delegated" && !approved) {
+      // Whatever `ok` says: an agent that wrote a mapping nobody approved took the owner's decision, and a `written`
+      // page is never looked at again.
+      if (mapping.length && state.autonomy?.decisions !== "delegated" && !approved) {
+        const onBranch = a.commit
+          ? ` cms-writer wrote it without waiting: it is already on the branch ${branch} (entry ${a.entry ?? "not said"}, commit ${a.commit}), and "leave" does not take it back, so restore that entry before the branch is published.`
+          : "";
         const q = parkQuestion(dir, {
           kind: "judgement",
           phase: "content",
-          question: `The content of ${path} needs fields mapped that the target names differently, and decisions are the owner's: ${mapping.map((m) => `${m.from} → ${m.to ?? "(no field)"} (${m.why})`).join("; ")}. Answer "write" to write this mapping, or "leave" to leave this page's content out (the page stays code).`,
+          question: `The content of ${path} needs fields mapped that the target names differently, and decisions are the owner's: ${mapping.map((m) => `${m.from} → ${m.to ?? "(no field)"} (${m.why})`).join("; ")}.${onBranch} Answer "write" to write this mapping, or "leave" to leave this page's content out (the page stays code).`,
           options: ["write", "leave"],
           applied: "blocked",
           blocks: mappingOf(path),
         });
         if (!q.ok) return failed(`the question could not be parked: ${q.error}`);
         held.push(q.value);
-        pageEnd("held", "the field mapping waits for the owner", { question: q.value.id });
+        pageEnd("held", "the field mapping waits for the owner", {
+          ...{ question: q.value.id, entry: a.entry, commit: a.commit },
+        });
         leaveCode([path]);
         continue;
       }
@@ -496,16 +624,18 @@ export async function runContent(
         });
         continue;
       }
-      // ---- the read back: the entry is on the branch, and push did not say it renders nothing ----------------
-      if (a.rendered === false || (a.rendered !== true && a.commit)) {
-        pageEnd("failed", `written as ${a.commit}, and not verified to render: ${a.signal}`, {
+      // ---- the read back: the entry is on the branch, it is this page's, and it holds the page's sections ----
+      // `null` is all `push` can say on a branch: it checks the data plane, which serves only what is published. So
+      // it fails nothing here, and the page is recorded with its rendering unchecked.
+      if (a.rendered === false) {
+        pageEnd("failed", `written as ${a.commit}, and push says it renders nothing: ${a.signal}`, {
           entry: a.entry,
           commit: a.commit,
         });
         continue;
       }
       const status = await deps.cms(["status", "--branch", branch, "--json"], signal);
-      let listed: Array<{ id?: unknown; tag?: unknown }> = [];
+      let listed: Array<{ id?: unknown; tag?: unknown; contentTypeId?: unknown }> = [];
       try {
         listed = JSON.parse(status.out)?.entries ?? [];
       } catch {}
@@ -522,6 +652,35 @@ export async function runContent(
         );
         continue;
       }
+      const contentType = String(on.contentTypeId ?? a.contentType ?? "");
+      const file = join(work, "entry.json");
+      rmSync(file, { force: true });
+      const pulled = await deps.cms(
+        [
+          ...["pull", "--content-type", contentType, "--entry", a.entry],
+          ...["--branch", branch, "--out", file, "--json"],
+        ],
+        signal,
+      );
+      const data = pulled.exit === 0 ? readJson<Json>(file)?.data : undefined;
+      const seen = data
+        ? compareEntry(
+            data,
+            { path, contentType, sections: source.sections.map((s) => s.type) },
+            declaredSections(tree, contentType),
+            mapping,
+          )
+        : null;
+      if (!seen || seen.wrong) {
+        pageEnd(
+          "failed",
+          seen
+            ? `the entry ${a.entry} on the branch is not this page's content: it ${seen.wrong}`
+            : `the entry ${a.entry} could not be pulled back from the branch: ${said(pulled)}`,
+          { entry: a.entry, commit: a.commit },
+        );
+        continue;
+      }
       if (state.autonomy?.decisions === "delegated" && !approved)
         for (const m of mapping)
           emitEvent(dir, "decision", {
@@ -531,8 +690,9 @@ export async function runContent(
           });
       pageEnd("written", a.signal, {
         entry: a.entry,
-        contentType: a.contentType ?? null,
+        contentType: contentType || null,
         commit: a.commit,
+        unchecked: [...seen.unchecked, ...(a.rendered === true ? [] : ["rendering"])],
       });
       written.push(path);
     }
@@ -542,11 +702,28 @@ export async function runContent(
   }
 
   leaveCode(unsourced);
+  const askedCreate = last(ASK_CREATE);
+  if (missing.length && askedCreate?.status === "open") held.push(askedCreate);
+  else if (missing.length) {
+    let room = LISTED;
+    const listed = missing.filter((p, i) => {
+      room -= p.length + 2;
+      return i === 0 || room >= 0;
+    });
+    const more = missing.length - listed.length;
+    const q = parkQuestion(dir, {
+      ...{ kind: "hard-stop", phase: "content", applied: "blocked", blocks: ASK_CREATE },
+      ...{ options: ["create", "leave"], routes: listed },
+      question: `The target's CMS has no entry for these ${listed.length} page(s): ${listed.join(", ")}. The platform creates one only as a copy that exists on main at once, empty and with no route there; its route and content stay on the branch ${branch} until a person publishes it. Undoing it means deleting the entry. Answer "create" to create an entry for each and write its content, or "leave" to leave these pages in code.${more ? ` ${more} more page(s) are not listed here and are asked next.` : ""}`,
+    });
+    if (!q.ok) return failed(`the question could not be parked: ${q.error}`);
+    held.push(q.value);
+  }
   const open = held.find((q) => readQuestions(dir).find((x) => x.id === q.id)?.status === "open");
   if (open)
     return waiting(
       open,
-      `${held.length} page(s) wait for the owner (${held.map((q) => q.blocks ?? q.id).join(", ")}); the others went on`,
+      `the owner has to answer ${[...new Set(held.map((q) => q.blocks ?? q.id))].join(", ")}; the other pages went on`,
     );
   if (!written.length && fails.length)
     return failed(`no page's content was written: ${fails.join("; ").slice(0, 600)}`);

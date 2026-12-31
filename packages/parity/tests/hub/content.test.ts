@@ -68,15 +68,27 @@ beforeEach(() => {
 afterEach(() => r.cleanup());
 
 const ENTRY: Record<string, string> = { "/": "e-home", "/about": "e-about" };
+/** `push` on a branch answers `rendered.ok: null`: only `main` is on the data plane it checks. */
 const result = (over: Record<string, unknown> = {}) =>
-  `PARITY_RESULT: ${JSON.stringify({ refsUsed: [], ok: true, entry: null, contentType: "landingPage", commit: "c-1", rendered: true, login: false, mapping: [], signal: "2 sections written", blocked: null, ...over })}`;
+  `PARITY_RESULT: ${JSON.stringify({ refsUsed: [], ok: true, entry: null, contentType: "landingPage", commit: "c-1", rendered: null, login: false, mapping: [], signal: "2 sections written", blocked: null, ...over })}`;
 const pageOf = (prompt: string) => /the page (\S+), as one entry/.exec(prompt)?.[1] ?? "?";
+
+/** An entry in the authoring shape: leaves behind a locale switch, sections as a keyed collection. */
+const entry = (slug: unknown, ...keys: string[]) => ({
+  slug: { $fnType: "switch", varyByKeys: ["locale"], cases: null, defaultCase: slug },
+  sections: {
+    $fnType: "array",
+    values: Object.fromEntries(keys.map((k, i) => [i, { $componentKey: k, $position: i }])),
+  },
+});
 
 /** A scripted `parity cms`, and an agent that writes the entry of the page it is sent to. */
 function cms(
   o: {
     whoami?: number;
     listed?: string[];
+    /** The pulled entry's `data`, by id: over the default, the page's own slug and the source's one section. */
+    data?: Record<string, unknown>;
     answer?: (page: string, input: DispatchInput) => string | Partial<DispatchResult>;
   } = {},
 ) {
@@ -96,8 +108,17 @@ function cms(
     if (args[0] === "branch" && args[1] === "create") return ok({ id: "b-1", name: args[2] });
     if (args[0] === "status")
       return ok({
-        entries: (o.listed ?? Object.values(ENTRY)).map((id) => ({ id, tag: "changed" })),
+        entries: (o.listed ?? Object.values(ENTRY)).map((id) => ({
+          ...{ id, tag: "changed", contentTypeId: "landingPage" },
+        })),
       });
+    if (args[0] === "pull") {
+      const at = (flag: string) => args[args.indexOf(flag) + 1] as string;
+      const id = at("--entry");
+      const slug = Object.keys(ENTRY).find((p) => ENTRY[p] === id);
+      put(at("--out"), { entryId: id, data: o.data?.[id] ?? entry(slug, "Hero") });
+      return ok({ out: at("--out"), sections: 1 });
+    }
     return { exit: 1, out: "", err: `unscripted: ${args.join(" ")}` };
   };
   const seen: DispatchInput[] = [];
@@ -132,7 +153,8 @@ describe("the content phase", () => {
     // The snapshot before the branch, the branch before the first write, and a read back after each.
     expect(c.order).toEqual([
       ...["whoami --json", "export --branch", "branch ls", "branch create"],
-      ...["dispatch /", "status --branch", "dispatch /about", "status --branch"],
+      ...["dispatch /", "status --branch", "pull --content-type"],
+      ...["dispatch /about", "status --branch", "pull --content-type"],
     ]);
     expect(c.calls).toContain("export --branch main --json");
     expect(c.calls.filter((x) => x.startsWith("status")).every((x) => x.includes("b-1"))).toBe(
@@ -266,6 +288,22 @@ describe("the content phase", () => {
     expect(after.seen[0]?.prompt).toContain(`The owner approved the mapping asked in ${q?.id}`);
   });
 
+  it("parks an owner's mapping that the agent wrote anyway: the page is held, never written", async () => {
+    const mapping = [{ from: "Hero.subtitle", to: "Hero.caption", why: "renamed in the port" }];
+    const c = cms({
+      answer: (page) => result({ entry: ENTRY[page], mapping: page === "/" ? mapping : [] }),
+    });
+    expect(await run(c)).toMatchObject({ status: "waiting" });
+    expect(pageEvents().map((e) => [e.page, e.status, e.entry])).toEqual([
+      ["/", "held", "e-home"],
+      ["/about", "written", "e-about"],
+    ]);
+    const [q] = readQuestions(r.dir).filter((x) => x.blocks === "content: mapping /");
+    // The owner is told that it is on the branch already: a "leave" does not take it back.
+    expect(q?.question).toContain("already on the branch b-1 (entry e-home, commit c-1)");
+    expect(readEvents(r.dir).filter((e) => e.type === "decision")).toEqual([]);
+  });
+
   it("leaves the page code when the owner declines its mapping", async () => {
     const mapping = [{ from: "Hero.subtitle", to: null, why: "dropped as as-is" }];
     const c = cms({
@@ -307,19 +345,16 @@ describe("the content phase", () => {
     // "/" renders nothing; "/about" says written and is not on the branch.
     const c = cms({
       listed: [],
-      answer: (page) => result({ entry: ENTRY[page], rendered: page !== "/" }),
+      answer: (page) => result({ entry: ENTRY[page], rendered: page === "/" ? false : null }),
     });
     const out = await run(c);
     expect(out.status).toBe("failed");
     expect(pageEvents().map((e) => [e.page, e.status, e.reason])).toEqual([
-      ["/", "failed", expect.stringContaining("not verified to render")],
+      ["/", "failed", expect.stringContaining("renders nothing")],
       ["/about", "failed", expect.stringContaining("does not list it as new or changed")],
     ]);
     expect(statuses()).toEqual(["code", "code", "code", "skipped"]);
-    // A push that could not verify is not taken as one that did.
-    const unverified = cms({ answer: (page) => result({ entry: ENTRY[page], rendered: null }) });
-    await run(unverified);
-    expect(pageEvents().filter((e) => e.status === "written")).toEqual([]);
+    await run(cms({ listed: [] }));
     // Two failures of a page and it is not sent again.
     const third = cms();
     expect(await run(third)).toMatchObject({ status: "failed" });
@@ -336,6 +371,167 @@ describe("the content phase", () => {
     });
     answerQuestion(r.dir, (q.ok && q.value.id) || "", "retry", { by: "owner" });
     expect(await run(cms())).toMatchObject({ status: "written", written: ["/", "/about"] });
+  });
+
+  describe("a page with no entry in the CMS", () => {
+    const none = () => result({ ok: false, entry: null, commit: null, blocked: "no entry" });
+    const asked = () =>
+      readQuestions(r.dir).filter((q) => q.blocks === "content: create the missing entries");
+
+    it("asks once for all of them, and creates only after the owner's yes", async () => {
+      const c = cms({ answer: none });
+      const out = await run(c);
+      expect(out).toMatchObject({ status: "waiting" });
+      expect(c.seen.map((s) => s.cmsCreate)).toEqual([undefined, undefined]);
+      expect(asked()).toHaveLength(1);
+      expect(asked()[0]).toMatchObject({ routes: ["/", "/about"], options: ["create", "leave"] });
+      expect(asked()[0]?.question).toContain("/, /about");
+      expect(asked()[0]?.question).toContain("on main");
+      expect(pageEvents().map((e) => [e.page, e.status])).toEqual([
+        ["/", "held"],
+        ["/about", "held"],
+      ]);
+      expect(statuses()).toEqual(["code", "code", "code", "skipped"]);
+
+      // Still open: nobody is sent, and it is not asked twice.
+      const idle = cms();
+      expect(await run(idle)).toMatchObject({ status: "waiting", questionId: asked()[0]?.id });
+      expect(idle.dispatch).not.toHaveBeenCalled();
+      expect(asked()).toHaveLength(1);
+
+      answerQuestion(r.dir, asked()[0]?.id as string, "create", { by: "owner" });
+      const after = cms();
+      expect(await run(after)).toMatchObject({ status: "written", written: ["/", "/about"] });
+      expect(after.seen.map((s) => s.cmsCreate)).toEqual(["/", "/about"]);
+      expect(after.seen[1]?.prompt).toContain(
+        `The owner approved creating this page's entry in ${asked()[0]?.id}`,
+      );
+      expect(after.seen[1]?.prompt).toContain("--slug '/about'");
+    });
+
+    it("leaves them code when the owner says so", async () => {
+      await run(cms({ answer: none }));
+      answerQuestion(r.dir, asked()[0]?.id as string, "leave", { by: "owner" });
+      const after = cms();
+      expect(await run(after)).toMatchObject({ status: "skipped" });
+      expect(after.dispatch).not.toHaveBeenCalled();
+      expect(pageEvents().at(-1)).toMatchObject({ page: "/about", status: "declined" });
+    });
+
+    it("does not ask again for a page it was told to create", async () => {
+      await run(cms({ answer: none }));
+      answerQuestion(r.dir, asked()[0]?.id as string, "create", { by: "owner" });
+      expect(await run(cms({ answer: none }))).toMatchObject({ status: "failed" });
+      expect(asked()).toHaveLength(1);
+    });
+
+    it("asks about a page whose run ended before the question was parked", async () => {
+      emitEvent(r.dir, "content-page", { page: "/", status: "held", noEntry: true, reason: "x" });
+      const c = cms();
+      expect(await run(c)).toMatchObject({ status: "waiting" });
+      expect(c.seen.map((s) => pageOf(s.prompt))).toEqual(["/about"]);
+      expect(asked()[0]).toMatchObject({ routes: ["/"] });
+    });
+  });
+
+  describe("the entry pulled back from the branch", () => {
+    const about = () => pageEvents().find((e) => e.page === "/about");
+    /** The sections the target's code declares for a landing page. */
+    const declare = (...keys: string[]) => {
+      put(
+        join(r.work, "cms/faststore/pages/cms_content_type__landingPage.jsonc"),
+        `{ "$extends": ["#/components/base-page-template"], "properties": { "sections": { "items": { "anyOf": [
+          ${keys.map((k) => `{ "$ref": "#/components/${k}" },`).join("\n")} ] } } } }`,
+      );
+      git(r.work, "add", ".");
+      git(r.work, "commit", "-qm", "schema");
+      git(r.work, "push", "-q", "origin", "HEAD:trunk");
+    };
+    const source = (...types: string[]) => {
+      const p = json("source-project.json");
+      p.pages[1].sections = types.map((type) => ({ type, propKeys: [] }));
+      put(join(r.dir, "source-project.json"), p);
+    };
+
+    it("fails the page when the entry answers another slug, has no section, or lacks one", async () => {
+      declare("Hero", "FaqList");
+      source("site/sections/Hero.tsx", "site/sections/Content/FaqList.tsx");
+      for (const [data, why] of [
+        [entry("/contact", "Hero", "FaqList"), "answers /contact, not /about"],
+        [entry("", "Hero", "FaqList"), "has no slug"],
+        [entry("/about"), "has no section"],
+        [entry("/about", "Hero"), "lacks FaqList"],
+      ] as const) {
+        emitEvent(r.dir, "content-page", { page: "/", status: "written", entry: "e-home" });
+        const from = pageEvents().length;
+        await run(cms({ data: { "e-about": data } }));
+        expect(pageEvents()[from], why).toMatchObject({
+          ...{ page: "/about", status: "failed", entry: "e-about" },
+          reason: expect.stringContaining(why),
+        });
+        put(join(r.dir, "events.jsonl"), "");
+      }
+    });
+
+    it("fails the page when the entry cannot be pulled", async () => {
+      const c = cms();
+      const all = c.deps.cms;
+      c.deps.cms = async (args) =>
+        args[0] === "pull" ? { exit: 1, out: "", err: "socket hang up" } : all(args);
+      expect(await run(c)).toMatchObject({ status: "failed" });
+      expect(about()?.reason).toContain("socket hang up");
+    });
+
+    it("takes a slug with another case, slash or locale, and sections in the flat shape", async () => {
+      declare("Hero");
+      for (const slug of [
+        "/About/",
+        "about",
+        { $fnType: "switch", defaultCase: "/sobre", cases: [{ value: "/about" }] },
+      ]) {
+        const data = { slug, sections: [{ $componentKey: "hero" }] };
+        await run(cms({ data: { "e-about": data } }));
+        expect(about(), JSON.stringify(slug)).toMatchObject({ status: "written" });
+        put(join(r.dir, "events.jsonl"), "");
+      }
+    });
+
+    it("does not miss a section a mapping moved, or one the target does not declare, and says so", async () => {
+      setState({}, { decisions: "delegated" });
+      declare("Hero", "BannerFull", "Shelf", "Carousel");
+      source(
+        "site/sections/Hero.tsx",
+        "site/sections/Shelf.tsx",
+        "site/sections/BannerFull.tsx",
+        // The global header: no entry of this content type can hold it.
+        "site/sections/Header/Header.tsx",
+        "website/sections/Rendering/Lazy.tsx",
+      );
+      const mapping = [
+        { from: "Shelf", to: "Carousel", why: "ported under another name" },
+        { from: "BannerFull.href", to: "Hero.link", why: "merged into the hero" },
+      ];
+      const c = cms({
+        data: { "e-about": entry("/about", "Hero", "Carousel") },
+        answer: (page) => result({ entry: ENTRY[page], mapping: page === "/about" ? mapping : [] }),
+      });
+      expect(await run(c)).toMatchObject({ status: "written", written: ["/", "/about"] });
+      expect(about()?.unchecked).toEqual([
+        ...["section Shelf", "section BannerFull", "section Header", "section Lazy"],
+        "rendering",
+      ]);
+    });
+
+    it("still misses a section of which a mapping moved only a field inside it", async () => {
+      setState({}, { decisions: "delegated" });
+      declare("Hero", "Shelf");
+      source("site/sections/Hero.tsx", "site/sections/Shelf.tsx");
+      const mapping = [{ from: "Shelf.title", to: "Shelf.heading", why: "renamed" }];
+      const c = cms({ answer: (page) => result({ entry: ENTRY[page], mapping }) });
+      await run(c);
+      expect(about()).toMatchObject({ status: "failed" });
+      expect(about()?.reason).toContain("lacks Shelf");
+    });
   });
 
   it("does not take one entry for two pages", async () => {
@@ -368,12 +564,23 @@ describe("the content phase", () => {
     expect(await run(cms())).toMatchObject({ status: "skipped" });
   });
 
-  it("tells the agent when an earlier dispatch for the page was killed with no record", async () => {
+  it("tells every try after an earlier dispatch what that one left, and no first try", async () => {
+    // Killed with no record.
     emitEvent(r.dir, "content-dispatch", { page: "/", branch: "b-1" });
-    const c = cms();
+    // The first page's try fails after its push; the second page's is its first.
+    const c = cms({
+      answer: (page) => result({ entry: ENTRY[page], rendered: page === "/" ? false : null }),
+    });
     await run(c);
-    expect(c.seen[0]?.prompt).toContain("An earlier dispatch for this page ended with no record");
+    expect(c.seen[0]?.prompt).toContain("An earlier dispatch for this page");
+    expect(c.seen[0]?.prompt).toContain("entry none recorded, commit none recorded");
     expect(c.seen[1]?.prompt).not.toContain("An earlier dispatch");
+    // It has a record now, so it was not killed, and it had pushed all the same.
+    const again = cms();
+    await run(again);
+    expect(again.seen.map((s) => pageOf(s.prompt))).toEqual(["/"]);
+    expect(again.seen[0]?.prompt).toContain("entry e-home, commit c-1");
+    expect(again.seen[0]?.prompt).toContain("renders nothing");
   });
 
   it("ends limited on the usage limit, with when it resets", async () => {

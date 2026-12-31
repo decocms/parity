@@ -34,8 +34,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   from the source's decofiles into the target's CMS through `cms-writer`, one entry per dispatch, instead of handing a
   person a todo. It is skipped with why when `cms-content` is off or the target has no separate CMS (a new `cms`
   field on the target entry); it takes `cms export --branch main` once as `cms.snapshot`, opens one branch
-  (`cms.branchId`, never `main`), reads each entry back before counting it, and leaves a failed or unverified page
-  `code` with the reason. Writes need `cms-write` in the contract or the owner's `write`; a login or credential problem
+  (`cms.branchId`, never `main`), pulls each entry back and compares its slug and sections with the page before
+  counting it, and leaves a failed or unverified page `code` with the reason. A page with no entry in the CMS is a
+  question to the owner first, because creating one reaches `main`. Writes need `cms-write` in the contract or the owner's `write`; a login or credential problem
   is one question; a field mapping is a delegated decision or a question for that page only. See `docs/hub.md`,
   "The content phase".
 * **The scaffold's checklist runs in `migrate-script` (#1003 review).** After the transpiler, a `scaffold` step does

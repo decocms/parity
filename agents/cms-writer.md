@@ -83,8 +83,10 @@ branched. So creating a page adds an empty entry to the live store, and that is
 irreversible by `undo`; the only reversal is `parity cms rm --entry <id> --yes`,
 which destroys it outright.
 
-Consequence for you: **never create a page speculatively.** If you are unsure
-the page is wanted, that is a `blocked`, not a judgement call.
+Consequence for you: **never create a page speculatively.** When the page has no
+entry and nobody told you to create one, create nothing and return
+`blocked: "no entry"`: the owner decides. In the hub, a `create --yes` nobody
+approved is held for the owner.
 
 ## Stop conditions — report, do not work around
 
