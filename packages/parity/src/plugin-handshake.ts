@@ -19,8 +19,10 @@ import { fileURLToPath } from "node:url";
  *   - a person in a terminal: neither variable is there;
  *   - an agent the hub dispatches: its environment is built from an allow-list (`INHERITED` in
  *     `hub/dispatch.ts`) that carries neither, even when the hub itself was started from a plugin session;
- *   - the hub's own Claude sessions (`--plugin-dir` of this checkout, `hub/general-chat.ts`): the plugin that
- *     ships with this very code is not an old one.
+ *   - the hub's own Claude sessions (its chat and its tasks), which say so with `PARITY_HUB_SESSION`: a CLI from
+ *     npm has no plugin to give them, so Claude Code loads the one the person installed, maybe a 0.x, and "go to the
+ *     hub" would be said inside the hub;
+ *   - the plugin of this very checkout, which is not an old one.
  */
 export interface HandshakeInput {
   cliVersion: string;
@@ -50,14 +52,14 @@ const real = (p: string) => {
 
 /** The one sentence that ends the process, or null to go on. */
 export function pluginRefusal(i: HandshakeInput): string | null {
-  if (!(major(i.cliVersion) >= 1)) return null;
+  if (!(major(i.cliVersion) >= 1) || i.env.PARITY_HUB_SESSION) return null;
   for (const root of new Set([i.env.PARITY_PLUGIN_ROOT, i.env.CLAUDE_PLUGIN_ROOT])) {
     if (!root) continue;
     if (i.ownRoot && real(root) === real(i.ownRoot)) continue;
     const plugin = readPluginJson(root);
     // Another plugin's hook (CLAUDE_PLUGIN_ROOT is set for every plugin) that happens to call parity.
     if (plugin?.name !== "parity" || major(plugin.version) !== 0) continue;
-    return `parity ${i.cliVersion} no longer runs from the parity Claude Code plugin ${String(plugin.version)}: finish this migration with the 0.x CLI (\`npm i -g @decocms/parity@0\`), or end this session and continue it in the hub (\`parity hub\`).`;
+    return `parity ${i.cliVersion} no longer runs from the parity Claude Code plugin ${String(plugin.version)}: finish this migration with the 0.x CLI (\`npm i -g @decocms/parity@0\`), end this session and continue it in the hub (\`parity hub\`), or, with no migration here, remove the plugin (\`/plugin\`).`;
   }
   return null;
 }
