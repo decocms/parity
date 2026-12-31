@@ -160,8 +160,25 @@ describe("the scaffold's checklist after the transpiler", () => {
     expect(git(r.remote, "rev-parse", BRANCH)).toBe(tip);
   });
 
+  it("appends the cache rule to a file whose rule for every path sets only security headers", async () => {
+    // The second rule's Cache-Control is another path's: it says nothing about /assets/*.
+    const headers =
+      "/*\n  X-Frame-Options: DENY\n\n/fonts/*\n  Cache-Control: public, max-age=60\n";
+    transpiled({ deco: false, headers });
+    setup({ actions: "disabled" });
+    const b = builder([]);
+    expect(await runScaffold({ dir: r.dir }, { env: ENV, dispatch: b.dispatch })).toMatchObject({
+      status: "done",
+    });
+    expect(onBranch("public/_headers")).toContain(`${headers.trim()}\n/assets/*\n  Cache-Control:`);
+    expect(decisions().find((e) => e.decision === "headers-immutable")?.status).toBe("done");
+  });
+
   it("dispatches nobody when code can tell nothing is left, and still says every item", async () => {
-    transpiled({ deco: false, headers: "/*\n  X-Frame-Options: DENY\n" });
+    transpiled({
+      deco: false,
+      headers: "/*\n  X-Frame-Options: DENY\n  Cache-Control: public, max-age=60\n",
+    });
     setup({ actions: "disabled" });
     const b = builder([]);
     const tip = git(r.remote, "rev-parse", BRANCH);

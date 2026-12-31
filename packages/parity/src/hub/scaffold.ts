@@ -76,8 +76,13 @@ export interface ScaffoldDeps extends DispatchDeps {
 
 const HEADERS = "public/_headers";
 const IMMUTABLE = "/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n";
-/** A rule whose path covers `/assets/*`: that one, or every path. */
-const COVERS_ASSETS = /^\/(assets\/)?\*\s*$/m;
+/**
+ * A rule that sets the cache of `/assets/*`: that path or every path, with a `Cache-Control` under it. The path alone
+ * is not enough: a `/*` with only security headers caches nothing. One that sets another value is left as it is,
+ * since the host joins the values of every rule that matches.
+ */
+const COVERS_ASSETS =
+  /^\/(?:assets\/)?\*[ \t]*\r?\n(?:[ \t]+.*\r?\n)*?[ \t]+cache-control[ \t]*:/im;
 const BLOCKS = ".deco/blocks";
 /** The scaffolded workflows that run on every PR (`phases/porting.md`, item 3). */
 const COSTLY = ["perf", "playwright", "react-doctor"];
@@ -165,7 +170,7 @@ export async function runScaffold(
         items.push({
           id: "headers-immutable",
           status: "not-needed",
-          why: `a rule of ${HEADERS} covers /assets/* already`,
+          why: `a rule of ${HEADERS} sets Cache-Control for /assets/* already`,
         });
       } else {
         const text = readFileSync(at(HEADERS), "utf8");

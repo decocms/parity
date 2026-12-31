@@ -27,7 +27,8 @@ per fix, and a line in the next status message.
 1. **`public/_headers`.** Workers static assets serve hashed `/assets/*` before the
    worker runs, so the worker's immutable-cache logic never applies to them. If the
    file is missing, create it with `/assets/*` → `Cache-Control: public, max-age=31536000, immutable`.
-   If it exists, leave it; only append the `/assets/*` rule when no rule covers that path.
+   If it exists, leave it; only append the `/assets/*` rule when no rule sets `Cache-Control` for that path
+   (a `/*` with only security headers does not).
    Decision id: `headers-immutable`.
 2. **Theme block.** The migrator skips block types it does not resolve, so a theme saved
    under the block name `Deco` (`.deco/blocks/Deco.json`) renders with the browser's
