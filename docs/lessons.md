@@ -37,13 +37,14 @@ tests, a selector, or a cause (`packages/parity/src/hub/shared-findings.ts`).
 
 - **Which ones fit** is decided by rules, never by a model: the signature (an error without its file, line and
   numbers, or a check id) in what the agent has to solve; else the same component; else, for the agents that
-  write code, how the store is run. A judge gets only what its own role said about running the store, so a writer's
+  write code, how the store is run (until work on a second card stands on it, only for the role that said it). A judge gets only what its own role said about running the store, so a writer's
   word never reaches the one that judges it. Five at most, 2,000 characters at most, one per problem. Nothing fits:
   the prompt is what it was, byte for byte.
 - **Known problem first.** When the signature matches, the brief says so and names what solved it.
   A check's id or an error's code alone names a kind of problem: it fits, and is never called the known one.
 - **An agent's words are data.** One line, cut, redacted, without this machine's paths, inside the untrusted-data
-  frame, and introduced as another agent's observation and not the owner's instruction.
+  frame, and introduced as another agent's report to check and not the owner's instruction. One that names an
+  address to fetch from, or (how the store is run) feeds one command to another, is not kept.
 - **A bounce proves nothing.** What an attempt proposed no longer counts once a judge refuses its card. The
   attempt that passes may propose it again.
 - **Does it help?** `parity lesson stats` counts what was given, what agents said they used, and the cards closed
@@ -67,11 +68,12 @@ written outside `.parity/`.
 - **Promote.** `parity lesson promote` merges active lessons with live evidence. Same normalised
   cue and action as an active shared lesson unions the evidence; otherwise it is added. Only live
   rows travel, a retired shared lesson is never revived, and a rerun is a no-op. The orchestrator
-  runs it on entering `done`.
+  runs it on entering `done`. It leaves out what the hub learned, and says how many: the record proves the change
+  behind such a lesson, not the words an agent wrote. A person reads them and runs it with `--include-learned`.
 - **Read.** `parity lesson list` prints local lessons, then shared ones for the same stack marked
   `shared:<origin>`, so porter/fixer dispatches get both.
 - **What the hub learned travels in part.** Only how a stack is installed, built, started and tested, with hosts
-  and the names in the repository and the production address taken out. A selector or a cause stays: it is about that
+  and the names in both repositories and the production address taken out. A selector or a cause stays: it is about that
   store's pages, and code cannot tell which causes are the framework's. A finding never leaves.
 - **Never for an organization.** Where people sign in, the home belongs to the machine and so to several
   organizations: a migration of one never reads or writes it, whatever is configured.
@@ -85,8 +87,8 @@ written outside `.parity/`.
   reliable pattern for a client name, so a person reviews every line and opens the PR. It never
   writes into `skills/`; adopting it falls under the contract below.
 
-Not built: extracting lessons from issues with a model, a store of lessons per organization, a promotion the hub
-makes by itself (`parity lesson promote` is still a command), and evidence on
+Not built: extracting lessons from issues with a model, a store of lessons per organization, a promotion of
+what the hub learned with no person reading it, and evidence on
 learned selectors. A selector's successes are counters per run, not findings anyone reverses, so
 there is nothing to withdraw.
 

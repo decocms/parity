@@ -99,8 +99,8 @@ export function lessonStatsCommand(opts: { dir: string; json?: boolean }): numbe
   return 0;
 }
 
-export function lessonPromoteCommand(opts: { dir: string }): number {
-  const r = promoteLessons(resolve(opts.dir));
+export function lessonPromoteCommand(opts: { dir: string; includeLearned?: boolean }): number {
+  const r = promoteLessons(resolve(opts.dir), { learned: opts.includeLearned });
   // No home is the default, not an error: the orchestrator runs this at `done` unconditionally.
   if (!r.ok && r.reason === "no-home") {
     console.log(
@@ -113,6 +113,10 @@ export function lessonPromoteCommand(opts: { dir: string }): number {
   console.log(
     `promoted to ${r.path} as ${r.origin}: ${r.added} new, ${r.merged} merged, ${r.rows} evidence row(s)`,
   );
+  if (r.held)
+    console.log(
+      `${r.held} lesson(s) the hub learned stayed here: read them (\`parity lesson list\`), then promote with --include-learned`,
+    );
   return 0;
 }
 
