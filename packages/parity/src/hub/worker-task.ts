@@ -95,6 +95,69 @@ export interface TaskOutput {
   commits?: string;
 }
 
+/** The pieces of a task a worker times itself (`localWorker`): what the hub keeps of another machine's spans. */
+const PIECES = new Set(["checkout", "install", "build", "gate", "command"]);
+/** More than a task has (a checkout, an install, a command): a worker that sends more is not believed past it. */
+export const PIECES_CAP = 16;
+const PIECE_RESULT = /^(ok|done|failed|aborted|lost|exit -?\d{1,3})$/;
+const PIECE_CACHE = new Set(["tree", "shared", "cold"]);
+
+export interface Piece {
+  kind: string;
+  ms: number;
+  result?: string;
+  cache?: "tree" | "shared" | "cold";
+}
+
+/**
+ * The checkout, install and command spans in a worker's own `events.jsonl`, as far as the hub believes them: a known
+ * kind, this task's id, a closed span with a finite duration that is not negative, in the order they started, at most
+ * `PIECES_CAP`. Only values the hub can check are copied (the kind, the duration, a result and a cache from a closed
+ * list): a command's name, a commit and everything else it wrote are free text from another machine, and the hub
+ * already knows the task's own. Its timestamps are not read at all: that machine's clock orders nothing here.
+ */
+export function piecesOf(text: string, task: string): { pieces: Piece[]; refused: number } {
+  const starts = new Map<string, { at: number; e: Record<string, unknown> }>();
+  const stops = new Map<string, Record<string, unknown>>();
+  let refused = 0;
+  const lines = String(text ?? "").split("\n");
+  lines.forEach((l, i) => {
+    if (!l.includes('"span-')) return;
+    let e: Record<string, unknown>;
+    try {
+      e = JSON.parse(l);
+    } catch {
+      return;
+    }
+    if (!e || typeof e !== "object" || typeof e.spanId !== "string") return;
+    // A stop names its span only by its id: it counts when its start is this task's.
+    if (e.type === "span-stop" && !stops.has(e.spanId)) stops.set(e.spanId, e);
+    if (e.type !== "span-start" || e.task !== task || starts.has(e.spanId)) return;
+    // Its own `task` span is the hub's to time (`taken` → answer); anything else is not a kind it knows.
+    if (PIECES.has(String(e.kind))) starts.set(e.spanId, { at: i, e });
+    else if (e.kind !== "task") refused++;
+  });
+  const pieces: Array<Piece & { at: number }> = [];
+  for (const [id, { at, e }] of starts) {
+    const s = stops.get(id);
+    const ms = s?.ms;
+    // A start with no stop is a piece that never ended there: not a duration, and not a lie either.
+    if (!s) continue;
+    if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) {
+      refused++;
+      continue;
+    }
+    const result =
+      typeof s.result === "string" && PIECE_RESULT.test(s.result) ? s.result : undefined;
+    // An install says what its cache held when it started: on the start line.
+    const cache = PIECE_CACHE.has(String(e.cache)) ? (e.cache as Piece["cache"]) : undefined;
+    pieces.push({ at, kind: String(e.kind), ms: Math.round(ms), result, cache });
+  }
+  pieces.sort((a, b) => a.at - b.at);
+  refused += Math.max(0, pieces.length - PIECES_CAP);
+  return { pieces: pieces.slice(0, PIECES_CAP).map(({ at: _, ...p }) => p), refused };
+}
+
 /** A file it gives back, and the text of a result: what keeps its one line under the hub's cap. */
 export const GIVEN_CAP = 4 << 20;
 /** The commits a joined worker gives back, as a bundle: the hub reads no more than this of one. */

@@ -12,6 +12,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **A guide from the 0.x plugin to 1.0 (#907).** `docs/moving-to-1.0.md`: where each `/parity:*` command went,
   how to continue a migration the plugin started in the hub, installing the hub from npm, and what was dropped. The
   message a 1.x CLI gives a 0.x plugin links it.
+* **A joined worker's times are in the run's record (#1071, #1072).** The hub writes each task's wait in the queue for a
+  worker (`wait:worker`, from the offer to its start, with what held it when it knows: `busy`, `no-browser`,
+  `no-role`, `no-account`), and keeps the checkout, install and command spans the worker sends back, under its task
+  and worker. Those come from another machine: only known kinds with a duration, at most 16, never free text, placed
+  inside the task's own span by the hub's clock, cut to the time the hub saw; what was not kept is counted
+  (`worker-task {spans, spansRefused}`). `parity cost` and the migration's "Custo e tempo" panel say the wait apart
+  from the work, per worker; a log without it reads "not recorded", never zero. See docs/hub.md, "Adding a container".
 * **The hub operator's own organization may work on a Claude subscription, with sign-in (#908).** `--subscription-org
   <id>` names it; every other organization still needs an API key. Checked when the credential is added and at each use.
 * **`parity lesson repeats`: what finished migrations repeat, read together (#1073).** Groups the failures and the

@@ -600,6 +600,9 @@ function CostTime({ hub }: { hub: HubOverview }) {
   const c = usePoll<CostRead>(loadCost, hub.summaries.length, 60_000);
   const time = t && !t.noData ? t : null;
   const cost = c && !c.noData ? c.total : null;
+  const waitOf = (w?: { seconds: number } | null) => (w ? fmtDur(w.seconds * 1000) : M.notRecorded);
+  // Each joined worker: the time it worked apart from the time tasks waited for it.
+  const joined = c && !c.noData ? (c.rows ?? []).filter((r) => r.workerWait !== undefined && r.key !== "(none)") : [];
   // A hub without the cost route answers nothing: the panel shows what it has, and nothing when it has neither.
   if (!time && !cost) return null;
   return (
@@ -620,7 +623,13 @@ function CostTime({ hub }: { hub: HubOverview }) {
             label={cost.totalUsd !== null ? M.cost : `${M.cost} · ${M.costPartial}`}
           />
         )}
+        {cost && cost.workerWait !== undefined && <Stat value={waitOf(cost.workerWait)} label={M.workerWait} />}
       </div>
+      {joined.map((r) => (
+        <p key={r.key} className="mt-2 text-xs text-muted-foreground">
+          {r.key}: {M.workerTimes(fmtDur(r.machine.seconds * 1000), waitOf(r.workerWait))}
+        </p>
+      ))}
     </Section>
   );
 }
