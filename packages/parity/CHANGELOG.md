@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **QA lists every defect in one pass, and the fixer reads the whole of each.** On a real run one card was refused
+  four times, each for one new defect, with a build, a review and a QA between them. QA now goes through every
+  viewport and every page a shared change reaches before it answers; a verdict that names a defect goes to the fixer
+  even when another part could not be measured, instead of running QA again; and a refusal's reasons are kept to 800
+  characters, not 200, which cut them before they said what to change.
 * **No push while GitHub Actions are on.** When the hub cannot switch the target repository's Actions off, the run now
   stops before the first push and asks; it used to ask and go on, spending the organization's minutes.
 * **Go-live for a migration that lands on the default branch.** It failed with "there is no PR to open"; it now opens
