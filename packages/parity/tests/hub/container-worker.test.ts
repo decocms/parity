@@ -10,6 +10,8 @@ import {
   truncateSync,
   writeFileSync,
 } from "node:fs";
+import { type Server, createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { dirname, join, relative } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -38,9 +40,20 @@ case "$1" in
   image) [ "$5" = parity-worker:test ] || { echo "No such image: $5" >&2; exit 1; } ;;
   ps) cat "$state/ps" 2>/dev/null ;;
   stop) [ -f "$state/$4.pid" ] && kill -TERM "$(cat "$state/$4.pid")" ;;
+  network)
+    case "$2" in
+      create)
+        [ -e "$state/no-pool" ] && { echo "all predefined address pools have been fully subnetted" >&2; exit 1; }
+        case "$*" in *--subnet*) [ -e "$state/overlap" ] && { rm "$state/overlap"; echo "Pool overlaps with other one on this address space" >&2; exit 1; } ;; esac
+        echo "n-$$" ;;
+      inspect) echo "127.0.0.0/8 127.0.0.1;" ;;
+      ls) case "$*" in *probe*) cat "$state/probe-nets" 2>/dev/null ;; *) cat "$state/nets" 2>/dev/null ;; esac ;;
+    esac ;;
   run)
     case "$*" in *parity.worker.probe=1*)
-      [ -e "$state/no-bwrap" ] && { echo "the image has no bubblewrap (bwrap)"; exit 3; }; exit 0 ;;
+      [ -e "$state/no-reach" ] && { echo "ECONNREFUSED"; exit 5; }
+      # The probe's own command, here: it reaches the relay or it does not.
+      while [ "$1" != parity-worker:test ]; do shift; done; shift; exec "$@" ;;
     esac
     env > "$state/run-env"
     prev=; for a; do [ "$prev" = --name ] && name=$a; prev=$a; done
@@ -50,7 +63,10 @@ case "$1" in
 esac
 `;
 
-const CLAUDE = { ANTHROPIC_API_KEY: `sk-ant-test-${"q".repeat(24)}` };
+/** What a fake docker answers of a task's network: the relay then listens on this machine's loopback. */
+const NETWORK = `network) [ "$2" = inspect ] && echo "127.0.0.0/8 127.0.0.1;"; : ;;`;
+
+const CLAUDE = { ANTHROPIC_API_KEY: `sk-ant-api03-${"q".repeat(24)}` };
 const GH = `ghp_${"Zz9".repeat(12)}`;
 
 let r: ReturnType<typeof rig>;
@@ -105,6 +121,26 @@ const WORKERS: Record<string, (mode?: string) => Worker> = {
     });
   },
 };
+
+/** The model API, played here: what reached it, and with which key. */
+async function modelApi() {
+  const hits: Array<{ url?: string; key?: string | string[] }> = [];
+  const server = createServer((req, res) => {
+    hits.push({ url: req.url, key: req.headers["x-api-key"] });
+    req.resume();
+    res.writeHead(200, { "content-type": "application/json" }).end('{"type":"message"}');
+  });
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", () => done()));
+  servers.push(server);
+  return { hits, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` };
+}
+const servers: Server[] = [];
+afterEach(async () => {
+  for (const s of servers.splice(0)) {
+    s.closeAllConnections();
+    await new Promise((done) => s.close(done));
+  }
+});
 
 /** The protocol, the same for every worker. */
 const PROTOCOL: Array<[string, (make: (mode?: string) => Worker) => Promise<void>]> = [
@@ -212,7 +248,7 @@ for (const [name, make] of Object.entries(WORKERS))
   });
 
 describe("the container worker", () => {
-  it("hands credentials over on stdin: never in argv, docker's environment or a mount", async () => {
+  it("hands the GitHub token over on stdin, and the model's key never: the agent gets the relay and a token", async () => {
     const first = await WORKERS.container?.().run(task(), lease());
     expect(first).toMatchObject({ status: "done" });
     const run = calls()
@@ -223,18 +259,130 @@ describe("the container worker", () => {
     expect(run).toContain("--read-only");
     expect(run).not.toMatch(/(^| )(-v|--volume|--mount)( |$)|docker\.sock|\.parity/);
     const env = readFileSync(join(r.path, "run-env"), "utf8");
-    // Where they are: the one line on its stdin.
+    // Where the GitHub token is: the one line on its stdin.
     const stdin = readFileSync(join(r.path, "stdin"), "utf8");
     expect(stdin).toContain(GH);
-    expect(stdin).toContain(CLAUDE.ANTHROPIC_API_KEY);
-    for (const where of [run, env]) {
-      expect(where).not.toContain(GH);
-      expect(where).not.toContain(CLAUDE.ANTHROPIC_API_KEY);
-    }
-    // Inside, the agent got exactly the organization's credential, and an approval it cannot redeem.
+    for (const where of [run, env]) expect(where).not.toContain(GH);
+    // The model's key is nowhere: not the line, not a file shipped in it, not the container's environment, not
+    // what its agent was handed, not the entry's own environment.
     const got = JSON.parse(readFileSync(join(r.path, "agent.json"), "utf8"));
-    expect(got.credential).toEqual({ label: "container", env: CLAUDE });
+    const line = JSON.parse(stdin.slice(0, stdin.indexOf("\n")));
+    const shipped = Object.values(line.ship ?? {}).map((b) => Buffer.from(String(b), "base64"));
+    const places = [stdin, run, env, JSON.stringify(got), ...Object.values(line.files), ...shipped];
+    expect(places.length).toBeGreaterThanOrEqual(4);
+    for (const where of places) expect(String(where)).not.toContain(CLAUDE.ANTHROPIC_API_KEY);
+    expect(Object.keys(got.credential.env).sort()).toEqual([
+      "ANTHROPIC_AUTH_TOKEN",
+      "ANTHROPIC_BASE_URL",
+    ]);
+    expect(got.credential.env.ANTHROPIC_BASE_URL).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    expect(got.credential.env.ANTHROPIC_AUTH_TOKEN).toMatch(/^[\w-]{40,}$/);
+    expect(Object.keys(got.procEnv).filter((k) => /ANTHROPIC|CLAUDE_CODE_OAUTH/.test(k))).toEqual(
+      [],
+    );
+    // Behind the relay, the dispatch knows there is nothing to scrub; and an approval it cannot redeem.
+    expect(got.modelRelay).toBe(true);
     expect(got.approvals).toMatch(/container/);
+  }, 60_000);
+
+  it("runs each task on its own network, and the relay and its token end with the task", async () => {
+    const up = await modelApi();
+    const w = containerWorker({
+      ...{ dir: r.dir, repoDir: r.work, image: "parity-worker:test", docker },
+      credential: () => ({ label: "org", env: { ...CLAUDE, ANTHROPIC_BASE_URL: up.url } }),
+    });
+    vi.stubEnv("DOCKER_FAKE_AGENT", "relay");
+    expect(await w.run(task(), lease())).toMatchObject({ status: "done" });
+    // The agent's call reached the model API with the hub's key, which the agent never had.
+    expect(up.hits).toEqual([{ url: "/v1/messages?beta=true", key: CLAUDE.ANTHROPIC_API_KEY }]);
+    const said = JSON.parse(readFileSync(join(r.path, "relay.json"), "utf8"));
+    expect(said.status).toBe(200);
+    const name = /--name (\S+)/.exec(calls())?.[1] as string;
+    expect(calls()).toMatch(
+      new RegExp(
+        `^network create --driver bridge --label parity\\.worker\\.owner=${ownerOf(r.dir)} .* ${name}$`,
+        "m",
+      ),
+    );
+    expect(calls()).toContain(`--network ${name} `);
+    expect(calls()).toMatch(new RegExp(`^network rm ${name}$`, "m"));
+    // Its token is dead with it: the relay is gone.
+    const { env } = JSON.parse(readFileSync(join(r.path, "agent.json"), "utf8")).credential;
+    await expect(
+      fetch(`${env.ANTHROPIC_BASE_URL}/v1/messages`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${env.ANTHROPIC_AUTH_TOKEN}` },
+        body: "{}",
+      }),
+    ).rejects.toThrow();
+    expect(up.hits).toHaveLength(1);
+  }, 60_000);
+
+  it("takes a free /28 of PARITY_WORKER_SUBNETS when Docker's own pools are spent", async () => {
+    vi.stubEnv("PARITY_WORKER_SUBNETS", "10.231.0.0/16");
+    // The first subnet it tries overlaps a network that is already there: it asks again.
+    writeFileSync(join(r.path, "overlap"), "");
+    expect(await WORKERS.container?.().run(argv(["true"]), lease())).toMatchObject({
+      status: "done",
+    });
+    const creates = calls()
+      .split("\n")
+      .filter((l) => l.startsWith("network create"));
+    expect(creates).toHaveLength(2);
+    for (const c of creates) expect(c).toMatch(/--subnet 10\.231\.\d+\.\d+\/28 /);
+    vi.stubEnv("PARITY_WORKER_SUBNETS", "10.231.0.0/30");
+    expect(await WORKERS.container?.().run(argv(["true"]), lease())).toMatchObject({
+      status: "failed",
+      reason: expect.stringContaining("/28 or wider"),
+    });
+    // Not a range at all: the same words, not an exception of the code that picks from it.
+    vi.stubEnv("PARITY_WORKER_SUBNETS", "10.231.0.0");
+    expect(await WORKERS.container?.().run(argv(["true"]), lease())).toMatchObject({
+      status: "failed",
+      reason: expect.stringContaining("/28 or wider"),
+    });
+  }, 60_000);
+
+  it("runs no agent on a subscription login or a bearer token: the relay passes an API key only", async () => {
+    vi.stubEnv("PARITY_WORKER", "container");
+    vi.stubEnv("PARITY_WORKER_DOCKER", docker);
+    vi.stubEnv("PARITY_WORKER_IMAGE", "parity-worker:test");
+    const kinds = [
+      { CLAUDE_CODE_OAUTH_TOKEN: "sk-ant-oat01-x" },
+      { ANTHROPIC_AUTH_TOKEN: "gw-token" },
+    ];
+    expect(kinds).toHaveLength(2);
+    for (const env of kinds) {
+      const credential = () => ({ label: "org", env });
+      const w = containerWorker({
+        ...{ dir: r.dir, repoDir: r.work, docker, credential },
+        image: "parity-worker:test",
+      });
+      expect(await w.run(task(), lease())).toMatchObject({
+        status: "failed",
+        reason: expect.stringMatching(/API key \(ANTHROPIC_API_KEY\)/),
+      });
+      await expect(bindWorker({ dir: r.dir, repoDir: r.work, credential })).rejects.toThrow(
+        /through the hub's relay, which holds an API key/,
+      );
+      // What the hub's routes and `--run` ask before they start a loop: they must hear it too.
+      expect(await workerRefusal({ dir: r.dir, credential })).toMatch(/which holds an API key/);
+    }
+    expect(calls()).not.toMatch(/^run /m);
+  });
+
+  it("stops a task at its deadline by itself, with no word from the hub", async () => {
+    const w = containerWorker({
+      ...{ dir: r.dir, repoDir: r.work, image: "parity-worker:test", docker, maxTaskMs: 300 },
+      credential: () => ({ label: "org", env: CLAUDE }),
+    });
+    vi.stubEnv("DOCKER_FAKE_AGENT", "slow");
+    const t0 = Date.now();
+    const out = await w.run(task(), lease());
+    // The fake agent's word for any stop; the real dispatch says `failed` past a deadline (dispatch.test.ts).
+    expect(out.status).toBe("aborted");
+    expect(Date.now() - t0).toBeLessThan(30_000);
+    expect(calls()).not.toMatch(/^stop /m);
   }, 60_000);
 
   it("refuses an agent it has no Claude credential for, and starts no container", async () => {
@@ -260,19 +408,32 @@ describe("the container worker", () => {
     vi.stubEnv("PARITY_WORKER_DOCKER", docker);
     rmSync(join(r.path, "down"));
     vi.stubEnv("PARITY_WORKER_IMAGE", "parity-worker:test");
+    // The probe reached the relay for real (the fake runs its command), and left no network behind.
     expect(await workerRefusal()).toBeNull();
-    // An image where Claude Code cannot start: refused before a task, never found out task by task.
-    writeFileSync(join(r.path, "no-bwrap"), "");
-    await expect(bindWorker(opts)).rejects.toThrow(
-      /no agent can start in a container of parity-worker:test: .*CLAUDE_CODE_SUBPROCESS_ENV_SCRUB.*no bubblewrap/,
-    );
     const probe = calls()
       .split("\n")
-      .filter((l) => l.includes("parity.worker.probe=1"));
+      .filter((l) => l.startsWith("run ") && l.includes("parity.worker.probe=1"));
     expect(probe.length).toBeGreaterThan(0);
-    // The probe runs behind the same wall as a task, or it would prove nothing about one.
-    for (const flag of ["--cap-drop ALL", "no-new-privileges", "--read-only", "/home/sandbox:exec"])
+    // The probe runs on a network and behind the wall of a task, or it would prove nothing about one.
+    for (const flag of [
+      "--network parity-worker-probe-",
+      "--cap-drop ALL",
+      "no-new-privileges",
+      "--read-only",
+      "/home/sandbox:exec",
+    ])
       expect(probe.at(-1)).toContain(flag);
+    const net = /--network (\S+)/.exec(probe.at(-1) as string)?.[1];
+    expect(calls()).toMatch(new RegExp(`^network rm ${net}$`, "m"));
+    // A container that cannot reach the relay, or a Docker with no subnet left: refused before a task.
+    writeFileSync(join(r.path, "no-reach"), "");
+    await expect(bindWorker(opts)).rejects.toThrow(
+      /no agent can run in a container of parity-worker:test: it does not reach the hub's model relay .*ECONNREFUSED/,
+    );
+    rmSync(join(r.path, "no-reach"));
+    writeFileSync(join(r.path, "no-pool"), "");
+    expect(await workerRefusal()).toMatch(/fully subnetted.*set PARITY_WORKER_SUBNETS/);
+    rmSync(join(r.path, "no-pool"));
     vi.stubEnv("PARITY_WORKER", "remote");
     expect(await workerRefusal()).toMatch(/local \(the default\) or container/);
     vi.stubEnv("PARITY_WORKER", "");
@@ -285,10 +446,21 @@ describe("the container worker", () => {
       join(r.path, "ps"),
       ["dead\t999999999\tlong ago", `alive\t${process.pid}\t`].join("\n"),
     );
-    expect(await removeOrphans(r.dir, docker)).toEqual(["dead"]);
+    writeFileSync(
+      join(r.path, "nets"),
+      ["dead-net\t999999999\tlong ago", `alive-net\t${process.pid}\t`].join("\n"),
+    );
+    writeFileSync(join(r.path, "probe-nets"), "dead-probe\t999999999\tlong ago");
+    expect(await removeOrphans(r.dir, docker)).toEqual(["dead", "dead-net", "dead-probe"]);
     expect(calls()).toContain(`ps -a --filter label=parity.worker.owner=${owner}`);
+    expect(calls()).toContain(`network ls --filter label=parity.worker.owner=${owner}`);
     expect(calls()).toMatch(/^rm -f dead$/m);
     expect(calls()).not.toMatch(/^rm -f alive$/m);
+    expect(calls()).toMatch(/^network rm dead-net$/m);
+    expect(calls()).toMatch(/^network rm dead-probe$/m);
+    expect(calls()).not.toMatch(/^network rm alive-net$/m);
+    // The container before its network: docker refuses to remove a network something is on.
+    expect(calls().indexOf("rm -f dead")).toBeLessThan(calls().indexOf("network rm dead-net"));
     expect(ownerOf(join(r.path, "another", ".parity"))).not.toBe(owner);
   });
 
@@ -310,7 +482,9 @@ describe("the container worker", () => {
   const saying = (lines: string[], after = "") => {
     writeFileSync(join(r.path, "said"), `${lines.join("\n")}\n`);
     const run = `run) cat > /dev/null; cat "$DOCKER_FAKE_STATE/said"; ${after} ;;`;
-    writeFileSync(docker, `#!/bin/sh\ncase "$1" in ${run}\n*) : ;; esac\n`, { mode: 0o755 });
+    writeFileSync(docker, `#!/bin/sh\ncase "$1" in ${run}\n${NETWORK}\n*) : ;; esac\n`, {
+      mode: 0o755,
+    });
     return WORKERS.container?.() as Worker;
   };
   const LINE = "parity-worker ";
@@ -361,9 +535,10 @@ describe("the container worker", () => {
       lease(undefined, () => beats++),
     );
     await waitFor(() => calls() === "" && beats > 0);
-    // Many of the hub's own ticks (20 ms) fit in the second it says nothing.
+    // 50 of the hub's own ticks (20 ms) fit in the second it says nothing. Some are due before: the hub beats
+    // while it makes the task's network.
     await run;
-    expect(beats).toBeLessThan(15);
+    expect(beats).toBeLessThan(35);
   });
 });
 
@@ -565,7 +740,9 @@ describe("what a container cannot make the hub believe", () => {
   const saying = (lines: string[]) => {
     writeFileSync(join(r.path, "said"), `${lines.join("\n")}\n`);
     const run = `run) cat > /dev/null; cat "$DOCKER_FAKE_STATE/said" ;;`;
-    writeFileSync(docker, `#!/bin/sh\ncase "$1" in ${run}\n*) : ;; esac\n`, { mode: 0o755 });
+    writeFileSync(docker, `#!/bin/sh\ncase "$1" in ${run}\n${NETWORK}\n*) : ;; esac\n`, {
+      mode: 0o755,
+    });
     return WORKERS.container?.() as Worker;
   };
   const result = (events: object[], usage: object[] = []) =>
@@ -661,7 +838,9 @@ describe("what a container cannot make the hub believe", () => {
     writeFileSync(big, "x".repeat(MAX_LINE + 10));
     writeFileSync(join(r.path, "said"), `\n${result([])}\n`);
     const run = `run) cat > /dev/null; cat "${big}" "$DOCKER_FAKE_STATE/said" ;;`;
-    writeFileSync(docker, `#!/bin/sh\ncase "$1" in ${run}\n*) : ;; esac\n`, { mode: 0o755 });
+    writeFileSync(docker, `#!/bin/sh\ncase "$1" in ${run}\n${NETWORK}\n*) : ;; esac\n`, {
+      mode: 0o755,
+    });
     expect(await WORKERS.container?.().run(gate, lease())).toMatchObject({
       status: "failed",
       reason: expect.stringContaining(`over ${MAX_LINE >> 20} MB`),

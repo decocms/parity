@@ -108,7 +108,7 @@ export async function loopPageCommand(
     const access = orgAccess(dir);
     const missing = access?.missing();
     if (missing) throw new Error(missing);
-    const refused = await workerRefusal();
+    const refused = await workerRefusal({ dir, credential: access?.credential });
     if (refused) throw new Error(refused);
     const stop = new AbortController();
     for (const s of ["SIGINT", "SIGTERM", "SIGHUP"] as const)

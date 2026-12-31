@@ -7,6 +7,8 @@
  *
  * An agent needs a remote the container reaches: a git HTTP server this test starts on the Docker bridge's address
  * of this machine, and stops. Its agent is fake (no model): the image's real entry runs it in place of the dispatch.
+ * Its model API is a server of this test on loopback, which only the hub's relay reaches. On a machine whose Docker
+ * has no address pool left, run it with `PARITY_WORKER_SUBNETS` set, as the hub would be.
  *
  * Given an image, it never skips: a guard that is skipped where it is meant to run stops guarding unseen.
  */
@@ -16,7 +18,12 @@ import { type Server, createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { containerPreflight, containerWorker, ownerOf } from "../../src/hub/container-worker.ts";
+import {
+  containerPreflight,
+  containerWorker,
+  ownerOf,
+  workerRefusal,
+} from "../../src/hub/container-worker.ts";
 import type { WorkerTask } from "../../src/hub/worker.ts";
 import { git, rig } from "./dispatch.rig.ts";
 
@@ -151,9 +158,11 @@ async function gitServer(root: string, host: string): Promise<{ url: string; ser
 
 describe.skipIf(!!why)(`a fake agent in a real container${why ? ` (skipped: ${why})` : ""}`, () => {
   let served: Server | undefined;
+  let api: Server | undefined;
   afterEach(async () => {
     await new Promise((done) => (served ? served.close(done) : done(null)));
-    served = undefined;
+    await new Promise((done) => (api ? api.close(done) : done(null)));
+    served = api = undefined;
   });
 
   /**
@@ -238,4 +247,71 @@ describe.skipIf(!!why)(`a fake agent in a real container${why ? ` (skipped: ${wh
     ]);
     expect(mine()).toBe("");
   }, 300_000);
+
+  it("holds no model key in an agent's container, and its call reaches the API through the hub's relay", async () => {
+    const host = execFileSync(
+      "docker",
+      ["network", "inspect", "bridge", "--format", "{{(index .IPAM.Config 0).Gateway}}"],
+      { encoding: "utf8" },
+    ).trim();
+    const s = await gitServer(r.path, host);
+    served = s.server;
+    git(r.work, "remote", "set-url", "origin", `${s.url}/remote.git`);
+    // The model API: on loopback, which no container reaches. Only the relay, in the hub, does.
+    const key = `sk-ant-api03-${"u".repeat(40)}`;
+    const seen: Array<string | string[] | undefined> = [];
+    api = createServer((req, res) => {
+      seen.push(req.headers["x-api-key"]);
+      req.resume();
+      res.writeHead(200, { "content-type": "application/json" }).end("{}");
+    });
+    await new Promise<void>((done) => api?.listen(0, "127.0.0.1", () => done()));
+    const upstream = `http://127.0.0.1:${(api.address() as AddressInfo).port}`;
+    vi.stubEnv("GH_TOKEN", `ghp_${"Ww6".repeat(12)}`);
+    const w = containerWorker({
+      ...{ dir: r.dir, repoDir: r.work, image: image as string, beatMs: 500 },
+      credential: () => ({
+        label: "org",
+        env: { ANTHROPIC_API_KEY: key, ANTHROPIC_BASE_URL: upstream },
+      }),
+      entry: fakeEntry(),
+    });
+    const out = await w.run(
+      {
+        ...{ id: "d-4", isolation: "component:hero", branch: "parity/hero", write: true },
+        job: { agent: "fixer", prompt: "mode: relay", maxTurns: 1, maxBudgetUsd: 0.01 },
+      },
+      { signal: new AbortController().signal, beat: () => {} },
+    );
+    expect(out, out.reason).toMatchObject({ status: "done" });
+    const report = JSON.parse(String((out as { text?: string }).text));
+    // It looked: a checkout's worth of files and both environments, and found no key in any.
+    expect(report.scanned).toBeGreaterThan(3);
+    expect(report.environs).toBe(2);
+    expect(report).toMatchObject({ hits: [], inEnv: 0 });
+    expect(report.handed).toEqual(["ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"]);
+    expect(report.relay).toBe(200);
+    expect(seen).toEqual([key]);
+    expect(mine()).toBe("");
+    expect(
+      execFileSync(
+        "docker",
+        ["network", "ls", "-q", "--filter", `label=parity.worker.owner=${ownerOf(r.dir)}`],
+        {
+          encoding: "utf8",
+        },
+      ).trim(),
+    ).toBe("");
+  }, 300_000);
 });
+
+describe.skipIf(!!why)(
+  `the relay preflight on a real image${why ? ` (skipped: ${why})` : ""}`,
+  () => {
+    it("finds that a container of the image reaches the relay on its own network", async () => {
+      vi.stubEnv("PARITY_WORKER", "container");
+      vi.stubEnv("PARITY_WORKER_IMAGE", image as string);
+      expect(await workerRefusal()).toBeNull();
+    }, 180_000);
+  },
+);

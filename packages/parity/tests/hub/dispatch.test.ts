@@ -82,6 +82,28 @@ describe("what the SDK is given", () => {
     expect(o?.env).not.toHaveProperty("ACME_SECRET");
     expect(existsSync(String(o?.env?.TMPDIR))).toBe(false); // gone with the dispatch
   });
+  it("scrubs the model credential from the agent's shell everywhere but behind the model relay", async () => {
+    vi.stubEnv("ANTHROPIC_API_KEY", "x");
+    const org = () => ({ label: "org", env: { ANTHROPIC_API_KEY: "the-orgs" } });
+    const relay = () => ({
+      label: "container",
+      env: { ANTHROPIC_BASE_URL: "http://10.231.7.1:4000", ANTHROPIC_AUTH_TOKEN: "t" },
+    });
+    // Every dispatch that holds a key: the machine's, an organization's, and one handed a relay token without the flag.
+    const scrubbed = [{}, { credential: org }, { credential: relay }];
+    expect(scrubbed).toHaveLength(3);
+    for (const over of scrubbed) {
+      const sdk = fakeSdk([INIT, success()]);
+      await dispatch(r.input(over), sdk.deps);
+      expect(sdk.seen[0]?.options.env?.CLAUDE_CODE_SUBPROCESS_ENV_SCRUB).toBe("1");
+    }
+    const sdk = fakeSdk([INIT, success()]);
+    await dispatch(r.input({ credential: relay, modelRelay: true }), sdk.deps);
+    const env = sdk.seen[0]?.options.env;
+    expect(env).not.toHaveProperty("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB");
+    expect(env).toMatchObject(relay().env);
+    expect(env).not.toHaveProperty("ANTHROPIC_API_KEY");
+  });
   it.each([
     { maxTurns: 0 },
     { maxBudgetUsd: Number.NaN },
@@ -234,6 +256,16 @@ describe("how a dispatch ends", () => {
     expect(remoteHas("fix/7-menu")).toBe(true);
     expect(await p).toMatchObject({ status: "aborted", reason: "the hub is closing" });
     expect(process.listenerCount("SIGTERM")).toBe(listeners - 1);
+  });
+  it("an agent that ran into a deadline failed: only a pause is not counted as an attempt", async () => {
+    const out = await dispatch(
+      r.input({ signal: AbortSignal.any([AbortSignal.timeout(300)]) }),
+      fakeSdk(async function* () {
+        yield INIT;
+        await never();
+      }).deps,
+    );
+    expect(out).toMatchObject({ status: "failed", reason: expect.stringMatching(/timeout/) });
   });
   it("a signal that is already aborted starts nothing", async () => {
     const sdk = fakeSdk([success()]);

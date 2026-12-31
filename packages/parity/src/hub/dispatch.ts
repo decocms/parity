@@ -77,6 +77,12 @@ export interface DispatchInput {
    */
   credential?: () => OrgCredential;
   /**
+   * The credential is a token of the hub's model relay for this one task (`model-relay.ts`), set only by a container
+   * worker's entry. The model's key never reached this process, so the agent's shell has nothing to hide, and the
+   * env scrub, which on Linux needs a user namespace the container does not give, is not set. Everywhere else it is.
+   */
+  modelRelay?: true;
+  /**
    * The organization's credentials for the tools this agent works with (`agent-grants.ts`), asked for at each start.
    * Given, they are the only ones: an error ends the dispatch, and the machine's variables are taken out.
    */
@@ -190,7 +196,7 @@ function agentEnv(
     TMPDIR: scratch,
     PARITY_AGENT: input.agent,
     // The agent reads pages nobody vetted: the model credential must not be in the shell it opens.
-    CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1",
+    ...(input.modelRelay ? {} : { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1" }),
     // `settingSources: []` does not cover the memory of earlier sessions in this directory.
     CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
     // The agent, its runner, and no deeper.
@@ -286,8 +292,11 @@ export async function dispatch(
   const id = input.id ?? `d-${randomUUID()}`;
   const controller = new AbortController();
   const abort = (why: string) => controller.abort(new Error(why));
-  const onAbort = () =>
-    abort(String((input.signal?.reason as Error)?.message ?? input.signal?.reason ?? "aborted"));
+  // The reason as it is: `outcome` tells a deadline from a pause by it.
+  const onAbort = () => {
+    const why = input.signal?.reason;
+    controller.abort(why instanceof Error ? why : new Error(String(why ?? "aborted")));
+  };
   if (input.signal?.aborted) onAbort();
   else input.signal?.addEventListener("abort", onAbort, { once: true });
   const ended = run(input, deps, { id, dir, def, runner, repo, controller });
@@ -751,7 +760,8 @@ function outcome(
   if (signal.aborted)
     return {
       ...base,
-      status: "aborted",
+      // A pause is not counted as an attempt; an agent that ran into its deadline is one, or it is sent again forever.
+      status: (signal.reason as Error)?.name === "TimeoutError" ? "failed" : "aborted",
       reason: String((signal.reason as Error)?.message ?? signal.reason),
     };
   if (r?.subtype === "error_max_budget_usd" || r?.terminal_reason === "budget_exhausted")

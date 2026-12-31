@@ -144,6 +144,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Security
 
+* **The model's key never enters a worker's container (#967 e).** The first real model in a container never started:
+  every dispatch sets `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, which on Linux needs bubblewrap and a user namespace, and
+  the container has neither. The key now stays in the hub. For each agent task the hub runs a relay for the model API
+  on the gateway of that task's own Docker network. The container gets `ANTHROPIC_BASE_URL` and a random token that
+  dies with its task. The relay passes on Claude Code's two inference routes and nothing else, drops the client's
+  credentials, sets the key and streams the answer. With no key in the container, the scrub is not set there. Every
+  dispatch outside a container still sets it. API keys only: a subscription login or a bearer token refuses the loop.
+  Each task has its own network, so containers no longer reach each other. `PARITY_WORKER_SUBNETS` carves those
+  networks from a range of the operator's when Docker's pools run out. A container stops by itself at a 4 h deadline.
+  A loop that starts removes a dead hub's networks too. The loop's probe now checks that a container reaches the relay.
+  See `docs/hub.md`, "The model relay".
 * **What a container worker gives back is filtered, capped and no longer overstated (#1009 review).** The
   filter keeps out other tasks', other kinds' and other agents' lines. It cannot tell a task's real lines from lines
   that code in its container (the agent's shell, the target's code, a gate's commands on the branch) writes under the
@@ -237,10 +248,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   card and parked it as "ended with no PR", and the budget never saw what the agent spent.
 * **A fixer in a container gets the hub's gate baseline (#967 e).** No brief names `gate-baseline.json`, so it
   never reached the container, and a fixer there stopped every fix unpushed with `needs: gate-baseline`.
-* **The container worker refuses an image no agent can start in (#967 e).** The first real model in a container
-  never started: every dispatch sets `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, which on Linux needs bubblewrap and a user
-  namespace, and the worker's container has neither. Each agent task failed two seconds in, was retried and parked.
-  `PARITY_WORKER=container` now probes it once behind the same wall and refuses the loop with that reason.
 * **A from-scratch port starts without a person's help.** The transpile step goes on past `deco-migrate`'s exit 2
   (its smoke test failed after it wrote the tree and `MIGRATION_REPORT.md`) only with that tree and report there,
   and records the findings (`transpile-findings` event, `findings` on the outcome and in the commit), never as a
