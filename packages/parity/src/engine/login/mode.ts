@@ -13,6 +13,7 @@
  * and never submits anything. A submit would burn an attempt against a real account just to label it.
  */
 import type { Page } from "playwright";
+import { LOGIN_ADAPTERS } from "../platforms/index.ts";
 import { openEmailPasswordForm } from "./io-form.ts";
 
 export type LoginMode = "platform" | "site-code" | "none" | "unknown" | "broken-proxy";
@@ -24,22 +25,23 @@ export interface LoginEvidence {
   siteHost: string;
   /** An email/password/code input or a login iframe was on the page. */
   hasForm: boolean;
-  /** VTEX IO runtime markers (`__RUNTIME__`, render-runtime, `/_v/` routes). */
+  /** A platform's storefront runtime is on the page (VTEX IO: render-runtime, `/_v/` routes). */
   ioRuntime: boolean;
-  /** The login lives in an iframe / vtexid UI rather than the page's own DOM. */
+  /** The login lives in a platform's iframe (VTEX: vtexid UI) rather than the page's own DOM. */
   vtexidUi: boolean;
   /** The entry answered with an error status or an empty shell. */
   entryMissing: boolean;
   /**
-   * The page fetched the IO login app's own bundles (`vtex.my-authentication`, `vtex.react-vtexid`,
-   * `vtex.login`). Only the platform serves those, so it holds even when the form mounts late or
-   * behind a trigger. The vtexid API alone does not count: site-code logins call that too.
+   * The page fetched a platform login app's own bundles (VTEX: `vtex.my-authentication`,
+   * `vtex.react-vtexid`, `vtex.login`). Only the platform serves those, so it holds even when the
+   * form mounts late or behind a trigger. The vtexid API alone does not count: site-code logins call
+   * that too.
    */
   platformAssets?: boolean;
   /**
-   * The login document itself came from the platform: `x-vtex-*` / `powered-by: vtex` response
-   * headers. Bundles alone prove nothing: a storefront-served page can load them and still have
-   * no login behind it.
+   * The login document itself came from the platform: its response headers (VTEX: `x-vtex-*` /
+   * `powered-by: vtex`). Bundles alone prove nothing: a storefront-served page can load them and
+   * still have no login behind it.
    */
   platformServed?: boolean;
 }
@@ -57,7 +59,7 @@ export function classifyLoginMode(e: LoginEvidence): LoginMode {
   const offSite = host.replace(/^www\./, "") !== siteBare && !host.endsWith(`.${siteBare}`);
   // Another host that is the platform's own (vtexid, myvtex, commerce-stable) is the platform's UI.
   // An unrelated host (an SSO provider) says nothing about who serves the form.
-  if (offSite && /vtexid|myvtex|vtexcommercestable|vtex\.com/i.test(host)) return "platform";
+  if (offSite && LOGIN_ADAPTERS.some((a) => a.host.test(host))) return "platform";
   if (e.platformAssets) {
     if (e.platformServed || e.ioRuntime || e.vtexidUi) return "platform";
     // Bundles requested, but the document is the storefront's and no form mounted: a login route
@@ -76,8 +78,13 @@ export async function readLoginEvidence(
   siteHost: string,
   status: number,
 ): Promise<LoginEvidence> {
+  // Regexes do not cross into the page: their sources do.
+  const runtime = {
+    globals: LOGIN_ADAPTERS.map((a) => a.runtimeGlobal),
+    html: LOGIN_ADAPTERS.map((a): [string, string] => [a.runtimeHtml.source, a.runtimeHtml.flags]),
+  };
   const dom = await page
-    .evaluate(() => {
+    .evaluate((runtime) => {
       const w = window as unknown as Record<string, unknown>;
       // A newsletter's text input named email is not a login form: only email/password types count.
       const html = document.documentElement.outerHTML;
@@ -86,26 +93,25 @@ export async function readLoginEvidence(
         document.querySelectorAll("input[type=email], input[type=password]"),
       ).filter(vis);
       const iframes = Array.from(document.querySelectorAll("iframe")).map((f) => f.src);
+      const head = html.slice(0, 400_000);
       return {
         inputs: inputs.length,
         iframes,
         io:
-          // NOT bare `__RUNTIME__`: deco storefronts define it too (found on a TanStack candidate).
-          // NOT the bundle names either: a storefront page that merely loads the login app's
-          // assets would read as platform-served.
-          "__RENDER_8_RUNTIME__" in w ||
-          /vtex\.render-runtime|\/_v\/segment|vtex-io/i.test(html.slice(0, 400_000)),
+          runtime.globals.some((g) => g in w) ||
+          runtime.html.some(([src, flags]) => new RegExp(src, flags).test(head)),
         bodyLen: (document.body?.innerText ?? "").trim().length,
       };
-    })
+    }, runtime)
     .catch(() => null);
-  const vtexidFrame = dom?.iframes.some((s) => /vtexid|\/login|authentication/i.test(s)) ?? false;
+  const platformFrame =
+    dom?.iframes.some((s) => LOGIN_ADAPTERS.some((a) => a.frame.test(s))) ?? false;
   return {
     finalUrl: page.url(),
     siteHost,
-    hasForm: (dom?.inputs ?? 0) > 0 || vtexidFrame,
+    hasForm: (dom?.inputs ?? 0) > 0 || platformFrame,
     ioRuntime: dom?.io ?? false,
-    vtexidUi: vtexidFrame,
+    vtexidUi: platformFrame,
     entryMissing: status >= 400 || (dom?.bodyLen ?? 0) === 0,
   };
 }
@@ -124,7 +130,7 @@ export async function detectLoginMode(
   let last: LoginEvidence | null = null;
   let platformAssets = false;
   const onReq = (r: { url(): string }) => {
-    if (/vtex\.(my-authentication|react-vtexid|login)@/i.test(r.url())) platformAssets = true;
+    if (LOGIN_ADAPTERS.some((a) => a.asset.test(r.url()))) platformAssets = true;
   };
   page.on("request", onReq);
   try {
@@ -141,9 +147,7 @@ export async function detectLoginMode(
         .goto(new URL(path, baseUrl).toString(), { timeout: 20_000, waitUntil: "domcontentloaded" })
         .catch(() => null);
       const headers = res?.headers() ?? {};
-      const platformServed =
-        Object.keys(headers).some((h) => h.startsWith("x-vtex")) ||
-        /vtex/i.test(`${headers["powered-by"] ?? ""} ${headers["x-powered-by"] ?? ""}`);
+      const platformServed = LOGIN_ADAPTERS.some((a) => a.servedBy(headers));
       const samePath = () => {
         try {
           return new URL(page.url()).pathname === path;
