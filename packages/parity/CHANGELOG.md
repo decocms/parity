@@ -30,6 +30,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   critical still count; an unknown or same product compares as before. `report.json` gains `products` (which product
   each side shows, what was not compared, and `comparable`), a `products-differ` caveat sits under the score, a page
   with nothing comparable left has no page score instead of 100, and the hub's brief for the page says it in one line.
+* **Candidate lessons from finished migrations: `parity lesson candidates <folders...>` and `parity lesson accept <id>
+  <folders...>`.** What a finished migration's agents found out stayed in its `.parity/`, so the next migration of
+  the same stack found it out again. `candidates` reads several finished records and prints, per problem (the same
+  signature a brief uses), what to look for, what to do, in how many migrations and the run, card and PR that proved
+  each, ordered by migrations, then by what the record spent finding it out. The bar is a lesson's: merged, measured
+  at the target after the merge, passed by QA, not reversed (the same code the hub learns by). An older record that
+  lacks a field is listed apart as not proven, with what it lacks. A selector or a cause needs proof in two
+  migrations. It writes nothing and calls no model; it prints no path, store name or address, and says what it read
+  (an empty folder is "empty"). A signed-in organization's migration is not read. `accept` takes one candidate into
+  the shared home with its evidence, through the promote path, marked as an agent's words.
+
 * **Only make it faster: an optimize run (#1069).** The new-migration form has a fourth choice under "Como?", "Só
   otimizar, sem migrar", offered for a site on deco TanStack or FastStore with its repository. It migrates nothing: the
   site's own repository is the source and the target (intake `kind: "optimize"`), the work goes to `parity/optimize`

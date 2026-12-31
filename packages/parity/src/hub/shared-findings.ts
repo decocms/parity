@@ -51,7 +51,7 @@ const MAX_CHARS = 2_000;
 /** Of one report. */
 const MAX_PROPOSED = 3;
 /** One agent's "this is wrong" ends an unproven finding; a proved lesson takes two cards. */
-const WRONG_TO_RETIRE = 2;
+export const WRONG_TO_RETIRE = 2;
 /** Closed cards on each side before a rate says anything. PROVISIONAL: our number, nothing measured it. */
 export const ENOUGH_CASES = 10;
 
@@ -93,6 +93,13 @@ const names = (text: string, sig: string) =>
 
 /** A check's id or an error's code alone: it names a kind of problem, and every card of a page may have that one. */
 const broad = (sig: string) => /^[\w-]+$/.test(sig);
+
+/**
+ * Which problem it answers: its first signature that names one, else its topic and its cue. Two answers to one
+ * problem are one entry in a brief (`matchKnown`), and one candidate across migrations (`learned/candidates.ts`).
+ */
+export const problemOf = (topic: Topic, signatures: string[], when: string) =>
+  signatures.find((s) => !broad(s)) ?? `${topic} ${signatureOf(when)}`;
 
 // ---- the findings of this run -------------------------------------------------------------------------
 
@@ -291,7 +298,7 @@ function fit(k: Known, to: Receiver, given: string): number {
 }
 
 /** Cards on which agents said a proved lesson is wrong. */
-const wrongOn = (events: MigrationEvent[], id: string) =>
+export const wrongOn = (events: MigrationEvent[], id: string) =>
   new Set(
     events.flatMap((e) =>
       e.type === "lessons-used" && strings(e.wrong).includes(id)
@@ -333,7 +340,7 @@ export function matchKnown(
   let size = 0;
   for (const { k, score } of fits) {
     // Two answers to one problem: the first in the order stands, the other comes when that one is withdrawn.
-    const same = k.signatures.find((s) => !broad(s)) ?? `${k.topic} ${signatureOf(k.when)}`;
+    const same = problemOf(k.topic, k.signatures, k.when);
     const text = `- ${k.id} (${k.topic}; ${k.from}): when ${k.when} → ${k.do}`;
     if (seen.has(same) || size + text.length > MAX_CHARS) continue;
     seen.add(same);
@@ -492,30 +499,89 @@ export function withdrawFinding(dir: string, id: string, reason: string): string
 // ---- what the record proves --------------------------------------------------------------------------------
 
 /** What one page loop knows when it looks: `loadRouterInput`'s answer. */
-interface Record_ {
+export interface Record_ {
   state: Pick<RouterState, "page" | "plan" | "cards" | "runs" | "target">;
   results: { reading: { score: number | null; runId: string; atMs: number } | null };
 }
 
-/** The verdicts of the judges on a card, the last of each. Its QA may be the pixel check alone, as in `setGates`. */
-function judgedBy(card: string, runs: RouterState["runs"]): string | null {
+/**
+ * The verdicts of the judges on a card, the last of each. Its QA may be the pixel check alone, as in `setGates`.
+ * A judge that sent it back is a no; no QA yes on record is a gap, which an older record may simply not have.
+ */
+function judgedBy(card: string, runs: RouterState["runs"]): { qa: string } | "refused" | null {
   const last = new Map<string, RouterState["runs"][number]>();
   for (const r of [...runs].sort((a, b) => a.startMs - b.startMs))
     if (/^(build|gate|deterministic|reviewer|qa|security)$/.test(r.step) && r.cards.includes(card))
       last.set(r.step, r);
-  if ([...last.values()].some((r) => /^(changes|failed)$/.test(r.outcome ?? ""))) return null;
+  if ([...last.values()].some((r) => /^(changes|failed)$/.test(r.outcome ?? ""))) return "refused";
   const qa = [last.get("qa"), last.get("deterministic")].find((r) => r?.outcome === "ok");
-  return qa ? `${qa.step} ${qa.id}` : null;
+  return qa ? { qa: `${qa.step} ${qa.id}` } : null;
 }
 
 /** Done once and found again (`addCards` names it `<id>@r<round>`), or taken back: the change did not hold. */
-const reversed = (id: string, cards: RouterCard[]) => {
+export const reversed = (id: string, cards: RouterCard[]) => {
   const card = cards.find((c) => idOf(c) === id);
   return (
     cards.some((c) => idOf(c).startsWith(`${id}@r`)) ||
     (!!card && (card.status !== "done" || !!card.prClosed))
   );
 };
+
+/** What the record says of one card a finding stood on. */
+export type ClaimVerdict = { card: string } & (
+  | { proof: { run: string; pr: string; qa: string } }
+  | { refuted: string }
+  | { missing: string[] }
+);
+
+/**
+ * Pure: the one bar a finding clears to become a lesson, card by card, on one page: the card was merged, a measurement
+ * taken after the merge has the page at its target, its judges passed with a QA yes, and nothing reversed it.
+ * `learnFromRecord` writes a lesson for each proof; `parity lesson candidates` reads finished migrations with it, and
+ * an older record that lacks a field gets `missing` (what to look for) instead of a guess either way. A card of
+ * another page is not this page's to judge: it is left out, not refuted.
+ */
+export function judgeClaims(f: Finding, { state, results }: Record_): ClaimVerdict[] {
+  const { cards, runs, target } = state;
+  const { reading } = results;
+  const row = state.plan.pages.find((p) => p.path === state.page);
+  if (!row) return [];
+  const out: ClaimVerdict[] = [];
+  for (const { card: id } of f.claims) {
+    const card = cards.find((c) => idOf(c) === id);
+    if (!id || !card || !belongs(card, row)) continue;
+    if (reversed(id, cards)) {
+      out.push({ card: id, refuted: "its card is not done, came back or its PR was closed" });
+      continue;
+    }
+    const judged = judgedBy(id, runs);
+    if (judged === "refused") {
+      out.push({ card: id, refuted: "a judge sent it back" });
+      continue;
+    }
+    // A reading from before the merge measured the site without the change: it says nothing either way.
+    const after = !!reading && card.mergedAtMs !== undefined && reading.atMs > card.mergedAtMs;
+    if (after && reading?.score != null && target !== null && reading.score < target) {
+      out.push({ card: id, refuted: "its page is under its target after the merge" });
+      continue;
+    }
+    const pr = prNumbers(card.pr).at(-1);
+    const missing = [
+      ...(card.mergedAtMs === undefined ? ["when its PR was merged"] : []),
+      ...(!pr ? ["its PR"] : []),
+      ...(!reading ? ["a measurement of its page with a time"] : []),
+      ...(reading && reading.score == null ? ["a score in that measurement"] : []),
+      ...(reading && card.mergedAtMs !== undefined && !after
+        ? ["a measurement after the merge"]
+        : []),
+      ...(target === null ? ["the page's target"] : []),
+      ...(!judged ? ["a QA verdict that passed it"] : []),
+    ];
+    if (missing.length || !reading || !judged || !pr) out.push({ card: id, missing });
+    else out.push({ card: id, proof: { run: reading.runId, pr: String(pr), qa: judged.qa } });
+  }
+  return out;
+}
 
 /**
  * Turn what the record proves into lessons, take back what it reversed, and write down how each closed card went.
@@ -524,10 +590,7 @@ const reversed = (id: string, cards: RouterCard[]) => {
 export function learnFromRecord(dir: string, { state, results }: Record_): void {
   withWriteLock(dir, () => {
     const events = readEvents(dir);
-    const { cards, runs, target } = state;
-    const { reading } = results;
-    const row = state.plan.pages.find((p) => p.path === state.page);
-    const passed = reading?.score != null && target !== null && reading.score >= target;
+    const { cards, runs } = state;
 
     for (const l of readLessons(dir)) {
       if (l.status !== "active") continue;
@@ -547,20 +610,13 @@ export function learnFromRecord(dir: string, { state, results }: Record_): void 
         emitEvent(dir, "lesson-withdrawn", { id: f.id, reason });
         continue;
       }
-      if (!passed || !row) continue;
-      for (const { card: id } of f.claims) {
-        const card = cards.find((c) => idOf(c) === id);
-        if (!id || !card || !belongs(card, row) || reversed(id, cards)) continue;
-        // A reading from before the merge measured the site without the change.
-        if (card.mergedAtMs === undefined || reading.atMs <= card.mergedAtMs) continue;
-        const qa = judgedBy(id, runs);
-        const pr = prNumbers(card.pr).at(-1);
-        if (!qa || !pr) continue;
+      for (const v of judgeClaims(f, { state, results })) {
+        if (!("proof" in v)) continue;
         const { topic, role, signature, component, page } = f;
         learnLesson(dir, {
           ...{ finding: f.id, cue: f.when, action: f.do },
           match: { topic, role, signature, component, page },
-          evidence: { run: reading.runId, ref: id, pr: String(pr), qa },
+          evidence: { ref: v.card, ...v.proof },
         });
       }
     }

@@ -30,14 +30,10 @@ const key = (l: Pick<Lesson, "cue" | "action">) => `${norm(l.cue)}\u0000${norm(l
 const rowKey = (e: Evidence) => `${e.origin ?? ""}\u0000${e.run}\u0000${e.ref}`;
 
 /**
- * What of a lesson may leave its migration. One written by a person goes as they wrote it. One the hub learned goes
- * only when a person asked for those (`promoteLessons`), and holds an agent's words about a store nobody re-read: only how a stack is run travels (never a selector or a cause,
- * which are about that store's pages), and without its hosts and the names in its repository and address.
+ * The words that name this migration's store: its repositories and its production address, the longest first.
+ * Null when `migration.json` cannot be read, so a caller cannot mistake "not known" for "none".
  */
-function shareable(dir: string, l: Lesson): Pick<Lesson, "cue" | "action" | "match"> | null {
-  if (!l.match) return { cue: l.cue, action: l.action };
-  if (!SETUP_TOPICS.has(l.match.topic)) return null;
-  let own: string[] = [];
+export function ownNames(dir: string): string[] | null {
   try {
     const { source, target } = JSON.parse(readFileSync(join(dir, "migration.json"), "utf8"));
     // A checkout's path names folders of this machine; its last one is the repository's name.
@@ -45,14 +41,28 @@ function shareable(dir: string, l: Lesson): Pick<Lesson, "cue" | "action" | "mat
       .replace(/\/+$/, "")
       .replace(/\.git$/, "");
     const repo = /^[/~.]/.test(from) ? from.split("/").at(-1) : from;
-    own = [target?.repo, source?.prodUrl, repo]
-      .flatMap((s) => String(s ?? "").split(/[^\w-]+/))
-      .filter((w) => w.length > 3 && !/^https?$/.test(w))
-      // The longest first: `store` taken out of `oldstore` would leave half a name behind.
-      .sort((a, b) => b.length - a.length);
+    return (
+      [target?.repo, source?.prodUrl, repo]
+        .flatMap((s) => String(s ?? "").split(/[^\w-]+/))
+        .filter((w) => w.length > 3 && !/^https?$/.test(w))
+        // The longest first: `store` taken out of `oldstore` would leave half a name behind.
+        .sort((a, b) => b.length - a.length)
+    );
   } catch {
-    return null; // whose names to take out is not known
+    return null;
   }
+}
+
+/**
+ * What of a lesson may leave its migration. One written by a person goes as they wrote it. One the hub learned goes
+ * only when a person asked for those (`promoteLessons`), and holds an agent's words about a store nobody re-read: only how a stack is run travels (never a selector or a cause,
+ * which are about that store's pages), and without its hosts and the names in its repository and address.
+ */
+function shareable(dir: string, l: Lesson): Pick<Lesson, "cue" | "action" | "match"> | null {
+  if (!l.match) return { cue: l.cue, action: l.action };
+  if (!SETUP_TOPICS.has(l.match.topic)) return null;
+  const own = ownNames(dir);
+  if (!own) return null; // whose names to take out is not known
   const clean = (s: string) => scrub(s, own);
   const { topic, role, signature } = l.match;
   return {
@@ -103,30 +113,38 @@ export function promoteLessons(dir: string, o: { learned?: boolean } = {}): Prom
       held++;
       continue;
     }
-    const hit = shared.find((s) => s.status === "active" && key(s) === key(out));
-    if (!hit) {
-      const n = Math.max(0, ...shared.map((s) => Number(s.id.slice(2)))) + 1;
-      shared.push({
-        id: `l-${n}`,
-        ...out,
-        evidence: live,
-        status: "active",
-        createdAt: at,
-        origin: store.origin,
-      });
-      added++;
-      rows += live.length;
-      continue;
-    }
-    const seen = new Set(hit.evidence.map(rowKey));
-    const fresh = live.filter((e) => !seen.has(rowKey(e)));
-    if (!fresh.length) continue;
-    hit.evidence.push(...fresh);
-    merged++;
-    rows += fresh.length;
+    const r = mergeShared(shared, out, live, store.origin, at);
+    if (r.added) added++;
+    else if (r.rows) merged++;
+    rows += r.rows;
   }
   if (added || merged) saveLessonsFile(store.path, shared);
   return { ok: true, path: store.path, origin: store.origin, added, merged, rows, held };
+}
+
+/**
+ * One lesson into the shared list, in place: an ACTIVE shared lesson with the same normalised cue + action takes the
+ * rows it lacks; otherwise it is added, first promoted by `origin`. A retired one is never revived. Each row carries
+ * its own origin, so a reversal in one migration withdraws only that migration's rows (`withdrawEvidence`).
+ * Also the door of `parity lesson accept`, which brings rows from several migrations at once.
+ */
+export function mergeShared(
+  shared: Lesson[],
+  out: Pick<Lesson, "cue" | "action" | "match">,
+  live: Evidence[],
+  origin: string,
+  at: string,
+): { added: boolean; rows: number } {
+  const hit = shared.find((s) => s.status === "active" && key(s) === key(out));
+  if (!hit) {
+    const n = Math.max(0, ...shared.map((s) => Number(s.id.slice(2)))) + 1;
+    shared.push({ id: `l-${n}`, ...out, evidence: live, status: "active", createdAt: at, origin });
+    return { added: true, rows: live.length };
+  }
+  const seen = new Set(hit.evidence.map(rowKey));
+  const fresh = live.filter((e) => !seen.has(rowKey(e)));
+  hit.evidence.push(...fresh);
+  return { added: false, rows: fresh.length };
 }
 
 export type ListedLesson = Lesson & { from: string };

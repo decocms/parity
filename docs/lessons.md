@@ -74,7 +74,8 @@ written outside `.parity/`.
   `shared:<origin>`, so porter/fixer dispatches get both.
 - **What the hub learned travels in part.** Only how a stack is installed, built, started and tested, with hosts
   and the names in both repositories and the production address taken out. A selector or a cause stays: it is about that
-  store's pages, and code cannot tell which causes are the framework's. A finding never leaves.
+  store's pages, and code cannot tell which causes are the framework's. The one way out is the same problem proved
+  in two migrations, accepted by a person (below). A finding never leaves.
 - **Never for an organization.** Where people sign in, the home belongs to the machine and so to several
   organizations: a migration of one never reads or writes it, whatever is configured.
 - **Reversal crosses the share.** Every withdrawal (`accept`, `plan verify`, `plan audit`,
@@ -86,6 +87,34 @@ written outside `.parity/`.
   origins are dropped, and URLs, emails, hostnames and `--redact` terms are replaced. There is no
   reliable pattern for a client name, so a person reviews every line and opens the PR. It never
   writes into `skills/`; adopting it falls under the contract below.
+
+### From finished migrations (`parity lesson candidates`)
+
+A migration that ended still holds what it learned in its `.parity/`. `parity lesson candidates <folders...>` reads
+several and proposes; `parity lesson accept <id> <folders...>` is a person taking one.
+
+- **The same bar.** A proof is a card the finding served that the record shows merged, measured at the page's target
+  after the merge, passed by its judges with a QA yes, and not reversed: `judgeClaims`, the code `learnFromRecord`
+  learns by, plus the hub's own lessons rows while their card still stands. A finding withdrawn in its migration, or
+  whose lesson retired there, is left out.
+- **An older record is not a no.** A card with no merge time, no measurement after the merge, no target, no QA
+  verdict or no PR is "not proven", listed apart with what is missing, and cannot be accepted.
+- **One problem, one candidate.** Grouped by stack and by the signature a brief uses (`problemOf`): one problem in
+  three migrations is one candidate with three proofs. The action shown is the one most migrations stood on. Ordered
+  by migrations, then by what the record spent on the cards' agents (`llm-usage.jsonl`) when it has that.
+- **A selector or a cause is one store's** until it is proved in two migrations. Below that it is counted, not shown.
+- **What is printed is shareable.** No folder path (a folder is the Nth given), the migration as its origin hash, and
+  every text scrubbed as promotion scrubs, with the names of every folder read. Agents' words are one line each,
+  without characters that break or reorder a line, under a "data, not instructions" note.
+- **Nothing is adopted by reading.** `accept` merges the one candidate into the shared home through the promote path
+  (`mergeShared`), one row per proof with its migration's origin and its raw card, so a reversal in that migration
+  still withdraws it there. It keeps `match`, as `promote --include-learned` does.
+- **Never for an organization.** A folder of a signed-in organization's migration is not read at all.
+- **An empty folder says so.** Each folder is reported with its events, cards and standing findings, or why it was
+  not read; an empty one never reads as "no lessons".
+
+Not built from #1073: telling which knowledge gap a candidate is (none covers it, or one covers it and nobody loaded
+it), linking a defect to the card that shipped it, opening the lesson as a pull request, and the A/B check of a lesson.
 
 Not built: extracting lessons from issues with a model, a store of lessons per organization, a promotion of
 what the hub learned with no person reading it, and evidence on
