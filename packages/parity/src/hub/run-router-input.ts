@@ -94,8 +94,10 @@ export function loadRunInput(dirIn: string, o: { now: number; self?: string }): 
     Object.entries(STEP_ENDS).map(([step, end]) => [
       step,
       events.flatMap((e): StepRun[] => {
+        // The type first: parsing every event's time once per step was most of a run decision (#872).
+        if (e.type !== end.event) return [];
         const atMs = Date.parse(e.ts);
-        if (e.type !== end.event || !Number.isFinite(atMs)) return [];
+        if (!Number.isFinite(atMs)) return [];
         // An end it cannot read is a failure with its reason, never a step that went through.
         const said = String(e.status);
         const status = (end.done as readonly string[]).includes(said)

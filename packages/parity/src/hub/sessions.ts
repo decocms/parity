@@ -118,16 +118,18 @@ export function sessionsView(
   const live = liveRule(events, now);
   const status = runState(events, now).status;
   const entries: SessionEntry[] = [];
+  // Each time parsed once, not once per run: runs × events parses were most of this view (#872).
+  const times = events.map((e) => Date.parse(e.ts));
 
   for (const r of runs.slice(-MAX_RUNS)) {
     const end = r.stopMs ?? now;
     const ids = new Set([r.id, r.agentId].filter(Boolean));
     // ponytail: non-lifecycle events are attributed by agent name inside the run's window, so two
     // concurrent agents of one type share them; key on a dispatch id once events carry one.
-    const mine = events.filter((e) => {
+    const mine = events.filter((e, k) => {
       if (ids.has(str(e.id)) || ids.has(str(e.agentId))) return true;
       if (LIFECYCLE.has(e.type) || e.agent !== r.agent) return false;
-      const t = Date.parse(e.ts);
+      const t = times[k] as number;
       return t >= r.startMs && t <= end;
     });
     const stop = [...mine].reverse().find((e) => e.type === "agent-stop");

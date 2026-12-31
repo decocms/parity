@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
-import { appendFileSync, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, readdirSync, statSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { loadCoverage } from "../migrate/coverage.ts";
 import { loadPlan } from "../migrate/plan.ts";
@@ -24,7 +24,7 @@ import {
 import { type ApprovalSeal, approvalContent } from "./approval-seal.ts";
 import { discoverRuns, loadRunDir } from "../storage/fs.ts";
 import { type TaskContext, appendBudgetRequest } from "../task/inbox.ts";
-import { type Run, pairRuns, parseEvents } from "../timeline/compute.ts";
+import { type Run, pairRuns, parseEventLines, parseEvents } from "../timeline/compute.ts";
 
 /**
  * What the hub shows, read straight from `.parity/`.
@@ -98,7 +98,11 @@ export function readJsonl<T = Record<string, unknown>>(p: string): T[] {
 }
 
 export function readEvents(dir: string): MigrationEvent[] {
-  return parseEvents(readText(join(dir, "events.jsonl")) ?? "").events;
+  try {
+    return cachedEvents(dir);
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -116,7 +120,113 @@ function logText(dir: string): string {
 }
 
 /** `readEvents` for a screen that says "nothing ran" of an empty log: it must not say so of an unreadable one. */
-export const readEventsOrThrow = (dir: string): MigrationEvent[] => parseEvents(logText(dir)).events;
+export const readEventsOrThrow = (dir: string): MigrationEvent[] => {
+  try {
+    return cachedEvents(dir);
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== "ENOENT" || !dirExists(dir)) throw e;
+    return [];
+  }
+};
+
+/**
+ * What a read of `events.jsonl` already parsed, per file. The hub and the loops read the whole log on
+ * every request and every decision, a dozen times each; at 20k events (5 MB) the JSON parse alone was
+ * ~40 ms a read, and most of a decision's time (#872). The log is append-only, so a read parses only
+ * the bytes written since the last one.
+ *
+ * `end` is the byte after the last newline: a line still being written (a writer mid-append, or a
+ * file whose last line has no newline) is parsed on every read and never cached, so it is counted
+ * once it is whole and, until then, counts exactly as a whole read would count it.
+ *
+ * Appending never changes what is before `end`, so a file that is not just longer is read again from
+ * the start: another inode (rotated, renamed over), shorter than `end` (truncated), or its first or
+ * last cached bytes differ (rewritten in place, as `writeFileSync` does). Same size with a new mtime
+ * is read again too: append-only logs do not do that, a rewrite does. What it cannot see is a rewrite
+ * that keeps the size and the first and last 4 KB and changes only the middle: nothing writes that.
+ */
+interface LogCache {
+  dev: number;
+  ino: number;
+  size: number;
+  mtimeMs: number;
+  end: number;
+  head: Buffer;
+  tail: Buffer;
+  lines: number;
+  /** The whole lines, sorted the way `parseEvents` sorts them. */
+  sorted: MigrationEvent[];
+  /** The unterminated line, when it parses, for `size`. */
+  open: MigrationEvent[];
+}
+const LOG_CACHE = new Map<string, LogCache>();
+/** The hub serves many migrations; the loops read one. The oldest read goes first. */
+const LOG_CACHE_MAX = 16;
+const WINDOW = 4096;
+const evMs = (e: MigrationEvent) => Date.parse(e.ts);
+
+function readAt(fd: number, from: number, to: number): Buffer {
+  const buf = Buffer.alloc(Math.max(0, to - from));
+  let got = 0;
+  while (got < buf.length) {
+    const n = readSync(fd, buf, got, buf.length - got, from + got);
+    if (n === 0) break;
+    got += n;
+  }
+  return got === buf.length ? buf : buf.subarray(0, got);
+}
+
+/** Throws what the read threw (ENOENT included); the callers decide what an absent log means. */
+function cachedEvents(dir: string): MigrationEvent[] {
+  const path = resolve(dir, "events.jsonl");
+  const fd = openSync(path, "r");
+  try {
+    const st = fstatSync(fd);
+    let c = LOG_CACHE.get(path);
+    const same = c && c.dev === st.dev && c.ino === st.ino;
+    // The tail is compared on a hit too: a rewrite to the same size inside one mtime tick (a coarse
+    // filesystem clock, two writes in one millisecond) keeps size and mtime and changes the bytes.
+    if (c && same && c.size === st.size && c.mtimeMs === st.mtimeMs && readAt(fd, c.end - c.tail.length, c.end).equals(c.tail)) {
+      // Most recently used goes last, so eviction takes the oldest.
+      LOG_CACHE.delete(path);
+      LOG_CACHE.set(path, c);
+      return c.open.length ? [...c.sorted, ...c.open].sort((a, b) => evMs(a) - evMs(b)) : c.sorted.slice();
+    }
+    const appended =
+      c !== undefined &&
+      same &&
+      st.size > c.size &&
+      readAt(fd, 0, c.head.length).equals(c.head) &&
+      readAt(fd, c.end - c.tail.length, c.end).equals(c.tail);
+    if (!appended) c = undefined;
+    const from = c?.end ?? 0;
+    const chunk = readAt(fd, from, st.size);
+    // A byte offset just past a newline never splits a UTF-8 character.
+    const cut = chunk.lastIndexOf(0x0a) + 1;
+    const whole = parseEventLines(chunk.subarray(0, cut).toString("utf8"), c?.lines ?? 0);
+    const end = from + cut;
+    let sorted = c?.sorted ?? [];
+    if (whole.events.length) {
+      const last = sorted.at(-1);
+      const inOrder = whole.events.every((e, i, a) => evMs(e) >= evMs(i ? (a[i - 1] as MigrationEvent) : (last ?? e)));
+      // Stable: sorting the sorted prefix plus the new lines in file order is the order a whole read sorts to.
+      sorted = inOrder ? sorted.concat(whole.events) : sorted.concat(whole.events).sort((a, b) => evMs(a) - evMs(b));
+    }
+    const lines = (c?.lines ?? 0) + whole.lines;
+    const open = parseEventLines(chunk.subarray(cut).toString("utf8"), lines).events;
+    const head = c && c.head.length >= WINDOW ? c.head : readAt(fd, 0, Math.min(WINDOW, end));
+    const next: LogCache = {
+      ...{ dev: st.dev, ino: st.ino, size: st.size, mtimeMs: st.mtimeMs, end, lines, sorted, open, head },
+      tail: readAt(fd, Math.max(0, end - WINDOW), end),
+    };
+    LOG_CACHE.delete(path);
+    LOG_CACHE.set(path, next);
+    if (LOG_CACHE.size > LOG_CACHE_MAX) LOG_CACHE.delete(LOG_CACHE.keys().next().value as string);
+    return open.length ? [...sorted, ...open].sort((a, b) => evMs(a) - evMs(b)) : sorted.slice();
+  } finally {
+    closeSync(fd);
+  }
+}
 
 /** How many of the newest events, bookkeeping included, a client starts from: the live board folds its state from them. */
 const BACKFILL = 3000;
