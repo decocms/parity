@@ -4,6 +4,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { emitEvent } from "../../src/events.ts";
 import { readEvents } from "../../src/hub/data.ts";
 import { type PerfOptDeps, runPerfOptimization, visualChange } from "../../src/hub/go-live-perf.ts";
+import { hubOverview, roundSummaries } from "../../src/hub/data.ts";
+import { runRunLoop } from "../../src/hub/run-loop.ts";
+import { answerQuestion, readQuestions } from "../../src/questions.ts";
 import {
   OPTIMIZE_PAGES,
   baselinePages,
@@ -312,5 +315,211 @@ describe("the final measurement", () => {
 
   it("does not start before the optimization ended", async () => {
     expect((await runFinalMeasure({ dir }, parityOf([]))).status).toBe("failed");
+  });
+});
+
+describe("the rounds of an optimize run, carried out by the run loop", () => {
+  const OPP = (id: string, savingsMs: number) => ({ id, title: id, savingsMs, savingsBytes: 0 });
+  const BASE = { "/p/shoe": { mobile: 40, desktop: 80 }, "/c/shoes": { mobile: 50, desktop: 85 } };
+  /** The baseline on record, its third page unmeasured, with these causes in its vitals.json. */
+  async function baseline(opportunities: object[]) {
+    const r = await runBaseline(
+      { dir },
+      parityOf([report({ ...BASE, "/": { mobile: null, desktop: null } }, undefined, opportunities)]),
+    );
+    expect(r.status).toBe("measured");
+    const st = JSON.parse(readFileSync(join(dir, "migration.json"), "utf8"));
+    put("migration.json", { ...st, phase: "optimization" });
+    // The run loop reads the inventory as gone through before it routes the phase.
+    emitEvent(dir, "inventory-end", { status: "complete", reason: "the fixture's" });
+  }
+  /**
+   * The run loop with the steps the hub gives it, on the first slice's fakes: `parity` answers each call with the
+   * next report of `out`; each PR is numbered from 7 and deployed at `https://pr-<n>.example.com`.
+   */
+  function loop(out: Array<() => void>) {
+    const x = parityOf(out);
+    const tasks: WorkerTask[] = [];
+    let pr = 6;
+    const perf: PerfOptDeps = {
+      env: {},
+      pollMs: 0,
+      parity: x.parity,
+      worker: {
+        run: async (t) => {
+          tasks.push(t);
+          return { status: "done", costUsd: 1.5 };
+        },
+        close: async () => [],
+      },
+      github: {
+        find: async () => null,
+        head: async (n) => ({ branch: "b", sha: `sha-${n}` }),
+        preview: async (sha) => ({ url: `https://pr-${sha.slice(4)}.example.com` }),
+      },
+      run: async () => ({ exit: 0, out: `https://github.com/acme/store/pull/${++pr}\n`, err: "" }),
+    };
+    const go = () =>
+      runRunLoop(
+        { dir },
+        {
+          page: async () => {
+            throw new Error("an optimize run opens no page loop");
+          },
+          preflight: async () => null,
+          paneAlive: () => false,
+          pollMs: 0,
+          steps: {
+            "perf-optimization": () => runPerfOptimization({ dir }, perf),
+            "final-measure": () => runFinalMeasure({ dir }, { parity: x.parity }),
+          },
+        },
+      );
+    return { go, args: x.args, tasks };
+  }
+  const ends = () => readEvents(dir).filter((e) => e.type === "perf-opt-end");
+  const finalEnd = () => readEvents(dir).filter((e) => e.type === "final-measure-end").at(-1);
+  const at = (mobile: number, desktop: number) => ({
+    "/p/shoe": { mobile, desktop },
+    "/c/shoes": { mobile, desktop },
+  });
+
+  it("stops at the target, with its numbers, and times what the round kept", async () => {
+    await baseline([OPP("unused-javascript", 900), OPP("render-blocking", 400)]);
+    const l = loop([
+      report(BASE, at(92, 95)),
+      runReport({ status: "pass", critical: 0, high: 0 }),
+      report(at(40, 80), at(92, 95)),
+    ]);
+    const r = await l.go();
+    expect(r).toMatchObject({ end: "stop", why: "done" });
+    const rounds = ends();
+    expect(rounds).toHaveLength(1);
+    expect(rounds[0]).toMatchObject({ status: "improved", kept: true, round: 0, costUsd: 1.5 });
+    // One cause, the costliest.
+    expect(rounds[0]?.cause).toMatchObject({ id: "unused-javascript" });
+    const prompt = (l.tasks[0]?.job as { prompt: string }).prompt;
+    expect(prompt).toContain("unused-javascript");
+    expect(prompt).not.toContain("render-blocking");
+    const fin = finalEnd();
+    expect(fin).toMatchObject({ status: "measured", pr: 7, url: "https://pr-7.example.com" });
+    expect(fin?.stop).toMatchObject({ kind: "target", numbers: { target: 90, lowest: 92 } });
+    // The stop never waited for a merge: no round follows the kept one.
+    expect(readQuestions(dir)).toHaveLength(0);
+  });
+
+  it("merges a kept round, measures again, never tries a cause twice, and stops after two rounds with no gain", async () => {
+    const [js, css, font] = [OPP("unused-javascript", 900), OPP("unused-css", 500), OPP("font-display", 300)];
+    await baseline([js, css]);
+    const l = loop([
+      // Round 0: faster on every page and viewport, unchanged on screen.
+      report(BASE, at(60, 90)),
+      runReport({ status: "pass", critical: 0, high: 0 }),
+      // Round 1: measured again from round 0's deploy; its first cause was tried, so the next.
+      report(at(60, 90), at(60, 90), [js, css, font]),
+      report(at(60, 90), at(61, 90)),
+      // Round 2: again; two causes tried.
+      report(at(60, 90), at(60, 90), [js, css, font]),
+      report(at(60, 90), at(58, 91)),
+      // The final measurement: production against round 0's deploy.
+      report(at(40, 80), at(60, 90)),
+    ]);
+    const first = await l.go();
+    expect(first.end).toBe("waiting");
+    const q = readQuestions(dir).find((x) => x.status === "open");
+    expect(q?.blocks).toBe("run: optimize merge r0");
+    expect(q?.question).toContain("PR 7");
+    answerQuestion(dir, q?.id as string, "merged");
+
+    const r = await l.go();
+    expect(r).toMatchObject({ end: "stop", why: "done" });
+    const rounds = ends();
+    expect(rounds.map((e) => [e.round, e.status, (e.cause as { id: string }).id])).toEqual([
+      [0, "improved", "unused-javascript"],
+      [1, "flat", "unused-css"],
+      [2, "flat", "font-display"],
+    ]);
+    // Each round on a branch of its own, cut from the run's branch once the one before it was merged.
+    expect(l.tasks.map((t) => t.branch)).toEqual([
+      ...["parity/perf-optimization", "parity/perf-optimization-r1", "parity/perf-optimization-r2"],
+    ]);
+    // Measured again from round 0's deploy, and each round's after against it.
+    const vitals = l.args.filter((a) => a[0] === "vitals").map((a) => [a[2], a[4]]);
+    expect(vitals).toEqual([
+      ["https://shop.example.com", "https://pr-7.example.com"],
+      ["https://shop.example.com", "https://pr-7.example.com"],
+      ["https://pr-7.example.com", "https://pr-8.example.com"],
+      ["https://shop.example.com", "https://pr-7.example.com"],
+      ["https://pr-7.example.com", "https://pr-9.example.com"],
+      ["https://shop.example.com", "https://pr-7.example.com"],
+    ]);
+    // The visual reference is the page before the run, never a round's.
+    expect(l.args.find((a) => a[0] === "run")?.slice(0, 3)).toEqual(["run", "--prod", PROD]);
+    // The next agent reads what was tried and what it measured.
+    const brief = (n: number) => (l.tasks[n]?.job as { prompt: string }).prompt;
+    expect(brief(0)).not.toContain("source=tried");
+    expect(brief(2)).toMatch(/source=tried>[\s\S]*unused-javascript[\s\S]*improved[\s\S]*unused-css[\s\S]*flat/);
+    const fin = finalEnd();
+    expect(fin).toMatchObject({ status: "measured", pr: 7, rounds: { ended: 3, kept: 1 } });
+    expect(fin?.stop).toMatchObject({ kind: "no-gain", numbers: { rounds: "1,2" } });
+
+    // The screen: each round's cause and before/after, and why it stopped.
+    const cards = roundSummaries(dir);
+    expect(cards.map((c) => c.round)).toEqual([2, 1, 0]);
+    expect(cards[2]?.optimize).toMatchObject({ cause: "unused-javascript", kept: true, pr: 7 });
+    expect(cards[2]?.optimize?.pages).toHaveLength(4);
+    // (20 + 10 + 10 + 5) / 4, from one run.
+    expect(cards[2]?.scoreDelta).toBe(11.3);
+    expect(hubOverview(dir).optimizeStop?.kind).toBe("no-gain");
+  });
+
+  it("stops as inconclusive when a round's measurement has no score, saying so, and keeps nothing", async () => {
+    await baseline([OPP("unused-javascript", 900)]);
+    const none = { "/p/shoe": { mobile: null, desktop: null }, "/c/shoes": { mobile: null, desktop: null } };
+    const l = loop([report(BASE, none)]);
+    const r = await l.go();
+    expect(r).toMatchObject({ end: "stop", why: "done" });
+    expect(ends().map((e) => e.status)).toEqual(["unmeasured"]);
+    const fin = finalEnd();
+    expect(fin).toMatchObject({ status: "unchanged", rounds: { ended: 1, kept: 0 } });
+    expect(fin?.stop).toMatchObject({ kind: "inconclusive", numbers: { round: 0 } });
+    // Not one of the facts: neither the target nor "no gain".
+    expect(String(fin?.reason)).toContain("nothing was kept (unmeasured");
+    // Nothing more was timed: no visual check of a change nobody measured, and no final run.
+    expect(l.args.map((a) => a[0])).toEqual(["vitals"]);
+  });
+});
+
+describe("a migration's perf optimization (not an optimize run)", () => {
+  it("runs once per run, records no round, and draws no optimize round on the screen", async () => {
+    const st = JSON.parse(readFileSync(join(dir, "migration.json"), "utf8"));
+    put("migration.json", { ...st, kind: "framework", round: 3 });
+    emitEvent(dir, "perf-opt-end", {
+      ...{ status: "flat", reason: "moved 1.0", kept: false, branch: "parity/perf-optimization" },
+      pr: 7,
+    });
+    const tasks: WorkerTask[] = [];
+    const r = await runPerfOptimization(
+      { dir },
+      {
+        env: {},
+        parity: parityOf([]).parity,
+        worker: {
+          run: async (t) => {
+            tasks.push(t);
+            return { status: "done" };
+          },
+          close: async () => [],
+        },
+        github: { find: async () => null, head: async () => ({ branch: "b", sha: "s" }), preview: async () => null },
+      },
+    );
+    // A later round of a migration is not a new optimization: the run's one stands.
+    expect(r).toMatchObject({ status: "flat", pr: 7 });
+    expect(r.round).toBeUndefined();
+    expect(tasks).toHaveLength(0);
+    expect(readEvents(dir).filter((e) => e.type === "perf-opt-end")).toHaveLength(1);
+    expect(roundSummaries(dir).some((c) => c.optimize)).toBe(false);
+    expect(hubOverview(dir).optimizeStop).toBeUndefined();
   });
 });
