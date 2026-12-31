@@ -1457,6 +1457,39 @@ export const Run = z.object({
       }),
     )
     .optional(),
+  /**
+   * Production's own variation (#908), on a `--golden` run: regions where the recording's two loads of production
+   * differed (`migrate/prod-varies.ts`), and the pixel findings set aside as lying wholly inside one (inconclusive,
+   * outside the score). `measured: false` = the recording was never measured, so every page is `unchecked`. Absent =
+   * the run read no golden: not checked either, never "does not vary".
+   */
+  prodVaries: z
+    .object({
+      measured: z.boolean(),
+      recordedAt: z.string().optional(),
+      measuredAt: z.string().optional(),
+      seen: z.string().optional(),
+      kept: z.string().optional(),
+      maxShare: z.number().optional(),
+      reason: z.string().optional(),
+      /** Page × viewport counts by state, and the regions of the `varies` ones. */
+      varying: z.number(),
+      regions: z.number(),
+      unsteady: z.number(),
+      unchecked: z.number(),
+      steady: z.number(),
+      setAside: z.number(),
+      pages: z.array(
+        z.object({
+          page: z.string(),
+          state: z.enum(["steady", "varies", "unsteady", "unchecked"]),
+          regions: z.number(),
+          setAside: z.array(z.string()),
+          reason: z.string().optional(),
+        }),
+      ),
+    })
+    .optional(),
 });
 export type Run = z.infer<typeof Run>;
 

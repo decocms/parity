@@ -13,6 +13,9 @@
  *     `parity golden replace` puts a newer one in its place.
  *   - Production under an A/B test is asked about first (`parity ab-detect`, one whole page): one variant is pinned
  *     when a cookie names it, else the recording says that production varies. It never stops the recording.
+ *   - The recording's two loads of each page are compared with each other (`measureProdVaries`, offline): where
+ *     production differs from itself, per page (#908). A recording kept from before it was measured is measured
+ *     then. A failed measurement leaves the pages `unchecked`; it never stops the recording either.
  */
 import { rmSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -22,6 +25,7 @@ import { emitEvent } from "../events.ts";
 import { loadParityRc } from "../ignore/parser.ts";
 import { normPath } from "../migrate/coverage.ts";
 import { type GoldenPointer, goldenPages, replaceGolden } from "../migrate/golden.ts";
+import { type ProdVaries, measureProdVaries, readProdVaries } from "../migrate/prod-varies.ts";
 import { loadPlan } from "../migrate/plan.ts";
 import { capabilitiesOff, offOwner } from "../scope/capabilities.ts";
 import { filterInScope, resolveRoutesScope } from "../scope/routes.ts";
@@ -93,10 +97,45 @@ async function abOf(
   };
 }
 
+/** What the measurement of production against itself said, for the step's end line. */
+function variesSaid(v: ProdVaries | null, failed?: string): string {
+  if (!v)
+    return `whether production varies by itself was not checked${failed ? ` (${failed})` : ""}`;
+  // "Differs on 0 of 0" would read as steady: nothing was compared.
+  if (!v.pages.length)
+    return "whether production varies by itself was not checked (the recording holds no page loaded twice)";
+  const n = (s: string) => v.pages.filter((p) => p.state === s);
+  const varies = n("varies");
+  const regions = varies.reduce((s, p) => s + p.regions.length, 0);
+  return [
+    `production differs from itself on ${varies.length} of ${v.pages.length} page view(s) (${regions} region(s))`,
+    ...(n("unsteady").length ? [`${n("unsteady").length} unsteady`] : []),
+    ...(n("unchecked").length ? [`${n("unchecked").length} not checked`] : []),
+  ].join(", ");
+}
+
+/** Measure `at` against itself, into a scratch folder dropped after. Never throws: a failure is said. */
+async function measured(
+  at: string,
+  scratch: string,
+  ab: GoldenPointer["ab"],
+  measure: typeof measureProdVaries,
+): Promise<string> {
+  rmSync(scratch, { recursive: true, force: true });
+  try {
+    return variesSaid(await measure(at, scratch, ab));
+  } catch (err) {
+    return variesSaid(null, (err as Error).message);
+  } finally {
+    rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
 export async function runGolden(
   o: { dir: string; signal?: AbortSignal },
-  deps: { parity: PageLoopDeps["parity"] },
+  deps: { parity: PageLoopDeps["parity"]; measure?: typeof measureProdVaries },
 ): Promise<GoldenOutcome> {
+  const measure = deps.measure ?? measureProdVaries;
   const dir = resolve(o.dir);
   const end = (out: GoldenOutcome): GoldenOutcome => {
     emitEvent(dir, "golden-end", out);
@@ -110,10 +149,14 @@ export async function runGolden(
   if (held) {
     const at =
       state.golden?.recordedAt ?? readJson<GoldenPointer>(join(held, CONTEXT_FILE))?.recordedAt;
+    const v = readProdVaries(held);
+    const varies = v
+      ? variesSaid(v)
+      : await measured(held, join(captureOut(dir), "golden.varies"), state.golden?.ab, measure);
     return end({
       status: "kept",
       recordedAt: at ?? null,
-      reason: `production's recording of ${at ?? "an unknown date"} is kept`,
+      reason: `production's recording of ${at ?? "an unknown date"} is kept; ${varies}`,
     });
   }
   const plan = loadPlan(dir);
@@ -162,10 +205,12 @@ export async function runGolden(
     const missing = pages.filter((p) => !has.has(normPath(p)));
     if (missing.length === pages.length)
       return failed(`production answered for none of the ${pages.length} page(s) recorded`);
+    // Into the recording before it is adopted: the file moves with it, and is replaced with it.
+    const varies = await measured(from, join(scratch, "varies"), ab, measure);
     const { recordedAt } = withWriteLock(dir, () => replaceGolden(dir, from, { ab })).pointer;
     return end({
       ...{ status: "recorded", recordedAt, pages: pages.length - missing.length, missing, ab },
-      reason: `production as it was at ${recordedAt}${missing.length ? `; not held, measured on live production: ${missing.join(", ")}` : ""}; ${variants}`,
+      reason: `production as it was at ${recordedAt}${missing.length ? `; not held, measured on live production: ${missing.join(", ")}` : ""}; ${variants}; ${varies}`,
     });
   } finally {
     rmSync(scratch, { recursive: true, force: true });

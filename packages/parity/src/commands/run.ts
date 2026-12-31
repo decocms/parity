@@ -16,6 +16,12 @@ import { type CaptureResult, probeFullPage } from "./heatmap.ts";
 import { describeModuleCounts } from "../checks/lib/counts.ts";
 import { formatAcceptedSeverities, planDecisionRules } from "../diff/expected-divergence.ts";
 import {
+  prodVariesReport,
+  prodVariesSummary,
+  readProdVaries,
+  variesMap,
+} from "../migrate/prod-varies.ts";
+import {
   type NotCovered,
   appLeaveOutRules,
   appsView,
@@ -2174,14 +2180,22 @@ async function runCommandInner(
       for (const c of checks) jsonl.write(checkToJsonl(runId, c));
     }
 
+    // Regions are in the golden screenshot's pixels: only a run that compares with that image reads them (#908).
+    const goldenVaries = goldenRec ? readProdVaries(resolve(opts.golden as string)) : null;
     const {
       products,
+      prodVaries,
       allIssues,
       acceptance,
       remainingIssues,
       moduleVerdicts,
       verdict: scored,
-    } = scoreChecks(checks, ignore, checkCtx, planRules);
+    } = scoreChecks(
+      checks,
+      ignore,
+      { ...checkCtx, ...(goldenRec ? { prodVaries: variesMap(goldenVaries) } : {}) },
+      planRules,
+    );
     // `topIssues` used to come from an LLM ranking call. It hit its 60s timeout on every
     // measured run, so what shipped was the fallback — a bare severity sort that listed one
     // finding ten times. The grouping the report already uses ranks by root cause in
@@ -2343,6 +2357,7 @@ async function runCommandInner(
       moduleVerdicts: moduleVerdicts.length > 0 ? moduleVerdicts : undefined,
       ...(notCovered.length ? { notCovered } : {}),
       ...(products.length ? { products } : {}),
+      ...(prodVaries ? { prodVaries: prodVariesReport(goldenVaries, prodVaries) } : {}),
       acceptedFindings:
         acceptance.accepted > 0 || acceptance.stale.length > 0
           ? {
@@ -3045,6 +3060,7 @@ function printSummary(
   }
   if (run.notCovered?.length)
     console.log(`     ${chalk.yellow("⚠")} ${notCoveredLine(run.notCovered)}`);
+  if (run.visualDiff) console.log(`     ${chalk.dim(prodVariesSummary(run.prodVaries))}`);
   for (const line of excludedLines(run.checks)) console.log(`     ${chalk.dim(`excluded: ${line}`)}`);
   for (const e of run.acceptedFindings?.stale ?? []) {
     console.log(

@@ -32,6 +32,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **The agents are told where production varies by itself (#908).** The golden recording already holds two loads of
+  every page (production against itself); the hub now compares them, offline, and writes `golden/prod-varies.json`:
+  per page and viewport, the regions that differ (an A/B test, a rotating banner, a shelf by recommendation), when it
+  was seen and which variant the recording kept, or `steady`, `unsteady` (regions over a third of the page, or two
+  heights) or `unchecked`. A recording kept from before is measured once. The porter, the fixer and QA get it in their
+  brief: the recorded variant is the reference, another image or text inside a varying region is not a defect, a wrong
+  size and a missing region
+  still are. A `parity run --golden` agrees: a pixel finding wholly inside such a region is inconclusive, outside the
+  score, and counted in `report.prodVaries`; a missing element, anything critical and a finding that crosses the
+  region's edge still count. The run's summary, the HTML report and the pages screen say how many regions of a page
+  vary, and "not checked" never reads as "does not vary".
 * **An optimize run keeps going until the score stops (#1069).** After a round, the run measures again and takes the
   costliest cause left, one cause per round, in the run's own rounds. It stops on a fact, written with its numbers:
   the target reached (Lighthouse 90 on every measured page and viewport), two rounds in a row with no gain beyond the

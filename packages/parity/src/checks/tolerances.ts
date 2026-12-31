@@ -72,6 +72,18 @@ export const TOLERANCES = {
   },
 
   visual: {
+    prodVariesMaxShare: {
+      value: 0.33,
+      unit: "ratio (0-1) of the page's area",
+      basis: "assumed",
+      note: "Regions where production differs from itself (two loads in the golden recording) are set aside only while their areas add up to at most this share of the full-page screenshot. A rotating hero and a recommendation shelf stay well under it on a store page; past a third, so little of the page would still be compared that its score would mean nothing, so the page is called unsteady and nothing is set aside.",
+    },
+    prodVariesPadPx: {
+      value: 4,
+      unit: "screenshot px",
+      basis: "assumed",
+      note: "A finding counts as wholly inside a region of production's own variation when its box fits the region grown by this much on each side: two diffs of the same element rarely draw the same anti-aliased edge. Small against any region worth naming (one is at least a 3x3 block).",
+    },
     highRegionPixels: {
       value: 50_000,
       unit: "differing px",
