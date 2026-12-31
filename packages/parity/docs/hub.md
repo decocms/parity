@@ -409,6 +409,31 @@ parks `run: phase` instead of running discovery again. The gates the hub
 records for a PR replace the plugin's, which judged an earlier version of it; only the count `qaCycles` is kept. An unmatched `agent-start` younger than three hours is a live
 agent and is waited for; an older one is a dead session's, and its card is worked again on the PR it left.
 
+### The inventory, first and beside the setup (#1066)
+
+Once the contract is confirmed, the run's first step is `runInventory` (`src/hub/inventory-step.ts`): `parity
+inventory` of production (`intake.json` `site.prodUrl`, else `source.prodUrl` or the plan's URL), in the route
+scope, written to `.parity/inventory.json`. The run loop starts it and does **not** wait for it: discovery and
+the target repository's setup (they need only the contract) run while it reads; in `reconcile` the setup runs
+before the plan for that, and `repo-setup` does not repeat it. The `plan` step needs it, and so do triage and
+porting (`porting`, `migrate-script`, `build-green` and the fix loop's phases): there the router waits for it
+(`wait step [inventory]`). A run whose plan is made already waits for nothing new and is not planned again. A loop that ends waits for it first, so its end is on record.
+
+- `complete` and `partial` go on; a partial one says which bound stopped it and how many requests it left, in its
+  end and in `inventory.json`. A migration from a design with no production is `skipped`, said.
+- `failed` (nothing read, the structure of most pages not recognised, no URL) is tried once more; a second failure
+  parks `run: inventory` with the last reason when the run reaches the plan, triage or porting, never earlier: the
+  setup does not need it. A failed try keeps the last good `inventory.json`.
+- Each try ends with `inventory-end {status, reason, routes?, templates?, sections?, attention?, left?}`
+  (`inventory-start {prod}` before it reads), and the router's decisions about it are in the step ledger like
+  any step's. It makes no model call.
+
+`GET /m/<id>/api/inventory` (and the `INVENTORY` tool) returns `{inventory, progress}`: the inventory as written
+and `parity inventory --progress`'s figures (`docs/cli.md`). `inventory: null` = never run;
+`progress.measured: false` = not measured. A template no plan page stands for is in `progress.uncovered`: the
+plan must cover the inventory. So the `plan` step asks the capture (`--pages`) for one page of each template in
+the route scope; one left with no page (it did not load) is in `plan-end`'s `uncovered: [{template, page}]`.
+
 ### The plan
 
 With the source gate settled, `runPlan` (`src/hub/plan-step.ts`) runs `parity capture` of the routes in scope
@@ -423,7 +448,29 @@ into `.parity/migrate/` and merges its plan into `.parity/migration-plan.json`:
 - a capture with no page in scope is `failed`, and nothing is written;
 - killed, it is called again: the capture resumes its cached phases and the merge reads both plans again.
 
-Each run ends with a `plan-end {status, reason?, pages?, carried?, keptUncaptured?}` event.
+Each run ends with a `plan-end {status, reason?, pages?, carried?, keptUncaptured?, uncovered?}` event.
+
+### Production, recorded once (#1078)
+
+After the plan and before porting, `runGolden` (`src/hub/golden-step.ts`, still in `reconcile`) records production
+of every page of the plan in scope, with the closing run's flows, into `.parity/golden/`: what the page gate, the
+page's measurement, the prompts (`golden_dir`) and the round's verification compare with, so a fix loop does not
+hit production again. There is no candidate yet, so it is `parity run --record` of production against itself, on a
+report folder that is dropped; it takes twice the captures.
+
+- `recorded` says when it was taken (`recordedAt`) and names the pages it does not hold (`missing`). A page the
+  recording does not hold (`state.golden.pages`), or one added to the plan later, is measured on live production.
+- First it asks `parity ab-detect` whether production renders the same to every visitor, on one whole page (the
+  home). Under a test, one variant is recorded when a cookie names it (`--prod-cookie`); else the recording says that
+  production varies. A person's own pin in `.parityrc.json` wins, and nothing is asked. An answer that could not be
+  read is said (`inconclusive`), and none of them stops the recording. It is in `state.golden.ab {verdict, page,
+  cookie?}`: the cookie's name, never its value.
+- `kept`: there was a recording already. A store that changed since gets a new one with `parity run --record` and
+  `parity golden replace`.
+- `failed` (nothing recorded, no page answered) installs nothing; two in a row park `run: golden`.
+
+A run already past the plan is not sent back for one. Event: `golden-end {status, reason, recordedAt?, pages?,
+missing?, ab?}`.
 
 ### The target repository, and the branch mode
 
@@ -1253,7 +1300,8 @@ packages/parity/Dockerfile.worker .`): a container whose parity is another versi
   reviewer's `review_path`. Some briefs are **refused before a container starts**, and the task fails with the reason:
   one that names any other file of this machine or climbs out of those folders (`..`, a link), one that names the
   source when no cut is recorded, and one whose files are over 64 MB (a porter whose capture is a large run). The
-  golden recording goes in whole as a tar of its own, up to 512 MB.
+  golden recording goes in whole as a tar of its own, up to 512 MB; past that the brief goes without it, and the
+  agent reads production itself.
 - Every agent also gets the migration's `gate-baseline.json`, which no brief names: a fixer gates each commit
   against it, and without it stops unpushed (`needs: gate-baseline`). A baseline it accepts in there
   (`--update-baseline`) is not given back.

@@ -1234,6 +1234,41 @@ describe("loadRouterInput", () => {
     expect(line(route(state, results))).toBe("dispatch fixer [C-1] r1 #1");
   });
 
+  it("runs a judge that could not judge again, then asks a person, and sends no fixer; old records too", () => {
+    put("migration-plan.json", plan());
+    put("migration.json", STATE);
+    put("queue-sync.json", { cards: { "C-1": { pr: "9", status: "in_review", prState: "open" } } });
+    const ran = (agent: string, id: string, at: number, verdict?: object) => {
+      const on = { agent: `parity:${agent}`, id, card: "C-1", page: "/", round: 1 };
+      return [
+        { ts: iso(at), type: "agent-start", ...on },
+        { ts: iso(at + 1), type: "agent-stop", ...on, ok: !verdict },
+        ...(verdict ? [{ ts: iso(at + 1), type: "review-verdict", ...on, ...verdict }] : []),
+      ];
+    };
+    const now = { verdict: "inconclusive", reasons: ["no preview answered"] };
+    const forms = [
+      now,
+      // As they were written before: `changes`, with the gate's own word, or with nothing to change.
+      { verdict: "changes", detail: "inconclusive (mobile)", reasons: ["no preview answered"] },
+      { verdict: "changes", detail: "differs", reasons: [] },
+    ];
+    for (const form of forms) {
+      const events = [
+        { ts: iso(1), type: "findings-filed", source: "triage", round: 1, created: 1 },
+        ...[...ran("fixer", "f1", 2), ...ran("reviewer", "r1", 4, form)],
+      ];
+      log(events);
+      const once = load();
+      expect(line(route(once.state, once.results))).toBe("dispatch reviewer [C-1] r1 #2");
+      log([...events, ...ran("reviewer", "r2", 6, now)]);
+      const twice = load();
+      const d = route(twice.state, twice.results);
+      expect(line(d)).toMatch(/^park/);
+      expect(JSON.stringify(d)).toContain("reviewer gave no verdict in 2 attempts");
+    }
+  });
+
   it("takes the page's score from the newest run that compared it", () => {
     put("migration-plan.json", plan());
     put("migration.json", { ...STATE, queue: [] });

@@ -46,6 +46,15 @@ function blocker(x) {
   return { text, key: id ? `id:${id}` : file && rule ? `${file}|${rule}` : undefined };
 }
 
+// A gate that could not judge refused nothing: it says so, or names no blocker and no finding. Also for a
+// `review-verdict` on the log from before `verdict: "inconclusive"` existed, which was written as `changes`. With no
+// `reasons` at all (a person's own event) the word stands. A fixer sent for it had nothing to fix, and was paid.
+const UNSURE = /^inconclusive\b/i;
+export const judgedNothing = (e) =>
+  e.verdict === "inconclusive" ||
+  (e.verdict !== "approve" &&
+    (UNSURE.test(e.detail ?? "") || (Array.isArray(e.reasons) && !e.reasons.length)));
+
 // A gate's own decision, from its PARITY_RESULT: `approved` (reviewer, security, qa) with the
 // blockers, else the findings, as reasons. No `approved` = no verdict: a gate that died on an API
 // error or answered in counts only (card-reviewer) judged nothing, and nothing is written for it.
@@ -62,10 +71,18 @@ export function verdictOf(text) {
       const list = (v) => (Array.isArray(v) ? v.map(blocker).filter(Boolean) : []);
       const all = list(r.blockers).length ? list(r.blockers) : list(r.findings);
       const keyed = all.length > 0 && all.every((b) => b.key);
+      const reasons = all.slice(0, 8).map((b) => brief(b.text, 200));
+      const detail = str(r.verdict) ? brief(r.verdict, 40) : undefined;
       return {
-        approved: r.approved,
-        reasons: all.slice(0, 8).map((b) => brief(b.text, 200)),
-        detail: str(r.verdict) ? brief(r.verdict, 40) : undefined,
+        // Approved and inconclusive at once is no approval: what was not judged never passes.
+        verdict:
+          r.approved && !UNSURE.test(detail ?? "")
+            ? "approve"
+            : judgedNothing({ reasons, detail })
+              ? "inconclusive"
+              : "changes",
+        reasons,
+        detail,
         ...(keyed ? { keys: [...new Set(all.map((b) => brief(b.key, 200)))] } : {}),
       };
     } catch {

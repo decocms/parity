@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { judgedNothing } from "../agent-runtime/parity-result.mjs";
 import { readEvents, readJsonl } from "../hub/data.ts";
 import { type DispatchInput, dispatch } from "../hub/dispatch.ts";
 import { branchFor } from "../hub/page-loop-steps.ts";
@@ -133,7 +134,7 @@ function packageManager(task: EvalTask, repo: string): string | undefined {
 export function firstPassApproval(dir: string): number | undefined {
   const verdicts = new Map<string, boolean>();
   for (const e of readEvents(dir)) {
-    if (e.type !== "review-verdict" || typeof e.card !== "string") continue;
+    if (e.type !== "review-verdict" || typeof e.card !== "string" || judgedNothing(e)) continue;
     verdicts.set(e.card, (verdicts.get(e.card) ?? true) && e.verdict === "approve");
   }
   if (!verdicts.size) return undefined;
