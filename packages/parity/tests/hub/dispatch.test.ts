@@ -85,6 +85,8 @@ describe("what the SDK is given", () => {
     expect(o?.env).not.toHaveProperty("GITHUB_TOKEN");
     expect(o?.env).not.toHaveProperty("ACME_SECRET");
     expect(existsSync(String(o?.env?.TMPDIR))).toBe(false); // gone with the dispatch
+    // Where zsh writes a here-document: inside what the sandbox lets the agent write.
+    expect(o?.env?.TMPPREFIX).toBe(join(String(o?.env?.TMPDIR), "zsh"));
   });
   it("scrubs the model credential from the agent's shell everywhere but behind the model relay", async () => {
     vi.stubEnv("ANTHROPIC_API_KEY", "x");

@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **`heatmap --base` no longer gives up on a page whose photos are painted a shade apart.** On a page of another
+  height than production, a pull request passes when it left the base's picture alone. One capture of each decided it,
+  and Chromium paints the same photo up to 8 levels of 255 apart from one load to the next, so a fix of the page's
+  title was sent back as inconclusive. It now captures again and looks for one frame of the candidate equal to one of
+  the base, byte for byte, then compares the two without the pixels the base itself could not repeat. There is still
+  no tolerance. On macOS, an agent's here-documents (`parity exec <<'EOF'`) also work: zsh wrote them outside what
+  the sandbox lets it write.
+
 * **A dispatch the hub refuses is on the log, and `parity agents` counts refusals (#903 c).** The hub's `dispatch()`
   refused an agent whose capability is off, or any agent when `capabilities.json` is invalid, and left nothing behind.
   It now writes what the plugin's hook writes for a refusal, an `agent-start` and an `agent-stop` with `ok: false` and

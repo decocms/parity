@@ -251,6 +251,9 @@ function agentEnv(
     ...pick(INHERITED),
     ...(leased ?? pick(CREDENTIAL)),
     TMPDIR: scratch,
+    // zsh writes a here-document to its own prefix, `/tmp/zsh`, and not to TMPDIR. The sandbox refuses it, and with
+    // it every `parity exec <<'EOF'` of the runner.
+    TMPPREFIX: join(scratch, "zsh"),
     PARITY_AGENT: input.agent,
     // The agent reads pages nobody vetted: the model credential must not be in the shell it opens.
     ...(input.modelRelay ? {} : { CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1" }),
