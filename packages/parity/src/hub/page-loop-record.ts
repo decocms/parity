@@ -84,7 +84,17 @@ export function setGates(
 
 export function startStep(
   dir: string,
-  s: { id: string; step: string; cards: string[]; page: string; round: number },
+  s: {
+    id: string;
+    step: string;
+    cards: string[];
+    page: string;
+    round: number;
+    /** The PR head it judged: two verdicts on one commit must agree (`feedback-signals.ts`). */
+    sha?: string;
+    /** `parity` when it ran a parity command: its failure is parity's, not GitHub's or the deploy's. */
+    command?: "parity" | "target";
+  },
 ): void {
   emitEvent(dir, "step-start", s);
 }

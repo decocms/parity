@@ -124,6 +124,9 @@ export async function loopPageCommand(
     const more = [
       ...out.questions.map((q) => `  open question: ${q}`),
       ...out.kept.map((k) => `  kept ${k.path}: ${k.why}`),
+      ...(out.feedback
+        ? [`  feedback about parity recorded: ${out.feedback} (parity feedback list)`]
+        : []),
     ];
     say(out, [`${out.end}${out.why ? ` (${out.why})` : ""}: ${out.reason}`, ...more].join("\n"));
     return out.end === "failed" ? 2 : out.end === "stop" && out.why === "target" ? 0 : 1;

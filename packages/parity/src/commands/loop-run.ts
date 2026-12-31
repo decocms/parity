@@ -50,7 +50,12 @@ export async function loopRunCommand(opts: {
         }),
       },
     );
-    const more = out.questions.map((q) => `  open question: ${q}`);
+    const more = [
+      ...out.questions.map((q) => `  open question: ${q}`),
+      ...(out.feedback
+        ? [`  feedback about parity recorded: ${out.feedback} (parity feedback list)`]
+        : []),
+    ];
     say(out, [`${out.end}${out.why ? ` (${out.why})` : ""}: ${out.reason}`, ...more].join("\n"));
     return out.end === "failed" ? 2 : out.end === "stop" && out.why === "done" ? 0 : 1;
   } catch (e) {

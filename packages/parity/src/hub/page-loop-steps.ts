@@ -45,6 +45,8 @@ export interface StepContext {
   events: MigrationEvent[];
   branch: string | null;
   pr?: number;
+  /** The PR's current head. */
+  sha?: string;
   /** The deploy of the PR's current head; null = none is known. */
   preview?: string | null;
   /** What `parity summary` printed for the run a triage is about. */
