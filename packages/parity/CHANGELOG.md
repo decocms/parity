@@ -15,6 +15,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   and nothing else, it is refused with the reason while a page loop holds a page or the machine has no room, and it
   can be stopped. The result shows when, the score, the findings and the report; a run that could not judge says so.
   See "Measuring on demand" in docs/hub.md.
+* **The source's changes, on demand, mid-run (#907).** An admin asks in the hub (**Trazer mudanças da origem**, beside
+  "Medir agora") for what the source repository shipped since the cut. The go-live's drift reading turns each changed
+  component into a card on its page, and the next round works those pages, a page already done included. The ask is
+  an event, read once: at once with no run going, at the round's end while one goes (the run stays the one writer of
+  cards and state), and again after a restart. The pre-go-live reading files none of it twice. Exit 2 reads as "could
+  not tell", a live-only source is not offered the control, and `source.snapshot` is never written. See "Bringing the
+  source's changes in mid-run" in docs/hub.md.
 * **A guide from the 0.x plugin to 1.0 (#907).** `docs/moving-to-1.0.md`: where each `/parity:*` command went,
   how to continue a migration the plugin started in the hub, installing the hub from npm, and what was dropped. The
   message a 1.x CLI gives a 0.x plugin links it.

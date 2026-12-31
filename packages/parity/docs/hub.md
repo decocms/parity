@@ -865,6 +865,44 @@ While one runs it says **Medindo…** and offers **Parar**. **relatório** opens
 /api/measure-now/report/<id>/report.html`; the file is found from the reading's own end event, never from the path).
 The control is in the web app only; the MCP app has no admin to send.
 
+### Bringing the source's changes in mid-run (#907)
+
+What `/parity:reconcile` did in the plugin. Beside **Medir agora**, with the same gate (an admin: the role, or the
+admin token), **Trazer mudanças da origem** reads what the source repository shipped since the cut, or since the last
+reconciliation, and turns it into cards that the next round's page loops port with the agents that port any card.
+
+It is the go-live's `drift` source, called from a second place (`readDrift` in `src/hub/go-live-sources.ts`):
+`parity drift --json`, each changed file mapped to the plan component built from it, a card per component on the page
+it is on, one question for the files no component is built from (the same question key as the go-live's; mid-run
+its phase is `run`, and it says the run goes on meanwhile), and `source.reconciledTo` moved only when every changed
+file is accounted for. `source.snapshot` is never written. Each caller starts where the other left off, so the
+reading before go-live files none of these commits again.
+
+The ask is an event, `drift-ask {id, by}`, so it outlives the hub. It is consumed once:
+
+- **No run loop goes**: the hub reads it at once.
+- **A run loop goes** (in this hub or as `parity loop run --run`): the screen says it waits for the round's end. The
+  run router reads it as a step of the run (`drift-now`) at a round boundary: every page of the round closed, before
+  the round's verification, or between the go-live's steps. While a run goes it is the one writer of cards and of
+  `migration.json`, so the ask never races it. The spending ceiling stops it as it stops every step.
+- An ask left waiting when the run ended (it waits on an answer, or was paused) is read by the next run, or at once
+  when an admin clicks again: a second click gives back the waiting ask, never a second one.
+
+Both consumers read under `.parity/drift-now.lock` and look for the ask's end again under it. The record is
+`drift-now-start {id}` and `drift-now-end {id, round, reading}`; a try stopped midway writes no end, so the ask is
+read again. A try killed after filing leaves its findings in `.parity/qa/drift-now-<id>/`: the next try puts those
+open cards back on its record, or their round would never open.
+
+Cards open a round on their pages through the same path as the go-live sources' cards: a page that is `done` is
+reopened first, and the round's `round-start` carries `drift: [<id>…]` so no ask opens a second one. A verification
+that sends pages back at the same time shares the round.
+
+The screen shows the last five asks: **lendo a origem…**; **aguardando o fim da rodada**; **pedido guardado** (no run
+goes: click again to read now); **nada mudou na origem**; **N cards em <pages>**, and whether their round opened;
+**não deu para saber: <why>** (exit 2 of `parity drift`: no base, a failed fetch, a rewritten history; never "nothing
+changed"); a question that waits for the owner, by id. A live-only source has no commits: the control is not offered,
+and one line says why. The control is in the web app only.
+
 ### What the loop records about parity itself (#606)
 
 When a page loop or the run loop ends, the hub reads its own record (`events.jsonl`) and writes to
@@ -2056,6 +2094,7 @@ Two appends, one screenshot and (behind the admin token) a launch or a design up
 | edit the route allow-list (`PUT /api/routes`, **admin token**) | `<dir>/routes.json` (atomic) + a `routes-changed` event | `{"allow":[…],"deny":[…],"updatedBy":"hub","updatedAt"}`; an empty or malformed `allow` is a 400 and nothing is written. `GET /api/routes` (hub token) returns `none\|valid\|invalid` plus an in/out preview of plan pages and already-seen routes, and `canEdit`: whether this hub would take the save (signed in: you are an admin; otherwise it has an `--admin-token`, which the page sends only with the save), false through another hub; `POST /api/routes/preview` previews a draft and writes nothing. The cockpit's "Rotas do escopo" section edits it; semantics in [scope.md](scope.md) |
 | confirm the run contract (`POST /api/contract/confirm`, **admin token**; signed in: an owner or admin of the organization) | `<dir>/migration.json` (`autonomy`, and `stage`, `budget`, `qa.fixMode`, `intake`, and `target.platform`, `target.repo` as `owner/name`, `target.commerce`, `target.hosting` where state had none) + `state-set` and `contract-confirmed {by, mode, revision, decisions}` events | body `{"revision"}` from `GET /api/contract`, which shows source, scope, budget and autonomy (`mode` included: a recorded one wins over the intake's) with where each value comes from (`state`, `intake`, `default`, `unset`; a null PR limit that is not `unset` is "no limit"), `canConfirm` (false through another hub) and `open`: what still needs the owner. Refused (409) when the contract, or anything in the intake, changed since it was shown, when an item is open (no intake, an invalid one, a source nobody settled), or when it is already confirmed; a value already in state is kept. `autonomy.decisions` is `owner` unless the intake said `delegated`. Until it is confirmed (`autonomy.mode: autonomous` + `confirmedAt`) the run does not go on by itself. An agent cannot confirm it: the dispatch policy refuses `parity state … autonomy` and this route, and `parity state` writes no `autonomy` with `PARITY_AGENT` set. The cockpit's "Contrato da execução" section shows and confirms it |
 | measure now (`POST /api/measure-now` `{kind: "parity"\|"cache", scope: "page"\|"milestone", page?}`, **admin token**; signed in: an admin; `POST /api/measure-now/stop`) | `<dir>/readings/runs/<run>/` + `measure-now-start` and `measure-now-end` events | a run in its own folder, read by nothing that scores (see "Measuring on demand"); refused (409) with the reason when a page asked is held by its loop, the machine has no room, another measurement runs, or the record has no candidate. `GET /api/measure-now` (anyone the hub lets in) returns `{asks, canAsk}`. A migration on this machine only. No CLI verb and no MCP tool |
+| bring the source's changes in (`POST /api/drift-now`, **admin token**; signed in: an admin) | `drift-ask`, `drift-now-start`, `drift-now-end` events; cards through `parity qa file`; `source.reconciledTo` | read at once with no run loop going; with one, `202 {asked, waiting: true}` and its router reads it at the round's end (see "Bringing the source's changes in mid-run"); refused (409) on a live-only source or while a reading runs. `GET /api/drift-now` (anyone the hub lets in) returns `{asks, canAsk, liveOnly, run}`. A migration on this machine only. No CLI verb and no MCP tool |
 | turn a capability on or off (`PUT /api/capabilities`, **admin token**) | `<dir>/capabilities.json` (atomic) + a `capabilities-changed {by: "hub", from, to}` event | body `{"enabled":{"perf":false},"reason":"…"}`: only what changes, and a reason to turn anything off. `GET /api/capabilities` (hub token, MCP `CAPABILITIES`) returns `none\|valid\|invalid` with each state and its source (a default's reason also as a `reasonCode`: `login-test-none`, `cms-content-off`, `content-site`), and over HTTP `canEdit` (false through another hub: a remote migration is read-only there); `POST /api/capabilities/preview` answers `{stops, starts}` for the same body and writes nothing. An invalid file is a 409 on both: the hub never replaces it. The cockpit's "Capacidades da migração" section edits it; semantics in [capabilities.md](capabilities.md) |
 
 The budget is the owner's: it needs the same `x-parity-admin` token as launching (the hub token

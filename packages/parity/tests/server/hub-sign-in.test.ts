@@ -1100,6 +1100,7 @@ describe("hub: sign in with Studio", () => {
       "content",
       "conventions",
       "discovery",
+      "drift-now",
       "final-measure",
       "framework-upgrade",
       "go-live",

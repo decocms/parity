@@ -199,6 +199,7 @@ export const BROWSER_ONLY: Record<string, string> = {
   "/api/loop/run": "the run loop is started and paused in the browser, by an admin (signed in, or with the admin token)",
   "/api/measure-now": "a measurement asked by hand is an admin's, in the browser; its report is a page, not data",
   "/api/measure-now/": "the same: its stop and its report",
+  "/api/drift-now": "the source's changes are asked for by an admin, in the browser, beside a measurement asked by hand",
   "/api/contract": "the run contract is read where it is confirmed: in the browser, by the owner (admin token or an owner's session)",
   "/api/workers": "the workers joined to this hub live in its process, not in the migration's files a host's tools read",
   "/api/worker/relay/": "a joined worker's model relay: its agent calls it with its task's token, no page reads it",

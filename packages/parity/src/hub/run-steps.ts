@@ -16,6 +16,7 @@ import { cmsProcess, runContent } from "./content.ts";
 import { runConventions } from "./conventions.ts";
 import { readEvents, readJson } from "./data.ts";
 import { runDiscovery } from "./discovery.ts";
+import { runDriftNow } from "./drift-now.ts";
 import { runFrameworkUpgrade } from "./framework-upgrade.ts";
 import { PERF_BRANCH, runPerfOptimization } from "./go-live-perf.ts";
 import { runGoLiveSources } from "./go-live-sources.ts";
@@ -66,6 +67,7 @@ const ENDS: Record<Exclude<RunStep, "porting">, readonly string[]> = {
   >),
   verification: ["verify-round-end"],
   "go-live-sources": ["golive-sources-end", "golive-sources-error"],
+  "drift-now": ["drift-now-end"],
   "perf-optimization": ["perf-opt-end"],
   "go-live": ["golive-end"],
 };
@@ -275,6 +277,11 @@ export function runSteps(dir: string, a: RunAccess): Pick<RunLoopDeps, "steps" |
             }
           },
           { refusals: true },
+        ),
+      // An admin's ask, at the round boundary the router chose. Its end is written by it, a throw included.
+      "drift-now": (signal) =>
+        guarded("drift-now", () =>
+          runDriftNow({ dir, signal }, { parity: parityProcess(dir, a.credential) }),
         ),
       "perf-optimization": (signal) =>
         guarded(
