@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Activity, BarChart01, CheckCircle, ClockRewind, Columns03, Grid01, MessageChatCircle, Moon01, RefreshCcw01, Signal01, SwitchHorizontal01, Sun, Users01, Zap } from "@untitledui/icons";
+import { Activity, BarChart01, CheckCircle, ClockRewind, Columns03, Grid01, MessageChatCircle, Moon01, RefreshCcw01, Settings01, Signal01, SwitchHorizontal01, Sun, Users01, Zap } from "@untitledui/icons";
 import { AuthGate } from "./components/auth-gate.tsx";
 import { mayOperate } from "./lib/session.ts";
 import { ChatDrawer } from "./components/chat-drawer.tsx";
@@ -15,11 +15,12 @@ import { BoardScreen } from "./components/hub-board.tsx";
 import { HomeScreen } from "./components/hub-home.tsx";
 import { Wizard } from "./components/hub-wizard.tsx";
 import { GeneralChat } from "./components/hub-general-chat.tsx";
-import { Dashboard, UsageScreen } from "./components/hub-dashboard.tsx";
+import { UsageScreen } from "./components/hub-dashboard.tsx";
 import { SessionsScreen } from "./components/hub-sessions.tsx";
-import { OverviewScreen } from "./components/hub-overview.tsx";
+import { HeaderRunButton, MigrationHome, useHome } from "./components/hub-migration-home.tsx";
+import { routeWords } from "./lib/home.ts";
 import { StatusChip, StatusDot, useDetailsDismiss } from "./components/hub-parts.tsx";
-import { RUN_TONE, S } from "./lib/strings.ts";
+import { S } from "./lib/strings.ts";
 import { pickRootMigration } from "./lib/migrations.ts";
 import { SideBySide } from "./components/hub-side.tsx";
 import { flag, oneOf, readParam, text, withParam } from "./lib/url-state.ts";
@@ -83,20 +84,7 @@ const THEME_KEY = "parity.theme";
 const THEME = oneOf(["dark", "light"] as const, "dark");
 document.documentElement.classList.toggle("dark", THEME.parse(readStored(THEME_KEY)) === "dark");
 
-/** >= 1024 px is the dashboard; below it the phone's column stays as it was. */
-function useDesktop() {
-  const [m, setM] = useState(() => matchMedia("(min-width: 1024px)").matches);
-  useEffect(() => {
-    const q = matchMedia("(min-width: 1024px)");
-    const on = () => setM(q.matches);
-    q.addEventListener("change", on);
-    return () => q.removeEventListener("change", on);
-  }, []);
-  return m;
-}
-
-function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
-  const desktop = useDesktop();
+function RunApp({ migrations, name }: { migrations: MigrationCard[] | null; name: string | null }) {
   const [theme, setTheme] = useStoredState(THEME_KEY, THEME);
   const dark = theme === "dark";
   const [screen, setScreenState] = useState<Screen>(screenFromUrl);
@@ -117,12 +105,14 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
     return () => removeEventListener("popstate", on);
   }, []);
   const [hub, setHub] = useState<HubOverview | null>(null);
+  const [hubFailed, setHubFailed] = useState(false);
   const [plan, setPlan] = useState<PlanOverview | null>(null);
   const [library, setLibrary] = useState<LibComponent[]>([]);
   const [events, setEvents] = useState<HubEvent[]>([]);
   const [eventsRead, setEventsRead] = useState<"loading" | "failed" | "ok">("loading");
   const [tasks, setTasks] = useState<OwnerTask[]>([]);
   const [questions, setQuestions] = useState<Question[]>([]);
+  const [questionsRead, setQuestionsRead] = useState(false);
   const [urls, setUrls] = useState<{ prodUrl: string | null; candUrl: string | null }>({ prodUrl: null, candUrl: null });
   // The side by side's page and candidate are in the URL: a reload or a pasted link opens on the
   // same comparison. A page the plan no longer has, or a stopped candidate, falls back below.
@@ -156,10 +146,12 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
     setUsage(u);
     setPreviews(pv?.previews ?? []);
     setHub(h);
+    setHubFailed(!h);
     setPlan(p);
     setLibrary(lib ?? []);
     setTasks(t ?? []);
     setQuestions(q ?? []);
+    setQuestionsRead(q !== null);
   }, []);
 
   // The Agentes table reads both logs whole: only fetched (and re-fetched on the poll) while the
@@ -234,6 +226,10 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
   };
   const pages = plan?.pages.map((p) => p.path) ?? [];
   const st = hub?.runState.status;
+  const store = name || (urls.prodUrl ? new URL(urls.prodUrl).host : "A migração");
+  // `hub` is a new object on every refresh: the run and the contract are read again on the same beat.
+  const { ctl, home } = useHome({ name: store, hub: hub ?? (hubFailed ? null : undefined), questions, questionsRead, events, eventsRead, onChanged: () => void refresh(), beat: hub });
+  const route = routeWords(hub?.state?.stack, hub?.state?.platform);
   const toggleTheme = () => {
     setTheme(dark ? "light" : "dark");
     document.documentElement.classList.toggle("dark", !dark);
@@ -268,18 +264,22 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
     <TooltipProvider delayDuration={0}>
       <div className="flex h-dvh w-full flex-col overflow-hidden bg-background text-foreground">
         <header className="flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border px-3 py-1.5 sm:h-12 sm:flex-nowrap sm:px-4 sm:py-0">
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-0 items-center gap-2">
             {migrations && <MigrationSwitch list={migrations} />}
-            <div className="size-5 rounded-md bg-brand" />
-            <span className="font-semibold tracking-tight">parity</span>
-            <StatusChip tone={RUN_TONE[st ?? "no-events"] ?? "neutral"} dot={<StatusDot status={st ?? "no-events"} active={(hub?.agents.length ?? 0) > 0} size="size-1.5" />}>
-              {hub ? (S.status[hub.runState.status] ?? hub.runState.status) : "…"}
+            <div className="size-5 shrink-0 rounded-md bg-brand" title="parity" />
+            {/* The store and where it goes, as the person says them: the state is the first screen's, never the raw status. */}
+            {/* With several migrations the switch already names this one. */}
+            {!migrations && <span className="min-w-0 truncate font-semibold tracking-tight" data-testid="store-name">{store}</span>}
+            {route && <span className="hidden whitespace-nowrap text-xs text-muted-foreground lg:inline" data-testid="store-route">{route}</span>}
+            <StatusChip tone={home.tone} dot={<StatusDot status={home.kind === "working" || home.kind === "setting-up" ? "running" : home.kind === "waiting" ? "waiting" : home.kind === "stopped" ? (home.tone === "bad" ? "stopped" : "paused") : "no-events"} size="size-1.5" />}>
+              {home.chip}
             </StatusChip>
+            <HeaderRunButton ctl={ctl} home={home} />
           </div>
           <div className="ml-auto flex flex-wrap items-center justify-end gap-2 text-xs text-muted-foreground sm:flex-nowrap">
             <MachineChips />
             <div className="relative">
-              <button type="button" onClick={() => setSiteOpen(!siteOpen)} aria-expanded={siteOpen} className="whitespace-nowrap rounded-md px-1.5 py-1 hover:bg-accent hover:text-foreground">Ver site ▾</button>
+              <button type="button" onClick={() => setSiteOpen(!siteOpen)} aria-expanded={siteOpen} className="whitespace-nowrap rounded-md px-1.5 py-1 hover:bg-accent hover:text-foreground"><span className="sm:hidden">Site ▾</span><span className="hidden sm:inline">Ver site ▾</span></button>
               {siteOpen && (
                 <div className="site-menu absolute right-0 top-8 z-40 w-72 rounded-xl border border-border bg-popover p-1 text-foreground shadow-xl" onMouseLeave={() => setSiteOpen(false)}>
                   {urls.prodUrl && <a className="block rounded-md px-2 py-1.5 hover:bg-accent" href={siteLink(urls.prodUrl)} target="_blank" rel="noreferrer">Produção <span className="font-mono text-xs text-muted-foreground">{new URL(urls.prodUrl).host}</span></a>}
@@ -296,19 +296,19 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
             <Button variant="ghost" size="icon-sm" onClick={() => void refreshAll()} title={S.header.refresh} aria-label={S.header.refresh}>
               <RefreshCcw01 className={`size-4 ${spin ? "animate-spin" : ""}`} />
             </Button>
-            <Button variant="outline" size="sm" onClick={() => setChatOpen(!chatOpen)} aria-expanded={chatOpen} className="gap-1.5">
+            <Button variant="outline" size="sm" onClick={() => setChatOpen(!chatOpen)} aria-expanded={chatOpen} aria-label={S.chat.link} className="gap-1.5">
               <MessageChatCircle className="size-4" />
-              {S.chat.link}
+              <span className="hidden sm:inline">{S.chat.link}</span>
             </Button>
-            <a href="/settings" className="whitespace-nowrap rounded-md px-1.5 py-1 hover:bg-accent hover:text-foreground">{S.header.settings}</a>
-            {mayOperate() && <a href="/new" className="whitespace-nowrap rounded-md px-1.5 py-1 hover:bg-accent hover:text-foreground"><span className="sm:hidden">+ Nova</span><span className="hidden sm:inline">{S.header.newRun}</span></a>}
-            {plan?.source.prodUrl && <span className="hidden font-mono sm:inline">{new URL(plan.source.prodUrl).host}</span>}
+            <a href="/settings" title={S.header.settings} aria-label={S.header.settings} className="flex items-center whitespace-nowrap rounded-md px-1.5 py-1 hover:bg-accent hover:text-foreground"><Settings01 className="size-4 sm:hidden" /><span className="hidden sm:inline">{S.header.settings}</span></a>
+            {mayOperate() && <a href="/new" className="whitespace-nowrap rounded-md px-1.5 py-1 hover:bg-accent hover:text-foreground"><span className="sm:hidden">+</span><span className="hidden sm:inline">{S.header.newRun}</span></a>}
             <Button variant="ghost" size="icon-sm" onClick={toggleTheme} title={S.header.theme} aria-label={S.header.theme}>
               {dark ? <Sun className="size-4" /> : <Moon01 className="size-4" />}
             </Button>
           </div>
         </header>
-        {openQ > 0 && (
+        {/* On the first screen the questions are in its card, answerable there: the bar would say it twice. */}
+        {openQ > 0 && screen !== "overview" && (
           <div role="alert" className="flex shrink-0 flex-wrap items-center gap-2 border-b border-tone-warn/40 bg-tone-warn/15 px-3 py-2 text-sm sm:px-4">
             <span className="font-medium">{S.attention.bar(openQ)}</span>
             <span className="text-muted-foreground">{S.attention.why}</span>
@@ -358,8 +358,7 @@ function RunApp({ migrations }: { migrations: MigrationCard[] | null }) {
           )}
         </nav>
         <main className="flex min-h-0 flex-1 flex-col overflow-auto">
-          {screen === "overview" && desktop && <Dashboard usage={usage} onUsage={() => setScreen("usage")} hub={hub} plan={plan} library={library} events={events} questions={questions} onRefresh={refresh} onOpen={openLink} onComponents={(notSeen) => setScreen("board", { lens: "components", "comp.seen": notSeen ? "no" : null }, "")} />}
-          {screen === "overview" && !desktop && <OverviewScreen hub={hub} plan={plan} library={library} events={events} questions={questions} onRefresh={refresh} onOpen={openLink} />}
+          {screen === "overview" && <MigrationHome home={home} ctl={ctl} hub={hub} plan={plan} library={library} events={events} eventsRead={eventsRead} questions={questions} onRefresh={refresh} onOpen={openLink} />}
           {screen === "board" && (
             <BoardScreen
               hub={hub}
@@ -463,7 +462,9 @@ function Routed() {
   // get the empty grid. A list that could not be read is not an empty one: that stays the grid, which says so.
   if (!scoped && Array.isArray(list) && list.length === 0 && mayOperate()) return <Wizard />;
   if (!scoped && Array.isArray(list) && list.length !== 1) return <HomeScreen initial={list} />;
-  return <RunApp migrations={multi && scoped ? list : null} />;
+  const id = /^\/m\/([^/]+)/.exec(location.pathname)?.[1];
+  const here = Array.isArray(list) ? (list.find((m) => m.id === id) ?? (list.length === 1 ? list[0] : undefined)) : undefined;
+  return <RunApp migrations={multi && scoped ? list : null} name={here?.name || null} />;
 }
 
 export function App() {

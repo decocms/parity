@@ -209,7 +209,7 @@ function TargetBlock({ a }: { a: NonNullable<MilestoneView["attainment"]> }) {
   );
 }
 
-/** The screen's one milestones poll: the verdict strip's ETA and the milestones panel read the same answer. */
+/** The screen's one milestones poll: the first screen's estimate and the milestones panel read the same answer. */
 export const useMilestones = (hub: HubOverview | null) => usePoll(loadMilestones, hub?.summaries.length);
 
 export function MilestonesPanel({ data: d }: { data: MilestonesReport | null | undefined }) {
