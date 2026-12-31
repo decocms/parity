@@ -143,7 +143,12 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
       : {}),
     ...(x.pr ? { pr_number: x.pr, repo: state.target?.repo } : {}),
     ...(d.agent === "qa"
-      ? { scope: component ? "component" : "page", name: component ?? d.page }
+      ? {
+          scope: component ? "component" : "page",
+          name: component ?? d.page,
+          // The site without this PR: without it, what the page already had is blamed on the PR.
+          base_url: x.pr ? candOf(x) : undefined,
+        }
       : {}),
     ...(d.agent === "fallbacker" ? { section: component } : {}),
     ...(d.agent === "cms-writer" ? { cms_branch: state.cms?.branchId } : {}),

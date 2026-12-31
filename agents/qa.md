@@ -96,6 +96,15 @@ rejecting.
    With a `pr`, also pass `--base <base_url>`: the gate then judges only what this PR introduced, and a difference main already
    had is reported as pre-existing instead of failing the PR. Without a base preview, say so in
    your note: the verdict is against prod, not against the PR's delta.
+
+   **With a `pr`, answer two questions, and the verdict is about both:**
+   1. Is the card's own finding gone? Check it against prod, with the card's own verification. A card about how
+      something looks is held to prod's pixels in its own section: a PR that changed nothing there fixed nothing.
+   2. Did the PR introduce anything? That is what `--base` answers.
+
+   Both good → `identical`, also when the page still differs from prod by something main already had: list that in
+   `findings` as `pre-existing — …`, so it gets its own card. It is never a reason to refuse this PR. If either
+   question could not be answered, it is `inconclusive`: say which one, and what stopped it.
    Add `--cand-selector` only if you were given one. Omit both to compare the
    whole page. The default sweep is two viewports, which is what a per-component
    loop can afford; add `--viewports all` when you were told this is a page
@@ -128,7 +137,7 @@ rejecting.
    **Prod and the user disagree on what prod shows** → run `parity ab-detect --url <prod_url> --selector '<selector>' --sessions 5`
    before another fix cycle; if it reports A/B or possible A/B (exit 1), re-run heatmap with `--prod-cookie name=value` for the variant the user chose.
 
-3. **`inconclusive` → reject**, quoting the `reason`. Do not retry with
+3. **`inconclusive` → reject**, quoting the `reason`. With a `pr`, that is the verdict of the `--base` run. Do not retry with
    different flags to get a cleaner answer; there is no flag that loosens this
    gate, and an `inconclusive` is telling you something real (the selector
    matched the wrong number of elements, the two sides are different sizes, the
