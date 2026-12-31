@@ -289,8 +289,14 @@ export function containerWorker(o: ContainerWorkerOptions): Worker {
     if ("refused" in ship) throw new Error(`not sent to a container: ${ship.refused}`);
     const tools = o.tools?.(t.job.agent);
     if (tools && "error" in tools) throw new Error(tools.error);
+    // `gate-baseline.json` (`BASELINE_FILE` of commands/gate.ts, which this module does not load) though no brief
+    // names it: a fixer runs `parity gate` on its plan_dir before every commit, and without the hub's baseline it
+    // stops with `needs: gate-baseline` and pushes nothing.
     const files = Object.fromEntries(
-      ["migration.json", "intake.json", "capabilities.json", "routes.json"].flatMap((f) => {
+      [
+        ...["migration.json", "intake.json", "capabilities.json", "routes.json"],
+        "gate-baseline.json",
+      ].flatMap((f) => {
         const j = readJson(join(dir, f));
         return j == null ? [] : [[f, JSON.stringify(j)]];
       }),

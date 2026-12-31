@@ -5,7 +5,7 @@
  * checks the paths of its brief and writes its output there, `loud` writes more log than a container may give back.
  */
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { emitEvent } from "../../src/events.ts";
 import type { DispatchInput, DispatchResult } from "../../src/hub/dispatch.ts";
@@ -45,7 +45,12 @@ export const fakeAgent =
       const missing = paths.filter((p) => !existsSync(outs.includes(p) ? dirname(p) : p));
       writeFileSync(
         join(state, "brief.json"),
-        JSON.stringify({ prompt: i.prompt, paths, missing }),
+        JSON.stringify({
+          prompt: i.prompt,
+          paths,
+          missing,
+          baseline: readdirSync(i.dir).includes("gate-baseline.json"),
+        }),
       );
       return end("done");
     }

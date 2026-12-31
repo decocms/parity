@@ -945,6 +945,9 @@ packages/parity/Dockerfile.worker .`): a container whose parity is another versi
   reviewer's `review_path`. Some briefs are **refused before a container starts**, and the task fails with the reason:
   one that names any other file of this machine, one that names the source when no cut is recorded, and one whose
   files are over 64 MB (a porter whose capture is a large run).
+- Every agent also gets the migration's `gate-baseline.json`, which no brief names: a fixer gates each commit
+  against it, and without it stops unpushed (`needs: gate-baseline`). A baseline it accepts in there
+  (`--update-baseline`) is not given back.
 - An agent's own events (`agent-start`, `agent-stop`, `review-verdict`, `steps-lost`, under its task's id) and its
   dispatch's usage line come back with the result and are appended to `.parity/`. The filter keeps out other tasks',
   other kinds' and other agents' lines. **It does not tell this task's real lines from forged ones.** The code in

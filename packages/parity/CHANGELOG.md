@@ -218,6 +218,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   that fell below half of the baseline is an improvement when it moved toward production's size and kept at least half of
   it; a page that collapsed against production too is still a regression.
 
+* **A fixer in a container gets the hub's gate baseline (#967 e).** No brief names `gate-baseline.json`, so it
+  never reached the container, and a fixer there stopped every fix unpushed with `needs: gate-baseline`.
 * **The container worker refuses an image no agent can start in (#967 e).** The first real model in a container
   never started: every dispatch sets `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, which on Linux needs bubblewrap and a user
   namespace, and the worker's container has neither. Each agent task failed two seconds in, was retried and parked.

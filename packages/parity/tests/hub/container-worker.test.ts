@@ -464,6 +464,17 @@ describe("what a brief names reaches the container", () => {
     expect(existsSync(join(at, ".env"))).toBe(false);
   }, 240_000);
 
+  it("gives a fixer the hub's gate baseline, which no brief names: without it every fix stops unpushed", async () => {
+    const m = migration();
+    const prompt = briefOf("fixer", m);
+    expect(prompt).not.toContain("gate-baseline.json");
+    await read(task({ job: job("fixer", prompt) }));
+    expect(looked().baseline).toBe(false);
+    writeFileSync(join(r.dir, "gate-baseline.json"), JSON.stringify({ pages: {} }));
+    await read(task({ job: job("fixer", prompt) }));
+    expect(looked().baseline).toBe(true);
+  }, 120_000);
+
   it("gives back what the agent was asked to write, at the hub's own path", async () => {
     const m = migration();
     rmSync(issuesFile(r.dir, "/", 1));
