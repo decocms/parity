@@ -20,7 +20,7 @@ import { lastPerfOptimization, perfOptEnds } from "./go-live-perf.ts";
 import { driftNowOf } from "./drift-now.ts";
 import { type GoLiveSourcesRecord, nextAfterGoLiveSources } from "./go-live-sources.ts";
 import type { Json } from "./page-loop-record.ts";
-import { lastBaseline, optimizeBudget } from "./optimize.ts";
+import { OPTIMIZE_VIEWPORTS, lastBaseline, optimizeBudget } from "./optimize.ts";
 import { AGENT_LIMITS, candidateOf } from "./page-loop-steps.ts";
 import { lastHunt } from "./round-hunt.ts";
 import { type VerifyRecord, nextAfterVerification, verifyKey } from "./round-verify.ts";
@@ -231,16 +231,19 @@ function optimizeOf(events: Ev[], state: Json): NonNullable<RunState["optimize"]
   const unpriced = paid.filter((e) => typeof e.costUsd !== "number").length;
   const spentUsd = paid.reduce((n, e) => n + (typeof e.costUsd === "number" ? e.costUsd : ceiling), 0);
   // Where the page stands: the last kept round's after, else the baseline. A page-viewport with no score is left
-  // out and counted, never read as reaching the target.
+  // out and counted, never read as reaching the target. Counted over the baseline's pages, not the round's: a round
+  // leaves out every page the baseline could not measure, and a page missing from it is one nobody measured.
   const kept = ends.filter((e) => e.kept && e.after).at(-1);
-  const scores: Array<[string, number | null]> = kept
-    ? Object.entries(kept.after?.pages ?? {}).map(([k, r]) => [k, r.after])
-    : Object.entries(base?.readings ?? {}).flatMap(([p, byVp]) =>
-        Object.entries(byVp).map(([vp, r]): [string, number | null] => [
-          `${p} (${vp})`,
-          r?.performance ?? null,
-        ]),
-      );
+  const first = (p: string, vp: string) => base?.readings?.[p]?.[vp]?.performance ?? null;
+  const never = (base?.pages ?? [])
+    .filter((p) => OPTIMIZE_VIEWPORTS.every((vp) => first(p, vp) === null))
+    .flatMap((p) => OPTIMIZE_VIEWPORTS.map((vp) => `${p} (${vp})`));
+  const scores = (base?.pages ?? []).flatMap((p) =>
+    OPTIMIZE_VIEWPORTS.map((vp): [string, number | null] => {
+      const at = `${p} (${vp})`;
+      return [at, kept ? (kept.after?.pages?.[at]?.after ?? null) : first(p, vp)];
+    }),
+  );
   const known = scores.filter((x): x is [string, number] => typeof x[1] === "number");
   const low = known.sort((a, b) => a[1] - b[1])[0];
   return {
@@ -253,6 +256,7 @@ function optimizeOf(events: Ev[], state: Json): NonNullable<RunState["optimize"]
       ? {
           ...{ score: low[1], at: low[0], measured: known.length },
           notMeasured: scores.length - known.length,
+          neverMeasured: never,
           from: kept ? `round ${kept.round ?? 0}` : "baseline",
         }
       : null,

@@ -408,11 +408,11 @@ describe("the final measurement", () => {
 describe("the rounds of an optimize run, carried out by the run loop", () => {
   const OPP = (id: string, savingsMs: number) => ({ id, title: id, savingsMs, savingsBytes: 0 });
   const BASE = { "/p/shoe": { mobile: 40, desktop: 80 }, "/c/shoes": { mobile: 50, desktop: 85 } };
-  /** The baseline on record, its third page unmeasured, with these causes in its vitals.json. */
-  async function baseline(opportunities: object[]) {
+  /** The baseline on record, its third page unmeasured unless `home` says so, with these causes in its vitals.json. */
+  async function baseline(opportunities: object[], home: Record<string, number | null> = { mobile: null, desktop: null }) {
     const r = await runBaseline(
       { dir },
-      parityOf([report({ ...BASE, "/": { mobile: null, desktop: null } }, undefined, opportunities)]),
+      parityOf([report({ ...BASE, "/": home }, undefined, opportunities)]),
     );
     expect(r.status).toBe("measured");
     const st = JSON.parse(readFileSync(join(dir, "migration.json"), "utf8"));
@@ -471,7 +471,19 @@ describe("the rounds of an optimize run, carried out by the run loop", () => {
     "/c/shoes": { mobile, desktop },
   });
 
-  it("stops at the target, with its numbers, and times what the round kept", async () => {
+  it("stops at the target when every page of the baseline has a score that reaches it", async () => {
+    const home = { "/": { mobile: 91, desktop: 96 } };
+    await baseline([OPP("unused-javascript", 900)], home["/"]);
+    const l = loop([
+      report({ ...BASE, ...home }, { ...at(92, 95), ...home }),
+      runReport({ status: "pass", critical: 0, high: 0 }),
+      report({ ...at(40, 80), ...home }, { ...at(92, 95), ...home }),
+    ]);
+    expect(await l.go()).toMatchObject({ end: "stop", why: "done" });
+    expect(finalEnd()?.stop).toMatchObject({ kind: "target", numbers: { lowest: 91, notMeasured: 0 } });
+  });
+
+  it("with the pages it can measure at the target, stops as inconclusive on the one it cannot, and times what the round kept", async () => {
     await baseline([OPP("unused-javascript", 900), OPP("render-blocking", 400)]);
     const l = loop([
       report(BASE, at(92, 95)),
@@ -490,7 +502,10 @@ describe("the rounds of an optimize run, carried out by the run loop", () => {
     expect(prompt).not.toContain("render-blocking");
     const fin = finalEnd();
     expect(fin).toMatchObject({ status: "measured", pr: 7, url: "https://pr-7.example.com" });
-    expect(fin?.stop).toMatchObject({ kind: "target", numbers: { target: 90, lowest: 92 } });
+    expect(fin?.stop).toMatchObject({
+      ...{ kind: "inconclusive", reason: expect.stringContaining("/ (mobile)") },
+      numbers: { target: 90, lowest: 92, notMeasured: 2 },
+    });
     // The stop never waited for a merge: no round follows the kept one.
     expect(readQuestions(dir)).toHaveLength(0);
   });
