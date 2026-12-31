@@ -804,3 +804,122 @@ describe("the content phase", () => {
     expect(pageEvents()).toEqual([]);
   });
 });
+
+describe("a live-only VTEX IO store into decofiles (faststore-deco-file)", () => {
+  const run2 = (c: ReturnType<typeof cms>) => runContent({ dir: r.dir }, c.deps);
+  const IMG = "https://acme.vtexassets.com/arquivos/ids/1/banner.jpg";
+  function live(liveKind = "vtex-io") {
+    // The migration branch on the remote, with the template's block map.
+    git(r.work, "checkout", "-q", "-B", "trunk");
+    put(
+      join(r.work, ".deco/index.ts"),
+      `export default {\n  "site/sections/Header.tsx": section("site/sections/Header.tsx"),\n  "site/sections/Footer.tsx": section("site/sections/Footer.tsx"),\n  "site/sections/RichText.tsx": section("site/sections/RichText.tsx"),\n}\n`,
+    );
+    git(r.work, "add", "-A");
+    git(r.work, "commit", "-qm", "template");
+    git(r.work, "push", "-q", "origin", "trunk");
+    setState({
+      source: {
+        kind: "live-only",
+        confirmed: "live-only",
+        liveKind,
+        prodUrl: "https://shop.example.com",
+      },
+      target: {
+        ...{ platform: "faststore-deco-file", repo: "acme/store", dir: r.work },
+        ...{ branch: "trunk", defaultBranch: "main" },
+      },
+    });
+    const at = join(r.dir, "migrate", "shop.example.com");
+    const b = (treePath: string, props: Record<string, unknown> | null = null) => ({
+      treePath,
+      blockName: treePath.split("/").at(-1)?.split("#")[0],
+      component: null,
+      parent: treePath.includes("/") ? treePath.slice(0, treePath.lastIndexOf("/")) : null,
+      props,
+    });
+    put(join(at, "blocks.json"), [
+      b("store.home/header.full"),
+      b("store.home/header.full/menu-item#a", { itemProps: { text: "Women", href: "/women" } }),
+      b("store.home/slider-layout#hero"),
+      b("store.home/slider-layout#hero/image#1", { src: IMG, alt: "Summer" }),
+      b("store.home/rich-text#promo", { text: "Free shipping" }),
+      b("store.home/list-context.product-list#deals", { collection: "137" }),
+    ]);
+    put(join(at, "capture.json"), {
+      pages: [
+        {
+          url: "https://shop.example.com/",
+          path: "/",
+          kind: "home",
+          components: [],
+          vtexRoots: ["store.home"],
+          head: { title: "Acme" },
+        },
+      ],
+      components: [],
+      vtexBlocks: null,
+      contentMap: { [IMG]: "assets/content/banner.jpg" },
+    });
+    put(join(at, "assets/content/banner.jpg"), "jpeg-bytes");
+  }
+  const remoteFile = (f: string) => git(r.remote, "show", `trunk:${f}`);
+
+  it("writes the pages the capture saw on the migration branch, takes the images in, and lists what it cannot know", async () => {
+    live();
+    const c = cms();
+    const out = await run2(c);
+    expect(out).toMatchObject({
+      status: "written",
+      written: ["/"],
+      unsourced: ["/about", "/shoe/p"],
+    });
+    const home = JSON.parse(remoteFile(".deco/blocks/pages-home.json"));
+    expect(home).toMatchObject({ __resolveType: "page", name: "Acme", path: "/" });
+    expect(home.sections.map((s: { __resolveType: string }) => s.__resolveType)).toEqual([
+      "site/sections/BannerCarousel.tsx",
+      "site/sections/RichText.tsx",
+      "site/sections/ProductShelf.tsx",
+    ]);
+    expect(home.sections[0].slides[0].image).toBe("/content/banner.jpg");
+    expect(remoteFile("public/content/banner.jpg")).toBe("jpeg-bytes");
+    expect(JSON.parse(remoteFile(".deco/blocks/Header.json")).links).toEqual([
+      { label: "Women", href: "/women" },
+    ]);
+    const open = json("content-open.json").items.map((i: { what: string }) => i.what);
+    expect(open.length).toBeGreaterThanOrEqual(3);
+    expect(open.some((w: string) => /collection 137/.test(w))).toBe(true);
+    expect(open.filter((w: string) => /is not registered/.test(w))).toEqual([
+      "section site/sections/BannerCarousel.tsx is not registered in .deco/index.ts: port it under that key, or the page renders without it",
+      "section site/sections/ProductShelf.tsx is not registered in .deco/index.ts: port it under that key, or the page renders without it",
+    ]);
+    // The pages with no block tree stay code; the written one keeps its status; the CMS was never called.
+    expect(statuses()).toEqual(["pending", "code", "code", "skipped"]);
+    expect(c.calls).toEqual([]);
+    expect(c.dispatch).not.toHaveBeenCalled();
+
+    // Same capture, same bytes: nothing to commit, nothing published.
+    const head = git(r.remote, "rev-parse", "trunk");
+    expect(await run2(cms())).toMatchObject({ status: "written", commit: null });
+    expect(git(r.remote, "rev-parse", "trunk")).toBe(head);
+  });
+
+  it("false positive: a live site that is not VTEX IO is unsourced, and nothing is pushed", async () => {
+    live("shopify");
+    const head = git(r.remote, "rev-parse", "trunk");
+    const out = await run2(cms());
+    expect(out).toMatchObject({ status: "unsourced" });
+    expect(out.status === "unsourced" && out.reason).toContain("the live site is shopify");
+    expect(git(r.remote, "rev-parse", "trunk")).toBe(head);
+    expect(statuses()).toEqual(["code", "code", "code", "skipped"]);
+  });
+
+  it("with a source repository, the decofile target is still skipped: its decofiles move with the code", async () => {
+    live();
+    setState({
+      source: { repo: source, kind: "deco-fresh", confirmed: "repo" },
+      target: { platform: "faststore-deco-file", repo: "acme/store", dir: r.work, branch: "trunk" },
+    });
+    expect(await run2(cms())).toMatchObject({ status: "skipped" });
+  });
+});

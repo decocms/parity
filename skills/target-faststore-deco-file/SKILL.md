@@ -29,12 +29,10 @@ model is a different repo shape, not a config flag. See the ADR in
 `decocms/context` for the standing decision record; don't let this get
 re-litigated per-migration.
 
-> **The CLI still calls this target `faststore-next`.** This skill was renamed
-> to say what separates it from `faststore-v4` (where content is authored),
-> but `parity migrate --target` takes the old name — `--target faststore-next`
-> — and so does the `platform` field the triager reads. The flag is a
-> user-facing identifier with code and tests behind it; renaming it is a
-> breaking change, and a separate decision from naming the playbook.
+> **One id: `faststore-deco-file`.** The CLI (`--target`), the intake, the
+> hub's `target.platform` and the triager's `platform` all use it.
+> `faststore-next` is its deprecated spelling, kept resolving so a run that
+> recorded it still resumes; a new run records `faststore-deco-file`.
 
 ## The package that makes this target work
 
@@ -67,19 +65,20 @@ Read it before creating the target repo.
 
 ## The porting checklist for EVERY section (this target's equivalent of the 3-point invariant)
 
-Unlike `faststore-v4`'s CMS-schema-file model, a Deco CMS section needs:
+Unlike `faststore-v4`'s CMS-schema-file model, a Deco CMS section in the
+template needs, all of them, or the CMS silently drops it:
 
-1. **The component** in `src/components/sections/<Path>/<Name>.tsx` — a
-   typed `Props` export IS the CMS schema (blocks-cli's ts-morph step derives
-   it — no separate `.jsonc` to hand-write or keep in sync).
-2. **The shim** in `src/sections/<Path>.tsx` — thin re-export:
-   `export { default } from "src/components/sections/<Path>/<Name>"`, plus
-   convention exports (`sync = true`, `layout = true` on Header/Footer,
-   `cache = "listing"`, etc. — see the template's `CLAUDE.md`). The file's
-   PATH is the Studio block key — this is the whole registration; there is
-   no separate whitelist file to update.
-3. **`bun run generate:deco`** — regenerates `.deco/*.gen.*`. Does not watch;
-   rerun + restart dev after adding a section or changing a `Props` type.
+1. **The component** in `src/components/sections/<Name>.tsx`, flat as the
+   template's own (`Hero.tsx`), with an exported, typed `<Name>Props` — that
+   type IS the CMS schema (no separate `.jsonc` to hand-write).
+2. **Its block** in `.deco/index.ts`:
+   `"site/sections/<Name>.tsx": section<<Name>Props>("site/sections/<Name>.tsx")`.
+   That key is what a decofile's `__resolveType` names.
+3. **Its view** in `src/sdk/deco/sections.ts` (`SECTIONS`), under the same key.
+4. **`yarn generate`** (the template's package manager; it regenerates
+   `.deco/schema.gen.json`, which is committed, and `.deco/blocks.gen.ts`,
+   which is not). Does not watch: rerun and restart dev after a new section or
+   a changed `Props`.
 
 **Editability gate — check this for every ported section, it's what
 `parity`'s visual/functional checks structurally cannot see:** does the
@@ -87,8 +86,8 @@ section actually read from its decofile, or did the port hardcode the
 captured content into JSX? A section with trivial/empty `Props` or literal
 strings > ~25 chars in the component body is a section a merchant can't
 edit in Studio — visually identical to prod, but a CMS regression. Check
-`src/sections/<Path>.tsx` maps 1:1 to a real component with real `Props`,
-not a static re-skin of the capture.
+each `site/sections/<Name>.tsx` key of `.deco/index.ts` maps 1:1 to a real
+component with real `Props`, not a static re-skin of the capture.
 
 ## Hard rules (carried from a production record — see the template's CLAUDE.md for the full, load-bearing versions)
 
@@ -117,23 +116,23 @@ not a static re-skin of the capture.
 ## Gates (run before signaling done)
 
 ```bash
-bun run generate       # regenerate .deco/*.gen.*, GraphQL schema/codegen
-bun run build           # next build --webpack (runs generate first)
-bun jest <path> --testPathIgnorePatterns '/node_modules/' 'cypress/'
-bun run knip            # unused code/deps — merge gate
+yarn generate      # schema + content: .deco/schema.gen.json, .deco/blocks.gen.ts
+yarn typecheck     # next typegen && tsc --noEmit
+yarn check:deco    # schema current + every decofile valid
+yarn build         # generate, then next build --webpack
 ```
 
-CI pattern to port from the template: `.github/workflows/quality-checks.yml`
-(jest, `next build`, Cypress against the prod build, product-URL guard, knip)
-— this is the reusable-workflow candidate; don't hand-write a new one per site.
+The template's scripts are the gates: read `package.json` of the target, a
+migration may add `jest`/`knip` later. A migration repo has no CI/CD and no
+`.github/` workflows (the template's `CLAUDE.md`).
 
 ## CLI commands
 
 ```bash
-bun dev                 # localhost:3000
-bun run dev:worktree    # WORKTREE_SLUG=<slug> → http://<slug>.localhost
-bun run build           # prod build
-bun run generate:deco   # after adding/changing a section — restart dev after
+yarn dev                # generate, then next dev on localhost:3000
+yarn build              # prod build
+yarn generate           # after adding/changing a section — restart dev after
+yarn deco <args>        # the deco CLI; never a bare `deco`
 ```
 
 ## Deploy

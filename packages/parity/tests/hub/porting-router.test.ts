@@ -174,6 +174,19 @@ describe("the input", () => {
     ["tanstack-deco", { name: "hero-banner" }, "src/sections/HeroBanner.tsx"],
     ["faststore-v4", { file: "sections/Hero.tsx" }, "src/components/sections/Hero/Hero.tsx"],
     ["unheard-of", { file: "sections/Hero.tsx" }, null],
+    // The template keeps its sections flat (`src/components/sections/Hero.tsx`, keyed `site/sections/Hero.tsx`),
+    // under the canonical id and the alias the CLI still accepts.
+    ["faststore-deco-file", { name: "hero-banner" }, "src/components/sections/HeroBanner.tsx"],
+    [
+      "faststore-next",
+      { file: "store/blocks/home.jsonc", name: "shelf" },
+      "src/components/sections/Shelf.tsx",
+    ],
+    [
+      "faststore-deco-file",
+      { file: "sections/Product/Shelf.tsx" },
+      "src/components/sections/Product/Shelf.tsx",
+    ],
     // A VTEX IO row's file is its page's block tree, shared by every block on it: named after the block.
     ...(["flex-layout.row", "shelf"] as const).map((name) => [
       "faststore-v4",

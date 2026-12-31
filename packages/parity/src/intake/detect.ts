@@ -4,6 +4,7 @@ import { LOGIN_ADAPTERS, type LoginAdapter } from "../engine/platforms/index.ts"
 import { fetchSitemap, parseSitemap } from "../diff/sitemap.ts";
 import { detectPlatform } from "../learned/platform.ts";
 import { classifyLiveStack, isDecoTanstack } from "../migrate/sources/classify.ts";
+import { type Access, type FastStoreRecommendation, recommendFastStoreTarget } from "./recommend.ts";
 
 /**
  * `parity intake detect` — research a live site from public signals, so the
@@ -59,6 +60,11 @@ export interface Detection {
   /** Registered target id; absent when nothing can be suggested. */
   suggestedTarget?: string;
   alternativeTargets?: string[];
+  /**
+   * A VTEX IO store going to FastStore: which of the two FastStore targets, and why, from the access in the context
+   * (`recommendFastStoreTarget`). The person can always choose `other`.
+   */
+  faststore?: FastStoreRecommendation;
   note?: string;
 }
 
@@ -71,6 +77,13 @@ const SOURCE_PLAYBOOK: Partial<Record<DetectedPlatform, string>> = {
 };
 
 const first = (re: RegExp, text: string) => re.exec(text)?.[1]?.toLowerCase();
+
+/** The VTEX account a text names in its asset or backend hosts (`acme.vtexassets.com`); undefined = none. */
+export const vtexAccountIn = (text: string): string | undefined =>
+  first(/\/\/([a-z0-9-]+)\.vtexassets\.com/i, text) ??
+  first(/\/\/([a-z0-9-]+)\.vteximg\.com\.br/i, text) ??
+  first(/\/\/([a-z0-9-]+)\.vtexcommercestable\.com\.br/i, text) ??
+  first(/\/\/([a-z0-9-]+)\.myvtex\.com/i, text);
 const vtexHeaders = (h: Record<string, string>) =>
   Object.keys(h).filter((k) => k.startsWith("x-vtex")).concat(/vtex/i.test(`${h["powered-by"] ?? ""} ${h["x-powered-by"] ?? ""}`) ? ["powered-by: vtex"] : []);
 
@@ -82,6 +95,8 @@ const vtexHeaders = (h: Record<string, string>) =>
 export interface DetectContext {
   frameworkMajor?: number | null;
   target?: string;
+  /** What the person said they can open of the store: decides which FastStore target is recommended (`recommend.ts`). */
+  access?: { repo?: Access; config?: Access };
 }
 
 /** Pure: a deco TanStack site's route from its major and chosen target. */
@@ -102,7 +117,7 @@ export function detectFromPage(
   html: string,
   headers: Record<string, string> = {},
   ctx: DetectContext = {},
-): Pick<Detection, "platform" | "commerce" | "vtexAccount" | "decoSite" | "htmx" | "evidence" | "suggestedKind" | "suggestedSource" | "suggestedTarget" | "alternativeTargets" | "note" | "prodUrl"> {
+): Pick<Detection, "platform" | "commerce" | "vtexAccount" | "decoSite" | "htmx" | "evidence" | "suggestedKind" | "suggestedSource" | "suggestedTarget" | "alternativeTargets" | "faststore" | "note" | "prodUrl"> {
   const s = classifyLiveStack(html);
   const evidence: Record<string, string[]> = { platform: [...s.evidence] };
   const vh = vtexHeaders(headers);
@@ -132,11 +147,7 @@ export function detectFromPage(
   }
   if (platform === "vtex-io" && ioMarkers.length) evidence.platform?.push(...ioMarkers);
 
-  const account =
-    first(/\/\/([a-z0-9-]+)\.vtexassets\.com/i, html) ??
-    first(/\/\/([a-z0-9-]+)\.vteximg\.com\.br/i, html) ??
-    first(/\/\/([a-z0-9-]+)\.vtexcommercestable\.com\.br/i, html) ??
-    first(/\/\/([a-z0-9-]+)\.myvtex\.com/i, html);
+  const account = vtexAccountIn(html);
   const vtexAccount = account ?? (headers["x-vtex-account"] || undefined);
   if (vtexAccount) evidence.vtexAccount = [account ? "asset/backend host in the HTML" : "x-vtex-account header"];
   const decoSite =
@@ -149,6 +160,7 @@ export function detectFromPage(
   let suggestedTarget: string | undefined;
   let alternativeTargets: string[] | undefined;
   let note: string | undefined;
+  let faststore: FastStoreRecommendation | undefined;
   if (platform === "deco-fresh") {
     suggestedKind = "framework";
     suggestedTarget = "tanstack-deco";
@@ -162,7 +174,10 @@ export function detectFromPage(
     suggestedTarget = "tanstack-deco";
     // Nothing on the page points at a target: say it is a default, or it reads as a finding.
     note = "The suggested target is parity's default for a hosted storefront, not something read from the site.";
-    if (platform === "vtex-io") alternativeTargets = ["faststore-v4"];
+    if (platform === "vtex-io") {
+      faststore = recommendFastStoreTarget(ctx.access ?? {});
+      alternativeTargets = [faststore.target, faststore.other.target];
+    }
   }
   // `custom` is unknown and `deco` a framework: neither names a commerce backend.
   const seen = detectPlatform({ url, html, headers });
@@ -181,6 +196,7 @@ export function detectFromPage(
   if (playbook) out.suggestedSource = playbook;
   if (suggestedTarget) out.suggestedTarget = suggestedTarget;
   if (alternativeTargets) out.alternativeTargets = alternativeTargets;
+  if (faststore) out.faststore = faststore;
   if (note) out.note = note;
   return out;
 }

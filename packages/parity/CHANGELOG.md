@@ -48,6 +48,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   migration's id, and a second launch of the same store meanwhile is refused. A hub with no migration opens on this
   form. New intake option `scope.markup` (`as-source` | `free`): keep production's HTML structure as an aim, never
   with extra code. See `docs/hub.md`, "New migration".
+* **Which FastStore target, and why (`recommendFastStoreTarget`, exported from `src/intake/`).** A VTEX IO store going
+  to FastStore with no access to its VTEX configuration gets `faststore-deco-file` (renders with nothing but the live
+  site); with that access, `faststore-v4`. The detection returns it as `faststore` (target, reason, and the other one
+  with what it takes), orders `alternativeTargets` by it, and the hub's `GET /api/intake/detect` reads the access the
+  person stated as `repo=yes|none` and `config=yes|none`.
+
+* **Commerce of a store nobody gave us the account of (`faststore-deco-file`).** The template step sets the VTEX
+  account the detection found (the run's state, the intake's new optional `source.vtexAccount`, or the hosts in the
+  capture's block tree, in that order) as `api.storeId` in `discovery.config.js`, and says where it came from or that
+  none was found. A porter of a live-only VTEX IO run is told to read product, listing, search and cart from that
+  account's public endpoints (`/api/catalog_system/pub`, `/api/checkout/pub/orderForm`): no secret is asked. Login and
+  order history are open items in `.parity/content-open.json`; neither stops the journey up to the cart.
+
+* **A VTEX IO store seen only from outside gets its pages as decofiles (`faststore-deco-file`).** On a live-only
+  run, the hub's `content` step writes what the capture read from the store's block tree (texts, banners, links,
+  shelves with their collection or search, menus, footer, title and description) as `.deco/blocks/*.json` on the
+  migration branch, and the images the capture downloaded into `public/content/`. What the outside cannot tell
+  (content under a condition or a schedule, which products a collection holds, a block no section maps, a section the
+  target has not registered) is listed in `.parity/content-open.json` with the page and block it was seen at. The
+  same capture writes the same files. The capture records each VTEX IO page's block-tree roots and `<head>`
+  (`capture.json`, additive).
 * **What one hub agent finds out, the others know (#1073).** An agent of a page loop or of porting can report what it
   worked out (how the store installs, builds, starts or tests, a selector, a cause). The hub gives it to the next
   dispatch it fits, on any worker, marked as not proven, and says when the problem at hand is one already worked out. It
