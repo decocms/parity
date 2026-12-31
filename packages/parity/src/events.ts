@@ -37,7 +37,15 @@ export function emitEvent(dir: string, type: string, data: Record<string, unknow
   try {
     const file = join(dir, "events.jsonl");
     mkdirSync(dirname(file), { recursive: true });
-    const event: MigrationEvent = { ts: new Date().toISOString(), type, ...data };
+    // A command run by a hub dispatch writes as that dispatch (`PARITY_DISPATCH_ID`, hub/dispatch.ts): the agent
+    // name and time window it was attributed by are shared by two agents of one type running together.
+    const dispatchId = process.env.PARITY_DISPATCH_ID;
+    const event: MigrationEvent = {
+      ts: new Date().toISOString(),
+      type,
+      ...(dispatchId ? { dispatchId } : {}),
+      ...data,
+    };
     appendFileSync(file, `${JSON.stringify(event)}\n`);
     written = true;
     afterEmit(dir, type, data);

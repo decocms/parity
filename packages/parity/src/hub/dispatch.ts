@@ -241,6 +241,7 @@ const CREDENTIAL = /^(ANTHROPIC_(API_KEY|AUTH_TOKEN|BASE_URL)|CLAUDE_CODE_OAUTH_
 
 function agentEnv(
   input: DispatchInput,
+  id: string,
   scratch: string,
   leased: Record<string, string | undefined> | undefined,
   tools: Record<string, string | undefined> | undefined,
@@ -261,6 +262,9 @@ function agentEnv(
     ...UNSHARED_INSTALL,
     ...(input.tools ? agentCache(input, scratch) : {}),
     ...input.env,
+    // What the agent's commands write to events.jsonl carries it (`emitEvent`), so the Sessions view can tell two
+    // agents of one type apart. After `input.env`: the hub names the dispatch, not its caller.
+    PARITY_DISPATCH_ID: id,
     // `gh` would read the machine's login from its own directory: this one has none.
     ...(tools ? { ...tools, GH_CONFIG_DIR: join(scratch, "gh") } : {}),
   };
@@ -454,7 +458,7 @@ async function run(input: DispatchInput, deps: DispatchDeps, x: Context): Promis
           x,
           {
             ...{ steps, scratch, model, hide, secrets: given?.secrets },
-            env: agentEnv(input, scratch, account?.env, given?.env),
+            env: agentEnv(input, id, scratch, account?.env, given?.env),
           },
           heard,
         );

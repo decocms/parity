@@ -49,7 +49,10 @@ describe("what the SDK is given", () => {
     vi.stubEnv("ACME_SECRET", "x");
     vi.stubEnv("ANTHROPIC_API_KEY", "x");
     const sdk = fakeSdk([INIT, success()]);
-    await dispatch(r.input({ env: { EXTRA: "1" }, effort: "low" }), sdk.deps);
+    const out = await dispatch(
+      r.input({ env: { EXTRA: "1", PARITY_DISPATCH_ID: "forged" }, effort: "low" }),
+      sdk.deps,
+    );
     const o = sdk.seen[0]?.options;
     expect(o).toMatchObject({
       cwd: r.work,
@@ -77,6 +80,8 @@ describe("what the SDK is given", () => {
     expect(existsSync(join(kit, "skills/knowledge-map/SKILL.md"))).toBe(true);
     expect(Object.keys(o?.agents ?? {})).toEqual(["runner", "parity:runner"]);
     expect(o?.env).toMatchObject({ PARITY_AGENT: "fixer", EXTRA: "1", ANTHROPIC_API_KEY: "x" });
+    // What its commands write to events.jsonl names this dispatch, and only the hub names it.
+    expect(o?.env?.PARITY_DISPATCH_ID).toBe(out.dispatchId);
     expect(o?.env?.PATH).toBe(process.env.PATH);
     // What the agent edits under node_modules stays in its own worktree (#844).
     expect(o?.env).toMatchObject({ npm_config_package_import_method: "clone-or-copy" });

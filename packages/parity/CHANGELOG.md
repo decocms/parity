@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **Events written during a hub dispatch name it (`dispatchId`).** A dispatched agent's commands get
+  `PARITY_DISPATCH_ID`, `emitEvent` stamps it, and the hub's approval events for that dispatch carry it. The Sessions
+  screen keys on it, so two agents of one type running together no longer share each other's events, and a command a
+  dispatched agent ran no longer shows as the orchestrator's. Older events keep the agent-name-and-window rule.
+
 * **An organization's agents install into their migration's cache, and the hub says when organizations share a
   machine (#909).** With sign-in on, an agent used the user's package caches, shared by every organization, so one's
   install script could write what another's next install ran. Its installs now use the migration's cache, the one the

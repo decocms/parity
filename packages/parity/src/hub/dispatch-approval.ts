@@ -96,12 +96,18 @@ export function askOwner(
           kind: r.verdict.action,
           decision: "approve",
           agent: r.agent,
+          dispatchId: r.dispatchId,
           sealed: true,
         });
         return { state: "approved", id: last.id, by: sealed.by };
       }
       // Not a person's yes, or one already used: said in the log, and asked again below.
-      emitEvent(dir, "approval-refused", { id: last.id, why: sealed.why, agent: r.agent });
+      emitEvent(dir, "approval-refused", {
+        id: last.id,
+        why: sealed.why,
+        agent: r.agent,
+        dispatchId: r.dispatchId,
+      });
     } else {
       const spent = readEvents(dir).some((e) => e.type === "approval-resolved" && e.id === last.id);
       if (!spent)
@@ -110,6 +116,7 @@ export function askOwner(
           kind: r.verdict.action,
           decision: "approve",
           agent: r.agent,
+          dispatchId: r.dispatchId,
         })
           ? { state: "approved", id: last.id, by }
           : { state: "refused", reason: "the approval could not be recorded as used" };
