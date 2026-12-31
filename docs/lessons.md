@@ -125,13 +125,26 @@ folders, and groups what repeats in at least `--min` (2) migrations.
 - **Each group** says in how many migrations, cards and dispatches, and points at the record: the folder's number,
   its origin, the line of `events.jsonl`, the card, and the card whose change carried it (the card the gate judged,
   or the `of` of a `card-followup`), else `not recorded`.
-- **The gap, from the record only.** `no-file`: no `skills/knowledge/**.md` names the signature or rule (a literal
-  search; a paraphrase does not count, so read it as "names", not "covers"). `not-loaded`: a file names it and the
-  steps ledger (`.parity/steps/<dispatch>.jsonl`) of every dispatch that made the change shows no read of it, a
-  routing gap. `loaded`: one of them read it. `unknown`: no knowledge was read, the signature is too plain to look up,
-  or a dispatch that made the change has no whole ledger or none is linked; a read nobody recorded is not a read
-  nobody made. For a gate's defect the dispatch that made the change is the last writer to stop on that card before
-  the verdict.
+- **The gap, from the record only.** What covers it: a `skills/knowledge/**.md` that names the signature or rule (a
+  literal search; a paraphrase does not count, so read it as "names", not "covers"), a file whose `INDEX.md` row
+  quotes a cue the signature contains (`"Hydration mismatch"`; the row's unquoted prose matches nothing), or a lesson
+  on record in that migration from before the failure (a `lesson-proposed` with a signature, a `lessons.json` lesson
+  with `match.signature`). `no-knowledge`: nothing covers it. `not-loaded`: something does, and the reads on record of
+  every dispatch that made the change show it was not opened, a routing gap. `loaded`: one of them opened it or was
+  given the lesson. `unknown`: no knowledge was read, the signature is too plain to look up, a `lessons.json` could not
+  be read, or nothing on record says what a dispatch that made the change read; a read nobody recorded is not a read
+  nobody made, so unknown is never `no-knowledge` or `not-loaded`. For a gate's defect the dispatch that made the
+  change is the last writer to stop on that card before the verdict; for a failure, the dispatch that failed.
+- **Reads on record.** The hub's steps ledger of the dispatch (its `Read` calls; one with a gap or no `Read` at all
+  proves no absence), its `lessons-given`, and the plugin's `ref-read`. A `ref-read` names a role, not a dispatch, so
+  it counts only between that dispatch's `agent-start` and its failure (or, for a defect, its stop), by the same role,
+  with no other dispatch of that role open meanwhile: a file another agent opened, or one opened after the failure,
+  is not a read of the one that failed.
+- **The card that shipped a defect.** For a defect whose file is on record (a gate's `file|rule` key, a
+  `card-followup`'s `file`/`files`), each pointer says `shipped`: the one earlier card with a PR on record
+  (`card-pr-linked`) whose writers' steps ledgers edited that file before the defect, as `card <id> (PR #n)`. Several
+  such cards, none, no file on record, or a card whose ledger is missing or has a gap: `not known: <why>`. The card
+  under review is never its own shipper, and a PR being linked is read as shipped (a merge is not checked).
 - **Floors.** Fewer than `--min` folders with events says "too few migrations" and calls nothing repeating; a problem
   seen in fewer migrations is counted, not listed. A folder that is missing or whose record cannot be read is an
   error for that folder (exit 1), never "nothing found"; an empty result says how many failures and defects it read.
