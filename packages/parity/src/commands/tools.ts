@@ -88,7 +88,7 @@ export function renderTools(r: ToolUsageReport): string {
     );
   for (const x of o.sameCard)
     L.push(
-      `  same card ${x.card}: ${x.targets} file(s)/page(s) read by several of its agents, ${x.reads} reads${ids(x.dispatches)}`,
+      `  same card ${x.card}: ${x.files} file(s) read and ${x.pages} page(s) fetched by more than one of its agents, ${x.reads} reads${ids(x.dispatches)}`,
     );
 
   if (r.skipped.length) {

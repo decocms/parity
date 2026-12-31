@@ -16,6 +16,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **A card's agents start from what its earlier agents read and measured (#1081).** On one card of a real run,
+  its agents read the same 45 files 150 times and fetched one production address 32 times. Each dispatch of a card
+  now gets a section, under 6,000 characters, that code builds without a model call. Reviewer, security, QA and a
+  fixer sent back get the PR's diff and changed files at the exact head being judged. QA and a fixer sent back also
+  get the hub's own gate and heatmap output of that head, named with the step that made it, and the candidate's served
+  HTML. Everyone but reviewer and security gets production's page from the golden recording per viewport, and every
+  dispatch gets the paths of the files the card's earlier agents opened. Judges get facts only, never the fixer's
+  notes or self check. Files live under `.parity/card-packs/<card>/` and are dropped with the card. `parity tools` now
+  splits the per-card repeated reads into files read and pages fetched (`sameCard[].files`, `.pages`, additive).
+
 * **Shorter output from `probe` and `gate`, and heatmap regions joined by cause (#1081).** Agents were cutting
   these outputs by hand (`head -c`, `tail -8`, a file parsed with jq or python) in 108 of 140 `probe` calls and 49 of
   53 `gate` calls. The default is now a short answer: exit, verdict and summary first, then whatever could not be
@@ -28,6 +38,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   region; the JSON still lists every region. The agent files stop naming commands a role has no step for
   (`parity routes`, `capacity --strays`, `parity section` as a checkpoint example, `parity run` in the gate note),
   and fixer, porter and qa are told to use `parity html` instead of a hand `curl` for markup.
+* **Which tools the agents use, which they leave, and why (#1081).** `parity tools [dirs...]` reads every tool call the
+  hub already stores in `.parity/steps/` and adds them up per parity command and per agent role: calls, failures,
+  refusals by reason, time and output size, with the commands inside `parity exec` counted as themselves; what agents
+  did by hand instead (own browser script, own parser, fetch, gh, git, grep); where the text they read came from, by
+  purpose. For each command an agent file or brief named and the agent did not use, the reason the code knows
+  (refused, failed, failed before, capability off), else the agent's own word in a new optional `toolsSkipped` field
+  of `PARITY_RESULT`, else "not said". It lists the commands nobody called over how many dispatches, migrations and
+  phases ("not enough runs to tell" under a floor), candidates to join, fix or drop with counts and dispatch ids, and
+  what QA found with a command the producer never ran. Names and counts only. Also `GET /api/tools`,
+  `GET /api/tools/all` and a block on the hub dashboard. `agent-start` of a hub dispatch now records the commands its
+  file and brief name (`expects`), and a page-loop `step-start` the parity commands it runs (`commands`).
 * **Scout searches nothing when the owner said there is no code (#1078).** With `codeAccess: none`, or `live-only`
   answered to the source question, the scout's brief tells it not to look for a repository. An answer that searched
   nowhere is valid and is recorded as such (`source.searched: []`, with `source.notSearched` saying why). Before
@@ -57,17 +78,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   right after a push (a preview deploy, a CI) are read again, bounded (5 min and 30 min, provisional), comparing the
   head on every read; past the bound, a person with the reason. Every page of check runs and statuses is read, and a
   `total_count` larger than what was read refuses the merge instead of passing on the first 100.
-* **Which tools the agents use, which they leave, and why (#1081).** `parity tools [dirs...]` reads every tool call the
-  hub already stores in `.parity/steps/` and adds them up per parity command and per agent role: calls, failures,
-  refusals by reason, time and output size, with the commands inside `parity exec` counted as themselves; what agents
-  did by hand instead (own browser script, own parser, fetch, gh, git, grep); where the text they read came from, by
-  purpose. For each command an agent file or brief named and the agent did not use, the reason the code knows
-  (refused, failed, failed before, capability off), else the agent's own word in a new optional `toolsSkipped` field
-  of `PARITY_RESULT`, else "not said". It lists the commands nobody called over how many dispatches, migrations and
-  phases ("not enough runs to tell" under a floor), candidates to join, fix or drop with counts and dispatch ids, and
-  what QA found with a command the producer never ran. Names and counts only. Also `GET /api/tools`,
-  `GET /api/tools/all` and a block on the hub dashboard. `agent-start` of a hub dispatch now records the commands its
-  file and brief name (`expects`), and a page-loop `step-start` the parity commands it runs (`commands`).
 * **The hub serves previews itself when nothing deploys the target (#1078 gap 6).** A production build of one commit
   per key, on loopback, refreshed on the same URL when the commit moves and stopped with its task: the migration
   branch's (recorded as `parity.preview`, instead of asking a person for the candidate) and one per port or fix,

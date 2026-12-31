@@ -68,6 +68,13 @@ const onThisMachine = (p: string) =>
   // Both by either name: a Mac's `/var` is a link to `/private/var`.
   [homedir(), tmpdir()].some((d) => under(d, p) || under(realpathSync(d), p)) &&
   !!lstatSync(p, { throwIfNoEntry: false });
+/**
+ * The text with every path of this machine taken out. For a file the hub writes from a command's output and then
+ * names in a brief (`card-pack.ts`): `shipBrief` would ship every `.parity/` or runs path in it (a whole run's folder
+ * is over `MAX_SHIP`), and refuse the task for any other.
+ */
+export const withoutHubPaths = (text: string) =>
+  text.replace(HUB_PATH, (p) => (onThisMachine(p) ? "<hub path>" : p));
 
 /** The brief and what goes with it, or why it cannot go to a container. */
 export function shipBrief(
