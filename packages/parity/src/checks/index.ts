@@ -1,6 +1,7 @@
 import type { CaptureResult } from "../commands/heatmap.ts";
 import type {
   CheckResult,
+  ExpectedDivergence,
   FlowCapture,
   Issue,
   PageCapture,
@@ -152,6 +153,17 @@ export interface CheckContext {
    * servers' HTML is a finding. Undefined = no migration, or one that is free to change it: only reported.
    */
   keepRendering?: boolean;
+  /**
+   * `--different-product`: the two sides show different products, on every page (`true`) or on these paths. Their
+   * texts, prices, images and options are then not differences; what the pages are made of still is. Undefined =
+   * read from the pages themselves (`productsDiffer`).
+   */
+  differentProduct?: boolean | string[];
+  /**
+   * The migration plan's decisions (`planDecisionRules`): the same rules the score accepts findings by, read by a
+   * check that has to leave a decided section out of a figure of its own and say so.
+   */
+  decisions?: ExpectedDivergence[];
   /**
    * The migration's route allow-list (`.parity/routes.json`). Undefined = unscoped. Checks that
    * follow links or the sitemap narrow their URL set with it; `withRouteScope` bounds the captures.

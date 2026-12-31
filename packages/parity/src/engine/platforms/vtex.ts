@@ -1,4 +1,4 @@
-import type { LoginAdapter } from "./index.ts";
+import type { LoginAdapter, PageSectionAdapter } from "./index.ts";
 
 /**
  * VTEX's login, as the platform serves it: the IO login app (`vtex.login`, `vtex.my-authentication`,
@@ -43,3 +43,27 @@ export const vtexSelectors = {
   shippingOption: ".vtex-omnishipping-1-x-leanShippingOption",
   logout: "a[href*='/api/vtexid/pub/logout' i]",
 } as const;
+
+/** An IO app's CSS handle: `vtex-<app>-<major>-x-<handle>`, and the block's `blockClass` after `--`. */
+const IO_HANDLE = /^vtex-([a-z][a-z\d-]*?)-\d+-x-([a-zA-Z]\w*)(?:--([\w-]+))?$/;
+
+/**
+ * VTEX IO renders no section key: each block's root carries its app's CSS handle, and the store's
+ * `blockClass` when it gave one. The block id itself lives only in `__RUNTIME__`, not in the markup.
+ * A handle with a `blockClass` names the instance the store configured (`flexRow--home-banner`);
+ * without one, the app and the handle (`store-components/productImagesContainer`). Blocks nest
+ * (a flex row of flex cols), so the outermost one that holds the page is looked into.
+ */
+export const vtexIoPageSections: PageSectionAdapter = {
+  platform: "vtex",
+  nests: true,
+  nameOf: (_tag, attrs) => {
+    const all = (attrs.class ?? "").split(/\s+/).flatMap((c) => {
+      const m = IO_HANDLE.exec(c);
+      return m ? [m] : [];
+    });
+    const own = all.find((m) => m[3]) ?? all[0];
+    if (!own) return null;
+    return own[3] ? `${own[2]}--${own[3]}` : `${own[1]}/${own[2]}`;
+  },
+};

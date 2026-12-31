@@ -9,6 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **A VTEX IO page and its FastStore port are compared by structure (#1067, #482).** `server-html-parity` splits each
+  page by its own platform's section roots (VTEX IO's app CSS handles, FastStore's `data-fs-*` and `data-section`,
+  deco's manifest key as before) and, across two platforms, lines the sections up by name, heading, landmark, content
+  and place instead of ending `unaligned`. A missing section, sections out of order (once per page) and what could not
+  be lined up (with what each side holds, never a pass) are reported. Pages that show different products, detected
+  from their JSON-LD or declared with `parity run --different-product [paths]`, are compared without their texts,
+  prices, images and options; a product page's missing title, gallery, price or buy button still fails, and the note
+  says "structure only: products differ". A section the plan decided is left out of the page's figure and listed with
+  the decision and who set it, beside the figure with it. Plan decision notes now say who set the row
+  (`plan skipped (set by human): …`). A deco page on both sides comes out byte for byte as before.
+
 * **A hub starts with no migration (#1065).** `parity hub` on a machine without one stopped with "no such directory";
   now it starts empty and says where the first migration is created.
   A launch that fails removes the folder it made, so the same store can be launched again.
