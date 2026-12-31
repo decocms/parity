@@ -42,9 +42,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **The hub runs the `framework-upgrade` phase (#965).** A `framework-upgrade` step installs the pinned v8
   packages, runs `decocms/blocks`' v7-to-v8 script at the tag of the installed version (`framework.scriptRef`, recorded
   before it runs) on the migration branch, commits its output unedited, and turns each "Left to do" item of its report
-  into a routed queue card, instead of handing a person a todo. A report it cannot count fails the step with nothing
-  pushed. The fork after `build-green` is no longer a question: the target's `frameworkMajor` decides it. See
-  `docs/hub.md`, "The framework-upgrade phase".
+  into a routed queue card on a page of the plan, instead of handing a person a todo. A report it cannot count fails
+  the step with nothing pushed. After the first green build of a deco TanStack target, the step reads the
+  `@decocms/blocks` major the migration branch declares (`framework.builtMajor`): on 8 it is skipped, on 7 it upgrades
+  and the run builds green again on 8 before `content`, and a major it cannot read is a parked question. Any other
+  target goes to `content` with no question. See `docs/hub.md`, "The framework-upgrade phase".
 * **The hub runs the `content` phase (#965).** After `build-green`, a `content` step writes each page's content
   from the source's decofiles into the target's CMS through `cms-writer`, one entry per dispatch, instead of handing a
   person a todo. It is skipped with why when `cms-content` is off or the target has no separate CMS (a new `cms`

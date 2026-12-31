@@ -2,9 +2,19 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { leftToDo, runFrameworkUpgrade } from "../../src/hub/framework-upgrade.ts";
+import {
+  MAJOR_QUESTION,
+  leftToDo,
+  pageOf,
+  runFrameworkUpgrade,
+} from "../../src/hub/framework-upgrade.ts";
+import { readiness } from "../../src/hub/readiness.ts";
+import { belongs, route } from "../../src/hub/router.ts";
 import { runProcess } from "../../src/hub/worker.ts";
+import type { MigrationPlan } from "../../src/migrate/plan.ts";
+import { answerQuestion, readQuestions } from "../../src/questions.ts";
 import { git, rig } from "./dispatch.rig.ts";
+import { roomyInput } from "./page-loop.rig.ts";
 
 let r: ReturnType<typeof rig>;
 const BRANCH = "parity/migration";
@@ -43,6 +53,33 @@ afterEach(() => {
   vi.unstubAllEnvs();
   r.cleanup();
 });
+
+/** The branch's package.json as the built tree declares it. */
+function branchDeclares(pkg: object | null) {
+  if (pkg) writeFileSync(join(r.work, "package.json"), JSON.stringify(pkg));
+  else git(r.work, "rm", "-q", "package.json");
+  git(r.work, "add", "-A");
+  git(r.work, "commit", "-qm", "the built tree");
+  git(r.work, "push", "-q", "origin", `HEAD:${BRANCH}`);
+}
+
+const PAGES = [
+  { path: "/", kind: "home", status: "code", components: ["Hero"] },
+  { path: "/sobre", kind: "other", status: "code", components: ["Header"] },
+];
+function writePlan() {
+  writeFileSync(
+    join(r.dir, "migration-plan.json"),
+    JSON.stringify({
+      url: "https://shop.example.com",
+      timestamp: "2026-12-30T10:00:00.000Z",
+      source: { kind: "deco-fresh", label: "Deco", dir: null, notes: [] },
+      target: { name: "tanstack-deco" },
+      pages: PAGES,
+      components: [],
+    }),
+  );
+}
 
 function setup(over: Record<string, unknown> = {}) {
   writeFileSync(
@@ -130,6 +167,26 @@ describe("the report", () => {
   });
 });
 
+describe("the page of a card", () => {
+  const pages = [
+    ...PAGES,
+    { path: "/produtos/tenis", kind: "pdp", status: "code", components: [] },
+  ] as MigrationPlan["pages"];
+  it("is the page the item names, else the plan's first", () => {
+    expect(pageOf("src/routes/sobre.tsx", pages)).toBe("/sobre");
+    expect(pageOf("src/routes/produtos/$slug.tsx", pages)).toBe("/produtos/tenis");
+    expect(pageOf("src/routes/produtos.$slug.tsx", pages)).toBe("/produtos/tenis");
+    expect(pageOf("src/routes/index.tsx", pages)).toBe("/");
+    expect(pageOf("/sobre/", pages)).toBe("/sobre");
+    expect(pageOf("Header", pages)).toBe("/sobre");
+    // The catch-all serves every page, a route the plan has not, and an action no page names: the first page.
+    expect(pageOf("src/routes/$.tsx", pages)).toBe("/");
+    expect(pageOf("src/routes/conta.tsx", pages)).toBe("/");
+    expect(pageOf("vtex/actions/cart/addItems", pages)).toBe("/");
+    expect(pageOf("Header", [])).toBeNull();
+  });
+});
+
 describe("the framework-upgrade step", () => {
   it("pins the packages, runs the script at the recorded tag without the credential, and files its report as cards", async () => {
     const u = upgrade();
@@ -154,15 +211,16 @@ describe("the framework-upgrade step", () => {
     // Three items left, plus the version check and the hosted-content switch, each named.
     const queue = state().queue as Array<{
       id: string;
-      route: Array<{ agent?: string }>;
+      route: Array<{ step: string }>;
       from: string;
+      page?: string;
     }>;
     expect(queue).toHaveLength(5);
     expect(out.status === "upgraded" && out.cards).toHaveLength(5);
-    expect(queue[0]?.route.map((s) => s.agent).filter(Boolean)).toEqual([
-      "porter",
-      "reviewer",
-      "security",
+    // The page loop's own step names: one it does not know is handed to a person.
+    expect(queue[0]?.route.map((s) => s.step)).toEqual([
+      ...["porter", "reviewer", "security"],
+      ...["gate", "deterministic"],
     ]);
     expect(queue.every((c) => c.from === "framework-upgrade")).toBe(true);
     if (out.status === "upgraded")
@@ -175,6 +233,59 @@ describe("the framework-upgrade step", () => {
       status: "failed",
       reason: expect.stringMatching(/ran already/),
     });
+  });
+
+  it("files each card on a page of the plan, whose loop takes it, and readiness goes green once they are done", async () => {
+    writePlan();
+    setup({ kind: "storefront-replatform" });
+    expect(await go(upgrade())).toMatchObject({ status: "upgraded" });
+    const cards = () => state().queue as Array<{ id: string; page?: string; severity: string }>;
+    expect(cards()).toHaveLength(5);
+    expect(cards().map((c) => c.page)).toEqual(["/", "/", "/sobre", "/", "/"]);
+
+    // The queue as the step wrote it, read by a page's own router as its loop reads it.
+    writeFileSync(
+      join(r.dir, "migration.json"),
+      JSON.stringify({
+        ...state(),
+        ...{ phase: "fix", round: 0, stage: "pages" },
+        source: { prodUrl: "https://shop.example.com" },
+        budget: { fixRounds: 3, maxParallel: 1 },
+        parity: { target: 95, preview: "https://cand.example.com" },
+        conventions: { packageManager: "bun", rules: [], gates: [] },
+        autonomy: { ...CONFIRMED, decisions: "delegated" },
+      }),
+    );
+    const now = Date.parse("2026-12-30T12:00:00.000Z");
+    const ids = cards().map((c) => c.id);
+    const { state: s, results } = roomyInput(r.dir, "/", { now, worker: "hub" });
+    const home = s.plan.pages.find((p) => p.path === "/");
+    expect(
+      home && s.cards.filter((c) => ids.includes(c.id as string) && belongs(c, home)),
+    ).toHaveLength(4);
+    const d = route(s, results);
+    expect(d).toMatchObject({ do: "dispatch", agent: "porter" });
+    expect(d.do === "dispatch" && d.cards.every((c) => ids.includes(c))).toBe(true);
+    expect(d.deferred.map((x) => x.reason)).not.toContainEqual(
+      expect.stringMatching(/no page of the plan owns it/),
+    );
+    const other = route(
+      ...(Object.values(roomyInput(r.dir, "/sobre", { now, worker: "hub" })) as Parameters<
+        typeof route
+      >),
+    );
+    expect(other).toMatchObject({ do: "dispatch", agent: "fixer", cards: ["framework-upgrade:3"] });
+
+    // The high cards hold readiness red, a milestone of "/" included, until they are done.
+    const cardsItem = (o = {}) => readiness(r.dir, o).items.find((i) => i.id === "cards")?.status;
+    expect(cards().filter((c) => c.severity === "high")).toHaveLength(2);
+    expect(cardsItem()).toBe("fail");
+    expect(cardsItem({ pages: ["/"] })).toBe("fail");
+    const st = state();
+    for (const c of st.queue) c.status = "done";
+    writeFileSync(join(r.dir, "migration.json"), JSON.stringify(st));
+    expect(cardsItem()).toBe("pass");
+    expect(cardsItem({ pages: ["/"] })).toBe("pass");
   });
 
   it("pushes nothing and files no card when the report cannot be counted", async () => {
@@ -198,13 +309,57 @@ describe("the framework-upgrade step", () => {
     });
   });
 
-  it("is skipped, with why, for a new migration onto a target on 8 already", async () => {
+  it("is skipped, with why, when the built branch declares 8, or the target is not a deco TanStack one", async () => {
+    // The registry says tanstack-deco is on 8; the branch is what was built, and it is read.
     setup({ kind: "storefront-replatform" });
+    branchDeclares({ dependencies: { "@decocms/blocks": "^8.4.0" } });
     const u = upgrade();
     expect(await go(u)).toMatchObject({
       status: "skipped",
-      reason: expect.stringMatching(/major 8 already/),
+      builtMajor: 8,
+      reason: expect.stringMatching(/declares @decocms\/blocks 8\.x/),
     });
     expect(u.calls).toEqual([]);
+    expect(state().framework).toEqual({ builtMajor: 8 });
+
+    setup({
+      kind: "storefront-replatform",
+      target: { ...state().target, platform: "faststore-v4" },
+    });
+    expect(await go(upgrade())).toMatchObject({
+      status: "skipped",
+      reason: expect.stringMatching(/not a deco TanStack target/),
+    });
+    expect(readQuestions(r.dir)).toEqual([]);
+  });
+
+  it("upgrades a new migration whose built branch declares 7, as the deco-fresh transpiler emits", async () => {
+    setup({ kind: "storefront-replatform" });
+    expect(await go(upgrade())).toMatchObject({ status: "upgraded" });
+    expect(state().framework).toMatchObject({ builtMajor: 7, from: 7, to: 8 });
+  });
+
+  it("parks the question when the branch's major cannot be read, and does as the answer says", async () => {
+    setup({ kind: "storefront-replatform" });
+    branchDeclares({ dependencies: { "@decocms/blocks": "latest" } });
+    const u = upgrade();
+    const out = await go(u);
+    expect(out).toMatchObject({ status: "waiting", questionId: expect.any(String) });
+    expect(u.calls).toEqual([]);
+    const [q] = readQuestions(r.dir);
+    expect(q).toMatchObject({
+      blocks: MAJOR_QUESTION,
+      options: ["upgrade", "skip"],
+      status: "open",
+    });
+    // Asked once: still open, the same question.
+    expect(await go(upgrade())).toMatchObject({ status: "waiting", questionId: q?.id });
+    expect(readQuestions(r.dir)).toHaveLength(1);
+
+    answerQuestion(r.dir, q?.id as string, "skip");
+    expect(await go(upgrade())).toMatchObject({
+      status: "skipped",
+      reason: expect.stringMatching(/answered "skip"/),
+    });
   });
 });

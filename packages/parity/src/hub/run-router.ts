@@ -13,7 +13,7 @@
  */
 import { normPath } from "../migrate/coverage.ts";
 import { type MigrationPlan, type PageStatus, isExpired } from "../migrate/plan.ts";
-import { UPGRADE_TO, transpilerFor } from "../migrate/targets/index.ts";
+import { transpilerFor } from "../migrate/targets/index.ts";
 import type { ParkInput, Question } from "../questions.ts";
 import { type RoutesResolution, inScope } from "../scope/routes.ts";
 import { candidateUrl } from "./candidate-url.ts";
@@ -90,6 +90,8 @@ export interface StepRun {
   atMs: number;
   /** `limited`: the account's usage limit ended it, which is no failure of the step. */
   status: "done" | "waiting" | "failed" | "limited";
+  /** The end's own word for it (`upgraded`, `skipped`…): `done` covers several, and a phase may tell them apart. */
+  said?: string;
   reason?: string;
   /** `waiting`: the question it parked for a person. */
   question?: string;
@@ -153,7 +155,10 @@ export interface RunState {
   pair: {
     source: string | null;
     target: string | null;
-    /** The target's `frameworkMajor` in the registry; absent = none, or the target has no framework major. */
+    /**
+     * The target's `frameworkMajor` in the registry; absent = none, or the target has no framework major. Read only
+     * as "a deco TanStack target": the major the run is on is the built branch's, which `framework-upgrade` reads.
+     */
     frameworkMajor?: number | null;
   };
   /**
@@ -345,10 +350,16 @@ const BY_STEPS: Record<
   "template-bootstrap": { steps: ["template", "conventions"], next: () => "workflows" },
   "nav-strategy": { steps: ["nav-strategy"], next: () => "triage" },
   content: { steps: ["content"], next: () => "nav-strategy" },
-  // An upgrade in place builds green on 8 next; a new migration that went through it had its green build already.
+  // An upgrade builds green on 8 next, in place or in a new migration: the green build before it was on 7, and
+  // `build-green` goes on to content once it is done (`BY_PORTING`). A skip changed nothing that was built.
   "framework-upgrade": {
     steps: ["framework-upgrade"],
-    next: (s) => (s.kind === "framework-upgrade" ? "build-green" : "content"),
+    next: (s) =>
+      s.kind !== "framework-upgrade" &&
+      (s.steps["framework-upgrade"] ?? []).filter((d) => d.status === "done").at(-1)?.said ===
+        "skipped"
+        ? "content"
+        : "build-green",
   },
   // A pair with a transpiler has no target tree before it ran: `wrangler.jsonc`, whose identity `workflows`
   // sets, is the transpiler's output. Its `workflows` and `conventions` run in `migrate-script`, after it
@@ -378,16 +389,17 @@ function transpiler(s: RunState): string | null {
 }
 /**
  * The phases porting runs, each with where the run goes once it says `ported`: nothing in scope is pending, the
- * target builds, and the batch is merged. After the green build comes `content`, or `framework-upgrade` first when
- * the target's `frameworkMajor` is behind the one the upgrade script moves to and no upgrade went through yet
- * (`phases/framework-upgrade.md`): the registry says it, so no person is asked.
+ * target builds, and the batch is merged. After the green build comes `content`, or `framework-upgrade` first for a
+ * deco TanStack target that no upgrade went through yet (`phases/framework-upgrade.md`). Not the registry's major:
+ * `tanstack-deco` says 8, and its deco-fresh transpiler emits 7. The step reads the major the built branch declares,
+ * skips on 8, and parks the question when it cannot read one. Once it went through, the next green build (the one
+ * on 8) goes to content: the upgrade never runs twice.
  */
 const BY_PORTING: Record<string, (s: RunState) => string> = {
   porting: () => "build-green",
   "build-green": (s) =>
-    s.kind !== "framework-upgrade" &&
-    (s.pair.frameworkMajor ?? UPGRADE_TO) < UPGRADE_TO &&
-    (s.steps["framework-upgrade"] ?? []).at(-1)?.status !== "done"
+    s.pair.frameworkMajor != null &&
+    !(s.steps["framework-upgrade"] ?? []).some((d) => d.status === "done")
       ? "framework-upgrade"
       : "content",
 };

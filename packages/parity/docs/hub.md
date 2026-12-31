@@ -596,11 +596,16 @@ The policy reads the text of shell commands: a script the agent writes to a file
 `runFrameworkUpgrade` (`src/hub/framework-upgrade.ts`) runs the phase `framework-upgrade`
 (`phases/framework-upgrade.md`): a deco TanStack site moved from `@decocms/blocks` 7 to 8 by the script
 `decocms/blocks` ships. The run goes there after `repo-setup` when `state.kind` is `framework-upgrade`, and after
-`build-green` when the target's `frameworkMajor` is below 8 (no registered target is today, so that side of the fork
-goes to `content`: the registry decides it, no person is asked). It ends with a `framework-upgrade-end {status,
-reason?, scriptRef?, commit?, cards?, deferred?, questionId?}` event:
+the first `build-green` of a deco TanStack target (one with a `frameworkMajor` in the registry); any other target goes
+on to `content` with no question. The registry's major does not decide the fork: `tanstack-deco` declares 8, and the
+deco-fresh transpiler emits a `@decocms/blocks` 7 tree. After an upgrade the run goes back to `build-green`, whose
+gates then run on 8, and from there to `content`: an upgrade that went through is never run again. It ends with a
+`framework-upgrade-end {status, reason?, builtMajor?, scriptRef?, commit?, cards?, deferred?, questionId?}` event:
 
-- `skipped` when the run is not an upgrade and the target is on 8 already.
+- The major the migration branch's `package.json` declares for `@decocms/blocks` is recorded as
+  `framework.builtMajor`. `skipped` when it is 8 or more (the run goes straight to `content`), or when the target is
+  not a deco TanStack one. A major it cannot read (no `package.json`, no such dependency, a range with no digit such as
+  `latest`) parks the question `framework-upgrade: major` and ends `waiting`: "upgrade" runs the script, "skip" goes on.
 - On the migration branch, as the transpiler: the packages pinned in `DECO_V8_VERSIONS` as one commit (the v7
   `@decocms/apps-*` stay), then the script's output, unedited, as another; pushed together, or a PR into the default
   branch that a person merges (`waiting`). Its commands get no credential.
@@ -608,10 +613,13 @@ reason?, scriptRef?, commit?, cards?, deferred?, questionId?}` event:
   is recorded before it runs, and a resume that finds the tag moved fails instead of running another script.
   `--vtex-invoke` is the contract's `upgrade-vtex-invoke` (default `v8`).
 - `upgraded`: the report is saved as `framework-upgrade-report.md`, and each item of its "Left to do (N)" is a queue
-  card (`from: framework-upgrade`) with the phase file's route: `builder` for packages and scripts, `porter` +
-  `reviewer` for page setup, + `security` for invoke, `fixer` for the rest; every route carries `gate` and
-  `deterministic`. A report whose count is not the number of items it lists fails the step, and nothing is pushed.
-- `deferred` names what the step leaves: the v8 build gate is `build-green`'s; the TanStack versions (`parity deps`)
+  card (`from: framework-upgrade`) with the phase file's route, in the page loop's step names: `fixer` + `build` for
+  packages and scripts (`builder` is no page-loop writer), `porter` + `reviewer` for page setup, + `security` for
+  invoke, `fixer` for the rest; every route carries `gate` and `deterministic`. Each card names a page of the plan,
+  so that page's loop works it: the page its route file or URL path names, or the page that shows the component it
+  names, else the plan's first page (a catch-all route serves every page, so it names none). A report whose count is
+  not the number of items it lists fails the step, and nothing is pushed.
+- `deferred` names what the step leaves: the v8 build gate is `build-green`'s, which the run goes back to; the TanStack versions (`parity deps`)
   and, with `upgrade-content: hosted`, the switch to hosted content (it needs the site token) are cards, the latter
   with a `decision` event (content stays bundled).
 - Once per migration: an upgrade on record is never run again; a branch that already has `@decocms/compat-v7` (the

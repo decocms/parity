@@ -112,6 +112,7 @@ export function loadRunInput(dirIn: string, o: { now: number; self?: string }): 
           {
             atMs,
             status,
+            said,
             ...(typeof e.reason === "string" ? { reason: e.reason } : {}),
             ...(typeof question === "string" ? { question } : {}),
             ...(status === "limited" && resetMs ? { resetMs } : {}),

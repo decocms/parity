@@ -2,10 +2,13 @@
  * The `framework-upgrade` phase (`skills/migration-orchestrator/phases/framework-upgrade.md`): a deco TanStack site
  * moved from `@decocms/blocks` 7 to 8 by the script `decocms/blocks` ships for it, and its report turned into cards.
  * It replaces the by-hand todo the run router gave a person after `repo-setup` (kind `framework-upgrade`), or after
- * `build-green` for a target whose `frameworkMajor` is below 8.
+ * `build-green` for a deco TanStack target (one with a `frameworkMajor` in the registry).
  *
  * What holds:
- *   - Skipped, with why, when there is nothing to upgrade: not an upgrade run and the target is on 8 already.
+ *   - The fork is the built branch's, not the registry's: the registry says `tanstack-deco` is on 8, and the
+ *     deco-fresh transpiler (`BLOCKS_CLI_VERSION`) emits a `@decocms/blocks` 7 tree all the same. The major the
+ *     branch's package.json declares is recorded (`framework.builtMajor`); 8 or more is skipped, with why. A major
+ *     that cannot be read is the owner's question, as it was before this step decided it: "upgrade" or "skip".
  *   - On the migration branch (`branch-tree.ts`), as the transpiler: the pinned v8 packages (`DECO_V8_VERSIONS`)
  *     as one commit, then the script's output, unedited, as another. The script's output is never edited here: a
  *     wrong output is a card. Both are pushed together, or wait in a PR into the default branch.
@@ -15,13 +18,19 @@
  *   - Once: an upgrade on record, or a branch that already has `@decocms/compat-v7`, is never run over again.
  *   - The report's "Left to do (N)" becomes N cards in the queue, each with its route; a count that does not match
  *     the items read is a failure, never fewer cards. "Nothing left" is said, not read as a pass of the build.
+ *   - Each card names a page of the plan (`pageOf`): a card with none is owned by no page's loop, so no loop works
+ *     it, and a high one holds readiness red for good.
  *   - What this step does not do is said by name in its end (`deferred`): the build gate is `build-green`'s, the
  *     TanStack version check (`parity deps`) and the switch to hosted content are cards.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { emitEvent } from "../events.ts";
+import { normPath } from "../migrate/coverage.ts";
+import { type MigrationPlan, key, loadPlan } from "../migrate/plan.ts";
+import { majorOf } from "../migrate/sources/deco-tanstack.ts";
 import { DECO_V8_VERSIONS, UPGRADE_TO, getTarget } from "../migrate/targets/index.ts";
+import { parkQuestion, readQuestions } from "../questions.ts";
 import { branchTarget, onMigrationBranch } from "./branch-tree.ts";
 import { contractGate, contractView } from "./contract.ts";
 import { readEvents, readJson } from "./data.ts";
@@ -30,9 +39,12 @@ import { said } from "./target-repo.ts";
 import { commandEnv, runProcess } from "./worker.ts";
 
 const BLOCKS = "https://github.com/decocms/blocks";
+const PHASE = "skills/migration-orchestrator/phases/framework-upgrade.md";
 const SCRIPTS = ".agents/skills/deco-v7-to-v8-migration/scripts";
 const COMMAND_TIMEOUT_MS = 30 * 60_000;
 const FOLDER = "framework-upgrade";
+/** The question parked when the built branch's `@decocms/blocks` major cannot be read. */
+export const MAJOR_QUESTION = "framework-upgrade: major";
 /** Not the target's tree: the script vendors app loaders out of these, but they are never committed. */
 const V8_PACKAGES = Object.entries(DECO_V8_VERSIONS)
   .filter(([name]) => name !== "@decocms/apps-vtex")
@@ -51,7 +63,12 @@ export interface FrameworkUpgradeDeps {
 }
 
 export type FrameworkUpgradeOutcome =
-  | { status: "skipped"; reason: string }
+  | {
+      status: "skipped";
+      reason: string;
+      /** The `@decocms/blocks` major the branch declares; absent when the branch was not read. */
+      builtMajor?: number | null;
+    }
   | {
       status: "upgraded";
       scriptRef: string;
@@ -92,29 +109,58 @@ export function leftToDo(report: string): LeftItem[] | null {
   return items.length === count ? items : null;
 }
 
-/** The route the phase file gives each kind of item; every one also carries the gate and a measuring step. */
-function routeOf(step: string): Array<{ step: string; agent?: string; reason: string }> {
+/**
+ * The route the phase file gives each kind of item, in the page loop's own step names (`router.ts`: `WRITERS`, the
+ * judges, the hub's commands): a name it does not know is a step it hands a person, and a writer it does not find
+ * falls back to `fixer`. The phase file's `builder` is no writer of the page loop, so packages and scripts are a
+ * `fixer`'s change that `build` judges. Every one also carries the gate and a measuring step.
+ */
+function routeOf(step: string): Array<{ step: string; reason: string }> {
   const why = `framework-upgrade: ${step}`;
   const agents =
     step === "scripts" || step === "apps"
-      ? [{ step: "build", agent: "builder", reason: why }]
+      ? ["fixer", "build"]
       : step === "scaffold"
-        ? [
-            { step: "port", agent: "porter", reason: why },
-            { step: "review", agent: "reviewer", reason: why },
-          ]
+        ? ["porter", "reviewer"]
         : step === "invoke"
-          ? [
-              { step: "port", agent: "porter", reason: why },
-              { step: "review", agent: "reviewer", reason: why },
-              { step: "security", agent: "security", reason: "invoke becomes a server function" },
-            ]
-          : [{ step: "fix", agent: "fixer", reason: why }];
+          ? ["porter", "reviewer", "security"]
+          : ["fixer"];
   return [
-    ...agents,
+    ...agents.map((s) => ({
+      step: s,
+      reason: s === "security" ? "invoke becomes a server function" : why,
+    })),
     { step: "gate", reason: "policy: anything" },
     { step: "deterministic", reason: "policy: a step that measures the change" },
   ];
+}
+
+/**
+ * The plan page a report item's card belongs to: the one its subject names (a URL path, a TanStack route file, or
+ * a component the page shows), else the plan's first page, as nav-strategy files its site-wide card. A route
+ * file with a splat (`$.tsx`, the CMS catch-all) serves every page, so it names none. Null only with no page.
+ */
+export function pageOf(subject: string, pages: MigrationPlan["pages"]): string | null {
+  const first = pages[0];
+  if (!first) return null;
+  const seg = (p: string) => normPath(p).split("/").filter(Boolean);
+  const file = /^(?:\.\/)?src\/routes\/(.+)\.[cm]?[jt]sx?$/.exec(subject)?.[1];
+  // `products/$slug.tsx` and flat `products.$slug.tsx`; `index`, `_layout` and `(group)` add no segment.
+  const route = file
+    ?.split(/[/.]/)
+    .filter((s) => s !== "index" && !s.startsWith("_") && !/^\(.*\)$/.test(s));
+  const matches = (path: string) => {
+    if (subject.startsWith("/")) return normPath(subject) === normPath(path);
+    if (!route || route.includes("$")) return false;
+    const at = seg(path);
+    return at.length === route.length && route.every((s, i) => s.startsWith("$") || s === at[i]);
+  };
+  const named =
+    pages.find((p) => matches(p.path)) ??
+    (route
+      ? undefined
+      : pages.find((p) => (p.components ?? []).some((n) => key(n) === key(subject))));
+  return (named ?? first).path;
 }
 
 export async function runFrameworkUpgrade(
@@ -134,14 +180,20 @@ export async function runFrameworkUpgrade(
   if (!state) return failed(`cannot read ${join(dir, "migration.json")}`);
   const targetId: string | undefined = state.target?.platform ?? state.target?.name;
   const target = targetId ? getTarget(targetId) : undefined;
-  if (state.kind !== "framework-upgrade" && (target?.frameworkMajor ?? UPGRADE_TO) >= UPGRADE_TO)
+  // The script moves a deco TanStack tree; any other target has no major to move, and nobody is asked.
+  if (state.kind !== "framework-upgrade" && target?.frameworkMajor === undefined)
     return end({
       status: "skipped",
-      reason: `nothing to upgrade: the run is ${state.kind ?? "no kind"}, and ${targetId ?? "the target"} is on major ${target?.frameworkMajor ?? "unknown"} already`,
+      reason: `nothing to upgrade: the run is ${state.kind ?? "no kind"}, and ${targetId ?? "the target"} is not a deco TanStack target`,
     });
   const view = contractView(dir).items;
   const fw = (view.find((i) => i.item === "framework")?.value ?? state.framework) as Json | null;
-  if (fw && (Number(fw.from) !== 7 || Number(fw.to) !== UPGRADE_TO))
+  // `builtMajor` alone (a branch read before) says nothing of from and to.
+  if (
+    fw &&
+    (fw.from !== undefined || fw.to !== undefined) &&
+    (Number(fw.from) !== 7 || Number(fw.to) !== UPGRADE_TO)
+  )
     return failed(
       `the script moves @decocms/blocks 7 to 8, and the recorded framework is ${fw.from} → ${fw.to}`,
     );
@@ -185,8 +237,8 @@ export async function runFrameworkUpgrade(
     },
     async (tree): Promise<FrameworkUpgradeOutcome> => {
       const fail = (reason: string): FrameworkUpgradeOutcome => ({ status: "failed", reason });
-      const pkg = readJson<Json>(join(tree.path, "package.json"));
-      if (!pkg) return fail(`${bt.branch} has no package.json: it is not a deco TanStack site`);
+      // No package.json is a major nobody can read: the question below, not a guess.
+      const pkg = readJson<Json>(join(tree.path, "package.json")) ?? {};
       const has = (name: string) =>
         Boolean(pkg.dependencies?.[name] ?? pkg.devDependencies?.[name]);
       const ref = (cut: string) => (recorded ?? cut).split("@")[0] as string;
@@ -203,6 +255,55 @@ export async function runFrameworkUpgrade(
           cards: [],
           deferred: [],
         };
+      }
+      // What the branch declares, not what the registry says the target is on.
+      const builtMajor = majorOf(
+        pkg.dependencies?.["@decocms/blocks"] ?? pkg.devDependencies?.["@decocms/blocks"],
+      );
+      patchState(
+        dir,
+        ["framework"],
+        (s) => {
+          s.framework = { ...(s.framework ?? {}), builtMajor };
+        },
+        "framework-upgrade",
+      );
+      if (builtMajor !== null && builtMajor >= UPGRADE_TO)
+        return {
+          status: "skipped",
+          reason: `nothing to upgrade: ${bt.branch} declares @decocms/blocks ${builtMajor}.x`,
+          builtMajor,
+        };
+      if (builtMajor === null) {
+        const q = readQuestions(dir)
+          .filter((x) => x.blocks === MAJOR_QUESTION)
+          .at(-1);
+        const said =
+          q?.status === "answered"
+            ? String(q.answer ?? "")
+                .trim()
+                .toLowerCase()
+            : "";
+        if (said === "skip")
+          return {
+            status: "skipped",
+            reason: `${q?.id} was answered "skip": ${bt.branch} declares no @decocms/blocks major to read`,
+            builtMajor,
+          };
+        if (said !== "upgrade") {
+          if (q?.status === "open")
+            return { status: "waiting", reason: q.question ?? MAJOR_QUESTION, questionId: q.id };
+          const asked = parkQuestion(dir, {
+            kind: "hard-stop",
+            phase: "framework-upgrade",
+            question: `${bt.branch} declares no @decocms/blocks major this step can read (${pkg.dependencies?.["@decocms/blocks"] ?? pkg.devDependencies?.["@decocms/blocks"] ?? "no such dependency"}), so it cannot tell whether the site is on 7. Answer "upgrade" to run the v7-to-v8 script (${PHASE}), or "skip" to go on to content.`,
+            options: ["upgrade", "skip"],
+            applied: "blocked",
+            blocks: MAJOR_QUESTION,
+          });
+          if (!asked.ok) return fail(`the question could not be parked: ${asked.error}`);
+          return { status: "waiting", reason: asked.value.question, questionId: asked.value.id };
+        }
       }
       if (!has("@decocms/blocks"))
         return fail(
@@ -304,7 +405,7 @@ export async function runFrameworkUpgrade(
   const items = leftToDo(existsSync(report) ? readFileSync(report, "utf8") : "");
   if (!items) return failed(`${report} cannot be read as the script's report: no card was filed`);
   const deferred = [
-    "the v8 build gate (deco schema, content, check; typecheck and build) runs in build-green",
+    "the v8 build gate (deco schema, content, check; typecheck and build) runs in build-green, which the run goes back to",
     "the TanStack router and start versions against @decocms/tanstack (`parity deps`): a card",
   ];
   const extra: LeftItem[] = [
@@ -332,8 +433,14 @@ export async function runFrameworkUpgrade(
   const folder = join(dir, "qa", FOLDER);
   mkdirSync(folder, { recursive: true });
   const all = [...items, ...extra];
+  const pages = (loadPlan(dir)?.pages ?? []).filter((p) => p.status !== "skipped");
+  if (!pages.length)
+    deferred.push(
+      "the cards name no page: the plan has none in scope, so no page's loop takes them until it does",
+    );
   const issues = all.map((i, n) => ({
     id: `framework-upgrade:${n + 1}`,
+    page: pageOf(i.subject, pages) ?? undefined,
     severity: i.step === "invoke" || i.step === "scaffold" ? "high" : "medium",
     category: "functional",
     check: `framework-upgrade:${i.step}`,

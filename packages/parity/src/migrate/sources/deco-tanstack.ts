@@ -22,7 +22,7 @@ const readJson = (file: string): Record<string, unknown> | null => {
 };
 
 /** `^8.4`, `~7.86.1`, `>=8`, `8.x`, `workspace:^8` → 8. Anything with no digit (`latest`, `*`) → null. */
-function majorOf(range: unknown): number | null {
+export function majorOf(range: unknown): number | null {
   const m = typeof range === "string" ? /(\d+)/.exec(range) : null;
   return m ? Number(m[1]) : null;
 }
