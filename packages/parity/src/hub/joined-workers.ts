@@ -782,7 +782,8 @@ export function joinedWorker(o: JoinedWorkerOptions): Worker {
       if (!taken) return undefined;
       const { pieces, refused } = piecesOf(typeof text === "string" ? text : "", t.id);
       // The monotonic clock bounds it; the wall clock too, which the task's span is closed on next.
-      const room = Math.min(performance.now() - taken.mono, Date.now() - taken.wall);
+      // Whole milliseconds: a line rounds its length and cuts its end, and a fraction would start a piece 1 ms early.
+      const room = Math.floor(Math.min(performance.now() - taken.mono, Date.now() - taken.wall));
       let at = 0;
       let kept = 0;
       let cut = 0;
