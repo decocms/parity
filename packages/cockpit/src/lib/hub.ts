@@ -85,6 +85,22 @@ export interface RoundSummary {
   next?: string[];
   text?: string;
   file?: string;
+  /** An optimize run's round (absent from an older hub, and in any other run). */
+  optimize?: {
+    cause: string | null;
+    causeTitle?: string;
+    pr?: number;
+    status: string;
+    kept: boolean;
+    reason: string;
+    pages: Array<{ at: string; before: number | null; after: number | null }>;
+  };
+}
+/** Why an optimize run's rounds ended, with its numbers (src/hub/optimize.ts, `OptimizeStop`). */
+export interface OptimizeStop {
+  kind: string;
+  reason: string;
+  numbers: Record<string, number | string | null>;
 }
 export interface HubOverview {
   hasState: boolean;
@@ -129,6 +145,8 @@ export interface HubOverview {
   round: { steps: RoundStep[]; current: string } | null;
   stepSince: string | null;
   summaries: RoundSummary[];
+  /** Absent while an optimize run's rounds go on, in any other run, and from an older hub. */
+  optimizeStop?: OptimizeStop;
   loop: LoopView | null;
   components: ComponentMeasure | null;
   siteIndex: SiteIndexSummary | null;
@@ -1059,6 +1077,11 @@ export function showContractValue({ value: v, from }: Pick<ContractItem, "value"
   if (typeof v === "object" && "ceiling" in v) {
     const o = v as { floor: number; ceiling: number; runs: number; branch: string };
     return `uma página por template, de ${o.floor} a ${o.ceiling}; celular e computador; ${o.runs} execuções; trabalho na branch ${o.branch}`;
+  }
+  // Onde as rodadas de uma otimização param (`optimize-budget`, src/hub/optimize.ts).
+  if (typeof v === "object" && "usd" in v && "target" in v) {
+    const o = v as { target: number; rounds: number; minutes: number; usd: number };
+    return `meta ${o.target} no Lighthouse; até ${o.rounds} rodadas, ${o.minutes} minutos e US$ ${o.usd}`;
   }
   return JSON.stringify(v);
 }

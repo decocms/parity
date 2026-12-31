@@ -26,6 +26,15 @@
  * phone and desktop are judged each on its own; and a change that passed on the score is kept only when a parity run
  * of the PR's deploy against that "before" finds no critical or high difference, on screen or in the content
  * (`visualChange`). A faster page that looks or reads otherwise is `changed`, never `improved`.
+ *
+ * And it runs once per ROUND (`state.round`), not once per run: the run router opens the next round after one ended
+ * (`run-router.ts`, `optimization`). Each round's records carry `round`, so a round never reads another's steps.
+ *   - One cause per round: the costliest opportunity no earlier round of the run tried. A cause tried before, kept or
+ *     not, is never dispatched again; its attempt and measured result go into the agent's data as `tried`.
+ *   - "Before" is where the last kept round left the page (its PR's deploy, merged before the next round starts),
+ *     measured again for the causes that are left; with nothing kept yet the baseline's measurement still stands.
+ *   - The visual check compares with the page before the RUN, never the round's "before": a round compared with the
+ *     round before it would let small changes add up, each under the bar, to one nobody saw.
  */
 import { dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -88,6 +97,22 @@ export interface PerfOptRecord {
   };
   /** An optimize run: the parity run of the PR's deploy against the page before it (`visualChange`). */
   visual?: { runId: string; critical: number; high: number };
+  /** An optimize run: its round (`state.round`); every other run has one optimization and no round. */
+  round?: number;
+  /** An optimize run: the one opportunity this round dispatched; absent = none was left to try. */
+  cause?: Opportunity;
+  /** An optimize run: the deploy the round started from, when it is not the page before the run (a kept round's). */
+  from?: string;
+  /** What the dispatch cost, as the worker priced it; null = it did not say (the router counts the agent's ceiling). */
+  costUsd?: number | null;
+}
+
+/** One Lighthouse opportunity, as `parity vitals` aggregates it (`diff/lighthouse.ts`). */
+export interface Opportunity {
+  id: string;
+  title?: string;
+  savingsMs: number;
+  savingsBytes: number;
 }
 
 export interface PerfOptOptions {
@@ -159,6 +184,17 @@ export function lastPerfOptimization(events: Ev[], state?: Json | null): PerfOpt
   return rec as unknown as PerfOptRecord;
 }
 
+/** Every `perf-opt-end`, oldest first, stripped to its record. */
+export function perfOptEnds(events: Ev[]): PerfOptRecord[] {
+  return events
+    .filter((x) => x.type === "perf-opt-end")
+    .map(({ ts: _t, type: _y, seq: _s, ...rec }) => rec as unknown as PerfOptRecord);
+}
+/** The round of an optimize run's record. The first slice wrote none, in the run's only round: the run's first, 0. */
+export const roundOf = (e: object) => Number((e as { round?: unknown }).round ?? 0) || 0;
+/** Each round's branch: the first keeps the one the first slice opened its PR from, so a run in flight finds it. */
+const branchOf = (round: number) => (round ? `${PERF_BRANCH}-r${round}` : PERF_BRANCH);
+
 export async function runPerfOptimization(
   o: PerfOptOptions,
   deps: PerfOptDeps,
@@ -167,13 +203,23 @@ export async function runPerfOptimization(
   const output = o.output ?? defaultOutput(dir);
   const signal = o.signal ?? new AbortController().signal;
   const events = readEvents(dir) as Ev[];
-  const ended = lastPerfOptimization(events, readJson<Json>(join(dir, "migration.json")));
+  const state = readJson<Json>(join(dir, "migration.json")) ?? {};
+  const optimize = state.kind === "optimize";
+  // An optimize run's round; every other run has one optimization, with no round.
+  const round = optimize ? Number(state.round) || 0 : null;
+  const mine = (e: Ev) => round === null || roundOf(e) === round;
+  const ended =
+    round === null
+      ? lastPerfOptimization(events, state)
+      : (perfOptEnds(events.filter(mine)).at(-1) ?? null);
   if (ended && ended.status !== "inconclusive") return ended;
+  const branch = branchOf(round ?? 0);
   const rec: PerfOptRecord = {
     status: "inconclusive",
     reason: "",
     kept: false,
-    branch: PERF_BRANCH,
+    branch,
+    ...(round === null ? {} : { round }),
   };
   const end = (status: PerfOptStatus, reason: string): PerfOptRecord => {
     Object.assign(rec, { status, reason, kept: status === "improved" });
@@ -184,7 +230,8 @@ export async function runPerfOptimization(
   const held = (reason: string) => end("inconclusive", reason);
   const done = new Map<Step, Json>();
   for (const e of events)
-    if (e.type === "perf-opt-step" && e.outcome === "ok") done.set(e.step as Step, e.data as Json);
+    if (e.type === "perf-opt-step" && e.outcome === "ok" && mine(e))
+      done.set(e.step as Step, e.data as Json);
   const step = async (name: Step, f: () => Promise<{ ok: boolean; data: Json }>) => {
     const had = done.get(name);
     if (had) return had;
@@ -193,18 +240,35 @@ export async function runPerfOptimization(
       step: name,
       outcome: r.ok ? "ok" : "inconclusive",
       data: r.data,
+      ...(round === null ? {} : { round }),
     });
     return r.data;
   };
 
-  const state = readJson<Json>(join(dir, "migration.json")) ?? {};
   const plan = loadPlan(dir);
   const prod: string | undefined = state.source?.prodUrl ?? plan?.url;
-  const optimize = state.kind === "optimize";
   const baseline = optimize ? baselineOf(events) : null;
   // An optimize run changes production's own code: with no candidate recorded, production is the page before.
   const cand = candidateOf(state) ?? (optimize ? prod : undefined);
-  if (!plan || !prod || !cand)
+  // The rounds of this run that ended before this one: what they tried, and where the last kept one left the page.
+  const prior =
+    round === null
+      ? []
+      : perfOptEnds(events).filter((e) => roundOf(e) < round && e.status !== "inconclusive");
+  const kept = prior.filter((e) => e.kept && e.after?.url).at(-1);
+  const before = kept?.after?.url ?? cand;
+  if (before && before !== cand) rec.from = before;
+  const tried = prior.flatMap((e) =>
+    e.cause
+      ? [
+          {
+            ...{ round: e.round, cause: e.cause.id, status: e.status, reason: e.reason },
+            ...(e.pr ? { pr: e.pr } : {}),
+          },
+        ]
+      : [],
+  );
+  if (!plan || !prod || !cand || !before)
     return end("unmeasured", "no plan, production or candidate URL is recorded");
   // Nothing measured on a dev server would verify a transform (`phases/parity.md`).
   if (devServer(cand))
@@ -242,8 +306,9 @@ export async function runPerfOptimization(
 
   // ---- 1. the evidence: what Lighthouse says the candidate could save --------------------------------
   const evidence = await step("evidence", async () => {
-    // The baseline measured production already, with the opportunities: an optimize run does not time it twice.
-    if (baseline?.vitalsDir && baseline.runId) {
+    // The baseline measured production already, with the opportunities: an optimize run does not time it twice,
+    // until a kept round changed the page, which is then measured again for the causes left.
+    if (baseline?.vitalsDir && baseline.runId && before === cand) {
       const read = readJson<Json>(join(baseline.vitalsDir, "vitals.json"));
       if (!read)
         return {
@@ -257,7 +322,7 @@ export async function runPerfOptimization(
         data: { runId: baseline.runId, dir: baseline.vitalsDir, opportunities: worth },
       };
     }
-    const v = await vitals(prod, cand);
+    const v = await vitals(prod, before);
     if ("reason" in v) return { ok: false, data: { reason: v.reason } };
     const file = join(dirname(v.run.reportPath), "vitals.json");
     const all: Json[] = readJson<Json>(file)?.opportunities ?? [];
@@ -265,13 +330,25 @@ export async function runPerfOptimization(
     return { ok: true, data: { runId: v.run.id, dir: dirname(file), opportunities: worth } };
   });
   if (evidence.reason) return held(String(evidence.reason));
-  const opportunities = evidence.opportunities as Json[];
-  rec.before = { runId: evidence.runId, opportunities: opportunities.length };
-  if (!opportunities.length)
+  const measured = evidence.opportunities as Json[];
+  rec.before = { runId: evidence.runId, opportunities: measured.length };
+  if (!measured.length)
     return end(
       "nothing",
       `no opportunity over ${FLOOR.ms} ms or ${FLOOR.bytes / 1000} KB; ${LEG2}`,
     );
+  // An optimize run: the costliest cause no earlier round tried, alone. `nothing` with no `cause` is the fact the
+  // router stops on: no cause is left that this mode may touch.
+  const spent = new Set(tried.map((t) => t.cause));
+  const cause =
+    round === null ? undefined : nextCause(measured as Opportunity[], spent);
+  if (round !== null && !cause)
+    return end(
+      "nothing",
+      `no cause left: the ${measured.length} opportunities over ${FLOOR.ms} ms or ${FLOOR.bytes / 1000} KB were all tried in earlier rounds (${[...spent].join(", ")})`,
+    );
+  if (cause) rec.cause = cause;
+  const opportunities: Json[] = cause ? [cause] : measured;
 
   // ---- 2. perf-optimizer, once, on its own branch: the page loop's worker ------------------------------
   const dispatched = await step("dispatch", async () => {
@@ -280,7 +357,7 @@ export async function runPerfOptimization(
         ...{
           id: `perf-opt-${Date.now()}`,
           isolation: "perf-optimization",
-          branch: PERF_BRANCH,
+          branch,
           write: true,
         },
         job: {
@@ -289,12 +366,13 @@ export async function runPerfOptimization(
             state,
             dir,
             prod,
-            cand,
+            cand: before,
             pages,
             base,
             evidence,
             opportunities,
             optimize,
+            tried,
           }),
           ...(AGENT_LIMITS["perf-optimizer"] as { maxTurns: number; maxBudgetUsd: number }),
           task: { phase: "go-live" },
@@ -303,27 +381,31 @@ export async function runPerfOptimization(
       { signal, beat: () => {} },
     );
     // A limit, a stop or a lost worker is tried again; the worker resumes the session where it ran.
+    const costUsd = typeof out.costUsd === "number" ? out.costUsd : null;
     if (out.status === "failed")
-      return { ok: true, data: { failed: out.reason ?? "no reason given" } };
+      return { ok: true, data: { failed: out.reason ?? "no reason given", costUsd } };
     return out.status === "done"
-      ? { ok: true, data: {} }
+      ? { ok: true, data: { costUsd } }
       : { ok: false, data: { reason: `perf-optimizer ${out.status}: ${out.reason ?? ""}` } };
   });
   if (dispatched.reason) return held(String(dispatched.reason));
+  if (optimize) rec.costUsd = typeof dispatched.costUsd === "number" ? dispatched.costUsd : null;
   if (dispatched.failed) return end("failed", `perf-optimizer failed: ${dispatched.failed}`);
 
   // ---- 3. the PR to the migration branch, opened by the hub and never merged ---------------------------
   const opened = await step("pr", async () => {
-    const had = await deps.github.find(PERF_BRANCH);
+    const had = await deps.github.find(branch);
     if (had) return { ok: true, data: { pr: had } };
     const r = await (deps.run ?? runProcess)(
       [
-        ...["gh", "pr", "create", ...repo(state), "--base", base, "--head", PERF_BRANCH],
+        ...["gh", "pr", "create", ...repo(state), "--base", base, "--head", branch],
         ...[
           "--title",
-          optimize
-            ? "perf: the costliest causes the baseline measured"
-            : "perf: the optimization round before go-live",
+          cause
+            ? `perf: ${cause.title ?? cause.id} (optimize round ${round})`
+            : optimize
+              ? "perf: the costliest causes the baseline measured"
+              : "perf: the optimization round before go-live",
         ],
         ...[
           "--body",
@@ -365,7 +447,7 @@ export async function runPerfOptimization(
   if ("failed" in preview) return end("unmeasured", preview.failed);
   const url = (preview as { url: string }).url;
   const after = await step("after", async () => {
-    const v = await vitals(cand, url);
+    const v = await vitals(before, url);
     if ("reason" in v) return { ok: false, data: { reason: v.reason } };
     return { ok: true, data: { runId: v.run.id, pages: scores(v.report, pages, optimize) } };
   });
@@ -375,6 +457,7 @@ export async function runPerfOptimization(
   if (!optimize || judged[0] !== "improved") return end(...judged);
 
   // ---- 5. an optimize run: the page did not change, on screen or in its content ---------------------------
+  // Against the page before the RUN (`cand`), not this round's `before`: see the header.
   const visual = await step("visual", async () => {
     const had = new Set(discoverRuns(dir, output).map((x) => x.id));
     const r = await deps.parity(
@@ -432,6 +515,23 @@ export function visualChange(verdict: Json | null | undefined): {
 function baselineOf(events: Ev[]): BaselineRecord | null {
   const e = events.filter((x) => x.type === "baseline-end" && x.status === "measured").at(-1);
   return e ? (e as unknown as BaselineRecord) : null;
+}
+
+/**
+ * The costliest opportunity not in `spent`: the most milliseconds, then the most bytes, as `parity vitals` orders
+ * them. Undefined = none is left. Pure.
+ */
+export function nextCause(opportunities: Opportunity[], spent: ReadonlySet<string>) {
+  const left = opportunities
+    .filter((o) => typeof o?.id === "string" && !spent.has(o.id))
+    .sort((a, b) => b.savingsMs - a.savingsMs || b.savingsBytes - a.savingsBytes)[0];
+  return left
+    ? {
+        id: left.id,
+        ...(typeof left.title === "string" ? { title: left.title } : {}),
+        ...{ savingsMs: left.savingsMs, savingsBytes: left.savingsBytes },
+      }
+    : undefined;
 }
 
 /** improved / flat / worse / unmeasured, from the same run's before and after. Pure. */
@@ -496,6 +596,7 @@ function prompt(x: {
   evidence: Json;
   opportunities: Json[];
   optimize: boolean;
+  tried: Json[];
 }): string {
   const slots = {
     ...{ targetDir: "the current directory", prodUrl: x.prod, candUrl: x.cand },
@@ -513,6 +614,8 @@ function prompt(x: {
     "",
     UNTRUSTED_DATA_RULE,
     wrapUntrusted("opportunities", JSON.stringify(x.opportunities.slice(0, 20))),
+    // Earlier rounds' causes and what the hub measured of each: data for the agent, as the opportunities are.
+    ...(x.tried.length ? [wrapUntrusted("tried", JSON.stringify(x.tried))] : []),
   ].join("\n");
 }
 

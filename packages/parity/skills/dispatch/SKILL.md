@@ -247,7 +247,7 @@ Skip what you cannot attribute to our own code, and say so under `skipped`. Chan
 <!-- part: perf-optimization-site -->
 ## Make the site faster, changing nothing a visitor sees
 
-This site is not being migrated: the current directory is the site's own repository, on a branch of its own, and its production is the reference. The hub measured one page per template on phone and desktop, and the opportunities below are the costliest causes it found. Apply transforms from your catalog to them, one per commit, on this branch. You do not open a PR and you do not measure the result: the hub opens the PR, waits for its deploy, times it against the page before it in one run, and compares it with that page. A change is kept only when the score rose beyond the noise AND nothing changed on screen or in the content: same layout, same text, same images, same links. Lazy-loading what is above the fold, dropping a section, or changing what a visitor reads is never a performance fix here.
+This site is not being migrated: the current directory is the site's own repository, on a branch of its own, and its production is the reference. The hub measured one page per template on phone and desktop, and the opportunity below is the costliest cause it found that no earlier round of this run tried. Apply transforms from your catalog to it, one per commit, on this branch. You do not open a PR and you do not measure the result: the hub opens the PR, waits for its deploy, times it against the page before it in one run, and compares it with the page as it was before the run began. A change is kept only when the score rose beyond the noise AND nothing changed on screen or in the content: same layout, same text, same images, same links. Lazy-loading what is above the fold, dropping a section, or changing what a visitor reads is never a performance fix here.
 
 - target_dir: {{targetDir}}
 - prod_url: {{prodUrl}}
@@ -257,6 +257,8 @@ This site is not being migrated: the current directory is the site's own reposit
 - base_branch: {{baseBranch}}
 - conventions (this repository): {{conventions}}
 - gates (this repository): {{gates}}
+
+Work on the one cause below only: the hub runs one cause per round and measures it alone, so a second transform would be credited, or blamed, for the first. When a `tried` block follows it, those are the causes earlier rounds of this run tried, each with what the hub measured: do not apply them again under another name, and do not undo a kept one.
 
 Skip what you cannot attribute to this repository's code, and say so under `skipped`. Changing nothing is a valid answer: an empty `applied` is better than a transform you cannot tie to an opportunity below.
 

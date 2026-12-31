@@ -32,7 +32,12 @@ import { resolveRoutesScope } from "../scope/routes.ts";
 import { readJson } from "./data.ts";
 import { withWriteLock } from "./dir-lock.ts";
 import { RUNS } from "./go-live-perf.ts";
-import { OPTIMIZE_BRANCH, OPTIMIZE_PAGES, OPTIMIZE_VIEWPORTS } from "./optimize.ts";
+import {
+  OPTIMIZE_BRANCH,
+  OPTIMIZE_PAGES,
+  OPTIMIZE_VIEWPORTS,
+  optimizeBudget,
+} from "./optimize.ts";
 import { MIGRATION_BRANCH, repoSlug } from "./target-repo.ts";
 
 // biome-ignore lint/suspicious/noExplicitAny: migration.json is free-form
@@ -198,6 +203,11 @@ export function contractView(dir: string): ContractView {
   add("budget", "tokens", b.tokens, undefined);
   add("budget", "max-pr-files", b.maxPrFiles, i.budget?.maxPrFiles, 25);
   add("budget", "max-pr-lines", b.maxPrLines, i.budget?.maxPrLines, 800);
+  // Where an optimize run's rounds stop (`OPTIMIZE_BUDGET`), said before anyone confirms one.
+  if (optimize)
+    add("budget", "optimize-budget", b.optimize ? optimizeBudget(state) : undefined, undefined, {
+      ...optimizeBudget(state),
+    });
 
   const ia = i.autonomy;
   add("autonomy", "mode", a.mode, ia?.mode, "autonomous");
