@@ -244,7 +244,30 @@ describe("the workflows step: files", () => {
     git(r.remote, "update-ref", "refs/heads/main", git(r.remote, "rev-parse", "parity/workflows"));
     expect(answerQuestion(r.dir, String(q[0]?.id), "done").ok).toBe(true);
     expect(await run(deployer(answer()))).toMatchObject({ status: "done", hosting: "hosted" });
-    expect(state().parity).toEqual({ preview: "https://acme.deco.site" });
+    expect(state().parity).toEqual({ preview: "https://acme.deco.site/" });
+  });
+
+  it("never records one of production's hosts as the candidate, www or not, from the deployer's answer", async () => {
+    // The source's prod is www; the plan's and the site index's are other addresses production is known by.
+    const urls = ["https://example.com", "https://shop.example.net/", "https://live.example.org"];
+    writeFileSync(
+      join(r.dir, "migration-plan.json"),
+      JSON.stringify({ url: urls[1], components: [], pages: [] }),
+    );
+    writeFileSync(join(r.dir, "site-index.json"), JSON.stringify({ prod: urls[2], pages: {} }));
+    git(r.work, "push", "-q", "origin", "HEAD:main");
+    setup({ branch: "main" });
+    expect(await run(deployer(answer()))).toMatchObject({ status: "waiting" });
+    git(r.remote, "update-ref", "refs/heads/main", git(r.remote, "rev-parse", "parity/workflows"));
+    const q = readQuestions(r.dir);
+    expect(answerQuestion(r.dir, String(q[0]?.id), "done").ok).toBe(true);
+    const said = [...urls, "https://www.shop.example.net"];
+    for (const productionUrl of said) {
+      setup({ branch: "main" });
+      const out = await run(deployer(answer({ productionUrl })));
+      expect(out, productionUrl).toMatchObject({ status: "done", hosting: "hosted" });
+      expect(state().parity, productionUrl).toBeUndefined();
+    }
   });
 
   it("never picks a site name: none recorded is a failure, one authorised by name is the owner's", async () => {

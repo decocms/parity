@@ -12,6 +12,7 @@ import { loadPlan } from "../migrate/plan.ts";
 import { isApproval, readQuestions } from "../questions.ts";
 import { resolveRoutesScope } from "../scope/routes.ts";
 import { discoverRuns } from "../storage/fs.ts";
+import { prodUrlsOf } from "./candidate-url.ts";
 import { defaultOutput, readEvents, readJson } from "./data.ts";
 import { alive } from "./dir-lock.ts";
 import { lastPerfOptimization } from "./go-live-perf.ts";
@@ -146,6 +147,7 @@ export function loadRunInput(dirIn: string, o: { now: number; self?: string }): 
     supervised: !!state.autonomy?.confirmedAt && state.autonomy.mode !== "autonomous",
     plan,
     candidate: candidateOf(state) ?? null,
+    prodUrls: prodUrlsOf(dir, state),
     milestones: milestones.map((m) => ({ id: m.id, resolved: m.resolved })),
     activeMilestone,
     routes: resolveRoutesScope(dir),

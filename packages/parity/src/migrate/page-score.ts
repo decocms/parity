@@ -1,9 +1,8 @@
-import { readFileSync, realpathSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { readFileSync } from "node:fs";
 import { FAIL_SCORE_CAP, capTriggers, computeScore } from "../engine/verdict.ts";
 import { discoverRuns } from "../storage/fs.ts";
 import type { Issue } from "../types/schema.ts";
-import { compared, hostOf, normPath } from "./coverage.ts";
+import { compared, hostOf, measuredThisProd, normPath } from "./coverage.ts";
 import type { PageReading, Together } from "./milestones.ts";
 import { loadPlan } from "./plan.ts";
 import { loadSiteIndex } from "./site-index.ts";
@@ -71,39 +70,10 @@ export function togetherOfRecord(
   return { runId: null, atTarget: 0, total };
 }
 
-const real = (p: string) => {
-  try {
-    return realpathSync(p);
-  } catch {
-    return resolve(p);
-  }
-};
-
-/**
- * A `--golden` run's prod is the recording's (`report.prodUrl` is the recording's `meta.prodUrl`, `report.golden.dir`
- * where it was read from), and that host can differ from the plan's. It is this store's production when it is the
- * recording this migration installed as its reference (`state.golden`, `installGolden`): its directory, and the
- * host that pointer recorded. Any other recording is judged by the plan's host like every run.
- */
-function ownGolden(dir: string): ((r: RawRun) => boolean) | null {
-  let g: RawRun | undefined;
-  try {
-    g = JSON.parse(readFileSync(join(dir, "migration.json"), "utf8"))?.golden;
-  } catch {
-    return null;
-  }
-  const host = hostOf(g?.prodUrl);
-  if (!host || typeof g?.path !== "string") return null;
-  const at = real(resolve(dir, g.path));
-  return (r) =>
-    typeof r.golden?.dir === "string" && real(r.golden.dir) === at && hostOf(r.prodUrl) === host;
-}
-
 /** Newest first: the paired runs against this store's prod that could have measured a page. */
 function* eligibleRuns(dir: string, output: string, keep?: (r: RawRun) => boolean) {
   const plan = loadPlan(dir);
-  const prodHost = hostOf(plan?.url) ?? hostOf(loadSiteIndex(dir)?.prod);
-  const golden = ownGolden(dir);
+  const onProd = measuredThisProd(dir, hostOf(plan?.url) ?? hostOf(loadSiteIndex(dir)?.prod));
   for (const { id, reportPath } of discoverRuns(dir, output)) {
     let r: RawRun;
     try {
@@ -111,12 +81,7 @@ function* eligibleRuns(dir: string, output: string, keep?: (r: RawRun) => boolea
     } catch {
       continue;
     }
-    if (
-      r.partial ||
-      !(r.verdict || r.candUrl) ||
-      (prodHost && hostOf(r.prodUrl) !== prodHost && !golden?.(r))
-    )
-      continue;
+    if (r.partial || !(r.verdict || r.candUrl) || !onProd(r)) continue;
     if (keep && !keep(r)) continue;
     yield { id, r, seen: compared([{ id, ...r }]) };
   }
