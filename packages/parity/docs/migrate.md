@@ -1109,7 +1109,8 @@ without a converter: it reads the plugin's records where they are, and rewrites 
   readings are not taken as the hub's pass.
 - **Two conductors never run.** While the plugin's session lives in the tmux pane `pane.json` names, the loop
   ends `paused` before it routes anything; the plugin, in turn, dispatches nothing while the loop's lease is
-  live. A plugin session outside tmux leaves no pane: end it before you start the hub's run.
+  live. A pane back at its shell is no session: end Claude and run the command in the same terminal. A plugin
+  session outside tmux leaves no pane: end it before you start the hub's run.
 - **What cannot be taken over is one question.**
   - A contract the plugin confirmed as `supervised` cannot be confirmed again in the hub: the run parks
     `run: contract`, naming the one command that hands it over
