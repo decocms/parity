@@ -627,6 +627,41 @@ describe("a tree that does not pass its gates before the first port", () => {
   });
 });
 
+describe("gates that read what an earlier one writes", () => {
+  const GEN = "echo x > gen.txt";
+  const READ = "test -e gen.txt && test ! -e worse";
+  const treeOf = (ref: string) => git(s.remote, "rev-parse", `${ref}^{tree}`);
+
+  it("judges a port on the base with every gate in order, not the red one alone", async () => {
+    s.cleanup();
+    s = store({ conventions: { packageManager: "bun", gates: [GEN, READ] } });
+    // What the rule before recorded for this base: the second gate alone, red because the first had not run.
+    // Read back, it would excuse the port; it is not reused.
+    const old = { type: "port-gates", tree: treeOf("trunk"), gates: [{ gate: READ, exit: 1 }] };
+    writeFileSync(
+      join(s.dir, "events.jsonl"),
+      `${JSON.stringify({ ts: "2026-01-01T00:00:00.000Z", ...old })}\n`,
+      { flag: "a" },
+    );
+    s.only("Hero");
+    await s.run((o) => {
+      if (s.seen.length === 1) return commit(o.cwd, { [o.file]: "x", worse: "" });
+      git(o.cwd, "rm", "-q", "worse");
+      return good(o);
+    });
+    const lands = s.ends("land");
+    expect(lands.map((e) => e.outcome)).toEqual(["rejected", "ok"]);
+    expect(lands[0]?.reason).toContain(`\`${READ}\` exited 1 and passed before this port`);
+    expect(lands.map((e) => e.redBefore)).toEqual([undefined, undefined]);
+    expect(s.at(s.batch(), "worse")).toBeNull();
+    // Each run of the gates ran both, in order, and says so.
+    const runs = s.events("port-gates").filter((e) => e.full === true);
+    expect(runs.length).toBeGreaterThan(0);
+    for (const e of runs)
+      expect((e.gates as { gate: string }[]).map((x) => x.gate)).toEqual([GEN, READ]);
+  });
+});
+
 describe("the gates' exits", () => {
   const run = (gates: string[], nonce = "n0nce") =>
     readGates(
@@ -650,6 +685,18 @@ describe("the gates' exits", () => {
     expect(got.get("printf two >&2; exit 3")?.log).toContain("two");
     // Output with no newline at its end does not swallow the line that says the exit.
     expect(got.get("printf 'no newline'; false")?.exit).toBe(1);
+  });
+
+  it("keeps every exit when the start of the output was cut, as a container's is", () => {
+    const gates = ["echo first; exit 4", "yes long | head -n 2000", "true"];
+    const out = execFileSync("sh", ["-c", gateScript(gates, "n0nce")], { encoding: "utf8" });
+    // Only the tail, as a container gives back: the first gate's own line is gone.
+    const tail = out.slice(-2_000);
+    expect(tail).not.toContain("first");
+    const got = readGates(tail, gates, "n0nce");
+    expect(got.size).toBe(3);
+    expect(gates.map((g) => got.get(g)?.exit)).toEqual([4, 0, 0]);
+    expect(got.get("true")).toEqual({ exit: 0, log: "" });
   });
 
   it("has no exit for a gate the shell could not run", () => {
