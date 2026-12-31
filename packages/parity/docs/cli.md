@@ -1914,6 +1914,17 @@ box out of the frame and its repeat. When it cannot be sure which element that i
 that stopped before it, a DOM and frame that disagree at that place, a box outside the frame) prod is read live, and
 the note on stderr says which.
 
+When prod comes from the recording, `heatmap` reads the recording's `prod-varies.json` (where production differs from
+itself, #908; `docs/hub.md`) and applies the rule `run --golden` applies (`varyingRegionOf`,
+`src/diff/expected-divergence.ts`): another image or other text, or the kind of difference production showed there,
+lying wholly inside a varying region leaves `findings` for the viewport's `prodVaries.setAside` (each with its region).
+A crop's findings are moved into the frame's px first (the element's box × dpr), so a component that reaches past
+the region keeps its finding. A wrong size, spacing or style, a `missing` element, an overflow, and every finding of
+an `unsteady` or `unchecked` page stay. A viewport whose only findings were set aside is `inconclusive` (exit 2),
+never `identical`; one with others left still `differs`, and its reason counts what was set aside. Each viewport's
+`prodVaries` carries the page's state (`unchecked` when the recording was never measured); a prod read live has
+none, because its pixels are another load. `section` needs none of this: its pixel facets always read prod live.
+
 ## `parity locate` — where is this element on each side?
 
 The primitive under every other comparison, on its own. It exists because
@@ -2421,6 +2432,12 @@ Loads a recording made by `parity run --record`, serves the checks' `fetch` call
 same code `parity run` uses. Nothing is captured and no browser is launched, so a change to a
 check or to the scoring can be tried on real captured pages in seconds. The recording's pages are
 the pages it was captured with; `--pages` scoping is not part of a replay.
+
+A recording of `parity run --golden` keeps the golden's reading of production's own variation (`prodVaries` in
+`context.json`, `null` when it was never measured; absent for a live run), so the replay sets aside the same findings
+with the same `applyProdVariance` and prints the run's line about it ("production's own variation: …"); `--json`
+carries it as `prodVaries`, in the shape of `report.prodVaries`. Recordings made before it have no such field and
+replay as a live run's: nothing set aside.
 
 | Flag | Meaning |
 | --- | --- |

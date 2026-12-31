@@ -15,6 +15,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   screen says on its own line where production changes by itself, and the page's sheet says it too. At 390 px the
   activity table drops the agent column for a line under the event, and a panel's title no longer wraps one letter
   per line beside its controls.
+* **Every reader of a page's difference knows where production varies by itself (#908).** Only `parity run --golden`
+  and the briefs used it. Now, by the same rule (`varyingRegionOf`): the author's own check, `heatmap --golden`, no
+  longer lists another image of a rotating banner as work to correct (it is under the viewport's
+  `prodVaries.setAside`, with its region; a component's finding is placed in the page first, so one that reaches past
+  the region stays, and a viewport left with only those is `inconclusive`, never `identical`); `parity replay` of a
+  `run --golden --record` recording sets aside what the run set aside and says so (the recording keeps the golden's
+  reading); and the triager is no longer handed what the run set aside as issues to card: it is told how many, and
+  gets `production_varies:` like the fixer. A wrong size, a missing element, anything critical and every finding of
+  an unsteady or unchecked page still count everywhere.
 
 * **A VTEX IO store seen only from outside: the header, the footer and every row reach the content (#908).** The
   content step wrote no header and no footer decofile for a real store: Store Framework serialises them in the slots

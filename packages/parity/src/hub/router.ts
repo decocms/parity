@@ -143,6 +143,8 @@ export interface RouterResults {
     atMs: number;
     /** What it lists for the page, worst first, one per root cause. `cards`: those whose finding names it. */
     issues?: Array<{ id: string; summary: string; cards: string[] }>;
+    /** Ids of the page's findings the run set aside as production's own variation (#908): not in `issues`. */
+    setAside?: string[];
   } | null;
   stagnation: Stagnation;
   capacity: CapacityReport;
@@ -1036,7 +1038,14 @@ export function route(state: RouterState, results: RouterResults): Decision {
         ? `${fresh.score} is below the target ${target}${empty ? `, and the last triage of this same page filed no card, with ${bare.length} measured issue(s) on none` : ""}`
         : `${waiting} cards had no room in round ${round}`;
     const issues = bare.slice(0, MAX_LISTED);
-    const extra = { next, stagnation: stagnation.verdict, issues };
+    const extra = {
+      next,
+      stagnation: stagnation.verdict,
+      issues,
+      ...(fresh.setAside?.length
+        ? { setAside: fresh.setAside.slice(0, MAX_LISTED), setAsideCount: fresh.setAside.length }
+        : {}),
+    };
     if (step === "file-findings") return say({ do: "run", step, ...w, reason, facts: extra });
     if (admitted()) return say({ do: "dispatch", agent: step, ...w, reason, facts: extra });
     break;

@@ -150,6 +150,8 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
   const varies = VARIES_TOLD.has(d.agent)
     ? productionVaries(goldenDir(dir, [d.page]), d.page)
     : null;
+  // How many of the page's findings its measurement set aside as production's own variation (`router-input.ts`).
+  const setAside = triage && typeof d.facts.setAsideCount === "number" ? d.facts.setAsideCount : 0;
   const facts: Record<string, unknown> = {
     target_dir: "the current directory",
     plan_path: join(dir, "migration-plan.json"),
@@ -216,14 +218,17 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
             target: String(d.facts.target),
           }),
           ...(d.agent === "triager" ? [skillPart("dispatch", "measured-triage")] : []),
+          ...(setAside
+            ? [skillPart("dispatch", "measured-set-aside", { count: String(setAside) })]
+            : []),
           UNTRUSTED_DATA_RULE,
-          // The page's own issues first: `run` is about every page of the run, and is what a cut may take.
+          // The page's own issues first: `run` is about every page of the run, and is what a cut may take. The ids
+          // set aside name the page's path, which the page chose: inside the frame.
           wrapUntrusted(
             "measurement",
-            `issues_of_this_page: ${JSON.stringify(d.facts.issues ?? [])}\nrun: ${x.measured}`.slice(
-              0,
-              MAX_MEASURED,
-            ),
+            `issues_of_this_page: ${JSON.stringify(d.facts.issues ?? [])}\n${
+              setAside ? `set_aside_production_varies: ${JSON.stringify(d.facts.setAside)}\n` : ""
+            }run: ${x.measured}`.slice(0, MAX_MEASURED),
           ),
         ]
       : []),
@@ -252,8 +257,11 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
   ].join("\n");
 }
 
-/** The agents that port or judge a page against production (the porter's brief is `porting.ts`'s). */
-const VARIES_TOLD = new Set(["fixer", "qa"]);
+/**
+ * The agents that port, judge or card a page against production (the porter's brief is `porting.ts`'s). The triager
+ * too: what it does not card is what nobody fixes, and what it cards for a rotating banner is a fixer sent to chase it.
+ */
+const VARIES_TOLD = new Set(["fixer", "qa", "triager"]);
 
 /**
  * Production's own variation on `page` (#908): the fact for the brief, and the part that says what to do with it

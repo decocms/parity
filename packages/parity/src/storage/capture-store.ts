@@ -10,6 +10,7 @@ import { basename, isAbsolute, join, resolve } from "node:path";
 import { z } from "zod";
 import type { CheckContext } from "../checks/index.ts";
 import type { CaptureResult } from "../commands/heatmap.ts";
+import type { ProdVaries } from "../migrate/prod-varies.ts";
 import {
   ExpectedDivergence,
   FlowCapture,
@@ -94,6 +95,26 @@ const MissingFile = z.object({
   original: z.string(),
 });
 
+/** `migrate/prod-varies.ts`'s file as a recording keeps it; what the gate reads is checked, the rest kept as is. */
+const ProdVariesSchema = z
+  .object({
+    version: z.literal(1),
+    pages: z.array(
+      z
+        .object({
+          key: z.string(),
+          state: z.enum(["steady", "varies", "unsteady", "unchecked"]),
+          regions: z.array(
+            z
+              .object({ x: z.number(), y: z.number(), width: z.number(), height: z.number() })
+              .passthrough(),
+          ),
+        })
+        .passthrough(),
+    ),
+  })
+  .passthrough();
+
 const RecordedContext = z.object({
   formatVersion: z.literal(FORMAT_VERSION),
   recordedAt: z.string(),
@@ -135,6 +156,13 @@ const RecordedContext = z.object({
    * "pass not asked" (skipped) and an empty one as "asked, got nothing" (inconclusive).
    */
   visualProbes: z.array(z.tuple([z.string(), CaptureResultSchema])).optional(),
+  /**
+   * A `run --golden`'s reading of production's own variation (#908), as it set findings aside with it: null when the
+   * golden was never measured (every page `unchecked`, nothing set aside). ABSENT: the run read no golden. Without it
+   * a replay counts the findings the run set aside. Its regions are in the px of the golden's frames, which are the
+   * prod frames this recording copied.
+   */
+  prodVaries: ProdVariesSchema.nullable().optional(),
   /** Referenced files that did not exist at save time. Replay must say so, not render a pass. */
   missingFiles: z.array(MissingFile),
   /** HAR / trace / video paths dropped on purpose (not copied); counts so their absence is explicit. */
@@ -150,6 +178,8 @@ export interface RecordMeta {
   checkNames?: string[];
   /** Platform detected on prod's home; see RecordedContext. */
   platform?: string;
+  /** See RecordedContext: undefined = no golden; null = a golden never measured. */
+  prodVaries?: ProdVaries | null;
 }
 
 export const CONTEXT_FILE = "context.json";
@@ -236,6 +266,10 @@ export function saveCheckContext(dir: string, ctx: CheckContext, meta: RecordMet
     candUrl: meta.candUrl,
     ...(meta.checkNames ? { checkNames: meta.checkNames } : {}),
     ...(meta.platform ? { platform: meta.platform } : {}),
+    // An interface has no index signature for passthrough; `RecordedContext.parse` below checks it all the same.
+    ...(meta.prodVaries !== undefined
+      ? { prodVaries: meta.prodVaries as RecordedContext["prodVaries"] }
+      : {}),
     prodPages: ctx.prodPages.map(page),
     candPages: ctx.candPages.map(page),
     prodFlows: ctx.prodFlows.map(flow),
@@ -350,6 +384,7 @@ export function loadCheckContext(dir: string): LoadedRecording {
       ...(r.checkNames ? { checkNames: r.checkNames } : {}),
       ...(r.platform ? { platform: r.platform } : {}),
       ...(r.parityVersion ? { parityVersion: r.parityVersion } : {}),
+      ...(r.prodVaries !== undefined ? { prodVaries: r.prodVaries as ProdVaries | null } : {}),
     },
     fetchLog,
     missingFiles: r.missingFiles,

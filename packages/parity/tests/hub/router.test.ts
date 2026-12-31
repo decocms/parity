@@ -1269,6 +1269,64 @@ describe("loadRouterInput", () => {
     }
   });
 
+  it("leaves off the reading what the run set aside as production's own variation, and says which (#908)", () => {
+    put("migration-plan.json", plan());
+    put("migration.json", { ...STATE, queue: [] });
+    log([{ ts: iso(1), type: "findings-filed", source: "triage", round: 1, created: 0 }]);
+    const pages = ["prod", "cand"].map((side) => ({
+      side,
+      viewport: "desktop",
+      pages: [{ url: `https://${side}.example.com/`, status: 200 }],
+    }));
+    const issue = (n: number, summary: string, inconclusive?: boolean) => ({
+      ...{
+        id: `visual:heatmap:/::desktop:${n}`,
+        severity: "high",
+        category: "visual",
+        page: "/::desktop",
+      },
+      ...{
+        check: "visual-regression-keyframes",
+        summary,
+        ...(inconclusive ? { inconclusive } : {}),
+      },
+    });
+    mkdirSync(join(tmp.path, "runs", "r-1"), { recursive: true });
+    put("runs/r-1/report.json", {
+      ...{
+        timestamp: iso(5),
+        prodUrl: "https://shop.example.com",
+        candUrl: "https://cand.example.com",
+      },
+      ...{ viewports: ["desktop"], flowCaptures: pages, verdict: { status: "warn", score: 80 } },
+      // False positive: the banner's other image, set aside by the run. Real defect: a wrong size in the same
+      // region, which the run kept.
+      issues: [issue(0, "[image-source] banner", true), issue(1, "[size] banner height")],
+      prodVaries: {
+        ...{
+          measured: true,
+          varying: 1,
+          regions: 1,
+          unsteady: 0,
+          unchecked: 0,
+          steady: 0,
+          setAside: 1,
+        },
+        pages: [
+          {
+            page: "/::desktop",
+            state: "varies",
+            regions: 1,
+            setAside: ["visual:heatmap:/::desktop:0"],
+          },
+        ],
+      },
+    });
+    const { reading } = load().results;
+    expect(reading?.issues?.map((i) => i.id)).toEqual(["visual:heatmap:/::desktop:1"]);
+    expect(reading?.setAside).toEqual(["visual:heatmap:/::desktop:0"]);
+  });
+
   it("takes the page's score from the newest run that compared it", () => {
     put("migration-plan.json", plan());
     put("migration.json", { ...STATE, queue: [] });

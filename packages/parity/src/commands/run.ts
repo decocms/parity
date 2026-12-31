@@ -2119,6 +2119,8 @@ async function runCommandInner(
     // cost the run its result, so it degrades to a warning and the checks run unrecorded.
     let recordedOk = false;
     let goldenStale: string[] = [];
+    // Regions are in the golden screenshot's pixels: only a run that compares with that image reads them (#908).
+    const goldenVaries = goldenRec ? readProdVaries(resolve(opts.golden as string)) : null;
     if (opts.record) {
       try {
         saveCheckContext(opts.record, checkCtx, {
@@ -2127,6 +2129,8 @@ async function runCommandInner(
           parityVersion: getPackageVersion(),
           checkNames: hasSelection ? [...selection.checkNames] : undefined,
           platform,
+          // Its replay sets aside what this run sets aside.
+          ...(goldenRec ? { prodVaries: goldenVaries } : {}),
         });
         recordedOk = true;
       } catch (err) {
@@ -2180,8 +2184,6 @@ async function runCommandInner(
       for (const c of checks) jsonl.write(checkToJsonl(runId, c));
     }
 
-    // Regions are in the golden screenshot's pixels: only a run that compares with that image reads them (#908).
-    const goldenVaries = goldenRec ? readProdVaries(resolve(opts.golden as string)) : null;
     const {
       products,
       prodVaries,

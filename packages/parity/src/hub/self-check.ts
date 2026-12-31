@@ -77,7 +77,7 @@ export function selfCheckBrief(o: SelfCheckInput): string {
     "",
     "1. Your component, mobile and desktop, production from the recording:",
     `    parity heatmap --golden ${o.goldenDir} --prod ${at(o.prodUrl, first)} --cand ${at(cand, first)} --selector ${q(o.selector)} --cand-selector ${root} --out-dir ${out}`,
-    "   Its findings are your work list: each names the element, the property, production's value and yours. `[placement]` is your component's own box (x, width) against production's. `[placement, not judged]` is a shift from what sits above it, or a neighbour's margin: name it, leave it.",
+    "   Its findings are your work list: each names the element, the property, production's value and yours. `[placement]` is your component's own box (x, width) against production's. `[placement, not judged]` is a shift from what sits above it, or a neighbour's margin: name it, leave it. A finding under `prodVaries.setAside` lies wholly inside a region where production differs from itself (another image or text of a banner that rotates): it is not yours, so do not correct it; name it in `remaining`.",
     `2. Every page it is on loads, mobile and desktop: no error status, no new console error, no blank page${o.pages.length > MAX_PAGES ? ` (the first ${MAX_PAGES} of ${o.pages.length}; QA judges the rest)` : ""}:`,
     ...pages.map(
       (p) =>

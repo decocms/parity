@@ -101,6 +101,21 @@ export const issuesOn = (r: RawRun, path: string): Issue[] =>
       typeof i?.page === "string" && normPath(i.page.replace(/::[^:]*$/, "")) === normPath(path),
   );
 
+/**
+ * The ids of a page's findings its run set aside as production's own variation (#908, `applyProdVariance`): kept in
+ * the report as `inconclusive`, outside the score. A reader that lists what is left to do leaves these out and says
+ * how many; it never re-decides which they are.
+ */
+export const setAsideOn = (r: RawRun, path: string): string[] =>
+  (Array.isArray(r.prodVaries?.pages) ? r.prodVaries.pages : [])
+    .filter(
+      (p: RawRun) =>
+        typeof p?.page === "string" &&
+        normPath(p.page.replace(/::[^:]*$/, "")) === normPath(path) &&
+        Array.isArray(p.setAside),
+    )
+    .flatMap((p: RawRun) => p.setAside.filter((id: unknown) => typeof id === "string"));
+
 /** The run's `products` entry for a page (its sides show different products), or undefined. */
 export const productsOn = (
   r: RawRun,
