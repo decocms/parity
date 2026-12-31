@@ -1,6 +1,7 @@
 import type { Locator, Page, Response } from "playwright";
 import type { StepCapture, Viewport } from "../../types/schema.ts";
 import { isLocalhost } from "../../util/localhost.ts";
+import { vtexSelectors } from "../platforms/vtex.ts";
 import type { FlowContext } from "./shared.ts";
 import {
   dismissBlockingOverlay,
@@ -619,8 +620,7 @@ export async function validateCartContainsTitle(
     "[class*='cart-item' i] [class*='name' i]",
     "[class*='cart-item' i] [class*='title' i]",
     "[class*='checkout' i] [class*='product' i] [class*='name' i]",
-    ".vtex-minicart-2-x-itemNameContainer",
-    ".vtex-checkout-summary-0-x-itemName",
+    ...vtexSelectors.cartItemName,
     ".product-name",
     ".item-name",
     "a.product-name",

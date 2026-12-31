@@ -3,6 +3,7 @@ import { extractSectionIds, normalizeSectionId } from "../../checks/lazy-section
 import { classify } from "../../diff/console.ts";
 import type { ConsoleEntry, PageCapture, StepCapture } from "../../types/schema.ts";
 import { capturePage } from "../collect.ts";
+import { LAZY_SECTION_URL, SECTION_ADAPTERS, sectionHeaderOf } from "../platforms/index.ts";
 import type { FlowContext, FlowResult } from "./shared.ts";
 import {
   captureInpSnapshot,
@@ -60,7 +61,9 @@ const NAV_LINK_SELECTORS: string[] = [
   "[class*='header' i] a[href]",
 ];
 
-const SECTION_MARKER_SELECTOR = "[data-section], [data-deco-section]";
+const SECTION_MARKER_SELECTOR = ["[data-section]", ...SECTION_ADAPTERS.map((a) => a.marker)].join(
+  ", ",
+);
 
 /**
  * Pure helper: pick the first candidate href whose PATH differs from the
@@ -221,16 +224,15 @@ async function collectNavLinkLocators(
  */
 function attachSectionNetworkListener(page: Page): { stop: () => string[] } {
   const ids: string[] = [];
-  const LAZY_URL_PATTERN = /\/(deco\/render|_loader)\b/;
   const listener = (resp: Response) => {
     try {
       const url = resp.url();
-      const decoSection = resp.headers()["x-deco-section"];
+      const decoSection = sectionHeaderOf(resp.headers());
       if (decoSection) {
         ids.push(normalizeSectionId(decoSection));
         return;
       }
-      if (LAZY_URL_PATTERN.test(url)) {
+      if (LAZY_SECTION_URL.test(url)) {
         const seg = new URL(url).pathname.split("/").filter(Boolean).pop();
         if (seg) ids.push(normalizeSectionId(seg));
       }
