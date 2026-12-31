@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -7,7 +8,6 @@ import {
   rmSync,
   statSync,
   symlinkSync,
-  truncateSync,
   writeFileSync,
 } from "node:fs";
 import { type Server, createServer } from "node:http";
@@ -666,11 +666,10 @@ describe("what a brief names reaches the container", () => {
 
   it("sends a recording of any real size whole: every page-loop brief names it", async () => {
     const m = migration();
-    // Over the 64 MB that travel in the line. A hole in the file, so the test writes nothing.
+    // Over the 64 MB that travel in the line. Random bytes: a hole in the file travels as a hole in a Mac's tar.
     const shot = join(r.dir, "golden", "files", "home.png");
     mkdirSync(dirname(shot), { recursive: true });
-    writeFileSync(shot, "");
-    truncateSync(shot, 65 << 20);
+    writeFileSync(shot, randomBytes(65 << 20));
     expect(await read(task({ job: job("fixer", briefOf("fixer", m)) }))).toMatchObject({
       status: "done",
     });
@@ -697,6 +696,21 @@ describe("what a brief names reaches the container", () => {
     writeFileSync(findings, JSON.stringify({ "F-1": { evidence: `${r.dir}/../.env` } }));
     await refused("");
     expect(calls()).not.toMatch(/^run /m);
+  }, 60_000);
+
+  it("ships a path whose `..` stays inside `.parity/`, as the path it resolves to", async () => {
+    const m = migration();
+    writeFileSync(join(r.dir, "qa", "n.json"), "{}\n");
+    const out = await read(
+      task({ job: job("fixer", `${briefOf("fixer", m)}\nread: ${r.dir}/qa/x/../n.json`) }),
+    );
+    expect(out).toMatchObject({ status: "done" });
+    const got = looked();
+    expect(got.missing).toEqual([]);
+    expect(got.prompt).not.toContain("/../");
+    const at = [...got.prompt.matchAll(/read: (\S+)$/gm)].at(-1)?.[1] as string;
+    expect(at).toMatch(/\/qa\/n\.json$/);
+    expect(readFileSync(at, "utf8")).toBe("{}\n");
   }, 60_000);
 
   it("gives back what the agent was asked to write, at the hub's own path", async () => {

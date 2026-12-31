@@ -104,11 +104,16 @@ export function shipBrief(
   const map = (text: string) =>
     text.replace(pattern, (_, root: string, rest: string) => {
       const r = roots.find((x) => x.hub === root) as (typeof roots)[number];
-      // A container writes files the hub sends on: `<.parity>/../.env` in one would be read here and shipped.
-      if (rest.split("/").includes("..")) outside ||= `${root}${rest}`;
+      // A container writes files the hub sends on: `<.parity>/../.env` in one would be read here and shipped. A `..`
+      // that stays inside is the path it resolves to, and the container is given that one: it is what is shipped.
+      const path = join(r.hub, rest);
+      if (!under(r.hub, path)) {
+        outside ||= `${root}${rest}`;
+        return `${HERE}/${r.at}${rest}`;
+      }
       if (r.at === SOURCE_AT) source = true;
-      else queue.push({ path: join(r.hub, rest), r });
-      return `${HERE}/${r.at}${rest}`;
+      else queue.push({ path, r });
+      return `${HERE}/${r.at}${path.slice(r.hub.length)}`;
     });
   /** The first path of this machine that is not under a root, or that climbs out of one, in text already mapped. */
   const left = (text: string) => outside || text.match(HUB_PATH)?.find((p) => onThisMachine(p));
