@@ -173,7 +173,9 @@ just reads "Live site only (no source code)" and the run proceeds cheerfully.
 3. **Nothing found → say what was searched, then continue.** `live-only` is a
    legitimate answer — plenty of migrations genuinely have no source. It is only
    a failure when nobody looked. The plan records `source.searched` so the
-   decision is auditable later.
+   decision is auditable later. The exception is an owner who said there is no
+   code (`codeAccess: none`, or `live-only` answered): then nobody looks, and
+   `searched: []` is recorded with `source.notSearched` saying why.
 4. `state.source.repo` is what every later `porter` dispatch passes as
    `source_dir`. Leaving it null when a repo exists silently downgrades every
    port in the run.

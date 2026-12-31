@@ -54,6 +54,12 @@ export function portingGit(repoDir: string) {
   const size = async (sha: string, file: string) =>
     Number((await git(repoDir, ["cat-file", "-s", `${sha}:${file}`])).out) || 0;
 
+  /** A file's text at `sha`; null = it has none there. */
+  const show = async (sha: string, file: string) => {
+    const r = await git(repoDir, ["show", `${sha}:${file}`]);
+    return r.ok ? r.out : null;
+  };
+
   /** The merge of `branch` into the batch, when the facts allow one. `file` = where the target keeps the component. */
   async function prepare(o: {
     batch: string;
@@ -118,5 +124,5 @@ export function portingGit(repoDir: string) {
   /** What the target's gates judge: two commits with one tree get one verdict, a merge made again after a kill too. */
   const tree = (sha: string) => must(["rev-parse", `${sha}^{tree}`]);
 
-  return { remote, push, tip, size, prepare, contains, tree };
+  return { remote, push, tip, size, show, prepare, contains, tree };
 }

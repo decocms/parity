@@ -277,6 +277,47 @@ describe("discovery in the hub", () => {
     expect(state().source.snapshot).toBeUndefined();
   });
 
+  it("with no code access, scout searches nothing, and that empty search is the answer, recorded as such (#1078)", async () => {
+    setup(undefined, {
+      site: { prodUrl: "https://www.example.com" },
+      source: { codeAccess: "none" },
+    });
+    const sdk = scout(
+      answer({}, { kind: "vtex-io", liveKind: "vtex-io", dir: null, searched: [] }),
+    );
+    const out = await run(sdk);
+    expect(out, JSON.stringify(out)).toMatchObject({ status: "discovered" });
+    const prompt = String(sdk.seen[0]?.prompt);
+    expect(prompt).toContain("Do not look for a repository");
+    expect(prompt).not.toContain("`find-source` task says");
+    expect(state().source).toMatchObject({
+      confirmed: "live-only",
+      kind: "live-only",
+      liveKind: "vtex-io",
+      searched: [],
+      notSearched: "the owner said there is no code access (codeAccess: none)",
+    });
+  });
+
+  it("where the owner did not say there is no code, searching nowhere is still refused, and scout is told to search", async () => {
+    for (const source of [
+      { codeAccess: "repo", repo: "acme/store", dir: join(r.path, "source-store") },
+      {},
+    ]) {
+      setup(undefined, { site: { prodUrl: "https://www.example.com" }, source });
+      const sdk = scout(answer({}, { dir: null, searched: [] }));
+      const out = await run(sdk);
+      expect(out.status === "failed" && out.reason).toMatch(/searched nowhere/);
+      expect(String(sdk.seen[0]?.prompt)).toContain("`find-source` task says");
+    }
+    expect(readScoutAnswer(answer({}, { dir: null, searched: [] }))).toMatchObject({
+      reason: expect.stringContaining("searched nowhere"),
+    });
+    expect(
+      readScoutAnswer(answer({}, { dir: null, searched: [] }), { noCode: true }),
+    ).toHaveProperty("answer");
+  });
+
   it("the owner's answer to the parked source settles the next discovery, instead of the same question again", async () => {
     const ask = async (reply: string) => {
       setup(undefined, {
@@ -339,7 +380,10 @@ describe("discovery in the hub", () => {
   });
 
   it("scout's production address is never recorded: a design with no legacy site has none", async () => {
-    setup(undefined, { site: {}, source: { design: { file: "/tmp/store.fig", mode: "new-site" } } });
+    setup(undefined, {
+      site: {},
+      source: { design: { file: "/tmp/store.fig", mode: "new-site" } },
+    });
     const out = await run(scout(answer({}, { dir: null, prodUrl: "http://169.254.169.254/" })));
     expect(out).toMatchObject({ status: "discovered" });
     expect(state().source).toMatchObject({ confirmed: "design" });

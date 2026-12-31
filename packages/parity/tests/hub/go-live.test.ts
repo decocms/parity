@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { emitEvent } from "../../src/events.ts";
@@ -157,6 +157,37 @@ describe("the go-live gate and hand-over", () => {
     await runGoLive({ dir }, y.d);
     expect(y.verbs()).toEqual(["repo view", "pr list"]);
     expect(readQuestions(dir)).toHaveLength(3);
+  });
+
+  it("opens no PR for a migration that lands on the default branch, and still asks for the hand-over", async () => {
+    const file = join(dir, "migration.json");
+    const state = JSON.parse(readFileSync(file, "utf8"));
+    writeFileSync(
+      file,
+      JSON.stringify({ ...state, target: { repo: "acme/store", branch: "main" } }),
+    );
+    const all: Item[] = [
+      ["cards", "pass"],
+      ["cutover", "pass"],
+    ];
+    const x = deps({ readiness: readiness(all) });
+    const r = await runGoLive({ dir }, x.d);
+    expect(x.verbs()).toEqual(["repo view"]);
+    expect(r.status).toBe("waiting");
+    expect(r.pr).toBeUndefined();
+    const qs = readQuestions(dir);
+    expect(qs).toHaveLength(3);
+    expect(qs[0]?.question).toContain("already on main");
+    for (const q of qs) answerQuestion(dir, q.id, "done");
+    expect(await runGoLive({ dir }, deps({ readiness: readiness(all) }).d)).toMatchObject({
+      status: "done",
+      reason: expect.stringContaining("the site is on main"),
+    });
+  });
+
+  it("lets Actions stay off", async () => {
+    await runGoLive({ dir }, deps({ readiness: readiness(READY_BUT_CUTOVER) }).d);
+    expect(readQuestions(dir)[1]?.question).toContain("or leave it off");
   });
 
   it("is done only when the gate passes with the cutover and the owner did all three", async () => {

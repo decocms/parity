@@ -77,6 +77,10 @@ confident answer:
    sourcemap `sources` entry, a build-info endpoint, or the account id in the
    page's runtime payload.
 
+**Not when the owner said there is no code** (`codeAccess: none`, or the
+brief tells you not to look): do not run this. Return `dir: null` and
+`searched: []`; the hub records that nothing was searched.
+
 **Never guess a directory.** Return `dir: null` with the `searched` list
 populated — "we looked here and here and found nothing" is a usable answer;
 a wrong path silently reconciles the plan against the wrong tree.

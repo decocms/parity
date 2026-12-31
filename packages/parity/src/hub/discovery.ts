@@ -112,12 +112,14 @@ export function readResult<T>(
 /** The last `PARITY_RESULT:` line, checked against what discovery records. A reason when it is not usable. */
 export function readScoutAnswer(
   text: string | undefined,
+  o: { noCode?: boolean } = {},
 ): { answer: ScoutAnswer } | { reason: string } {
   const r = readResult("scout", text, Answer);
   if ("reason" in r) return r;
   const a = r.data;
-  // Shapes the schema cannot see. "We looked here and found nothing" is an answer; "we looked nowhere" is not.
-  if (!a.source.dir && !a.source.searched.length)
+  // Shapes the schema cannot see. "We looked here and found nothing" is an answer; "we looked nowhere" is not,
+  // unless the owner said there is no code: then nobody was to look, and nowhere is the answer.
+  if (!a.source.dir && !a.source.searched.length && !o.noCode)
     return { reason: "scout found no source and says it searched nowhere" };
   if (a.source.kind !== "unknown" && !a.source.evidence.length)
     return { reason: `scout says the source is ${a.source.kind} with no evidence` };
@@ -271,6 +273,21 @@ export async function runDiscovery(
   const codeAccess = intake?.source?.design
     ? "design"
     : (intake?.source?.codeAccess ?? "not stated");
+  // The owner said there is no code (or answered `live-only` to the parked source): scout is told to search nothing,
+  // and why is recorded with its empty `searched`.
+  const noCode: string | null = state.source?.confirmed
+    ? state.source.confirmed === "live-only"
+      ? "the source is recorded live-only"
+      : null
+    : intake?.source?.design
+      ? null
+      : ruling
+        ? ruling === "live-only"
+          ? 'the owner answered "live-only" to the source question'
+          : null
+        : intake?.source?.codeAccess === "none"
+          ? "the owner said there is no code access (codeAccess: none)"
+          : null;
   const cwd = o.cwd ?? state.target?.dir ?? dirname(dir);
   if (!state.source?.confirmed) {
     // Already asked: a second scout would cost the same and ask the same thing under another id.
@@ -298,6 +315,9 @@ export async function runDiscovery(
       prodUrl: prodUrl ?? "unknown",
       sourceDir: sourceDir && isDir(sourceDir) ? sourceDir : "none",
       codeAccess,
+      sourceStep: noCode
+        ? skillPart("dispatch", "discovery-no-code")
+        : skillPart("dispatch", "discovery-find"),
       target: state.target?.platform ?? intake?.target?.id ?? "unknown",
       routesFile: join(dir, "routes.json"),
     }),
@@ -332,7 +352,7 @@ export async function runDiscovery(
       reason: `scout ${res.status}: ${res.reason ?? "no reason given"}`,
       dispatchId,
     });
-  const read = readScoutAnswer(res.text);
+  const read = readScoutAnswer(res.text, { noCode: !!noCode });
   if ("reason" in read) return end({ status: "failed", reason: read.reason, dispatchId });
   const a = read.answer;
 
@@ -416,6 +436,8 @@ export async function runDiscovery(
       repo: confirmed === "repo" ? sourceDir : undefined,
       confirmed: confirmed ?? undefined,
       searched: a.source.searched,
+      // Said, so an empty `searched` reads as the owner's word and not as a scout that skipped its search.
+      notSearched: noCode && !a.source.searched.length ? noCode : undefined,
       evidence: a.source.evidence,
     };
     const src: Json = { ...s.source };

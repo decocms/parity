@@ -4,6 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readEvents } from "../../src/hub/data.ts";
 import type { DispatchInput } from "../../src/hub/dispatch.ts";
 import { runScaffold } from "../../src/hub/scaffold.ts";
+import type { Run } from "../../src/hub/target-repo.ts";
+import { runProcess } from "../../src/hub/worker.ts";
 import { git, rig } from "./dispatch.rig.ts";
 
 let r: ReturnType<typeof rig>;
@@ -270,5 +272,69 @@ describe("the scaffold's checklist after the transpiler", () => {
       reason: expect.stringContaining("the transpiler has not run"),
     });
     expect(b.calls).toHaveLength(0);
+  });
+});
+
+describe("on the default branch of a repository that is the migration's own (#1078)", () => {
+  /** Real git; `gh` answered here, never the network. */
+  const gh: string[] = [];
+  const run: Run = async (argv, o) => {
+    if (argv[0] !== "gh") return runProcess(argv, o);
+    gh.push(argv.join(" "));
+    if (argv[1] === "pr" && argv[2] === "list") return { exit: 0, out: "[]", err: "" };
+    if (argv[1] === "pr" && argv[2] === "create")
+      return { exit: 0, out: "https://github.com/acme/acme-tanstack/pull/3\n", err: "" };
+    return { exit: 1, out: "", err: "not faked" };
+  };
+  const own = (target: Record<string, unknown> = {}) => {
+    git(r.work, "push", "-q", "origin", "HEAD:main");
+    setup({ branch: "main", ...target });
+    const state = JSON.parse(readFileSync(join(r.dir, "migration.json"), "utf8"));
+    state.autonomy = {
+      ...CONFIRMED,
+      contract: {
+        merge: { by: "hub", repo: "acme/acme-tanstack", base: "main", migrationOnly: true },
+      },
+    };
+    writeFileSync(join(r.dir, "migration.json"), JSON.stringify(state));
+  };
+  beforeEach(() => {
+    gh.length = 0;
+  });
+
+  it("what the hub fixed itself is pushed straight to it", async () => {
+    transpiled({ deco: false, headers: "" });
+    own({ actions: "disabled" });
+    const tip = git(r.remote, "rev-parse", "main");
+    const b = builder([]);
+    const out = await runScaffold({ dir: r.dir }, { env: ENV, run, dispatch: b.dispatch });
+    expect(out).toMatchObject({ status: "done" });
+    expect(b.calls).toHaveLength(0);
+    expect(git(r.remote, "rev-parse", "main~1")).toBe(tip);
+    expect(git(r.remote, "show", "main:public/_headers")).toContain("/assets/*");
+    expect(gh).toEqual([]);
+  });
+
+  it("what the builder wrote goes in a PR, never straight to it", async () => {
+    transpiled();
+    own();
+    const tip = git(r.remote, "rev-parse", "main");
+    const b = builder(
+      [
+        { id: "theme-block", status: "done", why: "renamed" },
+        { id: "font-flattened", status: "done", why: "flattened" },
+        { id: "ci-opt-in", status: "done", why: "on a label" },
+      ],
+      (cwd) => {
+        rename(cwd);
+        optIn(cwd);
+      },
+    );
+    const out = await runScaffold({ dir: r.dir }, { env: ENV, run, dispatch: b.dispatch });
+    expect(b.calls).toHaveLength(1);
+    expect(out.status).not.toBe("done");
+    expect(git(r.remote, "rev-parse", "main")).toBe(tip);
+    expect(gh.filter((c) => c.startsWith("gh pr create"))).toHaveLength(1);
+    expect(readEvents(r.dir).filter((e) => e.type === "hub-pushed")).toEqual([]);
   });
 });

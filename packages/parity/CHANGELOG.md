@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 * **No push while GitHub Actions are on.** When the hub cannot switch the target repository's Actions off, the run now
   stops before the first push and asks; it used to ask and go on, spending the organization's minutes.
+* **Go-live for a migration that lands on the default branch.** It failed with "there is no PR to open"; it now opens
+  none and asks for the hand-over. The question about GitHub Actions accepts leaving them off.
 
 ### Added
 
@@ -26,6 +28,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   region; the JSON still lists every region. The agent files stop naming commands a role has no step for
   (`parity routes`, `capacity --strays`, `parity section` as a checkpoint example, `parity run` in the gate note),
   and fixer, porter and qa are told to use `parity html` instead of a hand `curl` for markup.
+* **Scout searches nothing when the owner said there is no code (#1078).** With `codeAccess: none`, or `live-only`
+  answered to the source question, the scout's brief tells it not to look for a repository. An answer that searched
+  nowhere is valid and is recorded as such (`source.searched: []`, with `source.notSearched` saying why). Before
+  this, scout was told to search the disk anyway, and discovery rejected the honest empty answer. Where the owner
+  did not say so, a search that looked nowhere is still refused.
+
+* **A live VTEX IO store's sections are ported under the keys its content names (#1078).** On a run into
+  `faststore-deco-file`, porting first writes onto each plan row the section key (`site/sections/<Name>.tsx`)
+  that the content step's decofiles will use, computed by the same code. The porter is told that key, its file and the
+  props the content carries. Rows that are one key are ported once. A key no row stands for becomes a row. A row
+  that maps to no key keeps its name and is an open item. Before this, `Banner` and `Shelf` were ported under their
+  detected names, and the pages rendered without them.
+
+* **What the hub writes itself lands on a migration-only repository's default branch without a person (#1078).**
+  Where the contract names that branch, the template copy, the workflows, the content and the scaffold's own fixes
+  are a plain push (`hub-pushed`), never forced. The scaffold's builder, the transpiler and the framework upgrade,
+  and a push the branch's protection refuses, still go through a PR a person merges; an existing repository's
+  default branch is unchanged.
+
+* **Porting's batch PR is reviewed and merged by the hub where the contract lets it (#1078).** The `reviewer` judges
+  the batch PR's head, once per head; a refusal goes back to the porters of the components it names, bounded (two
+  per batch), then a person. The batch merges on review, build and the target's gates on one head; QA follows on
+  each page of the batch, in its page loop, and no page stops at target before that QA passes (`hub-merged` says
+  "QA follows on the page" and names the pages).
+
+* **The hub waits for a fresh PR before asking a person to merge it (#1078).** `mergeable: null` and pending checks
+  right after a push (a preview deploy, a CI) are read again, bounded (5 min and 30 min, provisional), comparing the
+  head on every read; past the bound, a person with the reason. Every page of check runs and statuses is read, and a
+  `total_count` larger than what was read refuses the merge instead of passing on the first 100.
 * **Which tools the agents use, which they leave, and why (#1081).** `parity tools [dirs...]` reads every tool call the
   hub already stores in `.parity/steps/` and adds them up per parity command and per agent role: calls, failures,
   refusals by reason, time and output size, with the commands inside `parity exec` counted as themselves; what agents

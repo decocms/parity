@@ -375,3 +375,79 @@ export function registeredSections(indexTs: string): Set<string> {
     ),
   );
 }
+
+/**
+ * What the capture's detector calls the element each section above renders (its row's `role`, else its name), in the
+ * order a row is tried against them: a `hero` is the `Hero` an info card writes when the page has one, else the
+ * carousel it is on a store whose first banner is a slider. Kept beside the code that writes each section, so a
+ * section added there is joined here, not in a table of the porter's own (#1078).
+ */
+const DETECTED: Array<[string, RegExp]> = [
+  ["Header", /^header/],
+  ["Footer", /^footer/],
+  ["Hero", /^hero/],
+  ["BannerCarousel", /^(banner|carousel|slider|slideshow|hero)/],
+  ["Image", /^(image|banner|picture)/],
+  ["ProductShelf", /^(shelf|product-?(list|shelf|carousel|summary)|products)/],
+  ["ProductDetails", /^(pdp|buy|product-?(details|info|page|main))/],
+  ["ProductGallery", /^(gallery|plp|listing|search-?result|product-?(grid|gallery))/],
+  ["RichText", /^(text|rich-?text|promo|paragraph|content)/],
+];
+
+/** `site/sections/BannerCarousel.tsx` → `BannerCarousel`. */
+export const sectionName = (k: string) => /^site\/sections\/(.+)\.tsx?$/.exec(k)?.[1] ?? k;
+const norm = (p: string) => p.replace(/\/+$/, "") || "/";
+
+export interface SectionKeys {
+  /** Each row and the keys the content will name it by; empty = no section of the content maps it. */
+  rows: Record<string, string[]>;
+  /** Each key the content names and the props its decofiles carry. */
+  props: Record<string, string[]>;
+  /** Each written page and the keys it names, its layout's included. */
+  pages: Record<string, string[]>;
+}
+
+/**
+ * The section keys the content will use, joined to the plan's rows before anything is ported: the same
+ * `buildDecofiles` output the content step writes, so a porter registers exactly what a page will name.
+ */
+export function sectionKeys(
+  set: DecofileSet,
+  rows: Array<{ name: string; role?: string; scope?: string | null }>,
+  pages: Array<{ path: string; components?: string[] }>,
+): SectionKeys {
+  const props: Record<string, string[]> = {};
+  const note = (s: unknown) => {
+    if (!s || typeof s !== "object") return;
+    const { __resolveType: k, ...rest } = s as Props;
+    if (typeof k !== "string" || !k.startsWith("site/sections/")) return;
+    props[k] = [...new Set([...(props[k] ?? []), ...Object.keys(rest)])].sort();
+  };
+  for (const json of Object.values(set.files)) {
+    const sections = (json as Props).sections;
+    if (Array.isArray(sections)) sections.forEach(note);
+    else note(json);
+  }
+  const layout = ["Header", "Footer"].map(key).filter((k) => props[k]);
+  const written: Record<string, string[]> = {};
+  for (const p of set.pages) written[norm(p.path)] = [...new Set([...p.sections, ...layout])];
+  const pick = (keys: string[], r: { name: string; role?: string }) => {
+    const as = (r.role || r.name).toLowerCase();
+    const exact = keys.find((k) => sectionName(k).toLowerCase() === as);
+    if (exact) return exact;
+    for (const [name, re] of DETECTED)
+      if (keys.includes(key(name)) && re.test(as)) return key(name);
+    return undefined;
+  };
+  const out: Record<string, string[]> = {};
+  for (const r of rows) {
+    const on =
+      r.scope === "global"
+        ? [layout]
+        : pages
+            .filter((p) => p.components?.some((c) => c.toLowerCase() === r.name.toLowerCase()))
+            .map((p) => written[norm(p.path)] ?? []);
+    out[r.name] = [...new Set(on.flatMap((keys) => pick(keys, r) ?? []))];
+  }
+  return { rows: out, props, pages: written };
+}

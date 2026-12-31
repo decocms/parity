@@ -491,9 +491,11 @@ export async function runPageLoop(
           "route-check",
         ],
         what: `page ${d.page}: ${d.cards.join(", ")}`,
+        signal,
       },
       deps.merger,
     );
+    if (r.status === "stopped") return;
     if (r.status !== "merged") return handOver(d, pr, r.reason);
     startStep(dir, { id, step: "merge", cards: d.cards, page: d.page, round: d.round, sha: r.sha });
     stopStep(dir, { id, step: "merge", page: d.page, outcome: "ok" });
