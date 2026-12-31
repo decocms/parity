@@ -49,6 +49,8 @@ export interface AgentRow {
   };
   /** What this agent decided, when it is a gate. */
   verdicts: { approve: number; changes: number };
+  /** Dispatches refused before any work (`agent-stop` with `signal: "denied"`, the hook's or the hub's): in `runs`, never in minutes. */
+  denied: number;
 }
 
 export interface AgentsReport {
@@ -141,6 +143,7 @@ export function agentsReport(
 
   const rows: AgentRow[] = [...groups].map(([agent, rs]) => {
     const finished = rs.filter((r) => r.stopMs !== undefined);
+    const isDenied = (r: (typeof rs)[number]) => r.ok === false && r.signal === "denied";
     const lines = rs
       .map((r) => lineOf.get(r.key))
       .filter((l): l is Partial<UsageLine> => Boolean(l));
@@ -170,7 +173,9 @@ export function agentsReport(
       (r) => attemptOf.get(r.id as string) === 1 && judged.has(r.key),
     );
     const meanOf = (f: (l: Partial<UsageLine>) => number) => round1(mean(lines.map(f)));
+    // A refusal lasted a few milliseconds of nothing: averaged in, it would make the agent look fast.
     const wall = finished
+      .filter((r) => !isDenied(r))
       .map((r) => r.durationMs)
       .filter((d): d is number => typeof d === "number" && d > 0);
     return {
@@ -211,6 +216,7 @@ export function agentsReport(
             : null,
       },
       verdicts: gateVerdicts.get(agent) ?? { approve: 0, changes: 0 },
+      denied: rs.filter(isDenied).length,
     };
   });
   rows.sort((a, b) => b.runs - a.runs || a.agent.localeCompare(b.agent));
