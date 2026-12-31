@@ -453,8 +453,8 @@ loop does not:
 | The plugin in tmux | The hub's run loop |
 | --- | --- |
 | merges an approved PR itself (behind its merge guard) | merges only where the contract says (`autonomy.merge: hub`, see "Who merges"); otherwise it parks a question, and a person merges |
-| runs the `catalog` phase (`catalog-migrator`) and lands a PR stack (`stack-review`) | both are by hand: it parks what a person does and where the run goes next |
-| signs in, checks out, runs the break-it probes and the benchmark with an agent | asks a person to do them and answer with the outcome |
+| lands a PR stack (`stack-review`) | by hand: it parks what a person does and where the run goes next. The `catalog` phase is a step of the run |
+| signs in, checks out and runs the break-it probes with an agent | walks the login and checkout flows in the round's closing `parity run`; asks a person for the probes, and for a card's own login or checkout test. The benchmark is a step of the go-live |
 | keeps running when the hub restarts (tmux holds it) | is paused by a restart, and goes on from its record when someone presses Continue |
 | is a terminal a person can type into mid-run | is steered through the parked questions, the contract and the board |
 
@@ -579,7 +579,7 @@ outside tmux has no mark, and agents it already dispatched go on: end it before 
 
 **A 0.x plugin and a 1.x CLI (#907).** From 1.0 the CLI refuses to run for a 0.x plugin session, before doing
 anything, with one sentence: finish the migration with the 0.x CLI (`npm i -g @decocms/parity@0`), end the session
-and continue it in the hub, or remove the plugin when there is no migration. The CLI knows it from the plugin's own `.claude-plugin/plugin.json`, under the root named by
+and continue it in the hub, or remove the plugin when there is no migration; it links [moving-to-1.0.md](./moving-to-1.0.md). The CLI knows it from the plugin's own `.claude-plugin/plugin.json`, under the root named by
 `CLAUDE_PLUGIN_ROOT` (what Claude Code gives the plugin's hooks and whatever they spawn) or `PARITY_PLUGIN_ROOT` (what
 the plugin's SessionStart hook, `hooks/plugin-env.mjs`, writes for the commands its agents run through the Bash tool,
 where Claude Code gives nothing). Not refused: a person in a terminal (neither variable), an agent the hub dispatches
@@ -2091,7 +2091,7 @@ group listing every excluded item with its reason, never folded into *ok* and ne
 summary reads "N de M itens ok · K fora da conta". A migration has no `standalone`, and has `excluded` only
 when a capability is off ([capabilities.md](capabilities.md#what-off-does)): it then shows the same group.
 
-It never starts a run, opens a PR or edits the plan; the plan-mutating MCP tools
+A reader never starts a run, opens a PR or edits the plan (an admin does, see "What it can change"); the plan-mutating MCP tools
 (`SET_STATUS` …) stay refused, as on a read-only `parity mcp`.
 
 Task status comes only from `task-status` events the orchestrator records

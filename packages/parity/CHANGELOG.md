@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **A guide from the 0.x plugin to 1.0 (#907).** `docs/moving-to-1.0.md`: where each `/parity:*` command went,
+  how to continue a migration the plugin started in the hub, installing the hub from npm, and what was dropped. The
+  message a 1.x CLI gives a 0.x plugin links it.
 * **A joined worker's times are in the run's record (#1071, #1072).** The hub writes each task's wait in the queue for a
   worker (`wait:worker`, from the offer to its start, with what held it when it knows: `busy`, `no-browser`,
   `no-role`, `no-account`), and keeps the checkout, install and command spans the worker sends back, under its task

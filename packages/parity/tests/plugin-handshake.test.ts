@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { INHERITED } from "../src/hub/dispatch.ts";
@@ -29,6 +29,10 @@ describe("pluginRefusal (#907)", () => {
       expect(why).toContain("0.36.7");
       expect(why).toContain("@decocms/parity@0");
       expect(why).toContain("parity hub");
+      // The guide it links is a file of this repository.
+      const guide = /github\.com\/decocms\/parity\/blob\/main\/(\S+)$/.exec(why ?? "")?.[1];
+      expect(guide).toBe("packages/parity/docs/moving-to-1.0.md");
+      expect(existsSync(resolve(__dirname, "../../..", guide as string)), guide).toBe(true);
       expect(why?.split(/\.\s/).length, "one sentence").toBe(1);
     }
   });
