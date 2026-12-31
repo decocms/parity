@@ -53,7 +53,8 @@ const ParkLine = z.object({
   status: z.literal("open"),
   kind: z.enum(["judgement", "hard-stop", "credential"]),
   phase: z.string().min(1),
-  question: z.string().trim().min(1).max(2000),
+  // Room for a list the owner decides on whole (a page's field mapping): one refused here fails its step on every retry.
+  question: z.string().trim().min(1).max(12_000),
   options: z.array(z.string().trim().min(1)).default([]),
   applied: z.string().trim().min(1),
   blocks: z.string().trim().min(1),

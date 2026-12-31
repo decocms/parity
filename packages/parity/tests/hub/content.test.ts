@@ -304,6 +304,23 @@ describe("the content phase", () => {
     expect(readEvents(r.dir).filter((e) => e.type === "decision")).toEqual([]);
   });
 
+  it("asks about a long mapping whole: a question that cannot be parked would fail every retry", async () => {
+    const mapping = Array.from({ length: 60 }, (_, i) => ({
+      ...{ from: `Hero.field${i}`, to: `Hero.renamed${i}` },
+      why: "the port renamed this field to the name the target's schema uses",
+    }));
+    const c = cms({
+      answer: (page) =>
+        page === "/"
+          ? result({ ok: false, entry: null, commit: null, mapping })
+          : result({ entry: ENTRY[page] }),
+    });
+    expect((await run(c)).status).not.toBe("failed");
+    const [q] = readQuestions(r.dir).filter((x) => x.blocks === "content: mapping /");
+    expect(q?.question?.length).toBeGreaterThan(2000);
+    expect(q?.question).toContain("Hero.field59");
+  });
+
   it("leaves the page code when the owner declines its mapping", async () => {
     const mapping = [{ from: "Hero.subtitle", to: null, why: "dropped as as-is" }];
     const c = cms({
