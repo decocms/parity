@@ -567,9 +567,13 @@ resetAt?}` event:
 - Then, once per migration: `parity cms export --branch main` recorded as `cms.snapshot`, and one branch recorded as
   `cms.branchId` (found by name when a run died before recording it, never `main`). Each page is a
   `content-dispatch` then a `content-page {page, status, reason, entry?, commit?, question?}` event. A page is
-  `written` only when `push` did not say it renders nothing and `parity cms status --branch` lists its entry as new
-  or changed; otherwise it is `failed`, left `code` with the reason, and sent again once at most. A written page keeps
-  its status: the page loop's measurement closes it.
+  `written` only when `parity cms status --branch` lists its entry as new or changed and the entry pulled from the
+  branch is the page's: its slug is the page's path (a trailing slash, case and other locales aside) and it has the
+  source's sections; otherwise it is `failed`, left `code` with the reason, and sent again once at most. A section counts
+  as missing only when the target's `cms/faststore/pages/` declares one of that name for the content type and no mapping
+  moved it. What could not be compared is in the event's `unchecked`: always the rendering, because `push` can check
+  that only for published content (`rendered: null` on a branch). A written page keeps its status: the page loop's
+  measurement closes it.
 - A field split, renamed or dropped: with `decisions: delegated`, `cms-writer` writes the conservative mapping and each
   is a `decision` event with `delegated: true`; with `owner`, that page parks `content: mapping <page>` (answer
   `write` or `leave`) and the others go on, also when the agent wrote the mapping without waiting: the page is `held`,

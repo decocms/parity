@@ -10,8 +10,9 @@
  *     wrote nothing because it found nothing ends `unsourced`, never `written`.
  *   - Order: the CMS snapshot (`cms export --branch main`) before the first write, recorded as `cms.snapshot` and
  *     never taken again; one working branch, recorded as `cms.branchId`, never `main`; then one `cms-writer` per page;
- *     then the read back (`cms status` lists the entry as new or changed, and `push` did not say it renders nothing);
- *     then the page's status. Publishing to production is not in this file.
+ *     then the read back (`cms status` lists the entry as new or changed, and the entry pulled from the branch answers
+ *     the page's path and holds the source's sections, as far as their names can be compared: `compareEntry`); then the
+ *     page's status. Publishing to production is not in this file.
  *   - "Never `main`" is a rule of the tools, not of the credential. The organization's CMS token opens the whole
  *     account, and it is in the agent's environment. What holds it: the CLI refuses `main` without `--allow-main`, the
  *     agent is told never to pass it, and the dispatch policy holds a command that would for the owner
@@ -31,7 +32,7 @@
  *   - A written page keeps its status: `done` without a measurement is a person's decision to the run router
  *     (`run-router.ts`, "A person's `done`"), and the page loop that measures it is what closes it.
  */
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { z } from "zod";
@@ -108,6 +109,73 @@ const Answer = z.object({
   login: z.boolean().optional(),
   mapping: Mapping.optional(),
 });
+
+/** A section's name, without its path or its field: `site/sections/Hero.tsx` and `Hero.subtitle` are both `Hero`. */
+const sectionName = (s: string) => s.split(/[.[]/)[0]?.split("/").at(-1) ?? s;
+const plain = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+const strings = (v: unknown): string[] =>
+  typeof v === "string" ? [v] : v && typeof v === "object" ? Object.values(v).flatMap(strings) : [];
+
+/**
+ * Whether a pulled entry is this page's and holds its content: `wrong` when it shows that it is not, `unchecked` for
+ * what it cannot show. A section counts as missing only when the target declares one of that name for the content type
+ * (`declared`, null = not readable) and no mapping moved it: the porter may have renamed it, and a header or a lazy
+ * wrapper of the source is no section of the page's entry.
+ */
+function compareEntry(
+  data: Json,
+  page: { path: string; contentType: string; sections: string[] },
+  declared: string[] | null,
+  mapping: z.infer<typeof Mapping>,
+): { wrong?: string; unchecked: string[] } {
+  const unchecked: string[] = [];
+  const same = (s: string) => normPath(s).toLowerCase() === normPath(page.path).toLowerCase();
+  // A leaf is a plain value, or a locale switch with a value per locale: any locale's counts.
+  const slugs = [data.slug, data.seo?.slug]
+    .flatMap((v) => strings(v && typeof v === "object" ? [v.defaultCase, v.cases] : v))
+    .filter(Boolean);
+  if (!slugs.length) {
+    // A home or a search page has one entry and no slug. A landing page is found by nothing else.
+    if (page.contentType === "landingPage") return { wrong: "has no slug", unchecked };
+    unchecked.push("slug");
+  } else if (!slugs.some(same))
+    return { wrong: `answers ${slugs[0]}, not ${page.path}`, unchecked };
+
+  // A flat list or a keyed collection; an array has a `values` of its own.
+  const list: Json[] = Array.isArray(data.sections)
+    ? data.sections
+    : Object.values(data.sections?.values ?? {});
+  const has = new Set(list.map((s) => plain(String(s?.$componentKey ?? ""))));
+  has.delete("");
+  if (page.sections.length && !has.size) return { wrong: "has no section", unchecked };
+  const known = new Set(declared?.map(plain));
+  const missing: string[] = [];
+  for (const name of new Set(page.sections.map(sectionName))) {
+    const key = plain(name);
+    if (has.has(key)) continue;
+    const moved = mapping.some(
+      (m) =>
+        plain(sectionName(m.from)) === key &&
+        (m.to ? plain(sectionName(m.to)) !== key : !/[.[]/.test(m.from.replace(/\.[jt]sx?$/, ""))),
+    );
+    if (known.has(key) && !moved) missing.push(name);
+    else unchecked.push(`section ${name}`);
+  }
+  return missing.length ? { wrong: `lacks ${missing.join(", ")}`, unchecked } : { unchecked };
+}
+
+/** The sections the target's code declares for a content type: the file `parity cms doctor` reads, the same way. */
+function declaredSections(tree: string, contentType: string): string[] | null {
+  const pages = join(tree, "cms", "faststore", "pages");
+  const wanted = `cms_content_type__${contentType}.jsonc`.toLowerCase();
+  const file = existsSync(pages) && readdirSync(pages).find((f) => f.toLowerCase() === wanted);
+  if (!file) return null;
+  // Scanned, not parsed: it is JSONC. Before `sections` there is only what the type extends.
+  const text = readFileSync(join(pages, file), "utf8");
+  const at = text.indexOf('"sections"');
+  if (at < 0) return null;
+  return [...text.slice(at).matchAll(/"#\/components\/([\w-]+)"/g)].map((m) => m[1] as string);
+}
 
 /** `parity cms` as a child of this process, with the organization's CMS credential and nothing of the machine's. */
 export const cmsProcess =
@@ -556,16 +624,18 @@ export async function runContent(
         });
         continue;
       }
-      // ---- the read back: the entry is on the branch, and push did not say it renders nothing ----------------
-      if (a.rendered === false || (a.rendered !== true && a.commit)) {
-        pageEnd("failed", `written as ${a.commit}, and not verified to render: ${a.signal}`, {
+      // ---- the read back: the entry is on the branch, it is this page's, and it holds the page's sections ----
+      // `null` is all `push` can say on a branch: it checks the data plane, which serves only what is published. So
+      // it fails nothing here, and the page is recorded with its rendering unchecked.
+      if (a.rendered === false) {
+        pageEnd("failed", `written as ${a.commit}, and push says it renders nothing: ${a.signal}`, {
           entry: a.entry,
           commit: a.commit,
         });
         continue;
       }
       const status = await deps.cms(["status", "--branch", branch, "--json"], signal);
-      let listed: Array<{ id?: unknown; tag?: unknown }> = [];
+      let listed: Array<{ id?: unknown; tag?: unknown; contentTypeId?: unknown }> = [];
       try {
         listed = JSON.parse(status.out)?.entries ?? [];
       } catch {}
@@ -582,6 +652,35 @@ export async function runContent(
         );
         continue;
       }
+      const contentType = String(on.contentTypeId ?? a.contentType ?? "");
+      const file = join(work, "entry.json");
+      rmSync(file, { force: true });
+      const pulled = await deps.cms(
+        [
+          ...["pull", "--content-type", contentType, "--entry", a.entry],
+          ...["--branch", branch, "--out", file, "--json"],
+        ],
+        signal,
+      );
+      const data = pulled.exit === 0 ? readJson<Json>(file)?.data : undefined;
+      const seen = data
+        ? compareEntry(
+            data,
+            { path, contentType, sections: source.sections.map((s) => s.type) },
+            declaredSections(tree, contentType),
+            mapping,
+          )
+        : null;
+      if (!seen || seen.wrong) {
+        pageEnd(
+          "failed",
+          seen
+            ? `the entry ${a.entry} on the branch is not this page's content: it ${seen.wrong}`
+            : `the entry ${a.entry} could not be pulled back from the branch: ${said(pulled)}`,
+          { entry: a.entry, commit: a.commit },
+        );
+        continue;
+      }
       if (state.autonomy?.decisions === "delegated" && !approved)
         for (const m of mapping)
           emitEvent(dir, "decision", {
@@ -591,8 +690,9 @@ export async function runContent(
           });
       pageEnd("written", a.signal, {
         entry: a.entry,
-        contentType: a.contentType ?? null,
+        contentType: contentType || null,
         commit: a.commit,
+        unchecked: [...seen.unchecked, ...(a.rendered === true ? [] : ["rendering"])],
       });
       written.push(path);
     }
