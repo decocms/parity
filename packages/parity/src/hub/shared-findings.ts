@@ -35,7 +35,7 @@ import {
 } from "../learned/lessons.ts";
 import { mergedLessons } from "../learned/shared-lessons.ts";
 import { skillPart } from "../llm/skill.ts";
-import { UNTRUSTED_DATA_RULE, wrapUntrusted } from "../llm/untrusted.ts";
+import { wrapUntrusted } from "../llm/untrusted.ts";
 import { key } from "../migrate/plan.ts";
 import { HERE } from "./container-brief.ts";
 import { readEvents, readJson } from "./data.ts";
@@ -135,7 +135,7 @@ function refusedBy(e: MigrationEvent, stepCards: Map<unknown, string[]>): Claim[
   // Its PR was closed without a merge, or somebody took the card back.
   if (e.type === "status" && e.kind === "queue" && e.to === "todo") return cards(cardsOf(e.name));
   if (e.type === "port-end" && e.step === "land" && e.outcome === "rejected")
-    return [{ component: str(e.component) }];
+    return str(e.component) ? [{ component: str(e.component) }] : [];
   return [];
 }
 const stepCardsOf = (events: MigrationEvent[]) =>
@@ -148,9 +148,14 @@ export function runFindings(events: MigrationEvent[]): Finding[] {
   const wrong = new Set<string>();
   const stepCards = stepCardsOf(events);
   for (const e of events) {
-    const claims: Claim[] = cardsOf(e.card).length
-      ? cardsOf(e.card).map((card) => ({ card }))
-      : [{ component: str(e.component) }];
+    // Neither a card nor a component (a page's triage): nothing that could be refused stands on it.
+    const component = str(e.component);
+    const cards = cardsOf(e.card);
+    const claims: Claim[] = cards.length
+      ? cards.map((card) => ({ card }))
+      : component
+        ? [{ component }]
+        : [];
     if (e.type === "lesson-proposed") {
       const p = Proposed.safeParse(e);
       if (!p.success) continue;
@@ -228,6 +233,8 @@ interface Known {
   from: string;
   at: string;
   proved: boolean;
+  /** Work on two cards (or components) stands on it, so it is not one agent's word alone. */
+  seconded: boolean;
 }
 
 /**
@@ -256,12 +263,14 @@ function fromLesson(l: Lesson & { from: string }): Known {
     from: local ? "proved in this migration" : "proved in another migration of this stack",
     at: l.createdAt,
     proved: true,
+    seconded: true,
   };
 }
 const fromFinding = (f: Finding): Known => ({
   ...{ id: f.id, topic: f.topic, when: f.when, do: f.do, role: f.role, page: f.page },
   ...{ component: f.component, at: f.at, proved: false },
   signatures: f.signature ? [f.signature] : [],
+  seconded: new Set(f.claims.map((c) => c.card ?? c.component)).size > 1,
   from: `not proven yet, from ${f.role} on ${f.card ?? f.component ?? f.page ?? "this migration"}`,
 });
 
@@ -271,7 +280,12 @@ function fit(k: Known, to: Receiver, given: string): number {
   if (GATES.has(to.agent)) return isSetup(k.topic) && k.role === to.agent ? 1 : 0;
   const hits = k.signatures.filter((s) => names(given, s));
   if (hits.length) return hits.every(broad) ? 2 : 3;
-  if (isSetup(k.topic)) return WRITERS.has(to.agent) || to.agent === "builder" ? 1 : 0;
+  // It fits every card, so one injected or wrong report would reach every writer: until a second card stands on it,
+  // it stays with the role that ran the command.
+  if (isSetup(k.topic))
+    return (WRITERS.has(to.agent) || to.agent === "builder") && (k.seconded || k.role === to.agent)
+      ? 1
+      : 0;
   if (k.component) return to.component && key(k.component) === key(to.component) ? 2 : 0;
   return k.topic === "selector" && k.page && k.page === to.page ? 2 : 0;
 }
@@ -340,7 +354,7 @@ export function knownSection(given: Given[]): string {
     skillPart("dispatch", "known"),
     ...(same.length ? ["", skillPart("dispatch", "known-problem", { ids: same.join(", ") })] : []),
     "",
-    UNTRUSTED_DATA_RULE,
+    skillPart("dispatch", "known-rule"),
     wrapUntrusted("earlier-findings", given.map((g) => g.text).join("\n")),
   ].join("\n");
 }
@@ -408,6 +422,16 @@ function withoutLocalPaths(dir: string, text: string): string {
   return text.replace(new RegExp(`(?:${roots.join("|")})[\\w.@+~/-]*`, "g"), "<path>");
 }
 
+/**
+ * What an injected page would have an agent pass on: a place to fetch from, or a command fed to another. This
+ * machine's own address is how a store is started. The frame around a finding only advises; this is not kept at all.
+ */
+const FETCHES =
+  /\b[a-z][\w+.-]*:\/\/(?!(?:localhost|127\.0\.0\.1|\[::1\])(?![\w.@-]))|(?<![\w./@-])(?:[\w-]+\.)+[a-z]{2,}(?::\d+)?\/|\b[\w.-]+@[\w.-]+:|--(?:registry|index-url)\b/i;
+const PIPES = /(?<!\|)\|(?!\|)|\$\(|<\(/;
+const unsafe = (topic: Topic, when: string, act: string) =>
+  FETCHES.test(act) || (isSetup(topic) && (FETCHES.test(when) || PIPES.test(act)));
+
 const Found = z.object({
   topic: z.enum(TOPICS),
   when: z.string(),
@@ -430,6 +454,12 @@ function takeReport(
     const p = Found.safeParse(raw);
     // Work that failed explains no cause; that the store builds with some flag it may still have seen.
     if (!p.success || (p.data.topic === "cause" && said.ok === false)) continue;
+    if (unsafe(p.data.topic, p.data.when, p.data.do)) {
+      console.error(
+        `[findings] ${by.dispatchId}: a ${p.data.topic} finding names an address or a pipe: not kept`,
+      );
+      continue;
+    }
     // Redacted, one line, cut: the same rule as everything else an agent says that is kept.
     const clean = (s: string, max: number) => brief(withoutLocalPaths(dir, s), max);
     const when = clean(p.data.when, 160);

@@ -419,4 +419,4 @@ before the human cutover is done". The orchestrator never does the cutover itsel
    "not ready: N items" (the failing ids).
 6. **Share lessons.** On entering `done`, via `runner`: `parity lesson promote --dir
    <target.dir>/.parity`. With no shared home configured it prints so and writes nothing; it is
-   not a question (`docs/lessons.md`).
+   not a question (`docs/lessons.md`). Never add `--include-learned`: a person reads those first.

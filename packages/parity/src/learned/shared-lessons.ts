@@ -30,8 +30,8 @@ const key = (l: Pick<Lesson, "cue" | "action">) => `${norm(l.cue)}\u0000${norm(l
 const rowKey = (e: Evidence) => `${e.origin ?? ""}\u0000${e.run}\u0000${e.ref}`;
 
 /**
- * What of a lesson may leave its migration. One written by a person goes as they wrote it. One the hub learned
- * holds an agent's words about a store nobody re-read: only how a stack is run travels (never a selector or a cause,
+ * What of a lesson may leave its migration. One written by a person goes as they wrote it. One the hub learned goes
+ * only when a person asked for those (`promoteLessons`), and holds an agent's words about a store nobody re-read: only how a stack is run travels (never a selector or a cause,
  * which are about that store's pages), and without its hosts and the names in its repository and address.
  */
 function shareable(dir: string, l: Lesson): Pick<Lesson, "cue" | "action" | "match"> | null {
@@ -40,9 +40,16 @@ function shareable(dir: string, l: Lesson): Pick<Lesson, "cue" | "action" | "mat
   let own: string[] = [];
   try {
     const { source, target } = JSON.parse(readFileSync(join(dir, "migration.json"), "utf8"));
-    own = [target?.repo, source?.prodUrl]
+    // A checkout's path names folders of this machine; its last one is the repository's name.
+    const from = String(source?.repo ?? "")
+      .replace(/\/+$/, "")
+      .replace(/\.git$/, "");
+    const repo = /^[/~.]/.test(from) ? from.split("/").at(-1) : from;
+    own = [target?.repo, source?.prodUrl, repo]
       .flatMap((s) => String(s ?? "").split(/[^\w-]+/))
-      .filter((w) => w.length > 3 && !/^https?$/.test(w));
+      .filter((w) => w.length > 3 && !/^https?$/.test(w))
+      // The longest first: `store` taken out of `oldstore` would leave half a name behind.
+      .sort((a, b) => b.length - a.length);
   } catch {
     return null; // whose names to take out is not known
   }
@@ -57,15 +64,27 @@ function shareable(dir: string, l: Lesson): Pick<Lesson, "cue" | "action" | "mat
 
 export type PromoteResult =
   | { ok: false; reason: "no-home" | "no-stack" }
-  | { ok: true; path: string; origin: string; added: number; merged: number; rows: number };
+  | {
+      ok: true;
+      path: string;
+      origin: string;
+      added: number;
+      merged: number;
+      rows: number;
+      /** Learned by the hub and could travel, but nobody asked for them (`learned`). */
+      held: number;
+    };
 
 /**
  * Merge this migration's active lessons that still have live evidence into the shared file. Only
  * live rows travel: a withdrawn row proves nothing anywhere. A match is an ACTIVE shared lesson with
  * the same normalised cue + action; a retired one is never revived (nothing un-retires
  * automatically), so the lesson is added fresh beside it.
+ *
+ * `learned`: also the ones the hub learned. The record proves the change behind one, not its words, which an agent
+ * wrote after reading pages nobody controls: a person reads them before another migration follows them.
  */
-export function promoteLessons(dir: string): PromoteResult {
+export function promoteLessons(dir: string, o: { learned?: boolean } = {}): PromoteResult {
   const store = sharedStore(dir);
   if (!store) return { ok: false, reason: lessonsHome(dir) ? "no-stack" : "no-home" };
   // ponytail: read-merge-write with no lock; two migrations promoting the same stack in the same
@@ -75,10 +94,15 @@ export function promoteLessons(dir: string): PromoteResult {
   let added = 0;
   let merged = 0;
   let rows = 0;
+  let held = 0;
   for (const l of readLessons(dir)) {
     const live = l.evidence.filter(isLive).map((e) => ({ ...e, origin: store.origin }));
     const out = shareable(dir, l);
     if (l.status !== "active" || !live.length || !out) continue;
+    if (l.match && !o.learned) {
+      held++;
+      continue;
+    }
     const hit = shared.find((s) => s.status === "active" && key(s) === key(out));
     if (!hit) {
       const n = Math.max(0, ...shared.map((s) => Number(s.id.slice(2)))) + 1;
@@ -102,7 +126,7 @@ export function promoteLessons(dir: string): PromoteResult {
     rows += fresh.length;
   }
   if (added || merged) saveLessonsFile(store.path, shared);
-  return { ok: true, path: store.path, origin: store.origin, added, merged, rows };
+  return { ok: true, path: store.path, origin: store.origin, added, merged, rows, held };
 }
 
 export type ListedLesson = Lesson & { from: string };

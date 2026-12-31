@@ -1572,6 +1572,10 @@ program
         "Merge active lessons with live evidence into the shared home (PARITY_LESSONS_HOME / .parityrc.json lessonsHome), keyed by source → target stack. A no-op with no home.",
       )
       .option("--dir <dir>", "The target's .parity/", ".parity")
+      .option(
+        "--include-learned",
+        "Also the lessons the hub learned from agents' reports: read them first, other migrations will follow them",
+      )
       .action((opts) => {
         process.exit(lessonPromoteCommand(opts));
       }),
