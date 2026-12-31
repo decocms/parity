@@ -138,6 +138,18 @@ describe("review-verdict from a gate's stop", () => {
     ]);
   });
 
+  it("a defect it named is a change to make, whole, even when it could not measure the rest", () => {
+    const dir = migration();
+    const what = `Restore the desktop layout. ${"The rule is in the shared sheet. ".repeat(12)}Edit only that one.`;
+    stop(dir, "t2", "parity:qa", "card: C1\nqa", "g2", {
+      ...{ approved: false, verdict: "inconclusive", findings: ["mobile: not measured"] },
+      blockers: [{ rule: "layout", file: "src/a.tsx:3", what }],
+    });
+    const v = events(dir).filter((e) => e.type === "review-verdict");
+    expect(v.map((e) => [e.verdict, e.keys])).toEqual([["changes", ["src/a.tsx|layout"]]]);
+    expect(v[0]?.reasons[0]).toContain("Edit only that one.");
+  });
+
   it("writes none when the gate judged nothing: no PARITY_RESULT, counts only, a producer, no `approved`", () => {
     const dir = migration();
     stop(dir, "t1", "parity:reviewer", "card: C1\nr", "g1");
