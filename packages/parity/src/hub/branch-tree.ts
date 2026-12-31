@@ -100,9 +100,12 @@ export interface BranchTree {
   publish: (o?: { by?: string }) => Promise<Published>;
 }
 
-/** What a repository holds before anyone wrote code in it: `gh repo create --add-readme` and git's own files. */
+/**
+ * What a repository holds before anyone wrote code in it: `gh repo create --add-readme`, git's own files, and parity's
+ * settings, which a person may commit first. Read as code, those skip the template without a word.
+ */
 const NOT_CODE =
-  /^(readme|license|licence|copying)(\..*)?$|^\.git(ignore|attributes|hub)$|^\.parity$/i;
+  /^(readme|license|licence|copying)(\..*)?$|^\.git(ignore|attributes|hub)$|^\.parity(ignore|rc\.json)?$/i;
 
 /** The top-level names of a branch that are code: a step that scaffolds never writes over one. */
 export const codeIn = (lsTree: string): string[] =>
