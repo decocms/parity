@@ -101,10 +101,10 @@ if it is still open.
   the template's example brand theme + assets. Fall back to bare `vtex-sites/starter.store`
   only if the template is unavailable (ports come out monolithic). See
   `target-faststore-v4/SKILL.md`.
-- **FastStore Next**: scaffold by **copying the code** from
-  `deco-sites/faststore-next-template` (Next.js App Router on `@faststore/api`/
-  `sdk`/`ui`, no `@faststore/cli`/`core` — Deco CMS decofiles as the content
-  source). Clone, copy the tree, re-init git, set the new remote. Then set
+- **FastStore + decofile** (`faststore-deco-file`): scaffold by **copying the code** from
+  `deco-sites/faststore-next-template` (Next.js App Router + `@decocms/nextjs`, no
+  `@faststore/cli`/`core` — Deco CMS decofiles as the content source; commerce is
+  ported per migration). Clone, copy the tree, re-init git, set the new remote. Then set
   `discovery.config.js`'s `api.storeId` (public, client-bundled — not a
   secret) to the source VTEX account. See `skills/target-faststore-deco-file/SKILL.md`
   for the full bootstrap, including the ADR on when this target applies vs

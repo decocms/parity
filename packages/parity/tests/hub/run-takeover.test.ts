@@ -162,6 +162,8 @@ function kept(dir: string, before: ReturnType<typeof recordOf>) {
 function pluginSite(over: object, pages = ["/"]) {
   const s = site({ autonomy: AUTONOMY, budget: BUDGET, ...over }, pages);
   cleanup = s.cleanup;
+  // These are about what the plugin left; the inventory a taken-over run starts with is `run-loop.test.ts`'s.
+  emitEvent(s.dir, "inventory-end", { status: "complete", reason: "the fixture's" });
   return s;
 }
 const loop = (
@@ -210,6 +212,8 @@ describe("taking over a run the plugin started", () => {
       expect(runSettings(state(s.dir))).toEqual({
         navigation: "as-source",
         rendering: "as-source",
+        // Younger than the plugin's contract and opt-in: no rule about the HTML.
+        markup: null,
       });
 
       const discovery = never("discovery");
@@ -217,6 +221,7 @@ describe("taking over a run the plugin started", () => {
         steps: {
           discovery,
           plan: async () => emitEvent(s.dir, "plan-end", { status: "planned" }),
+          golden: async () => emitEvent(s.dir, "golden-end", { status: "recorded" }),
           "target-repo": async () => {
             const q = parkQuestion(s.dir, {
               ...{
@@ -236,7 +241,7 @@ describe("taking over a run the plugin started", () => {
           },
         },
       });
-      expect(out.decisions).toEqual(["plan #1", "phase repo-setup", "target-repo #1"]);
+      expect(out.decisions).toEqual(["plan #1", "golden #1", "phase repo-setup", "target-repo #1"]);
       expect(out).toMatchObject({ end: "waiting", why: "answer" });
       expect(discovery).not.toHaveBeenCalled();
       expect(state(s.dir).autonomy.confirmedAt).toBe(AUTONOMY.confirmedAt);
@@ -249,6 +254,7 @@ describe("taking over a run the plugin started", () => {
     async () => {
       const p = store({ autonomy: AUTONOMY, budget: BUDGET });
       cleanup = p.cleanup;
+      emitEvent(p.dir, "inventory-end", { status: "complete", reason: "the fixture's" });
       // `phases/porting.md`: each porter that finished is `done` through `parity plan set-status`; Hero was left
       // `partial` (its registration missing); Card's porter started and its session died.
       p.plan(

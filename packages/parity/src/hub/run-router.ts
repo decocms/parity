@@ -12,7 +12,7 @@
  * by getting a line in `BY_CODE` (or `BY_STEPS`, for a phase made of steps), and losing its row in `BY_HAND`.
  */
 import { normPath } from "../migrate/coverage.ts";
-import { type MigrationPlan, type PageStatus, isExpired } from "../migrate/plan.ts";
+import { type MigrationPlan, type PageStatus, type PlanPage, isExpired } from "../migrate/plan.ts";
 import { transpilerFor } from "../migrate/targets/index.ts";
 import type { ParkInput, Question } from "../questions.ts";
 import { type RoutesResolution, inScope } from "../scope/routes.ts";
@@ -22,6 +22,7 @@ import { devServer, heldBlocks } from "./go-live-sources.ts";
 import type { nextAfterGoLiveSources } from "./go-live-sources.ts";
 import type { nextAfterVerification } from "./round-verify.ts";
 import { sorted } from "./router.ts";
+import { awaitsSlice } from "./slices.ts";
 
 /** One page loop, from its `page-loop-start` / `page-loop-end` events. No `end`: it never wrote one. */
 export interface PageLoopRun {
@@ -48,6 +49,8 @@ export const STEP_ENDS = {
   discovery: { event: "discovery-end", done: ["discovered"] },
   /** `runPlan` (`plan-step.ts`): capture of the routes in scope, merged into the plan. */
   plan: { event: "plan-end", done: ["planned"] },
+  /** `runGolden` (`golden-step.ts`): production recorded once, before anything is ported; a recording there is kept. */
+  golden: { event: "golden-end", done: ["recorded", "kept"] },
   /** `runTargetRepo` (`target-repo.ts`): adopt or create the repository, its branch, Actions off. */
   "target-repo": { event: "target-repo-end", done: ["ready"] },
   /** `runTemplateBootstrap` (`template-bootstrap.ts`): the template and the starter theme, or why none. */
@@ -79,6 +82,11 @@ export const STEP_ENDS = {
    * verified; or why no catalog moves. Accepted differences are `loaded`, said with their count in its reason.
    */
   catalog: { event: "catalog-end", done: ["loaded", "skipped"] },
+  /**
+   * `runInventory` (`inventory-step.ts`): every route and section of production. `partial` (a bound stopped it) goes
+   * on and says what it left; `skipped` is a design with no production site.
+   */
+  inventory: { event: "inventory-end", done: ["complete", "partial", "skipped"] },
 } as const satisfies Record<string, { event: string; done: readonly string[] }>;
 export type StepId = keyof typeof STEP_ENDS;
 /**
@@ -134,6 +142,13 @@ export interface RunState {
   loops: PageLoopRun[];
   /** Each step's ends, oldest first. A step killed before its end left none. */
   steps: Partial<Record<StepId, StepRun[]>>;
+  /** The pages of each slice porting was entered for (`slicesOf`); none = the run does not port by slices. */
+  slices?: string[][];
+  /**
+   * Steps this run loop started in the background and whose end it has not seen (`BACKGROUND` in `run-loop.ts`).
+   * Only the live loop knows: a loop that was killed left none running, and the router starts them again.
+   */
+  running?: RunStep[];
   /**
    * Each porting, from its `porting-start` / `porting-end`, oldest first; no `end` = it was killed. `questions`:
    * the ones open when it ended, which it may be waiting on although another part of the run parked them.
@@ -225,7 +240,8 @@ export type RunDecision = {
   /** The pages this decision leaves for later, with why. */
   deferred: Deferred[];
 } & (
-  | { do: "step"; step: "phase"; to: string }
+  /** `slice`: the pages `porting` is entered for (`slices.ts`). */
+  | { do: "step"; step: "phase"; to: string; slice?: string[] }
   | {
       do: "step";
       step: "close";
@@ -261,7 +277,7 @@ export type RunDecision = {
   | {
       do: "wait";
       /** `contract`: the owner confirms the run contract in the hub; nothing in the run can do it. */
-      for: "answer" | "page" | "lease" | "limit" | "contract";
+      for: "answer" | "page" | "lease" | "limit" | "contract" | "step";
       on: string[];
       /** `limit`: epoch ms when the limit is tried again; the record it comes from is in `facts`. */
       until?: number;
@@ -296,6 +312,8 @@ export const LIMIT_PROBE_MS = 30 * 60_000;
 export const MAX_LIMIT_TRIES = 12;
 /** `phases/pages.md`, "Order": after the milestones, the rest of the site by kind. */
 const KIND_ORDER = ["home", "plp", "pdp"];
+/** The same for a run that ports by slices (`slices.ts`), inside a milestone too: the product page first. */
+const SLICE_ORDER = ["home", "pdp", "plp", "search"];
 
 /**
  * What a person does for each phase the hub cannot run yet, and where the run may go after it (the phase
@@ -339,11 +357,21 @@ const BY_STEPS: Record<
   }
 > = {
   discovery: { steps: ["discovery"], next: () => "reconcile" },
-  reconcile: { steps: ["plan"], next: () => "repo-setup" },
+  // The plan is cut from the inventory (`steps` waits for it there). While that is still read, the target repository,
+  // which needs only the contract, is set up. Production is recorded once the plan names its pages.
+  reconcile: {
+    steps: (s) =>
+      s.steps.inventory?.at(-1)?.status === "done"
+        ? ["plan", "golden"]
+        : ["target-repo", "plan", "golden"],
+    next: () => "repo-setup",
+  },
   // The notes are read and handed to the owner as questions; turning one into a plan change stays theirs.
   "client-notes": { steps: ["client-notes"], next: () => "repo-setup" },
   "repo-setup": {
-    steps: ["target-repo"],
+    // Unless `reconcile` did it while the inventory ran.
+    steps: (s) => (setUpInReconcile(s) ? [] : ["target-repo"]),
+    none: () => "the target repository is set up",
     // `framework-upgrade.md`: an upgrade in place has a scaffold already, and goes there instead.
     next: (s) => (s.kind === "framework-upgrade" ? "framework-upgrade" : "template-bootstrap"),
   },
@@ -384,6 +412,14 @@ const BY_STEPS: Record<
     next: () => "build-green",
   },
 };
+/** The target is ready and no step that builds on it ran since: then somebody sent the run back to do it again. */
+const setUpInReconcile = (s: RunState) => {
+  const repo = s.steps["target-repo"]?.at(-1);
+  const later = [...(s.steps.template ?? []), ...(s.steps["framework-upgrade"] ?? [])];
+  return repo?.status === "done" && !later.some((d) => d.atMs > repo.atMs);
+};
+const rank = (p: PlanPage, kinds: string[]) =>
+  kinds.includes(p.kind) ? kinds.indexOf(p.kind) : kinds.length;
 const pairOf = (s: RunState) => `${s.pair.source ?? "unknown"} → ${s.pair.target ?? "unknown"}`;
 /** The pair's transpiler by name; null = none, or a pair not recorded. */
 function transpiler(s: RunState): string | null {
@@ -406,6 +442,13 @@ const BY_PORTING: Record<string, (s: RunState) => string> = {
       ? "framework-upgrade"
       : "content",
 };
+/** The phases that read the inventory: they do not start before it went through. The `plan` step reads it too. */
+const NEEDS_INVENTORY: ReadonlySet<string> = new Set([
+  "porting",
+  "migrate-script",
+  "build-green",
+  ...LOOP_PHASES,
+]);
 /** Where a step's own question waits when its end names none (a discovery from before it recorded the id). */
 const PARKS: Partial<Record<StepId, string>> = { discovery: "discovery: source" };
 
@@ -606,6 +649,8 @@ export function runRoute(state: RunState): RunDecision {
       `migration.json records no phase, but the run went past discovery (${past.join(", ")}). Set it to where the run stands: \`parity state set phase --json '"<phase>"'\`.`,
       "no phase is recorded on a run that went past discovery",
     );
+  const inv = inventory();
+  if (inv) return inv;
   const coded = BY_CODE[phase];
   if (coded) return coded();
   const hand = BY_HAND[phase];
@@ -646,11 +691,15 @@ export function runRoute(state: RunState): RunDecision {
         do: "step",
         step: "phase",
         to: spec.next(state),
+        ...(spec.next(state) === "porting" ? sliceFrom(pageOrder().find((p) => unclosed(p, null))) : {}),
         reason: list.length
           ? `${list.join(", ")} went through`
           : (spec.none?.(state) ?? "no step to run"),
         facts: Object.fromEntries(list.map((s) => [s, endsOf(s).at(-1)?.atMs])),
       });
+    // Here and not by phase: a run whose plan went through already (cut before this order) waits for nothing new.
+    const inv = step === "plan" ? inventory(true) : null;
+    if (inv) return inv;
     const ends = endsOf(step);
     const last = ends.at(-1);
     const about = { [step]: last ? { at: last.atMs, status: last.status } : null };
@@ -697,6 +746,46 @@ export function runRoute(state: RunState): RunDecision {
       failedTwice(step, ended, about) ??
       say({ do: "run", step, attempt: ends.length + 1, reason: why, facts: about })
     );
+  }
+
+  // ---- the inventory ---------------------------------------------------------------------------
+  /**
+   * The inventory (#1066) is the run's first step once the contract is confirmed, and it runs beside the setup
+   * phases: the run loop starts it and does not wait (`BACKGROUND`), so repo-setup and the template go on meanwhile.
+   * The plan, triage and porting need it: there the router waits for it, and two failures in a row park the question
+   * there, with the last reason. Elsewhere a failure does not hold the setup up. Null = go on.
+   */
+  function inventory(needs = NEEDS_INVENTORY.has(phase)): RunDecision | null {
+    if (!state.confirmed || phase === "done") return null;
+    const ends = state.steps.inventory ?? [];
+    const last = ends.at(-1);
+    if (last?.status === "done") return null;
+    const about = { inventory: last ? { at: last.atMs, status: last.status } : null };
+    if (state.running?.includes("inventory"))
+      return needs
+        ? say({
+            do: "wait",
+            for: "step",
+            on: ["inventory"],
+            reason: `${phase} needs the inventory, which is running`,
+            facts: about,
+          })
+        : null;
+    const twice = failedTwice(
+      "inventory",
+      ends.map((d) => ({ ...d, failed: true })),
+      about,
+    );
+    if (twice) return needs ? twice : null;
+    return say({
+      do: "run",
+      step: "inventory",
+      attempt: ends.length + 1,
+      reason: last
+        ? `the last inventory failed: ${last.reason ?? ""}`
+        : "the inventory did not run yet: it is the run's first step",
+      facts: about,
+    });
   }
 
   // ---- shared by the phases that run code --------------------------------------------------------
@@ -873,6 +962,50 @@ export function runRoute(state: RunState): RunDecision {
   }
 
   // ---- the pages, one at a time ------------------------------------------------------------
+  /** The plan's pages in the order they are worked: the active milestone's, the others', then the rest by kind. */
+  function pageOrder(): PlanPage[] {
+    const sliced = !!state.slices?.length;
+    const byPath = new Map((state.plan?.pages ?? []).map((p) => [normPath(p.path), p]));
+    const order = new Set<PlanPage>();
+    const byKind = (pages: PlanPage[]) =>
+      sorted(
+        pages,
+        (p) => rank(p, sliced ? SLICE_ORDER : KIND_ORDER),
+        (p) => normPath(p.path),
+      );
+    const active = state.milestones.filter((m) => m.id === state.activeMilestone);
+    for (const m of [...active, ...state.milestones.filter((m) => !active.includes(m))]) {
+      const own = m.resolved.flatMap((path) => byPath.get(normPath(path)) ?? []);
+      for (const p of sliced ? [...own.slice(0, 1), ...byKind(own.slice(1))] : own) order.add(p);
+    }
+    for (const p of byKind([...byPath.values()])) order.add(p);
+    return [...order];
+  }
+  function unclosed(p: PlanPage, but: unknown): boolean {
+    const scope = state.routes.state === "valid" ? state.routes.scope : null;
+    return (
+      p !== but &&
+      p.status !== "done" &&
+      p.status !== "skipped" &&
+      (!scope || inScope(normPath(p.path), scope))
+    );
+  }
+  /** The slice `first` opens: that page alone when it is the run's first, else every open page of its kind. */
+  function sliceFrom(first: PlanPage | undefined): { slice?: string[] } {
+    if (!first) return {};
+    const before = new Set((state.slices ?? []).flat());
+    const milestone = (p: PlanPage) =>
+      state.milestones.find((m) => m.resolved.some((x) => normPath(x) === normPath(p.path)))?.id;
+    const goesWith = (p: PlanPage) =>
+      unclosed(p, null) &&
+      !before.has(normPath(p.path)) &&
+      rank(p, SLICE_ORDER) === rank(first, SLICE_ORDER) &&
+      milestone(p) === milestone(first);
+    return {
+      slice: (before.size ? pageOrder().filter(goesWith) : [first]).map((p) => normPath(p.path)),
+    };
+  }
+
   function pages(): RunDecision {
     if (!state.confirmed && state.supervised) return contract();
     if (!state.confirmed)
@@ -901,29 +1034,7 @@ export function runRoute(state: RunState): RunDecision {
       );
 
     const scope = state.routes.state === "valid" ? state.routes.scope : null;
-    const byPath = new Map(plan.pages.map((p) => [normPath(p.path), p]));
-    const order: MigrationPlan["pages"] = [];
-    const add = (p: MigrationPlan["pages"][number] | undefined) => {
-      if (p && !order.includes(p)) order.push(p);
-    };
-    // The active milestone first, then the others in the owner's order, then the rest of the site.
-    const active = state.milestones.filter((m) => m.id === state.activeMilestone);
-    for (const m of [...active, ...state.milestones.filter((m) => !active.includes(m))])
-      for (const path of m.resolved) add(byPath.get(normPath(path)));
-    const rank = (kind: string) =>
-      KIND_ORDER.includes(kind) ? KIND_ORDER.indexOf(kind) : KIND_ORDER.length;
-    for (const p of sorted(
-      plan.pages,
-      (p) => rank(p.kind),
-      (p) => normPath(p.path),
-    ))
-      add(p);
-
-    const unclosed = (p: MigrationPlan["pages"][number], but: unknown) =>
-      p !== but &&
-      p.status !== "done" &&
-      p.status !== "skipped" &&
-      (!scope || inScope(normPath(p.path), scope));
+    const order = pageOrder();
     /**
      * Where the run goes once `row` is closed: the next open page. The milestone stays: it moves only once its
      * verification passed (`advance`), never on its last page closing.
@@ -1006,6 +1117,16 @@ export function runRoute(state: RunState): RunDecision {
           on: [row.claim.by],
           reason: `${row.claim.by} holds ${page}`,
           facts: { page, heartbeatAt: row.claim.heartbeatAt },
+        });
+      // Its slice was not ported yet: every page before it in the order is closed, or waits for a person.
+      if (awaitsSlice(plan, state.slices ?? [], row))
+        return say({
+          do: "step",
+          step: "phase",
+          to: "porting",
+          ...sliceFrom(row),
+          reason: `${page} is the next page, and its components are not ported yet`,
+          facts: { page },
         });
       const mine = loops.filter((l) => normPath(l.page) === page && l.startMs >= openedAt(page));
       const last = mine.at(-1);

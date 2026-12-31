@@ -1,57 +1,59 @@
-## Target: FastStore Next
+## Target: FastStore + decofile (`faststore-deco-file`)
 
-Next.js App Router on `@faststore/api`/`sdk`/`ui` — no `@faststore/cli`/`core`,
-Deco CMS decofiles as the content source. This is a DIFFERENT target from
-`faststore-v4` (which scaffolds `@faststore/cli` + the VTEX Headless CMS) —
-don't mix their playbooks. Load `skills/target-faststore-next/SKILL.md` for
-the full picture; this is the condensed version.
+Next.js App Router with `@decocms/blocks` + `@decocms/nextjs`, content
+authored as decofiles in `.deco/blocks/`. This is a DIFFERENT target from
+`faststore-v4` (`@faststore/cli` + the VTEX Headless CMS): it renders without
+the client's VTEX account, which is why a store whose repository and VTEX IO
+configuration we cannot read comes here. Don't mix their playbooks. Load
+`skills/target-faststore-deco-file/SKILL.md` for the full picture; this is the
+condensed version. The target repo's `CLAUDE.md` overrides both.
 
 ### Bootstrap
-- Scaffold by copying `deco-sites/faststore-next-template` (clone, copy the
-  tree, re-init git, set the new remote) — NOT the bare FastStore starter.
-  It ships the platform layer (PLP pagination/ISR, gradual-cutover proxy,
-  native Synerise+VTEX-fallback search, WebOps deploy accommodations) —
-  reinventing any of those from scratch is exactly what the template exists
-  to avoid.
-- `bun dev` — localhost:3000 · `bun run build` — prod build (runs `generate`
-  first) · `bun run generate:deco` — after adding/changing a section,
-  restart dev after.
-- Set `discovery.config.js`'s `api.storeId` (public, client-bundled — not a
-  secret) to the source VTEX account (the `*.vtexassets.com` subdomain in
-  `blocks.json`, or the account id from `window.__RUNTIME__` on a live
-  vtex-io source).
+- Scaffolded by copying `deco-sites/faststore-next-template` (the hub's
+  template step does it). It ships the shell only: the CMS wiring, a catch-all
+  route, `Header`/`Footer`/`Hero`/`RichText` sections, UI atoms, i18n, robots,
+  sitemap. It does NOT ship commerce (no PLP/PDP/search/cart, no GraphQL BFF):
+  those are ported per migration.
+- The package manager is the template's lockfile's (`yarn.lock` → yarn).
+  `yarn dev` (runs `generate`, then `next dev` on port 3000) ·
+  `yarn generate` (schema + content) · `yarn build` · `yarn typecheck` ·
+  `yarn check:deco`. Never a bare `deco`: `yarn deco <args>`.
+- `discovery.config.js` is public (client-bundled): `api.storeId` is the
+  source VTEX account the detection found. No secret goes there.
 
 ### Styling — Tailwind v4, not SCSS
-No `--fs-*` token contract (that's the other target). A starter
-`@theme` block was generated in this snapshot from the extracted brand
-tokens — merge it into the template's own `src/styles/tailwind.css`
-`@theme inline` block rather than adding a second token layer. Token map
-used: primary/secondary/text/background colors, body/heading fonts, one
-mid-scale radius, first shadow, and the four nearest-canonical breakpoint
-tiers (phone/tablet/notebook/desktop) picked from the extracted breakpoint
-list.
-
-### Icons
-Sprite-based (`public/sprites-v2.svg` + the template's `Icon` component,
-a typed union in `icons.ts`) — not Phosphor, not per-icon SVG files. Add
-missing icons to the sprite + the union type.
+No `--fs-*` token contract (that's the other target). A starter `@theme`
+block was generated from the extracted brand tokens and sits at
+`src/styles/starter-theme.css`, imported by nothing — merge it into the
+template's own `src/styles/tailwind.css` rather than adding a second token
+layer. Token map used: primary/secondary/text/background colors, body/heading
+fonts, one mid-scale radius, first shadow, and the four nearest-canonical
+breakpoint tiers (phone/tablet/notebook/desktop).
 
 ### Brand assets
-Logo/favicon downloaded to `assets/` in this snapshot — the template ships
-a generic placeholder at `public/brand/logo-placeholder.svg`; replace it
-and wire it into `src/components/header/{Desktop,Mobile}Header.tsx`.
+Logo/favicon downloaded to `assets/` in this snapshot; content images the
+capture downloaded are under `assets/content/`. In the target they go under
+`public/` and are referenced by a site-relative path.
 
 ### Where components go — this target's 3-point-invariant equivalent
-Every section needs all three or the CMS silently drops it:
-1. The component in `src/components/sections/<Path>/<Name>.tsx` — its typed
-   `Props` export IS the CMS schema (no separate `.jsonc` to hand-write).
-2. The shim in `src/sections/<Path>.tsx` — thin re-export,
-   `export { default } from "src/components/sections/<Path>/<Name>"`, plus
-   convention exports (`sync`, `layout`, `cache`, …). The file's PATH is
-   the Studio block key.
-3. `bun run generate:deco` to regenerate `.deco/*.gen.*`.
-Global vs page-scoped: `layout = true` sections (Header/Footer) resolve
-once and cache across navigations; everything else is page content.
+Every section needs all of these or the CMS silently drops it:
+1. The component in `src/components/sections/<Name>.tsx`, with a typed,
+   exported `<Name>Props` — that type IS the CMS schema.
+2. Its entry in `.deco/index.ts`: `"site/sections/<Name>.tsx":
+   section<<Name>Props>("site/sections/<Name>.tsx")`. That key is what a
+   decofile's `__resolveType` names.
+3. Its view in `src/sdk/deco/sections.ts` (`SECTIONS`), under the same key.
+Then `yarn generate`, and commit `.deco/schema.gen.json`. Doc comments in
+`.deco/index.ts` and in `Props` become Studio form copy; code notes are line
+comments.
+
+### Content
+Pages are `.deco/blocks/pages-<slug>.json` (`__resolveType: "page"`, `name`,
+`path`, `seo`, `sections`); the header and the footer are their own blocks
+(`Header.json`, `Footer.json`). On a run with no source repository the hub's
+content step writes these from what the capture saw. A section of a written
+page that is not ported yet renders nothing: port it under the key the page
+names, and keep its fields' names.
 
 ### Editability gate (check every ported section)
 Does it read from its decofile, or did the port hardcode the captured
@@ -60,16 +62,25 @@ the component body means a merchant can't edit it in Studio — visually
 identical to prod, but a CMS regression `parity`'s screenshot/HTML diff
 cannot see.
 
+### Commerce — the store's public VTEX APIs, no secret
+Product, listing, search and cart read the store's public endpoints with the
+account name the detection found, which the template step sets as
+`api.storeId` in `discovery.config.js`: the catalog search
+(`/api/catalog_system/pub/products/search`, by slug, category path,
+`fq=productClusterIds:<collection>` or `ft=<term>`) and the checkout
+`orderForm` (`/api/checkout/pub/orderForm`) on
+`<account>.vtexcommercestable.com.br`. Call them from the server (a route
+handler). Nothing here asks for an app key. What needs a shopper's or the
+store's credential (login, order history) is an open item, and does not stop
+the journey up to the cart: link to the store's own login and account pages.
+
 ### Rendering — decide this BEFORE porting the first section
 CMS data renders SSR; product/search data renders CSR when the site uses a
 third-party search provider (its requests are shopper-session-dependent and
-browser-only). This is an architecture decision made once, up front — do
-not let `parity` flag the resulting SSR/CSR delta as a regression against
-a source that server-rendered products.
+browser-only). Do not let `parity` flag the resulting SSR/CSR delta as a
+regression against a source that server-rendered products.
 
 ### Deploy
-WebOps builds straight from `discovery.config.js` + `package.json`
-scripts — no CLI, no deploy workflow to create. Two accommodations that
-look wrong to a generic Node reviewer but are load-bearing: build-time
-tooling sits in `dependencies` (WebOps production installs skip
-`devDependencies`), and branch names can't contain a second `/`.
+No deploy workflow and no `.github/` in a migration repo. The candidate is
+wherever the branch is deployed; until then the page loop measures a dev
+server, and the go-live asks for a deployed URL.

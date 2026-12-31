@@ -30,6 +30,7 @@ import type {
   PortRun,
   PortingState,
 } from "./porting-router.ts";
+import { slicesOf, toPort } from "./slices.ts";
 
 /**
  * PROVISIONAL, like `AGENT_LIMITS`: a guess for a home and a product page (about 20 components), not a
@@ -98,8 +99,9 @@ export function targetFile(
   );
   const rel = /(?:^|\/)sections\/(.+)$/.exec(from)?.[1]?.replace(/\.[jt]sx?$/, ".tsx");
   if (id === "faststore-v4") return `src/components/sections/${name}/${name}.tsx`;
-  if (id === "faststore-deco-file")
-    return `src/components/sections/${rel ?? `${name}/${name}.tsx`}`;
+  // Flat, as the template keeps its own (`Hero.tsx`): the block key `site/sections/<Name>.tsx` a decofile names is
+  // then the file's own path, and a page written before its section was ported still finds it.
+  if (id === "faststore-deco-file") return `src/components/sections/${rel ?? `${name}.tsx`}`;
   if (id !== "tanstack-deco") return null;
   const sections =
     (candidateMajor(targetDir) ?? 8) >= 8 ? "src/sections" : "src/components/sections";
@@ -128,7 +130,7 @@ function unknownSource(
 }
 
 /** The components in scope and why the scope cannot be told, when it cannot. */
-function scopeOf(dir: string, state: Json, plan: MigrationPlan) {
+function scopeOf(dir: string, state: Json, plan: MigrationPlan, events: MigrationEvent[]) {
   const routes = resolveRoutesScope(dir);
   const milestones = loadMilestones(dir).milestones;
   // Without an active one the owner's order says which comes first (`run-router.ts`, the same rule).
@@ -143,7 +145,8 @@ function scopeOf(dir: string, state: Json, plan: MigrationPlan) {
       ...out,
       scope: `The route list cannot be read: ${routes.reason}. Fix it, then answer "retry".`,
     };
-  const paths = (m?.resolved ?? []).filter(
+  // The slice the run entered porting for; with none, the whole milestone, as before there were slices.
+  const paths = (slicesOf(events).at(-1) ?? m?.resolved ?? []).filter(
     (p) => routes.state === "none" || inScope(p, routes.scope),
   );
   const pages = paths.flatMap((p) => findPage(plan, p) ?? []);
@@ -239,8 +242,8 @@ export function loadPorting(dirIn: string, admits: () => boolean): PortingInput 
   );
   const live = /^(live-only|design)$/.test(state.source?.confirmed ?? "");
   const sourceDir = live ? null : ((root as string | undefined) ?? null);
-  const { rows, missing, scope } = scopeOf(dir, state, plan);
   const events = readEvents(dir);
+  const { rows, missing, scope } = scopeOf(dir, state, plan, events);
   const ledger = summarizeUsage(readJsonl<Partial<UsageLine>>(join(dir, "llm-usage.jsonl")));
   const counted = num(events.filter((e) => e.type === "budget-usage").at(-1)?.used) ?? 0;
   const { maxBudgetUsd = 0, maxTurns = 0 } = AGENT_LIMITS.porter ?? {};
@@ -248,9 +251,7 @@ export function loadPorting(dirIn: string, admits: () => boolean): PortingInput 
   return {
     ...{ plan, state, sourceDir, missing, scope, admits },
     components: rows.map((c): PortComponent => {
-      // `partial` is half-wired (a plugin's port that left the registration out, `plan.ts`): still to build,
-      // as `disposition` says. Read as finished, porting would say `ported` over it.
-      const todo = c.status === "pending" || c.status === "partial";
+      const todo = toPort(c);
       return {
         name: c.name,
         global: c.scope === "global",

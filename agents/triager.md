@@ -214,8 +214,9 @@ one call that makes a real gap invisible, and it is not yours to make.
       `Record<string, never>`, or only has `className`. Usually means the
       port re-skinned captured content as static JSX instead of wiring real
       fields. File `medium`, category `content`.
-    - **Schema drift**: run `bun run generate:deco` (or the target's
-      equivalent) and diff `.deco/meta.gen.json` against the committed
+    - **Schema drift**: run the target's generate script (`yarn generate`
+      on `faststore-deco-file`) and diff `.deco/schema.gen.json` (or
+      `.deco/meta.gen.json`) against the committed
       version. Any diff means a `Props` type changed without regenerating —
       `sectionShims.test.ts`-style key checks catch a renamed block key, NOT
       a changed prop shape. File `high`, category `build`.

@@ -24,6 +24,7 @@ import { scoreOf } from "../lib/verdict.ts";
 import { NowAgents, RoundCard, TONE } from "./hub-overview.tsx";
 import { VerdictStrip, WhereSection } from "./hub-verdict.tsx";
 import { WaitingList } from "./hub-waiting.tsx";
+import { LaunchNote } from "./hub-wizard.tsx";
 
 // ── data ────────────────────────────────────────────────────────────────────────────────────────
 
@@ -593,6 +594,7 @@ export function Dashboard({ hub, plan, library, events, questions, onRefresh, on
     // overflow-wrap is inherited: one long unbroken token (a path glob in a milestone, a round's
     // text) overflowed its card and widened the scroll area, so the whole home scrolled sideways.
     <div className="grid w-full grid-cols-12 items-start gap-6 p-6 [overflow-wrap:anywhere] xl:gap-8 xl:p-8">
+      <div className="col-span-12 min-w-0 empty:hidden"><LaunchNote /></div>
       <div className="col-span-12 min-w-0"><VerdictStrip hub={hub} questions={questions} ms={ms} onRefresh={onRefresh} /></div>
 
       <div className="col-span-7 min-w-0"><GoLive hub={hub} onOpen={onOpen} /></div>

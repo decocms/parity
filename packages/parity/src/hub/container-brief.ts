@@ -16,7 +16,7 @@
  * named, with the paths in its text turned back into the hub's (`unmap`). A path the container names is never
  * written to.
  */
-import { lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, relative, resolve, sep } from "node:path";
 import { defaultOutput, readJson } from "./data.ts";
@@ -71,11 +71,18 @@ const onThisMachine = (p: string) =>
 
 /** The brief and what goes with it, or why it cannot go to a container. */
 export function shipBrief(
-  prompt: string,
+  brief: string,
   agent: string,
   dirIn: string,
 ): Shipment | { refused: string } {
   const dir = resolve(dirIn);
+  const recording = join(dir, GOLDEN_AT);
+  // The run records every page of the plan, which can pass what a container is sent: its agent then reads production
+  // itself (`prod_url`), where a refusal would stop every agent of the migration.
+  const prompt =
+    existsSync(recording) && sizeOf(recording) > MAX_GOLDEN
+      ? brief.replace(/^golden_dir: .*\n?/m, "")
+      : brief;
   const state = readJson<{ source?: { repo?: unknown; snapshot?: { sha?: unknown } } }>(
     join(dir, "migration.json"),
   );
@@ -97,7 +104,6 @@ export function shipBrief(
   let source = false;
   let golden = false;
   let outside = "";
-  const recording = join(dir, GOLDEN_AT);
   const queue: Array<{ path: string; r: (typeof roots)[number] }> = [];
   const seen = new Set<string>();
   /** The text with each root's paths rewritten; what they name under `.parity/` is queued. */

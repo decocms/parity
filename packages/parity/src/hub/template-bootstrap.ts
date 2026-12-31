@@ -31,6 +31,7 @@ import { dirname, join, resolve } from "node:path";
 import { emitEvent } from "../events.ts";
 import { writeStateAtomic } from "../migrate/state-file.ts";
 import { getTarget, transpilerFor } from "../migrate/targets/index.ts";
+import { vtexAccountOf } from "../migrate/vtex/public-commerce.ts";
 import { codeIn, onMigrationBranch } from "./branch-tree.ts";
 import { contractGate } from "./contract.ts";
 import { readJson } from "./data.ts";
@@ -43,7 +44,14 @@ import { runProcess } from "./worker.ts";
 type Json = Record<string, any>;
 
 export type TemplateOutcome =
-  | { status: "bootstrapped"; template: string; commit: string; theme: string }
+  | {
+      status: "bootstrapped";
+      template: string;
+      commit: string;
+      theme: string;
+      /** The store's VTEX account set in the copy, or why not (`bootstrap.account` of the target). */
+      account?: string;
+    }
   /** The branch already had code, or the source scaffolds the target itself: nothing was copied, and why. */
   | { status: "adopted" | "skipped"; reason: string }
   | { status: "waiting"; reason: string; questionId: string }
@@ -194,6 +202,25 @@ export async function runTemplateBootstrap(
             `${readFileSync(at, "utf8").trimEnd()}\n\n${readFileSync(theme, "utf8")}`,
           );
         else cpSync(theme, at);
+        // The account the detection found, where the target reads it: a placeholder left there is said, not hidden.
+        let account: string | undefined;
+        if (target.bootstrap?.account) {
+          const { file, set } = target.bootstrap.account;
+          const found = vtexAccountOf(dir, state);
+          const path = join(tree.path, file);
+          if (!found)
+            account = `no VTEX account was detected or recorded: ${file} keeps the template's`;
+          else if (!existsSync(path))
+            account = `${file} is not in the template: account ${found.account} not set`;
+          else {
+            const r = set(readFileSync(path, "utf8"), found.account);
+            if ("error" in r) account = `${file}: ${r.error}; account ${found.account} not set`;
+            else {
+              writeFileSync(path, r.text);
+              account = `account ${found.account} (from ${found.from}) in ${file}`;
+            }
+          }
+        }
         const staged = await tree.git("add", "-A");
         const made =
           staged.exit === 0
@@ -218,7 +245,14 @@ export async function runTemplateBootstrap(
               emitEvent(dir, "state-set", { key: "conventions", by: "template-bootstrap" });
             });
         }
-        return { status: "bootstrapped", template, commit: pub.head, theme: themeAt };
+        const out: TemplateOutcome = {
+          status: "bootstrapped",
+          template,
+          commit: pub.head,
+          theme: themeAt,
+        };
+        if (account) out.account = account;
+        return out;
       },
     ),
   );

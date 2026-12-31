@@ -9,6 +9,7 @@ import { stagnation } from "../commands/loop.ts";
 import { loadMilestones } from "../commands/milestones.ts";
 import { findGate, recorded } from "../commands/route.ts";
 import { oneLine } from "../commands/summary.ts";
+import { judgedNothing } from "../agent-runtime/parity-result.mjs";
 import type { MigrationEvent } from "../events.ts";
 import { normPath } from "../migrate/coverage.ts";
 import { issuesOn, pageScoresOfRecord } from "../migrate/page-score.ts";
@@ -123,7 +124,7 @@ function runsOf(
       const outcome = v
         ? v.verdict === "approve"
           ? "ok"
-          : v.detail === "inconclusive"
+          : judgedNothing(v)
             ? "inconclusive"
             : "changes"
         : r.stopMs === undefined

@@ -127,6 +127,17 @@ describe("review-verdict from a gate's stop", () => {
     ]);
   });
 
+  it("inconclusive when the gate says it could not judge: not a change to make", () => {
+    const dir = migration();
+    stop(dir, "t2", "parity:qa", "card: C1\nqa", "g2", {
+      ...{ approved: false, verdict: "inconclusive", findings: ["mobile: no preview answered"] },
+    });
+    const v = events(dir).filter((e) => e.type === "review-verdict");
+    expect(v.map((e) => [e.verdict, e.reasons])).toEqual([
+      ["inconclusive", ["mobile: no preview answered"]],
+    ]);
+  });
+
   it("writes none when the gate judged nothing: no PARITY_RESULT, counts only, a producer, no `approved`", () => {
     const dir = migration();
     stop(dir, "t1", "parity:reviewer", "card: C1\nr", "g1");

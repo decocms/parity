@@ -59,8 +59,9 @@
 | `parity state get <name>` | The one reader for migration data that has no dedicated command: ONE registered `migration.json` key (never the whole ~200 KB file), `intake.json`, `rounds/handover.md`, or `events.jsonl` filtered by `--type` / `--since` / `--limit` (default 50, max 500). An unregistered name exits 2 with the place that data lives; an unset key prints `null` and says so on stderr ([below](#one-home-per-datum)) |
 | `parity state set <key>` / `merge [<key>]` / `append [<key>]` | The one writer of `migration.json`: `--json '<value>'` or `--file <path\|->`, `--init` for the first write of a new migration. Registered keys only (an unknown one fails with its home; `gates…` is a registered family), a pointer key (`intake`) cannot grow sub-keys, `source.snapshot` is never rewritten, the write is atomic (temp file + rename) and logs `state-set {key}`. `set` replaces one key; `merge` puts scalars and shallow-merges objects and **refuses a list** (it would drop older `decisions`/`queue` entries); `append` adds to a list and keeps the old entries. With no key, `merge`/`append` take an object of keys in one write |
 | `parity doctor` | Lists `migration.json` keys and `.parity/` entries outside the layout registry (a `scopePages` copy beside `routes.json`, an `intake` copy, `round0..N` keys, `migration-plan.local.json`, loose `golden-*` dirs and `.pid`/`.log` files) with the place the data belongs; `attic/` is ignored. Exit 0 clean, 1 strays, 2 nothing to check ([below](#one-home-per-datum)) |
-| `parity golden replace <recording>` | Makes a finished `run --record` dir THE golden: moves it to `.parity/golden/`, deletes the previous one, points `state.golden` at it (`path`, `recordedAt`, URLs, `--score`) and logs one `golden-replaced {from, to, score}` event (`from: null` on the first install) and `state-set {key: golden}`. The swap stages the recording in `golden.next`, then two renames (`golden` → `golden.old`, `golden.next` → `golden`, then `.old` removed) with rollback. A kill between them leaves `golden.old` + `golden.next` and no `golden`; the next call recovers first (no usable source: it finishes the replace from `golden.next`; a fresh source: it drops the stale `.next` and restores `.old`), and a source that is `golden.next`/`golden.old` is refused. If the new recording cannot be moved back after a failure, it is kept in `golden.next` and the error says so. Superseded recordings are not kept; re-record if one is ever needed |
-| `parity inventory` | What a listing (`--kind plp`) or product page (`--kind pdp`) is made of, per side and viewport, and with `--cand` + `--prod` what differs structurally (not prices): cards, facets, sort, pagination, banner, variants, buy CTAs. The replacement for a throwaway card-counting script ([below](#parity-inventory--what-is-on-the-page-not-what-it-costs)) |
+| `parity golden replace <recording>` | Makes a finished `run --record` dir THE golden: moves it to `.parity/golden/`, deletes the previous one, points `state.golden` at it (`path`, `recordedAt`, URLs, `--score`, and `pages`: those it holds production of at every viewport) and logs one `golden-replaced {from, to, score}` event (`from: null` on the first install) and `state-set {key: golden}`. The swap stages the recording in `golden.next`, then two renames (`golden` → `golden.old`, `golden.next` → `golden`, then `.old` removed) with rollback. A kill between them leaves `golden.old` + `golden.next` and no `golden`; the next call recovers first (no usable source: it finishes the replace from `golden.next`; a fresh source: it drops the stale `.next` and restores `.old`), and a source that is `golden.next`/`golden.old` is refused. If the new recording cannot be moved back after a failure, it is kept in `golden.next` and the error says so. Superseded recordings are not kept; re-record if one is ever needed |
+| `parity inventory --prod <url>` | The STORE's inventory, deterministic and model-free: every route (child sitemaps, header/footer/body links one level from each template, the platform's declared routes) with where it was found, its status and redirect; templates (page kind + ordered sections) from a bounded sample per kind; sections and in how many templates each repeats; apps; and what to look at. Writes `.parity/inventory.json`; `--progress` prints % migrated per template and for the store ([below](#parity-inventory---prod--every-route-and-section-of-the-store)) |
+| `parity inventory --kind plp\|pdp` | What a listing (`--kind plp`) or product page (`--kind pdp`) is made of, per side and viewport, and with `--cand` + `--prod` what differs structurally (not prices): cards, facets, sort, pagination, banner, variants, buy CTAs. The replacement for a throwaway card-counting script ([below](#parity-inventory---kind--what-is-on-the-page-not-what-it-costs)) |
 | `parity capacity` | May one more heavy agent start on this machine now, and how many more? Cores, load, available memory, swap and free disk -> `slots`; exit 0 admit, 1 no headroom, 2 could not measure enough ([below](#parity-capacity--may-one-more-agent-start)) |
 | `parity exec` | Run ONE command and keep its whole output out of the caller's context: stdout+stderr go to `.parity/logs/<id>.log`; printed are the exit code, the time, every error/warning line with its line number, the last 20 lines and the log path. Deterministic, no LLM; the runner subagent uses it ([below](#parity-exec--a-long-log-never-enters-an-agents-context)) |
 | `parity deco port-page` | Port ONE CMS page block from a v7 source into a v8 target, deterministically: unwrap the `Lazy`/`SingleDeferred`/`Deferred` wrappers, apply the legacy type renames, rejoin strings spread into numeric keys, report `ids: [null]`, copy the saved blocks it references under the same name, remove the keys `deco check` calls `unknown field`. Exit 0 written and checked clean, 1 needs a decision (never a pass), 2 nothing written ([below](#parity-deco-port-page--the-hygiene-a-porter-improvised)) |
@@ -1395,7 +1396,7 @@ Totals print how many events they come from.
 | `agent-start` | `agent`, `id` (the dispatching tool_use_id), `task` (redacted, 120 chars), `page`, `phase`, `attempt?` (porter / fixer: the Nth dispatch on the same `card`, else `component@page`, else `page`; denied and failed dispatches are not counted; absent for every other agent — perf-optimizer included, it is re-dispatched by design — when the dispatch names none of them, and when the log outgrew the hook's 8 MB read window), `model?`, `session`, `transcript`, `capacity?` `{slots, limitedBy, load1, availableGB}` |
 | `agent-backgrounded` | `agent`, `id`, `agentId` (a background launch returns at once) |
 | `agent-stop` | `agent`, `id?`, `agentId?`, `ok?`/`signal?`/`probeGap?` (the `PARITY_RESULT` line), `durationMs?`, `toolUses?`, `lastRequestTokens?`, `agentTranscript?` |
-| `review-verdict` | `verdict` (`approve` \| `changes`), `by` (`reviewer` \| `security` \| `qa`), `reasons[]` (the gate's `blockers`, else its `findings`, ≤ 8), `card?`, `page?`, `detail?` (qa's own verdict), `keys?` (one per finding, `id:<id>` or `<file>|<rule>`, only when every blocker was an object that names one: the page loop's router gives a second refusal another fixer round when all its keys are new, up to 4 refusals by one gate; plain-text blockers read as a repeat), `attempt?` (the attempt of the producer dispatch it judged: the latest producer start on the same card/page), `id`, `agentId?`, `round?`. Written by `hooks/emit-agent-lifecycle.mjs` once per gate run, from the `approved` field of its `PARITY_RESULT`; a gate that returned no `approved` (an API error, `card-reviewer`'s counts) judged nothing and writes none. A person's review is `parity event review-verdict --data '{…}'` |
+| `review-verdict` | `verdict` (`approve` \| `changes` \| `inconclusive`: the gate said it could not judge, or refused with no blocker and no finding; it is run again and then a person is asked, and no fixer is sent; written as `changes` before #1078, and read the same), `by` (`reviewer` \| `security` \| `qa`), `reasons[]` (the gate's `blockers`, else its `findings`, ≤ 8), `card?`, `page?`, `detail?` (qa's own verdict), `keys?` (one per finding, `id:<id>` or `<file>|<rule>`, only when every blocker was an object that names one: the page loop's router gives a second refusal another fixer round when all its keys are new, up to 4 refusals by one gate; plain-text blockers read as a repeat), `attempt?` (the attempt of the producer dispatch it judged: the latest producer start on the same card/page), `id`, `agentId?`, `round?`. Written by `hooks/emit-agent-lifecycle.mjs` once per gate run, from the `approved` field of its `PARITY_RESULT`; a gate that returned no `approved` (an API error, `card-reviewer`'s counts) judged nothing and writes none. A person's review is `parity event review-verdict --data '{…}'` |
 | `card-route` | `card`, `kind` (a label: `style`/`content`/`logic`/`perf`/`cls-fallback`/`sensitive`), `component?`, `route[]` (`{step, agent?, reason}`), `reason`; emitted when the triager's route is applied and again each time steps are added. `agents.minutesPerCard` joins the last kind per card to its finished runs by `component` |
 | `stale-process` | `agent`, `agentId`, `pid`, `port`, `cwd`, `command?`: a listener left running in a stopped agent's linked worktree |
 | `measure` | `command` (`run`/`gate`), `seconds`, `pages`, `viewports`, `score?`, `exit`, `baseline?` (gate only: `recorded` when the run wrote the baseline, `missing` when there was none) |
@@ -3226,7 +3227,66 @@ fails on drift.
   before, compares after, and when a key outside the registry appeared it cannot deny (the command already
   ran) but it warns the agent with the key's home and logs `state-stray-key {key}` for the doctor and the hub.
 
-## `parity inventory` — what is on the page, not what it costs
+## `parity inventory --prod` — every route and section of the store
+
+`parity inventory --prod <url> [--dir .parity] [--json]` (no `--kind`) answers "what is there to migrate"
+before any triage (#1066). Deterministic and model-free: plain GETs of the server HTML, no browser.
+
+- **Routes**, each with where it was found (`found: sitemap | nav | crawl | platform`), its HTTP status when
+  it was requested, its redirect target and why it was not read. Sources: every child of every sitemap index
+  (robots.txt's `Sitemap:` lines and `/sitemap.xml`); header and footer links (`nav`) and body links (`crawl`)
+  of the home and of every page read; what a platform adapter declares (`engine/platforms`, `routes`).
+  Routes outside `routes.json` are counted (`outOfScope`), never read.
+- **Kind**: for a page read, what the platform's markup says it is (VTEX IO's page id: `store.product`,
+  `store.search#…`, `store.custom#…`), else the shape of its URL; a route never read has only its URL.
+  `kindFrom: page | url` on each route says which.
+- **Templates**: a page kind plus the ordered sections it renders. The content of a page
+  (which product, which price) never enters it, and neither does a section the markup renders for one
+  viewport only (`md:hidden`, `responsive-layout.mobile`): two product pages are one template, and a
+  phone-only banner is in `viewportOnly`, not a second template. Pages are read in two waves: the home, then
+  up to `--sample` per kind (default 5; landing and content pages up to 40) plus every route only a link names
+  (its status is the point), then the same again over what the first wave linked to. Each template keeps
+  `count` (pages read as it), `examples`, `members` and `of: {routes, read}`, the sample it was judged from.
+- **Sections**: a platform adapter's names when the page carries them (VTEX IO: the block id, e.g.
+  `flex-layout.row#hero`, the declared `block` and `app: {vendor, name, major, origin}`; deco:
+  `data-manifest-key`), else the page's landmarks and the rows of its main area, named by `data-section` /
+  `data-component`, a digit-free id, or the first non-utility class with its hash off. `repeats` is in how
+  many templates a section is. On VTEX IO the header and footer are the blocks in the page's `$before_` /
+  `$after_` slots, and `app` comes from the block's `component` (its `block` id names the theme that declares
+  it). IO serves the rows of one device only, and this reads as a desktop: a phone-only row nested or at the
+  top of a page is not listed.
+- **Apps**: one row per `vendor.name@major`, `origin` `native` / `own` (the store's account) /
+  `third-party`, `sections` (where it is used, nested blocks included: a section id, or a platform slot such as
+  `$after_pixels` for a tag manager), `templates`, and `decision: null`. Deciding is the next slice (#1067).
+- **Attention**: `landing` (no storefront kind), `orphan` (a landing or content page in the sitemap that none
+  of the pages read links to; products and categories are not judged, since this reads one level of
+  listings), `unlisted` (linked, not in the sitemap), `redirect`, `error` (4xx/5xx or a soft 404, with who
+  links to it), `home-copy` (an unknown or malformed address that answers 200 with the home:
+  no template, and no other item for it), `not-read` (a block page, a bot challenge, no answer, robots.txt, a
+  page whose server HTML holds no section or only one anonymous wrapper, or the platform's own page: `/checkout`, `/login`, `/account`
+  are not requested). None of these is an empty page or a template. A route that redirects and is an orphan is
+  one `redirect` item. The text output shows each type with its count and three examples; `--json` and
+  `inventory.json` keep every item.
+- **Bounds**: `--max-time <s>` (600), `--concurrency <n>` (2, at most 4), `--delay <ms>` between one worker's
+  requests (500; robots.txt's crawl-delay when longer, up to 10 s), `--max-pages <n>` (200). A bound that
+  stops it makes it `partial: {reason, left}`; never a complete inventory with fewer routes.
+
+Exit 0 complete, 1 partial, 2 nothing read, the structure of most pages that answered not recognised, or bad
+input (nothing is written then: an empty inventory is not "nothing to migrate").
+
+`parity inventory --progress [--dir .parity] [--json]` reads `inventory.json` and the plan: per template, its
+sections against the plan's rows (a row matches by `name`, `liveType`, `liveName` or `aliases` against the
+section's id, component or block). `partial`, `done`, `as-is`, `upgrade` (or a measured `pass`) is migrated;
+`skipped` and `vanished` are **left out**, listed beside with the row's reason and never counted as migrated,
+so a decision cannot raise the number; a section with no row is pending and listed under `unplanned`. The
+denominator is every section of the template. The store figure is the mean of the templates, **each template
+once**; a figure by routes is not given (the routes of a kind are sampled, and the product template's
+thousands of routes would make the store's number the product page's). Each template carries the newest
+parity score of a plan page standing for it, or "not measured". A template no plan page stands for is
+listed under `uncovered`: an open item. Plan rows naming no section the inventory saw are `stale`. No
+inventory or no plan prints "not measured" and exits 2, never 0% or 100%.
+
+## `parity inventory --kind` — what is on the page, not what it costs
 
 `parity inventory --kind plp|pdp --cand <url> --prod <url> --page <path>[,<path>...]` reads the
 HTML of each page (lean capture, the `probe` harness: fixed-depth scroll, both viewports by
@@ -3418,7 +3478,12 @@ The migration then reads the design through the `figma` source ([`design.md`](./
 `classifyLoginMode` as `login-flow`, fed with what a static fetch sees) and `checkout`
 (`platform | unknown | none`: only a platform signal says platform), the sitemap (size of the
 first sitemap, child count, page kinds), and `suggestedKind`, source playbook and target
-(`alternativeTargets` for a VTEX IO site). `unknown` means the signals do not say. A login that
+(`alternativeTargets` for a VTEX IO site). A VTEX IO site also gets `faststore`: which FastStore
+target to take and why (`recommendFastStoreTarget`, `src/intake/recommend.ts`). Access to the store's
+VTEX configuration decides it: `faststore-v4` renders from the client's account, `faststore-deco-file`
+with nothing but the live site, so with that access not stated, or denied, it is `faststore-deco-file`.
+`other` is the one not recommended, with what choosing it takes. The hub's `GET /api/intake/detect`
+takes what the person said as `repo=yes|none` and `config=yes|none`. `unknown` means the signals do not say. A login that
 mounts client-side reads `unknown`, not `site-code`, and a VTEX backend with no storefront
 marker is not called VTEX IO. A page cannot show the `@decocms/blocks` major, so a site on
 `deco-tanstack` gets `commerce-backend-swap` and no target unless `--dir` (a checkout, read by

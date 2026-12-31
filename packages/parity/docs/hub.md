@@ -294,24 +294,59 @@ the list, which is what the MCP App's first view shows.
 
 ## New migration (`/new`)
 
-A six-step wizard (the home's **+ New migration**, or **+ New** in a migration's bar): **Site**
-(brand or URL with autocomplete, then `detect`: platform, VTEX account, deco site, login and
-checkout owner, sitemap size, suggested kind / source / target, each with its evidence, all
-editable) → **Kind and code access** → **Target** (from `parity intake targets`, marking those
-whose login and checkout stay on the platform) → **Scope** → **Budget and autonomy**
-(recommended defaults prefilled and marked; delegating as-is / upgrade decisions is an explicit
-box, off by default; creating the target repo is pre-authorised by name) → **Review** (the
-contract in plain words, `intake gaps` = what discovery will still ask, validation errors).
-It produces the `.parity/intake.json` that `parity migrate new --intake` takes.
+One screen (the home's **+ Nova migração**, or **+ Nova** in a migration's bar; on a hub with no migration it is
+`/` itself, for whoever may start one), top to bottom:
 
-Two actions at the end, with different authority:
+1. **Qual loja?** One field. Typing a name lists matches from the site directories; picking one, pasting an address
+   or pressing Enter runs `detect` at once and shows one line (platform, commerce, account, who owns login and
+   checkout, sitemap URLs) with its evidence behind **detalhes**. An answer that arrives after the person changed
+   the store is dropped. A failed read says why and asks for the platform. Below it, the current store's repository:
+   empty is `codeAccess: "none"`, said in the summary; deco Fresh to deco TanStack requires it. **Não tem loja no
+   ar?** switches to a Figma file.
+2. **Para onde?** One card per registered target. Nothing is preselected; the target equal to the store's platform
+   says so.
+3. **Como?** Presets over existing options, never a mode of their own (`PRESETS` in `cockpit/src/lib/wizard.ts`):
 
-| Action | Needs | Does |
+   | Preset | `scope.navigation` | `scope.rendering` | `scope.markup` | `source.design.mode` |
+   | --- | --- | --- | --- | --- |
+   | Igual ao atual (default) | `as-source` | `as-source` | `as-source` | — |
+   | Igual, só que mais rápido | `decide` | `free` | `free` | — |
+   | Redesign pelo Figma | `as-source` | `as-source` | `free` | `redesign` (`new-site` with no live store) |
+
+   An option changed by hand shows **personalizado (n)** on the card, and choosing the card again resets it.
+4. **Onde fica o código?** A new repository (default; `create-repo:<owner>/<name>` is authorised by that name,
+   prefilled as `repo-setup.md`'s documented default and editable) or a branch of an existing one (`target.repo`
+   and `target.branch`, default `parity/migration`).
+5. **Todas as opções**, closed, with how many differ from the preset: scope (kind, brand, commerce, navigation,
+   rendering, markup, stage, content, catalog, milestone, page order), pace and budget, autonomy, accounts, and
+   **Salvar rascunho** (the hub token only; `~/.config/parity/drafts/<name>.intake.json`). The kind is derived from
+   source, target and design (`deriveKind`) and shown as a word; setting it here wins.
+6. A sticky bar: the run in one or two sentences, the whole contract behind **ver tudo**, and **Começar migração**.
+   When something is missing the button says what and takes the person to it.
+
+When the hub already knows a run cannot start (launching is off; with sign-in, no Claude or GitHub account for the
+organization: `blocked` in `GET /api/intake/capabilities`), the top of the page says so with the link that solves
+it. The machine shows one chip, only when it has no room for an agent now.
+
+**Começar migração** is `POST /api/intake/launch` with `start: true`, which composes the three calls the hub
+already had, with their checks and records:
+
+| Step | Needs | Does |
 | --- | --- | --- |
-| Save draft | the hub token | writes `<name>.intake.json` under `~/.config/parity/drafts/` on the hub host |
-| Launch | the hub token **and** the admin token (`--admin-token` / `PARITY_HUB_ADMIN_TOKEN`, sent as `x-parity-admin`, never equal to the hub token) | `launchMigration`: clones and writes `intake.json`; the new migration appears in the home at once and is appended to `~/.config/parity/hub.json`. The hub conducts it (`conductor: "hub"`), with or without sign-in: no terminal session is started, and the run is started on the overview (below). Only `"conductor": "plugin"` in the body starts the tmux session and types `/parity:migrate`, as before (see "Who conducts a launch") |
+| Launch | the hub token **and** the admin token (`--admin-token` / `PARITY_HUB_ADMIN_TOKEN`, sent as `x-parity-admin`, never equal to the hub token); with sign-in, an admin of the organization | `launchMigration`: clones and writes `intake.json` with `autonomy.confirmedBy` = the request's person (with sign-in their email; without it `hub admin token`), never a name in the body. The migration appears in the home at once and is appended to `~/.config/parity/hub.json`. The hub conducts it (`conductor: "hub"`), with or without sign-in; only `"conductor": "plugin"` in the body starts the tmux session and types `/parity:migrate` (see "Who conducts a launch") |
+| Confirm | — | `confirmContract`, as `POST /api/contract/confirm` does, by the same person. With `conductor: "plugin"` the confirmation is the intake's `confirmedBy`, as that path always recorded it |
+| Start | — | the run loop's start, the same function as `POST /api/loop/run/start`: with sign-in on the organization's accounts, without it on the machine's logins. With `conductor: "plugin"`, the session typed `/parity:migrate` |
 
-Without an admin token Launch is off and says how to turn it on. `--launch-root` sets where
+The launch's own refusals (no admin token, an invalid intake, no Claude account) are a 4xx and create nothing. A step
+after it that fails (a contract item still open, the worker, the session not taking the command) answers 200 with
+`started: false`, `step` (`contract` or `run`), `error` and, for an account, `fix: "accounts"`: the migration exists,
+and the page opens its overview with that note, carried in the address (`?inicio=&motivo=&falta=`) and dropped once
+read. A second launch of the same store while the first runs is refused
+(409, `code: "launching"`). Without `start`, the launch is as it was (`confirmAs` from the body, no confirmation, no
+start).
+
+Without sign-in the admin token is asked once, in the bar, when the page does not have it. The page reads the one the
+chat or the settings left in the tab, and never writes it anywhere: the compared sites' panes share the hub's origin. `--launch-root` sets where
 migrations are created (default `~/migrations`).
 
 ### Who conducts a launch (#907)
@@ -342,7 +377,11 @@ itself. `decisions` stays `owner` unless the form delegated it.
 
 `navigation` (`as-source` | `decide`) and `rendering` (`as-source` | `free`) come from the form's `scope` and default to
 `as-source`: the target navigates and renders as the source does. They are recorded in `autonomy.contract` on the
-confirmation; a contract confirmed without them reads as `as-source`.
+confirmation; a contract confirmed without them reads as `as-source`. `markup` (`as-source` | `free`) has no default: absent, there is no rule about the HTML.
+With `as-source`, the porter and the fixer are told to keep production's HTML structure (elements, nesting, order,
+headings, the ids and classes scripts read) as an aim, never with a script, wrapper or odd code added only to match
+(`skills/dispatch/SKILL.md`, part `keep-markup`). `target.branch` from the form is recorded in `target.branch`, where
+repo-setup reads it.
 
 With the contract confirmed, discovery (`runDiscovery` in `src/hub/discovery.ts`) dispatches `scout` with
 the instructions in `skills/dispatch/SKILL.md` (part `discovery`) and checks its `PARITY_RESULT` in code:
@@ -409,6 +448,31 @@ parks `run: phase` instead of running discovery again. The gates the hub
 records for a PR replace the plugin's, which judged an earlier version of it; only the count `qaCycles` is kept. An unmatched `agent-start` younger than three hours is a live
 agent and is waited for; an older one is a dead session's, and its card is worked again on the PR it left.
 
+### The inventory, first and beside the setup (#1066)
+
+Once the contract is confirmed, the run's first step is `runInventory` (`src/hub/inventory-step.ts`): `parity
+inventory` of production (`intake.json` `site.prodUrl`, else `source.prodUrl` or the plan's URL), in the route
+scope, written to `.parity/inventory.json`. The run loop starts it and does **not** wait for it: discovery and
+the target repository's setup (they need only the contract) run while it reads; in `reconcile` the setup runs
+before the plan for that, and `repo-setup` does not repeat it. The `plan` step needs it, and so do triage and
+porting (`porting`, `migrate-script`, `build-green` and the fix loop's phases): there the router waits for it
+(`wait step [inventory]`). A run whose plan is made already waits for nothing new and is not planned again. A loop that ends waits for it first, so its end is on record.
+
+- `complete` and `partial` go on; a partial one says which bound stopped it and how many requests it left, in its
+  end and in `inventory.json`. A migration from a design with no production is `skipped`, said.
+- `failed` (nothing read, the structure of most pages not recognised, no URL) is tried once more; a second failure
+  parks `run: inventory` with the last reason when the run reaches the plan, triage or porting, never earlier: the
+  setup does not need it. A failed try keeps the last good `inventory.json`.
+- Each try ends with `inventory-end {status, reason, routes?, templates?, sections?, attention?, left?}`
+  (`inventory-start {prod}` before it reads), and the router's decisions about it are in the step ledger like
+  any step's. It makes no model call.
+
+`GET /m/<id>/api/inventory` (and the `INVENTORY` tool) returns `{inventory, progress}`: the inventory as written
+and `parity inventory --progress`'s figures (`docs/cli.md`). `inventory: null` = never run;
+`progress.measured: false` = not measured. A template no plan page stands for is in `progress.uncovered`: the
+plan must cover the inventory. So the `plan` step asks the capture (`--pages`) for one page of each template in
+the route scope; one left with no page (it did not load) is in `plan-end`'s `uncovered: [{template, page}]`.
+
 ### The plan
 
 With the source gate settled, `runPlan` (`src/hub/plan-step.ts`) runs `parity capture` of the routes in scope
@@ -423,7 +487,29 @@ into `.parity/migrate/` and merges its plan into `.parity/migration-plan.json`:
 - a capture with no page in scope is `failed`, and nothing is written;
 - killed, it is called again: the capture resumes its cached phases and the merge reads both plans again.
 
-Each run ends with a `plan-end {status, reason?, pages?, carried?, keptUncaptured?}` event.
+Each run ends with a `plan-end {status, reason?, pages?, carried?, keptUncaptured?, uncovered?}` event.
+
+### Production, recorded once (#1078)
+
+After the plan and before porting, `runGolden` (`src/hub/golden-step.ts`, still in `reconcile`) records production
+of every page of the plan in scope, with the closing run's flows, into `.parity/golden/`: what the page gate, the
+page's measurement, the prompts (`golden_dir`) and the round's verification compare with, so a fix loop does not
+hit production again. There is no candidate yet, so it is `parity run --record` of production against itself, on a
+report folder that is dropped; it takes twice the captures.
+
+- `recorded` says when it was taken (`recordedAt`) and names the pages it does not hold (`missing`). A page the
+  recording does not hold (`state.golden.pages`), or one added to the plan later, is measured on live production.
+- First it asks `parity ab-detect` whether production renders the same to every visitor, on one whole page (the
+  home). Under a test, one variant is recorded when a cookie names it (`--prod-cookie`); else the recording says that
+  production varies. A person's own pin in `.parityrc.json` wins, and nothing is asked. An answer that could not be
+  read is said (`inconclusive`), and none of them stops the recording. It is in `state.golden.ab {verdict, page,
+  cookie?}`: the cookie's name, never its value.
+- `kept`: there was a recording already. A store that changed since gets a new one with `parity run --record` and
+  `parity golden replace`.
+- `failed` (nothing recorded, no page answered) installs nothing; two in a row park `run: golden`.
+
+A run already past the plan is not sent back for one. Event: `golden-end {status, reason, recordedAt?, pages?,
+missing?, ab?}`.
 
 ### The target repository, and the branch mode
 
@@ -1253,7 +1339,8 @@ packages/parity/Dockerfile.worker .`): a container whose parity is another versi
   reviewer's `review_path`. Some briefs are **refused before a container starts**, and the task fails with the reason:
   one that names any other file of this machine or climbs out of those folders (`..`, a link), one that names the
   source when no cut is recorded, and one whose files are over 64 MB (a porter whose capture is a large run). The
-  golden recording goes in whole as a tar of its own, up to 512 MB.
+  golden recording goes in whole as a tar of its own, up to 512 MB; past that the brief goes without it, and the
+  agent reads production itself.
 - Every agent also gets the migration's `gate-baseline.json`, which no brief names: a fixer gates each commit
   against it, and without it stops unpushed (`needs: gate-baseline`). A baseline it accepts in there
   (`--update-baseline`) is not given back.

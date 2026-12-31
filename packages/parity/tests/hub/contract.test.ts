@@ -163,14 +163,56 @@ describe("the run contract", () => {
     expect(item(dir, "navigation")).toMatchObject({ value: "decide", from: "intake" });
     expect(item(dir, "rendering")).toMatchObject({ value: "as-source", from: "default" });
     confirmContract(dir, { revision: contractView(dir).revision, by: "ana" });
-    expect(runSettings(state(dir))).toEqual({ navigation: "decide", rendering: "as-source" });
+    expect(runSettings(state(dir))).toEqual({
+      navigation: "decide",
+      rendering: "as-source",
+      markup: null,
+    });
     // Confirmed before the settings existed: the default, on the screen and in the run, whatever the form says now.
     const old = setup(
       { autonomy: { mode: "autonomous", confirmedAt: "2026-01-01T00:00:00Z", contract: {} } },
       { ...INTAKE, scope: { navigation: "decide", rendering: "free" } },
     );
     expect(shown(old)).toEqual(["as-source", "as-source"]);
-    expect(runSettings(state(old))).toEqual({ navigation: "as-source", rendering: "as-source" });
+    expect(runSettings(state(old))).toEqual({
+      navigation: "as-source",
+      rendering: "as-source",
+      markup: null,
+    });
+  });
+
+  it("markup is opt-in: absent is no rule and has no default; asked for, it is recorded on the confirmation", () => {
+    const silent = setup();
+    expect(item(silent, "markup")).toMatchObject({ value: null, from: "unset" });
+    confirmContract(silent, { revision: contractView(silent).revision, by: "ana" });
+    expect(state(silent).autonomy.contract.markup).toBeUndefined();
+    expect(runSettings(state(silent)).markup).toBeNull();
+    const kept = setup(undefined, { ...INTAKE, scope: { markup: "as-source" } });
+    expect(item(kept, "markup")).toMatchObject({ value: "as-source", from: "intake" });
+    confirmContract(kept, { revision: contractView(kept).revision, by: "ana" });
+    expect(runSettings(state(kept)).markup).toBe("as-source");
+    // A word nobody defined asks for nothing.
+    expect(runSettings({ autonomy: { contract: { markup: "strict" } } }).markup).toBeNull();
+  });
+
+  it("the branch of an existing target repo reaches target.branch, where repo-setup reads it", () => {
+    const dir = setup(undefined, {
+      ...INTAKE,
+      target: { id: "tanstack-deco", repo: "acme/store", branch: "parity/one-screen" },
+    });
+    expect(item(dir, "target-branch")).toMatchObject({
+      value: "parity/one-screen",
+      from: "intake",
+    });
+    confirmContract(dir, { revision: contractView(dir).revision, by: "ana" });
+    expect(state(dir).target).toMatchObject({ repo: "acme/store", branch: "parity/one-screen" });
+    // One repo-setup already recorded is kept.
+    const recorded = setup(
+      { target: { branch: "migration" } },
+      { ...INTAKE, target: { id: "tanstack-deco", branch: "other" } },
+    );
+    confirmContract(recorded, { revision: contractView(recorded).revision, by: "ana" });
+    expect(state(recorded).target.branch).toBe("migration");
   });
 
   it("confirms only what was shown", () => {

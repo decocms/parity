@@ -95,6 +95,31 @@ describe("a page from zero", () => {
     expect(s.seen[0]?.prompt).toMatch(/^References: .*skills\/source-vtex-io\/SKILL\.md/m);
   });
 
+  it("tells a porter of a live-only VTEX IO store where commerce comes from: the account's public APIs, no secret", async () => {
+    s.cleanup();
+    const live = {
+      ...{ prodUrl: "https://shop.example.com", kind: "live-only" },
+      ...{ liveKind: "vtex-io", confirmed: "live-only", vtexAccount: "acme" },
+    };
+    s = store({ source: live });
+    s.only("Hero");
+    const file = join(s.dir, "migration-plan.json");
+    const plan = JSON.parse(readFileSync(file, "utf8"));
+    s.put("migration-plan.json", { ...plan, target: { name: "faststore-deco-file" } });
+    await s.run(good);
+    const line = /^commerce: (.*)$/m.exec(s.seen[0]?.prompt ?? "")?.[1] ?? "";
+    expect(line).toContain("public VTEX APIs of account acme (from state), no secret");
+    expect(line).toContain("https://acme.vtexcommercestable.com.br/api/checkout/pub/orderForm");
+    expect(line).toContain("Open, not to be built: login");
+    expect(s.seen[0]?.prompt).toContain("target_file: src/components/sections/Hero.tsx");
+  });
+
+  it("false positive: a porter with the source's repository gets no commerce line", async () => {
+    s.only("Hero");
+    await s.run(good);
+    expect(s.seen[0]?.prompt).not.toMatch(/^commerce:/m);
+  });
+
   it("tells a porter where production renders the component, with the rule to keep it", async () => {
     s.only("Hero");
     const file = join(s.dir, "migration-plan.json");

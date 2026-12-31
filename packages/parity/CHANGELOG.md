@@ -19,6 +19,56 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   says "structure only: products differ". A section the plan decided is left out of the page's figure and listed with
   the decision and who set it, beside the figure with it. Plan decision notes now say who set the row
   (`plan skipped (set by human): …`). A deco page on both sides comes out byte for byte as before.
+* **The inventory first: every route and section of the store, and how much of it is migrated (#1066).**
+  `parity inventory --prod <url>` (no `--kind`) reads production without a browser or a model: routes from every
+  child sitemap, the navigation, one level of links from each template and the platform's declared routes, each
+  with where it was found, its status and its redirect; templates (page kind + ordered sections, never split by
+  content or a phone-only row) from a bounded sample per kind; sections with their VTEX IO block id and app; apps
+  with `decision: null`; and what a migration forgets (landing pages, unlinked sitemap pages, unlisted links,
+  redirects, errors, pages not read). It writes `.parity/inventory.json`, is bounded in time, requests at once,
+  delay and pages, and says `partial` when a bound stops it. `--progress` gives % migrated per template and for
+  the store (each template once), with each page's parity score, left-out sections beside and never counted, and
+  "not measured" when nothing is. In the hub it is the run's first step, run beside repo-setup and the template;
+  triage and porting wait for it, and a failed one stops the run before triage with its reason.
+  `GET /api/inventory` and the `INVENTORY` tool serve it.
+* **The inventory reads VTEX IO stores whose block tree is in a template of its own (#1066, #1078).** Header and
+  footer blocks are sections, each app comes from the block's `component`, and apps nested in layout rows are
+  listed with where they are used. A page that is one anonymous wrapper is `not-read`, and an inventory where most
+  pages are fails (exit 2; the hub stops before triage) instead of ending `complete`. `/checkout`, `/login` and
+  `/account` are not requested and make no template; `/checkout` and `/cart` no longer classify as a listing. The
+  text output groups what to look at by type, and pages with megabytes of embedded JSON are parsed about ten times faster. The kind
+  of a page read is the one the platform's markup says, not its URL's (`kindFrom` on each route), and an address
+  that answers 200 with the home is a `home-copy` to look at, not a template.
+* **Start a migration from one screen (#1065).** The hub's six-step wizard is one page: the store (detected as soon
+  as it is picked, pasted or entered), the destination, a preset (*igual ao atual*, *igual, só que mais rápido*,
+  *redesign pelo Figma*) over the existing options, where the code goes (a new repository, or a branch of an existing
+  one: `target.branch` in the intake), all other options closed, and one button. `POST /api/intake/launch` takes
+  `start: true`: it launches, confirms the contract as the request's person and starts the run, the same checks as
+  the three calls before it; a step after the launch that fails answers `started: false` with the step and the
+  migration's id, and a second launch of the same store meanwhile is refused. A hub with no migration opens on this
+  form. New intake option `scope.markup` (`as-source` | `free`): keep production's HTML structure as an aim, never
+  with extra code. See `docs/hub.md`, "New migration".
+* **Which FastStore target, and why (`recommendFastStoreTarget`, exported from `src/intake/`).** A VTEX IO store going
+  to FastStore with no access to its VTEX configuration gets `faststore-deco-file` (renders with nothing but the live
+  site); with that access, `faststore-v4`. The detection returns it as `faststore` (target, reason, and the other one
+  with what it takes), orders `alternativeTargets` by it, and the hub's `GET /api/intake/detect` reads the access the
+  person stated as `repo=yes|none` and `config=yes|none`.
+
+* **Commerce of a store nobody gave us the account of (`faststore-deco-file`).** The template step sets the VTEX
+  account the detection found (the run's state, the intake's new optional `source.vtexAccount`, or the hosts in the
+  capture's block tree, in that order) as `api.storeId` in `discovery.config.js`, and says where it came from or that
+  none was found. A porter of a live-only VTEX IO run is told to read product, listing, search and cart from that
+  account's public endpoints (`/api/catalog_system/pub`, `/api/checkout/pub/orderForm`): no secret is asked. Login and
+  order history are open items in `.parity/content-open.json`; neither stops the journey up to the cart.
+
+* **A VTEX IO store seen only from outside gets its pages as decofiles (`faststore-deco-file`).** On a live-only
+  run, the hub's `content` step writes what the capture read from the store's block tree (texts, banners, links,
+  shelves with their collection or search, menus, footer, title and description) as `.deco/blocks/*.json` on the
+  migration branch, and the images the capture downloaded into `public/content/`. What the outside cannot tell
+  (content under a condition or a schedule, which products a collection holds, a block no section maps, a section the
+  target has not registered) is listed in `.parity/content-open.json` with the page and block it was seen at. The
+  same capture writes the same files. The capture records each VTEX IO page's block-tree roots and `<head>`
+  (`capture.json`, additive).
 * **What one hub agent finds out, the others know (#1073).** An agent of a page loop or of porting can report what it
   worked out (how the store installs, builds, starts or tests, a selector, a cause). The hub gives it to the next
   dispatch it fits, on any worker, marked as not proven, and says when the problem at hand is one already worked out. It
@@ -38,6 +88,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   estimated apart. Machine seconds are priced per kind of worker from the hub's new `machinePrices` setting (or
   `PARITY_MACHINE_PRICES` / `--machine-prices`): `usdPerHour`, or `watts` and `usdPerKwh`. With no price, the time is
   shown and the price reads "not set", never 0.
+
+* **The hub plans after the inventory, and the plan holds every template (#1078).** The `plan` step waits for the
+  inventory (a failed one is tried again, then a person is asked there), and asks the capture for one page of each
+  template in the route scope. One left with no page is named in `plan-end` (`uncovered`). The target repository is
+  set up while the inventory reads. A run already past its plan goes on as before. `parity capture --pages` captures
+  the whole list (the cap of 15 cut it in silence), leaves out and names a page that does not load instead of
+  failing, and does not answer a new list from the cache of another.
+
+* **The hub asks whether production is under an A/B test before it records it (#1078).** `parity ab-detect` reads the
+  home; one variant is pinned when a cookie names it, else `state.golden.ab` and the step's end say that production
+  varies. An answer that cannot be read is said, and never stops the run.
+* **The hub records production once, after the plan and before porting (#1078).** A `golden` step records every page
+  of the plan in scope into `.parity/golden/` (production against itself: there is no candidate yet), and its end
+  says when. A recording that exists is kept. `state.golden.pages` names the pages it holds; a page it lacks is
+  measured on live production instead of failing `--golden`. A recording past 512 MB is left out of a container's
+  brief instead of refusing the task. Production recorded against itself is never read as the candidate.
+
+* **A judge that could not judge is not a refusal (#1078).** `review-verdict` has a third verdict, `inconclusive`:
+  the gate said so, or refused with no blocker and no finding. The page loop runs that judge once more and then asks
+  a person; a fixer is sent only for a finding. Events written before as `changes` are read the same way.
+  `parity agents` counts them apart, and approval rates leave them out.
+
+* **The hub ports by slices (#1078).** First the shared components and home (or the active milestone's first page),
+  then the product pages, the listings, search and the rest. A slice is its own batch and PR, and its pages go
+  through the page loop before the next one is ported; pages past the active milestone are ported too, where before
+  the run went to their loop with nothing ported. The `phase-change` into `porting` names the slice's pages, which is
+  all a killed run needs. A migration already porting keeps its order.
 
 * **A hub starts with no migration (#1065).** `parity hub` on a machine without one stopped with "no such directory";
   now it starts empty and says where the first migration is created.
@@ -382,6 +459,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   cockpit task and the hub's general chat. The measured data around them still comes from the code.
 
 ### Fixed
+
+* **A launched migration can be started before the hub restarts.** The hub did not add it to the list its run loop
+  route reads, so starting it answered "the run loop runs only on a migration on this machine".
 
 * **A page loop card no longer stops while each refusal is about a new defect.** The router escalated a card at a
   gate's second refusal even when the first finding was fixed and the second was another one. A PR was stopped by two

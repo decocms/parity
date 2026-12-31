@@ -99,6 +99,65 @@ describe("the plan as a step of the run", () => {
     expect(lastPlan(readEvents(dir))).toEqual({ status: "planned", reason: undefined });
   });
 
+  describe("with an inventory", () => {
+    const template = (id: string, kind: string, ...examples: string[]) => ({
+      ...{ id, kind, examples, members: examples, sections: ["a"], viewportOnly: [], count: 1 },
+      of: { routes: 1, read: 1 },
+    });
+    const inventory = (...templates: unknown[]) =>
+      writeFileSync(join(dir, "inventory.json"), JSON.stringify({ templates, sections: [] }));
+    const pagesOf = (args: string[] | undefined) => args?.[(args.indexOf("--pages") + 1) as number];
+
+    it("asks for one page of every template, and says the one no page stands for", async () => {
+      inventory(
+        ...[template("home-1", "home", "/"), template("pdp-1", "pdp", "/shoe/p", "/hat/p")],
+        ...[
+          template("other-1", "other", "/about"),
+          template("other-2", "other", "/a,b", "/stores/"),
+        ],
+      );
+      const c = capture(
+        plan([
+          ...[
+            { path: "/", kind: "home" },
+            { path: "/shoe/p", kind: "pdp" },
+          ],
+          ...[{ path: "/about", kind: "other" }],
+        ]),
+      );
+      const out = await runPlan({ dir }, { parity: c.parity });
+      // The listing the inventory read none of is still the capture's to find.
+      expect(pagesOf(c.calls[0])).toBe("/,category-auto,/shoe/p,/about,/stores/");
+      expect(out).toMatchObject({
+        status: "planned",
+        uncovered: [{ template: "other-2", page: "/stores/" }],
+      });
+      expect(readEvents(dir).at(-1)).toMatchObject({
+        type: "plan-end",
+        uncovered: [{ template: "other-2" }],
+      });
+    });
+
+    it("asks for no template out of the route scope, and says none of them as missing", async () => {
+      writeFileSync(join(dir, "routes.json"), JSON.stringify({ allow: ["/", "/p/**"], deny: [] }));
+      inventory(
+        ...[
+          template("pdp-1", "pdp", "/other/p", "/p/shoe"),
+          template("other-1", "other", "/about"),
+        ],
+      );
+      const c = capture(
+        plan([
+          { path: "/", kind: "home" },
+          { path: "/p/shoe", kind: "pdp" },
+        ]),
+      );
+      const out = await runPlan({ dir }, { parity: c.parity });
+      expect(pagesOf(c.calls[0])).toBe("/,/p/shoe");
+      expect(out).not.toHaveProperty("uncovered");
+    });
+  });
+
   it("merges, never overwrites: decisions, claim and closed survive, also on rows the capture lost", async () => {
     const closed = {
       score: 92,

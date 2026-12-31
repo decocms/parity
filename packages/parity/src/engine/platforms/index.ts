@@ -3,9 +3,10 @@
  * page (#916). One module per platform; generic code asks this registry instead of naming one.
  */
 import type { Platform } from "../../learned/platform.ts";
-import { decoAssetHosts, decoPageSections, decoSections } from "./deco.ts";
+import type { PageKind } from "../sitemap-discover.ts";
+import { decoAssetHosts, decoPageSections, decoSections, decoStructure } from "./deco.ts";
 import { faststorePageSections } from "./faststore.ts";
-import { vtexAssetHosts, vtexIoPageSections, vtexLogin } from "./vtex.ts";
+import { vtexAssetHosts, vtexIoPageSections, vtexLogin, vtexStructure } from "./vtex.ts";
 
 /** The signals that a login is served by the platform, not by the storefront's own code. */
 export interface LoginAdapter {
@@ -101,3 +102,75 @@ export const PAGE_SECTION_ADAPTERS: readonly PageSectionAdapter[] = [
   faststorePageSections,
   vtexIoPageSections,
 ];
+
+/** An app a platform's page is made of; `own` is the store's account. */
+export interface PlatformApp {
+  vendor: string;
+  name: string;
+  major: number;
+  origin: "native" | "own" | "third-party";
+}
+
+/** One section of a page, as the platform's own markup names it. */
+export interface PlatformSection {
+  /** Stable across pages of one site: the same section on two product pages has the same id. */
+  id: string;
+  /** The component it renders, without the instance suffix, when the markup says. */
+  component?: string;
+  /** The full id the platform declared for it, app prefix included. */
+  block?: string;
+  /** The app that ships the component, when the platform is made of versioned apps. */
+  app?: PlatformApp;
+  /** Rendered for one viewport only (a phone-only row): never what makes a template different. */
+  viewport?: "mobile" | "desktop";
+}
+
+export interface PlatformPage {
+  id: string;
+  kind: PageKind;
+}
+
+/** How a platform's server HTML lists the page's sections, and the routes it declares. */
+export interface StructureAdapter {
+  platform: Platform;
+  /** Top-level sections in render order; null = not this platform's page (or nothing it can read). */
+  sections: (html: string) => PlatformSection[] | null;
+  /**
+   * Every app the page uses, the nested ones too (most are inside a layout row), and in what: a
+   * section's id, or the platform's own slot when it is outside every section (a tag manager).
+   */
+  apps?: (html: string) => Array<{ app: PlatformApp; in: string }>;
+  /**
+   * Which page the platform says it served: its own id, and the kind that id is of. Null = the markup
+   * does not say, and the URL is all there is.
+   */
+  page?: (html: string) => PlatformPage | null;
+  /** A path on the site that answers with the routes the platform declares, and how to read it. */
+  routes?: { path: string; parse: (body: unknown, base: string) => string[] };
+}
+
+/** Every structure adapter, tried in order on every page: the page's markup picks the one that reads it. */
+export const STRUCTURE_ADAPTERS: readonly StructureAdapter[] = [vtexStructure, decoStructure];
+
+/** The sections the first adapter that recognises the page reads, or null when none does. */
+export function platformSections(html: string): {
+  platform: Platform;
+  sections: PlatformSection[];
+  apps?: Array<{ app: PlatformApp; in: string }>;
+  page?: PlatformPage;
+} | null {
+  for (const a of STRUCTURE_ADAPTERS) {
+    const sections = a.sections(html);
+    if (sections?.length) {
+      const apps = a.apps?.(html);
+      const page = a.page?.(html);
+      return {
+        platform: a.platform,
+        sections,
+        ...(apps ? { apps } : {}),
+        ...(page ? { page } : {}),
+      };
+    }
+  }
+  return null;
+}

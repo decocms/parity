@@ -279,7 +279,7 @@ export async function runVerification(o: VerifyOptions, deps: VerifyDeps): Promi
   const devServer = /^https?:\/\/(localhost|127\.|0\.0\.0\.0)/.test(cand);
   const measured = await step("measure", async () => {
     // By id, not by time: a run that ended just before this one started is not this one's report.
-    const golden = goldenDir(dir);
+    const golden = goldenDir(dir, rec.pages);
     const before = new Set(discoverRuns(dir, output).map((x) => x.id));
     const r = await deps.parity(
       [

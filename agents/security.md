@@ -105,7 +105,8 @@ kind escalates the card instead of giving the fixer another round.
 ## Rules
 
 - **Fails closed.** If you cannot read the diff or the files, return
-  `approved: false` with a blocker saying so. An unread sensitive diff is not a
+  `approved: false` and `"verdict": "inconclusive"` with a blocker saying so (you are run again; without the
+  word, a fixer is sent for a finding that is not there). An unread sensitive diff is not a
   clean one — this is the opposite of `reviewer`.
 - One blocker per violation: item number, file:line, the fix.
 - Do not reject for style or for risks outside the checklist; put those in

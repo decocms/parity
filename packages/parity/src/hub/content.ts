@@ -48,6 +48,7 @@ import { type Question, parkQuestion, readQuestions } from "../questions.ts";
 import { capabilitiesOff } from "../scope/capabilities.ts";
 import { inScope, resolveRoutesScope } from "../scope/routes.ts";
 import type { OrgTools } from "../server/hub-accounts.ts";
+import { writeLiveDecofiles } from "./content-decofiles.ts";
 import { contractGate, contractView } from "./contract.ts";
 import { type ConventionsDeps, type ConventionsOptions, worktreeOf } from "./conventions.ts";
 import { readEvents, readJson, readJsonl } from "./data.ts";
@@ -57,6 +58,7 @@ import { type DispatchResult, dispatch } from "./dispatch.ts";
 import { gitChildEnv } from "./org-git.ts";
 import { type Json, patchState } from "./page-loop-record.ts";
 import { AGENT_LIMITS } from "./page-loop-steps.ts";
+import { awaitsSlice, slicesOf } from "./slices.ts";
 import { said, tools } from "./target-repo.ts";
 import { runProcess } from "./worker.ts";
 
@@ -78,6 +80,10 @@ export type ContentOutcome =
       failed: string[];
       declined: string[];
       unsourced: string[];
+      /** Decofiles of a live site (`content-decofiles.ts`): the commit, null when the tree had them already. */
+      commit?: string | null;
+      /** How many items `content-open.json` lists: what the run cannot know or could not place. */
+      open?: number;
     }
   | { status: "waiting"; reason: string; questionId: string }
   | { status: "limited"; reason: string; resetAt?: string }
@@ -291,7 +297,11 @@ export async function runContent(
   const platform = state.target?.platform ?? state.target?.name ?? plan.target.name;
   const target = platform ? getTarget(platform) : undefined;
   if (!target) return failed(`no registered target is recorded (${platform ?? "none"})`);
-  if (!target.cms)
+  const live = /^(live-only|design)$/.test(state.source?.confirmed ?? "");
+  // A live-only run has no decofile to copy: the target's own writer puts what the capture saw in the repository.
+  const fromLive =
+    !target.cms && target.liveContent === "decofiles" && state.source?.confirmed === "live-only";
+  if (!target.cms && !fromLive)
     return end({
       status: "skipped",
       reason: `${target.id} keeps its content in the repository: there is no separate CMS to fill`,
@@ -299,11 +309,15 @@ export async function runContent(
 
   const routes = resolveRoutesScope(dir);
   const scope = routes.state === "valid" ? routes.scope : null;
+  // A page of a later slice has no section in the target yet: its content is written after that slice is ported.
+  const slices = slicesOf(readEvents(dir));
   const pages = plan.pages.filter(
     (p) =>
-      p.status !== "skipped" && p.status !== "done" && (!scope || inScope(normPath(p.path), scope)),
+      p.status !== "skipped" &&
+      p.status !== "done" &&
+      !awaitsSlice(plan, slices, p) &&
+      (!scope || inScope(normPath(p.path), scope)),
   );
-  const live = /^(live-only|design)$/.test(state.source?.confirmed ?? "");
   const sourceDir = live
     ? undefined
     : [state.source?.repo, plan.source.dir].find(
@@ -331,6 +345,19 @@ export async function runContent(
       savePlan(dir, p);
     });
   };
+  if (fromLive) {
+    const out = await writeLiveDecofiles({
+      dir,
+      state,
+      pages,
+      env: deps.env,
+      ...(deps.run ? { run: deps.run } : {}),
+      signal,
+    });
+    if (out.status === "written") leaveCode(out.unsourced);
+    if (out.status === "unsourced") leaveCode(pages.map((p) => p.path));
+    return end(out);
+  }
   const sourced = pages.filter((p) => decofileOf(p.path));
   const unsourced = pages.filter((p) => !decofileOf(p.path)).map((p) => p.path);
   if (!sourced.length) {
