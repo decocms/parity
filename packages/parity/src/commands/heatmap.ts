@@ -334,6 +334,16 @@ export function aggregateVerdict(results: readonly HeatmapViewportResult[]): {
         .join("; ")}`,
     };
   }
+  // The last line and the JSON's top level are what gets read: without this they say a plain match with prod.
+  const baseOnly = results.filter((r) => notHeldToProd(r) !== null);
+  if (baseOnly.length > 0) {
+    return {
+      verdict: "identical",
+      reason: `${baseOnly.length}/${results.length} viewports judged against the base only, not a match with prod: ${baseOnly
+        .map((r) => r.label)
+        .join(", ")}`,
+    };
+  }
   return { verdict: "identical" };
 }
 
