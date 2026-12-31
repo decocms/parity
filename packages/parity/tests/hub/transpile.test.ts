@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readEvents } from "../../src/hub/data.ts";
 import { lastTranspile, runTranspile, transpilerFor } from "../../src/hub/transpile.ts";
 import { runProcess } from "../../src/hub/worker.ts";
+import { BLOCKS_CLI_VERSION } from "../../src/migrate/targets/index.ts";
 import { answerQuestion, readQuestions } from "../../src/questions.ts";
 import { git, rig } from "./dispatch.rig.ts";
 
@@ -68,7 +69,9 @@ function setup(over: Record<string, unknown> = {}, target: Record<string, unknow
  * Real git and tar on the local remote, `gh` faked, and a scripted transpiler: it writes what deco-migrate
  * would, and records each command it was given.
  */
-function transpiler(o: { exit?: number; write?: boolean } = {}) {
+function transpiler(
+  o: { exit?: number; write?: boolean; migrateExit?: number; report?: boolean; said?: string } = {},
+) {
   const calls: Array<{ argv: string[]; cwd: string; env: NodeJS.ProcessEnv }> = [];
   const gh: string[] = [];
   const run = async (
@@ -87,7 +90,15 @@ function transpiler(o: { exit?: number; write?: boolean } = {}) {
       mkdirSync(join(opts.cwd, "node_modules", "x"), { recursive: true });
       writeFileSync(join(opts.cwd, "node_modules", "x", "i.js"), "\n");
       writeFileSync(join(opts.cwd, "sections", "Hero.tsx"), "export default () => <div></div>;\n");
+      if (o.report !== false) writeFileSync(join(opts.cwd, "MIGRATION_REPORT.md"), "# Report\n");
     }
+    // What `bun install` leaves: a lockfile, which is part of the tree, and dependencies, which are not.
+    if (argv.join(" ") === "bun install") {
+      writeFileSync(join(opts.cwd, "bun.lock"), "{}\n");
+      mkdirSync(join(opts.cwd, "node_modules", "y"), { recursive: true });
+    }
+    if (o.migrateExit !== undefined && argv.includes("deco-migrate"))
+      return { exit: o.migrateExit, out: o.said ?? "", err: "" };
     return { exit: o.exit ?? 0, out: "ok", err: o.exit ? "boom" : "" };
   };
   return { calls, gh, run };
@@ -134,12 +145,17 @@ describe("the transpiler step", () => {
       status: "transpiled",
       pair: "deco-fresh → tanstack-deco",
       transpiler: "deco-migrate",
-      produced: { added: 2, modified: 1, deleted: 0, renamed: 0 },
+      produced: { added: 4, modified: 1, deleted: 0, renamed: 0 },
     });
+    expect(out).not.toHaveProperty("findings");
+    // Pinned, so two runs over the same cut transpile alike; and installed before `generate`, which needs it.
     expect(t.calls.map((c) => c.argv.join(" "))).toEqual([
-      "npx -y -p @decocms/blocks-cli deco-migrate --verbose",
+      `npx -y -p @decocms/blocks-cli@${BLOCKS_CLI_VERSION} deco-migrate --verbose`,
+      "bun install",
       "bun run generate",
     ]);
+    expect(BLOCKS_CLI_VERSION).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(onBranch("bun.lock")).toBe("{}");
     // In a worktree of the migration branch, never the checkout, named after the site: deco-migrate names
     // the site after its directory.
     expect(t.calls.every((c) => c.cwd !== r.work && c.cwd === t.calls[0]?.cwd)).toBe(true);
@@ -370,6 +386,53 @@ describe("the transpiler step", () => {
     expect(await run(transpiler())).toMatchObject({ status: "transpiled" });
   });
 
+  it("goes on past deco-migrate's findings exit, and records them, only with the tree and its report there", async () => {
+    const before = tip();
+    // The same 2 when it refused the layout before writing anything: no target tree, a failure.
+    expect(await run(transpiler({ migrateExit: 2, write: false }))).toMatchObject({
+      status: "failed",
+      reason: expect.stringContaining("exited 2"),
+    });
+    // The tree but not the report it says the findings are in: not the case the entry declares.
+    expect(await run(transpiler({ migrateExit: 2, report: false }))).toMatchObject({
+      status: "failed",
+      reason: expect.stringContaining("exited 2"),
+    });
+    // Any other code is a failure, the tree there or not.
+    for (const code of [1, 3])
+      expect(await run(transpiler({ migrateExit: code })), `exit ${code}`).toMatchObject({
+        status: "failed",
+        reason: expect.stringContaining(`exited ${code}`),
+      });
+    expect(tip()).toBe(before);
+    expect(readEvents(r.dir).filter((e) => e.type === "transpile-findings")).toEqual([]);
+
+    const t = transpiler({
+      migrateExit: 2,
+      said: "\x1b[31m✗\x1b[0m No class= in JSX\n  Verification FAILED",
+    });
+    const out = await run(t);
+    const findings = {
+      command: `npx -y -p @decocms/blocks-cli@${BLOCKS_CLI_VERSION} deco-migrate --verbose`,
+      exit: 2,
+      report: "MIGRATION_REPORT.md",
+      said: "✗ No class= in JSX\n  Verification FAILED",
+    };
+    expect(out).toMatchObject({ status: "transpiled", findings });
+    // Its own install was skipped on that exit: the step's runs, and the lockfile is committed.
+    expect(t.calls.map((c) => c.argv[0])).toEqual(["npx", "bun", "bun"]);
+    expect(onBranch("bun.lock")).toBe("{}");
+    expect(onBranch("MIGRATION_REPORT.md")).toBe("# Report");
+    expect(git(r.remote, "log", "-1", "--format=%B", BRANCH)).toContain(
+      "deco-migrate exited 2: findings left for a person, see MIGRATION_REPORT.md",
+    );
+    const events = readEvents(r.dir);
+    expect(events.filter((e) => e.type === "transpile-findings")).toEqual([
+      expect.objectContaining({ transpiler: "deco-migrate", ...findings }),
+    ]);
+    expect(events.filter((e) => e.type === "transpile-end").at(-1)).toMatchObject({ findings });
+  });
+
   it("never commits installed dependencies", async () => {
     writeFileSync(join(r.work, ".gitignore"), "");
     pushed("no ignore");
@@ -387,7 +450,7 @@ describe("the transpiler step", () => {
     const main = tip("main");
     const t = transpiler();
     const out = await run(t);
-    expect(out).toMatchObject({ status: "waiting", produced: { added: 2 } });
+    expect(out).toMatchObject({ status: "waiting", produced: { added: 4 } });
     expect(tip("main")).toBe(main);
     expect(onBranch("wrangler.jsonc", "parity/transpile")).not.toBeNull();
     expect(t.gh).toHaveLength(1);
@@ -405,7 +468,7 @@ describe("the transpiler step", () => {
     expect(await run(merged)).toMatchObject({
       status: "transpiled",
       commit: tip("main"),
-      produced: { added: 2, modified: 1 },
+      produced: { added: 4, modified: 1 },
     });
     expect(merged.calls).toHaveLength(0);
   });

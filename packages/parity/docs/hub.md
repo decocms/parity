@@ -490,7 +490,11 @@ Hosting follows `target.hosting`: `end` records a decision and dispatches nothin
 to the create question. Absent, the create is always parked. Its `PARITY_RESULT` is read against the phase
 file's table: `not_connected` and `no_org` park a credential question, `needs_approval`, `app_not_installed`
 and `name_taken` a hard stop (`workflows: hosting`, or `workflows: create-site:<slug>`), `preflight_failed`
-and `error` fail, and any other status fails. `hosted` records `target.productionUrl` once. Each run ends with
+and `error` fail, and any other status fails. `hosted` records `target.productionUrl` once, and also as
+`parity.preview` when the migration branch is the default branch (the control plane deploys that branch there, so it
+is the candidate's own deploy) and no candidate is recorded. Otherwise the run router parks `run: candidate` before
+the first page; its answer is the candidate's absolute http(s) URL, which the run loop records as `parity.preview`
+(a `candidate-recorded` event), or `retry` once someone recorded it. Nothing derives the address from a host or a port. Each run ends with
 a `workflows-end {status, reason?, removed?, identity?, commit?, hosting?, productionUrl?, dispatchIds}` event.
 
 `findPreview({dir, pr})` reads the PR's comments for the `deco-hosting` bot's preview URL: `found`, or
@@ -499,7 +503,8 @@ a `workflows-end {status, reason?, removed?, identity?, commit?, hosting?, produ
 ### The transpiler
 
 `runTranspile` (`src/hub/transpile.ts`) runs the pair's mechanical transpiler, where the target adapter
-declares one (today `deco-fresh` → `tanstack-deco`: `deco-migrate`, then `bun run generate`), once, on the
+declares one (today `deco-fresh` → `tanstack-deco`: `deco-migrate` of the `@decocms/blocks-cli` pinned in
+`BLOCKS_CLI_VERSION`, then `bun install` and `bun run generate`; the lockfile is committed with the tree), once, on the
 migration branch. A pair without one ends `none` with `next: "porting"`. The tree it rewrites is the source at
 the migration's cut: a branch with no code yet (a README, a licence, git files) first gets `git archive` of
 `source.snapshot.sha` from `source.repo` as its own commit, never the working tree, the history or any
@@ -511,8 +516,12 @@ settings. `deco-migrate` names the site after its directory when `deno.json` has
 named after the site's slug (`target.site`, or the one `create-site:<slug>` the contract authorises), and with
 none the step fails. Its output must be the target's tree, change something and carry no
 `node_modules/`; it is one commit, pushed with the source's. Each run ends with a
-`transpile-end {status, pair, reason?, transpiler?, commit?, produced?, next?, questionId?}` event; `waiting`
-means its output is in a PR into the default branch, and the run after the merge ends `transpiled`.
+`transpile-end {status, pair, reason?, transpiler?, commit?, produced?, findings?, next?, questionId?}` event; `waiting`
+means its output is in a PR into the default branch, and the run after the merge ends `transpiled`. A non-zero
+exit fails the step, except the one a command's entry declares as findings left for a person (`deco-migrate`'s 2:
+its smoke test failed after it wrote the tree and `MIGRATION_REPORT.md`), and only with the target's tree and that
+report there. That run goes on, records a `transpile-findings {command, exit, report, said}` event, and carries
+the same `findings` on its end and in its commit message: it is `transpiled`, never a clean one.
 
 ### A Figma file as the source
 
@@ -989,7 +998,7 @@ Two appends, one screenshot and (behind the admin token) a launch or a design up
 
 | raise the fix-round budget (`POST /api/budget`, **admin token**) | `<dir>/inbox.jsonl` + a `budget-request` event | `{"id","ts","text","from":"owner","via":"hub","kind":"budget","fixRounds":<new total>,"reason"?}`; the total must exceed the current one |
 | edit the route allow-list (`PUT /api/routes`, **admin token**) | `<dir>/routes.json` (atomic) + a `routes-changed` event | `{"allow":[…],"deny":[…],"updatedBy":"hub","updatedAt"}`; an empty or malformed `allow` is a 400 and nothing is written. `GET /api/routes` (hub token) returns `none\|valid\|invalid` plus an in/out preview of plan pages and already-seen routes, and `canEdit`: whether this hub would take the save (signed in: you are an admin; otherwise it has an `--admin-token`, which the page sends only with the save), false through another hub; `POST /api/routes/preview` previews a draft and writes nothing. The cockpit's "Rotas do escopo" section edits it; semantics in [scope.md](scope.md) |
-| confirm the run contract (`POST /api/contract/confirm`, **admin token**; signed in: an owner or admin of the organization) | `<dir>/migration.json` (`autonomy`, and `stage`, `budget`, `qa.fixMode`, `intake` where state had none) + `state-set` and `contract-confirmed {by, mode, revision, decisions}` events | body `{"revision"}` from `GET /api/contract`, which shows source, scope, budget and autonomy (`mode` included: a recorded one wins over the intake's) with where each value comes from (`state`, `intake`, `default`, `unset`; a null PR limit that is not `unset` is "no limit"), `canConfirm` (false through another hub) and `open`: what still needs the owner. Refused (409) when the contract, or anything in the intake, changed since it was shown, when an item is open (no intake, an invalid one, a source nobody settled), or when it is already confirmed; a value already in state is kept. `autonomy.decisions` is `owner` unless the intake said `delegated`. Until it is confirmed (`autonomy.mode: autonomous` + `confirmedAt`) the run does not go on by itself. An agent cannot confirm it: the dispatch policy refuses `parity state … autonomy` and this route, and `parity state` writes no `autonomy` with `PARITY_AGENT` set. The cockpit's "Contrato da execução" section shows and confirms it |
+| confirm the run contract (`POST /api/contract/confirm`, **admin token**; signed in: an owner or admin of the organization) | `<dir>/migration.json` (`autonomy`, and `stage`, `budget`, `qa.fixMode`, `intake`, and `target.platform`, `target.repo` as `owner/name`, `target.commerce`, `target.hosting` where state had none) + `state-set` and `contract-confirmed {by, mode, revision, decisions}` events | body `{"revision"}` from `GET /api/contract`, which shows source, scope, budget and autonomy (`mode` included: a recorded one wins over the intake's) with where each value comes from (`state`, `intake`, `default`, `unset`; a null PR limit that is not `unset` is "no limit"), `canConfirm` (false through another hub) and `open`: what still needs the owner. Refused (409) when the contract, or anything in the intake, changed since it was shown, when an item is open (no intake, an invalid one, a source nobody settled), or when it is already confirmed; a value already in state is kept. `autonomy.decisions` is `owner` unless the intake said `delegated`. Until it is confirmed (`autonomy.mode: autonomous` + `confirmedAt`) the run does not go on by itself. An agent cannot confirm it: the dispatch policy refuses `parity state … autonomy` and this route, and `parity state` writes no `autonomy` with `PARITY_AGENT` set. The cockpit's "Contrato da execução" section shows and confirms it |
 | turn a capability on or off (`PUT /api/capabilities`, **admin token**) | `<dir>/capabilities.json` (atomic) + a `capabilities-changed {by: "hub", from, to}` event | body `{"enabled":{"perf":false},"reason":"…"}`: only what changes, and a reason to turn anything off. `GET /api/capabilities` (hub token, MCP `CAPABILITIES`) returns `none\|valid\|invalid` with each state and its source, and over HTTP `canEdit` (false through another hub: a remote migration is read-only there); `POST /api/capabilities/preview` answers `{stops, starts}` for the same body and writes nothing. An invalid file is a 409 on both: the hub never replaces it. The cockpit's "Capacidades da migração" section edits it; semantics in [capabilities.md](capabilities.md) |
 
 The budget is the owner's: it needs the same `x-parity-admin` token as launching (the hub token

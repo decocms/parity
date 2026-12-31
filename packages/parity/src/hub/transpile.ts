@@ -21,7 +21,7 @@
  *     creates the site when it sees the control plane's variables, which is the `workflows` step's, under the
  *     owner's approval.
  */
-import { mkdirSync, realpathSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { emitEvent } from "../events.ts";
 import { loadPlan } from "../migrate/plan.ts";
@@ -54,6 +54,8 @@ export type TranspileOutcome =
       commit: string;
       /** Paths by git's status letter: what the transpiler changed, as committed. */
       produced: Produced;
+      /** It wrote the tree and left work for a person: not a clean transpile. Absent: it exited 0. */
+      findings?: Findings;
     }
   /** Its output waits in a PR into the default branch for a person to merge it. */
   | {
@@ -63,12 +65,18 @@ export type TranspileOutcome =
       pair?: string;
       commit?: string;
       produced?: Produced;
+      findings?: Findings;
     }
   /** The pair has no transpiler: the run goes to porting. */
   | { status: "none"; pair: string; reason: string; next: "porting" }
   | { status: "failed"; reason: string; pair?: string };
 
 type Produced = { added: number; modified: number; deleted: number; renamed: number };
+/** A command's declared findings exit (`TranspilerCommand.findings`), as it happened. */
+type Findings = { command: string; exit: number; report: string; said: string };
+
+// biome-ignore lint/suspicious/noControlCharactersInRegex: the escape is what is stripped
+const ANSI = /\x1b\[[0-9;]*m/g;
 
 export interface TranspileDeps {
   /**
@@ -209,6 +217,7 @@ export async function runTranspile(
             transpiler: transpiler.name,
             commit: tree.base,
             produced: inPr.produced as Produced,
+            ...(inPr.findings ? { findings: inPr.findings as Findings } : {}),
           };
         return {
           status: "failed",
@@ -229,8 +238,26 @@ export async function runTranspile(
       const env = commandEnv(home, join(tree.path, "..", ".cache"));
       emitEvent(dir, "transpile-start", { pair, transpiler: transpiler.name, head });
       const run = deps.run ?? runProcess;
-      for (const argv of transpiler.commands) {
+      let findings: Findings | undefined;
+      for (const { argv, findings: declared } of transpiler.commands) {
         const r = await run(argv, { cwd: tree.path, env, signal, timeoutMs: COMMAND_TIMEOUT_MS });
+        // The one exit its entry declares as "wrote the tree, left findings", and only with the tree and its
+        // report there: the same code can also mean it refused before writing anything.
+        if (
+          declared &&
+          r.exit === declared.exit &&
+          (!target.workflows || target.workflows.detect(tree.path)) &&
+          existsSync(join(tree.path, declared.report))
+        ) {
+          findings = {
+            command: argv.join(" "),
+            exit: declared.exit,
+            report: declared.report,
+            said: (r.out + r.err).replace(ANSI, "").trim().slice(-1500),
+          };
+          emitEvent(dir, "transpile-findings", { pair, transpiler: transpiler.name, ...findings });
+          continue;
+        }
         if (r.exit !== 0)
           return {
             status: "failed",
@@ -269,15 +296,16 @@ export async function runTranspile(
         );
       const c = await tree.git(
         ...["-c", "commit.gpgsign=false", "commit", "--no-verify", "-q", "-m"],
-        `chore: transpile ${source} to ${target.id} with ${transpiler.name}\n\n${transpiler.commands.map((a) => a.join(" ")).join("\n")}`,
+        `chore: transpile ${source} to ${target.id} with ${transpiler.name}\n\n${transpiler.commands.map((c) => c.argv.join(" ")).join("\n")}${findings ? `\n\n${transpiler.name} exited ${findings.exit}: findings left for a person, see ${findings.report}` : ""}`,
       );
       if (c.exit !== 0) return failed(`git commit failed: ${said(c)}`);
       const commit = (await tree.git("rev-parse", "HEAD")).out.trim();
       const pub = await tree.publish();
       // In a PR: what the merged rerun reports, since it cannot count it again.
-      if (pub.status === "waiting") return { ...pub, pair, commit, produced };
+      const left = findings ? { findings } : {};
+      if (pub.status === "waiting") return { ...pub, pair, commit, produced, ...left };
       if (pub.status === "failed") return { ...pub, pair };
-      return { status: "transpiled", pair, transpiler: transpiler.name, commit, produced };
+      return { status: "transpiled", pair, transpiler: transpiler.name, commit, produced, ...left };
     },
   );
   return end(out);

@@ -239,6 +239,12 @@ describe("the workflows step: files", () => {
       questionId: q[0]?.id,
     });
     expect(again.calls).toHaveLength(0);
+
+    // Merged: hosting runs, and the default branch's deploy is the candidate's own (the run reads parity.preview).
+    git(r.remote, "update-ref", "refs/heads/main", git(r.remote, "rev-parse", "parity/workflows"));
+    expect(answerQuestion(r.dir, String(q[0]?.id), "done").ok).toBe(true);
+    expect(await run(deployer(answer()))).toMatchObject({ status: "done", hosting: "hosted" });
+    expect(state().parity).toEqual({ preview: "https://acme.deco.site" });
   });
 
   it("never picks a site name: none recorded is a failure, one authorised by name is the owner's", async () => {
@@ -289,6 +295,8 @@ describe("the workflows step: hosting through deployer", () => {
     const s = state();
     expect(s.target.productionUrl).toBe("https://acme.deco.site");
     expect(s.source.prodUrl).toBe("https://www.example.com");
+    // The migration branch is not the default one, which is what the control plane deploys there: no candidate.
+    expect(s.parity).toBeUndefined();
     // Hosted already: no dispatch, and the URL on record is kept.
     const again = deployer(answer({ productionUrl: "https://other.deco.site" }));
     expect(await run(again)).toMatchObject({

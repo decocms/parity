@@ -241,6 +241,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   never started: every dispatch sets `CLAUDE_CODE_SUBPROCESS_ENV_SCRUB`, which on Linux needs bubblewrap and a user
   namespace, and the worker's container has neither. Each agent task failed two seconds in, was retried and parked.
   `PARITY_WORKER=container` now probes it once behind the same wall and refuses the loop with that reason.
+* **A from-scratch port starts without a person's help.** The transpile step goes on past `deco-migrate`'s exit 2
+  (its smoke test failed after it wrote the tree and `MIGRATION_REPORT.md`) only with that tree and report there,
+  and records the findings (`transpile-findings` event, `findings` on the outcome and in the commit), never as a
+  clean transpile; every other non-zero exit still fails. It runs `bun install` before `bun run generate` and
+  commits the lockfile, and pins `@decocms/blocks-cli` (`BLOCKS_CLI_VERSION`). Confirming the contract copies the
+  form's target (platform, repo, commerce, hosting) into `target.*` where nothing is recorded. "run: candidate" is
+  answered with the URL, which the run records as `parity.preview` (never production's own host); `workflows` records it itself when the migration
+  branch is the default branch the control plane deploys. A page measured with `--golden` against this migration's
+  own recording gets its score.
 * **The run loop takes over a run the plugin started (#907).** Porting reads a `partial` component as still to
   build, not finished; the plugin's one perf optimization is not run again at go-live once its cards or the
   summary of its round are on record (before, `perf.optimizeRound` alone counted, #1012 review);

@@ -231,6 +231,7 @@ export async function runWorkflows(
   const bt = branchTarget(state.target);
   if ("reason" in bt) return fail(bt.reason);
   const branch = bt.branch;
+  const defaultBranch = bt.defaultBranch;
   const site = siteSlug(state);
   if (typeof site !== "string") return fail(site.reason);
   const out = await onMigrationBranch<WorkflowsOutcome>(
@@ -528,16 +529,24 @@ export async function runWorkflows(
       }
     }
     let kept: string | undefined;
+    let candidate = false;
     withWriteLock(dir, () => {
       const s = readJson<Json>(join(dir, "migration.json"));
       if (!s) return;
       if (s.target?.productionUrl) kept = s.target.productionUrl;
-      else {
-        s.target = { ...s.target, productionUrl: a.productionUrl };
-        writeStateAtomic(dir, s);
+      else s.target = { ...s.target, productionUrl: a.productionUrl };
+      // The control plane deploys every push to the default branch there (`agents/deployer.md`): when the
+      // migration branch is that branch, this is the candidate's own deploy, and nothing else would record it
+      // (the run parks "run: candidate"). Any other branch is not deployed there, so nothing is inferred.
+      // The URL the control plane just gave, never a `kept` one: a person may have written the live domain there.
+      if (branch === defaultBranch && !s.parity?.preview) {
+        s.parity = { ...s.parity, preview: a.productionUrl };
+        candidate = true;
       }
+      if (!kept || candidate) writeStateAtomic(dir, s);
     });
     if (!kept) emitEvent(dir, "state-set", { key: "target", by: "workflows" });
+    if (candidate) emitEvent(dir, "state-set", { key: "parity", by: "workflows" });
     return {
       status: "done",
       ...files,

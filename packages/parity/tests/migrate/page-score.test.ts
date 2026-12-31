@@ -1,0 +1,72 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { pageScoresOfRecord } from "../../src/migrate/page-score.ts";
+import { makeTmpDir } from "../helpers/tmp-dir.ts";
+
+const PROD = "https://www.example.com";
+/** The host the migration's own recording was made against: not the plan's. */
+const RECORDED = "https://origin.example.com";
+
+const json = (p: string, v: unknown) => {
+  mkdirSync(join(p, ".."), { recursive: true });
+  writeFileSync(p, JSON.stringify(v));
+};
+
+describe("page scores from runs measured with --golden", () => {
+  let tmp: ReturnType<typeof makeTmpDir>;
+  let dir: string;
+  const run = (id: string, over: Record<string, unknown>) =>
+    json(join(dir, "runs", "r1", "runs", id, "report.json"), {
+      timestamp: `2026-11-${id}T00:00:00.000Z`,
+      candUrl: "https://cand.example.com",
+      viewports: ["desktop"],
+      verdict: { status: "warn", score: 88 },
+      pagePairs: [
+        { viewport: "desktop", requested: { prod: "/" }, measured: { prod: "/", cand: "/" } },
+      ],
+      ...over,
+    });
+  const score = () => pageScoresOfRecord(dir, join(dir, "no-output"), ["/"]).get("/");
+
+  beforeEach(() => {
+    tmp = makeTmpDir("page-score-");
+    dir = join(tmp.path, ".parity");
+    mkdirSync(join(dir, "golden"), { recursive: true });
+    json(join(dir, "migration-plan.json"), {
+      url: PROD,
+      components: [],
+      pages: [{ path: "/", kind: "home" }],
+    });
+    json(join(dir, "migration.json"), {
+      golden: { path: "golden", recordedAt: "2026-11-01T00:00:00.000Z", prodUrl: RECORDED },
+    });
+  });
+  afterEach(() => tmp.cleanup());
+
+  it("counts a run against the recording this migration installed, whose prod host is the recording's", () => {
+    // What `parity run --golden` writes: the recording's prod, and where it read it.
+    run("10", { prodUrl: RECORDED, golden: { dir: join(dir, "golden"), recordedAt: "x" } });
+    expect(score()).toEqual({ score: expect.any(Number), runId: "10" });
+  });
+
+  it("still skips a run against some other site, recorded or not (false positive)", () => {
+    // Another site, live.
+    run("10", { prodUrl: "https://other.example.net" });
+    // Another site through this migration's golden directory: not the host its pointer recorded.
+    run("11", { prodUrl: "https://other.example.net", golden: { dir: join(dir, "golden") } });
+    // The recorded host, but read from a recording that is not this migration's.
+    run("12", { prodUrl: RECORDED, golden: { dir: join(tmp.path, "elsewhere") } });
+    // The recorded host with no recording at all: a live run against another host.
+    run("13", { prodUrl: RECORDED });
+    expect(score()).toBeUndefined();
+  });
+
+  it("with no golden recorded, a run on another host is skipped as before", () => {
+    json(join(dir, "migration.json"), {});
+    run("10", { prodUrl: RECORDED, golden: { dir: join(dir, "golden") } });
+    expect(score()).toBeUndefined();
+    run("11", { prodUrl: PROD });
+    expect(score()).toMatchObject({ runId: "11" });
+  });
+});
