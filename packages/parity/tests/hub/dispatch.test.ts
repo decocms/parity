@@ -1,8 +1,8 @@
-import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentKitRoot } from "../../src/agent-kit.ts";
-import { dispatch, loadAgent, stopDispatches } from "../../src/hub/dispatch.ts";
+import { cacheEnv, dispatch, loadAgent, stopDispatches } from "../../src/hub/dispatch.ts";
 import { readSteps } from "../../src/steps/ledger.ts";
 import { INIT, SESSION, SUCCESS, failure, fakeSdk, git, rig, success } from "./dispatch.rig.ts";
 
@@ -106,6 +106,45 @@ describe("what the SDK is given", () => {
     expect(env).not.toHaveProperty("CLAUDE_CODE_SUBPROCESS_ENV_SCRUB");
     expect(env).toMatchObject(relay().env);
     expect(env).not.toHaveProperty("ANTHROPIC_API_KEY");
+  });
+  it("installs an organization's agent into its migration's cache, wherever it was started from, and yarn 1 apart (#909)", async () => {
+    const keys = Object.keys(cacheEnv("/x"));
+    expect(keys.length).toBe(8);
+    const tools = () => ({ env: { GH_TOKEN: "ghp_a" }, secrets: { GH_TOKEN: "ghp_a" } });
+    const cache = join(r.dir, "worktrees", ".cache");
+    const envOf = async (over: Parameters<typeof r.input>[0]) => {
+      const sdk = fakeSdk([INIT, success()]);
+      await dispatch(r.input(over), sdk.deps);
+      return sdk.seen[0]?.options.env ?? {};
+    };
+
+    // A step that dispatches on its own (scaffold's builder) in a tree that is no worker's worktree.
+    const outside = await envOf({ tools });
+    expect(keys.filter((k) => !String(outside[k]).startsWith(`${cache}/`))).toEqual([
+      "YARN_CACHE_FOLDER",
+    ]);
+    expect(outside.npm_config_cache_dir).toBe(join(cache, "pnpm-cache"));
+    expect(outside.npm_config_state_dir).toBe(join(cache, "pnpm-state"));
+    // Its yarn 1 cache is the dispatch's own, gone with it: that tree may be shared, or used once.
+    expect(outside.YARN_CACHE_FOLDER).toBe(join(String(outside.TMPDIR), "yarn"));
+    expect(existsSync(cache)).toBe(true);
+
+    // Two worker worktrees of one migration: neither shares yarn 1's cache with the other or with a setup's.
+    const trees = ["a", "b"].map((k) => join(r.dir, "worktrees", k));
+    expect(trees).toHaveLength(2);
+    const yarns: unknown[] = [];
+    for (const [i, tree] of trees.entries()) {
+      git(r.work, "worktree", "add", "-q", "-b", `fix/${i}-tree`, tree);
+      const env = await envOf({ tools, cwd: tree });
+      expect(env.npm_config_cache).toBe(join(cache, "npm"));
+      yarns.push(env.YARN_CACHE_FOLDER);
+    }
+    expect(yarns).toEqual(trees.map((t) => join(cache, `yarn-${t.slice(-1)}`)));
+    expect(yarns).not.toContain(cacheEnv(cache).YARN_CACHE_FOLDER);
+
+    // Without sign-in, the user's own caches, as before.
+    const off = await envOf({});
+    expect(keys.filter((k) => off[k] !== undefined)).toEqual([]);
   });
   it.each([
     { maxTurns: 0 },

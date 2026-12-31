@@ -18,7 +18,7 @@ import { runPageLoopIn } from "../commands/loop-page.ts";
 import { runRunLoop } from "../hub/run-loop.ts";
 import { runSteps } from "../hub/run-steps.ts";
 import { runStartRefusal, runView } from "../hub/run-start.ts";
-import { workerRefusal } from "../hub/container-worker.ts";
+import { workerKind, workerRefusal } from "../hub/container-worker.ts";
 import { type ApprovalSeal, createApprovalSeal } from "../hub/approval-seal.ts";
 import { HUB_UI_MIME, HUB_UI_URI, OWNER_WRITE_TOOLS, hubTools } from "../hub/tools.ts";
 import { findPage, loadPlan } from "../migrate/plan.ts";
@@ -1057,6 +1057,20 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   const orgAccounts = createOrgAccounts({ dir: opts.accountsDir, key: opts.credentialsKey, keyFile: opts.credentialsKeyFile, probeFetch: opts.accountsFetch });
   const locked = signIn ? orgAccounts.problem() : null;
   if (locked) console.error(`hub: ${locked} (docs/hub.md, "Claude credentials per organization")`);
+  /**
+   * The local worker runs every organization's agents and the code they write as this hub's OS user, which can open
+   * any file that user can: another organization's clone, `.parity/`, cache and the machine's logins. Hiding HOME and
+   * keeping caches apart does not change that, so it is said where the operator looks, and not papered over. Not
+   * refused, and the default worker is not changed: that is the owner's call (#909). `chatMigrations` holds every
+   * migration on this machine, the launched ones too; a remote one's tasks do not run here.
+   */
+  const sharedMachine = () => {
+    const orgs = new Set(chatMigrations.flatMap((m) => (m.orgId ? [m.orgId] : [])));
+    if (!signIn || orgs.size < 2 || workerKind() !== "local") return null;
+    return `${orgs.size} organizations have migrations on this machine, and their tasks run with the local worker: each one's agents and installs run as this OS user and can read and change the others' files. The container worker (PARITY_WORKER=container) runs each task in a container of its own (docs/hub.md, "One machine, several organizations")`;
+  };
+  const shared = sharedMachine();
+  if (shared) console.error(`hub: ${shared}`);
   const logins = opts.logins ?? createLogins();
   /** The account fields a sign-in carries from its start to its end (the token comes from the CLI). */
   const pendingLogin = new Map<string, unknown>();
@@ -1185,6 +1199,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       chat: { configured: chatCfg() !== null, error: (operator && readChatState(chatFile).error) || null },
       // Nobody can open these: the id is all there is to say, so that the operator gives them an owner.
       ...(signIn && operator ? { unowned: sources.filter((s) => !s.orgId).map((s) => s.id) } : {}),
+      ...(operator && sharedMachine() ? { sharedMachine: sharedMachine() } : {}),
     };
   };
 

@@ -702,7 +702,7 @@ const hide = (text: string, i: TaskInput, apiKey?: string) =>
  * migration: whether Docker and the image are here is the operator's fact, and the run contract travels with a
  * migration that another hub may conduct. An option of one command would miss the hub's own loops.
  */
-const kind = () => process.env.PARITY_WORKER?.trim() || "local";
+export const workerKind = () => process.env.PARITY_WORKER?.trim() || "local";
 const dockerBin = () => process.env.PARITY_WORKER_DOCKER?.trim() || "docker";
 
 /**
@@ -713,9 +713,9 @@ const dockerBin = () => process.env.PARITY_WORKER_DOCKER?.trim() || "docker";
 export async function workerRefusal(
   o: { dir?: string; credential?: LocalWorkerOptions["credential"] } = {},
 ): Promise<string | null> {
-  if (kind() === "local") return null;
-  if (kind() !== "container")
-    return `PARITY_WORKER=${kind()}: it is local (the default) or container`;
+  if (workerKind() === "local") return null;
+  if (workerKind() !== "container")
+    return `PARITY_WORKER=${workerKind()}: it is local (the default) or container`;
   const image = process.env.PARITY_WORKER_IMAGE?.trim();
   const early = await containerPreflight(image, dockerBin());
   if (early) return early;
@@ -728,7 +728,7 @@ export async function workerRefusal(
 
 /** The worker of a loop. Throws the refusal, before anything is dispatched: never a fallback to local. */
 export async function bindWorker(o: LocalWorkerOptions): Promise<Worker> {
-  if (kind() === "local") return localWorker(o);
+  if (workerKind() === "local") return localWorker(o);
   const why = await workerRefusal(o);
   if (why) throw new Error(why);
   return containerWorker({

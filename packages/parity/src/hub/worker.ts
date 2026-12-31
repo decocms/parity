@@ -34,6 +34,7 @@ import {
   type DispatchResult,
   INHERITED,
   UNSHARED_INSTALL,
+  cacheEnv,
   dispatch,
 } from "./dispatch.ts";
 
@@ -203,18 +204,7 @@ export function commandEnv(home: string, cache: string): NodeJS.ProcessEnv {
       ([k]) => INHERITED.test(k) && !/^(SSH_AUTH_SOCK|CLAUDE_CONFIG_DIR|XDG_\w+)$/.test(k),
     ),
   );
-  return {
-    ...env,
-    HOME: home,
-    BUN_INSTALL_CACHE_DIR: join(cache, "bun"),
-    npm_config_cache: join(cache, "npm"),
-    // pnpm keeps its store here; the name of its store setting differs between its versions.
-    PNPM_HOME: join(cache, "pnpm"),
-    YARN_CACHE_FOLDER: join(cache, "yarn"),
-    YARN_GLOBAL_FOLDER: join(cache, "yarn-berry"),
-    COREPACK_HOME: join(cache, "corepack"),
-    ...UNSHARED_INSTALL,
-  };
+  return { ...env, HOME: home, ...cacheEnv(cache), ...UNSHARED_INSTALL };
 }
 
 // ---- the local worker -----------------------------------------------------------------------------
@@ -370,6 +360,7 @@ export function localWorker(o: LocalWorkerOptions): Worker {
       credential: o.credential,
       ...(o.modelRelay ? { modelRelay: true as const } : {}),
       tools: o.tools,
+      // With sign-in on, `dispatch` gives the agent the migration's package cache (`agentEnv`).
       env: o.tools ? undefined : githubEnv(),
       approvals: o.approvals,
       resume,

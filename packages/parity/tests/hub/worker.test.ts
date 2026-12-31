@@ -5,8 +5,13 @@ import { dirname, join } from "node:path";
 import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { startOf } from "../../src/hub/dir-lock.ts";
-import { type DispatchInput, type DispatchResult, dispatch } from "../../src/hub/dispatch.ts";
-import { type WorkerTask, localWorker, runProcess } from "../../src/hub/worker.ts";
+import {
+  type DispatchInput,
+  type DispatchResult,
+  cacheEnv,
+  dispatch,
+} from "../../src/hub/dispatch.ts";
+import { type WorkerTask, commandEnv, localWorker, runProcess } from "../../src/hub/worker.ts";
 import { waitFor } from "../helpers/wait-for.ts";
 import { INIT, SESSION, failure, fakeSdk, git, rig, success } from "./dispatch.rig.ts";
 
@@ -560,6 +565,54 @@ describe("the local worker", () => {
     expect(seen.at(-1)?.login).toBe("another-person");
     expect(Object.keys(seen.at(-1)?.env ?? {}).filter((k) => /^GH_|^GIT_/.test(k))).toEqual([]);
     // Many real git runs: 5 s alone, past the default 10 s on a loaded machine.
+  }, 30_000);
+
+  it("gives each organization's agents its migration's package cache, and the user's own without sign-in (#909)", async () => {
+    vi.stubEnv("GH_TOKEN", undefined);
+    const keys = Object.keys(cacheEnv("/x"));
+    expect(keys.length).toBe(8);
+    const seen: Array<Record<string, string | undefined>> = [];
+    const agent = fakeSdk(async function* (o) {
+      seen.push(o.env ?? {});
+      yield INIT;
+      yield success();
+    });
+    const tools = (token: string) => () => ({
+      env: { GH_TOKEN: token },
+      secrets: { GH_TOKEN: token },
+    });
+    const b = rig("trunk", "trunk");
+    try {
+      for (const [at, token] of [
+        [r, "ghp_a"],
+        [b, "ghp_b"],
+      ] as const) {
+        const w = localWorker({
+          ...{ dir: at.dir, repoDir: at.work, tools: tools(token), pollMs: 5 },
+          dispatch: (i) => dispatch(i, agent.deps),
+        });
+        await w.run(task(), lease());
+        await w.close();
+      }
+      expect(seen.length).toBe(2);
+      for (const [env, at] of [
+        [seen[0], r],
+        [seen[1], b],
+      ] as const) {
+        const own = `${join(at.dir, "worktrees", ".cache")}/`;
+        expect(keys.map((k) => env?.[k]?.startsWith(own))).toEqual(keys.map(() => true));
+        // Claude Code's login and sessions are still found through the hub's HOME.
+        expect(env?.HOME).toBe(process.env.HOME);
+      }
+      expect(seen[0]?.npm_config_cache).not.toBe(seen[1]?.npm_config_cache);
+
+      // Sign-in off: the user's own cache, as before, so nothing is downloaded again.
+      await make((i) => dispatch(i, agent.deps)).run(task(), lease());
+      expect(seen.length).toBe(3);
+      expect(keys.filter((k) => seen[2]?.[k] !== undefined)).toEqual([]);
+    } finally {
+      b.cleanup();
+    }
   }, 30_000);
 
   it("beats while it waits and works, and an abort ends both", async () => {
