@@ -12,8 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 * **`parity lesson repeats`: what finished migrations repeat, read together (#1073).** Groups the failures and the
   review/QA defects of several `.parity/` folders by signature or gate rule, says in how many migrations, cards and
   dispatches with pointers to the record, links each to the card whose change carried it when the record does, and
-  says which gap it is from recorded facts only (no knowledge file names it, one does and was never read, one was
-  read, or not known). `--drafts` writes a scrubbed draft lesson per group for a person. Read-only, no model call.
+  says which gap it is from recorded facts only (`no-knowledge`, `not-loaded`, `loaded`, or `unknown`; reads come
+  from steps ledgers, lesson deliveries and the plugin's `ref-read` inside the failing dispatch's window, and coverage
+  from knowledge files, `INDEX.md`'s quoted cues and earlier lessons), and for a defect the one earlier card whose PR
+  changed its file, else "not known". `--drafts` writes a scrubbed draft lesson per group for a person. Read-only, no model call.
   See docs/lessons.md.
 
 ### Fixed
