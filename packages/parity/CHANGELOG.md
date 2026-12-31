@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* **A joined worker runs a command that writes, and its commits come back (#1071).** A command task reached a joined
+  worker with the code bundle itself as its remote, which has no default branch: a task that writes failed before it
+  started, whatever the command. It now gets a repository it can push to, as an agent does, and the hub lands its
+  branch.
+* **A container of the worker image joins a migration (#1071).** `parity worker join` runs as the image's command, the
+  machine credential and an own account as mounted files, never variables (`docker inspect` prints those). Stopped,
+  it waits at most 5 s for the hub to take its task back, inside Docker's 10 s grace. `docs/hub.md`, "Adding a
+  container", says how; `tests/hub/worker-join.docker.test.ts` proves it with containers on a network of their own.
 * **A machine with little free memory no longer holds the porting forever, saying nothing (#908).** The hub asked
   `parity capacity` before the first agent too: on a 16 GB laptop with other programs open it waited for room that no
   task of its own would ever free. The first agent, and the first task's preview, start without asking, as the page

@@ -13,7 +13,7 @@ import {
   landCommits,
   needsOf,
 } from "../../src/hub/joined-workers.ts";
-import type { TaskInput } from "../../src/hub/worker-task.ts";
+import { type TaskInput, runWorkerTask } from "../../src/hub/worker-task.ts";
 import type { Worker, WorkerTask } from "../../src/hub/worker.ts";
 import { git, rig } from "./dispatch.rig.ts";
 
@@ -266,6 +266,35 @@ describe("the joined worker", () => {
       if (before === undefined) delete process.env.GH_TOKEN;
       else process.env.GH_TOKEN = before;
     }
+  });
+
+  it("gives a command that writes a remote it can push to, and lands what it committed", async () => {
+    const { r, board, own, w, lease } = setup();
+    const { worker } = board.join({ id: "m1" }, r.dir, {
+      name: "any",
+      browser: false,
+      roles: [],
+      parallel: 1,
+    });
+    const script =
+      "echo c > c.txt && git add -A && git commit -qm 'the command' && git push -q origin HEAD:refs/heads/fix/c";
+    const run = w.run(
+      { ...command("c", ["sh", "-c", script]), branch: "fix/c", write: true },
+      lease,
+    );
+    const offer = await take(board, "m1", worker);
+    // What `parity worker join` does with the bytes it got, in a folder of its own.
+    const out = await runWorkerTask(offer.body, {
+      root: r.path,
+      signal: new AbortController().signal,
+      say: () => {},
+    });
+    expect(out.result, JSON.stringify(out.result)).toMatchObject({ status: "done", exit: 0 });
+    expect(out.commits).toBeDefined();
+    expect(await board.deliver("m1", worker, offer.lease, out, r.dir)).toEqual({ accepted: true });
+    expect(await run).toMatchObject({ status: "done" });
+    expect(git(r.remote, "log", "--format=%s", "trunk..fix/c")).toBe("the command");
+    expect(own).toEqual([]);
   });
 
   it("hands a task that waits back to the hub's own worker when the only worker that could take it leaves", async () => {

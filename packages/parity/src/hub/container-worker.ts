@@ -452,9 +452,17 @@ export async function taskInput(
   };
   if ("argv" in t.job) {
     const state = JSON.stringify({ target: { branch: base } });
+    const bundle = await codeBundle();
+    // A joined worker's command is given the bundle as a repository it can push to, as an agent is: with the bundle
+    // file itself as its remote it can read no default branch, so a task that writes fails before it starts, and
+    // what it commits never comes back. A container's own command reads the bundle as it is (`runWorkerTask`).
     return {
-      input: { ...common, files: { "migration.json": state } },
-      bundle: [await codeBundle()],
+      input: {
+        ...common,
+        files: { "migration.json": state },
+        ...(joined ? { code: bundle.length } : {}),
+      },
+      bundle: [bundle],
     };
   }
   // An ssh remote needs a key the container does not have; the token works over https.

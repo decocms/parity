@@ -1931,11 +1931,49 @@ what it is doing and for how long, and the tasks waiting for one. An admin takes
 task goes back to the queue). `GET /m/<id>/api/workers`, `POST /m/<id>/api/workers/remove` `{worker, when: "after" |
 "now"}`.
 
+### Adding a container
+
+The worker image (`Dockerfile.worker`) runs the same command, unchanged, on any host that reaches the hub. Its entry
+runs whatever command it is given, so `parity worker join` is the container's main process and `docker stop` reaches
+it directly:
+
+```sh
+docker run -d --name worker-1 --memory 2g --read-only --cap-drop ALL --security-opt no-new-privileges \
+  --tmpfs /app:exec,mode=0755,uid=1000,gid=1000 --tmpfs /tmp:exec,mode=0755,uid=1000,gid=1000 \
+  --tmpfs /home/sandbox:exec,mode=0755,uid=1000,gid=1000 \
+  -v /srv/parity/machine-token:/run/secrets/parity-machine-token:ro \
+  parity-worker:<version> \
+  parity worker join --hub https://hub.example.com --migration acme \
+    --credential-file /run/secrets/parity-machine-token --name worker-1
+```
+
+- *The credential is a file, never `-e`.* `docker inspect` prints a container's variables to whoever reaches the
+  daemon, so `PARITY_MACHINE_TOKEN` is for a computer, not a container. The file must be readable by the image's user
+  (uid 1000).
+- *Its own account (`--own-account`)* is Claude Code's login file, mounted where the image's Claude Code looks
+  (`/home/sandbox/.claude/.credentials.json`, `CLAUDE_CONFIG_DIR`), for the same reason. Mounted read-only, the login
+  cannot be refreshed in place, so it lasts as long as its access token. A file is readable by every process of the
+  user, a command task's included: a computer has the same exposure with the login Claude Code keeps on its disk.
+- *The address.* The container's loopback is its own: the hub is reached at an https name, or at a private address
+  with `--private-http`. A hub that listens outside loopback needs its token (`PARITY_HUB_TOKEN`); the worker's doors
+  take the machine credential, not that token. The container publishes no port.
+- *The version* of the image must be the hub's (a 409 at join otherwise): build it from the hub's checkout.
+- *Stopping.* `docker stop` (SIGTERM) gives the task back at once and the container exits 0; it waits up to 5 s for
+  the hub to take it, inside Docker's 10 s grace. `docker kill` (SIGKILL) gives it back when the lease runs out, and
+  a container frozen past its lease (`docker pause`) answers late and is refused.
+- *Proved* by `tests/hub/worker-join.docker.test.ts`, with a hub in the test's process and two to four containers of a
+  network of its own; CI runs it after the image's smoke test. `PARITY_JOIN_MEASURE=1` adds the same six tasks of 3 s
+  on one, two and three containers. One run on a shared 12-core machine: wall 20.1 s, 10.8 s and 7.5 s, against 18, 9
+  and 6 s of work, each task holding its worker 0.3 to 0.4 s beyond its command (the bundle in, the checkout, the
+  commits back). What the hub does not record yet: a task's wait in the queue for a worker (the test takes it from
+  its side), and the checkout and command spans of a joined worker, which its answer carries and the hub does not keep
+  (`takeBack` keeps only an agent's own lines).
+
 **Not in this slice, and where each attaches.** Reviews dispatched by the files they touch, so ones that do not overlap
 run in parallel: a field of `WorkerTask` the loops set, read by the board's `fits`. Choosing a worker that already has
 the dependencies: the worker says which lockfile hashes it holds at `join`, and `poll` prefers the offer whose hash it
-has. A sandbox on the control plane: one more place to run `parity worker join`, once #920's platform questions are
-answered. One, two and four workers measured on the same work: the drive test's queue, with a real agent, on the same
+has. A sandbox on the control plane: the container above, started by the platform, once #920's platform questions
+are answered. One, two and four workers measured on the same work: the drive test's queue, with a real agent, on the same
 store.
 
 ## What it can change

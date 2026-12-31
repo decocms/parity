@@ -19,6 +19,11 @@ on:
       - "packages/parity/src/hub/worker*.ts"
       - "packages/parity/tests/hub/container-*.ts"
       - "packages/parity/tests/hub/dispatch.rig.ts"
+      # A container that joins a migration (`parity worker join`), and the test that runs it in the image.
+      - "packages/parity/src/commands/worker-join.ts"
+      - "packages/parity/src/hub/joined-workers.ts"
+      - "packages/parity/src/server/hub-workers.ts"
+      - "packages/parity/tests/hub/worker-join.docker.test.ts"
   # Everything the image contains.
   push:
     branches: [main, v1]
@@ -38,6 +43,7 @@ on:
       - "packages/parity/templates/**"
       - "packages/parity/tests/hub/container-*.ts"
       - "packages/parity/tests/hub/dispatch.rig.ts"
+      - "packages/parity/tests/hub/worker-join.docker.test.ts"
   workflow_dispatch:
 
 concurrency:
@@ -145,6 +151,14 @@ jobs:
         env:
           PARITY_WORKER_TEST_IMAGE: ${{ env.IMAGE }}
         run: bunx vitest run tests/hub/container-worker.docker.test.ts
+
+      # `parity worker join` as the image's command: containers on a network of their own share one migration's
+      # tasks with a hub in the test, one stopped, one killed and one frozen in the middle of a task.
+      - name: Joined container test
+        working-directory: packages/parity
+        env:
+          PARITY_WORKER_TEST_IMAGE: ${{ env.IMAGE }}
+        run: bunx vitest run tests/hub/worker-join.docker.test.ts
 
       - name: Daemon log
         if: failure()
