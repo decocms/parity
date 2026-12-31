@@ -2073,6 +2073,7 @@ parity hub --config hub.json --public-url https://hub.example.com \
 |---|---|---|
 | `--sign-in-org` | `PARITY_HUB_SIGN_IN_ORG` | The organization's **id** in Studio (`GET /api/_me/organizations` lists yours), never the slug, which can be renamed. Several: comma-separated. Turns sign-in on |
 | `--admins` | `PARITY_HUB_ADMINS` | Comma-separated Studio user ids or verified emails: the hub's operators |
+| `--subscription-org` | `PARITY_HUB_SUBSCRIPTION_ORG` | One id of `--sign-in-org`: the hub operator's own organization, the only one that may also work on a [Claude subscription](#claude-credentials-per-organization). Unset, none may |
 | `--studio-url` | `PARITY_HUB_STUDIO_URL` | Default `https://studio.decocms.com` |
 | `--public-url` | `PARITY_HUB_PUBLIC_URL` | Required off loopback, and `https`: Studio only sends people back to `https`, or to `http` on loopback. Read once at start |
 | `--compare-url` | `PARITY_HUB_COMPARE_URL` | An origin used only for the compared sites, on another hostname. Without it the side by side stays off ([below](#the-side-by-side-with-sign-in)) |
@@ -2195,14 +2196,18 @@ Every write needs the hub's own `Origin`. The only answers without a session are
 With sign-in on, each organization brings its own Claude credential, under Configurações › Contas do Claude. An
 admin of the active organization adds, checks and removes; a member sees the names and no control.
 
-- **API key only.** Signing in with a subscription (Pro, Max, Team) is refused by the server for an organization,
-  the operator's own included, and stays off unless Anthropic approves that use in writing. Without sign-in, all
-  the ways in [Claude accounts](#claude-accounts-settings-contas-do-claude) work as before.
+- **API key only, but for the operator's own organization.** A subscription (Pro, Max, Team) is refused by the server
+  for any other, and stays off unless Anthropic approves that use in writing. The organization named by
+  `--subscription-org` may paste the token of `claude setup-token` in the same field. It is asked again at each use: a
+  hub started without the flag no longer hands out one that was saved. Such a credential does not go through the
+  model relay, so a container or a joined computer that needs the relay does not get it. Without sign-in, all the ways
+  in [Claude accounts](#claude-accounts-settings-contas-do-claude) work as before.
 - **The organization is the session's.** Nothing in a request is read as one. A name that belongs to another
   organization answers the same 404 as one that was never used, and is free to use here.
 - **Accounts from before stay the operator's.** They are not shown to an organization, and what the hub starts
   for an organization never runs on one.
-- **"Verificar" costs nothing**: it lists models (`GET /v1/models`) and runs none. `401` marks the key as refused
+- **"Verificar" costs nothing** for an API key: it lists models (`GET /v1/models`) and runs none. A subscription is
+  asked for one token, which also brings its limits. `401` marks the key as refused
   and it is not handed out again until a check passes. Any other failure decides nothing. A key nobody checked is used.
 - To change a key, remove it and add the new one. With several, the first in name order that is not refused is used.
 

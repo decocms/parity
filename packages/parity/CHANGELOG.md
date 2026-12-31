@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+* **The hub operator's own organization may work on a Claude subscription, with sign-in (#908).** `--subscription-org
+  <id>` names it; every other organization still needs an API key. Checked when the credential is added and at each use.
+
 ### Fixed
 
 * **A hub killed in the middle of a run is taken over at once, and the run goes on (#908).** A killed hub's page lease

@@ -3024,6 +3024,7 @@ program
   .option("--sign-in-org <id>", "People sign in with deco Studio, and only members of this organization (its Studio id, not the slug; several: comma-separated) get in, each to its own migrations (`orgId` in the config file) (or PARITY_HUB_SIGN_IN_ORG). The hub token and the admin token stop working, and the side by side needs --compare-url. Off loopback it needs an https --public-url. See docs/hub.md")
   .option("--admins <list>", "With --sign-in-org: who may change things, as comma-separated Studio user ids or verified emails (or PARITY_HUB_ADMINS). Everyone else in the organization only reads")
   .option("--studio-url <url>", "With --sign-in-org: the Studio to sign in with (or PARITY_HUB_STUDIO_URL; default https://studio.decocms.com)")
+  .option("--subscription-org <id>", "With --sign-in-org: the one organization of the list that is the hub's own operator and may add a Claude subscription (`claude setup-token`) besides API keys (or PARITY_HUB_SUBSCRIPTION_ORG). Every other organization uses API keys only")
   .option("--compare-url <url>", "With --sign-in-org: an origin used only for the compared sites, on another hostname than the hub's, e.g. https://compare.example.net or, one host per migration (required with several organizations), https://*.compare.example.net; on this machine http://*.localhost:4400 (or PARITY_HUB_COMPARE_URL). Without it the side by side and the previews stay off")
   .option("--include-archived", "List the migrations marked \"archived\": true in the config too (default: counted on the home, not listed, never read)")
   .action(async (opts) => {
@@ -3036,6 +3037,7 @@ program
         admins: opts.admins,
         studioUrl: opts.studioUrl,
         compareUrl: opts.compareUrl,
+        subscriptionOrg: opts.subscriptionOrg,
         dir: opts.dir,
         config: opts.config,
         output: opts.output,
