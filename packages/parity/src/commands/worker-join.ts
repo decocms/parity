@@ -109,6 +109,9 @@ async function hasBrowser(): Promise<boolean> {
 
 class Gone extends Error {}
 
+/** How long a worker stopped now waits for the hub to take its tasks back: well inside a container's stop grace. */
+const LEAVE_NOW_MS = 5_000;
+
 export async function joinWorker(o: JoinOptions): Promise<number> {
   const log = o.log ?? ((l: string) => console.error(l));
   const env = o.env ?? process.env;
@@ -329,8 +332,11 @@ export async function joinWorker(o: JoinOptions): Promise<number> {
     log(`worker: ${(e as Error).message}`);
     code = 1;
   } finally {
-    // Given back first, so the hub hands them on while this side still cleans up.
-    if (stopping.now && worker) await post("leave", { worker }).catch(() => undefined);
+    // Given back first, so the hub hands them on while this side still cleans up. Briefly: `docker stop` (and a
+    // sandbox's stop) sends SIGKILL 10 s after SIGTERM, and a hub that does not answer in time loses nothing, since
+    // the lease gives the task back anyway.
+    if (stopping.now && worker)
+      await post("leave", { worker }, undefined, LEAVE_NOW_MS).catch(() => undefined);
     await Promise.allSettled([...tasks.values()].map((t) => t.done));
     if (worker && !stopping.now) await post("leave", { worker }).catch(() => undefined);
     process.off("SIGINT", onSignal);
