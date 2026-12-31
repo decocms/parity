@@ -1417,12 +1417,16 @@ scope: the template copy and the transpiler's output carry workflow files, which
 and goes on.
 
 **Not even the machine's files.** These calls, and the clones of a launch, also run with an empty `GH_CONFIG_DIR`
-(`~/.config/parity/gh-none`) and with git reading neither the user's nor the system's config file (`GIT_CONFIG_GLOBAL` and
-`GIT_CONFIG_SYSTEM` at the null device), so a `gh` login, a credential helper per address, an `insteadOf` or an
-`http.extraHeader` saved on the machine does not apply. What is kept of those files: `http.proxy`,
+(`~/.config/parity/gh-none`) and with git reading neither the user's nor the system's config file (`GIT_CONFIG_SYSTEM`
+at the null device, `GIT_CONFIG_GLOBAL` at a file of parity's own), so a `gh` login in its config directory, a
+credential helper per address, an `insteadOf` or an `http.extraHeader` saved on the machine does not apply. What is
+kept of those files, in `~/.config/parity/git-kept.gitconfig` (mode 0600, written once per hub process): `http.proxy`,
 `http.sslCAInfo`, `http.sslCAPath`, `http.sslBackend`, `http.proxySSLCAInfo`, `init.defaultBranch` and the commit
-author (`user.name`, `user.email`); a proxy or a certificate for one address only (`http.<url>.*`) is not, so set it
-with `HTTPS_PROXY` / `GIT_SSL_CAINFO`, which pass as they are. The `target-repo` step gives git and `gh` only what they
+author (`user.name`, `user.email`), below the repository's own settings, so a target's own author wins. A proxy with a
+password in its address (`user:password@`), and a proxy or a certificate for one address only (`http.<url>.*`), are
+not kept: set them with `HTTPS_PROXY` / `GIT_SSL_CAINFO`, which pass as they are. A `gh` login kept in the system's
+keychain instead of its config directory is not hidden by the empty directory: calls to github.com use the
+organization's token first, but a `gh` call to another host in this scope could still find the machine's login. The `target-repo` step gives git and `gh` only what they
 read of the hub's environment (path, home, locale, proxy, certificates and the credential), not its model keys.
 
 **No credential, or one GitHub refuses**, ends the step waiting on one question, `run: github credential`, that says

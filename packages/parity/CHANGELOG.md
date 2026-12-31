@@ -246,6 +246,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   pnpm's `clone-or-copy`: a clone (APFS, btrfs, XFS) still costs no disk, ext4 pays one copy per worktree as npm and
   yarn 1 already did; the warm cache keeps most of the time saved. Two yarn 1 builds of one migration no longer fail
   each other on the shared cache: the build's home holds a `.yarnrc` with `--mutex`.
+
+* **With sign-in on, a step's commit keeps the machine's author again (#1026 review).** The settings carried over
+  from the machine's git files now go in a file of parity's own (`~/.config/parity/git-kept.gitconfig`, read by the
+  user alone) given as git's user file, not in `GIT_CONFIG_KEY_n`, which the `commit` of the template, transpile,
+  scaffold and workflow steps drops: without them git guessed an author, or refused to commit. A repository's own
+  `user.name` now wins over the machine's. An `http.proxy` with a password in its address is no longer carried over;
+  set `HTTPS_PROXY`. `docs/hub.md` no longer says the empty `GH_CONFIG_DIR` hides a `gh` login kept in the keychain.
 * **The page loop no longer refuses a fix for a visual difference the base branch already had.** The `deterministic`
   step passes `--base` to `parity heatmap` for `logic`, `perf` and `sensitive` cards, so a fix of a response header is not sent
   back for the footer's colour. A `style` card is still held to production itself.
