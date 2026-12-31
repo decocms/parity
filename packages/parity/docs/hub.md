@@ -1423,7 +1423,8 @@ at the null device, `GIT_CONFIG_GLOBAL` at a file of parity's own), so a `gh` lo
 credential helper per address, an `insteadOf` or an `http.extraHeader` saved on the machine does not apply. What is
 kept of those files, in `~/.config/parity/git-kept.gitconfig` (mode 0600, written once per hub process): `http.proxy`,
 `http.sslCAInfo`, `http.sslCAPath`, `http.sslBackend`, `http.proxySSLCAInfo`, `init.defaultBranch` and the commit
-author (`user.name`, `user.email`), below the repository's own settings, so a target's own author wins. A proxy with a
+author (`user.name`, `user.email`), below the repository's own settings, so a target's own author wins; an author set
+by folder (`includeIf`) is not kept, so set `user.name` and `user.email` in that repository. A proxy with a
 password in its address (`user:password@`), and a proxy or a certificate for one address only (`http.<url>.*`), are
 not kept: set them with `HTTPS_PROXY` / `GIT_SSL_CAINFO`, which pass as they are. A `gh` login kept in the system's
 keychain instead of its config directory is not hidden by the empty directory: calls to github.com use the
