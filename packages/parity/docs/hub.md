@@ -625,6 +625,27 @@ gates then run on 8, and from there to `content`: an upgrade that went through i
 - Once per migration: an upgrade on record is never run again; a branch that already has `@decocms/compat-v7` (the
   PR merged) reads the saved report instead.
 
+### The client-notes phase
+
+`runClientNotes` (`src/hub/client-notes.ts`) runs the phase `client-notes` (`phases/reconcile.md`, "client-notes"):
+the comments the client left on the page cards of the Studio board, read with `parity plan notes --json`. Then the run
+goes to `repo-setup`. It ends with a `client-notes-end {status, reason, cards?, notes?, asked?, known?, posted?,
+questionId?}` event:
+
+- `skipped` when the contract's `board` is not `studio`, or no page of the plan has a card (`boardItemId`); no read
+  is tried.
+- `waiting` on one `hard-stop` question (`client-notes: studio`) when Studio refuses the read: "retry" reads again,
+  "skip" skips the phase.
+- `read`: each new note parks one `judgement` question with the note's text, for the owner. Even under a delegated
+  contract: `as-is` and `upgrade` are the owner's, and a delegation does not cover a client's request. The step
+  changes no plan row and does not wait on these questions. A note whose question exists (blocks `client-notes: note
+  <comment id>`) is never asked again. No open note is said with the count of cards read; an output it cannot parse
+  fails.
+- Nothing is posted on the client's board (`posted: false`, and the reason says the acknowledgement was not posted):
+  a person replies on the card.
+- The note's text appears only in the local question. It is never in an event, a reason or a feedback record, and
+  the hub's webhook (`notify.ts`) sends a fixed line instead of the question text.
+
 ### A Figma file as the source
 
 **Design (Figma file)** is on the Site step (for a migration with no live site) and on Kind and code. Pick a

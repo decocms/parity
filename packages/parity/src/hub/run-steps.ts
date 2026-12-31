@@ -9,6 +9,7 @@ import { emitEvent } from "../events.ts";
 import { parkQuestion, readQuestions } from "../questions.ts";
 import type { OrgCredential, OrgTools } from "../server/hub-accounts.ts";
 import type { ApprovalVerifier } from "./approval-seal.ts";
+import { runClientNotes } from "./client-notes.ts";
 import { bindWorker } from "./container-worker.ts";
 import { cmsProcess, runContent } from "./content.ts";
 import { runConventions } from "./conventions.ts";
@@ -123,6 +124,10 @@ export function runSteps(dir: string, a: RunAccess): Pick<RunLoopDeps, "steps" |
       plan: (signal) =>
         guarded("plan", () =>
           runPlan({ dir, signal }, { parity: parityProcess(dir, a.credential) }),
+        ),
+      "client-notes": (signal) =>
+        guarded("client-notes", () =>
+          runClientNotes({ dir, signal }, { parity: parityProcess(dir, a.credential) }),
         ),
       "target-repo": (signal) =>
         withEnv("target-repo", (env) => runTargetRepo({ dir, signal }, { env })),

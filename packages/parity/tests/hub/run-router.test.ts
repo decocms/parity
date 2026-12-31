@@ -178,6 +178,7 @@ describe("every phase has an answer", () => {
       "nav-strategy": "nav-strategy #1",
       content: "content #1",
       "framework-upgrade": "framework-upgrade #1",
+      "client-notes": "client-notes #1",
       porting: "porting #1",
       "build-green": "porting #1",
       workflows: "workflows #1",
@@ -457,6 +458,15 @@ describe("porting and the green build", () => {
     // Once it went through, upgraded or skipped, the next green build goes on.
     const upgraded = { "framework-upgrade": [{ atMs: min(8), status: "done" as const }] };
     expect(next({ ...green, pair: deco, steps: upgraded })).toBe("step phase → content");
+  });
+
+  it("reads the client's notes as a step, and goes on to repo-setup without waiting on their questions", () => {
+    expect(next({ phase: "client-notes" })).toBe("client-notes #1");
+    const read = { "client-notes": [{ atMs: min(5), status: "done" as const }] };
+    expect(next({ phase: "client-notes", steps: read })).toBe("step phase → repo-setup");
+    expect(next({ phase: "client-notes", confirmed: false })).toBe(
+      "wait contract [autonomy.confirmedAt]",
+    );
   });
 
   /** Each decision carried out as the run loop does, from `phase`, until content or `max` decisions. */
