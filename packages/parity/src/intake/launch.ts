@@ -244,7 +244,9 @@ export async function launchMigration(opts: LaunchOptions, exec: Exec = realExec
       const s = opts.env && step.cmd[1] === "new-session" ? newSession(step.cmd, opts.env) : { cmd: step.cmd, input: undefined };
       // A clone is the organization's read of its repository. Not tmux: a server it starts keeps that environment for every later session.
       // With its config files out of reach too (`isolated`): `insteadOf` or a helper per address in them would still apply.
-      const r = exec.run(s.cmd, step.cwd, s.input, step.cmd[0] === "git" && opts.env ? isolated(opts.env) : undefined);
+      // A migration launched from the hub's chat is a session of its own, not one of the hub's (plugin-handshake.ts).
+      const env = step.cmd[1] === "new-session" && !opts.env ? { PARITY_HUB_SESSION: undefined } : step.cmd[0] === "git" && opts.env ? isolated(opts.env) : undefined;
+      const r = exec.run(s.cmd, step.cwd, s.input, env);
       if (r.status !== 0) throw new Error(`${step.what} failed: ${step.cmd.join(" ")}`);
     }
   }
