@@ -1743,7 +1743,7 @@ ref into a ref of its own) and pushes itself, never to the base branch, never fo
 commerce) go as they go to a container. The model's key never goes: the agent gets `ANTHROPIC_BASE_URL` pointing at the
 hub's own address (`/api/worker/relay/<lease>`) and a token for its task, which the relay checks and holds to its
 task's models and money, as for a container. It needs an API key: with a subscription login, an agent task stays with
-the hub's own worker. The worker keeps that token in memory and in the agent's environment: parity writes it to no file. It takes
+the hub's own worker, unless a worker brought its own account (below). The worker keeps that token in memory and in the agent's environment: parity writes it to no file. It takes
 this machine's own Claude, GitHub and hub credentials out of its environment before any task starts.
 
 **Where a task goes.** Every loop's worker (`bindWorker`) is the hub's own (local or container) with the joined ones
@@ -1752,6 +1752,33 @@ An agent with a shell or a Playwright tool needs a browser (it can run `parity`)
 browser or parity. Otherwise, or when no worker is joined, or when the task cannot be handed over (no API key, a brief
 that names files a container would not get), it runs on the hub's own worker, and `worker-kept-here` says why for the
 last case. A task waiting for a busy worker goes to the hub's own when the last worker that could take it leaves.
+
+**Its own account (`--own-account`).** A worker may say at join that it runs agents on the Claude login of its own
+computer. The hub receives that it does, nothing of the login, and no name for the account beyond the worker's
+`--name`. On the worker the login is read as a local worker reads it (`ANTHROPIC_*` and `CLAUDE_CODE_OAUTH_TOKEN` of
+its environment, else the login Claude Code keeps on that computer), taken out of the process's environment like the
+rest, kept in memory and handed to the agent's own process only, for a task the hub sent for it. Parity writes it to
+no file and no log. A command task never sees it: its environment is `commandEnv`, with a HOME of its own. Without the
+offer, or with it refused, a task sent for the worker's own account fails there: it never falls back to whatever login
+the computer has.
+
+- *Who may.* Only a migration with no organization: every migration of a hub without sign-in, and the operator's own.
+  A subscription login is one person's and never serves an organization's work, so for an organization's migration the
+  hub refuses the offer at join (the answer's `ownAccount: {accepted: false, reason}`, which the worker prints, and
+  `ownAccountRefused` on `worker-joined`) and the worker joins as one without. The board decides this, not the worker.
+- *Which wins.* The relay, whenever the hub's credential can go through it: that is the account the migration was set
+  up on, metered by the relay against the task's models and money. A worker's own account serves only an agent the
+  relay cannot carry. A worker that brought its account takes relay tasks like any other then.
+- *Its limit.* The worker's account hits its usage limit: the task ends `limited` there, as it does locally, and the
+  hub keeps that worker off agent tasks until the reset it reported (five hours when it said none;
+  `worker-account-limited`, and the screen says until when). The loops pause a whole run on `limited`, so the hub does
+  not hand that result to them: the task goes to another worker with its own account, or to the hub's own, and the run
+  goes on. A per-task budget or turns limit is the task's, not the account's, and ends as it does locally.
+- *Money.* The per-task ceiling is the dispatch's own (`maxBudgetUsd`), enforced on the worker as a local worker
+  enforces it; no relay meters it. Its cost comes back on the task's result and usage line with `worker` and
+  `workerKind`, so the loops' ceilings count it as they count the hub's. `worker-task` carries `account: "worker"` or
+  `"hub"`.
+- *The screen* says per joined computer "usa a conta dela" or "usa a conta do hub".
 
 **Leases.** A task taken is held by one worker under a random lease. The worker renews it every quarter of `leaseMs`
 (90 s). One that stops renewing loses it, and the task ends `lost`, the outcome the loops already hand over again. An

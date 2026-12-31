@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type TaskInput, runWorkerTask } from "../../src/hub/worker-task.ts";
 import { getPackageVersion } from "../../src/util/version.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
+import { rig } from "./dispatch.rig.ts";
 
 let tmp: ReturnType<typeof makeTmpDir>;
 beforeEach(() => {
@@ -68,5 +69,53 @@ describe("runWorkerTask refuses a task written by another version", () => {
     expect(out).toBeDefined();
     expect(deadline).toHaveBeenCalledWith(60_000);
     expect(readdirSync(tmp.path).filter((f) => f.startsWith("task-"))).toHaveLength(1);
+  });
+});
+
+describe("runWorkerTask and a joined worker's own account", () => {
+  const LOGIN = { CLAUDE_CODE_OAUTH_TOKEN: `sk-ant-oat01-${"o".repeat(30)}` };
+  const heard = async (
+    over: Record<string, unknown>,
+    ownAccount?: () => { label: string; env: Record<string, string> },
+  ) => {
+    const r = rig("trunk", "trunk");
+    try {
+      const seen: unknown[] = [];
+      await runWorkerTask(line({ remote: r.remote, base: "trunk", ...over }), {
+        ...{ root: tmp.path, signal: new AbortController().signal, say: () => {} },
+        ownAccount,
+        dispatch: async (i) => {
+          seen.push({ credential: i.credential?.(), relay: !!i.modelRelay });
+          return {
+            status: "done",
+            dispatchId: String(i.id),
+            sessionId: null,
+            costUsd: null,
+            stepsLost: 0,
+          };
+        },
+      });
+      return seen;
+    } finally {
+      r.cleanup();
+    }
+  };
+
+  it("hands the agent the login it holds, for a task the hub sent for it, and not through the relay", async () => {
+    const seen = await heard({ ownAccount: true }, () => ({ label: "own", env: LOGIN }));
+    expect(seen).toEqual([{ credential: { label: "own", env: LOGIN }, relay: false }]);
+  });
+
+  it("never falls back to this machine's login when it brought none", async () => {
+    const seen = await heard({ ownAccount: true });
+    expect(seen).toEqual([
+      { credential: { error: expect.stringContaining("brought none") }, relay: false },
+    ]);
+  });
+
+  it("does not use it for a task the hub sent through the relay", async () => {
+    const relay = { ANTHROPIC_BASE_URL: "http://127.0.0.1:9/x", ANTHROPIC_AUTH_TOKEN: "t" };
+    const seen = await heard({ claude: relay }, () => ({ label: "own", env: LOGIN }));
+    expect(seen).toEqual([{ credential: { label: "container", env: relay }, relay: true }]);
   });
 });

@@ -42,6 +42,9 @@ export function JoinedWorkers({ admin }: { admin: string }) {
               <b className="min-w-0 truncate">{w.name}</b>
               <span className="text-xs text-muted-foreground">{J.size(w.cpus, w.memoryGB)}</span>
               <span className="text-xs text-muted-foreground">{w.browser ? J.browser : J.noBrowser}</span>
+              {w.account && (
+                <span className="text-xs text-muted-foreground">{w.account === "own" ? J.ownAccount : J.hubAccount}</span>
+              )}
               <span className="ml-auto text-xs text-muted-foreground">
                 {J.joinedAgo} <Elapsed since={w.joinedAt} />
               </span>
@@ -57,6 +60,13 @@ export function JoinedWorkers({ admin }: { admin: string }) {
                 </li>
               ))}
             </ul>
+            {w.limitedUntil && (
+              <StatusChip tone="warn" className="mt-2">
+                {J.accountLimited(
+                  new Date(w.limitedUntil).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }),
+                )}
+              </StatusChip>
+            )}
             {w.leaving === "after" && (
               <StatusChip tone="warn" className="mt-2">
                 {J.leaving}

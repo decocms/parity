@@ -11,7 +11,11 @@
  *     as a Bearer header and printed nowhere;
  *   - a task's model token, in memory and in the task's agent only, never on disk: it dies with its lease at the hub;
  *   - none of this machine's own Claude or GitHub credentials: they are taken out of this process's environment
- *     first, so a task runs on what the hub lent it, or fails.
+ *     first, so a task runs on what the hub lent it, or fails;
+ *   - with `--own-account`, this machine's Claude login, read as a local worker reads it (`CREDENTIAL`, else the
+ *     login Claude Code keeps on disk) and taken out of the environment all the same: kept in this process's memory
+ *     and handed to an agent's own process only, for a task the hub sent for it. The hub hears that it is offered,
+ *     never what it is; an `argv` task never sees it (its environment is `commandEnv`, its HOME its own).
  *
  * SIGINT once: it takes no more work, finishes what it has, gives the answers and leaves. Twice (or SIGTERM): it gives
  * its tasks back at once, so the hub hands them to another worker, and leaves. Either way it removes what it made.
@@ -21,7 +25,7 @@ import { availableParallelism, tmpdir, totalmem } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { localCredentialFile } from "../agent-runtime/hub-lease.mjs";
-import type { DispatchInput, DispatchResult } from "../hub/dispatch.ts";
+import { CREDENTIAL, type DispatchInput, type DispatchResult } from "../hub/dispatch.ts";
 import { type TaskInput, type TaskOutput, runWorkerTask } from "../hub/worker-task.ts";
 import { getPackageVersion } from "../util/version.ts";
 import { decideCapacity, measure } from "./capacity.ts";
@@ -39,6 +43,8 @@ export interface JoinOptions {
   /** Where its tasks' folders go; a new folder in the system's temp dir unless given. */
   root?: string;
   credentialFile?: string;
+  /** It offers to run agents on this machine's own Claude login (`--own-account`); the hub accepts it only with no organization. */
+  ownAccount?: boolean;
   /** Tests: the agent, whether a browser is here, and how long a poll waits. */
   dispatch?: (input: DispatchInput) => Promise<DispatchResult>;
   probeBrowser?: () => Promise<boolean>;
@@ -118,7 +124,18 @@ export async function joinWorker(o: JoinOptions): Promise<number> {
     );
     return 2;
   }
+  // Read before the environment is emptied, and only when offered: the same keys a local worker's agent would get.
+  let mine: Record<string, string> | null = o.ownAccount
+    ? Object.fromEntries(
+        Object.entries(env).filter((e): e is [string, string] => CREDENTIAL.test(e[0]) && !!e[1]),
+      )
+    : null;
   for (const k of Object.keys(env)) if (OWN_CREDENTIALS.test(k)) delete env[k];
+  /** No label the pool would know: the dispatch drops it for a credential it was handed (`dispatch.ts`). */
+  const ownAccount = () =>
+    mine
+      ? { label: "own", env: { ...mine } }
+      : { error: "this worker's own account was not accepted" };
 
   const hub = o.hub.replace(/\/+$/, "");
   const base = `${hub}/m/${encodeURIComponent(o.migration)}/api/worker`;
@@ -178,11 +195,23 @@ export async function joinWorker(o: JoinOptions): Promise<number> {
       roles: o.roles ?? [],
       parallel,
       version: getPackageVersion(),
+      ...(mine ? { ownAccount: true } : {}),
     });
     if (r.status !== 200) throw new Gone(await said(r));
-    const j = (await r.json()) as { worker: string; leaseMs: number };
+    const j = (await r.json()) as {
+      worker: string;
+      leaseMs: number;
+      ownAccount?: { accepted: boolean; reason?: string };
+    };
     worker = j.worker;
     leaseMs = j.leaseMs;
+    // Refused (an organization's migration): forgotten here too, so nothing of it is held for a task.
+    if (mine && !j.ownAccount?.accepted) {
+      mine = null;
+      log(
+        `worker: the hub did not take this computer's own account: ${j.ownAccount?.reason ?? "no reason given"}`,
+      );
+    }
   };
 
   /** One task, start to answer. Its folder is removed after it, whatever happened. */
@@ -211,6 +240,7 @@ export async function joinWorker(o: JoinOptions): Promise<number> {
         signal: stop.signal,
         say: () => {},
         dispatch: o.dispatch,
+        ownAccount,
       });
     } catch (e) {
       out = { result: { status: "failed", reason: `worker: ${(e as Error).message}` }, files: {} };
@@ -247,7 +277,9 @@ export async function joinWorker(o: JoinOptions): Promise<number> {
   let code = 0;
   try {
     await join_();
-    log(`worker: joined ${o.migration} as ${worker}, ${parallel} at a time`);
+    log(
+      `worker: joined ${o.migration} as ${worker}, ${parallel} at a time${mine ? ", agents on this computer's own account" : ""}`,
+    );
     let failures = 0;
     while (!stopping.after) {
       if (!room()) {
