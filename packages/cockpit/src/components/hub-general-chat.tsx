@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { MachineChips } from "./hub-machine.tsx";
 import { Button } from "@ui/components/button.tsx";
 import type { ChatItem } from "../lib/hub.ts";
-import { adminSeed, hubFetch, signedIn } from "../lib/session.ts";
+import { adminSeed, asksAdminToken, hubFetch } from "../lib/session.ts";
 import { S } from "../lib/strings.ts";
 import { turns } from "../lib/chat.ts";
 import { Said, Tools } from "./hub-sessions.tsx";
@@ -91,7 +91,7 @@ export function GeneralChatPane() {
   const send = async () => {
     const t = text.trim();
     if (!t || running) return;
-    if (!signedIn()) sessionStorage.setItem(KEY, admin);
+    if (asksAdminToken()) sessionStorage.setItem(KEY, admin);
     const e = await post(t, admin);
     setErr(e);
     if (e) return;
@@ -144,7 +144,7 @@ export function GeneralChatPane() {
               className="w-full resize-none bg-transparent text-sm outline-none placeholder:text-muted-foreground"
             />
             <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
-              {!signedIn() && <input
+              {asksAdminToken() && <input
                 type="password"
                 value={admin}
                 onChange={(x) => setAdmin(x.target.value)}

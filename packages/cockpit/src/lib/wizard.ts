@@ -27,6 +27,8 @@ export interface Form {
   /** The current store's code. Empty = no code: the live site is the source. */
   sourceRepo: string;
   targetId: string;
+  /** The person picked it: no detection changes it. */
+  targetChosen: boolean;
   preset: PresetId;
   repoMode: "new" | "existing";
   /** owner/name of the repository to create; "" = the suggested one (`newRepoName`). */
@@ -134,6 +136,7 @@ export const emptyForm = (): Form => ({
   platform: "",
   sourceRepo: "",
   targetId: "",
+  targetChosen: false,
   preset: "as-is",
   repoMode: "new",
   newRepo: "",
@@ -188,6 +191,19 @@ export function latest() {
   let n = 0;
   return { next: () => ++n, isCurrent: (ticket: number) => ticket === n };
 }
+
+/** The destination the detection recommends: only for a store it read as VTEX IO. */
+export const recommendedTarget = (d: { platform: string; faststore?: { target: string } }) => (d.platform === "vtex-io" ? d.faststore?.target : undefined);
+
+/** The form once the store was read: the recommended destination comes selected, unless the person chose one. */
+export const detected = (f: Form, d: Parameters<typeof recommendedTarget>[0]): Form => ({
+  ...f,
+  platform: (d.platform as Platform) || "unknown",
+  targetId: f.targetChosen ? f.targetId : (recommendedTarget(d) ?? ""),
+});
+
+/** Another store in the field: what was read of the last one goes, its recommendation included. */
+export const otherStore = (f: Form, prodUrl: string, brand = prodUrl && brandOf(prodUrl)): Form => ({ ...f, prodUrl, brand, platform: "", targetId: f.targetChosen ? f.targetId : "" });
 
 // ---- derived ------------------------------------------------------------------------------------
 

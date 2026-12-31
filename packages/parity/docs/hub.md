@@ -333,8 +333,12 @@ One screen (the home's **+ Nova migração**, or **+ Nova** in a migration's bar
    the store is dropped. A failed read says why and asks for the platform. Below it, the current store's repository:
    empty is `codeAccess: "none"`, said in the summary; deco Fresh to deco TanStack requires it. **Não tem loja no
    ar?** switches to a Figma file.
-2. **Para onde?** One card per registered target. Nothing is preselected; the target equal to the store's platform
-   says so.
+2. **Para onde?** One card per registered target; the target equal to the store's platform says so. For a store read
+   as VTEX IO the recommended FastStore target (`recommendFastStoreTarget`) comes selected, with its reason under the
+   cards. No question is asked for it: an empty repository field means no store access, and access to the VTEX admin
+   that nobody stated is not assumed, so that is `faststore-deco-file`; whoever has the access picks FastStore v4 with
+   one click. A person's pick is never changed by a later read, and a failed read, or another platform, selects and
+   recommends nothing.
 3. **Como?** Presets over existing options, never a mode of their own (`PRESETS` in `cockpit/src/lib/wizard.ts`):
 
    | Preset | `scope.navigation` | `scope.rendering` | `scope.markup` | `source.design.mode` |
@@ -375,7 +379,8 @@ read. A second launch of the same store while the first runs is refused
 (409, `code: "launching"`). Without `start`, the launch is as it was (`confirmAs` from the body, no confirmation, no
 start).
 
-Without sign-in the admin token is asked once, in the bar, when the page does not have it. The page reads the one the
+Without sign-in the admin token is asked once, in the bar, when the page does not have it, and not at all in the browser
+that opened [the one-time address](#the-admins-browser-on-this-machine). The page reads the one the
 chat or the settings left in the tab, and never writes it anywhere: the compared sites' panes share the hub's origin. `--launch-root` sets where
 migrations are created (default `~/migrations`).
 
@@ -1074,7 +1079,8 @@ redacted). The page shows "definido (via env)" and a field to replace it.
 
 **Who can do what.** Reading takes the normal hub token (or Cloudflare Access). Every write, and the
 "Testar" message, takes the admin token (`x-parity-admin`), the same check as launching, and is never
-accepted through Access alone. A hub with no admin token has read-only settings; to turn writes on give
+accepted through Access alone. A hub with no admin token has read-only settings, except in
+[the admin's browser on this machine](#the-admins-browser-on-this-machine); to turn writes on give
 it one by env var or by hand in the file (0600). Rotating `token` or `adminToken` from the page needs the
 current admin token, the new one must differ from the other (and be 8+ characters, no spaces), and a hub
 that listens beyond loopback cannot be left without a token. A rotated token takes effect on the next
@@ -1562,8 +1568,8 @@ logged stop is listed with a `suspect` flag after 6 hours.
 
 ## `/proxy` (side by side)
 
-This is a hub without sign-in. With it the panes have another address: see
-[The side by side with sign-in](#the-side-by-side-with-sign-in).
+This is a hub without sign-in. With it, and after the [one-time admin sign-in](#the-admins-browser-on-this-machine),
+the panes have another address: see [The side by side with sign-in](#the-side-by-side-with-sign-in).
 
 Fetches **only the prod and candidate hosts** (`host:port` of `--prod` / `--cand`, plus the
 candidate previews the hub has discovered); any other host, and any redirect that lands on
@@ -1646,7 +1652,8 @@ answers the 404 above.
 - The tabs tell each other about a switch, and one that missed it finds out at its next read. An image or the event
   stream cannot say its page; the stream is cut at the switch, and the page looks before opening another.
 - **What the browser keeps**: the theme (`parity.theme`) and the synced scroll (`parity.syncedScroll`) in
-  `localStorage`, and the admin token typed in a hub without sign-in (`parity-admin`, in `sessionStorage`). None
+  `localStorage`, and in a hub without sign-in the typed admin token (`parity-admin`, in `sessionStorage`) or the
+  key of the one-time sign-in (`parity-admin-key`, in `localStorage`; it opens nothing without its cookie). None
   holds a migration's data. The address does (`page`, `sheet`, `cand`, `#card=`: paths, ids and component names),
   and so does the browser's own history of visited addresses, which a switch does not erase. With sign-in on,
   the migrations' images are not cached.
@@ -1946,6 +1953,39 @@ its cookie says so and asks for a reload.
 - A hub outside loopback without [sign-in](#sign-in-with-studio) still starts with only the shared token:
   whoever has it sees every migration, and nobody can be removed without changing it for everyone.
 - It serves what is in `.parity/`; do not point `--dir` at a directory holding secrets.
+
+### The admin's browser on this machine
+
+`parity hub` on `127.0.0.1` (the default) or `::1`, without sign-in and without `--trust-access`, prints one more line:
+
+```
+  admin  http://127.0.0.1:4400/admin/enter?once=…
+```
+
+Opened within 10 minutes, once, it signs that browser in as the admin: launching, starting, pausing, the settings and
+the rest ask for no token there. It lasts until the browser drops its session cookies or the hub stops; a new address
+takes a restart. The admin token (`--admin-token`) works as it always did, there and everywhere else.
+
+- **Only on a terminal.** With the output in a pipe or a file the line is not printed: it would be a secret on disk.
+- **Only directly.** The request must name the exact address the hub listens on, with no header that a proxy or a
+  tunnel adds (`X-Forwarded-*`, `Forwarded`, `Via`, `CF-*`…). So not `localhost`, and not with `--host localhost`,
+  which can also be another program's `::1`.
+- **Two halves.** An `HttpOnly; SameSite=Strict` cookie, and a key the app keeps in `localStorage` and sends as
+  `x-parity-admin`. Cookies ignore the port, so a preview on another port of `127.0.0.1` receives the cookie; it cannot
+  read the key. A write needs both, and the hub's own `Origin`: another port, another name or none is refused.
+- **The side by side moves.** The compared sites' scripts, the candidate's written by agents, would run where the
+  session is. From the sign-in until the hub stops, `/proxy` and `/p/` answer 403 at that address, for every browser,
+  and the app opens the panes on `http://*.localhost:<port>`, as [with sign-in](#the-side-by-side-with-sign-in).
+  *Annotate* is off there; it still works at `http://localhost:<port>`, where nobody is the admin.
+- The sign-in clears what this address had stored in the browser (theme, a remembered token), because a compared site
+  that ran there before could have left a service worker. **Close open tabs of compared sites first**: one that is
+  already running stays on that origin until it is closed.
+- The hub drops `PARITY_HUB_ADMIN_TOKEN` from its environment at start, so no agent inherits it.
+
+What it does not stop: an agent that runs as your OS user without a container can read what you can. That includes
+`~/.config/parity/hub-settings.json` (an `adminToken` saved there), `--admin-token` in the process list, your browser's
+profile, and, in `tmux`, the terminal where the address was printed, until it is opened. Run untrusted work in the
+[container worker](#where-a-task-runs-the-local-and-the-container-worker).
 
 ## Reach the hub from anywhere
 

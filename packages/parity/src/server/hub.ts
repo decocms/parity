@@ -1,4 +1,4 @@
-import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { type IncomingMessage, type ServerResponse, createServer } from "node:http";
@@ -50,7 +50,8 @@ import { readQuestions } from "../questions.ts";
 import { intakeApi } from "./intake-routes.ts";
 import { DENIED_TEXT, type Person, type SignInOptions, createSignIn, secureOrigin } from "./hub-sign-in.ts";
 import { compareAddress, createCompare } from "./hub-compare.ts";
-import { HUB_COOKIE, cookieOf, isLoopback, readBody, send, sendJson } from "./hub-util.ts";
+import { LOCAL_ADMIN_PATH, canSignInLocally, createLocalAdmin } from "./hub-local-admin.ts";
+import { HUB_COOKIE, cookieOf, isLoopback, readBody, safeEq, send, sendJson, sha } from "./hub-util.ts";
 import type { ServerHandle } from "./proxy-server.ts";
 
 /**
@@ -74,6 +75,9 @@ import type { ServerHandle } from "./proxy-server.ts";
  * sides first so they are constant-time and length-blind. No CORS headers are
  * ever sent: the page is same-origin, and a wildcard here would let any site
  * the owner visits read their migration from the LAN.
+ *
+ * On loopback, the admin's own browser signs in with a one-time address instead of typing the admin token
+ * (`hub-local-admin.ts`). `isAdmin` is the one place that says who is the admin, whichever way.
  *
  * With `signIn`, none of that opens the hub: people sign in with Studio (`hub-sign-in.ts`) and
  * `personGate` decides, in one place, before any route. A migration belongs to one organization, and a
@@ -111,6 +115,8 @@ export interface HubOptions {
   candUrl?: string;
   /** Secret for launching a migration (`POST /api/intake/launch`). Unset = launching is off; must differ from `token`. */
   adminToken?: string;
+  /** Offer the one-time address that signs in the admin's browser on this machine (hub-local-admin.ts). Ignored off loopback, with `signIn` and with `access`. */
+  localAdmin?: boolean;
   /** Where launched migrations are created (default ~/migrations). */
   launchRoot?: string;
   /** Where "Save draft" writes intake files (default ~/.config/parity/drafts). */
@@ -201,8 +207,7 @@ const isFigMagic = (b: Buffer) =>
 
 const NOT_FIG = "not a Figma .fig file (expected a zip or fig-kiwi): use File > Save local copy in Figma";
 
-const sha = (s: string) => createHash("sha256").update(s).digest();
-const safeEq = (a: string, b: string) => timingSafeEqual(sha(a), sha(b));
+const tokenCookie = (token: string) => `${COOKIE}=${sha(token).toString("hex")}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000`;
 
 const PAGE_CSP =
   "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'";
@@ -239,7 +244,7 @@ function toMigration(s: LocalSource | RemoteSource, version: string, seal?: Appr
 /** A `.part` untouched this long is a crashed upload, not a slow one. */
 const STALE_PART_MS = 60 * 60_000;
 
-export async function startHub(opts: HubOptions): Promise<ServerHandle & { token?: string }> {
+export async function startHub(opts: HubOptions): Promise<ServerHandle & { token?: string; adminAddress?: string }> {
   const host = opts.host ?? "127.0.0.1";
   // Flag > env > settings file: what the process was given is read-only on the settings page.
   const given: Given = {};
@@ -281,8 +286,10 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     signIn.close();
     throw new Error("--compare-url with several organizations needs a host per migration, like https://*.compare.example.net: on one origin the sites of one organization could read what another's stored in the browser");
   }
-  const compare = paneAt && signIn ? createCompare(paneAt, signIn, hubOrigin, opts.signIn?.now) : null;
-  const appCsp = compare ? APP_CSP.replace("frame-src 'self'", `frame-src 'self' ${compare.source}`) : APP_CSP;
+  const localAdmin = opts.localAdmin && canSignInLocally(host) && !signIn && !opts.access ? createLocalAdmin(listening) : null;
+  // `let`: for the local admin the panes' address has the hub's port, known once it listens.
+  let compare = paneAt && signIn ? createCompare(paneAt, signIn, hubOrigin, opts.signIn?.now) : null;
+  const appCsp = () => (compare ? APP_CSP.replace("frame-src 'self'", `frame-src 'self' ${compare.source}`) : APP_CSP);
   /** Who is behind each request, once the gate in `handle` has let it through. */
   const people = new WeakMap<IncomingMessage, Person>();
   const viaAccess = opts.access ? accessVerifier(opts.access) : null;
@@ -369,7 +376,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       "cache-control": rel.startsWith("assets/") ? "private, max-age=31536000, immutable" : "no-store",
       "x-content-type-options": "nosniff",
       "x-frame-options": "DENY",
-      ...(rel === "index.html" ? { "content-security-policy": appCsp } : {}),
+      ...(rel === "index.html" ? { "content-security-policy": appCsp() } : {}),
     });
     res.end(readFileSync(file));
     return true;
@@ -513,12 +520,14 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   const launcher = opts.launcher ?? ((o: LaunchOptions) => launchMigration(o));
   /** Stores being launched now, by slug: a second launch of one of them is refused until the first ends. */
   const launching = new Set<string>();
-  /** Something can grant admin: a token, or a person's role. */
-  const adminOn = () => Boolean(signIn || adminToken);
+  /** Something can grant admin: a token, a person's role, or this browser's one-time sign-in. */
+  const adminOn = (req: IncomingMessage) => Boolean(signIn || mayAdmin(req));
   /** Whether a screen offers the control. With tokens the hub cannot tell until one is typed; with people it can. */
-  const mayAdmin = (req: IncomingMessage) => (signIn ? isAdmin(req) : Boolean(adminToken));
+  const mayAdmin = (req: IncomingMessage) => (signIn ? isAdmin(req) : Boolean(adminToken || localAdmin?.held(req)));
   const isAdmin = (req: IncomingMessage) =>
-    signIn ? people.get(req)?.admin === true : !!adminToken && safeEq(String(req.headers["x-parity-admin"] ?? ""), adminToken);
+    signIn
+      ? people.get(req)?.admin === true
+      : (!!adminToken && safeEq(String(req.headers["x-parity-admin"] ?? ""), adminToken)) || localAdmin?.may(req) === true;
 
   const maxDesign = opts.maxDesignBytes ?? (Number(process.env.PARITY_HUB_MAX_DESIGN_MB) || 2048) * 1024 * 1024;
   const publisher =
@@ -540,7 +549,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
    */
   async function uploadDesign(req: IncomingMessage, res: ServerResponse, url: URL) {
     const refuse = (status: number, error: string) => sendJson(res, status, { error }, { connection: "close" });
-    if (!adminOn()) return refuse(403, "uploading is off: start the hub with --admin-token (or PARITY_HUB_ADMIN_TOKEN)");
+    if (!adminOn(req)) return refuse(403, "uploading is off: start the hub with --admin-token (or PARITY_HUB_ADMIN_TOKEN)");
     if (!isAdmin(req)) return refuse(403, "the admin token is required to upload (x-parity-admin)");
     if (!/^application\/octet-stream/i.test(req.headers["content-type"] ?? "")) {
       return refuse(415, "content-type must be application/octet-stream");
@@ -646,13 +655,13 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
         ? [orgAccounts.credentialFor(org), orgAccounts.sessionTools(org)].flatMap((c) => ("error" in c ? [c.error] : [])).join("; ")
         : "";
       return sendJson(res, 200, {
-        launch: adminOn(),
+        launch: adminOn(req),
         ...(blocked ? { blocked: { error: blocked, fix: "accounts" } } : {}),
         fleet: fleet
           ? { enabled: true }
           : { enabled: false, note: "set PARITY_FLEET_URL and PARITY_FLEET_TOKEN on the hub host to search the deco fleet" },
         web: { enabled: true, note: "a guess from the brand name: www.<brand>.com.br and .com are probed" },
-        design: { upload: adminOn(), maxBytes: maxDesign, publish: Boolean(remoteConfig().token || opts.publishDesign) },
+        design: { upload: adminOn(req), maxBytes: maxDesign, publish: Boolean(remoteConfig().token || opts.publishDesign) },
       });
     }
     if (route === "GET sites") {
@@ -674,7 +683,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       return sendJson(res, 200, { path: file });
     }
     if (route === "POST launch") {
-      if (!adminOn()) {
+      if (!adminOn(req)) {
         return sendJson(res, 403, { error: "launching is off: start the hub with --admin-token (or PARITY_HUB_ADMIN_TOKEN)" });
       }
       if (!isAdmin(req)) return sendJson(res, 403, { error: "the admin token is required to launch (x-parity-admin)" });
@@ -775,9 +784,9 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     const url = new URL(req.url ?? "/", "http://hub");
     const path = url.pathname;
     // Before anything else: at the compared sites' address there is no hub.
-    if (compare?.names(req)) {
+    if (compare?.names(req) && (signIn || localAdmin?.live())) {
       return compare.serve(req, res, (person, id) => {
-        people.set(req, person);
+        if (signIn) people.set(req, person);
         return viewOf(req).get(id);
       });
     }
@@ -819,6 +828,18 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       if (await personGate(signIn, req, res, path)) return;
     }
 
+    if (localAdmin) {
+      // Whoever read the address on the hub's terminal read its token on the line above: this browser gets both.
+      if (path === LOCAL_ADMIN_PATH) return localAdmin.enter(req, res, url, token ? [tokenCookie(token)] : []);
+      if (localAdmin.live() && req.headers.host === new URL(listening()).host) {
+        // As for a signed-in person (`personGate`): only the app's own page runs script where the session is, and the
+        // compared sites, whose scripts an agent may have written, open on their own origin. For every browser, not
+        // only the admin's: a tab another site opened comes without the Strict cookie, and gets it a request later.
+        res.setHeader("content-security-policy", "sandbox; default-src 'none'");
+        if (/^(?:\/m\/[^/]+)?\/(?:proxy$|p(?:\/|$))/.test(path)) return sendJson(res, 403, { error: `um navegador entrou como administrador neste endereço, então os sites comparados não abrem nele: use http://localhost:${new URL(listening()).port || 80}`, code: "proxy" });
+      }
+    }
+
     // `?token=` once: trade it for the cookie and drop it from the URL.
     const q = url.searchParams.get("token");
     if (
@@ -832,7 +853,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       return void res
         .writeHead(302, {
           location: path === "/lite" ? "/lite" : "/",
-          "set-cookie": `${COOKIE}=${sha(token).toString("hex")}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000`,
+          "set-cookie": tokenCookie(token),
           "cache-control": "no-store",
         })
         .end();
@@ -854,7 +875,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
 
     const view = viewOf(req);
     // The app asks this first, to know whether it has a sign-in screen to show.
-    if (path === "/auth/session" && req.method === "GET") return sendJson(res, 200, { signIn: false });
+    if (path === "/auth/session" && req.method === "GET") return sendJson(res, 200, { signIn: false, ...(localAdmin?.held(req) ? { admin: true } : {}) });
     if (path === "/mcp") return mcp(req, res);
 
     // The list is the hub's own route, never scoped — but the app inside a migration asks through its
@@ -995,7 +1016,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     if (req.method !== "POST") return sendJson(res, 405, { error: "POST only" }, { allow: "POST" });
     // Without sign-in the admin token decides, as it does for launching, and the loop runs as `parity loop run
     // --run` does in a terminal: on the machine's logins, with no seal, so a yes is the answer's line (#907).
-    if (!adminOn()) return sendJson(res, 403, { error: "starting the run is off: start the hub with --admin-token (or PARITY_HUB_ADMIN_TOKEN)" });
+    if (!adminOn(req)) return sendJson(res, 403, { error: "starting the run is off: start the hub with --admin-token (or PARITY_HUB_ADMIN_TOKEN)" });
     if (!isAdmin(req)) return sendJson(res, 403, { error: signIn ? "só administradores fazem isto: sua conta acompanha a migração" : "the admin token is required to start or pause the run (x-parity-admin)" });
     if (!src) return sendJson(res, 409, { error: "the run loop runs only on a migration on this machine" });
     const dir = resolve(src.dir);
@@ -1174,7 +1195,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       : kind === "import" ? (id ? [] : ["POST"])
       : ["POST", "PUT"];
     if (!allowed.includes(req.method ?? "")) return sendJson(res, 405, { error: "method not allowed" });
-    if (!adminOn()) return sendJson(res, 403, { error: "changing the accounts is off: give the hub an admin token (--admin-token, PARITY_HUB_ADMIN_TOKEN or adminToken in hub-settings.json)" });
+    if (!adminOn(req)) return sendJson(res, 403, { error: "changing the accounts is off: give the hub an admin token (--admin-token, PARITY_HUB_ADMIN_TOKEN or adminToken in hub-settings.json)" });
     if (!isAdmin(req)) return sendJson(res, 403, { error: "the admin token is required to change the accounts (x-parity-admin)" });
     let body: unknown = {};
     if (req.method !== "DELETE") {
@@ -1259,8 +1280,8 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     const operator = !signIn || people.get(req)?.operator === true;
     return {
       persisted: Boolean(settings.file),
-      adminConfigured: adminOn(),
-      canWrite: Boolean((signIn ? operator : adminToken) && settings.file),
+      adminConfigured: adminOn(req),
+      canWrite: Boolean((signIn ? operator : mayAdmin(req)) && settings.file),
       // Hub-wide values (a site's URL, a room) may be another organization's: only that one is set is told.
       keys: operator ? settings.view() : settings.view().map(({ value: _, ...k }) => k),
       // Why the bot is silent when the room refuses it for good (a 4xx): status and time, never a url or a token.
@@ -1281,7 +1302,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     // `admin` answers only when the header was sent: it is how the unlock dialog tells a wrong token from a right one.
     if (!testNotify && req.method === "GET") return sendJson(res, 200, req.headers["x-parity-admin"] === undefined ? settingsView(req) : { ...settingsView(req), admin: isAdmin(req) });
     if (req.method !== (testNotify ? "POST" : "PUT")) return sendJson(res, 405, { error: "method not allowed" });
-    if (!adminOn()) {
+    if (!adminOn(req)) {
       return sendJson(res, 403, { error: "changing settings is off: give the hub an admin token (--admin-token, PARITY_HUB_ADMIN_TOKEN or adminToken in hub-settings.json)" });
     }
     if (!isAdmin(req)) return sendJson(res, 403, { error: "the admin token is required to change settings (x-parity-admin)" });
@@ -1315,7 +1336,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     token = settings.get("token");
     adminToken = settings.get("adminToken");
     // The browser that rotated the token keeps its session; every other one needs the new token.
-    const cookie = r.changed.includes("token") && token ? { "set-cookie": `${COOKIE}=${sha(token).toString("hex")}; HttpOnly; SameSite=Strict; Path=/; Max-Age=31536000` } : undefined;
+    const cookie = r.changed.includes("token") && token ? { "set-cookie": tokenCookie(token) } : undefined;
     return sendJson(res, 200, { ...settingsView(req), changed: r.changed }, cookie);
   }
 
@@ -1392,7 +1413,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
       return sendJson(res, 200, { migrations: local.map((s) => ({ id: s.id, name: byId.get(s.id)?.name ?? s.id, mention: readChat(s.dir).mention ?? [], allow: readChat(s.dir).allow ?? [], thread: Boolean(readChat(s.dir).thread) })) });
     }
     if (req.method !== "PUT" || !id) return sendJson(res, 405, { error: "method not allowed" });
-    if (!adminOn()) return sendJson(res, 403, { error: "changing settings is off: give the hub an admin token" });
+    if (!adminOn(req)) return sendJson(res, 403, { error: "changing settings is off: give the hub an admin token" });
     if (!isAdmin(req)) return sendJson(res, 403, { error: "the admin token is required to change settings (x-parity-admin)" });
     const dir = local.find((s) => s.id === id)?.dir;
     if (!dir) return sendJson(res, 404, { error: `no local migration "${id}"` });
@@ -1415,7 +1436,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
   async function generalChatRoute(req: IncomingMessage, res: ServerResponse) {
     if (req.method === "GET") return sendJson(res, 200, { ...chat.view(), canSend: mayAdmin(req) });
     if (req.method !== "POST") return sendJson(res, 405, { error: "GET or POST" }, { allow: "GET, POST" });
-    if (!adminOn()) return sendJson(res, 403, { error: "the chat is off: start the hub with --admin-token (or PARITY_HUB_ADMIN_TOKEN)" });
+    if (!adminOn(req)) return sendJson(res, 403, { error: "the chat is off: start the hub with --admin-token (or PARITY_HUB_ADMIN_TOKEN)" });
     if (!isAdmin(req)) return sendJson(res, 403, { error: "the admin token is required to chat (x-parity-admin)" });
     if (!/^application\/json/i.test(req.headers["content-type"] ?? "")) return sendJson(res, 415, { error: "content-type must be application/json" });
     let text = "";
@@ -1473,6 +1494,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     server.listen(opts.port ?? 4400, host, () => ready());
   });
   const addr = server.address() as AddressInfo;
+  if (localAdmin) compare = createCompare(compareAddress(`http://*.localhost:${addr.port}`, listening()), localAdmin.panes, listening);
   // The two polls belong to no request, so nobody set a scope for them (org-git.ts): each migration is read as its
   // own organization, and whatever else a poll reaches is refused instead of running on the machine's logins.
   const summaryOf = (s: LocalSource, m: Migration) =>
@@ -1523,6 +1545,7 @@ export async function startHub(opts: HubOptions): Promise<ServerHandle & { token
     port: addr.port,
     url: listening(),
     token,
+    ...(localAdmin ? { adminAddress: localAdmin.address() } : {}),
     close: () =>
       new Promise<void>((done) => {
         stopNotify();

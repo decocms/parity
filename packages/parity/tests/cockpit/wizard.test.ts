@@ -10,15 +10,20 @@ import {
   changedOptions,
   contractWords,
   deriveKind,
+  detected,
   emptyForm,
   foundLine,
   latest,
   launchNoteQuery,
   missing,
   newRepoName,
+  otherStore,
+  recommendedTarget,
   summary,
   toUrl,
 } from "../../../cockpit/src/lib/wizard.ts";
+import { S } from "../../../cockpit/src/lib/strings.ts";
+import { detectFromPage } from "../../src/intake/detect.ts";
 import { parseIntake } from "../../src/intake/schema.ts";
 import { listTargets } from "../../src/migrate/targets/index.ts";
 
@@ -219,5 +224,31 @@ describe("a launch that did not start", () => {
     const q = new URLSearchParams(launchNoteQuery({ started: false, step: "run", error: "no GitHub account", fix: "accounts" }).slice(1));
     expect(Object.fromEntries(q)).toEqual({ inicio: "run", falta: "accounts", motivo: "no GitHub account" });
     expect(new URLSearchParams(launchNoteQuery({ started: false, step: "contract", error: "x".repeat(900) }).slice(1)).get("motivo")?.length).toBe(400);
+  });
+});
+
+describe("the recommended destination comes selected", () => {
+  const url = "https://www.acme.com.br/";
+  const page = '<script src="https://acme.vtexassets.com/_v/public/assets/v1/published/bundles/public/react/asset.min.js"></script><script>__RUNTIME__={"account":"acme"}</script><div class="vtex-store-components-3-x-container vtex-render-runtime"></div>';
+  const read = (access: Parameters<typeof detectFromPage>[3]) => detectFromPage(url, page, {}, access);
+  const none = read({ access: { repo: "none", config: "none" } });
+  const typed = otherStore(emptyForm(), url);
+
+  it("a VTEX IO store with no access goes to FastStore with decofiles, with a reason on the screen", () => {
+    expect(none.platform).toBe("vtex-io");
+    expect(detected(typed, none)).toMatchObject({ platform: "vtex-io", targetId: "faststore-deco-file", targetChosen: false });
+    expect(detected(typed, read({ access: { repo: "yes", config: "yes" } })).targetId).toBe("faststore-v4");
+    for (const t of ["faststore-deco-file", "faststore-v4"]) expect(S.form.recommendedWhy[t]).toBeTruthy();
+  });
+  it("the person's choice survives a later detection and another store", () => {
+    const chosen = { ...typed, targetId: "tanstack-deco", targetChosen: true };
+    expect(detected(chosen, none).targetId).toBe("tanstack-deco");
+    expect(otherStore(detected(chosen, none), "https://www.example.com/").targetId).toBe("tanstack-deco");
+  });
+  it("another store takes the recommendation away until it is read, and only a VTEX IO one gets it back", () => {
+    const next = otherStore(detected(typed, none), "https://www.example.com/");
+    expect(next).toMatchObject({ targetId: "", platform: "", brand: "example" });
+    const other = { platform: "wake", faststore: { target: "faststore-v4" } };
+    expect([recommendedTarget(other), detected(next, other).targetId]).toEqual([undefined, ""]);
   });
 });

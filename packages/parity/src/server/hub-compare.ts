@@ -62,7 +62,7 @@ const random = () => randomBytes(32).toString("base64url");
 const hash = (s: string) => createHash("sha256").update(s).digest("base64url");
 
 /** What an identity proxy in front of the hub adds: about the person, so not the compared site's to read. */
-const IDENTITY_HEADERS = /^(?:cf-|x-forwarded-|x-auth-request-|x-goog-|x-amzn-|x-ms-|x-real-ip$|remote-|tailscale-|forwarded$|via$|true-client-ip$|proxy-)/;
+export const IDENTITY_HEADERS = /^(?:cf-|x-forwarded-|x-auth-request-|x-goog-|x-amzn-|x-ms-|x-real-ip$|remote-|tailscale-|forwarded$|via$|true-client-ip$|proxy-)/;
 const IDENTITY_COOKIES = /^(?:CF_|_oauth2_proxy)/;
 
 const GONE = "Este painel não tem mais permissão: a sessão do hub terminou, mudou de organização, ou o navegador bloqueou o cookie dele. Volte ao hub e recarregue.";
@@ -73,7 +73,7 @@ interface Pane {
   held: Held;
 }
 
-export function createCompare(address: CompareAddress, signIn: SignIn, hubOrigin: () => string, now: () => number = Date.now) {
+export function createCompare(address: CompareAddress, signIn: Pick<SignIn, "hold" | "held" | "follow">, hubOrigin: () => string, now: () => number = Date.now) {
   const grants = new Map<string, Pane & { to: string; at: number }>();
   const panes = new Map<string, Pane>();
   const put = <T>(map: Map<string, T>, value: T): string => {

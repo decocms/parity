@@ -427,7 +427,7 @@ export const S = {
     signedIn: "O lado a lado fica desligado com o login",
     signedInWhy: "Os sites comparados rodariam no endereço do hub, com acesso à sua sessão. Enquanto eles não tiverem um endereço próprio (quem opera o hub define com --compare-url), abra cada site em uma aba.",
     paneFailed: "O hub não respondeu o endereço dos painéis.",
-    annotateOff: "Anotar fica desligado com o login: os sites rodam em outro endereço, e o hub não lê o que você clica neles. Descreva o ponto em Tarefas.",
+    annotateOff: "Anotar fica desligado aqui: os sites rodam em outro endereço, e o hub não lê o que você clica neles. Descreva o ponto em Tarefas.",
     noPreview: "Nenhum preview da candidata está rodando",
     why: "O lado a lado compara a produção com a candidata rodando na máquina da migração. Sem um servidor de preview no ar não há o que mostrar.",
     whyStopped: "O run está parado, então nenhum agente vai subir o preview sozinho.",
@@ -515,6 +515,11 @@ export const S = {
     targetName: { "tanstack-deco": "deco no TanStack Start" } as Record<string, string>,
     targetPlatformLogin: "Login e checkout continuam na plataforma.",
     alreadyHere: "a loja já está aqui",
+    recommended: "recomendado",
+    recommendedWhy: {
+      "faststore-deco-file": "Recomendado: funciona só com o site no ar, sem acesso ao admin da VTEX. O FastStore v4 precisa desse acesso.",
+      "faststore-v4": "Recomendado: com acesso ao admin da VTEX, o cliente continua editando onde já edita.",
+    } as Record<string, string>,
     how: "Como?",
     preset: {
       "as-is": ["Igual ao atual", "Mesma navegação, mesma renderização e o HTML o mais perto possível do de produção."],
