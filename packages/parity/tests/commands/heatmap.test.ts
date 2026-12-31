@@ -758,13 +758,27 @@ describe("samePicture: a page that was already another size than prod", () => {
     makePng(same, 200, 150, [9, 9, 9]);
     makePngWithOnePixelOff(off, 200, 150, [9, 9, 9]);
     makePng(taller, 200, 160, [9, 9, 9]);
-    const out = join(t.path, "delta.png");
-    expect(samePicture(side(base), side(same), out)).toBe(true);
-    expect(samePicture(side(base), side(off), out)).toBe(false);
-    expect(samePicture(side(base), side(taller), out)).toBe(false);
+    expect(samePicture(side(base), side(same))).toBe(true);
+    expect(samePicture(side(base), side(off))).toBe(false);
+    expect(samePicture(side(base), side(taller))).toBe(false);
     // Two error pages are the same picture too: a side stopped before its size was read never counts.
     const unread = { size: { prod: null, cand: null, matched: false } };
-    expect(samePicture(side(base, unread), side(same, unread), out)).toBe(false);
-    expect(samePicture(side(base), side(join(t.path, "none.png")), out)).toBe(false);
+    expect(samePicture(side(base, unread), side(same, unread))).toBe(false);
+    expect(samePicture(side(base), side(join(t.path, "none.png")))).toBe(false);
+  });
+
+  it("sees an edge moved by half a pixel, which pixelmatch takes for smoothing", () => {
+    const edge = (name: string, middle: number) => {
+      const png = new PNG({ width: 200, height: 150 });
+      for (let i = 0; i < png.data.length; i += 4) {
+        const x = (i / 4) % 200;
+        png.data.fill(x < 100 ? 0 : x === 100 ? middle : 255, i, i + 3);
+        png.data[i + 3] = 255;
+      }
+      const path = join(t.path, name);
+      writeFileSync(path, PNG.sync.write(png));
+      return path;
+    };
+    expect(samePicture(side(edge("a.png", 191)), side(edge("b.png", 64)))).toBe(false);
   });
 });

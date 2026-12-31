@@ -34,6 +34,13 @@ export function findingKey(f: HotspotFinding): string {
   return `${f.type}|@${Math.round(b.x / 50)},${Math.round(b.y / 50)}`;
 }
 
+/** The one `identical` that means the page matches production; any other means the PR introduced nothing. */
+export const MATCHES_PROD = "cand matches prod";
+
+/** Why an `identical` viewport is not a match with prod; null = it is one. Whoever merges must be able to read it. */
+export const notHeldToProd = (v: { verdict: string; reason?: string | null }): string | null =>
+  v.verdict === "identical" && v.reason && v.reason !== MATCHES_PROD ? v.reason : null;
+
 export function viewportDelta(
   base: HeatmapViewportResult,
   cand: HeatmapViewportResult,
@@ -56,7 +63,7 @@ export function viewportDelta(
       ...none,
     };
   if (cand.verdict === "identical")
-    return { verdict: "identical", reason: "cand matches prod", ...none };
+    return { verdict: "identical", reason: MATCHES_PROD, ...none };
   // cand differs from prod. Without a readable base there is nothing to subtract: say so, never
   // guess either way.
   if (base.verdict === "inconclusive")
