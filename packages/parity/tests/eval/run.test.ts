@@ -4,7 +4,7 @@ import { join } from "node:path";
 import type { Options } from "@anthropic-ai/claude-agent-sdk";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { EvalResult } from "../../src/eval/results.ts";
-import { HUB_CANNOT, type RunDeps, forbidden, freshClone, runTask } from "../../src/eval/run.ts";
+import { type RunDeps, forbidden, freshClone, runTask } from "../../src/eval/run.ts";
 import type { ScoreOptions } from "../../src/eval/score.ts";
 import { type LoadedTask, loadTask } from "../../src/eval/task.ts";
 import { makeTmpDir } from "../helpers/tmp-dir.ts";
@@ -365,12 +365,15 @@ describe("runTask", () => {
     expect(end.result.reasons).toContain("refused calls: 5");
   });
 
-  it("could not run: the hub side, no ceiling, no credential, a plugin off its pin", async () => {
+  it("could not run: a hub with no golden, no ceiling, no credential, a plugin off its pin", async () => {
     const sdk = fakeSdk(async function* () {
       yield success();
     }).sdk;
-    const hub = await run({ sdk }, {}, "hub");
-    expect(hub).toEqual({ kind: "could-not-run", why: HUB_CANNOT });
+    // The hub side runs (tests/eval/hub-side.test.ts), but its steps need production's address.
+    expect(await run({ sdk }, {}, "hub")).toMatchObject({
+      kind: "could-not-run",
+      why: /golden not recorded/,
+    });
     expect(await run({ sdk }, { maxTurns: undefined })).toMatchObject({
       kind: "could-not-run",
       why: /maxTurns/,

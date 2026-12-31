@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* **`parity eval run --side hub` runs the hub's page loop on a task (#911).** It refused the hub side until now. The
+  task becomes a one-page migration whose queue holds one card, the task's prompt. The real loop (router, worker,
+  dispatch, `route check`) works on the same fresh clone the plugin side gets. A local bare repository is the remote,
+  a PR is a branch on it, and a preview is the PR's head built and served with the task's `serve` commands. No call
+  reaches GitHub. The run ends at the merge, which the hub hands to a person, and the PR's head is scored by the same
+  scorer as the plugin side. The task's budget, turns and minutes cap the whole loop. Tokens, cost, dispatches,
+  interventions and `firstPassApproval` are read from the hub's ledger and events. With no review verdict,
+  `firstPassApproval` is absent, never 1. See `docs/eval.md`, "Side hub".
+
 * **An organization's agents install into their migration's cache, and the hub says when organizations share a
   machine (#909).** With sign-in on, an agent used the user's package caches, shared by every organization, so one's
   install script could write what another's next install ran. Its installs now use the migration's cache, the one the

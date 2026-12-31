@@ -3485,11 +3485,11 @@ const evalCmd = program
 evalCmd
   .command("run")
   .description(
-    "Run one side's agent on a task: a fresh clone of the start commit with no path to the reference, a session with no settings, memory, skills or MCP servers of this machine, and the task's model, budget, turns and minutes. The commit it ends in is scored like `score`. No commit is a fail of the agent, a session that broke is inconclusive, and both stay in --results with their cost. Nothing is pushed. Side hub cannot run fix tasks yet and says so. Exits 0 pass, 1 fail, 2 inconclusive or could not run.",
+    "Run one side's agent on a task: a fresh clone of the start commit with no path to the reference, a session with no settings, memory, skills or MCP servers of this machine, and the task's model, budget, turns and minutes. The commit it ends in is scored like `score`. No commit is a fail of the agent, a session that broke is inconclusive, and both stay in --results with their cost. Nothing is pushed. Side hub runs the hub's page loop on a one-card migration, with a local bare remote as the PR and the PR's head served locally as its preview, and scores the PR's head (see docs/eval.md, section Side hub). Exits 0 pass, 1 fail, 2 inconclusive or could not run.",
   )
   .argument("<task>", "Task file (JSON), with maxTurns and maxMinutes")
   .requiredOption("--side <name>", "plugin or hub")
-  .option("--plugin <dir>", "Side plugin: a checkout of this repository, loaded as the only plugin")
+  .option("--plugin <dir>", "Side plugin: a checkout of this repository, loaded as the only plugin. Side hub, optional: where the agents' prompts come from")
   .option("--plugin-commit <sha>", "Side plugin: the commit --plugin must be at, with no local change")
   .option("--build", "Side plugin: install and build the checkout's CLI first. Without it, a CLI built from another commit is refused", false)
   .option("--results <file>", "Results file, appended to", "./parity-output/eval/results.jsonl")
