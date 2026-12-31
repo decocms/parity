@@ -576,7 +576,7 @@ export const S = {
       "Uma página que não deu para medir fica como não medida, nunca como zero nem como aprovada.",
       "O agente de performance ataca as causas mais caras; uma mudança só fica com ganho medido acima do ruído e sem mudar o visual nem o conteúdo em relação à página de antes.",
       "No fim, a mesma medição compara produção com o que ficou.",
-      "Template, portabilidade, conteúdo do CMS, navegação, catálogo e ida ao ar não se aplicam: ficam registrados como não necessários.",
+      "Template, porte dos componentes, conteúdo do CMS, navegação, catálogo e ida ao ar não se aplicam: ficam registrados como não necessários.",
     ],
     custom: (n: number) => `personalizado (${n})`,
     reset: "voltar ao padrão",
