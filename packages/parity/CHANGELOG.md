@@ -39,6 +39,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   text output groups what to look at by type, and pages with megabytes of embedded JSON are parsed about ten times faster. The kind
   of a page read is the one the platform's markup says, not its URL's (`kindFrom` on each route), and an address
   that answers 200 with the home is a `home-copy` to look at, not a template.
+* **The hub merges by itself, only where the contract says (#1078).** The one-screen form has *O hub mergeia sozinho
+  quando revisão, QA e testes passam*, on in every preset (intake `autonomy.merge: hub | person`), and, for an
+  existing repository, *Este repositório existe só para esta migração* (`target.migrationOnly`). The confirmation
+  records `autonomy.contract.merge: { by, repo, base }`, shown in the contract as `merge`; a contract confirmed
+  before has none, and a person merges as before. One function, `hubMerge` (`src/hub/auto-merge.ts`), is asked by
+  the page loop's merge, porting's batch PR and the steps on the migration branch. It merges only when review, QA
+  (or the deterministic check), the build and the rest of the route passed on one commit, the PR read from GitHub
+  right before is in the contract's repository and base, its head is that commit, it merges cleanly and no check is
+  red or pending; never into the default branch of a repository the migration did not create, nor into a recorded
+  production branch. The merge is pinned to that commit (`sha`). Zero checks is not green: the hub's own build
+  stands for them and the event says so. Anything else parks the question a person answers, with the reason, and a
+  `merge-refused` event; a merge is a `hub-merged` event with what it stood on. Porting's batch and the migration-
+  branch steps have no review or QA yet, so they are refused with that reason. Judges now record the head they
+  were given (`judge-head`). See `docs/hub.md`, "Who merges".
+
 * **Start a migration from one screen (#1065).** The hub's six-step wizard is one page: the store (detected as soon
   as it is picked, pasted or entered), the destination, a preset (*igual ao atual*, *igual, só que mais rápido*,
   *redesign pelo Figma*) over the existing options, where the code goes (a new repository, or a branch of an existing

@@ -55,6 +55,10 @@ export interface Form {
   /** Let the run settle as-is / upgrade itself (recorded, reversible). Off = the owner decides. */
   delegate: boolean;
   allowCreateRepo: boolean;
+  /** The hub merges a PR by itself once review, QA and the build passed on its head, only where the contract says. */
+  hubMerges: boolean;
+  /** The existing repository exists only for this migration: the hub may then merge into its default branch. */
+  migrationOnly: boolean;
   huntMinutes: string;
   notes: string;
   /** Hub-host path of the staged .fig (what `POST /api/intake/design` returned); "" = no design. */
@@ -81,6 +85,7 @@ const BASE = {
   mode: "autonomous",
   delegate: false,
   allowCreateRepo: true,
+  hubMerges: true,
   huntMinutes: "30",
   cmsContent: false,
   catalog: false,
@@ -134,6 +139,7 @@ export const emptyForm = (): Form => ({
   newRepo: "",
   targetRepo: "",
   targetBranch: "parity/migration",
+  migrationOnly: false,
   designFile: "",
   designName: "",
   designFrames: [],
@@ -256,6 +262,7 @@ export function buildIntake(f: Form): Record<string, unknown> {
       id: str(f.targetId),
       repo: existing ? str(f.targetRepo) : undefined,
       branch: existing ? str(f.targetBranch) : undefined,
+      migrationOnly: existing && f.migrationOnly ? true : undefined,
       commerce: f.commerce || undefined,
     }),
     scope: prune({
@@ -279,6 +286,7 @@ export function buildIntake(f: Form): Record<string, unknown> {
       // By name, as the hard stop is lifted (`target-repo.ts`): only the repository this screen showed.
       authorized: f.allowCreateRepo && !existing ? [`create-repo:${newRepoName(f)}`] : undefined,
       huntMinutes: f.huntMinutes.trim() === "0" ? 0 : int(f.huntMinutes),
+      merge: f.hubMerges ? ("hub" as const) : ("person" as const),
     }),
     ...(str(f.notes) ? { notes: str(f.notes) } : {}),
   };
@@ -406,6 +414,13 @@ export function contractWords(f: Form, target?: { label: string; platformLogin: 
   out.push(`Escopo: ${scope.join(", ")}${list(f.pages).length ? `; páginas na ordem ${list(f.pages).join(", ")}` : ""}${f.stage ? `; começando pela etapa ${f.stage}` : ""}${f.prMode === "stack" ? "; as correções se juntam numa prévia só" : f.prMode === "merge" ? "; correções revisadas entram assim que passam" : ""}.`);
   out.push(
     `${f.navigation === "decide" ? "Um agente escolhe quais rotas navegam sem recarregar" : "Os links navegam como em produção (recarregando ou não)"}; ${f.rendering === "free" ? "as seções podem passar do servidor para o navegador, desde que a tela fique igual" : "o que produção renderiza no servidor continua lá, e o que carrega depois continua depois"}; ${f.markup === "as-source" ? "o HTML segue a estrutura de produção onde o destino permitir, sem código a mais só para isso" : f.markup === "free" ? "a estrutura do HTML é livre" : "sem regra para a estrutura do HTML"}.`,
+  );
+  out.push(
+    !f.hubMerges
+      ? "Uma pessoa mergeia cada PR."
+      : f.repoMode === "existing"
+        ? `O hub mergeia sozinho, quando revisão, QA e testes passam, só na branch ${f.targetBranch.trim() || "da migração"}${f.migrationOnly ? "" : ", nunca na branch padrão do repositório"}.`
+        : "O hub mergeia sozinho, quando revisão, QA e testes passam, no repositório novo.",
   );
   if (list(f.milestonePages).length) out.push(`Primeiro marco: ${list(f.milestonePages).join(", ")}${list(f.milestoneFlows).length ? ` (fluxos ${list(f.milestoneFlows).join(", ")})` : ""}, fechado antes do resto do site.`);
   out.push(`Orçamento: até ${f.fixRounds.trim() || "o padrão de"} rodadas de correção, ${f.maxParallel.trim() || "o padrão de"} agentes ao mesmo tempo${f.huntMinutes.trim() && f.huntMinutes.trim() !== "0" ? `, ${f.huntMinutes.trim()} minutos de caça a defeitos por rodada` : ""}.`);

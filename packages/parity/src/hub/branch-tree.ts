@@ -10,7 +10,8 @@
  *   - `publish` on the migration branch is a plain push: it fast-forwards the branch, and is refused if someone
  *     moved it meanwhile. Nothing here ever forces that branch, or the default one.
  *   - When the migration branch is the default branch, `publish` pushes to a branch of the step's own, opens a PR
- *     into it and parks a question: the hub merges nothing. While that question is open, the step does not start.
+ *     into it and asks the hub's one merge (`auto-merge.ts`). Nothing reviewed or QA'd that PR, so today it is not
+ *     merged: a question is parked with why. While that question is open, the step does not start.
  *   - That branch of the step's own (`pr.head`, `parity/<step>`) may be there from an earlier attempt, cut from an
  *     older default branch, where a plain push is refused every time. With a PR open from it, the step waits on
  *     that PR and pushes nothing. With none, it alone is replaced, with a lease on the commit just read.
@@ -24,6 +25,8 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parkQuestion, readQuestions } from "../questions.ts";
+import { type Verdict, ghMerger, hubMerge } from "./auto-merge.ts";
+import { readJson } from "./data.ts";
 import { plainEnv } from "./dispatch-git.ts";
 import { type Run, type Tools, said, tools } from "./target-repo.ts";
 import { runProcess } from "./worker.ts";
@@ -145,7 +148,7 @@ export async function onMigrationBranch<R>(
       if (viaPr) {
         const left = await leftover();
         if ("reason" in left) return { status: "failed", reason: left.reason };
-        if (left.pr) return ask(left.pr);
+        if (left.pr) return await ask(left.pr);
         if (left.sha) lease = [`--force-with-lease=refs/heads/${to}:${left.sha}`];
       }
       // Plain but for the step's own leftover: a fast-forward over what the step started from, never over anyone's
@@ -160,7 +163,7 @@ export async function onMigrationBranch<R>(
         ...["--title", o.pr.title, "--body", o.pr.body],
       );
       if (pr.exit !== 0) return { status: "failed", reason: `gh pr create failed: ${said(pr)}` };
-      return ask(pr.out.trim());
+      return await ask(pr.out.trim());
     };
     /** What an earlier attempt left on the step's own branch: its commit, and the PR open from it. */
     const leftover = async (): Promise<{ sha?: string; pr?: string } | { reason: string }> => {
@@ -185,11 +188,30 @@ export async function onMigrationBranch<R>(
         return unread;
       }
     };
-    const ask = (url: string): Waiting | Failed => {
+    const ask = async (url: string): Promise<Published> => {
+      const n = Number(/\/pull\/(\d+)/.exec(url)?.[1]);
+      // No step here is reviewed or QA'd: the one merge says so, and the question carries it.
+      const verdicts: Verdict[] = [];
+      const merged = n
+        ? await hubMerge(
+            {
+              ...{ dir: o.dir, state: readJson(join(o.dir, "migration.json")) ?? {}, pr: n },
+              ...{ prRepo: t.repo, verdicts, what: o.pr.what },
+            },
+            ghMerger(async (args) => {
+              const r = await gh(...args);
+              if (r.exit !== 0) throw new Error(said(r));
+              return r.out;
+            }),
+          )
+        : null;
+      if (merged?.status === "merged") return { status: "pushed", pushed: true, head: merged.sha };
+      const why =
+        merged?.status === "refused" ? ` The hub did not merge it: ${merged.reason}.` : "";
       const q = parkQuestion(o.dir, {
         kind: "hard-stop",
         phase: o.pr.phase,
-        question: `${o.pr.what[0]?.toUpperCase()}${o.pr.what.slice(1)} is in ${url || `a PR from ${o.pr.head}`} into ${t.branch}, the default branch. Merge it, then answer "done".`,
+        question: `${o.pr.what[0]?.toUpperCase()}${o.pr.what.slice(1)} is in ${url || `a PR from ${o.pr.head}`} into ${t.branch}, the default branch. Merge it, then answer "done".${why}`,
         options: ["done"],
         applied: "blocked",
         blocks,

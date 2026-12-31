@@ -357,7 +357,7 @@ loop does not:
 
 | The plugin in tmux | The hub's run loop |
 | --- | --- |
-| merges an approved PR itself (behind its merge guard) | never merges: it parks a question, and a person merges |
+| merges an approved PR itself (behind its merge guard) | merges only where the contract says (`autonomy.merge: hub`, see "Who merges"); otherwise it parks a question, and a person merges |
 | runs the `catalog` phase (`catalog-migrator`) and lands a PR stack (`stack-review`) | both are by hand: it parks what a person does and where the run goes next |
 | signs in, checks out, runs the break-it probes and the benchmark with an agent | asks a person to do them and answer with the outcome |
 | keeps running when the hub restarts (tmux holds it) | is paused by a restart, and goes on from its record when someone presses Continue |
@@ -539,6 +539,42 @@ organization's credential, never the hub's own.
 Values already on record are kept. Not here yet: the template copy and the starter theme, and
 `conventions.rules` / `conventions.gates`. Each run ends with a `target-repo-end {status, reason?, ...}` event.
 
+### Who merges (#1078)
+
+The form's option *O hub mergeia sozinho quando revisão, QA e testes passam* is on in every preset and writes
+`autonomy.merge: "hub"` in the intake; off is `"person"`. The confirmation records it with where, as
+`autonomy.contract.merge`: `{ by: "hub", repo, base }`. The repository is the form's, or the one the contract
+authorises creating (`create-repo:<owner>/<name>`); the base is `target.branch` (default `parity/migration`).
+Nothing is read off a PR to decide where. The run screen shows it in the contract, as the `merge` item. A contract
+confirmed before this setting has no `merge` key, and a person merges, as before.
+
+Every step that ends in a PR asks one function, `hubMerge` (`src/hub/auto-merge.ts`): a page loop's `merge` step,
+porting's batch PR, and the steps on the migration branch (`template-bootstrap`, `workflows`, the transpiler, the
+scaffold). An agent never merges: `gh pr merge` stays denied by the dispatch policy. The hub merges only when all
+of this holds, and otherwise parks the question a person answers, with the reason in it:
+
+- **Where.** The PR's repository and base branch, read from GitHub right before the merge, are exactly the
+  contract's (repository names compare without case, as on GitHub). In an existing repository only the
+  migration's own branch is merged into: its default branch (recorded by repo-setup, and as GitHub names it) and
+  `target.productionBranch`, when recorded, are refused even when the contract names them. A repository is the
+  migration's own only by a recorded fact: the hub created it (`target-repo-created`), or the person ticked *Este
+  repositório existe só para esta migração* (`target.migrationOnly`). An existing repository with no branch named
+  gets `parity/migration` from repo-setup.
+- **What was judged.** The last verdicts of review (`reviewer`), QA (`qa`, or `deterministic` when it passed),
+  the build and every other step of the card's route, `route-check` included, are `ok`, all on one commit. Each
+  verdict names its commit: a command's `step-start {sha}`, a judge's `judge-head {sha}`. A missing, inconclusive or
+  older verdict refuses. Porting's batch and the steps on the migration branch have a build and no review or QA, so
+  today they are refused with that reason, and a person merges them.
+- **The PR now.** It is open, its head is that commit, GitHub says it merges cleanly, and no check is red or still
+  running. Zero checks is not green: then the hub's own build on that head is what it stood on, and the event says so.
+  A conflict is refused like the rest: the page loop and porting have no path that fixes one.
+- **The merge** is `PUT /repos/<repo>/pulls/<n>/merge` with `sha` = that commit (squash): GitHub refuses it if the
+  head moved meanwhile. Anything it could not read or GitHub refused is a refusal.
+
+Each outcome is an event: `hub-merged {pr, repo, base, sha, verdicts: [{step, id}], ci}` or `merge-refused {pr,
+what, reason}`. After a merge the page loop syncs the queue from GitHub and goes on; the next task is cut from the
+new `origin/<target.branch>`. Agents are given nothing new.
+
 ### The verification at the end of a round
 
 `runVerification` (`src/hub/round-verify.ts`) is the measured part of a round's verification, in code. Over
@@ -644,7 +680,8 @@ Like `template-bootstrap`, both this step and the transpiler work in a worktree 
 (`src/hub/branch-tree.ts`), removed at the end, and leave the checkout alone. What they commit goes out in one
 plain push, a fast-forward of the migration branch. When the migration branch is the default branch, it goes to
 a branch of the step's own (`parity/workflows`, `parity/transpile`) with a PR into it, and the step waits on a
-`<phase>: merge <branch>` question until a person merged it: the hub merges nothing. When an earlier attempt left
+`<phase>: merge <branch>` question until a person merged it. Nothing reviewed or QA'd that PR, so the hub's own
+merge refuses it (see "Who merges") and the question says why. When an earlier attempt left
 that branch behind, the step waits on the PR open from it, or, with none open, replaces that one branch
 (`--force-with-lease` on the commit just read); no other branch is ever forced. A killed step leaves a worktree to
 delete, never a dirty checkout, and the next run starts over.

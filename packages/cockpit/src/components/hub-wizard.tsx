@@ -380,6 +380,7 @@ function AllOptions({ f, set, open, setOpen }: { f: Form; set: (p: Partial<Form>
             <div className="grid grid-cols-2 gap-3">{num("fixRounds", T.rounds)}{num("maxParallel", T.agents)}</div>
             {num("huntMinutes", T.hunt, T.huntHint)}
             <Select id="f-prmode" label={T.prMode} value={f.prMode} onChange={(v) => set({ prMode: v })} options={[["merge", T.prMerge], ["stack", T.prStack]]} />
+            <Check checked={f.hubMerges} onChange={(v) => set({ hubMerges: v })} label={T.hubMerges} hint={T.hubMergesHint} />
           </Group>
           <Group title={T.groups.autonomy}>
             <Select id="f-mode" label={T.mode} value={f.mode} onChange={(v) => set({ mode: v })} options={[["autonomous", T.modeAuto], ["supervised", T.modeSupervised]]} />
@@ -571,6 +572,7 @@ export function Wizard() {
                 <div className="grid gap-3 sm:grid-cols-[2fr_1fr]">
                   <Labeled label={T.existingRepo} htmlFor="f-repo"><input id="f-repo" value={f.targetRepo} placeholder="acme/loja" onChange={(e) => set({ targetRepo: e.target.value })} className={INPUT} autoComplete="off" spellCheck={false} /></Labeled>
                   <Labeled label={T.branch} htmlFor="f-branch"><input id="f-branch" value={f.targetBranch} onChange={(e) => set({ targetBranch: e.target.value })} className={INPUT} autoComplete="off" spellCheck={false} /></Labeled>
+                  {f.hubMerges && <div className="sm:col-span-2"><Check checked={f.migrationOnly} onChange={(v) => set({ migrationOnly: v })} label={T.migrationOnly} hint={T.migrationOnlyHint} /></div>}
                 </div>
               )}
             </Block>

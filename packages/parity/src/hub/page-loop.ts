@@ -6,8 +6,9 @@
  * that task counts. Everything the next answer depends on is on disk, so a loop that was killed goes on
  * where its record stops.
  *
- * What the hub cannot do safely yet (a merge, a login, a checkout) is asked of a person, who answers with
- * the step's outcome. It is never skipped, and never read as passed.
+ * What the hub cannot do safely yet (a login, a checkout; a merge the contract or its checks do not allow,
+ * `auto-merge.ts`) is asked of a person, who answers with the step's outcome. It is never skipped, and never read
+ * as passed.
  *
  * Nothing starts this on its own: `parity loop page <path> --run` does.
  */
@@ -34,6 +35,7 @@ import { type ParkInput, type Question, parkQuestion, readQuestions } from "../q
 import type { OrgCredential } from "../server/hub-accounts.ts";
 import { openSteps } from "../steps/ledger.ts";
 import { spanLine } from "../timeline/spans.ts";
+import { type Merger, type Verdict, hubMerge } from "./auto-merge.ts";
 import { readEvents, readJson } from "./data.ts";
 import { withWriteLock } from "./dir-lock.ts";
 import { recordFeedbackSignals } from "./feedback-signals.ts";
@@ -98,6 +100,8 @@ export interface PageLoopDeps {
     signal: AbortSignal,
   ) => Promise<{ exit: number | null; out: string; err?: string }>;
   github: GitHub;
+  /** How the hub merges a PR the contract lets it merge (`auto-merge.ts`). Absent: a person is asked. */
+  merger?: Merger;
   /** The rest is injected by tests. */
   input?: typeof loadRouterInput;
   now?: () => number;
@@ -303,6 +307,9 @@ export async function runPageLoop(
       }
     }
     const known = { ...x, measured };
+    // The commit a judge was given: a merge stands only on verdicts about the head it merges (`auto-merge.ts`).
+    if (!write && x.pr && x.sha)
+      emitEvent(dir, "judge-head", { id, agent: d.agent, pr: x.pr, sha: x.sha });
     const out = await lend(
       {
         id,
@@ -355,6 +362,7 @@ export async function runPageLoop(
     state: RouterState,
   ): Promise<void> {
     const step = { id, step: d.step, page: d.page };
+    if (d.step === "merge" && x.pr) return merge(d, id, x, state);
     const plan = planStep(d, x);
     if ("person" in plan) return handOver(d, x.pr, plan.person);
     // The real clock, as in the report it is compared with.
@@ -411,6 +419,53 @@ export async function runPageLoop(
         reason: (e as Error).message,
       });
     }
+  }
+
+  /**
+   * The hub's own merge, where the contract allows it; a person otherwise, with the reason. The verdicts are this
+   * PR's cards' last runs, each with the commit it judged: a step's start names it, a judge's `judge-head`.
+   */
+  async function merge(
+    d: Extract<Action, { do: "run" }>,
+    id: string,
+    x: StepContext,
+    state: RouterState,
+  ): Promise<void> {
+    const pr = x.pr as number;
+    const events = readEvents(dir);
+    const shaOf = (run: string) =>
+      events.find(
+        (e) => (e.type === "step-start" || e.type === "judge-head") && e.id === run && e.sha,
+      )?.sha as string | undefined;
+    const verdicts: Verdict[] = state.runs
+      .filter((r) => r.outcome !== undefined && r.cards.some((c) => d.cards.includes(c)))
+      .sort((a, b) => a.startMs - b.startMs)
+      .map((r) => ({ step: r.step, outcome: r.outcome as string, sha: shaOf(r.id), id: r.id }));
+    const r = await hubMerge(
+      {
+        dir,
+        state: x.state,
+        pr,
+        // `x.pr` is a PR of `target.repo` (`prNumbers`): that has to be the contract's repository.
+        prRepo: x.state.target?.repo,
+        verdicts,
+        extra: [
+          ...((d.facts.steps as string[] | undefined) ?? []).filter(
+            (s) => s !== "qa" && s !== "deterministic",
+          ),
+          "route-check",
+        ],
+        what: `page ${d.page}: ${d.cards.join(", ")}`,
+      },
+      deps.merger,
+    );
+    if (r.status !== "merged") return handOver(d, pr, r.reason);
+    startStep(dir, { id, step: "merge", cards: d.cards, page: d.page, round: d.round, sha: r.sha });
+    stopStep(dir, { id, step: "merge", page: d.page, outcome: "ok" });
+    // The queue learns of the merge from GitHub, as it would of a person's.
+    await deps.github.sync().catch((e) => {
+      console.error(`[page-loop] ${d.page}: PR ${pr} was not read again: ${(e as Error).message}`);
+    });
   }
 
   async function carry(d: Action, id: string, state: RouterState): Promise<void> {
