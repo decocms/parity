@@ -182,6 +182,12 @@ rejecting.
      (trigger not found, overlay never opened or closed) — fix the selector or
      pass `--open`/`--close`, never read it as clean.
 
+   **One pass, the whole list.** Each refusal costs a fix, a build, a review and another QA, so never
+   stop at the first defect: go on through every viewport and every page the change reaches, and give one
+   blocker per defect, all in this answer. A PR that edits shared code (setup, a worker entry, global CSS,
+   a component other pages use) reaches those pages too: load one of each template it can touch. When a
+   crash hides the rest of a page, say in `findings` what you could not see behind it.
+
 5. **`identical` on every viewport → approve.**
 
 6. Record the outcome when you were given a `plan_dir` — you own this write, the
@@ -295,7 +301,8 @@ so two runs of the same situation produce the same object:
   verdict is `identical`. **`null` when `inconclusive`**; `0` there would read
   downstream as a clean measurement.
 - `verdict` — `inconclusive` whenever you could not judge, whatever stopped you: you are run again, then a
-  person looks. `differs` with no defect to name sends a fixer to fix nothing.
+  person looks. `differs` with no defect to name sends a fixer to fix nothing. The other way round, a
+  defect you can name is `differs` even when another part could not be measured: put that part in `findings`.
 - `findings` — one string per defect, `"<type> — <element>: <what and by how
   much>"`, taken from the command's `findings[]`. For `inconclusive`, one string
   per viewport saying what stopped the comparison.
