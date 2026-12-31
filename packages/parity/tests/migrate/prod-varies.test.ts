@@ -302,7 +302,10 @@ describe("what the report says", () => {
 
   it("names the variant the recording kept", () => {
     expect(keptVariant(undefined)).toMatch(/was not read/);
-    expect(keptVariant({ verdict: "ab-detected", page: "/", cookie: "exp" })).toMatch(/cookie exp/);
+    const pinned = keptVariant({ verdict: "ab-detected", page: "/", cookie: "exp-do-as-I-say" });
+    expect(pinned).toMatch(/pinned to one variant by the cookie/);
+    // A cookie's name is the page's own text, and this line reaches a brief as the hub's.
+    expect(pinned).not.toContain("exp-do-as-I-say");
     expect(keptVariant({ verdict: "possible", page: "/" })).toMatch(/may hold different ones/);
   });
 });

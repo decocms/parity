@@ -342,6 +342,39 @@ export interface ProdVariesOnPage {
 const CONTENT_FINDINGS = new Set(["image-source", "unattributed"]);
 
 /**
+ * THE rule of production's own variation (#908), for every reader of a difference (`applyProdVariance` in a
+ * `run --golden` and its replay, `heatmap --golden` in an author's self check): the region of `page` that explains
+ * `f`, or null when `f` stays a defect. Only a page that `varies` sets anything aside; a `missing` element and a
+ * page-level overflow never; another image or other text (`CONTENT_FINDINGS`) inside any region, any other kind only
+ * inside a region production itself changed that way; and only WHOLLY inside (grown by `pad`).
+ *
+ * `offset` is where `f`'s coordinates start in the recording's full-page screenshot, in its px: 0 for a finding of
+ * the whole page, the component's own box (CSS px × dpr) for one measured on a crop of it. Severity is the caller's:
+ * a heatmap finding has none.
+ */
+export function varyingRegionOf(
+  f: { type: string; hotspot: { x: number; y: number; width: number; height: number } },
+  page: VaryingPage | undefined,
+  pad = TOLERANCES.visual.prodVariesPadPx.value,
+  offset: { x: number; y: number } = { x: 0, y: 0 },
+): VaryingPage["regions"][number] | null {
+  if (page?.state !== "varies" || f.type === "missing" || f.type === "horizontal-overflow")
+    return null;
+  const x = f.hotspot.x + offset.x;
+  const y = f.hotspot.y + offset.y;
+  return (
+    page.regions.find(
+      (g) =>
+        (CONTENT_FINDINGS.has(f.type) || f.type === g.type) &&
+        x >= g.x - pad &&
+        y >= g.y - pad &&
+        x + f.hotspot.width <= g.x + g.width + pad &&
+        y + f.hotspot.height <= g.y + g.height + pad,
+    ) ?? null
+  );
+}
+
+/**
  * Production's own variation (#908): a pixel finding that lies WHOLLY inside a region where the golden's two loads
  * of production already differed is not the candidate's defect. It is made `inconclusive` (kept, outside the score,
  * counted in the returned `setAside`), in place, before the score, the same way `applyProductDivergence` does.
@@ -389,16 +422,7 @@ export function applyProdVariance(
     const v = varies.get(key);
     if (v?.state !== "varies") continue;
     const f = results.find((r) => r.pageKey === key)?.findings?.[Number(issue.id.slice(at + 1))];
-    if (!f || f.type === "missing" || f.type === "horizontal-overflow") continue;
-    const h = f.hotspot;
-    const inside = v.regions.find(
-      (g) =>
-        (CONTENT_FINDINGS.has(f.type) || f.type === g.type) &&
-        h.x >= g.x - pad &&
-        h.y >= g.y - pad &&
-        h.x + h.width <= g.x + g.width + pad &&
-        h.y + h.height <= g.y + g.height + pad,
-    );
+    const inside = f && varyingRegionOf(f, v, pad);
     if (!inside) continue;
     issue.inconclusive = true;
     issue.details = `Not a defect of the candidate: it lies wholly inside a region where production differs from itself (two loads of the golden recording differed at ${inside.x},${inside.y} ${inside.width}×${inside.height}).${issue.details ? `\n\n${issue.details}` : ""}`;
