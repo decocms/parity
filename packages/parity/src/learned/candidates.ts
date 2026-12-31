@@ -127,7 +127,7 @@ export interface Finished {
 const NO_CAPACITY = {} as CapacityReport;
 
 const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
-const parityDir = (p: string) => {
+export const parityDir = (p: string) => {
   const d = resolve(p);
   return !existsSync(join(d, "migration.json")) && existsSync(join(d, ".parity", "migration.json"))
     ? join(d, ".parity")
