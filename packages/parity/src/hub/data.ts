@@ -47,7 +47,7 @@ import { type Run, pairRuns, parseEventLines, parseEvents } from "../timeline/co
 const STOP_TYPES = new Set(["loop-stop", "run-parked", "paused", "stale-background", "stalled"]);
 
 /** Bookkeeping that follows a stop without meaning the run came back. */
-const TAIL_TYPES = new Set(["agent-stop", "agent-backgrounded"]);
+const TAIL_TYPES = new Set(["agent-stop", "agent-backgrounded", "span-stop", "span"]);
 
 /** Hidden from the live feed by default: hundreds a round, none of them a decision. */
 export const NOISE_TYPES = new Set([
@@ -63,6 +63,10 @@ export const NOISE_TYPES = new Set([
   // `parity watch` writes one a minute for as long as the session lives: over a day it buries
   // every decision under the feed's and the Sessions view's caps.
   "heartbeat",
+  // A worker's timing lines (#1072): several per task, read by `parity time --steps` and `parity cost`.
+  "span",
+  "span-start",
+  "span-stop",
 ]);
 
 const readText = (p: string): string | null => {

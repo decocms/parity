@@ -146,7 +146,9 @@ export function promptFor(d: Extract<Decision, { do: "dispatch" }>, x: StepConte
       ? {
           stage: state.stage ?? "pages",
           source_root: state.source?.repo ?? null,
-          platform: state.platform ?? state.target?.name,
+          // `target.platform` is what the hub's contract and the CLI's discovery record; `name` the older key. The
+          // triager picks its checks by it: with none, a FastStore target is graded as a deco one.
+          platform: state.target?.platform ?? state.platform ?? state.target?.name,
           issues_path: issues,
           target_repo: state.target?.repo,
         }

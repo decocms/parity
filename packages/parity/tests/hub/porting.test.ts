@@ -82,6 +82,19 @@ describe("a page from zero", () => {
     expect(of("Shelf")).not.toMatch(/^capture:/m);
   });
 
+  it("names the live site's playbook to a porter of a live-only run", async () => {
+    s.cleanup();
+    s = store({
+      source: {
+        ...{ prodUrl: "https://shop.example.com", kind: "live-only" },
+        ...{ liveKind: "vtex-io", confirmed: "live-only" },
+      },
+    });
+    s.only("Hero");
+    await s.run(good);
+    expect(s.seen[0]?.prompt).toMatch(/^References: .*skills\/source-vtex-io\/SKILL\.md/m);
+  });
+
   it("tells a porter where production renders the component, with the rule to keep it", async () => {
     s.only("Hero");
     const file = join(s.dir, "migration-plan.json");

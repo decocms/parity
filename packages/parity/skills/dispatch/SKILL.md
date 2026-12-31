@@ -47,7 +47,8 @@ It is all here: there is no command to run for it. Every issue in `issues_of_thi
 The hub builds this pull request and runs `parity gate` on it itself, and that run is what counts. Yours, on a site you serve yourself, is there to catch a regression early.
 - When yours blocks, look for the same reason on `{{base}}` without your change, built and served the same way. If it is there too, it comes from how the site is served, not from your fix: commit, push, open the pull request, and put the gate's reason and what you saw on `{{base}}` in `notes`.
 - A reason that only your change has still blocks: fix it or revert.
-- When you could not check `{{base}}`, say so in `notes`. Never call a reason old without having seen it there.
+- To see `{{base}}` you need no second worktree: commit your work, `git switch --detach origin/{{base}}`, build and serve, then go back to your branch.
+- When you could not check `{{base}}`, still commit, push and open the pull request, and put the gate's reason in `notes` with "not checked on `{{base}}`": the hub's own run decides. Never call a reason old without having seen it there.
 
 <!-- part: porting -->
 ## This port

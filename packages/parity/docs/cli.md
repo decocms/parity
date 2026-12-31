@@ -70,6 +70,7 @@
 | `parity loop run [--run]` | Experimental: the hub's loop for the whole migration. Without `--run` it prints what the run router would do next and starts nothing. With `--run` it runs the plan's pages one at a time through `loop page`, with every cost of it, and parks a question for each phase the hub has no code for yet. Exit 0 stopped with the migration done (or only looked), 1 ended before it, 2 could not run (also: `PARITY_WORKER=container` and Docker or the image is missing, the Claude credential is not an API key, or a container cannot reach the hub's model relay, see [hub.md](hub.md), "Where a task runs"). See [migrate.md](migrate.md) |
 | `parity budget` | The run's token budget (`budget.tokens`) against what it spent: the transcripts `parity timeline` reads plus parity's own `llm-usage.jsonl`. Records `budget-usage`; the autonomy Stop hook warns at 80% and stops the loop at 100% (`loop-stop {reason: token-budget}`, a `waiting-owner` halt). Exit 0 ok/warn, 1 spent, 2 cannot judge (no budget, nothing measured). Only the owner raises the budget |
 | `parity time` | How long did the migration take, and why did it stop? Wall, active and stopped hours (stops by reason), per phase and round; work time by agent x outcome (median/p90); tokens by agent and account label. `--round n --json` feeds the `round-summary` ([below](#parity-time--how-long-and-why-it-stopped)) |
+| `parity cost` | What did the migration cost? Model (the usage ledger) plus machine (worker task seconds x a price per kind of worker), measured and estimated apart, `--by page\|card\|phase\|role\|worker\|step` ([below](#parity-cost--model-plus-machine)) |
 | `parity timeline` | Where did the time and tokens go? Per phase/round, agent type, concurrency, measurement, pauses, score, token use by agent/kind/phase/tool, from `events.jsonl` and the Claude Code transcripts ([below](#parity-timeline--where-did-the-time-and-tokens-go)) |
 | `parity usage` | The CLI's own LLM calls by feature and by model: calls, empty/error rate, p50/p90 latency, tokens, cache hit ratio, cost, from `llm-usage.jsonl` ([below](#parity-usage--the-clis-llm-calls-by-role)) |
 | `parity agents` | One row per agent type from `<dir>/events.jsonl` and the usage ledger: runs, mean minutes, mean tokens per run (output, input + cache write, cache read), cost, models, first-attempt approval and rework. `--round N`, `--phase P`, `--json`, `--prices <file>` (or `PARITY_PRICES`; without it cost is `-`), `--dir` (default `.parity/`). Reads the agents' transcripts into the ledger first (`--no-collect` skips it). First-attempt approval = of the producer dispatches with `attempt` 1 that a gate judged, the share no gate sent back; rework = dispatches with `attempt` > 1 of those that carry one, and the share of tokens they spent. An agent no gate judged has approval `-`, never 100%; one whose dispatches carry no `attempt` (a gate, an older log) has rework `-`, never 0%. A `review-verdict` that names no `attempt` is listed aside (`unattributedVerdicts`), in nobody's rate. A dispatch refused before it ran (the plugin's hook, or the hub's for an agent whose capability is off) counts in `runs` and in `denied` (`[denied: n]`), never in the minutes. Exit 2: nothing to report |
@@ -161,6 +162,7 @@ attributed by agent name inside the run's window, which two concurrent agents of
 - `heartbeat {}` — `parity watch` saw a live `claude` session in the target; at most one a minute. The gap between heartbeats is what an `unknown` halt measures.
 - `machine-up {downSince?}` — the first `parity watch` after a boot; `downSince` is the last heartbeat before it. Written with a closed `machine-down` halt for that interval.
 - `paused {errorType, attempts, phase}` / `resumed {via, waitedMs}` — the usage-limit pause and its resume (`parity timeline` pairs them); `halt-start`/`halt-end` with `reason: usage-limit` carry the same interval plus its cause.
+- `span-start {spanId, kind, ...about}` / `span-stop {spanId, kind, result, ms, ...about}` / `span {kind, ms, result?, ...about}` — how long one piece of work took (#1072). `kind`: `task` (a worker's whole task: its machine time), `checkout`, `install`, `build`, `gate`, `command`, or `wait:<reason>` (`slot`, `git-lock`, `install-lock`, `deploy`). `about`: `task` (the worker task's id: an agent's dispatch id, a page-loop step's id), `worker`, `workerKind` (`local` | `container`), `memoryGB`, `cpus`, `card`, `page`, `phase`, `role`, `attempt`, `round`, `name`, `sha`, `cache` (an install: `tree` = the checkout had its packages, `shared` = the download cache had some, `cold`). `ms` is measured on the process's monotonic clock, so a wall clock that went back gives no negative step; a start with no stop is "not closed" (a killed process) and never added up. Written by the hub's workers; a container's own pieces stay in it, the hub writes its task span. Agents, page-loop steps, `measure`, halts and parked questions are not written again as spans: `parity time --steps` derives them from their own events.
 - `ref-read {agent, path}` — a subagent read a file under `skills/` (the knowledge map, a playbook or a knowledge reference). `path` is relative to the plugin root. Written by the `emit-activity` hook on `PostToolUse(Read)`; this is how a run shows which references an agent actually used.
 - `doc-lookup {agent, library}` — a subagent called Context7 (`resolve-library-id` or `query-docs`). `library` is the public library name or id only, never the query text. Written by the same hook on the Context7 tools' `PostToolUse`.
 
@@ -1301,6 +1303,49 @@ with no `halt-*` events says so in `notes`. An open stop runs to the next event 
 bookkeeping. Exit 0 a report; 2 `no data` (missing or empty log, a single instant, or a round no event
 carries). The same JSON is the MCP tool `TIME` and the hub route `GET /api/time[?round=n]`
 (`{noData: true, reason}` when there is nothing to report).
+
+### `parity time --steps` — per kind of step
+
+```
+parity time --steps --dir .parity [--top N] [--compare <other .parity>] [--json]
+```
+
+Every span (see `span-*` in the event list, plus agents, page-loop steps, `measure`, halts and parked questions read
+from their own events) grouped by kind: count, total, median and p90, failed, and not closed; the `--top` longest
+single ones (default 10); work done again, as the same build, install or gate on the same commit more than once
+(the runs past the first) and attempts that failed and were done again (the failed ones' time; a last attempt that
+failed is the open problem, not counted); and the waiting by reason (`person`, `review`, `usage-limit`, `slot`,
+`deploy`, …), each reason's overlaps counted once, with its share of the wall time. Spans overlap, so work is given
+twice and never mixed: `wallMs` (time anything ran) and `summedMs` (each span once, a page-loop step's own worker
+pieces not again). A span never closed is listed and counted as open, never added up; one whose stop is timestamped
+before its start and carries no monotonic `ms` is said in `notes` and not counted. An old log without `span-*` lines
+still gives its agents, steps, measurements and waits, and says in `notes` that worker, slot, checkout and install
+times were not recorded. `--compare` puts another migration's (or a copy of one round's) figures beside these, kind
+by kind; a kind on one side only reads "only on one side", never 0. Exit 0, or 2 `no data`.
+
+## `parity cost` — model plus machine
+
+```
+parity cost --dir .parity [--by page|card|phase|role|worker|step] [--machine-prices <json>] [--prices <file>] [--json]
+```
+
+Model: every line of `llm-usage.jsonl` (the agents' tokens are read from their transcripts first, as `parity usage`
+does). `measuredUsd` is a cost the provider reported on the line; `estimatedUsd` is the tokens times the price table
+(`--prices` / `PARITY_PRICES`, else the default one), `+` when a rate is missing; a call with no cost is `unpriced`,
+never 0. Machine: the seconds of every closed `task` span, by kind of worker, with its size (`memoryGB`, `cpus`).
+Their price is the operator's own figure per kind of worker, `--machine-prices` or `PARITY_MACHINE_PRICES` (the hub:
+its settings page, key `machinePrices`):
+
+```json
+{ "local": { "watts": 120, "usdPerKwh": 0.2 }, "container": { "usdPerHour": 0.08 } }
+```
+
+`usdPerHour`, or for one's own computer `watts` and `usdPerKwh`. There is no default rate. A kind with no price shows
+its time and `price: "not set"`, `usd: null`; some kinds priced is `partial`; a log with no worker task at all
+(older than #1072, or a CLI-only run) is `not recorded`. `totalUsd` is model + machine only when every part is known;
+otherwise it is null and `knownUsd` is the floor. A task never closed is counted as open, not timed, not priced. An
+agent dispatch is joined to its worker task through its id, so `--by worker` holds its model cost too. The same JSON is
+the MCP tool `COST` and the hub route `GET /api/cost[?by=…]`. Exit 0, or 2 on no data or bad input.
 
 ## `parity timeline` — where did the time and tokens go?
 

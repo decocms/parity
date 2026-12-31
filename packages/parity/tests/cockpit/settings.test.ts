@@ -12,7 +12,7 @@ const view = (over: Partial<Record<string, { set: boolean; source: "flag" | "env
 
 describe("settings page logic", () => {
   it("has a label and a hint for every key the server knows, in a single row each", () => {
-    expect(SETTING_KEYS).toHaveLength(11); // floor: an empty enumeration would pass the equality below
+    expect(SETTING_KEYS).toHaveLength(12); // floor: an empty enumeration would pass the equality below
     expect(SETTING_META.map((m) => m.key).sort()).toEqual([...SETTING_KEYS].sort());
     for (const m of SETTING_META) {
       expect(m.label.length, m.key).toBeGreaterThan(0);

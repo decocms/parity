@@ -24,12 +24,15 @@ import {
   grantLimits,
   ownerOf,
   removeOrphans,
+  sizeGB,
   workerRefusal,
 } from "../../src/hub/container-worker.ts";
+import { readEvents } from "../../src/hub/data.ts";
 import { AGENT_LIMITS, issuesFile, promptFor } from "../../src/hub/page-loop-steps.ts";
 import { porterPrompt } from "../../src/hub/porting.ts";
 import { lendKnowing } from "../../src/hub/shared-findings.ts";
 import { type Worker, type WorkerTask, localWorker } from "../../src/hub/worker.ts";
+import { readSpans } from "../../src/timeline/spans.ts";
 import { waitFor } from "../helpers/wait-for.ts";
 import { git, rig } from "./dispatch.rig.ts";
 import { fakeAgent } from "./fake-agent.fixture.ts";
@@ -291,6 +294,9 @@ const PROTOCOL: Array<[string, (make: (mode?: string) => Worker) => Promise<void
     },
   ],
 ];
+
+/** The lines the hub writes itself around a task (#1072): never taken back from a container. */
+const HUB_SPAN = /"type":"span(-start|-stop)?"/;
 
 let ran = 0;
 afterAll(() => {
@@ -556,6 +562,25 @@ describe("the container worker", () => {
     );
   }, 60_000);
 
+  it("writes its task span on the hub's log, with the size it gave the container (#1072)", async () => {
+    await WORKERS.container?.().run(argv(["true"]), lease());
+    const tasks = readSpans(readEvents(r.dir)).spans.filter((s) => s.kind === "task");
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0]).toMatchObject({
+      workerKind: "container",
+      memoryGB: 8,
+      cpus: 2,
+      result: "done",
+    });
+    expect(tasks[0]?.ms).toBeTypeOf("number");
+    expect([sizeGB("8g"), sizeGB("512m"), sizeGB("1073741824"), sizeGB("lots")]).toEqual([
+      8,
+      0.5,
+      1,
+      undefined,
+    ]);
+  }, 60_000);
+
   /** A container whose stdout is `lines`, then `after`. */
   const saying = (lines: string[], after = "") => {
     writeFileSync(join(r.path, "said"), `${lines.join("\n")}\n`);
@@ -586,7 +611,12 @@ describe("the container worker", () => {
     };
     const w = saying([`${LINE}${JSON.stringify({ result: DONE, files })}`]);
     expect(await w.run(task(), lease())).toMatchObject({ status: "done" });
-    const log = () => readFileSync(join(r.dir, "events.jsonl"), "utf8").trim().split("\n");
+    // The hub's own task span (#1072) is not something the container gave back.
+    const log = () =>
+      readFileSync(join(r.dir, "events.jsonl"), "utf8")
+        .trim()
+        .split("\n")
+        .filter((l) => !HUB_SPAN.test(l));
     expect(log().map((l) => JSON.parse(l))).toMatchObject([
       { type: "agent-stop", id: "d-1", agent: "parity:fixer" },
     ]);
@@ -906,7 +936,10 @@ describe("what a container cannot make the hub believe", () => {
   });
   const log = () =>
     existsSync(join(r.dir, "events.jsonl"))
-      ? readFileSync(join(r.dir, "events.jsonl"), "utf8").trim().split("\n")
+      ? readFileSync(join(r.dir, "events.jsonl"), "utf8")
+          .trim()
+          .split("\n")
+          .filter((l) => !HUB_SPAN.test(l))
       : [];
 
   it("fails a task with a second verdict, and keeps none of its events", async () => {

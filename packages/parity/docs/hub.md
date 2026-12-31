@@ -909,6 +909,7 @@ never override what the process was started with, or the page would show a value
 | `publicUrl` | `--public-url` / `PARITY_HUB_PUBLIC_URL` | live (the link in each alert) |
 | `prodUrl`, `candUrl` (defaults for the side-by-side panes) | `--prod`, `--cand` | at the next start, for migrations that do not set their own |
 | `chatUrl`, `chatRoom`, `chatBotId`, `chatBotToken`, `chatSigningSecret` (the deco.chat bot) | env only: `PARITY_HUB_CHAT_URL`, `_ROOM`, `_BOT_ID`, `_BOT_TOKEN`, `_SIGNING_SECRET` | live |
+| `machinePrices` (price per kind of worker, JSON: see `parity cost` in `cli.md`) | env only: `PARITY_MACHINE_PRICES` | live: `GET /api/cost` and `COST` read it on each call |
 | `token` | `--token` / `PARITY_HUB_TOKEN` | live |
 | `adminToken` | `--admin-token` / `PARITY_HUB_ADMIN_TOKEN` | live |
 
@@ -1136,6 +1137,10 @@ The Overview carries two panels and one sentence (all read-only, all also MCP to
   per-round overhead (`rounds[].activeMs - agentWallMs`). Fewer than 10 timed agent runs: "sem dados suficientes: N de 10", never a
   number. A kind with fewer than 3 runs borrows the pooled figure and says so. Ceiling: one migration's own history
   (`src/hub/estimate.ts`).
+- **Cost** (`GET /api/cost[?by=page|card|phase|role|worker|step]`, `COST`): model plus machine, measured and estimated apart, the
+  same JSON as `parity cost --json`. Machine seconds are priced with the settings page's `machinePrices`; none set = the time
+  and `price: "not set"`, never 0. With sign-in and several organizations the hub-wide price reaches no migration, like the
+  other hub-wide values. Server side only: no panel draws it yet.
 - **Capacity** (`GET /api/capacity`, `CAPACITY`; unscoped in the wizard): "esta maquina aguenta N agentes em paralelo (limitado por
   RAM/CPU)", from `decideCapacity` with `budget.maxParallel` as the ceiling. It is a reading of this machine right now: 0 slots
   while agents are already loading it is a true answer, and the estimate then assumes one at a time.
